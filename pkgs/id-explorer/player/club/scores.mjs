@@ -2,7 +2,7 @@ import {accountSuffix} from "./identity.mjs";
 import { competitionKey } from "./competition.mjs";
 // The local scorebook caches personal-best records. Reloading a save or
 // drawing a frame twice cannot duplicate a win. Hosted runs sync to Cloudflare automatically.
-import { hasSoloBoard, mergeHistory, scoreHistory, soloFinished, soloPoints } from "./app-services.mjs";
+import { bricksCombo, bricksPolicy, hasSoloBoard, mergeHistory, scoreHistory, soloFinished, soloPoints } from "./app-services.mjs";
 import { isPoolExcludedId as isPoolApp } from "../replay-viewer.mjs";
 
 const avatars = ["fox","owl","cat","frog"];
@@ -27,6 +27,7 @@ const levelOf = (id,records) => hasSoloBoard(id) ? 2 : id==="pacifism" ? pacifis
   [1,2,3].includes(records.difficulty) ? records.difficulty : 2;
 const validScore = score => Number.isSafeInteger(score) && score >= 0 && score <= 1e9;
 const boardKey = (id,level) => id+"/"+level;
+const localGame = (id,policy) => id==="bricks" && policy===bricksCombo ? bricksCombo : id;
 const cleanName = name => Array.from(String(name).trim().replace(/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g,"")).slice(0,24).join("").trim();
 
 export function readBook(raw) {
@@ -121,7 +122,7 @@ export function cabinetHistoryRow(run, appId, owner) {
 export function recordBest(book,id,r) {
   const scores = finalScores(id,r);
   if (!scores.length) return false;
-  const key = boardKey(id,levelOf(id,r));
+  const key = boardKey(localGame(id,id==="bricks" ? bricksPolicy(r) : undefined),levelOf(id,r));
   const best = book.best[key] ??= [null,null,null,null];
   let changed = false;
   scores.forEach((score,seat)=>{
@@ -252,6 +253,7 @@ function checkedScores(rows,narrow) {
       node("p","Source revision "+(r.revision || "unavailable")),node("p","Validator "+r.validatorSha256),
       node("p","ABI "+(r.abi || "unavailable")+" · "+r.issuer),
       node("p","Controls and settings "+JSON.stringify(r.settings ?? {})));
+    if (r.scoringPolicy) meta.append(node("p","Scoring policy "+r.scoringPolicy));
     if (r.revision) meta.append(button("Show only this revision",()=>narrow({revision:r.revision})));
     const list=node("ol");
     let rank=0,last;
@@ -283,6 +285,7 @@ export function mountScorebook({id,game,host,redraw,services,eligible=()=>false,
   const book=readBook(raw);
   const pacifism=id==="pacifism", solo=hasSoloBoard(id);
   let level=pacifism?21:2, liveLevel=null, finished=false, lastSeat, lastLevel, lastHumans, lastCPU;
+  let scoringPolicy;
   const boardLabel=()=>pacifism ? " · "+pacifismBoards.get(level) : game.playhouse ? " · "+levels[level] : "";
   const summary=node("summary","Players & high scores");
   const notice=node("p");
@@ -391,7 +394,7 @@ export function mountScorebook({id,game,host,redraw,services,eligible=()=>false,
     const toggle=picker("Personal score history",[["recent","Recent attempts"],["top","Top 5"]],"recent",render);
     function render() {
       const top=toggle.value==="top";
-      const rows=scoreHistory(book.history,id,index,top);
+      const rows=scoreHistory(book.history,id,index,top,scoringPolicy);
       list.replaceChildren();
       const dates=new Intl.DateTimeFormat(undefined,{dateStyle:"short",timeStyle:"short"});
       for (const row of rows) {
@@ -413,20 +416,20 @@ export function mountScorebook({id,game,host,redraw,services,eligible=()=>false,
       summary.textContent="Backroom Pool";
       return;
     }
-    const rows=standings(book,id,level).map(r=>{
+    const rows=standings(book,localGame(id,scoringPolicy),level).map(r=>{
       if (r.i===book.order[0] && typeof realProfile?.name==="string" && realProfile.name.trim()) {
         return {...r,name:cleanName(realProfile.name.trim())||realProfile.name.trim()};
       }
       if (r.name==="Player "+(r.i+1)) return {...r,name:"Seat "+(r.i+1)};
       return r;
     });
-    const title="High scores"+boardLabel();
+    const title="High scores"+boardLabel()+(scoringPolicy===bricksCombo?" · Combo":"");
     local.replaceChildren(node("h3",title),rows.length?ranking(rows):node("p","Complete a game to save a score."));
     if (["morris-mill","crown-crossing","tide-lines"].includes(id)) {
       local.append(node("p","Win 2 · Draw 1 · Loss 0"));
     }
     if (solo) {
-      const practice=book.best[boardKey(id+"-practice",2)]?.[book.order[0]];
+      const practice=book.best[boardKey(localGame(id,scoringPolicy)+"-practice",2)]?.[book.order[0]];
       if (validScore(practice)) local.append(node("p","Practice best · "+practice+" · Tagged on leaderboard"));
       local.append(historyPanel());
     }
@@ -714,6 +717,7 @@ export function mountScorebook({id,game,host,redraw,services,eligible=()=>false,
   // Seeing an already-complete saved board on first paint is not a new attempt.
   let played=false;
   function sync(records) {
+    if (id==="bricks") scoringPolicy=bricksPolicy(records);
     const nextLevel=levelOf(id,records);
     const result=records.app_result;
     const end=solo ? soloFinished(id,records) : pacifism ? nextLevel!==null && records.phase==="lost" && result?.outcome==="game_over" :
@@ -732,12 +736,12 @@ export function mountScorebook({id,game,host,redraw,services,eligible=()=>false,
       const points=solo && finished ? soloPoints(id,records) : null;
       const attempt=played && points!==null;
       if (attempt) book.history=mergeHistory(book.history,[{
-        id,player:book.order[0],score:points,practice,at:Date.now(),
+        id,player:book.order[0],score:points,practice,at:Date.now(),scoringPolicy,
       }]);
       if (finished) played=false;
       let changed=false;
       if (practice && attempt) {
-        const best=book.best[boardKey(id+"-practice",2)] ??= [null,null,null,null];
+        const best=book.best[boardKey(localGame(id,scoringPolicy)+"-practice",2)] ??= [null,null,null,null];
         const index=book.order[0];
         if (best[index]===null || points>best[index]) {
           best[index]=points;

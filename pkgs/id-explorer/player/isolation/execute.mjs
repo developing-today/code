@@ -4,7 +4,7 @@ import { WebWasmApp, computeWasmSha256, parseTickIntervals } from "../../../id/e
 import { digest } from "../../graph/pack.mjs";
 import { MAX_ANSWER, createGraphReader, validGraphRequest } from "../graph-read.mjs";
 import { check, instrument, Refusal } from "./instrument.mjs";
-import { journalRef, rangeArgs, sameRequest, workerReads } from "./reads.mjs";
+import { journalRef, rangeArgs, sameRequest, workerPolicy, workerReads } from "./reads.mjs";
 
 const decode = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const token = text => typeof text === "string" && /^[a-zA-Z0-9._-]{1,128}$/.test(text);
@@ -50,11 +50,15 @@ export async function execute({ bytes, seed, admission, actions, budget, replay,
   async function object(ref) {
     const room = Math.min(MAX_ANSWER, budget.bandwidthBytes - used.bandwidthBytes);
     check(room > 0, "bandwidthBytes");
-    const response = await send("/try/graph/api?" + new URLSearchParams({ blob: ref }), {
-      credentials: "omit", redirect: "error", referrerPolicy: "no-referrer", cache: "no-store",
-      headers: { Range: "bytes=0-" + (room - 1) },
-    });
+    let response;
     try {
+      response = await send("/try/graph/api?" + new URLSearchParams({ blob: ref }), {
+        credentials: "omit", redirect: "error", referrerPolicy: "no-referrer", cache: "no-store",
+        headers: { Range: "bytes=0-" + (room - 1) },
+      });
+    } catch { throw new Refusal("unavailable"); }
+    try {
+      check(response.status !== 404, "not_found");
       check(response.status === 206 && response.body, "unavailable");
       const range = /^bytes 0-(\d+)\/(\d+)$/.exec(response.headers.get("content-range"));
       check(range && !response.headers.has("content-encoding"), "bad_range");
@@ -83,6 +87,13 @@ export async function execute({ bytes, seed, admission, actions, budget, replay,
   // This set permits parsing a newly requested operation. Only the host
   // table can authorize each actual use. No guest-provided grant fields.
   const additional = new Set(), answered = new Set();
+  const limits = new Map(admission.limits);
+  function chargeScope(key) {
+    const bound = limits.get(key);
+    if (!bound) return;
+    check(bound.expires === undefined || Date.now() < bound.expires, "capability");
+    if (bound.maxUses !== undefined) check(bound.maxUses-- > 0, "capability");
+  }
   const known = key => allowed.has(key) || additional.has(key);
   const permission = request => request?.cap === "permission.request";
   function askHost(message) {
@@ -183,6 +194,7 @@ export async function execute({ bytes, seed, admission, actions, budget, replay,
     const { id } = request;
     chargeEffects(1);
     const { ref } = request.args;
+    chargeScope(ref);
     if (additional.has(ref)) await authorize("begin", ref);
     const recorded = replay?.[events.length];
     if (rangeArgs(request.args)) {
@@ -197,21 +209,58 @@ export async function execute({ bytes, seed, admission, actions, budget, replay,
       return;
     }
     if (replay) check(recorded && !recorded.binding && recorded.id === id && recorded.ref === ref, "replay");
-    const local = await reads?.scalar(ref, !replay);
-    const data = replay ? recorded.bytes : local ?? await object(ref);
-    check(data.length <= MAX_ANSWER, "result_too_large");
-    spend("outputBytes", data.length); // retained private effect transcript
-    debit(data.length);
-    check(digest(data) === ref, "bad_content");
-    const read = createGraphReader({
-      digest, upstreams: [], objects: { get: async key => key === ref ? data : null },
-    });
-    const value = await read({ ref });
-    if (reads) await reads.scalar(ref);
+    const pin = await reads?.scalar(ref, !replay);
+    const content = pin?.content ?? ref;
+    let error = recorded?.error, data, value;
+    if (pin?.size > MAX_ANSWER) error = "result_too_large";
+    else if (!error) {
+      try {
+        data = replay ? recorded.bytes : pin?.bytes ?? await object(ref);
+      } catch (e) {
+        if (!pin?.descriptor || !(e instanceof Refusal) || !["not_found", "unavailable"].includes(e.code)) throw e;
+        error = e.code;
+      }
+    }
+    if (!error) {
+      check(data.length <= MAX_ANSWER, "result_too_large");
+      spend("outputBytes", data.length);
+      debit(data.length);
+      if (digest(data) !== content || (pin?.size !== undefined && data.length !== pin.size)) {
+        check(pin?.descriptor && !replay, "bad_content");
+        error = "bad_content";
+      }
+    }
+    if (!error) {
+      const read = createGraphReader({
+        digest, upstreams: [], objects: { get: async key => key === content ? data : null },
+      });
+      value = await read({ ref: content });
+    } else {
+      check(pin?.descriptor, "replay");
+      value = { error };
+      data = new Uint8Array();
+      spend("outputBytes", error.length);
+    }
+    const event = { cap: "result", id, ok: !error, value };
+    const entry = { id, ref, bytes: data };
+    if (error) entry.error = error;
+    if (reads) {
+      const now = await reads.scalar(ref);
+      check(now.content === content && now.size === pin.size && now.descriptor === pin.descriptor, "bad_content");
+      if (pin.descriptor) {
+        // Identical to the native journal. A refused read retains the
+        // authorized identity and outcome, never the rejected bytes.
+        entry.scalar = digest(new TextEncoder().encode(JSON.stringify([
+          "id.graph.scalar/v1", id, ref, pin.descriptor, content,
+          workerPolicy(admission, graph.policy), JSON.stringify(event),
+        ])));
+      }
+    }
+    if (replay) check(entry.scalar === recorded.scalar && error === recorded.error, "replay");
     if (additional.has(ref)) await authorize("deliver", ref);
     check(Date.now() < admission.expires, "revoked");
-    app.sendHostEvent({ cap: "result", id, ok: true, value });
-    events.push({ id, ref, bytes: data });
+    app.sendHostEvent(event);
+    events.push(entry);
   }
 
   try {
@@ -240,6 +289,7 @@ export async function execute({ bytes, seed, admission, actions, budget, replay,
           // Only the recorded input sequence supplies time, never Date.now().
           check(known("time.tick") && intervals.includes(action.interval), "capability");
           spend("effects", 1);
+          chargeScope("time.tick");
           if (additional.has("time.tick")) {
             debit(256);
             progress(counters());
@@ -280,7 +330,7 @@ export async function execute({ bytes, seed, admission, actions, budget, replay,
       let next = 0;
       for (let i = 0; i < events.length; ++i) if (events[i] === null) events[i] = journal[next++];
     }
-    const evidence = events.some(e => e.binding) ? { journalRef: journalRef(events) } : {};
+    const evidence = events.some(e => e.binding || e.scalar) ? { journalRef: journalRef(events) } : {};
     return { ok: true, results, events, ...evidence, counters: counters() };
   } catch (error) {
     const reason = ex?._id_oom.value ? "memory" : ex && ex._id_fuel.value < 0n ? "fuel" :

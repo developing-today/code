@@ -87,5 +87,5 @@ The view and stdio surface declare that `Buttons:` row verbatim for the default-
 - **Capabilities (`wants`)**: `core/App.roc:1418-1419` returns `"{}"` (no live
   subscriptions or requests), matching `purity = "pure"` and `permissions = []`
   in `app.toml` under the host capability contract in
-  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
+  [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)
   (123 inline `expect` checks in `core/App.roc`).

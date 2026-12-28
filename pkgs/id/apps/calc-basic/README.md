@@ -44,7 +44,7 @@ Build outputs are gitignored.
 
 ## Host ABI & Platform Contracts
 
-Calculator implements the [`roc-world` Host ABI](../../examples/roc-world/ABI.md), the [`roc-web-wasm` Host ABI](../../examples/roc-web-wasm/ABI.md), and the [Wants Protocol](../../crates/id-caps/WANTS_PROTOCOL.md):
+Calculator implements the [`roc-world` Host ABI](../../examples/roc-world/ABI.md), the [`roc-web-wasm` Host ABI](../../examples/roc-web-wasm/ABI.md), and the [Capability Protocol](../../examples/roc-world/ABI.md#capability-protocol):
 
 - **Core Package (`core/main.roc`, `core/App.roc`)**: Exports `State` (`core/App.roc:66`), `program = { init, update, view, layout, records, wants, snapshot, restore }` (`core/App.roc:68-78`), and `stdio_program` (`core/App.roc:80-85`), with `83` inline `expect` tests (`core/App.roc:893-1114`).
 - **Wants Subscription (`core/App.roc:804-805`)**: `wants = |_model| "{}"`, matching `purity = "pure"` and `permissions = []` in [`app.toml`](app.toml).

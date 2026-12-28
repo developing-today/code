@@ -3442,6 +3442,13 @@ mod serve_tests {
                         Some(Ok(line)) => {
                             text.push_str(&line);
                             text.push('\n');
+                            if line.contains("\"type\":\"error\"")
+                                && line.contains("\"message\":\"join denied\"")
+                            {
+                                drop(stdin);
+                                let _ = child.wait();
+                                return Err(format!("join denied through tunnel:\n{text}"));
+                            }
                             if line.contains("count=1") {
                                 break;
                             }
@@ -6694,6 +6701,15 @@ mod structured_logging_tests {
             contents.chars().take(500).collect::<String>()
         );
     }
+}
+
+#[test]
+fn test_graph_fetch_pin_option() {
+    let root = TempDir::new().unwrap();
+    let help = run_cmd_success_stdout(&["graph", "fetch", "--help"], root.path());
+    assert!(help.contains("--expect-pin"));
+    assert!(help.contains("--from"));
+    assert!(help.contains("--max-bytes"));
 }
 
 /// Exercise the real binary, the SQLite collection and the device signer.

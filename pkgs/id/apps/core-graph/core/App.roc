@@ -1,5 +1,6 @@
 import graph.Graph
 import lib.Line
+import lib.RocCap
 import lib.RocJson
 import lib.Ui
 import lib.RocText
@@ -56,6 +57,8 @@ Transclusion : {
 }
 
 Model : {
+    read_ref : Str,
+    read_id : Str,
     objects : List(GraphObj),
     collections : List(Collection),
     transclusions : List(Transclusion),
@@ -108,6 +111,8 @@ App := {}.{
 
 init : U64 -> Model
 init = |seed| {
+    read_ref: "",
+    read_id: "",
     objects: [],
     collections: [],
     transclusions: [],
@@ -137,7 +142,34 @@ stdio_init = |seed| init(seed)
 # --- WASM / World update ---------------------------------------------------
 
 update : Model, U64, Str -> Model
-update = |model, pid, ev| Commands.route_event(model, pid, ev, { json: apply_json_cmd, line: apply_line_cmd })
+update = |model, pid, ev| {
+    if pid == 0 {
+        reply = RocCap.parse_result(ev)
+        if model.read_ref != "" and reply.is_result and reply.id == model.read_id {
+            done = { ..model, read_ref: "", read_id: "", events: model.events + 1, last_participant: 0, last_payload: "inspect", outcome: "unavailable", stdio_reply: "Graph object unavailable" }
+            if !reply.ok {
+                done
+            } else {
+                match RocCap.graph_text(reply.value) {
+                    Ok(found) => { ..done, outcome: "inspected", stdio_reply: "Graph text ${found.ref}\n${found.text}" }
+                    Err(_) => { ..done, stdio_reply: "Choose a small UTF-8 text object" }
+                }
+            }
+        } else {
+            model
+        }
+    } else if pid != 0 and Str.starts_with(ev, "inspect ") {
+        ref = tail_after_first_space(ev)
+        if Graph.is_descriptor_id(ref) and model.read_ref == "" {
+            next = model.events + 1
+            { ..model, read_id: "read${next.to_str()}", read_ref: ref, events: next, last_participant: pid, last_payload: "inspect", outcome: "reading", stdio_reply: "Reading public graph text…" }
+        } else {
+            { ..model, stdio_reply: "Use inspect with one exact graph ID and wait for the current read" }
+        }
+    } else {
+        Commands.route_event(model, pid, ev, { json: apply_json_cmd, line: apply_line_cmd })
+    }
+}
 
 apply_json_cmd : Model, RocJson -> Model
 apply_json_cmd = |model, doc| {
@@ -871,7 +903,7 @@ view = |model| {
                 "Core Graph (Rummager + Cobweb)",
                 List.concat(
                     [
-                        Ui.section("Graph Objects", [Ui.list("unordered", obj_items)]),
+                        Ui.section("Graph Objects", [Ui.text("Type inspect followed by a content or object ID to preview public graph text."), Ui.list("unordered", obj_items)]),
                         Ui.section("Rummager Collections", [Ui.list("unordered", col_items)]),
                         Ui.section("Cobweb Transclusions", [Ui.list("unordered", tr_items)]),
                         Ui.section("Challenge", [
@@ -916,7 +948,12 @@ layout = |model, _width, _height| view(model)
 # --- Records, Wants, Snapshot / Restore ------------------------------------
 
 wants : Model -> Str
-wants = |_model| "{\"v\":1,\"subscribe\":[\"graph\"],\"requests\":[]}"
+wants = |model|
+    if model.read_ref == "" { "{}" }
+    else {
+        doc = RocCap.graph_request(model.read_id, model.read_ref)
+        RocCap.wants_json([], RocCap.from_pending(1, [doc]))
+    }
 
 records : Model -> Str
 records = |model| {
@@ -987,7 +1024,12 @@ snapshot = |model| {
     } else {
         ",\"game_seed\":${U64.to_str(model.game_seed)},\"game_attempt\":${U64.to_str(model.game_attempt)},\"game_hints\":${U64.to_str(model.game_hints)},\"game_debt\":${U64.to_str(model.game_debt)}"
     }
-    "{\"v\":\"CG1\",\"events\":${U64.to_str(model.events)},\"lp\":${U64.to_str(model.last_participant)},\"pl\":${Line.json_quote(model.last_payload)},\"outcome\":${Line.json_quote(model.outcome)},\"objects\":[${o_j}],\"collections\":[${c_j}],\"transclusions\":[${t_j}],\"game_status\":${Line.json_quote(model.game_status)},\"game_round\":${U64.to_str(model.game_round)},\"game_score\":${U64.to_str(model.game_score)},\"game_banked\":${U64.to_str(model.game_banked)},\"game_streak\":${U64.to_str(model.game_streak)},\"game_strikes\":${U64.to_str(model.game_strikes)},\"game_goal\":${U64.to_str(model.game_goal)},\"game_step\":${U64.to_str(model.game_step)},\"game_hinted\":${U64.to_str(hinted_no)}${extra}}"
+    pending = if model.read_ref == "" {
+        ""
+    } else {
+        ",\"read_ref\":${Line.json_quote(model.read_ref)},\"read_id\":${Line.json_quote(model.read_id)}"
+    }
+    "{\"v\":\"CG1\"${pending},\"events\":${U64.to_str(model.events)},\"lp\":${U64.to_str(model.last_participant)},\"pl\":${Line.json_quote(model.last_payload)},\"outcome\":${Line.json_quote(model.outcome)},\"objects\":[${o_j}],\"collections\":[${c_j}],\"transclusions\":[${t_j}],\"game_status\":${Line.json_quote(model.game_status)},\"game_round\":${U64.to_str(model.game_round)},\"game_score\":${U64.to_str(model.game_score)},\"game_banked\":${U64.to_str(model.game_banked)},\"game_streak\":${U64.to_str(model.game_streak)},\"game_strikes\":${U64.to_str(model.game_strikes)},\"game_goal\":${U64.to_str(model.game_goal)},\"game_step\":${U64.to_str(model.game_step)},\"game_hinted\":${U64.to_str(hinted_no)}${extra}}"
 }
 
 restore : Str -> Model
@@ -1062,7 +1104,12 @@ restore = |text| match RocJson.decode(text) {
             hints2 = if status2 == "idle" { 0 } else if raw_hints > 3 { 3 } else { raw_hints }
             raw_debt = RocJson.get_number_u64_or(doc, "game_debt", 0)
             debt2 = if raw_debt > 1500 { 1500 } else { raw_debt }
+            ref = RocJson.get_string_or(doc, "read_ref", "")
+            rid = RocJson.get_string_or(doc, "read_id", "")
+            active = Graph.is_descriptor_id(ref) and Str.starts_with(rid, "read") and Str.count_utf8_bytes(rid) > 4 and Str.count_utf8_bytes(rid) <= 24 and List.all(List.drop_first(Str.to_utf8(rid), 4), |b| b >= 48 and b <= 57)
             {
+                read_ref: if active { ref } else { "" },
+                read_id: if active { rid } else { "" },
                 objects: objs,
                 collections: cols,
                 transclusions: trs,
@@ -1577,4 +1624,27 @@ expect {
     and tampered.game_attempt == 99
     and tampered.game_hints == 3
     and tampered.game_debt == 1500
+}
+
+# A graph answer is host-only and never becomes a public graph object,
+# a command, or a raw value in the public records.
+expect {
+    ref = "content/raw-blake3-256.0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    asked = update(init(0), 1, "inspect ${ref}")
+    reply = "{\"cap\":\"result\",\"id\":\"read1\",\"ok\":true,\"value\":{\"ref\":\"${ref}\",\"encoding\":\"utf8\",\"size\":7,\"data\":\"sunrise\"}}"
+    resumed = restore(snapshot(asked))
+    done = update(resumed, 0, reply)
+    Str.contains(wants(asked), "graph.get") and wants(asked) == wants(resumed) and
+        (update(asked, 2, reply)).outcome != "inspected" and
+        (update(asked, 0, "{}")).read_ref == ref and
+        Str.contains(view(done), "sunrise") and !Str.contains(records(done), "sunrise") and
+        done.read_ref == "" and List.is_empty((update(done, 0, reply)).objects)
+}
+
+expect {
+    ref = "content/raw-blake3-256.0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    asked = update(init(0), 1, "inspect ${ref}")
+    denied = update(asked, 0, "{\"cap\":\"result\",\"id\":\"read1\",\"ok\":false,\"error\":\"not_found\"}")
+    (update(init(0), 1, "inspect bad")).read_ref == "" and
+        denied.read_ref == "" and denied.outcome == "unavailable"
 }

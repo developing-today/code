@@ -1,0 +1,240 @@
+// #32516. Private operator custody, one serialized turn per admitted
+// backend/shard. Neither admission, the authority adapter nor the executor
+// comes from a player. Checkpoints are opaque to the scheduler.
+import { digest } from "../../graph/pack.mjs";
+
+const key = value => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
+const name = value => typeof value === "string" && /^[a-z][a-z0-9_-]{0,47}$/.test(value);
+const natural = n => Number.isSafeInteger(n) && n >= 0;
+const positive = n => natural(n) && n > 0;
+const bytes = value => new TextEncoder().encode(value).byteLength;
+function check(ok) {
+  if (!ok) throw Error("backend-world-refused");
+}
+function checkpoint(value, bound) {
+  check(typeof value === "string" && value.length <= bound && bytes(value) <= bound);
+  return value;
+}
+
+export function hostedWorld({ storage, pool, instance, now = Date.now, authority, executor }) {
+  const { backend, shard } = pool.reservation(instance);
+  const sql = (q, ...args) => storage.sql.exec(q, ...args).toArray();
+  sql(`CREATE TABLE IF NOT EXISTS backend_worlds(
+    backend TEXT, shard TEXT, state TEXT NOT NULL, PRIMARY KEY(backend,shard))`);
+  sql(`CREATE TABLE IF NOT EXISTS backend_revoked(
+    backend TEXT, version TEXT, PRIMARY KEY(backend,version))`);
+  sql(`CREATE TABLE IF NOT EXISTS backend_world_callers(
+    backend TEXT, shard TEXT, actor TEXT, sequence INTEGER, payload TEXT, turn INTEGER,
+    PRIMARY KEY(backend,shard,actor))`);
+  const read = () => sql("SELECT state FROM backend_worlds WHERE backend=? AND shard=?", backend, shard)[0]?.state;
+  const clock = () => {
+    const value = now();
+    check(natural(value) && value <= Number.MAX_SAFE_INTEGER - 86400000);
+    return value;
+  };
+  function permit(action, version, actor = null) {
+    check(authority.allowed({ action, backend, shard, instance, version, actor }) === true);
+  }
+  function resolve(version) {
+    check(key(version) && !sql("SELECT 1 FROM backend_revoked WHERE backend=? AND version=?", backend, version).length);
+    const m = structuredClone(authority.admitted(backend, version));
+    check(m?.backend === backend && m.version === version && key(m.artifact) &&
+      m.abi === "id.backend/v1" && name(m.codec) && key(m.publisher) &&
+      Array.isArray(m.clients) && m.clients.length <= 128 && m.clients.every(key) &&
+      Array.isArray(m.callers) && m.callers.length <= 128 && m.callers.every(key) &&
+      Array.isArray(m.effects) && m.effects.length <= 32 && m.effects.every(name) &&
+      ["pure", "freeze"].includes(m.idle) && positive(m.stepMs) && m.stepMs <= 86400000 &&
+      positive(m.maxSteps) && m.maxSteps <= 256 && positive(m.maxStateBytes) && m.maxStateBytes <= 65536);
+    if (m.schedule !== null) check(positive(m.schedule?.intervalMs) && m.schedule.intervalMs >= 1000 &&
+      m.schedule.intervalMs <= 86400000 && key(m.schedule.review) &&
+      authority.interval(m) === true);
+    return m;
+  }
+  function load() {
+    const text = read();
+    check(text);
+    const state = JSON.parse(text), at = clock();
+    check(state.instance === instance && at >= state.updated);
+    return { text, state, at };
+  }
+  function append(state, action, at, actor = null) {
+    state.history.push({ action, at, version: state.version, generation: state.generation, actor });
+    if (state.history.length > 64) state.history.shift();
+  }
+  function save(text, state, at) {
+    check(read() === text);
+    state.updated = at;
+    sql("INSERT OR REPLACE INTO backend_worlds VALUES(?,?,?)", backend, shard, JSON.stringify(state));
+  }
+  const timer = state => state.due === null ? null :
+    { version: state.version, generation: state.generation, due: state.due };
+
+  // Rollback is an explicit deployment of an earlier, still admissible
+  // exact version. Never replace custody state with a guest's fresh init.
+  function install(version, expected) {
+    return storage.transactionSync(() => {
+      permit("install", version);
+      const text = read(), at = clock(), m = resolve(version);
+      let state;
+      if (text) {
+        state = JSON.parse(text);
+        check(state.instance === instance && state.generation === expected && state.version !== version &&
+          state.codec === m.codec && state.publisher === m.publisher && at >= state.updated);
+        checkpoint(state.checkpoint, m.maxStateBytes);
+        check(executor.compatible(m, state.checkpoint) === true);
+        state.generation++;
+        state.clients = [];
+      } else {
+        check(expected === null);
+        state = { instance, publisher: m.publisher, codec: m.codec, generation: 1,
+          checkpoint: checkpoint(executor.initial(m), m.maxStateBytes), clients: [], history: [],
+          lastActive: null, lastWake: null, through: at, turns: 0 };
+      }
+      state.cancelled = false;
+      state.version = version;
+      state.status = "ready";
+      state.due = m.schedule ? at + m.schedule.intervalMs : null;
+      append(state, "install", at);
+      save(text, state, at);
+      return { generation: state.generation, timer: timer(state) };
+    });
+  }
+
+  function control(action, expected) {
+    return storage.transactionSync(() => {
+      const { text, state, at } = load();
+      check(state.generation === expected && ["pause", "revoke", "resume", "cancel"].includes(action));
+      permit(action, state.version);
+      if (action === "revoke") {
+        sql("INSERT OR IGNORE INTO backend_revoked VALUES(?,?)", backend, state.version);
+        state.status = "revoked";
+      } else if (action === "pause") {
+        check(state.status === "ready");
+        state.status = "paused";
+      } else if (action === "resume") {
+        check(state.status === "paused");
+        const m = resolve(state.version);
+        state.status = "ready";
+        if (!state.cancelled && m.schedule) state.due = at + m.schedule.intervalMs;
+      } else {
+        check(state.due !== null);
+        state.cancelled = true;
+      }
+      if (action !== "resume") state.due = null;
+      if (action === "pause" || action === "revoke") state.clients = [];
+      state.generation++;
+      append(state, action, at);
+      save(text, state, at);
+      return { generation: state.generation, timer: timer(state) };
+    });
+  }
+
+  function principal(m, action) {
+    const actor = structuredClone(authority.caller());
+    check(key(actor?.id) && key(actor.artifact));
+    if (actor.kind === "app") check(m.clients.includes(actor.artifact));
+    else check(actor.kind === "backend" && action === "call" && m.callers.includes(actor.artifact));
+    permit(action, m.version, actor);
+    return { kind: actor.kind, id: actor.id, artifact: actor.artifact };
+  }
+
+  // A turn can run asynchronously. Every result is conditional on the
+  // same exact actor, version, authority and unchanged durable predecessor.
+  async function turn(action, input = {}) {
+    input = structuredClone(input);
+    const { text, state, at } = load();
+    check(["join", "leave", "call", "wake"].includes(action));
+    if (action === "wake" && (state.due === null || state.due > at || state.due !== input.due ||
+        state.generation !== input.generation || state.version !== input.version)) return { status: "stale" };
+    check(state.status === "ready");
+    const m = resolve(state.version);
+    const actor = action === "wake" ? null : principal(m, action);
+    if (actor === null) permit(action, m.version);
+    const who = actor && actor.kind + ":" + actor.id + ":" + actor.artifact;
+    const online = state.clients.includes(who);
+    if (action === "join" && m.effects.length && input.ack !== m.version)
+      return { status: "disclose", version: m.version, effects: m.effects };
+    if (action === "leave") {
+      check(online);
+      state.clients = state.clients.filter(id => id !== who);
+      state.lastActive = at;
+      append(state, "leave", at, actor.artifact);
+      storage.transactionSync(() => save(text, state, at));
+      return { status: "left" };
+    }
+    let payload;
+    if (action === "call") {
+      check((actor.kind === "backend" || online) && positive(input.sequence) &&
+        typeof input.payload === "string" && input.payload.length <= 1024 && bytes(input.payload) <= 1024);
+      const client = sql("SELECT * FROM backend_world_callers WHERE backend=? AND shard=? AND actor=?",
+        backend, shard, who)[0];
+      payload = digest(new TextEncoder().encode(input.payload));
+      if (client?.sequence === input.sequence) {
+        check(client.payload === payload);
+        return { status: "duplicate", turn: client.turn };
+      }
+      check(input.sequence === (client?.sequence ?? 0) + 1);
+    }
+    if (action === "join" && !online) check(state.clients.length < 128);
+    const frozen = m.idle === "freeze" && !state.clients.length;
+    const backlog = frozen ? 0 : Math.floor((at - state.through) / m.stepMs);
+    const steps = Math.min(backlog, m.maxSteps);
+    const through = frozen ? at : state.through + steps * m.stepMs;
+    const catching = backlog > steps;
+    const event = catching || action === "join" ? null : action === "wake" ?
+      { op: "interval", due: state.due } : { op: "input", payload: input.payload };
+    if (steps || event) {
+      const fence = pool.reservation(instance);
+      if (fence.pending) return { status: "backpressure" };
+      const sequence = fence.sequence + 1;
+      const reserved = pool.reserve(instance, sequence, m.budget);
+      if (!reserved.ok) return { status: "capacity", reason: reserved.reason, metric: reserved.metric };
+      let settled = false;
+      try {
+        const result = await executor.run(m, { checkpoint: state.checkpoint, steps, through, event });
+        check(result.receipt?.outcome === "complete" && result.receipt.partial === false);
+        state.checkpoint = checkpoint(result.checkpoint, m.maxStateBytes);
+        pool.settle(instance, sequence, result.receipt);
+        settled = true;
+      } finally {
+        if (!settled) pool.settle(instance, sequence);
+      }
+      state.turns++;
+    }
+    state.through = through;
+    if (!catching) {
+      if (action === "wake") {
+        // Coalesce missed intervals. Never deliver a backlog of effects.
+        state.lastWake = at;
+        state.due = at + m.schedule.intervalMs;
+      } else {
+        if (action === "join" && !online) state.clients.push(who);
+        if (actor.kind === "app") state.lastActive = at;
+      }
+    }
+    const operation = catching ? "catch-up" : action;
+    const result = storage.transactionSync(() => {
+      check(JSON.stringify(m) === JSON.stringify(resolve(state.version)));
+      if (actor === null) permit(action, state.version);
+      else check(JSON.stringify(principal(m, action)) === JSON.stringify(actor));
+      if (!catching && action === "call") sql(`INSERT OR REPLACE INTO backend_world_callers
+        VALUES(?,?,?,?,?,?)`, backend, shard, who, input.sequence, payload, state.turns);
+      append(state, operation, at, actor?.artifact ?? m.schedule.review);
+      save(text, state, at);
+      return { status: operation, turn: state.turns, remaining: backlog - steps, timer: timer(state) };
+    });
+    if (actor?.kind === "app" && !catching) {
+      // A failed telemetry write must not cause a committed input to replay.
+      try { pool.pulse(instance, actor.id); } catch { /* no activity credit */ }
+    }
+    return result;
+  }
+
+  function inspect() {
+    const { state } = load();
+    permit("inspect", state.version);
+    const { clients, ...snapshot } = state;
+    return { ...snapshot, online: clients.length, timer: timer(state) };
+  }
+  return Object.freeze({ install, control, turn, inspect });
+}

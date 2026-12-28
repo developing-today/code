@@ -7,6 +7,7 @@ globalThis.fetch = async (url, options) => {
   // listener has been removed. Keep this simulated I/O live past the deadline.
   if (workerData.hang) return new Promise((_, reject) =>
     setTimeout(() => reject(Error("watchdog failed to stop fetch")), 10_000));
+  if (workerData.missing) return new Response(null, { status: 404 });
   if (!url.startsWith("/try/graph/api?blob=") || options.credentials !== "omit" ||
       options.redirect !== "error" || !workerData.blob) throw Error("unexpected fetch");
   const range = /^bytes=0-(\d+)$/.exec(options.headers.Range);

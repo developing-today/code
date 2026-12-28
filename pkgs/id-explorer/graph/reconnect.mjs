@@ -1,5 +1,6 @@
 // Internal, account-scoped reconnect. Only immutable graph IDs and confirmed
 // heads enter the checkpoint. The host owns the private stores and transport.
+import { measuredPull, reconnectStage } from "./reconnect-trace.mjs";
 import { loadBatch, serveBatch } from "./batch.mjs";
 import { readChunkedObject } from "./chunks.mjs";
 import { descriptor, digest } from "./pack.mjs";
@@ -16,7 +17,21 @@ const batchBudget = { effects: maxFiles, maxObjectBytes: 4096, outputBytes: maxF
 // statement fences each transition, including two drains racing after a crash.
 export function reconnectCheckpoints(sql) {
   sql.exec("CREATE TABLE IF NOT EXISTS graph_reconnect (key TEXT PRIMARY KEY, revision INTEGER NOT NULL, body TEXT NOT NULL)");
+  // The same atomic checkpoint update advances this partial index.
+  // Previously queued work participates without a second outbox write.
+  const waiting = `json_extract(body, '$.blocked') IS NOT 1 AND
+    (json_array_length(body,'$.heads') < json_array_length(body,'$.outgoing')
+    OR json_extract(body,'$.received') < json_array_length(body,'$.incoming'))`;
+  sql.exec(`CREATE INDEX IF NOT EXISTS graph_reconnect_pending
+    ON graph_reconnect (json_extract(body,'$.owner'),json_extract(body,'$.policy')) WHERE ${waiting}`);
   return {
+    pending(owner, policy, after) {
+      check(token(owner) && token(policy) && natural(after), "scope");
+      return sql.exec(`SELECT rowid AS sequence, json_extract(body,'$.job') AS job
+        FROM graph_reconnect WHERE ${waiting}
+        AND json_extract(body,'$.owner')=? AND json_extract(body,'$.policy')=? AND rowid>?
+        ORDER BY rowid LIMIT 16`, owner, policy, after).toArray();
+    },
     read(key) {
       const row = sql.exec("SELECT body FROM graph_reconnect WHERE key=?", key).toArray()[0];
       return row && JSON.parse(row.body);
@@ -124,13 +139,18 @@ export async function receiveUpload(host, request, pull) {
   await allow(object);
   const receipt = await host.commit({ ...command, id, bytes: result.bytes }, ctx.signal);
   await allow(object);
-  // A compare-and-swap conflict can also contain the current head and history.
+  // Never overwrite progress on a conflicting current head. Preserve
+  // the existing refusal code and let the scheduler surface that this
+  // job needs resolution, without exposing the other device's head.
+  if (receipt?.ok === false && graphId(receipt.head) && receipt.head !== base &&
+      receipt.history?.[0]?.id === receipt.head)
+    throw Object.assign(Error("Unresolved reconnect progress"), { code: "acknowledgement", unresolved: true });
   check(receipt?.ok === true && graphId(receipt.head) &&
     receipt.history?.[0]?.id === receipt.head, "acknowledgement");
   return { ok: true, id, head: receipt.head };
 }
 
-async function upload(ctx, host, row, index) {
+async function upload(ctx, host, row, index, counters) {
   const { object, file } = row;
   const request = { ...ctx.scope, index, ...row };
   let live = true;
@@ -141,7 +161,7 @@ async function upload(ctx, host, row, index) {
   });
   await ctx.gate("upload", object);
   let receipt;
-  try { receipt = await host.upload(structuredClone(request), pull, ctx.signal); }
+  try { receipt = await host.upload(structuredClone(request), measuredPull(pull, counters), ctx.signal); }
   finally { live = false; }
   await ctx.gate("upload", object);
   check(receipt?.ok === true && receipt.id === operation(request) && graphId(receipt.head), "acknowledgement");
@@ -172,7 +192,7 @@ export async function serveReconnectBatch(host, body) {
   });
 }
 
-async function descriptions(ctx, host, targets) {
+async function descriptions(ctx, host, targets, counters) {
   for (const object of targets) await ctx.gate("download", object);
   const batch = await loadBatch({
     items: targets.map((ref, i) => ({ id: "item-" + i, priority: "boot", args: { ref } })),
@@ -183,6 +203,10 @@ async function descriptions(ctx, host, targets) {
       return host.send({ ...body, scope: ctx.scope }, signal);
     },
   });
+  if (counters) {
+    const { requests, bandwidthBytes, cacheHits, cacheBytes } = batch.metering;
+    Object.assign(counters, { requests, transferredBytes: bandwidthBytes, cacheHits, cacheBytes });
+  }
   return batch.items.map((row, i) => {
     check(row.status === "ok" && row.hash === targets[i], "catchup");
     const file = JSON.parse(decoder.decode(row.bytes));
@@ -212,16 +236,24 @@ export async function drainReconnect(host) {
   try {
     while (state.heads.length < outgoing.length) {
       const index = state.heads.length;
-      state.heads.push(await upload(ctx, host, outgoing[index], index));
+      state.heads.push(await reconnectStage(host, "push",
+        counters => upload(ctx, host, outgoing[index], index, counters)));
       await advance();
     }
     const targets = incoming.slice(state.received);
-    const files = targets.length ? await descriptions(ctx, host, targets) : [];
+    const files = targets.length ? await reconnectStage(host, "batch",
+      counters => descriptions(ctx, host, targets, counters)) : [];
     for (const [index, object] of targets.entries()) {
-      await syncPartial({
-        object, file: files[index], store: ctx.scopedStore("download", object),
-        pull: host.pull, authorize: id => ctx.gate("download", id),
-        maxObjectBytes: ctx.maxObjectBytes, signal: ctx.signal, report: host.report,
+      await reconnectStage(host, "pull", async counters => {
+        const { metering } = await syncPartial({
+          object, file: files[index], store: ctx.scopedStore("download", object),
+          pull: measuredPull(host.pull, counters), authorize: id => ctx.gate("download", id),
+          maxObjectBytes: ctx.maxObjectBytes, signal: ctx.signal, report: host.report,
+        });
+        if (counters) {
+          counters.cacheHits = metering.reusedChunks;
+          counters.cacheBytes = metering.reusedBytes;
+        }
       });
       await ctx.gate("download", object);
       state.received++;

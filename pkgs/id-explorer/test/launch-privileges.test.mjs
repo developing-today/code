@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import test from "node:test";
 import { Worker } from "node:worker_threads";
 import { createLaunchPolicy, DEFAULT_WINDOW_MS, verifiedLaunch, verifyDecision } from "../player/isolation/launch.mjs";
+import { runIsolated } from "../player/isolation/sandbox.mjs";
 import { standingJournal } from "../player/isolation/standing-journal.mjs";
 import { catalogDb } from "./catalog-db.mjs";
 import { buildSyntheticRocWasmBytes } from "./roc-wasm-fixture.mjs";
@@ -61,11 +62,11 @@ function device(t) {
   t.after(db.close);
   let at = Date.now();
   function open({ user = "u1", keys = wallet, provider = "home", duration = "default",
-    active = (_, __, id) => !withdrawn.has(id), append, select = [tick.op], launchBlocks, windowMs } = {}) {
+    active = (_, __, id) => !withdrawn.has(id), append, select = [tick.op], uses, launchBlocks, windowMs } = {}) {
     const session = new AbortController();
     t.after(() => session.abort());
     const journal = standingJournal({ storage: db, user, keys, provider, active, signal: session.signal });
-    const test = setup(() => ({ selected: select, duration }), { user, keys, journal, launchBlocks, windowMs,
+    const test = setup(() => ({ selected: select, duration, uses }), { user, keys, journal, launchBlocks, windowMs,
       ...(append ? { append } : {}), now: () => at });
     return { ...test, close: () => session.abort() };
   }
@@ -459,3 +460,231 @@ test("oracle: failed revocation storage never reinstates local authority", async
   await h.open(input);
   assert.equal(h.prompts.length, 2);
 });
+
+test("a changed signed scope replaces its old limits in the grant diff and requires a new grant", async () => {
+  const h = setup(model => ({ selected: model.added }));
+  const scoped = { ...read, namespace: "team-*", path: "media/thumb*/**", maxUses: 2 };
+  const reader = { namespace: "team-one", path: "media/thumbs/a" };
+  h.host.publicGraph = { policy: "live", resolve() {}, scopeFor: () => reader };
+  const first = await signed(zones([scoped]));
+  assert.ok((await h.open(first)).ok);
+  assert.ok((await h.open(first)).ok);
+  assert.equal(h.prompts.length, 1);
+  assert.match(h.policy.list()[0].limits[read.ref], /team-\*.*media\/thumb\*.*2 uses/);
+  const next = await signed(zones([{ ...scoped, maxUses: 3 }]));
+  assert.ok((await h.open(next)).ok);
+  const changed = h.prompts.at(-1);
+  assert.equal(changed.reason, "changed");
+  assert.deepEqual(changed.added, [read.ref]);
+  assert.deepEqual(changed.removed, [read.ref]);
+  assert.deepEqual(changed.retained, []);
+  assert.match(changed.previousLimits[read.ref], /2 uses/);
+  assert.match(changed.limits[read.ref], /3 uses/);
+  assert.equal(JSON.parse(h.journal.at(-1).record).declared.bounds[read.ref].maxUses, 3);
+  reader.path = "other/file";
+  const denied = setup(() => assert.fail("off-path permission offered"));
+  denied.host.publicGraph = h.host.publicGraph;
+  assert.equal((await denied.open(next)).grant, "no-grant");
+  assert.deepEqual(denied.runs, [[]]);
+});
+
+test("the isolated worker charges each clock delivery against its signed launch bound", async () => {
+  const bytes = buildSyntheticRocWasmBytes({}, { wants: JSON.stringify({ subscribe: ["time.tick:50"] }) });
+  const h = setup(model => ({ selected: model.added }));
+  const action = { op: "tick", interval: 50, now: 100 };
+  const item = await signed(zones([{ ...tick, maxUses: 1 }]), {}, bytes);
+  assert.ok((await h.open({ ...item, actions: [action] })).ok);
+  const failed = await h.open({ ...item, actions: [action, action] });
+  assert.equal(failed.reason, "capability");
+  assert.equal(failed.results, undefined);
+  assert.equal(h.policy.list()[0].uses, 1);
+});
+
+test("the final reply cannot deliver or cache bytes after an exact launch grant is revoked", async () => {
+  for (const scope of [tick, read, { ...read, namespace: "album", path: "shared/**" }]) {
+    const { host } = setup(() => assert.fail());
+    const make = host.createWorker;
+    let replied = false, cached = false;
+    host.publicGraph = { policy: "live", resolve: () => ({ visibility: "public" }),
+      scopeFor: () => ({ namespace: "album", path: "shared/image" }) };
+    host.acceptRelease = () => { cached = true; return true; };
+    host.createWorker = () => {
+      const worker = make();
+      const send = worker.postMessage;
+      worker.postMessage = (...args) => {
+        const deliver = worker.onmessage;
+        worker.onmessage = event => {
+          deliver(event);
+          if (event.data.ok) {
+            replied = true;
+            host.grants.clear();
+          }
+        };
+        send(...args);
+      };
+      return worker;
+    };
+    const result = await runIsolated({ ...await signed(zones([scope])), actions: [{ op: "view" }] }, host);
+    assert.equal(replied, true);
+    assert.equal(cached, false);
+    assert.equal(result.reason, "capability");
+    assert.equal(result.results, undefined);
+  }
+});
+
+test("a narrowed use limit remains signed and effective after opening a new wallet session", async t => {
+  const bytes = buildSyntheticRocWasmBytes({}, { wants: JSON.stringify({ subscribe: ["time.tick:50"] }) });
+  const input = await signed(zones([{ ...tick, maxUses: 3 }]), {}, bytes);
+  const action = { op: "tick", interval: 50, now: 100 };
+  for (const uses of [{ [tick.op]: 4 }, { [tick.op]: 0 }, { [tick.op]: 0.5 }, { [read.ref]: 1 }, []]) {
+    const bad = setup(() => ({ selected: [tick.op], uses }));
+    await assert.rejects(bad.open(input), /outside-request/);
+    assert.deepEqual(bad.runs, []);
+  }
+  const d = device(t), first = d.open({ uses: { [tick.op]: 1 } });
+  assert.ok((await first.open({ ...input, actions: [action] })).ok);
+  const event = JSON.parse(first.journal[0].record);
+  assert.equal(event.decision, "narrow");
+  assert.deepEqual(event.limited, { [tick.op]: 1 });
+  assert.equal(event.declared.bounds[tick.op].maxUses, 3);
+  first.close();
+  const second = d.open();
+  assert.ok((await second.open({ ...input, actions: [action] })).ok);
+  assert.match(second.policy.list()[0].limits[tick.op], /At most 1 use per run/);
+  const blocked = await second.open({ ...input, actions: [action, action] });
+  assert.equal(blocked.reason, "capability");
+  assert.deepEqual(second.prompts, []);
+});
+
+test("a newly opened wallet reviews and revokes a saved scope without relaunching the app", async t => {
+  const d = device(t), first = d.open({ uses: { "time.tick": 2 } });
+  const input = await signed(zones([{ op: "time.tick", maxUses: 5 }]));
+  assert.ok((await first.open(input)).ok);
+  const [active] = first.policy.list();
+  assert.deepEqual((await first.policy.saved()).grants, []);
+  d.advance(2000);
+  const next = d.open();
+  const original = d.row();
+  const { grants, next: cursor } = await next.policy.saved();
+  assert.equal(cursor, null);
+  assert.deepEqual(grants, [{ ...active, expiresInMs: active.expiresInMs - 2000 }]);
+  assert.deepEqual(next.policy.list(), []);
+  assert.deepEqual(next.prompts, []);
+  assert.deepEqual(next.runs, []);
+  assert.deepEqual(d.row(), original);
+  assert.equal(await next.policy.revokeSaved("peer", "checklist", active.id), true);
+  assert.deepEqual(first.policy.list(), []);
+  assert.deepEqual((await next.policy.saved()).grants, []);
+  assert.equal(await next.policy.revokeSaved("peer", "checklist", active.id), false);
+  const [receipt] = next.journal;
+  assert.ok(await verifyDecision(wallet.publicKey, receipt));
+  assert.equal(JSON.parse(receipt.record).previous, active.id);
+  assert.equal(JSON.parse(receipt.record).decision, "revoke");
+  const head = JSON.parse(d.row().proof);
+  assert.ok(await verifyDecision(wallet.publicKey, { record: head.record, signature: Buffer.from(head.signature, "hex") }));
+  assert.equal(JSON.parse(head.record).status, "withdrawn");
+  const later = d.open();
+  assert.ok((await later.open(input)).ok);
+  assert.equal(later.prompts[0].reason, "withdrawn");
+});
+
+test("wallet review keeps account and provider boundaries and cannot remove a replacement", async t => {
+  const d = device(t), first = d.open(), reader = d.open();
+  await first.open(await signed());
+  const [prior] = (await reader.policy.saved()).grants;
+  first.close();
+  for (const foreign of [d.open({ provider: "elsewhere" }), d.open({ user: "u2" })]) {
+    assert.deepEqual((await foreign.policy.saved()).grants, []);
+    assert.equal(await foreign.policy.revokeSaved("peer", "checklist", prior.id), false);
+  }
+  d.advance(1000);
+  const changed = d.open({ select: [read.ref] });
+  await changed.open(await signed(zones([read])));
+  assert.equal(await reader.policy.revokeSaved("peer", "checklist", prior.id), false);
+  const [replacement] = (await reader.policy.saved()).grants;
+  assert.deepEqual(replacement.selected, [read.ref]);
+  assert.notEqual(prior.id, replacement.id);
+  assert.deepEqual(reader.journal, []);
+  d.withdrawn.add(replacement.id);
+  assert.deepEqual((await reader.policy.saved()).grants, []);
+  d.withdrawn.clear();
+  d.advance(DEFAULT_WINDOW_MS);
+  assert.deepEqual((await reader.policy.saved()).grants, []);
+  reader.close();
+  await assert.rejects(reader.policy.saved(), /standing-unavailable/);
+});
+
+test("review scans bounded pages and refuses a foreign cursor or damaged approval", async t => {
+  const d = device(t), first = d.open(), reader = d.open();
+  for (let i = 0; i < 9; ++i) assert.ok((await first.open(await signed(zones(), { app: "app-" + i }))).ok);
+  first.close();
+  const page = await reader.policy.saved();
+  assert.equal(page.grants.length, 8);
+  assert.ok(page.next);
+  assert.equal(JSON.stringify(page.next), "{}");
+  await assert.rejects(d.open().policy.saved(page.next), /standing-unavailable/);
+  const last = await reader.policy.saved(page.next);
+  assert.deepEqual(last.grants.map(item => item.app), ["app-8"]);
+  assert.equal(last.next, null);
+  d.db.sql.exec("UPDATE wallet_launch_heads SET revision=revision+1,proof='{}' WHERE app='app-1'");
+  await assert.rejects(reader.policy.saved(), /standing-unavailable/);
+  await assert.rejects(reader.policy.revokeSaved("peer", "app-1", page.grants[1].id), /standing-unavailable/);
+  assert.deepEqual(reader.runs, []);
+});
+
+// Browser-facing view only. The private journal and cursor stay in Node.
+test("a fresh wallet page can withdraw a signed grant without running its app",
+  { skip: !process.env.CHROME_BIN, timeout: 60000 }, async t => {
+    const { chromium } = await import("playwright-core");
+    const { build } = await import("esbuild");
+    const script = (await build({ entryPoints: ["player/isolation/grant-view.mjs"],
+      bundle: true, format: "esm", write: false })).outputFiles[0].contents;
+    const d = device(t), first = d.open(), current = d.open();
+    for (let i = 0; i < 9; ++i)
+      assert.ok((await first.open(await signed(zones(), { app: "store-" + i }))).ok);
+    first.close();
+    const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN });
+    t.after(() => browser.close());
+    const page = await browser.newPage({ viewport: { width: 390, height: 820 }, hasTouch: true });
+    await page.route("**/*", route => {
+      const url = route.request().url();
+      if (url === "https://wallet.test/") return route.fulfill({ contentType: "text/html",
+        body: '<!doctype html><meta name="viewport" content="width=device-width"><main></main>' });
+      if (url === "https://wallet.test/grants.mjs")
+        return route.fulfill({ contentType: "text/javascript", body: Buffer.from(script) });
+      return route.abort();
+    });
+    let cursor;
+    await page.exposeFunction("reviewPage", async more => {
+      const result = await current.policy.saved(more ? cursor : null);
+      cursor = result.next;
+      return { grants: result.grants, next: !!cursor };
+    });
+    await page.exposeFunction("withdrawGrant", current.policy.revokeSaved);
+    await page.goto("https://wallet.test/");
+    await page.evaluate(async () => {
+      const { showLaunchGrants } = await import("./grants.mjs");
+      const region = document.querySelector("main");
+      const controller = window.walletSession = new AbortController();
+      const policy = { list: () => [], subscribe() {}, saved: window.reviewPage, revokeSaved: window.withdrawGrant };
+      showLaunchGrants(region, policy, controller.signal);
+    });
+    const more = page.getByRole("button", { name: "Next saved permissions" });
+    await more.waitFor();
+    assert.equal(await page.locator("article").count(), 8);
+    await more.tap();
+    const button = page.getByRole("button", { name: "Revoke access for store-8 by peer" });
+    await button.waitFor();
+    assert.equal(await page.locator("article").count(), 1);
+    assert.match(await page.locator("article").innerText(), /Receive clock ticks/);
+    await button.evaluate(element => element.click());
+    assert.equal(current.journal.length, 0);
+    await button.tap();
+    await page.getByText("Grant revoked.", { exact: true }).waitFor();
+    const event = JSON.parse(current.journal[0].record);
+    assert.equal(event.app, "store-8");
+    assert.equal(event.decision, "revoke");
+    assert.deepEqual(current.runs, []);
+    await page.evaluate(() => window.walletSession.abort());
+    assert.equal(await page.locator("main").innerText(), "");
+  });

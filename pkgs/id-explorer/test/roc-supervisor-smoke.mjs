@@ -66,6 +66,11 @@ function makeService({ app, publisher, builder }, cache) {
   const inScope = request => request.app === app && request.publisher === publisher && request.scope === scope;
   return {
     app, publisher, scope, sourceRoot: "checklist",
+    // Declarations must survive compilation, the archive and named lookup.
+    // No grant is supplied to the offline demo or the connected probe.
+    priv: { askedFor: [{ op: "time.tick", maxUses: 1 }],
+      canAskFor: [{ op: "graph.get", ref: digest(new TextEncoder().encode("public fixture")),
+        namespace: "examples", path: "checklist/**", maxUses: 2 }], noAdditional: false },
     host, platform, worldModules, admissionKey: admission.privateKey,
     ...pins, builder,
     budget: { timeMs: 60000, memoryBytes: 8 * 2 ** 30, work: 50000, outputBytes: 8 << 20 },
@@ -86,6 +91,9 @@ async function compileAndReplay() {
   const built = await admitRocBuild(source, service, proof);
   const hit = await admitRocBuild(source, service);
   assert.equal(hit.build, built.build);
+  assert.deepEqual(JSON.parse(proof.record).recipe.priv, service.priv);
+  assert.deepEqual(JSON.parse(built.record).priv, service.priv);
+  assert.deepEqual(JSON.parse(hit.record).priv, service.priv);
   assert.deepEqual(hit.bytes, proof.bytes);
   assert.equal(cache.size, 1);
   const { demo, manifest } = await publication.verify({ source, hit, proof, archive: cache.values().next().value,

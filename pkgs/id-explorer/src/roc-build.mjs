@@ -1,6 +1,7 @@
 // Internal #32439 boundary. This module has no compiler, process launcher,
 // network fallback or public route. Only the trusted host supplies service.
 // A signed isolated build can enter #32438. It cannot grant guest effects.
+import { privileges } from "../player/isolation/scopes.mjs";
 import { descriptor, digest, MAX_PACK, pack, unpack } from "../graph/pack.mjs";
 import { digest as sha256 } from "./run-evidence.mjs";
 
@@ -41,6 +42,10 @@ export async function prepareRocBuild(source, service) {
   requireBuild(typeof sourceRoot === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(sourceRoot), "roc-entry");
   const entry = "apps/" + sourceRoot + "/web/main.roc";
   const budget = limits(service.budget);
+  // Snapshot the trusted publisher declaration before any asynchronous
+  // lookup. A change requires a fresh builder signature and cache key.
+  const priv = service.priv === undefined ? undefined : privileges(service.priv);
+  requireBuild(!priv || JSON.stringify(priv).length <= 32768, "privileges");
   const pending = new Set([source, platform, host]);
   const objects = new Map(), blobs = new Map(), paths = new Set(), libraries = new Set();
   const inputs = [];
@@ -105,6 +110,7 @@ export async function prepareRocBuild(source, service) {
   const recipe = {
     schema: "id.roc.recipe/v1", app, publisher, scope, source, inputs, platform, host, abi, compiler,
     ...(sourceRoot === app ? {} : { sourceRoot }),
+    ...(priv ? { priv } : {}),
     options: ["build", "--no-cache", "--jobs=1", entry, "--target=wasm32", "--wasm-memory=8454144",
       "--output=/scratch/result.wasm"],
     isolation: { isolate, builder, network: false, hostAccess: false, budget },
@@ -209,7 +215,7 @@ async function verifiedBuild(source, service, proof) {
   const record = JSON.stringify({
     schema: "id.roc.admission/v1", app, publisher, expires, abi, route: "service-roc", buildSha256,
     source: inputs.find(item => item.id === source).sha256, compiler, build: evidence.id.split(".").at(-1),
-    libraries, priv: { askedFor: [], canAskFor: [], noAdditional: true },
+    libraries, priv: plan.recipe.priv ?? { askedFor: [], canAskFor: [], noAdditional: true },
   });
   const signature = new Uint8Array(await crypto.subtle.sign("Ed25519", service.admissionKey, utf8.encode(record)));
   const packet = { bytes: wasm.bytes, record, signature, build: evidence.id, artifact: wasm.id };

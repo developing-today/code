@@ -124,7 +124,7 @@ Declared in `app.toml` (`id = "pinball-table"`, `name = "Pinball Table"`, `versi
 - **Supported platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`
 - **Surface & bundle**: `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/pinball-table-web.wasm"`
 - **Purity & permissions**: `purity = "impure"`, `permissions = ["time.tick"]` (`game/Game.roc` exports the 8-field `program` record `{ init, update, view, layout, records, wants, snapshot, restore }` and emits `{"v":1,"subscribe":["time.tick:50"],"requests":[]}` while `m.phase == "play"` and `{}` otherwise)
-- **Living specifications**: conforms to the [`roc-world` ABI](../../examples/roc-world/ABI.md) and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md) (`time.tick:50` subscription matching `purity = "impure"` and `permissions = ["time.tick"]`)
+- **Living specifications**: conforms to the [`roc-world` ABI](../../examples/roc-world/ABI.md) (16 `plaza_*` exports + linear `memory`), [`roc-web-wasm` ABI](../../examples/roc-web-wasm/ABI.md) (14 `web_*` exports + linear `memory`), [`roc-stdio` host](../../examples/roc-stdio/README.md), and [`roc-world` Capability Protocol](../../examples/roc-world/ABI.md#capability-protocol) (`game/Game.roc:810-811` `time.tick:50` subscription matching `purity = "impure"` and `permissions = ["time.tick"]`)
 - **Build scripts & tests**: `program/build.sh`, `web/build.sh`, `stdio/build.sh`, and 34 inline `expect` checks in `game/Game.roc`
 
 ## Tests
