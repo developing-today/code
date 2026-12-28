@@ -608,9 +608,22 @@ job_params = |level, set_no, seed| {
     { ..base, watts: base.watts + w_steps * 500, rate: base.rate + r_steps * 1000 }
 }
 
+job_baseline_prompts : List(Str)
+job_baseline_prompts = [
+    "",
+    "Job 1: 100 W, 10 h/day, 1 day, 10 cents/kWh. Cost in cents?",
+    "Job 2: 500 W, 2 h/day, 7 days, 20 cents/kWh. Cost in cents?",
+    "Job 3: 1500 W, 4 h/day, 28 days, 16.5 cents/kWh. Cost in cents?",
+    "Job 4: 100 W, 24 h/day, 30 days, 20 cents/kWh. Cost in cents?",
+    "Job 5: 750 W, 8 h/day, 30 days, 16.5 cents/kWh. Cost in cents?",
+    "Job 6: 60 W, 5 h/day, 365 days, 15 cents/kWh. Cost in cents?",
+    "Job 7: 2000 W, 3 h/day, 14 days, 25 cents/kWh. Cost in cents?",
+    "Job 8: 1200 W, 6.5 h/day, 31 days, 18.5 cents/kWh. Cost in cents?",
+]
+
 job_prompt : U64, U64, U64 -> Str
 job_prompt = |level, set_no, seed| if set_no == 0 and seed % 7 == 0 {
-    if level == 1 { "Job 1: 100 W, 10 h/day, 1 day, 10 cents/kWh. Cost in cents?" } else if level == 2 { "Job 2: 500 W, 2 h/day, 7 days, 20 cents/kWh. Cost in cents?" } else if level == 3 { "Job 3: 1500 W, 4 h/day, 28 days, 16.5 cents/kWh. Cost in cents?" } else if level == 4 { "Job 4: 100 W, 24 h/day, 30 days, 20 cents/kWh. Cost in cents?" } else if level == 5 { "Job 5: 750 W, 8 h/day, 30 days, 16.5 cents/kWh. Cost in cents?" } else if level == 6 { "Job 6: 60 W, 5 h/day, 365 days, 15 cents/kWh. Cost in cents?" } else if level == 7 { "Job 7: 2000 W, 3 h/day, 14 days, 25 cents/kWh. Cost in cents?" } else if level == 8 { "Job 8: 1200 W, 6.5 h/day, 31 days, 18.5 cents/kWh. Cost in cents?" } else { "" }
+    List.get(job_baseline_prompts, level) ?? ""
 } else {
     p = job_params(level, set_no, seed)
     set_part = if set_no == 0 { "" } else { " (set ${(set_no + 1).to_str()})" }
@@ -1100,31 +1113,48 @@ game_valid = |words, numbers| {
 
 with_game : Model, List(Str), List(U64) -> Model
 with_game = |m, words, numbers| {
+    level = game_number(numbers, 1)
+    score = game_number(numbers, 2)
+    lives = game_number(numbers, 3)
+    tries = game_number(numbers, 4)
+    pick = game_number(numbers, 5)
+    hints = game_number(numbers, 6)
+    streak = game_number(numbers, 7)
+    status = game_number(numbers, 8)
+    old_level = game_number(numbers, 9)
+    old_score = game_number(numbers, 10)
+    old_lives = game_number(numbers, 11)
+    old_tries = game_number(numbers, 12)
+    old_pick = game_number(numbers, 13)
+    old_hints = game_number(numbers, 14)
+    old_streak = game_number(numbers, 15)
+    old_status = game_number(numbers, 16)
+    flag = game_number(numbers, 17)
     set_no = if List.len(words) >= 20 { game_number(numbers, 18) } else { 0 }
     banked = if List.len(words) >= 20 { game_number(numbers, 19) } else { 0 }
     seed = if List.len(words) == 21 { game_number(numbers, 20) } else { 0 }
-    prev_ok = game_number(numbers, 17) == 1
-        and game_number(numbers, 8) == 1
-        and game_number(numbers, 13) != game_number(numbers, 5)
-        and game_number(numbers, 16) == 1
+    prev_ok = flag == 1
+        and status == 1
+        and old_pick != pick
+        and old_status == 1
         and List.all([1, 2, 3, 4, 6, 7], |index| game_number(numbers, index + 8) == game_number(numbers, index))
     restored = { ..m,
-        game_level: game_number(numbers, 1),
-        game_score: game_number(numbers, 2),
-        game_lives: game_number(numbers, 3),
-        game_tries: game_number(numbers, 4),
-        game_pick: game_number(numbers, 5),
-        game_hints: game_number(numbers, 6),
-        game_streak: game_number(numbers, 7),
-        game_status: game_number(numbers, 8),
-        prev_level: game_number(numbers, 9),
-        prev_score: game_number(numbers, 10),
-        prev_lives: game_number(numbers, 11),
-        prev_tries: game_number(numbers, 12),
-        prev_pick: game_number(numbers, 13),
-        prev_hints: game_number(numbers, 14),
-        prev_streak: game_number(numbers, 15),
-        prev_status: game_number(numbers, 16),
+        game_level: level,
+        game_score: score,
+        game_lives: lives,
+        game_tries: tries,
+        game_pick: pick,
+        game_hints: hints,
+        game_streak: streak,
+        game_status: status,
+        prev_level: old_level,
+        prev_score: old_score,
+        prev_lives: old_lives,
+        prev_tries: old_tries,
+        prev_pick: old_pick,
+        prev_hints: old_hints,
+        prev_streak: old_streak,
+        prev_status: old_status,
         has_prev: prev_ok,
         game_set: set_no,
         game_banked: banked,
