@@ -240,7 +240,7 @@ proptest! {
         prop_assert_eq!(frame.sender, initiator_id);
         prop_assert_eq!(meta.profile, profile);
         prop_assert_eq!(meta.sync_state, ss);
-        prop_assert_eq!(decoded, msg);
+        prop_assert_eq!(decoded.clone(), msg);
 
         let (std_init, std_resp) =
             negotiate_pair(WireProfile::Standard, initiator_id, responder_id, nonce16);
