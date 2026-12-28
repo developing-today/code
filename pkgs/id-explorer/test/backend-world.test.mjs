@@ -71,12 +71,14 @@ test("workerd: interruption charges the turn, preserves the checkpoint and permi
     assert.equal(await turn("call", request(1), 0, { fault }), "refused");
     assert.equal((await inspect()).checkpoint, initial.checkpoint);
   }
-  assert.equal((await send("report")).backends[0].used.fuel, 24);
+  // Crash and overspend retain the full reservation. The revoked call
+  // finished in three measured units before its state commit was refused.
+  assert.equal((await send("report")).backends[0].used.fuel, 8 + 3 + 8);
   await send("demand", ["b1", cost(75)]);
   // The other backend is the largest excess, so this turn is allowed.
   assert.equal((await turn("call", request(1))).status, "call");
   await send("demand", ["b1", cost(0, 0, 0, 0)]);
-  assert.equal((await send("reserve", ["a2", 1, cost(55)])).ok, true);
+  assert.equal((await send("reserve", ["a2", 1, cost(60)])).ok, true);
   const before = await inspect();
   assert.equal((await turn("call", request(2))).reason, "hard");
   await restart();
