@@ -123,7 +123,7 @@ proptest! {
             base_seq,
             head_seq,
             is_snapshot,
-            SyncState::Clean,
+            SyncState::Live,
             cadence,
             entity_count,
             payload.clone(),
@@ -131,7 +131,7 @@ proptest! {
             prop_assert!(false, "RichReplicaEnvelope::new failed on valid inputs");
             return Ok(());
         };
-        prop_assert_eq!(env.sync_state_enum(), Some(SyncState::Clean));
+        prop_assert_eq!(env.sync_state_enum(), Some(SyncState::Live));
         prop_assert_eq!(env.payload_blake3, *blake3::hash(&payload).as_bytes());
 
         let session = negotiate_session(WireProfile::Rich)?;
@@ -143,8 +143,8 @@ proptest! {
             1,
             1,
             1_000,
-            QosTier::Reliable,
-            SyncState::Clean,
+            QosTier::StateReliable,
+            SyncState::Live,
             None,
             &msg,
         ) else {
@@ -171,7 +171,7 @@ proptest! {
                 base_seq,
                 base_seq - 1,
                 false,
-                SyncState::Clean,
+                SyncState::Live,
                 cadence,
                 entity_count,
                 payload,
@@ -206,8 +206,8 @@ proptest! {
             2,
             1,
             2_000,
-            QosTier::BestEffort,
-            SyncState::Clean,
+            QosTier::PresenceBestEffort,
+            SyncState::Live,
             None,
             &msg,
         ) else {
@@ -265,8 +265,8 @@ proptest! {
             3,
             1,
             3_000,
-            QosTier::Reliable,
-            SyncState::Clean,
+            QosTier::StateReliable,
+            SyncState::Live,
             None,
             &msg,
         ) else {
@@ -311,8 +311,8 @@ proptest! {
             4,
             1,
             4_000,
-            QosTier::BestEffort,
-            SyncState::Clean,
+            QosTier::PresenceBestEffort,
+            SyncState::Live,
             None,
             &msg,
         );
