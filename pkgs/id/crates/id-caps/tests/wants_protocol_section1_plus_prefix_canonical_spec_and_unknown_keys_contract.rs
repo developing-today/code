@@ -34,7 +34,10 @@ fn leading_plus_and_zeros_deduplicate_and_canonicalize_tick_and_loc_watch() -> T
     assert!(parsed.subscribe.contains(&watch));
     assert_eq!(tick.spec(), "time.tick:500");
     assert_eq!(tick.cap(), "time.tick");
-    assert_eq!(watch.spec(), format!("loc.watch:{MIN_LOC_WATCH_INTERVAL_MS}"));
+    assert_eq!(
+        watch.spec(),
+        format!("loc.watch:{MIN_LOC_WATCH_INTERVAL_MS}")
+    );
     assert_eq!(watch.cap(), "loc.watch");
     Ok(())
 }

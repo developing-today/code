@@ -189,7 +189,10 @@ fn rising_flat_and_falling_trends_classify_horizons_and_reasons() {
     assert_eq!(m.level, CapacityLevel::Warn);
     assert_eq!(m.samples_used, 3);
     assert!(matches!(m.trend, Some(Trend::Rising { per_day }) if per_day >= 99));
-    assert!(m.eta_secs.is_some_and(|eta| eta <= thresholds.warn_horizon_secs));
+    assert!(
+        m.eta_secs
+            .is_some_and(|eta| eta <= thresholds.warn_horizon_secs)
+    );
     assert!(m.reasons.contains(&LevelReason::UsedAboveWarn));
     assert!(m.reasons.contains(&LevelReason::EtaWithinWarnHorizon));
 

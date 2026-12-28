@@ -1,9 +1,7 @@
 #![allow(missing_docs)]
 
 use anyhow::{Context, Result};
-use id_android_remote::form::{
-    FormStatus, FormTracker, form_result_frame, presented_form,
-};
+use id_android_remote::form::{FormStatus, FormTracker, form_result_frame, presented_form};
 use serde_json::{Map, Value, json};
 
 const TOKEN_1: &str = "11111111111111111111111111111111";
@@ -210,7 +208,9 @@ fn form_tracker_reissue_accept_and_ignore_rules() -> Result<()> {
         reason: None,
         presentation_token: None,
     });
-    let initial = tracker.active(Some(&view1)).context("initial active form")?;
+    let initial = tracker
+        .active(Some(&view1))
+        .context("initial active form")?;
     assert!(!initial.pending);
 
     // Malformed answered frame is ignored.
@@ -235,7 +235,12 @@ fn form_tracker_reissue_accept_and_ignore_rules() -> Result<()> {
         reason: None,
         presentation_token: None,
     });
-    assert!(tracker.active(Some(&view1)).context("still pending")?.pending);
+    assert!(
+        tracker
+            .active(Some(&view1))
+            .context("still pending")?
+            .pending
+    );
 
     // Rejection with fresh token reissues under TOKEN_2.
     tracker.settle(&FormStatus {
@@ -252,7 +257,12 @@ fn form_tracker_reissue_accept_and_ignore_rules() -> Result<()> {
     let second = form_result_frame(&reissued.form, "dismiss", Map::new())?;
     assert_eq!(second["presentation_token"], TOKEN_2);
     tracker.answered(&second, Some(&view1));
-    assert!(tracker.active(Some(&view1)).context("pending second")?.pending);
+    assert!(
+        tracker
+            .active(Some(&view1))
+            .context("pending second")?
+            .pending
+    );
 
     tracker.settle(&FormStatus {
         form_id: "checkin".to_owned(),

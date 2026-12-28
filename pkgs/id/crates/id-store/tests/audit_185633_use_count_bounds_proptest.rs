@@ -6,9 +6,7 @@
 //! across `set_policy` transitions, host-local divergence isolation, and
 //! predicate bijections.
 
-use id_store::use_count_bounds::{
-    CapabilityGrant, HostUseEnforcer, LocalUsePolicy, UseDecision,
-};
+use id_store::use_count_bounds::{CapabilityGrant, HostUseEnforcer, LocalUsePolicy, UseDecision};
 use proptest::prelude::*;
 
 fn policy_strategy() -> impl Strategy<Value = LocalUsePolicy> {

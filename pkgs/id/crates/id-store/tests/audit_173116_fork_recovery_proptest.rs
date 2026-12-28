@@ -27,10 +27,8 @@ fn arb_fork_proof() -> impl Strategy<Value = ForkProof> {
 }
 
 fn arb_removal() -> impl Strategy<Value = ManagerRemoval> {
-    (arb_id(), "[a-zA-Z0-9 _.-]{1,40}").prop_map(|(issued_by, reason)| ManagerRemoval {
-        issued_by,
-        reason,
-    })
+    (arb_id(), "[a-zA-Z0-9 _.-]{1,40}")
+        .prop_map(|(issued_by, reason)| ManagerRemoval { issued_by, reason })
 }
 
 proptest! {

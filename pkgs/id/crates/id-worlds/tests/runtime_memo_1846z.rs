@@ -131,10 +131,16 @@ fn memo_slot_enforces_scope_size_and_fuel_ceiling() {
     );
     assert!(slot.is_empty());
 
-    assert_eq!(slot.store_execution(in_scope, "run", 250, b"cached"), Ok(()));
+    assert_eq!(
+        slot.store_execution(in_scope, "run", 250, b"cached"),
+        Ok(())
+    );
     assert!(!slot.is_empty());
     assert_eq!(slot.retained_bytes(), 6);
-    assert_eq!(slot.lookup(in_scope, "run", 250), Ok(Some(b"cached".as_slice())));
+    assert_eq!(
+        slot.lookup(in_scope, "run", 250),
+        Ok(Some(b"cached".as_slice()))
+    );
     assert_eq!(slot.lookup(other_call, "run", 250), Ok(None));
     assert_eq!(
         slot.lookup(in_scope, "run", 249),
@@ -146,7 +152,10 @@ fn memo_slot_enforces_scope_size_and_fuel_ceiling() {
         slot.store_execution(other_call, "run", 10, &[1u8; 20]),
         Err(RuntimeMemoSlotError::ResultTooLarge)
     );
-    assert_eq!(slot.lookup(in_scope, "run", 250), Ok(Some(b"cached".as_slice())));
+    assert_eq!(
+        slot.lookup(in_scope, "run", 250),
+        Ok(Some(b"cached".as_slice()))
+    );
 
     slot.clear();
     assert!(slot.is_empty());

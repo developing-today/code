@@ -85,7 +85,10 @@ fn spec_table_namespace_binding_validation_and_payload_roundtrip() {
     )
     .unwrap();
     let follow_bytes = follow.payload_bytes().unwrap();
-    assert_eq!(NamespaceBinding::from_payload(&follow_bytes).unwrap(), follow);
+    assert_eq!(
+        NamespaceBinding::from_payload(&follow_bytes).unwrap(),
+        follow
+    );
 
     let pinned = NamespaceBinding::new(
         graph_id(),
@@ -99,7 +102,10 @@ fn spec_table_namespace_binding_validation_and_payload_roundtrip() {
     )
     .unwrap();
     let pinned_bytes = pinned.payload_bytes().unwrap();
-    assert_eq!(NamespaceBinding::from_payload(&pinned_bytes).unwrap(), pinned);
+    assert_eq!(
+        NamespaceBinding::from_payload(&pinned_bytes).unwrap(),
+        pinned
+    );
 
     let invalid_cases = [
         (

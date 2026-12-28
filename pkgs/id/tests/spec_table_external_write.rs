@@ -9,7 +9,7 @@
 use std::collections::BTreeMap;
 
 use id_core::graph::external_write::{
-    AdmitOutcome, AdmissionLedger, FieldSpec, FieldType, MAX_NAME_BYTES, MAX_SCHEMA_FIELDS,
+    AdmissionLedger, AdmitOutcome, FieldSpec, FieldType, MAX_NAME_BYTES, MAX_SCHEMA_FIELDS,
     RegisterError, SchemaDef, SchemaRegistry, Submission, ValidateError, Value,
 };
 

@@ -5,9 +5,7 @@
 //! `AlreadyRecorded`, `StatusNeedsResponse`), deadline timeout enforcement, policy-exclusion
 //! completeness rules, `finish_at_limit()` semantics, and `FanoutAnswer` JSON round-trips.
 
-use id_sync::fanout_answer::{
-    Completeness, FanoutAnswer, FanoutCollector, FanoutError, HopStatus,
-};
+use id_sync::fanout_answer::{Completeness, FanoutAnswer, FanoutCollector, FanoutError, HopStatus};
 use proptest::prelude::*;
 use serde_json::Value;
 
@@ -203,7 +201,10 @@ fn fanout_collector_error_paths_and_finish_at_limit() {
     );
 
     // Policy exclusion on p1, answer on p2, leave p3 unasked -> finish_at_limit is Complete.
-    assert_eq!(collector.record_status("p1", HopStatus::Ineligible, 20), Ok(()));
+    assert_eq!(
+        collector.record_status("p1", HopStatus::Ineligible, 20),
+        Ok(())
+    );
     assert_eq!(
         collector.record_answer("p2", vec![2], "sig-p2".to_owned(), None, 30),
         Ok(())
