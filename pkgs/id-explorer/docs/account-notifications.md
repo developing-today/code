@@ -71,8 +71,32 @@ route or production credentials are needed.
   activity, account review or retained delivery requires a host that
   independently checks current access to the referenced record.
 - A reviewer must explicitly reveal restricted contact, choose a decision
-  and supply a reason. Sending a private owner notice is a separate
-  signed action. No transport outside the local fixture is exercised.
+  and supply a reason. Operators can sign an immediate delivery or sign
+  one bounded delay backed by current evidence of ongoing fraud.
+  No transport outside the local fixture is exercised.
+
+## Private takedown notices
+
+The signed grant or suspension authorizes exactly one account notification
+for its affected owner. An operator send deposits the card immediately.
+If it is still due when the owner opens the shared inbox, that authenticated
+read deposits it and records delivery in the same catalog transaction.
+This also recovers a missed operator send or a prior catalog's delivered
+notice without forging a second operator signature. The delivery receipt
+is separate from any read mark. The signed decision or signed delay remains
+the predecessor for counter-notice commands.
+
+A current signed fraud delay blocks that automatic delivery. Expiry,
+loss of its evidence or a superseding decision makes it due again.
+There is no timer, mail transport or external push. An absent owner may
+still have an outstanding delivery in the operator outbox.
+
+Both ID and PM recheck the affected owner or group representative and the
+current case classification on each read. Opening the card resolves the
+exact decision again, even if it has moved off the first page. Screening,
+extensions, lift decisions and outcomes surface separately without exposing
+the report, evidence, private reasons or accuser to the owner. A counter or
+appeal keeps the current restriction until a signed ruling changes it.
 
 This covers the notifications and takedown slice of #32553. The harness
 uses synthetic account review and retained-delivery references. Real host

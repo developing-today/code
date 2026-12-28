@@ -69,7 +69,7 @@ const assertFits = async page => assert.equal(await page.evaluate(() =>
   document.documentElement.scrollWidth <= innerWidth &&
   [...document.querySelectorAll("button")].every(button => !button.offsetHeight || button.offsetHeight >= 44)), true);
 
-test("Chromium and workerd: private filing, shared review, follows and revocation", { timeout: 90000 }, async t => {
+test("Chromium and workerd: private filing, shared review, follows and revocation", { timeout: 150000 }, async t => {
   const { a, b, operator, send, form, login, signInFrom, people } = await fixture(t);
   const { outputFiles } = await build({
     stdin: { resolveDir: fileURLToPath(new URL("../", import.meta.url)), contents: app },
@@ -89,15 +89,21 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     "contact", "moderate", "decide", "review", "reviews", "administration", "logReview"]);
   const example = "Example Creator", address = "One Example Street";
   const statement = "My original work <img src=x>";
-  async function surface(user, app, path, mobile = false, beforeRead = async () => {}, activity = null) {
+  async function surface(user, app, path, mobile = false, beforeRead = async () => {}, activity = null, kit = null) {
     const page = await browser.newPage({ hasTouch: mobile, serviceWorkers: "block",
       viewport: mobile ? { width: 390, height: 844 } : { width: 1280, height: 900 } });
     page.setDefaultTimeout(8000);
+    // The isolated workerd and browser advance together past the evidence
+    // window. Each new window uses another real device sign-in.
+    if (kit?.offset) await page.addInitScript(offset => {
+      const wall = Date.now;
+      Date.now = () => wall() + offset;
+    }, kit.offset);
     page.on("pageerror", error => errors.push(error.message));
     const principal = { actor: user.actor, era: user.era, namespace: user.id };
     await page.exposeFunction("hostConfig", () => ({ principal, circles: !!activity,
       topics: activity?.topics ?? (user === a ? topics : []),
-      administration: user === operator }));
+      administration: user === (kit?.operator ?? operator) }));
     await page.exposeFunction("signPolicy", event => signOverridePolicy(user.keys.privateKey, event));
     await page.exposeFunction("signEvent", event => {
       assert.equal(event.actor, user.actor);
@@ -106,7 +112,7 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     });
     await page.exposeFunction("sendForm", (url, packet) => {
       assert.equal(url, path);
-      return form(user, path, packet);
+      return (kit?.form ?? form)(user, path, packet);
     });
     await page.exposeFunction("resolveClaim", (actor, claim) => {
       assert.equal(actor, user.actor);
@@ -116,7 +122,7 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     await page.exposeFunction("catalog", async (op, data) => {
       assert.ok(reviewOps.has(op));
       await beforeRead(op);
-      return (activity?.send ?? send)(user, op, data);
+      return (kit?.send ?? activity?.send ?? send)(user, op, data);
     });
     await page.exposeFunction("openRecord", item => activity ? activity.open(item) : opened.push(item));
     const site = "https://" + app + ".test";
@@ -710,8 +716,6 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     assert.ok(decision);
     const pm = await surface(operator, "pm", "/account");
     const id = await surface(operator, "id", "/account", true);
-    const owner = await surface(a, "id", "/account", true);
-    assert.equal(await button(owner, "Notice outbox").count(), 0);
     const delayReason = "Protect an ongoing fraud review <img src=x>";
     await button(pm, "Notice outbox").click();
     await button(pm, "Review delivery").click();
@@ -743,6 +747,9 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     await button(id, "Review delivery").tap();
     await ready(id);
     await assertFits(id);
+    const owner = await surface(a, "id", "/account", true);
+    assert.equal(await button(owner, "Notice outbox").count(), 0);
+    assert.equal(await button(owner, "Open takedown notice").count(), 0);
     await button(owner, "Owner notices").tap();
     await ready(owner);
     assert.equal(await button(owner, "View notice").count(), 0);
@@ -894,6 +901,126 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     await ready(pm);
     assert.equal(await pm.getByRole("article").count(), 0);
     await Promise.all([pm.close(), id.close()]);
+  });
+  await t.test("a bystander report reaches the owner and one appeal restores the exact object", async t => {
+    const kit = await fixture(t);
+    const { a: reporter, send } = kit;
+    const view = (user, app, path = "/account") =>
+      surface(user, app, path, app === "id", undefined, null, kit);
+    const select = (scope, name) => scope.getByRole("combobox", { name, exact: true });
+    const inspect = () => send(kit.operator, "inspect", { target: object.id });
+    const advance = async () => {
+      kit.offset = (kit.offset ?? 0) + 15 * 86400000;
+      await send(kit.operator, "clock", kit.offset);
+      kit.operator = await kit.login(kit.operator.keys);
+      kit.b = await kit.login(kit.b.keys);
+    };
+    await send(kit.operator, "owner", kit.b.actor);
+    const report = await view(reporter, "id", "/takedown");
+    await field(report, "type").selectOption("T4");
+    await field(report, "target").fill(object.id);
+    await field(report, "reason").fill("Private bystander report");
+    await button(report, "Review report").tap();
+    await button(report, "Sign and file").tap();
+    await status(report, "submitted");
+    await report.close();
+    const initial = await inspect();
+    assert.equal(initial.takedowns[0].state, "annotated");
+    assert.equal(initial.eligible, true);
+    assert.deepEqual((await send(null, "log")).cases, []);
+    const original = await send(kit.operator, "bytes");
+    assert.equal(original.packed, 4);
+
+    const pm = await view(kit.operator, "pm");
+    await button(pm, "Review report").click();
+    await ready(pm);
+    assert.equal(await pm.locator(".byline bdi").innerText(), reporter.actor);
+    await select(pm, "Decision").selectOption("grant");
+    await pm.getByLabel("Rationale").selectOption("abusive-content");
+    await pm.getByLabel("Private reason").fill("Private operator assessment");
+    await button(pm, "Sign decision").click();
+    await status(pm, "Decision recorded.");
+    await pm.close();
+    assert.equal((await inspect()).withheld, true);
+    const withheld = await send(kit.operator, "bytes");
+    assert.equal(withheld.packed, 1);
+    assert.equal(withheld.local.retracted, true);
+    assert.equal(withheld.local.publishable, false);
+    await kit.restart();
+    const owner = await view(kit.b, "id");
+    const [notice] = await send(kit.b, "notices");
+    const decision = notice.decision;
+    assert.equal(notice.grant, true);
+    await button(card(owner, "Takedown notice"), "Mark read").tap();
+    await status(owner, "Marked read.");
+    const other = await view(kit.b, "pm");
+    await button(card(other, "Takedown notice"), "Mark unread").waitFor();
+    await other.close();
+    await button(owner, "Open takedown notice").tap();
+    await ready(owner);
+    await owner.getByText("Grant · abusive-content · object").waitFor();
+    const detail = await owner.locator(".review-detail").innerText();
+    assert.ok(detail.includes(decision) && detail.includes(object.id));
+    for (const hidden of [reporter.actor, "Private operator assessment", "Private bystander report"])
+      assert.equal(detail.includes(hidden), false);
+    await owner.getByLabel("Counter evidence ID").fill(proof(12));
+    await button(owner, "Sign counter-notice").tap();
+    await status(owner, "Counter filed");
+    await assertFits(owner);
+    await owner.close();
+
+    async function review() {
+      const page = await view(kit.operator, "pm");
+      await button(page, "Counter review").click();
+      await button(page, "Review counter").click();
+      await ready(page);
+      return page;
+    }
+    for (const outcome of ["dismiss", "restore"]) {
+      const screen = await review();
+      await select(screen, "Counter screening").selectOption("accept");
+      await screen.getByLabel("Public screening rationale").fill("reviewed");
+      await button(screen, "Sign screening").click();
+      await status(screen, "Screening recorded.");
+      assert.equal(await button(screen, "Sign outcome").count(), 0);
+      await screen.close();
+      assert.equal((await inspect()).withheld, true);
+      assert.deepEqual(await send(kit.operator, "bytes"), withheld);
+      await advance();
+      const judge = await review();
+      await select(judge, "Counter outcome").selectOption(outcome);
+      await judge.getByLabel("Public outcome rationale").fill("reviewed");
+      await button(judge, "Sign outcome").click();
+      await status(judge, "Outcome recorded.");
+      await judge.close();
+      const recipient = await view(kit.b, "id");
+      await button(card(recipient, "Dispute outcome").first(), "Open takedown notice").tap();
+      await ready(recipient);
+      if (outcome === "dismiss") {
+        await recipient.getByText("Takedown upheld").waitFor();
+        assert.equal((await inspect()).withheld, true);
+        await recipient.getByLabel("New evidence ID").fill(proof(14));
+        await button(recipient, "Sign appeal").tap();
+        await status(recipient, "Appeal filed.");
+      } else {
+        await recipient.getByText("Restored · Final appeal decision").waitFor();
+        assert.equal(await button(recipient, "Sign appeal").count(), 0);
+        await assertFits(recipient);
+      }
+      await recipient.close();
+    }
+    assert.deepEqual((await inspect()).takedowns, []);
+    assert.equal((await inspect()).eligible, true);
+    assert.deepEqual(await send(kit.operator, "bytes"), original);
+    const { reviews } = await send(kit.operator, "reviews", { id: decision, page: { limit: 16 } });
+    assert.equal(reviews.at(-1).reconsidered, proof(42));
+    assert.equal(reviews.at(-1).dispute, reviews[0].id);
+    const log = (await send(null, "log")).cases[0].entries;
+    assert.deepEqual(log.map(row => row.action), ["grant", "confirmed", "restored"]);
+    assert.equal(log.at(-1).status, "reversed-on-appeal");
+    assert.equal(log.at(-1).original, decision);
+    for (const hidden of [reporter.actor, proof(12), proof(14), "Private operator assessment", "Private bystander report"])
+      assert.equal(JSON.stringify(log).includes(hidden), false);
   });
   assert.deepEqual(errors, []);
 });

@@ -1,6 +1,7 @@
 // #32531. Only the authenticated account catalog dispatches these private
 // commands. Sending deposits a notice in the affected owner's local inbox.
 // There is no mail, remote dispatch, public route or automatic temporary lift.
+import { record } from "./account-notification-events.mjs";
 import { logLift, logOutcome } from "./takedown-transparency.mjs";
 import { validPersonID } from "./linked-ids.mjs";
 import { initializeDisputes, applyCounterDispute } from "./namespace-disputes.mjs";
@@ -89,6 +90,61 @@ function pendingReview(sql, trust, row, now) {
   };
 }
 
+const ownerKind = "takedown-owner", updateKind = "takedown-update";
+const ownerUpdates = ["screen", "extend", "decide-lift", "decide"];
+
+function deposit(sql, row, at) {
+  return record(sql, row.decision, ownerKind, row.classification, at, null, null, null, row.owner);
+}
+
+// The signed ruling authorizes delivery. A missed manual send cannot
+// suppress a notice when its owner next opens their authenticated inbox.
+// Keep the last signed predecessor intact. The immutable notification
+// provides a delivery receipt without impersonating an operator.
+export function deliverTakedowns(sql, trust, actor) {
+  if (!sql("SELECT 1 FROM sqlite_master WHERE type='table' AND name='takedown_notices'").length) return;
+  const now = Date.now(), ceiling = trust.ceiling(actor);
+  let after = 0, remaining = 32;
+  while (remaining > 0) {
+    const rows = sql(source + ` WHERE n.seq>? AND (n.owner=? OR n.owner GLOB 'group:*')
+      AND NOT EXISTS(SELECT 1 FROM notification_events e WHERE e.ref=n.decision AND e.kind=?)
+      ORDER BY n.seq LIMIT 32`, after, actor, ownerKind);
+    if (!rows.length) break;
+    after = rows.at(-1).seq;
+    for (const row of rows) {
+      if (!represents(trust, actor, row) || !canReadNamespace(row.classification, ceiling)) continue;
+      if (row.sent) {
+        // Catalogs predating shared delivery have an immutable signed send.
+        const event = sql(`SELECT receipt FROM takedown_review_events WHERE id=? AND decision=?
+          AND json_extract(signed,'$.event.data.action')='send'`, row.sent, row.decision)[0];
+        check(event);
+        deposit(sql, row, JSON.parse(event.receipt).event.timestamp);
+      } else {
+        if (pendingReview(sql, trust, row, now).bucket === "held") continue;
+        const delivered = deposit(sql, row, now);
+        sql("UPDATE takedown_notices SET sent=?,updated=? WHERE decision=? AND sent IS NULL",
+          delivered, now, row.decision);
+      }
+      if (!--remaining) break;
+    }
+  }
+}
+
+// Never resolve a notification into evidence or an operator-only reason.
+// A merged case may have become private after its notice was delivered.
+export function takedownOwnerCard(sql, trust, actor, event, ceiling) {
+  const { kind, ref, recipient } = event;
+  if (![ownerKind, updateKind].includes(kind)) return null;
+  const update = kind === updateKind ? sql(`SELECT decision,json_extract(signed,'$.event.data.action') AS action
+    FROM takedown_review_events WHERE id=?`, ref)[0] : null;
+  if (kind === updateKind && !ownerUpdates.includes(update?.action)) return null;
+  const row = sql(source + " WHERE n.decision=?", update?.decision ?? ref)[0];
+  if (!row?.sent || row.owner !== recipient || !represents(trust, actor, row) ||
+      !canReadNamespace(row.classification, ceiling)) return null;
+  return { destination: "takedown-owner", decision: row.decision,
+    reason: update?.action ?? (row.operation === "grant-takedown" ? "grant" : "suspended") };
+}
+
 export function notices(sql, trust, actor, pending, after, limit, review = false, bucket = null, decision = null) {
   const ceiling = trust.ceiling(actor);
   const operator = pending || review;
@@ -103,7 +159,7 @@ export function notices(sql, trust, actor, pending, after, limit, review = false
     after = rows.at(-1).seq;
     for (const row of rows) {
       if ((!operator && !represents(trust, actor, row)) ||
-        (row.classification === "private" && !canReadNamespace("private", ceiling))) continue;
+        !canReadNamespace(row.classification, ceiling)) continue;
       if (pending) {
         row.outbox = pendingReview(sql, trust, row, now);
         if (bucket && row.outbox.bucket !== bucket) continue;
@@ -123,7 +179,8 @@ export function notices(sql, trust, actor, pending, after, limit, review = false
     const status = row.dispute ? sql(`SELECT status,round,deadline,extended FROM namespace_disputes
       WHERE case_id=? AND namespace=? AND ground='takedown'`, row.dispute, row.decision)[0] : null;
     check(latest && (!row.dispute || status));
-    return { ...card, current: latest.id === row.decision, effect: row.effect ?? "suspended",
+    const grant = row.operation === "grant-takedown";
+    return { ...card, grant, current: latest.id === row.decision, effect: row.effect ?? "suspended",
       requested: !!row.requested, status, ...(review ?
         { owner: row.owner, accuser: row.accuser } : {
           instructions: "Sign a counter-notice identifying this decision and your evidence. You may request a temporary lift.",
@@ -145,8 +202,8 @@ export function reviewSource(sql, trust, event) {
   const { actor, data: { decision, action } } = event;
   const row = sql(source + " WHERE n.decision=?", decision)[0];
   const ceiling = trust.ceiling(actor);
-  check(row && (row.classification !== "private" || canReadNamespace("private", ceiling)));
-  if (ownerCommands.includes(action)) check(represents(trust, actor, row));
+  check(row && canReadNamespace(row.classification, ceiling));
+  if (ownerCommands.includes(action)) check(row.sent && represents(trust, actor, row));
   else check(trust.operator(actor) === true && canReadNamespace("internal", ceiling));
   return row;
 }
@@ -183,8 +240,10 @@ export function appendReview(sql, trust, id, signed, review, receipt) {
   const row = reviewSource(sql, trust, signed.event);
   let { sent, delayed, dispute, requested, effect } = row;
   let reconsidered = null;
-  if (action === "send") sent = id;
-  else if (action === "delay") delayed = details.until;
+  if (action === "send") {
+    sent = id;
+    deposit(sql, row, now);
+  } else if (action === "delay") delayed = details.until;
   else if (action === "request-lift") requested = id;
   else if (action === "decide-lift") {
     requested = null;
@@ -220,6 +279,8 @@ export function appendReview(sql, trust, id, signed, review, receipt) {
   sql(`INSERT INTO takedown_review_events(id,decision,actor,nonce,signed,review,receipt,dispute,effect,reconsidered)
     VALUES(?,?,?,?,?,?,?,?,?,?)`, id, decision, actor, nonce, JSON.stringify(signed),
   JSON.stringify(review), JSON.stringify(receipt), dispute, effect, reconsidered);
+  if (ownerUpdates.includes(action))
+    record(sql, id, updateKind, row.classification, now, null, null, null, row.owner);
   sql(`UPDATE takedown_notices SET sent=?,delayed=?,prior=?,dispute=?,requested=?,effect=?,updated=? WHERE decision=?`,
     sent, delayed, id, dispute, requested, effect, now, decision);
 }

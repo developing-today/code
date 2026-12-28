@@ -66,6 +66,9 @@ test("workerd: the outbox checks a current fraud finding and never delivers on a
   assert.deepEqual(await queue("due"), []);
   const inbox = await send(b, "notices");
   assert.equal(inbox.length, 1);
+  const [card] = await notify(send, b);
+  assert.equal(card.decision, decision);
+  assert.equal(inbox[0].sent, sent.id);
   for (const value of [a.actor, operator.actor, reason, proof(38), "Private judgment", "delayLimit"])
     assert.equal(JSON.stringify(inbox).includes(value), false);
 });
@@ -101,4 +104,101 @@ test("workerd: a newer grant returns an earlier hold to the due queue and cannot
   assert.equal(next[0].grant, true);
   assert.equal(next[0].current, true);
   assert.deepEqual((await due({ decision: newer })).map(row => row.decision), [newer]);
+});
+
+const notify = (send, user, op = "inbox", data = {}) =>
+  send(user, "notifications", { owner: user.actor, op, ...data });
+
+test("workerd: owner pull deposits each ruling once across restart and rechecks the merged case", async t => {
+  const { a, b, operator, send, restart } = await fixture(t);
+  await send(operator, "owner", b.actor);
+  const { id } = await send(a, "file", await submit(a, note(a, "T4")));
+  const { id: first } = await send(operator, "decide", await ruling(operator, id));
+  const { id: grant } = await send(operator, "decide", await ruling(operator, id, 0, first, true));
+  const inbox = () => notify(send, b);
+  assert.deepEqual(await notify(send, a), []);
+  assert.deepEqual(await notify(send, a, "inbox", { owner: b.actor }), denied);
+  assert.deepEqual(await send(b, "notices"), []);
+  const newest = await notify(send, b, "inbox", { limit: 1 });
+  assert.equal(newest.length, 1);
+  const older = await notify(send, b, "inbox", { before: newest[0].id });
+  assert.deepEqual(older.map(row => row.ref), [first]);
+  const cards = [...newest, ...older];
+  assert.deepEqual(await inbox(), cards);
+  assert.deepEqual(cards.map(row => [row.decision, row.reason]), [[grant, "grant"], [first, "suspended"]]);
+  const card = { id: newest[0].id };
+  assert.deepEqual(await notify(send, a, "resolve", card), denied);
+  assert.deepEqual(await send(a, "notices", { decision: first }), denied);
+  assert.deepEqual(await send(b, "notices", { decision: first, after: 1 }), denied);
+  assert.deepEqual(await send(b, "notices", { review: true, decision: grant }), denied);
+  assert.deepEqual(await send(operator, "notices", pending), []);
+  assert.deepEqual(await send(operator, "review", await command(operator, grant, grant, "send")), denied);
+  const [row] = await send(b, "notices", { decision: grant });
+  assert.equal(row.current, true);
+  assert.equal(row.prior, grant);
+  assert.equal(row.sent, card.id);
+  assert.equal((await send(b, "notices", { decision: first }))[0].current, false);
+  for (const value of [a.actor, operator.actor, proof(38), "Private judgment", "delayLimit", "evidence:"])
+    assert.equal(JSON.stringify({ cards, row }).includes(value), false);
+  assert.deepEqual(await notify(send, b, "mark", { ...card, read: true }), { ...card, read: true });
+  await restart();
+  assert.deepEqual(await inbox(), [{ ...cards[0], read: true }, cards[1]]);
+  assert.ok((await send(a, "file", await submit(a, note(a, "T4", [{ ...object, id: proof(7) }])))).id);
+  await send(operator, "restrict", true);
+  assert.deepEqual(await inbox(), []);
+  assert.deepEqual(await notify(send, b, "resolve", card), denied);
+  assert.deepEqual(await notify(send, b, "mark", { ...card, read: false }), denied);
+  assert.deepEqual(await send(b, "notices", { decision: grant }), denied);
+  await send(operator, "restrict", false);
+  assert.deepEqual(await inbox(), [{ ...cards[0], read: true }, cards[1]]);
+});
+
+test("workerd: an active fraud hold blocks even the owner until release or expiry", async t => {
+  const { a, b, operator, send } = await fixture(t);
+  await send(operator, "owner", b.actor);
+  const { id } = await send(a, "file", await submit(a,
+    note(a, "T4", [object, { ...object, id: proof(6) }])));
+  for (let item = 0; item < 2; item++) {
+    await send(operator, "fraud", true);
+    const { id: decision } = await send(operator, "decide", await ruling(operator, id, item));
+    const details = { reason: "Protect ongoing fraud review", until: Date.now() + 60_000 };
+    const { id: prior } = await send(operator, "review", await command(operator, decision, decision, "delay", details));
+    assert.ok(prior);
+    assert.equal((await notify(send, b)).length, item);
+    assert.deepEqual(await send(b, "notices", { decision }), denied);
+    const guessed = await command(b, decision, prior, "counter", { evidence: proof(12) });
+    assert.deepEqual(await send(b, "review", guessed), denied);
+    if (item) await send(operator, "clock", 65_000);
+    else await send(operator, "fraud", false);
+    const cards = await notify(send, b);
+    assert.equal(cards.length, item + 1);
+    assert.equal(cards[0].decision, decision);
+    const [row] = await send(b, "notices", { decision });
+    assert.equal(row.prior, prior);
+    assert.equal(row.sent, cards[0].id);
+    assert.equal(JSON.stringify({ cards, row }).includes(details.reason), false);
+    assert.deepEqual(await send(operator, "notices", pending), []);
+  }
+});
+
+test("workerd: group delivery requires current authority for that exact decision", async t => {
+  const { a, b, operator, send } = await fixture(t);
+  const group = "group:" + proof(59);
+  await send(operator, "owner", group);
+  const { id } = await send(a, "file", await submit(a, note(a, "T4")));
+  const { id: decision } = await send(operator, "decide", await ruling(operator, id));
+  const authorize = (actor, ref) => send(operator, "represent", { actor, group, ref });
+  const inbox = () => notify(send, b);
+  await authorize(b.actor, id);
+  assert.deepEqual(await inbox(), []);
+  await authorize(b.actor, decision);
+  const [card] = await inbox();
+  assert.equal(card.ref, decision);
+  assert.deepEqual(await notify(send, a), []);
+  await authorize(a.actor, decision);
+  assert.deepEqual(await inbox(), []);
+  assert.deepEqual(await notify(send, b, "resolve", { id: card.id }), denied);
+  assert.deepEqual(await send(b, "notices", { decision }), denied);
+  assert.deepEqual(await send(b, "review", await command(b, decision, decision, "counter", { evidence: proof(12) })), denied);
+  assert.deepEqual(await notify(send, a), [card]);
 });
