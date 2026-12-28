@@ -110,16 +110,26 @@ export async function offlineInstallation(id, { cache, lookup, authorized, pack,
       return input;
     });
     const signals = [signal,host.signal].filter(Boolean);
-    const release = await resolveRelease(plan.query,{ ...host, openBoot, signal:AbortSignal.any(signals) });
+    const release = await resolveRelease(plan.query,{ ...host, openBoot, signal:AbortSignal.any(signals),
+      read(key) {
+        active();
+        // A manifest that lost its boot binding cannot fall back to
+        // fetching executable bytes through the ordinary media reader.
+        check(key===plan.query.pin.target || opened,"offline-plan");
+        return host.read(key);
+      },
+    });
     try {
       active();
       check(opened && release.current() && release.binding===plan.query.pin.binding &&
         release.manifest===plan.query.pin.target && release.app===plan.variant.appId &&
         release.buildSha256===plan.variant.buildSha256,"offline-plan");
+      const confirmed = await inspect();
+      check(confirmed.state==="pinned","offline-incomplete");
       if (remember) await lastBootInstall(cache,slot(plan.query),id);
       active();
       check(release.current(),"offline-denied");
-      return Object.freeze({ release, state:"ready", stale:progress.stale,
+      return Object.freeze({ release, state:"ready", stale:progress.stale || confirmed.stale,
         async readLate(key,object) {
           active();
           check(release.current() && plan.late.includes(key) && graphId(object),"offline-denied");

@@ -33,7 +33,7 @@ async function fixture(t) {
   const packs = new Map([[boot.id,boot],[extra.id,extra]]);
   const requests = [], objects = new Map(), secret = await accountKey();
   const state = { hold:false, allowed:true, account:"user", status:"current" };
-  const policy = resolveCachePolicy({ user:{ label:"choice", settings:{ pin:true,allowStale:true } } });
+  const policy = resolveCachePolicy({ user:{ label:"choice", settings:{ pin:true,allowStale:true,retainMs:60_000 } } });
   function cache(deviceBytes=1<<20) {
     return createBootCache({ owner:"user", upstream:"catalog", key:secret, objects, deviceBytes,
       account:()=>state.account, status:()=>state.status, exclusive:(_,run)=>run(),
@@ -47,15 +47,31 @@ async function fixture(t) {
       return serveBootPack(ids,{ ...item, variant, trust, authorize, signer, read });
     } };
   };
+  async function evictUnrelated() {
+    const budget = boot.plan.rows.reduce((n,row)=>n+row.file.size,late.bytes.length+4);
+    for (const text of ["xxxx","yyyy"]) {
+      const item = file("other",encode(text));
+      const bundle = await assembleBundle({ signer, authorize, target:"web",
+        items:[{ object:item.id, file:item.file, bytes:item.bytes }] });
+      const other = { ...variant, appId:"other" };
+      const plan = { variant:other, target:"web", hash:bundle.hash, wireBytes:bundle.bytes.length,
+        rows:[{ object:item.id, file:item.file }] };
+      const id = digest(encode(JSON.stringify(["id.boot/v1",plan])));
+      const server = { id, plan, variant:other, trust, authorize, bundle };
+      const result = await loadBootPack({ ...server, cache:cache(budget), store:new Map(),
+        request:ids=>serveBootPack(ids,server) });
+      assert.equal(result.cache.evictions,text==="xxxx"?0:1);
+    }
+  }
   const install = (cacheHandle=cache(), changes) => offlineInstallation(record.id,{
     host, cache:cacheHandle, pack, lookup:()=>record, authorized:row=>state.allowed && row.id===record.id, ...changes,
   });
   status.allowed = false;
-  return { ...f, cache, install, objects, state, record, boot, extra, late, requests, pack };
+  return { ...f, cache, install, objects, state, record, boot, extra, late, requests, pack, evictUnrelated };
 }
 
 test("preview the entire minimum set before transfer and resume after a late-pack interruption", async t => {
-  const { install, late, boot, extra, requests, objects, state } = await fixture(t);
+  const { install, late, boot, extra, requests, objects, state, host } = await fixture(t);
   const first = await install();
   const preview = await first.inspect();
   assert.equal(preview.state,"missing-boot");
@@ -85,7 +101,11 @@ test("preview the entire minimum set before transfer and resume after a late-pac
   await assert.rejects(opened.readLate(extra.id,boot.id),{ code:"offline-denied" });
   const missing = [...objects.keys()].find(key=>!held.has(key));
   assert.ok(missing);
-  objects.delete(missing);
+  const interrupted = await install(undefined,{ host:{ ...host, read(key) {
+    objects.delete(missing);
+    return host.read(key);
+  } } });
+  await assert.rejects(interrupted.open(),{ code:"offline-incomplete" });
   assert.equal((await restarted.inspect()).state,"missing-late");
   await assert.rejects(restarted.open(),{ code:"offline-incomplete" });
   await assert.rejects(opened.readLate(extra.id,late.id),{ code:"missing" });
@@ -94,8 +114,8 @@ test("preview the entire minimum set before transfer and resume after a late-pac
 });
 
 test("last use and exact playback retain the release and late hashes when a floating label advances", async t => {
-  const { install, cache, state, record, publish, query, manifest, open, late, extra, requests, demo, hide } =
-    await fixture(t);
+  const { install, cache, state, record, publish, query, manifest, open, late, extra,
+    requests, demo, hide, evictUnrelated } = await fixture(t);
   const first = await install();
   await first.advance();
   await first.advance();
@@ -108,6 +128,7 @@ test("last use and exact playback retain the release and late hashes when a floa
   run.release.disconnect();
   const newer = await publish(manifest,"2");
   assert.equal((await open({ version:null })).binding,newer.id);
+  await evictUnrelated();
   const remembered = await lastInstallation(cache(),query);
   assert.equal(remembered,record.id);
   state.status = "unavailable";
