@@ -14,9 +14,14 @@ try {
     });
     try {
       await context.route("**/*", route => route.request().method() === "GET" ? route.continue() : route.abort());
-      await context.route(origin + "/try/player/commands.mjs", route => route.fulfill({
-        contentType: "text/javascript", path: "player/commands.mjs",
-      }));
+      let commandModuleLoaded = false;
+      await context.route(
+        url => url.origin === origin && url.pathname === "/try/player/commands.mjs",
+        route => {
+          commandModuleLoaded = true;
+          return route.fulfill({ contentType: "text/javascript", path: "player/commands.mjs" });
+        },
+      );
       await context.addInitScript(() => {
         const buttons = Array.from({ length: 17 }, () => ({ pressed: false, touched: false, value: 0 }));
         Object.defineProperty(navigator, "getGamepads", {
@@ -32,19 +37,23 @@ try {
       page.on("pageerror", error => errors.push(error.message));
       await page.goto(origin + "/try/player/?app=bubble-keep", { waitUntil: "domcontentloaded" });
       await page.locator('body[data-state="ready"]').waitFor({ timeout: 30000 });
-      const jump = page.getByRole("button", { name: "Jump", exact: true });
-      const bubble = page.getByRole("button", { name: "Bubble", exact: true });
-      const guestPause = page.getByRole("button", { name: "Pause / resume", exact: true });
+      assert.equal(commandModuleLoaded, true, "candidate command module loaded");
+      const control = token => page.locator('#keys button[data-key="' + token + '"]');
+      const jump = control("jump");
+      const bubble = control("bubble");
+      const guestPause = control("p");
       const press = button => touch ? button.tap() : button.click();
       const records = async () => JSON.parse(await page.locator("#records").textContent());
       const until = condition => page.waitForFunction(condition, undefined, { timeout: 5000 });
       if ((await page.locator("#pause").textContent()).trim() === "Pause") await page.locator("#pause").click();
-      await press(page.locator('#keys [data-key="reset"]'));
-      if ((await page.locator("#pause").textContent()).trim() === "Pause") await page.locator("#pause").click();
       assert.equal((await records()).scene.bubbles.length, 0);
-      for (const key of [jump, bubble]) {
+      for (const [key, name] of [[jump, "Jump"], [bubble, "Bubble"]]) {
+        await key.waitFor({ state: "visible" });
+        assert.equal((await key.innerText()).trim(), name, "visible label");
+        assert.equal(await page.getByRole("button", { name, exact: true }).count(), 1, "accessible button");
         const box = await key.boundingBox();
-        assert.ok(box && box.width >= 24 && box.height >= 24, "each control has its own visible hit area");
+        assert.ok(box && box.width >= 24 && box.height >= 24,
+          name + " visible hit area on " + (touch ? "touch" : "desktop") + ": " + JSON.stringify(box));
       }
       await press(jump);
       assert.equal((await records()).scene.bubbles.length, 0, "Jump must not blow a bubble");
