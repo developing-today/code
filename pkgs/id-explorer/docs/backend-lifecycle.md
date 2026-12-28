@@ -4,7 +4,7 @@ The private `hostedWorld` host starts with the opt-in `counter` platform
 service. Each backend/shard is attached to one admitted instance in the
 [shared capacity pool](backend-capacity.md). Clients have no storage handle,
 clock, capacity control or executor selection. This stage has no public
-route, guest uploader, tunnel, alarm binding or live service.
+route, guest uploader, tunnel, production alarm binding or live service.
 
 ## Host contract
 
@@ -51,10 +51,32 @@ version, generation and deadline. Early, duplicate and superseded wakes
 perform no work. The host coalesces missed periods into one current wake,
 then schedules from the current time. Cancellation persists through a
 pause, resume and restart. An explicit new installation creates a new
-schedule. The test operator drives deadlines deterministically and
-exercises both edge and operator placement without routing real traffic.
+schedule. The test operator exercises both edge and operator placement without
+routing real traffic.
 
 This adapter owns scheduling above the function boundary described in
 `pkgs/id/crates/id-worlds/src/world_function_host.rs`. Its initial service
 implements the platform counter transition directly. It does not evaluate
 publisher code or replace the native host's per-function sandbox.
+
+## Alarm ownership
+
+`backendAlarms` owns the single alarm for a private pool actor. Its host
+supplies an authenticated resolver for each pinned instance. Install
+and control through `change`, reconcile through `startup` after recovery,
+and delegate the actor alarm to `alarm`. A durable fallback is armed
+before a deadline-changing operation. Committed world records determine
+the next wake. The actor ignores revoked, paused and cancelled schedules.
+
+An alarm processes a bounded batch of due worlds, yielding between
+batches. One committed pure catch-up chunk consumes a complete review
+interval, including when several chunks remain. Reviewers should choose
+a chunk size that can cover the desired interval. A slower model needs
+player-driven catch-up or a freeze policy. A stalled worker retains its
+checkpoint and incurs a bounded retry delay. Failed or unavailable
+worlds back off independently. The retry record includes version,
+generation and deadline, so a stale retry cannot delay a new schedule.
+
+The workerd test waits for an actual private SQLite actor alarm and
+checks that cancellation clears it. Deterministic tests cover scheduler
+restart, failed arming, delayed recovery and two-shard fairness.

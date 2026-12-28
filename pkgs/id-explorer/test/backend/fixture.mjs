@@ -28,13 +28,14 @@ export function policy() {
 export const receipt = ({ fuel, timeMs, memoryBytes, bandwidthBytes }) =>
   ({ source: "backend", elapsedMs: timeMs, outcome: "complete", partial: false, fuel, memoryBytes, bandwidthBytes });
 
-export async function fixture(t, config = policy(), extra = "", dispatch = "") {
+export async function fixture(t, config = policy(), extra = "", dispatch = "", methods = "") {
   const { outputFiles } = await build({
     stdin: { resolveDir: fileURLToPath(new URL("../../", import.meta.url)), contents: `
       import { backendCapacity } from "./src/backend/capacity.mjs";
       ${extra}
       export class Operator {
         constructor(ctx) { this.ctx = ctx; }
+        ${methods}
         async fetch(request) {
           const { action, args, at, policy, deny, interrupt, fault } = await request.json();
           try {
