@@ -16,6 +16,8 @@ export const MAX_ANSWER = 44 * 1024;
 const MAX_TEXT = 61_000;
 const MAX_OPEN = 16;
 const API = "/try/graph/api";
+// A peer cannot assert a definitive negative by including a field in JSON.
+const authoritativeMiss = Symbol("authoritative name miss");
 
 const refusal = (error, reason) => Object.assign(new Error(reason), { code: error });
 
@@ -80,16 +82,59 @@ export function browserObjects(idb = globalThis.indexedDB) {
   };
 }
 
+// Resolver metadata is host input too. Apply a bound before JSON decoding.
+async function readBytes(response, limit) {
+  if (Number(response.headers.get("content-length")) > limit) {
+    await response.body?.cancel();
+    throw refusal("result_too_large", "This object is too large for one answer.");
+  }
+  const parts = [], reader = response.body.getReader();
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.length;
+    if (size > limit) {
+      await reader.cancel();
+      throw refusal("result_too_large", "This object is too large for one answer.");
+    }
+    parts.push(value);
+  }
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (const part of parts) { bytes.set(part, offset); offset += part.length; }
+  return bytes;
+}
+
+async function readMetadata(response) {
+  return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(await readBytes(response, MAX_TEXT)));
+}
+
 /** Read from an ID graph server. Another host can supply any object with the same three methods. */
 export function httpUpstream(base = API, send = (...args) => fetch(...args)) {
   const ask = async query => {
     let response;
+    const url = base + "?" + new URLSearchParams(query);
     try {
-      response = await send(base + "?" + new URLSearchParams(query), {
+      response = await send(url, {
         credentials: "omit", redirect: "error", referrerPolicy: "no-referrer",
+        ...(query.name ? { cache: "no-store" } : {}),
       });
     } catch { throw refusal("unavailable", "The graph cannot be reached."); }
-    if (response.status === 404) return null;
+    if (response.status === 404) {
+      if (!query.name || base !== API) return null;
+      // Only the authenticated same-origin graph resolver can retire its
+      // own binding. An HTTP error page or a peer miss cannot do so.
+      if (globalThis.location?.protocol === "https:" &&
+          response.type === "basic" && !response.redirected &&
+          response.url === new URL(url, location.origin).href &&
+          response.headers.get("content-type")?.split(";")[0] === "application/json") {
+        const problem = await readMetadata(response).catch(() => null);
+        if (problem?.error === "Unknown graph name") return authoritativeMiss;
+      }
+      await response.body?.cancel().catch(() => {});
+      throw refusal("unavailable", "The resolver did not confirm absence.");
+    }
     if (!response.ok) throw refusal("unavailable", "The graph could not answer.");
     return response;
   };
@@ -97,34 +142,15 @@ export function httpUpstream(base = API, send = (...args) => fetch(...args)) {
     async object(ref, limit) {
       const response = await ask({ blob: ref });
       if (!response) return null;
-      if (Number(response.headers.get("content-length")) > limit) {
-        await response.body?.cancel();
-        throw refusal("result_too_large", "This object is too large for one answer.");
-      }
-      const parts = [], reader = response.body.getReader();
-      let size = 0;
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        size += value.length;
-        if (size > limit) {
-          await reader.cancel();
-          throw refusal("result_too_large", "This object is too large for one answer.");
-        }
-        parts.push(value);
-      }
-      const bytes = new Uint8Array(size);
-      let offset = 0;
-      for (const part of parts) { bytes.set(part, offset); offset += part.length; }
-      return bytes;
+      return readBytes(response, limit);
     },
     async describe(id) {
       const response = await ask({ id });
-      return response && (await response.json()).object;
+      return response && (await readMetadata(response)).object;
     },
     async name(name, version) {
       const response = await ask({ name, ...(version === undefined ? {} : { version }) });
-      return response && response.json();
+      return response === authoritativeMiss ? response : response && readMetadata(response);
     },
   };
 }
@@ -154,8 +180,17 @@ export function createGraphReader({ digest, descriptor, objects, upstreams }) {
     catch { return false; }
   };
   // A blocked or full local store must not stop an online app.
-  const kept = async ref => Promise.resolve(objects?.get(ref)).catch(() => undefined);
-  const keep = async (ref, value) => { await Promise.resolve(objects?.set(ref, value)).catch(() => {}); };
+  const kept = async ref => {
+    try { return await objects?.get(ref); } catch { return undefined; }
+  };
+  const keep = async (ref, value) => {
+    try { await objects?.set(ref, value); } catch { /* No offline guarantee. */ }
+  };
+  let staleAllowed = true;
+  async function forget(ref) {
+    try { await objects?.delete(ref); }
+    catch { staleAllowed = false; }
+  }
 
   function scalarSize(size) {
     if (size > MAX_ANSWER) throw refusal("result_too_large", "This object is too large for one answer.");
@@ -184,7 +219,7 @@ export function createGraphReader({ digest, descriptor, objects, upstreams }) {
       }
       return null;
     }
-    await Promise.resolve(objects.delete(ref)).catch(() => {});
+    await forget(ref);
     return null;
   }
 
@@ -214,12 +249,12 @@ export function createGraphReader({ digest, descriptor, objects, upstreams }) {
     throw problem ?? refusal("not_found", "No known graph holds this object.");
   }
 
-  function load(ref) {
-    if (!open.has(ref)) {
+  function join(key, operation) {
+    if (!open.has(key)) {
       if (open.size >= MAX_OPEN) throw refusal("failed", "Too many graph reads at once.");
-      open.set(ref, find(ref).finally(() => open.delete(ref)));
+      open.set(key, operation().finally(() => open.delete(key)));
     }
-    return open.get(ref);
+    return open.get(key);
   }
 
   async function resolve(name, version) {
@@ -228,6 +263,10 @@ export function createGraphReader({ digest, descriptor, objects, upstreams }) {
     for (const upstream of upstreams) {
       try {
         const found = await upstream.name(name, version);
+        if (found === authoritativeMiss) {
+          await forget(key);
+          return null;
+        }
         if (!found) continue;
         if (typeof found.target !== "string" || !REF.test(found.target)) throw refusal("bad_content", "Invalid graph name.");
         const binding = { target: found.target, version: found.version ?? null, via: version === undefined ? "newest" : "version" };
@@ -240,7 +279,7 @@ export function createGraphReader({ digest, descriptor, objects, upstreams }) {
     }
     // Without a connection, keep using what this name last meant here. The
     // answer says so, because the name may have moved since.
-    const last = away ? (await kept(key))?.binding : null;
+    const last = away && staleAllowed ? (await kept(key))?.binding : null;
     if (last && REF.test(last.target)) return { ...last, via: "kept" };
     throw problem ?? refusal("not_found", "No known graph has this name.");
   }
@@ -248,11 +287,14 @@ export function createGraphReader({ digest, descriptor, objects, upstreams }) {
   /** Answer one validated request. Rejects with a stable `code`. */
   return async function read(args) {
     if (!validGraphRequest(args)) throw refusal("bad_args", "Ask for one exact hash, or a name and version.");
-    const label = args.ref ? null : await resolve(args.name, args.version);
-    const { ref, bytes } = await load(args.ref ?? label.target);
+    const { name, version, ref: requested } = args;
+    const label = requested ? null : await join(JSON.stringify([name, version]), () => resolve(name, version));
+    if (!requested && !label) throw refusal("not_found", "The authority has no such name.");
+    const target = requested ?? label.target;
+    const { ref, bytes } = await join(target, () => find(target));
     return {
       ref, size: bytes.length, ...encode(bytes),
-      ...(label ? { name: args.name, version: label.version, via: label.via } : {}),
+      ...(label ? { name, version: label.version, via: label.via } : {}),
     };
   };
 }

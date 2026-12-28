@@ -26,6 +26,7 @@ node_modules/.bin/esbuild pages/app.mjs --bundle --format=esm \
 mkdir -p "$dest/graph"
 cp graph/{index.html,graph.css} "$dest/graph/"
 node_modules/.bin/esbuild graph/pack.mjs --bundle --format=esm --outfile="$dest/graph/pack.mjs"
+node_modules/.bin/esbuild graph/browser-ordered.mjs --bundle --format=esm --outfile="$dest/graph/browser-ordered.mjs"
 node_modules/.bin/esbuild graph/app.mjs --bundle --format=esm --outfile="$dest/graph/app.mjs"
 mkdir -p "$dest/super/avatars"
 cp super/avatars/actions.mjs "$dest/super/avatars/"

@@ -49,7 +49,7 @@ import { buildRegistryFallbackNotices, loadNotices, renderNoticesDom } from "../
 import { isFirstLoadNoticeHidden, setFirstLoadNoticeHidden, showWebNoticeToast } from "../platforms/first-load-notice.mjs";
 import { createPlayerAudio } from "./audio-bridge.mjs";
 import { recordAppGraphSnapshot } from "./graph-sync.mjs";
-import { browserObjects, canDeliverGraph, createGraphReader, httpUpstream, validGraphRequest } from "./graph-read.mjs";
+import { canDeliverGraph, validGraphRequest } from "./graph-read.mjs";
 import { createRhythmStudio } from "./club/rhythm.mjs";
 import { mountTrail } from "./run-trail.mjs";
 import { createGridCanvas, usesPuzzleDeck, abyssPanel, abyssStep, extractTextGrid } from "./club/grid-canvas.mjs";
@@ -2170,9 +2170,7 @@ function askGraph(args) {
   // hosted graph endpoint when its local adapter or a dependency is absent.
   graphReader ??= location.origin === "https://appassets.androidplatform.net"
     ? import(new URL("../graph/android-ordered.mjs", location.href).href).then(m => m.androidGraphReader())
-    : import("../graph/pack.mjs").then(({ digest, descriptor }) => createGraphReader({
-        digest, descriptor, objects: browserObjects(), upstreams: edition ? [] : [httpUpstream()],
-      }));
+    : import("../graph/browser-ordered.mjs").then(m => m.browserGraphReader({ offline: Boolean(edition) }));
   return graphReader.then(read => read(args));
 }
 // Hand each request to the graph and carry on. The recorder keeps the exact
