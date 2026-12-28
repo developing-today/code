@@ -131,6 +131,7 @@ export class Catalog {
   #localPackageDecision;
   #counted = false;
   #allowances;
+  #drafts = new WeakSet();
   #publicPages = false;
   #retiredKeys;
   #replaysRefreshed = null;
@@ -604,10 +605,38 @@ export class Catalog {
     return { name, namespace };
   }
 
+  // Internal only. Give the compiler a stable app ID without inserting a
+  // downloadable placeholder, reserving a name or granting publication.
+  // A draft is local to this Catalog and cannot be supplied in a command.
+  planPublication(actor, listing) {
+    const { namespace, name } = this.checkPublisher(actor, listing);
+    this.publicationAllowance(actor, { op: "allowance", namespace });
+    const metadata = JSON.stringify(listing);
+    requireValue(new TextEncoder().encode(metadata).length <= 65536, "Manifest exceeds 64 KiB.", 413);
+    const draft = Object.freeze({ id: crypto.randomUUID(), actor: actor.id,
+      namespace, name, shards: listing.shards, metadata });
+    this.#drafts.add(draft);
+    this.checkDraft(actor, draft);
+    return draft;
+  }
+
+  checkDraft(actor, draft, token) {
+    requireValue(this.#drafts.has(draft) && this.#allowances && !actor.apiToken && actor.id === draft.actor,
+      "Invalid publication draft.", 403);
+    this.checkPublisher(actor, draft, token);
+    requireValue(!this.one("SELECT 1 FROM releases WHERE namespace=? AND name=?", draft.namespace, draft.name),
+      "Listing already exists.", 409);
+  }
+
   // The optional third argument comes only from the completed R2 transfer,
-  // never from a field on the client's command.
-  publish(actor, { listing, bytes, sha256, filename }, token, now = Date.now()) {
+  // and a draft only from the private host. Neither comes from a command.
+  publish(actor, { listing, bytes, sha256, filename }, token, now = Date.now(), draft) {
     const { name, namespace } = this.checkPublisher(actor, listing, token);
+    if (draft !== undefined) {
+      this.checkDraft(actor, draft, token);
+      requireValue(namespace === draft.namespace && name === draft.name && listing.shards === draft.shards,
+        "Publication draft changed.", 409);
+    }
     let totalSize = bytes instanceof ArrayBuffer ? bytes.byteLength : 0;
     if (token) {
       const obj = this.one(`SELECT size FROM package_objects WHERE token = ? AND actor = ?
@@ -632,7 +661,7 @@ export class Catalog {
     const size = new TextEncoder().encode(manifest).length;
     requireValue(size <= 65536, "Manifest exceeds 64 KiB.", 413);
     const existing = this.one("SELECT id, sha256 FROM releases WHERE namespace = ? AND name = ?", namespace, name);
-    const id = existing?.id ?? crypto.randomUUID();
+    const id = existing?.id ?? draft?.id ?? crypto.randomUUID();
     this.#checkManifestBudget(namespace, id, size);
     this.#allowances?.admit(namespace, name, totalSize, now, !token);
     // Invalidate before writing. A rollback costs one cold read, never an

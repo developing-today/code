@@ -416,3 +416,36 @@ On a fresh disposable worker with the verified prerequisites above, use
 to exercise the owned Checklist entry from signed-in upload through cold
 compilation, warm reuse, SQL publication, connected replay and withdrawal.
 This integration adds no public endpoint or automatic release.
+
+### First private listing
+
+To compile before the first package exists, the trusted host can call
+`catalog.planPublication(actor, listing)` with the original signed-in
+actor and a complete app manifest. The catalog must have private
+allowances enabled. Pass the returned draft unchanged as `host.draft`.
+Use its `id` for `host.profile.app` and its `namespace` for the publisher.
+The draft is an in-memory handle on that catalog instance. It gives a
+build a stable app UUID but reserves neither a name nor a quota slot.
+Discard it after the job. A lost draft requires a fresh build identity.
+The listing goes through the normal manifest validator and cannot set
+an external launch target.
+
+Call `submitRocEntry` as above. Only the trusted host receives the
+candidate. A failed or abandoned build leaves the catalog and its
+download history empty. To commit the admitted package, explicitly
+call `await candidate.publishFirst()` during the authenticated request.
+The host reauthorizes the session and exact archived build, ignores
+mutations to returned bytes and applies the package allowance separately
+from the source upload. A competing publisher of the same name wins
+if they commit first. The draft cannot replace them.
+
+For results above 1 MiB the host must supply its private package bucket
+as `host.bucket`. The normal R2 reservation, checksum, cleanup and final
+quota checks apply. The host repeats authorization after transfer. A
+package alone grants no execution rights. Continue with the signed
+manifest, namespace, demo and reader checks before opening a release.
+
+On a dedicated disposable worker, use the same verified prerequisites
+and run `node --experimental-transform-types test/roc-supervisor-smoke.mjs "$ROC" --first`
+to verify that the only history entry is the compiled Checklist package,
+then exercise signed naming, private play, historical replay and withdrawal.
