@@ -203,3 +203,33 @@ test("newly featured compatibility classes exclude earlier unwitnessed proofs ac
   assert.deepEqual((await board.standings(issuer, [live, signed], appId)).rows.map(row => row.resultId),
     [live.resultId]);
 });
+
+test("a changed role, unregistered release, incomplete dependency set or unsupported adapter cannot join the default", async () => {
+  const current = game(2, 30, { name }), profile = current.profile;
+  const options = { read: () => graph("standard"), current: allow };
+  const board = scoreBoards({ ...options, profiles: [profile] });
+  const original = receipt(await attempt(current, board));
+  const changed = { ...profile, graph: [{ ...profile.graph[0], role: "texture" }] };
+  const other = scoreBoards({ ...options, profiles: [changed] });
+  assert.notEqual(receipt(await attempt(current, other)).board.id, original.board.id);
+  assert.deepEqual((await other.standings(issuer, [original], appId)).rows, []);
+  const extra = { ...profile, graph: [...profile.graph,
+    { ...profile.graph[0], role: "variant", args: { name: name + "-variant" } }] };
+  denied(await attempt(current, scoreBoards({ ...options, profiles: [extra] })));
+  denied(await attempt(game(1, 20), board));
+  assert.throws(() => scoreBoards({ ...options, profiles: [profile, profile] }));
+  assert.throws(() => scoreBoards({ ...options, profiles: [{ ...profile, compatibility: { ...adapter, adapter: "unknown/v1" } }] }));
+});
+
+test("a withdrawn higher result no longer hides an owner's eligible lower score", async () => {
+  const old = game(1, 20), next = game(2, 30);
+  const profiles = [old.profile, next.profile];
+  let withdrawn = false;
+  const board = scoreBoards({ profiles, current: ({ release }) => !(withdrawn && release.appVersion === "2") });
+  const receipts = [receipt(await attempt(old, board)), receipt(await attempt(next, board, { id: "high" }))];
+  assert.deepEqual((await board.standings(issuer, receipts, appId)).rows.map(r => r.score), [30]);
+  withdrawn = true;
+  assert.deepEqual((await board.standings(issuer, receipts, appId)).rows.map(r => r.score), [20]);
+  denied(await attempt(next, board));
+  await assert.rejects(board.standings(issuer, Array(513).fill(receipts[0]), appId));
+});

@@ -4,7 +4,7 @@ import { canonicalRunJson, hashSettingsSync, sha256HexSync } from "../../id/exam
 import { descriptor, digest } from "../graph/pack.mjs";
 import { MAX_ANSWER, validGraphRequest } from "../player/graph-read.mjs";
 
-const registries = new WeakMap();
+const registries = new WeakMap(), pending = new WeakMap();
 const format = "id.score.board/v1";
 const text = canonicalRunJson;
 const copy = value => JSON.parse(text(value));
@@ -79,14 +79,15 @@ function allowed(registry, profile, facts) {
   return registry.current(copy({ release: profile.release, policySha256: profile.policySha256, ...facts })) === true;
 }
 
-function graphValue(args, held) {
-  const { bytes, file, binding, version, via, encoding } = held;
-  check(bytes instanceof Uint8Array && bytes.length <= MAX_ANSWER);
+function graphValue({ args, ref: expected }, held) {
+  const { file, binding, version, via, encoding } = held;
+  check(held.bytes instanceof Uint8Array && held.bytes.length <= MAX_ANSWER);
+  const bytes = new Uint8Array(held.bytes);
   const ref = digest(bytes);
   const object = file ? descriptor(file) : ref;
   check(!file || file.kind === "file" && file.hash === ref && file.size === bytes.length);
-  if (args.ref) check(args.ref === object);
-  else check(content(binding) && (version === null || validGraphRequest({ name: args.name, version })) &&
+  if (args.ref) check(args.ref === object && expected === ref);
+  else check(content(binding) && (version === null || typeof version === "string" && validGraphRequest({ name: args.name, version })) &&
     (args.version === undefined || args.version === version) &&
     [args.version === undefined ? "newest" : "version", "kept"].includes(via));
   check(encoding === "utf8" || encoding === "base64");
@@ -122,7 +123,7 @@ async function dependencies(registry, profile, header, frames, owner, input) {
     const target = { ...scope, role: slot.role, args: slot.args, issue, completion: frame.seq };
     check(allowed(registry, profile, target));
     const held = await registry.read(copy({ release: profile.release, ...target }));
-    const { answer, evidence } = graphValue(slot.args, held);
+    const { answer, evidence } = graphValue(slot, held);
     check(text(frame.payload.event.value) === text(answer));
     const effect = { role: slot.role, issue, completion: frame.seq, ...evidence };
     check(allowed(registry, profile, { ...target, effect }));
@@ -135,7 +136,8 @@ async function dependencies(registry, profile, header, frames, owner, input) {
 function eligible(registry, profile, claims, env) {
   if (claims.validatorRelease && env.allowHistoricalScore?.(copy(claims.validatorRelease)) !== true) return false;
   const { input, effects } = claims.board;
-  const scope = { input, owner: claims.playerId, runId: claims.runId, result: claims.evidenceSha256 };
+  const scope = { input, owner: claims.playerId, runId: claims.runId, result: claims.evidenceSha256,
+    boardId: claims.board.id, attestation: claims.board.attestation ?? null };
   return allowed(registry, profile, scope) && effects.every(effect => allowed(registry, profile, {
     ...scope, role: effect.role, args: profile.graph.find(slot => slot.role === effect.role).args, effect,
   }));
@@ -146,10 +148,16 @@ export async function prepareCompetition(board, input, header, frames, release, 
     const registry = registries.get(board);
     const profile = registry.profiles.get(releaseKey({ ...release, appId: header.appId, appVersion: header.appVersion }));
     check(profile && (release.appVersion === undefined || release.appVersion === header.appVersion) &&
+      typeof owner === "string" && owner.length > 0 && owner.length <= 128 &&
       token(input) && header.consent.privateArchive === true &&
       header.consent.publicGraph === true && header.consent.replicate !== true);
+    const evidence = text({ header, frames });
+    check(new TextEncoder().encode(evidence).length <= 2 << 20);
     const effects = await dependencies(registry, profile, header, frames, owner, input);
-    return { registry, profile, effects, input };
+    check(text({ header, frames }) === evidence);
+    const ticket = Object.freeze({});
+    pending.set(ticket, { registry, profile, effects, input, owner, evidenceSha256: sha256HexSync(evidence) });
+    return ticket;
   } catch {
     return null;
   }
@@ -159,12 +167,15 @@ export async function prepareCompetition(board, input, header, frames, release, 
 // or public row is written here, even on success.
 export async function finishCompetition(plan, details, env) {
   try {
-    const { registry, profile, effects, input } = plan;
+    const { registry, profile, effects, input, owner, evidenceSha256 } = pending.get(plan);
+    pending.delete(plan);
+    check(details.playerId === owner && details.evidenceSha256 === evidenceSha256 &&
+      releaseKey({ ...details, appVersion: profile.release.appVersion }) === releaseKey(profile.release));
     check(profile.mode === details.gameMode && (profile.scoringPolicy ?? null) === (details.scoringPolicy ?? null));
     const { id, key } = identity(profile, details.settings, input, project(effects),
       details.gameMode, details.scoringPolicy ?? null);
     const board = { id, key, input, policySha256: profile.policySha256, effects, appVersion: profile.release.appVersion };
-    const claims = { ...details, format, board };
+    const claims = { ...copy(details), format, board };
     check(eligible(registry, profile, claims, env));
     if (stronger(registry, profile, id)) {
       check(details.mode === "live" && hex(details.observation?.chain));
@@ -189,12 +200,15 @@ async function candidate(registry, env, receipt, appId, id) {
     const { resultId, ...claims } = signed;
     const { board, settings, settingsHash, score } = claims;
     check(claims.format === format && claims.issuer === env.RUN_ISSUER && claims.appId === appId &&
+      token(board.input) && ["live", "replay"].includes(claims.mode) &&
+      signature.algorithm === "Ed25519" && hex(signature.keyId) && /^[0-9a-f]{128}$/.test(signature.signature) &&
       claims.metric === "points" && Number.isSafeInteger(score) && score >= 0 && board.id === id &&
       hashSettingsSync(settings) === settingsHash && resultId === hash(claims) &&
       await env.verifyRunReceipt(text(signed), signature) === true);
     const profile = registry.profiles.get(releaseKey({ ...claims, appVersion: board.appVersion }));
     check(profile && profile.policySha256 === board.policySha256 &&
       (!stronger(registry, profile, id) || claims.mode === "live" && hex(board.attestation)) &&
+      claims.gameMode === profile.mode && (claims.scoringPolicy ?? null) === (profile.scoringPolicy ?? null) &&
       board.effects.length === profile.graph.length && text({ id, key: board.key }) === text(identity(
         profile, settings, board.input, project(board.effects), claims.gameMode, claims.scoringPolicy ?? null)));
     return { claims, profile, resultId };
