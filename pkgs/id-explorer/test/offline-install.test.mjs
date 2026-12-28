@@ -19,6 +19,7 @@ test("preview the entire minimum set before transfer and resume after a late-pac
   const step = await first.advance();
   const held = new Set(objects.keys());
   assert.equal(step.state,"missing-late");
+  assert.equal(step.lost,false);
   assert.equal(step.missingBytes,late.bytes.length);
   assert.equal(step.completed,1);
   await assert.rejects(first.open(),{ code:"offline-incomplete" });
@@ -41,7 +42,9 @@ test("preview the entire minimum set before transfer and resume after a late-pac
     return host.read(key);
   } } });
   await assert.rejects(interrupted.open(),{ code:"offline-incomplete" });
-  assert.equal((await restarted.inspect()).state,"missing-late");
+  const lost = await restarted.inspect();
+  assert.equal(lost.state,"missing-late");
+  assert.equal(lost.lost,true);
   await assert.rejects(restarted.open(),{ code:"offline-incomplete" });
   await assert.rejects(opened.readLate(extra.id,late.id),{ code:"missing" });
   assert.equal((await restarted.advance()).state,"pinned");

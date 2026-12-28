@@ -83,6 +83,7 @@ export async function offlineInstallation(id, { cache, lookup, authorized, pack,
       next>0 ? "missing-late" : "pinned";
     return Object.freeze({ ...costs, state, next, required:required.length,
       completed:incomplete.filter(value=>!value).length, missingLate:Object.freeze(missingLate),
+      lost:summaries.some(row=>row.attached && row.missing>0),
       stale:summaries.some(row=>row.revalidation==="stale"),
       pinConflict:summaries.some(row=>row.pinConflict) });
   }

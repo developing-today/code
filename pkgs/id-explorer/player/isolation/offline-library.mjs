@@ -30,7 +30,8 @@ const progress = {
 
 export function createOfflineLibrary(runtime) {
   const { owner, account, signal, cache, lookup, forListing, interactive } = runtime;
-  if (!/^u-[a-f0-9]{64}$/.test(owner) || typeof account!=="function" ||
+  if (typeof owner!=="string" || !/^u-[a-f0-9]{64}$/.test(owner) || owner==="u-"+"0".repeat(64) ||
+      typeof account!=="function" ||
       !(signal instanceof AbortSignal) || signal.aborted || account()!==owner)
     throw Error("private-account-required");
 
@@ -123,8 +124,8 @@ export function createOfflineLibrary(runtime) {
           } catch { unavailable++; continue; }
           if (!present() || generation!==turn) return;
           const line = make("div");
-          const title = runtime.authorized(row.record)===true ? row.title : "Unavailable app";
-          const label = title+" · "+row.record.query.version+(last===id?" · Last used":"");
+          const label = runtime.authorized(row.record)===true ?
+            row.title+" · "+row.record.query.version+(last===id?" · Last used":"") : "Unavailable app";
           button(line,label,()=>{
             if (generation!==turn) return;
             status.textContent = "";
@@ -149,8 +150,13 @@ export function createOfflineLibrary(runtime) {
       const section = make("section");
       section.setAttribute("aria-label","Offline copy");
       section.style.overflowWrap = "anywhere";
-      const heading = make("h3",listing?"Offline copy":runtime.authorized(record)===true?title:"Unavailable app");
-      const label = make("p","Version "+record.query.version+" · Build "+record.variant.buildSha256.slice(0,12));
+      const heading = make("h3"), label = make("p");
+      function describe() {
+        let visible = false;
+        try { visible = runtime.authorized(record)===true; } catch { /* fail closed */ }
+        heading.textContent = !visible ? "Unavailable app" : listing ? "Offline copy" : title;
+        label.textContent = visible ? "Version "+record.query.version+" · Build "+record.variant.buildSha256.slice(0,12) : "";
+      }
       const details = make("p"), state = make("p","Inspecting…"), actions = make("div"), player = make("div");
       state.setAttribute("role","status");
       actions.style.cssText = "display:flex;flex-wrap:wrap;gap:0.5rem";
@@ -174,17 +180,21 @@ export function createOfflineLibrary(runtime) {
         if (busy || !current()) return;
         busy = true;
         end();
+        describe();
         actions.replaceChildren();
         state.textContent = "Checking…";
-        Promise.resolve().then(task).catch(error=>{
+        Promise.resolve().then(task).catch(async error=>{
           if (!current()) return;
+          const pinned = await installedBootIds(cache).then(ids=>ids.includes(record.id),()=>false);
+          if (!current()) return;
+          describe();
           details.textContent = "";
           state.textContent = messages[error?.code] ?? (paused ?
-            "Paused. Inspect the copy to resume." : "Could not verify this copy. Recheck access and try again.");
+            "Download paused. Resume when you are ready." : "Could not verify this copy. Recheck access and try again.");
           actions.replaceChildren();
           if (paused) action("Resume download",download);
           action("Inspect storage",inspect);
-          action("Remove offline copy",confirmRemoval);
+          if (pinned) action("Remove offline copy",confirmRemoval);
         }).finally(()=>{ busy=false; });
       }
       function confirmRemoval() {
@@ -220,9 +230,11 @@ export function createOfflineLibrary(runtime) {
           action("Open offline",open);
         } else if (row.quotaConflict) state.textContent = messages["cache-quota"];
         else {
-          state.textContent = row.state==="missing-late" ?
-            "Additional required files are missing. This copy cannot open yet." : "Required files are not pinned yet.";
-          action(row.completed || paused ? "Resume download":"Keep offline",download);
+          state.textContent = row.lost ? "Some pinned files were lost. Resume to restore this copy." :
+            !row.missingBytes ? "Files are cached but not pinned for this version." :
+            row.state==="missing-late" ? "Additional required files are missing. This copy cannot open yet." :
+            "Required files are not pinned yet.";
+          action(row.completed || row.lost || paused ? "Resume download":"Keep offline",download);
         }
         action("Inspect storage",inspect);
         if (row.completed || (await installedBootIds(cache)).includes(record.id)) {
@@ -240,7 +252,7 @@ export function createOfflineLibrary(runtime) {
           paused = false;
           transfer = new AbortController();
           const work = AbortSignal.any([alive,transfer.signal]);
-          action("Pause download",()=>{ paused=true; transfer.abort(); });
+          const pause = action("Pause download",()=>{ paused=true; transfer.abort(); });
           const install = await controller(work);
           let row = await install.inspect();
           while (row.state!=="pinned") {
@@ -252,6 +264,7 @@ export function createOfflineLibrary(runtime) {
             if (advanced.completed<=row.completed) throw Error("interrupted");
             row = advanced;
           }
+          pause.disabled = true;
           await show(install,row);
         });
       }

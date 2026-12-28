@@ -108,7 +108,7 @@ test("pin a published app in Store, reopen offline from Super, inspect and remov
           data.decoderPin);
         const authority = await importKey(data.admission), issuer = await importKey(data.issuer);
         const active = new AbortController();
-        const state = window.testAccount = { active,account:owner,answer:"current" };
+        const state = window.testAccount = { active,account:owner,answer:"current",allowed:true };
         const account = ()=>state.account;
         const policy = resolveCachePolicy({ user:{ label:"explicit",settings:{ pin:true,allowStale:true } } });
         const cache = createBootCache({ owner,account,policy,key,objects:browserObjects(),deviceBytes:4<<20,
@@ -126,7 +126,7 @@ test("pin a published app in Store, reopen offline from Super, inspect and remov
           owner,account,cache,host,signal:active.signal,
           forListing:item=>item.id===data.app ? record.id : null,
           lookup:id=>id===record.id ? { ...record,title:"Checklist" } : null,
-          authorized:plan=>plan.id===record.id && account()===owner,
+          authorized:plan=>state.allowed && plan.id===record.id && account()===owner,
           pack:id=>{
             const part = [record.boot,...record.late].indexOf(id);
             return { plan:plans[part],decodeBrotli,authorize:()=>"public",
@@ -140,8 +140,13 @@ test("pin a published app in Store, reopen offline from Super, inspect and remov
           },
         });
         state.sync = library.syncState;
-        if (surface==="store") shell.attachOfflineStore(library);
-        else shell.attachOfflineSuper(library);
+        const connect = surface==="store" ? shell.attachOfflineStore : shell.attachOfflineSuper;
+        document.body.removeAttribute("data-private-offline");
+        let refused = false;
+        try { connect(library); } catch { refused = true; }
+        if (!refused) throw Error("accepted unmarked host");
+        document.body.setAttribute("data-private-offline","");
+        connect(library);
       },{ data,surface });
     }
     const store = await context.newPage();
@@ -154,6 +159,8 @@ test("pin a published app in Store, reopen offline from Super, inspect and remov
     const card = store.getByRole("region",{ name:"Offline copy" });
     await card.getByRole("button",{ name:"Keep offline" }).waitFor();
     assert.match(await card.innerText(),/bytes total.*0 of 2 packs pinned/);
+    assert.ok(await card.evaluate(node=>node.scrollWidth<=node.clientWidth));
+    assert.equal(await card.getByRole("button",{ name:"Open offline" }).count(),0);
     await card.getByRole("button",{ name:"Keep offline" }).evaluate(node=>node.click());
     assert.deepEqual(downloads,[]);
     await tap(store,"Keep offline");
@@ -163,6 +170,9 @@ test("pin a published app in Store, reopen offline from Super, inspect and remov
     })]);
     await tap(store,"Pause download");
     unlock.resolve();
+    await tap(store,"Inspect storage");
+    await card.getByText(/Additional required files are missing/).waitFor();
+    assert.equal(await card.getByRole("button",{ name:"Open offline" }).count(),0);
     await tap(store,"Resume download");
     await card.getByText("Ready offline.",{ exact:true }).waitFor();
     assert.deepEqual(downloads,[boot.id,extra.id,extra.id]);
@@ -193,12 +203,23 @@ test("pin a published app in Store, reopen offline from Super, inspect and remov
     await tap(superPage,"Remove offline copy");
     await tap(superPage,"Cancel");
     await superPage.getByText(/Ready offline with last-known permission/).waitFor();
+    await superPage.evaluate(()=>{ testAccount.answer="revoked"; });
+    await tap(superPage,"Open offline");
+    await superPage.getByText(/withdrawn. Opening is blocked/).waitFor();
+    assert.equal(await superPage.getByLabel("App command").count(),0);
+    await superPage.evaluate(()=>{ testAccount.allowed=false; });
+    await tap(superPage,"All offline apps");
+    await tap(superPage,"Unavailable app");
+    await superPage.getByText(/no longer have permission/).waitFor();
+    const denied = superPage.getByRole("region",{ name:"Offline copy" });
+    assert.doesNotMatch(await denied.innerText(),/Checklist|Version|Build/);
+    assert.equal(await denied.getByRole("button",{ name:"Open offline" }).count(),0);
     await tap(superPage,"Remove offline copy");
     await tap(superPage,"Remove this copy");
     await superPage.getByText(/No offline copies yet/).waitFor();
-    await superPage.evaluate(()=>testAccount.active.abort());
+    await superPage.evaluate(()=>{ testAccount.account=null;testAccount.active.abort(); });
     assert.equal(await superPage.getByText(/No offline copies yet/).count(),0);
     assert.deepEqual(downloads,[boot.id,extra.id,extra.id]);
     assert.deepEqual(errors,[]);
-    t.diagnostic("Store pin and resume, Super offline open and command, exact bookmark, inspect and remove");
+    t.diagnostic("Store pin and resume, Super offline open and command, exact bookmark, withdrawal and removal");
   });
