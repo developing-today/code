@@ -149,3 +149,27 @@ as the separate operator signature in the [recording format](../src/payments/rec
 No review changes a ledger output, creates a redacted lookup, enables
 the withheld format or alters the default visibility. The in-memory
 ledger test checks the same signed outputs before and after a review.
+
+## Operator notice outbox
+
+PM and ID share a **Notice outbox**. It lists outstanding grants and
+suspensions even after the original report has been marked read or a
+new ruling has superseded it. The catalog checks operator authority,
+case clearance and live fraud evidence before placing a notice on the
+due or delayed list. Opening a card checks its ID and predecessor again.
+The operator sees the reporter, affected owner, target, rationale and
+any recorded delay reason. Only the affected owner or an authorized
+representative receives the owner projection.
+
+A current fraud decision with a verified ongoing finding permits one
+signed delay. The operator chooses a local time within the verified
+window and gives a private reason. Expiry, missing or replaced proof
+and a superseding decision all return the notice to the due list on
+refresh. They never send it. An operator can send immediately from
+either list. Each signed send deposits a notice in the local account
+inbox once, with no mail or external transport. Neither action changes
+the enforcement decision or counter process.
+
+Run `node --experimental-transform-types --test test/account-notice-outbox.test.mjs`
+and the Chromium exercise in [account-notifications.md](account-notifications.md)
+in the isolated Fleet checkout.

@@ -53,32 +53,69 @@ function represents(trust, actor, row) {
     graph(trust.membership?.(row.owner, actor, "counter-takedown", row.decision, row.decision)));
 }
 
-const source = `SELECT n.*,d.review AS ruling,d.rationale,d.filing,d.item,c.id AS case_id,c.classification
+const source = `SELECT n.*,d.review AS ruling,d.rationale,d.filing,d.item,c.id AS case_id,c.classification,
+  f.actor AS accuser,json_extract(d.signed,'$.event.operation') AS operation
   FROM takedown_notices n JOIN takedown_decisions d ON n.decision=d.id
   JOIN takedown_filings f ON d.filing=f.id JOIN takedown_cases c ON c.id=f.case_id`;
 
-export function notices(sql, trust, actor, pending, after, limit, review = false) {
+function currentDecision(sql, row) {
+  return sql("SELECT id FROM takedown_decisions WHERE filing=? AND item=? ORDER BY seq DESC LIMIT 1",
+    row.filing, row.item)[0]?.id === row.decision;
+}
+
+// A hold is possible only while a trusted, time-bounded fraud finding
+// remains current. If its authority is unavailable keep the notice due.
+function fraudWindow(trust, row, current, now) {
+  if (!current || row.rationale !== "fraud-deception") return null;
+  try {
+    const evidence = trust.ongoingFraud?.(row.decision);
+    return graph(evidence?.proof) && Number.isSafeInteger(evidence.expires) &&
+      evidence.expires > now && evidence.expires <= 8_640_000_000_000_000 ? evidence : null;
+  } catch { return null; }
+}
+
+function pendingReview(sql, trust, row, now) {
+  const current = currentDecision(sql, row);
+  const fraud = fraudWindow(trust, row, current, now);
+  const hold = row.delayed === null ? null : sql(
+    "SELECT signed,review FROM takedown_review_events WHERE id=? AND decision=?", row.prior, row.decision)[0];
+  const held = hold && row.delayed > now && fraud && row.delayed <= fraud.expires &&
+    JSON.parse(hold.review).ongoing === fraud.proof;
+  return {
+    owner: row.owner, accuser: row.accuser, current, grant: row.operation === "grant-takedown",
+    bucket: held ? "held" : "due", due: held || (row.delayed !== null && row.delayed <= now) ? row.delayed : row.updated,
+    delayLimit: row.delayed === null && fraud ? fraud.expires : null,
+    delayReason: hold ? JSON.parse(hold.signed).event.data.details.reason : null,
+  };
+}
+
+export function notices(sql, trust, actor, pending, after, limit, review = false, bucket = null, decision = null) {
   const ceiling = trust.ceiling(actor);
   const operator = pending || review;
   if (operator) check(trust.operator(actor) === true && canReadNamespace("internal", ceiling));
   const where = pending ? "n.sent IS NULL" : review ? "n.sent IS NOT NULL AND n.dispute IS NOT NULL" :
     "n.sent IS NOT NULL AND (n.owner=? OR n.owner LIKE 'group:%')";
-  const visible = [];
+  const visible = [], now = Date.now();
   while (visible.length < limit) {
-    const rows = sql(source + " WHERE " + where + " AND n.seq>? ORDER BY n.seq LIMIT 32",
-      ...(operator ? [] : [actor]), after);
+    const rows = sql(source + " WHERE " + where + (decision ? " AND n.decision=?" : "") +
+      " AND n.seq>? ORDER BY n.seq LIMIT 32", ...(operator ? [] : [actor]), ...(decision ? [decision] : []), after);
     if (!rows.length) break;
     after = rows.at(-1).seq;
     for (const row of rows) {
-      if ((operator || represents(trust, actor, row)) &&
-        (row.classification !== "private" || canReadNamespace("private", ceiling))) visible.push(row);
+      if ((!operator && !represents(trust, actor, row)) ||
+        (row.classification === "private" && !canReadNamespace("private", ceiling))) continue;
+      if (pending) {
+        row.outbox = pendingReview(sql, trust, row, now);
+        if (bucket && row.outbox.bucket !== bucket) continue;
+      }
+      visible.push(row);
       if (visible.length === limit) break;
     }
   }
   return visible.map(row => {
     const card = { seq: row.seq, decision: row.decision, prior: row.prior, target: JSON.parse(row.ruling).target,
       rationale: row.rationale, dispute: row.dispute, sent: row.sent };
-    if (pending) return { ...card, due: row.delayed ?? row.updated, owner: row.owner };
+    if (pending) return { ...card, ...row.outbox };
     // A notice may be delivered after another decision replaced it. Keep
     // that notice visible without offering controls for a superseded ruling.
     const latest = sql("SELECT id FROM takedown_decisions WHERE filing=? AND item=? ORDER BY seq DESC LIMIT 1",
@@ -88,7 +125,7 @@ export function notices(sql, trust, actor, pending, after, limit, review = false
     check(latest && (!row.dispute || status));
     return { ...card, current: latest.id === row.decision, effect: row.effect ?? "suspended",
       requested: !!row.requested, status, ...(review ?
-        { owner: row.owner, accuser: sql("SELECT actor FROM takedown_filings WHERE id=?", row.filing)[0].actor } : {
+        { owner: row.owner, accuser: row.accuser } : {
           instructions: "Sign a counter-notice identifying this decision and your evidence. You may request a temporary lift.",
         }) };
   });
@@ -122,9 +159,8 @@ export function assessReview(sql, trust, event) {
     owner: row.owner, decision, dispute: row.dispute, effect: row.effect };
   if (action === "send") check(!row.sent);
   else if (action === "delay") {
-    const ongoing = trust.ongoingFraud?.(decision);
-    check(!row.sent && row.delayed === null && row.rationale === "fraud-deception" && graph(ongoing?.proof) &&
-      Number.isSafeInteger(ongoing.expires) && Number.isSafeInteger(details.until) &&
+    const ongoing = fraudWindow(trust, row, currentDecision(sql, row), Date.now());
+    check(!row.sent && row.delayed === null && ongoing && Number.isSafeInteger(details.until) &&
       details.until > Date.now() && details.until <= ongoing.expires);
     result.ongoing = ongoing.proof;
   } else {
