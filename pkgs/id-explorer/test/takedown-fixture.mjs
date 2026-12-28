@@ -32,6 +32,7 @@ export async function fixture(t) {
   const { outputFiles } = await build({
     stdin: { resolveDir: fileURLToPath(new URL("../", import.meta.url)), contents: `
       import { PublisherAccounts } from "./src/identity.mjs";
+      import { AdministrationFixture } from "./test/account-administration-host.mjs";
       import { TakedownIntake } from "./src/takedown-intake.mjs";
       import { formPaths, submitTakedownForm, takedownForm } from "./src/takedown-form.mjs";
       import { TakedownPolicy } from "./src/takedown-policy.mjs";
@@ -44,6 +45,7 @@ export async function fixture(t) {
       export class CatalogFixture {
         constructor(state) {
           this.accounts = new PublisherAccounts(state.storage);
+          this.storage = state.storage;
           this.intake = new TakedownIntake(this.accounts, {
             // Only this fixture issues device-key accounts exclusively.
             key: id => id.slice(2),
@@ -111,6 +113,10 @@ export async function fixture(t) {
           const session = await this.accounts.sessionInfo(request);
           const { op, value, interrupt } = await request.json();
           const authority = this.accounts.namespaces;
+          if (op === "administration" || op.startsWith("admin:")) {
+            this.administration ??= new AdministrationFixture(this.storage, this.accounts, "${operator}");
+            return Response.json(await this.administration.handle(request, session, op, value, interrupt));
+          }
           if (op === "id") {
             const primary = await authority.primary(session.id);
             return Response.json({ id: primary.genesis.id, era: primary.proof.id, home: primary.claim.event.home });
