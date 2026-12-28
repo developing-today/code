@@ -15,7 +15,14 @@ export async function device(key,actor) {
     authorize:()=>state.account===owner, report:()=>{ throw Error("unexpected quarantine"); } };
   const { store,checkpoints,close } = await browserReconnect(access);
   const host = {
-    ...access, store, checkpoints, closeReconnect:close,
+    ...access, store, checkpoints,
+    async closeReconnect() {
+      close();
+      if (actor==="worker") {
+        const windows = await self.clients.matchAll({ includeUncontrolled:true,type:"window" });
+        for (const client of windows) client.postMessage({ type:"drained",status:state.events.at(-1) });
+      }
+    },
     background:{ register:tag=>state.tags.push(tag) },
     observe:status=>{
       state.events.push(status);

@@ -91,6 +91,11 @@ test("Chromium reloads encrypted checkpoints and retries a lost foreground respo
       client.close();
       const channel = new MessageChannel();
       const ready = new Promise(resolve=>{ channel.port1.onmessage=()=>resolve(); });
+      window.workerDone = new Promise(resolve=>{
+        navigator.serviceWorker.addEventListener("message",event=>{
+          if (event.data?.type==="drained") resolve(event.data.status);
+        });
+      });
       registration.active.postMessage(secret,[channel.port2]);
       await ready;
       window.client = await device(secret,"observer");
@@ -100,7 +105,8 @@ test("Chromium reloads encrypted checkpoints and retries a lost foreground respo
     // Deliver a real Chromium SyncEvent without waiting for a browser-
     // chosen background schedule. No foreground client remains active.
     await cdp.send("ServiceWorker.dispatchSyncEvent",{ origin,registrationId,tag,lastChance:false });
-    await page.waitForFunction(async ()=>(await client.pending()).length===0);
+    const wake = await page.evaluate(async ()=>({ status:await workerDone,pending:(await client.pending()).length }));
+    assert.deepEqual(wake,{ status:{ state:"idle",completed:1,blocked:0 },pending:0 });
     assert.equal(attempts.length,2);
     assert.equal(attempts[1][0],"worker");
     assert.deepEqual(attempts[0].slice(1),attempts[1].slice(1));
