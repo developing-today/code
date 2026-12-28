@@ -88,7 +88,7 @@ proptest! {
         prop_assert!(base_agr.matches_peer(&base_agr).is_ok());
         prop_assert_eq!(base_agr.agreement_hash_hex().len(), 64);
 
-        let self_diff = diff_agreements(&base_agr, &base_agr);
+        let self_diff = diff_agreements(&base_agr, &base_agr, None);
         prop_assert!(self_diff.is_equivalent());
         prop_assert!(!self_diff.has_widening());
         prop_assert!(!self_diff.has_narrowing());
@@ -114,7 +114,7 @@ proptest! {
                 None,
                 seq + 1,
             ) {
-                let d = diff_agreements(&base_agr, &narrow_agr);
+                let d = diff_agreements(&base_agr, &narrow_agr, None);
                 prop_assert!(d.has_narrowing());
                 prop_assert!(!d.has_widening());
                 prop_assert!(d.is_strictly_narrower_or_equal());
@@ -136,7 +136,7 @@ proptest! {
                 None,
                 seq + 2,
             ) {
-                let d = diff_agreements(&base_agr, &wide_agr);
+                let d = diff_agreements(&base_agr, &wide_agr, None);
                 prop_assert!(d.has_widening());
                 prop_assert!(!d.is_strictly_narrower_or_equal());
                 let dec = evaluate_approval_policy(&base_agr, &wide_agr, None, None, None, &policy);
@@ -224,8 +224,8 @@ proptest! {
             domain: "room:d0".to_owned(),
             verb,
         };
-        let root_expr = LockExpr::Lock(root);
-        let ref_check = validate_references(&root_expr, &map);
+        let root_expr = LockExpr::Lock(root.clone());
+        let ref_check = validate_references(&root, &root_expr, &map);
         let facts = AdmissionFacts {
             agent: [0u8; 32],
             keys: BTreeSet::new(),
