@@ -83,7 +83,7 @@ case "$sql" in
   "VACUUM INTO "*)
     dest="$(printf '%s' "$sql" | sed "s/^VACUUM INTO '//; s/';$//")"
     cp "$db" "$dest" ;;
-  "PRAGMA integrity_check;") echo "ok" ;;
+  "PRAGMA integrity_check;") echo "ok"; if [ "${SQLITE_TEST_BAD_INTEGRITY:-0}" = 1 ]; then echo "fixture corrupt page"; fi ;;
   *) echo "stub sqlite3: unexpected sql: $sql" >&2; exit 1 ;;
 esac
 exit 0
@@ -302,6 +302,60 @@ grep -q 'rclone:backupdrive:.* backup ' "$C8" || note_fail "dedicated Drive back
 if grep 'rclone:backupdrive:' "$C8" | grep -Eq ' (init|forget) '; then
   note_fail "daily run initialized or pruned the dedicated Drive repo"
 fi
+
+# --- stream receipt: opt-in only, captured at each Restic backup --------------
+if grep -q 'opencode-sqlite-receipt.json' "$C8"; then
+  note_fail "default scheduled backup added a stream receipt"
+fi
+H9="$TMP_ROOT/h9" B9="$TMP_ROOT/b9" C9="$TMP_ROOT/calls9" R9="$TMP_ROOT/r9"
+make_home "$H9"
+make_bin "$B9" "$C9"
+# Receipt generation rejects truncated staged databases; pad only these fixtures.
+for name in opencode.db opencode-local.db; do
+  printf '%1024s' "$name" >>"$H9/.local/share/opencode/$name"
+done
+mv "$B9/restic" "$B9/restic-fixture"
+cat >"$B9/restic" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+for arg in "$@"; do
+  case "$arg" in
+    */opencode-sqlite-receipt.json)
+      cp -- "$arg" "$OPENCODE_TEST_RECEIPT"
+      ;;
+  esac
+done
+exec "$(dirname "$0")/restic-fixture" "$@"
+EOF
+chmod +x "$B9/restic"
+out="$(env HOME="$H9" PATH="$B9:$PATH" RCLONE_STUB_ROOT="$R9" \
+  OPENCODE_TEST_RECEIPT="$R9-receipt" OPENCODE_DB_BACKUP_DATE=2026-11-24 \
+  OPENCODE_DB_FULL_COPY=0 OPENCODE_DB_STREAM_RECEIPT=1 bash "$SCRIPT" 2>&1)" ||
+  note_fail "stream receipt run failed: $out"
+receipt_legs="$(grep -c ' backup .*opencode-sqlite-receipt.json' "$C9" || true)"
+[ "$receipt_legs" = 2 ] || note_fail "receipt did not land in the two Restic backup commands"
+python3 - "$R9-receipt" "$H9/.local/share/opencode" <<'PYEOF' ||
+import hashlib
+import json
+from pathlib import Path
+import sys
+r = json.loads(Path(sys.argv[1]).read_text())
+assert r["schema"] == "opencode.sqlite-checked-snapshot.v1"
+assert set(r["files"]) == {"opencode.db", "opencode-local.db"}
+for name, item in r["files"].items():
+    raw = (Path(sys.argv[2]) / name).read_bytes()
+    assert item == {"bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest(), "sqlite_integrity": "ok"}
+PYEOF
+  note_fail "stream receipt did not match both staged fixture files"
+
+H10="$TMP_ROOT/h10" B10="$TMP_ROOT/b10" C10="$TMP_ROOT/calls10" R10="$TMP_ROOT/r10"
+make_home "$H10"
+make_bin "$B10" "$C10"
+out="$(env HOME="$H10" PATH="$B10:$PATH" RCLONE_STUB_ROOT="$R10" \
+  OPENCODE_DB_FULL_COPY=0 OPENCODE_DB_STREAM_RECEIPT=1 SQLITE_TEST_BAD_INTEGRITY=1 \
+  bash "$SCRIPT" 2>&1)" && note_fail "non-ok SQLite status did not stop the receipt run"
+grep -q 'integrity_check failed' <<<"$out" || note_fail "SQLite validation failure was not identified"
+[ ! -e "$C10" ] || note_fail "invalid SQLite staged file reached Restic"
 
 # --- missing DB ---------------------------------------------------------------
 H2="$TMP_ROOT/h2" B2="$TMP_ROOT/b2" C2="$TMP_ROOT/calls2" R2="$TMP_ROOT/r2"
