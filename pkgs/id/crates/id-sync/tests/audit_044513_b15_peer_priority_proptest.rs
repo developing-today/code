@@ -91,7 +91,7 @@ proptest! {
         // Conservation: every configured remote is either eligible or skipped.
         prop_assert_eq!(base_plan.eligible_count() + base_plan.skipped_count(), remotes.len());
         prop_assert_eq!(advised_plan.eligible_count(), base_plan.eligible_count());
-        prop_assert_eq!(advised_plan.skipped, base_plan.skipped);
+        prop_assert_eq!(advised_plan.skipped, base_plan.skipped.clone());
 
         // Advice never adds or removes eligible remotes — only reorders down peers after up peers.
         let base_set: BTreeSet<&String> = base_plan.order.iter().collect();
@@ -210,7 +210,7 @@ proptest! {
         let out = search.outcome();
         prop_assert_eq!(out.results, expected_results);
         prop_assert_eq!(out.local_not_found, local_ids.is_empty());
-        prop_assert_eq!(out.pending, None);
+        prop_assert_eq!(out.pending.clone(), None);
         prop_assert_eq!(out.stopped, Some(stop_reason));
 
         if stop_at_limit && out.result_count() >= limit {
@@ -262,7 +262,7 @@ proptest! {
 
         let out = search.outcome();
         prop_assert_eq!(out.failed_at, vec!["p0".to_owned()]);
-        prop_assert_eq!(out.pending, None);
+        prop_assert_eq!(out.pending.clone(), None);
         prop_assert_eq!(out.not_asked.len(), peer_count - 1);
         prop_assert!(out.has_gaps());
     }
