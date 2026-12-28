@@ -4,6 +4,7 @@ import test from "node:test";
 import { Worker } from "node:worker_threads";
 import { createLaunchPolicy, DEFAULT_WINDOW_MS, verifiedLaunch, verifyDecision } from "../player/isolation/launch.mjs";
 import { runIsolated } from "../player/isolation/sandbox.mjs";
+import { walletLifetimeEligible } from "../player/isolation/launch-ledger.mjs";
 import { standingJournal } from "../player/isolation/standing-journal.mjs";
 import { catalogDb } from "./catalog-db.mjs";
 import { buildSyntheticRocWasmBytes } from "./roc-wasm-fixture.mjs";
@@ -742,4 +743,18 @@ test("a host without a verified app binding cannot persist an open-ended wallet 
   assert.equal(session.journal.length, 0);
   assert.equal(d.row(), undefined);
   assert.deepEqual(session.runs, []);
+});
+
+test("only nonempty broker-backed clock and public read selections offer wallet lifetime", () => {
+  // Oracle is the cross product of recipient availability with all
+  // subsets of a representative admission, including both currency ops.
+  const keys = [tick.op, read.ref, later.ref, "currency.charge/test", "currency.balance.read/test"];
+  for (let mask = 0; mask < 32; mask++) {
+    const asked = keys.filter((_, i) => mask & (1 << i));
+    for (const recipient of [undefined, { app: "broker" }]) {
+      const expected = !!recipient && mask > 0 && mask < 8;
+      assert.equal(walletLifetimeEligible({ recipient, asked }), expected);
+      assert.equal(walletLifetimeEligible({ recipient, asked: [...asked].reverse() }), expected);
+    }
+  }
 });
