@@ -125,3 +125,19 @@ unsuitable as raw link capacity or pure propagation delay. A timer
 with no measurable body wait leaves the rate missing. Keep local
 in-process simulation separate from network cohorts. Neither rate nor
 latency is copied from planning inputs.
+
+## Comparing compression by content
+
+Custom and reusable transfers group decoded members after verification.
+Each group records an encoding and two byte counts. The numerator sums
+the signed member lengths on the wire. The denominator sums the decoded
+member sizes, including repeated members. Exclude the container header.
+Keep raw members separate and add byte totals before dividing across
+transfers. A group with no original bytes has no ratio.
+
+Text and JSON use the corresponding descriptor formats. Binary members
+use bounded header checks for Wasm v1, PNG, JPEG, GIF, WebP, AVIF, FLAC,
+WAVE, M4A, AVI and M4V. Unknown headers and opaque records remain in
+the other category. These coarse groups are for measurement alone.
+They grant no trust, media interpretation or execution rights. No path,
+file extension, header bytes or object ID enters the series.
