@@ -90,9 +90,7 @@ impl ShardEmbeddingStore {
         let Some(t) = self.set.transport(shard) else {
             return false;
         };
-        let ok = t
-            .pipeline(&[Stmt::new(TABLE_DDL, vec![])])
-            .is_ok();
+        let ok = t.pipeline(&[Stmt::new(TABLE_DDL, vec![])]).is_ok();
         if ok && let Ok(mut g) = self.table_ready.lock() {
             g.insert(shard.to_string());
         }
@@ -116,7 +114,10 @@ impl SharedEmbeddingStore for ShardEmbeddingStore {
             let Ok(batches) = t.pipeline(std::slice::from_ref(&stmt)) else {
                 continue;
             };
-            let Some(row) = batches.into_iter().next().and_then(|rows| rows.into_iter().next())
+            let Some(row) = batches
+                .into_iter()
+                .next()
+                .and_then(|rows| rows.into_iter().next())
             else {
                 continue;
             };

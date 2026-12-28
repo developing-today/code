@@ -53,20 +53,20 @@ A 16-bit field where each bit set to `1` indicates support for a transport proto
 
 ### DHCPv6 Option Codes (`dhcpv6-parameters`)
 
-| Value | Description | Client ORO | Singleton Option | Reference |
-| --- | --- | --- | --- | --- |
-| `145` | `OPTION_REGISTERED_DOMAIN` | Yes | No | RFC 9527, Section 4.1 |
-| `146` | `OPTION_FORWARD_DIST_MANAGER` | Yes | Yes | RFC 9527, Section 4.2 |
-| `147` | `OPTION_REVERSE_DIST_MANAGER` | Yes | Yes | RFC 9527, Section 4.3 |
+| Value | Description                   | Client ORO | Singleton Option | Reference             |
+| ----- | ----------------------------- | ---------- | ---------------- | --------------------- |
+| `145` | `OPTION_REGISTERED_DOMAIN`    | Yes        | No               | RFC 9527, Section 4.1 |
+| `146` | `OPTION_FORWARD_DIST_MANAGER` | Yes        | Yes              | RFC 9527, Section 4.2 |
+| `147` | `OPTION_REVERSE_DIST_MANAGER` | Yes        | Yes              | RFC 9527, Section 4.3 |
 
 ### New Registry: `Supported Transport` (under `dhcpv6-parameters`)
 
 Registration policy: **RFC Required** (RFC 8126); format/policy changes managed by IETF via IESG.
 
-| Bit Position (LSB to MSB) | Transport Protocol Description | Mnemonic | Reference |
-| --- | --- | --- | --- |
-| `0` | DNS over mutually authenticated TLS | `DomTLS` | RFC 9527 |
-| `1-15` | Unassigned | -- | -- |
+| Bit Position (LSB to MSB) | Transport Protocol Description      | Mnemonic | Reference |
+| ------------------------- | ----------------------------------- | -------- | --------- |
+| `0`                       | DNS over mutually authenticated TLS | `DomTLS` | RFC 9527  |
+| `1-15`                    | Unassigned                          | --       | --        |
 
 ## 5. Security Considerations
 

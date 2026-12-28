@@ -67,11 +67,7 @@ export async function hotListKey(query: string): Promise<string> {
 }
 
 function validVector(v: unknown): v is number[] {
-  return (
-    Array.isArray(v) &&
-    v.length === EMBED_DIMS &&
-    v.every((x) => typeof x === "number" && Number.isFinite(x))
-  );
+  return Array.isArray(v) && v.length === EMBED_DIMS && v.every((x) => typeof x === "number" && Number.isFinite(x));
 }
 
 /** The hot embedding for `query`, or undefined when not admitted. */
@@ -92,11 +88,7 @@ export async function hotEmbedding(query: string): Promise<number[] | undefined>
  * Anything malformed is ignored: the list is an optimization,
  * never a failure mode.
  */
-export async function noteEmbeddingOutcome(
-  query: string,
-  source: unknown,
-  vector: unknown,
-): Promise<void> {
+export async function noteEmbeddingOutcome(query: string, source: unknown, vector: unknown): Promise<void> {
   if (source !== "service" && source !== "stored" && source !== "hot-list") return;
   const key = await hotListKey(query);
   const existing = entries.get(key);

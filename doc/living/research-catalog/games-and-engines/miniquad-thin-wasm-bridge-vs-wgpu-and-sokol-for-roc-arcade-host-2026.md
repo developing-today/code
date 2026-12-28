@@ -26,19 +26,19 @@ Primary-source findings from 2025–2026 sharpen the architecture decision:
 
 ### Three Host Models Compared
 
-| Dimension | `miniquad` (Thin JS Bridge) | `wgpu` (Pure-Rust WebGPU + Naga) | `sokol_gfx` + `sokol-shdc` (C-ABI) |
-| :--- | :--- | :--- | :--- |
-| **Wasm JS Interop** | Hand-written `gl.js` (`WebAssembly.instantiate` imports; zero `wasm-bindgen`) | `wasm-bindgen` + `web-sys` (async Promise-based WebGPU init) | Emscripten / minimal C-ABI JS glue |
-| **GPU Backends** | OpenGL / GLES / WebGL1-2 / Metal (no Vulkan, no WebGPU, no compute) | WebGPU, Vulkan, Metal, DX12, OpenGL ES / WebGL2 | Vulkan, Metal, D3D11, GL/GLES3, WebGL2, WebGPU |
-| **Shader Pipeline** | Raw GLSL strings (backend-specific) | WGSL compiled/translated via `naga` | Cross-compiled ahead-of-time via `sokol-shdc` (GLSL -> SPIR-V/MSL/HLSL/WGSL) |
-| **Incremental Compile Time** | Very fast (~5 s typical in Rust dev loop) | Slower (large dependency graph + `naga`) | Fast C compilation; small Rust FFI wrapper |
-| **Headless / Server CI Mode** | Poor (coupled to window/event loop) | Strong (headless Vulkan/Metal/DX12/software adapters) | Moderate (`sokol_gfx` decoupled from `sokol_app`) |
-| **Memory & Safety Profile** | Raw FFI + global JS state; `macroquad` layer has `RUSTSEC-2025-0035` UAF | Safe Rust API with runtime validation; large translation layer | Unsafe C-ABI boundary; explicit pooled resource handles (`sg_buffer`, `sg_image`) |
+| Dimension                     | `miniquad` (Thin JS Bridge)                                                   | `wgpu` (Pure-Rust WebGPU + Naga)                               | `sokol_gfx` + `sokol-shdc` (C-ABI)                                                |
+| :---------------------------- | :---------------------------------------------------------------------------- | :------------------------------------------------------------- | :-------------------------------------------------------------------------------- |
+| **Wasm JS Interop**           | Hand-written `gl.js` (`WebAssembly.instantiate` imports; zero `wasm-bindgen`) | `wasm-bindgen` + `web-sys` (async Promise-based WebGPU init)   | Emscripten / minimal C-ABI JS glue                                                |
+| **GPU Backends**              | OpenGL / GLES / WebGL1-2 / Metal (no Vulkan, no WebGPU, no compute)           | WebGPU, Vulkan, Metal, DX12, OpenGL ES / WebGL2                | Vulkan, Metal, D3D11, GL/GLES3, WebGL2, WebGPU                                    |
+| **Shader Pipeline**           | Raw GLSL strings (backend-specific)                                           | WGSL compiled/translated via `naga`                            | Cross-compiled ahead-of-time via `sokol-shdc` (GLSL -> SPIR-V/MSL/HLSL/WGSL)      |
+| **Incremental Compile Time**  | Very fast (~5 s typical in Rust dev loop)                                     | Slower (large dependency graph + `naga`)                       | Fast C compilation; small Rust FFI wrapper                                        |
+| **Headless / Server CI Mode** | Poor (coupled to window/event loop)                                           | Strong (headless Vulkan/Metal/DX12/software adapters)          | Moderate (`sokol_gfx` decoupled from `sokol_app`)                                 |
+| **Memory & Safety Profile**   | Raw FFI + global JS state; `macroquad` layer has `RUSTSEC-2025-0035` UAF      | Safe Rust API with runtime validation; large translation layer | Unsafe C-ABI boundary; explicit pooled resource handles (`sg_buffer`, `sg_image`) |
 
 ### Mechanics of `miniquad`'s Raw JS Bridge vs. `wgpu` Wasm
 
 - **`miniquad` (`gl.js`)**: Exports a flat table of WebGL/input/audio functions directly into `WebAssembly.instantiate`'s import object, passing linear-memory pointers and lengths without generating `wasm-bindgen` glue. This eliminates `wasm-bindgen` CLI version pinning and keeps simple 2D builds tiny, at the cost of global mutable JS state (`gl.js` auto-executes globals) and friction when interoperating with the broader `wasm-bindgen` / `web-sys` ecosystem.
-- **`wgpu` on Wasm**: When targeting native WebGPU (`wgpu` without the `webgl` feature), `wgpu` delegates directly to browser WebGPU APIs via `web-sys`, avoiding `wgpu-core` and `naga` translation overhead in the Wasm binary. Adding the `webgl` feature into the *same* Wasm build drags `wgpu-core`, the GLES HAL, and `naga` into the payload unconditionally.
+- **`wgpu` on Wasm**: When targeting native WebGPU (`wgpu` without the `webgl` feature), `wgpu` delegates directly to browser WebGPU APIs via `web-sys`, avoiding `wgpu-core` and `naga` translation overhead in the Wasm binary. Adding the `webgl` feature into the _same_ Wasm build drags `wgpu-core`, the GLES HAL, and `naga` into the payload unconditionally.
 
 ## History, Evolution & Soundness Trajectory (2025–2026)
 

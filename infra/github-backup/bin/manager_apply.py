@@ -129,7 +129,9 @@ def rewrite_cron(text, new_cron, path):
     idx = cron_lines[0]
     match = CRON_LINE_RE.match(lines[idx])
     quote = match.group("quote") or '"'
-    lines[idx] = f"{match.group('indent')}{quote}{new_cron}{quote}{match.group('trail')}"
+    lines[idx] = (
+        f"{match.group('indent')}{quote}{new_cron}{quote}{match.group('trail')}"
+    )
     return "\n".join(lines)
 
 
@@ -138,7 +140,9 @@ def parse_args(argv):
         prog="manager_apply.py",
         description="Apply a github-backup schedule change through the manager (#34346).",
     )
-    parser.add_argument("--owner", required=True, help="owner login from schedules.json")
+    parser.add_argument(
+        "--owner", required=True, help="owner login from schedules.json"
+    )
     parser.add_argument("--cron", required=True, help='new cron, e.g. "13 6 * * 0"')
     parser.add_argument(
         "--base-dir",
@@ -168,13 +172,20 @@ def main(argv=None):
     except (OSError, json.JSONDecodeError) as exc:
         print(f"manager_apply: unusable schedules.json: {exc}", file=sys.stderr)
         return 2
-    entry = next((e for e in store.get("owners", []) if e.get("owner") == args.owner), None)
+    entry = next(
+        (e for e in store.get("owners", []) if e.get("owner") == args.owner), None
+    )
     if entry is None:
         print(
-            f"manager_apply: owner {args.owner!r} not in schedules.json", file=sys.stderr
+            f"manager_apply: owner {args.owner!r} not in schedules.json",
+            file=sys.stderr,
         )
         return 2
-    if not entry.get("enabled") or not entry.get("home_repo") or not entry.get("workflow_file"):
+    if (
+        not entry.get("enabled")
+        or not entry.get("home_repo")
+        or not entry.get("workflow_file")
+    ):
         print(
             f"manager_apply: owner {args.owner!r} is not installed "
             "(enabled=false or home_repo/workflow_file unset) — no caller to rewrite",

@@ -44,11 +44,11 @@ RFC 9529 supplies annotated end-to-end EDHOC session traces -- including raw inp
 
 RFC 9529 defines 15 negative test vectors across three failure categories that compliant implementations MUST NOT generate and MUST/MAY reject:
 
-| Category | Test Cases |
-| --- | --- |
-| **4.1 Encoding Errors (7)** | Surplus CBOR array wrapping `message_1`; surplus `bstr` for `C_I` (`41 0e` vs `0e`); surplus 1-element array for `SUITES_I` (`81 02` vs `02`); text string (`tstr`) for `G_X`; wrong CBOR sequence element count in `message_2` (2 items vs 1); surplus map encoding for `ID_CRED_R`; surplus `bstr` encoding for 1-byte `ID_CRED_R` (`41 32` vs `32`) |
-| **4.2 Cryptography Errors (6)** | Wrong `G_X` length for Suite `24` / P-384 (32B instead of 48B); P-256 `x >= p` (SP 800-56A Section 5.6.2.3); P-256 x-coordinate not on curve; low-order Curve25519 point producing all-zero shared secret; truncated MAC (`< 8` bytes); P-256 `G_X` missing leading-zero octet (31B vs 32B) |
-| **4.3 Non-Deterministic CBOR (2)** | Non-minimal integer encoding (`METHOD = 3` encoded as 16-bit `19 00 03` vs `03`); indefinite-length array (`9f 06 02 ff` vs `82 06 02`) per RFC 8949 Section 4.2.1 |
+| Category                           | Test Cases                                                                                                                                                                                                                                                                                                                                             |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **4.1 Encoding Errors (7)**        | Surplus CBOR array wrapping `message_1`; surplus `bstr` for `C_I` (`41 0e` vs `0e`); surplus 1-element array for `SUITES_I` (`81 02` vs `02`); text string (`tstr`) for `G_X`; wrong CBOR sequence element count in `message_2` (2 items vs 1); surplus map encoding for `ID_CRED_R`; surplus `bstr` encoding for 1-byte `ID_CRED_R` (`41 32` vs `32`) |
+| **4.2 Cryptography Errors (6)**    | Wrong `G_X` length for Suite `24` / P-384 (32B instead of 48B); P-256 `x >= p` (SP 800-56A Section 5.6.2.3); P-256 x-coordinate not on curve; low-order Curve25519 point producing all-zero shared secret; truncated MAC (`< 8` bytes); P-256 `G_X` missing leading-zero octet (31B vs 32B)                                                            |
+| **4.3 Non-Deterministic CBOR (2)** | Non-minimal integer encoding (`METHOD = 3` encoded as 16-bit `19 00 03` vs `03`); indefinite-length array (`9f 06 02 ff` vs `82 06 02`) per RFC 8949 Section 4.2.1                                                                                                                                                                                     |
 
 ## 4. Security and IANA Considerations
 

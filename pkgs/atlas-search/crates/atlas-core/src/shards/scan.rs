@@ -276,8 +276,7 @@ fn index_one(
         if ids.is_empty() {
             return Ok(Vec::new());
         }
-        let stmt =
-            shard_survivor_dist_stmt(set.vec_table(), q.filters, &qvec, &ids, q.shard_top_k);
+        let stmt = shard_survivor_dist_stmt(set.vec_table(), q.filters, &qvec, &ids, q.shard_top_k);
         let rows = t
             .pipeline(&[stmt])
             .map_err(|e| Error::backend(format!("shard {}: {e}", shard.name)))?
@@ -392,8 +391,7 @@ fn scan_group_threshold(
                 return Err(Error::backend(FANOUT_CANCELLED));
             }
             rounds += 1;
-            let (tx, rx) =
-                std::sync::mpsc::channel::<(usize, Result<Vec<ShardHit>>)>();
+            let (tx, rx) = std::sync::mpsc::channel::<(usize, Result<Vec<ShardHit>>)>();
             let mut sent = 0usize;
             for &i in &targets {
                 let Some(t) = set.transport(&shards[i].name).cloned() else {
@@ -1437,7 +1435,13 @@ fn vector_pool_inner(
             }
         })
         .collect();
-    Ok((hits, candidate_models, candidate_corpora, branch_note, proofs))
+    Ok((
+        hits,
+        candidate_models,
+        candidate_corpora,
+        branch_note,
+        proofs,
+    ))
 }
 
 impl<B: SearchBackend> SearchBackend for ShardedBackend<B> {

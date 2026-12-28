@@ -38,10 +38,12 @@ For `developing-today/code`—spanning a Threadripper homelab, **Talos Linux + L
 ## Architecture & Evolution (`PBS 4.0` → `4.2`, 2025–2026)
 
 ### Release Progression
+
 - **PBS `4.0` (August 6, 2025)**: Rebased onto **Debian 13 "Trixie"**, Linux kernel `6.14`, and **ZFS `2.3.3`** (bringing live **RAIDZ expansion** so existing RAIDZ pools can add disks with minimal downtime). Introduced the S3-compatible object storage datastore backend as a **technology preview**, plus `run-on-mount` automatic sync jobs for removable datastores (USB/air-gapped media) and `pbs3to4` in-place upgrades.
 - **PBS `4.2` (April 29, 2026; docs `4.2.16-3`)**: Promoted the **S3 datastore backend to GA/stable**, aligned with Proxmox VE `9.3` on Linux kernel `7.0` and ZFS `2.4`, and refined namespace/group reorganization (`group move`, `namespace move`) without re-running backups.
 
 ### Data Path, Deduplication & Encryption Model
+
 1. **Chunking & Global Content Addressing**:
    - Block-device backups (QEMU VMs via `vzdump` dirty bitmaps) split images into fixed **4 MiB chunks** indexed by `.didx` files; file-level backups use dynamic chunking indexed by `.fidx` files, with snapshot metadata in `.manifest` / `index.json`.
    - Every chunk (`.blob`) is hashed with **SHA-256** and stored once in a global datastore chunk store—only changed chunks cross the wire on incremental runs.
@@ -72,28 +74,28 @@ For `developing-today/code`—spanning a Threadripper homelab, **Talos Linux + L
 
 ## Architecture Comparison: PBS `4.2` + R2 vs. Velero + VolSync vs. Restic / Kopia
 
-| Dimension | Proxmox Backup Server `4.2` (S3/R2) | Velero `1.18`–`1.19` + VolSync (Talos K8s) | Restic `0.19.1` / Kopia `0.23.1` (Standalone) |
-| :--- | :--- | :--- | :--- |
-| **Primary Target** | Proxmox VE VMs (QEMU dirty bitmaps), LXC, bare-metal Linux (`proxmox-backup-client`) | Kubernetes API objects + CSI volume snapshots (LINSTOR/DRBD, Ceph, EBS) | Arbitrary Linux/macOS/Windows filesystems & DB dumps |
-| **Deduplication & Encryption** | 4 MiB fixed + dynamic chunks, SHA-256, `ZSTD`, client-side `AES-256-GCM` | Kopia or Restic data mover (content-defined chunking, client-side encryption) | Content-defined chunking, client-side encryption (`Kopia` adds bitrot error correction) |
-| **S3 / Cloudflare R2 Support** | GA in `4.2` (Apr 2026); requires local cache disk; single PBS writer per bucket | Native multi-cluster S3/R2 object store; CSI snapshot + block data mover | Native direct S3/R2/B2 (13 backends in Restic; 10 in Kopia + Repository Server mode) |
-| **WORM / S3 Object Lock** | Not native in PBS datastore docs (rely on pull-sync RBAC, removable media, or tape) | Supported via S3 Object Lock / WORM buckets with Velero/VolSync policies | Supported via provider Object Lock / append-only repo server patterns |
-| **Homelab Cost Inflection** | S3 sync (\$6–7/TB on B2/Wasabi; \$0 egress on R2) beats a 2nd PBS box under ~2 TB | Pure object storage cost; zero dedicated backup appliance VM needed | Pure object storage cost; single Go binary (`Restic`) or CLI+GUI (`Kopia`) |
-| **License & Pricing** | GNU AGPLv3 (free; optional enterprise support from EUR 540/server/yr) | Apache-2.0 (CNCF) | BSD-2-Clause (`Restic`) / Apache-2.0 (`Kopia`) |
+| Dimension                      | Proxmox Backup Server `4.2` (S3/R2)                                                  | Velero `1.18`–`1.19` + VolSync (Talos K8s)                                    | Restic `0.19.1` / Kopia `0.23.1` (Standalone)                                           |
+| :----------------------------- | :----------------------------------------------------------------------------------- | :---------------------------------------------------------------------------- | :-------------------------------------------------------------------------------------- |
+| **Primary Target**             | Proxmox VE VMs (QEMU dirty bitmaps), LXC, bare-metal Linux (`proxmox-backup-client`) | Kubernetes API objects + CSI volume snapshots (LINSTOR/DRBD, Ceph, EBS)       | Arbitrary Linux/macOS/Windows filesystems & DB dumps                                    |
+| **Deduplication & Encryption** | 4 MiB fixed + dynamic chunks, SHA-256, `ZSTD`, client-side `AES-256-GCM`             | Kopia or Restic data mover (content-defined chunking, client-side encryption) | Content-defined chunking, client-side encryption (`Kopia` adds bitrot error correction) |
+| **S3 / Cloudflare R2 Support** | GA in `4.2` (Apr 2026); requires local cache disk; single PBS writer per bucket      | Native multi-cluster S3/R2 object store; CSI snapshot + block data mover      | Native direct S3/R2/B2 (13 backends in Restic; 10 in Kopia + Repository Server mode)    |
+| **WORM / S3 Object Lock**      | Not native in PBS datastore docs (rely on pull-sync RBAC, removable media, or tape)  | Supported via S3 Object Lock / WORM buckets with Velero/VolSync policies      | Supported via provider Object Lock / append-only repo server patterns                   |
+| **Homelab Cost Inflection**    | S3 sync (\$6–7/TB on B2/Wasabi; \$0 egress on R2) beats a 2nd PBS box under ~2 TB    | Pure object storage cost; zero dedicated backup appliance VM needed           | Pure object storage cost; single Go binary (`Restic`) or CLI+GUI (`Kopia`)              |
+| **License & Pricing**          | GNU AGPLv3 (free; optional enterprise support from EUR 540/server/yr)                | Apache-2.0 (CNCF)                                                             | BSD-2-Clause (`Restic`) / Apache-2.0 (`Kopia`)                                          |
 
 ## Cross-Platform, Kubernetes/Talos & Cloud Implications
 
-- **Talos Linux & LINSTOR/DRBD**: Talos is an immutable, API-driven Kubernetes OS with no SSH shell or host package manager; `proxmox-backup-client` does not run natively on Talos nodes. For Talos clusters running on bare metal or Proxmox VE, **Velero + VolSync** (using CSI snapshots on LINSTOR/DRBD) remains the right Kubernetes-native DR layer, while **PBS `4.2`** complements it cleanly *only* at the hypervisor layer if Talos nodes run as Proxmox VE VMs.
+- **Talos Linux & LINSTOR/DRBD**: Talos is an immutable, API-driven Kubernetes OS with no SSH shell or host package manager; `proxmox-backup-client` does not run natively on Talos nodes. For Talos clusters running on bare metal or Proxmox VE, **Velero + VolSync** (using CSI snapshots on LINSTOR/DRBD) remains the right Kubernetes-native DR layer, while **PBS `4.2`** complements it cleanly _only_ at the hypervisor layer if Talos nodes run as Proxmox VE VMs.
 - **Cloudflare R2 Synergy**: Pairing PBS `4.2` (for homelab Proxmox VE VMs/LXCs) and Velero/VolSync (for Talos PVCs) against isolated, bucket-scoped **Cloudflare R2** tokens consolidates offsite DR onto a single zero-egress object store—eliminating verify-job and DR-drill egress shocks while keeping R2 Nix binary caches and backup buckets strictly separated by token scope.
 
 ## Concrete Relevance to `developing-today/code`
 
-| Program / Stack | Concrete Architectural Recommendation |
-| :--- | :--- |
-| **Homelab Threadripper Cluster** | If running Proxmox VE `9.3` (or mixed PVE + Talos VMs), run a local ZFS PBS `4.2` datastore for fast dirty-bitmap incremental backups + frequent local verify jobs, and attach a nightly pull-sync job (`remove-vanished: true`) to a dedicated, bucket-scoped **Cloudflare R2** bucket under ~2 TB (above ~2–3 TB, a second physical PBS node or local Garage/RustFS target becomes cost-competitive). |
-| **Talos + LINSTOR/DRBD (`Fleet` / `Super`)** | Keep **[Velero + VolSync](./velero-118-to-1190-block-data-mover-and-volsync-2025-2026-cncf-sandbox-csi-snapshots-post-minio-s3-worm-and-linstor-dr-on-talos-2026.md)** as the primary Kubernetes backup/DR plane for stateful workloads (PostgreSQL/CNPG, NATS, AuthZ stores) so S3 Object Lock WORM immutability and CSI consistency remain intact. |
-| **Ransomware & Credential Isolation** | Never store S3 delete credentials or PBS admin tokens on backed-up hosts. Use `Datastore.Backup`-only tokens on PVE nodes, run **pull** syncs from PBS, and keep encryption paper keys offline outside the cluster. |
-| **Self-Hosted S3 Tiering** | When pairing PBS `4.2` with local **[Garage v2.6 / RustFS](./garage-v26-vs-rustfs-versitygw-and-cloudflare-r2-for-homelab-and-fleet-object-storage-2026.md)** before R2 replication, explicitly configure path-style vs. virtual-hosted-style addressing and test full restore drills before relying on the chain. |
+| Program / Stack                              | Concrete Architectural Recommendation                                                                                                                                                                                                                                                                                                                                                                   |
+| :------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Homelab Threadripper Cluster**             | If running Proxmox VE `9.3` (or mixed PVE + Talos VMs), run a local ZFS PBS `4.2` datastore for fast dirty-bitmap incremental backups + frequent local verify jobs, and attach a nightly pull-sync job (`remove-vanished: true`) to a dedicated, bucket-scoped **Cloudflare R2** bucket under ~2 TB (above ~2–3 TB, a second physical PBS node or local Garage/RustFS target becomes cost-competitive). |
+| **Talos + LINSTOR/DRBD (`Fleet` / `Super`)** | Keep **[Velero + VolSync](./velero-118-to-1190-block-data-mover-and-volsync-2025-2026-cncf-sandbox-csi-snapshots-post-minio-s3-worm-and-linstor-dr-on-talos-2026.md)** as the primary Kubernetes backup/DR plane for stateful workloads (PostgreSQL/CNPG, NATS, AuthZ stores) so S3 Object Lock WORM immutability and CSI consistency remain intact.                                                    |
+| **Ransomware & Credential Isolation**        | Never store S3 delete credentials or PBS admin tokens on backed-up hosts. Use `Datastore.Backup`-only tokens on PVE nodes, run **pull** syncs from PBS, and keep encryption paper keys offline outside the cluster.                                                                                                                                                                                     |
+| **Self-Hosted S3 Tiering**                   | When pairing PBS `4.2` with local **[Garage v2.6 / RustFS](./garage-v26-vs-rustfs-versitygw-and-cloudflare-r2-for-homelab-and-fleet-object-storage-2026.md)** before R2 replication, explicitly configure path-style vs. virtual-hosted-style addressing and test full restore drills before relying on the chain.                                                                                      |
 
 ## Verified Facts vs. Community Claims vs. Open Gaps
 

@@ -19,11 +19,11 @@ Home networks using IPv6 Global Unicast Addresses (GUAs) face human-usability an
 
 All HNA-DM exchanges use DNS over mutually authenticated TLS 1.3 (RFC 8446 / RFC 7858 / RFC 9103) with X.509 certificates (HNA validates the DM certificate via DNS-ID per RFC 9525; TLS session tickets per RFC 8446 Section 4.6.1 are RECOMMENDED).
 
-| Channel | Initiator -> Server | Default Port | Purpose |
-| --- | --- | --- | --- |
-| **DM Control Channel** (Section 6) | HNA -> DM | TCP 853 (DoT) | Fetch zone template (`AXFR`), submit parent `DS` RRset (`DNS UPDATE`), configure Synchronization Channel IP (`DNS UPDATE`), send `DNS NOTIFY`, or delete delegation (`DNS UPDATE Delete`) |
-| **DM Synchronization Channel** (Section 7) | DM -> HNA | TCP 853 (XFR-over-TLS, RFC 9103) | Synchronize signed Public Homenet Zone from HNA (primary) to DM (secondary) via `AXFR`/`IXFR` |
-| **DM Distribution Channel** (Section 8) | DM -> Public Authoritative Servers | Out of scope | Internal DOI fan-out (e.g., AXFR, rsync, REST, DB copy) |
+| Channel                                    | Initiator -> Server                | Default Port                     | Purpose                                                                                                                                                                                   |
+| ------------------------------------------ | ---------------------------------- | -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **DM Control Channel** (Section 6)         | HNA -> DM                          | TCP 853 (DoT)                    | Fetch zone template (`AXFR`), submit parent `DS` RRset (`DNS UPDATE`), configure Synchronization Channel IP (`DNS UPDATE`), send `DNS NOTIFY`, or delete delegation (`DNS UPDATE Delete`) |
+| **DM Synchronization Channel** (Section 7) | DM -> HNA                          | TCP 853 (XFR-over-TLS, RFC 9103) | Synchronize signed Public Homenet Zone from HNA (primary) to DM (secondary) via `AXFR`/`IXFR`                                                                                             |
+| **DM Distribution Channel** (Section 8)    | DM -> Public Authoritative Servers | Out of scope                     | Internal DOI fan-out (e.g., AXFR, rsync, REST, DB copy)                                                                                                                                   |
 
 ### Control Channel Operations (Section 6.5)
 

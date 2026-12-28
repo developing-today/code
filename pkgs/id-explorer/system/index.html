@@ -47,7 +47,9 @@
         border: 2px dashed var(--border);
         border-radius: 10px;
         background: #131b26;
-        transition: border-color 0.15s ease, background-color 0.15s ease;
+        transition:
+          border-color 0.15s ease,
+          background-color 0.15s ease;
       }
       .cartridge-dropzone[data-drag-active="true"],
       .viewport-wrap[data-drag-active="true"] {
@@ -317,7 +319,9 @@
           <p id="system-subtitle" class="subtitle"></p>
           <div id="active-app-banner" class="active-app-banner" hidden>
             <span id="active-app-label"></span>
-            <a id="active-app-link" class="cart-app-link" href="/try/store/">Go to App →</a>
+            <a id="active-app-link" class="cart-app-link" href="/try/store/"
+              >Go to App →</a
+            >
           </div>
           <div
             id="runtime-classification"
@@ -389,7 +393,10 @@
           <button type="submit">Send</button>
         </form>
 
-        <section class="cartridge-panel" aria-label="Cartridges and local upload">
+        <section
+          class="cartridge-panel"
+          aria-label="Cartridges and local upload"
+        >
           <h2>Cartridges</h2>
           <div
             id="cartridge-dropzone"
@@ -399,13 +406,18 @@
             tabindex="0"
           >
             <p class="dropzone-label">
-              Drop a local cartridge file here or choose from disk (runs locally; saves isolated by SHA-256)
+              Drop a local cartridge file here or choose from disk (runs
+              locally; saves isolated by SHA-256)
             </p>
-            <label class="file-upload-label" for="cartridge-file-input">Upload Cartridge</label>
+            <label class="file-upload-label" for="cartridge-file-input"
+              >Upload Cartridge</label
+            >
             <input id="cartridge-file-input" type="file" />
           </div>
           <div class="cartridge-search-bar">
-            <label for="cartridge-search" class="sr-only">Search cartridges</label>
+            <label for="cartridge-search" class="sr-only"
+              >Search cartridges</label
+            >
             <input
               id="cartridge-search"
               type="search"

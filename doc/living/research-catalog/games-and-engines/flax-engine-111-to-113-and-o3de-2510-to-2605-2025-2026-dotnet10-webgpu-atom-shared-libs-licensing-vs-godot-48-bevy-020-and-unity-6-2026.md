@@ -54,27 +54,29 @@ Evolved from Amazon Lumberyard and hosted by the **Open 3D Foundation (Linux Fou
 
 ## 2. Comparative Matrix: Flax 1.13 vs. O3DE 26.10 vs. Godot 4.8, Bevy 0.20 & Unity 6
 
-| Dimension | Flax Engine `1.13` (Oct 2026) | O3DE `26.10.0` (Nov 2026) | Godot `4.8` (Dec 2026) | Bevy `0.20` (2026) | Unity `6.x` (2026) |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **License & Commercial Model** | Source-available **Flax EULA**; free <\$250K/qtr, **4% royalty >\$250K/qtr** ([Licensing](https://flaxengine.com/licensing/)) | **Apache-2.0 or MIT** (OSI open source, \$0 royalty) | **MIT** (\$0 royalty) | **MIT or Apache-2.0** (\$0 royalty) | Proprietary seat tiers (post-Runtime-Fee) |
-| **Primary Languages** | C++ core + **`.NET 10` / `C# 14`** + Visject | **C++20** + Lua + ScriptCanvas | C++ core + GDScript + C# (`.NET`) | **Rust** (ECS-native) | C++ core + C# (CoreCLR `.NET 10`) |
-| **Graphics Backends** | DX11, DX12, Vulkan, **WebGPU** (Web in `1.12`) | **Atom** (DX12, Vulkan, Metal; SM 6.3 RT) | Vulkan, DX12, Metal, GLES3 | `wgpu` (Vulkan, DX12, Metal, WebGPU) | DX12, Vulkan, Metal, WebGPU GA |
-| **Web / Wasm Status** | **Initial WebGPU Web export** (`1.12`, May 2026) | **Not shippable** (Emscripten config groundwork only in `26.10`) | Wasm + SIMD (WebGL2; WebGPU evolving) | First-class Wasm + WebGPU | Production WebGPU + Wasm Memory64 |
-| **Android / Mobile** | Supported (Vulkan + `.NET 10`) | Supported (Vulkan, AGP `8.13`); iOS experimental | Production (Vulkan Mobile, 16 KB pages) | Supported (Android via `wgpu`/Cargo) | Production (16 KB pages, wide OEM) |
-| **Console Support** | Switch (`.NET 10`), PS4/PS5, Xbox (NDA) | None listed officially | Third-party porters (NDA) | None official | First-party NDA SDKs |
-| **Hardware / Build Weight** | Light–medium; fast C++/C# iteration | **Heavy** (Editor: quad-core + 16 GB RAM min; source: ~2 GB/thread) | Very light (~100 MB binary) | Medium (Rust compile times; hotpatch) | Heavy editor, fast prebuilt runtime |
-| **Best-Fit Niche** | Small–mid C#/C++ 3D teams wanting Unity ergonomics + source access | Robotics/simulation (**ROS 2**), industrial digital twins, permissive AAA R&D | Indie 2D/3D, tools, rapid prototyping | Code-first Rust games & custom hosts | Commercial cross-platform 3D/mobile |
+| Dimension                      | Flax Engine `1.13` (Oct 2026)                                                                                                 | O3DE `26.10.0` (Nov 2026)                                                     | Godot `4.8` (Dec 2026)                  | Bevy `0.20` (2026)                    | Unity `6.x` (2026)                        |
+| :----------------------------- | :---------------------------------------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------- | :-------------------------------------- | :------------------------------------ | :---------------------------------------- |
+| **License & Commercial Model** | Source-available **Flax EULA**; free <\$250K/qtr, **4% royalty >\$250K/qtr** ([Licensing](https://flaxengine.com/licensing/)) | **Apache-2.0 or MIT** (OSI open source, \$0 royalty)                          | **MIT** (\$0 royalty)                   | **MIT or Apache-2.0** (\$0 royalty)   | Proprietary seat tiers (post-Runtime-Fee) |
+| **Primary Languages**          | C++ core + **`.NET 10` / `C# 14`** + Visject                                                                                  | **C++20** + Lua + ScriptCanvas                                                | C++ core + GDScript + C# (`.NET`)       | **Rust** (ECS-native)                 | C++ core + C# (CoreCLR `.NET 10`)         |
+| **Graphics Backends**          | DX11, DX12, Vulkan, **WebGPU** (Web in `1.12`)                                                                                | **Atom** (DX12, Vulkan, Metal; SM 6.3 RT)                                     | Vulkan, DX12, Metal, GLES3              | `wgpu` (Vulkan, DX12, Metal, WebGPU)  | DX12, Vulkan, Metal, WebGPU GA            |
+| **Web / Wasm Status**          | **Initial WebGPU Web export** (`1.12`, May 2026)                                                                              | **Not shippable** (Emscripten config groundwork only in `26.10`)              | Wasm + SIMD (WebGL2; WebGPU evolving)   | First-class Wasm + WebGPU             | Production WebGPU + Wasm Memory64         |
+| **Android / Mobile**           | Supported (Vulkan + `.NET 10`)                                                                                                | Supported (Vulkan, AGP `8.13`); iOS experimental                              | Production (Vulkan Mobile, 16 KB pages) | Supported (Android via `wgpu`/Cargo)  | Production (16 KB pages, wide OEM)        |
+| **Console Support**            | Switch (`.NET 10`), PS4/PS5, Xbox (NDA)                                                                                       | None listed officially                                                        | Third-party porters (NDA)               | None official                         | First-party NDA SDKs                      |
+| **Hardware / Build Weight**    | Light–medium; fast C++/C# iteration                                                                                           | **Heavy** (Editor: quad-core + 16 GB RAM min; source: ~2 GB/thread)           | Very light (~100 MB binary)             | Medium (Rust compile times; hotpatch) | Heavy editor, fast prebuilt runtime       |
+| **Best-Fit Niche**             | Small–mid C#/C++ 3D teams wanting Unity ergonomics + source access                                                            | Robotics/simulation (**ROS 2**), industrial digital twins, permissive AAA R&D | Indie 2D/3D, tools, rapid prototyping   | Code-first Rust games & custom hosts  | Commercial cross-platform 3D/mobile       |
 
 ---
 
 ## 3. Design Trade-Offs, Failure Modes & Known Caveats
 
 ### 3.1 Flax Engine Caveats
+
 1. **Not OSI Open Source (EULA Governance Risk)**: Although full C++ and C# source lives on GitHub, contributions and usage are bound by the **Flax EULA** ([FAQ](https://flaxengine.com/faq/)). Commercial games must submit a pre-release notification form, display a mandatory Wojciech Figat copyright credit line, and file quarterly royalty reports once a product exceeds **\$250,000 gross revenue per quarter** ([Release checklist](https://flaxengine.com/release/)). Non-game SaaS or embedded tools require negotiating a custom per-seat or flat-fee license.
 2. **Bus-Factor & Ecosystem Size**: Compared to Godot or Unity, Flax has a smaller third-party asset ecosystem and tighter core-maintainer concentration, and its **Flax 2.0** branch cut in Q1 2027 introduces expected breaking-change churn ahead of late-2027 `2.0`.
 3. **Early WebGPU Export**: Web support landed in `1.12` (May 2026) as initial WebGPU-only support; browsers or older mobile GPUs lacking WebGPU do not have a WebGL2 fallback, and payload sizes include the `.NET` runtime overhead.
 
 ### 3.2 O3DE Caveats
+
 1. **Heavyweight Build & Toolchain Footprint**: Building O3DE from source requires Git LFS, CMake `3.24+`, C++20 toolchains, and roughly **2 GB RAM per build thread** (with a quad-core + 16 GB RAM minimum just to run the Editor) ([O3DE 2026 profile](https://faun.dev/toolbox/o3de-vs-oak/)). Even after `25.10`'s 54.5%–72.3% binary size reductions, it remains far heavier than Godot, Bevy, or Fyrox for Nix/CI packaging.
 2. **Active `26.10.0` Platform Bugs**: Official `26.10.0` release notes document three notable failure modes:
    - **Linux Editor native Wayland crash** (`o3de#19835` on both NVIDIA and AMD; Editor must run under X11/XWayland while the Game Launcher supports native Wayland).
@@ -102,15 +104,16 @@ Evolved from Amazon Lumberyard and hosted by the **Open 3D Foundation (Linux Fou
    - **Tracy CPU↔GPU Correlation & `DumpResources` (from Flax `1.11`–`1.12`)**: Wire Tracy GPU timer zones and a single-command GPU resource-memory dump into our `wgpu`/SDL3 arcade host harness to catch VRAM leaks and frame-pacing spikes early.
    - **In-Tree Host Shader Compiler & Shared-Core Modularity (from O3DE `25.10`–`26.10`)**: Keep our shader/asset compiler hermetic and built from the same workspace revision as the runtime (mirroring O3DE's in-tree AZSL move), and split dev-mode host plugins cleanly to avoid static-link debug-symbol bloat on Linux.
 3. **Distinguishing Verified Facts vs. Vendor Claims vs. Speculation**:
-   - *Verified facts*: Release dates, commit/PR counts, `.NET 10` migration, WebGPU web support (`1.12`), Flax 4% > \$250K/qtr EULA terms, O3DE `25.10` shared-library binary reductions (54.50%/72.31%), C++20 upgrade, PhysX 4 removal, GTAO, in-tree AZSL, and `26.10` known issues (`o3de#19835`, `o3de#20141`, `o3de#20161`).
-   - *Vendor claims*: Flax's 47 → 75 fps falling-boxes scaling, ~150 fps 4K RTX 2080 Ti Feature Tour benchmark, and O3DE's "up to 50% editor RAM reduction" / "minutes to seconds" iteration improvement (all originate from official release posts rather than independent third-party benchmark suites).
-   - *Forward-looking roadmap items*: Flax `1.14` (Q1 2027) / `2.0` (late 2027) schedule and O3DE completing third-party Emscripten packages for shippable WebAssembly.
+   - _Verified facts_: Release dates, commit/PR counts, `.NET 10` migration, WebGPU web support (`1.12`), Flax 4% > \$250K/qtr EULA terms, O3DE `25.10` shared-library binary reductions (54.50%/72.31%), C++20 upgrade, PhysX 4 removal, GTAO, in-tree AZSL, and `26.10` known issues (`o3de#19835`, `o3de#20141`, `o3de#20161`).
+   - _Vendor claims_: Flax's 47 → 75 fps falling-boxes scaling, ~150 fps 4K RTX 2080 Ti Feature Tour benchmark, and O3DE's "up to 50% editor RAM reduction" / "minutes to seconds" iteration improvement (all originate from official release posts rather than independent third-party benchmark suites).
+   - _Forward-looking roadmap items_: Flax `1.14` (Q1 2027) / `2.0` (late 2027) schedule and O3DE completing third-party Emscripten packages for shippable WebAssembly.
 
 ---
 
 ## 6. Cross-Linked Catalog & Primary Sources
 
 ### Related Catalog Entries
+
 - [Godot 4.8 (Dec 2026) — Docks, Embedded 2D Edit, Texture Streaming & Android SDK Refresh](./godot-48-dec-2026-docks-embedded-2d-edit-texture-streaming-and-android-sdk-refresh.md)
 - [Bevy 0.16–0.20 — ECS Relationships, GPU-Driven Rendering, Solari & Feature Collections](./bevy-016-to-020-ecs-relationships-gpu-driven-rendering-solari-and-feature-collections-2026.md)
 - [Fyrox 1.0 (March 2026) — Editor-First Rust Game Engine, Scene Graph & CLI Export](./fyrox-10-march-2026-editor-first-rust-game-engine-scene-graph-hot-reloading-and-multiplatform-cli-export-2026.md)
@@ -119,6 +122,7 @@ Evolved from Amazon Lumberyard and hosted by the **Open 3D Foundation (Linux Fou
 - [Defold 1.12 — 1.06 MB Wasm HTML5 Builds, WebGPU Backend & Engine Throttling](./defold-112-2026-106mb-wasm-html5-builds-webgpu-backend-engine-throttling-font-collections-and-mdns-debugging-2026.md)
 
 ### Primary References
+
 - Flax Engine 1.11 Release Notes (Oct 29, 2025): https://flaxengine.com/blog/flax-1-11-released/
 - Flax Engine 1.12 Release Notes — WebGPU Web Support & MSDF Fonts (May 18, 2026): https://flaxengine.com/blog/flax-1-12-released/
 - Flax Engine 1.13 Release Notes — .NET 10 / C# 14 & Flax 2.0 Roadmap (Oct 21, 2026): https://flaxengine.com/blog/flax-1-13-released/
