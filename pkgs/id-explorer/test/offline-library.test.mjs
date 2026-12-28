@@ -154,7 +154,11 @@ test("pin a published app in Store, reopen offline from Super, inspect and remov
             return { kind,scope:"Checklist versions",count:ids.length,ids };
           },
           forListing:item=>item.id===data.app ? record.id : null,
-          lookup:id=>records.has(id) ? { ...records.get(id),title:"Checklist" } : null,
+          lookup:id=>{
+            const row = records.has(id) ? { ...records.get(id),title:"Checklist" } : null;
+            if (id!==newer.id || !state.hold) return row;
+            return new Promise(resolve=>{ state.release=()=>{ state.hold=false; resolve(row); }; });
+          },
           authorized:plan=>state.allowed && records.has(plan.id) && account()===owner,
           pack:id=>{
             const part = [record.boot,...record.late].indexOf(id);
@@ -282,6 +286,13 @@ test("pin a published app in Store, reopen offline from Super, inspect and remov
     await tap(superPage,"Resume set download");
     await superPage.getByText(/Set pinned. Select each app/).waitFor();
     assert.match(await preview.innerText(),/0 bytes missing.*4 of 4 packs pinned/);
+    await superPage.evaluate(()=>{ testAccount.hold=true; });
+    await tap(superPage,"All offline apps");
+    await superPage.waitForFunction(()=>typeof testAccount.release==="function");
+    await tap(superPage,"Checklist · 1");
+    await superPage.evaluate(()=>testAccount.release());
+    await superPage.getByText("Ready offline.",{ exact:true }).waitFor();
+    assert.equal(await superPage.getByRole("button",{ name:"Checklist · 2" }).count(),0);
     await tap(superPage,"All offline apps");
     await tap(superPage,"Checklist · 2");
     await superPage.getByText("Ready offline.",{ exact:true }).waitFor();

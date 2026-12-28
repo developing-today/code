@@ -140,6 +140,8 @@ export function createOfflineLibrary(runtime) {
             row.title+" · "+row.record.query.version+(last===id?" · Last used":"") : "Unavailable app";
           button(line,label,()=>{
             if (generation!==turn) return;
+            // A later row may still be waiting for its catalog metadata.
+            ++generation;
             status.textContent = "";
             view.replaceChildren();
             button(view,"All offline apps",refresh);
