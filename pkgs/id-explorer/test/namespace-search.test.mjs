@@ -127,7 +127,10 @@ test("a repointed head cannot satisfy a pin and a retracted pin never falls thro
 });
 
 test("an executable requires its approved build, transitive dependencies and dynamic effect evidence", async t => {
-  const { search, publish, put, objects, clock } = await fixture(t);
+  const { authority, pins, trust, search, publish, put, objects, clock } = await fixture(t);
+  const registry = new GlobalRegistry(catalog(t), { registry: id(53), normalize,
+    operators: [pins.get(alice), pins.get(bob)] });
+  trust.federation = new NamespaceFederation(authority, { registry, normalize, pin: () => false });
   const build = put("approved build"), effect = put("effect"), dynamic = put("dynamic", { effects: [effect] });
   const dep = put("dependency", { dynamic: [dynamic] });
   const target = put("signed function", { kind: "roc fn", signature: "(int,int)", executable: true,
@@ -135,7 +138,11 @@ test("an executable requires its approved build, transitive dependencies and dyn
   await publish(alice, target, "multiply");
   const typed = { name: "multiply", kind: "roc fn", signature: "(int,int)" };
   const resolve = () => search.resolve(typed, alice);
+  const home = (await trust.federation.resolve(alice, "public")).home;
+  const selected = (input = typed) => search.resolveIn({ raw: alice, home }, input, alice);
   assert.equal((await resolve()).winner.target, target);
+  assert.equal((await selected()).winner.target, target);
+  assert.equal((await selected({ ...typed, signature: "(text)" })).winner, null);
   assert.equal((await search.resolve({ ...typed, signature: "(text)" }, alice)).winner, null);
   for (const [ref, change] of [
     [target, { approved: false }], [target, { executable: false }], [build, { status: "unknown" }],
@@ -147,6 +154,7 @@ test("an executable requires its approved build, transitive dependencies and dyn
     const original = objects.get(ref);
     objects.set(ref, { ...original, ...change });
     assert.equal((await resolve()).winner, null);
+    assert.equal((await selected()).winner, null);
     objects.set(ref, original);
   }
   assert.equal((await resolve()).winner.target, target);

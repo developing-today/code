@@ -213,12 +213,13 @@ export class NamespaceSearch {
       if (scope) {
         const { root } = scope;
         check(result.base.home === root.home && result.base.era === root.era &&
-          (entry.registration ?? null) === root.registration && scope.current(), "stale");
+          (entry.registration ?? null) === root.registration, "stale");
       }
       verified.push(result);
     }
     // Resolve durable evidence outside the catalog transaction.
     // A configured provider owns the whole lookup with no fallback.
+    if (scope) check(scope.current(), "stale");
     const prepare = trust.prepareEvidence;
     const prepared = prepare ? await prepare(verified.map(item => item.base), reader) : null;
     function active() {
