@@ -381,9 +381,9 @@ proptest! {
 
         let outcome = search.outcome();
         prop_assert_eq!(outcome.stopped, Some(StopReason::Deadline));
-        prop_assert_eq!(outcome.pending, None);
-        prop_assert_eq!(outcome.failed_at, vec![String::from("peer-1")]);
-        prop_assert_eq!(outcome.not_asked, vec![String::from("peer-2")]);
+        prop_assert_eq!(outcome.pending.as_ref(), None);
+        prop_assert_eq!(&outcome.failed_at, &vec![String::from("peer-1")]);
+        prop_assert_eq!(&outcome.not_asked, &vec![String::from("peer-2")]);
         prop_assert!(outcome.has_gaps());
 
         // Stop reason is sticky even if a later call passes an earlier timestamp.
