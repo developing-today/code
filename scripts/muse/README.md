@@ -282,7 +282,8 @@ repositories, non-config paths, or an aggregate restored-size estimate over
 256 MiB. This is not an exact wire-byte cap: independent Restic repositories
 may not share chunking and selected snapshots can require a full read. Add
 `--execute` only once the identified transfer is approved. Copy processes
-only missing snapshots, does not initialize, synchronize or prune either
+only missing snapshots, skips the R2 read lock (keep source pruning paused
+during copy), uses the Drive append lock, and does not initialize, synchronize or prune either
 repo, and verifies the destination tree and snapshot linkage while retaining
 all previous Drive snapshots. Treat a successful tree readback as metadata
 and integrity evidence, not a full restore rehearsal; nothing in this command

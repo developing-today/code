@@ -29,7 +29,8 @@ def full_id(value):
 
 
 def restic(repo, env, command, *args, parse=True):
-    opts = [] if command == "copy" else ["--no-lock"]
+    # Copy skips only the source read lock; Restic still append-locks Drive.
+    opts = [] if command in {"init", "backup"} else ["--no-lock"]
     result = subprocess.run(
         ["restic", "--no-cache", *opts, "--repo", repo, command, *args],
         env=env,
