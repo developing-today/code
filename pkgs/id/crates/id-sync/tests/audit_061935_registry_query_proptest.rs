@@ -154,7 +154,7 @@ proptest! {
         let mut reg_delisted = make_registry(42);
         reg_delisted.include(signed_world(50, "harbor", 2, BASE_NOW - 60), BASE_NOW - 30).unwrap();
         reg_delisted.delist(world_id(50), &reason, BASE_NOW - 20).unwrap();
-        let reg_silent = make_registry(43);
+        let mut reg_silent = make_registry(43);
 
         let lists = vec![
             reg_listed.publish(BASE_NOW - 5).unwrap(),
