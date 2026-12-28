@@ -1,5 +1,5 @@
 import { BoundedBodyError, readBoundedJson } from "../bounded-body.mjs";
-import { escalate, escalations, queue } from "./receipt-queue.mjs";
+import { escalate, escalations, pendingReceipt, queue } from "./receipt-queue.mjs";
 import { hasBacklog, publishRecordings } from "./publish-recordings.mjs";
 import { appPolicy } from "./app-policy.mjs";
 import { publishCheckpoint } from "./checkpoints.mjs";
@@ -396,6 +396,7 @@ export class CurrencyLedger {
           case "submit": return this.submit(value);
           case "account": return this.account(value);
           case "queue": return queue(this, value);
+          case "pending-receipt": return pendingReceipt(this, value);
           case "escalate": return escalate(this, value);
           case "escalations": return escalations(this, value);
           case "statement": return statement(this, value);
