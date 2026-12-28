@@ -2282,9 +2282,13 @@ function schedule(id,at) {
 let graphReader;
 const graphAnswers = [];
 function askGraph(args) {
-  graphReader ??= import("../graph/pack.mjs").then(({ digest, descriptor }) => createGraphReader({
-    digest, descriptor, objects: browserObjects(), upstreams: edition ? [] : [httpUpstream()],
-  }));
+  // The installed player has an APK-only HTTPS origin. Do not try a
+  // hosted graph endpoint when its local adapter or a dependency is absent.
+  graphReader ??= location.origin === "https://appassets.androidplatform.net"
+    ? import(new URL("../graph/android-ordered.mjs", location.href).href).then(m => m.androidGraphReader())
+    : import("../graph/pack.mjs").then(({ digest, descriptor }) => createGraphReader({
+        digest, descriptor, objects: browserObjects(), upstreams: edition ? [] : [httpUpstream()],
+      }));
   return graphReader.then(read => read(args));
 }
 // Hand each request to the graph and carry on. The recorder keeps the exact

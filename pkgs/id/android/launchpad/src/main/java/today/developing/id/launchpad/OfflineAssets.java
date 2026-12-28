@@ -16,6 +16,15 @@ final class OfflineAssets {
     static final String PATH = "try/player/";
     private static final String ORIGIN = "https://appassets.androidplatform.net/";
     private static final Map<String, String> COMMUNITY;
+    // Exact APK resources only. No arbitrary graph, platform, Store or
+    // community paths, request parameters or top-level navigations.
+    private static final Set<String> SUPPORT = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
+            "try/community/presence.mjs", "try/store/icon.svg", "try/player/replay.css",
+            "try/platforms/diagnostics-panel.mjs", "try/platforms/notices-panel.mjs",
+            "try/platforms/first-load-notice.mjs", "try/platforms/system-registry.mjs",
+            "try/graph/android-ordered.mjs", "try/graph/ordered-reads.mjs", "try/graph/pack.mjs",
+            "try/graph/blake3.mjs", "try/graph/batch.mjs", "try/graph/bundle-manifest.mjs",
+            "try/graph/chunks.mjs", "try/graph/read-pull.mjs")));
     private static final Set<String> STATIC_FILES = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
             "catalog.json", "player.css", "styles.css",
             "boards.css", "checklist.css", "vault.css",
@@ -81,6 +90,10 @@ final class OfflineAssets {
         if (!page) {
             String community = COMMUNITY.get(url);
             if (community != null) return community;
+            if (url.startsWith(ORIGIN)) {
+                String asset = url.substring(ORIGIN.length());
+                if (SUPPORT.contains(asset)) return asset;
+            }
         }
         if (!url.startsWith(ROOT)) return null;
         if (page) return pageId(url, catalog) == null ? null : PATH + "index.html";
@@ -96,6 +109,7 @@ final class OfflineAssets {
 
     static String mime(String path) {
         if (path == null) return "application/octet-stream";
+        if ("try/store/icon.svg".equals(path)) return "image/svg+xml";
         String lower = path.toLowerCase(Locale.ROOT);
         if (lower.endsWith(".html") || lower.endsWith(".htm")) return "text/html";
         if (lower.endsWith(".wasm")) return "application/wasm";
