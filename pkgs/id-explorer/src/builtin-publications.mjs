@@ -2,6 +2,7 @@
 // an admission, a cache of the program or a public lookup by object ID.
 import { isNamedRelease, releaseQuery, resolveRelease } from "./named-release.mjs";
 import { stageClosure, verifyClosure } from "./public-closure.mjs";
+import { sharedAssets } from "./builtin-assets.mjs";
 import { graphId } from "../graph/read-pull.mjs";
 
 function check(value, reason) {
@@ -37,9 +38,12 @@ export function builtInPublications(storage) {
       const row = head([host.store.scope, namespace, name]);
       check(row, "builtin-unknown");
       const pin = { binding: row.binding, target: row.manifest };
-      const release = await resolveRelease({ namespace, name, pin }, host.names);
+      const assets = host.assets && sharedAssets(host.assets);
+      const names = assets ? { ...host.names, publicGraph: assets.graph } : host.names;
+      const release = await resolveRelease({ namespace, name, pin }, names);
       try {
         const proof = await index.open(release, host);
+        assets?.bind(release, proof);
         return Object.freeze({ release, proof });
       } catch (error) {
         release.disconnect();
@@ -70,7 +74,10 @@ export function builtInPublications(storage) {
       const proof = await verifyClosure(release, row.evidence, host);
       const current = () => proof.current() && (pinned || head(key)?.binding === row.binding);
       check(proof.purpose === "publish" && current(), "builtin-stale");
-      return Object.freeze({ ...row, current, async read(id) {
+      return Object.freeze({ ...row, current, member(id) {
+        check(current(), "builtin-stale");
+        return proof.member(id);
+      }, async read(id) {
         check(current(), "builtin-stale");
         const item = await proof.read(id);
         check(current(), "builtin-stale");

@@ -153,6 +153,7 @@ async function walk(release, host, restore) {
   let remaining = 32 << 20;
   let boot;
   const objects = [];
+  const members = new Map();
   for (const [id, { decision, roles, dependencies, upload }] of rows) {
     fresh();
     let item = await archive.read(id);
@@ -216,6 +217,7 @@ async function walk(release, host, restore) {
     requireProof(Boolean(verified.chunks) === Boolean(exact.streamed), "closure-format");
     const held = verified.chunks ? await verifyTree(id, verified, ceiling, fresh) :
       checkedGraphFile(id, verified, ceiling);
+    if (roles.includes("art") || roles.includes("code")) members.set(id, held.file);
     let hold;
     if (restore) {
       hold = restore.get(id);
@@ -238,7 +240,7 @@ async function walk(release, host, restore) {
   const result = document({ schema, scope, policy: plan.policy, purpose: plan.purpose,
     binding: release.binding, manifest: release.manifest, artifact: release.artifact, objects: objects.sort(order) });
   requireProof(result.bytes.length <= 1 << 20, "closure-budget");
-  return { result, current, fresh };
+  return { result, current, fresh, members };
 }
 
 // Staging can leave policy-eligible bytes in private storage. Only the
@@ -264,10 +266,15 @@ export async function verifyClosure(release, id, host) {
   "closure-history");
   requireProof(doc.purpose === host.plan(release).purpose, "closure-purpose");
   const restore = new Map(doc.objects.map(row => [row.id, row.hold]));
-  const { result, current, fresh } = await walk(release, host, restore);
+  const { result, current, fresh, members } = await walk(release, host, restore);
   requireProof(result.id === id, "closure-history");
   fresh();
   return Object.freeze({ id, purpose: doc.purpose, policy: doc.policy, current,
+    member(object) {
+      fresh();
+      requireProof(members.has(object), "closure-denied");
+      return structuredClone(members.get(object));
+    },
     async read(object) {
       fresh();
       requireProof(restore.has(object), "closure-denied");
