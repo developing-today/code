@@ -118,6 +118,65 @@ function runLabel(row) {
   return row.verifyDone ? "unranked" : "synced";
 }
 
+// A binding belongs to the run that actually delivered the answer. Keep
+// it outside id.run/v1, whose events may be exported, ranked or uploaded.
+const graphJournals = new WeakMap();
+
+function graphBindingChecksum(api, runId, request, frame, binding) {
+  return api.sha256HexSync(api.canonicalRunJson([runId, request, frame, binding]));
+}
+
+export function resolveGraphRead(session, call, value, binding, api) {
+  const frame = call.resolve(value);
+  if (!frame || !binding || session.truncated) return;
+  if (!graphJournals.has(session)) graphJournals.set(session, []);
+  graphJournals.get(session).push({ completion: frame.seq, binding,
+    sha256: graphBindingChecksum(api, session.runId, call.request, frame, binding) });
+}
+
+// Snapshot with exportBundle(), before the local write joins its queue.
+// Truncated transcripts may have already dropped the issuing checkpoint.
+export function localGraphFields(session) {
+  const entries = graphJournals.get(session);
+  return entries && !session.truncated ? { graphBindings: entries.slice() } : {};
+}
+
+// Check accidental corruption and mismatched runs without consulting a
+// resolver. This checksum cannot confer authority or ranking eligibility.
+function verifyLocalGraph(record, api) {
+  const entries = record.graphBindings;
+  if (entries === undefined) return; // Older runs contain just the guest answer.
+  const invalid = () => { throw Error("The saved graph binding does not match this replay."); };
+  if (record.runId !== record.header.runId || !Array.isArray(entries) || !entries.length) invalid();
+  const pending = new Map();
+  let index = 0;
+  for (const frame of record.frames) {
+    const { effect, event } = frame.payload ?? {};
+    if (effect?.stream !== "graph.get") continue;
+    if (effect.op === "issue") {
+      pending.set(effect.id, effect.request);
+      continue;
+    }
+    const request = pending.get(effect.id);
+    pending.delete(effect.id);
+    if (effect.op !== "resolve" || !request?.args?.name) continue;
+    const row = entries[index++];
+    if (row?.completion !== frame.seq || !row.binding ||
+        row.sha256 !== graphBindingChecksum(api, record.runId, request, frame, row.binding) ||
+        event?.value?.name !== request.args.name || event.value.version !== row.binding.version ||
+        event.value.via !== row.binding.via) invalid();
+  }
+  if (index !== entries.length) invalid();
+}
+
+// All local entry points pass through the same check and projection.
+// Only this public transcript can reach a viewer, upload or download.
+export function localReplayBundle(record, api) {
+  verifyLocalGraph(record, api);
+  const { format = "id.run/v1", header, frames, summary } = record;
+  return { format, header, frames, summary };
+}
+
 function createMemoryRunStore({ maxBytes, maxRuns, belongs }) {
   const rows = new Map();
   function totalBytes() {
@@ -1497,7 +1556,6 @@ export function mountReplayPanel({
   canSync = () => false,
   historyOwner = () => null,
   getActiveBundle = null,
-  checkLocalRecord = null,
   getCreateGuest = null,
   getWasmBytes = null,
   getExpectedBuildSha256 = null,
@@ -2309,13 +2367,7 @@ export function mountReplayPanel({
         return await inspectChoice(getActiveBundle());
       }
       if (choice.kind === "local" && choice.record) {
-        checkLocalRecord?.(choice.record);
-        return await inspectChoice({
-          format: choice.record.format || "id.run/v1",
-          header: choice.record.header,
-          frames: choice.record.frames,
-          summary: choice.record.summary,
-        });
+        return await inspectChoice(localReplayBundle(choice.record, deps));
       }
       if (choice.kind === "remote" && syncClient) {
         const bundle = await syncClient.fetchRun(choice.id);

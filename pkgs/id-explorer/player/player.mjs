@@ -40,7 +40,10 @@ import {
   createLocalRunStore,
   createRunSyncClient,
   isPoolExcludedId,
+  localGraphFields,
+  localReplayBundle,
   mountReplayPanel,
+  resolveGraphRead,
   readRunConsent,
 } from "./replay-viewer.mjs";
 import { renderSurface } from "./renderer.mjs";
@@ -49,7 +52,7 @@ import { buildRegistryFallbackNotices, loadNotices, renderNoticesDom } from "../
 import { isFirstLoadNoticeHidden, setFirstLoadNoticeHidden, showWebNoticeToast } from "../platforms/first-load-notice.mjs";
 import { createPlayerAudio } from "./audio-bridge.mjs";
 import { recordAppGraphSnapshot } from "./graph-sync.mjs";
-import { canDeliverGraph, localGraphFields, resolveGraphRead, validGraphRequest, verifyLocalGraph } from "./graph-read.mjs";
+import { canDeliverGraph, validGraphRequest } from "./graph-read.mjs";
 import { createRhythmStudio } from "./club/rhythm.mjs";
 import { mountTrail } from "./run-trail.mjs";
 import { createGridCanvas, usesPuzzleDeck, abyssPanel, abyssStep, extractTextGrid } from "./club/grid-canvas.mjs";
@@ -4024,7 +4027,6 @@ async function start() {
     hosted: isRunHosted(),
     canSync: () => isRunHosted() && Boolean(verifiedRunSyncOwner()),
     getActiveBundle: () => runSession?.exportBundle() ?? null,
-    checkLocalRecord: record => verifyLocalGraph(record, liveSessionApi),
     getCreateGuest: (header) => (currentWasmBytes && header?.appId === id ? (s) => WebWasmApp.instantiate(currentWasmBytes, s) : null),
     getWasmBytes: (header) => header?.appId === id ? currentWasmBytes : null,
     getExpectedBuildSha256: (header) => (header?.appId === id ? currentBuildSha256 : null),
@@ -4078,9 +4080,9 @@ async function start() {
         if (appId!==id || !owner || owner!==current()) return false;
         const record=await runStore.getRun(runId);
         if (owner!==current() || !cabinetHistoryRow(record,id,owner)?.replayable) return false;
-        verifyLocalGraph(record, liveSessionApi);
+        const bundle = localReplayBundle(record, liveSessionApi);
         replayPanel.details.open=true;
-        await replayPanel.openBundle({format:"id.run/v1",header:record.header,frames:record.frames,summary:record.summary});
+        await replayPanel.openBundle(bundle);
         return replayPanel.isReplaying();
       },
     };
@@ -4106,7 +4108,7 @@ async function start() {
     void (async () => {
       try {
         const local = await runStore.getRun(replayParam);
-        if (local) return await replayPanel.openBundle({ format: local.format || "id.run/v1", header: local.header, frames: local.frames, summary: local.summary });
+        if (local) return await replayPanel.openBundle(localReplayBundle(local, liveSessionApi));
         if (isRunHosted()) {
           const remote = await runSync.fetchRun(replayParam);
           await replayPanel.openBundle(remote);

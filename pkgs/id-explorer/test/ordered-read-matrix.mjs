@@ -208,8 +208,8 @@ test("IndexedDB adopts prior public entries once and rolls back interrupted evic
 test("the hosted player retires only a confirmed name miss, even after an offline reload", async t => {
   const js = await harness(`
     export { browserGraphReader } from "./graph/browser-ordered.mjs";
-    export { browserObjects, localGraphFields, resolveGraphRead, verifyLocalGraph } from "./player/graph-read.mjs";
-    export { createLocalRunStore } from "./player/replay-viewer.mjs";
+    export { browserObjects } from "./player/graph-read.mjs";
+    export { createLocalRunStore, localGraphFields, resolveGraphRead, localReplayBundle } from "./player/replay-viewer.mjs";
     export * as api from "../id/examples/roc-web-wasm/web/live-session.mjs";
     export function guest(name) {
       let data = null;
@@ -287,11 +287,9 @@ test("the hosted player retires only a confirmed name miss, even after an offlin
     return (await browserGraphReader({ offline: true })({ ref })).data;
   }, ref), "saved drawing");
   assert.deepEqual(await page.evaluate(async ({ runId, name }) => {
-    const { api, guest, verifyLocalGraph, createLocalRunStore } = await import("./run.mjs");
+    const { api, guest, localReplayBundle, createLocalRunStore } = await import("./run.mjs");
     const saved = await createLocalRunStore().getRun(runId);
-    verifyLocalGraph(saved, api);
-    const { header, frames, summary } = saved;
-    const replay = await api.verifyRunTranscript({ format: "id.run/v1", header, frames, summary },
+    const replay = await api.verifyRunTranscript(localReplayBundle(saved, api),
       { createGuest: () => guest(name), requireEffects: true, yieldAsync: false, yieldStride: 1 });
     return [replay.ok, saved.graphBindings[0].binding];
   }, { runId, name }), [true, { target: ref, version: "1.0", via: "kept", seq: 37 }]);

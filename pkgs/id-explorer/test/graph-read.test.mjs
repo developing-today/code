@@ -3,9 +3,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { descriptor, digest } from "../graph/pack.mjs";
-import { createLocalRunStore } from "../player/replay-viewer.mjs";
-import { canDeliverGraph, createGraphReader, httpUpstream, localGraphFields, MAX_ANSWER,
-  resolveGraphRead, validGraphRequest, verifyLocalGraph } from "../player/graph-read.mjs";
+import { createLocalRunStore, localGraphFields, localReplayBundle, resolveGraphRead } from "../player/replay-viewer.mjs";
+import { canDeliverGraph, createGraphReader, httpUpstream, MAX_ANSWER, validGraphRequest } from "../player/graph-read.mjs";
 import { canonicalRunJson, exportRunJson, reimportRunBundle, RunSession, sha256HexSync, verifyRunTranscript } from "../../id/examples/roc-web-wasm/web/live-session.mjs";
 
 const utf8 = new TextEncoder();
@@ -181,10 +180,11 @@ test("same bytes, version and name retain each delivered binding only in the own
   await save(reader([], objects), "kept");
   const record = await store.getRun(first);
   assert.deepEqual([record.graphBindings[0].binding.seq, record.graphBindings[0].binding.target], [3, objectId]);
-  assert.doesNotThrow(() => verifyLocalGraph(record, api));
-  assert.doesNotThrow(() => verifyLocalGraph({ ...record, graphBindings: undefined }, api));
-  const { header, frames, summary } = record;
-  const replay = await verifyRunTranscript({ format: "id.run/v1", header, frames, summary },
+  const bundle = localReplayBundle(record, api);
+  assert.deepEqual(Object.keys(bundle).sort(), ["format", "frames", "header", "summary"]);
+  assert.deepEqual(bundle, localReplayBundle({ ...record, graphBindings: undefined }, api));
+  assert.doesNotMatch(exportRunJson(bundle), /graphBindings|claimId|namespaceId|unrelated/);
+  const replay = await verifyRunTranscript(bundle,
     { createGuest: guest, requireEffects: true, yieldAsync: false, yieldStride: 1 });
   assert.equal(replay.ok, true, JSON.stringify(replay));
   for (const alter of [
@@ -195,7 +195,7 @@ test("same bytes, version and name retain each delivered binding only in the own
   ]) {
     const corrupt = structuredClone(record);
     alter(corrupt);
-    assert.throws(() => verifyLocalGraph(corrupt, api), /saved graph binding/);
+    assert.throws(() => localReplayBundle(corrupt, api), /saved graph binding/);
   }
   owner = "other";
   assert.equal(await store.getRun(first), null);
