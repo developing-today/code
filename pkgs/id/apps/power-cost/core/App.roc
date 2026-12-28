@@ -1073,6 +1073,8 @@ game_valid = |words, numbers| {
     set_fields = if List.len(words) >= 20 { List.concat(base_fields, [18, 19]) } else { base_fields }
     canonical_fields = if List.len(words) == 21 { List.append(set_fields, 20) } else { set_fields }
     canonical = List.all(canonical_fields, |idx| word_is(words, idx, game_number(numbers, idx)))
+    prev_caps = [(9, 8), (10, 9999999), (11, 3), (12, 3), (13, 99999), (14, 3), (15, 8), (16, 3), (17, 1)]
+    prev_ok = List.all(prev_caps, |(index, maximum)| game_number(numbers, index) <= maximum)
     status_ok = (status == 1 and lives >= 1 and lives <= 3 and tries >= 1 and tries <= 3 and streak < level)
         or (status == 2 and level == 8 and lives >= 1 and lives <= 3 and tries >= 1 and tries <= 3 and streak >= 1 and streak <= 8)
         or (status == 3 and lives == 0 and tries == 0 and streak == 0)
@@ -1086,16 +1088,8 @@ game_valid = |words, numbers| {
         and banked <= set_no * 1980
         and score >= banked
         and score <= banked + max_earned(level, status)
-        and game_number(numbers, 9) <= 8
-        and game_number(numbers, 10) <= 9999999
-        and game_number(numbers, 11) <= 3
-        and game_number(numbers, 12) <= 3
+        and prev_ok
         and game_number(numbers, 13) >= 1
-        and game_number(numbers, 13) <= 99999
-        and game_number(numbers, 14) <= 3
-        and game_number(numbers, 15) <= 8
-        and game_number(numbers, 16) <= 3
-        and game_number(numbers, 17) <= 1
 }
 
 with_game : Model, List(Str), List(U64) -> Model
