@@ -4,6 +4,7 @@
 // Delivery has a host-chosen wire budget <=17 MiB including the batch
 // header. Larger/CDC transfers belong to the separate streaming transport.
 import { descriptor, digest, MAX_PACK } from "../graph/pack.mjs";
+import { chunkStorage } from "./chunk-storage.mjs";
 import { deliverTransfer } from "../graph/transfer-delivery.mjs";
 import { validPersonID } from "./linked-ids.mjs";
 import { canReadNamespace } from "./namespace-policy.mjs";
@@ -26,12 +27,12 @@ function field(row, key) {
   check(d?.enumerable && Object.hasOwn(d, "value"));
   return d.value;
 }
-function uploadFile(input) {
+function uploadFile(input, chunked = false) {
   const names = ["kind", "format", "hash", "label", "size", "sources"];
   check(input && Reflect.ownKeys(input).length === names.length);
   const file = Object.fromEntries(names.map(key => [key, field(input, key)]));
   const { sources } = file;
-  check(file.kind === "file" && file.label !== "id.chunked/v1" &&
+  check(file.kind === "file" && (file.label === "id.chunked/v1") === chunked &&
     Array.isArray(sources) && sources.length <= 64 && Reflect.ownKeys(sources).length === sources.length + 1);
   file.sources = Array.from({ length: sources.length }, (_, i) => field(sources, i));
   return file;
@@ -41,7 +42,7 @@ function uploadFile(input) {
 // and permissions. authorize() includes the existing content withdrawal
 // check. No volume decision files, removes or decides a takedown.
 export function storageHost(storage, { authority, operator, access, actor, authorize, classification,
-  ceiling, member, meter, transfer, now = Date.now, retentionMs }) {
+  ceiling, member, meter, transfer, now = Date.now, maxChunkBytes = 64 << 20, retentionMs }) {
   const sql = (statement, ...args) => storage.sql.exec(statement, ...args).toArray();
   initializeControl(authority.sql);
   const root = namespace => {
@@ -162,7 +163,7 @@ export function storageHost(storage, { authority, operator, access, actor, autho
     const stored = holding(namespace, object);
     check(stored?.classification === scope.classification);
     const file = JSON.parse(stored.file);
-    check(file.kind === "file" && descriptor(file) === object && file.size <= MAX_PACK);
+    check(file.kind === "file" && file.label !== "id.chunked/v1" && descriptor(file) === object && file.size <= MAX_PACK);
     const { generation } = stored;
     const permit = () => {
       signal?.throwIfAborted();
@@ -202,5 +203,8 @@ export function storageHost(storage, { authority, operator, access, actor, autho
     }
   }
 
-  return Object.freeze({ allowances, store, drop, request, serve });
+  const streams = chunkStorage({ storage, sql, inspect, current, holding, now, usage, allowances,
+    newId, sink, uploadFile, maxBytes: maxChunkBytes });
+  streams.pruneUploads();
+  return Object.freeze({ allowances, store, drop, request, serve, ...streams });
 }

@@ -201,3 +201,104 @@ test("#32543 failed SQLite writes roll back admission and an active session cann
   assert.ok(state.bytes > 0);
   assert.equal(host.allowances.account(a, user).usage.egressBytes, state.bytes);
 });
+
+async function chunkFixture(size) {
+  const { storeChunkedObject } = await import("../graph/chunks.mjs");
+  const bytes = new Uint8Array(size);
+  for (let i = 0; i < size; i++) bytes[i] = (i * 13 + (i >>> 18)) & 255;
+  const nodes = new Map();
+  const parts = function* () {
+    for (let i = 0; i < size; i += 65536) yield bytes.subarray(i, i + 65536);
+  };
+  const { id, file } = await storeChunkedObject(parts(), {
+    putChunk: (hash, data) => nodes.set(hash, data),
+    putNode: (hash, _, data) => nodes.set(hash, data),
+    getNode: hash => nodes.get(hash), getChunk: hash => nodes.get(hash),
+  }, { maxBytes: size });
+  return { id, file, parts, bytes };
+}
+
+test("#32543 chunked files reserve once and charge only verified payload delivered across a restart", async t => {
+  const { host, a, b, first, user, configure, open, meter, db, state } = await fixture(t);
+  const size = MAX_PACK + 769;
+  const { id, file, bytes, parts } = await chunkFixture(size);
+  const store = source => host.storeChunks(a, first, id, file, source);
+  let pulled = false;
+  await assert.rejects(store((function* () { pulled = true; yield bytes; })()), { code: "storage-denied" });
+  assert.equal(pulled, false);
+  await configure(user, { ...limits, storedBytes: size, egressBytes: size + 600000, uploadsPerMinute: 1 });
+  await store((async function* () {
+    assert.equal(host.allowances.namespace(a, first).usage.storedBytes, 0);
+    await assert.rejects(host.readChunks(b, first, id).next());
+    yield* parts();
+  })());
+  assert.equal(host.allowances.account(a, user).rate.uploads, 1);
+  assert.equal(host.allowances.namespace(a, first).usage.storedBytes, size);
+  await assert.rejects(host.serve(a, first, id));
+  const restarted = open();
+  restarted.request(a, first, id, "replica");
+  restarted.request(a, first, id, "pin");
+  let offset = 0;
+  for await (const part of restarted.readChunks(b, first, id)) {
+    assert.ok(part.byteLength <= 256 << 10);
+    assert.deepEqual(part, bytes.subarray(offset, offset + part.length));
+    offset += part.length;
+  }
+  assert.equal(offset, size);
+  assert.equal(meter(first, user).report().series.storage.at(-1).egressBytes, size);
+  await assert.rejects(restarted.readChunks(b, first, id).next(), { code: "storage-denied" });
+  const start = 262143, end = start + 9;
+  const range = [];
+  for await (const part of restarted.readChunks(b, first, id, { start, end })) {
+    assert.equal(part.buffer.byteLength, part.length);
+    range.push(...part);
+  }
+  assert.deepEqual(range, [...bytes.subarray(start, end)]);
+  state.lost = true;
+  for await (const part of restarted.readChunks(b, first, id, { end: 500000 })) {
+    offset += part.length;
+    break;
+  }
+  const stream = restarted.readChunks(b, first, id, { end: 300000 });
+  offset += (await stream.next()).value.length;
+  state.withdrawn = true;
+  await assert.rejects(stream.next());
+  state.withdrawn = false;
+  assert.deepEqual(restarted.allowances.namespace(a, first).usage,
+    { storedBytes: size, egressBytes: offset + 9, pinRequests: 1, replicaRequests: 1 });
+  restarted.drop(a, first, id);
+  assert.equal(db.sql.exec("SELECT count(*) AS n FROM graph_holding_chunks").toArray()[0].n, 0);
+  assert.equal(restarted.allowances.account(a, user).accountUsage.storedBytes, 0);
+});
+
+test("#32543 interrupted, corrupt and superseded chunk uploads release their own reservation", async t => {
+  const { host, a, first, user, configure, db, state } = await fixture(t);
+  const { id, file, parts, bytes } = await chunkFixture(370000);
+  const store = source => host.storeChunks(a, first, id, file, source);
+  const empty = () => {
+    for (const table of ["storage_uploads", "graph_holding_chunks", "graph_holdings", "storage_items"])
+      assert.equal(db.sql.exec("SELECT count(*) AS n FROM " + table).toArray()[0].n, 0);
+  };
+  await configure(user, { ...limits, storedBytes: file.size });
+  await assert.rejects(store((async function* () {
+    assert.throws(() => host.store(a, first, fileOf(1)), { code: "storage-denied" });
+    yield* parts();
+    state.withdrawn = true;
+  })()));
+  state.withdrawn = false;
+  empty();
+  await assert.rejects(store([bytes.slice(1)]));
+  empty();
+  await assert.rejects(store((async function* () {
+    yield* parts();
+    await configure(user, { ...limits, storedBytes: 0 });
+  })()), { code: "storage-denied" });
+  empty();
+  await configure(user, { ...limits, storedBytes: file.size });
+  await store(parts());
+  db.sql.exec("UPDATE graph_holding_chunks SET payload=? WHERE length(payload)>1000", new Uint8Array(1));
+  await assert.rejects(host.readChunks(a, first, id).next());
+  assert.equal(host.allowances.namespace(a, first).usage.egressBytes, 0);
+  host.drop(a, first, id);
+  empty();
+});
