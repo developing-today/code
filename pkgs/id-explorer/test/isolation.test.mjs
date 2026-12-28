@@ -441,10 +441,14 @@ test("oracle: dropping the entire range journal and the effect step cannot satis
   assert.ok(live.ok && live.journalRef && live.events.length === 1);
   const pull = t.mock.fn(assert.fail), resolve = t.mock.fn(assert.fail);
   const truncated = { ...request, actions: [{ op: "records" }], replay: [] };
-  for (const replayRef of [live.journalRef, "bad-pin"]) {
-    const result = await refused("replay", truncated, policy({ pull, resolve, replayRef }));
-    assert.equal(result.metering.bandwidthBytes, 0);
-  }
+  const pinned = { pull, resolve, replayRef: live.journalRef };
+  const result = await refused("replay", truncated, policy(pinned));
+  assert.equal(result.metering.bandwidthBytes, 0);
+  // Preflight refusals happen before a worker reports transfer counters.
+  const openPermissions = t.mock.fn(assert.fail);
+  await refused("replay", request, policy(pinned, {}, { openPermissions }));
+  await refused("replay", truncated, policy({ ...pinned, replayRef: "bad-pin" }));
+  assert.equal(openPermissions.mock.callCount(), 0);
   assert.equal(pull.mock.callCount(), 0);
   assert.equal(resolve.mock.callCount(), 0);
 });
@@ -831,6 +835,7 @@ test("isolated pages pin ordered public results and recheck every ID on offline 
     assert.equal(live.metering.bandwidthBytes, entry.bytes.length);
     const offline = { ...input, replay: live.events };
     const pin = { replayRef: live.journalRef };
+    assert.equal((await run(input, pin)).reason, "replay");
     const truncated = await run({ ...input, actions: [], replay: [] }, pin, { bandwidthBytes: 0 });
     assert.equal(truncated.reason, "replay");
     const again = await run(offline, pin, { bandwidthBytes: 0 });

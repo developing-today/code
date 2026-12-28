@@ -114,12 +114,13 @@ to the ordered bindings, offsets and frame hashes. Never trust a reference
 from an imported recording. The worker checks this commitment and the
 payload digests under the current local authority without calling `pull`.
 
-For the page session adapter, supply both the retained `replay` and
-`replayRef` or omit both for live use. It snapshots bounded events before
-authorization. A missing journal cannot trigger a fresh query. An isolated
-worker checking a supplied replay still checks the host's journal reference
-when no effects remain. Removing both a range or page request and its
-response from a run cannot turn it into a verified empty replay.
+For page sessions and isolated graph reads, supply the retained `replay`
+and the host's `replayRef` together. Omit both for a fresh run, including
+a warm cache read. A pin without a journal fails before any live permission
+or graph request. The page adapter snapshots bounded events before
+authorization. The worker checks the pin even when no effects remain, so
+removing both a range or page request and its response cannot turn a run
+into a verified empty replay.
 
 ## Native Roc host
 

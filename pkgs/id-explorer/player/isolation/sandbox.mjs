@@ -157,7 +157,6 @@ function workerForRun() {
 // transport configuration and all policy callbacks outside the worker.
 function publicReads(host, admission, signal, replay, permissions, budget) {
   const { policy, resolve, pull, replayRef } = host.publicGraph;
-  if (replay && replayRef !== undefined) check(ref(replayRef), "replay");
   check(token(policy) && typeof resolve === "function", "capability");
   const { app, publisher, buildSha256, expires, allowed } = admission;
   const pages = host.publicGraph.pages;
@@ -246,7 +245,7 @@ function publicReads(host, admission, signal, replay, permissions, budget) {
         error?.code === "interrupted" ? "interrupted" : "unavailable" });
     }
   };
-  return { port1, port2, policy, replayRef: replay ? replayRef : null };
+  return { port1, port2, policy, replayRef };
 }
 
 /** One bounded run. No guest callback or synchronous guest work on the UI thread. */
@@ -305,6 +304,10 @@ export async function runIsolated(input, host) {
           // Otherwise transfer ownership and avoid a second copy.
           if (host.acceptRelease) releaseBytes = payload.bytes;
           const transfer = releaseBytes ? [] : [payload.bytes.buffer];
+          // Never downgrade a pinned run to live access if its journal was
+          // lost. Reject before opening either the permission or graph port.
+          const pin = host.publicGraph?.replayRef;
+          if (pin !== undefined) check(payload.replay !== undefined && ref(pin), "replay");
           // Replay never opens a live decision channel. One channel and
           // one use table live only for the existing, timed worker run.
           if (host.openPermissions && payload.replay === undefined) {
