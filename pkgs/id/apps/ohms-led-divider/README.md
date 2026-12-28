@@ -18,19 +18,19 @@ From `app.toml` and `core/App.roc`:
 
 ## Commands
 
-| Command                                   | Effect                                                                       |
-| ----------------------------------------- | ---------------------------------------------------------------------------- |
-| `ohm` with any two of `v=` `i=` `r=` `p=` | Work out the other two of voltage, current, resistance and power             |
-| `led supply= vf= i= [count=]`             | Size the series resistor for one or more LEDs in series                      |
-| `divider vin= r1= r2= [load=]`            | A divider's output, with an optional load across `r2`; `div` is short for it |
-| `save`                                    | Keep the current result in the saved list (50 at most)                       |
-| `clear`                                   | Forget the current result (`last_msg = "CLEARED"`, keeping saved entries; refuses when empty or during a run) |
-| `challenge`                               | Start a Circuit Bench run, resume a paused one, or replay a finished level on fresh cases |
-| `restart`                                 | Restart an existing run fresh at the current level, on fresh cases (+10 debt if live/paused; refuses with no run) |
-| `answer <ohms>`                           | Answer the bench round (exactly one value); a bare number also answers |
+| Command                                   | Effect                                                                                                                            |
+| ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `ohm` with any two of `v=` `i=` `r=` `p=` | Work out the other two of voltage, current, resistance and power                                                                  |
+| `led supply= vf= i= [count=]`             | Size the series resistor for one or more LEDs in series                                                                           |
+| `divider vin= r1= r2= [load=]`            | A divider's output, with an optional load across `r2`; `div` is short for it                                                      |
+| `save`                                    | Keep the current result in the saved list (50 at most)                                                                            |
+| `clear`                                   | Forget the current result (`last_msg = "CLEARED"`, keeping saved entries; refuses when empty or during a run)                     |
+| `challenge`                               | Start a Circuit Bench run, resume a paused one, or replay a finished level on fresh cases                                         |
+| `restart`                                 | Restart an existing run fresh at the current level, on fresh cases (+10 debt if live/paused; refuses with no run)                 |
+| `answer <ohms>`                           | Answer the bench round (exactly one value); a bare number also answers                                                            |
 | `hint`                                    | Bench hint: the formula and the answer's magnitude, for 30 points once per round (unpaid part is capped debt; refused at the cap) |
-| `next`                                    | After a win, start a harder run; after a loss, retry the same level on fresh cases |
-| `help`, `quit` / `exit`                   | Show the commands; `quit` pauses a live run, quits again to abandon it, leaves a finished run, or ends the session (`BYE ...`) |
+| `next`                                    | After a win, start a harder run; after a loss, retry the same level on fresh cases                                                |
+| `help`, `quit` / `exit`                   | Show the commands; `quit` pauses a live run, quits again to abandon it, leaves a finished run, or ends the session (`BYE ...`)    |
 
 Values take an optional metric prefix (`u`, `m`, `k` or `K`, `M`) and unit (`V`, `A`, `W`, `ohm`, `ohms`, in either case): `15mA`, `6k`, `2.2kohm` and `5V` all read. Commands and parameter keys are case-insensitive (`OHM V=6 R=200` works); values are not (`15mA` differs from `15MA`). Extra words are refused rather than ignored: `quit now`, `hint now`, two answer values, an unknown key such as `ohm v=6 r=200 bogus=1`, or a duplicated key all error and change nothing, not even the step count.
 

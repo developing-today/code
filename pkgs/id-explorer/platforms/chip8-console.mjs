@@ -101,7 +101,8 @@ export function buildChip8DeepLink(cartridge, prefixLen = 12) {
   }
   const slug = extractCartridgeSlug(cartridge.cartridgeId);
   const len = Math.max(8, Math.min(64, Math.trunc(prefixLen)));
-  return buildCartRoute(CHIP8_SYSTEM_ID, slug, cartridge.sha256.slice(0, len));
+  const targetSys = getChip8Profile(cartridge.systemId) ? cartridge.systemId : CHIP8_SYSTEM_ID;
+  return buildCartRoute(targetSys, slug, cartridge.sha256.slice(0, len));
 }
 
 function normalizeEntries(input) {
@@ -116,19 +117,24 @@ function validateChip8ManifestEntry(entry) {
   if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
     return { ok: false, errors: ["manifest entry must be a plain object"] };
   }
-  if (entry.systemId !== CHIP8_SYSTEM_ID) {
-    return {
-      ok: false,
-      errors: [`manifest systemId '${String(entry.systemId)}' does not match system '${CHIP8_SYSTEM_ID}'`],
-    };
-  }
   if (!getChip8Profile(entry.profileId)) {
     return {
       ok: false,
       errors: [`unsupported CHIP-8 profileId '${String(entry.profileId)}'`],
     };
   }
-  return validateCartridgeManifest(entry, buildChip8Descriptor(entry.profileId));
+  if (entry.systemId !== CHIP8_SYSTEM_ID && entry.systemId !== entry.profileId) {
+    return {
+      ok: false,
+      errors: [
+        `manifest systemId '${String(entry.systemId)}' does not match CHIP-8 family profile '${String(entry.profileId)}'`,
+      ],
+    };
+  }
+  return validateCartridgeManifest(entry, {
+    ...buildChip8Descriptor(entry.profileId),
+    systemId: entry.systemId,
+  });
 }
 
 /**
@@ -443,11 +449,11 @@ export function createChip8Console({
       return { ok: false, code: "invalid_route", reason: parsed.reason };
     }
     const { kind, systemId, slug, sha256Prefix } = parsed.value;
-    if (systemId !== CHIP8_SYSTEM_ID || kind !== "cart" || !slug) {
+    if (!getChip8Profile(systemId) || kind !== "cart" || !slug) {
       return {
         ok: false,
         code: "invalid_route",
-        reason: "Expected /try/system/chip8/cart/<slug>/?sha256=<prefix>",
+        reason: "Expected /try/system/<chip8|superchip|xochip>/cart/<slug>/?sha256=<prefix>",
       };
     }
     if (!sha256Prefix) {

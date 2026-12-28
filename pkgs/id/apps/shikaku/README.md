@@ -44,3 +44,13 @@ Build and verification commands (from `pkgs/id/`):
 - `apps/shikaku/web/build.sh` — builds `web/shikaku-web.wasm` (delegates to `scripts/build-midway.sh`; rejects arguments with exit 2).
 - `node apps/shikaku/test-web.mjs` — verifies `web/shikaku-web.wasm` (winning route, replay, checkpoint resume, tampered-snapshot rejection, and completion records).
 - `apps/shikaku/stdio/build.sh` — builds the `roc-stdio` binary (delegates to `scripts/build-midway.sh`; rejects arguments with exit 2).
+## Host ABI & Platform Contracts
+
+- **Canonical specs:** [`roc-world/ABI.md`](../../examples/roc-world/ABI.md), [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md), [`roc-stdio/README.md`](../../examples/roc-stdio/README.md), and [`id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md).
+- **Platform bindings:**
+  - `program/main.roc` binds `Game.program` (`game/Game.roc:55`) to `../../../examples/roc-world/platform.roc`.
+  - `web/main.roc` binds `Game.program` (`game/Game.roc:55`) to `../../../examples/roc-web-wasm/platform.roc` (`wasm_bundle = "web/shikaku-web.wasm"`).
+  - `stdio/main.roc` binds `Inspect.stdio(Game.program)` via `id-midway-kit` to `../../../examples/roc-stdio/platform.roc`.
+- **Manifest & capability parity (`app.toml` vs `game/Game.roc`):**
+  - `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`.
+  - `purity = "pure"` and `permissions = []` match `wants` (`game/Game.roc:334-335`, `wants = |_m| "{}"`), with zero runtime capability requests and 23 inline `expect` checks in `game/Game.roc`.

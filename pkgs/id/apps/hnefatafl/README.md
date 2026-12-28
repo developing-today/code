@@ -30,23 +30,21 @@ Implemented in `game/Game.roc`:
 - **`records`**: emits JSON with `board` (121-cell string), `turn` (`"attackers"` | `"defenders"`), `phase` (`"playing"` | `"finished"`), `winner` (`""` | `"attackers"` | `"defenders"` | `"draw"`), `plies`, `attackers` (count), `defenders` (count), `king` (square name such as `"f6"`), `cpu` (`""` | `"attackers"` | `"defenders"`), `score` (the live defenders' score), `danger` (the warning line, or `""`), `ending` (`""` | `"escape"` | `"capture"` | `"no-move"` | `"resign"` | `"draw-repetition"` | `"draw-limit"`), `level`, `grade`, `hints_used`, `undos_used`, `wins`, and `losses`.
 - **`snapshot` / `restore`**: emits version-1 JSON with `version` (`1`), `board`, `seed`, `turn`, `phase`, `winner`, and `plies`, extended with the optional fields `cpu`, `history` (the boards before each ply, concatenated, for `undo`), `notice`, and then `ending`, `level`, `hints_used`, `undos_used`, `wins`, `losses`. `restore` reads every field with a default, so a snapshot written before the optional fields existed still restores (hotseat, level 1, no undo history), and an older `restore` ignores them. Forged values are clamped or dropped: board length/cells, single king, piece counts no larger than the opening, only the king on the throne or a corner, `turn`, a `playing` position that is not already decided (king neither escaped nor captured, side to move has a move), a `finished` ending that matches the board (legacy snapshots without `ending` are checked against the old invariants), the `cpu` side, history holding exactly one legal board per ply (otherwise it is dropped, so `undo` cannot teleport), and numeric fields clamped to their real ranges (level 1–5, hints/undos ≤ 5, record ≤ 999, plies ≤ 10000). Invalid input falls back to `init(0)`.
 
-## Manifest and build
+## Host ABI & Platform Contracts
 
-Declared in `app.toml`:
+Declared in `pkgs/id/apps/hnefatafl/app.toml` and verified against `game/Game.roc` and the host adapters (conforms to the [`roc-world` ABI](../../examples/roc-world/ABI.md) and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md)):
 
-- **App metadata:** `id = "hnefatafl"`, `name = "Hnefatafl"`, `version = "0.1.0"`, `primary_genre = "board"`, `genres = ["board", "strategy"]`
-- **Program & web adapter:** `[program] kind = "roc-world"`, `source = "program/"`; `[interfaces.web] mode = "adapter"`, `route = "/hnefatafl"`
-- **Platforms & capabilities:** `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "screen"`, `line_mode = true`, `wasm_bundle = "web/hnefatafl-web.wasm"`, `purity = "pure"`, `permissions = []`
+- **Manifest & Routing:** `id = "hnefatafl"`, `name = "Hnefatafl"`, `version = "0.1.0"`, `primary_genre = "board"`, `genres = ["board", "strategy"]`, `[program]` `kind = "roc-world"` (`source = "program/"`), `[interfaces.web]` `mode = "adapter"` (`route = "/hnefatafl"`), `wasm_bundle = "web/hnefatafl-web.wasm"`.
+- **Supported Platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "screen"`, `line_mode = true`).
+- **Purity & Permissions:** `purity = "pure"`, `permissions = []`, matching `wants = |_model| "{}"` at `game/Game.roc:1058` (44 inline `expect` tests).
+- **Adapter Bindings & Build Scripts:** `program/main.roc` and `web/main.roc` export `program = Game.program`; `stdio/main.roc` wraps it with `Inspect.stdio(Game.program)` via `pkgs/id/packages/id-midway-kit/package.roc`. All three `build.sh` scripts reject extra arguments (`if (($#))`, exiting `2`) and delegate to `pkgs/id/scripts/build-midway.sh`.
 
-The game runs on `roc-world` (`program/main.roc`), in the browser (`roc-web-wasm`, `web/main.roc`), in the terminal (`roc-stdio`, `stdio/main.roc`, where `records` prints the state), and through the gateway targets (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`). Run the 44 inline `expect` rules oracles, builds, and the browser check with:
+Run the 44 inline `expect` rules oracles, builds, and the browser check from repository root:
 
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/hnefatafl/game/main.roc
 nix develop ./pkgs/id --command bash pkgs/id/apps/hnefatafl/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/hnefatafl/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/hnefatafl/stdio/build.sh
-node pkgs/id/apps/hnefatafl/test-web.mjs   # after bash pkgs/id/apps/hnefatafl/web/build.sh
+nix develop ./pkgs/id --command node pkgs/id/apps/hnefatafl/test-web.mjs   # after web/build.sh
 ```
-
-- `program/main.roc` and `web/main.roc` expose `Game.program`; `stdio/main.roc` wraps it with `Inspect.stdio(Game.program)` via `pkgs/id/packages/id-midway-kit/package.roc`.
-- All three `build.sh` scripts reject extra arguments (`if (($#))`, exiting `2`) and delegate to `pkgs/id/scripts/build-midway.sh`.

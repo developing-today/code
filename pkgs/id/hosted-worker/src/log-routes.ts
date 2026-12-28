@@ -216,10 +216,7 @@ export interface LogGroupsSummary {
 }
 
 /** Summarize lag and lease state across consumer group snapshots without throwing. */
-export function summarizeLogGroups(
-  groups: readonly LogGroupSnapshot[],
-  nowMs: number = Date.now(),
-): LogGroupsSummary {
+export function summarizeLogGroups(groups: readonly LogGroupSnapshot[], nowMs: number = Date.now()): LogGroupsSummary {
   let totalLag = 0;
   let maxLag = 0;
   let laggingGroups = 0;

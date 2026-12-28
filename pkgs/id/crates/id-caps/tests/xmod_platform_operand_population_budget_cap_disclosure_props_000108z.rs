@@ -24,12 +24,10 @@ use id_caps::cap_disclosure::{
 use id_caps::composition_purity::{CapabilityProfile, CompositionMode};
 use id_caps::declaration::{ContractVersion, ProviderIdentity};
 use id_caps::platform_declaration::{PLATFORM_FORMAT_VERSION, PlatformDeclaration};
-use id_caps::platform_operand::{
-    Absence, Fallback, OptionalSpecialization, evaluate_on_platform,
-};
+use id_caps::platform_operand::{Absence, Fallback, OptionalSpecialization, evaluate_on_platform};
 use id_caps::population_budget::{
-    Charge, EventBudget, MAX_WINDOW_SECS, PolicyError, PopulationPolicy, PopulationRefusal,
-    StandingPopulation, EventMeter,
+    Charge, EventBudget, EventMeter, MAX_WINDOW_SECS, PolicyError, PopulationPolicy,
+    PopulationRefusal, StandingPopulation,
 };
 use id_caps::role_config::RoleRegistry;
 use id_caps::used_caps::UsedCaps;

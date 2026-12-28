@@ -74,7 +74,10 @@ impl<'a> Input<'a> {
                 let mut keys = HashSet::new();
                 for _ in 0..count {
                     let key = self.text()?;
-                    ensure!(!matches!(key, "__proto__" | "constructor" | "prototype"), "unsafe map key");
+                    ensure!(
+                        !matches!(key, "__proto__" | "constructor" | "prototype"),
+                        "unsafe map key"
+                    );
                     ensure!(keys.insert(key), "duplicate step field");
                     self.value(depth + 1)?;
                 }
@@ -84,7 +87,9 @@ impl<'a> Input<'a> {
                     self.value(depth + 1)?;
                 }
             }
-            0xa0..=0xbf | 0xd9..=0xdb => { self.text()?; }
+            0xa0..=0xbf | 0xd9..=0xdb => {
+                self.text()?;
+            }
             _ => {
                 let n = match self.marker()? {
                     0x00..=0x7f | 0xc0 | 0xc2 | 0xc3 | 0xe0..=0xff => 0,
@@ -92,13 +97,18 @@ impl<'a> Input<'a> {
                     0xcd | 0xd1 => 2,
                     0xce | 0xd2 => 4,
                     0xcf => {
-                        ensure!(u64::from_be_bytes(self.take(8)?.try_into()?) <= MAX_INDEX,
-                            "unsafe editor integer");
+                        ensure!(
+                            u64::from_be_bytes(self.take(8)?.try_into()?) <= MAX_INDEX,
+                            "unsafe editor integer"
+                        );
                         0
                     }
                     0xd3 => {
-                        ensure!(i64::from_be_bytes(self.take(8)?.try_into()?).unsigned_abs() <= MAX_INDEX,
-                            "unsafe editor integer");
+                        ensure!(
+                            i64::from_be_bytes(self.take(8)?.try_into()?).unsigned_abs()
+                                <= MAX_INDEX,
+                            "unsafe editor integer"
+                        );
                         0
                     }
                     _ => bail!("non-JSON MessagePack field"),
@@ -119,7 +129,10 @@ impl<'a> Input<'a> {
 pub(super) fn decode(bytes: &[u8]) -> Result<Frame> {
     ensure!(bytes.len() <= MAX_FRAME_BYTES, "step frame too large");
     let mut input = Input(bytes);
-    ensure!(input.array()? == 4 && input.number()? == 1, "expected steps frame");
+    ensure!(
+        input.array()? == 4 && input.number()? == 1,
+        "expected steps frame"
+    );
     let base = input.number()?;
     let count = input.array()?;
     ensure!((1..=1000).contains(&count), "invalid step count");
@@ -135,6 +148,14 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Frame> {
     let bytes = u64::try_from(start - input.0.len())?;
     let client = input.number()?;
     ensure!(input.0.is_empty(), "trailing step data");
-    ensure!(base + u64::try_from(count)? <= MAX_INDEX, "PM version overflow");
-    Ok(Frame { base, steps, bytes, client })
+    ensure!(
+        base + u64::try_from(count)? <= MAX_INDEX,
+        "PM version overflow"
+    );
+    Ok(Frame {
+        base,
+        steps,
+        bytes,
+        client,
+    })
 }

@@ -91,9 +91,11 @@ rescue line and steerable tower beacon. `Harbor.snapshot` and
 `Harbor.restore` exchange a canonical eight-byte `BL2:` save: room
 `P`/`S`/`T` then three binary flags (`rope`, `beam`, `won`), starting
 at `BL2:P000`.
+
 ```sh
 roc test packages/id-brass-lantern/tests/package.roc
 ```
+
 The target host and replay format remain separate work; this package now exports three pure chapters (`Episode`, `Harbor`, and `Floodgate`) plus their local checkpoints (`Checkpoint` for `BL1`, `Harbor.snapshot`/`Harbor.restore` for `BL2`, and `FloodgateCheckpoint` for `BL3`).
 The target host and replay format are separate work.
 

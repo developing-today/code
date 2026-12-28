@@ -18,9 +18,8 @@ use id_caps::world_caps::{
     MAX_SCHEDULE_HORIZON_MS, MAX_SCHEDULE_ID_BYTES, MAX_SCHEDULE_RECURRENCES,
     MAX_SELECTED_RECORD_ID_BYTES, MAX_SELECTED_RECORDS, MAX_TICK_INTERVALS, MAX_WANTS_BYTES,
     MAX_WANTS_ENTRIES, MIN_LOC_WATCH_INTERVAL_MS, NOTIFY_RATE_WINDOW_MS,
-    RESULT_EVENT_ENVELOPE_BYTES, UNKNOWN_CAP_USAGE_KEY, WANTS_VERSION,
-    parse_loc_watch_interval_ms, validate_blob_hash, validate_kv_key, validate_schedule_id,
-    validate_schedule_recurrence,
+    RESULT_EVENT_ENVELOPE_BYTES, UNKNOWN_CAP_USAGE_KEY, WANTS_VERSION, parse_loc_watch_interval_ms,
+    validate_blob_hash, validate_kv_key, validate_schedule_id, validate_schedule_recurrence,
 };
 
 #[test]
@@ -90,8 +89,11 @@ fn validate_schedule_recurrence_and_id_exact_bounds_and_diagnostics() {
     assert!(validate_schedule_recurrence(None, None).is_ok());
     assert!(validate_schedule_recurrence(Some(1), Some(2)).is_ok());
     assert!(
-        validate_schedule_recurrence(Some(MAX_SCHEDULE_HORIZON_MS), Some(MAX_SCHEDULE_RECURRENCES))
-            .is_ok()
+        validate_schedule_recurrence(
+            Some(MAX_SCHEDULE_HORIZON_MS),
+            Some(MAX_SCHEDULE_RECURRENCES)
+        )
+        .is_ok()
     );
 
     let count_only = validate_schedule_recurrence(None, Some(2));
@@ -182,11 +184,15 @@ fn parse_loc_watch_interval_ms_and_device_manifest_version_edges() {
 
     assert_eq!(
         parse_loc_watch_interval_ms("loc.watch:4999"),
-        Err(CapError::bad_args_with("loc.watch interval below the floor"))
+        Err(CapError::bad_args_with(
+            "loc.watch interval below the floor"
+        ))
     );
     assert_eq!(
         parse_loc_watch_interval_ms("loc.watch:abc"),
-        Err(CapError::bad_args_with("loc.watch interval is not a number"))
+        Err(CapError::bad_args_with(
+            "loc.watch interval is not a number"
+        ))
     );
     assert_eq!(
         parse_loc_watch_interval_ms("loc.watchx"),

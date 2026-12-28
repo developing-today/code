@@ -11,7 +11,7 @@ import { boardGames, boardHints } from "../player/boards.mjs";
 import { classics } from "../player/club/classics.mjs";
 import { WebWasmApp } from "./runtime.mjs";
 import { accountDialog, manageIDs, signOut, approveAndroid, approveSameMachineLink, openSameMachineApprovalListener } from "./account.mjs";
-import { GENRE_CATALOG, publishForm, putRelease } from "./publish.mjs";
+import { GENRE_CATALOG, publicationUsage, publishForm, putRelease } from "./publish.mjs";
 import { revealCovers, showScreens } from "./showcase.mjs";
 import { getSharedAudio } from "../community/audio.mjs";
 import {
@@ -37,6 +37,8 @@ import {
   search as runCatalogSearch,
   suggest as suggestCatalog,
 } from "./search.mjs";
+import { isFirstLoadNoticeHidden, setFirstLoadNoticeHidden, showWebNoticeToast } from "../platforms/first-load-notice.mjs";
+import { buildRegistryFallbackNotices, loadNotices, renderNoticesDom } from "../platforms/notices-panel.mjs";
 
 const $ = selector => document.querySelector(selector);
 $("#theme-prefs")?.addEventListener("click",async()=>{
@@ -152,7 +154,12 @@ async function api(command, signal) {
     const detail = await res.json().catch(()=>null);
     throw Object.assign(new Error(detail?.error || "Store unavailable"),{retryAfterMs:retryAfter(res)});
   }
-  return command?.op === "download" ? res.blob() : res.json();
+  if (command?.op === "download") return res.blob();
+  const response = await res.json();
+  if (!command && res.headers.get("x-private-publication-allowances") === "1") {
+    response.privateAllowances = true;
+  }
+  return response;
 }
 let app, data, visible, tab = "all", session;
 let saved = new Set();
@@ -2554,6 +2561,7 @@ function setupHome() {
                     $("#open-id"),$("#manage"),$("#publish"),social,...(data.actor.guest?[]:[$("#account")])]) {
     if(item) tray.append(item);
   }
+  tray.append(buildStoreNoticeControls());
   const footer=$("main footer");
   footer.before(tray);
   const dialog=el("dialog",null,"store-sheet");
@@ -2578,6 +2586,186 @@ function setupHome() {
   filters.addEventListener("keydown",e=>{
     if(e.key==="Escape"){filters.open=false;summary.focus()}
   });
+}
+
+const STORE_REPO_DEFAULT_LICENSE = "MIT OR Apache-2.0";
+const STORE_REPO_DEFAULT_AUTHOR = "developing.today LLC & contributors";
+const STORE_REPO_DEFAULT_COPYRIGHT = "Copyright developing.today LLC & contributors to the project.";
+const STORE_COMMIT_SHA_RE = /^[0-9a-f]{40}$/;
+const STORE_DEFAULT_COMMIT = "cf1e57b238dff7da2bb4ef33a8fcd92c9882cfd2";
+let storeNoticeShown = false;
+let storeNoticesDialog = null;
+
+function syncStoreNoticeToggle() {
+  const cb = $("#hide-first-load-notice");
+  if (cb) cb.checked = isFirstLoadNoticeHidden();
+}
+
+function resolveStoreSourceCommit() {
+  for (const item of entries()) {
+    if (typeof item?.sourceCommit === "string" && STORE_COMMIT_SHA_RE.test(item.sourceCommit)) {
+      return item.sourceCommit;
+    }
+  }
+  return STORE_DEFAULT_COMMIT;
+}
+
+function resolveListingProvenance(x) {
+  const license = x?.license || STORE_REPO_DEFAULT_LICENSE;
+  const licenseSource = x?.licenseSource || (x?.license ? "app-toml" : "repo-default");
+  const author = x?.author || STORE_REPO_DEFAULT_AUTHOR;
+  const copyright = x?.copyright || STORE_REPO_DEFAULT_COPYRIGHT;
+  const sourceCommit =
+    typeof x?.sourceCommit === "string" && STORE_COMMIT_SHA_RE.test(x.sourceCommit)
+      ? x.sourceCommit
+      : resolveStoreSourceCommit();
+  const sourcePath = x?.sourcePath || (x?.id ? `pkgs/id/apps/${x.id}` : "pkgs/id-explorer/store");
+  const sourceUrl =
+    x?.sourceUrl ||
+    (x?.namespace === "id"
+      ? `https://github.com/developing-today/code/tree/${sourceCommit}/${sourcePath}`
+      : null);
+  return {
+    license,
+    licenseSource,
+    author,
+    copyright,
+    sourceCommit,
+    sourcePath,
+    sourceUrl,
+    upstreamSourceUrl: x?.upstreamSourceUrl || null,
+    upstreamRevision: x?.upstreamRevision || null,
+    vendorUrl: x?.vendorUrl || null,
+    vendorRevision: x?.vendorRevision || null,
+  };
+}
+
+function renderSourceAndLicenseSection(x) {
+  const p = resolveListingProvenance(x);
+  const section = el("section", null, "source-license-info");
+  section.setAttribute("data-source-license", "");
+  section.setAttribute("aria-label", "License and source code");
+  section.append(
+    facts(
+      [
+        ["License", p.license + (p.licenseSource === "repo-default" ? " (repo default)" : "")],
+        ["Author", p.author],
+        ["Copyright", p.copyright],
+      ],
+      "license-facts",
+    ),
+  );
+  const safeUpstreamUrl = safeHttpUrl(p.upstreamSourceUrl)?.href || null;
+  const repoUrl = safeHttpUrl(p.sourceUrl)?.href || null;
+  const trueSourceUrl = safeUpstreamUrl || repoUrl;
+  const vendorUrl = safeHttpUrl(p.vendorUrl)?.href || null;
+  if (trueSourceUrl || vendorUrl) {
+    const linksBox = el("div", null, "source-links");
+    linksBox.setAttribute("data-source-links", "");
+    linksBox.style.display = "flex";
+    linksBox.style.flexDirection = "column";
+    linksBox.style.gap = "4px";
+    if (trueSourceUrl) {
+      const row = el("p");
+      row.setAttribute("data-link-role", "true-source");
+      row.append(document.createTextNode("True Source: "));
+      const a = link(
+        safeUpstreamUrl ? "Upstream source directory ↗" : "Source code directory ↗",
+        trueSourceUrl,
+      );
+      if (a) {
+        a.setAttribute("data-notice-link", "true-source");
+        a.setAttribute("data-commit-sha", safeUpstreamUrl ? (p.upstreamRevision || p.sourceCommit || "") : (p.sourceCommit || ""));
+        row.append(a);
+      }
+      linksBox.append(row);
+    }
+    if (vendorUrl) {
+      const row = el("p");
+      row.setAttribute("data-link-role", "vendor-mirror");
+      row.append(document.createTextNode("Vendor Mirror: "));
+      const a = link("Vendor mirror (commit-pinned) ↗", vendorUrl);
+      if (a) {
+        a.setAttribute("data-notice-link", "vendor-mirror");
+        a.setAttribute("data-commit-sha", p.vendorRevision || "");
+        row.append(a);
+      }
+      linksBox.append(row);
+    }
+    if (safeUpstreamUrl && repoUrl && repoUrl !== trueSourceUrl) {
+      const row = el("p");
+      row.setAttribute("data-link-role", "repo-integration");
+      row.append(document.createTextNode("In-repo integration: "));
+      const a = link("Repository directory ↗", repoUrl);
+      if (a) {
+        a.setAttribute("data-commit-sha", p.sourceCommit || "");
+        row.append(a);
+      }
+      linksBox.append(row);
+    }
+    section.append(linksBox);
+  }
+  return section;
+}
+
+function openStoreNoticesDialog(appListing) {
+  if (!storeNoticesDialog) {
+    storeNoticesDialog = el("dialog", null, "store-notices-dialog");
+    storeNoticesDialog.id = "store-notices-dialog";
+    storeNoticesDialog.setAttribute("aria-label", "Third-Party Credits and License Notices");
+    const closeBtn = button("Close", () => storeNoticesDialog.close());
+    const mount = el("div", null, "store-notices-mount");
+    storeNoticesDialog.append(closeBtn, mount);
+    document.body.append(storeNoticesDialog);
+  }
+  const mount = storeNoticesDialog.querySelector(".store-notices-mount");
+  const p = appListing ? resolveListingProvenance(appListing) : null;
+  const noticeOpts = appListing
+    ? {
+        appNotice: {
+          id: appListing.id,
+          title: appListing.title || appListing.id,
+          license: p.license,
+          author: p.author,
+          copyright: p.copyright,
+          sourceUrl: p.sourceUrl,
+          upstreamSourceUrl: p.upstreamSourceUrl,
+          upstreamRevision: p.upstreamRevision,
+          sourceCommit: p.sourceCommit,
+          vendorUrl: p.vendorUrl,
+          vendorRevision: p.vendorRevision,
+          licenseSource: p.licenseSource,
+        },
+      }
+    : {};
+  if (mount) {
+    mount.replaceChildren(renderNoticesDom(buildRegistryFallbackNotices(), document, noticeOpts));
+    void loadNotices("/try/platforms/notices/")
+      .then((list) => {
+        if (mount.isConnected) {
+          mount.replaceChildren(renderNoticesDom(list, document, noticeOpts));
+        }
+      })
+      .catch(() => {});
+  }
+  if (!storeNoticesDialog.open) {
+    storeNoticesDialog.showModal?.();
+  }
+}
+
+function buildStoreNoticeControls() {
+  const wrap = el("div", null, "store-notice-controls");
+  const label = el("label", null, "notice-pref-toggle");
+  label.setAttribute("data-first-load-notice-toggle", "");
+  const cb = document.createElement("input");
+  cb.type = "checkbox";
+  cb.id = "hide-first-load-notice";
+  cb.checked = isFirstLoadNoticeHidden();
+  cb.addEventListener("change", () => setFirstLoadNoticeHidden(cb.checked));
+  label.append(cb, document.createTextNode(" Hide first-load notices"));
+  const creditsBtn = button("Credits & Licenses", () => openStoreNoticesDialog(selected()), "store-credits-btn");
+  wrap.append(label, creditsBtn);
+  return wrap;
 }
 
 function updateStoreFiltersSummary() {
@@ -3397,6 +3585,7 @@ function show() {
     meta.append(badge);
   }
   meta.append(el("span",builtIn ? category(x) : x.kind));
+  meta.append(el("span",resolveListingProvenance(x).license,"license-badge"));
   if (compact) {
     const heading = el("div",null,"app-heading");
     heading.append(artwork(x,true),meta,title);
@@ -3524,6 +3713,7 @@ function show() {
   usageStrip.setAttribute("aria-label", "Usage statistics");
   usageStrip.append(facts(statRows(x), "stats"), el("small", STATS_FOOTNOTE, "stats-note"));
   body.append(usageStrip);
+  body.append(renderSourceAndLicenseSection(x));
   const review = modeGuide(x);
   if (review) body.append(review);
   const guide = el("details",null,"game-guide");
@@ -3734,6 +3924,60 @@ function curation(x) {
   return section;
 }
 
+function allowanceEditor() {
+  const section = el("section"), namespace = el("input");
+  const label = el("label", "Personal or group namespace");
+  namespace.value = data.actor.id;
+  label.append(namespace);
+  const usage = el("p"), fields = el("fieldset");
+  usage.role = "status";
+  const inputs = {};
+  for (const [key, caption] of [["apps", "Listings"], ["storageBytes", "Package bytes"],
+    ["uploadsPerMinute", "Uploads per minute"]]) {
+    const field = el("label", caption), input = el("input");
+    input.type = "number";
+    input.min = "0";
+    input.step = "1";
+    input.required = true;
+    inputs[key] = input;
+    field.append(input);
+    fields.append(field);
+  }
+  let revision = 0;
+  fields.disabled = true;
+  namespace.oninput = () => {
+    revision++;
+    fields.disabled = true;
+    usage.textContent = "";
+  };
+  async function request(change) {
+    const current = ++revision;
+    const target = namespace.value.trim();
+    fields.disabled = true;
+    usage.textContent = "Checking publication limits…";
+    try {
+      const result = await api({ namespace: target, ...change });
+      if (current !== revision) return;
+      for (const [key, input] of Object.entries(inputs)) input.value = String(result.limits[key]);
+      usage.textContent = (result.overridden ? "Custom limits. " : "Default limits. ") + publicationUsage(result);
+      fields.disabled = false;
+    } catch (error) {
+      if (current === revision) usage.textContent = error.message;
+    }
+  }
+  fields.append(button("Save limits", () => {
+    const limits = {};
+    for (const [key, input] of Object.entries(inputs)) {
+      if (!input.reportValidity()) return;
+      limits[key] = input.valueAsNumber;
+    }
+    return request({ op: "set_allowance", limits });
+  }), button("Restore defaults", () => request({ op: "set_allowance", limits: null })));
+  section.append(el("h3", "Publication limits"), label,
+    button("Load limits", () => request({ op: "allowance" })), usage, fields);
+  return section;
+}
+
 function groups() {
   const box = $("#form"), group = el("input"), member = el("input");
   group.id = "group"; member.id = "member";
@@ -3748,6 +3992,7 @@ function groups() {
   box.replaceChildren(el("h2","Group publishers"),
     el("p","Grant an ID permission to publish and update all releases in a group. Removing access leaves existing releases available."),
     a,b,button("Grant access",()=>change("grant",group.value.trim(),member.value.trim()),"grant","primary"),error);
+  if (data.privateAllowances && data.actor.admin) box.append(allowanceEditor());
   for (const team of data.groups) {
     box.append(el("h3",team.namespace));
     for (const id of team.members) {
@@ -4027,6 +4272,10 @@ async function start() {
     scope.append(community ? "Public store · Releases are visible to everyone. " : "Private store · ",swap);
   }
   setupHome();
+  if (!$("#hide-first-load-notice")) {
+    const fallbackHost = $("main footer") || document.body;
+    fallbackHost?.append(buildStoreNoticeControls());
+  }
   const showID = installIDLinks({
     listings:entries, actor:()=>data.actor,
     people:document.body.hasAttribute("data-people") && !hasOverride(params),
@@ -4126,6 +4375,22 @@ async function start() {
   });
   platformOptions();
   browse(id ?? (accounts || publisher || data.actor.guest ? undefined : "irc"));
+  if (!storeNoticeShown) {
+    storeNoticeShown = true;
+    const cur = selected();
+    const p = resolveListingProvenance(cur);
+    showWebNoticeToast({
+      container: document.body,
+      title: cur?.title || "ID Launchpad",
+      license: p.license,
+      author: p.author,
+      copyright: p.copyright,
+      sourceUrl: safeHttpUrl(p.upstreamSourceUrl)?.href || safeHttpUrl(p.sourceUrl)?.href || undefined,
+      vendorUrl: safeHttpUrl(p.vendorUrl)?.href || undefined,
+      onHideChange: () => syncStoreNoticeToggle(),
+      onOpenNotices: () => openStoreNoticesDialog(selected()),
+    });
+  }
   if (accounts && !data.actor.guest) {
     openSameMachineApprovalListener(data.actor.id);
   }

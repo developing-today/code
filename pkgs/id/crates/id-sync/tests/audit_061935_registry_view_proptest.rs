@@ -43,14 +43,23 @@ fn signed_world(seed: u8, name: &str, tags: &[&str], occupancy: Occupancy) -> Si
 fn build_lists() -> Vec<SignedRegistryList> {
     let mut reg_a = Registry::new(SigningKey::from_bytes(&[91; 32]), "policy-a").unwrap();
     reg_a
-        .include(signed_world(1, "Harbor", &["Sailing", "Calm"], Occupancy::HasRoom), BASE_NOW - 30)
+        .include(
+            signed_world(1, "Harbor", &["Sailing", "Calm"], Occupancy::HasRoom),
+            BASE_NOW - 30,
+        )
         .unwrap();
     reg_a
-        .include(signed_world(2, "Quarry", &["Mining"], Occupancy::Full), BASE_NOW - 30)
+        .include(
+            signed_world(2, "Quarry", &["Mining"], Occupancy::Full),
+            BASE_NOW - 30,
+        )
         .unwrap();
     let mut reg_b = Registry::new(SigningKey::from_bytes(&[92; 32]), "policy-b").unwrap();
     reg_b
-        .include(signed_world(3, "Atlas", &["Maps", "Sailing"], Occupancy::NearFull), BASE_NOW - 20)
+        .include(
+            signed_world(3, "Atlas", &["Maps", "Sailing"], Occupancy::NearFull),
+            BASE_NOW - 20,
+        )
         .unwrap();
     vec![
         reg_a.publish(BASE_NOW - 5).unwrap(),

@@ -51,20 +51,29 @@ test("DEFAULT_GRACE_MS, schema statements, and candidate state helpers match GC 
 });
 
 test("summarizeSweepResult computes exact totals and deletionRate across edge cases", () => {
-  assert.deepEqual(
-    summarizeSweepResult({ rescued: [], deleted: [], waiting: ["a", "b"] }),
-    { total: 2, rescued: 0, deleted: 0, waiting: 2, deletionRate: 0 },
-  );
+  assert.deepEqual(summarizeSweepResult({ rescued: [], deleted: [], waiting: ["a", "b"] }), {
+    total: 2,
+    rescued: 0,
+    deleted: 0,
+    waiting: 2,
+    deletionRate: 0,
+  });
 
-  assert.deepEqual(
-    summarizeSweepResult({ rescued: ["r1"], deleted: ["d1", "d2", "d3"], waiting: ["w1"] }),
-    { total: 5, rescued: 1, deleted: 3, waiting: 1, deletionRate: 0.75 },
-  );
+  assert.deepEqual(summarizeSweepResult({ rescued: ["r1"], deleted: ["d1", "d2", "d3"], waiting: ["w1"] }), {
+    total: 5,
+    rescued: 1,
+    deleted: 3,
+    waiting: 1,
+    deletionRate: 0.75,
+  });
 
-  assert.deepEqual(
-    summarizeSweepResult({ rescued: [], deleted: ["d1", "d2"], waiting: [] }),
-    { total: 2, rescued: 0, deleted: 2, waiting: 0, deletionRate: 1 },
-  );
+  assert.deepEqual(summarizeSweepResult({ rescued: [], deleted: ["d1", "d2"], waiting: [] }), {
+    total: 2,
+    rescued: 0,
+    deleted: 2,
+    waiting: 0,
+    deletionRate: 1,
+  });
 });
 
 test("GcSweeper constructor fails closed on staging tier, partition mismatch, bad grace, or empty locator", () => {

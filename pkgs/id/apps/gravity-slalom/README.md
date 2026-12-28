@@ -108,7 +108,7 @@ Declared in `app.toml` (`id = "gravity-slalom"`, `name = "Gravity Slalom"`, `ver
 - **Supported platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`
 - **Surface & bundle**: `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/gravity-slalom-web.wasm"`
 - **Purity & permissions**: `purity = "impure"`, `permissions = ["time.tick"]` (`game/Game.roc` `wants` subscribes to `time.tick:50` while `m.phase == "flying" and !m.paused` and returns `"{}"` otherwise)
-- **Build scripts & tests**: `program/build.sh`, `web/build.sh`, `stdio/build.sh`, and 36 `expect` checks in `game/Game.roc`
+- **Build scripts & tests**: `program/build.sh`, `web/build.sh`, `stdio/build.sh`, and 37 `expect` checks in `game/Game.roc`
 
 ## Tests
 
@@ -125,6 +125,6 @@ Declared in `app.toml` (`id = "gravity-slalom"`, `name = "Gravity Slalom"`, `ver
 ## Host ABI & Platform Contracts
 
 - **Host & capability specs:** Conforms to the [`roc-world` ABI](../../examples/roc-world/ABI.md), the [`roc-web-wasm` ABI](../../examples/roc-web-wasm/ABI.md), and the [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) capability contract.
-- **Adapter entrypoints:** `program/main.roc` (`../../../examples/roc-world/platform.roc`) and `web/main.roc` (`../../../examples/roc-web-wasm/platform.roc`) expose `Game.program` (`game/Game.roc:74`); `stdio/main.roc` (`../../../examples/roc-stdio/platform.roc`) exposes `Game.stdio_program` (`game/Game.roc:80`).
-- **Capability declarations:** `app.toml` declares `purity = "impure"` and `permissions = ["time.tick"]`, matching `game/Game.roc:762-763` (`wants` emits `{"v":1,"subscribe":["time.tick:50"],"requests":[]}` while `m.phase == "flying" and !m.paused` and `"{}"` otherwise).
+- **Adapter entrypoints:** `program/main.roc` (`../../../examples/roc-world/platform.roc`) and `web/main.roc` (`../../../examples/roc-web-wasm/platform.roc`) expose `Game.program` (`game/Game.roc:75`); `stdio/main.roc` (`../../../examples/roc-stdio/platform.roc`) exposes `Game.stdio_program` (`game/Game.roc:81`).
+- **Capability declarations:** `app.toml` declares `purity = "impure"` and `permissions = ["time.tick"]`, matching `game/Game.roc:769-770` (`wants` emits `{"v":1,"subscribe":["time.tick:50"],"requests":[]}` while `m.phase == "flying" and !m.paused` and `"{}"` otherwise).
 - **Build scripts & outputs:** `program/build.sh` (`program/gravity-slalom.wasm`), `web/build.sh` (`web/gravity-slalom-web.wasm`, checked via `wasm_size_budget gravity-slalom gravity-slalom-web.wasm`), and `stdio/build.sh` (`stdio/gravity-slalom-stdio`) enforce a zero-argument interface and exit with status `2` on unexpected arguments.

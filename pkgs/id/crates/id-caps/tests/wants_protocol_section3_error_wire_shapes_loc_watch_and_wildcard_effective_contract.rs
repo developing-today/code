@@ -72,7 +72,11 @@ fn section3_standardized_advisory_reason_constructors_and_restarted_refusal() {
             "device_lacks_affordance",
         ),
         (CapError::asr_unavailable(), "failed", "asr_unavailable"),
-        (CapError::consent_required(), "cap_denied", "consent_required"),
+        (
+            CapError::consent_required(),
+            "cap_denied",
+            "consent_required",
+        ),
         (
             CapError::isolation_boundary_violation(),
             "cap_denied",

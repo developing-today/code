@@ -84,6 +84,7 @@ bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh
 ```
+
 ## Host ABI & Platform Contracts
 
 `decks` targets three Roc platform bindings (`program/main.roc`, `web/main.roc`, `stdio/main.roc`) alongside multi-protocol adapter delivery declared in `app.toml` (`supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `[interfaces.web] mode = "adapter"`, `route = "/decks"`, `wasm_bundle = "web/decks-web.wasm"`):

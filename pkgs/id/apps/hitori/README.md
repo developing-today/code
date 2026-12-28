@@ -15,7 +15,7 @@ from spent moves, cumulative hints and reset attempts.
 
 From `app.toml`:
 
-- **App metadata:** `id = "hitori"`, `name = "Hitori"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`
+- **App metadata:** `id = "hitori"`, `name = "Hitori"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`
 - **Program & web interface:** `[program] kind = "roc-world"`, `source = "program/"`; `[interfaces.web] mode = "adapter"`, `route = "/hitori"`
 - **Supported hosts (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Default surface / Line mode:** `default_surface = "text"`, `line_mode = true`
@@ -35,13 +35,13 @@ always give the same deal; `init(seed)` selects from `[5, 6, 7, 8]` via
 
 Rows and columns are numbered from 1 in text commands.
 
-| Surface     | Action                                                                                                                                     |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| stdio, text | `shade <row> <col>`, `circle <row> <col>` (mark as kept), `clear <row> <col>`, `select <row> <col>` (aliases `black`/`darken`, `white`/`keep`, `erase`, `sel`/`goto`; `shade 1,1` and any case/spacing canonicalise) |
-| stdio, text | On the selected cell: `s` or `#` shades, `o` circles, `.` or `0` clears; `^ < v >` (or `hjkl`/arrow words) move the selection for free    |
-| stdio, text | `undo` replays without the last move but never refunds spent moves or hints; `hint` (max 3 per attempt, escalating score cost) selects a cell to consider shading |
+| Surface     | Action                                                                                                                                                                                                                                         |
+| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| stdio, text | `shade <row> <col>`, `circle <row> <col>` (mark as kept), `clear <row> <col>`, `select <row> <col>` (aliases `black`/`darken`, `white`/`keep`, `erase`, `sel`/`goto`; `shade 1,1` and any case/spacing canonicalise)                           |
+| stdio, text | On the selected cell: `s` or `#` shades, `o` circles, `.` or `0` clears; `^ < v >` (or `hjkl`/arrow words) move the selection for free                                                                                                         |
+| stdio, text | `undo` replays without the last move but never refunds spent moves or hints; `hint` (max 3 per attempt, escalating score cost) selects a cell to consider shading                                                                              |
 | stdio, text | `reset` repeats the same seed/size but keeps cumulative hints and adds an attempt to the score; `next` unlocks only after a win (size up, capped at 8) or a loss (new seed, same size); `new <seed> [5\|6\|7\|8]` deals again; `help` explains |
-| web, world  | Primary click shades a cell or clears a shade; secondary click circles it or clears the circle. `x` is the column and `y` the row, from 0. |
+| web, world  | Primary click shades a cell or clears a shade; secondary click circles it or clears the circle. `x` is the column and `y` the row, from 0.                                                                                                     |
 
 Pointer input accepts JSON objects of the form
 `{"type":"pointer","event":"release","is_click":true,"button":"primary"|"secondary","x":<col>,"y":<row>}`
@@ -113,7 +113,7 @@ play both endings to completion.
 
 Declared in `app.toml`:
 
-- **Identity:** `id = "hitori"`, `name = "Hitori"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`
+- **Identity:** `id = "hitori"`, `name = "Hitori"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`
 - **Program & web adapter:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/hitori"`
 - **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (`default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/hitori-web.wasm"`)
 - **Purity & wants:** `purity = "pure"`, `permissions = []` (`game/Game.roc:663` declares `wants = |_model| "{}"`; 33 inline `expect` checks in `game/Game.roc`)

@@ -102,27 +102,27 @@ The browser verifies the graph bytes and hashes. The pure Roc code checks the re
 
 ## Select a representation
 
-| Function                                                         | Result                                                                                                                                           |
-| ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `Sprites.names`, `Sprites.themes`                                | Available names in this build                                                                                                                    |
-| `Sprites.by_hash(digest)`                                        | Bundled asset by 64 lowercase SHA-256 digits                                                                                                     |
-| `Sprites.variants(base)`                                         | Names matching slot, dimensions and frame count                                                                                                  |
-| `Sprites.for_slot("hero")`                                       | Every name in a slot, before checking geometry and timing                                                                                        |
-| `Sprites.valid(asset)`                                           | Structural check (`1–512` px per side, `1–256` frames, `<= 1,048,576` total pixels, non-empty `slot`, `1–60,000` ms/frame, pixel indices `0–32`) |
-| `Sprites.compatible(base, candidate)`                            | Matching `slot`, dimensions, and frame count plus `Sprites.valid(candidate)`                                                                     |
-| `Sprites.duration(asset)`                                        | Total clip period in milliseconds (each frame clamped to `1–60,000` ms)                                                                          |
-| `Sprites.frame_count(asset)`, `Sprites.is_animated(asset)` | Frame count and whether the asset has more than one frame |
-| `Sprites.pixel_count(asset)` | Pixel footprint (`width * height`) of each frame in the asset |
-| `Sprites.opaque_pixel_count(frame)`, `Sprites.has_transparency(frame)` | Non-transparent (`!= 0`) pixel count and whether any pixel is transparent (`0`) |
-| `Sprites.once_layer(asset, x, y, start_ms)` | Non-looping `Layer` anchored at `start_ms` for one-shot effects |
-| `Sprites.tile("grass", Sprites.mask(n, e, s, w))`                | Terrain for matching neighbors. NESW uses bits 1, 2, 4 and 8                                                                                     |
-| `Sprites.palette("grove")`                                       | 33 strings. Zero is clear and 1–32 are six-digit RGB hex colors (unrecognized themes fall back to `"grove"`)                                     |
-| `Sprites.tint_rows(theme, width, frame)`                         | Two terminal columns per pixel and one text row per pixel row                                                                                    |
-| `Sprites.icon_rows(theme, width, frame)`                         | One column per pixel, two pixel rows per text row                                                                                                |
-| `Sprites.rows(width, frame)`, `Sprites.thumbnails(width, frame)` | Full or compact terminal rows with the default `"grove"` theme                                                                                   |
-| `Sprites.resolve_slot(pack, slot, base)`                         | Apply a festival/event `ThemePack` override via `skin`, preserving `base` if missing or incompatible                                             |
-| `Sprites.label_for(pack, item, fallback)`                        | Look up a festival/event display label with a safe fallback                                                                                      |
-| `Sprites.encode_slot_manifest(assets)`                           | Emit a canonical JSON array (`name`, `slot`, `width`, `height`, `frames`, `hash`) for host theme binding (`resolveThemeManifest`)                |
+| Function                                                               | Result                                                                                                                                           |
+| ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `Sprites.names`, `Sprites.themes`                                      | Available names in this build                                                                                                                    |
+| `Sprites.by_hash(digest)`                                              | Bundled asset by 64 lowercase SHA-256 digits                                                                                                     |
+| `Sprites.variants(base)`                                               | Names matching slot, dimensions and frame count                                                                                                  |
+| `Sprites.for_slot("hero")`                                             | Every name in a slot, before checking geometry and timing                                                                                        |
+| `Sprites.valid(asset)`                                                 | Structural check (`1–512` px per side, `1–256` frames, `<= 1,048,576` total pixels, non-empty `slot`, `1–60,000` ms/frame, pixel indices `0–32`) |
+| `Sprites.compatible(base, candidate)`                                  | Matching `slot`, dimensions, and frame count plus `Sprites.valid(candidate)`                                                                     |
+| `Sprites.duration(asset)`                                              | Total clip period in milliseconds (each frame clamped to `1–60,000` ms)                                                                          |
+| `Sprites.frame_count(asset)`, `Sprites.is_animated(asset)`             | Frame count and whether the asset has more than one frame                                                                                        |
+| `Sprites.pixel_count(asset)`                                           | Pixel footprint (`width * height`) of each frame in the asset                                                                                    |
+| `Sprites.opaque_pixel_count(frame)`, `Sprites.has_transparency(frame)` | Non-transparent (`!= 0`) pixel count and whether any pixel is transparent (`0`)                                                                  |
+| `Sprites.once_layer(asset, x, y, start_ms)`                            | Non-looping `Layer` anchored at `start_ms` for one-shot effects                                                                                  |
+| `Sprites.tile("grass", Sprites.mask(n, e, s, w))`                      | Terrain for matching neighbors. NESW uses bits 1, 2, 4 and 8                                                                                     |
+| `Sprites.palette("grove")`                                             | 33 strings. Zero is clear and 1–32 are six-digit RGB hex colors (unrecognized themes fall back to `"grove"`)                                     |
+| `Sprites.tint_rows(theme, width, frame)`                               | Two terminal columns per pixel and one text row per pixel row                                                                                    |
+| `Sprites.icon_rows(theme, width, frame)`                               | One column per pixel, two pixel rows per text row                                                                                                |
+| `Sprites.rows(width, frame)`, `Sprites.thumbnails(width, frame)`       | Full or compact terminal rows with the default `"grove"` theme                                                                                   |
+| `Sprites.resolve_slot(pack, slot, base)`                               | Apply a festival/event `ThemePack` override via `skin`, preserving `base` if missing or incompatible                                             |
+| `Sprites.label_for(pack, item, fallback)`                              | Look up a festival/event display label with a safe fallback                                                                                      |
+| `Sprites.encode_slot_manifest(assets)`                                 | Emit a canonical JSON array (`name`, `slot`, `width`, `height`, `frames`, `hash`) for host theme binding (`resolveThemeManifest`)                |
 
 `Sprites.ThemePack` records carry `theme_id : Str`, `base_theme : Str`, `slot_overrides : List({ slot : Str, replacement : Str })`, and `item_names : List({ item : Str, label : Str })`.
 

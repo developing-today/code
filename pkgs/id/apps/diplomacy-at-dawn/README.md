@@ -50,7 +50,7 @@ Victory: control **>= 7 provinces** after any dawn, or lead House Power after th
 | `resolve` / `dawn` / `end`                      | Simultaneously resolve all 5 Houses' orders, detect betrayals, pay taxes        |
 | `orders` / `audit` / `social` / `graph` / `map` | Toggle inspection overlays                                                      |
 | `hint`                                          | Suggest a concrete order (max 3 per campaign, +40 score debt each)              |
-| `undo`                                          | Take back the last command (max 3 per campaign, +25 score debt each)           |
+| `undo`                                          | Take back the last command (max 3 per campaign, +25 score debt each)            |
 | `next` / `rematch`                              | After game over: a win escalates (seed+1, level+1), a loss retries easier       |
 | `seed <n>` / `reset` / `help` / `records`       | Reseed/reset (level and debt are kept), help, or toggle raw JSON export         |
 

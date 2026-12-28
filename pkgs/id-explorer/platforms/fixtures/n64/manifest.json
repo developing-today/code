@@ -1,0 +1,32 @@
+[
+  {
+    "schema": "id.cartridge-manifest/v1",
+    "cartridgeId": "n64/homebrew-beacon",
+    "systemId": "n64",
+    "profileId": "n64-homebrew",
+    "title": "Homebrew Beacon (N64)",
+    "creator": "developing.today",
+    "releaseDate": "2026-12-28",
+    "spdx": "MIT",
+    "upstreamUrl": "https://github.com/developing-today/code",
+    "upstreamRevision": "original",
+    "sha256": "eae5eb86d6dc7d2a6a0c6c33854599f8fa5447c8beaea3834e528edc6541d099",
+    "sizeBytes": 8192,
+    "description": "Original clean-room MIPS R4300i big-endian N64 homebrew fixture (.z64) exercising VI RGBA5551 320x240 framebuffer output, RDRAM state counter, PIF Controller 1 MMIO polling, MULTU/MFLO beacon rendering, and VSync polling. Zero proprietary Nintendo IPL3/CIC bytes.",
+    "licenseEvidence": "pkgs/id-explorer/platforms/notices/n64.json",
+    "quirks": {
+      "firmwareFreeHle": true,
+      "viFormat": "rgba5551",
+      "zeroNintendoIpl3Bytes": true
+    },
+    "keyMap": {
+      "ArrowLeft": "Move beacon left (D-Left)",
+      "ArrowRight": "Move beacon right (D-Right)",
+      "ArrowUp": "Move beacon up (D-Up)",
+      "ArrowDown": "Move beacon down (D-Down)",
+      "z": "Button A (cycle beacon/background color)",
+      "x": "Button B (cycle beacon/background color)"
+    },
+    "deepLink": "/try/system/n64/cart/homebrew-beacon/?sha256=eae5eb86d6dc"
+  }
+]

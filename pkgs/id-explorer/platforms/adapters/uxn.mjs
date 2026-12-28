@@ -1372,6 +1372,76 @@ export function createUxnAdapter(systemDescriptor = UXN_SYSTEM_DESCRIPTOR) {
         rstPtr: state.rstPtr,
       };
     },
+    getDebugState() {
+      if (!loaded || !state) {
+        return {
+          pc: 0,
+          sp: 0,
+          registers: {},
+          flags: {},
+          cycleCount: 0,
+          frameCount: 0,
+          memorySize: 0,
+          vramSize: UXN_WIDTH * UXN_HEIGHT * 2,
+          regions: [],
+        };
+      }
+      return {
+        pc: state.pc,
+        sp: state.wstPtr,
+        registers: {
+          WST_PTR: state.wstPtr,
+          RST_PTR: state.rstPtr,
+          vectorKind: state.vectorKind,
+          exitCode: state.exitCode,
+          totalDenials: state.totalDenials,
+        },
+        flags: {
+          vectorActive: state.vectorActive,
+          resetDone: state.resetDone,
+          halted: state.halted,
+          exited: state.exited,
+          paused,
+        },
+        cycleCount: state.cycles,
+        frameCount: state.frameCount,
+        memorySize: state.ram.length,
+        vramSize: UXN_WIDTH * UXN_HEIGHT * 2,
+        regions: [
+          { name: "zero_page", offset: 0x0000, size: 0x0100 },
+          { name: "rom_ram", offset: 0x0100, size: Math.max(0, state.ram.length - 0x0100) },
+        ],
+      };
+    },
+    readMemory(offset, length) {
+      if (!loaded || !state) return new Uint8Array(0);
+      const totalSize = state.ram.length;
+      if (!Number.isFinite(offset) || !Number.isFinite(length) || totalSize <= 0) {
+        return new Uint8Array(0);
+      }
+      const start = Math.trunc(offset);
+      const len = Math.trunc(length);
+      if (start < 0 || len <= 0 || start >= totalSize) {
+        return new Uint8Array(0);
+      }
+      const end = Math.min(totalSize, start + len);
+      return state.ram.slice(start, end);
+    },
+    getVramSnapshot() {
+      if (!loaded || !state) {
+        return { width: UXN_WIDTH, height: UXN_HEIGHT, pixels: new Uint8Array(0), palette: [] };
+      }
+      const palette = [];
+      for (let i = 0; i < 4; i++) {
+        palette.push(((state.palR[i] & 0xff) << 16) | ((state.palG[i] & 0xff) << 8) | (state.palB[i] & 0xff));
+      }
+      return {
+        width: UXN_WIDTH,
+        height: UXN_HEIGHT,
+        pixels: new Uint8Array(rgbaOut),
+        palette,
+      };
+    },
   });
 }
 

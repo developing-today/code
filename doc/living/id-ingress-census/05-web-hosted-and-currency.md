@@ -5,6 +5,12 @@
 - **Tracking**: Refs #20791, Refs #10192, Refs #20785
 - **Method**: Derived from `pkgs/id/crates/id-web/src/`, `pkgs/id/hosted-worker/src/`, `pkgs/id/src/hosted_binding.rs`, `pkgs/id/src/currency/`, `pkgs/id/src/currency_poc/`, and `pkgs/id/crates/id-pg/src/`, cross-referenced against `pkgs/id/tests/operation-path-inventory.md` (`P-ING-04`, `P-WR-02`) and `pkgs/id/crates/id-store/src/admission.rs`.
 
+> **Status update (2026-12-27 at `3a143261a7`)**: Re-audited against `main` and `pkgs/id/tests/operation-path-inventory.md`:
+>
+> - **New currency control-plane crate (`id-currency-registry`)**: `pkgs/id/crates/id-currency-registry/src/registry.rs`, `allocator.rs`, `factory.rs`, `grants.rs`, `store.rs`, and `postgres.rs` have landed since `a403639abd`; none reference `AdmissionPipeline` or appear in `operation-path-inventory.md`.
+> - **`id-pg` integration tests expanded**: `pkgs/id/crates/id-pg/tests/` now contains **20** integration test files (`allowlist_contract.rs`, `error_contract.rs`, `mapping_contract.rs`, `postgrest_contract.rs`, etc.), while `pkgs/id/crates/id-pg/src/registration.rs` remains outside `operation-path-inventory.md`.
+> - **Confirmed still open**: `pkgs/id/crates/id-web/src/routes.rs` (6,631L) still does not wire `WebRouteAdmission` middleware (`P-ING-04` remains `partial`), and `pkgs/id/src/currency_poc/executor.rs` still has no `#[cfg(test)]` module.
+
 ## 1. `crates/id-web` Real-Time & HTTP Mutation Handlers (vs `P-ING-04`)
 
 `P-ING-04` lists `crates/id-web/src/routes.rs :: create_router` as `partial` because `WebRouteAdmission` is not yet wired into Axum middleware. Code inspection confirms three high-traffic mutation handlers execute directly without `WebRouteAdmission`:

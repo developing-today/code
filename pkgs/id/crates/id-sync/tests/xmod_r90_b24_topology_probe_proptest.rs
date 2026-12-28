@@ -336,8 +336,15 @@ fn config_rejects_self_probe_and_zero_durations() {
         ttl: 30,
     };
     assert_eq!(
-        Prober::new("self-node".to_owned(), sk.clone(), "s".to_owned(), valid_cfg, self_peers, 0)
-            .err(),
+        Prober::new(
+            "self-node".to_owned(),
+            sk.clone(),
+            "s".to_owned(),
+            valid_cfg,
+            self_peers,
+            0
+        )
+        .err(),
         Some(ConfigError::SelfProbe)
     );
 
@@ -346,8 +353,15 @@ fn config_rejects_self_probe_and_zero_durations() {
         ..valid_cfg
     };
     assert_eq!(
-        Prober::new("self-node".to_owned(), sk.clone(), "s".to_owned(), zero_timeout, BTreeMap::new(), 0)
-            .err(),
+        Prober::new(
+            "self-node".to_owned(),
+            sk.clone(),
+            "s".to_owned(),
+            zero_timeout,
+            BTreeMap::new(),
+            0
+        )
+        .err(),
         Some(ConfigError::ZeroDuration)
     );
 
@@ -356,7 +370,15 @@ fn config_rejects_self_probe_and_zero_durations() {
         ..valid_cfg
     };
     assert_eq!(
-        Prober::new("self-node".to_owned(), sk, "s".to_owned(), zero_ttl, BTreeMap::new(), 0).err(),
+        Prober::new(
+            "self-node".to_owned(),
+            sk,
+            "s".to_owned(),
+            zero_ttl,
+            BTreeMap::new(),
+            0
+        )
+        .err(),
         Some(ConfigError::ZeroDuration)
     );
 }

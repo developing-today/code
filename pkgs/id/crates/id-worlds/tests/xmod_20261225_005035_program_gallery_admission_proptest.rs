@@ -33,7 +33,10 @@ fn arb_reason() -> impl Strategy<Value = ReasonClass> {
 }
 
 fn arb_posture() -> impl Strategy<Value = AdmissionPosture> {
-    prop_oneof![Just(AdmissionPosture::Open), Just(AdmissionPosture::Reviewed)]
+    prop_oneof![
+        Just(AdmissionPosture::Open),
+        Just(AdmissionPosture::Reviewed)
+    ]
 }
 
 fn arb_action() -> impl Strategy<Value = AdmissionAction> {
@@ -44,7 +47,12 @@ fn arb_action() -> impl Strategy<Value = AdmissionAction> {
     ]
 }
 
-fn make_identity(author_seed: u8, name: &str, version: u64, hash_seed: [u8; 32]) -> (SigningKey, ProgramIdentity) {
+fn make_identity(
+    author_seed: u8,
+    name: &str,
+    version: u64,
+    hash_seed: [u8; 32],
+) -> (SigningKey, ProgramIdentity) {
     let key = SigningKey::from_bytes(&[author_seed; 32]);
     let author = lower_hex(&key.verifying_key().to_bytes());
     let content_hash = lower_hex(&hash_seed);
