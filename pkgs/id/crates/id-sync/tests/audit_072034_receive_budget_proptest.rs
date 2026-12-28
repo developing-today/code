@@ -79,7 +79,7 @@ proptest! {
         prop_assert_eq!(metrics.total_freshness_refusals(), 0);
         prop_assert_eq!(metrics.total_events(), total);
         prop_assert_eq!(metrics.has_recorded_events(), total > 0);
-        prop_assert!(!metrics.has_refusals());
+        prop_assert_eq!(metrics.has_refusals(), total > 0);
         prop_assert_eq!(metrics.snapshot(), metrics);
 
         metrics.reset();
