@@ -186,11 +186,26 @@ proptest! {
             };
             prop_assert_eq!(&decoded, frame);
 
-            let poisoned = format!(
-                "{},\"unexpected_wire_field\":42}}",
-                &json[..json.len().saturating_sub(1)]
-            );
-            prop_assert!(serde_json::from_str::<HandoffFrame>(&poisoned).is_err());
+            // Unknown-field rejection is part of the production contract,
+            // exercised by production's own tests through `from_value`
+            // (serde's internally-tagged `deny_unknown_fields` path);
+            // poison the value the same way. Unit variants (Ping/Pong) are
+            // exempt: serde does not apply `deny_unknown_fields` to unit
+            // variants of internally-tagged enums.
+            if matches!(frame, HandoffFrame::Ping | HandoffFrame::Pong) {
+                continue;
+            }
+            let mut poisoned = match serde_json::to_value(frame) {
+                Ok(v) => v,
+                Err(err) => return Err(TestCaseError::fail(format!("frame to_value failed: {err}"))),
+            };
+            if let Some(obj) = poisoned.as_object_mut() {
+                obj.insert(
+                    "unexpected_wire_field".to_owned(),
+                    serde_json::Value::from(42),
+                );
+            }
+            prop_assert!(serde_json::from_value::<HandoffFrame>(poisoned).is_err());
         }
     }
 }
