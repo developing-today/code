@@ -6,7 +6,6 @@
 //! exact deadline boundary expiration (`Expired`), and late-branch isolation.
 
 use std::collections::BTreeSet;
-use std::error::Error;
 
 use id_core::fork_quarantine::{BranchId, Outcome, Quarantine, QuarantineError};
 
@@ -36,7 +35,7 @@ fn open_deduplicates_branches_and_refuses_non_forks() {
 }
 
 #[test]
-fn stale_view_unknown_branch_and_terminal_decision_immutability() -> Result<(), Box<dyn Error>> {
+fn stale_view_unknown_branch_and_terminal_decision_immutability() -> Result<(), QuarantineError> {
     let mut q = Quarantine::open(42, [branch(1), branch(2)], 1_000)?;
     assert_eq!(q.fork_seq(), 42);
     assert_eq!(q.applied(), None);
@@ -97,7 +96,7 @@ fn stale_view_unknown_branch_and_terminal_decision_immutability() -> Result<(), 
 }
 
 #[test]
-fn deadline_boundary_expires_to_removal_and_isolates_late_branches() -> Result<(), Box<dyn Error>> {
+fn deadline_boundary_expires_to_removal_and_isolates_late_branches() -> Result<(), QuarantineError> {
     let mut q = Quarantine::open(9, [branch(1), branch(2)], 1_000)?;
 
     // One millisecond before deadline is still Pending.
@@ -130,7 +129,7 @@ fn deadline_boundary_expires_to_removal_and_isolates_late_branches() -> Result<(
 }
 
 #[test]
-fn merge_and_reject_outcomes_are_deterministic_and_terminal() -> Result<(), Box<dyn Error>> {
+fn merge_and_reject_outcomes_are_deterministic_and_terminal() -> Result<(), QuarantineError> {
     let mut q_merge = Quarantine::open(15, [branch(1), branch(2)], 500)?;
     q_merge.merge(branch(77), &view(&[1, 2]), 499)?;
     assert_eq!(q_merge.outcome(600), &Outcome::Merged(branch(77)));
