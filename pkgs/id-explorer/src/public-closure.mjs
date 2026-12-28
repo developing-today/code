@@ -269,7 +269,15 @@ export async function verifyClosure(release, id, host) {
   const { result, current, fresh, members } = await walk(release, host, restore);
   requireProof(result.id === id, "closure-history");
   fresh();
-  return Object.freeze({ id, purpose: doc.purpose, policy: doc.policy, current,
+  // Expose only the already reverified rank roots. Never trust an unrelated
+  // plan supplied later by a caller, or promote a publication into rank evidence.
+  const rank = doc.purpose === "rank" ? Object.freeze({
+    validatorSha256: doc.objects.find(row => row.roles.includes("validator")).sha256,
+    ledger: doc.objects.find(row => row.roles.includes("ledger")).id,
+    effects: Object.freeze(doc.objects.filter(row => row.roles.includes("effect"))
+      .map(row => Object.freeze({ object: row.id, ref: row.hash }))),
+  }) : null;
+  return Object.freeze({ id, purpose: doc.purpose, policy: doc.policy, current, rank,
     member(object) {
       fresh();
       requireProof(members.has(object), "closure-denied");
