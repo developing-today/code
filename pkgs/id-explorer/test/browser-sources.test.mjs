@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdir, mkdtemp, readFile, rm, symlink, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import test from "node:test";
-import { descriptor, digest } from "../graph/pack.mjs";
+import { descriptor, digest, MAX_PACK } from "../graph/pack.mjs";
 import { browserSources } from "../scripts/browser-sources.mjs";
 
 test("the browser review accepts only local, complete first-party package headers", async t => {
@@ -13,6 +14,7 @@ test("the browser review accepts only local, complete first-party package header
   const core = join(root, "apps/sample/core");
   await mkdir(web, { recursive: true });
   await mkdir(core);
+  await writeFile(join(root, "apps/sample/app.toml"), '[app]\nid = "sample"');
   const review = async () => (await browserSources(root))("sample");
   await assert.rejects((await browserSources(root))("../sample"), /builtin-source/);
   const main = join(web, "main.roc");
@@ -44,6 +46,8 @@ if (process.env.ID_BUILTIN_SOURCES === "1") test("inventory the browser registry
   for (const { id } of rows) {
     const { files, source, platform, inputs } = await inventory(id);
     assert.equal(inputs.length, files.length);
+    const prefix = id === "notes-wall" ? "examples/tutorials/notes-wall/" : "apps/" + id + "/";
+    assert.ok(files.some(item => item.path === prefix + "app.toml"));
     const reached = new Set([source]);
     const edges = new Map(inputs.map(input => [input.id, input.dependencies]));
     for (const key of reached) for (const child of edges.get(key)) reached.add(child);
@@ -83,4 +87,36 @@ if (process.env.ID_BUILTIN_SOURCES === "1") test("inventory the browser registry
   assert.equal(platforms.size, 2);
   assert.ok(objects.size < total);
   console.log("Browser build inputs", JSON.stringify({ apps: rows.length, total, unique: objects.size, largest }));
+});
+
+test("the private module digest selects Rain Harvest Calc's linked host and respects the execution ceiling", async t => {
+  const root = await mkdtemp(join(tmpdir(), "source-review-linked-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const put = async (name, value) => {
+    const file = join(root, name);
+    await mkdir(dirname(file), { recursive: true });
+    await writeFile(file, value);
+  };
+  const id = "rain-harvest-calc", base = "apps/" + id, web = "examples/roc-web-wasm";
+  const output = base + "/web/" + id + "-web.wasm";
+  const bytes = new Uint8Array(MAX_PACK + 1);
+  const build = createHash("sha256").update(bytes).digest("hex");
+  await put(output, bytes);
+  await put(base + "/app.toml", '[app]\nid = "rain-harvest-calc"');
+  await put(base + "/web/main.roc",
+    'app [program] { pf: platform "../../../examples/roc-web-wasm/platform.roc", core: "../core/main.roc" }');
+  await put(base + "/core/main.roc", "package [App] {}");
+  await put(base + "/core/App.roc", "value = 1");
+  for (const name of ["platform.roc", "host/build.zig", "host/build.zig.zon",
+    "host/src/host.zig", "host/src/roc_platform_abi.zig"]) await put(web + "/" + name, name);
+  for (const name of [base + "/web/build.sh", "nix/roc-version", "examples/roc-toolchain.sh",
+    "examples/wasm-size-budget.sh", "examples/wasm-size-budgets.txt"]) await put(name, name);
+  const host = base + "/web/.review-host-" + build + ".wasm";
+  await put(host, "private linked host");
+  const inspect = await browserSources(root);
+  await assert.rejects(inspect(id, undefined, "0".repeat(64)), /builtin-source: .*rain-harvest-calc-web.wasm/);
+  const { files, platform } = await inspect(id, undefined, build);
+  assert.deepEqual(files.find(row => row.id === platform).dependencies, [files.find(row => row.path === host).id]);
+  await truncate(join(root, output), (24 << 20) + 1);
+  await assert.rejects((await browserSources(root))(id), /builtin-source: .*rain-harvest-calc-web.wasm/);
 });

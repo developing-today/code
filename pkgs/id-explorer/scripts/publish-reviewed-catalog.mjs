@@ -3,6 +3,7 @@
 import { graphId } from "../graph/read-pull.mjs";
 import { builtInPublications } from "../src/builtin-publications.mjs";
 import { resolveRelease } from "../src/named-release.mjs";
+import { browserRebuild } from "./browser-sources.mjs";
 import { stageCatalog } from "./staged-builtins.mjs";
 
 // The independent build inventory constrains the normal custody walk.
@@ -39,7 +40,7 @@ function reviewedInputs(pin, inputs) {
 }
 
 export async function publishReviewedCatalog(directory, {
-  revision, catalogSha256, authorized, reviews, signal,
+  revision, catalogSha256, authorized, reviews, signal, rebuild,
 }) {
   const slots = new Map();
   for (const { selection, storage, host, current, inputs } of reviews) {
@@ -51,6 +52,9 @@ export async function publishReviewedCatalog(directory, {
     slots.set(pin.id, { pin, storage, host: bind(host), inventory,
       current: () => current(pin, inventory) === true });
   }
+  signal?.throwIfAborted();
+  const verify = rebuild === undefined ? null : await browserRebuild(rebuild,
+    new Map([...slots].map(([id, slot]) => [id, slot.pin])), catalogSha256);
   const releases = [];
   const disconnect = () => {
     for (const release of releases) release.disconnect();
@@ -58,10 +62,15 @@ export async function publishReviewedCatalog(directory, {
   try {
     const receipt = await stageCatalog(directory, {
       revision, catalogSha256, authorized, signal, expectedIds: [...slots.keys()],
-      async resolve(entry) {
+      async resolve(entry, scope) {
         const { pin, storage, host, current, inventory } = slots.get(entry.id);
         const { namespace, name, version, binding, manifest, previous } = pin;
         if (!current()) throw Error("builtin-gate");
+        if (verify) {
+          await verify(pin.id, inventory);
+          signal?.throwIfAborted();
+          if (authorized(scope) !== true || !current()) throw Error("builtin-gate");
+        }
         const release = await resolveRelease({ namespace, name, version,
           pin: { binding, target: manifest } }, host.names);
         releases.push(release);
