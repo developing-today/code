@@ -58,7 +58,7 @@ proptest! {
         };
         let mut scopes = BTreeMap::new();
         scopes.insert(
-            scope,
+            scope.clone(),
             ScopePolicy::Disclose(Disclose {
                 recipients: BTreeSet::new(),
                 fields,
@@ -67,7 +67,7 @@ proptest! {
                 decision,
             }),
         );
-        prop_assert_eq!(PrivacyPolicy::new(scopes), Err(PolicyError::NoRecipients));
+        prop_assert_eq!(PrivacyPolicy::new(scopes), Err(PolicyError::NoRecipients { scope }));
     }
 
     #[test]
@@ -85,7 +85,7 @@ proptest! {
         }
         let mut scopes = BTreeMap::new();
         scopes.insert(
-            scope,
+            scope.clone(),
             ScopePolicy::Disclose(Disclose {
                 recipients: BTreeSet::from([peer]),
                 fields,
@@ -94,7 +94,7 @@ proptest! {
                 decision: Decision::Accepted,
             }),
         );
-        prop_assert_eq!(PrivacyPolicy::new(scopes), Err(PolicyError::MissingRequired));
+        prop_assert_eq!(PrivacyPolicy::new(scopes), Err(PolicyError::MissingRequired { scope, field: if omit_terms { Field::Terms } else { Field::Scope } }));
     }
 
     #[test]
@@ -114,7 +114,7 @@ proptest! {
                 decision: Decision::Accepted,
             }),
         );
-        prop_assert_eq!(PrivacyPolicy::new(zero_scopes), Err(PolicyError::ZeroRetention));
+        prop_assert_eq!(PrivacyPolicy::new(zero_scopes), Err(PolicyError::ZeroRetention { scope: scope.clone() }));
 
         let mut high_scopes = BTreeMap::new();
         high_scopes.insert(
@@ -129,7 +129,7 @@ proptest! {
         );
         prop_assert_eq!(
             PrivacyPolicy::new(high_scopes),
-            Err(PolicyError::RetentionAboveCeiling)
+            Err(PolicyError::RetentionAboveCeiling { scope })
         );
     }
 
@@ -150,7 +150,7 @@ proptest! {
                 decision: Decision::Mitigated,
             }),
         );
-        prop_assert_eq!(PrivacyPolicy::new(no_origin), Err(PolicyError::RelayNeedsOrigin));
+        prop_assert_eq!(PrivacyPolicy::new(no_origin), Err(PolicyError::RelayNeedsOrigin { scope: scope.clone() }));
 
         let mut fields = BTreeSet::from(Field::REQUIRED);
         fields.insert(Field::Origin);
@@ -168,7 +168,7 @@ proptest! {
         );
         prop_assert_eq!(
             PrivacyPolicy::new(wrong_decision),
-            Err(PolicyError::DecisionMismatch)
+            Err(PolicyError::DecisionMismatch { scope: scope.clone() })
         );
 
         let mut valid_scopes = BTreeMap::new();
