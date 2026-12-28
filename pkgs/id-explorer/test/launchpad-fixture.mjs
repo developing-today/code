@@ -10,7 +10,7 @@ const require = createRequire(import.meta.url);
 const { Miniflare, convertV4MiniflareOptions } = createRequire(require.resolve("wrangler"))("miniflare");
 export const origin = "https://id.test";
 
-export async function worker(t, google, rooms) {
+export async function worker(t, google, rooms, atlas) {
   const { outputFiles } = await build({
     entryPoints: ["src/public.ts"], format: "esm", bundle: true,
     write: false, external: ["cloudflare:*", "node:*"],
@@ -29,6 +29,8 @@ export async function worker(t, google, rooms) {
       compatibilityFlags: ["nodejs_compat"],
       ...(google ? {bindings:{GOOGLE_CLIENT_ID:google.clientId},outboundService:google.fetch} : {}),
       ...(rooms ? {bindings:{ROOM_DIRECTORY_ORIGINS:rooms.origin},outboundService:rooms.fetch} : {}),
+      ...(atlas ? { bindings: { ATLAS_DOOR_URL: "https://door.test", ATLAS_DOOR_TOKEN: "synthetic" },
+        outboundService: atlas } : {}),
       durableObjects: { STORE: { className: "PublicLaunchpad", useSQLite: true } },
       serviceBindings: { STARTER: req => new Response(pages.get(new URL(req.url).pathname) ?? '<html><body><div id="notice"></div><a href="/try/player/?app=irc">Chat</a></body></html>',
         {headers:{"content-type":"text/html"}}) },
