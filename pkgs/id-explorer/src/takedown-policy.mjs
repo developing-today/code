@@ -15,6 +15,11 @@ const graph = id => typeof id === "string" && stableId.test(id);
 const suspended = mark => mark.state === "suspended";
 const distinct = marks => [...new Map(marks.map(mark => [JSON.stringify(mark), mark])).values()];
 
+const decisionJoin = `FROM takedown_items i
+  LEFT JOIN takedown_decisions d ON d.seq=(SELECT max(seq) FROM takedown_decisions
+    WHERE filing=i.filing AND item=i.item)
+  LEFT JOIN takedown_notices n ON n.decision=d.id`;
+
 export class TakedownPolicy {
   #sql;
   #installed = false;
@@ -45,10 +50,7 @@ export class TakedownPolicy {
     // Return the bounded public vocabulary only. No case, operator, reporter,
     // reason text, receipt, counts or evidence escape into the resolver.
     const rows = this.#sql(`SELECT DISTINCT coalesce(n.effect,d.state,i.initial) AS state,
-      coalesce(d.rationale,i.rationale) AS rationale FROM takedown_items i
-      LEFT JOIN takedown_decisions d ON d.seq=(SELECT max(seq) FROM takedown_decisions
-        WHERE filing=i.filing AND item=i.item)
-      LEFT JOIN takedown_notices n ON n.decision=d.id
+      coalesce(d.rationale,i.rationale) AS rationale ${decisionJoin}
       WHERE i.scope=? AND i.subject=? AND i.namespace=? ORDER BY state,rationale`, scope, id, namespace);
     return rows.filter(row => row.state !== "clear").map(({ state, rationale }) => ({
       scope, state, rationale, ...(state === "annotated" ? { label: "under takedown review" } : {}),
@@ -81,11 +83,41 @@ export class TakedownPolicy {
     return closure.every(row => admit(row) === true && this.inspect(row).eligible);
   }
 
+  watchPublication(closure) {
+    return this.#watch(() => this.canPublish(closure, row => row.file?.kind === "file" &&
+      graph(row.hash) && descriptor(row.file) === row.target));
+  }
+
+  // Private delivery hosts add the exact IDs they verify before each
+  // handoff. Keep checking earlier files when new members are appended.
+  watchDelivery({ namespace, name, binding, target }) {
+    check([namespace, binding, target].every(graph) && typeof name === "string");
+    const nameId = digest(new TextEncoder().encode(name));
+    const refs = new Set();
+    const current = this.#watch(() => {
+      if (!this.inspect({ namespace, nameId, binding, target }).eligible) return false;
+      // A complete installation may cover many packs. Avoid one query
+      // per byte hash. The same independent decision and lift rules apply.
+      const ids = [...refs];
+      for (let i = 0; i < ids.length; i += 256) {
+        const blocked = this.#sql(`SELECT 1 ${decisionJoin} WHERE i.scope='object' AND i.namespace=''
+          AND i.subject IN (SELECT value FROM json_each(?))
+          AND coalesce(n.effect,d.state,i.initial)='suspended' LIMIT 1`, JSON.stringify(ids.slice(i, i + 256)));
+        if (blocked.length) return false;
+      }
+      return true;
+    }, () => refs.size);
+    return Object.freeze({ current, include(...ids) {
+      check(ids.every(graph));
+      for (const id of ids) refs.add(id);
+    } });
+  }
+
   // A signed decision or a counter review can change eligibility. Cache
   // only between identical append-only heads, so checking each fragment
   // does not rescan the entire closure. A blocked proof stays blocked.
-  watchPublication(closure) {
-    let live = true, decisions, reviews;
+  #watch(allowed, size = () => 0) {
+    let live = true, decisions, reviews, count;
     return () => {
       if (!live) return false;
       try {
@@ -93,9 +125,9 @@ export class TakedownPolicy {
         const head = this.#sql(`SELECT
           (SELECT id FROM takedown_decisions ORDER BY seq DESC LIMIT 1) AS decisions,
           (SELECT id FROM takedown_review_events ORDER BY seq DESC LIMIT 1) AS reviews`)[0];
-        if (decisions !== head.decisions || reviews !== head.reviews) {
-          live = this.canPublish(closure, row => row.file?.kind === "file" &&
-            graph(row.hash) && descriptor(row.file) === row.target);
+        if (decisions !== head.decisions || reviews !== head.reviews || count !== size()) {
+          live = allowed();
+          count = size();
           ({ decisions, reviews } = head);
         }
       } catch { live = false; }

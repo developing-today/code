@@ -85,6 +85,14 @@ on principal change. A different selection, loss of the live connection
 or a withdrawal clears the player, source and session snapshot. Restoring
 publication requires a fresh open. There is no disconnected execution grant.
 
+The trusted service also checks the signed name, namespace, binding,
+manifest, build, demos and other delivered files against its local
+account catalog. It verifies descriptor and byte-hash decisions before
+delivery and on subsequent status checks. The channel carries no
+filing or operator data. A local suspension ends the affected session
+even if admission and publication are otherwise current. A fresh session
+may still run an independently authorized build without optional source.
+
 The optional synchronous `mountMetrics({ region, signal, record, budget })`
 runs after verification. It receives a dedicated host container and the
 signed admission record text. Return `{ observe(receipt, metrics), close() }`.

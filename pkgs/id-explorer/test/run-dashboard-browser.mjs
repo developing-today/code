@@ -298,7 +298,13 @@ try {
   assert.equal(stages.series[0].totals.requests, 1);
   assert.equal(persisted.metrics.frameMs.n, proof.frameCount);
   assert.equal(persisted.totals.transferredBytes, bytes.length);
-  const views = await stored("views", [600000, [site("peer"), site("graph")]], ["aggregate"]);
+  // All non-peer components share the deployment. Only graph is still
+  // attached to it at the read cutoff. Its total must exclude server.
+  const cutoff = Date.now();
+  const views = await call("views", [600000], { tags, roles: ["aggregate", "roster"], at: cutoff,
+    options: { capacity: 8, frameCapacity: 4096, retentionMs: 900000, sites: [
+      { ...site("server"), admittedAt: 0, expiresAt: cutoff }, site("peer"), site("graph"),
+    ] } });
   assert.equal(JSON.stringify([persisted, stages, views]).includes(root.traceId), false);
   assert.doesNotMatch(JSON.stringify(views), /<b>|private|app\.wasm|raw-blake3|spanId|traceId/);
   await page.evaluate(([report, stages]) => window.fromStore(report, stages), [persisted, views]);
@@ -320,10 +326,13 @@ try {
   const choose = label => select("Stage view").selectOption({ label });
   const peerCost = ["1", "0", "Too few", "Too few", "Too few", "3", count(sent.bytes), "0", "0"];
   assert.deepEqual(await stage("peer · sync"), peerCost);
+  assert.equal((await stage("server · fetch"))[6], count(bytes.length));
   await choose("Deployment 1 · Instance 1");
   assert.deepEqual(await stage("peer · sync"), peerCost);
   assert.deepEqual(await stage("graph · query"), []);
   await choose("Deployment 2");
+  assert.deepEqual(await stage("server · fetch"), []);
+  assert.deepEqual(await stage("browser · startup"), []);
   assert.deepEqual(await stage("peer · sync"), []);
   assert.equal((await stage("graph · query"))[6], count(proof.linked.graphWireBytes));
   await choose("Query · pull");

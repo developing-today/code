@@ -122,19 +122,37 @@ export function stageReport(rows, filter = {}) {
 // A trusted host supplies the active site list in a stable order. Expose
 // only ordinals and fixed query classes. App and query views include every
 // admitted site in this partition, even sites that have since retired.
-export function stageViews(rows, sites = []) {
+export function stageViews(rows, sites = [], through) {
   check(Array.isArray(sites) && sites.length <= 16);
-  const deployments = new Map(), seen = new Set();
+  const deployments = new Map(), seen = new Set(), active = new Map();
+  const ordered = [];
+  for (const { deployment, instance, admittedAt, expiresAt } of sites) {
+    const key = deployment + instance;
+    check(digest(deployment) && digest(instance) && !seen.has(key));
+    seen.add(key);
+    if (admittedAt !== undefined || expiresAt !== undefined) {
+      check(Number.isSafeInteger(through) && Number.isSafeInteger(admittedAt) && admittedAt >= 0 &&
+        Number.isSafeInteger(expiresAt) && expiresAt > admittedAt);
+      if (through < admittedAt || through >= expiresAt) continue;
+    }
+    active.set(key, admittedAt);
+    ordered.push({ deployment, instance });
+  }
+  // Retiring an instance must also remove its contribution to its
+  // deployment. A reused pair begins a new interval on admission.
+  const current = rows.filter(row => {
+    const key = row.deployment + row.instance;
+    const start = active.get(key);
+    return active.has(key) && (start === undefined || row.at >= start);
+  });
   const views = [{ level: "app", ...stageReport(rows) }];
-  for (const { deployment, instance } of sites) {
-    check(digest(deployment) && digest(instance) && !seen.has(deployment + instance));
-    seen.add(deployment + instance);
+  for (const [index, { deployment, instance }] of ordered.entries()) {
     if (!deployments.has(deployment)) {
       deployments.set(deployment, deployments.size + 1);
-      views.push({ level: "deployment", deploymentNumber: deployments.size, ...stageReport(rows, { deployment }) });
+      views.push({ level: "deployment", deploymentNumber: deployments.size, ...stageReport(current, { deployment }) });
     }
-    views.push({ level: "instance", deploymentNumber: deployments.get(deployment), instanceNumber: seen.size,
-      ...stageReport(rows, { deployment, instance }) });
+    views.push({ level: "instance", deploymentNumber: deployments.get(deployment), instanceNumber: index + 1,
+      ...stageReport(current, { deployment, instance }) });
   }
   for (const query of queries) {
     const report = stageReport(rows, { query });

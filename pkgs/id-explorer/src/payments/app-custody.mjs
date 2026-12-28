@@ -168,13 +168,13 @@ export class AppCustody {
     return (await this.#open(app, version, true)).key;
   }
 
-  async publish(input, approve, proveSelfHosted) {
+  async publish(input, approve, proveSelfHosted, current = () => true) {
     const fields = snapshot(input);
     const { app, version, custody } = fields;
     const names = ["action", "app", "namespace", "world", "path", "publisher", "version", "custody",
       "previous", "at", ...(custody === "self-hosted" ? ["key"] : [])];
     check(Object.keys(fields).length === names.length && names.every(name => Object.hasOwn(fields, name)));
-    check(typeof approve === "function" && fields.action === (version === 1 ? "bind" : "rotate") &&
+    check(current() === true && typeof approve === "function" && fields.action === (version === 1 ? "bind" : "rotate") &&
       (custody === "hosted" ? !Object.hasOwn(fields, "key") : publicKey(fields.key)));
     const key = await this.prepare({ app, version, custody,
       ...(custody === "self-hosted" ? { publicKey: fields.key } : {}) });
@@ -183,8 +183,9 @@ export class AppCustody {
       check(typeof proveSelfHosted === "function" &&
         await verifies(key, await proveSelfHosted(record), "app-possession", record));
     }
+    check(current() === true);
     const signature = await approve(record);
-    return this.#registry.commit({ record, signature });
+    return this.#registry.commit({ record, signature }, current);
   }
 
   async sign(app, domain, body) {

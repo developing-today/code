@@ -36,6 +36,14 @@ export async function sqliteMeter(t, tags) {
             }
             const config = { storage: this.storage, scope, tags, now,
               allowed: role => roles.includes(role), ...options };
+            if (roles.includes("roster")) {
+              config.activeSites = (principal, release, through) => {
+                if (principal !== scope || release.variantHash !== tags.variantHash || through !== at)
+                  throw Error("roster scope");
+                if (roles.includes("withdraw")) roles.splice(0);
+                return options.sites;
+              };
+            }
             if (roles.includes("private-service"))
               config.allowContribution = member => member === scope && roles.includes("contribute");
             const ctx = !failSchedule ? this.ctx : {
