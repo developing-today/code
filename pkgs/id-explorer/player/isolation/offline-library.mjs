@@ -151,7 +151,7 @@ export function createOfflineLibrary(runtime) {
         }
         if (!present() || generation!==turn) return;
         status.textContent = !ids.length ? "No offline copies yet. Choose Keep offline in the Store." :
-          unavailable ? "Some copies need their catalog information restored." : "Choose a copy to inspect or open.";
+          unavailable ? "Reconnect to the Store with this account to restore missing catalog records." : "Choose a copy to inspect or open.";
       } catch {
         if (present() && generation===turn) status.textContent = "Offline storage unavailable. Check your account.";
       }
