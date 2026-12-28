@@ -47,7 +47,7 @@ pub fn socket_path(root: &Path) -> PathBuf {
 
 /// One operator act, sent as one JSON line.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields, remote = "Self")]
 pub enum ControlRequest {
     /// The per-state census.
     List,
@@ -268,6 +268,37 @@ pub enum ControlRequest {
         /// Who asked, recorded in the host file.
         actor: String,
     },
+}
+
+impl Serialize for ControlRequest {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        Self::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for ControlRequest {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        // serde's internally tagged enum derive ignores `deny_unknown_fields` on
+        // unit variants (`List`, `ReplicaList`). Validate those explicitly
+        // before delegating to the derived remote deserializer.
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Some(obj) = value.as_object()
+            && let Some(op) = obj.get("op").and_then(serde_json::Value::as_str)
+            && matches!(op, "list" | "replica_list")
+            && obj.len() != 1
+        {
+            return Err(serde::de::Error::custom(format!(
+                "unknown field in control request `{op}`"
+            )));
+        }
+        Self::deserialize(value).map_err(serde::de::Error::custom)
+    }
 }
 
 /// The host's answer, sent as one JSON line.
@@ -1242,6 +1273,10 @@ mod tests {
     fn control_request_and_response_reject_unknown_fields() {
         assert!(
             serde_json::from_str::<ControlRequest>(r#"{"op":"list","escalate":true}"#).is_err()
+        );
+        assert!(
+            serde_json::from_str::<ControlRequest>(r#"{"op":"replica_list","escalate":true}"#)
+                .is_err()
         );
         assert!(
             serde_json::from_str::<ControlRequest>(
