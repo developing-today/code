@@ -102,10 +102,29 @@ export async function releaseBindingEvidence(input, host) {
   } catch { return { status: "unavailable" }; }
 }
 
+// A first-party release pins its platform as a graph object. Authorship
+// and license travel with each reusable dependency in the signed binding.
+// Older manifests omit this section and keep their existing identity.
+function builtInDetails(input, claim, source, boot) {
+  requireRelease(claim.route === "first-party" && graph(source) && graph(boot) &&
+    graph(input?.platform) && input.platform !== source && Array.isArray(input.shared) && input.shared.length <= 48);
+  const ids = new Set([source, input.platform]);
+  const label = value => typeof value === "string" && value.trim() === value &&
+    value.length > 0 && value.length <= 160 && !/[\u0000-\u001f\u007f]/u.test(value);
+  const shared = input.shared.map(item => {
+    requireRelease(graph(item?.object) && !ids.has(item.object) &&
+      ["art", "code"].includes(item.kind) && label(item.author) && label(item.license));
+    ids.add(item.object);
+    return Object.freeze({ object: item.object, kind: item.kind, author: item.author, license: item.license });
+  });
+  shared.sort((a, b) => a.object < b.object ? -1 : 1);
+  return Object.freeze({ platform: input.platform, shared: Object.freeze(shared) });
+}
+
 // Construct content only. A manifest is neither a namespace authorization
 // nor an admission. Renewal can change expiry but not the variant (compiler,
 // closure, privileges, privileged pins or exact reviewer approval).
-export function releaseManifest({ record, artifact, source = null, demos, boot = null }) {
+export function releaseManifest({ record, artifact, source = null, demos, boot = null, builtIn = null }) {
   const { variantHash, buildSha256, appId: app } = demoMeterScope(record);
   const claim = JSON.parse(record);
   requireRelease(graph(artifact) && Array.isArray(demos) && demos.length > 0 && demos.length <= 64 &&
@@ -116,7 +135,9 @@ export function releaseManifest({ record, artifact, source = null, demos, boot =
       graph(source) && claim.sourceId === source && hex(claim.source)));
   requireRelease(boot === null || graph(boot));
   const bytes = encode({ schema, app, publisher: claim.publisher, buildSha256, variantHash, artifact, source, demos,
-    ...(boot === null ? {} : { boot }) });
+    ...(boot === null ? {} : { boot }),
+    ...(builtIn === null ? {} : { builtIn: builtInDetails(builtIn, claim, source, boot) }) });
+  requireRelease(bytes.length <= 65536);
   const file = { kind: "file", format: "record", label: schema, hash: digest(bytes), size: bytes.length, sources: [] };
   return { id: descriptor(file), file, bytes };
 }
@@ -346,6 +367,7 @@ async function open(input, host, trusted) {
     ...identity, route, namespace: slot.namespace, name: slot.name, version: event.version,
     binding: slot.binding, manifest: slot.target, artifact, source, compiledBytes: result.bytes.byteLength,
     ...(packed ? { bootBytes: packed.wireBytes } : {}),
+    ...(manifest.builtIn ? { builtIn: builtInDetails(manifest.builtIn, claim, manifest.source, manifest.boot) } : {}),
     sourceLabel: source ? "source" : "source not available", demos: Object.freeze(demos),
     signal, expires, current, disconnect,
     async readSource() {
