@@ -242,9 +242,9 @@ proptest! {
         prop_assert_eq!(s_deadline.next(deadline), Ok(Next::Stop(StopReason::Deadline)));
         let out_a = s_deadline.outcome();
         prop_assert!(out_a.local_not_found);
-        prop_assert_eq!(out_a.failed_at, vec!["p1".to_owned()]);
-        prop_assert_eq!(out_a.not_asked, vec!["p2".to_owned()]);
-        prop_assert_eq!(out_a.pending, None);
+        prop_assert_eq!(&out_a.failed_at, &vec!["p1".to_owned()]);
+        prop_assert_eq!(&out_a.not_asked, &vec!["p2".to_owned()]);
+        prop_assert_eq!(out_a.pending.as_ref(), None);
         prop_assert!(out_a.has_gaps());
 
         // Case B: all remotes answer NotFound before deadline -> Exhausted with no gaps
@@ -256,7 +256,7 @@ proptest! {
         prop_assert_eq!(s_exhaust.record_remote("p2", Answer::NotFound), Ok(()));
         prop_assert_eq!(s_exhaust.next(now), Ok(Next::Stop(StopReason::Exhausted)));
         let out_b = s_exhaust.outcome();
-        prop_assert_eq!(out_b.absent_at, vec!["p1".to_owned(), "p2".to_owned()]);
+        prop_assert_eq!(&out_b.absent_at, &vec!["p1".to_owned(), "p2".to_owned()]);
         prop_assert!(out_b.failed_at.is_empty());
         prop_assert!(out_b.not_asked.is_empty());
         prop_assert!(!out_b.has_gaps());
