@@ -127,8 +127,8 @@ Declared in [`app.toml`](app.toml) and verified against `game/Game.roc` and the 
 - **Program & web adapter:** `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/tunnel-digger"`)
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`
 - **Surface & input:** `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/tunnel-digger-web.wasm"`
-- **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick"]` (`wants` at `game/Game.roc:633` returns `{"subscribe":["time.tick:400"]}` while `m.phase == "play"` and `{}` otherwise, omitting optional `v` and `requests` per `WANTS_PROTOCOL.md`; 35 inline `expect` checks)
-- **Adapter bindings:** `program/main.roc` and `web/main.roc` export `Game.program`; `stdio/main.roc` exports `Game.stdio_program`
+- **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick"]` (`wants` at `game/Game.roc:632-633` returns `{"subscribe":["time.tick:400"]}` while `m.phase == "play"` and `{}` otherwise, omitting optional `v` and `requests` per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md); 35 inline `expect` checks)
+- **Adapter bindings:** `program/main.roc` exports `Game.program` ([`roc-world` ABI](../../examples/roc-world/ABI.md)); `web/main.roc` exports `Game.program` ([`roc-web-wasm` ABI](../../examples/roc-web-wasm/ABI.md)); `stdio/main.roc` exports `Game.stdio_program` ([`roc-stdio` host guide](../../examples/roc-stdio/README.md))
 
 ## Build and checks
 
