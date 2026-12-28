@@ -32,6 +32,7 @@ export async function fixture(t) {
   const { outputFiles } = await build({
     stdin: { resolveDir: fileURLToPath(new URL("../", import.meta.url)), contents: `
       import { PublisherAccounts } from "./src/identity.mjs";
+      import { peopleResponse } from "./src/people.mjs";
       import { AdministrationFixture } from "./test/account-administration-host.mjs";
       import { TakedownIntake } from "./src/takedown-intake.mjs";
       import { formPaths, submitTakedownForm, takedownForm } from "./src/takedown-form.mjs";
@@ -99,6 +100,11 @@ export async function fixture(t) {
         async fetch(request) {
           const path = new URL(request.url).pathname;
           if (path === "/try/store/auth") return this.accounts.handle(request);
+          if (path === "/fixture/people") {
+            this.administration ??= new AdministrationFixture(this.storage, this.accounts, "${operator}");
+            return peopleResponse(request, this.storage, this.accounts, () => true, null, null,
+              id => this.administration.admin.profileVisible(id));
+          }
           // Test-only paths represent two distinct trusted network sources.
           // No address or client-provided header participates in a real gate.
           if (path.startsWith("/fixture/sign-in/")) {
@@ -312,6 +318,14 @@ export async function fixture(t) {
     const response = await post({ op: "android-finish", response: { verifier } });
     return { status: response.status, issued: response.headers.has("set-cookie") };
   }
+  async function people(user, command) {
+    const response = await runtime.dispatchFetch(origin + "/fixture/people", {
+      method: "POST", headers: { cookie: user?.cookie ?? "", origin, "content-type": "application/json" },
+      body: JSON.stringify(command),
+    });
+    assert.equal(response.status, 200);
+    return response.json();
+  }
   await restart();
-  return { send, restart, login, signInFrom, pairFrom, form, operator: await login(admin), a: await login(await pair()), b: await login(await pair()) };
+  return { send, restart, login, signInFrom, pairFrom, people, form, operator: await login(admin), a: await login(await pair()), b: await login(await pair()) };
 }

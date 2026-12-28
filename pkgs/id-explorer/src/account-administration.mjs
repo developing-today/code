@@ -62,6 +62,13 @@ export class AccountAdministration {
     sql("CREATE INDEX IF NOT EXISTS login_subject ON account_login_decisions(kind,subject,seq)");
     for (const op of ["UPDATE", "DELETE"]) sql(`CREATE TRIGGER IF NOT EXISTS preserve_login_decisions_${op}
       BEFORE ${op} ON account_login_decisions BEGIN SELECT RAISE(ABORT,'immutable login decision'); END`);
+    sql(`CREATE TABLE IF NOT EXISTS account_profile_visibility(
+      seq INTEGER PRIMARY KEY, id TEXT UNIQUE NOT NULL, subject TEXT NOT NULL,
+      hidden INTEGER NOT NULL, actor TEXT NOT NULL, nonce TEXT NOT NULL,
+      signed TEXT NOT NULL, UNIQUE(actor,nonce))`);
+    sql("CREATE INDEX IF NOT EXISTS profile_visibility_subject ON account_profile_visibility(subject,seq)");
+    for (const op of ["UPDATE", "DELETE"]) sql(`CREATE TRIGGER IF NOT EXISTS preserve_profile_visibility_${op}
+      BEFORE ${op} ON account_profile_visibility BEGIN SELECT RAISE(ABORT,'immutable profile decision'); END`);
     for (const { context, pin } of trust.policies) {
       check(!this.#policies.has(context));
       this.#policies.set(context, new OverridePolicies(this.#authority, pin));
@@ -140,6 +147,27 @@ export class AccountAdministration {
     return actor === null || (validPersonID(actor) && !this.#current("user", actor).blocked);
   }
 
+  #profile(id) {
+    const last = this.#authority.sql(`SELECT id,hidden FROM account_profile_visibility
+      WHERE subject=? ORDER BY seq DESC LIMIT 1`, id)[0];
+    return { prior: last?.id ?? null, hidden: !!last?.hidden };
+  }
+
+  profileVisible(id) {
+    return validPersonID(id) && !this.#profile(id).hidden;
+  }
+
+  #applyProfile(session, signed, receipt) {
+    const { actor, nonce, data } = signed.event;
+    const { id, kind, prior, hidden } = data;
+    check(Object.keys(data).join() === "hidden,id,kind,prior,reason" && kind === "user" && typeof hidden === "boolean");
+    const row = this.#subjects(session).find(item => item.kind === kind && item.id === id);
+    check(row && row.profile.prior === prior && hidden !== row.profile.hidden);
+    this.#authority.sql(`INSERT INTO account_profile_visibility
+      (id,subject,hidden,actor,nonce,signed) VALUES(?,?,?,?,?,?)`, receipt, id, Number(hidden), actor, nonce, JSON.stringify(signed));
+    return { id: receipt };
+  }
+
   #subjects(session) {
     if (!canReadNamespace("private", this.#trust.ceiling(session.id))) return [];
     const network = this.#access(session, "network");
@@ -151,7 +179,8 @@ export class AccountAdministration {
       if (kind === "ip" && network && stableId.test(id) ||
           kind === "user" && accounts && validPersonID(id) && id !== session.id &&
           activeAccount(this.#authority.sql, id)) {
-        result.push({ kind, id, label, ...this.#current(kind, id) });
+        result.push({ kind, id, label, ...this.#current(kind, id),
+          ...(kind === "user" ? { profile: this.#profile(id) } : {}) });
       }
     }
     return result;
@@ -205,10 +234,14 @@ export class AccountAdministration {
 
   async #change(session, signed, op) {
     const { event } = signed, { data, actor, nonce } = event;
-    const admission = op === "admission", runtime = op === "runtime";
+    const admission = op === "admission", runtime = op === "runtime", profile = op === "profile";
     const { id, field, value, reason, expected, kind } = data;
-    const area = runtime ? "runtime" : admission ? (kind === "ip" ? "network" : "accounts") : "catalog";
-    const operation = runtime ? "set-run-controls" : admission ? "set-login-access" : "curate-release";
+    const { area, operation, schema } = {
+      profile: { area: "accounts", operation: "set-profile-visibility", schema: "id.profile.visibility/v1" },
+      runtime: { area: "runtime", operation: "set-run-controls", schema: "id.run.control/v1" },
+      admission: { area: kind === "ip" ? "network" : "accounts", operation: "set-login-access", schema: "id.login-access/v1" },
+      curate: { area: "catalog", operation: "curate-release", schema: "id.curation/v1" },
+    }[op];
     check(event.operation === operation && actor === session.id);
     check(typeof id === "string" && id.length <= 256 &&
       typeof reason === "string" && reason.trim() && reason.length <= 512 &&
@@ -221,8 +254,8 @@ export class AccountAdministration {
       check(this.#access(session, area) && pin === this.#trust.key(actor) && event.at <= Date.now());
       const primary = sql("SELECT id FROM primary_namespaces WHERE actor=?", actor)[0];
       check(primary?.id === event.namespace && catalogRoot(sql, primary.id).era === event.era);
-      const schema = runtime ? "id.run.control/v1" : admission ? "id.login-access/v1" : "id.curation/v1";
       const receipt = graphRecord({ schema, signed }).id;
+      if (profile) return this.#applyProfile(session, signed, receipt);
       if (runtime) {
         const [row] = this.#releases(session, id, area);
         check(row && this.#runs);
@@ -252,7 +285,7 @@ export class AccountAdministration {
     check(session && command.owner === session.id);
     if (command.op === "overview") return this.#overview(session);
     if (command.op === "policy") return this.#setPolicy(session, command.signed);
-    check(["curate", "admission", "runtime"].includes(command.op));
+    check(["curate", "admission", "runtime", "profile"].includes(command.op));
     return this.#change(session, snapshotControl(command.signed), command.op);
   }
 }

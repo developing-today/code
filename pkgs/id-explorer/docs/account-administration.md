@@ -112,3 +112,13 @@ The existing dispute engine checks evidence, permissions and deadlines.
 Filing, screening and requesting a lift leave the suspension in force.
 Only an approved lift or a subsequent ruling changes that effect.
 No notice leaves the account catalog.
+
+## Profile visibility
+
+A private account operator can hide or restore a user profile with a
+separate signed reason. The host passes `id => administration.profileVisible(id)`
+to the private `peopleResponse` adapter. A hidden profile projects as
+an unset profile for other viewers and its profile activity is withheld.
+The owner keeps their editor, and a viewer keeps their own nickname.
+Sign-in decisions, original profile fields and graph history are unchanged.
+This opt-in applies to profile lookup and profile activity only.

@@ -72,8 +72,8 @@ export function mountAccountReview(root, { app, host, signal }) {
     const signed = await host.sign({ schema: "id.namespace.control/v1", actor, namespace, era, operation,
       at: Date.now(), nonce: crypto.randomUUID(), data }, signal);
     live();
-    const change = operation === "set-run-controls" ? "runtime" :
-      operation === "set-login-access" ? "admission" : "curate";
+    const change = { "set-run-controls": "runtime", "set-login-access": "admission",
+      "curate-release": "curate", "set-profile-visibility": "profile" }[operation];
     const result = await call(op, op === "administration" ? { owner: actor, op: change, signed } : signed);
     if (!result.id) throw Error("Missing decision");
     return result;
@@ -340,6 +340,19 @@ export function mountAccountReview(root, { app, host, signal }) {
           "Blocked until restored") : "Sign-in permitted";
         const why = reason();
         area.replaceChildren(element("p", state), element("p", row.id, "hash"));
+        if (row.profile) {
+          const note = reason(), { hidden, prior } = row.profile;
+          area.append(element("p", hidden ? "Profile hidden from others" : "Profile visible to others"),
+            labelled("Profile visibility reason", note),
+            button(hidden ? "Sign profile restoration" : "Sign profile hide", async () => {
+              if (!note.value.trim()) return "Give a reason for changing profile visibility.";
+              await commit("administration", "set-profile-visibility", {
+                id: row.id, kind: "user", hidden: !hidden, prior, reason: note.value.trim(),
+              });
+              await administration();
+              return hidden ? "Profile restored." : "Profile hidden.";
+            }));
+        }
         const duration = select([["", "Choose duration"], ["manual", "Until manually restored"],
           ["minutes", "Set a timeout"]]);
         const minutes = element("input");
