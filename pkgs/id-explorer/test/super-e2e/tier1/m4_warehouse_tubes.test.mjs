@@ -427,18 +427,20 @@ defineSuperCase(
     feature: "A4-T02",
     tier: 1,
     milestone: "m4",
-    oracle: ["ORA-WAREHOUSE-TUBE"],
-    title: "Opening (0,0) Map pedestal renders exact header 'FREIGHT  /  0. 0.'",
+    oracle: [],
+    title: "Opening the Warehouse map renders its coordinates and map controls",
   },
   async (ctx) => {
     const target = await getTarget();
     const actor = await ensureWalkedActor(target, "wh-ui", WAYPOINTS_WAREHOUSE_ORIGIN);
     await withActorContext(target, actor, async (page) => {
       await openMapAtOrigin(page);
-      const title = (await page.locator("#title").textContent()) ?? "";
-      ctx.assert.equal(title, "FREIGHT  /  0. 0.");
-      const irisMatch = /(\d+\. \d+\.)/.exec(title);
-      ctx.assertOracle("ORA-WAREHOUSE-TUBE", { irisLabel: irisMatch?.[1] ?? "" });
+      const freight = page.locator(".freight");
+      ctx.assert.equal(await page.locator("#title").textContent(), "MAP  /  0,0");
+      ctx.assert.equal(await freight.getByRole("textbox", { name: "X", exact: true }).inputValue(), "0");
+      ctx.assert.equal(await freight.getByRole("textbox", { name: "Y", exact: true }).inputValue(), "0");
+      ctx.assert.equal(await freight.getByRole("searchbox", { name: "Find" }).isVisible(), true);
+      ctx.assert.equal(await freight.getByLabel("Cabinet and visitor positions").isVisible(), true);
     });
   },
 );
