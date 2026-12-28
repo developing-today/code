@@ -2,6 +2,7 @@
 // Untrusted evidence and the legacy replay verifier never supply executable code.
 import { canonicalRunJson, sha256HexSync, verifyRunTranscript } from "../../id/examples/roc-web-wasm/web/live-session.mjs";
 import { WebWasmApp, parseTickIntervals } from "../../id/examples/roc-web-wasm/web/runtime.mjs";
+import { prepareCompetition, finishCompetition } from "./score-boards.mjs";
 export { terminalPoints } from "../player/club/app-services.mjs";
 import { hasSoloBoard, scoreSimulation } from "../player/club/app-services.mjs";
 import { publicScoreRun } from "../player/club/score-proof.mjs";
@@ -199,6 +200,13 @@ export async function verifyScore(bundle, env, context = null) {
     allSameLogicalTick: mocked.allSameTick,
   } : {};
 
+  // A paired graph reply by itself proves only what a client recorded.
+  // Board registration and the input setup come from the trusted host.
+  const competition = context?.competition && await prepareCompetition(context.competition,
+    context.inputSetup, header, frames, release, context.owner);
+  if ((context?.competition !== undefined || mocked.streams.includes("graph.get")) && !competition)
+    return reject("ineligible_practice");
+
   // v1 engines only understand the original two consent flags. Bind the full
   // immutable header (including the replication permission) in evidence below.
   const { privateArchive, publicGraph } = header.consent;
@@ -237,6 +245,7 @@ export async function verifyScore(bundle, env, context = null) {
     ...effectProvenance,
     ...(live ? { observation: { from: witness.start, to: witness.last, batches: witness.count, chain: witness.chain } } : {}),
   };
+  if (competition) return finishCompetition(competition, details, env);
   try {
     if (replicate) {
       const object = await env.publishRunEvidence({ kind: "run", data: evidence, previous: null });
