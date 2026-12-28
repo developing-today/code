@@ -2,11 +2,7 @@
   "schema": "id.cartridge-manifest/v1",
   "systemId": "chip8",
   "profileId": "chip8",
-  "profiles": [
-    "chip8",
-    "superchip",
-    "xochip"
-  ],
+  "profiles": ["chip8", "superchip", "xochip"],
   "sourceRepo": "https://github.com/JohnEarnest/chip8Archive",
   "upstreamRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
   "vendorRepo": "https://github.com/developing-today-vendored/chip8Archive",
