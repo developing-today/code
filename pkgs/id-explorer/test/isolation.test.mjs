@@ -147,20 +147,46 @@ test("oracle: fixed vector immediates cannot hide a loop or authorize other SIMD
 });
 
 test("oracle: the compiler weight limit includes every generated control block", () => {
-  // 4096 declared i32 locals. Each nop ends a metered block, as does the final end.
+  // Exactly 4096 locals. Independent block count includes the injected
+  // grow check. Nops and bulk debits must not add any control frames.
   const limit = Math.floor(12_000_000 / 4097);
-  const body = (nops, ...ops) => buildSyntheticRocWasmBytes({}, {
-    initBody: [1,0x80,0x20,0x7f, ...Array(nops).fill(1), ...ops, 0x41,1,0x0b],
+  const body = (blocks, ...ops) => buildSyntheticRocWasmBytes({}, {
+    initBody: [1,0x80,0x20,0x7f, ...Array(blocks).fill([2,0x40,0x0b]).flat(),
+      ...Array(limit + 1).fill(1), ...ops, 0x41,1,0x0b],
   });
-  for (const [blocks, ops] of [
+  for (const [extra, ops] of [
     [0, []],
-    [2, [0x41,0,0x41,0,0x41,0,0xfc,11,0]], // memory.fill
-    [3, [0x41,0,0x40,0,0x1a]], // memory.grow and drop
+    [0, [0x41,0,0x41,0,0x41,0,0xfc,11,0]], // memory.fill
+    [1, [0x41,0,0x40,0,0x1a]], // memory.grow and drop
+    [2, [0x41,0,0x40,0,0x1a, 0x41,0,0x40,0,0x1a]],
   ]) {
-    const nops = limit - blocks - 1;
-    assert.doesNotThrow(() => instrument(body(nops, ...ops), 1));
-    assert.throws(() => instrument(body(nops + 1, ...ops), 1), { code: "size" });
+    const blocks = limit - extra;
+    assert.ok(WebAssembly.validate(instrument(body(blocks, ...ops), 1)));
+    assert.throws(() => instrument(body(blocks + 1, ...ops), 1), { code: "size" });
   }
+});
+
+test("oracle: fuel reaches zero exactly and an unpaid bulk write never executes", async () => {
+  // Pay four instructions plus three bytes, then const and end.
+  const wasm = buildSyntheticRocWasmBytes({}, {
+    initBody: [0, 0x41,0,0x41,37,0x41,3,0xfc,11,0, 0x41,1,0x0b],
+  });
+  const { instance: { exports: ex } } = await WebAssembly.instantiate(instrument(wasm, 1));
+  const target = new Uint8Array(ex.memory.buffer, 0, 3);
+  target.fill(19);
+  ex._id_fuel.value = 6n;
+  assert.throws(() => ex.web_init(0n), WebAssembly.RuntimeError);
+  assert.equal(ex._id_fuel.value, -1n);
+  assert.deepEqual([...target], [19,19,19]);
+  ex._id_fuel.value = 9n;
+  assert.equal(ex.web_init(0n), 1);
+  assert.equal(ex._id_fuel.value, 0n);
+  assert.deepEqual([...target], [37,37,37]);
+  // A trap authored by the guest with ample fuel remains a guest fault.
+  const guest = await fixture(buildSyntheticRocWasmBytes({}, {
+    initBody: [0,0x41,1,0x41,0,0x6e,0x0b],
+  }));
+  await refused("guest", guest);
 });
 
 test("oracle: guest loop pays each back edge and the watchdog works independently of fuel", async () => {
