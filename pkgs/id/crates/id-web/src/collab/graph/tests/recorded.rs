@@ -204,3 +204,37 @@ fn independently_pinned_reader_checks_recorded_objects_only() -> Result<()> {
     assert!(reader_store.batches(&session, "private")?.is_empty());
     Ok(())
 }
+
+#[test]
+fn dropped_summary_still_needs_a_later_signed_tombstone() -> Result<()> {
+    use id_store::talk_page::{
+        ChangeKind, ChangelogEntry, EntryDraft, Redaction, RedactionReason, RedactionTarget, SignedEntry,
+    };
+    let source = record()?;
+    let (_, session) = opening()?;
+    let mut recording = Recording::decode(&source.bytes)?;
+    let first = ChangelogEntry::from_canonical_bytes(&recording.chain[0])?;
+    let key = ReceiptKey::from_bytes(&[4; 32]);
+    let note = SignedEntry::sign(
+        EntryDraft::after(&first, ChangeKind::Mark, 21)?.with_summary("private review"), &key,
+    )?.receive(21);
+    let target = RedactionTarget::Entry(note.entry_hash()?);
+    let removed = SignedEntry::sign(
+        EntryDraft::after(&note, ChangeKind::Redact, 22)?
+            .with_redaction(Redaction { target, reason: RedactionReason::Privacy }), &key,
+    )?.receive(22);
+    let stub = note.summary_redacted(&removed)?;
+    assert_eq!(stub.entry_hash()?, note.entry_hash()?);
+    assert!(stub.signed().summary().is_none());
+    recording.chain.push(stub.canonical_bytes()?);
+    let pins = Pins {
+        opening: &session, initial: &source.initial, head: note.checkpoint()?, ceiling: "private",
+    };
+    assert!(recording.verify(pins, |_| false).is_err());
+    recording.chain.push(removed.canonical_bytes()?);
+    let anchors = Pins { head: removed.checkpoint()?, ..pins };
+    let result = replay(&Auditor::new(), &recording, anchors, reader(), |_| false, |_| None)?;
+    assert_eq!(result.report.class, Class::Deterministic);
+    assert_eq!(result.bytes, Some(expected("hello!AB?")?));
+    Ok(())
+}
