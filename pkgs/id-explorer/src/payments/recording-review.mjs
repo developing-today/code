@@ -31,27 +31,33 @@ function capture(ledger, id) {
   return { scope, record, signature };
 }
 
-export async function recordingRequest(ledger, id) {
+async function verifiedTransfer(ledger, id) {
   const { scope, record, signature } = capture(ledger, id);
   check(await verifies(record.authority, signature, "outputs", record));
   const latest = capture(ledger, id);
   check(latest.scope.operator === scope.operator && latest.scope.digest === scope.digest &&
     latest.signature === signature);
-  return Object.freeze({ kind: "transfer", ...scope });
+  return { request: Object.freeze({ kind: "transfer", ...scope }), outputSignature: signature };
+}
+
+export async function recordingRequest(ledger, id) {
+  return (await verifiedTransfer(ledger, id)).request;
 }
 
 // review reads the durable account decision through a trusted binding.
 // approve is an independent unit-operator action, never an admin key.
 // Only the operator proof can enter the existing recording format.
 export async function reviewedVisibility(ledger, id, { review, approve }) {
-  const request = await recordingRequest(ledger, id);
+  const { request, outputSignature } = await verifiedTransfer(ledger, id);
   const receipt = await review(request);
   check(graphId(receipt));
   const { kind, ...record } = request;
   Object.freeze(record);
   const current = () => {
-    const { scope } = capture(ledger, id);
-    check(scope.digest === record.digest && scope.operator === record.operator);
+    // The output digest covers the body, not its authority signature.
+    // Keep the exact verified signature pinned across both callbacks.
+    const { scope, signature } = capture(ledger, id);
+    check(scope.digest === record.digest && scope.operator === record.operator && signature === outputSignature);
   };
   current();
   const signature = await approve(record, receipt);
