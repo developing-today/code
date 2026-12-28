@@ -13,7 +13,7 @@ function check(value) {
 const integer = n => Number.isSafeInteger(n) && n >= 0;
 const capacityLimit = { runs: 4096, frames: 65536, spans: 4096 };
 
-export function runMeterStore({ storage, scope, tags: input, allowed, allowContribution, now = Date.now,
+export function runMeterStore({ storage, scope, tags: input, allowed, allowContribution, activeSites, now = Date.now,
   retentionMs = 900_000, capacity = 512, frameCapacity = 4096 }) {
   check(typeof scope === "string" && /^[0-9a-f]{64}$/.test(scope) &&
     typeof allowed === "function" && typeof now === "function");
@@ -139,7 +139,14 @@ export function runMeterStore({ storage, scope, tags: input, allowed, allowContr
     },
     views(windowMs, sites) {
       const { spans, ...window } = snapshot("aggregate", windowMs, true);
-      const views = stageViews(spans, sites);
+      // A host with a roster authority never accepts a reader-selected
+      // list. Resolve it once at the same cutoff as the stored samples.
+      if (activeSites !== undefined) {
+        check(sites === undefined && typeof activeSites === "function");
+        sites = activeSites(scope, tags, window.through);
+        check(Array.isArray(sites));
+      }
+      const views = stageViews(spans, sites, window.through);
       check(permitted("aggregate"));
       return { ...window, views };
     },

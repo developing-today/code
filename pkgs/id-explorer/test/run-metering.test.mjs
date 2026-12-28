@@ -498,6 +498,38 @@ test("workerd builds redacted deployment, instance and query views from one auth
   assert.equal((await call("views", args, { ...reader, at: 5000 })).views.every(view => view.n === 0), true);
 });
 
+test("workerd limits current totals to admitted pairs and keeps app and query history", async t => {
+  const call = await sqliteMeter(t, tags);
+  const site = (a, b) => ({ deployment: sha(a), instance: sha(b) });
+  const first = site("one", "a"), retired = site("one", "b"), second = site("two", "a");
+  const write = (origin, at, elapsedMs) => call("span", [{ component: "graph", ...origin },
+    { stage: "query", query: "get", trace: newRunSpan(), outcome: "complete", elapsedMs, transferredBytes: elapsedMs }],
+  { at, roles: ["write", "span"] });
+  for (const sample of [[first, 4000, 100], [retired, 4100, 200], [first, 4200, 11], [second, 4300, 13]])
+    assert.equal(await write(...sample), true);
+  const sites = [{ ...retired, admittedAt: 0, expiresAt: 4400 },
+    { ...first, admittedAt: 4200, expiresAt: 4500 }, second,
+    { ...site("future", "d"), admittedAt: 4500, expiresAt: 4600 }];
+  const read = (instances, args = [1000], roles = ["aggregate", "roster"], at = 4400) =>
+    call("views", args, { at, roles, options: { retentionMs: 2000, capacity: 3, frameCapacity: 4, sites: instances } });
+  for (const bad of [undefined, null, [...sites, retired], [{ ...first, admittedAt: 1 }],
+    [{ ...first, expiresAt: 2 }], [{ ...first, admittedAt: 2, expiresAt: 2 }],
+    [{ ...first, admittedAt: -1, expiresAt: 2 }], [{ ...first, admittedAt: 0, expiresAt: 3.5 }]])
+    assert.equal(await read(bad), "refused");
+  assert.equal(await read(sites, [1000, [retired]]), "refused");
+  assert.equal(await read(sites, [1000], ["roster", "receipts"]), "refused");
+  assert.equal(await read(sites, [1000], ["roster", "aggregate", "withdraw"]), "refused");
+  const result = await read(sites);
+  assert.deepEqual(result.views.map(v => v.n), [4, 1, 1, 1, 1, 4]);
+  assert.deepEqual(result.views.map(v => v.series[0].totals.transferredBytes), [324, 11, 11, 13, 13, 324]);
+  assert.deepEqual(result.views.filter(v => v.level === "instance").map(v => v.instanceNumber), [1, 2]);
+  for (const hidden of ["admittedAt", "expiresAt", first.deployment, retired.instance, second.deployment])
+    assert.equal(JSON.stringify(result).includes(hidden), false);
+  assert.deepEqual((await read([])).views.map(v => v.n), [4, 4]);
+  assert.deepEqual((await read(sites, [1000], ["aggregate", "roster"], 4500)).views.map(v => v.n),
+    [4, 1, 1, 0, 0, 4]);
+});
+
 // Browser samples use a separate grant. The durable actor owns all tags,
 // persistence, ingestion times and lifetime. This is a private fixture.
 test("listing actor accepts only the admitted epoch and measured fields across restarts", async t => {
