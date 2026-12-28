@@ -939,7 +939,7 @@ semantic_view_ok : Model, Str -> Bool
 semantic_view_ok = |m, expected| {
     rendered = view(m)
     match RocJson.decode(rendered) {
-        Ok(doc) => RocJson.get(doc, "kind") == Ok(RocJson.String("semantic")) and Str.contains(rendered, expected) and !Str.contains(rendered, "Buttons:")
+        Ok(doc) => RocJson.get_string_or(doc, "kind", "") == "semantic" and Str.contains(rendered, expected) and !Str.contains(rendered, "Buttons:")
         Err(_) => Bool.False
     }
 }
@@ -1146,9 +1146,9 @@ expect {
 ## score and round, and no round answer appears in the playing view.
 expect {
     m = update(init(0), 1, "challenge")
-    Str.contains(view(init(0)), "Buttons: challenge | sale <price> <discount%> <tax%> | example | help | reset")
+    Str.contains(stdio_view(init(0)), "Buttons: challenge | sale <price> <discount%> <tax%> | example | help | reset")
     and Str.contains(view(init(0)), "Goal: clear all 5 challenge rounds")
-    and Str.contains(view(m), "Buttons: answer <total> | hint | quit | help | reset")
+    and Str.contains(stdio_view(m), "Buttons: answer <total> | hint | quit | help | reset")
     and Str.contains(view(m), "Challenge round 1/5")
     and !Str.contains(view(m), "63.30")
     and Str.contains(records(m), "Score 0")
@@ -1237,7 +1237,7 @@ expect {
     and ended.challenge_phase == 4
     and Str.contains(Commands.arg(lines(ended), 0), "CHALLENGE ENDED")
     and Str.contains(Commands.arg(lines(ended), 0), "Grade F")
-    and Str.contains(view(ended), "Buttons: next | challenge | sale <price> <discount%> <tax%> | example | help | reset")
+    and Str.contains(stdio_view(ended), "Buttons: next | challenge | sale <price> <discount%> <tax%> | example | help | reset")
     and retried.challenge_phase == 1
     and retried.challenge_debt == 25
     and retried.challenge_score == 0
