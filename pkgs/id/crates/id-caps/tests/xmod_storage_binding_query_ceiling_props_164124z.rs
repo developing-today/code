@@ -13,7 +13,7 @@ use id_caps::storage_binding::{
     StoreBackend, StoreDurability, bind_storage_needs, storage_plane_from_toml,
 };
 use id_caps::storage_needs::storage_needs_from_app_toml;
-use id_core::freshness::{FreshnessFrontier, InputFrontier, InputId};
+use id_core::freshness::{Frontier as FreshnessFrontier, InputFrontier, InputId};
 use id_core::graph::query::{Query, TermPattern, TriplePattern, Variable};
 use id_core::signed_envelope::LogicalGraphId;
 use proptest::prelude::*;
@@ -119,16 +119,16 @@ journal = "pg_main"
 
         // Narrowing ceiling & expiry succeeds; widening expiry or ceiling fails closed.
         let narrowed = cap
-            .attenuate(Some(frontier_at(lower_seq)), Some(expires_at - 1))
+            .attenuate(expires_at - 1, frontier_at(lower_seq))
             .unwrap();
         prop_assert!(narrowed.admits(&frontier_at(lower_seq)));
         prop_assert!(matches!(
-            cap.attenuate(None, Some(expires_at + 1)),
-            Err(CeilingAttenuateError::WidenedExpiry { .. })
-        ), "expected Err(CeilingAttenuateError::WidenedExpiry)");
+            cap.attenuate(expires_at + 1, frontier_at(ceiling_seq)),
+            Err(CeilingAttenuateError::LaterExpiry { .. })
+        ), "expected Err(CeilingAttenuateError::LaterExpiry)");
         prop_assert!(matches!(
-            cap.attenuate(Some(frontier_at(ceiling_seq + 1)), None),
-            Err(CeilingAttenuateError::WidenedFrontier)
-        ), "expected Err(CeilingAttenuateError::WidenedFrontier)");
+            cap.attenuate(expires_at, frontier_at(ceiling_seq + 1)),
+            Err(CeilingAttenuateError::RaisedCeiling)
+        ), "expected Err(CeilingAttenuateError::RaisedCeiling)");
     }
 }

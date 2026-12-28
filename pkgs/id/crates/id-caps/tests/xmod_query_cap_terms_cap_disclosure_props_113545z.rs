@@ -18,9 +18,10 @@ use id_caps::query_cap::QueryCap;
 use id_caps::query_cap_terms::{
     Narrowing, QueryCapTerms, ReadMode, TermsAttenuateError, freshness_narrows,
 };
-use id_caps::used_caps::{UsedCaps, WANTS_VERSION};
+use id_caps::used_caps::UsedCaps;
+use id_caps::world_caps::WANTS_VERSION;
 use id_caps::world_caps::PROVIDER_REGISTRY;
-use id_core::freshness::FreshnessContract;
+use id_core::graph::read_freshness::FreshnessContract;
 use id_core::graph::cursor::Frontier;
 use id_core::signed_envelope::LogicalGraphId;
 use proptest::prelude::*;
@@ -102,7 +103,7 @@ proptest! {
         let base_cap = QueryCap {
             graph: LogicalGraphId::new([7u8; 32]),
             query_digest: [3u8; 32],
-            frontier_pin: Frontier::new([9u8; 32]),
+            frontier_pin: Frontier([9u8; 32]),
             expires_at: parent_exp,
         };
         let terms = QueryCapTerms::new(base_cap, "ns.audit", parent_fresh, parent_mode);
@@ -214,7 +215,7 @@ proptest! {
         let cap = QueryCap {
             graph: LogicalGraphId::new([1u8; 32]),
             query_digest: [2u8; 32],
-            frontier_pin: Frontier::new([3u8; 32]),
+            frontier_pin: Frontier([3u8; 32]),
             expires_at: parent_exp,
         };
         let parent_terms = QueryCapTerms::new(

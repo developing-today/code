@@ -34,8 +34,10 @@ proptest! {
         prop_assert!(validate_http_fetch_url(&url).is_ok());
         prop_assert!(http_fetch_entry_admits(&normalized_entry, &url));
         prop_assert!(!http_fetch_entry_admits(&normalized_entry, "https://other.example.com/api/x"));
-        prop_assert!(!http_fetch_entry_admits(&normalized_entry, &format!("http://{host}/api/{path_seg}")));
-        prop_assert!(validate_http_fetch_url(&format!("ftp://{host}/api/{path_seg}")).is_err());
+        let http_url = format!("http://{host}/api/{path_seg}");
+        prop_assert!(!http_fetch_entry_admits(&normalized_entry, &http_url));
+        let ftp_url = format!("ftp://{host}/api/{path_seg}");
+        prop_assert!(validate_http_fetch_url(&ftp_url).is_err());
         prop_assert!(MAX_HTTP_FETCH_SOURCES >= 16);
     }
 
@@ -88,6 +90,7 @@ proptest! {
         );
 
         // Verified http.fetch entry admits matching URLs under the validated profile.
-        prop_assert!(http_fetch_entry_admits(&entry, &format!("https://{host}/v1/items")));
+        let v1_url = format!("https://{host}/v1/items");
+        prop_assert!(http_fetch_entry_admits(&entry, &v1_url));
     }
 }

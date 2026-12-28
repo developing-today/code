@@ -213,7 +213,7 @@ proptest! {
         let hex_a = ev_a.digest();
         let hex_b = ev_b.digest();
         prop_assert_eq!(hex_a.len(), 64);
-        prop_assert_eq!(hex_a, ev_a.digest());
+        prop_assert_eq!(hex_a.clone(), ev_a.digest());
         prop_assert_ne!(hex_a, hex_b);
 
         // Builder/moderator roles carry admin authority while spectator/player/guest do not.

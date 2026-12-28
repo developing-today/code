@@ -18,7 +18,7 @@ use id_caps::query_cap::QueryCap;
 use id_caps::query_cap_terms::{
     Narrowing, QueryCapTerms, ReadMode, TermsAttenuateError, freshness_narrows,
 };
-use id_core::freshness::FreshnessContract;
+use id_core::graph::read_freshness::FreshnessContract;
 use id_core::graph::query::{Query, Snapshot, StoredAssertion, TermPattern, TriplePattern, Variable};
 use id_core::graph::term::{Term, Triple};
 use id_core::id_shape::{ContentId, HashProfile};
@@ -109,14 +109,9 @@ proptest! {
     ) {
         let mut reg = MapRegistry::default();
         reg.add(make_manifest("root", "h-root", &[("RocCap", None)]), &["h-left", "h-right"]);
-        reg.add(
-            make_manifest(
-                "left",
-                "h-left",
-                if include_dep_cap { &[("records.read", Some(pin_ver))] } else { &[] },
-            ),
-            &["h-base"],
-        );
+        let left_caps: &[(&str, Option<u32>)] =
+            if include_dep_cap { &[("records.read", Some(pin_ver))] } else { &[] };
+        reg.add(make_manifest("left", "h-left", left_caps), &["h-base"]);
         reg.add(make_manifest("right", "h-right", &[]), &["h-base"]);
         reg.add(make_manifest("base", "h-base", &[("time.now", None)]), &[]);
 
@@ -159,11 +154,11 @@ proptest! {
         prop_assert!(ReadMode::OneShot.covers(ReadMode::OneShot));
         prop_assert!(!ReadMode::OneShot.covers(ReadMode::Live));
         prop_assert!(freshness_narrows(
-            FreshnessContract::Confirmed,
-            FreshnessContract::BestEffort,
+            FreshnessContract::RequireFreshProof { max_age_ms: 1_000 },
+            FreshnessContract::ServeAndName,
         ));
         prop_assert!(!freshness_narrows(
-            FreshnessContract::BestEffort,
+            FreshnessContract::ServeAndName,
             FreshnessContract::Confirmed,
         ));
 
@@ -177,7 +172,7 @@ proptest! {
         let live_terms = QueryCapTerms::new(
             cap,
             "notes",
-            FreshnessContract::BestEffort,
+            FreshnessContract::ServeAndName,
             ReadMode::Live,
         );
 
@@ -199,7 +194,7 @@ proptest! {
         ), "expected Err(TermsAttenuateError::WiderMode)");
         prop_assert!(matches!(
             narrowed.attenuate(Narrowing {
-                freshness: Some(FreshnessContract::BestEffort),
+                freshness: Some(FreshnessContract::ServeAndName),
                 ..Narrowing::default()
             }),
             Err(TermsAttenuateError::LooserFreshness { .. })

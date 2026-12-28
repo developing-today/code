@@ -70,7 +70,7 @@ proptest! {
 
         // Non-forward epoch is rejected.
         let err = signed.verify_and_validate(Some(epoch)).unwrap_err();
-        prop_assert_eq!(err, PlatformRefusal::EpochNotForward { previous: epoch, offered: epoch });
+        prop_assert_eq!(err.clone(), PlatformRefusal::EpochNotForward { previous: epoch, offered: epoch });
         prop_assert_eq!(err.code(), "epoch_not_forward");
 
         // Tampering signature fails verification.

@@ -135,7 +135,7 @@ proptest! {
             (Some(PortalGrantState::Granted), Some(PortalGrantState::Granted)) => {
                 if msg_bytes > MAX_PORTAL_MESSAGE_BYTES {
                     prop_assert_eq!(
-                        result,
+                        result.clone(),
                         Err(PortalRefusal::MessageTooLarge {
                             bytes: msg_bytes,
                             max: MAX_PORTAL_MESSAGE_BYTES,

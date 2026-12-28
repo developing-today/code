@@ -11,7 +11,7 @@
 use std::collections::BTreeMap;
 
 use id_caps::mcp_attach::{
-    McpAttachRegistry, McpPublicationResolver, McpResolution, RemovabilityPolicy,
+    AttachOrigin, McpAttachRegistry, McpPublicationResolver, McpResolution, RemovabilityPolicy,
 };
 use id_caps::mcp_bridge::{
     BridgeError, BridgeSession, FORBIDDEN_TOOL_NAMES, ToolAction, ToolDefinition,
@@ -168,7 +168,7 @@ proptest! {
         client.tools.insert(endpoint, bridge_tools.clone());
 
         let mut registry = McpAttachRegistry::new(RemovabilityPolicy::default());
-        let _ = registry.attach(&target, None);
+        let _ = registry.attach([target.as_str()], AttachOrigin::AdminRuntime, &TestResolver);
 
         let gw = McpGateway::new(
             registry,
@@ -192,7 +192,7 @@ proptest! {
             let routed_name = format!("{alias}__{tool}");
             let route = gw.route(&routed_name);
             prop_assert!(route.is_some());
-            prop_assert_eq!(route.unwrap().tool, tool.as_str());
+            prop_assert_eq!(route.unwrap().original, tool.as_str());
         }
     }
 }

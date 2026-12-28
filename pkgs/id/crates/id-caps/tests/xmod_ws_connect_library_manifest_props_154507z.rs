@@ -32,16 +32,17 @@ proptest! {
         prop_assert!(validate_ws_url(&wss_url).is_some());
         prop_assert!(ws_entry_admits(&entry, &wss_url));
         prop_assert!(!ws_entry_admits("wss://other.example.com/", &wss_url));
-        prop_assert!(validate_ws_url(&format!("https://{host_label}.example.com/{path_seg}")).is_none());
+        let https_url = format!("https://{host_label}.example.com/{path_seg}");
+        prop_assert!(validate_ws_url(&https_url).is_none());
 
         // ws.send requires exactly one of text or data.
         let sent = validate_ws_send(&json!({"socket": socket_id, "text": msg})).unwrap();
         prop_assert_eq!(sent.socket, socket_id);
         prop_assert_eq!(sent.payload, WsPayload::Text(msg));
-        prop_assert!(validate_ws_send(&json!({"socket": socket_id})).is_err());
-        prop_assert!(
-            validate_ws_send(&json!({"socket": socket_id, "text": "a", "data": "YQ=="})).is_err()
-        );
+        let missing_payload = json!({"socket": socket_id});
+        prop_assert!(validate_ws_send(&missing_payload).is_err());
+        let both_payloads = json!({"socket": socket_id, "text": "a", "data": "YQ=="});
+        prop_assert!(validate_ws_send(&both_payloads).is_err());
         prop_assert_eq!(
             validate_ws_close(&json!({"socket": socket_id})).unwrap(),
             socket_id

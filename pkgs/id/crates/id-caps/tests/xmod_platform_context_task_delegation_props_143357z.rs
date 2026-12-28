@@ -69,11 +69,12 @@ proptest! {
             requires: BTreeSet::from(["clock.read".to_owned(), "net.fetch".to_owned()]),
             targets: vec![target.clone()],
         };
+        // check_library now returns the violation list directly (empty = within ceiling).
         let check = check_library(&manifest, &table);
         if include_net {
-            prop_assert!(check.is_ok());
+            prop_assert!(check.is_empty());
         } else {
-            let errs = check.unwrap_err();
+            let errs = check;
             prop_assert!(errs.iter().any(|e| matches!(e, CeilingViolation::AboveCeiling { .. })), "expected CeilingViolation::AboveCeiling");
         }
 
@@ -145,7 +146,7 @@ proptest! {
             .unwrap();
 
         let record = delegation.assignment(BOARD, item_id).unwrap();
-        prop_assert_eq!(record.assignee, assignee);
+        prop_assert_eq!(&record.assignee, assignee);
         prop_assert!(!delegation.events().is_empty());
     }
 
