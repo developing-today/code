@@ -251,7 +251,12 @@ in
       enable = lib.mkOption {
         type = lib.types.bool;
         default = true;
-        description = "Daily restic backup of the OpenCode session database (sqlite VACUUM INTO snapshot, local + R2 + Drive) (code#10297).";
+        description = "Daily restic backup of the OpenCode session database (sqlite VACUUM INTO snapshot, local + dedicated backup Drive) (code#10297).";
+      };
+      fullCopyEnable = lib.mkOption {
+        type = lib.types.bool;
+        default = false;
+        description = "Also transfer a full zstd image daily; normally use deduplicated Restic instead.";
       };
       onCalendar = lib.mkOption {
         type = lib.types.str;
@@ -457,13 +462,16 @@ in
       })
       (lib.mkIf cfg.opencodeDb.enable {
         opencode-db-backup = {
-          Unit.Description = "Daily OpenCode session DB backup - sqlite snapshot + restic local + R2 + Drive (code#10297)";
+          Unit.Description = "Daily OpenCode session DB backup - sqlite snapshot + restic local + backup Drive (code#10297)";
           Service = {
             Type = "oneshot";
             ExecStart = "${opencodeDbPkg}/bin/opencode-db-backup";
-            Environment = "PATH=${servicePath}:${home}/tools/bin:/run/current-system/sw/bin";
+            Environment = [
+              "PATH=${servicePath}:${home}/tools/bin:/run/current-system/sw/bin"
+              "OPENCODE_DB_FULL_COPY=${if cfg.opencodeDb.fullCopyEnable then "1" else "0"}"
+            ];
             # 240m: the snapshot alone copies ~25G, then integrity_check
-            # plus three restic legs each run backup + check + prune.
+            # plus two restic legs, each with backup and check.
             TimeoutStartSec = "240m";
           };
         };
@@ -516,6 +524,7 @@ in
             Environment = [
               "PATH=${servicePath}:${home}/tools/bin:/run/current-system/sw/bin"
               "LAPTOP_BACKUPS_OFFSITE_CHECK=1"
+              "OPENCODE_DB_FULL_COPY=${if cfg.opencodeDb.fullCopyEnable then "1" else "0"}"
               "LAPTOP_BACKUPS_MESH_MAX_AGE_HOURS=${toString cfg.watchdog.meshMaxAgeHours}"
               "LAPTOP_BACKUPS_MESH_CLASS_B_LAST_SUCCESS_RECORD=${home}/backups/mesh/class-b-last-success.json"
               "LAPTOP_BACKUPS_MESH_CLASS_B_MAX_SNAPSHOT_AGE_HOURS=${toString cfg.watchdog.meshClassBMaxSnapshotAgeHours}"

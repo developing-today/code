@@ -95,7 +95,7 @@ repo="\$(printf '%s\n' "\$@" | grep -A1 '^-r\$' | tail -1)"
 if [ "\$1" = "-r" ]; then shift 2; fi
 case "\$repo" in
   *:* )
-    if [ "\$1" = "check" ] && [ "\${RESTIC_STUB_FAIL_CHECK_R2:-0}" = "1" ]; then
+    if [ "\$1" = "check" ] && [ "\${RESTIC_STUB_FAIL_CHECK_DRIVE:-0}" = "1" ]; then
       echo "stub restic check error: pack deadbeef unreadable (injected, code#19725)" >&2
       exit 3
     fi
@@ -118,23 +118,23 @@ cmd="$1"; shift
 case "$cmd" in
   copyto)
     [ "${RCLONE_STUB_FAIL_COPYTO:-0}" = "1" ] && exit 1
-    dest="${2#drive:}"
+    dest="${2#backupdrive:}"
     mkdir -p "$root/$(dirname "$dest")"
     cp "$1" "$root/$dest" ;;
   cat)
-    p="${1#drive:}"
+    p="${1#backupdrive:}"
     cat "$root/$p" || exit 1
     [ "${RCLONE_STUB_CORRUPT_CAT:-0}" = "1" ] && printf 'x' ;;
   lsf)
     for last; do :; done
-    p="${last#drive:}"
+    p="${last#backupdrive:}"
     if [ -d "$root/$p" ]; then
       for d in "$root/$p"/*/; do
         [ -d "$d" ] && printf '%s/\n' "$(basename "$d")"
       done
     fi ;;
   purge)
-    p="${1#drive:}"
+    p="${1#backupdrive:}"
     rm -rf "${root:?}/$p" ;;
   *) echo "stub rclone: unexpected command: $cmd $*" >&2; exit 1 ;;
 esac
@@ -147,7 +147,8 @@ run_script() { # $1 home, $2 bin, $3 remote root, $4 run date, $5 fail copyto, $
   env HOME="$1" PATH="$2:$PATH" RCLONE_STUB_ROOT="$3" \
     OPENCODE_DB_BACKUP_DATE="${4:-}" \
     RCLONE_STUB_FAIL_COPYTO="${5:-0}" RCLONE_STUB_CORRUPT_CAT="${6:-0}" \
-    RESTIC_STUB_FAIL_CHECK_R2="${7:-0}" \
+    OPENCODE_DB_FULL_COPY="${8:-1}" \
+    RESTIC_STUB_FAIL_CHECK_DRIVE="${7:-0}" \
     bash "$SCRIPT"
 }
 
@@ -160,7 +161,7 @@ make_bin "$B1" "$C1"
 out="$(run_script "$H1" "$B1" "$R1" "2026-11-24" 2>&1)" || note_fail "happy path exited non-zero: $out"
 echo "$out" | grep -q "OK opencode session DB backed up" || note_fail "happy path missing OK line: $out"
 backups="$(grep -c ' backup ' "$C1" 2>/dev/null || true)"
-[ "$backups" = "3" ] || note_fail "expected 3 restic backup invocations, got $backups"
+[ "$backups" = "2" ] || note_fail "expected 2 restic backup invocations, got $backups"
 grep -q -- '--tag opencode-db-daily' "$C1" || note_fail "backup invocations missing --tag opencode-db-daily"
 grep -q -- '--keep-monthly 12' "$C1" || note_fail "forget invocations missing --keep-monthly 12"
 grep -q 'opencode.db' "$C1" || note_fail "backup invocations missing staged opencode.db"
@@ -281,7 +282,7 @@ out="$(run_script "$H8" "$B8" "$R8" "2026-11-24" 0 0 1 2>&1)" &&
   note_fail "restic check failure should exit non-zero"
 echo "$out" | grep -q "stub restic check error: pack deadbeef unreadable (injected, code#19725)" ||
   note_fail "captured restic check output missing from the run output: $out"
-echo "$out" | grep -q "restic check failed for r2 (exit 3; check output above)" ||
+echo "$out" | grep -q "restic check failed for drive (exit 3; check output above)" ||
   note_fail "check failure line does not name the backend and exit status: $out"
 backups8="$(grep -c ' backup ' "$C8" 2>/dev/null || true)"
 [ "$backups8" = "2" ] || note_fail "check failure should stop before the Drive backend (expected 2 backups, got $backups8)"
@@ -289,6 +290,16 @@ backups8="$(grep -c ' backup ' "$C8" 2>/dev/null || true)"
   note_fail "success marker written despite the restic check failure"
 [ ! -f "$H8/backups/restic/.opencode-db-zstd-last-success-epoch" ] ||
   note_fail "zstd marker written despite the restic check failure"
+
+# Normal nightly is delta-only and never initializes or prunes Drive.
+out="$(run_script "$H8" "$B8" "$R8" "2026-11-24" 0 0 0 0 2>&1)" ||
+  note_fail "delta-only run failed: $out"
+[ ! -e "$H8/backups/opencode-db-zstd" ] || note_fail "delta-only run created a full archive"
+[ ! -e "$R8" ] || note_fail "delta-only run uploaded a full archive"
+grep -q 'rclone:backupdrive:.* backup ' "$C8" || note_fail "dedicated Drive backup missing"
+if grep 'rclone:backupdrive:' "$C8" | grep -Eq ' (init|forget) '; then
+  note_fail "daily run initialized or pruned the dedicated Drive repo"
+fi
 
 # --- missing DB ---------------------------------------------------------------
 H2="$TMP_ROOT/h2" B2="$TMP_ROOT/b2" C2="$TMP_ROOT/calls2" R2="$TMP_ROOT/r2"
