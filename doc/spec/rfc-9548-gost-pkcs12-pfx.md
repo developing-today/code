@@ -2,24 +2,25 @@
 
 ## Document Metadata
 
-| Field | Value |
-| --- | --- |
-| RFC | RFC 9548 |
-| Title | Generating Transport Key Containers (PFX) Using the GOST Algorithms |
-| Published | May 2024 |
-| Category | Informational |
-| Stream | Independent Submission (Not an IETF Standard) |
-| Author | E. Karelina, Ed. |
-| DOI | 10.17487/RFC9548 |
-| Canonical URL | https://www.rfc-editor.org/info/rfc9548/ |
-| Updates / Obsoletes | None |
-| Tracking | Refs #21513, Refs #18437, Refs #20785 |
+| Field               | Value                                                               |
+| ------------------- | ------------------------------------------------------------------- |
+| RFC                 | RFC 9548                                                            |
+| Title               | Generating Transport Key Containers (PFX) Using the GOST Algorithms |
+| Published           | May 2024                                                            |
+| Category            | Informational                                                       |
+| Stream              | Independent Submission (Not an IETF Standard)                       |
+| Author              | E. Karelina, Ed.                                                    |
+| DOI                 | 10.17487/RFC9548                                                    |
+| Canonical URL       | https://www.rfc-editor.org/info/rfc9548/                            |
+| Updates / Obsoletes | None                                                                |
+| Tracking            | Refs #21513, Refs #18437, Refs #20785                               |
 
 ## 1. Scope and Stream Disclaimer
 
 RFC 9548 specifies how to generate Personal Information Exchange (PFX) transport key containers compatible with PKCS #12 v1.1 (RFC 7292) for storing and transporting private keys and X.509 certificates using Russian national cryptographic standards (GOST algorithms).
 
 Stream disclaimer:
+
 - RFC 9548 is an Independent Submission published for informational interoperability.
 - It is **not** an IETF standard, does not represent IETF consensus, and has not undergone IETF cryptographic endorsement or formal security analysis.
 
@@ -27,14 +28,14 @@ Stream disclaimer:
 
 RFC 9548 profiles the following algorithms for PFX container protection:
 
-| Function | Algorithm | Reference / OID |
-| --- | --- | --- |
-| Signature / Key Pair | GOST R 34.10-2012 (256-bit and 512-bit) | RFC 9215 |
-| Integrity (MAC) | HMAC_GOSTR3411_2012_512 | RFC 6986, RFC 7836, RFC 2104 |
-| Digest OID in `macData` | `id-tc26-gost3411-12-512` | `1.2.643.7.1.1.2.3` (parameters omitted) |
-| Password KDF | PBKDF2 (with GOST PRF per RFC 9337) | RFC 9337 |
-| Password-Based Encryption | PBES2 | `1.2.840.113549.1.5.13` (RFC 9337) |
-| ASN.1 Module | `PKCS-12RU` | `1.2.643.7.1.0.5` |
+| Function                  | Algorithm                               | Reference / OID                          |
+| ------------------------- | --------------------------------------- | ---------------------------------------- |
+| Signature / Key Pair      | GOST R 34.10-2012 (256-bit and 512-bit) | RFC 9215                                 |
+| Integrity (MAC)           | HMAC_GOSTR3411_2012_512                 | RFC 6986, RFC 7836, RFC 2104             |
+| Digest OID in `macData`   | `id-tc26-gost3411-12-512`               | `1.2.643.7.1.1.2.3` (parameters omitted) |
+| Password KDF              | PBKDF2 (with GOST PRF per RFC 9337)     | RFC 9337                                 |
+| Password-Based Encryption | PBES2                                   | `1.2.840.113549.1.5.13` (RFC 9337)       |
+| ASN.1 Module              | `PKCS-12RU`                             | `1.2.643.7.1.0.5`                        |
 
 ## 3. PFX Container Structure (Section 4)
 

@@ -336,13 +336,8 @@
     "yacht",
     "yarn-yardage-scaler"
   ],
-  "hasSettings": [
-    "pacifism"
-  ],
-  "hasPauseNextTick": [
-    "asteroids",
-    "defender-scroll"
-  ],
+  "hasSettings": ["pacifism"],
+  "hasPauseNextTick": ["asteroids", "defender-scroll"],
   "impure": [
     "ant-colony-sim",
     "asteroids",
@@ -439,10 +434,7 @@
     "vector-tank",
     "volt-vault"
   ],
-  "unsetPurity": [
-    "atlas-notes",
-    "meeting-planner"
-  ],
+  "unsetPurity": ["atlas-notes", "meeting-planner"],
   "resultKind": {
     "completion": [
       "abyss-ledger",
@@ -640,10 +632,7 @@
       "skyscrapers-puzzle",
       "tangram"
     ],
-    "sandbox": [
-      "falling-sand-lab",
-      "wireworld-lab"
-    ],
+    "sandbox": ["falling-sand-lab", "wireworld-lab"],
     "score": [
       "anagram-arena",
       "asteroids",
@@ -689,15 +678,9 @@
       "vector-tank",
       "yacht"
     ],
-    "scored": [
-      "boids-flock"
-    ],
-    "solo": [
-      "patience"
-    ],
-    "time_trial": [
-      "stunt-bike-trials"
-    ]
+    "scored": ["boids-flock"],
+    "solo": ["patience"],
+    "time_trial": ["stunt-bike-trials"]
   },
   "lineModeOff": [
     "ant-colony-sim",
@@ -753,22 +736,7 @@
       "challenge-snapshot",
       "challenge-restore"
     ],
-    "codenames": [
-      "as",
-      "clue",
-      "guess",
-      "end",
-      "reveal"
-    ],
-    "meeting-planner": [
-      "plan",
-      "calendar",
-      "draft",
-      "portable",
-      "review",
-      "prune-expired",
-      "serve",
-      "arcade"
-    ]
+    "codenames": ["as", "clue", "guess", "end", "reveal"],
+    "meeting-planner": ["plan", "calendar", "draft", "portable", "review", "prune-expired", "serve", "arcade"]
   }
 }

@@ -59,6 +59,7 @@
 # (nixos/home/laptop-backups.nix). Any failure exits non-zero with a
 # loud FAILED line; success ends with one OK line.
 set -euo pipefail
+umask 077
 
 DB_TAG="opencode-db-daily"
 SRC_DIR="$HOME/.local/share/opencode"
@@ -67,6 +68,7 @@ STAGE="$HOME/backups/opencode-db-staging"
 LOCAL_REPO="$ROOT/opencode-db"
 DRIVE_REPO="rclone:backupdrive:R2 Migration (2026-12-21)/supabase-backups/restic-opencode-db"
 FULL_COPY="${OPENCODE_DB_FULL_COPY:-0}"
+STREAM_RECEIPT="${OPENCODE_DB_STREAM_RECEIPT:-0}"
 MARKER="$ROOT/.opencode-db-last-success-epoch"
 RECORD="$ROOT/.opencode-db-last-run.json"
 LOCK="$ROOT/.opencode-db-backup.lock"
@@ -79,8 +81,14 @@ fail() {
   echo "opencode-db-backup: FAILED $*" >&2
   exit 1
 }
+unset OPENCODE_RECEIPT_SCHEMA
 ZSTD_TMP=""
 trap 'rc=$?; if [ -n "$ZSTD_TMP" ]; then rm -f "$ZSTD_TMP"; fi; if [ $rc -ne 0 ]; then echo "opencode-db-backup: FAILED exit=$rc" >&2; fi' EXIT
+
+case "$STREAM_RECEIPT" in
+0 | 1) ;;
+*) fail "OPENCODE_DB_STREAM_RECEIPT must be 0 or 1" ;;
+esac
 
 mkdir -p "$ROOT"
 
@@ -143,11 +151,70 @@ for db in "${DBS[@]}"; do
   log "snapshot start: $db"
   "$SQLITE" "$SRC_DIR/$db" "VACUUM INTO '$STAGE/$db';" ||
     fail "sqlite VACUUM INTO snapshot failed for $db"
-  verdict="$("$SQLITE" "$STAGE/$db" "PRAGMA integrity_check;" | head -1)"
-  [ "$verdict" = "ok" ] || fail "integrity_check on staged $db returned: $verdict"
+  verdict="$("$SQLITE" "$STAGE/$db" "PRAGMA integrity_check;" 2>/dev/null)" ||
+    fail "integrity_check could not read staged $db"
+  [ "$verdict" = "ok" ] || fail "integrity_check failed for staged $db"
   SNAPSHOTS+=("$STAGE/$db")
   log "snapshot ok: $db ($(du -h "$STAGE/$db" | cut -f1))"
 done
+
+# Opt-in producer proof: after SQLite checks, hash the private, immutable-to-
+# this job staging files exactly as Restic will read them. Both the receipt
+# and files become visible only in the same committed Restic snapshot.
+if [ "$STREAM_RECEIPT" = 1 ]; then
+  [ "${#DBS[@]}" -eq 2 ] || fail "stream receipt requires both OpenCode databases"
+  RECEIPT_FILE="$STAGE/opencode-sqlite-receipt.json"
+  python3 - "$RECEIPT_FILE" "${SNAPSHOTS[@]}" <<'PYEOF' ||
+import datetime as dt
+import hashlib
+import json
+import os
+from pathlib import Path
+import stat
+import sys
+
+path = Path(sys.argv[1])
+files = {}
+for source in map(Path, sys.argv[2:]):
+    with source.open("rb") as handle:
+        before = os.fstat(handle.fileno())
+        if not stat.S_ISREG(before.st_mode) or before.st_size < 512:
+            # Deliberately do not print source paths or database contents.
+            raise SystemExit("checked database staging file is invalid")
+        digest = hashlib.sha256()
+        length = 0
+        while block := handle.read(1024 * 1024):
+            digest.update(block)
+            length += len(block)
+        after = os.fstat(handle.fileno())
+    current = source.stat(follow_symlinks=False)
+    fields = ("st_dev", "st_ino", "st_size", "st_mtime_ns", "st_ctime_ns")
+    if length != before.st_size or any(
+        getattr(before, name) != getattr(value, name)
+        for name in fields for value in (after, current)
+    ):
+        raise SystemExit("checked database staging file changed during receipt generation")
+    files[source.name] = {
+        "bytes": length, "sha256": digest.hexdigest(), "sqlite_integrity": "ok",
+    }
+
+if set(files) != {"opencode.db", "opencode-local.db"}:
+    raise SystemExit("receipt must cover both expected databases")
+receipt = {
+    "schema": "opencode.sqlite-checked-snapshot.v1",
+    "checked_utc": dt.datetime.now(dt.timezone.utc).isoformat(),
+    "files": files,
+}
+temporary = path.with_name(".opencode-sqlite-receipt.tmp")
+with temporary.open("x", encoding="utf-8") as out:
+    json.dump(receipt, out, sort_keys=True, separators=(",", ":"))
+    out.write("\n")
+temporary.replace(path)
+PYEOF
+    fail "could not prepare checked OpenCode stream receipt"
+  SNAPSHOTS+=("$RECEIPT_FILE")
+  export OPENCODE_RECEIPT_SCHEMA=opencode.sqlite-checked-snapshot.v1
+fi
 
 # --- credentials from Bitwarden (names only in code/logs) ---
 if [ -z "${BWS_ACCESS_TOKEN:-}" ] && [ -f "$HOME/.config/bws/access-token" ]; then
@@ -379,6 +446,9 @@ record = {
     "backends": ["local", "backupdrive"],
     "tag": "opencode-db-daily",
 }
+receipt_schema = os.environ.get("OPENCODE_RECEIPT_SCHEMA")
+if receipt_schema:
+    record["stream_receipt_schema"] = receipt_schema
 zstd_file = os.environ.get("ZSTD_FILE")
 if zstd_file:
     record["zstd"] = {

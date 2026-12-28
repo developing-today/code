@@ -21,7 +21,7 @@ related_items:
 
 For a LAN-hosted video bot fanning out live streams to `50+` concurrent viewers, **`moq-rs` + Cloudflare's `MoQ` relay** and **Cloudflare LL-HLS** solve fundamentally different operational constraints in late 2026. While `MOQT` over `WebTransport` reached cross-browser baseline support when Safari/iOS `26.4` shipped `WebTransport` in March 2026, two verified blockers govern immediate production deployment:
 
-1. **Discord Activity Proxy Blocker (Decisive)**: Discord's official Activities Networking documentation explicitly states that all Activity iframe traffic routes through Discord's Cloudflare-Workers-backed proxy (`{clientId}.discordsays.com`) with strict Content Security Policy (CSP), that **WebRTC is not supported**, and that for **WebTransport**, *"While we currently only support websockets, we're working with our upstream providers to enable WebTransport."* Consequently, **raw `MOQT` over `WebTransport` cannot run inside a Discord Activity iframe today**. Inside Discord Activities, live media must traverse mapped HTTP/LL-HLS (`fetch`) or WebSocket-tunneled media until Discord enables `WebTransport` on its proxy.
+1. **Discord Activity Proxy Blocker (Decisive)**: Discord's official Activities Networking documentation explicitly states that all Activity iframe traffic routes through Discord's Cloudflare-Workers-backed proxy (`{clientId}.discordsays.com`) with strict Content Security Policy (CSP), that **WebRTC is not supported**, and that for **WebTransport**, _"While we currently only support websockets, we're working with our upstream providers to enable WebTransport."_ Consequently, **raw `MOQT` over `WebTransport` cannot run inside a Discord Activity iframe today**. Inside Discord Activities, live media must traverse mapped HTTP/LL-HLS (`fetch`) or WebSocket-tunneled media until Discord enables `WebTransport` on its proxy.
 2. **IETF Draft Pinning & Wire Churn**: Between May 12 and November 2, 2026, the IETF `moq` working group published six `draft-ietf-moq-transport` revisions (`-18` through `-23`), each modifying wire encodings or control frames. Cloudflare's `cloudflare/moq-rs` repository pins **`draft-ietf-moq-transport-18`** (`moqt-18` ALPN for raw QUIC and HTTP/3 `WebTransport`, with `draft-07` on a separate branch), requiring exact wire-draft parity between publisher, relay, and browser subscriber.
 
 Outside Discord's Activity sandbox (e.g., standalone web clients, `id` browser tabs, or native `Roc` / `Launchpad` viewers), `moq-rs` + `MoQ` relays provide sub-second fan-out with per-GOP object prioritization and CDN-style subscription deduplication. Inside Discord Activities today, **LL-HLS** (or WebSocket-framed fMP4/CMAF chunks through URL Mappings) remains the only standards-compliant, proxy-compatible transport.
@@ -41,15 +41,15 @@ Cloudflare's `moq-rs` Rust workspace decomposes a `MOQT` live-streaming pipeline
 
 ### Transport State Model: `MOQT` vs. LL-HLS vs. WebSocket Tunnel
 
-| Dimension | `moq-rs` + Cloudflare `MoQ` Relay (`MOQT`) | Cloudflare LL-HLS (`fetch` / HTTP/2-3) | WebSocket-Tunneled fMP4 / WebCodecs |
-| :--- | :--- | :--- | :--- |
-| **Wire Transport** | QUIC streams/datagrams via `WebTransport` (`UDP/443`) | HTTP/2 or HTTP/3 chunked `.m3u8` + CMAF/fMP4 parts | Single TCP/TLS WebSocket (`WSS`) |
-| **Discord Activity Proxy Support (Dec 2026)** | Blocked (`WebTransport` not yet enabled on Discord proxy) | Supported via Developer Portal URL Mappings + `patchUrlMappings` | Supported via URL Mappings (`WebSocket` patched) |
-| **Head-of-Line (HoL) Blocking** | Eliminated across independent GOPs (QUIC stream-per-group) | Mitigated on HTTP/3; TCP HoL present on HTTP/2 fallback | Present (single ordered TCP stream) |
-| **Edge Fan-Out & Deduplication** | Relay caches active objects and deduplicates upstream pulls | Standard CDN edge caching of playlists and partial segments | Requires custom edge worker / Durable Object fan-out |
-| **Typical Glass-to-Glass Latency** | `200–400 ms` (author/industry claim; see Epistemic Boundaries) | `2–6 s` (playlist + partial segment buffering) | `300–800 ms` on clean links; degrades under packet loss |
-| **Firewall / Enterprise Traversal** | Fails closed if `UDP/443` is blocked (no automatic TCP fallback) | Falls back transparently to HTTP/2 over `TCP/443` | Always traverses `TCP/443` |
-| **Wire Stability (Late 2026)** | High churn (`draft-18` in `moq-rs` vs. `draft-23` at IETF) | Mature RFC 8216 / Apple LL-HLS specification | Custom framing; stable under app ownership |
+| Dimension                                     | `moq-rs` + Cloudflare `MoQ` Relay (`MOQT`)                       | Cloudflare LL-HLS (`fetch` / HTTP/2-3)                           | WebSocket-Tunneled fMP4 / WebCodecs                     |
+| :-------------------------------------------- | :--------------------------------------------------------------- | :--------------------------------------------------------------- | :------------------------------------------------------ |
+| **Wire Transport**                            | QUIC streams/datagrams via `WebTransport` (`UDP/443`)            | HTTP/2 or HTTP/3 chunked `.m3u8` + CMAF/fMP4 parts               | Single TCP/TLS WebSocket (`WSS`)                        |
+| **Discord Activity Proxy Support (Dec 2026)** | Blocked (`WebTransport` not yet enabled on Discord proxy)        | Supported via Developer Portal URL Mappings + `patchUrlMappings` | Supported via URL Mappings (`WebSocket` patched)        |
+| **Head-of-Line (HoL) Blocking**               | Eliminated across independent GOPs (QUIC stream-per-group)       | Mitigated on HTTP/3; TCP HoL present on HTTP/2 fallback          | Present (single ordered TCP stream)                     |
+| **Edge Fan-Out & Deduplication**              | Relay caches active objects and deduplicates upstream pulls      | Standard CDN edge caching of playlists and partial segments      | Requires custom edge worker / Durable Object fan-out    |
+| **Typical Glass-to-Glass Latency**            | `200–400 ms` (author/industry claim; see Epistemic Boundaries)   | `2–6 s` (playlist + partial segment buffering)                   | `300–800 ms` on clean links; degrades under packet loss |
+| **Firewall / Enterprise Traversal**           | Fails closed if `UDP/443` is blocked (no automatic TCP fallback) | Falls back transparently to HTTP/2 over `TCP/443`                | Always traverses `TCP/443`                              |
+| **Wire Stability (Late 2026)**                | High churn (`draft-18` in `moq-rs` vs. `draft-23` at IETF)       | Mature RFC 8216 / Apple LL-HLS specification                     | Custom framing; stable under app ownership              |
 
 ### Discord Activity Proxy & CSP Mechanics
 

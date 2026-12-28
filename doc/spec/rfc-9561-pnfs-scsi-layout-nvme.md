@@ -31,12 +31,12 @@ The pNFS SCSI layout identifies block devices via SCSI VPD page `83h`. For NVMe 
 
 Maps SCSI `PERSISTENT RESERVE IN` / `PERSISTENT RESERVE OUT` to NVMe Reservation commands:
 
-| Operation | NVMe Command | Key Fields |
-| :--- | :--- | :--- |
-| Register Key | Reservation Register | `RREGA = 000b` (Register Reservation Key), key in `NRKEY` |
-| Unregister Key | Reservation Register | `RREGA = 001b` (Unregister Reservation Key), key in `CRKEY` |
-| MDS Reservation | Reservation Acquire | `RACQA = 000b` (Acquire), `RTYPE = 4h` (Exclusive Access - Registrants Only) |
-| Fence Client | Reservation Acquire | `RACQA = 001b` (Preempt) or `010b` (Preempt and Abort), `CRKEY` = server key, `PRKEY` = client key, `RTYPE = 4h` |
+| Operation       | NVMe Command         | Key Fields                                                                                                       |
+| :-------------- | :------------------- | :--------------------------------------------------------------------------------------------------------------- |
+| Register Key    | Reservation Register | `RREGA = 000b` (Register Reservation Key), key in `NRKEY`                                                        |
+| Unregister Key  | Reservation Register | `RREGA = 001b` (Unregister Reservation Key), key in `CRKEY`                                                      |
+| MDS Reservation | Reservation Acquire  | `RACQA = 000b` (Acquire), `RTYPE = 4h` (Exclusive Access - Registrants Only)                                     |
+| Fence Client    | Reservation Acquire  | `RACQA = 001b` (Preempt) or `010b` (Preempt and Abort), `CRKEY` = server key, `PRKEY` = client key, `RTYPE = 4h` |
 
 - **Host-Wide Scope**: NVMe reservation keys automatically apply to all controllers sharing a host's NVMe Host Identifier (analogous to SCSI `ALL_TG_PT`, which is always supported in NVMe).
 - **Fencing Detection**: Clients distinguish fencing errors from other I/O failures via the NVMe **Reservation Conflict** status code.

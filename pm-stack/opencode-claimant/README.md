@@ -480,33 +480,33 @@ README is not.
 
 ### Bound-state table
 
-| Bound state (evidence) | Disposition |
-|---|---|
-| Present, recent activity, no terminal marker | Working. No action; never relaunch over it. |
-| Present, idle or terminal outcome recorded | Finished. No action; the worker session records its own terminal state. |
+| Bound state (evidence)                                           | Disposition                                                                                                                               |
+| ---------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| Present, recent activity, no terminal marker                     | Working. No action; never relaunch over it.                                                                                               |
+| Present, idle or terminal outcome recorded                       | Finished. No action; the worker session records its own terminal state.                                                                   |
 | Present, no messages, silent > ACTIVE_WINDOW_MS, attempts remain | Never-prompted (#4758): verify zero messages per-id, DELETE per-id, reclaim the binding atomically; the task is unbound for a later fire. |
-| Present, no recent activity, no terminal marker, has messages | Stuck: named in the fire's `stuck_bound` supervision report. No relaunch, no reclaim. |
-| Absent, terminal state recorded | One relaunch attempt on a later fire (prompt.md step 1). |
-| Absent, no terminal state, attempts remain | Gone-session recovery (#4758): verify absence per-id, reclaim the binding atomically. |
-| Absent, attempts exhausted (either recovery class) | Fail the task terminally with the session id in the execution record. |
-| Session list or per-id read unavailable | Unknown. The claimant launches nothing and reclaims nothing — absence of evidence is never treated as a gone session. |
+| Present, no recent activity, no terminal marker, has messages    | Stuck: named in the fire's `stuck_bound` supervision report. No relaunch, no reclaim.                                                     |
+| Absent, terminal state recorded                                  | One relaunch attempt on a later fire (prompt.md step 1).                                                                                  |
+| Absent, no terminal state, attempts remain                       | Gone-session recovery (#4758): verify absence per-id, reclaim the binding atomically.                                                     |
+| Absent, attempts exhausted (either recovery class)               | Fail the task terminally with the session id in the execution record.                                                                     |
+| Session list or per-id read unavailable                          | Unknown. The claimant launches nothing and reclaims nothing — absence of evidence is never treated as a gone session.                     |
 
 ### Server-call inventory (Phase 4, 2026-11-10)
 
 OpenCode-server calls in `poll.py`, `claimant.py`, `launch_one.py`,
 and every server read/write `prompt.md` steps 1–6 prescribe:
 
-| Call | Where | Disposition |
-|---|---|---|
-| `GET /api/session?limit=N`, N escalating 1000 → 10000 → 100000 | `poll.py` `fetch_sessions()` | Rule 1 mechanism: fail-closed at page-size equality (#4757). Compliant. |
-| `GET /api/session/active` | `poll.py` `fetch_active_ids()` | Id-keyed map; no list to truncate. Unreadable → None → cap counts UNKNOWN, never zero; claimant launches nothing (`summarize_cap`). Compliant. |
-| `GET /api/session/{id}` | `claimant.py` (existence / gone-session verification) | Per-id judging, rule 1. Compliant. |
-| `GET /api/session/{id}/message` | `claimant.py` (zero-message verification) | Per-id; recovery acts only on a verified empty result, and an unavailable/incomplete read is treated as not verified (#4758). Compliant. (README's Recovery Rules above say `/messages`; the implemented path is `/message`.) |
-| `DELETE /api/session/{id}` | `claimant.py` (recovery, created-but-unbindable cleanup) | Per-id only, after the per-id verification above it. Compliant. |
-| `POST /api/session` | `claimant.py`, via `launch_one.py` | Create is verified by per-id read-back incl. `location.directory` before bind (rule 2, #4870). Compliant. |
-| `POST /api/session/{id}/prompt` | `claimant.py` `_send_prompt`, via `launch_one.py` | Per-id write to the just-verified session; a failed POST is a launch failure, not a bind. Compliant. |
-| `GET /api/session` (supervision, cap count) | `prompt.md` steps 1–2 | Prescription routes through `poll.py`'s fail-closed fetch (same row as the first entry); the prompt names the endpoint, the mechanism is poll.py's. Compliant. |
-| `GET` session messages, `DELETE` per-id (recovery) | `prompt.md` step 1 recovery rule | Same calls as the claimant.py rows; prescribed per-id with verify-first ordering. Compliant. |
+| Call                                                           | Where                                                    | Disposition                                                                                                                                                                                                                   |
+| -------------------------------------------------------------- | -------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/session?limit=N`, N escalating 1000 → 10000 → 100000 | `poll.py` `fetch_sessions()`                             | Rule 1 mechanism: fail-closed at page-size equality (#4757). Compliant.                                                                                                                                                       |
+| `GET /api/session/active`                                      | `poll.py` `fetch_active_ids()`                           | Id-keyed map; no list to truncate. Unreadable → None → cap counts UNKNOWN, never zero; claimant launches nothing (`summarize_cap`). Compliant.                                                                                |
+| `GET /api/session/{id}`                                        | `claimant.py` (existence / gone-session verification)    | Per-id judging, rule 1. Compliant.                                                                                                                                                                                            |
+| `GET /api/session/{id}/message`                                | `claimant.py` (zero-message verification)                | Per-id; recovery acts only on a verified empty result, and an unavailable/incomplete read is treated as not verified (#4758). Compliant. (README's Recovery Rules above say `/messages`; the implemented path is `/message`.) |
+| `DELETE /api/session/{id}`                                     | `claimant.py` (recovery, created-but-unbindable cleanup) | Per-id only, after the per-id verification above it. Compliant.                                                                                                                                                               |
+| `POST /api/session`                                            | `claimant.py`, via `launch_one.py`                       | Create is verified by per-id read-back incl. `location.directory` before bind (rule 2, #4870). Compliant.                                                                                                                     |
+| `POST /api/session/{id}/prompt`                                | `claimant.py` `_send_prompt`, via `launch_one.py`        | Per-id write to the just-verified session; a failed POST is a launch failure, not a bind. Compliant.                                                                                                                          |
+| `GET /api/session` (supervision, cap count)                    | `prompt.md` steps 1–2                                    | Prescription routes through `poll.py`'s fail-closed fetch (same row as the first entry); the prompt names the endpoint, the mechanism is poll.py's. Compliant.                                                                |
+| `GET` session messages, `DELETE` per-id (recovery)             | `prompt.md` step 1 recovery rule                         | Same calls as the claimant.py rows; prescribed per-id with verify-first ordering. Compliant.                                                                                                                                  |
 
 `poll.py`'s `REPO_QUEUE_CMD` constant names the repo-queue binary
 path but is not itself a server call (no remaining call site) — it
@@ -525,10 +525,10 @@ fail-closed-at-equality rule as `/api/session`.
 **Disposition: exempt, with reasons, from evidence.**
 
 - Different service, different contract. The #4912 contract governs
-  verdicts about OpenCode *sessions*. The `/list` read renders no
+  verdicts about OpenCode _sessions_. The `/list` read renders no
   session verdict; it enumerates task rows.
 - The failure direction is benign. A truncated `/list` page can
-  only *under*-report candidates and stuck-bound rows — a missed
+  only _under_-report candidates and stuck-bound rows — a missed
   launch or a missed stall report for one fire. It cannot invent a
   candidate, and it cannot make a live session read as gone: every
   launch and recovery decision is re-gated on the fail-closed

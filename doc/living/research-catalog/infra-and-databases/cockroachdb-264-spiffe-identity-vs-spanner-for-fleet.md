@@ -29,15 +29,15 @@ For storing **`Fleet`** and **`Super`** control-plane state (node inventory, clu
 
 ### Side-by-Side Comparison: `CockroachDB 26.4` vs. Google Cloud Spanner
 
-| Dimension | Self-Hosted `CockroachDB 26.4` (Talos / NixOS) | Managed Google Cloud Spanner (`100` PU Regional) |
-| :--- | :--- | :--- |
-| **Consistency & Replication** | Raft consensus + Hybrid Logical Clocks (HLC); serializable SQL | Paxos + **TrueTime** hardware atomic/GPS clocks; external consistency |
-| **Workload Identity** | Native **SPIFFE X.509 SAN -> SQL user** (`security.client_cert.san_required.enabled`), OIDC+PKCE CLI, disable `root` login | **GCP IAM** + OAuth 2.0 / GKE Workload Identity Federation (no native SPIFFE SAN SQL mapping) |
-| **SQL Wire & Driver Ecosystem** | Native PostgreSQL wire protocol (`sqlx`, `tokio-postgres`, `psql`, Cloudflare `Hyperdrive`) | GoogleSQL (native) or PostgreSQL interface (via PGAdapter / Spanner PG dialect) |
-| **Row-Level TTL & Internals** | **Indexed row-level TTL** (scans expired index only), `--use-new-rpc` (Preview), persisted `crdb_contention_activity` | Native Row Deletion Policies (background TTL), fully managed compaction/splitting |
-| **Minimum Cost Floor** | `$0` on existing homelab hardware (subject to CockroachDB license tier terms) | `~$0.09–$0.10/hr` (`~$65–$73/mo`) for `100` PU regional + `~$0.30/GB/mo` storage (`~$720/mo` per full `1000`-PU node) |
-| **Local / CI Dev Experience** | Real single-node `cockroach start-single-node` binary | Open-source local **Spanner Emulator** (free, no HA, slower) |
-| **Day-2 Ops Burden** | Operator owns LTS point-release patching, skip-level upgrades (from `26.4+`), Raft quorum, and disk health | Zero server patching or quorum management; up to `99.999%` SLA on multi-region |
+| Dimension                       | Self-Hosted `CockroachDB 26.4` (Talos / NixOS)                                                                             | Managed Google Cloud Spanner (`100` PU Regional)                                                                      |
+| :------------------------------ | :------------------------------------------------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------- |
+| **Consistency & Replication**   | Raft consensus + Hybrid Logical Clocks (HLC); serializable SQL                                                             | Paxos + **TrueTime** hardware atomic/GPS clocks; external consistency                                                 |
+| **Workload Identity**           | Native **SPIFFE X.509 SAN -> SQL user** (`security.client_cert.san_required.enabled`), OIDC+PKCE CLI, disable `root` login | **GCP IAM** + OAuth 2.0 / GKE Workload Identity Federation (no native SPIFFE SAN SQL mapping)                         |
+| **SQL Wire & Driver Ecosystem** | Native PostgreSQL wire protocol (`sqlx`, `tokio-postgres`, `psql`, Cloudflare `Hyperdrive`)                                | GoogleSQL (native) or PostgreSQL interface (via PGAdapter / Spanner PG dialect)                                       |
+| **Row-Level TTL & Internals**   | **Indexed row-level TTL** (scans expired index only), `--use-new-rpc` (Preview), persisted `crdb_contention_activity`      | Native Row Deletion Policies (background TTL), fully managed compaction/splitting                                     |
+| **Minimum Cost Floor**          | `$0` on existing homelab hardware (subject to CockroachDB license tier terms)                                              | `~$0.09–$0.10/hr` (`~$65–$73/mo`) for `100` PU regional + `~$0.30/GB/mo` storage (`~$720/mo` per full `1000`-PU node) |
+| **Local / CI Dev Experience**   | Real single-node `cockroach start-single-node` binary                                                                      | Open-source local **Spanner Emulator** (free, no HA, slower)                                                          |
+| **Day-2 Ops Burden**            | Operator owns LTS point-release patching, skip-level upgrades (from `26.4+`), Raft quorum, and disk health                 | Zero server patching or quorum management; up to `99.999%` SLA on multi-region                                        |
 
 ### Validating SPIRE -> `CockroachDB 26.4` SAN Mapping on Talos Linux
 
@@ -53,7 +53,7 @@ On a Talos Linux Kubernetes cluster running **SPIRE**, replacing static SQL pass
 ### Failure Modes
 
 - **CockroachDB LTS Point-Release Exposure**: Self-hosting shifts patch urgency onto the operator. As documented in the companion `26.2–26.4` notes, the Dec 16, 2026 LTS maintenance releases (`v25.2.32`, `v25.4.24`, `v26.2.15`) patched multi-column-family `READ COMMITTED`/`REPEATABLE READ` index corruption bugs and `CVE-2026-39821`. Unattended homelab clusters risk silent index drift if point releases are skipped.
-- **CockroachDB Skip-Level Upgrade Boundary**: Annual skip-level upgrades only take effect *starting from* `26.4`; older clusters must still step through `26.2` first.
+- **CockroachDB Skip-Level Upgrade Boundary**: Annual skip-level upgrades only take effect _starting from_ `26.4`; older clusters must still step through `26.2` first.
 - **Spanner Billing Cliff After Free Trial / Credits**: Because Spanner bills continuously per provisioned PU-hour (`100` PU minimum `~$65–$73/mo` regional; `1` node = `1000` PU `~$720/mo`), forgetting to tear down a test instance after the 90-day trial or exhausting GCP credits creates an immediate recurring bill—whereas a local `CockroachDB` or `Postgres` homelab cluster costs `$0` when idle.
 - **Clock Skew vs. TrueTime**: CockroachDB relies on NTP/Chrony + HLC (pausing reads under clock uncertainty or aborting nodes if skew exceeds `--max-offset`, typically `500 ms`), whereas Spanner's hardware TrueTime eliminates node-level clock-drift outages at the cost of strict GCP lock-in.
 

@@ -38,11 +38,11 @@ Running **ComfyUI** (`Comfy-Org/ComfyUI`) as a headless, reproducible GPU worker
 
 ### Model Weight Caching: `LINSTOR`/`NFS` vs. Kubernetes `1.36` OCI `VolumeSource`
 
-| Storage Mechanism | Best Artifact Class | Strengths | Failure Modes & Limits |
-| :--- | :--- | :--- | :--- |
-| **Read-Only `NFS` (backed by ZFS/NVMe on Threadripper)** | `10–60 GB` base checkpoints, Flux/video weights | Single copy on LAN; `ReadOnlyMany` across all GPU pods; instant model swap without image rebuilds | LAN bandwidth bottleneck during cold weight loads if `< 10 GbE` (cache hot weights in host RAM/NVMe) |
-| **`LINSTOR` / Blockstor PVC (`ReadWriteOnce` or shared-LUN)** | Per-node NVMe scratch cache & output staging | Native local NVMe throughput for rapid safetensors `mmap` loading | `RWO` blocks multi-pod sharing on different nodes unless paired with a node-local sync DaemonSet |
-| **Kubernetes `1.36` OCI `VolumeSource` (GA)** | Immutable LoRAs, VAEs, ControlNets, Subgraph packs (`<= 4 GB`) | Content-addressed SHA-256 digest pinning; zero custom CSI driver; cached locally by containerd | Unwieldy for `20–50 GB` monolithic checkpoints (registry push/pull latency and node disk bloat) |
+| Storage Mechanism                                             | Best Artifact Class                                            | Strengths                                                                                         | Failure Modes & Limits                                                                               |
+| :------------------------------------------------------------ | :------------------------------------------------------------- | :------------------------------------------------------------------------------------------------ | :--------------------------------------------------------------------------------------------------- |
+| **Read-Only `NFS` (backed by ZFS/NVMe on Threadripper)**      | `10–60 GB` base checkpoints, Flux/video weights                | Single copy on LAN; `ReadOnlyMany` across all GPU pods; instant model swap without image rebuilds | LAN bandwidth bottleneck during cold weight loads if `< 10 GbE` (cache hot weights in host RAM/NVMe) |
+| **`LINSTOR` / Blockstor PVC (`ReadWriteOnce` or shared-LUN)** | Per-node NVMe scratch cache & output staging                   | Native local NVMe throughput for rapid safetensors `mmap` loading                                 | `RWO` blocks multi-pod sharing on different nodes unless paired with a node-local sync DaemonSet     |
+| **Kubernetes `1.36` OCI `VolumeSource` (GA)**                 | Immutable LoRAs, VAEs, ControlNets, Subgraph packs (`<= 4 GB`) | Content-addressed SHA-256 digest pinning; zero custom CSI driver; cached locally by containerd    | Unwieldy for `20–50 GB` monolithic checkpoints (registry push/pull latency and node disk bloat)      |
 
 ### Subgraph Blueprint Versioning in Git
 

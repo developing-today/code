@@ -52,15 +52,15 @@ Blockstor models storage state as seven first-class Kubernetes CRDs with `kubebu
 
 ### Control-Plane Comparison: Blockstor vs. Upstream LINBIT LINSTOR
 
-| Dimension | Cozystack Blockstor (Go) | Upstream LINBIT LINSTOR (Java) |
-| :--- | :--- | :--- |
-| **Control-Plane Runtime** | Go (`controller-runtime`, 3 GHCR images) | JVM (`linstor-controller` + `linstor-satellite`) |
-| **Metadata Store** | Native Kubernetes CRDs / cluster `etcd` | Separate SQL (PostgreSQL/H2) or Kubernetes CRD backend via LINSTOR DB layer |
-| **Controller-to-Node Sync** | Declarative CRD watch (`Spec.NodeName`-filtered) + Status SSA | Stateful TCP/TLS RPCs from controller to satellites |
-| **LINSTOR Client Compat** | REST-compatible (`linstor` CLI, `linstor-csi`, `piraeus-operator`, `ha-controller`, `golinstor`) | Canonical reference implementation |
-| **Storage & Virtualization** | LVM, ZFS, `DRBD -> LUKS -> STORAGE`, DRBD-free 1-replica, shared-LUN (`thick LVM` + `thin qcow2-on-LVM`), `VDUSE` (`qemu-storage-daemon`) | LVM, ZFS, DRBD 9, LUKS, NVMe-oF, Spdk, broad enterprise feature matrix |
-| **Non-Kubernetes Hosts (e.g., XCP-ng)** | Not supported (requires Kubernetes API server + CRDs) | Supported (standalone Linux / XCP-ng XOSTOR) |
-| **Maturity & Primary Risk** | New (Aug 2026); authors name DRBD kernel layer & split-brain handling as main remaining risk | Battle-tested multi-year production DRBD 9 control plane |
+| Dimension                               | Cozystack Blockstor (Go)                                                                                                                  | Upstream LINBIT LINSTOR (Java)                                              |
+| :-------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------- | :-------------------------------------------------------------------------- |
+| **Control-Plane Runtime**               | Go (`controller-runtime`, 3 GHCR images)                                                                                                  | JVM (`linstor-controller` + `linstor-satellite`)                            |
+| **Metadata Store**                      | Native Kubernetes CRDs / cluster `etcd`                                                                                                   | Separate SQL (PostgreSQL/H2) or Kubernetes CRD backend via LINSTOR DB layer |
+| **Controller-to-Node Sync**             | Declarative CRD watch (`Spec.NodeName`-filtered) + Status SSA                                                                             | Stateful TCP/TLS RPCs from controller to satellites                         |
+| **LINSTOR Client Compat**               | REST-compatible (`linstor` CLI, `linstor-csi`, `piraeus-operator`, `ha-controller`, `golinstor`)                                          | Canonical reference implementation                                          |
+| **Storage & Virtualization**            | LVM, ZFS, `DRBD -> LUKS -> STORAGE`, DRBD-free 1-replica, shared-LUN (`thick LVM` + `thin qcow2-on-LVM`), `VDUSE` (`qemu-storage-daemon`) | LVM, ZFS, DRBD 9, LUKS, NVMe-oF, Spdk, broad enterprise feature matrix      |
+| **Non-Kubernetes Hosts (e.g., XCP-ng)** | Not supported (requires Kubernetes API server + CRDs)                                                                                     | Supported (standalone Linux / XCP-ng XOSTOR)                                |
+| **Maturity & Primary Risk**             | New (Aug 2026); authors name DRBD kernel layer & split-brain handling as main remaining risk                                              | Battle-tested multi-year production DRBD 9 control plane                    |
 
 ## History, Evolution & Test Verification Scope
 

@@ -2,24 +2,25 @@
 
 ## Document Metadata
 
-| Field | Value |
-| --- | --- |
-| RFC | RFC 9547 |
-| Title | Report from the IAB Workshop on Environmental Impact of Internet Applications and Systems, 2022 |
-| Published | February 2024 |
-| Category | Informational |
-| Stream | Internet Architecture Board (IAB) |
-| Authors | J. Arkko, C. S. Perkins, S. Krishnan |
-| DOI | 10.17487/RFC9547 |
-| Canonical URL | https://www.rfc-editor.org/info/rfc9547/ |
-| Updates / Obsoletes | None |
-| Tracking | Refs #21513, Refs #18437, Refs #20785 |
+| Field               | Value                                                                                           |
+| ------------------- | ----------------------------------------------------------------------------------------------- |
+| RFC                 | RFC 9547                                                                                        |
+| Title               | Report from the IAB Workshop on Environmental Impact of Internet Applications and Systems, 2022 |
+| Published           | February 2024                                                                                   |
+| Category            | Informational                                                                                   |
+| Stream              | Internet Architecture Board (IAB)                                                               |
+| Authors             | J. Arkko, C. S. Perkins, S. Krishnan                                                            |
+| DOI                 | 10.17487/RFC9547                                                                                |
+| Canonical URL       | https://www.rfc-editor.org/info/rfc9547/                                                        |
+| Updates / Obsoletes | None                                                                                            |
+| Tracking            | Refs #21513, Refs #18437, Refs #20785                                                           |
 
 ## 1. Scope and Consensus Status
 
 RFC 9547 records the discussions, findings, and follow-up actions from the IAB online workshop held in December 2022 across four half-day sessions. The workshop reviewed 26 accepted position papers with 73 participants and was co-chaired by program committee chairs Jari Arkko and Lars Eggert.
 
 Key consensus boundary:
+
 - Views documented in RFC 9547 represent workshop participant perspectives rather than formal IAB consensus or Internet Standards Track mandates.
 - The specification serves as an architectural baseline for follow-on work across IETF working groups, IRTF research groups, and the IAB `e-impact` program.
 
@@ -87,6 +88,7 @@ RFC 9547 defines no IANA actions and registers no protocol parameters.
 ## 6. Verification and Conformance Notes
 
 Because RFC 9547 is an Informational IAB workshop report without BCP 14 normative requirements, conformance is evaluated via architectural alignment:
+
 - Confirm telemetry exports distinguish energy consumption from carbon intensity and preserve explicit units (`Mbps` vs `MBps`, `W`, `gCO2eq/kWh`).
 - Confirm carbon-aware routing or scheduling policies authenticate telemetry inputs and enforce DoS/flap dampening bounds.
 - Confirm binary wire encodings (e.g., CBOR RFC 8949, HTTP/2 RFC 9113) are preferred where serialization cost is material.

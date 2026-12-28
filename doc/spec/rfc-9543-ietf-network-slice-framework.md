@@ -27,11 +27,11 @@ Use cases include 5G transport slicing (eMBB, URLLC, mMTC between RAN and CN), w
 
 ### 2.2 Connectivity Constructs (Section 4.2.1)
 
-| Construct | Endpoints | SLO/SLE Scope & Notes |
-| --- | --- | --- |
-| **P2P** | 1 sending SDP -> 1 receiving SDP | Private wire / tunnel semantics; bidirectional unicast uses two P2P constructs (optionally paired with a fate-sharing SLE). |
-| **P2MP** | 1 sending SDP -> N receiving SDPs | Multicast/broadcast distribution; one SLO/SLE set at the sender applies to all receivers. |
-| **A2A** | Any SDP -> any SDP(s) in construct | Implies provider-side routing (e.g., L3VPN or hub-and-spoke); SLOs/SLEs apply per sending SDP without sender-receiver linkage. |
+| Construct | Endpoints                          | SLO/SLE Scope & Notes                                                                                                          |
+| --------- | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| **P2P**   | 1 sending SDP -> 1 receiving SDP   | Private wire / tunnel semantics; bidirectional unicast uses two P2P constructs (optionally paired with a fate-sharing SLE).    |
+| **P2MP**  | 1 sending SDP -> N receiving SDPs  | Multicast/broadcast distribution; one SLO/SLE set at the sender applies to all receivers.                                      |
+| **A2A**   | Any SDP -> any SDP(s) in construct | Implies provider-side routing (e.g., L3VPN or hub-and-spoke); SLOs/SLEs apply per sending SDP without sender-receiver linkage. |
 
 Multipoint-to-Point (MP2P) is modeled via multiple P2P constructs; Multipoint-to-Multipoint (MP2MP) via P2MP constructs, A2A, or hub-and-spoke with an ancillary CE hub.
 

@@ -6,6 +6,7 @@
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`)
 
 > **Status update (2026-12-27 at `3a143261a7`)**: Re-audited against `main` since the `5f5ee18475` snapshot:
+>
 > - **`BP-01` & `BP-02` remediated**: `pkgs/id/book/plans/launchpad-platform.md:15` now references `pkgs/id-explorer/scripts/launchpad-publish.mjs`, and `pkgs/id/book/plans/index.md` no longer contains the stale `pkgs/id/crates/id-preservation` path.
 > - **Scope & line shifts**: `pkgs/id/book/` now contains **145** `.md` files (up from 143), and `pub enum Command` in `pkgs/id/crates/id-cli/src/cli/mod.rs` is now at line **828** (shifted from line 802).
 

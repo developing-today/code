@@ -15,11 +15,11 @@ RFC 9942 defines **COSE Receipts** -- `COSE_Sign1` (RFC 9052 / STD 96) signed pr
 
 ## 2. New COSE Header Parameters (Section 2 & Section 8.1)
 
-| Name | Label | CBOR Value Type | Value Registry | Description |
-| --- | --- | --- | --- | --- |
-| `receipts` | `394` | `array` | -- | Priority-ordered sequence of CBOR-encoded Receipts (`[+ bstr .cbor Receipt]`) |
-| `vds` | `395` | `int` | COSE Verifiable Data Structure Algorithms | Algorithm identifier for the VDS producing VDPs (carried in protected header) |
-| `vdp` | `396` | `map` | COSE Verifiable Data Structure Proofs | Map of VDPs keyed by Proof Type label (carried in unprotected header) |
+| Name       | Label | CBOR Value Type | Value Registry                            | Description                                                                   |
+| ---------- | ----- | --------------- | ----------------------------------------- | ----------------------------------------------------------------------------- |
+| `receipts` | `394` | `array`         | --                                        | Priority-ordered sequence of CBOR-encoded Receipts (`[+ bstr .cbor Receipt]`) |
+| `vds`      | `395` | `int`           | COSE Verifiable Data Structure Algorithms | Algorithm identifier for the VDS producing VDPs (carried in protected header) |
+| `vdp`      | `396` | `map`           | COSE Verifiable Data Structure Proofs     | Map of VDPs keyed by Proof Type label (carried in unprotected header)         |
 
 - Receipts MUST be CBOR-tagged as `COSE_Sign1` (`#6.18`).
 - When `receipts` (394) is present, verifiers MUST confirm that the associated `vds` and `vdp` identifiers match registered entries.
