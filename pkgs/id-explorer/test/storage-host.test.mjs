@@ -21,10 +21,11 @@ const fileOf = size => {
   return { file, bytes, object: descriptor(file) };
 };
 
-async function fixture(t) {
+async function fixture(t, retentionMs) {
   const db = catalogDb();
   t.after(() => db.close());
-  const at = Date.now(), now = () => at;
+  let at = Date.now();
+  const now = () => at, advance = ms => { at += ms; };
   t.mock.method(Date, "now", now);
   const [a, b, admin] = await Promise.all([signer(), signer(), signer()]);
   const authority = new NamespaceAuthority(db);
@@ -60,7 +61,7 @@ async function fixture(t) {
     return meters.get(key);
   }
   const open = () => storageHost(db, {
-    authority, actor, operator: () => admin.id, now,
+    authority, actor, operator: () => admin.id, now, retentionMs,
     access: (session, account) => session === admin ? "operator" : actor(session) === account ? "publisher" : null,
     authorize: (session, scope) => !state.withdrawn && (scope.action !== "serve" || state.readable),
     classification: () => state.tier, ceiling: () => "private",
@@ -77,7 +78,7 @@ async function fixture(t) {
     return host.allowances.configure({ record, signature: await sign(admin.key, "storage-allowance", record) });
   }
   await configure(null, limits);
-  return { host, db, state, first, second, user, next, a, b, admin, meter, open, configure, move };
+  return { host, db, state, first, second, user, next, a, b, admin, meter, open, configure, move, advance };
 }
 
 test("#32543 authenticated flat storage and pin/replica requests share the publisher's signed allowance", async t => {
@@ -161,6 +162,57 @@ test("#32543 interrupted and revoked sends charge real wire bytes and never retu
   state.withdrawn = true;
   await assert.rejects(host.serve(b, first, item.object), { code: "storage-unavailable" });
   assert.throws(() => host.request(a, first, item.object, "pin"), { code: "storage-unavailable" });
+});
+
+test("#32543 an expired flat send cannot spend the allowance reserved by a second namespace", async t => {
+  const { host, first, second, user, a, b, state, configure, advance } = await fixture(t, 10);
+  const item = fileOf(180000);
+  await configure(user, { ...limits, egressBytes: state.wire });
+  host.store(a, first, item);
+  host.store(a, second, item);
+  // The first request has reserved the account budget but has not yet
+  // resumed from negotiation. The next request can use it only at expiry.
+  const pending = host.serve(b, first, item.object);
+  advance(9);
+  const early = host.serve(b, second, item.object);
+  advance(1);
+  const replacement = host.serve(b, second, item.object);
+  const [old, blocked, fresh] = await Promise.allSettled([pending, early, replacement]);
+  assert.equal(old.status, "rejected");
+  assert.equal(blocked.status, "rejected");
+  assert.equal(blocked.reason.code, "storage-denied");
+  assert.equal(fresh.status, "fulfilled");
+  assert.deepEqual(fresh.value.bytes, item.bytes);
+  assert.equal(fresh.value.decision.actualBytes, state.bytes);
+  assert.equal(host.allowances.namespace(a, first).usage.egressBytes, 0);
+  assert.equal(host.allowances.namespace(a, second).usage.egressBytes, state.bytes);
+  assert.equal(host.allowances.account(a, user).usage.egressBytes, state.bytes);
+});
+
+test("#32543 a flat response expiring between frames charges only the bytes already sent", async t => {
+  const { host, first, user, a, b, state, meter, advance } = await fixture(t, 10);
+  const item = fileOf(180000);
+  host.store(a, first, item);
+  // Interrupt first between the two header frames, then during the body.
+  // No later header, payload or failure marker may use the expired grant.
+  for (const threshold of [0, 4096]) {
+    state.bytes = 0;
+    let prefix;
+    state.onBytes = () => {
+      if (state.bytes <= threshold) return;
+      state.onBytes = null;
+      prefix = state.bytes;
+      advance(10);
+    };
+    await assert.rejects(host.serve(b, first, item.object));
+    assert.ok(prefix > threshold && prefix < item.file.size);
+    assert.equal(state.bytes, prefix);
+    assert.equal(host.allowances.account(a, user).usage.egressBytes, prefix);
+    const log = meter(first, user).report({ decisions: true });
+    assert.equal(log.decisions.at(-1).completed, false);
+    assert.equal(log.decisions.at(-1).actualBytes, prefix);
+    assert.equal(log.series.storage.at(-1).egressBytes, prefix);
+  }
 });
 
 test("#32543 a signed namespace transfer changes new charges and preserves previous holding attribution", async t => {
