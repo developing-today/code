@@ -182,7 +182,7 @@ export function mountAccountReview(root, { app, host, signal }) {
   function receiptHost(item) {
     const receipts = host.transactions?.receipts;
     if (wallet && item.destination === "transaction" && item.outcome === "settled" &&
-        receipts?.unit === item.unit) return receipts;
+        typeof item.tx_id === "string" && receipts?.unit === item.unit) return receipts;
   }
   async function review(item, receipts) {
     clearDetail();

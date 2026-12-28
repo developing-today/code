@@ -152,6 +152,9 @@ export function mountReceiptInbox(region, {
     nested = mountPhaseReview(box, { signer, nextIntent, principal: account, account, unit, tx_id, authority,
       current: live, signal: lifetime.signal, async load() {
         check(live());
+        // Recheck private access and queue residence even if the phase
+        // loader can still read a published recording after withdrawal.
+        if (selected) check((await locate()).item?.digest === digest);
         const data = await load();
         check(live() && data.verification.digest === digest);
         return data;

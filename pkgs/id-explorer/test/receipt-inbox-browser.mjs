@@ -68,7 +68,7 @@ test("#32538 a wallet checks published recordings, escalates, signs late and con
     if (method === "escalate") {
       assert.equal(value.account, account);
       assert.equal(value.target, "both");
-      assert.equal(value.digest, original.digest);
+      assert.equal(value.digest, (await currency.verify(tx_id)).digest);
       calls.push("escalate");
       return sign(buyer.key, "escalate", value);
     }
@@ -141,17 +141,21 @@ test("#32538 a wallet checks published recordings, escalates, signs late and con
   await wait("Recording verified.");
   await wait("Result matches the signed intent.");
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-  assert.deepEqual(reads, [["locate", second], ["verify", second]]);
+  assert.deepEqual(reads, [["locate", second], ["verify", second], ["locate", second]]);
   assert.deepEqual(calls, []);
+  state.blocked.add(second);
+  await tap("Sign receipt");
+  await wait("Review unavailable. Refresh to check this wallet again.");
+  assert.deepEqual(calls, []);
+  state.blocked.delete(second);
   await tap("Refresh");
   await wait("Transaction failed");
   assert.equal(await button("Sign receipt").count(), 0);
   state.blocked.add(second);
   await review(second);
   await page.getByText(/Could not confirm this action/).waitFor();
-  assert.equal(reads.length, 2);
-  state.blocked.clear();
-  state.blocked.add(f.issue);
+  assert.equal(reads.length, 4);
+  state.blocked.delete(second);
   await mount();
   assert.equal(await button("Review receipt").count(), 2);
   await wait("Deadline passed. Still awaiting your response.");
@@ -186,11 +190,18 @@ test("#32538 a wallet checks published recordings, escalates, signs late and con
   await wait("Result matches the signed intent.");
   await page.evaluate(() => window.switchWallet());
   await tap("Sign receipt");
-  await page.locator("main").filter({ has: page.locator(".account-review") }).waitFor({ state: "detached" });
+  await page.locator(".account-review").waitFor({ state: "detached" });
   assert.deepEqual(calls, ["escalate", "after"]);
   await mount("id");
   await review(second);
   await wait("Result matches the signed intent.");
+  await tap(escalate);
+  await wait("Escalated to world owners and site admins. Refresh to check the queue.");
+  assert.deepEqual(reads.slice(-2), [["locate", second], ["escalate", second]]);
+  assert.equal((await currency.pendingReceipt(account, second)).item.escalations.length, 1);
+  await tap("Refresh receipt");
+  await wait("Result matches the signed intent.");
+  assert.equal(await button(escalate).count(), 0);
   await tap("Contest this receipt");
   await tap("Sign contestation");
   await wait("Select a reason before signing.");
@@ -202,7 +213,7 @@ test("#32538 a wallet checks published recordings, escalates, signs late and con
   await mount();
   await wait("No pending receipts on this page.");
   assert.equal((await currency.verify(second)).contests.length, 1);
-  assert.deepEqual(calls, ["escalate", "after", "contest"]);
+  assert.deepEqual(calls, ["escalate", "after", "escalate", "contest"]);
   assert.equal((await currency.queue(f.seller.id)).items.length, 2);
   state.wallet = f.seller.id;
   await tap("Refresh receipts");
