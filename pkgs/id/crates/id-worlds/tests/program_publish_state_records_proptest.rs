@@ -47,8 +47,10 @@ proptest! {
         let segments: Vec<&str> = suffix.split('/').collect();
         prop_assert_eq!(segments.len(), 4);
         prop_assert_eq!(segments[0], author.as_str());
-        prop_assert_eq!(segments[1], name.replace('%', "%25").replace('/', "%2F").as_str());
-        prop_assert_eq!(segments[2], version.to_string().as_str());
+        let expected_name = name.replace('%', "%25").replace('/', "%2F");
+        prop_assert_eq!(segments[1], expected_name.as_str());
+        let expected_version = version.to_string();
+        prop_assert_eq!(segments[2], expected_version.as_str());
         prop_assert_eq!(segments[3], content_hash.as_str());
     }
 
@@ -97,8 +99,8 @@ proptest! {
 
         // 3. Tampering with the carried BundleRecord signature fails parse_fact verification.
         let mut tampered_record = bundle.record();
-        let repl = if tampered_record.signature.starts_with('0') { "1" } else { "0" };
-        tampered_record.signature.replace_range(0..1, repl);
+        let repl = if tampered_record.bundle_signature.starts_with('0') { "1" } else { "0" };
+        tampered_record.bundle_signature.replace_range(0..1, repl);
         let tampered_fact = ProgramPublishFact {
             program: bundle.identity(),
             state: ProgramPublishState::Published,
