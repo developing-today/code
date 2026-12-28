@@ -51,6 +51,8 @@ test("portable inputs retain the seed, participant, whole commands and every aut
   assert.deepEqual(intervals("switchback"), Array.from({length:16}, (_, n) => 300 - 2*n));
   assert.deepEqual(intervals("dockyard-dash"), [...Array(5).fill(600), ...Array(7).fill(480), ...Array(4).fill(360)]);
   assert.deepEqual(intervals("space-invaders"), Array(5).fill(500));
+  const drift = gameDemo("asteroids").actions.filter(a => a.op === "tick");
+  assert.equal(drift[6].now, 7 * 33, "clock stays monotone across the steering break");
   assert.equal(gameDemo("light-trails").actions[1].text, "start");
   const edited = gameDemo("hex-tactics");
   edited.actions[0].text = "other";
