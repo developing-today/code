@@ -139,7 +139,7 @@ proptest! {
             .lag
             .as_ref()
             .ok_or_else(|| TestCaseError::fail("expected lag to be populated"))?;
-        prop_assert_eq!(lag.entries_behind, extra_entries);
+        prop_assert_eq!(lag.lag_entries, extra_entries);
 
         let removed = RemovedReplica {
             name,
@@ -172,17 +172,20 @@ proptest! {
             .map_err(|e| TestCaseError::fail(format!("list failed: {e}")))?;
         prop_assert!(listed.is_empty());
 
-        prop_assert!(matches!(
-            registry.get(&name),
-            Err(ReplicaError::NotFound { .. })
-        ));
-        prop_assert!(matches!(
-            registry.status(&name),
-            Err(ReplicaError::NotFound { .. })
-        ));
-        prop_assert!(matches!(
-            registry.promote(&name),
-            Err(ReplicaError::PromotionForbidden { .. })
-        ));
+        prop_assert!(
+            matches!(registry.get(&name), Err(ReplicaError::NotFound { .. })),
+            "expected NotFound from get"
+        );
+        prop_assert!(
+            matches!(registry.status(&name), Err(ReplicaError::NotFound { .. })),
+            "expected NotFound from status"
+        );
+        prop_assert!(
+            matches!(
+                registry.promote(&name),
+                Err(ReplicaError::PromotionForbidden { .. })
+            ),
+            "expected PromotionForbidden from promote"
+        );
     }
 }

@@ -135,13 +135,16 @@ proptest! {
         let swap_outcome = reg.tick_boundary(&user, &func, |_| RestoreOutcome::Failed {
             message: "corrupt blob".to_owned(),
         });
-        prop_assert!(matches!(
-            swap_outcome,
-            BoundaryOutcome::Rejected {
-                version: 3,
-                reason: RejectionReason::RestoreFailed { .. },
-            }
-        ));
+        prop_assert!(
+            matches!(
+                swap_outcome,
+                BoundaryOutcome::Rejected {
+                    version: 3,
+                    reason: RejectionReason::RestoreFailed { .. },
+                }
+            ),
+            "expected Rejected v3 RestoreFailed"
+        );
         prop_assert_eq!(reg.resolve(&user, &func).map(|v| v.version), Some(2));
         prop_assert!(reg.pending(&user, &func).is_none());
     }
@@ -171,10 +174,13 @@ proptest! {
         );
         prop_assert!(reg.pending(&user, &func).is_none());
         prop_assert_eq!(reg.expectations(&user, &func).len(), 2);
-        prop_assert!(reg.rejections(&user, &func).iter().any(|r| matches!(
-            r.reason,
-            RejectionReason::StaleExpectation { expectation: 2, .. }
-        )));
+        prop_assert!(
+            reg.rejections(&user, &func).iter().any(|r| matches!(
+                r.reason,
+                RejectionReason::StaleExpectation { expectation: 2, .. }
+            )),
+            "expected a StaleExpectation rejection with expectation 2"
+        );
     }
 
     #[test]
