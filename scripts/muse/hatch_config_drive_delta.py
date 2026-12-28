@@ -34,6 +34,7 @@ def restic(repo, env, command, *args, parse=True):
     result = subprocess.run(
         ["restic", "--no-cache", *opts, "--repo", repo, command, *args],
         env=env,
+        stdin=subprocess.DEVNULL,
         capture_output=True,
         timeout=600 if command == "copy" else 60,
         check=False,
@@ -135,7 +136,8 @@ def checked_copy(args):
             x["id"],
         }:
             raise Refusal("copied snapshot has unexpected original lineage")
-        tree = restic(TARGET, env, "cat", "tree", x["tree"])
+        # "cat tree" takes a snapshot selector, not a tree object hash.
+        tree = restic(TARGET, env, "cat", "blob", x["tree"])
         if not isinstance(tree.get("nodes"), list) or not tree["nodes"]:
             raise Refusal("Drive tree readback is empty or invalid")
     print("HATCH_CONFIG_DRIVE_DELTA_VERIFIED")

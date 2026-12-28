@@ -68,7 +68,7 @@ class DeltaTest(unittest.TestCase):
             self.assertEqual(argv, ("--from-repo", delta.SOURCE, self.sid))
             self.drive.append({**self.snapshot, "id": "e" * 64, "original": self.sid})
             return None
-        if verb == "cat" and argv[0] == "tree":
+        if verb == "cat" and argv == ("blob", self.snapshot["tree"]):
             return {"nodes": [{}]}
         raise AssertionError((repo, verb, argv))
 
