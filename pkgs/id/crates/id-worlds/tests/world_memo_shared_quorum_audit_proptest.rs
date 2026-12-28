@@ -92,7 +92,7 @@ proptest! {
                 &key_hex,
                 &dup_offer
             ),
-            SharedAdmission::Reconstruct(ReconstructReason::NoTrustedReceipt)
+            SharedAdmission::Reconstruct(ReconstructReason::NoQuorum)
         );
 
         // One trusted + one untrusted builder never satisfy k = 2.
@@ -109,7 +109,7 @@ proptest! {
                 &key_hex,
                 &mixed_untrusted
             ),
-            SharedAdmission::Reconstruct(ReconstructReason::NoTrustedReceipt)
+            SharedAdmission::Reconstruct(ReconstructReason::NoQuorum)
         );
 
         // Two distinct trusted builders satisfy k = 2 and return both keys.
