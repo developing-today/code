@@ -1,5 +1,6 @@
 // Private host surface. Give it the authenticated wallet's launch policy
 // and a session lifetime. Neither the view nor the policy enters the worker.
+import { paymentLabel } from "./currency-scope.mjs";
 import { showRideConditions } from "./condition-view.mjs";
 
 const mounted = new WeakMap();
@@ -23,6 +24,7 @@ export function showLaunchGrants(region, policy, signal, settings, grantSignal =
     add(parent, "time", instant.toLocaleString()).dateTime = instant.toISOString();
   }
   function scope(list, key) {
+    if (paymentLabel(key)) return add(list, "li", paymentLabel(key));
     if (key === "time.tick") return add(list, "li", "Receive clock ticks");
     const item = add(list, "li", "Read public graph object ");
     const code = add(item, "code");
