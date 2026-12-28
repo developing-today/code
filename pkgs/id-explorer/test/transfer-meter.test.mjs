@@ -1,15 +1,19 @@
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { once } from "node:events";
 import { createRequire } from "node:module";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
+import { loadBatch, serveBatch } from "../graph/batch.mjs";
+import { deliverTransfer } from "../graph/transfer-delivery.mjs";
 import { assembleBundle } from "../graph/bundle.mjs";
 import { resolveTransferPolicy } from "../graph/transfer-policy.mjs";
 import { decideTransfer, replayTransfer } from "../graph/transfer-strategy.mjs";
 import { descriptor, digest } from "../graph/pack.mjs";
 
 const require = createRequire(import.meta.url);
-const { Miniflare, convertV4MiniflareOptions } = createRequire(require.resolve("wrangler"))("miniflare");
+const { Miniflare, convertV4MiniflareOptions, Response: EdgeResponse } = createRequire(require.resolve("wrangler"))("miniflare");
 const scope = "a".repeat(64), bundle = "b".repeat(64);
 const policy = "c".repeat(64);
 const inputs = { sizes: [3, 20], ratios: [1, 0.5], bandwidth: 10, latencyMs: 4, parallel: 2,
@@ -19,7 +23,7 @@ const decision = { policy, inputs, strategy: "reusable", estimatedBytes: 15, act
 
 // Only the fixture supplies a clock and permissions over HTTP. No production
 // listener or route is installed. Recreate the reader on every invocation.
-async function fixture(t) {
+async function fixture(t, publicId = bundle) {
   const { outputFiles } = await build({
     stdin: { resolveDir: fileURLToPath(new URL("../", import.meta.url)), contents: `
       import { transferMeter } from "./src/transfer-meter.mjs";
@@ -54,7 +58,7 @@ async function fixture(t) {
             const options = {
               storage: this.storage, scope, now: clock, capacity, retentionMs,
               allowed: (role, partition) => partition === "${scope}" && permissions.includes(role),
-              publicBundle: id => visible && id === "${bundle}",
+              publicBundle: id => visible && id === "${publicId}",
             };
             const meter = durable ? await durableTransferMeter(this.ctx, options) : transferMeter(options);
             if (action === "prune") return Response.json(meter.prune());
@@ -128,7 +132,7 @@ async function fixture(t) {
   }] };
   const mf = new Miniflare(convertV4MiniflareOptions ? convertV4MiniflareOptions(options) : options);
   t.after(() => mf.dispose());
-  return async (action, value, overrides = {}) => {
+  const call = async (action, value, overrides = {}) => {
     const body = { scope, now: 5000, visible: true, permissions: ["write", "aggregate", "decisions"],
       action, value, ...overrides };
     const response = await mf.dispatchFetch("https://meter.test/", { method: "POST", body: JSON.stringify(body) });
@@ -136,6 +140,8 @@ async function fixture(t) {
     assert.equal(response.status, 200);
     return response.json();
   };
+  call.edge = async () => (await mf.getCaches()).default;
+  return call;
 }
 
 test("SQLite retains all seven observed series with redacted, separately authorized decisions", async t => {
@@ -304,4 +310,92 @@ test("workerd stores real Bloom trials with the transfer decision and no invento
   assert.equal(after.n, 1);
   assert.equal(after.decisions, undefined);
   assert.deepEqual(after.series.bloom, report.series.bloom);
+});
+
+test("oracle: workerd edge lookups override both wrong predictions and persist only verified public counts", async t => {
+  const keys = await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]);
+  const identity = { actor: "fixture", role: "server" };
+  const authorize = () => "public", policy = resolveTransferPolicy();
+  const items = [1, 2, 3].map(index => {
+    const bytes = new Uint8Array(8192).fill(index);
+    const file = { kind: "file", format: "bytes", label: "private-note-" + index,
+      hash: digest(bytes), size: bytes.length, sources: [] };
+    return { bytes, file, object: descriptor(file), ratio: 1, compressed: true };
+  });
+  const signed = await assembleBundle({ items, authorize, signer: { ...identity, issued: 1, key: keys.privateKey } });
+  const id = signed.hash.slice(-64);
+  const call = await fixture(t, id), cache = await call.edge();
+  const key = "https://meter.test/private-fixture/" + id;
+  let reads = 0;
+  for (const edgeHot of [true, false]) {
+    const store = new Map();
+    const candidate = { ...signed, trust: { ...identity, key: keys.publicKey },
+      edge: { cache, key }, edgeHot, edgeBandwidth: 99999, load(hash) {
+        reads++;
+        assert.equal(hash, signed.hash);
+        return signed.bytes;
+      } };
+    const result = await deliverTransfer({ items, candidate, authorize, store, policy, expectedVersion: policy.version,
+      inputs: { load: 0.3, parallel: 4, overheadMs: 1, bandwidth: 30000, latencyMs: 20,
+        assemblyMs: 100, bundleRatio: 0.5 }, publicBundle: digest => digest === id,
+      meter: { observe: row => call("write", row, { durable: true }) } });
+    assert.ok(result.observed);
+    assert.equal(result.decision.strategy, "reusable");
+    assert.equal(result.decision.actualBytes, signed.bytes.length);
+    assert.equal(reads, 1);
+    for (const item of items) assert.deepEqual(store.get(item.file.hash), item.bytes);
+    // This isolated test owns admission and population. Delivery only reads.
+    if (edgeHot) await cache.put(key, new EdgeResponse(signed.bytes,
+      { headers: { "cache-control": "public, max-age=60" } }));
+  }
+  const report = await call("read", { decisions: true });
+  assert.equal(report.n, 2);
+  assert.deepEqual(report.series.edge, [{ bundle: id, hits: 1, n: 2, rate: 0.5 }]);
+  assert.deepEqual(report.decisions.map(row => row.inputs.edgeHot), [true, false]);
+  assert.deepEqual(report.series.network, []);
+  for (const decision of report.decisions) assert.equal(replayTransfer({ policy, decision }).strategy, "reusable");
+  assert.doesNotMatch(JSON.stringify(report), /private-|fixture|meter.test|signature|raw-blake3/);
+  const hidden = await call("read", {}, { visible: false });
+  assert.deepEqual(hidden.series.edge, []);
+  assert.equal(hidden.n, 2);
+  assert.ok(!JSON.stringify(hidden).includes(id));
+});
+
+test("oracle: a real loopback client measures a framed batch through SQLite with no request details", async t => {
+  const call = await fixture(t), authorize = () => true;
+  const bytes = new Uint8Array(32768).fill(109);
+  const file = { kind: "file", format: "bytes", label: "private-note",
+    hash: digest(bytes), size: bytes.length, sources: [] };
+  const object = descriptor(file), items = [{ id: "private-ask", priority: "boot", args: { ref: object } }];
+  const policy = "private-reader";
+  const origin = await serveBatch({ items, policy, delta: false }, {
+    authorize, policy, resolve: () => ({ object, file, status: "ok" }), source: () => bytes,
+  });
+  const wire = new Uint8Array(await origin.arrayBuffer());
+  const server = createServer((_request, response) => {
+    response.writeHead(200, { "content-type": "application/octet-stream" });
+    response.write(wire.subarray(0, 4));
+    setTimeout(() => response.end(wire.subarray(4)), 10);
+  });
+  server.listen(0, "127.0.0.1");
+  t.after(() => server.close());
+  await once(server, "listening");
+  const store = new Map();
+  const sent = [];
+  const result = await loadBatch({ items, authorize, policy, store,
+    send: () => fetch("http://127.0.0.1:" + server.address().port + "/private-batch"),
+    networkMeter: { async observe(row) {
+      sent.push(row);
+      return call("write", row, { durable: true });
+    } },
+  });
+  assert.equal(result.metering.bandwidthBytes, wire.length);
+  assert.deepEqual(store.get(file.hash), bytes);
+  assert.equal(sent.length, 1);
+  const [{ bandwidth, latencyMs }] = sent;
+  assert.ok(Number.isFinite(bandwidth) && bandwidth > 0 && Number.isFinite(latencyMs) && latencyMs >= 0);
+  const report = await call("read", {});
+  assert.deepEqual(report.series.network, [[bandwidth, latencyMs]]);
+  assert.doesNotMatch(JSON.stringify([sent, report]), /private-|127\.0\.0\.1|raw-blake3/);
+  assert.equal(await call("read", {}, { permissions: [] }), "refused");
 });

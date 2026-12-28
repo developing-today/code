@@ -247,3 +247,44 @@ test("a frame without bytes costs zero and persists a discrepancy across a new d
   assert.deepEqual(retry.sent, []);
   assert.equal(reports.length, 1);
 });
+
+test("oracle: withdrawn grants, invalid cache entries and interrupted transfers never mint public edge hits", async () => {
+  const rows = [item(3), item(4), item(5)];
+  const signed = await candidate(rows);
+  const key = "https://cache.test/private-key";
+  for (const mode of ["ineligible", "redacted", "no-cache", "truncated", "oversized", "corrupt", "withdrawn", "aborted"]) {
+    const { host, observed, evidence } = fixture(rows);
+    let valid = true, loaded = 0, lookups = 0;
+    host.publicBundle = () => {
+      if (mode === "redacted") throw Error("unavailable");
+      return mode !== "ineligible";
+    };
+    host.authorize = () => valid && "public";
+    const controller = new AbortController();
+    host.signal = controller.signal;
+    const cache = { async match(url) {
+      lookups++;
+      assert.equal(url, key);
+      if (mode === "withdrawn") { valid = false; return; }
+      if (mode === "aborted") { controller.abort(); return; }
+      const bytes = signed.bytes.slice();
+      if (mode === "truncated") return new Response(bytes.slice(1));
+      if (mode === "oversized") return new Response(new Uint8Array(bytes.length + 1));
+      if (mode === "corrupt") bytes[0] ^= 1;
+      return new Response(bytes);
+    } };
+    host.candidate = { ...signed, load: () => { loaded++; return signed.bytes; },
+      edge: mode === "no-cache" ? undefined : { cache, key } };
+    const unavailable = ["truncated", "oversized", "corrupt", "withdrawn", "aborted"].includes(mode);
+    if (unavailable) {
+      await assert.rejects(deliverTransfer(host), mode === "aborted" ? { name: "AbortError" } :
+        { code: mode === "withdrawn" ? "forbidden" : "content" });
+      assert.equal(host.store.size, 0);
+    } else await deliverTransfer(host);
+    assert.equal(observed("reusable", !unavailable).actualBytes, unavailable ? 0 : signed.bytes.length);
+    assert.equal(lookups, mode === "no-cache" ? 0 : 1);
+    assert.equal(loaded, mode === "no-cache" ? 1 : 0);
+    assert.equal(evidence[0].edgeHit, undefined);
+    assert.equal(evidence[0].bundle, undefined);
+  }
+});
