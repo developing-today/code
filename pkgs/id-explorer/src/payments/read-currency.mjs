@@ -5,6 +5,7 @@ import { graphRecord, primaryGenesis, verifyPrimaryClaim } from "../namespace-re
 import { MAX_BINDINGS } from "../graph-names.mjs";
 import { checkTransition, currencyControl, verifiedRegistration } from "./currency-registry.mjs";
 import { graphId } from "./evidence.mjs";
+import { signedSupply } from "./registered-unit.mjs";
 import { commitment, verifies } from "./signing.mjs";
 import { identifier, publicKey, requireLedger } from "./stage.mjs";
 
@@ -102,4 +103,23 @@ export async function readPaymentCurrency({ authority, unit, tx_id, lookup, ...t
     await verifies(authority, signature, "outputs", record));
   return readCurrency({ ...trust, unit, mode: "receipt",
     currency_id: record.currency_id, registry_head: record.registry_head });
+}
+
+// Supply refers to the requested checkpoint count. The checkpoint is
+// immutable and must share the registration's authenticated primary claim.
+export async function readCurrencySupply({ authority, count, ...trust }) {
+  const { operator, unit, resolveName, readBlob } = trust;
+  check(publicKey(authority) && Number.isSafeInteger(count) && count > 0);
+  const { published, claimId } = await readCurrency({ ...trust, mode: "current" });
+  const name = "u-" + operator + "/ledger/" + commitment("unit", unit).split(".").at(-1) + "/" + count;
+  const binding = structuredClone(await resolveName(name));
+  check(binding?.name === name && binding.ledgerCheckpoint === true && binding.version === null &&
+    binding.claimId === claimId && binding.namespaceId === published.namespace && graphId(binding.target));
+  const bytes = await readBlob(binding.target);
+  check(bytes instanceof Uint8Array && bytes.length > 0 && bytes.length <= 64 << 10);
+  const { record, signature } = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+  const canonical = new TextEncoder().encode(JSON.stringify({ record, signature }));
+  check(record.count === count && digest(bytes) === digest(canonical));
+  return signedSupply({ authority, operator, unit, namespace: published.namespace, currency_id: published.id },
+    { record, signature, binding });
 }

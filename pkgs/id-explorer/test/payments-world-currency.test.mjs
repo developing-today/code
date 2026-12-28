@@ -11,7 +11,7 @@ import { CurrencyLedger } from "../src/payments/currency-ledger.mjs";
 import { createCurrencyLibrary } from "../src/payments/currency-library.mjs";
 import { CurrencyRegistry } from "../src/payments/currency-registry.mjs";
 import { publishCurrency } from "../src/payments/publish-currency.mjs";
-import { readCurrency, readPaymentCurrency } from "../src/payments/read-currency.mjs";
+import { readCurrency, readCurrencySupply, readPaymentCurrency } from "../src/payments/read-currency.mjs";
 import { circulation, openRegisteredUnit, unitSettings } from "../src/payments/registered-unit.mjs";
 import { commitment, hex, sign, verifies } from "../src/payments/signing.mjs";
 import { catalogDb } from "./catalog-db.mjs";
@@ -338,6 +338,15 @@ test("oracle: a world mint and a later transaction independently resolve the sig
   assert.deepEqual(history.items.map(item => item.target), [resumed.head, challenged.head, frozen.head, record.id]);
   assert.ok(history.items.every(item => item.currencyRegistry && item.namespaceId === record.namespace));
   assert.equal((await ledger.account(buyer.id)).available, "18");
+  const checkpoint = await ledger.checkpoint();
+  const supply = { ...pins(current), authority: receipt.authority, count: checkpoint.record.count };
+  assert.deepEqual(await readCurrencySupply(supply), { unit, currency_id: record.id,
+    checkpoint: checkpoint.binding.target, issued: "25", circulating: "25", revoked: "0", escrow: "0" });
+  await assert.rejects(readCurrencySupply({ ...supply, authority: operator.id }));
+  await assert.rejects(readCurrencySupply({ ...supply, resolveName: async name => name === checkpoint.binding.name ?
+    { ...checkpoint.binding, ledgerCheckpoint: true, claimId: record.id } : reader.resolveName(name) }));
+  await assert.rejects(readCurrencySupply({ ...supply, readBlob: async id => id === checkpoint.binding.target ?
+    reader.readBlob(record.id) : reader.readBlob(id) }));
   replaceTreasury();
   await assert.rejects(publish());
 });

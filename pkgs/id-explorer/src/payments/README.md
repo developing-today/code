@@ -103,6 +103,12 @@ authority. It returns the requested historical state and the published
 head separately. This proves the currency terms attached to the payment.
 It cannot establish freshness beyond the caller's trusted pins.
 
+For supply at a specific ledger count, `readCurrencySupply` joins
+the registration to a checkpoint under the same primary claim. Pass
+the current registry pins, ledger authority and count. The reader
+checks the signed issuance, revoked and escrow totals without a local
+registry or a privileged ledger handle.
+
 ## Verification
 
 Run `node --test test/payments-ledger.test.mjs test/payments-checkpoint-quota.test.mjs test/r2-cdn.test.mjs` in

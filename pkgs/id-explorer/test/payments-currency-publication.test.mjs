@@ -6,7 +6,7 @@ import { bindName, MAX_BINDINGS, nameHistory, resolveName } from "../src/graph-n
 import { graphRecord } from "../src/namespace-registry.mjs";
 import { CurrencyRegistry } from "../src/payments/currency-registry.mjs";
 import { publishCurrency } from "../src/payments/publish-currency.mjs";
-import { currencyPath, readCurrency } from "../src/payments/read-currency.mjs";
+import { currencyPath, readCurrency, readCurrencySupply } from "../src/payments/read-currency.mjs";
 import { sign } from "../src/payments/signing.mjs";
 import { purchaseFixture } from "./payments/purchase-fixture.mjs";
 
@@ -160,5 +160,32 @@ test("oracle: a complete signed control chain and an independent home, transfer 
       currency_id: id === latest.id ? forged.id : latest.id,
       resolveName: () => ({ ...binding, target: forged.id }),
       readBlob: ref => ref === forged.id ? forged.bytes : pins.readBlob(ref) }));
+  }
+});
+
+test("oracle: published supply follows issuance and a refund without disclosing the method reference", async t => {
+  const { authority, begin, buyer, host, ledger, publish, state, read, steamId, transid } = await example(t);
+  const { binding } = await publish();
+  const { purchase_id } = await begin();
+  state.status = "Approved";
+  assert.equal((await host.service.returned(purchase_id, buyer.id)).status, "issued");
+  const before = await ledger.checkpoint();
+  const supply = checkpoint => readCurrencySupply({
+    ...read(), authority: authority.id, count: checkpoint.record.count,
+  });
+  const minted = await supply(before);
+  assert.equal(minted.issued, "30");
+  assert.equal(minted.circulating, "30");
+  state.status = "Chargedback";
+  assert.equal((await host.service.refresh(purchase_id)).status, "reversed");
+  const after = await ledger.checkpoint();
+  const reversed = await supply(after);
+  assert.equal(reversed.issued, "30");
+  assert.equal(reversed.revoked, "30");
+  assert.equal(reversed.circulating, "0");
+  assert.deepEqual(await supply(before), minted);
+  for (const id of [binding.target, before.binding.target, after.binding.target]) {
+    const text = new TextDecoder().decode(await read().readBlob(id));
+    for (const value of [steamId, transid, state.orderid, state.url]) assert.equal(text.includes(value), false);
   }
 });
