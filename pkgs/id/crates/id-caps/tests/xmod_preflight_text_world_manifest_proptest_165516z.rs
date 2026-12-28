@@ -115,11 +115,9 @@ proptest! {
         let rendered = render_compatibility(&report);
 
         if report.passes() {
-            prop_assert!(rendered.starts_with("Capability compatibility passed.
-"));
+            prop_assert!(rendered.starts_with("Capability compatibility passed.\n"));
         } else {
-            prop_assert!(rendered.starts_with("Capability compatibility blocked.
-"));
+            prop_assert!(rendered.starts_with("Capability compatibility blocked.\n"));
         }
 
         let has_blocking = report.disagreements.iter().any(|d| d.kind.is_blocking());
@@ -128,13 +126,11 @@ proptest! {
             let advisory_pos = rendered.find("Advisory: capability");
             if let Some(adv_idx) = advisory_pos {
                 let first_body_line_start = rendered
-                    .find('
-')
+                    .find('\n')
                     .map_or(0, |newline_idx| newline_idx.saturating_add(1));
                 prop_assert!(
                     adv_idx > first_body_line_start,
-                    "blocking disagreements must appear before advisory lines:
-{rendered}"
+                    "blocking disagreements must appear before advisory lines:\n{rendered}"
                 );
             }
         }
@@ -159,8 +155,7 @@ proptest! {
         };
 
         let text = render_refusal(&refusal);
-        prop_assert!(text.starts_with("Capability preflight blocked.
-"));
+        prop_assert!(text.starts_with("Capability preflight blocked.\n"));
         prop_assert!(!text.contains("Capability compatibility passed."));
         if uncertified {
             prop_assert!(text.contains("Scan could not certify the app manifest."));
