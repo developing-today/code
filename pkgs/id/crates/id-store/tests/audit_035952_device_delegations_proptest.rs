@@ -180,12 +180,11 @@ proptest! {
         };
         let del_json = serde_json::to_string(&delegation).unwrap();
         let del_decoded: DeviceDelegation = serde_json::from_str(&del_json).unwrap();
-        prop_assert_eq!(del_decoded, delegation);
-
         let expected_kind = match delegation.kind {
             DeviceDelegationKind::Add => "add",
             DeviceDelegationKind::Revoke => "revoke",
         };
+        prop_assert_eq!(del_decoded, delegation);
         let mut del_val: serde_json::Value = serde_json::from_str(&del_json).unwrap();
         prop_assert_eq!(del_val["kind"].as_str(), Some(expected_kind));
         del_val
