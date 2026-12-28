@@ -27,9 +27,9 @@ case-insensitive.
 | ----------- | ------------------------------------------------------------------------------------------------------------------------ |
 | stdio, text | `set <row> <col> <1-9>`, `clear <row> <col>`                                                                             |
 | stdio, text | `row <row> <pattern>`: set a whole row with digits and `.` for empty; clue cells must show their clue or `.`             |
-| stdio, text | `hint`: a board-derived hint for 25 points (see below); `undo` takes back the last entry, including a hint (refunded)     |
+| stdio, text | `hint`: a board-derived hint for 25 points (see below); `undo` takes back the last entry, including a hint (refunded)    |
 | stdio, text | `give up` (or `giveup`) ends the game; `next` then — or after a win — deals the following seed one size larger (5→6→7→7) |
-| stdio, text | `reset`/`restart` repeats the deal (no-op when history is empty); `new <seed> [0\|5\|6\|7]` deals again (`0` = any size)  |
+| stdio, text | `reset`/`restart` repeats the deal (no-op when history is empty); `new <seed> [0\|5\|6\|7]` deals again (`0` = any size) |
 | web, world  | Primary click counts a cell up (empty, 1 to 9, empty); secondary counts down. Pointer `x` is the column and `y` the row. |
 
 The view opens with the goal and the score — 500 to start, +10 per settled
@@ -114,3 +114,13 @@ node pkgs/id/apps/fillomino/test-web.mjs
 
 All game rules live in `game/Game.roc`; `program/main.roc` and `web/main.roc`
 expose `Game.program`, while `stdio/main.roc` exposes `Game.stdio_program`.
+
+## Host ABI & Platform Contracts
+
+Follows the [`roc-world` Host ABI](../../examples/roc-world/ABI.md):
+
+- **`program/main.roc` (`roc-world`):** Binds `../../../examples/roc-world/platform.roc` with `program = Game.program` (`init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore`; `game/Game.roc:63`).
+- **`web/main.roc` (`roc-web-wasm`):** Binds `../../../examples/roc-web-wasm/platform.roc` with `program = Game.program`; built by `web/build.sh` to `web/fillomino-web.wasm`, matching `app.toml` `wasm_bundle`.
+- **`stdio/main.roc` (`roc-stdio`):** Binds `../../../examples/roc-stdio/platform.roc` with `program = Game.stdio_program` (`game/Game.roc:69`), wrapping `update(m, 0, line)`.
+- **ABI Callbacks & Purity:** `layout` (`game/Game.roc:554`) delegates to `view(model)`; `wants = |_model| "{}"` (`game/Game.roc:557`) matches `app.toml` `purity = "pure"` and `permissions = []`; `records` (`game/Game.roc:565`), `snapshot` (`game/Game.roc:601`), and `restore` (`game/Game.roc:616`) implement the canonical JSON state and snapshot hooks.
+- **Text-Surface Adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`):** Hosted through `program/main.roc` with `default_surface = "text"` and `line_mode = true`.

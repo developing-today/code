@@ -148,7 +148,7 @@ lengths choose the earliest start. Fully covered weeks return
 
 The package exports `Focus`, `WeekWindow`, `RateBucket` and `TimeWindow`.
 The consumer package includes `RateBucket2320z` and `TimeWeekFocus0716z`.
-`ScheduleEdge1925z` remains outside the test manifest.
+`ScheduleEdge1925z` covers focus and weekly schedule boundaries.
 
 - **`RateBucket.roc`**: deterministic
   integer token-bucket rate limiter defining `Bucket`

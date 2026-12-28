@@ -3611,6 +3611,72 @@ export function createTic80Adapter(systemDescriptor = TIC80_SYSTEM_DESCRIPTOR) {
     getPmem: () => (state ? new Int32Array(state.pmem) : new Int32Array(PMEM_SLOTS)),
     getAudioEvents: () => Object.freeze(state ? state.audioEvents.map((e) => Object.freeze({ ...e })) : []),
     getTraceEntries: () => Object.freeze(state ? [...state.traceEntries] : []),
+    getDebugState() {
+      if (!loaded || !state) {
+        return {
+          pc: 0,
+          registers: {},
+          flags: {},
+          cycleCount: 0,
+          frameCount: 0,
+          memorySize: 0,
+          vramSize: FB_PIXELS,
+          regions: [],
+        };
+      }
+      return {
+        pc: 0,
+        registers: {
+          buttons: state.buttons[0] >>> 0,
+          clipX: state.clipRect.x,
+          clipY: state.clipRect.y,
+          clipW: state.clipRect.w,
+          clipH: state.clipRect.h,
+          fuelUsed,
+        },
+        flags: {
+          halted: state.isHalted(),
+          paused,
+        },
+        cycleCount: 0,
+        frameCount: state.getFrameCount(),
+        memorySize: state.ram.length,
+        vramSize: FB_PIXELS,
+        regions: [{ name: "ram", offset: 0, size: state.ram.length }],
+      };
+    },
+    readMemory(offset, length) {
+      if (!loaded || !state) return new Uint8Array(0);
+      const totalSize = state.ram.length;
+      if (!Number.isFinite(offset) || !Number.isFinite(length) || totalSize <= 0) {
+        return new Uint8Array(0);
+      }
+      const start = Math.trunc(offset);
+      const len = Math.trunc(length);
+      if (start < 0 || len <= 0 || start >= totalSize) {
+        return new Uint8Array(0);
+      }
+      const end = Math.min(totalSize, start + len);
+      return state.ram.slice(start, end);
+    },
+    getVramSnapshot() {
+      if (!loaded || !state) {
+        return { width: WIDTH, height: HEIGHT, pixels: new Uint8Array(0), palette: [] };
+      }
+      const palette = [];
+      for (let i = 0; i < 16; i++) {
+        const r = state.palette[i * 3] & 0xff;
+        const g = state.palette[i * 3 + 1] & 0xff;
+        const b = state.palette[i * 3 + 2] & 0xff;
+        palette.push((r << 16) | (g << 8) | b);
+      }
+      return {
+        width: WIDTH,
+        height: HEIGHT,
+        pixels: new Uint8Array(rgbaOut),
+        palette,
+      };
+    },
   });
 }
 

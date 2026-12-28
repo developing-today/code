@@ -35,7 +35,13 @@ export function marketHost(storage, { env, actor, operator, sign, active, eligib
     }
     return event.action === "complete" && event.evidence === tx.tx_id && order.funding === tx.tx_id;
   }
-  const orders = new MarketOrders(storage, { operator, now, active, authorize, fees(unit) {
+  // The reference actor calls canFund both on admission and in the
+  // same synchronous turn as settlement. A logout while signing must
+  // withdraw only this wallet's still-unposted order.
+  const sessions = new Map();
+  const available = order => active(order) === true &&
+    (!sessions.has(order.id) || sessions.get(order.id)() === true);
+  const orders = new MarketOrders(storage, { operator, now, active: available, authorize, fees(unit) {
     const policy = registeredPolicy(env, unit, true);
     check(policy.operator === operator && policy.currency_id);
     return policy.fees;
@@ -68,18 +74,39 @@ export function marketHost(storage, { env, actor, operator, sign, active, eligib
     const signature = await sign("market-order", record);
     return orders.commit({ record, signature });
   }
-  async function settle(id, proof) {
-    let order = orders.head(id);
+  async function settle(id, proof, current) {
+    const order = orders.head(id);
     check(env.MARKET_ORDERS === orders && order?.fulfilment === "instant-digital");
     const ledger = cloudflareLedger(env, order.unit);
     if (!receipt(order)) {
       check(orders.canFund(order));
       const { nonce, signature } = proof ?? {};
       const intent = marketIntent(order, nonce);
-      check(await verifies(order.buyer, signature, "intent", intent));
-      const tx = await ledger.submit({ intent, signatures: [{ signer: order.buyer, signature }] });
-      check(tx.status === "settled" && receipt(order)?.tx_id === tx.tx_id);
+      check(await verifies(order.buyer, signature, "intent", intent) && current() === true);
+      sessions.set(id, current);
+      try {
+        const tx = await ledger.submit({ intent, signatures: [{ signer: order.buyer, signature }] });
+        check(tx.status === "settled" && receipt(order)?.tx_id === tx.tx_id);
+      } finally { sessions.delete(id); }
     }
+    return deliver(order);
+  }
+  // A settlement can survive a lost reply before the first order event.
+  // This lookup never submits a debit or infers payment from order state.
+  function posted(order) {
+    check(env.MARKET_ORDERS === orders && orders.current(order) && order.fulfilment === "instant-digital");
+    const tx = receipt(order);
+    if (!tx) {
+      check(order.state === "open");
+      return null;
+    }
+    check(!tx.reversed_by && tx.market.buyer === order.buyer && tx.market.seller === order.seller &&
+      tx.market.amount === order.amount && tx.market.fee === order.fee &&
+      tx.at >= order.at && tx.at < order.valid_until && (!order.funding || order.funding === tx.tx_id));
+    return tx.tx_id;
+  }
+  async function deliver(order) {
+    const ledger = cloudflareLedger(env, order.unit);
     const tx = receipt(order);
     check(tx && !tx.reversed_by);
     if (order.state === "open") order = await advance(order, "fund", tx.tx_id, tx.at);
@@ -92,13 +119,24 @@ export function marketHost(storage, { env, actor, operator, sign, active, eligib
     check(order.state === "completed" && order.settlement === tx.tx_id);
     return order;
   }
-  async function checkout(id, proof) {
-    const copy = proof && structuredClone(proof);
-    const run = () => settle(id, copy);
+  async function sequence(id, run) {
     const result = (pending.get(id) ?? Promise.resolve()).then(run, run);
     pending.set(id, result);
     try { return await result; }
     finally { if (pending.get(id) === result) pending.delete(id); }
   }
-  return Object.freeze({ orders, grants, checkout, caseFor });
+  function checkout(id, proof, current = () => true) {
+    const copy = proof && structuredClone(proof);
+    return sequence(id, () => settle(id, copy, current));
+  }
+  // Recheck inside the same per-order lane as checkout. There is no
+  // path from here to payment submission, even when no receipt exists.
+  function recover(id, tx_id, current) {
+    return sequence(id, () => {
+      const order = orders.head(id);
+      check(tx_id && posted(order) === tx_id && current() === true);
+      return deliver(order);
+    });
+  }
+  return Object.freeze({ orders, grants, checkout, posted, recover, caseFor });
 }

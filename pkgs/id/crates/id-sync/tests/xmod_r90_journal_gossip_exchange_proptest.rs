@@ -25,7 +25,9 @@ fn make_fence(journal_digest: [u8; 32], seq: u64) -> GossipRecord {
     GossipRecord::Fence(WriterKeyFence {
         journal_id: journal_id_from(journal_digest),
         scope_digest: [0x55; 32],
-        fenced_writer_key: SigningKey::from_bytes(&[7u8; 32]).verifying_key().to_bytes(),
+        fenced_writer_key: SigningKey::from_bytes(&[7u8; 32])
+            .verifying_key()
+            .to_bytes(),
         fenced_after_seq: seq,
     })
 }
@@ -84,9 +86,15 @@ fn arb_gossip_message() -> impl Strategy<Value = GossipMessage> {
             0..=8
         )
         .prop_map(GossipMessage::Summaries),
-        (any::<[u8; 32]>(), prop::collection::vec(any::<[u8; 32]>(), 0..=8))
+        (
+            any::<[u8; 32]>(),
+            prop::collection::vec(any::<[u8; 32]>(), 0..=8)
+        )
             .prop_map(|(journal, ids)| GossipMessage::Ids { journal, ids }),
-        (any::<[u8; 32]>(), prop::collection::vec(any::<[u8; 32]>(), 0..=8))
+        (
+            any::<[u8; 32]>(),
+            prop::collection::vec(any::<[u8; 32]>(), 0..=8)
+        )
             .prop_map(|(journal, ids)| GossipMessage::Want { journal, ids }),
         (
             any::<[u8; 32]>(),
@@ -355,7 +363,11 @@ fn oversize_and_over_limit_messages_are_rejected() {
         MAX_JOURNALS_PER_MESSAGE + 1
     ];
     assert_eq!(
-        peer.handle(&mut log, GossipMessage::Summaries(too_many_summaries), &mut |_| true),
+        peer.handle(
+            &mut log,
+            GossipMessage::Summaries(too_many_summaries),
+            &mut |_| true
+        ),
         Err(ExchangeError::TooMany {
             count: MAX_JOURNALS_PER_MESSAGE + 1,
             limit: MAX_JOURNALS_PER_MESSAGE,

@@ -196,14 +196,37 @@ blocked = |model, pos, dir| match neighbor(model, pos, dir) {
 on_goals : Model -> U64
 on_goals = |model| List.len(List.keep_if(model.boxes, |b| is_goal(model, b)))
 
-## A crate off its goal with walls on two touching sides can never move,
-## and neither can a crate locked in a solid 2x2 block of walls and crates
-## with any crate in the block off its goal.
+## A crate off its goal is stuck in a corner, flat against a wall run
+## that contains no goal and no opening before the next corner (it can
+## only slide along that wall forever), or locked in a solid 2x2 block
+## of walls and crates with any crate in the block off its goal.
+scan_wall : Model, U64, Str, Str -> Bool
+scan_wall = |model, pos, wall_dir, along|
+    match neighbor(model, pos, along) {
+        Err(_) => Bool.True
+        Ok(next) =>
+            if is_wall(model, next) or is_goal(model, next) {
+                is_wall(model, next)
+            } else if !blocked(model, next, wall_dir) {
+                Bool.False
+            } else {
+                scan_wall(model, next, wall_dir, along)
+            }
+    }
+
+wall_line_dead : Model, U64, Str, Str, Str -> Bool
+wall_line_dead = |model, b, wall_dir, along_a, along_b|
+    blocked(model, b, wall_dir)
+    and scan_wall(model, b, wall_dir, along_a)
+    and scan_wall(model, b, wall_dir, along_b)
+
 deadlocked : Model -> Bool
 deadlocked = |model| {
     cornered = !(List.all(model.boxes, |b| {
         corner = (blocked(model, b, "u") or blocked(model, b, "d")) and (blocked(model, b, "l") or blocked(model, b, "r"))
-        is_goal(model, b) or !corner
+        lined = wall_line_dead(model, b, "u", "l", "r") or wall_line_dead(model, b, "d", "l", "r")
+            or wall_line_dead(model, b, "l", "u", "d") or wall_line_dead(model, b, "r", "u", "d")
+        is_goal(model, b) or !(corner or lined)
     }))
     solid = |pos| is_wall(model, pos) or List.contains(model.boxes, pos)
     blocked_block = List.any(RocList.range(0, model.width * model.height), |i| {
@@ -219,6 +242,23 @@ deadlocked = |model| {
 ## corner, so the view flags it before it is fatal.
 wall_hug : Model -> Bool
 wall_hug = |model| List.any(model.boxes, |b| !(is_goal(model, b)) and (blocked(model, b, "u") or blocked(model, b, "d") or blocked(model, b, "l") or blocked(model, b, "r")))
+
+## Par is the recorded solution length per episode; stars rate a clear.
+pars : List(U64)
+pars = [3, 16, 21, 30, 30, 36, 34]
+
+par_of : U64 -> U64
+par_of = |ep| List.get(pars, ep) ?? 0
+
+stars : Model -> Str
+stars = |model|
+    if !model.won { "" }
+    else if model.moves <= par_of(model.episode) { "***" }
+    else if model.moves <= par_of(model.episode) * 3 / 2 { "**" }
+    else { "*" }
+
+cleared_all : Model -> Bool
+cleared_all = |model| List.all(model.best, |v| v > 0)
 
 ## ---- moves -------------------------------------------------------------------
 
@@ -769,7 +809,9 @@ view = |model| {
             }
         next_text = if model.episode + 1 < episode_count { "Next for episode ${(model.episode + 2).to_str()}" } else { "Next wraps to episode 1" }
         status =
-            if model.won {
+            if model.won and cleared_all(model) {
+                "ALL EPISODES CLEARED ${stars(model)} Grade ${grade(model)} in ${model.moves.to_str()} moves and ${model.pushes.to_str()} pushes (par ${par_moves(model).to_str()}/${par_pushes(model).to_str()}). Warehouse complete! ${next_text}, or Reset to beat your best."
+            } else if model.won {
                 "EPISODE CLEARED in ${model.moves.to_str()} moves and ${model.pushes.to_str()} pushes. Grade ${grade(model)} (par ${par_moves(model).to_str()}/${par_pushes(model).to_str()}, hints ${model.hints.to_str()}, undos ${model.undos.to_str()}). ${next_text}, or Reset to beat your best."
             } else if model.lost {
                 "EPISODE LOST: gave up after ${model.moves.to_str()} moves and ${model.pushes.to_str()} pushes. ${next_text}, or Reset to retry episode ${(model.episode + 1).to_str()}."
@@ -1073,7 +1115,7 @@ expect {
 
 ## The view and records show the board and the scores.
 expect Str.contains(view(start_of(0)), "SOKOBAN episode 1/7 Loading Dock seed=0")
-expect Str.contains(view(update(start_of(0), 0, "lll")), "EPISODE CLEARED in 3 moves")
+expect Str.contains(view(update(start_of(0), 0, "lll")), "EPISODE CLEARED in 3 moves and 3 pushes. Grade S (par 3/3")
 expect Str.contains(records(update(start_of(0), 0, "lll")), "\"outcome\":\"won\"")
 expect Str.contains(records(start_of(0)), "\"rows\":[\"########\",\"#.  $@ #\",\"########\"]")
 
@@ -1222,8 +1264,10 @@ expect Str.contains(view(start_of(0)), "GOAL: push every crate")
 expect Str.contains(view(start_of(0)), "DANGER: a crate hugs a wall")
 expect Str.contains(view(update(start_of(2), 0, "lu")), "DANGER: a crate is cornered")
 expect {
+    # Pushing the Two Bays crate flat against the left wall is worse than
+    # a hug: the wall run holds no goal, so it can only slide forever.
     g = update(start_of(1), 0, "l")
-    wall_hug(g) and Str.contains(view(g), "hugs a wall")
+    wall_hug(g) and deadlocked(g) and Str.contains(view(g), "cornered off its goal")
 }
 
 ## Legacy snapshots still restore, additive fields are checked against

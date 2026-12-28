@@ -44,22 +44,22 @@ Implemented in `core/App.roc`:
 - **`records`**: emits JSON with `app_id` (`"timers"`), `timers` (each with `name`, `pomo`, `phase`, `round`, `work`, `short`, `long`, `every`, `length`, `state`, `ends_at`, `remaining`), `running`, `waiting`, `fires_scheduled`, `rang`, `refused`, `steps`, and `last_msg`.
 - **`snapshot` / `restore`**: encodes JSON tagged `"v": "TMR1"` with `timers`, `scheduled`, `counter`, `requests`, `has_now`, `now_ms`, `next_sid`, `awaiting`, `rings`, `fired`, `refused`, `steps`, and `last_msg`. `restore` validates `"TMR1"`, deduplicates timers (capped at 16), filters invalid queued commands (capped at 16), and falls back to `init(0)` on decode or version failure.
 
-## Manifest Contract (`app.toml`)
+## Host ABI & Platform Contracts
 
-- **App ID / Name / Version**: `timers` (`name = "Timers"`, `version = "0.1.0"`), genres `productivity`, `dev-tool` (`primary_genre = "productivity"`)
-- **Program Entry**: `[program] kind = "roc-world"`, `source = "program/"` (`core/App.roc` core logic, `program/main.roc` world entry)
-- **Web Interface**: `[interfaces.web] mode = "adapter"`, `route = "/timers"`, `wasm_bundle = "web/timers-web.wasm"`
-- **Platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
-- **Surface & Input**: `default_surface = "semantic"` (`Ui.render_json` in `core/App.roc`), `line_mode = true`
-- **Purity & Permissions**: `purity = "impure"`, `permissions = ["time.now", "schedule.at", "schedule.cancel"]`
+Declared in `pkgs/id/apps/timers/app.toml` and verified against `core/App.roc` and the host adapters (conforms to the [`roc-world` ABI](../../examples/roc-world/ABI.md) and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md)):
+
+- **Manifest & Routing:** `id = "timers"`, `name = "Timers"`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`, `[program]` `kind = "roc-world"` (`source = "program/"`), `[interfaces.web]` `mode = "adapter"` (`route = "/timers"`), `wasm_bundle = "web/timers-web.wasm"`.
+- **Supported Platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"` via `Ui.render_json`, `line_mode = true`).
+- **Purity & Permissions:** `purity = "impure"`, `permissions = ["time.now", "schedule.at", "schedule.cancel"]`, matching `wants` at `core/App.roc:135` (25 inline `expect` tests).
+- **Adapter Bindings:** `program/main.roc` and `web/main.roc` export `program = App.program`; `stdio/main.roc` exports `program = App.stdio_program`.
 
 ## Build & Verification
 
-All `25` inline `expect` tests live in `core/App.roc`.
+All `25` inline `expect` tests live in `core/App.roc`. From repository root:
 
 ```sh
-cd program && bash build.sh   # roc-world wasm -> program/timers.wasm
-cd stdio && bash build.sh     # roc-stdio binary -> stdio/timers-stdio
-cd web && bash build.sh       # roc-web-wasm bundle -> web/timers-web.wasm
-roc test core/main.roc
+nix develop ./pkgs/id --command roc test pkgs/id/apps/timers/core/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/timers/program/build.sh   # -> program/timers.wasm
+nix develop ./pkgs/id --command bash pkgs/id/apps/timers/web/build.sh       # -> web/timers-web.wasm
+nix develop ./pkgs/id --command bash pkgs/id/apps/timers/stdio/build.sh     # -> stdio/timers-stdio
 ```

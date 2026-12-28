@@ -35,12 +35,16 @@ fn arb_visibility() -> impl Strategy<Value = Visibility> {
 
 fn arb_subject() -> impl Strategy<Value = Subject> {
     prop_oneof![
-        (any::<u8>(), prop::option::of(r"[a-z]{3,10}\.relay\.example")).prop_map(|(n, host)| {
-            Subject::Endpoint {
-                node_id: bytes32(n),
-                relay: host.map(|h| format!("https://{h}/")),
-            }
-        }),
+        (
+            any::<u8>(),
+            prop::option::of(r"[a-z]{3,10}\.relay\.example")
+        )
+            .prop_map(|(n, host)| {
+                Subject::Endpoint {
+                    node_id: bytes32(n),
+                    relay: host.map(|h| format!("https://{h}/")),
+                }
+            }),
         any::<u8>().prop_map(|h| Subject::Program {
             content_hash: bytes32(h),
         }),

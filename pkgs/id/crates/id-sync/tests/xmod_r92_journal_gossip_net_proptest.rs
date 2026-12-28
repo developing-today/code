@@ -26,7 +26,9 @@ fn build_state(
     accept: bool,
 ) -> Result<Mutex<GossipState>, String> {
     let mut log = GossipLog::new(GossipLimits::default());
-    let writer_key = SigningKey::from_bytes(&[7_u8; 32]).verifying_key().to_bytes();
+    let writer_key = SigningKey::from_bytes(&[7_u8; 32])
+        .verifying_key()
+        .to_bytes();
     for &(jid, seq) in entries {
         log.publish(&GossipRecord::Fence(WriterKeyFence {
             journal_id: jid,

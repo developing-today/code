@@ -41,19 +41,24 @@ import { ALL_20_SYSTEMS } from "../helpers/systems.mjs";
 
 const HARNESS_REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../../..");
 
-const EXPECTED_18_TOML_STEMS = Object.freeze([
+const EXPECTED_23_TOML_STEMS = Object.freeze([
   "chip8",
+  "dos",
   "gb",
   "gba",
   "gbc",
+  "genesis",
   "glulx",
   "liko12",
   "lowres-nx",
   "makecode-arcade",
   "microw8",
+  "n64",
   "nes",
   "pico8",
+  "psx",
   "pyxel",
+  "snes",
   "tic80",
   "uxn",
   "vircon32",
@@ -827,10 +832,10 @@ test(
     );
     assert.match(cli.stdout, /^CHECK_OK\b/);
     assert.ok(
-      cli.stdout.includes("18 cartridge machine declarations"),
-      `Expected '18 cartridge machine declarations' in stdout, got: ${cli.stdout}`,
+      cli.stdout.includes("23 cartridge machine declarations"),
+      `Expected '23 cartridge machine declarations' in stdout, got: ${cli.stdout}`,
     );
-    for (const stem of EXPECTED_18_TOML_STEMS) {
+    for (const stem of EXPECTED_23_TOML_STEMS) {
       assert.ok(
         cli.stdout.includes(stem),
         `check_declarations.py stdout missing declaration stem '${stem}': ${cli.stdout}`,
@@ -842,16 +847,16 @@ test(
     assert.equal(stray.status, 2, `Expected exit 2 on stray arg, got ${stray.status}`);
     assert.match(stray.stderr, /usage:/i);
 
-    // 3. Parse all 19 *.toml files = minimal-profile.toml + exact 18 cartridge-machine TOMLs.
+    // 3. Parse all 24 *.toml files = minimal-profile.toml + exact 23 cartridge-machine TOMLs.
     const parsed = await parseFantasyConsoleTomls();
     const stems = Object.keys(parsed).sort();
-    assert.equal(stems.length, 19, `Expected 19 *.toml files, found ${stems.length}: ${stems.join(", ")}`);
+    assert.equal(stems.length, 24, `Expected 24 *.toml files, found ${stems.length}: ${stems.join(", ")}`);
     assert.ok(Object.hasOwn(parsed, "minimal-profile"), "Missing minimal-profile.toml");
     assert.equal(parsed["minimal-profile"].format_version, 1);
     assert.equal(parsed["minimal-profile"].kind, "profile");
 
     const machineStems = stems.filter((s) => s !== "minimal-profile");
-    assert.deepEqual(machineStems, [...EXPECTED_18_TOML_STEMS]);
+    assert.deepEqual(machineStems, [...EXPECTED_23_TOML_STEMS]);
 
     const allowedMachineTiers = new Set([
       "cartridge-runtime",
@@ -1055,7 +1060,7 @@ test(
       systems.map((s) => s.systemId),
       [...ALL_20_SYSTEMS],
     );
-    assert.equal(defaultRegistry.listByRuntimeKind("cartridge-machine").length, 20);
+    assert.equal(defaultRegistry.listByRuntimeKind("cartridge-machine").length, 25);
     assert.equal(defaultRegistry.listByRuntimeKind("id-roc-platform").length, 0);
     assert.equal(defaultRegistry.listByRuntimeKind("fixture-subset").length, 0);
 
@@ -1371,7 +1376,14 @@ test(
     assert.equal(CARTRIDGE_MANIFEST_SCHEMA, "id.cartridge-manifest/v1");
     assert.equal(schema.additionalProperties, false);
     assert.equal(schema.required.length, 17);
-    assert.deepEqual([...OPTIONAL_KEYS], ["runtimeKind", "rocAppPlatform", "compatibilityScope"]);
+    assert.deepEqual([...OPTIONAL_KEYS], [
+      "runtimeKind",
+      "rocAppPlatform",
+      "compatibilityScope",
+      "vendorUrl",
+      "vendorRevision",
+      "licenseState",
+    ]);
     assert.deepEqual(schema.properties.runtimeKind.enum, ["cartridge-machine", "fixture-subset"]);
     assert.equal(schema.properties.rocAppPlatform.const, false);
     assert.equal(schema.properties.compatibilityScope.pattern, "\\S");
@@ -2552,7 +2564,7 @@ test(
       assert.equal(putRes.ok, true, `${sys.systemId}: save store put failed`);
       assert.equal(putRes.key, key);
     }
-    assert.equal(store.size(), 20, "All 20 systems must persist under 20 isolated id:vm:v1 keys");
+    assert.equal(store.size(), 25, "All 25 systems must persist under 25 isolated id:vm:v1 keys");
 
     // Preserved directory layout (no breaking renames).
     for (const dirRel of [

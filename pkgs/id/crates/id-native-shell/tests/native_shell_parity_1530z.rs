@@ -18,7 +18,10 @@ fn native_shell_frame_builders_and_fallback_present_parity() {
     assert_eq!(cfg.world, "super-roc-desktop");
     assert!(!cfg.key_file.is_empty());
 
-    assert_eq!(input_frame(b"OK"), json!({"type": "input", "data_hex": "4f4b"}));
+    assert_eq!(
+        input_frame(b"OK"),
+        json!({"type": "input", "data_hex": "4f4b"})
+    );
     assert_eq!(
         input_frame_with_revision(b"!", 42),
         json!({"type": "input", "data_hex": "21", "screen_revision": 42})
@@ -39,7 +42,10 @@ fn native_shell_frame_builders_and_fallback_present_parity() {
 
     let sub = screen_subscribe_frame(Some((0, 0, 120, 40)), Some(&["focus", "input"]));
     assert_eq!(sub["type"], "screen_subscribe");
-    assert_eq!(sub["region"], json!({"x": 0, "y": 0, "width": 120, "height": 40}));
+    assert_eq!(
+        sub["region"],
+        json!({"x": 0, "y": 0, "width": 120, "height": 40})
+    );
     assert_eq!(sub["event_classes"], json!(["focus", "input"]));
 
     assert_eq!(present("fallback-body", None), "fallback-body");
@@ -77,7 +83,10 @@ fn native_shell_paste_and_resize_enforce_exact_ceilings() -> Result<(), String> 
     ] {
         assert_eq!(
             resize_frame(w, h),
-            Err(FrameError::ResizeOutOfRange { width: w, height: h })
+            Err(FrameError::ResizeOutOfRange {
+                width: w,
+                height: h
+            })
         );
     }
     Ok(())

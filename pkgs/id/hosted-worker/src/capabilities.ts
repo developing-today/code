@@ -16,6 +16,12 @@
 //   static routing boundary test stays strictly enforced.
 
 import { frontDoorCallersFromEnv } from "./front-door-auth.ts";
+import {
+  isGraphSessionService,
+  sessionContextConfigured,
+  type GraphSessionEnv,
+  type SessionContextSettings,
+} from "./graph-session.ts";
 import { migrationOperatorEnabled } from "./migration-operator.ts";
 import type { HostedDirectoryDatabase } from "./persistent-account-directory.ts";
 import {
@@ -41,7 +47,7 @@ export interface QueueBindingLike {
 
 /** Structural env view inspected by `/v1/capabilities`. All fields are
  * optional so diagnostics fail closed cleanly even on minimal deploys. */
-export interface CapabilitiesEnv extends BlobsEnv, WorldBlobsEnv {
+export interface CapabilitiesEnv extends BlobsEnv, WorldBlobsEnv, GraphSessionEnv {
   TENANT_WORKERS?: TenantWorkerNamespaceLike;
   TENANT_OPS?: ObjectNamespaceLike;
   PUBLIC_PLANE?: ObjectNamespaceLike;
@@ -128,6 +134,7 @@ export interface CapabilitiesReport {
     hosted_directory: CapabilityEntry;
     tenant_workers: CapabilityEntry;
     world_session_service: CapabilityEntry;
+    graph_session_service: CapabilityEntry;
     queues: CapabilityEntry;
   };
   auth: {
@@ -136,6 +143,7 @@ export interface CapabilitiesReport {
     tenancy_registry_write: CapabilityEntry;
     rebind_service_key: CapabilityEntry;
     world_caller_context: CapabilityEntry;
+    graph_caller_context: CapabilityEntry;
   };
   secrets_and_urls: {
     asset_cdn_base_url: CapabilityEntry;
@@ -158,7 +166,6 @@ const NETWORK_ERROR_RE =
 
 const TOKEN_RE = /^\S{1,4096}$/;
 const HEX_ED25519_KEY_RE = /^[0-9a-f]{64}$/;
-const TEXT_ENCODER = new TextEncoder();
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
@@ -467,26 +474,14 @@ function checkFrontDoorCallers(raw: string | undefined): CapabilityEntry {
   }
 }
 
-function checkWorldCallerContext(env: CapabilitiesEnv): CapabilityEntry {
-  const secret = env.WORLD_CALLER_CONTEXT_SECRET;
-  const issuer = env.WORLD_CALLER_CONTEXT_ISSUER;
-  const audience = env.WORLD_CALLER_CONTEXT_AUDIENCE;
-  const allBlank =
-    (secret === undefined || (typeof secret === "string" && secret.trim() === "")) &&
-    (issuer === undefined || (typeof issuer === "string" && issuer.trim() === "")) &&
-    (audience === undefined || (typeof audience === "string" && audience.trim() === ""));
-  if (allBlank) return unavailable("unconfigured", "world_session_unavailable");
-  if (
-    typeof secret === "string" &&
-    TEXT_ENCODER.encode(secret).byteLength >= 32 &&
-    typeof issuer === "string" &&
-    issuer.trim() !== "" &&
-    typeof audience === "string" &&
-    audience.trim() !== ""
-  ) {
-    return available();
-  }
-  return unavailable("misconfigured", "world_caller_context_misconfigured");
+function checkCallerContext(kind: "world" | "graph", settings: SessionContextSettings): CapabilityEntry {
+  const allBlank = Object.values(settings).every(
+    (value) => value === undefined || (typeof value === "string" && value.trim() === ""),
+  );
+  if (allBlank) return unavailable("unconfigured", kind + "_session_unavailable");
+  return sessionContextConfigured(settings)
+    ? available()
+    : unavailable("misconfigured", kind + "_caller_context_misconfigured");
 }
 
 function userBlobEntry(
@@ -573,6 +568,7 @@ export function buildCapabilitiesReport(env: CapabilitiesEnv, options: Capabilit
       (v) => isRecord(v) && typeof v.fetch === "function",
       "world_session_unavailable",
     ),
+    graph_session_service: checkBinding(env.GRAPH_SESSION_SERVICE, isGraphSessionService, "graph_session_unavailable"),
     queues: applyObservedError(
       checkBinding(env.QUEUES, (v) => isRecord(v) && typeof v.send === "function", "queues_unavailable"),
       "queues",
@@ -595,7 +591,16 @@ export function buildCapabilitiesReport(env: CapabilitiesEnv, options: Capabilit
       "rebind_service_unconfigured",
       "rebind_service_misconfigured",
     ),
-    world_caller_context: checkWorldCallerContext(env),
+    world_caller_context: checkCallerContext("world", {
+      secret: env.WORLD_CALLER_CONTEXT_SECRET,
+      issuer: env.WORLD_CALLER_CONTEXT_ISSUER,
+      audience: env.WORLD_CALLER_CONTEXT_AUDIENCE,
+    }),
+    graph_caller_context: checkCallerContext("graph", {
+      secret: env.GRAPH_CALLER_CONTEXT_SECRET,
+      issuer: env.GRAPH_CALLER_CONTEXT_ISSUER,
+      audience: env.GRAPH_CALLER_CONTEXT_AUDIENCE,
+    }),
   };
 
   const secretsAndUrls = {

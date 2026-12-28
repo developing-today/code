@@ -312,3 +312,10 @@ What can go wrong, and the fix:
 - `fleet queue session result <handle>` reports `terminal=true` with
   the state you expected — `succeeded` for a good build — and you know
   the run's own log lives on its run page, not in the session record.
+
+## Schedule registry
+
+This tutorial covers manual on-demand dispatches via `fleet queue dispatch`.
+For recurring scheduled CI workflows (Surface 4) and companion host systemd
+timers (Surface 2), see the canonical
+[fleet schedule registry](../../../../doc/fleet-schedule-registry.md).

@@ -48,8 +48,8 @@ checkpoint and operator policy belongs to the ledger before binding.
 ## Pre-registry accounts and names
 
 The two maintenance functions in `src/namespace-backfill.mjs` take the
-catalog's private `PublisherAccounts` instance. They have no HTTP entry
-point or automatic startup hook. Both reuse the existing account signer.
+catalog's private `PublisherAccounts` instance. They have no public HTTP
+entry point or automatic startup hook. Both reuse the existing account signer.
 A missing signer stops enrollment. Timestamps record the actual assignment
 of the primary, without inferring when an older account was created.
 
@@ -70,3 +70,27 @@ of the primary, without inferring when an older account was created.
   queue. A failed batch leaves the old spelling readable and retryable.
   Other public objects, private records and invited publisher IDs never
   qualify an account for projection.
+
+### Scheduled migration window
+
+The Launchpad release exports the Worker scheduled handler. The checked-in
+deployment has no migration schedule or activation variable. For an authorized
+migration window, verify the existing catalog signer and initialized names
+shard first. Set `PRIMARY_NAMESPACE_MIGRATION=primary-v1` and add the Cron
+Trigger `*/5 * * * *` to the target Worker. Disabling either stops new work.
+Retain the normal release bindings. This does not consume the shared cleanup
+alarm or install a polling loop in an app session.
+
+Each tick addresses only the catalog through the private STORE binding.
+It advances one page of at most 16 retained account records or one existing
+public spelling. A repeated or older completed tick cannot advance the next
+page. Failed work resumes from the durable checkpoint. The names phase can
+also resume after a committed projection whose acknowledgment was lost.
+If the signer is missing or a binding fails validation, restore the original
+authority or reconcile the affected evidence before retrying. Never clear a
+checkpoint as a substitute for repairing the underlying record.
+
+A successful tick reports only the task and completion bit. When `done` is
+true remove the trigger and activation variable. Further deliveries leave the
+terminal checkpoint in place and perform no D1 query. Private enrollment
+evidence stays inside the account catalog.

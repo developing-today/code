@@ -212,3 +212,41 @@ test("real individual graph.get calls and a batch have identical item journals a
   await assert.rejects(load(items, { ...offline, replay: scalar,
     onItem: () => assert.fail("leaked a replay prefix") }), { code: "replay" });
 });
+
+test("oracle: only framed bytes and body read wait count towards throughput, never callback time", async t => {
+  const items = [item("hat", { ref: hat.object })];
+  const wire = new Uint8Array(await (await send({ items, policy, delta: false })).arrayBuffer());
+  let clock = 100;
+  t.mock.method(performance, "now", () => clock);
+  const seen = [];
+  function transport(delay) {
+    return () => {
+      let at = 0;
+      clock += 7;
+      return new Response(new ReadableStream({
+        pull(controller) {
+          if (at === wire.length) { clock += 130; return controller.close(); }
+          const end = at ? wire.length : 4;
+          clock += delay;
+          controller.enqueue(wire.slice(at, end));
+          at = end;
+        },
+      }, { highWaterMark: 0 }));
+    };
+  }
+  const store = new Map();
+  const observe = value => seen.push(value);
+  const run = (delay, override = {}) => load(items, {
+    send: transport(delay), networkMeter: { observe }, store, onItem() { clock += 1000; }, ...override,
+  });
+  const result = await run(2);
+  assert.equal(result.metering.bandwidthBytes, wire.length);
+  assert.deepEqual(seen, [{ latencyMs: 7, bandwidth: wire.length / 4 }]);
+  assert.deepEqual((await run(0)).journal, result.journal);
+  assert.deepEqual(seen[1], { latencyMs: 7 });
+  assert.deepEqual((await run(1, { replay: result.journal, send: assert.fail })).journal, result.journal);
+  assert.deepEqual((await run(1, { networkMeter: { observe() { throw Error("drop"); } } })).journal, result.journal);
+  await assert.rejects(run(1, { budget: { bandwidthBytes: 4 } }), { code: "bandwidthBytes" });
+  assert.equal((await run(1, { authorize: () => false })).items[0].status, "denied-by-classification");
+  assert.equal(seen.length, 2);
+});

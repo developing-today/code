@@ -42,16 +42,16 @@ Every view is a projection for one viewer, picked with `as n`, `as e`, `as s`, `
 
 ## Commands
 
-| Command                     | Effect                                                            |
-| --------------------------- | ----------------------------------------------------------------- |
-| `as n\|e\|s\|w\|spectator`  | Choose the viewer                                                 |
-| `solo` \| `cpu on\|off`      | CPU opponents for e/s/w (you are n), or hotseat                   |
-| `hint` \| `auto`             | Suggest a pass/play (+1 debt), or make the suggested move (+2 debt); cap 4 assists per seat per hand |
-| `pass <card> <card> <card>` | Pass three cards during the passing phase                         |
-| `play <card>` or `<card>`   | Play a card on your turn                                          |
-| `next` \| `reset`            | After match over: rematch at seed + 1; replay the same deal (both keep target and CPU setting) |
-| `new <seed> [target]`       | Start a new match; the target is 1 to 1000 points, 100 by default (keeps the CPU setting) |
-| `help`, `quit`              | Show the commands, or quit until `reset`/`new`                    |
+| Command                     | Effect                                                                                               |
+| --------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `as n\|e\|s\|w\|spectator`  | Choose the viewer                                                                                    |
+| `solo` \| `cpu on\|off`     | CPU opponents for e/s/w (you are n), or hotseat                                                      |
+| `hint` \| `auto`            | Suggest a pass/play (+1 debt), or make the suggested move (+2 debt); cap 4 assists per seat per hand |
+| `pass <card> <card> <card>` | Pass three cards during the passing phase                                                            |
+| `play <card>` or `<card>`   | Play a card on your turn                                                                             |
+| `next` \| `reset`           | After match over: rematch at seed + 1; replay the same deal (both keep target and CPU setting)       |
+| `new <seed> [target]`       | Start a new match; the target is 1 to 1000 points, 100 by default (keeps the CPU setting)            |
+| `help`, `quit`              | Show the commands, or quit until `reset`/`new`                                                       |
 
 Cards are written rank then suit, in either case: `2C`, `10D` or `TD`, `QS`, `AH`. Commands are case-insensitive too.
 

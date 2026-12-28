@@ -122,14 +122,15 @@ describe("agent credentials issuance UI (#18169, H4 slice of #14262)", () => {
     expect(await response.json()).toEqual({ error: "browser login is not configured" });
   });
 
-  test("worker rejects an unauthenticated page request when browser auth is configured", async () => {
+  test("worker redirects an unauthenticated page request to /login when browser auth is configured", async () => {
     const env: PmServiceEnv = { BROWSER_OAUTH: browserDeps(new Sessions()) };
     const response = await handlePmServiceFetch(
       new Request(`https://pm.example.test${AGENT_CREDENTIALS_UI_PATH}`),
       env,
     );
-    expect(response.status).toBe(401);
-    expect(await response.json()).toEqual({ error: "unauthenticated" });
+    expect(response.status).toBe(302);
+    expect(response.headers.get("location")).toBe(`/login?next=${encodeURIComponent(AGENT_CREDENTIALS_UI_PATH)}`);
+    expect(response.headers.get("cache-control")).toBe("no-store");
   });
 
   test("worker serves the page to a live browser session", async () => {

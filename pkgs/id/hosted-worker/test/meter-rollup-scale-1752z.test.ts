@@ -89,11 +89,12 @@ test("meterTick isolates per-binding failures and carries unfinished cursor acro
   });
 
   // The first two bindings consume the budget even though the second one fails.
-  const day1 = await meterTick(
-    { TENANCY_DB: handle },
-    stubFor,
-    { now: new Date("2026-12-24T23:00:00Z"), bindings: 2, maxBindings: 2, concurrency: 2 },
-  );
+  const day1 = await meterTick({ TENANCY_DB: handle }, stubFor, {
+    now: new Date("2026-12-24T23:00:00Z"),
+    bindings: 2,
+    maxBindings: 2,
+    concurrency: 2,
+  });
   assert.ok(day1);
   assert.equal(day1.day, "2026-12-24");
   assert.equal(day1.done, false);
@@ -104,11 +105,12 @@ test("meterTick isolates per-binding failures and carries unfinished cursor acro
   // Resume at the third binding and wrap back to the first two.
   assert.deepEqual(visited, ids.slice(0, 2));
   visited.length = 0;
-  const day2 = await meterTick(
-    { TENANCY_DB: handle },
-    stubFor,
-    { now: new Date("2026-12-25T01:00:00Z"), bindings: 2, maxBindings: 10, concurrency: 2 },
-  );
+  const day2 = await meterTick({ TENANCY_DB: handle }, stubFor, {
+    now: new Date("2026-12-25T01:00:00Z"),
+    bindings: 2,
+    maxBindings: 10,
+    concurrency: 2,
+  });
   assert.ok(day2);
   assert.equal(day2.day, "2026-12-25");
   assert.equal(day2.start, ids[1]);

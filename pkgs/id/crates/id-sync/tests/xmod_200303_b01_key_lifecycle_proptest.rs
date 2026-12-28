@@ -8,9 +8,7 @@
 //! `verify_at` error precedence, and `KeyLineageSnapshot` observability invariants.
 
 use ed25519_dalek::{Signer, SigningKey};
-use id_sync::federation::slices::b01_key_lifecycle::{
-    Attribution, KeyLineage, LifecycleError,
-};
+use id_sync::federation::slices::b01_key_lifecycle::{Attribution, KeyLineage, LifecycleError};
 use proptest::prelude::*;
 
 fn seed_to_key(seed: [u8; 32]) -> (SigningKey, [u8; 32]) {

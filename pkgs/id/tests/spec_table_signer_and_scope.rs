@@ -9,6 +9,12 @@
 //!   `ScopeBindingAuthorizer` exact tenant-scope equality table, and exhaustive
 //!   8-variant `AdmissionRejection::class()` mapping.
 //! - Not covered: custom external `SignerDirectory` / `AdmissionAuthorizer` implementations.
+//! ABI.md drift audit (2026-12-28, base 2f2f8f70af26):
+//! Audited against pkgs/id/examples/roc-world/ABI.md and
+//! pkgs/id/examples/roc-web-wasm/ABI.md.
+//! Pure safe Rust spec-table tests for id_core::admission_gate;
+//! zero unsafe, FFI exports, or Roc host ABI shims.
+//! Status: zero ABI drift (Refs #20792, Refs #20785).
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 

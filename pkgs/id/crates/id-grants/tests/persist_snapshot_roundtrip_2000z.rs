@@ -241,8 +241,18 @@ fn from_snapshot_rejects_unknown_format_duplicates_cycles_and_bad_references() {
     );
 
     // 4. Parent cycle
-    let cyc_a = make_child("cyc-a", "cyc-b", "alice", Subject::Identity("bob".to_owned()));
-    let cyc_b = make_child("cyc-b", "cyc-a", "bob", Subject::Identity("alice".to_owned()));
+    let cyc_a = make_child(
+        "cyc-a",
+        "cyc-b",
+        "alice",
+        Subject::Identity("bob".to_owned()),
+    );
+    let cyc_b = make_child(
+        "cyc-b",
+        "cyc-a",
+        "bob",
+        Subject::Identity("alice".to_owned()),
+    );
     let cyc_snap = GrantSetSnapshot {
         format: SNAPSHOT_FORMAT,
         grants: vec![cyc_a, cyc_b],

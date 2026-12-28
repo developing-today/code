@@ -20,7 +20,7 @@ related_items:
 
 At `60 Hz` (`16.67 ms` per frame), arcade action games feel sluggish once end-to-end **input-to-photon** latency exceeds `~33 ms` (`2` frames) and audio feedback feels detached past `~15–20 ms`. Hardware FPGA platforms (`MiSTer`) achieve near-zero buffering by clocking input, logic, and scanout synchronously, whereas general-purpose software hosts accumulate latency across four independent queues: **input polling**, **simulation/frame pacing**, **GPU swapchain/compositor queuing**, and **OS audio mixing**.
 
-To hit a consistent **`<= 1–2` frame (`16.7–33.3 ms`) visual budget** and **`<= 10 ms` glitch-free audio floor** across `#28437` ROC Arcade hosts (Linux Wayland, Windows, macOS, Android, and Web), the host runtime must treat queue depth as a first-class invariant: poll inputs *after* vblank/frame-wait (just-in-time before simulation), cap `wgpu` swapchain depth via `desired_maximum_frame_latency = 1` (or `2` when GPU work approaches a full refresh), leverage Wayland `wp_fifo_v1` barriers cleanly, and drive Android audio through Oboe/AAudio `LowLatency` double-burst buffers.
+To hit a consistent **`<= 1–2` frame (`16.7–33.3 ms`) visual budget** and **`<= 10 ms` glitch-free audio floor** across `#28437` ROC Arcade hosts (Linux Wayland, Windows, macOS, Android, and Web), the host runtime must treat queue depth as a first-class invariant: poll inputs _after_ vblank/frame-wait (just-in-time before simulation), cap `wgpu` swapchain depth via `desired_maximum_frame_latency = 1` (or `2` when GPU work approaches a full refresh), leverage Wayland `wp_fifo_v1` barriers cleanly, and drive Android audio through Oboe/AAudio `LowLatency` double-burst buffers.
 
 ## 2. History & Evolution of Software Host Latency Control
 
@@ -32,13 +32,13 @@ To hit a consistent **`<= 1–2` frame (`16.7–33.3 ms`) visual budget** and **
 
 ### 3.1 Stage-by-Stage `60 Hz` Latency Budget (`16.67 ms` / frame)
 
-| Pipeline Stage | Unoptimized Default | ROC Arcade Target (`60 Hz`) | Control Mechanism |
-| :--- | :--- | :--- | :--- |
-| 1. Input Polling & USB/HID | `4–16 ms` (polled at top of loop before vblank wait) | `1–2 ms` (late-poll immediately after frame-wait) | Poll HID/gamepad *after* `get_current_texture()` / vblank release, right before Roc `step()` |
-| 2. Roc Simulation (`step()`) | `1–4 ms` | `<= 2.0 ms` (deterministic fixed `60 Hz` tick) | Pure Roc state transition; zero heap churn in hot loop |
-| 3. GPU Render & Submit | `2–8 ms` | `<= 3.0 ms` (2D sprites/tilemaps/CRT shader) | Single render pass, instanced sprite batching |
-| 4. Swapchain / Compositor Queue | `33–50 ms` (`3` frames in flight) | `16.67 ms` (`1` frame) or `<= 33.3 ms` (`2` frames max) | `desired_maximum_frame_latency: 1` (fallback `2`), `PresentMode::Fifo` or `Mailbox` |
-| **Total Input-to-Photon (excl. panel)** | **`40–78 ms` (`2.4–4.7` frames)** | **`~18–24 ms` (`1.1–1.5` frames)** | Verified with hardware photodiode or high-speed camera (`>= 240 fps`) |
+| Pipeline Stage                          | Unoptimized Default                                  | ROC Arcade Target (`60 Hz`)                             | Control Mechanism                                                                            |
+| :-------------------------------------- | :--------------------------------------------------- | :------------------------------------------------------ | :------------------------------------------------------------------------------------------- |
+| 1. Input Polling & USB/HID              | `4–16 ms` (polled at top of loop before vblank wait) | `1–2 ms` (late-poll immediately after frame-wait)       | Poll HID/gamepad _after_ `get_current_texture()` / vblank release, right before Roc `step()` |
+| 2. Roc Simulation (`step()`)            | `1–4 ms`                                             | `<= 2.0 ms` (deterministic fixed `60 Hz` tick)          | Pure Roc state transition; zero heap churn in hot loop                                       |
+| 3. GPU Render & Submit                  | `2–8 ms`                                             | `<= 3.0 ms` (2D sprites/tilemaps/CRT shader)            | Single render pass, instanced sprite batching                                                |
+| 4. Swapchain / Compositor Queue         | `33–50 ms` (`3` frames in flight)                    | `16.67 ms` (`1` frame) or `<= 33.3 ms` (`2` frames max) | `desired_maximum_frame_latency: 1` (fallback `2`), `PresentMode::Fifo` or `Mailbox`          |
+| **Total Input-to-Photon (excl. panel)** | **`40–78 ms` (`2.4–4.7` frames)**                    | **`~18–24 ms` (`1.1–1.5` frames)**                      | Verified with hardware photodiode or high-speed camera (`>= 240 fps`)                        |
 
 ### 3.2 `wgpu` Swapchain Depth & Present-Mode Mechanics
 
@@ -66,13 +66,13 @@ Per `wgpu::SurfaceConfiguration` documentation ([wgpu SurfaceConfiguration Docs]
 
 ## 5. Cross-Platform, Wasm & Android Implications
 
-| Target Host | Recommended Present Config | Audio Backend & Target Floor | Expected End-to-End Budget (`60 Hz`) |
-| :--- | :--- | :--- | :--- |
-| **Linux (Wayland)** | `wgpu` Vulkan, `Fifo` + `wp_fifo_v1`, `desired_maximum_frame_latency = 1` | PipeWire / ALSA (`128–256` frames @ `48 kHz`, `5–10 ms`) | `~1.1–1.5` frames (`18–25 ms`) |
-| **Windows** | `wgpu` DX12, `Fifo` (or `Mailbox` on `>= 120 Hz`), `latency = 1` | WASAPI low-latency / shared IAudioClient3 (`5–10 ms`) | `~1.1–1.6` frames (`19–27 ms`) |
-| **macOS** | `wgpu` Metal, `Fifo`, `latency = 1` (`maximumDrawableCount = 2`) | CoreAudio (`128–256` frames, `5–10 ms`) | `~1.2–1.7` frames (`20–28 ms`) |
-| **Android** | `wgpu` Vulkan, `Fifo`, `latency = 1` (fallback `2` on thermal throttle) | Oboe / AAudio `LowLatency`, `2 * burst` + XRun auto-tune (`6–15 ms`) | `~1.5–2.2` frames (`25–36 ms`) |
-| **Web (Wasm)** | WebGPU/WebGL canvas via `requestAnimationFrame` (browser-managed) | Web Audio `AudioWorklet` (`latencyHint: "interactive"`, `128`-sample render quantum) | `~2.5–3.5` frames (`42–58 ms`) |
+| Target Host         | Recommended Present Config                                                | Audio Backend & Target Floor                                                         | Expected End-to-End Budget (`60 Hz`) |
+| :------------------ | :------------------------------------------------------------------------ | :----------------------------------------------------------------------------------- | :----------------------------------- |
+| **Linux (Wayland)** | `wgpu` Vulkan, `Fifo` + `wp_fifo_v1`, `desired_maximum_frame_latency = 1` | PipeWire / ALSA (`128–256` frames @ `48 kHz`, `5–10 ms`)                             | `~1.1–1.5` frames (`18–25 ms`)       |
+| **Windows**         | `wgpu` DX12, `Fifo` (or `Mailbox` on `>= 120 Hz`), `latency = 1`          | WASAPI low-latency / shared IAudioClient3 (`5–10 ms`)                                | `~1.1–1.6` frames (`19–27 ms`)       |
+| **macOS**           | `wgpu` Metal, `Fifo`, `latency = 1` (`maximumDrawableCount = 2`)          | CoreAudio (`128–256` frames, `5–10 ms`)                                              | `~1.2–1.7` frames (`20–28 ms`)       |
+| **Android**         | `wgpu` Vulkan, `Fifo`, `latency = 1` (fallback `2` on thermal throttle)   | Oboe / AAudio `LowLatency`, `2 * burst` + XRun auto-tune (`6–15 ms`)                 | `~1.5–2.2` frames (`25–36 ms`)       |
+| **Web (Wasm)**      | WebGPU/WebGL canvas via `requestAnimationFrame` (browser-managed)         | Web Audio `AudioWorklet` (`latencyHint: "interactive"`, `128`-sample render quantum) | `~2.5–3.5` frames (`42–58 ms`)       |
 
 ## 6. Epistemic Hygiene: Verified Facts vs. Claims vs. Speculation
 

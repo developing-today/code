@@ -206,3 +206,5 @@ Package `pkgs/queue-transport-alert/worker/` (`cloudflare.config.ts`,
 #10136, #12006–#12026, #12414, #12550; platform registry
 `pm-stack/platform/workers.json`. Survey: programme #13900, lane
 FLEET-GAPS-SURVEY, 2026-11-23 (disagreement D32).
+
+Schedule registry: `doc/fleet-schedule-registry.md` tracks the retired Worker cron trigger under Surface 7 (`queue-transport-alert`, `*/10 * * * *`, RETIRED 2026-11-27, `#16242`) and its repo-shipped systemd sibling under Surface 2b (`queue-transport-alert.timer`, `OnBootSec=5m,OnUnitActiveSec=10m` + `RandomizedDelaySec=30s`, not yet installed, `#17365`).

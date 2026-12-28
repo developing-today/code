@@ -48,18 +48,36 @@ export async function pmServiceProxyRoute(
   const timer = setTimeout(() => controller.abort(), 25_000);
   try {
     // Build a fresh allowlisted header set: never forward Authorization or
-    // untrusted ambient identity headers (cf-access-*, x-forwarded-*, etc.).
+    // unverified ambient identity headers (cf-access-authenticated-user-*,
+    // x-forwarded-*, etc.). Only the cryptographically signed Access JWT is
+    // forwarded so pm-service can independently verify its RS256 signature.
     const headers = new Headers();
-    const cookies = (request.headers.get("cookie") ?? "")
+    const rawCookies = (request.headers.get("cookie") ?? "")
       .split(";")
       .map((part) => part.trim())
-      .filter((part) => /^__Host-pm_(oauth_state|session)=/.test(part));
+      .filter(Boolean);
+    const cookies = rawCookies.filter((part) => /^__Host-pm_(oauth_state|oauth_next|session)=/.test(part));
     if (cookies.length) headers.set("cookie", cookies.join("; "));
 
     for (const name of FORWARDED_REQUEST_HEADERS) {
       const value = request.headers.get(name);
       if (value !== null) headers.set(name, value);
     }
+
+    let accessJwt = request.headers.get("cf-access-jwt-assertion")?.trim() || null;
+    if (!accessJwt) {
+      for (const part of rawCookies) {
+        const eq = part.indexOf("=");
+        if (eq > 0 && part.slice(0, eq).trim() === "CF_Authorization") {
+          const value = part.slice(eq + 1).trim();
+          if (value) {
+            accessJwt = value;
+            break;
+          }
+        }
+      }
+    }
+    if (accessJwt) headers.set("cf-access-jwt-assertion", accessJwt);
 
     let body: ArrayBuffer | undefined;
     if (BODY_METHODS.has(request.method)) {

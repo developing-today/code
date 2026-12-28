@@ -442,7 +442,8 @@ restore = |text| {
                 level >= 1 and level <= 9
                 and (started_flag == "0" or started_flag == "1")
                 and (tape == "" or started_flag == "1")
-                and (tape != "" or pending == "." or started_flag == "0")
+                # An opening Wait starts the clock. A second input can
+                # replace that Wait before the first tick arrives.
             if consistent and snapshot(m) == text { m } else { init(0) }
         }
     }
@@ -499,6 +500,12 @@ expect Str.contains(loaded.notice, "Boarded") and Str.contains(spilled.notice, "
 expect tick(update(init(0), 0, "Wait")).ticks == 1 and tick(update(init(0), 0, "Wait")).tape == "."
 expect snapshot(init(0)) == "N100." and snapshot(update(init(0), 0, "Wait")) == "N20011." and restore("N20011.") == update(init(0), 0, "Wait")
 expect restore(snapshot(play(init_level(3, 2), "xx"))) == play(init_level(3, 2), "xx") and init_level(0, 2).trips == 3 and Str.contains(view(init_level(0, 2)), "beat 110")
-expect restore("N20000.") == init(0) and restore("N20021x") == init(0) and restore("N20090.") == init_level(0, 9) and restore("N20020x") == queue(init_level(0, 2), "x")
+expect restore("N20000.") == init(0) and restore("N20021x") == queue(queue(init_level(0, 2), "."), "x") and restore("N20090.") == init_level(0, 9) and restore("N20020x") == queue(init_level(0, 2), "x")
 expect score({ ..last_trip, streak: 4 }) == 658
 expect update(queue(init(0), "x"), 0, "Tick") == play(init(0), "x")
+
+expect {
+    queued = queue(queue(init(14), "."), "w")
+    snapshot(queued) == "N21411w" and restore(snapshot(queued)) == queued
+    and restore("N20021?") == init(0) and restore("N20020xw") == init(0)
+}

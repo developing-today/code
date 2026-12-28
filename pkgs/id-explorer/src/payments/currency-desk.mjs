@@ -49,7 +49,10 @@ function offer(input) {
 }
 
 function exchange(input) {
-  const r = exact(input, ["desk", "issuer", "buyer", "give", "take", "offer", "idempotency_key", "valid_until"]);
+  const keys = ["desk", "issuer", "buyer", "give", "take", "offer", "idempotency_key", "valid_until"];
+  const listed = input && Object.hasOwn(input, "listing");
+  const r = exact(input, listed ? [...keys, "listing"] : keys);
+  if (listed) check(graph(r.listing) && graph(r.offer));
   check(identifier(r.desk) && publicKey(r.issuer) && publicKey(r.buyer) && r.issuer !== r.buyer &&
     (r.offer === null || graph(r.offer)) && identifier(r.idempotency_key));
   return pair(r);
@@ -93,12 +96,13 @@ async function funds(ledger, id, amount) {
 }
 
 export class CurrencyDesk {
-  #storage; #registry; #ledger; #now;
-  constructor(storage, { registry, ledger, now = Date.now }) {
+  #storage; #registry; #ledger; #now; #listings;
+  constructor(storage, { registry, ledger, listings, now = Date.now }) {
     check(registry && typeof ledger === "function" && typeof now === "function");
     this.#storage = storage;
     this.#registry = registry;
     this.#ledger = ledger;
+    this.#listings = listings;
     this.#now = now;
     this.#sql(`CREATE TABLE IF NOT EXISTS currency_desk_events (
       seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, desk TEXT NOT NULL, give_unit TEXT NOT NULL,
@@ -193,6 +197,29 @@ export class CurrencyDesk {
     return result;
   }
 
+  object(id) {
+    const active = this.resolve(id);
+    check(active);
+    const { issuer, record, signature } = active;
+    return pack({ schema, issuer, record, signature });
+  }
+
+  #listed(handle, buyer) {
+    check(handle?.current() === true);
+    const { id, record } = handle.listing;
+    const offer = this.resolve(record.objects[0]);
+    check(offer && record.purpose === "currency" && record.seller === offer.issuer &&
+      record.unit === offer.record.take.unit && record.amount === offer.record.take.amount &&
+      record.valid_until <= offer.record.valid_until && publicKey(buyer) && buyer !== record.seller);
+    return Object.freeze({ ...this.quote(offer.id, offer.record.give.amount), buyer, listing: id,
+      valid_until: record.valid_until });
+  }
+
+  async quoteListing(id, buyer) {
+    check(graph(id) && this.#listings);
+    return this.#listed(await this.#listings.currency(id, buyer), buyer);
+  }
+
   quote(id, amount) {
     const active = this.resolve(id);
     requireLedger(active, "desk-unavailable");
@@ -201,12 +228,18 @@ export class CurrencyDesk {
       give: Object.freeze({ ...give, amount }), take: Object.freeze({ ...take, amount: price(active.record, amount) }) });
   }
 
-  #terms(r) {
+  #terms(r, handle) {
     const now = this.#now();
     requireLedger(clock(now) && now < r.valid_until, "expired-exchange");
     const { market, operator } = this.#world(r.desk);
     check(r.issuer !== operator && r.buyer !== operator);
     const heads = this.#pair(r, market);
+    if (r.listing !== undefined) {
+      const quote = this.#listed(handle, r.buyer);
+      check(r.listing === quote.listing && r.offer === quote.offer &&
+        r.give.amount === quote.give.amount && r.take.amount === quote.take.amount &&
+        r.valid_until <= quote.valid_until);
+    }
     if (r.offer === null) {
       check(r.give.funding === "balance");
     } else {
@@ -228,7 +261,9 @@ export class CurrencyDesk {
     const record = exchange(signed.record);
     const id = commitment("currency-exchange", record);
     if (keys.length === 4) check(signed.id === id);
-    const rules = this.#terms(record);
+    const handle = record.listing === undefined ? null :
+      await this.#listings?.currency(record.listing, record.buyer);
+    const rules = this.#terms(record, handle);
     const active = record.offer && this.resolve(record.offer);
     check(await verifies(record.issuer, issuerSignature, "currency-exchange", record) &&
       await verifies(record.buyer, buyerSignature, "currency-exchange", record));
@@ -241,7 +276,7 @@ export class CurrencyDesk {
         funds(payment, record.buyer, take.amount)]);
     }
     const current = () => {
-      try { return this.#terms(record) === rules; } catch { return false; }
+      try { return this.#terms(record, handle) === rules; } catch { return false; }
     };
     requireLedger(current(), "stale-exchange");
     const order = { id, record, issuerSignature, buyerSignature };

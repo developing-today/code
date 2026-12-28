@@ -29,7 +29,9 @@ use id_core::graph::journal_handover::{
 };
 use id_core::graph::journal_reconcile::{WriterKeyFence, journal_scope_digest};
 use id_core::id_shape::{ContentId, DIGEST_BYTES, HashProfile};
-use id_core::signed_envelope::{Body, Envelope, EnvelopeId, LogicalGraphId, PayloadId, SUITE_ED25519};
+use id_core::signed_envelope::{
+    Body, Envelope, EnvelopeId, LogicalGraphId, PayloadId, SUITE_ED25519,
+};
 
 fn signing_key(seed: u8) -> SigningKey {
     let mut bytes = [0u8; 32];
@@ -40,7 +42,10 @@ fn signing_key(seed: u8) -> SigningKey {
 }
 
 fn env_id(tag: u8) -> EnvelopeId {
-    EnvelopeId::from_content_id(ContentId::new(HashProfile::RawBlake3_256, [tag; DIGEST_BYTES]))
+    EnvelopeId::from_content_id(ContentId::new(
+        HashProfile::RawBlake3_256,
+        [tag; DIGEST_BYTES],
+    ))
 }
 
 fn policy_for(witness: &SigningKey) -> JournalCheckpointPolicy {
@@ -141,7 +146,10 @@ fn offline_replay_decode_rejects_bad_magic_truncation_trailing_and_oversized_fra
     let opened = make_signed_genesis(&writer, &witness0, "sess-decode");
 
     // Empty and wrong-magic inputs fail with BadMagic.
-    assert!(matches!(JournalArchive::decode(&[]), Err(ArchiveError::BadMagic)));
+    assert!(matches!(
+        JournalArchive::decode(&[]),
+        Err(ArchiveError::BadMagic)
+    ));
     assert!(matches!(
         JournalArchive::decode(b"IDJARC99\x00\x00\x00\x00"),
         Err(ArchiveError::BadMagic)
@@ -165,7 +173,10 @@ fn offline_replay_decode_rejects_bad_magic_truncation_trailing_and_oversized_fra
     // Truncating at key offsets (mid-len, mid-genesis, missing count, mid-record) fails with Truncated.
     for cut in [8usize, 10, 14, wire.len() - 6, wire.len() - 1] {
         assert!(
-            matches!(JournalArchive::decode(&wire[..cut]), Err(ArchiveError::Truncated)),
+            matches!(
+                JournalArchive::decode(&wire[..cut]),
+                Err(ArchiveError::Truncated)
+            ),
             "expected Truncated at slice length {cut}"
         );
     }
@@ -329,8 +340,7 @@ fn offline_replay_cross_journal_wrong_scope_and_tampered_handover_are_rejected()
         fenced_writer_key: writer.verifying_key().to_bytes(),
         fenced_after_seq: 5,
     };
-    let mut tampered_handover =
-        make_handover(opened.id, 0, None, 6, 0x41, &p0, &w0, p1, &w1);
+    let mut tampered_handover = make_handover(opened.id, 0, None, 6, 0x41, &p0, &w0, p1, &w1);
     tampered_handover.prev_epoch_sigs[0].signature[0] ^= 0x01;
 
     let archive = JournalArchive {

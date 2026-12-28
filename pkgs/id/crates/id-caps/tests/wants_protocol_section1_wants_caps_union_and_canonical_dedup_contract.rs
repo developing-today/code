@@ -68,13 +68,24 @@ fn tick_and_loc_watch_canonical_dedup_runs_before_distinct_limits() {
     assert!(parsed_ticks.is_ok());
     if let Ok(wants) = parsed_ticks {
         assert!(wants.subscribe.contains(&Subscription::Tick(500)));
-        assert_eq!(Subscription::parse("time.tick:00500").spec(), "time.tick:500");
-        assert_eq!(Subscription::parse("time.tick:+500").spec(), "time.tick:500");
-        assert!(wants.subscribe.contains(&Subscription::Unknown("time.tick:0".to_owned())));
+        assert_eq!(
+            Subscription::parse("time.tick:00500").spec(),
+            "time.tick:500"
+        );
+        assert_eq!(
+            Subscription::parse("time.tick:+500").spec(),
+            "time.tick:500"
+        );
+        assert!(
+            wants
+                .subscribe
+                .contains(&Subscription::Unknown("time.tick:0".to_owned()))
+        );
         assert_eq!(wants.subscribe.len(), 5);
     }
 
-    let five_ticks = r#"{"subscribe":["time.tick:1","time.tick:2","time.tick:3","time.tick:4","time.tick:5"]}"#;
+    let five_ticks =
+        r#"{"subscribe":["time.tick:1","time.tick:2","time.tick:3","time.tick:4","time.tick:5"]}"#;
     assert!(parse_wants(five_ticks).is_err());
 
     let loc_doc = r#"{
@@ -90,11 +101,26 @@ fn tick_and_loc_watch_canonical_dedup_runs_before_distinct_limits() {
     let parsed_loc = parse_wants(loc_doc);
     assert!(parsed_loc.is_ok());
     if let Ok(wants) = parsed_loc {
-        assert!(wants.subscribe.contains(&Subscription::LocWatch(MIN_LOC_WATCH_INTERVAL_MS)));
+        assert!(
+            wants
+                .subscribe
+                .contains(&Subscription::LocWatch(MIN_LOC_WATCH_INTERVAL_MS))
+        );
         assert_eq!(Subscription::parse("loc.watch").spec(), "loc.watch:5000");
-        assert_eq!(Subscription::parse("loc.watch:+5000").spec(), "loc.watch:5000");
-        assert!(wants.subscribe.contains(&Subscription::Unknown("loc.watch:4999".to_owned())));
-        assert!(wants.subscribe.contains(&Subscription::Unknown("loc.watch_extra".to_owned())));
+        assert_eq!(
+            Subscription::parse("loc.watch:+5000").spec(),
+            "loc.watch:5000"
+        );
+        assert!(
+            wants
+                .subscribe
+                .contains(&Subscription::Unknown("loc.watch:4999".to_owned()))
+        );
+        assert!(
+            wants
+                .subscribe
+                .contains(&Subscription::Unknown("loc.watch_extra".to_owned()))
+        );
         assert_eq!(wants.subscribe.len(), 6);
     }
 
@@ -105,16 +131,14 @@ fn tick_and_loc_watch_canonical_dedup_runs_before_distinct_limits() {
 #[test]
 fn compact_args_budget_ignores_raw_whitespace_and_rejects_duplicate_keys() {
     let spaces = " ".repeat(MAX_ARGS_BYTES + 256);
-    let padded_doc = format!(
-        r#"{{"requests":[{{"id":"r1","cap":"kv.set","args":{{{spaces}"k":"v"}}}}]}}"#
-    );
+    let padded_doc =
+        format!(r#"{{"requests":[{{"id":"r1","cap":"kv.set","args":{{{spaces}"k":"v"}}}}]}}"#);
     assert!(parse_wants(&padded_doc).is_ok());
 
     // Compact `{"k":"..."}` has 8 bytes of framing around the string payload.
     let at_limit_val = "x".repeat(MAX_ARGS_BYTES - 8);
-    let at_limit_doc = format!(
-        r#"{{"requests":[{{"id":"r1","cap":"kv.set","args":{{"k":"{at_limit_val}"}}}}]}}"#
-    );
+    let at_limit_doc =
+        format!(r#"{{"requests":[{{"id":"r1","cap":"kv.set","args":{{"k":"{at_limit_val}"}}}}]}}"#);
     assert!(parse_wants(&at_limit_doc).is_ok());
 
     let over_limit_val = "x".repeat(MAX_ARGS_BYTES - 7);

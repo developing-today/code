@@ -171,6 +171,67 @@ try {
   assert.equal(receipt.record.legs[0].actor.principal, alice.id);
   debit.proposal.signatures = debit.proposal.signatures.filter(s => s.signer !== alice.id);
   await assert.rejects(createRecording(debit));
+  // Oracle. Only a trusted payer tap for the final, signed quote reaches
+  // the order adapter. An order proposal does not debit the test ledger.
+  const listing_id = commitment("listing", "city"), quote_id = commitment("quote", "city");
+  const order_id = commitment("order", "city");
+  const item = { unit, listing_id, quote_id, amount: "6", seller: bob.id, valid_until };
+  const orders = [];
+  host.marketplace = {
+    resolve: () => ({ ...item }),
+    purchase(order) { orders.push(order); return { order_id, private: "withheld" }; },
+  };
+  const permit = { ...permission, id: "purchase-review", kinds: ["purchase"] };
+  const chain = [{ grant: permit, signature: await sign(alice.key, "grant", permit) }];
+  host.capability = ({ kind }) => kind === "purchase" ? chain : accessChain;
+  const buy = (idempotency_key, mode = "direct") =>
+    methods.purchase({ unit, quote_id, mode, valid_until, idempotency_key }).catch(error => error.message);
+  async function review(mode, approve, change) {
+    const dialog = sender.getByRole("dialog", { name: "Approve purchase" });
+    await dialog.waitFor();
+    assert.ok(await sender.evaluate(() => window.paused === 1 && document.querySelector("main").inert));
+    const text = await dialog.textContent();
+    for (const fact of [listing_id, quote_id, "Seller" + bob.id, "Buyer" + alice.id, "You pay6",
+      "Currency" + unit, release.id, release.world, "/city/board", mode])
+      assert.ok(text.includes(fact), fact);
+    const button = dialog.getByRole("button", { name: "Approve purchase" });
+    await button.evaluate(node => node.click());
+    assert.ok(await dialog.isVisible());
+    change?.();
+    if (approve) await button.tap();
+    else await dialog.getByRole("button", { name: "Cancel" }).tap();
+    await dialog.waitFor({ state: "detached" });
+  }
+  const cancelled = buy("cancelled");
+  await review("Direct", false);
+  assert.equal(await cancelled, "Currency request denied");
+  const stale = buy("requote");
+  await review("Direct", true, () => { item.amount = "7"; });
+  assert.equal(await stale, "Currency request denied");
+  item.amount = "6";
+  assert.equal(orders.length, 0);
+  for (const mode of ["direct", "delegated"]) {
+    const offer = buy("buy-" + mode, mode);
+    await review(mode === "direct" ? "Direct" : "Delegated with confirmation", true);
+    assert.deepEqual(await offer, { order_id });
+    const order = orders.at(-1);
+    assert.equal(order.intent.ops[0].actor.mode, mode);
+    assert.equal(order.signatures.length, mode === "direct" ? 1 : 2);
+    assert.ok(await verifies(app.id, order.proposals[0].signature, "proposal", order.intent));
+    for (const proof of order.signatures)
+      assert.ok(await verifies(proof.signer, proof.signature, "intent", order.intent));
+    const receipt = reviews.at(-1);
+    for (const changed of [{ appKey: bob.id }, { path: ["other"] }, { world: listing_id }, { role: "sender" }]) {
+      const values = [alice.id, receipt.intent, { ...receipt.context, ...changed }];
+      assert.equal(await sender.evaluate(v => window.wallet(...v), values), null);
+    }
+    const swapped = structuredClone(receipt.intent);
+    swapped.ops[0].quote_id = listing_id;
+    assert.equal(await sender.evaluate(v => window.wallet(...v), [alice.id, swapped, receipt.context]), null);
+  }
+  assert.equal(orders.length, 2);
+  assert.equal(ledger.account(alice.id).available, "8");
+  console.log("PASS direct and hybrid purchase proposals, trusted payer tap, cancellation and changed quote");
   const abandoned = transfer("closed");
   await sender.getByRole("dialog").waitFor();
   await sender.evaluate(() => window.exitWallet());

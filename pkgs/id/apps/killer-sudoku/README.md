@@ -32,14 +32,14 @@ seed so every level is reachable.
 
 Rows and columns are numbered from 1 in text commands.
 
-| Surface     | Action                                                                                        |
-| ----------- | --------------------------------------------------------------------------------------------- |
-| stdio, text | `place <row> <col> <1-9>`, `note <row> <col> <1-9>` toggles a candidate, `clear <row> <col>`  |
-| stdio, text | `select <row> <col>`, then `1`-`9` places, `0` or `.` clears and `n<1-9>` toggles a candidate |
-| stdio, text | `reset` redeals the same seed and level; `new <seed> [easy\|medium\|hard]` deals again (keeps the current level unless one is named) |
-| stdio, text | `hint` fills the selected (or first unfinished) cell, capped at 5/3/2 by level and costing 30 score, then 15 more each time; `undo` takes back the last move; `next` after a win or loss deals the next seed at the same level |
+| Surface     | Action                                                                                                                                                                                                                                                                                                                                                                     |
+| ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| stdio, text | `place <row> <col> <1-9>`, `note <row> <col> <1-9>` toggles a candidate, `clear <row> <col>`                                                                                                                                                                                                                                                                               |
+| stdio, text | `select <row> <col>`, then `1`-`9` places, `0` or `.` clears and `n<1-9>` toggles a candidate                                                                                                                                                                                                                                                                              |
+| stdio, text | `reset` redeals the same seed and level; `new <seed> [easy\|medium\|hard]` deals again (keeps the current level unless one is named)                                                                                                                                                                                                                                       |
+| stdio, text | `hint` fills the selected (or first unfinished) cell, capped at 5/3/2 by level and costing 30 score, then 15 more each time; `undo` takes back the last move; `next` after a win or loss deals the next seed at the same level                                                                                                                                             |
 | web, world  | The view declares a state-aware `Buttons: [cmd] [cmd] ...` row; every bracket label is exactly a command the parser accepts in that state (digit/note/clear labels for a selected playable cell, `hint` only while the cap allows, `undo`/`reset` only when there is something to take back, `next` only after a win or loss), so a button deck can send a label verbatim. |
-| web, world  | Tap a cell (primary) to select it, secondary click clears it; type digits as above.           |
+| web, world  | Tap a cell (primary) to select it, secondary click clears it; type digits as above.                                                                                                                                                                                                                                                                                        |
 
 The text view draws the digits beside a cage map, where each cage has a
 letter, and lists each cage's total. Selecting a cell shows its cage's total,

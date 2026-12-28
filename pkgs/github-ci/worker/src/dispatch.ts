@@ -106,7 +106,16 @@ export interface GitHubAppConfig {
   installationIds: number[];
 }
 
-type FetchFn = (url: string, init?: RequestInit) => Promise<Response>;
+export type FetchFn = (url: string, init?: RequestInit) => Promise<Response>;
+
+/** Wrap fetch to always include a GitHub-required User-Agent header. */
+export function wrapGitHubFetch(rawFetch: FetchFn = fetch): FetchFn {
+  return (url, init) => {
+    const headers = new Headers(init?.headers);
+    if (!headers.has("user-agent")) headers.set("user-agent", GITHUB_USER_AGENT);
+    return rawFetch(url, { ...init, headers });
+  };
+}
 
 /** GitHub 403s any request without a User-Agent ("Request forbidden
  * by administrative rules"), and the Workers runtime's fetch sends
@@ -183,7 +192,7 @@ async function appJwt(config: GitHubAppConfig, nowMs: number): Promise<string> {
   return jwt;
 }
 
-async function installationToken(
+export async function installationToken(
   config: GitHubAppConfig,
   installationId: number,
   fetchFn: FetchFn,
@@ -218,7 +227,7 @@ async function installationToken(
 /** Resolve which configured installation owns `owner` (the account
  * login of the installation), so a repo is dispatched/read with a
  * token that can actually see it. */
-async function installationForOwner(
+export async function installationForOwner(
   config: GitHubAppConfig,
   owner: string,
   fetchFn: FetchFn,
@@ -240,6 +249,18 @@ async function installationForOwner(
   return null;
 }
 
+/** Resolve the installation owning `owner` and return its cached access token, or null. */
+export async function getInstallationTokenForOwner(
+  config: GitHubAppConfig,
+  owner: string,
+  fetchFn: FetchFn,
+  nowMs: number,
+): Promise<string | null> {
+  const id = await installationForOwner(config, owner, fetchFn, nowMs);
+  if (id === null) return null;
+  return installationToken(config, id, fetchFn, nowMs);
+}
+
 interface WorkflowRun {
   id: number;
   status: string | null;
@@ -247,7 +268,7 @@ interface WorkflowRun {
   created_at: string;
 }
 
-async function ghJson(
+export async function ghJson(
   token: string,
   url: string,
   fetchFn: FetchFn,

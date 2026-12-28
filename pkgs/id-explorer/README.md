@@ -6,6 +6,8 @@ Cloudflare account as a **Worker + Container**: a thin Worker
 running the `id` binary built with `--features web`. It is a server,
 not a static site — Pages cannot host it.
 
+Run the [local Launchpad](docs/local-launchpad.md) with a staged release, loopback HTTPS and persistent local storage.
+
 - URL: https://id-explorer.developing-today.workers.dev
 - Image: `registry.cloudflare.com/234b866b99ce2b142d7963d8d139cbfa/id-explorer:v1`
   (the tag lives in `wrangler.jsonc` and in the deploy workflow's
@@ -851,11 +853,16 @@ written to disk.
   (absolute entrypoint, explicit PATH, bash + coreutils).
 - `src/index.ts` — the Worker and the `IdExplorerContainer`
   Durable Object class.
-- `wrangler.jsonc` — `id-explorer` Worker + container + Durable Object wiring.
+- `wrangler.jsonc` — `id-explorer` Worker (`src/index.ts`, `STARTER` static
+  assets from `./built`, `ID_EXPLORER` `IdExplorerContainer` + `STORE`
+  `Launchpad` + cross-script `COMMUNITY` `PublicLaunchpad` Durable Objects,
+  `PACKAGES` R2 bucket `id-launchpad-releases`).
 - `wrangler.launchpad.jsonc` — `id-launchpad` Worker (`src/realms-release.ts`,
-  `PublicLaunchpad` + `SuperWorld` Durable Objects, `GRAPH` D1, `GRAPH_BLOBS`
-  - `PACKAGES` R2; also deployed by `.github/workflows/id-explorer-deploy.yml`
-    and tracked in `pm-stack/platform/workers.json`).
+  `STARTER` static assets from `./built`, `STORE` `PublicLaunchpad` +
+  `SUPER_WORLD` `SuperWorld` + `LEDGER` `CurrencyLedger` Durable Objects,
+  `GRAPH` D1, `GRAPH_BLOBS` + `PACKAGES` R2; also deployed by
+  `.github/workflows/id-explorer-deploy.yml` and tracked in
+  `pm-stack/platform/workers.json`).
 - `deploy.mjs` / `deploy.sh` — the release verbs (strict command
   line, #3352 pattern from pkgs/cf-container-hello).
 

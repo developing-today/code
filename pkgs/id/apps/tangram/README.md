@@ -98,7 +98,7 @@ build with an independent JavaScript port after every command.
 
 ## Manifest & Platform Summary (`app.toml`)
 
-- **App ID / Name / Version:** `tangram` / Tangram / `0.1.0` (`primary_genre = "indie"`, `genres = ["indie", "strategy"]`)
+- **App ID / Name / Version:** `tangram` / Tangram / `0.1.0` (`primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`)
 - **Program:** `kind = "roc-world"`, `source = "program/"`
 - **Web interface:** `mode = "adapter"`, `route = "/tangram"`
 - **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
@@ -109,9 +109,9 @@ build with an independent JavaScript port after every command.
 
 ## Host ABI & Platform Contracts
 
-This app targets the three canonical Roc platform bindings documented in [`roc-world/ABI.md`](../../examples/roc-world/ABI.md) and [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md):
+This app targets the three canonical Roc platform bindings documented in [`roc-world/ABI.md`](../../examples/roc-world/ABI.md), [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md), and [`roc-stdio/README.md`](../../examples/roc-stdio/README.md):
 
 - **World platform (`program/main.roc`)**: exports `Game.program` for the `roc-world` host contract (`app.toml` declares `kind = "roc-world"`, `source = "program/"`, `default_surface = "text"`, `line_mode = true`).
 - **Web WASM adapter (`web/main.roc`)**: exports `Game.program` for `roc-web-wasm` (`route = "/tangram"`, `mode = "adapter"`, `wasm_bundle = "web/tangram-web.wasm"`).
 - **Stdio host (`stdio/main.roc`)**: exports `Game.stdio_program` for `roc-stdio` line-mode terminals (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` share the same text surface).
-- **Capabilities & purity**: `app.toml` declares `purity = "pure"` and `permissions = []`, matching `game/Game.roc` (`wants = |_model| "{}"`; no host capability requests).
+- **Capabilities & purity**: `app.toml` declares `purity = "pure"` and `permissions = []`, matching `game/Game.roc:930-931` (`wants = |_model| "{}"`; no host capability requests) per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and [`roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol).

@@ -38,12 +38,14 @@ fn verify_bound_signature_rejects_unbound_and_impersonated_keys_before_crypto()
 
     // Valid signature under an unbound key fails as UnboundKey (identity failure).
     let unbound_sig = unbound_k.sign(preimage).to_bytes();
-    assert!(verify_signature_presence(
-        &unbound_k.verifying_key().to_bytes(),
-        preimage,
-        &unbound_sig
-    )
-    .is_ok());
+    assert!(
+        verify_signature_presence(
+            &unbound_k.verifying_key().to_bytes(),
+            preimage,
+            &unbound_sig
+        )
+        .is_ok()
+    );
     let err = verify_bound_signature(
         &reg,
         "alice",
@@ -126,14 +128,16 @@ fn registry_supports_key_rotation_blocks_rebinding_and_retires_cleanly()
 
     // Retiring Alice removes both keys and causes subsequent verification to fail closed.
     assert_eq!(reg.retire_identity("alice"), 2);
-    assert!(verify_bound_signature(
-        &reg,
-        "alice",
-        &alice_k2.verifying_key().to_bytes(),
-        msg,
-        &sig_k2,
-    )
-    .is_err());
+    assert!(
+        verify_bound_signature(
+            &reg,
+            "alice",
+            &alice_k2.verifying_key().to_bytes(),
+            msg,
+            &sig_k2,
+        )
+        .is_err()
+    );
     Ok(())
 }
 

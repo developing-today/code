@@ -43,7 +43,7 @@ You win by finishing round 9 at or over the goal with no debt; you lose by runni
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface and input:** `default_surface = "semantic"`, `line_mode = true`
 - **Web bundle:** `web/resistor-code-web.wasm`
-- **Purity and permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc:33` returns `wants = |_model| "{}"`)
+- **Purity and permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc:32-33` returns `wants = |_model| "{}"`; see [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md))
 
 Each host uses the same pure Roc program and requests no permissions. A host can save the snapshot string, which is the canonical command that produced the result, so restoring it replays the decode exactly. While a challenge is running (or finished) the snapshot instead takes the additive form `challenge-state <seed> <round> <score> <lives> <streak> <mode> <hinted> <tier> <hints> <debt> [saved command]`, with the question re-derived from the seed and round on restore; snapshots from before challenge mode (a bare decode command, or empty) and the earlier 7-field challenge form restore exactly as before (tier 0, no debt), and aliases like `guess` are never stored. `challenge-state` is a snapshot format, not a typed command, and restore bounds every field to states real play can reach (score no more than earlier rounds could earn, a win only at round 9 at/over goal with no debt), so a forged snapshot cannot mint a win.
 
@@ -55,8 +55,9 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/resistor-code/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/resistor-code/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/resistor-code/stdio/build.sh
 ```
+
 ## Host ABI & Platform Contracts
 
-- **Core entrypoint & purity:** `core/App.roc` exports `App.program` and `App.stdio_program` with `wants = |_model| "{}"` (`core/App.roc:33`), matching `app.toml` (`purity = "pure"`, `permissions = []`).
-- **Host adapters:** `program/main.roc` (`roc-world`) and `web/main.roc` (`roc-web-wasm`, bundle `web/resistor-code-web.wasm`) bind `App.program`; `stdio/main.roc` (`roc-stdio`) binds `App.stdio_program`.
+- **Core entrypoint & purity:** [`core/App.roc`](core/App.roc) exports `App.program` (`core/App.roc:18`) and `App.stdio_program` (`core/App.roc:25`) with `wants = |_model| "{}"` (`core/App.roc:32-33`, per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)), matching [`app.toml`](app.toml) (`purity = "pure"`, `permissions = []`).
+- **Host adapters:** `program/main.roc` ([`roc-world`](../../examples/roc-world/ABI.md)) and `web/main.roc` ([`roc-web-wasm`](../../examples/roc-web-wasm/ABI.md), bundle `web/resistor-code-web.wasm`) bind `App.program`; `stdio/main.roc` ([`roc-stdio`](../../examples/roc-stdio/README.md), driven by [`stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)) binds `App.stdio_program`.
 - **Web & text-protocol routing:** `[interfaces.web]` declares `mode = "adapter"` at `route = "/resistor-code"`, and the remaining declared adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) share the same deterministic `semantic` surface (`line_mode = true`).

@@ -38,7 +38,12 @@ fn share_frame_trims_name_and_honors_boundary_lifetimes() -> Result<()> {
     );
 
     let exact_max_name = "é".repeat(MAX_FRIEND_NAME_CHARS);
-    let max_frame = share_frame(ShareKind::PlayAndChat, &exact_max_name, MAX_SHARE_HOURS, 500)?;
+    let max_frame = share_frame(
+        ShareKind::PlayAndChat,
+        &exact_max_name,
+        MAX_SHARE_HOURS,
+        500,
+    )?;
     assert_eq!(max_frame["type"], "attenuate");
     assert_eq!(max_frame["name"], exact_max_name);
     assert_eq!(max_frame["scopes"], json!(["join", "chat", "input"]));
@@ -53,7 +58,15 @@ fn share_frame_rejects_bad_names_lifetimes_and_overflow() {
     assert!(share_frame(ShareKind::Play, "Ada\nLovelace", 1, 0).is_err());
     assert!(share_frame(ShareKind::Play, "Ada\rLovelace", 1, 0).is_err());
     assert!(share_frame(ShareKind::Play, "Ada\0", 1, 0).is_err());
-    assert!(share_frame(ShareKind::Play, &"a".repeat(MAX_FRIEND_NAME_CHARS + 1), 1, 0).is_err());
+    assert!(
+        share_frame(
+            ShareKind::Play,
+            &"a".repeat(MAX_FRIEND_NAME_CHARS + 1),
+            1,
+            0
+        )
+        .is_err()
+    );
 
     assert!(share_frame(ShareKind::Watch, "Ada", 0, 1_000).is_err());
     assert!(share_frame(ShareKind::Watch, "Ada", MAX_SHARE_HOURS + 1, 1_000).is_err());
@@ -76,8 +89,14 @@ fn shared_capability_parses_invite_and_rejects_invalid_replies() -> Result<()> {
         }
     );
 
-    assert!(shared_capability(&json!({"type": "view", "capability": "c", "display_name": "Ada"})).is_err());
-    assert!(shared_capability(&json!({"type": "invite", "capability": "", "display_name": "Ada"})).is_err());
+    assert!(
+        shared_capability(&json!({"type": "view", "capability": "c", "display_name": "Ada"}))
+            .is_err()
+    );
+    assert!(
+        shared_capability(&json!({"type": "invite", "capability": "", "display_name": "Ada"}))
+            .is_err()
+    );
     assert!(shared_capability(&json!({"type": "invite", "display_name": "Ada"})).is_err());
     assert!(shared_capability(&json!({"type": "invite", "capability": "c"})).is_err());
     Ok(())

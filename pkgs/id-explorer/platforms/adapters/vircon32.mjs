@@ -1277,6 +1277,68 @@ export function createVircon32Adapter(systemDescriptor = VIRCON32_SYSTEM_DESCRIP
     getTitle() {
       return loadedTitle;
     },
+    getDebugState() {
+      if (!loaded || !state) {
+        return {
+          pc: 0,
+          sp: 0,
+          registers: {},
+          flags: {},
+          cycleCount: 0,
+          frameCount: 0,
+          memorySize: 0,
+          vramSize: V32_PIXELS * 4,
+          regions: [],
+        };
+      }
+      const registers = {};
+      for (let i = 0; i < 16; i++) {
+        registers[`R${i}`] = state.regs[i] >>> 0;
+      }
+      registers.IP = state.ip >>> 0;
+      registers.SP = state.sp >>> 0;
+      registers.BP = state.bp >>> 0;
+      registers.gpuColor = state.gpuColor >>> 0;
+      return {
+        pc: state.ip >>> 0,
+        sp: state.sp >>> 0,
+        registers,
+        flags: {
+          halted: state.halted,
+          waitingForFrame: state.waitingForFrame,
+          paused,
+        },
+        cycleCount: state.cycles,
+        frameCount: state.frameCount,
+        memorySize: state.ram.byteLength,
+        vramSize: V32_PIXELS * 4,
+        regions: [{ name: "ram", offset: 0, size: state.ram.byteLength }],
+      };
+    },
+    readMemory(offset, length) {
+      if (!loaded || !state) return new Uint8Array(0);
+      const totalSize = state.ram.byteLength;
+      if (!Number.isFinite(offset) || !Number.isFinite(length) || totalSize <= 0) {
+        return new Uint8Array(0);
+      }
+      const start = Math.trunc(offset);
+      const len = Math.trunc(length);
+      if (start < 0 || len <= 0 || start >= totalSize) {
+        return new Uint8Array(0);
+      }
+      const end = Math.min(totalSize, start + len);
+      return new Uint8Array(state.ram.buffer, state.ram.byteOffset, state.ram.byteLength).slice(
+        start,
+        end
+      );
+    },
+    getVramSnapshot() {
+      return {
+        width: V32_WIDTH,
+        height: V32_HEIGHT,
+        pixels: loaded && state ? new Uint8Array(rgbaOut) : new Uint8Array(0),
+      };
+    },
   });
 }
 

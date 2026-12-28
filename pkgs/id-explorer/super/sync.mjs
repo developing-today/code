@@ -110,7 +110,7 @@ export function connect(api,route=null) {
   let socket,closed=false,ready=false,riding=false,recovering=null,wait=750,retry,heartbeat
   let last=performance.now(),seen=last,previous='',dirty=false
   let anchor={x:p.x,y:p.y,n:0},confirmed=anchor,pending=[],n=0,overflow=false
-  let frozen,attached,checking=null,submitted=0,inFlightPrivate=0
+  let frozen,attached,checking=null,submitted=0,inFlightPrivate=0,review=null
   let currentInterest=api.interest??null,lastSentInterest=''
   const validMotion=Boolean(cache.motion&&typeof cache.motion==='object'&&!Array.isArray(cache.motion))
   let restoring=Object.hasOwn(cache,'motion'),actor
@@ -127,8 +127,10 @@ export function connect(api,route=null) {
       const points=validMotion?restorePoints(cache.anchor,cache.motion.points):null
       overflow=!points||cache.motion.hold!==false
       if(!overflow)pending=points
+      else if(cache.motion?.hold===true&&points?.length===0)
+        review=restorePoints(cache.anchor,cache.motion.review)
     }
-    const tail=pending.at(-1)??anchor
+    const tail=review?.at(-1)??pending.at(-1)??anchor
     n=tail.n
     Object.assign(p,{x:tail.x,y:tail.y})
   }
@@ -141,6 +143,7 @@ export function connect(api,route=null) {
     if(restoring){
       if(id&&validMotion&&cache.motion.actor===id)restore()
       restoring=false
+      if(review?.length)reset(anchor)
       open()
     }
   })
@@ -183,6 +186,9 @@ export function connect(api,route=null) {
     // destination until its receipt. Never persist it as a confirmed origin.
     const hold=overflow||!!recovering||(anchor!==confirmed&&pending.length>0)
     const motion={actor,points:hold?[]:pending,hold}
+    // A refused route is a local prediction only. Keep it outside the
+    // upload journal so even a matching prefix cannot resume it.
+    if(hold&&review?.length)motion.review=review
     dirty=api.save('room.v1',{anchor:confirmed,state,people:stills(),motion})===false
   }
   function checkpoint(){
@@ -471,12 +477,13 @@ export function connect(api,route=null) {
     if(recovering) {recovering.target=m;return}
     checking=null
     const request=recovering={target:m}
+    if(!overflow&&anchor===confirmed&&pending.length)review=restorePoints(confirmed,pending)
     freeze()
     optimistic.clear()
     riding=false
     dirty=true
     persist()
-      api.recover(()=>{
+    api.recover(()=>{
       if(recovering!==request||closed||!ready||socket?.readyState!==1)return false
       const target=request.target
       Object.assign(p,{x:target.x,y:target.y})
@@ -489,6 +496,7 @@ export function connect(api,route=null) {
       n=target.n
       acknowledge(target)
       overflow=false
+      review=null
       recovering=null
       thaw()
       persist()
@@ -629,6 +637,7 @@ export function connect(api,route=null) {
         n=m.n
         acknowledge({x:m.x,y:m.y,n:m.n})
         overflow=false
+        review=null
         thaw()
         persist()
         last=stepped(performance.now())

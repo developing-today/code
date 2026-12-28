@@ -12,6 +12,32 @@ export interface GraphSessionEnv {
   GRAPH_CALLER_CONTEXT_AUDIENCE?: string;
 }
 
+// Shared with the redacted capabilities report. These checks neither
+// mint a caller context nor contact the session authority.
+export function isGraphSessionService(value: unknown): value is NonNullable<GraphSessionEnv["GRAPH_SESSION_SERVICE"]> {
+  return !!value && typeof (value as { fetch?: unknown }).fetch === "function";
+}
+
+export interface SessionContextSettings {
+  secret?: string;
+  issuer?: string;
+  audience?: string;
+}
+
+export function sessionContextConfigured(
+  settings: SessionContextSettings,
+): settings is Required<SessionContextSettings> {
+  const { issuer, audience, secret } = settings;
+  return (
+    typeof issuer === "string" &&
+    issuer.trim() !== "" &&
+    typeof audience === "string" &&
+    audience.trim() !== "" &&
+    typeof secret === "string" &&
+    new TextEncoder().encode(secret).byteLength >= 32
+  );
+}
+
 export function isGraphSessionPath(path: string): boolean {
   return path === "/ws/graph" || path.startsWith("/ws/graph/");
 }
@@ -26,7 +52,8 @@ export async function graphSessionFetch(
   if (
     request.method !== "GET" ||
     (url.pathname !== "/ws/graph/data" && url.pathname !== "/ws/graph/control") ||
-    url.search || url.hash ||
+    url.search ||
+    url.hash ||
     request.headers.get("upgrade")?.toLowerCase() !== "websocket" ||
     !/^[0-9a-f]{64}$/.test(pair)
   ) {
@@ -35,24 +62,28 @@ export async function graphSessionFetch(
 
   const unavailable = () => new FailClosed(503, "graph_session_unavailable", "graph session service unavailable");
   const service = env.GRAPH_SESSION_SERVICE;
-  const issuer = env.GRAPH_CALLER_CONTEXT_ISSUER;
-  const audience = env.GRAPH_CALLER_CONTEXT_AUDIENCE;
-  const secret = env.GRAPH_CALLER_CONTEXT_SECRET;
-  if (
-    !service || typeof service.fetch !== "function" ||
-    typeof issuer !== "string" || !issuer.trim() ||
-    typeof audience !== "string" || !audience.trim() ||
-    typeof secret !== "string" || new TextEncoder().encode(secret).byteLength < 32
-  ) throw unavailable();
+  const settings = {
+    issuer: env.GRAPH_CALLER_CONTEXT_ISSUER,
+    audience: env.GRAPH_CALLER_CONTEXT_AUDIENCE,
+    secret: env.GRAPH_CALLER_CONTEXT_SECRET,
+  };
+  if (!isGraphSessionService(service) || !sessionContextConfigured(settings)) throw unavailable();
+  const { issuer, audience, secret } = settings;
 
   let response: Response;
   try {
     // Reuse the service-context verifier with a separate audience and key.
     // This attests the account, never document access. The service must
     // independently verify membership, the pair and its one-use lifetime.
-    const context = await mintWorldCallerContext(caller, {
-      issuer, audience, secret: new TextEncoder().encode(secret),
-    }, Math.floor(Date.now() / 1000));
+    const context = await mintWorldCallerContext(
+      caller,
+      {
+        issuer,
+        audience,
+        secret: new TextEncoder().encode(secret),
+      },
+      Math.floor(Date.now() / 1000),
+    );
     const upgrade = new Request("https://graph-session.internal" + url.pathname, {
       redirect: "manual",
       headers: {

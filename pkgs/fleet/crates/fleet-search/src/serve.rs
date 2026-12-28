@@ -218,6 +218,27 @@ enum LoadedEmbedder {
     Fixed(FixedEmbedder),
 }
 
+/// The raw-embedder adapter that lets the lazy embedder sit
+/// behind atlas-core's `CachingEmbedder` (#34352): the cache
+/// calls `embed_raw` only on a miss, and the lazy load (ONNX
+/// session, or the test-hook fixed vector) happens there. It
+/// borrows the owning `LazyEmbedder` so the model loads once,
+/// through the owner's cell.
+struct LazyRawEmbedder<'a> {
+    inner: &'a LazyEmbedder,
+}
+
+impl atlas_core::embed_cache::RawQueryEmbedder for LazyRawEmbedder<'_> {
+    fn embed_raw(&self, text: &str) -> Result<Vec<f32>, CoreError> {
+        match self.inner.load()? {
+            LoadedEmbedder::Real(e) => {
+                atlas_core::embed_cache::RawQueryEmbedder::embed_raw(&**e, text)
+            }
+            LoadedEmbedder::Fixed(e) => Ok(e.raw.clone()),
+        }
+    }
+}
+
 /// The role's lazy query embedder: the ONNX session loads on the
 /// first vector query only, so FTS-only jobs and a cold service never
 /// pay for (or fail on) a missing model. One instance is shared by
@@ -227,6 +248,15 @@ enum LoadedEmbedder {
 /// array of floats) substitutes a fixed query vector.
 pub struct LazyEmbedder {
     cell: OnceLock<Result<LoadedEmbedder, String>>,
+    /// The in-shard embedding-cache tier (#34352), injected by
+    /// `run_settings` when `ATLAS_EMBED_CACHE_IN_SHARD` is set and
+    /// a shard set is configured — or the §3.1 env tier when only
+    /// its env pair is set. `None` keeps the historical bare
+    /// embedder: no cache at all.
+    shared_store: Option<Arc<dyn atlas_core::embed_cache::SharedEmbeddingStore>>,
+    cache_enabled: bool,
+    /// The §3.1 cache, built on first use when `cache_enabled`.
+    cache: OnceLock<Arc<atlas_core::embed_cache::QueryEmbeddingCache>>,
 }
 
 impl Default for LazyEmbedder {
@@ -239,7 +269,23 @@ impl LazyEmbedder {
     pub fn new() -> LazyEmbedder {
         LazyEmbedder {
             cell: OnceLock::new(),
+            shared_store: None,
+            cache_enabled: false,
+            cache: OnceLock::new(),
         }
+    }
+
+    /// Wrap this embedder in the §3.1 query-embedding cache with
+    /// the given shared tier (#34352): repeat queries are then
+    /// answered from the cache (memory, then the tier) instead of
+    /// the model.
+    pub fn with_cache(
+        mut self,
+        store: Option<Arc<dyn atlas_core::embed_cache::SharedEmbeddingStore>>,
+    ) -> LazyEmbedder {
+        self.shared_store = store;
+        self.cache_enabled = true;
+        self
     }
 
     fn load(&self) -> Result<&LoadedEmbedder, CoreError> {
@@ -266,6 +312,26 @@ impl LazyEmbedder {
 
 impl QueryEmbedder for LazyEmbedder {
     fn embed_query(&self, text: &str, trunc: usize) -> Result<Vec<f32>, CoreError> {
+        if self.cache_enabled {
+            // The caching decorator owns normalization, lookup and
+            // the shared finish (truncate + renormalize), exactly
+            // as on the atlas-search side; the raw adapter borrows
+            // this instance, so the model still loads lazily, once,
+            // on the first miss only.
+            let cache = self.cache.get_or_init(|| {
+                Arc::new(atlas_core::embed_cache::QueryEmbeddingCache::with_store(
+                    atlas_core::DEFAULT_MODEL,
+                    MODEL_REV,
+                    self.shared_store.clone(),
+                    atlas_core::embed_cache::DEFAULT_MEMORY_CAPACITY,
+                ))
+            });
+            let caching = atlas_core::embed_cache::CachingEmbedder::new(
+                LazyRawEmbedder { inner: self },
+                Arc::clone(cache),
+            );
+            return caching.embed_query(text, trunc);
+        }
         match self.load()? {
             LoadedEmbedder::Real(e) => e.embed_query(text, trunc),
             LoadedEmbedder::Fixed(e) => e.embed_query(text, trunc),
@@ -370,6 +436,34 @@ fn run_settings(settings: ServeSettings) -> i32 {
             Ok(s) => s,
             Err(e) => return fail(EXIT_FAILURE, &e.to_string()),
         };
+        // In-shard embedding cache (#34352): with the flag set,
+        // the embedder's cache tier is the shard set itself, so
+        // repeat queries skip re-embedding via the shard layer.
+        // The store holds its own handle on the same set the
+        // backend serves from.
+        let embedder = if std::env::var("ATLAS_EMBED_CACHE_IN_SHARD")
+            .map(|v| !v.is_empty() && v != "0")
+            .unwrap_or(false)
+        {
+            let store = atlas_core::shards::ShardEmbeddingStore::new(Arc::clone(&set));
+            LazyEmbedder::new().with_cache(Some(Arc::new(store)))
+        } else if std::env::var(atlas_core::embed_cache::ENV_TURSO_URL)
+            .map(|v| !v.is_empty())
+            .unwrap_or(false)
+            && std::env::var(atlas_core::embed_cache::ENV_TURSO_TOKEN)
+                .map(|v| !v.is_empty())
+                .unwrap_or(false)
+        {
+            // The §3.1 shared Turso tier, env-configured.
+            LazyEmbedder::new().with_cache(Some(Arc::new(
+                atlas_core::embed_cache::TursoEmbeddingStore::new(
+                    &std::env::var(atlas_core::embed_cache::ENV_TURSO_URL).unwrap(),
+                    &std::env::var(atlas_core::embed_cache::ENV_TURSO_TOKEN).unwrap(),
+                ),
+            )))
+        } else {
+            LazyEmbedder::new()
+        };
         let mut backend = atlas_core::shards::ShardedBackend::new(backend, set).with_refresh(
             spec.clone(),
             ceiling,
@@ -384,7 +478,7 @@ fn run_settings(settings: ServeSettings) -> i32 {
                 Err(e) => return fail(EXIT_FAILURE, &e.to_string()),
             }
         }
-        let engine = build_engine(backend, Arc::new(LazyEmbedder::new()));
+        let engine = build_engine(backend, Arc::new(embedder));
         return match server::serve_forever(settings, engine) {
             Ok(()) => EXIT_FAILURE,
             Err(m) => fail(EXIT_FAILURE, &m),

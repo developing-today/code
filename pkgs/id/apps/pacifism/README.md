@@ -3,8 +3,8 @@
 A platform-agnostic Roc Geometry Wars Pacifism / Shepard arcade game built on deterministic fixed-point integer physics.
 No weapons: fly through the center of explosive gates to detonate pursuing chasers and chain your multiplier while avoiding lethal gate posts.
 
-- App manifest (`app.toml`): `id = "pacifism"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action"]`, `[program]` `kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/pacifism"`, `wasm_bundle = "web/pacifism-web.wasm"`
-- Deterministic fixed-point simulation logic: `game/Game.roc` exports the 8-field `program` record (`init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore`), with `purity = "impure"`, `permissions = ["time.tick"]`, `default_surface = "screen"`, `line_mode = false`; `wants` returns `"{}"` when `model.paused or model.phase != "playing"` and `{"v":1,"subscribe":["time.tick:100"],"requests":[]}` during active play
+- App manifest (`app.toml`): `id = "pacifism"`, `name = "Pacifism"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action"]`, `[program]` `kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/pacifism"`, `wasm_bundle = "web/pacifism-web.wasm"`
+- Deterministic fixed-point simulation logic: `game/Game.roc` exports the 8-field `program` record (`init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore`), with `purity = "impure"`, `permissions = ["time.tick"]`, `default_surface = "screen"`, `line_mode = false`; `game/Game.roc:733-738` (`wants = |model|` at line 734) returns `"{}"` when `model.paused or model.phase != "playing"` and `{"v":1,"subscribe":["time.tick:100"],"requests":[]}` during active play
 - Living specifications: conforms to the [`roc-world` ABI](../../examples/roc-world/ABI.md) and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md) (`time.tick:100` subscription matching `purity = "impure"` and `permissions = ["time.tick"]`)
 - `roc-world` target: `program/main.roc` (`program = Game.program`)
 - `roc-web-wasm` target: `web/main.roc` (`program = Game.program`, `web/pacifism-web.wasm`)
@@ -67,3 +67,20 @@ Each quarter has a score goal — 3000 in quarter 1 (the opening gate alone scor
 `pause`/`resume`/`p` freezes the clock (the tick subscription drops while paused, won or lost; the checkpoint carries the pause). Restart, next, pilot, palette, mode and help all still work while paused; only flight is frozen. Aliases canonicalise in any common casing: `shepard`/`herd`, `pacifism`, `m`/`mode` toggles herding, `c`/`pilot`, `v`/`theme`/`palette`, `h`/`help`/`hint`/`?`, and `up`/`north`, `down`/`south`, `left`/`west`, `right`/`east` alongside WASD/arrows. Unknown buttons answer with a notice instead of silence.
 
 Keyboard flight resolves gate/post/chaser contact on the press, like the stick. The footer and side strip always show the buttons (`[wasd]`, `[p] pause`, `[n] next`, `[r] reset`, `[h] hint`, `[m] mode`, `[c] pilot`, `[v] theme`), a `thread | / dodge o/* / hit goal` hint, and state feedback: gate points and blast count, spawn arrivals, pause/mode/palette changes, and why a run ended. Warnings escalate in the footer: `DANGER!` for a chaser within three cells, `Near post!` beside a lethal post (classic walls only), and `SWARM` at twelve or more chasers.
+
+## Host ABI & Platform Contracts
+
+This app targets the canonical Roc host ABI and capability contracts documented in [`roc-world/ABI.md`](../../examples/roc-world/ABI.md), [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md), and [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md):
+
+- **World host (`program/main.roc`):** binds `Game.program` against `examples/roc-world/platform.roc`; standalone `program/build.sh` runs `packages/id-sprites/ensure-gallery.sh` and builds `program/pacifism.wasm`.
+- **Web WASM adapter (`web/main.roc`):** binds `Game.program` against `examples/roc-web-wasm/platform.roc` (`route = "/pacifism"`, `mode = "adapter"`); standalone `web/build.sh` runs `packages/id-sprites/ensure-gallery.sh` and builds `web/pacifism-web.wasm`.
+- **Stdio host (`stdio/main.roc`):** wraps `Game.program` with `Inspect.stdio_resettable(Game.program)` via `packages/id-midway-kit/package.roc`; `stdio/build.sh` delegates to `pkgs/id/scripts/build-midway.sh` to produce `stdio/pacifism-stdio`.
+- **Repo-root verification (`16` inline `expect` checks in `game/Game.roc` + pilot test suite):**
+
+```bash
+nix develop ./pkgs/id --command roc test pkgs/id/apps/pacifism/game/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/pacifism/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/pacifism/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/pacifism/stdio/build.sh
+node pkgs/id/apps/pacifism/test-pilots.mjs
+```

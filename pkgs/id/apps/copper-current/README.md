@@ -54,7 +54,7 @@ rendering never advances the rail.
 
 ## Platforms & Capabilities
 
-Declared in `app.toml` (`id = "copper-current"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`, `[program]` `kind = "roc-world"`, `source = "program/"`) and `game/Game.roc`:
+Declared in `app.toml` (`id = "copper-current"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`, `[program]` `kind = "roc-world"`, `source = "program/"`) and `game/Game.roc`:
 
 - **Route:** `/copper-current` (`[interfaces.web]`, `mode = "adapter"`)
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
@@ -63,6 +63,7 @@ Declared in `app.toml` (`id = "copper-current"`, `version = "0.1.0"`, `primary_g
 - **Capabilities:** `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` in `game/Game.roc`)
 - **Accessibility:** `input_modalities = ["keypad", "pointer"]`, `timing_pressure = "none"`, `colour_dependence = "none"`, `text_alternatives = "full"`
 - **Build & test:** `roc test game/main.roc` (65 inline `expect` checks in `game/Game.roc`, including full win and derail-lose playthroughs and a button-label-only win), `program/build.sh`, `web/build.sh`, `stdio/build.sh`
+
 ## Host ABI & Platform Contracts
 
 - **World (`program/main.roc`)**: binds

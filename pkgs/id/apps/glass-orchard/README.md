@@ -29,7 +29,7 @@ A version 3 checkpoint holds both seat IDs, the cursor, up to twelve placements,
 
 ## Platforms & Capabilities
 
-`app.toml` declares the runtime contract for `glass-orchard` (`id = "glass-orchard"`, `name = "Glass Orchard"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/glass-orchard"`):
+`app.toml` declares the runtime contract for `glass-orchard` (`id = "glass-orchard"`, `name = "Glass Orchard"`, `version = "0.1.0"`, `primary_genre = "board"`, `genres = ["board", "strategy"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/glass-orchard"`):
 
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`
 - **Surface & input mode:** `default_surface = "text"`, `line_mode = true`
@@ -55,3 +55,9 @@ Build each target from `pkgs/id` using `bash apps/glass-orchard/program/build.sh
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Wants & capability parity**: `game/Game.roc:458-459` returns
+  `wants = |_m| "{\"v\":1,\"subscribe\":[\"players\"],\"requests\":[]}"`
+  (subscribing to `players` per
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)),
+  matching `app.toml` (`purity = "impure"`, `permissions = ["players"]`;
+  `Game.program` at `game/Game.roc:26`, 40 inline `expect` checks).

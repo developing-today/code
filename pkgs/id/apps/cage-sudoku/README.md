@@ -64,22 +64,22 @@ snapshot tape entry before recording.
 
 ## Controls
 
-| Command                               | Effect                                                                |
-| ------------------------------------- | --------------------------------------------------------------------- |
-| `set <r> <c> <v>` (`put`, `s`, `place`, `fill`)        | Place digit `v` at 1-based row `r`, col `c`                           |
-| `clear <r> <c>` (`erase`, `del`, `remove`, `delete`)      | Clear cell `(r, c)` back to empty                                     |
-| `note <r> <c> <v>` (`mark`, `pencil`) | Toggle pencil mark `v` on a blank cell                                |
-| `notes`                               | Toggle detailed pencil notes overlay                                  |
-| `cages`                               | Toggle full cage target/operator legend                               |
-| `check` (`validate`, `verify`)        | Validate rows/cols/boxes/cages; report wrong cells, lives, hints left |
-| `hint` (`clue`)                       | Fix a wrong cell or fill a blank cell (campaign budget 4/10, reset-proof) |
-| `undo` (`back`)                       | Revert the previous edit (strikes/hints not refunded)                 |
-| `next` (`go`, `continue`)             | Next unsolved puzzle, keeping campaign progress and score             |
-| `puzzle <1..4>` / `mode <name>`       | Switch puzzle (`1=kenken`, `2=killer`, `3=classic`, `4=cage`)         |
-| `reset` (`restart`, `retry`)          | Retry the current puzzle; campaign, hints and grade spend are kept    |
-| `seed <n>`                            | Start a fresh campaign at deterministic seed `n`                      |
-| `records` (`export`, `json`)          | Toggle raw JSON export (`app_result` completion schema)               |
-| `help` / `?` / `rules`                | Toggle command help overlay                                           |
+| Command                                              | Effect                                                                    |
+| ---------------------------------------------------- | ------------------------------------------------------------------------- |
+| `set <r> <c> <v>` (`put`, `s`, `place`, `fill`)      | Place digit `v` at 1-based row `r`, col `c`                               |
+| `clear <r> <c>` (`erase`, `del`, `remove`, `delete`) | Clear cell `(r, c)` back to empty                                         |
+| `note <r> <c> <v>` (`mark`, `pencil`)                | Toggle pencil mark `v` on a blank cell                                    |
+| `notes`                                              | Toggle detailed pencil notes overlay                                      |
+| `cages`                                              | Toggle full cage target/operator legend                                   |
+| `check` (`validate`, `verify`)                       | Validate rows/cols/boxes/cages; report wrong cells, lives, hints left     |
+| `hint` (`clue`)                                      | Fix a wrong cell or fill a blank cell (campaign budget 4/10, reset-proof) |
+| `undo` (`back`)                                      | Revert the previous edit (strikes/hints not refunded)                     |
+| `next` (`go`, `continue`)                            | Next unsolved puzzle, keeping campaign progress and score                 |
+| `puzzle <1..4>` / `mode <name>`                      | Switch puzzle (`1=kenken`, `2=killer`, `3=classic`, `4=cage`)             |
+| `reset` (`restart`, `retry`)                         | Retry the current puzzle; campaign, hints and grade spend are kept        |
+| `seed <n>`                                           | Start a fresh campaign at deterministic seed `n`                          |
+| `records` (`export`, `json`)                         | Toggle raw JSON export (`app_result` completion schema)                   |
+| `help` / `?` / `rules`                               | Toggle command help overlay                                               |
 
 ## Export & Save Schemas
 

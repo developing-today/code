@@ -244,7 +244,8 @@ async function tenantOpsFetch(
  * export stays open); everything else is a write. The bridge
  * WebSocket counts as a write: a session can push. */
 function isDataPlaneRead(method: string, path: string): boolean {
-  if (method === "GET" || method === "HEAD") return path !== "/v1/bridge/ws" && path !== "/ws/world" && !isGraphSessionPath(path);
+  if (method === "GET" || method === "HEAD")
+    return path !== "/v1/bridge/ws" && path !== "/ws/world" && !isGraphSessionPath(path);
   return method === "POST" && path === "/v1/bridge/pull";
 }
 
@@ -666,6 +667,11 @@ const frontDoor = {
       const lifecycleRefusal = tenantStateRefusal(binding.tenantState ?? null, req.method, url.pathname);
       if (lifecycleRefusal !== null) throw lifecycleRefusal;
       if (isGraphSessionPath(url.pathname)) {
+        // Both halves of an editing session require a provisioned tenant.
+        // The pre-tenant jurisdiction fallback only applies to other routes.
+        if (binding.tenantState !== "active" || binding.tenantJurisdiction !== caller.jurisdiction) {
+          throw new FailClosed(403, "graph_tenant_unavailable", "graph session requires an active tenant");
+        }
         return await graphSessionFetch(req, env, { ...caller, jurisdiction });
       }
       if (isWorldSessionPath(url.pathname)) {

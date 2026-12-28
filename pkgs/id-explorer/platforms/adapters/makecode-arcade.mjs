@@ -1243,6 +1243,63 @@ export function createMakeCodeArcadeAdapter(systemDescriptor = MAKECODE_ARCADE_S
         entities: Array.from(state.entities.values()).map((e) => Object.freeze({ ...e })),
       });
     },
+    getDebugState() {
+      if (!loaded || !state) {
+        return {
+          pc: 0,
+          registers: {},
+          flags: {},
+          cycleCount: 0,
+          frameCount: 0,
+          memorySize: 0,
+          vramSize: ARCADE_PIXELS,
+          regions: [],
+        };
+      }
+      return {
+        pc: 0,
+        registers: {
+          score: state.score,
+          bgColor: state.bgColor,
+          buttons: state.buttons,
+          entityCount: state.entities.size,
+          varCount: state.vars.size,
+          rng: state.rng,
+          fuelUsed: state.fuelUsed,
+        },
+        flags: {
+          started: state.started,
+          halted: state.halted,
+          paused,
+        },
+        cycleCount: state.frameCount,
+        frameCount: state.frameCount,
+        memorySize: state.fb.length,
+        vramSize: state.fb.length,
+        regions: [{ name: "framebuffer", offset: 0, size: state.fb.length }],
+      };
+    },
+    readMemory(offset, length) {
+      if (!loaded || !state) return new Uint8Array(0);
+      const totalSize = state.fb.length;
+      if (!Number.isFinite(offset) || !Number.isFinite(length) || totalSize <= 0) {
+        return new Uint8Array(0);
+      }
+      const start = Math.trunc(offset);
+      const len = Math.trunc(length);
+      if (start < 0 || len <= 0 || start >= totalSize) {
+        return new Uint8Array(0);
+      }
+      const end = Math.min(totalSize, start + len);
+      return state.fb.slice(start, end);
+    },
+    getVramSnapshot() {
+      return {
+        width: ARCADE_WIDTH,
+        height: ARCADE_HEIGHT,
+        pixels: loaded && state ? new Uint8Array(rgbaOut) : new Uint8Array(0),
+      };
+    },
   });
 }
 

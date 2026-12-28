@@ -63,21 +63,21 @@ Each wave lasts **12 ticks** (`max_waves = 10`, plus infinite **Endless** mode):
 
 ## Controls
 
-| Command                                    | Action                                                                                                      |
-| ------------------------------------------ | ----------------------------------------------------------------------------------------------------------- |
-| `w`/`a`/`s`/`d` or `h`/`j`/`k`/`l`         | Move 1 tile & advance 1 survival tick                                                                       |
-| `.` / `wait` / `x`                         | Hold position & advance 1 tick                                                                              |
-| `dash [dir]` / `space`                     | Dash 3 tiles with 2 ticks of i-frames (4-tick cd, 3 with `swift_dash`); a bad direction spends no tick     |
-| `step N`                                   | Auto-advance `1..50` ticks (stops early on draft, death, or victory; bad/out-of-range N spends no tick)   |
-| `pick 1` / `2` / `3` (or bare `1`/`2`/`3`) | Choose level-up or chest draft option                                                                       |
-| `char <vanguard\|arcanist\|bulwark>`       | Select character at tick 0                                                                                  |
-| `heat <0..20>`                             | Set ascension/heat multiplier at tick 0                                                                     |
-| `shop` / `buy <perk_id>`                   | Spend Meta-Shards on permanent perks (`might_core`, `vitality`, `swift_dash`, `lucky_star`, `shard_magnet`) |
+| Command                                    | Action                                                                                                                                                                                    |
+| ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `w`/`a`/`s`/`d` or `h`/`j`/`k`/`l`         | Move 1 tile & advance 1 survival tick                                                                                                                                                     |
+| `.` / `wait` / `x`                         | Hold position & advance 1 tick                                                                                                                                                            |
+| `dash [dir]` / `space`                     | Dash 3 tiles with 2 ticks of i-frames (4-tick cd, 3 with `swift_dash`); a bad direction spends no tick                                                                                    |
+| `step N`                                   | Auto-advance `1..50` ticks (stops early on draft, death, or victory; bad/out-of-range N spends no tick)                                                                                   |
+| `pick 1` / `2` / `3` (or bare `1`/`2`/`3`) | Choose level-up or chest draft option                                                                                                                                                     |
+| `char <vanguard\|arcanist\|bulwark>`       | Select character at tick 0                                                                                                                                                                |
+| `heat <0..20>`                             | Set ascension/heat multiplier at tick 0                                                                                                                                                   |
+| `shop` / `buy <perk_id>`                   | Spend Meta-Shards on permanent perks (`might_core`, `vitality`, `swift_dash`, `lucky_star`, `shard_magnet`)                                                                               |
 | `hint` / `tip`                             | One concrete next action for the current phase (draft pick, dash-out, loot/heart heading, boss range); costs 5 pts while a run is live, free after it ends so the final grade cannot move |
-| `pause` / `resume`                         | Freeze a live run (movement answers with `[resume]`); drafts already freeze time                            |
-| `next`                                     | At run end: Victory → Endless Wave 11+ (boss every 5 waves), Death → fresh run on seed+1 at **heat+1** (cap 20) |
-| `endless`                                  | Continue beyond Wave 10 after Victory                                                                       |
-| `reset` / `new <seed>`                     | Start a fresh run preserving character, heat, Meta-Shards, Run History & ghost markers (`reset` keeps the seed) |
+| `pause` / `resume`                         | Freeze a live run (movement answers with `[resume]`); drafts already freeze time                                                                                                          |
+| `next`                                     | At run end: Victory → Endless Wave 11+ (boss every 5 waves), Death → fresh run on seed+1 at **heat+1** (cap 20)                                                                           |
+| `endless`                                  | Continue beyond Wave 10 after Victory                                                                                                                                                     |
+| `reset` / `new <seed>`                     | Start a fresh run preserving character, heat, Meta-Shards, Run History & ghost markers (`reset` keeps the seed)                                                                           |
 
 ## Meta-Progression, Replay Overlay & Graph Records
 
@@ -166,10 +166,10 @@ python3 -I pkgs/id/scripts/roc_app_census.py --check --app horde-vanguard
 
 ## Host ABI & Platform Contracts
 
-- **Canonical ABI & capability specs**: [roc-world/ABI.md](../../examples/roc-world/ABI.md) (native `roc-world` host ABI), [roc-web-wasm/ABI.md](../../examples/roc-web-wasm/ABI.md) (browser WASM host ABI), and [WANTS_PROTOCOL.md](../../crates/id-caps/WANTS_PROTOCOL.md) (`wants` capability envelope protocol).
+- **Canonical ABI & capability specs**: [roc-world/ABI.md](../../examples/roc-world/ABI.md) (Wasm32 8-callback Plaza ABI v1), [roc-web-wasm/ABI.md](../../examples/roc-web-wasm/ABI.md) (browser WASM host ABI), [roc-stdio/README.md](../../examples/roc-stdio/README.md) (line-oriented `roc-stdio` host), [WANTS_PROTOCOL.md](../../crates/id-caps/WANTS_PROTOCOL.md), and [`roc-world` Capability Protocol](../../examples/roc-world/ABI.md#capability-protocol) (`wants` capability envelope protocol).
 - **Platform bindings**:
-  - `program/main.roc` — binds `Game.program` to the `roc-world` platform.
-  - `web/main.roc` — binds `Game.program` to the `roc-web-wasm` platform (`wasm_bundle = "web/horde-vanguard-web.wasm"`).
+  - `program/main.roc` — binds `Game.program` (`game/Game.roc:21-31`) to the `roc-world` platform.
+  - `web/main.roc` — binds `Game.program` (`game/Game.roc:21-31`) to the `roc-web-wasm` platform (`wasm_bundle = "web/horde-vanguard-web.wasm"`).
   - `stdio/main.roc` — binds `Inspect.stdio(Game.program)` (via `id-midway-kit`) to the `roc-stdio` platform.
 - **Manifest & capability parity (`app.toml` vs `game/Game.roc`)**:
   - `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`.

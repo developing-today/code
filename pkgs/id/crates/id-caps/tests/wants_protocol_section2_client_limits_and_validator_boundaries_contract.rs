@@ -58,8 +58,11 @@ fn validate_schedule_recurrence_enforces_exact_pairing_and_bounds() {
     assert!(validate_schedule_recurrence(Some(1), Some(1)).is_err());
     assert!(validate_schedule_recurrence(Some(1), Some(2)).is_ok());
     assert!(
-        validate_schedule_recurrence(Some(MAX_SCHEDULE_HORIZON_MS), Some(MAX_SCHEDULE_RECURRENCES))
-            .is_ok()
+        validate_schedule_recurrence(
+            Some(MAX_SCHEDULE_HORIZON_MS),
+            Some(MAX_SCHEDULE_RECURRENCES)
+        )
+        .is_ok()
     );
     assert!(validate_schedule_recurrence(Some(MAX_SCHEDULE_HORIZON_MS + 1), Some(2)).is_err());
     assert!(validate_schedule_recurrence(Some(1), Some(MAX_SCHEDULE_RECURRENCES + 1)).is_err());

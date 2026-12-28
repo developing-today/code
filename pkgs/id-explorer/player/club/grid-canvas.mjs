@@ -1750,6 +1750,7 @@ function drawDeck(pre,id,r,send,state){
     if(["restart","reset","new","seed","episode"].includes(cmd.split(" ")[0])){
       state.key=null;
       state.path=null;
+      state.car=null;
     }
     send(cmd);
     const after=root.querySelector(".puzzle-deck");
@@ -1908,14 +1909,22 @@ function drawDeck(pre,id,r,send,state){
   function mark(list=[]){
     nodes.forEach((node,i)=>node.classList.toggle("deck-picked",list.includes(i)));
   }
+  const trafficCellPosition=i=>"Row "+coords[i][0]+", column "+coords[i][1];
   function pickCar(id){
     state.car=id;
     const moves=trafficMoves(r.rows,activeCar());
+    const targets=[];
     nodes.forEach((node,i)=>{
-      node.classList.toggle("deck-destination",moves.has(i));
-      node.classList.toggle("deck-picked",board[i]===id);
+      const isCar=board[i]!==".", selected=board[i]===id, legal=moves.has(i);
+      node.classList.toggle("deck-destination",legal);
+      node.classList.toggle("deck-picked",selected);
+      if(isCar)node.setAttribute("aria-pressed",String(selected));
+      const where=trafficCellPosition(i);
+      const label=isCar?"Car "+board[i]:legal?"Lane · move Car "+id+" here":"Lane";
+      node.setAttribute("aria-label",where+" · "+label);
+      if(legal)targets.push(where.toLowerCase());
     });
-    note(moves.size?"Car "+id+" · slide along the lit lane":"Car "+id+" is blocked");
+    note(targets.length?"Car "+id+" · Legal destinations: "+targets.join("; "):"Car "+id+" is blocked");
   }
   function startPath(i){
     const existing=pathSets.find(path=>path.includes(i));
@@ -1990,6 +1999,7 @@ function drawDeck(pre,id,r,send,state){
         const car=carList.find(a=>a.id===c);
         label=car?"Car "+c:"Lane";
         if(car){
+          node.setAttribute("aria-pressed","false");
           const head=x===car.col&&y===car.row;
           node.style.setProperty("--ink",c==="X"?"#ff675f":shade(c));
           node.dataset.vehicle=car.horizontal?"across":"down";

@@ -139,3 +139,6 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/pet-feeding-calc/stdio/build.s
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Wants & Capabilities ([`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), [`roc-world` Capability Protocol](../../examples/roc-world/ABI.md#capability-protocol))**:
+  [`core/App.roc`](core/App.roc) (lines 36–37) implements `wants = |_model| "{}"`,
+  matching `purity = "pure"` and `permissions = []` in [`app.toml`](app.toml).

@@ -15,34 +15,34 @@ From `app.toml` and `game/Game.roc`:
 
 ## Host ABI & Platform Contracts
 
-- **Host & capability specs:** Conforms to the [`roc-world` ABI](../../examples/roc-world/ABI.md), the [`roc-web-wasm` ABI](../../examples/roc-web-wasm/ABI.md), and the [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) capability contract.
+- **Host & capability specs:** Conforms to the [`roc-world` ABI](../../examples/roc-world/ABI.md), the [`roc-web-wasm` ABI](../../examples/roc-web-wasm/ABI.md), the [`roc-stdio` host guide](../../examples/roc-stdio/README.md), and the [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) capability contract.
 - **Adapter entrypoints:** `program/main.roc` (`../../../examples/roc-world/platform.roc`) and `web/main.roc` (`../../../examples/roc-web-wasm/platform.roc`) expose `Game.program`; `stdio/main.roc` (`../../../examples/roc-stdio/platform.roc`) exposes `Game.stdio_program`.
-- **Capability declarations:** `app.toml` declares `purity = "pure"` and `permissions = ["graph", "graph.read"]`, while `game/Game.roc:1064-1065` implements `wants = |_m| "{}"` (all graph triples are emitted inline via `records` and the `graph` view without host capability requests).
+- **Capability declarations (manifest-vs-code discrepancy noted):** `app.toml` declares `purity = "pure"` alongside non-empty `permissions = ["graph", "graph.read"]`, while `game/Game.roc:1064-1065` unconditionally returns `wants = |_m| "{}"` (all `id.tetromino-well/v1:` graph triples are emitted inline as pure strings via `records` and the `graph` view without host capability requests).
 - **Build wrapper contract:** `program/build.sh`, `web/build.sh`, and `stdio/build.sh` enforce a zero-argument interface (exiting with status `2` on unexpected arguments) and delegate to [`../../scripts/build-midway.sh`](../../scripts/build-midway.sh).
 
 ## Controls
 
-| Command                   | Action                                                                                                         |
-| ------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `left` / `a` / `h`        | Move cursor left (clamped to `0`)                                                                              |
-| `right` / `d` / `l` / `r` | Move cursor right (clamped to piece width in active facing)                                                    |
-| `rot`/`cw`/`q`/`e`/`w`/`up` | Rotate clockwise (`PieceCells.clockwise`), clamping cursor column                                            |
-| `ccw` / `z`               | Rotate counter-clockwise, clamping cursor column                                                               |
-| `drop`/`space`/`x`/`s`/`down` | Hard drop current piece at selected facing and column                                                      |
-| `place <rot> <col>`       | Direct deterministic drop (`rot`: `0`–`3`, `spawn`, `right`, `reverse`, `left`; `col`: `0`–`9`)                |
-| `hint` | Simulate every facing/column, move cursor to safest drop (most clears, lowest stack, fewest holes). Rationed: per-attempt cap 5/4/3/2 by stage and a lifetime budget (cap + 2/win) spent as debt that reset/seed/retry cannot launder; at zero it is a loud `ERROR` and the cursor does not move |
-| `pause` / `p` / `resume`  | Freeze/unfreeze board (move/rotate/drop/hint refused while paused) |
-| `next` | After a win/loss only: win escalates a stage, loss eases a stage (floor 1) and forgives hint debt to one hint left; seed is mixed (not seed+1), best/meta kept. Before an ending it is a loud `ERROR` |
-| `audit`                   | Show `Score.audit` breakdown and `Replay.play` verification                                                    |
-| `trace`                   | Show simultaneous multi-attempt ghost replay overlay (`id.replay-overlay/v1`)                                  |
-| `graph`                   | Show `id.tetromino-well/v1:...` graph triples                                                                  |
-| `retry [seed]` | Archive current attempt to replay overlay and restart; abandoning a live run counts a forfeit, and best/stage/W-L/hint debt survive |
-| `reset` | Restart the board on the current seed/stage only — best, overlay, stage, W/L, forfeits and hint debt survive (no laundering a farmed/losing run) |
-| `seed <N>` | Restart the board with canonical unsigned 64-bit seed `N`; best/stage/W-L/forfeits/hint debt survive |
-| `help`                    | Show controls reference                                                                                        |
-| `legend`                  | Show ASCII well, overlay, and scoring legend                                                                   |
-| `board` / `play` / `back` | Return to the 20×10 well view                                                                                  |
-| `records`                 | (`stdio_program`) Show canonical JSON export until the next non-`records` command (exact lowercase after trim) |
+| Command                       | Action                                                                                                                                                                                                                                                                                           |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `left` / `a` / `h`            | Move cursor left (clamped to `0`)                                                                                                                                                                                                                                                                |
+| `right` / `d` / `l` / `r`     | Move cursor right (clamped to piece width in active facing)                                                                                                                                                                                                                                      |
+| `rot`/`cw`/`q`/`e`/`w`/`up`   | Rotate clockwise (`PieceCells.clockwise`), clamping cursor column                                                                                                                                                                                                                                |
+| `ccw` / `z`                   | Rotate counter-clockwise, clamping cursor column                                                                                                                                                                                                                                                 |
+| `drop`/`space`/`x`/`s`/`down` | Hard drop current piece at selected facing and column                                                                                                                                                                                                                                            |
+| `place <rot> <col>`           | Direct deterministic drop (`rot`: `0`–`3`, `spawn`, `right`, `reverse`, `left`; `col`: `0`–`9`)                                                                                                                                                                                                  |
+| `hint`                        | Simulate every facing/column, move cursor to safest drop (most clears, lowest stack, fewest holes). Rationed: per-attempt cap 5/4/3/2 by stage and a lifetime budget (cap + 2/win) spent as debt that reset/seed/retry cannot launder; at zero it is a loud `ERROR` and the cursor does not move |
+| `pause` / `p` / `resume`      | Freeze/unfreeze board (move/rotate/drop/hint refused while paused)                                                                                                                                                                                                                               |
+| `next`                        | After a win/loss only: win escalates a stage, loss eases a stage (floor 1) and forgives hint debt to one hint left; seed is mixed (not seed+1), best/meta kept. Before an ending it is a loud `ERROR`                                                                                            |
+| `audit`                       | Show `Score.audit` breakdown and `Replay.play` verification                                                                                                                                                                                                                                      |
+| `trace`                       | Show simultaneous multi-attempt ghost replay overlay (`id.replay-overlay/v1`)                                                                                                                                                                                                                    |
+| `graph`                       | Show `id.tetromino-well/v1:...` graph triples                                                                                                                                                                                                                                                    |
+| `retry [seed]`                | Archive current attempt to replay overlay and restart; abandoning a live run counts a forfeit, and best/stage/W-L/hint debt survive                                                                                                                                                              |
+| `reset`                       | Restart the board on the current seed/stage only — best, overlay, stage, W/L, forfeits and hint debt survive (no laundering a farmed/losing run)                                                                                                                                                 |
+| `seed <N>`                    | Restart the board with canonical unsigned 64-bit seed `N`; best/stage/W-L/forfeits/hint debt survive                                                                                                                                                                                             |
+| `help`                        | Show controls reference                                                                                                                                                                                                                                                                          |
+| `legend`                      | Show ASCII well, overlay, and scoring legend                                                                                                                                                                                                                                                     |
+| `board` / `play` / `back`     | Return to the 20×10 well view                                                                                                                                                                                                                                                                    |
+| `records`                     | (`stdio_program`) Show canonical JSON export until the next non-`records` command (exact lowercase after trim)                                                                                                                                                                                   |
 
 Declared button row for the default-controls deck is verbatim and state-aware — every `[cmd]` is an exact command valid in that state, and dead buttons are omitted (no `[left]`/`[right]` at the clamp edge, no `[hint]` at zero budget, no move/drop/hint/pause once ended or paused, `[next]` only once ended). While playing, e.g. `Buttons: [left] [right] [rot] [ccw] [drop] [hint] [pause] [audit] [trace] [graph] [help] [legend] [board] [retry] [reset]`; while paused `Buttons: [resume] [pause] ...`; after a win/loss `Buttons: [next] [retry] [reset] [audit] [trace] [graph] [help] [legend] [board]`. Every view (board/audit/trace/graph/help/legend) ends with `GOAL:`/`DANGER:` lines plus this row. Junk, empty, extra-arg and blocked commands are loud `ERROR: ...; nothing changed.` (notice/inspect only); moving into a clamp edge is a `NOTICE:`.
 
@@ -134,12 +134,12 @@ Failure Markers:
 `game/Game.roc` defines 50 inline `expect` tests (including win-to-completion via hint/drop/next, loss-to-completion via drop/next with stage easing, hint-cap/debt surviving reset, junk-as-ERROR, and snapshot meta-extension tamper rejection); `program/build.sh`, `web/build.sh`, and `stdio/build.sh` all delegate to `pkgs/id/scripts/build-midway.sh` (`web/build.sh` builds `web/tetromino-well-web.wasm`).
 
 ```sh
-roc test pkgs/id/apps/tetromino-well/game/main.roc
-roc check pkgs/id/apps/tetromino-well/program/main.roc
-roc check pkgs/id/apps/tetromino-well/web/main.roc
-roc check pkgs/id/apps/tetromino-well/stdio/main.roc
-bash pkgs/id/apps/tetromino-well/program/build.sh
-bash pkgs/id/apps/tetromino-well/web/build.sh
-bash pkgs/id/apps/tetromino-well/stdio/build.sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/tetromino-well/game/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/tetromino-well/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/tetromino-well/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/tetromino-well/stdio/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/tetromino-well/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/tetromino-well/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/tetromino-well/stdio/build.sh
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app tetromino-well
 ```

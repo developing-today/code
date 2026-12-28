@@ -3796,6 +3796,45 @@ function createPyxelVm(parsed, maxFuel) {
     },
     serializeState,
     restoreState,
+    getDebugInfo: () => ({
+      width: screenW,
+      height: screenH,
+      frameCount,
+      fuelUsed,
+      halted,
+      rngState,
+      globalCount: globals.size,
+      fbLength: fb.length,
+      storageLength: storage.length,
+    }),
+    readMemory(offset, length) {
+      const fbLen = fb.length;
+      const totalSize = fbLen + storage.length;
+      if (!Number.isFinite(offset) || !Number.isFinite(length) || totalSize <= 0) {
+        return new Uint8Array(0);
+      }
+      const start = Math.trunc(offset);
+      const len = Math.trunc(length);
+      if (start < 0 || len <= 0 || start >= totalSize) {
+        return new Uint8Array(0);
+      }
+      const end = Math.min(totalSize, start + len);
+      const out = new Uint8Array(end - start);
+      let pos = start;
+      let outPos = 0;
+      if (pos < fbLen) {
+        const take = Math.min(end - pos, fbLen - pos);
+        out.set(fb.subarray(pos, pos + take), outPos);
+        pos += take;
+        outPos += take;
+      }
+      if (pos < end) {
+        const storageOff = pos - fbLen;
+        const take = end - pos;
+        out.set(storage.subarray(storageOff, storageOff + take), outPos);
+      }
+      return out;
+    },
   };
 }
 
@@ -4112,6 +4151,58 @@ export function createPyxelAdapter(options = {}) {
     },
     getStorage: () => (vm ? vm.getStorage() : new Uint8Array(STORAGE_BYTES)),
     getAudioEvents: () => (vm ? vm.getAudioEvents() : Object.freeze([])),
+    getDebugState() {
+      if (!loaded || !vm) {
+        return {
+          pc: 0,
+          registers: {},
+          flags: {},
+          cycleCount: 0,
+          frameCount: 0,
+          memorySize: 0,
+          vramSize: 0,
+          regions: [],
+        };
+      }
+      const info = vm.getDebugInfo();
+      return {
+        pc: 0,
+        registers: {
+          width: info.width,
+          height: info.height,
+          rngState: info.rngState,
+          globalCount: info.globalCount,
+          fuelUsed: info.fuelUsed,
+        },
+        flags: {
+          halted: info.halted,
+          paused,
+        },
+        cycleCount: 0,
+        frameCount: info.frameCount,
+        memorySize: info.fbLength + info.storageLength,
+        vramSize: info.fbLength,
+        regions: [
+          { name: "framebuffer", offset: 0, size: info.fbLength },
+          { name: "storage", offset: info.fbLength, size: info.storageLength },
+        ],
+      };
+    },
+    readMemory(offset, length) {
+      if (!loaded || !vm) return new Uint8Array(0);
+      return vm.readMemory(offset, length);
+    },
+    getVramSnapshot() {
+      if (!loaded || !vm) {
+        return { width: 0, height: 0, pixels: new Uint8Array(0) };
+      }
+      const dims = vm.getDims();
+      return {
+        width: dims.width,
+        height: dims.height,
+        pixels: vm.getRgba(),
+      };
+    },
   });
 }
 

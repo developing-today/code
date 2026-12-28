@@ -47,7 +47,10 @@ fn thin_qos_and_sync_state_wire_discriminants_reject_out_of_range() {
 #[test]
 fn room_id_and_label_validation_enforce_hygiene_and_length_bounds() {
     assert_eq!(validate_room_id("lobby"), Ok(()));
-    assert_eq!(validate_room_id(&"r".repeat(THIN_MAX_ROOM_ID_BYTES)), Ok(()));
+    assert_eq!(
+        validate_room_id(&"r".repeat(THIN_MAX_ROOM_ID_BYTES)),
+        Ok(())
+    );
     assert!(validate_room_id("").is_err());
     assert!(validate_room_id("room\nnewline").is_err());
     assert!(validate_room_id(&"r".repeat(THIN_MAX_ROOM_ID_BYTES + 1)).is_err());

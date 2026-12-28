@@ -51,13 +51,13 @@ another (150), fingerprint groups (200), clash warnings (250), the
 eight-character verification minimum (300), and why an imported
 verification claim is ignored (400). A streak adds +10 per link.
 
-| Line             | Effect                                                                 |
-| ---------------- | ---------------------------------------------------------------------- |
-| `play`           | Start (or restart) the campaign.                                       |
-| `answer <text>`  | Answer the round (`guess` works too). Three tries per round.           |
-| `hint`           | One hint per round, costing 25 points from that round's award.         |
-| `next`           | Advance after a round is resolved.                                     |
-| `quit`           | Leave the challenge; the book is exactly as it was.                    |
+| Line            | Effect                                                         |
+| --------------- | -------------------------------------------------------------- |
+| `play`          | Start (or restart) the campaign.                               |
+| `answer <text>` | Answer the round (`guess` works too). Three tries per round.   |
+| `hint`          | One hint per round, costing 25 points from that round's award. |
+| `next`          | Advance after a round is resolved.                             |
+| `quit`          | Leave the challenge; the book is exactly as it was.            |
 
 Exhausting a round's tries costs one of three lives and reveals the
 answer; `DANGER` warns on the last try or last life. Finish round six

@@ -21,3 +21,10 @@ Fixed-point decimal parser, formatter, and integer splitter for Bill Split and R
   - `add : U64, U64 -> Try(U64, [InvalidAmount, Overflow])` — Checked fixed-point addition rejecting `invalid` sentinels and sums reaching `invalid`.
   - `sub : U64, U64 -> Try(U64, [InvalidAmount, Underflow])` — Checked fixed-point subtraction rejecting `invalid` sentinels and negative results.
   - `split_shares : U64, U64 -> Try(List(U64), [InvalidAmount, ZeroWays, TooManyWays])` — Split a valid fixed-point total into up to 64 integer shares whose sum equals the total, distributing any remainder `+1` to the earliest shares in order.
+
+## Scheduled CI & Fleet Registry
+
+- **Canonical schedule registry:** [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)
+- **Scheduled `pkgs/id` workflows:**
+  - [`id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *`)
+  - [`id-check.yml`](../../../../.github/workflows/id-check.yml) (`41 8 * * *`)

@@ -162,10 +162,28 @@ export async function verifyPeerReceipt(receipt, publicKey, canonicalRunJson) {
   return verifyWithRegistry(receipt, { issuer: receipt.issuer, keys: [key] }, canonicalRunJson);
 }
 
-async function verifyWithRegistry(receipt, keyset, canonicalRunJson) {
+// A private competition receipt can confirm its owner's submission.
+// It cannot stand in for a replay receipt or an authenticated public page.
+export async function verifyCompetitionReceipt(receipt, keyset, canonicalRunJson) {
+  return matchesRunIssuer(receipt?.issuer,globalThis.location?.origin) && hash(receipt?.board?.id) &&
+    verifyWithRegistry(receipt,keyset,canonicalRunJson,"id.score.board/v1");
+}
+
+export async function verifyCompetitionPage(body, keyset, canonicalRunJson, challenge, request) {
+  try {
+    const {pageProof,...page}=body;
+    return matchesRunIssuer(pageProof?.issuer,globalThis.location?.origin) && hash(page.board) &&
+      page.sources?.competition===true && typeof challenge==="string" && /^[a-f0-9]{32}$/.test(challenge) &&
+      pageProof.challenge===challenge && pageProof.request===request &&
+      await digest(bytes(canonicalRunJson(page)))===pageProof.evidenceSha256 &&
+      await verifyWithRegistry(pageProof,keyset,canonicalRunJson,"id.score.page/v1");
+  } catch { return false; }
+}
+
+async function verifyWithRegistry(receipt, keyset, canonicalRunJson, format="id.run.receipt/v1") {
   try {
     const {signature,...signed}=receipt, {resultId,...result}=signed;
-    if (signed.format!=="id.run.receipt/v1" || signed.issuer!==keyset.issuer ||
+    if (signed.format!==format || signed.issuer!==keyset.issuer ||
         signature.algorithm!=="Ed25519" || !hash(signature.keyId) ||
         typeof signature.signature!=="string" || !/^[a-f0-9]{128}$/.test(signature.signature) ||
         !hash(resultId) || !hash(signed.evidenceSha256)) return false;

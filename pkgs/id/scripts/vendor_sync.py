@@ -1,0 +1,1069 @@
+#!/usr/bin/env python3
+"""Automated vendor mirroring, cartridge auto-discovery, and zero-loss sync pipeline.
+
+Argument contract (#3352):
+  Every argument is declared and parsed strictly with allow_abbrev=False
+  before any subprocess, network, or file I/O. Unknown flags, stray
+  positionals, empty option values, or missing/conflicting mode flags
+  exit with code 2.
+
+Usage:
+  vendor_sync.py --check [--source <id>] [--sources-file <path>] [--lock-file <path>] [--json]
+  vendor_sync.py --sync [--dry-run] [--source <id>] [--sources-file <path>] [--lock-file <path>] [--json]
+  vendor_sync.py --mirror [--dry-run] [--source <id>] [--sources-file <path>] [--lock-file <path>] [--json]
+
+Exit codes:
+  0 - All checks / syncs / mirrors succeeded with zero regressions or license violations.
+  1 - Policy or regression failure (forbidden SPDX, disagreement/unknown license state,
+      lost cartridge ID, missing source, or unpinned/mismatched commit SHA).
+  2 - CLI usage error (#3352), file I/O error, or GitHub API/network error.
+"""
+
+from __future__ import annotations
+
+import argparse
+from concurrent.futures import ThreadPoolExecutor, as_completed
+import hashlib
+import importlib.util
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import time
+from typing import Any, Callable
+from urllib.error import HTTPError, URLError
+from urllib.parse import quote
+from urllib.request import Request, urlopen
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+REPO_ROOT = SCRIPT_DIR.parents[2]
+DEFAULT_SOURCES_FILE = SCRIPT_DIR / "vendor_sources.json"
+DEFAULT_LOCK_FILE = SCRIPT_DIR / "vendor_lock.json"
+
+SOURCES_SCHEMA = "id.vendor-sources/v1"
+LOCK_SCHEMA = "id.vendor-lock/v1"
+
+SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+CARTRIDGE_ID_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*/[a-z0-9]+(?:-[a-z0-9]+)*$")
+KEBAB_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+SAFE_ID_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+GH_IDENT_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+GH_BRANCH_RE = re.compile(r"^[A-Za-z0-9._/-]+$")
+
+APPROVED_CHIP8_VERDICTS = frozenset(
+    {
+        "ALLOW_BASE_CHIP8",
+        "ALLOW_AFTER_31680_SCHIP",
+        "ALLOW_AFTER_31680_XOCHIP",
+    }
+)
+CHIP8_PLATFORM_TO_SYSTEM = {
+    "chip8": "chip8",
+    "schip": "superchip",
+    "xochip": "xochip",
+}
+
+GENERIC_FILENAMES = frozenset(
+    {
+        "rom.bin",
+        "cart.c",
+        "main.zig",
+        "main.c",
+        "main.rs",
+        "make.sh",
+        "makefile",
+        "cmakelists.txt",
+    }
+)
+
+
+def _load_check_licenses() -> Any:
+    path = SCRIPT_DIR / "check_licenses.py"
+    spec = importlib.util.spec_from_file_location("check_licenses", path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"Failed to load check_licenses.py from {path}")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+CHECK_LICENSES = _load_check_licenses()
+PolicyError = CHECK_LICENSES.PolicyError
+COMMIT_SHA40_RE = CHECK_LICENSES.COMMIT_SHA40_RE
+SHIPPABLE_LICENSE_STATES = CHECK_LICENSES.SHIPPABLE_LICENSE_STATES
+parse_spdx_expression = CHECK_LICENSES.parse_spdx_expression
+classify_license_state = CHECK_LICENSES.classify_license_state
+validate_commit_pinned_url = CHECK_LICENSES.validate_commit_pinned_url
+
+
+class SyncNetworkError(RuntimeError):
+    """Raised when a GitHub API or raw content request fails."""
+
+
+def _to_kebab_slug(raw: str) -> str:
+    """Convert an arbitrary identifier or filename into strict lowercase kebab-case."""
+    s = re.sub(r"([a-z0-9])([A-Z])", r"\1-\2", raw)
+    s = re.sub(r"[^a-zA-Z0-9]+", "-", s).strip("-").lower()
+    s = re.sub(r"-{2,}", "-", s)
+    return s or "item"
+
+
+def _humanize_title(raw: str) -> str:
+    """Convert a slug or filename stem into a readable title."""
+    s = re.sub(r"^[0-9]{2}_", "", raw)
+    s = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", s)
+    s = re.sub(r"[_-]+", " ", s).strip()
+    return s if s else raw
+
+
+def _glob_to_regex(pattern: str) -> re.Pattern[str]:
+    """Compile a POSIX glob pattern supporting **, *, ?, and [...] character classes."""
+    i = 0
+    n = len(pattern)
+    out: list[str] = ["^"]
+    while i < n:
+        ch = pattern[i]
+        if ch == "*":
+            if i + 1 < n and pattern[i + 1] == "*":
+                if i + 2 < n and pattern[i + 2] == "/":
+                    out.append("(?:.+/)?")
+                    i += 3
+                else:
+                    out.append(".*")
+                    i += 2
+            else:
+                out.append("[^/]*")
+                i += 1
+        elif ch == "?":
+            out.append("[^/]")
+            i += 1
+        elif ch == "[":
+            j = i + 1
+            if j < n and pattern[j] in ("!", "^"):
+                j += 1
+            if j < n and pattern[j] == "]":
+                j += 1
+            while j < n and pattern[j] != "]":
+                j += 1
+            if j >= n:
+                out.append(re.escape(ch))
+                i += 1
+            else:
+                cls = pattern[i + 1 : j]
+                if cls.startswith("!"):
+                    cls = "^" + cls[1:]
+                out.append(f"[{cls}]")
+                i = j + 1
+        else:
+            out.append(re.escape(ch))
+            i += 1
+    out.append("$")
+    return re.compile("".join(out))
+
+
+def match_glob(path: str, pattern: str) -> bool:
+    return bool(_glob_to_regex(pattern).match(path))
+
+
+def _matches_any(path: str, patterns: list[str]) -> bool:
+    return any(match_glob(path, pat) for pat in patterns)
+
+
+def _extract_text_metadata(path: str, data: bytes) -> tuple[str | None, str | None]:
+    """Best-effort title & author extraction from cartridge source headers."""
+    ext = Path(path).suffix.lower()
+    if ext not in (".lua", ".fnl", ".fth", ".py", ".nx", ".wat", ".c", ".zig"):
+        return None, None
+    try:
+        head = data[:2048].decode("utf-8", errors="ignore")
+    except Exception:
+        return None, None
+    title: str | None = None
+    author: str | None = None
+    for line in head.splitlines()[:25]:
+        stripped = line.strip()
+        m_title = re.match(r"^(?:--|#|//|;;|')\s*title:\s*(.+)$", stripped, re.IGNORECASE)
+        if m_title and not title:
+            title = m_title.group(1).strip()
+        m_author = re.match(r"^(?:--|#|//|;;|')\s*author:\s*(.+)$", stripped, re.IGNORECASE)
+        if m_author and not author:
+            author = m_author.group(1).strip()
+    return title, author
+
+
+def _derive_slug_from_path(path: str, mode: str) -> str:
+    """Derive a clean kebab-case cartridge slug from a repo-relative path."""
+    p = Path(path)
+    parts = list(p.parts)
+    name_lower = p.name.lower()
+
+    if mode == "project-dir":
+        if p.suffix.lower() == ".v32":
+            return _to_kebab_slug(p.stem)
+        # Strip filename (Make.sh, Makefile, CMakeLists.txt) and leading category container
+        dir_parts = parts[:-1]
+        if dir_parts and dir_parts[0].lower() in ("examples", "samples", "sample"):
+            dir_parts = dir_parts[1:]
+        return _to_kebab_slug("-".join(dir_parts))
+
+    if name_lower in GENERIC_FILENAMES:
+        dir_parts = [
+            seg
+            for seg in parts[:-1]
+            if seg.lower() not in ("sample", "examples", "out", "release", "bin", "src")
+        ]
+        if name_lower not in ("rom.bin",):
+            dir_parts.append(p.stem)
+        return _to_kebab_slug("-".join(dir_parts))
+
+    return _to_kebab_slug(p.stem)
+
+
+def _blob_url(owner: str, repo: str, sha: str, path: str) -> str:
+    quoted = quote(path, safe="/")
+    return f"https://github.com/{owner}/{repo}/blob/{sha}/{quoted}"
+
+
+def _tree_url(owner: str, repo: str, sha: str) -> str:
+    return f"https://github.com/{owner}/{repo}/tree/{sha}"
+
+
+def _gh_api_json(
+    endpoint: str,
+    *,
+    method: str = "GET",
+    fields: dict[str, Any] | None = None,
+    allow_404: bool = False,
+) -> Any:
+    """Call GitHub REST API via the authenticated `gh` CLI."""
+    cmd = ["gh", "api", endpoint]
+    if method != "GET":
+        cmd.extend(["-X", method])
+    if fields:
+        for k, v in fields.items():
+            if isinstance(v, bool):
+                cmd.extend(["-F", f"{k}={'true' if v else 'false'}"])
+            else:
+                cmd.extend(["-f", f"{k}={v}"])
+    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    if proc.returncode != 0:
+        if allow_404 and ("404" in proc.stderr or "Not Found" in proc.stderr):
+            return None
+        raise SyncNetworkError(
+            f"gh api {method} {endpoint} failed (exit {proc.returncode}): {proc.stderr.strip()}"
+        )
+    if not proc.stdout.strip():
+        return {}
+    try:
+        return json.loads(proc.stdout)
+    except json.JSONDecodeError as exc:
+        raise SyncNetworkError(f"gh api {endpoint} returned invalid JSON: {exc}") from exc
+
+
+def fetch_raw_github_bytes(owner: str, repo: str, sha: str, path: str) -> bytes:
+    """Fetch exact file bytes at a pinned 40-char commit SHA from raw.githubusercontent.com."""
+    quoted = quote(path, safe="/")
+    url = f"https://raw.githubusercontent.com/{owner}/{repo}/{sha}/{quoted}"
+    req = Request(url, headers={"User-Agent": "developing-today-vendor-sync/1.0"})
+    last_err: Exception | None = None
+    for attempt in range(3):
+        try:
+            with urlopen(req, timeout=30) as resp:
+                return resp.read()
+        except (HTTPError, URLError, TimeoutError, OSError) as exc:
+            last_err = exc
+            if attempt < 2:
+                time.sleep(0.5 * (attempt + 1))
+    raise SyncNetworkError(f"Failed fetching {url}: {last_err}")
+
+
+def discover_cartridges(
+    source: dict[str, Any],
+    tree_paths: list[str],
+    upstream_sha: str,
+    vendor_sha: str,
+    vendor_org: str,
+    fetch_bytes_fn: Callable[[str], bytes],
+    *,
+    repo_root: Path = REPO_ROOT,
+    max_workers: int = 8,
+) -> list[dict[str, Any]]:
+    """Auto-discover cartridges for a source without manual per-cartridge registration."""
+    discovery = source.get("discovery")
+    if not discovery or source.get("kind") != "cartridge":
+        return []
+
+    mode = discovery.get("mode")
+    if mode not in ("manifest-json", "glob", "project-dir"):
+        raise PolicyError(f"source {source['id']!r}: unsupported discovery.mode {mode!r}")
+
+    owner = source["upstreamOwner"]
+    repo = source["upstreamRepo"]
+    vendor_repo = source["vendorRepo"]
+    default_spdx = source["declaredSpdx"]
+    source_system_id = source["systemId"]
+
+    if mode == "manifest-json":
+        inv_rel = discovery.get("inventoryPath")
+        if inv_rel:
+            resolved_root = repo_root.resolve()
+            inv_path = (resolved_root / inv_rel).resolve()
+            try:
+                inv_path.relative_to(resolved_root)
+            except ValueError as exc:
+                raise PolicyError(
+                    f"source {source['id']!r}: inventoryPath {inv_rel!r} escapes repo root"
+                ) from exc
+            inv_data = json.loads(inv_path.read_text(encoding="utf-8"))
+            approved = [
+                e for e in inv_data.get("entries", []) if e.get("verdict") in APPROVED_CHIP8_VERDICTS
+            ]
+            local_roms_dir = (inv_path.parent / "roms").resolve()
+            try:
+                local_roms_dir.relative_to(resolved_root)
+            except ValueError as exc:
+                raise PolicyError(
+                    f"source {source['id']!r}: local roms dir escapes repo root"
+                ) from exc
+            items: list[dict[str, Any]] = []
+
+            def _resolve_inv_entry(entry: dict[str, Any]) -> dict[str, Any]:
+                eid = entry.get("id")
+                if not isinstance(eid, str) or not SAFE_ID_RE.fullmatch(eid) or eid in (".", ".."):
+                    raise PolicyError(
+                        f"source {source['id']!r}: unsafe cartridge entry id {eid!r}"
+                    )
+                rel_rom = f"roms/{eid}.ch8"
+                sys_id = CHIP8_PLATFORM_TO_SYSTEM.get(entry.get("platform", "chip8"), source_system_id)
+                slug = _to_kebab_slug(eid)
+                cart_id = f"{sys_id}/{slug}"
+                local_file = (local_roms_dir / f"{eid}.ch8").resolve()
+                try:
+                    local_file.relative_to(local_roms_dir)
+                except ValueError as exc:
+                    raise PolicyError(
+                        f"source {source['id']!r}: local ROM path for {eid!r} escapes roms dir"
+                    ) from exc
+                expected_sha = entry.get("sha256", "")
+                if local_file.is_file():
+                    raw = local_file.read_bytes()
+                    digest = hashlib.sha256(raw).hexdigest()
+                else:
+                    raw = fetch_bytes_fn(rel_rom)
+                    digest = hashlib.sha256(raw).hexdigest()
+                if expected_sha and digest != expected_sha:
+                    raise PolicyError(
+                        f"source {source['id']!r}: SHA-256 mismatch for {rel_rom} "
+                        f"(expected {expected_sha}, got {digest})"
+                    )
+                spdx = entry.get("spdx") or default_spdx
+                parse_spdx_expression(spdx)
+                return {
+                    "cartridgeId": cart_id,
+                    "path": rel_rom,
+                    "title": entry.get("title") or _humanize_title(eid),
+                    "author": entry.get("creator") or owner,
+                    "spdx": spdx,
+                    "licenseState": "declared",
+                    "sha256": digest,
+                    "upstreamUrl": _blob_url(owner, repo, upstream_sha, rel_rom),
+                    "vendorUrl": _blob_url(vendor_org, vendor_repo, vendor_sha, rel_rom),
+                }
+
+            with ThreadPoolExecutor(max_workers=max_workers) as pool:
+                futures = [pool.submit(_resolve_inv_entry, e) for e in approved]
+                for fut in as_completed(futures):
+                    items.append(fut.result())
+            items.sort(key=lambda c: c["cartridgeId"])
+            return items
+
+        # Generic manifest-json (no local inventoryPath)
+        manifest_path = discovery.get("manifestPath", "programs.json")
+        manifest_raw = json.loads(fetch_bytes_fn(manifest_path).decode("utf-8"))
+        entries_iter = (
+            list(manifest_raw.items())
+            if isinstance(manifest_raw, dict)
+            else [(str(i), v) for i, v in enumerate(manifest_raw)]
+        )
+        items = []
+        for key, meta in entries_iter:
+            if not isinstance(meta, dict):
+                continue
+            rel_path = meta.get("path") or f"roms/{key}.ch8"
+            if rel_path not in tree_paths:
+                continue
+            spdx = meta.get("spdx") or default_spdx
+            parse_spdx_expression(spdx)
+            raw = fetch_bytes_fn(rel_path)
+            digest = hashlib.sha256(raw).hexdigest()
+            slug = _to_kebab_slug(key)
+            authors = meta.get("authors")
+            author = ", ".join(authors) if isinstance(authors, list) and authors else (meta.get("author") or owner)
+            items.append(
+                {
+                    "cartridgeId": f"{source_system_id}/{slug}",
+                    "path": rel_path,
+                    "title": meta.get("title") or _humanize_title(key),
+                    "author": str(author),
+                    "spdx": spdx,
+                    "licenseState": "declared",
+                    "sha256": digest,
+                    "upstreamUrl": _blob_url(owner, repo, upstream_sha, rel_path),
+                    "vendorUrl": _blob_url(vendor_org, vendor_repo, vendor_sha, rel_path),
+                }
+            )
+        items.sort(key=lambda c: c["cartridgeId"])
+        return items
+
+    # glob or project-dir
+    includes = list(discovery.get("includePatterns") or [])
+    excludes = list(discovery.get("excludePatterns") or [])
+    matched = sorted(
+        p
+        for p in tree_paths
+        if _matches_any(p, includes) and not _matches_any(p, excludes)
+    )
+
+    # Compute slugs and disambiguate any collisions using parent directory segments.
+    raw_slugs: dict[str, list[str]] = {}
+    for path in matched:
+        slug = _derive_slug_from_path(path, mode)
+        raw_slugs.setdefault(slug, []).append(path)
+
+    path_to_slug: dict[str, str] = {}
+    for slug, paths in raw_slugs.items():
+        if len(paths) == 1:
+            path_to_slug[paths[0]] = slug
+        else:
+            for path in paths:
+                p = Path(path)
+                disambig = _to_kebab_slug("-".join(p.parts[:-1] + (p.stem,)))
+                if p.suffix:
+                    # Include extension if same stem exists in multiple languages (e.g. bunny.lua vs bunny.fth)
+                    same_stem = [x for x in paths if Path(x).with_suffix("") == p.with_suffix("")]
+                    if len(same_stem) > 1:
+                        disambig = _to_kebab_slug(f"{disambig}-{p.suffix.lstrip('.')}")
+                path_to_slug[path] = disambig
+
+    # Verify uniqueness after disambiguation
+    seen_slugs: dict[str, str] = {}
+    for path, slug in path_to_slug.items():
+        if slug in seen_slugs:
+            raise PolicyError(
+                f"source {source['id']!r}: duplicate cartridge slug {slug!r} for "
+                f"{seen_slugs[slug]!r} and {path!r}"
+            )
+        seen_slugs[slug] = path
+
+    def _build_entry(path: str) -> dict[str, Any]:
+        raw = fetch_bytes_fn(path)
+        digest = hashlib.sha256(raw).hexdigest()
+        slug = path_to_slug[path]
+        extracted_title, extracted_author = _extract_text_metadata(path, raw)
+        default_title = (
+            _humanize_title(Path(path).parent.name)
+            if Path(path).name.lower() in GENERIC_FILENAMES
+            else _humanize_title(Path(path).stem)
+        )
+        return {
+            "cartridgeId": f"{source_system_id}/{slug}",
+            "path": path,
+            "title": extracted_title or default_title,
+            "author": extracted_author or owner,
+            "spdx": default_spdx,
+            "licenseState": "declared",
+            "sha256": digest,
+            "upstreamUrl": _blob_url(owner, repo, upstream_sha, path),
+            "vendorUrl": _blob_url(vendor_org, vendor_repo, vendor_sha, path),
+        }
+
+    entries: list[dict[str, Any]] = []
+    if max_workers <= 1 or len(matched) <= 1:
+        for path in matched:
+            entries.append(_build_entry(path))
+    else:
+        with ThreadPoolExecutor(max_workers=max_workers) as pool:
+            futures = [pool.submit(_build_entry, p) for p in matched]
+            for fut in as_completed(futures):
+                entries.append(fut.result())
+
+    entries.sort(key=lambda c: c["cartridgeId"])
+    return entries
+
+
+def check_zero_loss(
+    prev_lock: dict[str, Any] | None,
+    next_lock: dict[str, Any],
+    *,
+    checked_source_ids: set[str] | None = None,
+) -> tuple[bool, list[str], dict[str, int]]:
+    """Fail-closed monotonic zero-loss regression guard.
+
+    Returns (ok, errors, added_counts). Fails if any previously tracked source
+    or any previously tracked cartridgeId is missing in next_lock.
+    """
+    if not prev_lock or not isinstance(prev_lock.get("sources"), dict):
+        added = {
+            sid: len(srec.get("cartridges") or [])
+            for sid, srec in next_lock.get("sources", {}).items()
+        }
+        return True, [], added
+
+    errors: list[str] = []
+    added_counts: dict[str, int] = {}
+    prev_sources = prev_lock["sources"]
+    next_sources = next_lock.get("sources") or {}
+
+    for sid, prev_src in sorted(prev_sources.items()):
+        if checked_source_ids is not None and sid not in checked_source_ids:
+            continue
+        if sid not in next_sources:
+            errors.append(f"REGRESSION_SOURCE_REMOVED: source {sid!r} is missing from new lock")
+            continue
+        prev_ids = {c["cartridgeId"] for c in (prev_src.get("cartridges") or [])}
+        next_ids = {c["cartridgeId"] for c in (next_sources[sid].get("cartridges") or [])}
+        lost = sorted(prev_ids - next_ids)
+        if lost:
+            errors.append(
+                f"REGRESSION_CARTRIDGE_LOST: source {sid!r} lost {len(lost)} cartridge(s): "
+                + ", ".join(lost)
+            )
+        added_counts[sid] = len(next_ids - prev_ids)
+
+    return len(errors) == 0, errors, added_counts
+
+
+def validate_sources_config(data: Any) -> list[str]:
+    """Validate vendor_sources.json structure and SPDX declarations."""
+    errors: list[str] = []
+    if not isinstance(data, dict):
+        return ["vendor_sources.json must be a JSON object"]
+    if data.get("schema") != SOURCES_SCHEMA:
+        errors.append(f"schema must be {SOURCES_SCHEMA!r}")
+    vendor_org = data.get("vendorOrg")
+    if (
+        not isinstance(vendor_org, str)
+        or not GH_IDENT_RE.fullmatch(vendor_org)
+        or vendor_org in (".", "..")
+    ):
+        errors.append("vendorOrg must be a valid GitHub org identifier")
+    sources = data.get("sources")
+    if not isinstance(sources, list) or not sources:
+        errors.append("sources must be a non-empty list")
+        return errors
+
+    seen_ids: set[str] = set()
+    for idx, src in enumerate(sources):
+        label = f"sources[{idx}]"
+        if not isinstance(src, dict):
+            errors.append(f"{label}: must be an object")
+            continue
+        sid = src.get("id")
+        if not isinstance(sid, str) or not KEBAB_RE.match(sid):
+            errors.append(f"{label}: id must be kebab-case")
+            continue
+        if sid in seen_ids:
+            errors.append(f"{label}: duplicate source id {sid!r}")
+        seen_ids.add(sid)
+        if src.get("kind") not in ("cartridge", "vm"):
+            errors.append(f"{sid}: kind must be 'cartridge' or 'vm'")
+        for f in ("systemId", "upstreamOwner", "upstreamRepo", "defaultBranch", "vendorRepo", "licenseFile", "licenseEvidence"):
+            if not isinstance(src.get(f), str) or not src[f].strip():
+                errors.append(f"{sid}: field {f!r} must be a non-empty string")
+        for ident_field in ("upstreamOwner", "upstreamRepo", "vendorRepo"):
+            val = src.get(ident_field)
+            if isinstance(val, str) and (
+                not GH_IDENT_RE.fullmatch(val) or val in (".", "..")
+            ):
+                errors.append(f"{sid}: field {ident_field!r} must be a valid GitHub identifier, got {val!r}")
+        branch = src.get("defaultBranch")
+        if isinstance(branch, str) and (
+            not GH_BRANCH_RE.fullmatch(branch)
+            or ".." in branch
+            or branch.startswith("-")
+            or branch.startswith("/")
+            or branch.endswith("/")
+            or "//" in branch
+        ):
+            errors.append(f"{sid}: field 'defaultBranch' is invalid: {branch!r}")
+        try:
+            parse_spdx_expression(src.get("declaredSpdx", ""))
+        except PolicyError as exc:
+            errors.append(f"{sid}: {exc}")
+        if src.get("copyleftFamily") not in CHECK_LICENSES.ALLOWED_COPYLEFT_FAMILIES:
+            errors.append(f"{sid}: invalid copyleftFamily {src.get('copyleftFamily')!r}")
+    return errors
+
+
+def validate_lock_file(
+    sources_cfg: dict[str, Any],
+    lock_data: Any,
+    *,
+    source_filter: str | None = None,
+) -> list[str]:
+    """Offline deterministic validation of vendor_lock.json against vendor_sources.json."""
+    errors: list[str] = []
+    if not isinstance(lock_data, dict):
+        return ["vendor_lock.json must be a JSON object"]
+    if lock_data.get("schema") != LOCK_SCHEMA:
+        errors.append(f"lock schema must be {LOCK_SCHEMA!r}")
+    vendor_org = sources_cfg.get("vendorOrg", "")
+    if lock_data.get("vendorOrg") != vendor_org:
+        errors.append(f"lock vendorOrg {lock_data.get('vendorOrg')!r} != {vendor_org!r}")
+
+    lock_sources = lock_data.get("sources")
+    if not isinstance(lock_sources, dict):
+        return errors + ["lock.sources must be an object"]
+
+    configured = {s["id"]: s for s in sources_cfg.get("sources", [])}
+    target_ids = [source_filter] if source_filter else sorted(configured.keys())
+
+    for sid in target_ids:
+        if sid not in configured:
+            errors.append(f"unknown source id {sid!r}")
+            continue
+        if sid not in lock_sources:
+            errors.append(f"source {sid!r} missing from vendor_lock.json")
+            continue
+        rec = lock_sources[sid]
+        if not isinstance(rec, dict):
+            errors.append(f"lock.sources[{sid!r}] must be an object")
+            continue
+        cfg = configured[sid]
+        expected_upstream_prefix = f"https://github.com/{cfg['upstreamOwner']}/{cfg['upstreamRepo']}/"
+        expected_vendor_prefix = f"https://github.com/{vendor_org}/{cfg['vendorRepo']}/"
+        up_rev = rec.get("upstreamRevision", "")
+        ven_rev = rec.get("vendorRevision", "")
+        if not isinstance(up_rev, str) or not COMMIT_SHA40_RE.match(up_rev):
+            errors.append(f"{sid}: upstreamRevision must be a 40-char lowercase hex SHA")
+        if not isinstance(ven_rev, str) or not COMMIT_SHA40_RE.match(ven_rev):
+            errors.append(f"{sid}: vendorRevision must be a 40-char lowercase hex SHA")
+        up_url = rec.get("upstreamUrl", "")
+        ven_url = rec.get("vendorUrl", "")
+        try:
+            cleaned_up = validate_commit_pinned_url(up_url, up_rev, "upstreamUrl", sid)
+            if not cleaned_up.startswith(expected_upstream_prefix):
+                errors.append(
+                    f"{sid}: upstreamUrl {cleaned_up!r} must start with {expected_upstream_prefix!r}"
+                )
+        except PolicyError as exc:
+            errors.append(str(exc))
+        try:
+            cleaned_ven = validate_commit_pinned_url(ven_url, ven_rev, "vendorUrl", sid)
+            if not cleaned_ven.startswith(expected_vendor_prefix):
+                errors.append(
+                    f"{sid}: vendorUrl {cleaned_ven!r} must start with {expected_vendor_prefix!r}"
+                )
+        except PolicyError as exc:
+            errors.append(str(exc))
+
+        if rec.get("declaredSpdx") != cfg.get("declaredSpdx"):
+            errors.append(
+                f"{sid}: lock declaredSpdx {rec.get('declaredSpdx')!r} != configured {cfg.get('declaredSpdx')!r}"
+            )
+        state = rec.get("licenseState")
+        if state not in SHIPPABLE_LICENSE_STATES:
+            errors.append(f"{sid}: licenseState {state!r} is not shippable")
+        try:
+            computed_state = classify_license_state(rec.get("declaredSpdx"), rec.get("detectedSpdx"))
+            if computed_state not in SHIPPABLE_LICENSE_STATES:
+                errors.append(
+                    f"{sid}: classified licenseState {computed_state!r} is not shippable "
+                    f"(declared={rec.get('declaredSpdx')!r}, detected={rec.get('detectedSpdx')!r})"
+                )
+        except PolicyError as exc:
+            errors.append(f"{sid}: {exc}")
+
+        carts = rec.get("cartridges")
+        if not isinstance(carts, list):
+            errors.append(f"{sid}: cartridges must be a list")
+            continue
+        if rec.get("cartridgeCount") != len(carts):
+            errors.append(f"{sid}: cartridgeCount {rec.get('cartridgeCount')} != {len(carts)}")
+
+        seen_cart_ids: set[str] = set()
+        for c in carts:
+            cid = c.get("cartridgeId", "")
+            if not isinstance(cid, str) or not CARTRIDGE_ID_RE.match(cid):
+                errors.append(f"{sid}: invalid cartridgeId {cid!r}")
+            elif cid in seen_cart_ids:
+                errors.append(f"{sid}: duplicate cartridgeId {cid!r}")
+            seen_cart_ids.add(cid)
+            if not isinstance(c.get("sha256"), str) or not SHA256_RE.match(c["sha256"]):
+                errors.append(f"{sid}/{cid}: sha256 must be 64-char lowercase hex")
+            if c.get("licenseState") not in SHIPPABLE_LICENSE_STATES:
+                errors.append(f"{sid}/{cid}: licenseState {c.get('licenseState')!r} not shippable")
+            try:
+                parse_spdx_expression(c.get("spdx", ""))
+                c_up = validate_commit_pinned_url(c.get("upstreamUrl", ""), up_rev, "upstreamUrl", f"{sid}/{cid}")
+                if not c_up.startswith(expected_upstream_prefix):
+                    errors.append(
+                        f"{sid}/{cid}: upstreamUrl {c_up!r} must start with {expected_upstream_prefix!r}"
+                    )
+                c_ven = validate_commit_pinned_url(c.get("vendorUrl", ""), ven_rev, "vendorUrl", f"{sid}/{cid}")
+                if not c_ven.startswith(expected_vendor_prefix):
+                    errors.append(
+                        f"{sid}/{cid}: vendorUrl {c_ven!r} must start with {expected_vendor_prefix!r}"
+                    )
+            except PolicyError as exc:
+                errors.append(str(exc))
+
+    return errors
+
+
+def _mirror_repo_to_vendor_org(
+    source: dict[str, Any],
+    vendor_org: str,
+    upstream_sha: str,
+) -> str:
+    """Create or sync a fork in developing-today-vendored and verify the 40-char HEAD SHA."""
+    owner = source["upstreamOwner"]
+    repo = source["upstreamRepo"]
+    branch = source["defaultBranch"]
+    vendor_repo = source["vendorRepo"]
+
+    existing = _gh_api_json(f"repos/{vendor_org}/{vendor_repo}", allow_404=True)
+    if existing is None:
+        _gh_api_json(
+            f"repos/{owner}/{repo}/forks",
+            method="POST",
+            fields={
+                "organization": vendor_org,
+                "name": vendor_repo,
+                "default_branch_only": True,
+            },
+        )
+    else:
+        # Check if already at upstream_sha; if not, merge-upstream.
+        cur_commit = _gh_api_json(
+            f"repos/{vendor_org}/{vendor_repo}/commits/{branch}",
+            allow_404=True,
+        )
+        cur_sha = cur_commit.get("sha") if isinstance(cur_commit, dict) else None
+        if cur_sha != upstream_sha:
+            try:
+                _gh_api_json(
+                    f"repos/{vendor_org}/{vendor_repo}/merge-upstream",
+                    method="POST",
+                    fields={"branch": branch},
+                )
+            except SyncNetworkError:
+                # Re-check below; if still mismatched we will fail closed.
+                pass
+
+    # Poll until the fork's default branch commit is visible and matches upstream_sha.
+    last_sha: str | None = None
+    for attempt in range(15):
+        commit_obj = _gh_api_json(
+            f"repos/{vendor_org}/{vendor_repo}/commits/{branch}",
+            allow_404=True,
+        )
+        if isinstance(commit_obj, dict) and isinstance(commit_obj.get("sha"), str):
+            last_sha = commit_obj["sha"]
+            if last_sha == upstream_sha:
+                return last_sha
+        time.sleep(min(1.0 + attempt * 0.5, 4.0))
+
+    raise SyncNetworkError(
+        f"Mirror {vendor_org}/{vendor_repo}@{branch} did not converge to upstream SHA "
+        f"{upstream_sha} (got {last_sha!r})"
+    )
+
+
+def sync_source_live(
+    source: dict[str, Any],
+    vendor_org: str,
+    *,
+    repo_root: Path = REPO_ROOT,
+) -> dict[str, Any]:
+    """Query live GitHub upstream metadata, classify license state, and auto-discover cartridges."""
+    owner = source["upstreamOwner"]
+    repo = source["upstreamRepo"]
+    branch = source["defaultBranch"]
+    vendor_repo = source["vendorRepo"]
+
+    repo_meta = _gh_api_json(f"repos/{owner}/{repo}")
+    lic_obj = repo_meta.get("license") if isinstance(repo_meta, dict) else None
+    detected_spdx = lic_obj.get("spdx_id") if isinstance(lic_obj, dict) else None
+    declared_spdx = source["declaredSpdx"]
+
+    license_state = classify_license_state(declared_spdx, detected_spdx)
+    if license_state not in SHIPPABLE_LICENSE_STATES:
+        raise PolicyError(
+            f"source {source['id']!r}: non-shippable licenseState {license_state!r} "
+            f"(declared={declared_spdx!r}, detected={detected_spdx!r})"
+        )
+
+    commit_obj = _gh_api_json(f"repos/{owner}/{repo}/commits/{branch}")
+    upstream_sha = commit_obj.get("sha", "") if isinstance(commit_obj, dict) else ""
+    if not COMMIT_SHA40_RE.match(upstream_sha):
+        raise SyncNetworkError(
+            f"source {source['id']!r}: invalid upstream commit SHA {upstream_sha!r}"
+        )
+
+    cartridges: list[dict[str, Any]] = []
+    if source.get("kind") == "cartridge" and source.get("discovery"):
+        tree_obj = _gh_api_json(f"repos/{owner}/{repo}/git/trees/{upstream_sha}?recursive=1")
+        tree_entries = tree_obj.get("tree", []) if isinstance(tree_obj, dict) else []
+        tree_paths = [
+            e["path"]
+            for e in tree_entries
+            if isinstance(e, dict) and e.get("type") == "blob" and isinstance(e.get("path"), str)
+        ]
+        cartridges = discover_cartridges(
+            source,
+            tree_paths,
+            upstream_sha,
+            upstream_sha,
+            vendor_org,
+            lambda rel_path: fetch_raw_github_bytes(owner, repo, upstream_sha, rel_path),
+            repo_root=repo_root,
+        )
+
+    return {
+        "id": source["id"],
+        "kind": source["kind"],
+        "systemId": source["systemId"],
+        "upstreamUrl": _tree_url(owner, repo, upstream_sha),
+        "upstreamRevision": upstream_sha,
+        "vendorUrl": _tree_url(vendor_org, vendor_repo, upstream_sha),
+        "vendorRevision": upstream_sha,
+        "mirrored": False,
+        "declaredSpdx": declared_spdx,
+        "detectedSpdx": detected_spdx if isinstance(detected_spdx, str) else "NOASSERTION",
+        "licenseState": license_state,
+        "copyleftFamily": source["copyleftFamily"],
+        "cartridgeCount": len(cartridges),
+        "cartridges": cartridges,
+    }
+
+
+def _nonempty_path(raw: str) -> Path:
+    if not raw.strip():
+        raise argparse.ArgumentTypeError("path must not be empty")
+    return Path(raw)
+
+
+def _nonempty_str(raw: str) -> str:
+    if not raw.strip():
+        raise argparse.ArgumentTypeError("value must not be empty")
+    return raw.strip()
+
+
+def parse_args(argv: list[str]) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        allow_abbrev=False,
+        description="Automated vendor mirroring, cartridge auto-discovery, and zero-loss sync.",
+    )
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument(
+        "--check",
+        action="store_true",
+        help="Offline validation of vendor_sources.json and vendor_lock.json.",
+    )
+    mode.add_argument(
+        "--sync",
+        action="store_true",
+        help="Query upstreams, auto-discover cartridges, enforce zero-loss guard, and update vendor_lock.json.",
+    )
+    mode.add_argument(
+        "--mirror",
+        action="store_true",
+        help="Run --sync checks, then mirror/sync all target repos into developing-today-vendored.",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Compute sync/mirror plan without mutating GitHub or writing vendor_lock.json.",
+    )
+    parser.add_argument(
+        "--source",
+        type=_nonempty_str,
+        default=None,
+        help="Optional single source id from vendor_sources.json.",
+    )
+    parser.add_argument(
+        "--sources-file",
+        type=_nonempty_path,
+        default=DEFAULT_SOURCES_FILE,
+        help=f"Path to vendor_sources.json (default: {DEFAULT_SOURCES_FILE}).",
+    )
+    parser.add_argument(
+        "--lock-file",
+        type=_nonempty_path,
+        default=DEFAULT_LOCK_FILE,
+        help=f"Path to vendor_lock.json (default: {DEFAULT_LOCK_FILE}).",
+    )
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        dest="emit_json",
+        help="Emit machine-readable JSON summary to stdout.",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(sys.argv[1:] if argv is None else argv)
+
+    try:
+        sources_cfg = json.loads(args.sources_file.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        print(f"FAIL unable to read sources file {args.sources_file}: {exc}", file=sys.stderr)
+        return 2
+
+    cfg_errors = validate_sources_config(sources_cfg)
+    if cfg_errors:
+        for err in cfg_errors:
+            print(f"FAIL {err}", file=sys.stderr)
+        return 1
+
+    all_sources = sources_cfg["sources"]
+    by_id = {s["id"]: s for s in all_sources}
+    if args.source and args.source not in by_id:
+        print(f"FAIL unknown --source {args.source!r}", file=sys.stderr)
+        return 2
+
+    prev_lock: dict[str, Any] | None = None
+    if args.lock_file.is_file():
+        try:
+            prev_lock = json.loads(args.lock_file.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            print(f"FAIL unable to read lock file {args.lock_file}: {exc}", file=sys.stderr)
+            return 2
+
+    if args.check:
+        if prev_lock is None:
+            print(f"FAIL lock file does not exist: {args.lock_file}", file=sys.stderr)
+            return 1
+        lock_errors = validate_lock_file(sources_cfg, prev_lock, source_filter=args.source)
+        if lock_errors:
+            for err in lock_errors:
+                print(f"FAIL {err}", file=sys.stderr)
+            return 1
+        target_sids = [args.source] if args.source else sorted(by_id.keys())
+        total_carts = sum(
+            prev_lock["sources"][sid]["cartridgeCount"] for sid in target_sids
+        )
+        mirrored_count = sum(
+            1 for sid in target_sids if prev_lock["sources"][sid].get("mirrored") is True
+        )
+        summary = {
+            "ok": True,
+            "mode": "check",
+            "vendorOrg": sources_cfg["vendorOrg"],
+            "sourcesChecked": len(target_sids),
+            "mirroredSources": mirrored_count,
+            "totalCartridges": total_carts,
+        }
+        if args.emit_json:
+            print(json.dumps(summary, indent=2))
+        else:
+            print(
+                f"VENDOR_LOCK_OK sources={len(target_sids)} mirrored={mirrored_count} "
+                f"cartridges={total_carts}"
+            )
+        return 0
+
+    # --sync or --mirror
+    vendor_org = sources_cfg["vendorOrg"]
+    target_sources = [by_id[args.source]] if args.source else all_sources
+    next_sources: dict[str, Any] = (
+        dict(prev_lock.get("sources", {}))
+        if (args.source and isinstance(prev_lock, dict))
+        else {}
+    )
+
+    try:
+        for src in target_sources:
+            rec = sync_source_live(src, vendor_org, repo_root=REPO_ROOT)
+            if prev_lock and src["id"] in prev_lock.get("sources", {}):
+                prev_rec = prev_lock["sources"][src["id"]]
+                if (
+                    prev_rec.get("mirrored") is True
+                    and prev_rec.get("vendorRevision") == rec["upstreamRevision"]
+                ):
+                    rec["mirrored"] = True
+            next_sources[src["id"]] = rec
+    except PolicyError as exc:
+        print(f"FAIL policy: {exc}", file=sys.stderr)
+        return 1
+    except SyncNetworkError as exc:
+        print(f"FAIL network: {exc}", file=sys.stderr)
+        return 2
+
+    next_lock = {
+        "schema": LOCK_SCHEMA,
+        "vendorOrg": vendor_org,
+        "generatedBy": "pkgs/id/scripts/vendor_sync.py",
+        "sources": {k: next_sources[k] for k in sorted(next_sources.keys())},
+    }
+
+    # Fail-closed zero-loss guard BEFORE any mirroring or disk writes!
+    checked_ids = {args.source} if args.source else None
+    ok_zero_loss, reg_errors, added_counts = check_zero_loss(
+        prev_lock, next_lock, checked_source_ids=checked_ids
+    )
+    if not ok_zero_loss:
+        for err in reg_errors:
+            print(f"FAIL {err}", file=sys.stderr)
+        return 1
+
+    # Validate candidate lock before mirroring/writing
+    val_errors = validate_lock_file(sources_cfg, next_lock, source_filter=args.source)
+    if val_errors:
+        for err in val_errors:
+            print(f"FAIL {err}", file=sys.stderr)
+        return 1
+
+    if args.mirror and not args.dry_run:
+        try:
+            for src in target_sources:
+                rec = next_lock["sources"][src["id"]]
+                verified_sha = _mirror_repo_to_vendor_org(
+                    src, vendor_org, rec["upstreamRevision"]
+                )
+                rec["vendorRevision"] = verified_sha
+                rec["vendorUrl"] = _tree_url(vendor_org, src["vendorRepo"], verified_sha)
+                rec["mirrored"] = True
+        except SyncNetworkError as exc:
+            print(f"FAIL mirror: {exc}", file=sys.stderr)
+            return 2
+
+    if not args.dry_run:
+        args.lock_file.parent.mkdir(parents=True, exist_ok=True)
+        args.lock_file.write_text(
+            json.dumps(next_lock, indent=2) + "\n", encoding="utf-8"
+        )
+
+    total_carts = sum(
+        next_lock["sources"][s["id"]]["cartridgeCount"] for s in target_sources
+    )
+    mirrored_count = sum(
+        1 for s in target_sources if next_lock["sources"][s["id"]].get("mirrored") is True
+    )
+    summary = {
+        "ok": True,
+        "mode": "mirror" if args.mirror else "sync",
+        "dryRun": bool(args.dry_run),
+        "vendorOrg": vendor_org,
+        "sourcesProcessed": len(target_sources),
+        "mirroredSources": mirrored_count,
+        "totalCartridges": total_carts,
+        "addedCartridges": added_counts,
+    }
+    if args.emit_json:
+        print(json.dumps(summary, indent=2))
+    else:
+        print(
+            f"VENDOR_SYNC_OK mode={summary['mode']} dry_run={args.dry_run} "
+            f"sources={len(target_sources)} mirrored={mirrored_count} "
+            f"cartridges={total_carts}"
+        )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

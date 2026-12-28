@@ -177,3 +177,11 @@ Verified against `simulator/saves.mjs` and `flock.mjs`:
   `stamp === (tick >>> 0)`, steering weights `<= 16`, and
   `|windX|, |windY| <= 8`. `observation(stamp)` formats
   `observe:<stamp>:<birds>:<occupied>:<peak>:<pairs>:<vx>:<vy>`.
+
+## Scheduled CI & Fleet Registry
+
+Recurring `pkgs/id` verification schedules are tracked in the repository
+[fleet schedule registry](../../../../doc/fleet-schedule-registry.md):
+
+- [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml): scheduled daily at `17 7 * * *` (UTC).
+- [id-check.yml](../../../../.github/workflows/id-check.yml): scheduled daily at `41 8 * * *` (UTC).

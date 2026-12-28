@@ -56,8 +56,9 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/pebble-sow/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/pebble-sow/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/pebble-sow/stdio/build.sh
 ```
+
 ## Host ABI & Platform Contracts
 
-- **Core entrypoint & purity:** `game/Game.roc` exports `Game.program` with `wants = |_m| "{}"` (`game/Game.roc:505`), matching `app.toml` (`purity = "pure"`, `permissions = []`).
-- **Host adapters:** `program/main.roc` (`roc-world`) and `web/main.roc` (`roc-web-wasm`, bundle `web/pebble-sow-web.wasm`) bind `Game.program`; `stdio/main.roc` (`roc-stdio`) binds `Inspect.stdio(Game.program)` via `id-midway-kit`.
+- **Core entrypoint & purity:** `game/Game.roc` exports `Game.program` with `wants = |_m| "{}"` (`game/Game.roc:504-505`), matching `app.toml` (`purity = "pure"`, `permissions = []`) under [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md).
+- **Host adapters:** `program/main.roc` binds `Game.program` to `roc-world` ([`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md), `plaza_*` v1); `web/main.roc` binds `Game.program` to `roc-web-wasm` ([`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md), `web_*` v1, bundle `web/pebble-sow-web.wasm`); `stdio/main.roc` binds `Inspect.stdio(Game.program)` via `id-midway-kit` to `roc-stdio` ([`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md), `roc_init`/`roc_update`/`roc_view`).
 - **Web & text-protocol routing:** `[interfaces.web]` declares `mode = "adapter"` at `route = "/pebble-sow"`, and the remaining declared adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) serve the same deterministic `text` surface (`line_mode = true`).

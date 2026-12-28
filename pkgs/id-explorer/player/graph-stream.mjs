@@ -18,7 +18,7 @@ const toBase64 = data => {
   return btoa(binary);
 };
 
-export function createGraphStreamHost({ budget, policy, authorize, pull, pageSource, replay }) {
+export function createGraphStreamHost({ budget, policy, authorize, pull, pageSource, verifyPage, replay }) {
   requireRead(token(policy) && token(budget?.source) && typeof authorize === "function" &&
     ["maxObjectBytes", "maxOpen", "inFlightBytes", "bandwidthBytes", "outputBytes", "effects"]
       .every(k => natural(budget[k])) && (replay === undefined || Array.isArray(replay)), "budget");
@@ -214,7 +214,10 @@ export function createGraphStreamHost({ budget, policy, authorize, pull, pageSou
       const page = JSON.parse(decoder.decode(bytes));
       requireRead(Array.isArray(page?.items) && page.items.length <= limit && page.items.every(graphId) &&
         (page.next === null || token(page.next)) && Object.keys(page).length === 2, "bad_page");
-      if (!replay) await allowed(binding, signal);
+      // Verify every delivered ID against the retained grant projection,
+      // including a replay with a previously valid receipt.
+      if (verifyPage) requireRead(await verifyPage(binding, page, signal) === true, "bad_page");
+      await allowed(binding, signal);
       record(binding, id, 0, bytes);
       return { cap: "result", id, ok: true, value: { items: page.items,
         cursor: page.next === null ? null : { context: context(page.next), position: page.next } } };

@@ -1557,6 +1557,69 @@ export function createGlulxAdapter(systemDescriptor = GLULX_SYSTEM_DESCRIPTOR) {
             bySelector: Object.freeze({ ...state.glkDenialsBySelector }),
           })
         : Object.freeze({ total: 0, bySelector: Object.freeze({}) }),
+    getDebugState() {
+      if (!loaded || !state) {
+        return {
+          pc: 0,
+          sp: 0,
+          registers: {},
+          flags: {},
+          cycleCount: 0,
+          frameCount: 0,
+          memorySize: 0,
+          regions: [],
+        };
+      }
+      const memLen = state.mem.length;
+      const ramStart = Math.min(state.ramStart, memLen);
+      return {
+        pc: state.pc,
+        sp: state.sp,
+        registers: {
+          SP: state.sp,
+          FP: state.fp,
+          VA: state.va,
+          localsPos: state.localsPos,
+          callDepth: state.callDepth,
+          ramStart: state.ramStart,
+          iosysMode: state.iosysMode,
+          activeWin: state.activeWin,
+        },
+        flags: {
+          waitingForInput: state.waitingForInput,
+          halted: state.halted,
+          paused,
+        },
+        cycleCount: state.cycles,
+        frameCount: state.frameCount,
+        memorySize: memLen,
+        regions: [
+          { name: "rom", offset: 0, size: ramStart },
+          { name: "ram", offset: ramStart, size: Math.max(0, memLen - ramStart) },
+        ],
+      };
+    },
+    readMemory(offset, length) {
+      if (!loaded || !state) return new Uint8Array(0);
+      const totalSize = state.mem.length;
+      if (!Number.isFinite(offset) || !Number.isFinite(length) || totalSize <= 0) {
+        return new Uint8Array(0);
+      }
+      const start = Math.trunc(offset);
+      const len = Math.trunc(length);
+      if (start < 0 || len <= 0 || start >= totalSize) {
+        return new Uint8Array(0);
+      }
+      const end = Math.min(totalSize, start + len);
+      return state.mem.slice(start, end);
+    },
+    getVramSnapshot() {
+      return {
+        width: GLULX_PREVIEW_WIDTH,
+        height: GLULX_PREVIEW_HEIGHT,
+        pixels: loaded && state ? new Uint8Array(rgbaOut) : new Uint8Array(0),
+      };
+    },
   });
 }
 

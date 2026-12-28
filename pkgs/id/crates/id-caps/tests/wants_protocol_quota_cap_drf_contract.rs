@@ -93,7 +93,8 @@ fn new_rejects_zero_pool_dimension_and_initial_conservation() -> Result<(), Stri
         }
     }
 
-    let sched = DrfScheduler::new(base).map_err(|err| format!("DrfScheduler::new failed: {err}"))?;
+    let sched =
+        DrfScheduler::new(base).map_err(|err| format!("DrfScheduler::new failed: {err}"))?;
     assert_eq!(sched.pool_capacity(), base);
     assert_eq!(sched.pool_remaining(), base);
     assert_eq!(sched.pool_allocated(), ResourceVector::ZERO);
@@ -149,7 +150,11 @@ fn register_tenant_validation_monotonic_fence_merge_and_unregister() -> Result<(
             demand,
             1_500,
         ) {
-            Err(err @ QuotaCapError::InvalidField { field: "tenant_id", .. }) => {
+            Err(
+                err @ QuotaCapError::InvalidField {
+                    field: "tenant_id", ..
+                },
+            ) => {
                 assert_eq!(err.code(), "invalid_field");
             }
             other => {
@@ -239,14 +244,19 @@ fn register_tenant_validation_monotonic_fence_merge_and_unregister() -> Result<(
         )
         .map_err(|err| format!("register alpha failed: {err}"))?;
 
-    assert_eq!(sched.tenant_ids(), vec!["alpha".to_owned(), "zeta".to_owned()]);
+    assert_eq!(
+        sched.tenant_ids(),
+        vec!["alpha".to_owned(), "zeta".to_owned()]
+    );
     assert_eq!(sched.tenant_allocated("alpha"), Some(ResourceVector::ZERO));
     assert_eq!(sched.tenant_tasks_allocated("alpha"), Some(0));
     assert_eq!(sched.tenant_dominant_share("alpha"), Some(ExactShare::ZERO));
     assert_eq!(sched.tenant_limits("alpha"), Some(limits));
-    assert!(sched
+    assert!(
+        sched
             .is_tenant_active("alpha", 1_500)
-            .map_err(|err| format!("is_tenant_active failed: {err}"))?);
+            .map_err(|err| format!("is_tenant_active failed: {err}"))?
+    );
     match sched.is_tenant_active("ghost", 1_500) {
         Err(ref err @ QuotaCapError::UnknownTenant { ref tenant_id }) if tenant_id == "ghost" => {
             assert_eq!(err.code(), "unknown_tenant");
@@ -257,11 +267,19 @@ fn register_tenant_validation_monotonic_fence_merge_and_unregister() -> Result<(
     // set_tenant_demand validation and update.
     match sched.set_tenant_demand("alpha", ResourceVector::ZERO) {
         Err(err @ QuotaCapError::ZeroDemand) => assert_eq!(err.code(), "zero_demand"),
-        other => return Err(format!("expected ZeroDemand on set_tenant_demand, got {other:?}")),
+        other => {
+            return Err(format!(
+                "expected ZeroDemand on set_tenant_demand, got {other:?}"
+            ));
+        }
     }
     match sched.set_tenant_demand("ghost", demand) {
         Err(err @ QuotaCapError::UnknownTenant { .. }) => assert_eq!(err.code(), "unknown_tenant"),
-        other => return Err(format!("expected UnknownTenant on set_tenant_demand, got {other:?}")),
+        other => {
+            return Err(format!(
+                "expected UnknownTenant on set_tenant_demand, got {other:?}"
+            ));
+        }
     }
     sched
         .set_tenant_demand("alpha", vec6(50, 100, 150, 200, 250, 1))
@@ -283,7 +301,12 @@ fn register_tenant_validation_monotonic_fence_merge_and_unregister() -> Result<(
         demand,
         1_500,
     ) {
-        Err(err @ QuotaCapError::StaleLeaseEpoch { presented: 1, active: 2 }) => {
+        Err(
+            err @ QuotaCapError::StaleLeaseEpoch {
+                presented: 1,
+                active: 2,
+            },
+        ) => {
             assert_eq!(err.code(), "stale_lease_epoch");
         }
         other => return Err(format!("expected StaleLeaseEpoch(1/2), got {other:?}")),
@@ -302,7 +325,11 @@ fn register_tenant_validation_monotonic_fence_merge_and_unregister() -> Result<(
     assert!(sched.conservation_invariant_holds());
     match sched.unregister_tenant("alpha") {
         Err(err @ QuotaCapError::UnknownTenant { .. }) => assert_eq!(err.code(), "unknown_tenant"),
-        other => return Err(format!("expected UnknownTenant on second unregister, got {other:?}")),
+        other => {
+            return Err(format!(
+                "expected UnknownTenant on second unregister, got {other:?}"
+            ));
+        }
     }
 
     Ok(())
@@ -470,7 +497,12 @@ fn allocate_for_demand_and_fail_closed_over_release() -> Result<(), String> {
 
     // Clock before anchor rejected.
     match sched.allocate_for_demand("t1", vec6(100, 0, 0, 0, 0, 0), 999) {
-        Err(err @ QuotaCapError::ClockBeforeWindowAnchor { anchor_mono_ms: 1_000, now_mono_ms: 999 }) => {
+        Err(
+            err @ QuotaCapError::ClockBeforeWindowAnchor {
+                anchor_mono_ms: 1_000,
+                now_mono_ms: 999,
+            },
+        ) => {
             assert_eq!(err.code(), "clock_before_window_anchor");
         }
         other => return Err(format!("expected ClockBeforeWindowAnchor, got {other:?}")),
@@ -547,7 +579,10 @@ fn allocate_for_demand_and_fail_closed_over_release() -> Result<(), String> {
         other => return Err(format!("expected OverRelease, got {other:?}")),
     }
     assert_eq!(sched.pool_remaining(), before_rem);
-    assert_eq!(sched.tenant_allocated("t1"), Some(vec6(400, 700, 0, 0, 0, 2)));
+    assert_eq!(
+        sched.tenant_allocated("t1"),
+        Some(vec6(400, 700, 0, 0, 0, 2))
+    );
 
     // Valid partial release updates both tenant and pool accurately.
     let after = sched
@@ -644,16 +679,26 @@ fn revoke_lease_and_advance_fence_epoch_reclamation_idempotency() -> Result<(), 
     assert_eq!(reclaimed_rev[0].tenant_id, "rev-tenant");
     assert_eq!(reclaimed_rev[0].reclaimed, vec6(200, 0, 0, 0, 0, 1));
     assert_eq!(reclaimed_rev[0].reason, ReclaimReason::LeaseRevoked);
-    assert_eq!(sched.tenant_allocated("rev-tenant"), Some(ResourceVector::ZERO));
+    assert_eq!(
+        sched.tenant_allocated("rev-tenant"),
+        Some(ResourceVector::ZERO)
+    );
     assert_eq!(sched.tenant_tasks_allocated("rev-tenant"), Some(0));
     assert!(sched.revoke_lease(&lease_rev.lease_id()).is_empty());
-    assert!(sched
+    assert!(
+        sched
             .is_tenant_active("fence-tenant", 1_500)
-            .map_err(|err| format!("is_tenant_active failed: {err}"))?);
+            .map_err(|err| format!("is_tenant_active failed: {err}"))?
+    );
 
     // Fence regression rejected (1 < 2).
     match sched.advance_fence_epoch(&lease_fence.lease_id(), 1) {
-        Err(err @ QuotaCapError::FenceEpochRegression { current_epoch: 2, requested_epoch: 1 }) => {
+        Err(
+            err @ QuotaCapError::FenceEpochRegression {
+                current_epoch: 2,
+                requested_epoch: 1,
+            },
+        ) => {
             assert_eq!(err.code(), "fence_epoch_regression");
         }
         other => return Err(format!("expected FenceEpochRegression(2/1), got {other:?}")),
@@ -738,17 +783,21 @@ fn reclaim_expired_effective_leaf_deadline_and_permanent_inactivity() -> Result<
         .map_err(|err| format!("register child-worker failed: {err}"))?;
 
     // Active at 5_999 (1 ms before leaf effective deadline).
-    assert!(sched
+    assert!(
+        sched
             .is_tenant_active("child-worker", 5_999)
-            .map_err(|err| format!("is_tenant_active(5999) failed: {err}"))?);
+            .map_err(|err| format!("is_tenant_active(5999) failed: {err}"))?
+    );
     let _ = sched
         .allocate_for_demand("child-worker", vec6(200, 200, 0, 0, 0, 2), 5_999)
         .map_err(|err| format!("allocate at 5_999 failed: {err}"))?;
 
     // Expired at 6_000 (far before parent lease deadline 61_000).
-    assert!(!sched
+    assert!(
+        !sched
             .is_tenant_active("child-worker", 6_000)
-            .map_err(|err| format!("is_tenant_active(6000) failed: {err}"))?);
+            .map_err(|err| format!("is_tenant_active(6000) failed: {err}"))?
+    );
     assert!(sched.schedule_next(6_000).is_none());
 
     let reclaimed = sched.reclaim_expired(6_000);
@@ -763,14 +812,25 @@ fn reclaim_expired_effective_leaf_deadline_and_permanent_inactivity() -> Result<
     assert!(sched.reclaim_expired(6_000).is_empty());
 
     // Permanent inactivity: earlier clock (2_000) cannot resurrect a reclaimed tenant.
-    assert!(!sched
+    assert!(
+        !sched
             .is_tenant_active("child-worker", 2_000)
-            .map_err(|err| format!("is_tenant_active(2000) failed: {err}"))?);
+            .map_err(|err| format!("is_tenant_active(2000) failed: {err}"))?
+    );
     match sched.allocate_for_demand("child-worker", vec6(100, 0, 0, 0, 0, 0), 2_000) {
-        Err(err @ QuotaCapError::LeaseExpired { now_mono_ms: 2_000, deadline_mono_ms: 6_000 }) => {
+        Err(
+            err @ QuotaCapError::LeaseExpired {
+                now_mono_ms: 2_000,
+                deadline_mono_ms: 6_000,
+            },
+        ) => {
             assert_eq!(err.code(), "lease_expired");
         }
-        other => return Err(format!("expected LeaseExpired on resurrected clock, got {other:?}")),
+        other => {
+            return Err(format!(
+                "expected LeaseExpired on resurrected clock, got {other:?}"
+            ));
+        }
     }
 
     Ok(())

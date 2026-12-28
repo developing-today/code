@@ -189,6 +189,25 @@ impl PipelineTransport for Gauge {
     }
 }
 
+/// Connector whose file transports are read-write: the
+/// embedding-cache proof (#34352) needs shard files the cache
+/// tier may write its table into — the owning-process shape.
+/// The default test connector stays read-only, like the
+/// production oracle/replica reads.
+struct RwConnector;
+
+impl ShardConnector for RwConnector {
+    fn can_open(&self, _tier: Tier) -> bool {
+        true
+    }
+    fn connect(&self, ep: &ShardEndpoint, _tier: Tier) -> Result<Arc<dyn ShardTransport>> {
+        let ShardLocation::File(p) = &ep.location else {
+            panic!("tests use files");
+        };
+        Ok(Arc::new(LocalShardTransport::open_read_write(p)?))
+    }
+}
+
 impl ShardConnector for LogConnector {
     fn can_open(&self, tier: Tier) -> bool {
         !self.closed.contains(&tier)
@@ -272,7 +291,7 @@ fn corpus(tag: &str, seed: u64) -> Corpus {
 }
 
 impl Corpus {
-    fn discover(&self, conn: &LogConnector, ceiling: Tier) -> Result<ShardSet> {
+    fn discover(&self, conn: &dyn ShardConnector, ceiling: Tier) -> Result<ShardSet> {
         discover(
             &DirLister {
                 dir: self.dir.clone(),
@@ -965,8 +984,11 @@ fn sharded_backend_takes_vector_from_shards_and_fts_from_the_monolith() {
         .unwrap();
     assert!(matches!(err, Error::Fatal(_)), "{err}");
 
-    // Index strategies are not offered on the shard path.
-    let err = be
+    // Index strategies are served per shard (#32979): this set's
+    // shards carry no verified index, so an index-mode request is
+    // answered by the exact scan — the same pool as scan mode,
+    // not a refusal.
+    let idx_pools = be
         .branch_pools(
             &BranchQuery {
                 query_text: None,
@@ -979,9 +1001,9 @@ fn sharded_backend_takes_vector_from_shards_and_fts_from_the_monolith() {
             },
             &f,
         )
-        .err()
         .unwrap();
-    assert!(err.to_string().contains("exact-cosine scan only"), "{err}");
+    let idx_got: Vec<i64> = idx_pools.vector.iter().map(|h| h.chunk_id).collect();
+    assert_eq!(idx_got, want.iter().map(|w| w.0).collect::<Vec<_>>());
 
     // FTS-only never touches the shards.
     let pools = be
@@ -1547,4 +1569,363 @@ fn sharded_backend_mixed_model_embeds_per_model_and_records_provenance() {
         "notes: {:?}",
         be.notes()
     );
+}
+
+// ------------------------------------------------------- #34352 --------
+
+use atlas_core::backend::BranchStreamEvent;
+use atlas_core::embed::QueryEmbedder;
+use atlas_core::embed_cache::{
+    CachingEmbedder, QueryEmbeddingCache, RawQueryEmbedder, SharedEmbeddingStore, cache_key,
+};
+use atlas_core::shards::{MergeProof, ShardEmbeddingStore, fanout_scan_streaming};
+use std::sync::atomic::{AtomicBool, AtomicU32};
+
+/// #34352 oracle: the monolith (union store, identical statement).
+/// With the first pull deliberately far too shallow (2 per shard)
+/// for the requested N, the threshold loop must keep pulling until
+/// the merged top-N is the oracle's top-N — ids, order and scores.
+#[test]
+fn fanout_threshold_pull_equals_oracle_with_shallow_first_pull() {
+    let c = corpus("threshold", 41);
+    let set = c
+        .discover(&LogConnector::new(vec![]), Tier::Secret)
+        .unwrap();
+    let mut rng = Rng(0x7a32);
+    for round in 0..12 {
+        let q = rng.vec();
+        let k = [5usize, 17, 40][round % 3];
+        for ceiling in ["personal", "secret-bearing"] {
+            let f = filters(ceiling);
+            let got = fanout_scan(
+                &set,
+                &FanoutQuery {
+                    qvec: &q,
+                    shard_top_k: 2,
+                    global_top_k: k,
+                    filters: &f,
+                    topics: None,
+                    ceiling: TierCeiling::from_sensitivity(f.max_sensitivity),
+                },
+            )
+            .unwrap();
+            let want = c.oracle_top(&f, &q, k);
+            let got_pairs: Vec<(i64, f64)> =
+                got.hits.iter().map(|h| (h.chunk_id, h.dist)).collect();
+            assert_eq!(got_pairs.len(), want.len(), "round {round} {ceiling} k={k}");
+            for (g, w) in got_pairs.iter().zip(&want) {
+                assert_eq!(g.0, w.0, "round {round} {ceiling} k={k}");
+                assert!((g.1 - w.1).abs() < 1e-12, "round {round} {ceiling} k={k}");
+            }
+            // The proof: one branch, every shard settled, and the
+            // cutoff is the Nth hit's distance.
+            assert_eq!(got.proofs.len(), 1);
+            let proof: &MergeProof = &got.proofs[0];
+            assert!(proof.shards.iter().all(|s| s.settled), "{proof:?}");
+            assert_eq!(proof.cutoff_dist, got.hits.last().map(|h| h.dist));
+            if k > 2 * proof.shards.len() {
+                assert!(
+                    proof.rounds > 1,
+                    "k={k} cannot settle in one shallow round: {proof:?}"
+                );
+            }
+        }
+    }
+}
+
+/// #34352 hand-computed tie oracle: two chunks at EXACTLY the
+/// cutoff distance in different shards. The merge tie-break seats
+/// work-01's chunk; work-02's shard sits exactly AT the cutoff
+/// after round 1, which must NOT settle it (its unpulled candidate
+/// could still win a tie-break in general) — the proof shows it
+/// was pulled again before the answer was called final.
+#[test]
+fn fanout_ties_at_the_cutoff_are_resolved_by_pulling() {
+    let dir = temp_dir("ties");
+    let q = Rng(3).vec();
+    write_shard(
+        &dir,
+        "atlas-core-internal-work-01",
+        &[Chunk {
+            id: 100,
+            sens: "personal",
+            vec: q.clone(),
+        }],
+    );
+    write_shard(
+        &dir,
+        "atlas-core-internal-work-02",
+        &[
+            Chunk {
+                id: 1,
+                sens: "personal",
+                vec: q.clone(),
+            },
+            Chunk {
+                id: 2,
+                sens: "personal",
+                vec: Rng(9).vec(),
+            },
+        ],
+    );
+    let set = discover(
+        &DirLister { dir: dir.clone() },
+        &LogConnector::new(vec![]),
+        &DiscoveryOptions::new(TierCeiling(Tier::Secret)),
+    )
+    .unwrap();
+    let f = filters("personal");
+    let got = fanout_scan(
+        &set,
+        &FanoutQuery {
+            qvec: &q,
+            shard_top_k: 1,
+            global_top_k: 1,
+            filters: &f,
+            topics: None,
+            ceiling: TierCeiling(Tier::Internal),
+        },
+    )
+    .unwrap();
+    // Hand-computed merge order: equal distance, equal tier, shard
+    // name ascending — work-01's chunk 100 is the top-1.
+    assert_eq!(got.hits.len(), 1);
+    assert_eq!(got.hits[0].chunk_id, 100);
+    let proof = &got.proofs[0];
+    assert_eq!(proof.rounds, 2, "{proof:?}");
+    let work02 = proof
+        .shards
+        .iter()
+        .find(|s| s.shard == "atlas-core-internal-work-02")
+        .unwrap();
+    assert_eq!(work02.pulled, 2, "{proof:?}");
+    assert!(work02.settled && !work02.exhausted, "{proof:?}");
+}
+
+/// #34352 streaming: the pages a streaming fan-out emits rebuild
+/// the same vector pool the one-shot call returns, the final
+/// proofs are all settled, and a cancel flag set before the call
+/// (or mid-round) stops the fan-out with the cancellation error
+/// and no new shard work.
+#[test]
+fn streaming_pages_match_one_shot_and_cancellation_stops_work() {
+    let c = corpus("streaming", 53);
+    let conn = LogConnector::new(vec![]);
+    let set = Arc::new(c.discover(&conn, Tier::Internal).unwrap());
+    let be = ShardedBackend::new(
+        Monolith {
+            seen: Mutex::new(vec![]),
+        },
+        Arc::clone(&set),
+    );
+    let f = filters("personal");
+    let q = Rng(4).vec();
+    let bq = BranchQuery {
+        query_text: None,
+        match_expr: None,
+        query_vector: Some(q.clone()),
+        pool: 10,
+        shard_top_k: 2,
+        global_top_k: 10,
+        vector_backend: VectorBackend::Scan,
+    };
+    let one_shot = be.branch_pools(&bq, &f).unwrap();
+
+    let events: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    let pages: Mutex<Vec<(String, Vec<i64>)>> = Mutex::new(Vec::new());
+    let cancel = AtomicBool::new(false);
+    let sink = |ev: BranchStreamEvent| match ev {
+        BranchStreamEvent::ShardPage { shard, hits, .. } => {
+            events.lock().unwrap().push(format!("page:{shard}"));
+            pages
+                .lock()
+                .unwrap()
+                .push((shard, hits.iter().map(|h| h.chunk_id).collect()));
+        }
+        BranchStreamEvent::BranchDone { branch, .. } => {
+            events.lock().unwrap().push(format!("done:{branch}"));
+        }
+    };
+    let (pools, proofs) = be.branch_pools_streaming(&bq, &f, &cancel, &sink).unwrap();
+    assert_eq!(pools.vector, one_shot.vector);
+    assert!(!proofs.is_empty() && proofs.iter().all(|p| p.shards.iter().all(|s| s.settled)));
+    let ev = events.lock().unwrap();
+    assert!(ev.iter().any(|e| e.starts_with("page:")), "{ev:?}");
+    assert!(ev.iter().any(|e| e == "done:vector"), "{ev:?}");
+    // Every hit of the final pool arrived in some shard's page.
+    let paged: std::collections::BTreeSet<i64> = pages
+        .lock()
+        .unwrap()
+        .iter()
+        .flat_map(|(_, ids)| ids.iter().copied())
+        .collect();
+    for h in &pools.vector {
+        assert!(
+            paged.contains(&h.chunk_id),
+            "hit {} never streamed",
+            h.chunk_id
+        );
+    }
+
+    // Cancel before the call: no page is emitted, the error is the
+    // cancellation error.
+    let events2: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    let sink2 = |ev: BranchStreamEvent| {
+        if let BranchStreamEvent::ShardPage { shard, .. } = ev {
+            events2.lock().unwrap().push(shard);
+        }
+    };
+    let err = be
+        .branch_pools_streaming(&bq, &f, &AtomicBool::new(true), &sink2)
+        .err()
+        .unwrap();
+    assert!(err.to_string().contains("cancelled"), "{err}");
+    assert!(events2.lock().unwrap().is_empty());
+
+    // Cancel mid-round: slow scans (300 ms) so the flag lands
+    // while round 1 is in flight; the call must return the
+    // cancellation error promptly, not after the scans finish.
+    let mut slow = LogConnector::new(vec![]);
+    slow.scan_delay = Duration::from_millis(300);
+    let slow_set = Arc::new(c.discover(&slow, Tier::Internal).unwrap());
+    let slow_be = ShardedBackend::new(
+        Monolith {
+            seen: Mutex::new(vec![]),
+        },
+        slow_set,
+    );
+    let flag = Arc::new(AtomicBool::new(false));
+    let flag2 = Arc::clone(&flag);
+    let started = std::time::Instant::now();
+    let handle = std::thread::spawn(move || {
+        let sink = |_ev: BranchStreamEvent| {};
+        slow_be.branch_pools_streaming(&bq, &f, &flag2, &sink)
+    });
+    std::thread::sleep(Duration::from_millis(50));
+    flag.store(true, Ordering::SeqCst);
+    let err = handle.join().unwrap().err().unwrap();
+    assert!(err.to_string().contains("cancelled"), "{err}");
+    assert!(
+        started.elapsed() < Duration::from_millis(290),
+        "cancel must not wait out the in-flight round: {:?}",
+        started.elapsed()
+    );
+}
+
+/// #34352 fanout_scan_streaming smoke: pages arrive and the result
+/// equals the one-shot fan-out.
+#[test]
+fn fanout_scan_streaming_matches_one_shot() {
+    let c = corpus("stream-direct", 59);
+    let set = c
+        .discover(&LogConnector::new(vec![]), Tier::Internal)
+        .unwrap();
+    let f = filters("personal");
+    let q = Rng(6).vec();
+    let fq = FanoutQuery {
+        qvec: &q,
+        shard_top_k: 3,
+        global_top_k: 8,
+        filters: &f,
+        topics: None,
+        ceiling: TierCeiling(Tier::Internal),
+    };
+    let one_shot = fanout_scan(&set, &fq).unwrap();
+    let pages = AtomicU32::new(0);
+    let streamed = fanout_scan_streaming(&set, &fq, &AtomicBool::new(false), &mut |_page| {
+        pages.fetch_add(1, Ordering::SeqCst);
+    })
+    .unwrap();
+    assert_eq!(streamed.hits, one_shot.hits);
+    assert!(pages.load(Ordering::SeqCst) > 0);
+}
+
+/// Counting raw embedder for the in-shard cache proof.
+struct CountingEmbedder {
+    calls: AtomicU32,
+    raw: Vec<f32>,
+}
+impl RawQueryEmbedder for CountingEmbedder {
+    fn embed_raw(&self, _text: &str) -> Result<Vec<f32>> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        Ok(self.raw.clone())
+    }
+}
+
+/// Shared-handle wrapper so the test can hand the embedder to
+/// a [`CachingEmbedder`] and still read the counter (the
+/// `CountingRef` pattern from `embed_cache`'s own tests).
+struct CountingRef(Arc<CountingEmbedder>);
+
+impl RawQueryEmbedder for CountingRef {
+    fn embed_raw(&self, text: &str) -> Result<Vec<f32>> {
+        self.0.embed_raw(text)
+    }
+}
+
+/// #34352 tier (a) proof: an embedding computed once is served to
+/// a SECOND, independent cache instance (fresh memory tier) from
+/// the shard files themselves — the embedder runs exactly once —
+/// and the row physically lives in a shard's
+/// `query_embedding_cache` table. The corpus is opened
+/// read-write (the owning-process shape): over the read-only
+/// transports of the oracle/replica reads the tier degrades to
+/// memory-only by design, as its contract states.
+#[test]
+fn in_shard_embedding_cache_skips_the_embedder_on_repeat() {
+    let c = corpus("embedcache", 67);
+    let set = Arc::new(c.discover(&RwConnector, Tier::Internal).unwrap());
+    let raw: Vec<f32> = (0..DIM).map(|i| (i as f32) / 10.0).collect();
+    let embedder = Arc::new(CountingEmbedder {
+        calls: AtomicU32::new(0),
+        raw: raw.clone(),
+    });
+    let mk = |set: &Arc<ShardSet>| {
+        let cache = Arc::new(QueryEmbeddingCache::with_store(
+            "snowflake-arctic-embed-m-v2.0",
+            "test-rev",
+            Some(Arc::new(ShardEmbeddingStore::new(Arc::clone(set)))),
+            16,
+        ));
+        CachingEmbedder::new(CountingRef(Arc::clone(&embedder)), cache)
+    };
+    let first = mk(&set);
+    let v1 = first.embed_query("hello   atlas", 0).unwrap();
+    assert_eq!(embedder.calls.load(Ordering::SeqCst), 1);
+    // The shared-tier write is asynchronous by design (§3.1:
+    // puts queue to a background writer and never block the
+    // caller), so wait — bounded — until the entry is visible in
+    // the shard tier before testing the cold second instance.
+    // (The same bounded wait `embed_cache`'s own shared-tier
+    // test performs against its fake store.)
+    let probe = ShardEmbeddingStore::new(Arc::clone(&set));
+    let key = cache_key("snowflake-arctic-embed-m-v2.0", "test-rev", "hello atlas");
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while SharedEmbeddingStore::get(&probe, &key).is_none() && std::time::Instant::now() < deadline
+    {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        SharedEmbeddingStore::get(&probe, &key).is_some(),
+        "the asynchronous shard-tier write landed"
+    );
+    // A brand-new cache (cold memory) over the same shards: the
+    // repeat query (same normalized text) is answered from the
+    // shard tier, not the embedder.
+    let second = mk(&set);
+    let v2 = second.embed_query("hello atlas", 0).unwrap();
+    assert_eq!(embedder.calls.load(Ordering::SeqCst), 1);
+    assert_eq!(v1, v2);
+    // The row physically lives in at least one shard file.
+    let mut found = 0;
+    for (name, _) in &c.all {
+        let con = rusqlite::Connection::open(c.dir.join(format!("{name}.db"))).unwrap();
+        let n: i64 = con
+            .query_row("SELECT COUNT(*) FROM query_embedding_cache", [], |r| {
+                r.get(0)
+            })
+            .unwrap_or(0);
+        found += n;
+    }
+    assert!(found >= 1, "embedding row must live in the shards");
 }

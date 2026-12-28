@@ -18,8 +18,7 @@ fn memory_budget_charge_release_high_water_and_refusal_deficit() -> Result<(), S
 
     let charge_0 = journal_entry_charge(0);
     let charge_100 = journal_entry_charge(100);
-    if charge_0 != JOURNAL_ENTRY_OVERHEAD_BYTES
-        || charge_100 != JOURNAL_ENTRY_OVERHEAD_BYTES + 100
+    if charge_0 != JOURNAL_ENTRY_OVERHEAD_BYTES || charge_100 != JOURNAL_ENTRY_OVERHEAD_BYTES + 100
     {
         return Err(format!(
             "unexpected journal_entry_charge values: 0->{charge_0}, 100->{charge_100}"
@@ -62,14 +61,17 @@ fn memory_budget_charge_release_high_water_and_refusal_deficit() -> Result<(), S
         Ok(()) => return Err("over-budget charge of 500 B was erroneously accepted".to_owned()),
     }
     if budget.charged_bytes() != 600 || !budget.has_refusals() || budget.refusal_count() != 1 {
-        return Err("refused charge mutated charged_bytes or failed to increment refusal_count".to_owned());
+        return Err(
+            "refused charge mutated charged_bytes or failed to increment refusal_count".to_owned(),
+        );
     }
 
     // Fill to exact limit, then release and verify high_water persists.
     budget
         .try_charge(400)
         .map_err(|e| format!("exact-limit charge 400 failed: {e:?}"))?;
-    if !budget.is_at_limit() || budget.remaining_bytes() != 0 || budget.utilization_bps() != 10_000 {
+    if !budget.is_at_limit() || budget.remaining_bytes() != 0 || budget.utilization_bps() != 10_000
+    {
         return Err("exact-limit budget state mismatch".to_owned());
     }
 

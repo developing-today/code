@@ -1,3 +1,4 @@
+import lib.RocApart
 import lib.RocText
 import lib.RocJson
 import rpg.Health
@@ -672,28 +673,32 @@ update = |m, seat, raw_line| {
     if bad_arity(cmd, args) {
         { ..recorded, notice: "Rejected: '${line}' has missing or extra arguments - nothing was done. Try: help" }
     } else {
+    # Keep the large trade, combat and group handlers out of one
+    # inlined Wasm function. Each branch still receives the exact
+    # command recorded above, including when replaying a GF1 save.
+    apart = |step| RocApart.run(recorded.clock_ms == 1200, recorded, step)
     match cmd {
         "register" => cmd_register(recorded, seat, args)
         "travel" => cmd_travel(recorded, seat, args)
         "talk" => cmd_talk(recorded, seat, args)
-        "buy" => cmd_buy(recorded, seat, args)
-        "quest" => cmd_quest(recorded, seat, args)
-        "quests" => cmd_quest(recorded, seat, ["list"])
+        "buy" => apart(|state| cmd_buy(state, seat, args))
+        "quest" => apart(|state| cmd_quest(state, seat, args))
+        "quests" => apart(|state| cmd_quest(state, seat, ["list"]))
         "inv" => cmd_inv(recorded, seat)
         "use" => cmd_use(recorded, seat, args)
         "equip" => cmd_equip(recorded, seat, args)
         "unequip" => cmd_unequip(recorded, seat, args)
-        "trade" => cmd_trade(recorded, seat, args)
-        "ah" => cmd_ah(recorded, seat, args)
-        "boss" => cmd_boss(recorded, seat, args)
-        "duel" => cmd_duel(recorded, seat, args)
-        "team" => cmd_team(recorded, seat, args)
-        "guild" => cmd_group(recorded, seat, Guild, args)
-        "party" => cmd_group(recorded, seat, Party, args)
+        "trade" => apart(|state| cmd_trade(state, seat, args))
+        "ah" => apart(|state| cmd_ah(state, seat, args))
+        "boss" => apart(|state| cmd_boss(state, seat, args))
+        "duel" => apart(|state| cmd_duel(state, seat, args))
+        "team" => apart(|state| cmd_team(state, seat, args))
+        "guild" => apart(|state| cmd_group(state, seat, Guild, args))
+        "party" => apart(|state| cmd_group(state, seat, Party, args))
         "say" => cmd_say(recorded, seat, args)
         "dm" => cmd_dm(recorded, seat, args)
-        "chat" => cmd_chat_view(recorded, seat, args)
-        "tick" => cmd_tick(recorded, seat, args)
+        "chat" => apart(|state| cmd_chat_view(state, seat, args))
+        "tick" => apart(|state| cmd_tick(state, seat, args))
         "status" => cmd_status(recorded, seat)
         "hint" => cmd_hint(recorded, seat)
         "next" => cmd_next(recorded, seat)

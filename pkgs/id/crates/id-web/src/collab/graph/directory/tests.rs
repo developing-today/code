@@ -45,12 +45,23 @@ fn authentication_precedes_order_and_eligibility_is_independent() -> Result<()> 
         cache.lookup(doc, pin, observation, at, who, Carrier::WebSocket)
     };
     let observed = Some((session.session.as_str(), head.as_str()));
-    assert_eq!(lookup(&cache, Access::Member, observed, 150), Lookup::NotHeld);
-    assert!(cache.ingest(doc, pin, &live(&thief, 13, head)?, 150).is_err());
+    assert_eq!(
+        lookup(&cache, Access::Member, observed, 150),
+        Lookup::NotHeld
+    );
+    assert!(
+        cache
+            .ingest(doc, pin, &live(&thief, 13, head)?, 150)
+            .is_err()
+    );
     assert!(cache.ingest(&graph_id(9), pin, &wire, 150).is_err());
     assert!(cache.ingest(doc, pin, &wire, 99).is_err());
     assert!(cache.ingest(doc, pin, &wire, 1_000).is_err());
-    assert!(cache.ingest(doc, pin, &vec![0; MAX_HINT_BYTES + 1], 150).is_err());
+    assert!(
+        cache
+            .ingest(doc, pin, &vec![0; MAX_HINT_BYTES + 1], 150)
+            .is_err()
+    );
     let mut tampered: SignedHint = serde_json::from_slice(&wire)?;
     tampered.hint.serial = 14;
     assert!(cache.ingest(doc, pin, &tampered.wire()?, 150).is_err());
@@ -59,19 +70,46 @@ fn authentication_precedes_order_and_eligibility_is_independent() -> Result<()> 
     assert!(cache.ingest(doc, pin, &trailing, 150).is_err());
     assert!(cache.ingest(doc, pin, &wire, 150)?);
     assert!(!cache.ingest(doc, pin, &wire, 151)?);
-    assert_eq!(lookup(&cache, Access::NotMember, observed, 150), Lookup::NotMember);
-    assert_eq!(lookup(&cache, Access::Revoked, observed, 150), Lookup::Revoked);
-    assert_eq!(lookup(&cache, Access::Member, None, 150), Lookup::HostUnreachable);
-    assert_eq!(lookup(&cache, Access::Member, observed, 1_000), Lookup::Stale);
-    assert_eq!(lookup(&cache, Access::Member, Some(("other", head.as_str())), 150), Lookup::Stale);
+    assert_eq!(
+        lookup(&cache, Access::NotMember, observed, 150),
+        Lookup::NotMember
+    );
+    assert_eq!(
+        lookup(&cache, Access::Revoked, observed, 150),
+        Lookup::Revoked
+    );
+    assert_eq!(
+        lookup(&cache, Access::Member, None, 150),
+        Lookup::HostUnreachable
+    );
+    assert_eq!(
+        lookup(&cache, Access::Member, observed, 1_000),
+        Lookup::Stale
+    );
+    assert_eq!(
+        lookup(&cache, Access::Member, Some(("other", head.as_str())), 150),
+        Lookup::Stale
+    );
     let changed = key_hex([4; 32]);
     assert_eq!(
-        lookup(&cache, Access::Member, Some(("controlled-test", changed.as_str())), 150),
+        lookup(
+            &cache,
+            Access::Member,
+            Some(("controlled-test", changed.as_str())),
+            150
+        ),
         Lookup::Stale
     );
     assert!(cache.ingest(doc, pin, &live(&key, 11, head)?, 150).is_err());
-    assert!(cache.ingest(doc, pin, &live(&key, 12, &changed)?, 150).is_err());
-    assert_eq!(lookup(&cache, Access::Member, observed, 150), Lookup::Conflict);
+    assert!(
+        cache
+            .ingest(doc, pin, &live(&key, 12, &changed)?, 150)
+            .is_err()
+    );
+    assert_eq!(
+        lookup(&cache, Access::Member, observed, 150),
+        Lookup::Conflict
+    );
     let close = SignedHint::close(&key, doc, 13, 151, 200)?.wire()?;
     assert!(cache.ingest(doc, pin, &close, 151)?);
     assert_eq!(lookup(&cache, Access::Member, None, 151), Lookup::NoSession);
@@ -118,7 +156,9 @@ async fn websocket(bytes: Vec<u8>) -> Result<Vec<u8>> {
     let receive = async {
         let (mut socket, _) = connect_async(format!("ws://{addr}/")).await?;
         let message = socket.next().await.context("missing WebSocket frame")??;
-        let Message::Binary(frame) = message else { bail!("expected binary hint") };
+        let Message::Binary(frame) = message else {
+            bail!("expected binary hint")
+        };
         Ok::<_, anyhow::Error>(frame.to_vec())
     };
     let (_, wire) = tokio::try_join!(send, receive)?;
@@ -142,13 +182,20 @@ async fn node(seed: u8) -> Result<Node> {
         .await?;
     let store: Store = MemStore::new().into();
     let gossip = Gossip::builder().spawn(endpoint.clone());
-    let docs = Docs::memory().spawn(endpoint.clone(), store.clone(), gossip.clone()).await?;
+    let docs = Docs::memory()
+        .spawn(endpoint.clone(), store.clone(), gossip.clone())
+        .await?;
     let router = Router::builder(endpoint.clone())
         .accept(iroh_blobs::ALPN, BlobsProtocol::new(&store, None))
         .accept(iroh_gossip::net::GOSSIP_ALPN, gossip)
         .accept(iroh_docs::net::ALPN, docs.clone())
         .spawn();
-    Ok(Node { endpoint, docs, store, router })
+    Ok(Node {
+        endpoint,
+        docs,
+        store,
+        router,
+    })
 }
 
 async fn wait_replica(replica: &Replica<'_>, doc: &str, pin: [u8; 32], wire: &[u8]) -> Result<()> {
@@ -161,7 +208,9 @@ async fn wait_replica(replica: &Replica<'_>, doc: &str, pin: [u8; 32], wire: &[u
             }
             tokio::time::sleep(Duration::from_millis(30)).await;
         }
-    }).await.context("timed out waiting for signed replica content")?;
+    })
+    .await
+    .context("timed out waiting for signed replica content")?;
     Ok(())
 }
 
@@ -184,22 +233,40 @@ async fn websocket_and_read_only_iroh_replica_match_the_live_host() -> Result<()
     assert!(!writer.publish(doc, pin, &wire, 120).await?);
     let ws = timeout(IO_BOUND, websocket(wire.clone())).await??;
     assert_eq!(ws, wire);
-    let ticket = local.share(ShareMode::Read, AddrInfoOptions::RelayAndAddresses).await?;
+    let ticket = local
+        .share(ShareMode::Read, AddrInfoOptions::RelayAndAddresses)
+        .await?;
     let remote = peer.docs.import(ticket).await?;
     let reader = Replica::new(&remote, &peer.store, author);
     wait_replica(&reader, doc, pin, &ws).await?;
-    let raw = reader.read(doc, pin).await?.context("missing remote hint")?;
+    let raw = reader
+        .read(doc, pin)
+        .await?
+        .context("missing remote hint")?;
     let mut directory = Directory::default();
     for (carrier, bytes) in [(Carrier::WebSocket, ws), (Carrier::Iroh, raw)] {
         directory.ingest(doc, pin, &bytes, 120)?;
         let seen = Some((opening.session.as_str(), head.as_str()));
-        assert_eq!(directory.lookup(doc, pin, seen, 120, Access::Member, carrier),
+        assert_eq!(
+            directory.lookup(doc, pin, seen, 120, Access::Member, carrier),
             Lookup::Found(Target {
-                doc: doc.clone(), host: pin, carrier, session: opening.session.clone(), head: head.clone(), roster: graph_id(3),
-            }));
-        assert_eq!(directory.lookup(doc, pin, seen, 120, Access::NotMember, carrier), Lookup::NotMember);
+                doc: doc.clone(),
+                host: pin,
+                carrier,
+                session: opening.session.clone(),
+                head: head.clone(),
+                roster: graph_id(3),
+            })
+        );
+        assert_eq!(
+            directory.lookup(doc, pin, seen, 120, Access::NotMember, carrier),
+            Lookup::NotMember
+        );
         let stale = Some((opening.session.as_str(), opening.host.as_str()));
-        assert_eq!(directory.lookup(doc, pin, stale, 120, Access::Member, carrier), Lookup::Stale);
+        assert_eq!(
+            directory.lookup(doc, pin, stale, 120, Access::Member, carrier),
+            Lookup::Stale
+        );
     }
     let closure = SignedHint::close(&key, doc, 2, 130, 1_000)?.wire()?;
     assert!(writer.publish(doc, pin, &closure, 150).await?);
@@ -208,7 +275,10 @@ async fn websocket_and_read_only_iroh_replica_match_the_live_host() -> Result<()
     wait_replica(&reader, doc, pin, &closure).await?;
     let updated = reader.read(doc, pin).await?.context("missing close")?;
     directory.ingest(doc, pin, &updated, 150)?;
-    assert_eq!(directory.lookup(doc, pin, None, 150, Access::Member, Carrier::Iroh), Lookup::NoSession);
+    assert_eq!(
+        directory.lookup(doc, pin, None, 150, Access::Member, Carrier::Iroh),
+        Lookup::NoSession
+    );
     peer.router.shutdown().await?;
     publisher.router.shutdown().await?;
     Ok(())

@@ -1086,6 +1086,112 @@ export function createMicrow8Adapter(systemDescriptor = MICROW8_SYSTEM_DESCRIPTO
         lastErrorCode,
       });
     },
+    getDebugState() {
+      if (!loaded || !active) {
+        return {
+          pc: 0,
+          registers: {},
+          flags: {},
+          cycleCount: 0,
+          frameCount: 0,
+          memorySize: 0,
+          vramSize: MW8_FB_BYTES,
+          regions: [],
+        };
+      }
+      const memSize =
+        active.memory && active.memory.buffer && !active.memory.buffer.detached
+          ? active.memory.buffer.byteLength
+          : 0;
+      const timeMs =
+        memSize >= MW8_TIME_MS_ADDR + 4
+          ? new DataView(active.memory.buffer).getUint32(MW8_TIME_MS_ADDR, true)
+          : 0;
+      return {
+        pc: 0,
+        registers: {
+          TIME_MS: timeMs,
+          BUTTONS: active.buttons,
+          MOUSE_X: active.mouseX,
+          MOUSE_Y: active.mouseY,
+          MOUSE_BTN: active.mouseButtons,
+        },
+        flags: {
+          paused,
+          halted: !loaded || paused,
+        },
+        cycleCount: 0,
+        frameCount: active.frameCount,
+        memorySize: memSize,
+        vramSize: MW8_FB_BYTES,
+        regions: [
+          { name: "io_regs", offset: 0x0000, size: Math.min(MW8_FB_ADDR, memSize) },
+          {
+            name: "framebuffer",
+            offset: MW8_FB_ADDR,
+            size: Math.min(MW8_FB_BYTES, Math.max(0, memSize - MW8_FB_ADDR)),
+          },
+          {
+            name: "palette",
+            offset: MW8_PALETTE_ADDR,
+            size: memSize >= MW8_PALETTE_ADDR + MW8_PALETTE_BYTES ? MW8_PALETTE_BYTES : 0,
+          },
+          {
+            name: "user_ram",
+            offset: MW8_PALETTE_ADDR + MW8_PALETTE_BYTES,
+            size: Math.max(0, memSize - (MW8_PALETTE_ADDR + MW8_PALETTE_BYTES)),
+          },
+        ],
+      };
+    },
+    readMemory(offset, length) {
+      if (
+        !loaded ||
+        !active ||
+        !active.memory ||
+        !active.memory.buffer ||
+        active.memory.buffer.detached
+      ) {
+        return new Uint8Array(0);
+      }
+      const totalSize = active.memory.buffer.byteLength;
+      if (!Number.isFinite(offset) || !Number.isFinite(length) || totalSize <= 0) {
+        return new Uint8Array(0);
+      }
+      const start = Math.trunc(offset);
+      const len = Math.trunc(length);
+      if (start < 0 || len <= 0 || start >= totalSize) {
+        return new Uint8Array(0);
+      }
+      const end = Math.min(totalSize, start + len);
+      return new Uint8Array(active.memory.buffer).slice(start, end);
+    },
+    getVramSnapshot() {
+      if (!loaded || !active) {
+        return { width: MW8_WIDTH, height: MW8_HEIGHT, pixels: new Uint8Array(0), palette: [] };
+      }
+      const palette = [];
+      if (
+        active.memory &&
+        active.memory.buffer &&
+        !active.memory.buffer.detached &&
+        active.memory.buffer.byteLength >= MW8_PALETTE_ADDR + MW8_PALETTE_BYTES
+      ) {
+        const bytes = new Uint8Array(active.memory.buffer, MW8_PALETTE_ADDR, MW8_PALETTE_BYTES);
+        for (let i = 0; i < 256; i++) {
+          const r = bytes[i * 4];
+          const g = bytes[i * 4 + 1];
+          const b = bytes[i * 4 + 2];
+          palette.push((r << 16) | (g << 8) | b);
+        }
+      }
+      return {
+        width: MW8_WIDTH,
+        height: MW8_HEIGHT,
+        pixels: new Uint8Array(rgbaOut),
+        palette,
+      };
+    },
   });
 }
 

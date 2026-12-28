@@ -40,25 +40,25 @@ Pure, zero-I/O, escape-free (`0x1B`-free, <= 78 columns) line-mode design suppor
 
 ## Controls
 
-| Command                      | Effect                                                                 |
-| ---------------------------- | ---------------------------------------------------------------------- |
-| `left` / `l` / `a`           | Move falling pair left                                                 |
-| `right` / `r` / `d`          | Move falling pair right                                                |
-| `rot` / `cw` / `w`           | Rotate clockwise (with wall kick)                                      |
-| `ccw` / `q`                  | Rotate counter-clockwise (with wall kick)                              |
-| `down` / `s`                 | Soft drop 1 row (locks when blocked)                                   |
-| `drop` / `space`             | Hard drop and resolve cascades                                         |
+| Command                      | Effect                                                                                                                            |
+| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `left` / `l` / `a`           | Move falling pair left                                                                                                            |
+| `right` / `r` / `d`          | Move falling pair right                                                                                                           |
+| `rot` / `cw` / `w`           | Rotate clockwise (with wall kick)                                                                                                 |
+| `ccw` / `q`                  | Rotate counter-clockwise (with wall kick)                                                                                         |
+| `down` / `s`                 | Soft drop 1 row (locks when blocked)                                                                                              |
+| `drop` / `space`             | Hard drop and resolve cascades                                                                                                    |
 | `tick`                       | Host gravity: pair falls 1 row (2 rows at stage 3+ or 20+ pieces), locks when blocked; spawn blockage (col 2 rows 0–1) is top-out |
-| `stage <1..5>`               | Switch to `stage` mode and load stage `1..5`                           |
-| `mode endless\|fever\|stage` | Switch game mode                                                       |
-| `hint`                       | Best drop by greedy simulation: -25 pts, max 3/board, debt at 0        |
-| `pause` / `p` / `resume`     | Toggle / clear pause (tick and moves frozen while paused)              |
-| `next`                       | After clear: next stage / fast endless; after top-out: retry           |
-| `seed <n>`                   | Re-seed deterministically (`n % 1000000`), keeping mode/stage          |
-| `reset`                      | Restart same seed/mode/stage, keeping the attempt record               |
-| `replay`                     | Toggle ASCII replay overlay summary (`id.replay-overlay/v1`)           |
-| `records`                    | Toggle raw JSON export (`program` and `stdio_program`)                 |
-| `help` / `?`                 | Toggle help screen                                                     |
+| `stage <1..5>`               | Switch to `stage` mode and load stage `1..5`                                                                                      |
+| `mode endless\|fever\|stage` | Switch game mode                                                                                                                  |
+| `hint`                       | Best drop by greedy simulation: -25 pts, max 3/board, debt at 0                                                                   |
+| `pause` / `p` / `resume`     | Toggle / clear pause (tick and moves frozen while paused)                                                                         |
+| `next`                       | After clear: next stage / fast endless; after top-out: retry                                                                      |
+| `seed <n>`                   | Re-seed deterministically (`n % 1000000`), keeping mode/stage                                                                     |
+| `reset`                      | Restart same seed/mode/stage, keeping the attempt record                                                                          |
+| `replay`                     | Toggle ASCII replay overlay summary (`id.replay-overlay/v1`)                                                                      |
+| `records`                    | Toggle raw JSON export (`program` and `stdio_program`)                                                                            |
+| `help` / `?`                 | Toggle help screen                                                                                                                |
 
 Input is canonicalised before dispatch and before tape recording: case-insensitive, bracketed button labels (`[rot]`, `[<]`, ...), one-letter aliases, and `hard drop` / `soft drop` all fold to the plain verb. Extra words, empty input, unknown commands, and mistimed commands (moves after a clear, `next` mid-run, moves while paused) get an explanatory notice and change nothing else.
 
@@ -119,3 +119,9 @@ and snapshot round-trips of the whole run.
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Wants & capability parity**: `game/Game.roc:1832-1833` returns `wants = |_m| "{}"`
+  (zero runtime host subscriptions or capability requests per
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)),
+  matching `app.toml` (`purity = "pure"`, `permissions = []`; `Game.program` at
+  `game/Game.roc:103`, `Game.stdio_program` at `game/Game.roc:115`, 52 inline
+  `expect` checks).

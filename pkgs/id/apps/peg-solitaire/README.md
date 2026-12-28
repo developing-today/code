@@ -33,15 +33,15 @@ The seed picks the hole that starts empty. Seed 0, and every multiple of 33, is 
 
 Every view ends with a state-aware `Buttons:` row. Each button label is exactly a command the parser accepts verbatim — the default-controls deck sends it as-is, and the text box / terminal take the same commands. Only live commands are offered (no `undo`/`reset` before a jump, no `hint` past the cap or after the end, no `next` until a WIN earns it). Button-only play works: `select` a peg that can jump, then press one of its `jump` buttons.
 
-| Surface | Control                                                               |
-| ------- | --------------------------------------------------------------------- |
-| Text    | `select <row,col>` selects a peg that can jump; `deselect` clears it  |
-| Text    | `jump <row,col> <row,col>` jumps from the first hole to the second    |
-| Text    | `hint` (capped, debt), `undo`, `reset` (retry seed, attempt +1)      |
-| Text    | `next` (only after a WIN), `quit`, `resume`                           |
+| Surface | Control                                                                                                                   |
+| ------- | ------------------------------------------------------------------------------------------------------------------------- |
+| Text    | `select <row,col>` selects a peg that can jump; `deselect` clears it                                                      |
+| Text    | `jump <row,col> <row,col>` jumps from the first hole to the second                                                        |
+| Text    | `hint` (capped, debt), `undo`, `reset` (retry seed, attempt +1)                                                           |
+| Text    | `next` (only after a WIN), `quit`, `resume`                                                                               |
 | Pointer | Button row under the board (undo / hint / next / reset bands), routed through the same commands, so gating and debt apply |
-| Pointer | Click a peg that can jump to select it, then click a highlighted hole |
-| Pointer | Click the selected peg again to deselect it; a secondary click undoes |
+| Pointer | Click a peg that can jump to select it, then click a highlighted hole                                                     |
+| Pointer | Click the selected peg again to deselect it; a secondary click undoes                                                     |
 
 Rows and columns are numbered from 1, so the centre is `4,4`. Pointer events expect a JSON `type: "pointer"`, `event: "release"`, `is_click: true` payload with 0-based `x` (column) and `y` (row) and `button` set to `"primary"` or `"secondary"`. Junk, unknown and extra-argument input is a loud `ERROR:` notice and changes nothing else; a real click that does nothing is likewise an `ERROR:` (non-click pointer events such as presses are filtered silently).
 
@@ -75,8 +75,9 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/peg-solitaire/stdio/build.sh
 ```
 
 The build scripts emit `program/peg-solitaire.wasm`, `web/peg-solitaire-web.wasm`, and `stdio/peg-solitaire-stdio`.
+
 ## Host ABI & Platform Contracts
 
-- **Core entrypoint & purity:** `game/Game.roc` exports `Game.program` and `Game.stdio_program` with `wants = |_model| "{}"` (`game/Game.roc:652`), matching `app.toml` (`purity = "pure"`, `permissions = []`).
-- **Host adapters:** `program/main.roc` (`roc-world`) and `web/main.roc` (`roc-web-wasm`, bundle `web/peg-solitaire-web.wasm`) bind `Game.program`; `stdio/main.roc` (`roc-stdio`) binds `Game.stdio_program`.
+- **Core entrypoint & purity:** `game/Game.roc` exports `Game.program` and `Game.stdio_program` with `wants = |_model| "{}"` (`game/Game.roc:651-652`), matching `app.toml` (`purity = "pure"`, `permissions = []`) under [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md).
+- **Host adapters:** `program/main.roc` binds `Game.program` to `roc-world` ([`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md), `plaza_*` v1); `web/main.roc` binds `Game.program` to `roc-web-wasm` ([`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md), `web_*` v1, bundle `web/peg-solitaire-web.wasm`); `stdio/main.roc` binds `Game.stdio_program` to `roc-stdio` ([`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md), `roc_init`/`roc_update`/`roc_view`).
 - **Web & text-protocol routing:** `[interfaces.web]` declares `mode = "adapter"` at `route = "/peg-solitaire"`, and the remaining declared adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) share the same deterministic `text` surface (`line_mode = true`).

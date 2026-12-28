@@ -17,6 +17,8 @@ function initialize(sql) {
     seq INTEGER PRIMARY KEY, ledger TEXT UNIQUE NOT NULL, actor TEXT NOT NULL,
     parent TEXT NOT NULL, record TEXT NOT NULL)`);
   sql("CREATE INDEX IF NOT EXISTS fork_owner ON fork_selections(actor,parent,seq)");
+  sql(`CREATE INDEX IF NOT EXISTS fork_owner_rule ON fork_selections(
+    actor,parent,json_extract(record,'$.event.decision.rule'),seq)`);
   for (const op of ["UPDATE", "DELETE"]) sql(`CREATE TRIGGER IF NOT EXISTS keep_fork_selections_${op}
     BEFORE ${op} ON fork_selections BEGIN SELECT RAISE(ABORT,'immutable fork selection'); END`);
 }
@@ -118,5 +120,28 @@ export function forkSelection(authority, forks, trust, actor, request) {
     live();
     return result.filter(item => canRead(parent, item.target));
   }
-  return { query: structuredClone(query), resolve, remember, choices, replay };
+
+  // Select heads before checking visibility. A withdrawn head never
+  // promotes an older receipt, even when that receipt is still readable.
+  async function currentChoices(parent) {
+    live();
+    check(id(parent));
+    const latest = (rule, limit) => sql(`SELECT * FROM fork_selections WHERE actor=? AND parent=?
+      AND json_extract(record,'$.event.decision.rule')=? ORDER BY seq DESC LIMIT ?`, actor, parent, rule, limit);
+    const [fixed] = latest("pin-exact", 1);
+    const [winner, prior] = latest("float-ranked", 2);
+    const pin = fixed && await read(fixed);
+    const ranked = winner && await read(winner);
+    const previous = ranked && prior && await read(prior);
+    live();
+    // Another session may have saved a new choice during verification.
+    const [last] = sql("SELECT seq FROM fork_selections WHERE actor=? AND parent=? ORDER BY seq DESC LIMIT 1",
+      actor, parent);
+    check(!last || last.seq === fixed?.seq || last.seq === winner?.seq);
+    const visible = item => item && canRead(parent, item.target) ? item : null;
+    const current = visible(ranked);
+    return { pin: visible(pin), ranked: current, previous: current && visible(previous) };
+  }
+
+  return { query: structuredClone(query), resolve, remember, choices, currentChoices, replay };
 }

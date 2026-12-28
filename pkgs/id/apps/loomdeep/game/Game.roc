@@ -633,7 +633,7 @@ mode = |m| if m.arena { "Arena" } else { "Expedition" }
 line : Colony, Str -> Str
 line = |h, name| {
     flag = if h.ready == 0 { "" } else { " READY" }
-    stats = "${name}  HP ${h.hp.to_str()}  F ${h.food.to_str()}  M ${h.ore.to_str()}  B ${h.depth.to_str()} V${h.works.to_str()}${flag}"
+    stats = "${name}  SCORE ${score(h).to_str()}  HP ${h.hp.to_str()}  F ${h.food.to_str()}  M ${h.ore.to_str()}  B ${h.depth.to_str()} V${h.works.to_str()}${flag}"
     pcs = if crew(h) == 3 { "/${h.c.to_str()}" } else { "" }
     "${stats}\n  ${h.ram}   pc ${h.a.to_str()}/${h.b.to_str()}${pcs}\n  ${h.plan}   edit ${h.cursor.to_str()} ${letter(h.plan, h.cursor)}"
 }
@@ -830,6 +830,12 @@ expect {
     and expedition.day == 12 and expedition.moss == arena.moss
     and restore(snapshot(expedition)) == expedition
     and arena.wins == 0 and outcome(arena) == "Moss"
+}
+
+# Untouched default plan must not win by itself on any seed.
+expect {
+    ends = List.map([0, 1, 2], |seed| List.fold([1, 2, 3, 4], update(init(seed), 1, "p"), |state, _| update(state, 1, "z")))
+    List.all(ends, |e| outcome(e) != "Moss")
 }
 
 # Arcade pass: aliases canonicalise, next rotates the rival, view carries

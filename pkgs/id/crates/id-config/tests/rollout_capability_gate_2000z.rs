@@ -84,7 +84,10 @@ fn resolved_digest_is_deterministic_across_allowlist_and_override_order() {
     assert!(dig_b.is_ok());
     if let (Ok(ha), Ok(hb)) = (dig_a, dig_b) {
         assert_eq!(ha.len(), 64);
-        assert!(ha.chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
+        assert!(
+            ha.chars()
+                .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+        );
         assert_eq!(ha, hb);
     }
 }
@@ -241,14 +244,16 @@ fn rollout_commit_rollback_effects_and_monotonic_revision_high_water_mark() {
         rollout.record_effect(irrev),
         Err(RolloutError::DuplicateEffect(ref id)) if id == "eff-irrev-1"
     ));
-    assert!(rollout
-        .record_effect(ExternalEffect {
-            effect_id: "eff-rev-1".to_owned(),
-            description: "warmed local cache".to_owned(),
-            reversible: true,
-            compensating_operation: None,
-        })
-        .is_ok());
+    assert!(
+        rollout
+            .record_effect(ExternalEffect {
+                effect_id: "eff-rev-1".to_owned(),
+                description: "warmed local cache".to_owned(),
+                reversible: true,
+                compensating_operation: None,
+            })
+            .is_ok()
+    );
     assert_eq!(rollout.active_effect_count(), 2);
 
     // Rollback restores rev 1 and reports rev 2's effects honestly
