@@ -44,9 +44,10 @@ participant:
 | `colour_dependence` | `none` (no information carried by colour) or `required`.                               |
 | `text_alternatives` | `full` (every state reachable as text), `partial`, or `none`.                          |
 
-Three apps in `pkgs/id/apps/*/app.toml` currently carry an
-`[accessibility]` declaration: `apps/chip8`, `apps/copper-current`,
-and `apps/loom-loop`. The first carrier, `apps/chip8`, is audited
+Six apps in `pkgs/id/apps/*/app.toml` currently carry an
+`[accessibility]` declaration: `apps/canopy-courier`, `apps/chip8`,
+`apps/copper-current`, `apps/echo-bats`, `apps/loom-loop`, and
+`apps/sundial-sprint`. The first carrier, `apps/chip8`, is audited
 by `gate.py` against the app's own sources: its keypad commands
 (`KeyDown`/`KeyUp`), its Fx0A blocking key wait (retry at `pc - 2`;
 no input expires), its monochrome framebuffer, and its stdio surface
@@ -61,5 +62,5 @@ app fails the gate.
 
 ## Scheduled verification & fleet registry
 
-- **Workspace CI workflow:** [`.github/workflows/id-check.yml`](../../../.github/workflows/id-check.yml) runs on a daily `41 8 * * *` (`08:41 UTC`) schedule and `workflow_dispatch` (`10–360 min` per-job timeouts covering `pkgs/id` workspace verification).
+- **Workspace CI workflow:** [`.github/workflows/id-check.yml`](../../../.github/workflows/id-check.yml) runs on a daily `41 8 * * *` (`08:41 UTC`) schedule and `workflow_dispatch` (`5–60 min` per-job timeouts covering `pkgs/id` workspace verification).
 - **Fleet schedule registry:** Indexed under Surface 4 in [`doc/fleet-schedule-registry.md`](../../../doc/fleet-schedule-registry.md).
