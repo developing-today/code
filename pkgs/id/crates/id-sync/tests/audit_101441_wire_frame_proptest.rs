@@ -74,7 +74,7 @@ proptest! {
             }
             None => {
                 let err = decoded.endpoint_kind().unwrap_err();
-                prop_assert_eq!(err, FrameError::UnknownKind(frame.kind));
+                prop_assert_eq!(err.clone(), FrameError::UnknownKind(frame.kind));
                 prop_assert_eq!(err.code(), ErrorCode::UnknownType);
             }
         }
@@ -99,7 +99,7 @@ proptest! {
 
         frame.extensions = vec![(0, vec![1, 2, 3])];
         let reserved_err = frame.encode().unwrap_err();
-        prop_assert_eq!(reserved_err, FrameError::ReservedExtension);
+        prop_assert_eq!(reserved_err.clone(), FrameError::ReservedExtension);
         prop_assert_eq!(reserved_err.code(), ErrorCode::TruncatedFrame);
     }
 
@@ -115,7 +115,7 @@ proptest! {
         let mut with_trailing = encoded.clone();
         with_trailing.extend_from_slice(&trailing);
         let trailing_err = FrameV1::decode(&with_trailing).unwrap_err();
-        prop_assert_eq!(trailing_err, FrameError::Trailing(trailing.len()));
+        prop_assert_eq!(trailing_err.clone(), FrameError::Trailing(trailing.len()));
         prop_assert_eq!(trailing_err.code(), ErrorCode::TruncatedFrame);
 
         let cut = cut_ratio % encoded.len();
@@ -126,13 +126,13 @@ proptest! {
         frame.major = bad_major;
         let bad_major_bytes = postcard::to_allocvec(&frame).unwrap();
         let major_err = FrameV1::decode(&bad_major_bytes).unwrap_err();
-        prop_assert_eq!(major_err, FrameError::UnsupportedMajor(bad_major));
+        prop_assert_eq!(major_err.clone(), FrameError::UnsupportedMajor(bad_major));
         prop_assert_eq!(major_err.code(), ErrorCode::UnsupportedVersion);
 
         let oversized_len = MAX_FRAME_BYTES + 1;
         let oversized = vec![0u8; oversized_len];
         let over_err = FrameV1::decode(&oversized).unwrap_err();
-        prop_assert_eq!(over_err, FrameError::Oversized(oversized_len));
+        prop_assert_eq!(over_err.clone(), FrameError::Oversized(oversized_len));
         prop_assert_eq!(over_err.code(), ErrorCode::OversizedFrame);
     }
 
