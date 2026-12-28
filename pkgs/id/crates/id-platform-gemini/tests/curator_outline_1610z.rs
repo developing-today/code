@@ -17,8 +17,7 @@ fn curator_declaration_parses_valid_and_rejects_invalid_tables() -> Result<(), S
     let valid_toml = format!(
         "[curator]\nnamespace = \"capsules\"\nkinds = [\"{PAGE_KIND}\", \"{LINK_KIND}\"]\nquota = 64\n"
     );
-    let parsed = CuratorDeclaration::from_app_toml(&valid_toml)
-        .map_err(|err| err.to_string())?;
+    let parsed = CuratorDeclaration::from_app_toml(&valid_toml).map_err(|err| err.to_string())?;
     assert!(parsed.is_some());
     if let Some(decl) = parsed {
         assert_eq!(decl.quota, 64);
@@ -43,9 +42,8 @@ fn curator_declaration_parses_valid_and_rejects_invalid_tables() -> Result<(), S
     );
 
     // Zero quota rejected.
-    let zero_quota = format!(
-        "[curator]\nnamespace = \"capsules\"\nkinds = [\"{PAGE_KIND}\"]\nquota = 0\n"
-    );
+    let zero_quota =
+        format!("[curator]\nnamespace = \"capsules\"\nkinds = [\"{PAGE_KIND}\"]\nquota = 0\n");
     assert_eq!(
         CuratorDeclaration::from_app_toml(&zero_quota),
         Err(DeclarationError::ZeroQuota)

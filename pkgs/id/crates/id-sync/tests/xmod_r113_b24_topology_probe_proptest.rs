@@ -22,18 +22,14 @@ fn arb_bytes32() -> impl Strategy<Value = [u8; 32]> {
 
 /// Builds a valid [`ProbeConfig`] with positive `timeout` and `ttl`.
 fn arb_probe_config() -> impl Strategy<Value = ProbeConfig> {
-    (
-        1u64..1_000u64,
-        0u64..500u64,
-        2u64..1_000u64,
-        1u64..2_000u64,
-    )
-        .prop_map(|(interval, jitter, timeout, ttl)| ProbeConfig {
+    (1u64..1_000u64, 0u64..500u64, 2u64..1_000u64, 1u64..2_000u64).prop_map(
+        |(interval, jitter, timeout, ttl)| ProbeConfig {
             interval,
             jitter,
             timeout,
             ttl,
-        })
+        },
+    )
 }
 
 proptest! {

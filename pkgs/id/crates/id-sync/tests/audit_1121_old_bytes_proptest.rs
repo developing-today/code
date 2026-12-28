@@ -17,14 +17,9 @@ fn signed_artifact_json(
     body: &str,
 ) -> Result<Vec<u8>, TestCaseError> {
     let key = SigningKey::from_bytes(&key_bytes);
-    let artifact = SignedArtifact::sign(
-        &key,
-        seq,
-        "",
-        kind,
-        serde_json::json!({ "body": body }),
-    )
-    .map_err(|err| TestCaseError::fail(format!("SignedArtifact::sign failed: {err}")))?;
+    let artifact =
+        SignedArtifact::sign(&key, seq, "", kind, serde_json::json!({ "body": body }))
+            .map_err(|err| TestCaseError::fail(format!("SignedArtifact::sign failed: {err}")))?;
     serde_json::to_vec(&artifact)
         .map_err(|err| TestCaseError::fail(format!("serde_json::to_vec failed: {err}")))
 }
@@ -143,5 +138,8 @@ fn oversized_and_unknown_profile_records_refused() {
         Err(OldBytesError::Profile(_))
     ));
     let oversized = vec![0x7bu8; MAX_RECORD_BYTES + 1];
-    assert_eq!(verify_record(&oversized, &dispatch), Err(OldBytesError::TooLarge));
+    assert_eq!(
+        verify_record(&oversized, &dispatch),
+        Err(OldBytesError::TooLarge)
+    );
 }

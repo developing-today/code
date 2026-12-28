@@ -167,7 +167,10 @@ proptest! {
 #[test]
 fn capture_bridge_constants_and_defaults_are_sane() {
     assert_eq!(CAPTURE_SEGMENT_SCHEMA, "id.capture.segment/v1");
-    assert_eq!(CAPTURE_SEGMENT_MEDIA_TYPE, "application/vnd.id.capture-segment");
+    assert_eq!(
+        CAPTURE_SEGMENT_MEDIA_TYPE,
+        "application/vnd.id.capture-segment"
+    );
     assert_eq!(CAPTURE_SEGMENT_CODEC, "zlib");
     assert!(MAX_FRAME_BYTES > 0);
     assert!(MAX_SEGMENT_FRAMES > 0);

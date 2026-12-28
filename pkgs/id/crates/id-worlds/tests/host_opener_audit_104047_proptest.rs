@@ -46,7 +46,9 @@ impl WorldOpener for MockOpener {
         let name_owned = name.to_owned();
         Box::pin(async move {
             if fail {
-                Err(anyhow::anyhow!("simulated storage open failure for {name_owned}"))
+                Err(anyhow::anyhow!(
+                    "simulated storage open failure for {name_owned}"
+                ))
             } else {
                 Ok(None)
             }

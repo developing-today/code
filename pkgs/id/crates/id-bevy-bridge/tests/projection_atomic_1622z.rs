@@ -55,7 +55,10 @@ fn invalid_delta_in_batch_leaves_world_and_position_unchanged() -> Result<(), St
         },
     ];
     let err = apply_position(&mut world, &schema, 1, &bad_batch);
-    assert_eq!(err, Err(ProjectionError::InvalidValue("world:pos".to_owned())));
+    assert_eq!(
+        err,
+        Err(ProjectionError::InvalidValue("world:pos".to_owned()))
+    );
     assert!(matches!(err, Err(ref e) if !e.is_position_error()));
 
     // Atomicity: neither hero-1 nor AppliedPosition may be mutated.
@@ -66,7 +69,8 @@ fn invalid_delta_in_batch_leaves_world_and_position_unchanged() -> Result<(), St
 }
 
 #[test]
-fn project_fixture_applies_world_components_ignores_presentation_and_retracts() -> Result<(), String> {
+fn project_fixture_applies_world_components_ignores_presentation_and_retracts() -> Result<(), String>
+{
     let schema = test_schema();
     let mut world = World::new();
 
@@ -117,8 +121,8 @@ fn project_fixture_applies_world_components_ignores_presentation_and_retracts() 
     assert_eq!(applied_position(&world), Some(3));
     assert!(mapped_entity(&world, "ship-2").is_none());
 
-    let ship1 = mapped_entity(&world, "ship-1")
-        .ok_or_else(|| "ship-1 should remain mapped".to_owned())?;
+    let ship1 =
+        mapped_entity(&world, "ship-1").ok_or_else(|| "ship-1 should remain mapped".to_owned())?;
     assert_eq!(
         world.get::<WorldName>(ship1),
         Some(&WorldName("Kestrel".to_owned()))

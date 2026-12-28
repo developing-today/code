@@ -88,11 +88,15 @@ fn rollback_reports_irreversible_effects_and_enforces_monotonic_high_water() -> 
 
     // Activate revision 1 and revision 2.
     let doc1 = parse_doc("fleet-prod", 1, 1_048_576)?;
-    rollout.stage(&doc1, &adapters).map_err(|err| err.to_string())?;
+    rollout
+        .stage(&doc1, &adapters)
+        .map_err(|err| err.to_string())?;
     let active1 = rollout.commit().map_err(|err| err.to_string())?;
 
     let doc2 = parse_doc("fleet-prod", 2, 1_048_576)?;
-    rollout.stage(&doc2, &adapters).map_err(|err| err.to_string())?;
+    rollout
+        .stage(&doc2, &adapters)
+        .map_err(|err| err.to_string())?;
     let active2 = rollout.commit().map_err(|err| err.to_string())?;
     assert!(rollout.can_rollback());
     assert_eq!(rollout.highest_committed(), Some(2));

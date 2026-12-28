@@ -36,7 +36,13 @@ fn mute_list_validation_bounds_table() {
         },
         MuteList {
             owner: "id://user/alice".to_owned(),
-            entries: vec![entry(&"x".repeat(MAX_MUTE_TARGET_BYTES + 1), "spam", 100, None, false)],
+            entries: vec![entry(
+                &"x".repeat(MAX_MUTE_TARGET_BYTES + 1),
+                "spam",
+                100,
+                None,
+                false,
+            )],
         },
         MuteList {
             owner: "id://user/alice".to_owned(),
@@ -44,7 +50,13 @@ fn mute_list_validation_bounds_table() {
         },
         MuteList {
             owner: "id://user/alice".to_owned(),
-            entries: vec![entry("id://u/1", &"r".repeat(MAX_MUTE_REASON_BYTES + 1), 100, None, false)],
+            entries: vec![entry(
+                "id://u/1",
+                &"r".repeat(MAX_MUTE_REASON_BYTES + 1),
+                100,
+                None,
+                false,
+            )],
         },
         MuteList {
             owner: "id://user/alice".to_owned(),
@@ -71,7 +83,7 @@ fn mute_list_resolve_expiry_and_retraction_precedence_table() {
         entries: vec![
             entry(target, "spam", 100, Some(150), false),
             entry(target, "spam", 200, None, false),
-            entry(target, "spam", 200, None, true),  // retraction wins same-cts tie
+            entry(target, "spam", 200, None, true), // retraction wins same-cts tie
             entry(target, "abuse", 300, Some(400), false),
         ],
     };

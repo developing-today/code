@@ -38,13 +38,13 @@ fn arb_history_state() -> impl Strategy<Value = HistoryState> {
 }
 
 fn arb_history_event() -> impl Strategy<Value = HistoryEvent> {
-    (any::<u64>(), any::<u64>(), arb_history_state()).prop_map(
-        |(list_seq, published_at, state)| HistoryEvent {
+    (any::<u64>(), any::<u64>(), arb_history_state()).prop_map(|(list_seq, published_at, state)| {
+        HistoryEvent {
             list_seq,
             published_at,
             state,
-        },
-    )
+        }
+    })
 }
 
 fn arb_continuity_link() -> impl Strategy<Value = ContinuityLink> {

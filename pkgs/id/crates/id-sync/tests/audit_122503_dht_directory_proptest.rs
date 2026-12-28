@@ -9,7 +9,9 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use id_sync::dht::directory::{ALPN, Announcements, Directory, Hint, MAX_PEERS, RoomListing, validate};
+use id_sync::dht::directory::{
+    ALPN, Announcements, Directory, Hint, MAX_PEERS, RoomListing, validate,
+};
 use proptest::prelude::*;
 
 const VALID_KINDS: [&str; 6] = ["room", "server", "peer", "presence", "board", "replay"];

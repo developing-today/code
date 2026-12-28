@@ -18,7 +18,11 @@ use id_sync::federation::slices::b18_query_privacy::{
 use id_sync::federation::slices::b20_request_identity::RequestId;
 use proptest::prelude::*;
 
-fn build_fields(include_limit: bool, include_deadline: bool, include_origin: bool) -> BTreeSet<Field> {
+fn build_fields(
+    include_limit: bool,
+    include_deadline: bool,
+    include_origin: bool,
+) -> BTreeSet<Field> {
     let mut fields: BTreeSet<Field> = Field::REQUIRED.into_iter().collect();
     if include_limit {
         fields.insert(Field::Limit);

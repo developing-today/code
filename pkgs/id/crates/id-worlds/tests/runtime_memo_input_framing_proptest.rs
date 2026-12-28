@@ -35,13 +35,15 @@ fn arb_memo_input() -> impl Strategy<Value = RuntimeMemoInput> {
         any::<[u8; 32]>(),
         any::<[u8; 32]>(),
     )
-        .prop_map(|(visibility_scope, program, runtime_profile, state, input)| RuntimeMemoInput {
-            visibility_scope,
-            program,
-            runtime_profile,
-            state,
-            input,
-        })
+        .prop_map(
+            |(visibility_scope, program, runtime_profile, state, input)| RuntimeMemoInput {
+                visibility_scope,
+                program,
+                runtime_profile,
+                state,
+                input,
+            },
+        )
 }
 
 proptest! {

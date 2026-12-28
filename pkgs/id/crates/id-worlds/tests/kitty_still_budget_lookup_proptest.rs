@@ -10,8 +10,8 @@ use std::collections::HashMap;
 
 use id_worlds::kitty_graphics::{GraphicsGate, MAX_STILL_PIXELS, PayloadClass, StillPayload};
 use id_worlds::kitty_still::{
-    CellBudget, FALLBACK_CELL_HEIGHT_PX, FALLBACK_CELL_WIDTH_PX, MAX_ASSET_BYTES,
-    StillLookupError, StillPrepError, StillSource, lookup_still, prepare_still,
+    CellBudget, FALLBACK_CELL_HEIGHT_PX, FALLBACK_CELL_WIDTH_PX, MAX_ASSET_BYTES, StillLookupError,
+    StillPrepError, StillSource, lookup_still, prepare_still,
 };
 use proptest::prelude::*;
 
@@ -42,7 +42,9 @@ struct MapStillSource {
 
 impl StillSource for MapStillSource {
     fn still_asset(&self, content: &blake3::Hash) -> Option<Cow<'_, [u8]>> {
-        self.blobs.get(content).map(|bytes| Cow::Borrowed(bytes.as_slice()))
+        self.blobs
+            .get(content)
+            .map(|bytes| Cow::Borrowed(bytes.as_slice()))
     }
 }
 

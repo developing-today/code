@@ -31,7 +31,14 @@ fn intake_decision_validation_and_cbor_roundtrip_table() {
     let hash = [2_u8; 32];
     let valid = IntakeDecision::new(
         decider,
-        fields("id://board/main", "id://post/1", hash, IntakeAction::Admit, 1, 1_700_000_000),
+        fields(
+            "id://board/main",
+            "id://post/1",
+            hash,
+            IntakeAction::Admit,
+            1,
+            1_700_000_000,
+        ),
     )
     .unwrap();
     assert_eq!(valid.decider(), &decider);
@@ -49,8 +56,12 @@ fn intake_decision_validation_and_cbor_roundtrip_table() {
         ("https://board/main", "id://post/1", 1),
         ("id://", "id://post/1", 1),
         ("id://board with space", "id://post/1", 1),
-        ("id://board
-newline", "id://post/1", 1),
+        (
+            "id://board
+newline",
+            "id://post/1",
+            1,
+        ),
         (&oversized, "id://post/1", 1),
         ("id://board/main", "not-a-uri", 1),
         ("id://board/main", "id://post/1", 0),
@@ -62,7 +73,10 @@ newline", "id://post/1", 1),
             fields(board, post, hash, IntakeAction::Admit, rev, 1_700_000_000),
         )
         .unwrap_err();
-        assert!(matches!(err, IntakeError::Malformed(_)), "expected Malformed for ({board:?}, {post:?}, {rev})");
+        assert!(
+            matches!(err, IntakeError::Malformed(_)),
+            "expected Malformed for ({board:?}, {post:?}, {rev})"
+        );
     }
 }
 
@@ -124,7 +138,14 @@ fn intake_queue_lifecycle_and_refusal_table() {
     // Refusal table before any transition
     let wrong_board = IntakeDecision::new(
         owner,
-        fields("id://board/other", "id://post/1", h1, IntakeAction::Admit, 1, 110),
+        fields(
+            "id://board/other",
+            "id://post/1",
+            h1,
+            IntakeAction::Admit,
+            1,
+            110,
+        ),
     )
     .unwrap();
     assert_eq!(queue.apply(wrong_board), Err(IntakeError::WrongBoard));

@@ -161,8 +161,8 @@ fn make_creation_grant(
     expires_at: u64,
     nonce: u64,
 ) -> Result<CreationGrant, TestCaseError> {
-    let namespace =
-        Namespace::new(ns).map_err(|err| TestCaseError::fail(format!("namespace `{ns}`: {err}")))?;
+    let namespace = Namespace::new(ns)
+        .map_err(|err| TestCaseError::fail(format!("namespace `{ns}`: {err}")))?;
     let mut kind_set = BTreeSet::new();
     for k in kinds {
         let parsed =

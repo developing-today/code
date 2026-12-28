@@ -70,7 +70,10 @@ fn decide_for_enforces_seven_step_precedence_and_set_allowed_filtering() {
         assert!(!sensor_ledger.is_granted(sensor));
     }
     // Non-sensor cap still allowed via "*"
-    assert_eq!(sensor_ledger.decide_for("world.info", true), Decision::Allow);
+    assert_eq!(
+        sensor_ledger.decide_for("world.info", true),
+        Decision::Allow
+    );
 
     // 6. grant_on_use=true for ungranted non-sensor cap -> AllowAndGrant, then durable Allow
     let mut gou_ledger = CapLedger::new(BTreeSet::new(), true);
@@ -122,7 +125,8 @@ fn result_event_collapses_oversized_ok_and_err_while_subscription_refusal_does_n
     );
     assert!(err_val.get("reason").is_none());
 
-    let sub_refused = subscription_refused_event("time.tick:500", &CapError::failed_with(huge.clone()));
+    let sub_refused =
+        subscription_refused_event("time.tick:500", &CapError::failed_with(huge.clone()));
     assert!(sub_refused.len() > MAX_EVENT_BYTES);
     let sub_val: serde_json::Value = serde_json::from_str(&sub_refused)?;
     assert_eq!(sub_val["cap"], "subscription");

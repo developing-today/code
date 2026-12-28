@@ -9,8 +9,7 @@ use id_caps::agent_delegation::{AgentId, Delegation, MIN_LIFETIME_SECS, Role, Ro
 use id_caps::cap_agreement::{SESSION_AGREEMENT_SCHEMA_VERSION, SessionCapabilityAgreement};
 use id_caps::cap_expr::{ParamVal, ShortfallNode, ShortfallReason};
 use id_caps::cap_state::{
-    CAP_STATE_KIND, CAP_STATE_VERSION, CapStateError, CapStateEvent, CapStateOptional,
-    first_reason,
+    CAP_STATE_KIND, CAP_STATE_VERSION, CapStateError, CapStateEvent, CapStateOptional, first_reason,
 };
 use id_caps::composition_purity::{CapabilityProfile, CompositionMode};
 use id_caps::declaration::{ContractVersion, ProviderIdentity};
@@ -20,9 +19,7 @@ use id_caps::lease_policy::{
     verify_leased_session_agreement,
 };
 use id_caps::platform_declaration::{PLATFORM_FORMAT_VERSION, PlatformDeclaration};
-use id_caps::platform_operand::{
-    Absence, Fallback, OptionalSpecialization, evaluate_on_platform,
-};
+use id_caps::platform_operand::{Absence, Fallback, OptionalSpecialization, evaluate_on_platform};
 use id_caps::world_caps::PROVIDER_REGISTRY;
 use id_caps::world_scopes::WorldScopes;
 use id_core::jini_lease::{

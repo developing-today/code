@@ -17,9 +17,7 @@ use id_store::event_types::{
 };
 
 fn valid_block_kind_strategy() -> impl Strategy<Value = BlockKind> {
-    let kinds: Vec<BlockKind> = (0_u8..=u8::MAX)
-        .filter_map(BlockKind::from_tag)
-        .collect();
+    let kinds: Vec<BlockKind> = (0_u8..=u8::MAX).filter_map(BlockKind::from_tag).collect();
     prop::sample::select(kinds)
 }
 

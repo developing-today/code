@@ -86,7 +86,10 @@ fn label_validation_and_cbor_roundtrip_table() {
                 exp,
             },
         );
-        assert!(matches!(res, Err(LabelError::Malformed(_))), "expected Malformed for ({uri:?}, {val:?})");
+        assert!(
+            matches!(res, Err(LabelError::Malformed(_))),
+            "expected Malformed for ({uri:?}, {val:?})"
+        );
     }
 }
 
@@ -126,7 +129,10 @@ fn subscriptions_resolve_severity_retraction_expiry_skew_and_pinning() {
     subs.map(lab_b, "noise", LabelAction::Allow).unwrap();
     assert!(subs.follows(&lab_a));
     assert!(!subs.follows(&unfollowed));
-    assert!(matches!(subs.map(lab_a, "BAD", LabelAction::Hide), Err(LabelError::Malformed(_))));
+    assert!(matches!(
+        subs.map(lab_a, "BAD", LabelAction::Hide),
+        Err(LabelError::Malformed(_))
+    ));
 
     let target = "id://post/100";
     let now = 1_000_u64;
@@ -170,5 +176,8 @@ fn subscriptions_resolve_severity_retraction_expiry_skew_and_pinning() {
 
     subs.unfollow(&lab_b);
     assert!(!subs.follows(&lab_b));
-    assert_eq!(subs.resolve(target, Some(&v2), &labels, now), Resolution::default());
+    assert_eq!(
+        subs.resolve(target, Some(&v2), &labels, now),
+        Resolution::default()
+    );
 }
