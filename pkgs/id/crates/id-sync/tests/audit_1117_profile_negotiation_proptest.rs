@@ -249,7 +249,10 @@ fn profile_monotonicity_downgrade_floor_and_role_guards() {
         assert!(lo < hi);
         assert!(lo.limits().max_frame_bytes <= hi.limits().max_frame_bytes);
         assert!(lo.limits().max_rooms <= hi.limits().max_rooms);
-        assert_eq!(lo.capabilities_mask() & hi.capabilities_mask(), lo.capabilities_mask());
+        assert_eq!(
+            lo.capabilities_mask() & hi.capabilities_mask(),
+            lo.capabilities_mask()
+        );
     }
 
     // Room ID length boundaries.
@@ -260,7 +263,11 @@ fn profile_monotonicity_downgrade_floor_and_role_guards() {
     assert!(validate_room_id(&over_room).is_err());
 
     // Thin profile rejects Global interest scope.
-    assert!(InterestScope::Global.validate_for_profile(WireProfile::Thin).is_err());
+    assert!(
+        InterestScope::Global
+            .validate_for_profile(WireProfile::Thin)
+            .is_err()
+    );
     let two_rooms: BTreeSet<String> = ["room-a".to_owned(), "room-b".to_owned()].into();
     let multi = InterestScope::Rooms(two_rooms.into_iter().collect());
     assert!(multi.validate_for_profile(WireProfile::Thin).is_err());
@@ -270,8 +277,14 @@ fn profile_monotonicity_downgrade_floor_and_role_guards() {
     let rich_cfg = NegotiationConfig::for_profile(WireProfile::Rich);
     let mut initiator = ProfileSession::new(SessionRole::Initiator, thin_cfg, false).unwrap();
     let mut responder = ProfileSession::new(SessionRole::Responder, rich_cfg, false).unwrap();
-    let hello = initiator.start_hello([1u8; 32], Some([2u8; 32]), 100, [7u8; 16]).unwrap();
-    assert!(responder.accept_hello_frame(&hello, [2u8; 32], Some([1u8; 32]), 100).is_err());
+    let hello = initiator
+        .start_hello([1u8; 32], Some([2u8; 32]), 100, [7u8; 16])
+        .unwrap();
+    assert!(
+        responder
+            .accept_hello_frame(&hello, [2u8; 32], Some([1u8; 32]), 100)
+            .is_err()
+    );
     assert!(matches!(responder.state(), SessionState::Rejected(_)));
 
     // Wrong role guards.
@@ -279,7 +292,8 @@ fn profile_monotonicity_downgrade_floor_and_role_guards() {
         SessionRole::Responder,
         NegotiationConfig::server_all_profiles(),
         false,
-    ).unwrap();
+    )
+    .unwrap();
     assert!(matches!(
         bad_responder.start_hello([2u8; 32], None, 100, [9u8; 16]),
         Err(NegotiationError::WrongRole)

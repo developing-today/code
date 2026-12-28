@@ -12,8 +12,13 @@ async function setup() {
   const host = new AbortController();
   const opens: [string, AbortSignal][] = [];
   const grant: GraphSocketGrant = {
-    ...principal, signal: host.signal, current: () => true,
-    async open(channel, signal) { opens.push([channel, signal]); return upgrade(); },
+    ...principal,
+    signal: host.signal,
+    current: () => true,
+    async open(channel, signal) {
+      opens.push([channel, signal]);
+      return upgrade();
+    },
   };
   const now = Math.floor(Date.now() / 1000);
   const token = await mintWorldCallerContext(principal, config, now);
@@ -30,11 +35,14 @@ test("both graph channels bind the caller, accept either order and reject replay
     const { service, host, opens, request } = await setup();
     const second = first === "data" ? "control" : "data";
     const race = await Promise.all([service.fetch(request(first)), service.fetch(request(first))]);
-    assert.deepEqual(race.map(r => r.status).sort(), [101, 409]);
+    assert.deepEqual(race.map((r) => r.status).sort(), [101, 409]);
     assert.equal((await service.fetch(request(second))).status, 101);
     assert.equal(service.pending, 0);
     assert.equal((await service.fetch(request(second))).status, 403);
-    assert.deepEqual(opens.map(([channel]) => channel), [first, second]);
+    assert.deepEqual(
+      opens.map(([channel]) => channel),
+      [first, second],
+    );
     assert.ok(opens.every(([, signal]) => !signal.aborted));
     host.abort();
     assert.ok(opens.every(([, signal]) => signal.aborted));
@@ -48,16 +56,27 @@ test("untrusted requests do not consume a legitimate pair", async () => {
     const moved = await mintWorldCallerContext({ ...principal, jurisdiction: "eu" }, config, now);
     const world = await mintWorldCallerContext(principal, { ...config, audience: "world" }, now);
     const expired = await mintWorldCallerContext(principal, config, now - 60);
-    for (const req of [request("data", other), request("control", moved), request("data", world),
-      request("data", expired), request("data", ""), request("data", "x".repeat(5000)), request("other"),
-      request("data?target=client"), request("data", token, { cookie: "session=x" }),
-      request("control", token, { authorization: "Bearer x" }), request("data", token, { "x-id-graph-pair": "z" })]) {
+    for (const req of [
+      request("data", other),
+      request("control", moved),
+      request("data", world),
+      request("data", expired),
+      request("data", ""),
+      request("data", "x".repeat(5000)),
+      request("other"),
+      request("data?target=client"),
+      request("data", token, { cookie: "session=x" }),
+      request("control", token, { authorization: "Bearer x" }),
+      request("data", token, { "x-id-graph-pair": "z" }),
+    ]) {
       assert.equal((await service.fetch(req)).status, 403);
     }
     assert.deepEqual(opens, []);
     assert.equal((await service.fetch(request("data"))).status, 101);
     assert.equal(service.pending, 1);
-  } finally { host.abort(); }
+  } finally {
+    host.abort();
+  }
   assert.equal(service.pending, 0);
   assert.equal(opens[0][1].aborted, true);
 });
@@ -76,8 +95,12 @@ test("denial during the second dial aborts both halves before handoff", async ()
 });
 
 test("a non-upgrade or failed authority cannot leave a usable paired socket", async () => {
-  for (const fail of [async () => new Response(null, { status: 302 }),
-    async (): Promise<Response> => { throw new Error("dial unavailable"); }]) {
+  for (const fail of [
+    async () => new Response(null, { status: 302 }),
+    async (): Promise<Response> => {
+      throw new Error("dial unavailable");
+    },
+  ]) {
     const { service, opens, grant, request } = await setup();
     assert.equal((await service.fetch(request("data"))).status, 101);
     grant.open = fail;
@@ -87,7 +110,7 @@ test("a non-upgrade or failed authority cannot leave a usable paired socket", as
   }
 });
 
-test("expiration frees abandoned halves and a retired grant cannot be reissued", async t => {
+test("expiration frees abandoned halves and a retired grant cannot be reissued", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_800_000_000_000 });
   const { service, opens, host, grant, request } = await setup();
   assert.equal((await service.fetch(request("data"))).status, 101);

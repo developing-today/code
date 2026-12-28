@@ -13,7 +13,7 @@ use std::fmt::Write as _;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use ed25519_dalek::{Signer as _, SigningKey};
 use id_sync::replay::{
-    ALPN, DEFAULT_MAX_CONCURRENT_SLOTS, MAX_BYTES, PAGE, Progress, Replica, ReplayGraph, Trust,
+    ALPN, DEFAULT_MAX_CONCURRENT_SLOTS, MAX_BYTES, PAGE, Progress, ReplayGraph, Replica, Trust,
     check_id,
 };
 use iroh_base::SecretKey;
@@ -42,7 +42,11 @@ fn sign_envelope(seed: u8, previous: Option<&str>, payload: &[u8]) -> String {
 }
 
 fn pin_for(seed: u8) -> String {
-    hex_encode(&SigningKey::from_bytes(&[seed; 32]).verifying_key().to_bytes())
+    hex_encode(
+        &SigningKey::from_bytes(&[seed; 32])
+            .verifying_key()
+            .to_bytes(),
+    )
 }
 
 proptest! {

@@ -61,11 +61,11 @@ python3 -m unittest pkgs/id/apps/chip8/scripts/test_import_chip8_archive.py -v
 
 The single `game/Game.roc` VM executes three immutable, explicitly selected compatibility profiles with **no silent fallback** between profiles:
 
-| Profile | RAM / Max ROM | Display | Planes | RPL Flags | Snapshot | Unknown/Foreign Opcodes |
-| :--- | :--- | :--- | :---: | :---: | :---: | :--- |
-| `chip8` | 4,096 B / 3,584 B | 64×32 | 1 | — | `v_ver: 2` | Halts `invalid_opcode` |
-| `superchip` (SCHIP 1.1) | 4,096 B / 3,584 B | 64×32 / 128×64 | 1 | `V0..V7` | `v_ver: 3` | XO-CHIP-only halts `invalid_opcode` |
-| `xochip` | 65,536 B / 65,024 B | 64×32 / 128×64 | 2 (`#`, `+`, `@`) | `V0..V15` | `v_ver: 3` | Halts `invalid_opcode` |
+| Profile                 | RAM / Max ROM       | Display        |      Planes       | RPL Flags |  Snapshot  | Unknown/Foreign Opcodes             |
+| :---------------------- | :------------------ | :------------- | :---------------: | :-------: | :--------: | :---------------------------------- |
+| `chip8`                 | 4,096 B / 3,584 B   | 64×32          |         1         |     —     | `v_ver: 2` | Halts `invalid_opcode`              |
+| `superchip` (SCHIP 1.1) | 4,096 B / 3,584 B   | 64×32 / 128×64 |         1         | `V0..V7`  | `v_ver: 3` | XO-CHIP-only halts `invalid_opcode` |
+| `xochip`                | 65,536 B / 65,024 B | 64×32 / 128×64 | 2 (`#`, `+`, `@`) | `V0..V15` | `v_ver: 3` | Halts `invalid_opcode`              |
 
 ### Extended Opcodes & Quirk Matrix
 

@@ -130,7 +130,10 @@ fn offline_replay_storm_guard_deferral_fail_open_and_zero_parameter_guards() {
     assert_eq!(guard.taken(1_000), 2);
 
     // 3rd arrival has headroom -> deferred to start of bucket 2 (2_000 ms).
-    assert_eq!(guard.admit(1_600, 10_000, 1_000), RenewalSlot::RetryAt(2_000));
+    assert_eq!(
+        guard.admit(1_600, 10_000, 1_000),
+        RenewalSlot::RetryAt(2_000)
+    );
     assert_eq!(guard.taken(2_000), 1);
 
     // 4th arrival cannot wait until 2_000 ms (latest = 2_500 - 1_000 = 1_500) -> NowOverLimit.

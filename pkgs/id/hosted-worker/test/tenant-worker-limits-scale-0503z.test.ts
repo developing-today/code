@@ -39,15 +39,13 @@ test("tenant-worker-limits constants and unset/empty inputs return null", () => 
 
 test("parseTenantWorkerLimits accepts exact lower and upper bounds for cpuMs and subRequests", () => {
   assert.deepEqual(parseTenantWorkerLimits(JSON.stringify({ cpuMs: 1 })), { cpuMs: 1 });
-  assert.deepEqual(
-    parseTenantWorkerLimits(JSON.stringify({ cpuMs: TENANT_WORKER_CPU_MS_MAX })),
-    { cpuMs: TENANT_WORKER_CPU_MS_MAX },
-  );
+  assert.deepEqual(parseTenantWorkerLimits(JSON.stringify({ cpuMs: TENANT_WORKER_CPU_MS_MAX })), {
+    cpuMs: TENANT_WORKER_CPU_MS_MAX,
+  });
   assert.deepEqual(parseTenantWorkerLimits(JSON.stringify({ subRequests: 1 })), { subRequests: 1 });
-  assert.deepEqual(
-    parseTenantWorkerLimits(JSON.stringify({ subRequests: TENANT_WORKER_SUBREQUESTS_MAX })),
-    { subRequests: TENANT_WORKER_SUBREQUESTS_MAX },
-  );
+  assert.deepEqual(parseTenantWorkerLimits(JSON.stringify({ subRequests: TENANT_WORKER_SUBREQUESTS_MAX })), {
+    subRequests: TENANT_WORKER_SUBREQUESTS_MAX,
+  });
   assert.deepEqual(
     parseTenantWorkerLimits(
       JSON.stringify({
@@ -107,10 +105,7 @@ test("parseTenantWorkerLimits stays deterministic across a 5000-iteration mixed 
       assert.equal(parseTenantWorkerLimits("{}"), null);
       validCount += 1;
     } else {
-      assertLimitsFailClosed(
-        JSON.stringify({ cpuMs: TENANT_WORKER_CPU_MS_MAX + i + 1 }),
-        `sweep-${i}`,
-      );
+      assertLimitsFailClosed(JSON.stringify({ cpuMs: TENANT_WORKER_CPU_MS_MAX + i + 1 }), `sweep-${i}`);
       rejectedCount += 1;
     }
   }

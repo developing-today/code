@@ -25,10 +25,17 @@ fn key_from_seed(seed: u8) -> SigningKey {
 }
 
 fn env_id(byte: u8) -> EnvelopeId {
-    EnvelopeId::from_content_id(ContentId::new(HashProfile::RawBlake3_256, [byte; DIGEST_BYTES]))
+    EnvelopeId::from_content_id(ContentId::new(
+        HashProfile::RawBlake3_256,
+        [byte; DIGEST_BYTES],
+    ))
 }
 
-fn sample_fence(journal_id: EnvelopeId, fenced_key: [u8; 32], fenced_after_seq: u64) -> WriterKeyFence {
+fn sample_fence(
+    journal_id: EnvelopeId,
+    fenced_key: [u8; 32],
+    fenced_after_seq: u64,
+) -> WriterKeyFence {
     WriterKeyFence {
         journal_id,
         scope_digest: [0x21; DIGEST_BYTES],
@@ -112,7 +119,10 @@ fn writer_key_fence_canonical_cbor_round_trip_and_zero_scope_rejection()
     let mut zero_scope = fence;
     zero_scope.scope_digest = [0u8; DIGEST_BYTES];
     let err = zero_scope.validate();
-    assert!(matches!(err, Err(ReconcileError::InvalidWriterFence { .. })));
+    assert!(matches!(
+        err,
+        Err(ReconcileError::InvalidWriterFence { .. })
+    ));
     Ok(())
 }
 
@@ -251,8 +261,7 @@ fn fork_resolution_sign_verify_and_canonical_cbor_round_trip_blocks_self_approva
     assert_eq!(decoded.resolution_id()?, resolution.resolution_id()?);
 
     // Self-approval by the fenced equivocating writer must be rejected even if in authorized_keys.
-    let self_approved =
-        JournalForkResolution::sign(payload, &[&equivocator, &operator_a], &policy);
+    let self_approved = JournalForkResolution::sign(payload, &[&equivocator, &operator_a], &policy);
     assert!(self_approved.is_err());
     Ok(())
 }

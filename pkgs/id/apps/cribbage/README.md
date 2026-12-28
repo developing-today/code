@@ -46,16 +46,16 @@ In `duo`, every view is a projection for one viewer, picked with `as p1`, `as p2
 
 ## Commands
 
-| Command                 | Effect                                                              |
-| ----------------------- | ------------------------------------------------------------------- |
-| `solo`                  | You are `p1` against the CPU at `p2` (next seed, viewer locked)     |
-| `duo`                   | Two seats, switch with `as` (next seed)                             |
-| `as p1\|p2\|spectator`  | Choose the viewer (duo only)                                        |
-| `discard <card> <card>` | Lay two cards away to the crib                                      |
-| `play <card>`           | Peg a card on your turn                                             |
-| `restart`               | Next seed, same mode and level; level rises after a solo win        |
-| `new <seed>`            | Start a match on that seed, replaying it if it was played before    |
-| `help`, `quit`          | Show the commands, or end the session                               |
+| Command                 | Effect                                                           |
+| ----------------------- | ---------------------------------------------------------------- |
+| `solo`                  | You are `p1` against the CPU at `p2` (next seed, viewer locked)  |
+| `duo`                   | Two seats, switch with `as` (next seed)                          |
+| `as p1\|p2\|spectator`  | Choose the viewer (duo only)                                     |
+| `discard <card> <card>` | Lay two cards away to the crib                                   |
+| `play <card>`           | Peg a card on your turn                                          |
+| `restart`               | Next seed, same mode and level; level rises after a solo win     |
+| `new <seed>`            | Start a match on that seed, replaying it if it was played before |
+| `help`, `quit`          | Show the commands, or end the session                            |
 
 The view's `[Label]` buttons are exactly these commands — the suggested discard, each legal play, the viewer switch in duo, and `solo`/`duo`, `help`, `restart`, `quit` in every phase — so a match can be won or lost by buttons alone, and typing a label does the same thing. Aliases (`d`, `p`, `cpu`, `hotseat`, `again`, `h`, `q`) canonicalise to the same command. Extra arguments are refused with a notice and change nothing, as is any other invalid command. Cards are written rank then suit, in either case: `AC`, `10D` or `TD`, `QS`, `5H`. The goal line states the race to 121, the skunk line, the grade, and a DANGER warning when a seat is within ten of winning.
 

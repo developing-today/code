@@ -4,7 +4,9 @@
 // Restarting the host deliberately invalidates outstanding pairs.
 import { parseBindingId, parseJurisdiction, type Jurisdiction } from "./routing.ts";
 import {
-  verifyWorldCallerContext, WORLD_CALLER_CONTEXT_HEADER, type WorldCallerContextConfig,
+  verifyWorldCallerContext,
+  WORLD_CALLER_CONTEXT_HEADER,
+  type WorldCallerContextConfig,
 } from "./world-caller-context.ts";
 
 export interface GraphSocketGrant {
@@ -42,12 +44,19 @@ export class GraphSessionService {
   readonly #config: WorldCallerContextConfig;
 
   constructor(config: WorldCallerContextConfig) {
-    if (!config.issuer?.trim() || !config.audience?.trim() || !(config.secret instanceof Uint8Array) ||
-        config.secret.length < 32) throw new Error("missing graph service identity");
+    if (
+      !config.issuer?.trim() ||
+      !config.audience?.trim() ||
+      !(config.secret instanceof Uint8Array) ||
+      config.secret.length < 32
+    )
+      throw new Error("missing graph service identity");
     this.#config = { ...config, secret: config.secret.slice() };
   }
 
-  get pending(): number { return this.#pending.size; }
+  get pending(): number {
+    return this.#pending.size;
+  }
 
   // Not an HTTP method. This must stay within the trusted native host.
   issue(grant: GraphSocketGrant): string {
@@ -56,8 +65,9 @@ export class GraphSessionService {
     if (this.pending >= maxPending || !grant.current() || grant.signal.aborted) {
       throw new Error("cannot issue graph socket grant");
     }
-    const key = Array.from(crypto.getRandomValues(new Uint8Array(32)),
-      byte => byte.toString(16).padStart(2, "0")).join("");
+    const key = Array.from(crypto.getRandomValues(new Uint8Array(32)), (byte) =>
+      byte.toString(16).padStart(2, "0"),
+    ).join("");
     if (this.#pending.has(key)) throw new Error("duplicate graph socket grant");
     const controller = new AbortController();
     const detach = () => {
@@ -71,23 +81,41 @@ export class GraphSessionService {
     };
     const timer = setTimeout(expire, lifetime);
     this.#pending.set(key, {
-      grant, binding, jurisdiction, controller, expire, detach,
-      expires: Date.now() + lifetime, slots: new Set(["data", "control"]), accepted: 0,
+      grant,
+      binding,
+      jurisdiction,
+      controller,
+      expire,
+      detach,
+      expires: Date.now() + lifetime,
+      slots: new Set(["data", "control"]),
+      accepted: 0,
     });
     grant.signal.addEventListener("abort", expire, { once: true });
     return key;
   }
 
   async fetch(request: Request): Promise<Response> {
-    const channel = request.url === "https://graph-session.internal/ws/graph/data" ? "data" :
-      request.url === "https://graph-session.internal/ws/graph/control" ? "control" : null;
+    const channel =
+      request.url === "https://graph-session.internal/ws/graph/data"
+        ? "data"
+        : request.url === "https://graph-session.internal/ws/graph/control"
+          ? "control"
+          : null;
     const key = request.headers.get("x-id-graph-pair") ?? "";
     const token = request.headers.get(WORLD_CALLER_CONTEXT_HEADER) ?? "";
-    if (!channel || request.method !== "GET" || request.headers.get("upgrade")?.toLowerCase() !== "websocket" ||
-        request.headers.has("cookie") || request.headers.has("authorization") ||
-        !/^[0-9a-f]{64}$/.test(key) || !token || token.length > 4096) return refusal(403);
-    const proof = await verifyWorldCallerContext(token, this.#config, Math.floor(Date.now() / 1000))
-      .catch(() => null);
+    if (
+      !channel ||
+      request.method !== "GET" ||
+      request.headers.get("upgrade")?.toLowerCase() !== "websocket" ||
+      request.headers.has("cookie") ||
+      request.headers.has("authorization") ||
+      !/^[0-9a-f]{64}$/.test(key) ||
+      !token ||
+      token.length > 4096
+    )
+      return refusal(403);
+    const proof = await verifyWorldCallerContext(token, this.#config, Math.floor(Date.now() / 1000)).catch(() => null);
     const pair = this.#pending.get(key);
     if (!proof || !pair || proof.bindingId !== pair.binding || proof.jurisdiction !== pair.jurisdiction) {
       return refusal(403);
@@ -96,8 +124,12 @@ export class GraphSessionService {
     // stream, burn the other half, or race a revoked connection back to life.
     if (!pair.slots.delete(channel)) return refusal(409);
     const { grant, controller } = pair;
-    const active = () => this.#pending.get(key) === pair && Date.now() < pair.expires &&
-      Date.now() < proof.expiresAtSeconds * 1000 && !grant.signal.aborted && grant.current() === true;
+    const active = () =>
+      this.#pending.get(key) === pair &&
+      Date.now() < pair.expires &&
+      Date.now() < proof.expiresAtSeconds * 1000 &&
+      !grant.signal.aborted &&
+      grant.current() === true;
     try {
       if (!active()) {
         pair.expire();

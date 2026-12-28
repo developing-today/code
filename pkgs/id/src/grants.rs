@@ -601,7 +601,10 @@ mod tests {
         assert!(result.is_err(), "empty fingerprint set must be rejected");
         assert_eq!(reg.len(), rows_before, "rejection must not append a row");
         assert_eq!(reg.lookup(&existing_set[0]), Some(&existing));
-        assert!(reg.lookup(&unknown).is_none(), "rejection must not index a row");
+        assert!(
+            reg.lookup(&unknown).is_none(),
+            "rejection must not index a row"
+        );
     }
 
     #[test]

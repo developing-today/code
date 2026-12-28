@@ -49,7 +49,7 @@ Position ids are 1 to 144, in layer, row and column order.
 | ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | stdio, text | `match <id> <id>` removes a free matching pair                                                                                                                  |
 | stdio, text | `select <id>`; selecting a matching free tile removes the pair, the same tile deselects                                                                         |
-| stdio, text | `deselect`, `hint`, `undo`, `shuffle` (only when no free pair matches), `resign`, `next` (after a win or loss), `reset`, `new <seed>`, `help`                     |
+| stdio, text | `deselect`, `hint`, `undo`, `shuffle` (only when no free pair matches), `resign`, `next` (after a win or loss), `reset`, `new <seed>`, `help`                   |
 | web, world  | Primary click selects the topmost tile under the pointer; secondary click deselects. `x` is the half-tile column (0 to 29) and `y` the half-tile row (0 to 15). |
 
 The text view draws the layout from above in half-tile cells: a tile's
@@ -116,6 +116,7 @@ node pkgs/id/apps/mahjong-solitaire/test-web.mjs
 The build scripts emit `program/mahjong-solitaire.wasm`,
 `web/mahjong-solitaire-web.wasm`, and `stdio/mahjong-solitaire-stdio`. All
 game rules live in `game/Game.roc`; the three entrypoints only expose it.
+
 ## Host ABI & Platform Contracts
 
 - **Core entrypoint & purity:** `game/Game.roc` exports `Game.program` and `Game.stdio_program` with `wants = |_model| "{}"` (`game/Game.roc:856`), matching `app.toml` (`purity = "pure"`, `permissions = []`).

@@ -69,7 +69,11 @@ fn profile_limits_and_capabilities_are_monotone() {
 
 #[test]
 fn thin_profile_forbids_rooms_and_global_and_rejects_oversized_room_id() {
-    assert!(InterestScope::Global.validate_for_profile(WireProfile::Thin).is_err());
+    assert!(
+        InterestScope::Global
+            .validate_for_profile(WireProfile::Thin)
+            .is_err()
+    );
     assert!(
         InterestScope::Rooms(vec!["lobby".to_owned()])
             .validate_for_profile(WireProfile::Thin)

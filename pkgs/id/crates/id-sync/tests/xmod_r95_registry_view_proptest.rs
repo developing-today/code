@@ -18,13 +18,13 @@ fn arb_occupancy() -> impl Strategy<Value = Occupancy> {
 
 fn arb_standing_view() -> impl Strategy<Value = StandingView> {
     prop_oneof![
-        (any::<u64>(), any::<u64>(), any::<u64>()).prop_map(
-            |(seq, included_at, registry_seq)| StandingView::Listed {
+        (any::<u64>(), any::<u64>(), any::<u64>()).prop_map(|(seq, included_at, registry_seq)| {
+            StandingView::Listed {
                 seq,
                 included_at,
                 registry_seq,
             }
-        ),
+        }),
         (any::<u64>(), "[a-zA-Z0-9 _.-]{0,32}", any::<u64>()).prop_map(
             |(removed_at, reason, registry_seq)| StandingView::Delisted {
                 removed_at,

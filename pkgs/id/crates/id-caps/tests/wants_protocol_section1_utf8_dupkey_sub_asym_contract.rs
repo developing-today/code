@@ -67,7 +67,10 @@ fn duplicate_keys_in_ignored_fields_nested_arrays_and_utf8_bom_are_rejected() ->
         (r#"{"v":1,"v":1}"#, "v"),
     ];
     for (doc, dup_key) in dup_cases {
-        expect_parse_err_contains(doc, &["wants is not JSON", "duplicate JSON object key", dup_key])?;
+        expect_parse_err_contains(
+            doc,
+            &["wants is not JSON", "duplicate JSON object key", dup_key],
+        )?;
     }
 
     // UTF-8 BOM prefix is rejected as invalid JSON.
@@ -187,7 +190,9 @@ fn utf8_name_byte_bounds_control_char_asymmetry_and_caps_dedup() -> Result<()> {
     let over_sub = serde_json::to_string(&json!({ "subscribe": [over_utf8] }))?;
     expect_parse_err_contains(
         &over_sub,
-        &[&format!("subscription spec must be 1 to {MAX_NAME_BYTES} bytes")],
+        &[&format!(
+            "subscription spec must be 1 to {MAX_NAME_BYTES} bytes"
+        )],
     )?;
 
     let over_id = serde_json::to_string(&json!({
@@ -226,7 +231,11 @@ fn utf8_name_byte_bounds_control_char_asymmetry_and_caps_dedup() -> Result<()> {
             "requests": [{ "id": "clean-id", "cap": ctrl }]
         }))?;
         let parsed = parse_wants(&allowed_cap_and_sub)?;
-        ensure!(parsed.subscribe.contains(&Subscription::Unknown(ctrl.to_owned())));
+        ensure!(
+            parsed
+                .subscribe
+                .contains(&Subscription::Unknown(ctrl.to_owned()))
+        );
         ensure!(parsed.caps().contains(ctrl));
     }
 

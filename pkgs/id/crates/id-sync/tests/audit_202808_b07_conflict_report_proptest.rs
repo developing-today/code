@@ -15,9 +15,7 @@ use id_sync::federation::slices::{
         ConflictStore, IngestError, IngestOutcome, ObjectId, ReportStatus, RetentionPolicy,
         VERSION_DOMAIN, VersionHeader, conflict_key, policy_digest,
     },
-    b32_ingest_gate::{
-        EventId, FreshnessWindow, IngressPath, SignerAuthorization, sign_envelope,
-    },
+    b32_ingest_gate::{EventId, FreshnessWindow, IngressPath, SignerAuthorization, sign_envelope},
 };
 use proptest::prelude::*;
 

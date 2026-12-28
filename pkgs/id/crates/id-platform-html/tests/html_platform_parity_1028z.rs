@@ -54,10 +54,8 @@ fn anonymous_access_fails_closed_by_default_and_enforces_spectator_ceiling() {
     );
     assert_eq!(AnonymousError::NotEnabled.class(), "not_enabled");
 
-    let spectator = AnonymousAccess::spectator([
-        "/native/weather".to_owned(),
-        "/native/status".to_owned(),
-    ]);
+    let spectator =
+        AnonymousAccess::spectator(["/native/weather".to_owned(), "/native/status".to_owned()]);
     assert!(spectator.is_enabled());
     assert_eq!(spectator.route_count(), 2);
     assert!(spectator.allows_read_route("/native/weather"));
