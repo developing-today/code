@@ -1,6 +1,8 @@
 // #32561, #32553. Mount only inside the authenticated top-level host.
 // Both surfaces use one inbox and the same server-authorized actions.
 // No cookies, private keys, inbox rows or contacts are cached locally.
+import { transactionNotifications } from "../player/isolation/notification-policy.mjs";
+import { showTransactionNotifications } from "../player/isolation/notification-view.mjs";
 import { mountPrivateStorage } from "../player/isolation/private-storage.mjs";
 import { caseReview } from "./account-case-review.mjs";
 import { showOutbox } from "./account-notice-outbox.mjs";
@@ -49,6 +51,8 @@ export function mountAccountReview(root, { app, host, signal }) {
   signal.throwIfAborted();
   if (window.top !== window || !["pm", "id"].includes(app)) throw Error("Unknown account surface");
   const { actor, namespace, era } = host.principal();
+  const wallet = host.transactions?.user;
+  const preferences = wallet && transactionNotifications({ user: wallet, store: host.transactions.store, signal });
   const shell = element("div", undefined, "account-review");
   shell.dataset.app = app;
   const bar = element("header"), brand = element("p", app === "pm" ? "PM · Review" : "ID Launchpad", "brand");
@@ -66,7 +70,8 @@ export function mountAccountReview(root, { app, host, signal }) {
   function live() {
     signal.throwIfAborted();
     const active = host.principal();
-    if (!root.contains(shell) || active.actor !== actor || active.era !== era || active.namespace !== namespace) {
+    if (!root.contains(shell) || active.actor !== actor || active.era !== era ||
+        active.namespace !== namespace || host.transactions?.user !== wallet) {
       shell.remove();
       throw Error("Account changed");
     }
@@ -80,7 +85,33 @@ export function mountAccountReview(root, { app, host, signal }) {
     return value;
   }
 
-  const notify = data => call("notifications", { owner: actor, ...data });
+  let moreTransactions, walletOffline;
+  async function notify(data) {
+    const input = { owner: actor, ...data };
+    if (preferences && ["inbox", "resolve", "mark"].includes(data.op)) {
+      const newest = data.op === "inbox" && !data.before;
+      if (newest) moreTransactions = walletOffline = false;
+      try {
+        live();
+        const { enabled, mode } = await preferences.read();
+        live();
+        if (enabled) {
+          input.transactions = { wallet, enabled, mode };
+          if (newest) {
+            const synced = await call("notifications", { owner: actor, op: "sync-transactions", wallet });
+            moreTransactions = synced.more === true;
+          }
+        }
+      } catch {
+        // A wallet outage or an unreadable preference must never block
+        // unrelated inbox items, or silently opt in to transaction notices.
+        live();
+        delete input.transactions;
+        walletOffline = true;
+      }
+    }
+    return call("notifications", input);
+  }
   async function commit(op, operation, data) {
     live();
     const signed = await host.sign({ schema: "id.namespace.control/v1", actor, namespace, era, operation,
@@ -144,6 +175,9 @@ export function mountAccountReview(root, { app, host, signal }) {
       const active = await notify({ op: "resolve", id: item.id });
       if (active.id !== item.id || active.ref !== item.ref || active.kind !== item.kind ||
           active.destination !== item.destination) throw Error("Record unavailable");
+      if (active.destination === "transaction" &&
+          (active.tx_id !== item.tx_id || active.unit !== item.unit || active.outcome !== item.outcome))
+        throw Error("Transaction changed");
       if (active.destination === "takedown-owner") {
         if (active.decision !== item.decision) throw Error("Notice changed");
         await display("owner", active.decision);
@@ -316,6 +350,10 @@ export function mountAccountReview(root, { app, host, signal }) {
     cursor = before;
     list.append(element("h2", priority ? "Retained deliveries" : "Inbox"),
       element("p", rows.filter(row => !row.read).length + " unread on this page"));
+    if (!priority && preferences) {
+      if (walletOffline) list.append(element("p", "Could not refresh transaction notices."));
+      if (moreTransactions) list.append(button("Check next transactions", () => refresh()));
+    }
     if (priority) list.append(element("p", "Marking a receipt read leaves it in the queue. Open the record to review it."));
     // Never turn a read or an expired hold into a delivery. Keep an
     // outstanding notice visible even if its report was already read.
@@ -330,8 +368,12 @@ export function mountAccountReview(root, { app, host, signal }) {
     for (const item of rows) {
       const card = element("article", undefined, item.read ? "seen" : "new");
       const owner = item.destination === "namespace-owner";
-      card.append(element("h3", owner ? ownerTitles[item.reason] : names[item.kind]),
+      const payment = item.destination === "transaction";
+      const titleText = payment ? (item.outcome === "failed" ? "Transaction failed" : "Transaction settled") :
+        owner ? ownerTitles[item.reason] : names[item.kind];
+      card.append(element("h3", titleText),
         element("time", new Date(item.at).toLocaleString()));
+      if (payment) card.append(element("p", item.unit + " · " + item.tx_id.slice(-12)));
       if (owner) {
         card.append(element("p", item.name));
         if (item.kind === "namespace-dispute") card.append(element("p", deadlineLabel(item)));
@@ -342,7 +384,7 @@ export function mountAccountReview(root, { app, host, signal }) {
           "decide-lift": "Temporary lift decision", decide: "Dispute outcome" }[item.reason];
         card.append(element("p", reason + " · " + item.decision.slice(-12)));
       }
-      const title = item.destination === "takedown-owner" ? "Open takedown notice" :
+      const title = payment ? "Open transaction" : item.destination === "takedown-owner" ? "Open takedown notice" :
         owner ? "View namespace notice" : item.destination === "screening" ? "Screen filing" :
         item.destination === "priority" ? "Open priority review" :
         item.destination === "activity" ? "Open activity" : "Review report";
@@ -617,9 +659,10 @@ export function mountAccountReview(root, { app, host, signal }) {
   }
 
   const heading = element("h1", "Notifications");
-  let storage;
+  let settingsPanel;
   const views = new Map([
     ["inbox", "Notifications"], ["owner", "Owner notices"],
+    ...(preferences ? [["transactions", "Transaction settings"]] : []),
     ...(host.storage === true ? [["storage", "Storage"]] : []),
     ...(host.administration === true ? [
       ...(host.peerNotices === true ? [["peers", "Peer notices"]] : []),
@@ -629,8 +672,8 @@ export function mountAccountReview(root, { app, host, signal }) {
   const navigation = new Map();
   let view = "inbox";
   async function display(name, decision = null) {
-    storage?.close();
-    storage = undefined;
+    settingsPanel?.close();
+    settingsPanel = undefined;
     view = name;
     heading.textContent = views.get(name);
     for (const [key, control] of navigation) control.hidden = name === key;
@@ -638,19 +681,23 @@ export function mountAccountReview(root, { app, host, signal }) {
     list.setAttribute("aria-label", admin ? "Catalog" : views.get(name));
     detail.setAttribute("aria-label", admin ? "Version selection" : "Review");
     if (followControls) followControls.hidden = name !== "inbox";
-    if (name === "storage") {
+    if (name === "transactions") {
+      list.replaceChildren();
+      detail.replaceChildren();
+      settingsPanel = showTransactionNotifications(list, { ...host.transactions, user: wallet, signal });
+    } else if (name === "storage") {
       list.replaceChildren();
       detail.replaceChildren();
       if (host.storage !== true || !actor) throw Error("Storage unavailable");
       // The service, never the host navigation flags, chooses the role.
-      storage = mountPrivateStorage(list, {
+      settingsPanel = mountPrivateStorage(list, {
         signal, expectedActor: actor,
         current() {
           live();
           return view === "storage" && host.storage === true;
         },
       });
-      await storage.ready;
+      await settingsPanel.ready;
     } else if (admin) await administration();
     else if (name === "inbox" || name === "priority") await refresh();
     else if (name === "peers") await showPeerNotices();

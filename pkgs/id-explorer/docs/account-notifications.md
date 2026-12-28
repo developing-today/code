@@ -132,3 +132,34 @@ Run `node --experimental-transform-types --test test/circle-activity.test.mjs te
 and the Chromium command above in Fleet. The integration uses isolated
 accounts and actual SQLite Circles operations. It adds no public
 binding, live delivery or mail transport.
+
+## Transaction delivery
+
+The optional private host sets `trust.transactions` to the registered
+`ledger`, its pinned `authority`, `walletFor(actor)`, a synchronous
+`canRead(actor, wallet, unit, tx_id)` check and optionally
+`facts(actor, unit, tx_id)` for settlement-time multi-stage and
+offline-party facts. Never infer presence from a missing signature.
+
+An authenticated `sync-transactions` with `owner` and `wallet` reads
+one page of the wallet's actual statement and verifies the authority
+signature on each result. It returns `more` for catch-up. Failed
+payments are eligible only for the authenticated submitter present
+in the ledger statement. A retried page produces no duplicates. The
+private index stores no amounts, raw failure reasons, counterparties,
+provider records, approval credentials, signatures or private terms.
+
+Pass `transactions: { wallet, enabled, mode }` on inbox, resolve and
+mark commands to include matching transaction notices. This selection
+can only filter items. On every read the catalog checks the original
+recipient, active root wallet, private clearance and current per-item
+access. A selection never gives access to another wallet's notices.
+
+To enable presentation in ID and PM, supply `host.transactions` with
+the authenticated wallet as `user`, optional display label and optional
+preference store described in [transaction notifications](transaction-notifications.md).
+The host's `open` receives only the authorized reference, transaction
+ID, unit and outcome alongside ordinary notice metadata. Recheck
+access on that destination independently. The host owns cancellation
+on logout or a wallet change. Delivery runs on inbox refresh. Nothing
+pushes externally, edits payments or removes unsigned receipts.

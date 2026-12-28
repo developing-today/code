@@ -25,8 +25,11 @@ exposes `transactionNotifications({ user, signal, store })`. Use its
 `read()` snapshot with `save(snapshot, { enabled, mode })`. The pure
 `matchesTransaction(snapshot, { failed, multiStage, offlineParty })`
 predicate consumes trusted flags. Unknown presence does not imply offline.
-The harness does not inspect payments, sign anything or deliver notices.
-Delivery and classification checks belong to #32561.
+The [shared account inbox](account-notifications.md) reads this policy
+on refresh. Its private catalog verifies the statement and enforces
+recipient and classification checks before filtering. A disabled or
+unreadable policy hides wallet notices without suppressing other inbox
+items. The separate receipt queue remains available.
 
 ## Persistence and withdrawal
 
