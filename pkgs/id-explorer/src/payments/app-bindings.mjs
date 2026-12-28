@@ -193,17 +193,21 @@ export class AppBindings {
     const { record, signature } = snapshot(input);
     const { app, action } = record;
     const prior = this.head(app);
-    if (prior?.signature === signature && JSON.stringify(record) === JSON.stringify(prior.record)) return prior;
+    if (prior?.signature === signature && JSON.stringify(record) === JSON.stringify(prior.record)) {
+      requireLedger(authorized() === true, "binding-authorization-changed");
+      return prior;
+    }
     const status = transition(prior, record);
     const source = registration(action) ? record : prior;
     const binding = Object.fromEntries(bindingFields.map(key => [key, source[key]]));
     const issuer = operatorActions.includes(action) ? this.#operator : binding.publisher;
     requireLedger(await verifies(issuer, signature, "app-binding", record), "bad-binding-signature");
+    // The publication guard reads namespace history in its own transaction.
+    // Check it after signature verification with no await before the write.
+    requireLedger(authorized() === true, "binding-authorization-changed");
     let inserted = false;
     const accepted = this.#storage.transactionSync(() => {
-      // Recheck any authenticated caller after asynchronous verification.
       // Another commit or a namespace transfer can land during verification.
-      requireLedger(authorized() === true, "binding-authorization-changed");
       const current = this.head(app);
       if (current?.signature === signature && JSON.stringify(record) === JSON.stringify(current.record)) return current;
       requireLedger(current?.id === prior?.id, "stale-binding");

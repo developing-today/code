@@ -167,3 +167,27 @@ test("#32555 external possession, rotation and withdrawal retain signed historic
   assert.equal(f.custody.log(f.id).length, 0);
   assert.equal(f.db.sql.exec("SELECT * FROM app_wrapped_keys").toArray().length, 0);
 });
+
+test("#32555 a different eligible viewer receives an independent, policy-limited identity", async t => {
+  const f = await setup(t), actor = "u-" + "3".repeat(64);
+  const viewer = await f.sessionFor(actor);
+  const archive = { ...f.archive };
+  for (const method of ["admission", "buildEvidence", "status"]) {
+    archive[method] = (reader, ...args) => reader === actor ? f.archive[method](owner, ...args) : null;
+  }
+  const policy = { ...f.policy, eligible: id => id === actor,
+    evidenceAllowed: id => id === actor,
+    sourceAllowed: (id, resource) => id === actor && f.host.sourceAllowed(resource) };
+  const readers = { storage: f.db, home: f.host.home, authority: f.host.authority,
+    pins: f.host.pins, archive, policy };
+  const app = await f.publish({ readers });
+  const context = { ...f, runtime: { ...f.runtime, reader: actor } };
+  const { service } = await openApp(t, context, app, viewer.request);
+  await assert.rejects(service.act("ops", f.resource));
+  f.actions.allow = action => action.reader === actor && action.purpose === "ops";
+  const id = await service.act("ops", f.resource);
+  assert.equal(f.records.get(id).action.reader, actor);
+  await assert.rejects(service.act("secrets", f.resource));
+  await assert.rejects(f.publish({ request: viewer.request }));
+  assert.equal(f.records.size, 1);
+});
