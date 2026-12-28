@@ -1,0 +1,112 @@
+{
+  "schema": "id.vm-benchmark-baseline/v1",
+  "capturedAt": "2026-12-28T04:18:48.878Z",
+  "nodeVersion": "v22.23.5",
+  "systemId": "makecode-arcade",
+  "executionTier": "browser-js-interpreter",
+  "backend": "js",
+  "fixture": "sprite_dash.mkcd",
+  "fixtureSha256": "dcf65928715da3eaaba1762b31d24fcd8442dd39850526b7e466ea8f04366a14",
+  "golden": {
+    "framesRun": 10,
+    "frameWidth": 160,
+    "frameHeight": 120,
+    "frameFormat": "rgba8888",
+    "rgbaSha256": "6495abb03f8fbcfdb612c2cb5520bb03161bab6df348930d0f33e79e94807332",
+    "diagnosticsKeys": [
+      "abiMs",
+      "audioEvents",
+      "audioUnderruns",
+      "budgetMisses",
+      "budgetMs",
+      "cycles",
+      "executionTier",
+      "frameCount",
+      "frameDirty",
+      "frameMs",
+      "fuelUsed",
+      "guestHash",
+      "guestMs",
+      "halted",
+      "instructionStep",
+      "lastErrorCode",
+      "loadMs",
+      "loaded",
+      "memBytes",
+      "paused",
+      "pc",
+      "profileId",
+      "renderMs",
+      "runtimeId",
+      "stepMode",
+      "systemId",
+      "timers"
+    ],
+    "diagnosticsSubset": {
+      "loaded": true,
+      "paused": false,
+      "halted": false,
+      "frameCount": 10,
+      "cycles": 10,
+      "pc": 0,
+      "stepMode": "frame",
+      "instructionStep": false,
+      "memBytes": 19344,
+      "lastErrorCode": null,
+      "fuelUsed": 1248
+    },
+    "debugStateShape": {
+      "pc": 0,
+      "halted": false,
+      "flags": {
+        "started": true,
+        "halted": false,
+        "paused": false
+      },
+      "registersKeys": [
+        "bgColor",
+        "buttons",
+        "entityCount",
+        "fuelUsed",
+        "rng",
+        "score",
+        "varCount"
+      ],
+      "registers": {
+        "score": 10,
+        "bgColor": 8,
+        "buttons": 4,
+        "entityCount": 2,
+        "varCount": 1,
+        "rng": 2091591263,
+        "fuelUsed": 1248
+      },
+      "memorySize": 19200,
+      "vramSize": 19200,
+      "memoryRegions": [
+        "framebuffer"
+      ]
+    },
+    "audioEvents": [
+      {
+        "frame": 2,
+        "freq": 523,
+        "durationMs": 80
+      }
+    ]
+  },
+  "timing": {
+    "workload": "sprite_dash.mkcd (20 warmup + 200 measured frames)",
+    "warmupRuns": 20,
+    "measuredRuns": 200,
+    "loadMs": 3.377312,
+    "samples": 200,
+    "meanMs": 0.047831,
+    "medianMs": 0.043696,
+    "p95Ms": 0.079737,
+    "minMs": 0.036705,
+    "maxMs": 0.125972,
+    "throughputOpsPerSec": 20906.79,
+    "throughputUnit": "frames/sec"
+  }
+}

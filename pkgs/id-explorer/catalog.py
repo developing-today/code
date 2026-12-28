@@ -1,6 +1,7 @@
-"""Usage: catalog.py --write | --check. Derive the catalog from packaged ID manifests."""
+"""Usage: catalog.py --write | --check | --provenance-json [--dt-repo-url URL]. Derive the catalog from packaged ID manifests."""
 
 import argparse
+import hashlib
 import importlib.util
 import json
 import os
@@ -11,7 +12,16 @@ import tomllib
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
-REPO_BASE_URL = "https://github.com/developing-today/code"
+REPO_ORG = "developing-today"
+REPO_NAME = "code"
+REPO_FULL_NAME = f"{REPO_ORG}/{REPO_NAME}"
+REPO_BASE_URL = f"https://github.com/{REPO_FULL_NAME}"
+DEFAULT_DT_REPO_PROVIDER = "cloudflare-r2"
+REPO_LICENSE_FILES = (
+    ("LICENSE-MIT", "MIT"),
+    ("LICENSE-APACHE-2.0", "Apache-2.0"),
+    ("NOTICE", "MIT"),
+)
 REPO_DEFAULT_LICENSE = "MIT OR Apache-2.0"
 REPO_DEFAULT_LICENSE_SOURCE = "repo-default"
 REPO_DEFAULT_AUTHOR = "developing.today LLC & contributors"
@@ -525,16 +535,171 @@ def run_support(id_root: Path) -> dict:
     }
 
 
+_REPO_SLUG_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+
+
+def _validate_repo_slug(value: str, label: str) -> str:
+    cleaned = value.strip() if isinstance(value, str) else ""
+    if not cleaned or not _REPO_SLUG_RE.fullmatch(cleaned) or cleaned in (".", ".."):
+        raise ValueError(f"Invalid {label} slug: {value!r}")
+    return cleaned
+
+
+def _validate_dt_repo_url(raw_url: str) -> dict:
+    if "\\" in raw_url:
+        raise ValueError(f"dt_repo_url must not contain backslashes: {raw_url!r}")
+    cleaned = raw_url.strip()
+    if not cleaned or _FORBIDDEN_URL_CHARS_RE.search(cleaned):
+        raise ValueError(f"Invalid dt_repo_url: {raw_url!r}")
+    parts = urlsplit(cleaned)
+    if parts.scheme != "https" or not parts.hostname or parts.username or parts.password:
+        raise ValueError(f"dt_repo_url must be a clean https:// URL without credentials: {raw_url!r}")
+    for seg in parts.path.split("/"):
+        dec1 = unquote(seg)
+        dec2 = unquote(dec1)
+        for candidate in (seg, dec1, dec2):
+            if (
+                candidate in (".", "..")
+                or "/" in candidate
+                or "\\" in candidate
+                or any(ord(c) < 0x20 or ord(c) == 0x7F for c in candidate)
+            ):
+                raise ValueError(
+                    f"dt_repo_url must not contain dot-segment or encoded-separator path traversal: {raw_url!r}"
+                )
+    normalized = cleaned.rstrip("/")
+    segments = [seg for seg in parts.path.split("/") if seg]
+    org = _validate_repo_slug(segments[0] if len(segments) >= 2 else REPO_ORG, "dt_repo.org")
+    raw_repo = (
+        segments[1][:-4]
+        if len(segments) >= 2 and segments[1].endswith(".git")
+        else (segments[1] if len(segments) >= 2 else REPO_NAME)
+    )
+    repo = _validate_repo_slug(raw_repo, "dt_repo.repo")
+    return {
+        "schema": "id.dt-repo/v1",
+        "url": normalized,
+        "org": org,
+        "repo": repo,
+        "host": parts.hostname.lower(),
+        "provider": DEFAULT_DT_REPO_PROVIDER,
+    }
+
+
+def build_catalog_provenance(
+    dt_repo_url: str | None = None,
+    *,
+    repo_root: Path | None = None,
+    source_commit: str | None = None,
+) -> dict:
+    """Build stdlib-only repo-level license and Repo/GitHubRepo/DtRepo/GitCommit provenance."""
+    resolved_root = repo_root if repo_root is not None else Path(__file__).resolve().parent.parent.parent
+    commit = source_commit if source_commit is not None else resolve_source_commit(resolved_root)
+    if not isinstance(commit, str) or not SHA40_RE.fullmatch(commit):
+        raise ValueError(f"source_commit must be a 40-char lowercase hex SHA, got {commit!r}")
+
+    license_files = []
+    spdx_ids = []
+    for rel_path, spdx_id in REPO_LICENSE_FILES:
+        file_path = resolved_root / rel_path
+        if not file_path.is_file():
+            continue
+        raw = file_path.read_bytes()
+        license_files.append(
+            {
+                "schema": "id.license-file/v1",
+                "path": rel_path,
+                "spdxId": spdx_id,
+                "size": len(raw),
+                "sha256": hashlib.sha256(raw).hexdigest(),
+            }
+        )
+        if spdx_id not in spdx_ids:
+            spdx_ids.append(spdx_id)
+
+    effective_dt_url = dt_repo_url if dt_repo_url is not None else _clean_opt_str(os.environ.get("DT_REPO_URL"))
+    dt_repo = _validate_dt_repo_url(effective_dt_url) if effective_dt_url else None
+
+    links = [
+        {"from": "repo", "relation": "github-repo", "to": "githubRepo"},
+        {"from": "gitCommit", "relation": "in-repo", "to": "githubRepo"},
+        {"from": "gitCommit", "relation": "commit-of", "to": "repo"},
+    ]
+    if dt_repo is not None:
+        links.append({"from": "repo", "relation": "dt-repo", "to": "dtRepo"})
+        links.append({"from": "gitCommit", "relation": "in-dt-repo", "to": "dtRepo"})
+    for lf in license_files:
+        links.append(
+            {
+                "from": f"licenseFile:{lf['sha256']}",
+                "relation": "spdx-license",
+                "to": f"spdx:{lf['spdxId']}",
+                "note": lf["path"],
+            }
+        )
+
+    provenance = {
+        "schema": "id.catalog-provenance/v1",
+        "spdxExpression": REPO_DEFAULT_LICENSE,
+        "spdxIds": spdx_ids,
+        "licenseFiles": license_files,
+        "repo": {
+            "schema": "id.repo/v1",
+            "fullName": REPO_FULL_NAME,
+            "org": REPO_ORG,
+            "name": REPO_NAME,
+        },
+        "githubRepo": {
+            "schema": "id.github-repo/v1",
+            "url": REPO_BASE_URL,
+            "org": REPO_ORG,
+            "repo": REPO_NAME,
+            "host": "github.com",
+        },
+        "gitCommit": {
+            "schema": "id.git-commit/v1",
+            "sha": commit,
+            "url": f"{REPO_BASE_URL}/commit/{commit}",
+            "repoFullName": REPO_FULL_NAME,
+        },
+        "links": links,
+    }
+    if dt_repo is not None:
+        provenance["dtRepo"] = dt_repo
+    return provenance
+
+
 def main(argv: list[str] | None = None) -> int:
     root = Path(__file__).resolve().parent
     parser = argparse.ArgumentParser(allow_abbrev=False)
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--write", action="store_true")
     mode.add_argument("--check", action="store_true")
+    mode.add_argument("--provenance-json", action="store_true")
+    parser.add_argument("--dt-repo-url", default=None)
     args = parser.parse_args(argv)
+
+    if args.dt_repo_url is not None:
+        if not args.provenance_json:
+            parser.error("--dt-repo-url is only valid with --provenance-json")
+        if not args.dt_repo_url.strip():
+            parser.error("--dt-repo-url requires a non-empty https:// URL")
+        try:
+            _validate_dt_repo_url(args.dt_repo_url)
+        except ValueError as exc:
+            parser.error(str(exc))
 
     repo_root = root.parent.parent
     source_commit = resolve_source_commit(repo_root)
+
+    if args.provenance_json:
+        prov = build_catalog_provenance(
+            dt_repo_url=args.dt_repo_url,
+            repo_root=repo_root,
+            source_commit=source_commit,
+        )
+        print(json.dumps(prov, ensure_ascii=False, indent=2))
+        return 0
     rows = []
     skipped = []
     manifests = list((root.parent / "id/apps").glob("*/app.toml"))

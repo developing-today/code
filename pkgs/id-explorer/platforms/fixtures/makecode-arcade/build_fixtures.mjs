@@ -238,4 +238,34 @@ for (const fx of fixtures) {
 }
 
 fs.writeFileSync(path.join(here, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
-process.stdout.write(`Wrote ${fixtures.length} Arcade Block Simulator fixtures and manifest.json\n`);
+
+// ---------- Negative .wasm Fixtures (not listed in manifest.json; manifest stays length 7) ----------
+// 1. bad-import.wasm: imports env.forbidden () -> ()
+const badImportWasm = new Uint8Array([
+  0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+  0x01, 0x04, 0x01, 0x60, 0x00, 0x00,
+  0x02, 0x11, 0x01,
+  0x03, 0x65, 0x6e, 0x76,
+  0x09, 0x66, 0x6f, 0x72, 0x62, 0x69, 0x64, 0x64, 0x65, 0x6e,
+  0x00, 0x00,
+]);
+fs.writeFileSync(path.join(here, "bad-import.wasm"), badImportWasm);
+
+// 2. oversized-mem.wasm: declares min=257, max=257 pages (> 4 MiB = 64 pages)
+const oversizedMemWasm = new Uint8Array([
+  0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+  0x05, 0x06, 0x01, 0x01, 0x81, 0x02, 0x81, 0x02,
+]);
+fs.writeFileSync(path.join(here, "oversized-mem.wasm"), oversizedMemWasm);
+
+// 3. start-section.wasm: contains forbidden start section (id 8)
+const startSectionWasm = new Uint8Array([
+  0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+  0x01, 0x04, 0x01, 0x60, 0x00, 0x00,
+  0x03, 0x02, 0x01, 0x00,
+  0x08, 0x01, 0x00,
+  0x0a, 0x04, 0x01, 0x02, 0x00, 0x0b,
+]);
+fs.writeFileSync(path.join(here, "start-section.wasm"), startSectionWasm);
+
+process.stdout.write(`Wrote ${fixtures.length} Arcade Block Simulator fixtures, 3 negative WASM fixtures, and manifest.json\n`);

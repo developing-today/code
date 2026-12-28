@@ -2406,3 +2406,177 @@ header button,
     outline: 3px solid Highlight;
   }
 }
+
+/* Website Admin UI: Cabinet Location Editor, History Viewer, Arcade Room 24 Slots & Warehouse Controls */
+.curation {
+  flex-wrap: wrap;
+  align-items: stretch;
+}
+.curation-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  flex-basis: 100%;
+}
+.admin-cabinet-editor,
+.admin-cabinet-history {
+  flex-basis: 100%;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--id-panel, #101a29);
+  padding: 10px 12px;
+}
+.admin-cabinet-editor > summary,
+.admin-cabinet-history > summary {
+  font-size: 0.9375rem;
+}
+.cabinet-placement-summary {
+  margin: 10px 0;
+}
+.cabinet-summary-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.cabinet-accent-swatch {
+  display: inline-block;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  flex-shrink: 0;
+}
+.cabinet-meta-chip {
+  font-size: 0.8125rem;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--id-raised, #1b2739);
+  color: var(--ink);
+}
+.admin-field-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 8px;
+  margin: 8px 0;
+}
+.admin-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.875rem;
+  color: var(--muted);
+}
+.admin-field input,
+.admin-field select {
+  width: 100%;
+  color: var(--ink);
+}
+.admin-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 10px 0 4px;
+}
+.admin-status {
+  font-size: 0.875rem;
+  color: var(--muted);
+  margin: 6px 0 0;
+}
+.cabinet-history-list {
+  list-style: none;
+  padding: 0;
+  margin: 10px 0 0;
+  display: grid;
+  gap: 8px;
+  max-height: 280px;
+  overflow-y: auto;
+}
+.cabinet-history-item {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  background: var(--id-raised, #101827);
+  display: grid;
+  gap: 4px;
+}
+.cabinet-history-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.875rem;
+}
+.cabinet-history-reason {
+  font-size: 0.8125rem;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--accent);
+  color: var(--accent);
+}
+.cabinet-history-actor,
+.cabinet-history-time,
+.cabinet-history-telemetry {
+  font-size: 0.8125rem;
+  color: var(--muted);
+}
+.cabinet-history-line {
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+}
+.admin-modal-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+.admin-tab-btn[aria-selected="true"] {
+  background: var(--id-raised, #173431);
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.admin-tab-btn:focus-visible,
+.arcade-slot-btn:focus-visible {
+  outline: 3px solid var(--id-warm, #ffd58a);
+  outline-offset: 2px;
+}
+.arcade-slots-list {
+  list-style: none;
+  padding: 0;
+  margin: 12px 0 0;
+  display: grid;
+  gap: 6px;
+  max-height: 50dvh;
+  overflow-y: auto;
+}
+.arcade-slot-row {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr) auto auto auto;
+  align-items: center;
+  gap: 6px;
+}
+.arcade-slot-label {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.arcade-slot-btn {
+  padding: 8px 10px;
+  min-height: 40px;
+  font-size: 0.875rem;
+}
+.admin-sim-row {
+  margin-top: 12px;
+}
+@media (hover: hover) {
+  .admin-tab-btn:hover:not(:disabled),
+  .arcade-slot-btn:hover:not(:disabled) {
+    border-color: var(--accent);
+  }
+}
+

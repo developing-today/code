@@ -3,6 +3,15 @@
 import { refreshPageIndex, selectPage } from "./catalog-pages.mjs";
 import { PublicationAllowances } from "./publication-allowances.mjs";
 import { DEFAULT_ALIASES } from "./default-aliases.mjs";
+import {
+  computeClusterOverlay,
+  createPlacementState,
+  moveCabinetManual,
+  placeNextCabinet,
+  rerollAllCabinets,
+  shuffleWarehouse,
+  syncCabinetRegistration,
+} from "../super/warehouse-placement.mjs";
 
 const PERSONAL = /^u-[a-f0-9]{64}$/;
 const GROUP = /^g-[a-z0-9][a-z0-9-]{0,62}$/;
@@ -208,6 +217,51 @@ export class Catalog {
       id TEXT PRIMARY KEY,
       replays INTEGER NOT NULL DEFAULT 0,
       refreshed INTEGER NOT NULL DEFAULT 0)`);
+    // Persistent Super Warehouse cabinet placements (first location preserved across updates/hides).
+    this.rows(`CREATE TABLE IF NOT EXISTS cabinet_placements (
+      id TEXT PRIMARY KEY,
+      title TEXT NOT NULL DEFAULT '',
+      slot_x INTEGER NOT NULL,
+      slot_y INTEGER NOT NULL,
+      slot_index INTEGER NOT NULL,
+      world_x REAL NOT NULL,
+      world_y REAL NOT NULL,
+      slot_dx REAL NOT NULL DEFAULT 0,
+      slot_dy REAL NOT NULL DEFAULT 0,
+      family_accent TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      vm_family TEXT,
+      origin TEXT NOT NULL,
+      is_vm_host INTEGER NOT NULL DEFAULT 0,
+      placed_at TEXT NOT NULL,
+      seed TEXT NOT NULL,
+      telemetry TEXT,
+      updated_at TEXT NOT NULL,
+      UNIQUE(slot_x, slot_y, slot_index))`);
+    this.rows("CREATE INDEX IF NOT EXISTS cabinet_placements_station ON cabinet_placements(slot_x, slot_y)");
+    // Append-only forever cabinet location history (NEVER DELETE or UPDATE rows).
+    this.rows(`CREATE TABLE IF NOT EXISTS cabinet_location_history (
+      entry_id INTEGER PRIMARY KEY AUTOINCREMENT,
+      id TEXT NOT NULL,
+      seq INTEGER NOT NULL,
+      timestamp TEXT NOT NULL,
+      actor TEXT NOT NULL,
+      reason TEXT NOT NULL,
+      prev_slot TEXT,
+      next_slot TEXT NOT NULL,
+      prev_world_pos TEXT,
+      next_world_pos TEXT NOT NULL,
+      prev_slot_offset TEXT,
+      next_slot_offset TEXT NOT NULL,
+      telemetry TEXT,
+      UNIQUE(id, seq))`);
+    this.rows("CREATE INDEX IF NOT EXISTS cabinet_history_lookup ON cabinet_location_history(id, seq DESC)");
+    // Custom 24-slot Arcade room cabinet arrangement (slot 0..23).
+    this.rows(`CREATE TABLE IF NOT EXISTS arcade_layout (
+      slot INTEGER PRIMARY KEY CHECK(slot >= 0 AND slot < 24),
+      id TEXT NOT NULL,
+      updated_at INTEGER NOT NULL,
+      updated_by TEXT NOT NULL)`);
   }
 
   #account(actor) {
@@ -270,6 +324,10 @@ export class Catalog {
       if (!live.has(id)) live.set(id, {});
       live.get(id)[shard] = n;
     }
+    const placements = new Map();
+    for (const row of this.rows(`SELECT * FROM cabinet_placements${subset}`, ...args)) {
+      placements.set(row.id, this.#placementFromRow(row));
+    }
     const seeds = ids ? ids.map(id => this.seeds.get(id)).filter(Boolean) : this.seeds.values();
     const listings = [...seeds, ...releases].map(listing => {
       const { id } = listing;
@@ -288,6 +346,7 @@ export class Catalog {
         replays: replays.get(id) ?? 0,
         active: Object.values(activeByShard).reduce((sum, n) => sum + n, 0),
         activeByShard, peak: stats?.peak ?? 0, shardPeak: stats?.shardPeak ?? 0,
+        cabinetPlacement: placements.get(id) ?? null,
       };
     });
     const available = new Set(listings.map(row => row.id));
@@ -332,7 +391,15 @@ export class Catalog {
   read(actor, now = Date.now()) {
     const account = this.#account(actor);
     const view = this.#projection(account.actor.admin, now);
-    return { ...account, aliases:view.aliases, listings:view.listings, ...this.#preferences(actor, view) };
+    const arcadeSlots = this.getArcadeLayout().slots;
+    return {
+      ...account,
+      aliases: view.aliases,
+      listings: view.listings,
+      arcadeSlots,
+      arcadeLineup: arcadeSlots,
+      ...this.#preferences(actor, view),
+    };
   }
 
   // Only the HTTP read path reuses serialized public fields. Build and consume
@@ -344,7 +411,13 @@ export class Catalog {
     let view = shared.get(this.#sql);
     if (view?.catalog !== this || now < view.since || now >= view.expires) {
       const { aliases, listings, ...index } = this.#projection(false, now);
-      view = { ...index, catalog:this, since:now, fields:JSON.stringify({ aliases, listings }).slice(1, -1) };
+      const arcadeSlots = this.getArcadeLayout().slots;
+      view = {
+        ...index,
+        catalog: this,
+        since: now,
+        fields: JSON.stringify({ aliases, listings, arcadeSlots, arcadeLineup: arcadeSlots }).slice(1, -1),
+      };
       shared.set(this.#sql, view);
     }
     const tail = { ...this.#preferences(actor, view), maxPackageBytes };
@@ -503,7 +576,7 @@ export class Catalog {
     // Only bundled apps may reference a same-origin asset.
     const data = { ...listing, name };
     for (const key of ["id", "asset", "featured", "downloads", "users", "opens", "playHours", "replays",
-      "active", "activeByShard", "peak", "shardPeak", "sha256", "filename", "bytes"]) delete data[key];
+      "active", "activeByShard", "peak", "shardPeak", "sha256", "filename", "bytes", "cabinetPlacement"]) delete data[key];
     const manifest = JSON.stringify(data);
     const size = new TextEncoder().encode(manifest).length;
     requireValue(size <= 65536, "Manifest exceeds 64 KiB.", 413);
@@ -538,7 +611,23 @@ export class Catalog {
     }
     refreshPageIndex(this, id, visiblePackage);
     if (existing?.sha256 !== sha256) this.#publicationChanged(id);
-    return { id };
+    const existingPlacement = this.one("SELECT * FROM cabinet_placements WHERE id = ?", id);
+    let placement;
+    if (existingPlacement) {
+      placement = this.#placementFromRow(existingPlacement);
+    } else {
+      const state = this.#loadPlacementState();
+      const descriptor = this.#cabinetDescriptor({ ...data, id, namespace, name });
+      const placed = placeNextCabinet(state, descriptor, {
+        reason: "auto",
+        actor: actor.id,
+        timestamp: new Date(now).toISOString(),
+      });
+      this.#insertPlacement(placed.placement, placed.placement.placedAt);
+      this.#insertHistoryEntry(placed.historyEntry);
+      placement = placed.placement;
+    }
+    return { id, placement };
   }
 
   #checkPackage(sha256) {
@@ -792,9 +881,17 @@ export class Catalog {
       return {id, saved:true, version, digest};
     }
     if (op === "publish") return this.publish(actor, command, undefined, now);
-    if (["grant", "revoke", "feature", "alias", "hide"].includes(op)) {
+    if ([
+      "grant", "revoke", "feature", "alias", "hide",
+      "cabinet_move", "cabinet_sync", "cabinet_shuffle", "warehouse_shuffle", "cabinet_reroll", "arcade_layout",
+    ].includes(op)) {
       requireValue(actor.admin === true, "Administrator required.", 403);
     }
+    if (op === "cabinet_move") return this.moveCabinet(actor, command, now);
+    if (op === "cabinet_sync") return this.syncCabinet(actor, command, now);
+    if (op === "cabinet_shuffle" || op === "warehouse_shuffle") return this.shuffleCabinets(actor, command, now);
+    if (op === "cabinet_reroll") return this.rerollCabinets(actor, command, now);
+    if (op === "arcade_layout") return this.setArcadeLayout(actor, command, now);
     if (op === "grant" || op === "revoke") {
       requireValue(typeof namespace === "string" && GROUP.test(namespace) && personal(member),
         "Use a g- group name and a valid personal ID.");
@@ -992,5 +1089,399 @@ export class Catalog {
     this.rows(`INSERT INTO counters(id, downloads) VALUES (?, 1)
       ON CONFLICT(id) DO UPDATE SET downloads = downloads + 1`, id);
     return file;
+  }
+
+  #placementFromRow(row) {
+    if (!row) return null;
+    return {
+      id: row.id,
+      title: row.title,
+      slot: { x: row.slot_x, y: row.slot_y, slotIndex: row.slot_index },
+      worldPos: { x: row.world_x, y: row.world_y },
+      slotOffset: { dx: row.slot_dx, dy: row.slot_dy },
+      familyAccent: row.family_accent,
+      kind: row.kind,
+      vmFamily: row.vm_family ?? null,
+      origin: row.origin,
+      isVmHost: Boolean(row.is_vm_host),
+      placedAt: row.placed_at,
+      seed: row.seed,
+      telemetry: row.telemetry ? JSON.parse(row.telemetry) : null,
+    };
+  }
+
+  #historyFromRow(row) {
+    return {
+      id: row.id,
+      seq: row.seq,
+      timestamp: row.timestamp,
+      actor: row.actor,
+      reason: row.reason,
+      prevSlot: row.prev_slot ? JSON.parse(row.prev_slot) : null,
+      nextSlot: JSON.parse(row.next_slot),
+      prevWorldPos: row.prev_world_pos ? JSON.parse(row.prev_world_pos) : null,
+      nextWorldPos: JSON.parse(row.next_world_pos),
+      prevSlotOffset: row.prev_slot_offset ? JSON.parse(row.prev_slot_offset) : null,
+      nextSlotOffset: JSON.parse(row.next_slot_offset),
+      telemetry: row.telemetry ? JSON.parse(row.telemetry) : null,
+    };
+  }
+
+  #insertPlacement(p, updatedAt = p.placedAt) {
+    this.rows(
+      `INSERT INTO cabinet_placements(
+        id, title, slot_x, slot_y, slot_index, world_x, world_y, slot_dx, slot_dy,
+        family_accent, kind, vm_family, origin, is_vm_host, placed_at, seed, telemetry, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      p.id,
+      p.title ?? "",
+      p.slot.x,
+      p.slot.y,
+      p.slot.slotIndex,
+      p.worldPos.x,
+      p.worldPos.y,
+      p.slotOffset?.dx ?? 0,
+      p.slotOffset?.dy ?? 0,
+      p.familyAccent,
+      p.kind,
+      p.vmFamily ?? null,
+      p.origin,
+      p.isVmHost ? 1 : 0,
+      p.placedAt,
+      p.seed,
+      p.telemetry ? JSON.stringify(p.telemetry) : null,
+      updatedAt,
+    );
+  }
+
+  #insertHistoryEntry(e) {
+    this.rows(
+      `INSERT INTO cabinet_location_history(
+        id, seq, timestamp, actor, reason,
+        prev_slot, next_slot, prev_world_pos, next_world_pos,
+        prev_slot_offset, next_slot_offset, telemetry
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      e.id,
+      e.seq,
+      e.timestamp,
+      e.actor,
+      e.reason,
+      e.prevSlot ? JSON.stringify(e.prevSlot) : null,
+      JSON.stringify(e.nextSlot),
+      e.prevWorldPos ? JSON.stringify(e.prevWorldPos) : null,
+      JSON.stringify(e.nextWorldPos),
+      e.prevSlotOffset ? JSON.stringify(e.prevSlotOffset) : null,
+      JSON.stringify(e.nextSlotOffset),
+      e.telemetry ? JSON.stringify(e.telemetry) : null,
+    );
+  }
+
+  #cabinetDescriptor(listing) {
+    const origin = listing.namespace === "id" ? "repo" : "web";
+    const isVmHost = listing.kind === "cartridge-machine";
+    let kind;
+    if (isVmHost) {
+      kind = typeof listing.programKind === "string" && listing.programKind.startsWith("roc")
+        ? "roc"
+        : "custom-wasm";
+    } else if (listing.kind === "cartridge") {
+      kind = "cartridge";
+    } else if (
+      listing.programKind === "roc-world" ||
+      listing.programKind === "roc-web-wasm" ||
+      listing.programKind === "roc-stdio" ||
+      (!listing.programKind && origin === "web")
+    ) {
+      kind = "roc";
+    } else {
+      kind = "custom-wasm";
+    }
+    const vmFamily = kind === "cartridge" ? (listing.systemId || null) : null;
+    return {
+      id: listing.id,
+      kind,
+      vmFamily,
+      origin,
+      isVmHost,
+      title: listing.title || listing.name || listing.id,
+    };
+  }
+
+  #loadPlacementState() {
+    const state = createPlacementState();
+    const rows = this.rows("SELECT * FROM cabinet_placements ORDER BY placed_at ASC, id ASC");
+    for (const row of rows) {
+      const p = this.#placementFromRow(row);
+      state.placements[p.id] = p;
+      state.placementOrder.push(p.id);
+      state.occupiedSlots[`${p.slot.x},${p.slot.y},${p.slot.slotIndex}`] = p.id;
+      const stKey = `${p.slot.x},${p.slot.y}`;
+      if (!state.stationOccupancy[stKey]) state.stationOccupancy[stKey] = [];
+      state.stationOccupancy[stKey].push(p.id);
+    }
+    for (const row of this.rows("SELECT id, max(seq) AS max_seq FROM cabinet_location_history GROUP BY id")) {
+      state.seqByCabinet[row.id] = row.max_seq;
+    }
+    return state;
+  }
+
+  listPlacements({ includeOverlay = false } = {}) {
+    const state = this.#loadPlacementState();
+    const placements = state.placementOrder.map((id) => state.placements[id]);
+    return includeOverlay
+      ? { placements, overlay: computeClusterOverlay(state) }
+      : { placements };
+  }
+
+  getPlacement(id) {
+    requireValue(typeof id === "string" && id.length > 0 && id.length <= 256, "Invalid listing ID.");
+    return this.#placementFromRow(this.one("SELECT * FROM cabinet_placements WHERE id = ?", id));
+  }
+
+  cabinetHistory(id, { limit = 200 } = {}) {
+    requireValue(typeof id === "string" && id.length > 0 && id.length <= 256, "Invalid listing ID.");
+    const safeLimit = Math.max(1, Math.min(500, Number.isSafeInteger(limit) ? limit : 200));
+    const rows = this.rows(
+      "SELECT * FROM cabinet_location_history WHERE id = ? ORDER BY seq ASC LIMIT ?",
+      id,
+      safeLimit,
+    );
+    return { id, history: rows.map((row) => this.#historyFromRow(row)) };
+  }
+
+  getArcadeLayout() {
+    const slots = new Array(24).fill(null);
+    for (const row of this.rows("SELECT slot, id FROM arcade_layout ORDER BY slot ASC")) {
+      if (row.slot >= 0 && row.slot < 24) slots[row.slot] = row.id;
+    }
+    return { slots };
+  }
+
+  moveCabinet(actor, command, now = Date.now()) {
+    checkActor(actor);
+    requireValue(!actor.guest && actor.admin === true, "Administrator required.", 403);
+    const { id, worldPos, slot, reason } = command ?? {};
+    const listing = this.#lookup(id, true);
+    requireValue(worldPos !== undefined || slot !== undefined, "Specify worldPos or slot.");
+    const timestamp = new Date(now).toISOString();
+    let state = this.#loadPlacementState();
+    let placed = null;
+    if (!Object.hasOwn(state.placements, id)) {
+      placed = placeNextCabinet(state, this.#cabinetDescriptor({ ...listing, id }), {
+        reason: "auto",
+        actor: actor.id,
+        timestamp,
+      });
+      state = placed.state;
+    }
+    let moved;
+    try {
+      moved = moveCabinetManual(state, id, {
+        ...(worldPos !== undefined ? { worldPos } : {}),
+        ...(slot !== undefined ? { slot } : {}),
+        actor: actor.id,
+        reason: reason === "admin-pickup-drop" ? "admin-pickup-drop" : "admin-move",
+        timestamp,
+      });
+    } catch (error) {
+      const msg = error?.message || "Invalid cabinet move.";
+      throw Object.assign(new Error(msg), { status: msg.includes("already occupied") ? 409 : 400 });
+    }
+    shared.delete(this.#sql);
+    if (placed) {
+      this.#insertPlacement(placed.placement, timestamp);
+      this.#insertHistoryEntry(placed.historyEntry);
+    }
+    this.rows(
+      `UPDATE cabinet_placements SET
+        slot_x = ?, slot_y = ?, slot_index = ?,
+        world_x = ?, world_y = ?, slot_dx = ?, slot_dy = ?, updated_at = ?
+      WHERE id = ?`,
+      moved.placement.slot.x,
+      moved.placement.slot.y,
+      moved.placement.slot.slotIndex,
+      moved.placement.worldPos.x,
+      moved.placement.worldPos.y,
+      moved.placement.slotOffset.dx,
+      moved.placement.slotOffset.dy,
+      timestamp,
+      id,
+    );
+    this.#insertHistoryEntry(moved.historyEntry);
+    return { ok: true, placement: moved.placement, historyEntry: moved.historyEntry };
+  }
+
+  syncCabinet(actor, command, now = Date.now()) {
+    checkActor(actor);
+    requireValue(!actor.guest && actor.admin === true, "Administrator required.", 403);
+    const { id } = command ?? {};
+    requireValue(typeof id === "string" && id.length > 0 && id.length <= 256, "Invalid listing ID.");
+    const state = this.#loadPlacementState();
+    requireValue(Object.hasOwn(state.placements, id), "Cabinet has no placement.", 404);
+    const timestamp = new Date(now).toISOString();
+    let synced;
+    try {
+      synced = syncCabinetRegistration(state, id, { actor: actor.id, timestamp });
+    } catch (error) {
+      const msg = error?.message || "Failed to sync cabinet registration.";
+      throw Object.assign(new Error(msg), { status: 400 });
+    }
+    shared.delete(this.#sql);
+    this.rows(
+      `UPDATE cabinet_placements SET
+        slot_x = ?, slot_y = ?, slot_index = ?,
+        slot_dx = ?, slot_dy = ?, updated_at = ?
+      WHERE id = ?`,
+      synced.placement.slot.x,
+      synced.placement.slot.y,
+      synced.placement.slot.slotIndex,
+      synced.placement.slotOffset.dx,
+      synced.placement.slotOffset.dy,
+      timestamp,
+      id,
+    );
+    this.#insertHistoryEntry(synced.historyEntry);
+    return { ok: true, placement: synced.placement, historyEntry: synced.historyEntry };
+  }
+
+  shuffleCabinets(actor, command, now = Date.now()) {
+    checkActor(actor);
+    requireValue(!actor.guest && actor.admin === true, "Administrator required.", 403);
+    const mode = command?.mode ?? "nudge";
+    const cycles = command?.cycles ?? 1;
+    requireValue(mode === "nudge" || mode === "reroll", "Invalid shuffle mode.");
+    requireValue(Number.isInteger(cycles) && cycles >= 1 && cycles <= 3, "Shuffle cycles must be 1, 2, or 3.");
+    const state = this.#loadPlacementState();
+    if (state.placementOrder.length === 0) {
+      return { ok: true, count: 0, placements: [], historyCount: 0 };
+    }
+    const timestamp = new Date(now).toISOString();
+    const extraOpts = command?.options && typeof command.options === "object" ? command.options : {};
+    const shuffled = shuffleWarehouse(state, {
+      ...extraOpts,
+      mode,
+      cycles,
+      ...(command?.seed !== undefined ? { seed: command.seed } : {}),
+      actor: actor.id,
+      timestamp,
+    });
+    shared.delete(this.#sql);
+    this.rows("DELETE FROM cabinet_placements");
+    for (const p of shuffled.placements) {
+      this.#insertPlacement(p, timestamp);
+    }
+    for (const entry of shuffled.history) {
+      this.#insertHistoryEntry(entry);
+    }
+    return {
+      ok: true,
+      count: shuffled.placements.length,
+      placements: shuffled.placements,
+      historyCount: shuffled.history.length,
+    };
+  }
+
+  rerollCabinets(actor, command, now = Date.now()) {
+    checkActor(actor);
+    requireValue(!actor.guest && actor.admin === true, "Administrator required.", 403);
+    const includeSeeds = command?.includeSeeds !== false;
+    const descriptors = [];
+    const seenIds = new Set();
+    if (includeSeeds) {
+      for (const seed of this.seeds.values()) {
+        seenIds.add(seed.id);
+        descriptors.push(this.#cabinetDescriptor(seed));
+      }
+    }
+    for (const row of this.rows(
+      `SELECT r.id, r.namespace, r.name, r.manifest FROM releases r ORDER BY r.namespace, r.name`,
+    )) {
+      if (seenIds.has(row.id)) continue;
+      seenIds.add(row.id);
+      const manifest = JSON.parse(row.manifest);
+      descriptors.push(this.#cabinetDescriptor({ ...manifest, id: row.id, namespace: row.namespace, name: row.name }));
+    }
+    const prevMap = new Map();
+    for (const row of this.rows("SELECT * FROM cabinet_placements")) {
+      prevMap.set(row.id, this.#placementFromRow(row));
+    }
+    const seqMap = new Map();
+    for (const row of this.rows("SELECT id, max(seq) AS max_seq FROM cabinet_location_history GROUP BY id")) {
+      seqMap.set(row.id, row.max_seq);
+    }
+    const timestamp = new Date(now).toISOString();
+    const extraOpts = command?.options && typeof command.options === "object" ? command.options : {};
+    const reason = typeof extraOpts.reason === "string" && extraOpts.reason ? extraOpts.reason : "reroll";
+    const rerolled = rerollAllCabinets(descriptors, {
+      ...extraOpts,
+      ...(command?.seed !== undefined ? { seed: command.seed } : {}),
+      reason,
+      actor: actor.id,
+      timestamp,
+    });
+    shared.delete(this.#sql);
+    this.rows("DELETE FROM cabinet_placements");
+    for (const p of rerolled.placements) {
+      this.#insertPlacement(p, timestamp);
+    }
+    for (const entry of rerolled.history) {
+      const nextSeq = (seqMap.get(entry.id) ?? 0) + 1;
+      seqMap.set(entry.id, nextSeq);
+      const prev = prevMap.get(entry.id) ?? null;
+      this.#insertHistoryEntry({
+        ...entry,
+        seq: nextSeq,
+        prevSlot: prev?.slot ?? entry.prevSlot ?? null,
+        prevWorldPos: prev?.worldPos ?? entry.prevWorldPos ?? null,
+        prevSlotOffset: prev?.slotOffset ?? entry.prevSlotOffset ?? null,
+      });
+    }
+    return {
+      ok: true,
+      count: rerolled.placements.length,
+      placements: rerolled.placements,
+      historyCount: rerolled.history.length,
+    };
+  }
+
+  setArcadeLayout(actor, command, now = Date.now()) {
+    checkActor(actor);
+    requireValue(!actor.guest && actor.admin === true, "Administrator required.", 403);
+    const rawSlots = command?.slots;
+    if (rawSlots !== null) {
+      requireValue(Array.isArray(rawSlots) && rawSlots.length <= 24, "Arcade layout accepts up to 24 slots.");
+    }
+    const seen = new Set();
+    const normalized = new Array(24).fill(null);
+    if (Array.isArray(rawSlots)) {
+      for (let i = 0; i < rawSlots.length; i++) {
+        const val = rawSlots[i];
+        if (val === null || val === undefined || val === "") continue;
+        requireValue(typeof val === "string" && val.length > 0 && val.length <= 256, "Invalid arcade slot listing ID.");
+        requireValue(!seen.has(val), `Duplicate listing "${val}" in arcade layout.`);
+        try {
+          this.#lookup(val, true);
+        } catch (err) {
+          if (err?.status === 404) requireValue(false, `Unknown listing "${val}" in arcade layout.`, 400);
+          throw err;
+        }
+        seen.add(val);
+        normalized[i] = val;
+      }
+    }
+    shared.delete(this.#sql);
+    this.rows("DELETE FROM arcade_layout");
+    for (let i = 0; i < 24; i++) {
+      if (normalized[i] !== null) {
+        this.rows(
+          "INSERT INTO arcade_layout(slot, id, updated_at, updated_by) VALUES (?, ?, ?, ?)",
+          i,
+          normalized[i],
+          now,
+          actor.id,
+        );
+      }
+    }
+    return { ok: true, slots: normalized };
   }
 }

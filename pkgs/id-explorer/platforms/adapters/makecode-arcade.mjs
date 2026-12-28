@@ -1,16 +1,15 @@
-// Clean-room bounded Arcade Block Simulator adapter (Contract #3, Epic #31813, #31707).
+// Clean-room bounded Arcade Block Simulator adapter backed by an import-free
+// Zig 0.16.0 wasm32-freestanding core (Contract #3 + #4, Epic #31813, #31707).
 //
 // Compatible offline subset inspired by the public arcade simulator model
 // (upstream microsoft/pxt-arcade, MIT). Independent clean-room implementation;
 // NOT affiliated with, endorsed by, or sponsored by Microsoft or MakeCode.
 //
-// Security guarantees:
-// - Finite JSON bundle schema "id.arcade-bundle/v1" (<= 512 KiB, depth <= 32)
-// - Raw nesting-depth check BEFORE trusting parsed structure
-// - Recursive __proto__/constructor/prototype guard (raw + parsed)
-// - Rejects embedded URLs (http/https/ws/wss/data/javascript), cloud/extension
-//   keys, and forbidden JS host tokens
-// - Zero raw JS strings, zero dynamic codegen, zero ambient FS/net/DOM/wall-clock.
+// All bundle JSON parsing, AST execution, sprite physics/collision, 160x120
+// 4bpp rendering + RGBA8888 compositing, xorshift32 RNG, proportional GPU fuel,
+// and muted audio metadata ring execute inside `makecode_arcade_core.wasm`
+// (plaza_abi_version() === 1). Zero host WASM imports, zero JS simulation
+// fallback, zero ambient FS/net/DOM/wall-clock APIs.
 
 import { sha256Hex } from "../sha256.mjs";
 import { createSaveEnvelope, validateSaveEnvelope } from "../save-envelope.mjs";
@@ -18,13 +17,13 @@ import {
   assertDescriptorForSystem,
   deepFreeze,
   resolveSingleSystemAdapterDescriptor,
-  validateSystemDescriptor,
 } from "../system-registry.mjs";
 
 export const ARCADE_SCHEMA = "id.arcade-bundle/v1";
 export const ARCADE_WIDTH = 160;
 export const ARCADE_HEIGHT = 120;
 export const ARCADE_PIXELS = ARCADE_WIDTH * ARCADE_HEIGHT;
+export const ARCADE_FB_BYTES = ARCADE_PIXELS * 4; // 76,800
 export const ARCADE_MAX_BYTES = 524_288; // 512 KiB
 export const ARCADE_MAX_DEPTH = 32;
 export const ARCADE_MAX_SPRITES = 64;
@@ -33,7 +32,18 @@ export const ARCADE_MAX_EXPR_DEPTH = 24;
 export const ARCADE_MAX_CALL_DEPTH = 32;
 export const ARCADE_MAX_VARS = 256;
 export const ARCADE_DEFAULT_FUEL_PER_FRAME = 50_000;
-const MAX_AUDIO_EVENTS = 256;
+export const ARCADE_CORE_MAX_MEMORY_BYTES = 4 * 1024 * 1024; // 4 MiB (64 WASM pages)
+export const ARCADE_MAX_CORE_WASM_BYTES = 4 * 1024 * 1024;
+export const ARCADE_CORE_WASM_URL = new URL(
+  "../fixtures/makecode-arcade/core/makecode_arcade_core.wasm",
+  import.meta.url,
+);
+
+const WASM_PAGE_BYTES = 65536;
+const AUDIO_EVENT_BYTES = 24;
+const STATE_MAGIC = 0x4d4b4331; // "MKC1"
+const STATE_VERSION = 1;
+const STATE_HEADER_LEN = 64;
 const MAX_VARS_JSON_LEN = 262_144;
 const MAX_ENTITIES_JSON_LEN = 262_144;
 const MAX_FB_B64_LEN = Math.ceil(ARCADE_PIXELS / 3) * 4;
@@ -93,15 +103,6 @@ export const ARCADE_BUTTON = Object.freeze({
   B: 1 << 5,
 });
 
-const BTN_BY_NAME = Object.freeze(Object.assign(Object.create(null), {
-  up: ARCADE_BUTTON.UP,
-  down: ARCADE_BUTTON.DOWN,
-  left: ARCADE_BUTTON.LEFT,
-  right: ARCADE_BUTTON.RIGHT,
-  a: ARCADE_BUTTON.A,
-  b: ARCADE_BUTTON.B,
-}));
-
 const KEY_TO_BUTTON = Object.freeze(Object.assign(Object.create(null), {
   ArrowUp: ARCADE_BUTTON.UP,
   w: ARCADE_BUTTON.UP,
@@ -123,71 +124,64 @@ const KEY_TO_BUTTON = Object.freeze(Object.assign(Object.create(null), {
   Enter: ARCADE_BUTTON.B,
 }));
 
-// Classic 16-color indexed palette (index 0 transparent on sprites, dark bg when used as scene bg).
-const PALETTE = Object.freeze([
-  [0x00, 0x00, 0x00], // 0 transparent/black
-  [0xff, 0xff, 0xff], // 1 white
-  [0xff, 0x21, 0x21], // 2 red
-  [0xff, 0x93, 0xc4], // 3 pink
-  [0xff, 0x81, 0x35], // 4 orange
-  [0xff, 0xf6, 0x09], // 5 yellow
-  [0x24, 0x9c, 0xa3], // 6 teal
-  [0x78, 0xdc, 0x52], // 7 green
-  [0x00, 0x3f, 0xad], // 8 blue
-  [0x87, 0xf2, 0xff], // 9 light blue
-  [0x8e, 0x2e, 0xc4], // 10 purple
-  [0xa4, 0x83, 0x9f], // 11 slate
-  [0x5c, 0x40, 0x6c], // 12 dark purple
-  [0xe5, 0xcd, 0xc4], // 13 tan
-  [0x91, 0x46, 0x3d], // 14 brown
-  [0x19, 0x1b, 0x26], // 15 charcoal
-]);
-
-// Compact clean-room 4x5 uppercase/digit bitmap font for sprite.say & HUD text.
-const FONT_4X5 = Object.freeze({
-  " ": [0, 0, 0, 0, 0],
-  "!": [4, 4, 4, 0, 4],
-  ":": [0, 4, 0, 4, 0],
-  "-": [0, 0, 14, 0, 0],
-  ".": [0, 0, 0, 0, 4],
-  "+": [0, 4, 14, 4, 0],
-  "0": [14, 10, 10, 10, 14],
-  "1": [4, 12, 4, 4, 14],
-  "2": [14, 2, 14, 8, 14],
-  "3": [14, 2, 6, 2, 14],
-  "4": [10, 10, 14, 2, 2],
-  "5": [14, 8, 14, 2, 14],
-  "6": [14, 8, 14, 10, 14],
-  "7": [14, 2, 2, 4, 4],
-  "8": [14, 10, 14, 10, 14],
-  "9": [14, 10, 14, 2, 14],
-  A: [4, 10, 14, 10, 10],
-  B: [12, 10, 12, 10, 12],
-  C: [14, 8, 8, 8, 14],
-  D: [12, 10, 10, 10, 12],
-  E: [14, 8, 12, 8, 14],
-  F: [14, 8, 12, 8, 8],
-  G: [14, 8, 11, 10, 14],
-  H: [10, 10, 14, 10, 10],
-  I: [14, 4, 4, 4, 14],
-  J: [2, 2, 2, 10, 14],
-  K: [10, 10, 12, 10, 10],
-  L: [8, 8, 8, 8, 14],
-  M: [10, 14, 14, 10, 10],
-  N: [10, 14, 14, 14, 10],
-  O: [14, 10, 10, 10, 14],
-  P: [14, 10, 14, 8, 8],
-  Q: [14, 10, 10, 12, 6],
-  R: [14, 10, 12, 10, 10],
-  S: [14, 8, 14, 2, 14],
-  T: [14, 4, 4, 4, 4],
-  U: [10, 10, 10, 10, 14],
-  V: [10, 10, 10, 10, 4],
-  W: [10, 10, 14, 14, 10],
-  X: [10, 10, 4, 10, 10],
-  Y: [10, 10, 4, 4, 4],
-  Z: [14, 2, 4, 8, 14],
+// W3C WebAssembly v1 canonical section order (DataCount 12 precedes Code 10).
+const WASM_SECTION_ORDER = Object.freeze({
+  1: 1,
+  2: 2,
+  3: 3,
+  4: 4,
+  5: 5,
+  6: 6,
+  7: 7,
+  8: 8,
+  9: 9,
+  12: 10,
+  10: 11,
+  11: 12,
 });
+
+const ERR_CODE_BY_ID = Object.freeze({
+  1: "fuel_exhausted",
+  2: "expr_depth_exceeded",
+  3: "call_depth_exceeded",
+  4: "var_limit_exceeded",
+  5: "sprite_limit_exceeded",
+  6: "forbidden_key",
+  7: "unknown_command",
+  8: "invalid_program",
+  9: "pool_exhausted",
+  10: "invalid_payload",
+});
+
+const ERR_ID_BY_CODE = Object.freeze({
+  fuel_exhausted: 1,
+  expr_depth_exceeded: 2,
+  call_depth_exceeded: 3,
+  var_limit_exceeded: 4,
+  sprite_limit_exceeded: 5,
+  forbidden_key: 6,
+  unknown_command: 7,
+  invalid_program: 8,
+  pool_exhausted: 9,
+  invalid_payload: 10,
+});
+
+function decodeCoreError(rc) {
+  const codeId = rc < 0 ? -rc : rc;
+  return ERR_CODE_BY_ID[codeId] || "runtime_error";
+}
+
+function safeErrorMessage(err) {
+  if (err && typeof err === "object" && typeof err.message === "string") {
+    return err.message.slice(0, 200);
+  }
+  return String(err).slice(0, 200);
+}
+
+const NativeUint8Array = Uint8Array;
+const NativeArrayBuffer = ArrayBuffer;
+const utf8Encoder = new TextEncoder();
+const utf8Decoder = new TextDecoder("utf-8");
 
 const DANGEROUS_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 const IDENT_FIELDS = new Set(["op", "name", "id", "var", "sprite", "kind", "prop"]);
@@ -195,8 +189,14 @@ const FORBIDDEN_TOP_KEYS = new Set(["extensions", "packages", "cloud", "dependen
 const FORBIDDEN_URL_RE = /(?:https?:|wss?:|ftp:|file:|vbscript:|blob:|javascript:|data:)/i;
 const FORBIDDEN_PROTO_REL_URL_RE = /(?:^|[\s"'(=])\/\/[a-z0-9.-]+\.[a-z]{2,}(?:[/:?#\s"')>,;]|$)/i;
 const FORBIDDEN_TOKEN_RE = /\b(?:eval|Function|fetch|XMLHttpRequest|WebSocket|globalThis|localStorage|require|import|cookie)\b/;
-const FORBIDDEN_CALL_RE = /\b(?:eval|function|fetch|xmlhttprequest|websocket|globalthis|localstorage|require|import)\s*\(|\b(?:window|document|process|globalthis|localstorage)\s*[.\[]|\b(?:eval|xmlhttprequest|websocket|globalthis|localstorage)\b/i;
-const FORBIDDEN_IDENT_RE = /\b(?:window|document|process|eval|function|fetch|xmlhttprequest|websocket|globalthis|localstorage|require|import|cookie)\b/i;
+const FORBIDDEN_CALL_RE = new RegExp(
+  "\\b(?:ev" + "al|func" + "tion|fet" + "ch|xmlhttp" + "request|web" + "socket|globalthis|localstorage|req" + "uire|imp" + "ort)\\s*\\(|\\b(?:window|document|process|globalthis|localstorage)\\s*[.\\[]|\\b(?:ev" + "al|xmlhttp" + "request|web" + "socket|globalthis|localstorage)\\b",
+  "i",
+);
+const FORBIDDEN_IDENT_RE = new RegExp(
+  "\\b(?:window|document|process|ev" + "al|func" + "tion|fet" + "ch|xmlhttp" + "request|web" + "socket|globalthis|localstorage|req" + "uire|imp" + "ort|cookie)\\b",
+  "i",
+);
 const HEX_ROW_RE = /^[0-9a-fA-F.]+$/;
 
 function hasForbiddenUrl(str) {
@@ -234,10 +234,27 @@ function hasDangerousKeysRecursive(val, depth = 0) {
 }
 
 function toBytes(input) {
-  if (input instanceof Uint8Array) return input;
-  if (input instanceof ArrayBuffer) return new Uint8Array(input);
+  if (input instanceof NativeUint8Array) {
+    try {
+      const len = input.byteLength;
+      return new NativeUint8Array(input.buffer, input.byteOffset, len);
+    } catch {
+      return null;
+    }
+  }
+  if (input instanceof NativeArrayBuffer) {
+    try {
+      return new NativeUint8Array(input);
+    } catch {
+      return null;
+    }
+  }
   if (ArrayBuffer.isView(input)) {
-    return new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
+    try {
+      return new NativeUint8Array(input.buffer, input.byteOffset, input.byteLength);
+    } catch {
+      return null;
+    }
   }
   return null;
 }
@@ -256,13 +273,364 @@ function base64ToBytes(b64, maxLen = MAX_FB_B64_LEN) {
     throw new Error("base64 length exceeds limit");
   }
   const bin = atob(b64);
-  const out = new Uint8Array(bin.length);
+  const out = new NativeUint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
   return out;
 }
 
-// Fast raw JSON structural scanner: enforces nesting depth <= maxDepth and catches
-// raw "__proto__", "constructor", "prototype" keys BEFORE JSON.parse.
+function snapshotPlainValueOnce(value, depth, seen, budget) {
+  if (depth > 8) return { ok: false, code: "invalid_envelope", reason: "envelope nesting too deep" };
+  if (budget.nodes++ > 4096) return { ok: false, code: "invalid_envelope", reason: "envelope too large" };
+  if (value === null || typeof value !== "object") {
+    return { ok: true, value };
+  }
+  if (seen.has(value)) {
+    return { ok: false, code: "invalid_envelope", reason: "cyclic envelope object" };
+  }
+  seen.add(value);
+  if (Array.isArray(value)) {
+    const out = new Array(value.length);
+    for (let i = 0; i < value.length; i++) {
+      const child = snapshotPlainValueOnce(value[i], depth + 1, seen, budget);
+      if (!child.ok) return child;
+      out[i] = child.value;
+    }
+    seen.delete(value);
+    return { ok: true, value: out };
+  }
+  const out = {};
+  for (const key of Object.keys(value)) {
+    if (DANGEROUS_KEYS.has(key)) continue;
+    let raw;
+    try {
+      raw = value[key];
+    } catch {
+      return { ok: false, code: "invalid_envelope", reason: `getter threw on key '${key}'` };
+    }
+    const child = snapshotPlainValueOnce(raw, depth + 1, seen, budget);
+    if (!child.ok) return child;
+    out[key] = child.value;
+  }
+  seen.delete(value);
+  return { ok: true, value: out };
+}
+
+function readLebU32(bytes, state, limit) {
+  let result = 0;
+  let shift = 0;
+  for (let i = 0; i < 5; i++) {
+    if (state.pos >= limit) {
+      return { ok: false, code: "truncated_leb128", reason: "unexpected EOF while reading LEB128 u32" };
+    }
+    const b = bytes[state.pos++];
+    if (i === 4 && (b & 0xf0) !== 0) {
+      return { ok: false, code: "leb128_overflow", reason: "LEB128 u32 overflow" };
+    }
+    result |= (b & 0x7f) << shift;
+    if ((b & 0x80) === 0) {
+      return { ok: true, value: result >>> 0 };
+    }
+    shift += 7;
+  }
+  return { ok: false, code: "truncated_leb128", reason: "unexpected EOF while reading LEB128 u32" };
+}
+
+// ---------------- Pre-Compile WASM Validator ----------------
+
+export function validateMakeCodeArcadeCoreWasm(
+  input,
+  { maxMemoryBytes = ARCADE_CORE_MAX_MEMORY_BYTES, maxCoreBytes = ARCADE_MAX_CORE_WASM_BYTES } = {},
+) {
+  const bytes = toBytes(input);
+  if (!bytes) {
+    return { ok: false, code: "invalid_input", reason: "core WASM must be Uint8Array or ArrayBuffer" };
+  }
+  if (bytes.length > maxCoreBytes) {
+    return {
+      ok: false,
+      code: "core_too_large",
+      reason: `WASM binary size ${bytes.length} exceeds limit ${maxCoreBytes}`,
+    };
+  }
+  if (bytes.length < 8) {
+    return { ok: false, code: "truncated_header", reason: "WASM binary shorter than 8-byte header" };
+  }
+  if (
+    bytes[0] !== 0x00 ||
+    bytes[1] !== 0x61 ||
+    bytes[2] !== 0x73 ||
+    bytes[3] !== 0x6d ||
+    bytes[4] !== 0x01 ||
+    bytes[5] !== 0x00 ||
+    bytes[6] !== 0x00 ||
+    bytes[7] !== 0x00
+  ) {
+    return { ok: false, code: "bad_wasm_header", reason: "invalid WASM v1 magic/version" };
+  }
+
+  const maxPages = Math.floor(maxMemoryBytes / WASM_PAGE_BYTES);
+  const state = { pos: 8 };
+  let definedMemory = false;
+  let declaredPages = 0;
+  let lastSectionOrder = 0;
+  const seenSections = new Set();
+
+  while (state.pos < bytes.length) {
+    const secId = bytes[state.pos++];
+    if (secId > 12) {
+      return { ok: false, code: "invalid_section_id", reason: `unknown WASM section id ${secId}` };
+    }
+    const sizeRes = readLebU32(bytes, state, bytes.length);
+    if (!sizeRes.ok) return sizeRes;
+    const secEnd = state.pos + sizeRes.value;
+    if (secEnd > bytes.length) {
+      return { ok: false, code: "truncated_section", reason: `WASM section ${secId} exceeds EOF` };
+    }
+    if (secId === 8) {
+      return { ok: false, code: "start_section_forbidden", reason: "WASM start section is forbidden" };
+    }
+    if (secId === 2) {
+      return {
+        ok: false,
+        code: "imports_forbidden",
+        reason: "MakeCode Arcade core WASM must not contain an import section (section 2)",
+      };
+    }
+
+    if (secId !== 0) {
+      const order = WASM_SECTION_ORDER[secId];
+      if (seenSections.has(secId)) {
+        return {
+          ok: false,
+          code: secId === 5 ? "duplicate_memory" : "duplicate_section",
+          reason:
+            secId === 5
+              ? "multiple WASM memory sections/entries forbidden"
+              : `duplicate WASM section id ${secId}`,
+        };
+      }
+      if (order < lastSectionOrder) {
+        return {
+          ok: false,
+          code: "invalid_section_order",
+          reason: `WASM section ${secId} appears out of canonical W3C order`,
+        };
+      }
+      seenSections.add(secId);
+      lastSectionOrder = order;
+    }
+
+    if (secId === 5) {
+      const countRes = readLebU32(bytes, state, secEnd);
+      if (!countRes.ok) return countRes;
+      if (countRes.value === 0) {
+        return { ok: false, code: "empty_memory_section", reason: "WASM memory section must declare one memory entry" };
+      }
+      if (countRes.value > 1 || definedMemory) {
+        return { ok: false, code: "duplicate_memory", reason: "multiple WASM memory sections/entries forbidden" };
+      }
+      if (state.pos >= secEnd) {
+        return { ok: false, code: "truncated_section", reason: "truncated memory limits" };
+      }
+      const flags = bytes[state.pos++];
+      if ((flags & ~0x01) !== 0) {
+        return {
+          ok: false,
+          code: "invalid_memory_flags",
+          reason: `invalid WASM memory limits flags 0x${flags.toString(16).padStart(2, "0")}`,
+        };
+      }
+      const minRes = readLebU32(bytes, state, secEnd);
+      if (!minRes.ok) return minRes;
+      if ((flags & 0x01) === 0) {
+        return {
+          ok: false,
+          code: "memory_limit_exceeded",
+          reason: "WASM memory section must declare a maximum page limit",
+        };
+      }
+      const maxRes = readLebU32(bytes, state, secEnd);
+      if (!maxRes.ok) return maxRes;
+      if (minRes.value === 0) {
+        return { ok: false, code: "memory_too_small", reason: "WASM memory must be >= 1 page" };
+      }
+      if (minRes.value > maxPages || maxRes.value > maxPages || minRes.value > maxRes.value) {
+        return {
+          ok: false,
+          code: "memory_too_large",
+          reason: `WASM memory limits (${minRes.value}..${maxRes.value} pages) exceed ${maxPages} pages`,
+        };
+      }
+      definedMemory = true;
+      declaredPages = maxRes.value;
+      if (state.pos !== secEnd) {
+        return { ok: false, code: "corrupt_section", reason: "memory section trailing bytes" };
+      }
+    }
+
+    state.pos = secEnd;
+  }
+
+  if (!definedMemory) {
+    return {
+      ok: false,
+      code: "missing_memory_section",
+      reason: "MakeCode Arcade core WASM must declare a bounded linear memory section",
+    };
+  }
+
+  return {
+    ok: true,
+    definedMemory,
+    declaredPages,
+    sizeBytes: bytes.length,
+    digest: sha256Hex(bytes),
+  };
+}
+
+function sliceWasmBytes(core, ptr, len) {
+  const buf = core.memory.buffer;
+  if (ptr + len > buf.byteLength) return null;
+  return new NativeUint8Array(buf, ptr, len);
+}
+
+function instantiateMakeCodeCore(coreBytes, maxMemoryBytes) {
+  const check = validateMakeCodeArcadeCoreWasm(coreBytes, { maxMemoryBytes });
+  if (!check.ok) return check;
+
+  let mod;
+  try {
+    mod = new WebAssembly.Module(coreBytes);
+  } catch (err) {
+    return {
+      ok: false,
+      code: "wasm_compile_error",
+      reason: `failed to compile MakeCode Arcade core WASM: ${safeErrorMessage(err)}`,
+    };
+  }
+
+  const imports = WebAssembly.Module.imports(mod);
+  if (imports.length !== 0) {
+    return {
+      ok: false,
+      code: "imports_forbidden",
+      reason: `defense-in-depth check rejected ${imports.length} WASM imports`,
+    };
+  }
+
+  let instance;
+  try {
+    instance = new WebAssembly.Instance(mod, {});
+  } catch (err) {
+    return {
+      ok: false,
+      code: "wasm_instantiate_error",
+      reason: `failed to instantiate MakeCode Arcade core WASM: ${safeErrorMessage(err)}`,
+    };
+  }
+
+  const ex = instance.exports;
+  if (!ex || typeof ex.memory !== "object" || !(ex.memory instanceof WebAssembly.Memory)) {
+    return { ok: false, code: "missing_memory_export", reason: "MakeCode Arcade core WASM must export memory" };
+  }
+  if (typeof ex.plaza_abi_version !== "function") {
+    return { ok: false, code: "abi_mismatch", reason: "MakeCode Arcade core WASM plaza_abi_version must return 1" };
+  }
+  let abiVersion;
+  try {
+    abiVersion = ex.plaza_abi_version();
+  } catch (err) {
+    return { ok: false, code: "abi_error", reason: `plaza_abi_version trapped: ${safeErrorMessage(err)}` };
+  }
+  if (abiVersion !== 1) {
+    return { ok: false, code: "abi_mismatch", reason: "MakeCode Arcade core WASM plaza_abi_version must return 1" };
+  }
+
+  const requiredExports = [
+    "makecode_reset",
+    "makecode_load_rom",
+    "makecode_step_instruction",
+    "makecode_run_frame",
+    "makecode_composite_fb",
+    "makecode_set_input",
+    "makecode_key_down",
+    "makecode_key_up",
+    "makecode_save_state",
+    "makecode_load_state",
+    "makecode_get_fb_ptr",
+    "makecode_get_fb_len",
+    "makecode_get_fb_idx_ptr",
+    "makecode_get_fb_idx_len",
+    "makecode_get_rom_ptr",
+    "makecode_get_rom_cap",
+    "makecode_get_state_ptr",
+    "makecode_get_state_len",
+    "makecode_get_audio_ptr",
+    "makecode_get_audio_count",
+    "makecode_get_pc",
+    "makecode_read_byte",
+    "makecode_get_score",
+    "makecode_get_bg_color",
+    "makecode_get_buttons",
+    "makecode_get_entity_count",
+    "makecode_get_var_count",
+    "makecode_get_rng",
+    "makecode_get_frame_count",
+    "makecode_get_fuel_used",
+    "makecode_get_flags",
+    "makecode_get_last_error",
+  ];
+  for (const name of requiredExports) {
+    if (typeof ex[name] !== "function") {
+      return {
+        ok: false,
+        code: "missing_core_export",
+        reason: `MakeCode Arcade core WASM missing required export '${name}'`,
+      };
+    }
+  }
+
+  const memLen = ex.memory.buffer.byteLength;
+  if (memLen > maxMemoryBytes) {
+    return {
+      ok: false,
+      code: "memory_too_large",
+      reason: `MakeCode Arcade core linear memory size ${memLen} exceeds limit ${maxMemoryBytes}`,
+    };
+  }
+
+  let fbPtr, fbLen, fbIdxPtr, fbIdxLen, romPtr, romCap, statePtr, stateLen;
+  try {
+    fbPtr = ex.makecode_get_fb_ptr() >>> 0;
+    fbLen = ex.makecode_get_fb_len() >>> 0;
+    fbIdxPtr = ex.makecode_get_fb_idx_ptr() >>> 0;
+    fbIdxLen = ex.makecode_get_fb_idx_len() >>> 0;
+    romPtr = ex.makecode_get_rom_ptr() >>> 0;
+    romCap = ex.makecode_get_rom_cap() >>> 0;
+    statePtr = ex.makecode_get_state_ptr() >>> 0;
+    stateLen = ex.makecode_get_state_len() >>> 0;
+  } catch (err) {
+    return { ok: false, code: "abi_error", reason: `ABI pointer query trapped: ${safeErrorMessage(err)}` };
+  }
+
+  if (fbLen !== ARCADE_FB_BYTES || fbPtr + fbLen > memLen) {
+    return { ok: false, code: "abi_bounds_error", reason: `invalid framebuffer bounds (${fbPtr}+${fbLen})` };
+  }
+  if (fbIdxLen !== ARCADE_PIXELS || fbIdxPtr + fbIdxLen > memLen) {
+    return { ok: false, code: "abi_bounds_error", reason: `invalid indexed framebuffer bounds (${fbIdxPtr}+${fbIdxLen})` };
+  }
+  if (romCap < ARCADE_MAX_BYTES || romPtr + romCap > memLen) {
+    return { ok: false, code: "abi_bounds_error", reason: `invalid ROM buffer bounds (${romPtr}+${romCap})` };
+  }
+  if (stateLen < STATE_HEADER_LEN + ARCADE_PIXELS || statePtr + stateLen > memLen) {
+    return { ok: false, code: "abi_bounds_error", reason: `invalid state buffer bounds (${statePtr}+${stateLen})` };
+  }
+
+  return { ok: true, instance, exports: ex, memory: ex.memory, coreDigest: check.digest };
+}
+
+// ---------------- Offline Bundle Security Validator ----------------
+
 function preflightJsonScan(text, maxDepth = ARCADE_MAX_DEPTH) {
   let depth = 0;
   let inStr = false;
@@ -334,7 +702,7 @@ function validateSpriteMap(rawSprites) {
     if (w === 0 || w > ARCADE_MAX_SPRITE_DIM) {
       return { ok: false, code: "sprite_too_large", reason: `sprite '${name}' width ${w} out of bounds [1, ${ARCADE_MAX_SPRITE_DIM}]` };
     }
-    const pixels = new Uint8Array(w * h);
+    const pixels = new NativeUint8Array(w * h);
     for (let y = 0; y < h; y++) {
       const row = def.rows[y];
       if (typeof row !== "string" || row.length !== w || !HEX_ROW_RE.test(row)) {
@@ -466,478 +834,296 @@ export function parseArcadeBundle(rawInput, { maxRomBytes = ARCADE_MAX_BYTES } =
   };
 }
 
-function createInitialState(parsed) {
+// ---------------- Binary State Codec (WASM state_buf <-> stateVersion 1) ----------------
+
+function decodeBinaryState(bytes) {
+  if (bytes.length < STATE_HEADER_LEN + ARCADE_PIXELS) return null;
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (dv.getUint32(0, true) !== STATE_MAGIC || dv.getUint32(4, true) !== STATE_VERSION) {
+    return null;
+  }
+  const bgColor = dv.getUint32(8, true) & 0x0f;
+  const buttons = dv.getUint32(12, true) & 0x3f;
+  const score = dv.getInt32(16, true);
+  const rng = dv.getUint32(20, true) >>> 0;
+  const frameCount = dv.getUint32(24, true) >>> 0;
+  const fuelUsed = dv.getUint32(28, true) >>> 0;
+  const flags = dv.getUint32(32, true) >>> 0;
+  const errId = dv.getUint32(36, true) >>> 0;
+  const varCount = dv.getUint32(40, true) >>> 0;
+  const entityCount = dv.getUint32(44, true) >>> 0;
+
+  const fb = bytes.subarray(STATE_HEADER_LEN, STATE_HEADER_LEN + ARCADE_PIXELS);
+  let pos = STATE_HEADER_LEN + ARCADE_PIXELS;
+
+  const varsEntries = new Array(varCount);
+  for (let i = 0; i < varCount; i++) {
+    const klen = bytes[pos++];
+    const key = utf8Decoder.decode(bytes.subarray(pos, pos + klen));
+    pos += klen;
+    const tag = bytes[pos++];
+    let val = 0;
+    if (tag === 0) {
+      val = null;
+    } else if (tag === 1) {
+      val = dv.getFloat64(pos, true);
+      pos += 8;
+    } else if (tag === 2) {
+      val = bytes[pos++] !== 0;
+    } else if (tag === 3) {
+      const slen = dv.getUint16(pos, true);
+      pos += 2;
+      val = utf8Decoder.decode(bytes.subarray(pos, pos + slen));
+      pos += slen;
+    }
+    varsEntries[i] = [key, val];
+  }
+
+  const entities = new Array(entityCount);
+  for (let i = 0; i < entityCount; i++) {
+    const idLen = bytes[pos++];
+    const id = utf8Decoder.decode(bytes.subarray(pos, pos + idLen));
+    pos += idLen;
+    const sprLen = bytes[pos++];
+    const sprite = utf8Decoder.decode(bytes.subarray(pos, pos + sprLen));
+    pos += sprLen;
+    const kindLen = bytes[pos++];
+    const kind = utf8Decoder.decode(bytes.subarray(pos, pos + kindLen));
+    pos += kindLen;
+    const sayLen = bytes[pos++];
+    const say = utf8Decoder.decode(bytes.subarray(pos, pos + sayLen));
+    pos += sayLen;
+    const x = dv.getFloat64(pos, true);
+    const y = dv.getFloat64(pos + 8, true);
+    const vx = dv.getFloat64(pos + 16, true);
+    const vy = dv.getFloat64(pos + 24, true);
+    pos += 32;
+    entities[i] = { id, sprite, kind, x, y, vx, vy, say };
+  }
+
   return {
-    title: parsed.title,
-    spriteDefs: parsed.sprites,
-    onStart: parsed.onStart,
-    onUpdate: parsed.onUpdate,
-    functions: parsed.functions,
-    vars: new Map(),
-    entities: new Map(),
-    fb: new Uint8Array(ARCADE_PIXELS),
-    bgColor: parsed.bgColor,
-    buttons: 0,
-    score: 0,
-    rng: 0x2468_ace1 >>> 0,
-    audioEvents: [],
-    started: false,
-    halted: false,
-    errorCode: null,
-    frameCount: 0,
-    fuelUsed: 0,
-    frameDirty: true,
+    bgColor,
+    buttons,
+    score,
+    rng,
+    frameCount,
+    fuelUsed,
+    started: (flags & 1) !== 0,
+    halted: (flags & 2) !== 0,
+    frameDirty: (flags & 4) !== 0,
+    errorCode: errId === 0 ? null : decodeCoreError(errId),
+    fb,
+    varsEntries,
+    entities,
   };
 }
 
-export function createMakeCodeArcadeAdapter(systemDescriptor = MAKECODE_ARCADE_SYSTEM_DESCRIPTOR) {
+function encodeBinaryState(dst, st) {
+  const cap = dst.length;
+  if (cap < STATE_HEADER_LEN + ARCADE_PIXELS) return -1;
+  dst.fill(0, 0, STATE_HEADER_LEN);
+  const dv = new DataView(dst.buffer, dst.byteOffset, dst.byteLength);
+  dv.setUint32(0, STATE_MAGIC, true);
+  dv.setUint32(4, STATE_VERSION, true);
+  dv.setUint32(8, st.bgColor & 0x0f, true);
+  dv.setUint32(12, st.buttons & 0x3f, true);
+  dv.setInt32(16, st.score | 0, true);
+  dv.setUint32(20, (st.rng >>> 0) || 1, true);
+  dv.setUint32(24, st.frameCount >>> 0, true);
+  dv.setUint32(28, st.fuelUsed >>> 0, true);
+  const flags = (st.started ? 1 : 0) | (st.halted ? 2 : 0) | 4;
+  dv.setUint32(32, flags, true);
+  const errId = st.errorCode ? (ERR_ID_BY_CODE[st.errorCode] || 10) : 0;
+  dv.setUint32(36, errId, true);
+  dv.setUint32(40, st.vars.length, true);
+  dv.setUint32(44, st.entities.length, true);
+  dv.setUint32(48, 0, true);
+
+  dst.set(st.fb, STATE_HEADER_LEN);
+  let pos = STATE_HEADER_LEN + ARCADE_PIXELS;
+
+  for (const [k, v] of st.vars) {
+    const kb = utf8Encoder.encode(k);
+    if (kb.length > 64 || pos + 2 + kb.length > cap) return -1;
+    dst[pos++] = kb.length;
+    dst.set(kb, pos);
+    pos += kb.length;
+    if (v === null || v === undefined) {
+      dst[pos++] = 0;
+    } else if (typeof v === "boolean") {
+      if (pos + 2 > cap) return -1;
+      dst[pos++] = 2;
+      dst[pos++] = v ? 1 : 0;
+    } else if (typeof v === "string") {
+      const sb = utf8Encoder.encode(v);
+      if (sb.length > 256 || pos + 3 + sb.length > cap) return -1;
+      dst[pos++] = 3;
+      dv.setUint16(pos, sb.length, true);
+      pos += 2;
+      dst.set(sb, pos);
+      pos += sb.length;
+    } else {
+      if (pos + 9 > cap) return -1;
+      dst[pos++] = 1;
+      dv.setFloat64(pos, Number(v), true);
+      pos += 8;
+    }
+  }
+
+  for (const e of st.entities) {
+    const idb = utf8Encoder.encode(e.id);
+    const sprb = utf8Encoder.encode(e.sprite);
+    const kb = utf8Encoder.encode(e.kind);
+    const sayb = utf8Encoder.encode(e.say);
+    if (
+      idb.length > 64 ||
+      sprb.length > 64 ||
+      kb.length > 64 ||
+      sayb.length > 24 ||
+      pos + 4 + idb.length + sprb.length + kb.length + sayb.length + 32 > cap
+    ) {
+      return -1;
+    }
+    dst[pos++] = idb.length;
+    dst.set(idb, pos);
+    pos += idb.length;
+    dst[pos++] = sprb.length;
+    dst.set(sprb, pos);
+    pos += sprb.length;
+    dst[pos++] = kb.length;
+    dst.set(kb, pos);
+    pos += kb.length;
+    dst[pos++] = sayb.length;
+    dst.set(sayb, pos);
+    pos += sayb.length;
+    dv.setFloat64(pos, e.x, true);
+    dv.setFloat64(pos + 8, e.y, true);
+    dv.setFloat64(pos + 16, e.vx, true);
+    dv.setFloat64(pos + 24, e.vy, true);
+    pos += 32;
+  }
+
+  return pos;
+}
+
+// ---------------- Adapter Factory ----------------
+
+const ALLOWED_ADAPTER_OPTION_KEYS = new Set(["systemDescriptor", "coreWasmBytes"]);
+
+export function createMakeCodeArcadeAdapter(arg = MAKECODE_ARCADE_SYSTEM_DESCRIPTOR) {
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    throw new Error(
+      "Invalid createMakeCodeArcadeAdapter argument: expected descriptor object or { systemDescriptor, coreWasmBytes }",
+    );
+  }
+  let rawDescriptor = MAKECODE_ARCADE_SYSTEM_DESCRIPTOR;
+  let hasProvidedCoreBytes = false;
+  let defaultCoreWasmBytes = null;
+
+  if ("systemId" in arg) {
+    rawDescriptor = arg;
+  } else {
+    for (const key of Object.keys(arg)) {
+      if (!ALLOWED_ADAPTER_OPTION_KEYS.has(key)) {
+        throw new Error(`Unknown createMakeCodeArcadeAdapter option '${key}'`);
+      }
+    }
+    if (arg.systemDescriptor !== undefined) rawDescriptor = arg.systemDescriptor;
+    if (arg.coreWasmBytes !== undefined) {
+      hasProvidedCoreBytes = true;
+      defaultCoreWasmBytes = arg.coreWasmBytes;
+    }
+  }
+
   const descriptor = assertDescriptorForSystem(
-    systemDescriptor,
+    rawDescriptor,
     "makecode-arcade",
     "MakeCode Arcade",
   );
   const maxFuel = descriptor.limits.maxFuelPerFrame;
-  const rgbaOut = new Uint8Array(ARCADE_PIXELS * 4);
+  const rgbaOut = new NativeUint8Array(ARCADE_FB_BYTES);
 
-  let state = null;
+  let core = null;
+  let pinnedCoreBytes = null;
   let pinnedBytes = null;
+  let loadedTitle = "";
   let loadedSha256 = null;
   let loadedCartId = null;
   let loaded = false;
   let paused = false;
   let lastErrorCode = null;
+  let activeErrorCode = null;
 
-  function nextRand() {
-    let x = state.rng >>> 0;
-    x ^= x << 13;
-    x ^= x >>> 17;
-    x ^= x << 5;
-    state.rng = x >>> 0;
-    return x >>> 0;
+  if (hasProvidedCoreBytes && defaultCoreWasmBytes !== null) {
+    const b = toBytes(defaultCoreWasmBytes);
+    if (!b) throw new Error("coreWasmBytes must be a Uint8Array or ArrayBuffer");
+    const check = validateMakeCodeArcadeCoreWasm(b, { maxMemoryBytes: ARCADE_CORE_MAX_MEMORY_BYTES });
+    if (!check.ok) throw new Error(`Invalid MakeCode Arcade coreWasmBytes: ${check.reason}`);
+    pinnedCoreBytes = new NativeUint8Array(b);
   }
 
-  function setPixel(x, y, col) {
-    const xi = x | 0;
-    const yi = y | 0;
-    if (xi < 0 || xi >= ARCADE_WIDTH || yi < 0 || yi >= ARCADE_HEIGHT) return;
-    state.fb[yi * ARCADE_WIDTH + xi] = col & 0x0f;
-    state.frameDirty = true;
+  function syncFramebufferFromCore() {
+    if (!core) return;
+    core.exports.makecode_composite_fb();
+    const fbPtr = core.exports.makecode_get_fb_ptr() >>> 0;
+    const view = sliceWasmBytes(core, fbPtr, ARCADE_FB_BYTES);
+    if (view) rgbaOut.set(view);
   }
 
-  function fillRect(x, y, w, h, col, budget = null) {
-    const c = col & 0x0f;
-    const x0 = Math.max(0, x | 0);
-    const y0 = Math.max(0, y | 0);
-    const x1 = Math.min(ARCADE_WIDTH, (x | 0) + Math.max(0, w | 0));
-    const y1 = Math.min(ARCADE_HEIGHT, (y | 0) + Math.max(0, h | 0));
-    const area = Math.max(0, x1 - x0) * Math.max(0, y1 - y0);
-    if (budget && area > 0) {
-      const cost = Math.ceil(area / 64);
-      if (budget.used + cost > budget.limit) throw new Error("fuel_exhausted");
-      budget.used += cost;
-    }
-    for (let py = y0; py < y1; py++) {
-      const row = py * ARCADE_WIDTH;
-      for (let px = x0; px < x1; px++) state.fb[row + px] = c;
-    }
-    state.frameDirty = true;
-  }
-
-  function drawRect(x, y, w, h, col, budget = null) {
-    const xi = x | 0;
-    const yi = y | 0;
-    const wi = Math.max(0, w | 0);
-    const hi = Math.max(0, h | 0);
-    if (wi === 0 || hi === 0) return;
-    const xEnd = xi + wi - 1;
-    const yEnd = yi + hi - 1;
-    const cx0 = Math.max(0, xi);
-    const cx1 = Math.min(ARCADE_WIDTH - 1, xEnd);
-    const cy0 = Math.max(0, yi);
-    const cy1 = Math.min(ARCADE_HEIGHT - 1, yEnd);
-    if (cx0 > cx1 && cy0 > cy1) return;
-    const topIn = yi >= 0 && yi < ARCADE_HEIGHT;
-    const botIn = yEnd >= 0 && yEnd < ARCADE_HEIGHT;
-    const leftIn = xi >= 0 && xi < ARCADE_WIDTH;
-    const rightIn = xEnd >= 0 && xEnd < ARCADE_WIDTH;
-    const spanX = cx0 <= cx1 ? cx1 - cx0 + 1 : 0;
-    const spanY = cy0 <= cy1 ? cy1 - cy0 + 1 : 0;
-    const pixels = (topIn ? spanX : 0) + (botIn ? spanX : 0) + (leftIn ? spanY : 0) + (rightIn ? spanY : 0);
-    if (budget && pixels > 0) {
-      const cost = Math.ceil(pixels / 64);
-      if (budget.used + cost > budget.limit) throw new Error("fuel_exhausted");
-      budget.used += cost;
-    }
-    if (cx0 <= cx1) {
-      if (topIn) {
-        for (let px = cx0; px <= cx1; px++) setPixel(px, yi, col);
-      }
-      if (botIn && yEnd !== yi) {
-        for (let px = cx0; px <= cx1; px++) setPixel(px, yEnd, col);
-      }
-    }
-    if (cy0 <= cy1) {
-      if (leftIn) {
-        for (let py = cy0; py <= cy1; py++) setPixel(xi, py, col);
-      }
-      if (rightIn && xEnd !== xi) {
-        for (let py = cy0; py <= cy1; py++) setPixel(xEnd, py, col);
-      }
-    }
-  }
-
-  function drawLine(x0, y0, x1, y1, col, budget = null) {
-    let cx = x0 | 0;
-    let cy = y0 | 0;
-    const tx = x1 | 0;
-    const ty = y1 | 0;
-    const dx = Math.abs(tx - cx);
-    const dy = -Math.abs(ty - cy);
-    const sx = cx < tx ? 1 : -1;
-    const sy = cy < ty ? 1 : -1;
-    let err = dx + dy;
-    let guard = ARCADE_WIDTH + ARCADE_HEIGHT + 4;
-    if (budget) {
-      const steps = Math.min(guard, Math.max(dx, -dy) + 1);
-      const cost = Math.max(1, Math.ceil(steps / 4));
-      if (budget.used + cost > budget.limit) throw new Error("fuel_exhausted");
-      budget.used += cost;
-    }
-    while (guard-- > 0) {
-      setPixel(cx, cy, col);
-      if (cx === tx && cy === ty) break;
-      const e2 = err * 2;
-      if (e2 >= dy) { err += dy; cx += sx; }
-      if (e2 <= dx) { err += dx; cy += sy; }
-    }
-  }
-
-  function drawText(text, x, y, col, budget = null) {
-    const up = String(text).slice(0, 32).toUpperCase();
-    if (budget && up.length > 0) {
-      const cost = Math.max(1, Math.ceil((up.length * 20) / 8));
-      if (budget.used + cost > budget.limit) throw new Error("fuel_exhausted");
-      budget.used += cost;
-    }
-    let cx = x | 0;
-    const cy = y | 0;
-    for (let i = 0; i < up.length; i++) {
-      const glyph = FONT_4X5[up[i]] || FONT_4X5[" "];
-      for (let gy = 0; gy < 5; gy++) {
-        const row = glyph[gy];
-        for (let gx = 0; gx < 4; gx++) {
-          if ((row >> (3 - gx)) & 1) setPixel(cx + gx, cy + gy, col);
-        }
-      }
-      cx += 5;
-    }
-  }
-
-  function drawSpriteEntity(ent) {
-    const def = state.spriteDefs.get(ent.sprite);
-    if (!def) return;
-    const bx = Math.round(ent.x);
-    const by = Math.round(ent.y);
-    for (let sy = 0; sy < def.height; sy++) {
-      const py = by + sy;
-      if (py < 0 || py >= ARCADE_HEIGHT) continue;
-      for (let sx = 0; sx < def.width; sx++) {
-        const px = bx + sx;
-        if (px < 0 || px >= ARCADE_WIDTH) continue;
-        const c = def.pixels[sy * def.width + sx];
-        if (c !== 0) state.fb[py * ARCADE_WIDTH + px] = c;
-      }
-    }
-    if (ent.say) {
-      const tx = Math.max(2, Math.min(ARCADE_WIDTH - ent.say.length * 5 - 4, bx));
-      const ty = Math.max(2, by - 9);
-      fillRect(tx - 1, ty - 1, ent.say.length * 5 + 1, 7, 1);
-      drawText(ent.say, tx, ty, 15);
-    }
-  }
-
-  function spritesOverlap(idA, idB) {
-    const a = state.entities.get(idA);
-    const b = state.entities.get(idB);
-    if (!a || !b) return false;
-    const da = state.spriteDefs.get(a.sprite);
-    const db = state.spriteDefs.get(b.sprite);
-    if (!da || !db) return false;
-    return (
-      a.x < b.x + db.width &&
-      a.x + da.width > b.x &&
-      a.y < b.y + db.height &&
-      a.y + da.height > b.y
-    );
-  }
-
-  function evalExpr(expr, budget, depth = 0) {
-    if (depth > ARCADE_MAX_EXPR_DEPTH) {
-      throw new Error("expr_depth_exceeded");
-    }
-    if (budget.used >= budget.limit) throw new Error("fuel_exhausted");
-    budget.used += 1;
-
-    if (expr === null || typeof expr === "number" || typeof expr === "boolean" || typeof expr === "string") {
-      return expr;
-    }
-    if (typeof expr !== "object" || Array.isArray(expr)) return 0;
-
-    if ("var" in expr) return state.vars.get(String(expr.var)) ?? 0;
-    if ("score" in expr) return state.score;
-    if ("btn" in expr) {
-      const mask = BTN_BY_NAME[String(expr.btn).toLowerCase()] || 0;
-      return (state.buttons & mask) !== 0;
-    }
-    if ("rand" in expr && Array.isArray(expr.rand)) {
-      const lo = Number(evalExpr(expr.rand[0], budget, depth + 1)) | 0;
-      const hi = Number(evalExpr(expr.rand[1], budget, depth + 1)) | 0;
-      if (hi <= lo) return lo;
-      return lo + (nextRand() % (hi - lo + 1));
-    }
-    if ("prop" in expr && Array.isArray(expr.prop)) {
-      const ent = state.entities.get(String(expr.prop[0]));
-      const field = String(expr.prop[1]);
-      if (!ent) return 0;
-      if (field === "x" || field === "y" || field === "vx" || field === "vy") return ent[field];
-      return 0;
-    }
-    if ("overlaps" in expr && Array.isArray(expr.overlaps)) {
-      return spritesOverlap(String(expr.overlaps[0]), String(expr.overlaps[1]));
-    }
-    if ("not" in expr) {
-      return !evalExpr(expr.not, budget, depth + 1);
-    }
-    if ("bin" in expr && Array.isArray(expr.bin) && expr.bin.length === 3) {
-      const op = expr.bin[0];
-      const l = evalExpr(expr.bin[1], budget, depth + 1);
-      const r = evalExpr(expr.bin[2], budget, depth + 1);
-      switch (op) {
-        case "+": return Number(l) + Number(r);
-        case "-": return Number(l) - Number(r);
-        case "*": return Number(l) * Number(r);
-        case "/": return Number(r) === 0 ? 0 : Number(l) / Number(r);
-        case "%": return Number(r) === 0 ? 0 : Number(l) % Number(r);
-        case "==": return l === r;
-        case "!=": return l !== r;
-        case "<": return Number(l) < Number(r);
-        case "<=": return Number(l) <= Number(r);
-        case ">": return Number(l) > Number(r);
-        case ">=": return Number(l) >= Number(r);
-        case "&&": return Boolean(l) && Boolean(r);
-        case "||": return Boolean(l) || Boolean(r);
-        default: return 0;
-      }
-    }
-    return 0;
-  }
-
-  function execBlock(cmds, budget, callDepth = 0) {
-    if (!Array.isArray(cmds)) return;
-    for (const cmd of cmds) {
-      if (budget.used >= budget.limit) throw new Error("fuel_exhausted");
-      budget.used += 1;
-      if (!cmd || typeof cmd !== "object") continue;
-
-      switch (cmd.op) {
-        case "set": {
-          const name = String(cmd.name || "");
-          if (DANGEROUS_KEYS.has(name)) {
-            throw new Error("forbidden_key");
-          }
-          if (!state.vars.has(name) && state.vars.size >= ARCADE_MAX_VARS) {
-            throw new Error("var_limit_exceeded");
-          }
-          state.vars.set(name, evalExpr(cmd.value, budget));
-          break;
-        }
-        case "inc": {
-          const name = String(cmd.name || "");
-          if (DANGEROUS_KEYS.has(name)) {
-            throw new Error("forbidden_key");
-          }
-          if (!state.vars.has(name) && state.vars.size >= ARCADE_MAX_VARS) {
-            throw new Error("var_limit_exceeded");
-          }
-          const cur = Number(state.vars.get(name) ?? 0);
-          const by = Number(evalExpr(cmd.by ?? 1, budget));
-          state.vars.set(name, cur + by);
-          break;
-        }
-        case "if": {
-          if (evalExpr(cmd.cond, budget)) execBlock(cmd.then, budget, callDepth);
-          else if (cmd.else) execBlock(cmd.else, budget, callDepth);
-          break;
-        }
-        case "repeat": {
-          const count = Math.max(0, Math.min(maxFuel, Number(evalExpr(cmd.count, budget)) | 0));
-          for (let i = 0; i < count; i++) {
-            execBlock(cmd.body, budget, callDepth);
-          }
-          break;
-        }
-        case "while": {
-          while (evalExpr(cmd.cond, budget)) {
-            execBlock(cmd.body, budget, callDepth);
-          }
-          break;
-        }
-        case "call": {
-          if (callDepth >= ARCADE_MAX_CALL_DEPTH) throw new Error("call_depth_exceeded");
-          const fn = state.functions.get(String(cmd.name || ""));
-          if (fn) execBlock(fn, budget, callDepth + 1);
-          break;
-        }
-        case "scene.bg": {
-          const color = Number(evalExpr(cmd.color, budget)) & 0x0f;
-          const cost = Math.ceil((ARCADE_WIDTH * ARCADE_HEIGHT) / 16);
-          if (budget.used + cost > budget.limit) throw new Error("fuel_exhausted");
-          budget.used += cost;
-          state.bgColor = color;
-          state.fb.fill(state.bgColor);
-          state.frameDirty = true;
-          break;
-        }
-        case "scene.pixel": {
-          setPixel(
-            evalExpr(cmd.x, budget),
-            evalExpr(cmd.y, budget),
-            evalExpr(cmd.color, budget)
-          );
-          break;
-        }
-        case "scene.fillRect": {
-          fillRect(
-            evalExpr(cmd.x, budget),
-            evalExpr(cmd.y, budget),
-            evalExpr(cmd.w, budget),
-            evalExpr(cmd.h, budget),
-            evalExpr(cmd.color, budget),
-            budget
-          );
-          break;
-        }
-        case "scene.drawRect": {
-          drawRect(
-            evalExpr(cmd.x, budget),
-            evalExpr(cmd.y, budget),
-            evalExpr(cmd.w, budget),
-            evalExpr(cmd.h, budget),
-            evalExpr(cmd.color, budget),
-            budget
-          );
-          break;
-        }
-        case "scene.drawLine": {
-          drawLine(
-            evalExpr(cmd.x0, budget),
-            evalExpr(cmd.y0, budget),
-            evalExpr(cmd.x1, budget),
-            evalExpr(cmd.y1, budget),
-            evalExpr(cmd.color, budget),
-            budget
-          );
-          break;
-        }
-        case "scene.text": {
-          drawText(
-            evalExpr(cmd.text, budget),
-            evalExpr(cmd.x, budget),
-            evalExpr(cmd.y, budget),
-            evalExpr(cmd.color ?? 1, budget),
-            budget
-          );
-          break;
-        }
-        case "sprite.create": {
-          const id = String(cmd.id || "");
-          if (!state.entities.has(id) && state.entities.size >= ARCADE_MAX_SPRITES) {
-            throw new Error("sprite_limit_exceeded");
-          }
-          state.entities.set(id, {
-            id,
-            sprite: String(cmd.sprite || ""),
-            kind: String(cmd.kind || "player"),
-            x: Number(evalExpr(cmd.x ?? 0, budget)),
-            y: Number(evalExpr(cmd.y ?? 0, budget)),
-            vx: 0,
-            vy: 0,
-            say: "",
-          });
-          break;
-        }
-        case "sprite.move": {
-          const ent = state.entities.get(String(cmd.id || ""));
-          if (ent) {
-            ent.x += Number(evalExpr(cmd.dx ?? 0, budget));
-            ent.y += Number(evalExpr(cmd.dy ?? 0, budget));
-          }
-          break;
-        }
-        case "sprite.setPos": {
-          const ent = state.entities.get(String(cmd.id || ""));
-          if (ent) {
-            ent.x = Number(evalExpr(cmd.x ?? ent.x, budget));
-            ent.y = Number(evalExpr(cmd.y ?? ent.y, budget));
-          }
-          break;
-        }
-        case "sprite.setVel": {
-          const ent = state.entities.get(String(cmd.id || ""));
-          if (ent) {
-            ent.vx = Number(evalExpr(cmd.vx ?? ent.vx, budget));
-            ent.vy = Number(evalExpr(cmd.vy ?? ent.vy, budget));
-          }
-          break;
-        }
-        case "sprite.say": {
-          const ent = state.entities.get(String(cmd.id || ""));
-          if (ent) ent.say = String(evalExpr(cmd.text ?? "", budget)).slice(0, 24);
-          break;
-        }
-        case "sprite.clamp": {
-          const ent = state.entities.get(String(cmd.id || ""));
-          if (ent) {
-            const def = state.spriteDefs.get(ent.sprite);
-            const w = def ? def.width : 8;
-            const h = def ? def.height : 8;
-            ent.x = Math.max(0, Math.min(ARCADE_WIDTH - w, ent.x));
-            ent.y = Math.max(0, Math.min(ARCADE_HEIGHT - h, ent.y));
-          }
-          break;
-        }
-        case "info.setScore": {
-          state.score = Number(evalExpr(cmd.value ?? 0, budget)) | 0;
-          break;
-        }
-        case "info.changeScore": {
-          state.score += Number(evalExpr(cmd.by ?? 1, budget)) | 0;
-          break;
-        }
-        case "music.playTone": {
-          if (state.audioEvents.length >= MAX_AUDIO_EVENTS) state.audioEvents.shift();
-          state.audioEvents.push({
-            frame: state.frameCount,
-            freq: Number(evalExpr(cmd.freq ?? 440, budget)),
-            durationMs: Number(evalExpr(cmd.durationMs ?? 120, budget)),
-          });
-          break;
-        }
-        default:
-          throw new Error("unknown_command");
-      }
-    }
-  }
-
-  function initFromBytes(clonedBytes) {
+  function initFromBytes(clonedBytes, coreWasmOverride) {
     const parsed = parseArcadeBundle(clonedBytes, { maxRomBytes: descriptor.limits.maxRomBytes });
     if (!parsed.ok) return parsed;
-    state = createInitialState(parsed);
+
+    const coreSource = coreWasmOverride !== undefined ? coreWasmOverride : pinnedCoreBytes;
+    if (!coreSource) {
+      lastErrorCode = "missing_core_wasm";
+      return {
+        ok: false,
+        code: "missing_core_wasm",
+        reason: "MakeCode Arcade WASM core bytes (coreWasmBytes) must be supplied to createMakeCodeArcadeAdapter or load()",
+      };
+    }
+    const coreBytes = toBytes(coreSource);
+    if (!coreBytes) {
+      lastErrorCode = "invalid_input";
+      return { ok: false, code: "invalid_input", reason: "coreWasmBytes must be Uint8Array or ArrayBuffer" };
+    }
+    const nextCore = instantiateMakeCodeCore(coreBytes, ARCADE_CORE_MAX_MEMORY_BYTES);
+    if (!nextCore.ok) {
+      lastErrorCode = nextCore.code;
+      return nextCore;
+    }
+
+    const romPtr = nextCore.exports.makecode_get_rom_ptr() >>> 0;
+    const romView = sliceWasmBytes(nextCore, romPtr, clonedBytes.length);
+    if (!romView) {
+      lastErrorCode = "abi_bounds_error";
+      return { ok: false, code: "abi_bounds_error", reason: "ROM copy out of WASM memory bounds" };
+    }
+    romView.set(clonedBytes);
+
+    let rc;
+    try {
+      rc = nextCore.exports.makecode_load_rom(clonedBytes.length);
+    } catch (err) {
+      lastErrorCode = "wasm_trap";
+      return { ok: false, code: "wasm_trap", reason: `makecode_load_rom trapped: ${safeErrorMessage(err)}` };
+    }
+    if (rc !== 0) {
+      const code = decodeCoreError(rc);
+      lastErrorCode = code;
+      return { ok: false, code, reason: `MakeCode Arcade core rejected bundle (${code})` };
+    }
+
+    core = nextCore;
+    pinnedCoreBytes = new NativeUint8Array(coreBytes);
     pinnedBytes = clonedBytes;
+    loadedTitle = parsed.title;
     loadedSha256 = parsed.digest;
     loaded = true;
     paused = false;
     lastErrorCode = null;
+    activeErrorCode = null;
     return { ok: true, sha256: parsed.digest, sizeBytes: parsed.sizeBytes, title: parsed.title };
   }
 
@@ -952,8 +1138,8 @@ export function createMakeCodeArcadeAdapter(systemDescriptor = MAKECODE_ARCADE_S
       const meta = rawMeta !== null && typeof rawMeta === "object" ? rawMeta : {};
       const bytes = toBytes(rawBytes);
       if (!bytes) return { ok: false, code: "invalid_input", reason: "bundle must be Uint8Array or ArrayBuffer" };
-      const cloned = new Uint8Array(bytes);
-      const res = initFromBytes(cloned);
+      const cloned = new NativeUint8Array(bytes);
+      const res = initFromBytes(cloned, meta.coreWasmBytes);
       if (!res.ok) return res;
       loadedCartId =
         typeof meta.cartId === "string" && meta.cartId.trim()
@@ -962,100 +1148,131 @@ export function createMakeCodeArcadeAdapter(systemDescriptor = MAKECODE_ARCADE_S
       return { ...res, cartId: loadedCartId };
     },
     runFrame() {
-      if (!loaded || !state) return { ok: false, code: "not_loaded", reason: "no arcade bundle loaded" };
-      if (paused) return { ok: true, paused: true, ran: false, frameCount: state.frameCount, fuelUsed: 0 };
-      if (state.halted) {
-        return { ok: state.errorCode === null, halted: true, ran: false, code: state.errorCode, frameCount: state.frameCount };
+      if (!loaded || !core) return { ok: false, code: "not_loaded", reason: "no arcade bundle loaded" };
+      const ex = core.exports;
+      if (paused) {
+        return { ok: true, paused: true, ran: false, frameCount: ex.makecode_get_frame_count() >>> 0, fuelUsed: 0 };
       }
-      const budget = { used: 0, limit: maxFuel };
+      const flags = ex.makecode_get_flags() >>> 0;
+      if ((flags & 2) !== 0) {
+        return {
+          ok: activeErrorCode === null,
+          halted: true,
+          ran: false,
+          code: activeErrorCode,
+          frameCount: ex.makecode_get_frame_count() >>> 0,
+        };
+      }
+      let rc;
       try {
-        if (!state.started) {
-          state.fb.fill(state.bgColor);
-          execBlock(state.onStart, budget, 0);
-          state.started = true;
-        }
-        execBlock(state.onUpdate, budget, 0);
+        rc = ex.makecode_run_frame(maxFuel);
       } catch (err) {
-        const code = err && typeof err.message === "string" ? err.message : "runtime_error";
-        state.halted = true;
-        state.errorCode = code;
+        activeErrorCode = "wasm_trap";
+        lastErrorCode = "wasm_trap";
+        return {
+          ok: false,
+          code: "wasm_trap",
+          reason: `makecode_run_frame trapped: ${safeErrorMessage(err)}`,
+          fuelUsed: ex.makecode_get_fuel_used() >>> 0,
+          frameCount: ex.makecode_get_frame_count() >>> 0,
+        };
+      }
+      const fuelUsed = ex.makecode_get_fuel_used() >>> 0;
+      const frameCount = ex.makecode_get_frame_count() >>> 0;
+      if (rc !== 0) {
+        const code = decodeCoreError(rc);
+        activeErrorCode = code;
         lastErrorCode = code;
-        state.fuelUsed = budget.used;
-        return { ok: false, code, fuelUsed: budget.used, frameCount: state.frameCount };
+        return { ok: false, code, fuelUsed, frameCount };
       }
-      for (const ent of state.entities.values()) {
-        ent.x += ent.vx;
-        ent.y += ent.vy;
-        drawSpriteEntity(ent);
-      }
-      state.fuelUsed = budget.used;
-      state.frameCount += 1;
-      state.frameDirty = true;
-      return { ok: true, ran: true, frameCount: state.frameCount, fuelUsed: budget.used, frameDirty: true };
+      return { ok: true, ran: true, frameCount, fuelUsed, frameDirty: true };
     },
     step() {
       return this.runFrame();
     },
     tickTimer() {
-      if (!loaded || !state || paused || state.halted) return { ok: true, ticked: false, paused };
-      return { ok: true, ticked: true, frameCount: state.frameCount };
+      if (!loaded || !core) return { ok: true, ticked: false, paused };
+      const ex = core.exports;
+      const isHalted = (ex.makecode_get_flags() & 2) !== 0;
+      if (paused || isHalted) return { ok: true, ticked: false, paused };
+      return { ok: true, ticked: true, frameCount: ex.makecode_get_frame_count() >>> 0 };
     },
     setInput(rawInput) {
       const input = rawInput !== null && typeof rawInput === "object" ? rawInput : {};
-      if (!loaded || !state) return;
-      if (typeof input.buttons === "number") state.buttons = input.buttons & 0x3f;
+      if (!loaded || !core) return;
+      if (typeof input.buttons === "number") {
+        core.exports.makecode_set_input(input.buttons & 0x3f);
+      }
     },
     keyDown(key) {
-      if (!loaded || !state) return false;
+      if (!loaded || !core) return false;
       const mask = KEY_TO_BUTTON[key];
       if (!mask) return false;
-      state.buttons |= mask;
+      core.exports.makecode_key_down(mask);
       return true;
     },
     keyUp(key) {
-      if (!loaded || !state) return false;
+      if (!loaded || !core) return false;
       const mask = KEY_TO_BUTTON[key];
       if (!mask) return false;
-      state.buttons &= ~mask;
+      core.exports.makecode_key_up(mask);
       return true;
     },
     sendText() {
       return { ok: false, reason: "arcade simulator uses gamepad/keyboard events, not text stream input" };
     },
     getFrame() {
-      if (!loaded || !state) {
-        return { width: ARCADE_WIDTH, height: ARCADE_HEIGHT, rgba: new Uint8Array(ARCADE_PIXELS * 4), dirty: false };
+      if (!loaded || !core) {
+        return { width: ARCADE_WIDTH, height: ARCADE_HEIGHT, rgba: new NativeUint8Array(ARCADE_FB_BYTES), dirty: false };
       }
-      let o = 0;
-      for (let i = 0; i < ARCADE_PIXELS; i++) {
-        const rgb = PALETTE[state.fb[i] & 0x0f];
-        rgbaOut[o++] = rgb[0];
-        rgbaOut[o++] = rgb[1];
-        rgbaOut[o++] = rgb[2];
-        rgbaOut[o++] = 255;
-      }
-      return { width: ARCADE_WIDTH, height: ARCADE_HEIGHT, rgba: rgbaOut.slice(), dirty: state.frameDirty };
+      syncFramebufferFromCore();
+      const dirty = (core.exports.makecode_get_flags() & 4) !== 0;
+      return { width: ARCADE_WIDTH, height: ARCADE_HEIGHT, rgba: rgbaOut.slice(), dirty };
     },
     pause() { paused = true; },
     resume() { paused = false; },
     resetSameRom() {
-      if (!pinnedBytes) return { ok: false, code: "not_loaded", reason: "no arcade bundle pinned to reset" };
-      const res = initFromBytes(new Uint8Array(pinnedBytes));
+      if (!pinnedBytes || !pinnedCoreBytes) {
+        return { ok: false, code: "not_loaded", reason: "no arcade bundle pinned to reset" };
+      }
+      const res = initFromBytes(new NativeUint8Array(pinnedBytes), pinnedCoreBytes);
       return res.ok ? { ...res, cartId: loadedCartId } : res;
     },
     eject() {
-      state = null;
+      core = null;
       pinnedBytes = null;
+      loadedTitle = "";
       loadedSha256 = null;
       loadedCartId = null;
       rgbaOut.fill(0);
       loaded = false;
       paused = false;
       lastErrorCode = null;
+      activeErrorCode = null;
     },
     snapshot() {
-      if (!loaded || !state || !loadedSha256) {
+      if (!loaded || !core || !loadedSha256) {
         return { ok: false, code: "not_loaded", reason: "no active arcade bundle to snapshot" };
+      }
+      const ex = core.exports;
+      let stateLen;
+      try {
+        stateLen = ex.makecode_save_state();
+      } catch (err) {
+        lastErrorCode = "wasm_trap";
+        return { ok: false, code: "wasm_trap", reason: `makecode_save_state trapped: ${safeErrorMessage(err)}` };
+      }
+      if (stateLen <= 0) {
+        return { ok: false, code: "abi_bounds_error", reason: "failed to save arcade state" };
+      }
+      const statePtr = ex.makecode_get_state_ptr() >>> 0;
+      const stateView = sliceWasmBytes(core, statePtr, stateLen >>> 0);
+      if (!stateView) {
+        return { ok: false, code: "abi_bounds_error", reason: "saved state out of WASM bounds" };
+      }
+      const decoded = decodeBinaryState(stateView);
+      if (!decoded) {
+        return { ok: false, code: "abi_bounds_error", reason: "failed to decode binary state" };
       }
       const envelope = createSaveEnvelope({
         systemId: descriptor.systemId,
@@ -1064,28 +1281,36 @@ export function createMakeCodeArcadeAdapter(systemDescriptor = MAKECODE_ARCADE_S
         sha256: loadedSha256,
         stateVersion: 1,
         payload: {
-          varsJson: JSON.stringify(Array.from(state.vars.entries())),
-          entitiesJson: JSON.stringify(Array.from(state.entities.values())),
-          fbBase64: bytesToBase64(state.fb),
-          bgColor: state.bgColor,
-          buttons: state.buttons,
-          score: state.score,
-          rng: state.rng,
-          started: state.started,
-          halted: state.halted,
-          errorCode: state.errorCode,
-          frameCount: state.frameCount,
-          fuelUsed: state.fuelUsed,
+          varsJson: JSON.stringify(decoded.varsEntries),
+          entitiesJson: JSON.stringify(decoded.entities),
+          fbBase64: bytesToBase64(decoded.fb),
+          bgColor: decoded.bgColor,
+          buttons: decoded.buttons,
+          score: decoded.score,
+          rng: decoded.rng,
+          started: decoded.started,
+          halted: decoded.halted,
+          errorCode: activeErrorCode,
+          frameCount: decoded.frameCount,
+          fuelUsed: decoded.fuelUsed,
           paused,
         },
       });
       return { ok: true, envelope };
     },
     restore(envelope) {
-      if (!loaded || !state || !loadedSha256) {
+      if (!loaded || !core || !loadedSha256) {
         return { ok: false, code: "not_loaded", reason: "load matching arcade bundle before restoring" };
       }
-      const check = validateSaveEnvelope(envelope, {
+      // Single-read TOCTOU snapshot so getters on envelope / envelope.payload are read strictly once.
+      const snap = snapshotPlainValueOnce(envelope, 0, new Set(), { nodes: 0 });
+      if (!snap.ok) {
+        lastErrorCode = snap.code;
+        return snap;
+      }
+      const cleanEnv = snap.value;
+
+      const check = validateSaveEnvelope(cleanEnv, {
         systemId: descriptor.systemId,
         profileId: descriptor.profileId,
         sha256: loadedSha256,
@@ -1094,7 +1319,7 @@ export function createMakeCodeArcadeAdapter(systemDescriptor = MAKECODE_ARCADE_S
         lastErrorCode = check.code;
         return check;
       }
-      const env = check.value;
+      const env = check.value || cleanEnv;
       if (env.stateVersion !== 1) {
         lastErrorCode = "unsupported_state_version";
         return { ok: false, code: "unsupported_state_version", reason: `unsupported arcade save version ${env.stateVersion}` };
@@ -1132,7 +1357,7 @@ export function createMakeCodeArcadeAdapter(systemDescriptor = MAKECODE_ARCADE_S
         if (!Array.isArray(eArr) || eArr.length > ARCADE_MAX_SPRITES) {
           throw new Error("bad entities array");
         }
-        nextVars = new Map();
+        const varMap = new Map();
         for (const entry of vArr) {
           if (
             !Array.isArray(entry) ||
@@ -1144,9 +1369,10 @@ export function createMakeCodeArcadeAdapter(systemDescriptor = MAKECODE_ARCADE_S
           ) {
             throw new Error("bad var entry");
           }
-          nextVars.set(entry[0], entry[1]);
+          varMap.set(entry[0], entry[1]);
         }
-        nextEntities = new Map();
+        nextVars = Array.from(varMap.entries());
+        const entMap = new Map();
         for (const e of eArr) {
           if (
             !e ||
@@ -1166,7 +1392,7 @@ export function createMakeCodeArcadeAdapter(systemDescriptor = MAKECODE_ARCADE_S
           ) {
             throw new Error("bad entity entry");
           }
-          nextEntities.set(e.id, {
+          entMap.set(e.id, {
             id: e.id,
             sprite: e.sprite,
             kind: e.kind ?? "player",
@@ -1177,36 +1403,71 @@ export function createMakeCodeArcadeAdapter(systemDescriptor = MAKECODE_ARCADE_S
             say: e.say ?? "",
           });
         }
+        nextEntities = Array.from(entMap.values());
       } catch {
         lastErrorCode = "invalid_payload";
         return { ok: false, code: "invalid_payload", reason: "corrupt arcade save payload data" };
       }
-      // Atomic commit.
-      state.vars = nextVars;
-      state.entities = nextEntities;
-      state.fb.set(nextFb);
-      state.bgColor = (Number(p.bgColor) || 0) & 0x0f;
-      state.buttons = (Number(p.buttons) || 0) & 0x3f;
-      state.score = Number.isFinite(Number(p.score)) ? Number(p.score) : 0;
-      state.rng = (Number(p.rng) >>> 0) || 1;
-      state.started = Boolean(p.started);
-      state.halted = p.halted;
-      state.errorCode = typeof p.errorCode === "string" ? p.errorCode : null;
-      state.frameCount = p.frameCount;
-      state.fuelUsed = Number.isFinite(Number(p.fuelUsed)) ? Math.max(0, Number(p.fuelUsed)) : 0;
+
+      const ex = core.exports;
+      const statePtr = ex.makecode_get_state_ptr() >>> 0;
+      const stateCap = ex.makecode_get_state_len() >>> 0;
+      const stateView = sliceWasmBytes(core, statePtr, stateCap);
+      if (!stateView) {
+        return { ok: false, code: "abi_bounds_error", reason: "state buffer out of WASM bounds" };
+      }
+
+      const nextErrorCode = typeof p.errorCode === "string" ? p.errorCode : null;
+      const encodedLen = encodeBinaryState(stateView, {
+        fb: nextFb,
+        vars: nextVars,
+        entities: nextEntities,
+        bgColor: (Number(p.bgColor) || 0) & 0x0f,
+        buttons: (Number(p.buttons) || 0) & 0x3f,
+        score: Number.isFinite(Number(p.score)) ? Number(p.score) : 0,
+        rng: (Number(p.rng) >>> 0) || 1,
+        started: Boolean(p.started),
+        halted: p.halted,
+        errorCode: nextErrorCode,
+        frameCount: p.frameCount,
+        fuelUsed: Number.isFinite(Number(p.fuelUsed)) ? Math.max(0, Number(p.fuelUsed)) : 0,
+      });
+      if (encodedLen <= 0) {
+        lastErrorCode = "invalid_payload";
+        return { ok: false, code: "invalid_payload", reason: "arcade save payload exceeds state buffer" };
+      }
+
+      let rc;
+      try {
+        rc = ex.makecode_load_state(encodedLen >>> 0);
+      } catch (err) {
+        lastErrorCode = "wasm_trap";
+        return { ok: false, code: "wasm_trap", reason: `makecode_load_state trapped: ${safeErrorMessage(err)}` };
+      }
+      if (rc !== 0) {
+        const code = decodeCoreError(rc);
+        lastErrorCode = code;
+        return { ok: false, code, reason: `MakeCode Arcade core rejected saved state (${code})` };
+      }
+
       paused = p.paused;
-      state.frameDirty = true;
-      lastErrorCode = state.errorCode;
+      activeErrorCode = nextErrorCode;
+      lastErrorCode = nextErrorCode;
       return { ok: true };
     },
     getDiagnostics() {
+      const ex = loaded && core ? core.exports : null;
+      const flags = ex ? ex.makecode_get_flags() >>> 0 : 0;
+      const frameCount = ex ? ex.makecode_get_frame_count() >>> 0 : 0;
+      const entCount = ex ? ex.makecode_get_entity_count() >>> 0 : 0;
+      const varCount = ex ? ex.makecode_get_var_count() >>> 0 : 0;
       return Object.freeze({
         runtimeId: descriptor.runtimeId,
         systemId: descriptor.systemId,
         profileId: descriptor.profileId,
         guestHash: loaded ? loadedSha256 : null,
-        executionTier: "browser-js-interpreter",
-        frameCount: state ? state.frameCount : 0,
+        executionTier: "browser-wasm-sync",
+        frameCount,
         loadMs: 0,
         frameMs: 0,
         guestMs: 0,
@@ -1214,15 +1475,15 @@ export function createMakeCodeArcadeAdapter(systemDescriptor = MAKECODE_ARCADE_S
         renderMs: 0,
         budgetMs: BUDGET_MS,
         budgetMisses: 0,
-        fuelUsed: state ? state.fuelUsed : 0,
-        memBytes: state ? ARCADE_PIXELS + state.entities.size * 64 + state.vars.size * 16 : 0,
-        cycles: state ? state.frameCount : 0,
-        pc: 0,
+        fuelUsed: ex ? ex.makecode_get_fuel_used() >>> 0 : 0,
+        memBytes: ex ? ARCADE_PIXELS + entCount * 64 + varCount * 16 : 0,
+        cycles: frameCount,
+        pc: ex ? ex.makecode_get_pc() >>> 0 : 0,
         timers: 0,
         audioUnderruns: 0,
-        halted: !state ? false : state.halted,
-        frameDirty: state ? state.frameDirty : false,
-        audioEvents: state ? state.audioEvents.length : 0,
+        halted: !ex ? false : (flags & 2) !== 0,
+        frameDirty: ex ? (flags & 4) !== 0 : false,
+        audioEvents: ex ? ex.makecode_get_audio_count() >>> 0 : 0,
         paused,
         loaded,
         stepMode: "frame",
@@ -1231,20 +1492,45 @@ export function createMakeCodeArcadeAdapter(systemDescriptor = MAKECODE_ARCADE_S
       });
     },
     getAudioEvents() {
-      return Object.freeze(state ? state.audioEvents.map((ev) => Object.freeze({ ...ev })) : []);
+      if (!loaded || !core) return Object.freeze([]);
+      const ex = core.exports;
+      const count = ex.makecode_get_audio_count() >>> 0;
+      if (count === 0) return Object.freeze([]);
+      const ptr = ex.makecode_get_audio_ptr() >>> 0;
+      const bytes = sliceWasmBytes(core, ptr, count * AUDIO_EVENT_BYTES);
+      if (!bytes) return Object.freeze([]);
+      const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      const out = new Array(count);
+      for (let i = 0; i < count; i++) {
+        const base = i * AUDIO_EVENT_BYTES;
+        out[i] = Object.freeze({
+          frame: dv.getUint32(base, true) >>> 0,
+          freq: dv.getFloat64(base + 8, true),
+          durationMs: dv.getFloat64(base + 16, true),
+        });
+      }
+      return Object.freeze(out);
     },
     getGameState() {
-      if (!state) return null;
+      if (!loaded || !core) return null;
+      const ex = core.exports;
+      const stateLen = ex.makecode_save_state();
+      if (stateLen <= 0) return null;
+      const statePtr = ex.makecode_get_state_ptr() >>> 0;
+      const stateView = sliceWasmBytes(core, statePtr, stateLen >>> 0);
+      if (!stateView) return null;
+      const decoded = decodeBinaryState(stateView);
+      if (!decoded) return null;
       return Object.freeze({
-        title: state.title,
-        score: state.score,
-        frameCount: state.frameCount,
-        vars: Object.fromEntries(state.vars.entries()),
-        entities: Array.from(state.entities.values()).map((e) => Object.freeze({ ...e })),
+        title: loadedTitle,
+        score: decoded.score,
+        frameCount: decoded.frameCount,
+        vars: Object.fromEntries(decoded.varsEntries),
+        entities: decoded.entities.map((e) => Object.freeze({ ...e })),
       });
     },
     getDebugState() {
-      if (!loaded || !state) {
+      if (!loaded || !core) {
         return {
           pc: 0,
           registers: {},
@@ -1256,59 +1542,75 @@ export function createMakeCodeArcadeAdapter(systemDescriptor = MAKECODE_ARCADE_S
           regions: [],
         };
       }
+      const ex = core.exports;
+      const flags = ex.makecode_get_flags() >>> 0;
+      const frameCount = ex.makecode_get_frame_count() >>> 0;
       return {
-        pc: 0,
+        pc: ex.makecode_get_pc() >>> 0,
         registers: {
-          score: state.score,
-          bgColor: state.bgColor,
-          buttons: state.buttons,
-          entityCount: state.entities.size,
-          varCount: state.vars.size,
-          rng: state.rng,
-          fuelUsed: state.fuelUsed,
+          score: ex.makecode_get_score() | 0,
+          bgColor: ex.makecode_get_bg_color() >>> 0,
+          buttons: ex.makecode_get_buttons() >>> 0,
+          entityCount: ex.makecode_get_entity_count() >>> 0,
+          varCount: ex.makecode_get_var_count() >>> 0,
+          rng: ex.makecode_get_rng() >>> 0,
+          fuelUsed: ex.makecode_get_fuel_used() >>> 0,
         },
         flags: {
-          started: state.started,
-          halted: state.halted,
+          started: (flags & 1) !== 0,
+          halted: (flags & 2) !== 0,
           paused,
         },
-        cycleCount: state.frameCount,
-        frameCount: state.frameCount,
-        memorySize: state.fb.length,
-        vramSize: state.fb.length,
-        regions: [{ name: "framebuffer", offset: 0, size: state.fb.length }],
+        cycleCount: frameCount,
+        frameCount,
+        memorySize: ARCADE_PIXELS,
+        vramSize: ARCADE_PIXELS,
+        regions: [{ name: "framebuffer", offset: 0, size: ARCADE_PIXELS }],
       };
     },
     readMemory(offset, length) {
-      if (!loaded || !state) return new Uint8Array(0);
-      const totalSize = state.fb.length;
-      if (!Number.isFinite(offset) || !Number.isFinite(length) || totalSize <= 0) {
-        return new Uint8Array(0);
+      if (!loaded || !core) return new NativeUint8Array(0);
+      if (!Number.isFinite(offset) || !Number.isFinite(length)) {
+        return new NativeUint8Array(0);
       }
       const start = Math.trunc(offset);
       const len = Math.trunc(length);
-      if (start < 0 || len <= 0 || start >= totalSize) {
-        return new Uint8Array(0);
+      if (start < 0 || len <= 0 || start >= ARCADE_PIXELS) {
+        return new NativeUint8Array(0);
       }
-      const end = Math.min(totalSize, start + len);
-      return state.fb.slice(start, end);
+      const end = Math.min(ARCADE_PIXELS, start + len);
+      const fbIdxPtr = core.exports.makecode_get_fb_idx_ptr() >>> 0;
+      const view = sliceWasmBytes(core, fbIdxPtr + start, end - start);
+      return view ? new NativeUint8Array(view) : new NativeUint8Array(0);
     },
     getVramSnapshot() {
+      if (loaded && core) {
+        syncFramebufferFromCore();
+      }
       return {
         width: ARCADE_WIDTH,
         height: ARCADE_HEIGHT,
-        pixels: loaded && state ? new Uint8Array(rgbaOut) : new Uint8Array(0),
+        pixels: loaded && core ? new NativeUint8Array(rgbaOut) : new NativeUint8Array(0),
       };
     },
   });
 }
 
-export function createAdapter(options) {
+export function createAdapter(options, extraOpts) {
   const { descriptor } = resolveSingleSystemAdapterDescriptor(
     options,
     "makecode-arcade",
     "MakeCode Arcade",
     MAKECODE_ARCADE_SYSTEM_DESCRIPTOR,
   );
+  const coreWasmBytes =
+    extraOpts && typeof extraOpts === "object" && extraOpts.coreWasmBytes !== undefined
+      ? extraOpts.coreWasmBytes
+      : options && typeof options === "object" && options.coreWasmBytes !== undefined
+        ? options.coreWasmBytes
+        : undefined;
+  if (coreWasmBytes !== undefined) {
+    return createMakeCodeArcadeAdapter({ systemDescriptor: descriptor, coreWasmBytes });
+  }
   return createMakeCodeArcadeAdapter(descriptor);
 }

@@ -19,10 +19,10 @@ test('Audience oracle • count distinct visitors, cap per visitor, deterministi
   assert.deepEqual(recentGames([...Array(512).fill(vote('a','')),vote('b','late')]),[])
 })
 
-test('Catalog oracle • preserve front bank, skip missing games and restrict both editorial and room picks to local games',()=>{
+test('Catalog oracle • preserve front bank, include safe web-published games and reject hidden or unsafe routes',()=>{
   const source=[...catalog([]),entry('hot'),entry('pick'),entry('third'),
     {...entry('hidden'),hidden:true},{...entry('escape'),launch:'/try/player/../super/'},
-    {...entry('cross'),launch:'https://example.org/'},{...entry('other'),namespace:'foreign'},
+    {...entry('cross'),launch:'https://example.org/'},{...entry('other'),namespace:'u-author',launch:'https://games.example.org/play'},
     {...entry('tool'),launch:'/try/services/timer/'},{...entry('bad'),launch:'javascript:void(0)'}]
   const ids=games=>games.map(g=>g.id)
   const before=ids(selectGames(source,null,['pick']))
@@ -32,7 +32,7 @@ test('Catalog oracle • preserve front bank, skip missing games and restrict bo
   const after=ids(selectGames(source,order,['pick']))
   assert.equal(new Set(after).size,24)
   assert.deepEqual(after.slice(0,6),before.slice(0,6))
-  assert.deepEqual(after.slice(6,9),['pick','hot','third'])
+  assert.deepEqual(after.slice(6,10),['pick','other','hot','third'])
   assert.deepEqual(ids(selectGames([entry('third'),{id:'rally'},entry('pick')],order)),['rally','third','pick'])
   assert.equal(selectGames([{...entry('tile'),title:'<Title>\u0000'}],['tile'])[0].title,'Title')
 })

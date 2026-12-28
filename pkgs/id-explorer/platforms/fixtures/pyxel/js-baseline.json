@@ -1,0 +1,146 @@
+{
+  "schema": "id.vm-benchmark-baseline/v1",
+  "capturedAt": "2026-12-28T05:01:50.800Z",
+  "nodeVersion": "v22.23.5",
+  "systemId": "pyxel",
+  "executionTier": "js-interpreter-bounded",
+  "backend": "js",
+  "fixture": "beacon.pyxapp",
+  "fixtureSha256": "0a23562e75732976dfecff05e3ba95894b6bfa2e30e7690b04e039f17c27ccb3",
+  "golden": {
+    "framesRun": 10,
+    "frameWidth": 160,
+    "frameHeight": 120,
+    "frameFormat": "rgba8888",
+    "rgbaSha256": "e184844a19e338163b2c83fbd2df42c26132298be28d97675deefaf4a7da3d52",
+    "diagnosticsKeys": [
+      "abiMs",
+      "audioEvents",
+      "audioUnderruns",
+      "budgetMisses",
+      "budgetMs",
+      "cycles",
+      "executionTier",
+      "frameCount",
+      "frameDirty",
+      "frameMs",
+      "fuelUsed",
+      "guestHash",
+      "guestMs",
+      "halted",
+      "instructionStep",
+      "lastErrorCode",
+      "loadMs",
+      "loaded",
+      "memBytes",
+      "paused",
+      "profileId",
+      "renderMs",
+      "runtimeId",
+      "stepMode",
+      "systemId",
+      "timers"
+    ],
+    "diagnosticsSubset": {
+      "loaded": true,
+      "paused": false,
+      "halted": false,
+      "frameCount": 10,
+      "cycles": 0,
+      "stepMode": "frame",
+      "instructionStep": false,
+      "memBytes": 23296,
+      "lastErrorCode": null,
+      "fuelUsed": 430
+    },
+    "debugStateShape": {
+      "pc": 0,
+      "halted": false,
+      "flags": {
+        "halted": false,
+        "paused": false
+      },
+      "registersKeys": [
+        "fuelUsed",
+        "globalCount",
+        "height",
+        "rngState",
+        "width"
+      ],
+      "registers": {
+        "width": 160,
+        "height": 120,
+        "rngState": 2654435769,
+        "globalCount": 2,
+        "fuelUsed": 430
+      },
+      "memorySize": 23296,
+      "vramSize": 19200,
+      "memoryRegions": [
+        "framebuffer",
+        "storage"
+      ]
+    },
+    "audioEvents": [
+      {
+        "kind": "play",
+        "channel": 0,
+        "sound": 0,
+        "frame": 1,
+        "muted": true
+      },
+      {
+        "kind": "play",
+        "channel": 0,
+        "sound": 0,
+        "frame": 3,
+        "muted": true
+      },
+      {
+        "kind": "play",
+        "channel": 0,
+        "sound": 0,
+        "frame": 5,
+        "muted": true
+      },
+      {
+        "kind": "play",
+        "channel": 0,
+        "sound": 0,
+        "frame": 7,
+        "muted": true
+      },
+      {
+        "kind": "play",
+        "channel": 0,
+        "sound": 0,
+        "frame": 9,
+        "muted": true
+      }
+    ],
+    "storageHead": [
+      5,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ]
+  },
+  "timing": {
+    "workload": "beacon.pyxapp (20 warmup + 200 measured frames)",
+    "warmupRuns": 20,
+    "measuredRuns": 200,
+    "loadMs": 1.857985,
+    "samples": 200,
+    "meanMs": 0.100687,
+    "medianMs": 0.077325,
+    "p95Ms": 0.167112,
+    "minMs": 0.050707,
+    "maxMs": 1.449881,
+    "throughputOpsPerSec": 9931.81,
+    "throughputUnit": "frames/sec"
+  }
+}

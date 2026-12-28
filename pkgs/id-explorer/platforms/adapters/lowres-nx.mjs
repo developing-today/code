@@ -77,26 +77,6 @@ function utf8ByteLength(str) {
   return bytes;
 }
 
-// Default crisp 16-color LowRes NX-style RGB palette (mutable via PAL idx,r,g,b).
-const DEFAULT_PALETTE = new Uint8Array([
-  0x0a, 0x0e, 0x1a, // 0 deep navy black
-  0x1d, 0x2b, 0x53, // 1 dark blue
-  0x7e, 0x25, 0x53, // 2 plum
-  0x00, 0x87, 0x51, // 3 emerald
-  0xab, 0x52, 0x36, // 4 brown
-  0x5f, 0x57, 0x4f, // 5 dark gray
-  0xc2, 0xc3, 0xc7, // 6 light gray
-  0xff, 0xf1, 0xe8, // 7 white
-  0xff, 0x00, 0x4d, // 8 red
-  0xff, 0xa3, 0x00, // 9 orange
-  0xff, 0xec, 0x27, // 10 yellow
-  0x00, 0xe4, 0x36, // 11 green
-  0x29, 0xad, 0xff, // 12 sky blue
-  0x83, 0x76, 0x9c, // 13 slate
-  0xff, 0x77, 0xa8, // 14 pink
-  0xff, 0xcc, 0xaa, // 15 peach
-]);
-
 const FORBIDDEN_COMMANDS = new Set([
   "SYSTEM", "SHELL", "OPEN", "CLOSE", "LOAD", "SAVE", "CHAIN",
   "EXEC", "FILES", "KILL", "MKDIR", "CHDIR", "EVAL", "IMPORT",
@@ -117,74 +97,6 @@ const KEY_TO_BIT = Object.freeze({
   ArrowRight: BTN_RIGHT,
   z: BTN_A, Z: BTN_A, " ": BTN_A,
   x: BTN_B, X: BTN_B, Enter: BTN_B,
-});
-
-// Clean-room 4x6 ASCII bitmap font (3 bits wide + 1px spacing).
-const FONT_4X6 = Object.freeze({
-  0x20: [0, 0, 0, 0, 0, 0],
-  0x21: [2, 2, 2, 0, 2, 0],
-  0x22: [5, 5, 0, 0, 0, 0],
-  0x23: [5, 7, 5, 7, 5, 0],
-  0x24: [3, 6, 2, 3, 6, 0],
-  0x25: [5, 1, 2, 4, 5, 0],
-  0x26: [2, 5, 2, 5, 3, 0],
-  0x27: [2, 2, 0, 0, 0, 0],
-  0x28: [1, 2, 2, 2, 1, 0],
-  0x29: [4, 2, 2, 2, 4, 0],
-  0x2a: [0, 5, 2, 5, 0, 0],
-  0x2b: [0, 2, 7, 2, 0, 0],
-  0x2c: [0, 0, 0, 2, 4, 0],
-  0x2d: [0, 0, 7, 0, 0, 0],
-  0x2e: [0, 0, 0, 0, 2, 0],
-  0x2f: [1, 1, 2, 4, 4, 0],
-  0x30: [7, 5, 5, 5, 7, 0],
-  0x31: [2, 6, 2, 2, 7, 0],
-  0x32: [7, 1, 7, 4, 7, 0],
-  0x33: [7, 1, 7, 1, 7, 0],
-  0x34: [5, 5, 7, 1, 1, 0],
-  0x35: [7, 4, 7, 1, 7, 0],
-  0x36: [7, 4, 7, 5, 7, 0],
-  0x37: [7, 1, 1, 2, 2, 0],
-  0x38: [7, 5, 7, 5, 7, 0],
-  0x39: [7, 5, 7, 1, 7, 0],
-  0x3a: [0, 2, 0, 2, 0, 0],
-  0x3b: [0, 2, 0, 2, 4, 0],
-  0x3c: [1, 2, 4, 2, 1, 0],
-  0x3d: [0, 7, 0, 7, 0, 0],
-  0x3e: [4, 2, 1, 2, 4, 0],
-  0x3f: [7, 1, 2, 0, 2, 0],
-  0x40: [7, 5, 7, 4, 7, 0],
-  0x41: [2, 5, 7, 5, 5, 0],
-  0x42: [6, 5, 6, 5, 6, 0],
-  0x43: [7, 4, 4, 4, 7, 0],
-  0x44: [6, 5, 5, 5, 6, 0],
-  0x45: [7, 4, 6, 4, 7, 0],
-  0x46: [7, 4, 6, 4, 4, 0],
-  0x47: [7, 4, 5, 5, 7, 0],
-  0x48: [5, 5, 7, 5, 5, 0],
-  0x49: [7, 2, 2, 2, 7, 0],
-  0x4a: [1, 1, 1, 5, 7, 0],
-  0x4b: [5, 5, 6, 5, 5, 0],
-  0x4c: [4, 4, 4, 4, 7, 0],
-  0x4d: [5, 7, 7, 5, 5, 0],
-  0x4e: [7, 5, 5, 5, 5, 0],
-  0x4f: [7, 5, 5, 5, 7, 0],
-  0x50: [7, 5, 7, 4, 4, 0],
-  0x51: [7, 5, 5, 7, 1, 0],
-  0x52: [6, 5, 6, 5, 5, 0],
-  0x53: [7, 4, 7, 1, 7, 0],
-  0x54: [7, 2, 2, 2, 2, 0],
-  0x55: [5, 5, 5, 5, 7, 0],
-  0x56: [5, 5, 5, 5, 2, 0],
-  0x57: [5, 5, 7, 7, 5, 0],
-  0x58: [5, 5, 2, 5, 5, 0],
-  0x59: [5, 5, 2, 2, 2, 0],
-  0x5a: [7, 1, 2, 4, 7, 0],
-  0x5b: [6, 4, 4, 4, 6, 0],
-  0x5c: [4, 4, 2, 1, 1, 0],
-  0x5d: [3, 1, 1, 1, 3, 0],
-  0x5e: [2, 5, 0, 0, 0, 0],
-  0x5f: [0, 0, 0, 0, 7, 0],
 });
 
 export const LOWRES_NX_SYSTEM_DESCRIPTOR = deepFreeze({
@@ -909,7 +821,283 @@ export function parseLowresNx(inputBytes) {
   return { ok: true, stmts, labels, lineCount: rawLines.length, stmtCount: stmts.length };
 }
 
-// ---------- VM Helpers ----------
+// ---------- WASM Core Validation & ABI v1 Binding ----------
+
+export const LOWRES_NX_CORE_WASM_URL = new URL("../fixtures/lowres-nx/core/lowres_nx_core.wasm", import.meta.url);
+export const LOWRES_NX_CORE_MAX_MEMORY_BYTES = 8 * 1024 * 1024; // 8 MiB (128 pages)
+export const LOWRES_NX_MAX_CORE_WASM_BYTES = 4 * 1024 * 1024;
+const WASM_PAGE_BYTES = 65_536;
+
+const WASM_SECTION_ORDER = Object.freeze({
+  1: 1,
+  2: 2,
+  3: 3,
+  4: 4,
+  5: 5,
+  6: 6,
+  7: 7,
+  8: 8,
+  9: 9,
+  12: 10,
+  10: 11,
+  11: 12,
+});
+
+const CORE_ERROR_CODES = Object.freeze({
+  0: null,
+  1: "invalid_input",
+  2: "empty_cartridge",
+  3: "oversized_cartridge",
+  4: "binary_or_null",
+  5: "invalid_utf8",
+  6: "too_many_lines",
+  7: "too_many_labels",
+  8: "empty_program",
+  9: "missing_label",
+  10: "forbidden_command",
+  11: "syntax_error",
+  12: "value_error",
+  13: "memory_limit",
+  14: "fuel_exhausted",
+  15: "stack_overflow",
+  16: "stack_underflow",
+  17: "division_by_zero",
+  18: "math_error",
+  19: "index_error",
+  20: "type_error",
+  21: "undefined_symbol",
+  22: "next_mismatch",
+  23: "runtime_error",
+  24: "halted",
+  25: "invalid_payload",
+});
+
+const REQUIRED_CORE_EXPORTS = Object.freeze([
+  "plaza_abi_version",
+  "lowres_nx_reset",
+  "lowres_nx_load_rom",
+  "lowres_nx_run_frame",
+  "lowres_nx_step",
+  "lowres_nx_step_instruction",
+  "lowres_nx_set_input",
+  "lowres_nx_render_rgba",
+  "lowres_nx_get_fb_ptr",
+  "lowres_nx_get_fb_len",
+  "lowres_nx_get_fb_idx_ptr",
+  "lowres_nx_get_palette_ptr",
+  "lowres_nx_get_rom_ptr",
+  "lowres_nx_get_rom_cap",
+  "lowres_nx_get_storage_ptr",
+  "lowres_nx_get_storage_len",
+  "lowres_nx_get_audio_ptr",
+  "lowres_nx_get_audio_count",
+  "lowres_nx_get_state_ptr",
+  "lowres_nx_get_state_len",
+  "lowres_nx_get_state_cap",
+  "lowres_nx_save_state",
+  "lowres_nx_load_state",
+  "lowres_nx_get_pc",
+  "lowres_nx_get_stmt_count",
+  "lowres_nx_get_gosub_depth",
+  "lowres_nx_get_for_depth",
+  "lowres_nx_get_ink",
+  "lowres_nx_get_cursor_x",
+  "lowres_nx_get_cursor_y",
+  "lowres_nx_get_joy_mask",
+  "lowres_nx_get_wait_frames",
+  "lowres_nx_get_frame_count",
+  "lowres_nx_get_fuel_used",
+  "lowres_nx_get_var_count",
+  "lowres_nx_get_halted",
+  "lowres_nx_get_frame_dirty",
+  "lowres_nx_clear_frame_dirty",
+  "lowres_nx_get_last_error",
+  "lowres_nx_read_byte",
+]);
+
+const TEXT_ENCODER = new TextEncoder();
+const TEXT_DECODER = new TextDecoder("utf-8");
+
+function toBytes(input) {
+  if (input instanceof Uint8Array) {
+    if (input.buffer && input.buffer.detached) return null;
+    return input;
+  }
+  if (input instanceof ArrayBuffer) {
+    if (input.detached) return null;
+    return new Uint8Array(input);
+  }
+  return null;
+}
+
+function readLebU32(bytes, state, end) {
+  let result = 0;
+  let shift = 0;
+  let count = 0;
+  while (state.pos < end) {
+    const byte = bytes[state.pos++];
+    count++;
+    if (count > 5) {
+      return { ok: false, code: "malformed_leb128", reason: "LEB128 u32 exceeds 5 bytes" };
+    }
+    if (count === 5 && (byte & 0xf0) !== 0) {
+      return { ok: false, code: "malformed_leb128", reason: "LEB128 u32 overflows 32 bits" };
+    }
+    result = (result | ((byte & 0x7f) << shift)) >>> 0;
+    if ((byte & 0x80) === 0) {
+      return { ok: true, value: result };
+    }
+    shift += 7;
+  }
+  return { ok: false, code: "truncated_leb128", reason: "unexpected EOF while reading LEB128 u32" };
+}
+
+/**
+ * Pure-JS pre-compile validator for the LowRes NX WASM core binary.
+ */
+export function validateLowresNxCoreWasm(
+  input,
+  { maxMemoryBytes = LOWRES_NX_CORE_MAX_MEMORY_BYTES, maxCoreBytes = LOWRES_NX_MAX_CORE_WASM_BYTES } = {},
+) {
+  const bytes = toBytes(input);
+  if (!bytes) {
+    return { ok: false, code: "invalid_input", reason: "core WASM must be Uint8Array or ArrayBuffer" };
+  }
+  if (bytes.length > maxCoreBytes) {
+    return { ok: false, code: "core_too_large", reason: `WASM binary size ${bytes.length} exceeds limit ${maxCoreBytes}` };
+  }
+  if (bytes.length < 8) {
+    return { ok: false, code: "truncated_header", reason: "WASM binary shorter than 8-byte header" };
+  }
+  if (
+    bytes[0] !== 0x00 ||
+    bytes[1] !== 0x61 ||
+    bytes[2] !== 0x73 ||
+    bytes[3] !== 0x6d ||
+    bytes[4] !== 0x01 ||
+    bytes[5] !== 0x00 ||
+    bytes[6] !== 0x00 ||
+    bytes[7] !== 0x00
+  ) {
+    return { ok: false, code: "bad_wasm_header", reason: "invalid WASM v1 magic/version" };
+  }
+
+  const maxPages = Math.floor(maxMemoryBytes / WASM_PAGE_BYTES);
+  const st = { pos: 8 };
+  let definedMemory = false;
+  let declaredPages = 0;
+  let lastSectionOrder = 0;
+  const seenSections = new Set();
+
+  while (st.pos < bytes.length) {
+    const secId = bytes[st.pos++];
+    if (secId > 12) {
+      return { ok: false, code: "invalid_section_id", reason: `unknown WASM section id ${secId}` };
+    }
+    const sizeRes = readLebU32(bytes, st, bytes.length);
+    if (!sizeRes.ok) return sizeRes;
+    const secEnd = st.pos + sizeRes.value;
+    if (secEnd > bytes.length) {
+      return { ok: false, code: "truncated_section", reason: `WASM section ${secId} exceeds EOF` };
+    }
+    if (secId === 8) {
+      return { ok: false, code: "start_section_forbidden", reason: "WASM start section is forbidden" };
+    }
+    if (secId === 2) {
+      return { ok: false, code: "imports_forbidden", reason: "LowRes NX core WASM must not contain an import section (section 2)" };
+    }
+    if (secId !== 0) {
+      const order = WASM_SECTION_ORDER[secId];
+      if (seenSections.has(secId) || order <= lastSectionOrder) {
+        return { ok: false, code: "invalid_section_order", reason: `duplicate or out-of-order WASM section ${secId}` };
+      }
+      seenSections.add(secId);
+      lastSectionOrder = order;
+    }
+    if (secId === 5) {
+      const countRes = readLebU32(bytes, st, secEnd);
+      if (!countRes.ok) return countRes;
+      if (countRes.value !== 1) {
+        return { ok: false, code: "invalid_memory_count", reason: `WASM memory section must declare exactly 1 memory, found ${countRes.value}` };
+      }
+      if (st.pos >= secEnd) {
+        return { ok: false, code: "truncated_section", reason: "truncated memory limits" };
+      }
+      const flags = bytes[st.pos++];
+      if (flags !== 0x01) {
+        return { ok: false, code: "unbounded_memory", reason: `WASM memory must declare explicit maximum (flags=0x01), got 0x${flags.toString(16)}` };
+      }
+      const minRes = readLebU32(bytes, st, secEnd);
+      if (!minRes.ok) return minRes;
+      const maxRes = readLebU32(bytes, st, secEnd);
+      if (!maxRes.ok) return maxRes;
+      if (minRes.value > maxRes.value) {
+        return { ok: false, code: "invalid_memory_limits", reason: "WASM memory min > max" };
+      }
+      if (maxRes.value > maxPages) {
+        return { ok: false, code: "memory_too_large", reason: `WASM memory max ${maxRes.value} pages exceeds limit ${maxPages} pages` };
+      }
+      if (st.pos !== secEnd) {
+        return { ok: false, code: "trailing_section_bytes", reason: "trailing bytes in WASM memory section" };
+      }
+      definedMemory = true;
+      declaredPages = maxRes.value;
+    }
+    st.pos = secEnd;
+  }
+
+  if (!definedMemory) {
+    return { ok: false, code: "missing_memory", reason: "WASM binary missing memory section (section 5)" };
+  }
+
+  return {
+    ok: true,
+    digest: sha256Hex(bytes),
+    sizeBytes: bytes.length,
+    declaredPages,
+  };
+}
+
+function compileCoreModule(rawCoreBytes) {
+  const valid = validateLowresNxCoreWasm(rawCoreBytes);
+  if (!valid.ok) return valid;
+  const bytes = toBytes(rawCoreBytes);
+  let mod;
+  try {
+    mod = new WebAssembly.Module(bytes);
+  } catch (err) {
+    return { ok: false, code: "wasm_compile_error", reason: err && err.message ? err.message : "failed to compile WASM module" };
+  }
+  if (WebAssembly.Module.imports(mod).length !== 0) {
+    return { ok: false, code: "imports_forbidden", reason: "LowRes NX core WASM must have zero imports" };
+  }
+  return { ok: true, mod, digest: valid.digest };
+}
+
+function instantiateCore(mod) {
+  let inst;
+  try {
+    inst = new WebAssembly.Instance(mod, {});
+  } catch (err) {
+    return { ok: false, code: "wasm_instantiate_error", reason: err && err.message ? err.message : "failed to instantiate WASM core" };
+  }
+  const ex = inst.exports;
+  if (!(ex.memory instanceof WebAssembly.Memory)) {
+    return { ok: false, code: "missing_memory", reason: "LowRes NX core WASM does not export memory" };
+  }
+  for (const name of REQUIRED_CORE_EXPORTS) {
+    if (typeof ex[name] !== "function") {
+      return { ok: false, code: "missing_export", reason: `LowRes NX core WASM missing required export '${name}'` };
+    }
+  }
+  const abi = ex.plaza_abi_version();
+  if (abi !== 1) {
+    return { ok: false, code: "unsupported_abi_version", reason: `LowRes NX core ABI version ${abi} !== 1` };
+  }
+  return { ok: true, exports: ex, memory: ex.memory };
+}
+
+// ---------- Snapshot Base64 & LNX1 Binary State Codec ----------
 
 function base64FromBytes(bytes) {
   let bin = "";
@@ -926,1165 +1114,498 @@ function bytesFromBase64(b64) {
   return out;
 }
 
-function createLowresNxVm(program, maxFuel) {
-  const fb = new Uint8Array(FB_PIXELS);
-  const palette = new Uint8Array(DEFAULT_PALETTE);
-  const storage = new Uint8Array(STORAGE_BYTES);
-  const vars = new Map();
-  const varStrByteLen = new Map();
-  const arrays = new Map();
-  let totalArrayElems = 0;
-  let totalVarStrBytes = 0;
-  let totalArrayStrBytes = 0;
-  let ink = 7;
-  let cursorX = 0;
-  let cursorY = 0;
-  let pc = 0;
-  let forStack = [];
-  let whileStack = [];
-  let doStack = [];
-  let gosubStack = [];
-  let joyMask = 0;
-  let prevJoyMask = 0;
-  let frameCount = 0;
-  let waitFrames = 0;
-  let fuelUsed = 0;
-  let halted = false;
-  let dirty = true;
-  let lastError = null;
-  let rngState = 0x243f6a88;
+function decodeLnx1StateToJson(bytes) {
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let pos = 0;
+  if (bytes.length < 40) throw new Error("truncated LNX1 state");
+  if (bytes[0] !== 0x4c || bytes[1] !== 0x4e || bytes[2] !== 0x58 || bytes[3] !== 0x31) {
+    throw new Error("bad LNX1 magic");
+  }
+  pos = 4;
+  const pc = dv.getUint32(pos, true); pos += 4;
+  const frameCount = dv.getUint32(pos, true); pos += 4;
+  const waitFrames = dv.getUint32(pos, true); pos += 4;
+  const rngState = dv.getUint32(pos, true); pos += 4;
+  const ink = bytes[pos++];
+  const cursorX = bytes[pos++];
+  const cursorY = bytes[pos++];
+  const joyMask = bytes[pos++];
+  const prevJoyMask = bytes[pos++];
+  const halted = bytes[pos++] !== 0;
+  pos += 2; // reserved
+  const varCount = dv.getUint16(pos, true); pos += 2;
+  const arrCount = dv.getUint16(pos, true); pos += 2;
+  const forDepth = bytes[pos++];
+  const whileDepth = bytes[pos++];
+  const doDepth = bytes[pos++];
+  const gosubDepth = bytes[pos++];
+  const audioCount = dv.getUint16(pos, true); pos += 2;
+  pos += 2; // reserved2
+
+  const fb = bytes.subarray(pos, pos + FB_PIXELS); pos += FB_PIXELS;
+  const pal = bytes.subarray(pos, pos + 48); pos += 48;
+  const sto = bytes.subarray(pos, pos + STORAGE_BYTES); pos += STORAGE_BYTES;
+
+  const vars = [];
+  for (let i = 0; i < varCount; i++) {
+    const nl = dv.getUint16(pos, true); pos += 2;
+    const name = TEXT_DECODER.decode(bytes.subarray(pos, pos + nl)); pos += nl;
+    const tag = bytes[pos++];
+    if (tag === 0) {
+      const val = dv.getFloat64(pos, true); pos += 8;
+      vars.push([name, val]);
+    } else {
+      const sl = dv.getUint16(pos, true); pos += 2;
+      const val = TEXT_DECODER.decode(bytes.subarray(pos, pos + sl)); pos += sl;
+      vars.push([name, val]);
+    }
+  }
+
+  const arrays = [];
+  for (let i = 0; i < arrCount; i++) {
+    const nl = dv.getUint16(pos, true); pos += 2;
+    const name = TEXT_DECODER.decode(bytes.subarray(pos, pos + nl)); pos += nl;
+    const isStr = bytes[pos++] !== 0;
+    const ndims = bytes[pos++];
+    const dim0 = dv.getUint32(pos, true); pos += 4;
+    const dim1 = dv.getUint32(pos, true); pos += 4;
+    const dims = ndims === 2 ? [dim0, dim1] : [dim0];
+    const tot = ndims === 2 ? dim0 * dim1 : dim0;
+    const data = new Array(tot);
+    if (isStr) {
+      for (let k = 0; k < tot; k++) {
+        const sl = dv.getUint16(pos, true); pos += 2;
+        data[k] = TEXT_DECODER.decode(bytes.subarray(pos, pos + sl)); pos += sl;
+      }
+    } else {
+      for (let k = 0; k < tot; k++) {
+        data[k] = dv.getFloat64(pos, true); pos += 8;
+      }
+    }
+    arrays.push([name, { dims, isStr, data }]);
+  }
+
+  const forStack = [];
+  for (let i = 0; i < forDepth; i++) {
+    const nl = dv.getUint16(pos, true); pos += 2;
+    const varName = TEXT_DECODER.decode(bytes.subarray(pos, pos + nl)); pos += nl;
+    const stop = dv.getFloat64(pos, true); pos += 8;
+    const step = dv.getFloat64(pos, true); pos += 8;
+    const startIdx = dv.getUint32(pos, true); pos += 4;
+    const endIdx = dv.getUint32(pos, true); pos += 4;
+    forStack.push({ varName, stop, step, startIdx, endIdx });
+  }
+
+  const whileStack = [];
+  for (let i = 0; i < whileDepth; i++) {
+    const startIdx = dv.getUint32(pos, true); pos += 4;
+    const endIdx = dv.getUint32(pos, true); pos += 4;
+    whileStack.push({ startIdx, endIdx });
+  }
+
+  const doStack = [];
+  for (let i = 0; i < doDepth; i++) {
+    const startIdx = dv.getUint32(pos, true); pos += 4;
+    const endIdx = dv.getUint32(pos, true); pos += 4;
+    doStack.push({ startIdx, endIdx });
+  }
+
+  const gosubStack = [];
+  for (let i = 0; i < gosubDepth; i++) {
+    gosubStack.push(dv.getUint32(pos, true)); pos += 4;
+  }
+
   const audioEvents = [];
-
-  function spendFuel(n = 1) {
-    if (!Number.isFinite(n) || n < 0 || fuelUsed + n > maxFuel) {
-      throw makeError("fuel_exhausted", `exceeded fuel budget (${maxFuel})`);
-    }
-    fuelUsed += n;
-  }
-
-  function requireFiniteNum(v, msg = "non-finite arithmetic result") {
-    if (!Number.isFinite(v)) throw makeError("math_error", msg);
-    return v;
-  }
-
-  function toNum(v) {
-    if (typeof v === "number") return v;
-    if (typeof v === "string") {
-      spendFuel(Math.max(1, Math.ceil(v.length / 4)));
-      return Number(v);
-    }
-    if (typeof v === "boolean") return v ? 1 : 0;
-    if (v === null || v === undefined) return Number(v);
-    return Number.NaN;
-  }
-
-  function meterStrCmp(l, r) {
-    const minLen = Math.min(l.length, r.length);
-    if (minLen > 32) spendFuel(Math.ceil(minLen / 64));
-  }
-
-  function setVar(name, val) {
-    if (typeof val === "number") {
-      if (!Number.isFinite(val)) throw makeError("math_error", `non-finite assignment to '${name}'`);
-    } else if (typeof val === "string") {
-      if (val.length > MAX_STRING_LEN) throw makeError("memory_limit", `string var '${name}' exceeds length cap (${MAX_STRING_LEN})`);
-    } else {
-      throw makeError("type_error", `invalid value type for '${name}'`);
-    }
-    const hasPrev = vars.has(name);
-    if (!hasPrev && vars.size >= MAX_VARS) {
-      throw makeError("memory_limit", `variables exceed entry cap (${MAX_VARS})`);
-    }
-    const prevBytes = varStrByteLen.get(name) ?? 0;
-    let nextBytes = 0;
-    if (typeof val === "string") {
-      if (val.length > 16) spendFuel(Math.ceil(val.length / 8));
-      nextBytes = utf8ByteLength(val);
-    }
-    const nextTotal = totalVarStrBytes - prevBytes + nextBytes;
-    if (nextTotal > MAX_VAR_STR_BYTES) {
-      throw makeError("memory_limit", `variable strings exceed byte cap (${MAX_VAR_STR_BYTES})`);
-    }
-    totalVarStrBytes = nextTotal;
-    if (typeof val === "string") varStrByteLen.set(name, nextBytes);
-    else varStrByteLen.delete(name);
-    vars.set(name, val);
-  }
-
-  function resolveArrayFlatIndex(arr, name, rawVals) {
-    if (rawVals.length !== arr.dims.length) {
-      throw makeError("index_error", `array '${name}' dimension mismatch`);
-    }
-    if (typeof rawVals[0] !== "number" || !Number.isFinite(rawVals[0])) {
-      throw makeError("index_error", `array '${name}' non-numeric subscript`);
-    }
-    const i0 = Math.trunc(rawVals[0]);
-    if (!Number.isInteger(i0) || i0 < 0 || i0 >= arr.dims[0]) {
-      throw makeError("index_error", `array '${name}' subscript out of range`);
-    }
-    if (rawVals.length === 2) {
-      if (typeof rawVals[1] !== "number" || !Number.isFinite(rawVals[1])) {
-        throw makeError("index_error", `array '${name}' non-numeric subscript`);
-      }
-      const i1 = Math.trunc(rawVals[1]);
-      if (!Number.isInteger(i1) || i1 < 0 || i1 >= arr.dims[1]) {
-        throw makeError("index_error", `array '${name}' subscript out of range`);
-      }
-      return i0 * arr.dims[1] + i1;
-    }
-    return i0;
-  }
-
-  function nextRng() {
-    let x = rngState | 0;
-    x ^= x << 13;
-    x ^= x >>> 17;
-    x ^= x << 5;
-    rngState = x >>> 0;
-    return rngState;
-  }
-
-  function clampCol(c) {
-    const n = toNum(c ?? ink);
-    if (!Number.isFinite(n)) return ink & 15;
-    return ((Math.trunc(n) % 16) + 16) % 16;
-  }
-
-  function setPixelIndex(x, y, c) {
-    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
-    const ix = Math.trunc(x);
-    const iy = Math.trunc(y);
-    if (ix < 0 || ix >= WIDTH || iy < 0 || iy >= HEIGHT) return;
-    fb[iy * WIDTH + ix] = c;
-    dirty = true;
-  }
-
-  function setPixel(x, y, col) {
-    const nx = toNum(x);
-    const ny = toNum(y);
-    const c = clampCol(col);
-    setPixelIndex(nx, ny, c);
-  }
-
-  function drawLine(x1, y1, x2, y2, col) {
-    const nx1 = toNum(x1);
-    const ny1 = toNum(y1);
-    const nx2 = toNum(x2);
-    const ny2 = toNum(y2);
-    const c = clampCol(col);
-    if (!Number.isFinite(nx1) || !Number.isFinite(ny1) || !Number.isFinite(nx2) || !Number.isFinite(ny2)) return;
-    let ax = Math.trunc(nx1);
-    let ay = Math.trunc(ny1);
-    const bx = Math.trunc(nx2);
-    const by = Math.trunc(ny2);
-    const steps = Math.min(4096, Math.max(Math.abs(bx - ax), Math.abs(by - ay)) + 1);
-    spendFuel(Math.max(1, Math.ceil(steps / 4)));
-    if ((ax < 0 && bx < 0) || (ax >= WIDTH && bx >= WIDTH) || (ay < 0 && by < 0) || (ay >= HEIGHT && by >= HEIGHT)) {
-      return;
-    }
-    const dx = Math.abs(bx - ax);
-    const dy = -Math.abs(by - ay);
-    if (!Number.isFinite(dx + dy)) return;
-    const sx = ax < bx ? 1 : -1;
-    const sy = ay < by ? 1 : -1;
-    let err = dx + dy;
-    let guard = 0;
-    while (guard++ < 4096) {
-      setPixelIndex(ax, ay, c);
-      if (ax === bx && ay === by) break;
-      const e2 = 2 * err;
-      if (e2 >= dy) { err += dy; ax += sx; }
-      if (e2 <= dx) { err += dx; ay += sy; }
-    }
-  }
-
-  function drawBox(x1, y1, x2, y2, col, fill) {
-    const nx1 = toNum(x1);
-    const ny1 = toNum(y1);
-    const nx2 = toNum(x2);
-    const ny2 = toNum(y2);
-    const c = clampCol(col);
-    if (!Number.isFinite(nx1) || !Number.isFinite(ny1) || !Number.isFinite(nx2) || !Number.isFinite(ny2)) return;
-    const ax = Math.trunc(Math.min(nx1, nx2));
-    const ay = Math.trunc(Math.min(ny1, ny2));
-    const bx = Math.trunc(Math.max(nx1, nx2));
-    const by = Math.trunc(Math.max(ny1, ny2));
-    if (fill) {
-      const sx = Math.max(0, ax);
-      const sy = Math.max(0, ay);
-      const ex = Math.min(WIDTH - 1, bx);
-      const ey = Math.min(HEIGHT - 1, by);
-      const cw = ex - sx + 1;
-      const ch = ey - sy + 1;
-      if (cw <= 0 || ch <= 0) {
-        spendFuel(1);
-        return;
-      }
-      spendFuel(Math.max(1, Math.ceil((cw * ch) / 8)));
-      for (let py = sy; py <= ey; py++) {
-        const row = py * WIDTH;
-        for (let px = sx; px <= ex; px++) fb[row + px] = c;
-      }
-      dirty = true;
-    } else {
-      const hx0 = Math.max(0, ax);
-      const hx1 = Math.min(WIDTH - 1, bx);
-      const vy0 = Math.max(0, ay);
-      const vy1 = Math.min(HEIGHT - 1, by);
-      const hSpan = Math.min(4096, bx - ax + 1);
-      const vSpan = Math.min(4096, by - ay + 1);
-      spendFuel(Math.max(1, Math.ceil((2 * hSpan + 2 * vSpan) / 4)));
-      if (ay >= 0 && ay < HEIGHT && hx0 <= hx1) {
-        const row = ay * WIDTH;
-        for (let px = hx0; px <= hx1; px++) fb[row + px] = c;
-        dirty = true;
-      }
-      if (by >= 0 && by < HEIGHT && hx0 <= hx1) {
-        const row = by * WIDTH;
-        for (let px = hx0; px <= hx1; px++) fb[row + px] = c;
-        dirty = true;
-      }
-      if (ax >= 0 && ax < WIDTH && vy0 <= vy1) {
-        for (let py = vy0; py <= vy1; py++) fb[py * WIDTH + ax] = c;
-        dirty = true;
-      }
-      if (bx >= 0 && bx < WIDTH && vy0 <= vy1) {
-        for (let py = vy0; py <= vy1; py++) fb[py * WIDTH + bx] = c;
-        dirty = true;
-      }
-    }
-  }
-
-  function drawText(x, y, s, col) {
-    const nx = toNum(x);
-    const ny = toNum(y);
-    const c = clampCol(col);
-    if (!Number.isFinite(nx) || !Number.isFinite(ny)) return;
-    const str = String(s);
-    spendFuel(Math.max(1, Math.ceil(str.length * 2)));
-    let cx = Math.trunc(nx);
-    const cy = Math.trunc(ny);
-    if (cy + 6 <= 0 || cy >= HEIGHT) return;
-    for (let k = 0; k < str.length; k++) {
-      if (cx >= WIDTH) break;
-      if (cx + 3 >= 0) {
-        let code = str.charCodeAt(k);
-        if (code >= 0x61 && code <= 0x7a) code -= 0x20;
-        const glyph = FONT_4X6[code] || FONT_4X6[0x20];
-        for (let ry = 0; ry < 6; ry++) {
-          const row = glyph[ry];
-          for (let rx = 0; rx < 3; rx++) {
-            if (row & (4 >> rx)) setPixelIndex(cx + rx, cy + ry, c);
-          }
-        }
-      }
-      cx += 4;
-    }
-  }
-
-  function evalCall(name, args) {
-    const vals = args.map(evalExpr);
-    switch (name) {
-      case "JOY": return Math.trunc(toNum(vals[0] ?? 0)) === 0 ? joyMask : 0;
-      case "UP": return Math.trunc(toNum(vals[0] ?? 0)) === 0 && (joyMask & BTN_UP) ? 1 : 0;
-      case "DOWN": return Math.trunc(toNum(vals[0] ?? 0)) === 0 && (joyMask & BTN_DOWN) ? 1 : 0;
-      case "LEFT": return Math.trunc(toNum(vals[0] ?? 0)) === 0 && (joyMask & BTN_LEFT) ? 1 : 0;
-      case "RIGHT": return Math.trunc(toNum(vals[0] ?? 0)) === 0 && (joyMask & BTN_RIGHT) ? 1 : 0;
-      case "BUTTON": {
-        const pad = Math.trunc(toNum(vals[0] ?? 0));
-        const b = Math.trunc(toNum(vals[1] ?? 0));
-        if (pad !== 0) return 0;
-        const bit = b === 0 ? BTN_A : b === 1 ? BTN_B : 0;
-        return (joyMask & bit) ? 1 : 0;
-      }
-      case "BUTTON TAP":
-      case "BUTTONTAP": {
-        const pad = Math.trunc(toNum(vals[0] ?? 0));
-        const b = Math.trunc(toNum(vals[1] ?? 0));
-        if (pad !== 0) return 0;
-        const bit = b === 0 ? BTN_A : b === 1 ? BTN_B : 0;
-        return ((joyMask & bit) && !(prevJoyMask & bit)) ? 1 : 0;
-      }
-      case "PEEK": {
-        const addr = Math.trunc(toNum(vals[0] ?? 0));
-        return addr >= 0 && addr < STORAGE_BYTES ? storage[addr] : 0;
-      }
-      case "ABS": return requireFiniteNum(Math.abs(toNum(vals[0] ?? 0)));
-      case "INT": return requireFiniteNum(Math.floor(toNum(vals[0] ?? 0)));
-      case "SGN": {
-        const v = requireFiniteNum(toNum(vals[0] ?? 0));
-        return v > 0 ? 1 : v < 0 ? -1 : 0;
-      }
-      case "SQR": {
-        const v = toNum(vals[0] ?? 0);
-        if (!Number.isFinite(v) || v < 0) throw makeError("value_error", "SQR domain error");
-        return Math.sqrt(v);
-      }
-      case "SIN": return requireFiniteNum(Math.sin(toNum(vals[0] ?? 0)));
-      case "COS": return requireFiniteNum(Math.cos(toNum(vals[0] ?? 0)));
-      case "TAN": return requireFiniteNum(Math.tan(toNum(vals[0] ?? 0)));
-      case "MIN": return requireFiniteNum(Math.min(toNum(vals[0] ?? 0), toNum(vals[1] ?? 0)));
-      case "MAX": return requireFiniteNum(Math.max(toNum(vals[0] ?? 0), toNum(vals[1] ?? 0)));
-      case "LEN": return String(vals[0] ?? "").length;
-      case "MID$": {
-        const s = String(vals[0] ?? "");
-        const start = Math.max(1, Math.trunc(toNum(vals[1] ?? 1))) - 1;
-        const len = vals.length >= 3 ? Math.max(0, Math.trunc(toNum(vals[2]))) : s.length;
-        const out = s.slice(start, start + len);
-        if (out.length > 32) spendFuel(Math.ceil(out.length / 32));
-        return out;
-      }
-      case "LEFT$": {
-        const out = String(vals[0] ?? "").slice(0, Math.max(0, Math.trunc(toNum(vals[1] ?? 0))));
-        if (out.length > 32) spendFuel(Math.ceil(out.length / 32));
-        return out;
-      }
-      case "RIGHT$": {
-        const s = String(vals[0] ?? "");
-        const n = Math.max(0, Math.trunc(toNum(vals[1] ?? 0)));
-        const out = n === 0 ? "" : s.slice(-n);
-        if (out.length > 32) spendFuel(Math.ceil(out.length / 32));
-        return out;
-      }
-      case "STR$": return String(vals[0] ?? "");
-      case "VAL": {
-        const v = toNum(vals[0]);
-        return Number.isFinite(v) ? v : 0;
-      }
-      case "ASC": {
-        const s = String(vals[0] ?? "");
-        return s.length > 0 ? s.charCodeAt(0) : 0;
-      }
-      case "CHR$": return String.fromCharCode(Math.trunc(toNum(vals[0] ?? 0)) & 0x7f);
-      case "TIMER": return frameCount;
-      case "RND": {
-        const n = Math.trunc(toNum(vals[0] ?? 1));
-        if (!Number.isFinite(n) || n <= 0) return nextRng() / 0x100000000;
-        return nextRng() % (n + 1);
-      }
-      default: {
-        // Array read!
-        const arr = arrays.get(name);
-        if (!arr) throw makeError("undefined_symbol", `unknown function or array '${name}'`);
-        const flat = resolveArrayFlatIndex(arr, name, vals);
-        return arr.data[flat];
-      }
-    }
-  }
-
-  function evalExpr(node) {
-    spendFuel(1);
-    switch (node.type) {
-      case "Lit": return node.value;
-      case "Var":
-        if (node.name === "TIMER") return frameCount;
-        if (node.name === "PI") return Math.PI;
-        if (vars.has(node.name)) return vars.get(node.name);
-        return node.name.endsWith("$") ? "" : 0;
-      case "Unary": {
-        const v = evalExpr(node.arg);
-        if (node.op === "-") return requireFiniteNum(-toNum(v));
-        if (node.op === "+") return requireFiniteNum(+toNum(v));
-        if (node.op === "NOT") return toNum(v) === 0 ? 1 : 0;
-        throw makeError("runtime_error", `unknown unary op '${node.op}'`);
-      }
-      case "Bin": {
-        const l = evalExpr(node.left);
-        const r = evalExpr(node.right);
-        switch (node.op) {
-          case "+":
-            if (typeof l === "string" || typeof r === "string") {
-              const s = String(l) + String(r);
-              if (s.length > MAX_STRING_LEN) throw makeError("memory_limit", "string too long");
-              if (s.length > 32) spendFuel(Math.ceil(s.length / 32));
-              return s;
-            }
-            return requireFiniteNum(toNum(l) + toNum(r));
-          case "-": return requireFiniteNum(toNum(l) - toNum(r));
-          case "*": return requireFiniteNum(toNum(l) * toNum(r));
-          case "/": {
-            const d = toNum(r);
-            if (d === 0) throw makeError("division_by_zero", "division by zero");
-            return requireFiniteNum(toNum(l) / d);
-          }
-          case "\\": {
-            const d = Math.trunc(toNum(r));
-            if (d === 0) throw makeError("division_by_zero", "integer division by zero");
-            return requireFiniteNum(Math.trunc(Math.trunc(toNum(l)) / d));
-          }
-          case "MOD": {
-            const d = toNum(r);
-            if (d === 0) throw makeError("division_by_zero", "MOD by zero");
-            return requireFiniteNum(((toNum(l) % d) + d) % d);
-          }
-          case "^": {
-            return requireFiniteNum(Math.pow(toNum(l), toNum(r)), "exponent overflow");
-          }
-          case "=":
-            if (typeof l === "string" && typeof r === "string") meterStrCmp(l, r);
-            return l === r ? 1 : 0;
-          case "<>":
-            if (typeof l === "string" && typeof r === "string") meterStrCmp(l, r);
-            return l !== r ? 1 : 0;
-          case "<":
-          case "<=":
-          case ">":
-          case ">=": {
-            let a = l;
-            let b = r;
-            if (typeof l === "string" && typeof r === "string") {
-              meterStrCmp(l, r);
-            } else {
-              a = toNum(l);
-              b = toNum(r);
-            }
-            if (node.op === "<") return a < b ? 1 : 0;
-            if (node.op === "<=") return a <= b ? 1 : 0;
-            if (node.op === ">") return a > b ? 1 : 0;
-            return a >= b ? 1 : 0;
-          }
-          case "AND": return (Math.trunc(requireFiniteNum(toNum(l))) | 0) & (Math.trunc(requireFiniteNum(toNum(r))) | 0);
-          case "OR": return (Math.trunc(requireFiniteNum(toNum(l))) | 0) | (Math.trunc(requireFiniteNum(toNum(r))) | 0);
-          case "XOR": return (Math.trunc(requireFiniteNum(toNum(l))) | 0) ^ (Math.trunc(requireFiniteNum(toNum(r))) | 0);
-          default: throw makeError("runtime_error", `unknown op '${node.op}'`);
-        }
-      }
-      case "Call":
-        return evalCall(node.name, node.args);
-      default:
-        throw makeError("runtime_error", `unsupported expr '${node.type}'`);
-    }
-  }
-
-  function execStmt(s) {
-    switch (s.op) {
-      case "CLS": {
-        spendFuel(Math.max(1, Math.ceil(FB_PIXELS / 64)));
-        const c = s.args.length > 0 ? clampCol(evalExpr(s.args[0])) : 0;
-        fb.fill(c);
-        cursorX = 0;
-        cursorY = 0;
-        dirty = true;
-        pc++;
-        return false;
-      }
-      case "PAL": {
-        const vals = s.args.map(evalExpr);
-        const idx = clampCol(vals[0]);
-        palette[idx * 3] = Math.max(0, Math.min(255, Math.trunc(toNum(vals[1] ?? 0))));
-        palette[idx * 3 + 1] = Math.max(0, Math.min(255, Math.trunc(toNum(vals[2] ?? 0))));
-        palette[idx * 3 + 2] = Math.max(0, Math.min(255, Math.trunc(toNum(vals[3] ?? 0))));
-        dirty = true;
-        pc++;
-        return false;
-      }
-      case "INK":
-        if (s.args.length > 0) ink = clampCol(evalExpr(s.args[0]));
-        pc++;
-        return false;
-      case "PLOT": {
-        const vals = s.args.map(evalExpr);
-        setPixel(vals[0], vals[1], vals.length >= 3 ? vals[2] : ink);
-        pc++;
-        return false;
-      }
-      case "LINE": {
-        const vals = s.args.map(evalExpr);
-        drawLine(vals[0], vals[1], vals[2], vals[3], vals.length >= 5 ? vals[4] : ink);
-        pc++;
-        return false;
-      }
-      case "BOX": {
-        const vals = s.args.map(evalExpr);
-        drawBox(vals[0], vals[1], vals[2], vals[3], vals.length >= 5 ? vals[4] : ink, false);
-        pc++;
-        return false;
-      }
-      case "BOXF": {
-        const vals = s.args.map(evalExpr);
-        drawBox(vals[0], vals[1], vals[2], vals[3], vals.length >= 5 ? vals[4] : ink, true);
-        pc++;
-        return false;
-      }
-      case "TEXT": {
-        const vals = s.args.map(evalExpr);
-        drawText(vals[0], vals[1], vals[2] ?? "", vals.length >= 4 ? vals[3] : ink);
-        pc++;
-        return false;
-      }
-      case "LOCATE": {
-        const vals = s.args.map(evalExpr);
-        const lx = toNum(vals[0] ?? 0);
-        const ly = toNum(vals[1] ?? 0);
-        cursorX = Number.isFinite(lx) ? Math.max(0, Math.min(MAX_CURSOR_X, Math.trunc(lx))) : 0;
-        cursorY = Number.isFinite(ly) ? Math.max(0, Math.min(MAX_CURSOR_Y, Math.trunc(ly))) : 0;
-        pc++;
-        return false;
-      }
-      case "PRINT": {
-        const txt = s.args.map((a) => String(evalExpr(a))).join(" ");
-        drawText(cursorX * 4, cursorY * 6, txt, ink);
-        cursorX = 0;
-        cursorY = (cursorY + 1) % Math.floor(HEIGHT / 6);
-        pc++;
-        return false;
-      }
-      case "POKE": {
-        const vals = s.args.map(evalExpr);
-        const addr = Math.trunc(toNum(vals[0] ?? 0));
-        if (addr >= 0 && addr < STORAGE_BYTES) storage[addr] = Math.trunc(toNum(vals[1] ?? 0)) & 0xff;
-        pc++;
-        return false;
-      }
-      case "PLAY": {
-        const vals = s.args.map(evalExpr);
-        if (audioEvents.length < MAX_AUDIO_EVENTS) {
-          const voice = toNum(vals[0] ?? 0);
-          const pitch = toNum(vals[1] ?? 0);
-          audioEvents.push({
-            kind: "play",
-            voice: Number.isFinite(voice) ? Math.trunc(voice) : 0,
-            pitch: Number.isFinite(pitch) ? Math.trunc(pitch) : 0,
-            frame: frameCount,
-            muted: true,
-          });
-        }
-        pc++;
-        return false;
-      }
-      case "WAIT_VBL":
-        pc++;
-        waitFrames = Math.max(0, (s.frames ?? 1) - 1);
-        return true; // yield frame cleanly!
-      case "END":
-        halted = true;
-        return true;
-      case "GOTO":
-        pc = program.labels.get(s.label);
-        return false;
-      case "GOSUB":
-        if (gosubStack.length >= MAX_GOSUB_DEPTH) {
-          throw makeError("stack_overflow", `GOSUB stack depth exceeded (${MAX_GOSUB_DEPTH})`);
-        }
-        gosubStack.push(pc + 1);
-        pc = program.labels.get(s.label);
-        return false;
-      case "RETURN":
-        if (gosubStack.length === 0) throw makeError("stack_underflow", "RETURN without GOSUB");
-        pc = gosubStack.pop();
-        return false;
-      case "DIM": {
-        for (const decl of s.decls) {
-          const dims = decl.dims.map((d) => {
-            const raw = evalExpr(d);
-            if (typeof raw !== "number" || !Number.isFinite(raw)) {
-              throw makeError("memory_limit", `DIM '${decl.name}' non-finite bound`);
-            }
-            return Math.trunc(raw) + 1;
-          });
-          if (dims.some((d) => !Number.isInteger(d) || d < 1 || d > MAX_TOTAL_ARRAY_ELEMS)) {
-            throw makeError("memory_limit", `DIM '${decl.name}' out of bounds`);
-          }
-          const size = dims.reduce((a, b) => a * b, 1);
-          const prev = arrays.get(decl.name);
-          const nextTotal = totalArrayElems - (prev ? prev.data.length : 0) + size;
-          if (!Number.isFinite(size) || size > MAX_TOTAL_ARRAY_ELEMS || nextTotal > MAX_TOTAL_ARRAY_ELEMS) {
-            throw makeError("memory_limit", `DIM '${decl.name}' exceeds ${MAX_TOTAL_ARRAY_ELEMS} total element cap`);
-          }
-          spendFuel(Math.max(1, Math.ceil(size / 8)));
-          if (prev && prev.isStr) totalArrayStrBytes -= prev.strBytes;
-          totalArrayElems = nextTotal;
-          const isStr = decl.name.endsWith("$");
-          arrays.set(decl.name, {
-            dims,
-            isStr,
-            data: new Array(size).fill(isStr ? "" : 0),
-            elemBytes: isStr ? new Uint16Array(size) : null,
-            strBytes: 0,
-          });
-        }
-        pc++;
-        return false;
-      }
-      case "ASSIGN": {
-        const val = evalExpr(s.value);
-        if (s.indices === null) {
-          setVar(s.name, val);
-        } else {
-          const arr = arrays.get(s.name);
-          if (!arr) throw makeError("undefined_symbol", `undeclared array '${s.name}'`);
-          const rawIdxs = s.indices.map(evalExpr);
-          const flat = resolveArrayFlatIndex(arr, s.name, rawIdxs);
-          if (arr.isStr) {
-            if (typeof val !== "string") {
-              throw makeError("type_error", `string array '${s.name}' requires string element`);
-            }
-            if (val.length > MAX_STRING_LEN) {
-              throw makeError("memory_limit", `string array '${s.name}' element exceeds length cap (${MAX_STRING_LEN})`);
-            }
-            if (val.length > 16) spendFuel(Math.ceil(val.length / 8));
-            const prevBytes = arr.elemBytes[flat];
-            const nextBytes = utf8ByteLength(val);
-            const nextArrTotal = totalArrayStrBytes - prevBytes + nextBytes;
-            if (nextArrTotal > MAX_ARRAY_STR_BYTES) {
-              throw makeError("memory_limit", `array strings exceed byte cap (${MAX_ARRAY_STR_BYTES})`);
-            }
-            totalArrayStrBytes = nextArrTotal;
-            arr.strBytes = arr.strBytes - prevBytes + nextBytes;
-            arr.elemBytes[flat] = nextBytes;
-          } else {
-            if (typeof val !== "number" || !Number.isFinite(val)) {
-              throw makeError("type_error", `numeric array '${s.name}' requires finite number`);
-            }
-          }
-          arr.data[flat] = val;
-        }
-        pc++;
-        return false;
-      }
-      case "IF_INLINE": {
-        const cond = toNum(evalExpr(s.cond)) !== 0;
-        if (cond) return execStmt(s.thenStmt);
-        if (s.elseStmt) return execStmt(s.elseStmt);
-        pc++;
-        return false;
-      }
-      case "IF_BLOCK":
-        pc = toNum(evalExpr(s.cond)) !== 0 ? pc + 1 : s.falseJump;
-        return false;
-      case "ELSEIF":
-        if (s.endJump !== undefined && pc > 0) {
-          // Arriving sequentially from a true branch skips to END IF.
-          pc = s.endJump;
-        } else {
-          pc = toNum(evalExpr(s.cond)) !== 0 ? pc + 1 : s.falseJump;
-        }
-        return false;
-      case "ELSE":
-        pc = s.endJump;
-        return false;
-      case "ENDIF":
-        pc++;
-        return false;
-      case "FOR": {
-        const start = requireFiniteNum(toNum(evalExpr(s.start)), "non-finite FOR start");
-        const stop = requireFiniteNum(toNum(evalExpr(s.stop)), "non-finite FOR stop");
-        const step = s.step ? requireFiniteNum(toNum(evalExpr(s.step)), "non-finite FOR step") : 1;
-        if (step === 0) throw makeError("value_error", "FOR STEP cannot be zero");
-        setVar(s.varName, start);
-        if ((step > 0 && start > stop) || (step < 0 && start < stop)) {
-          pc = s.endIdx + 1;
-        } else {
-          if (forStack.length >= MAX_LOOP_DEPTH) throw makeError("stack_overflow", "FOR nesting too deep");
-          forStack.push({ varName: s.varName, stop, step, startIdx: pc, endIdx: s.endIdx });
-          pc++;
-        }
-        return false;
-      }
-      case "NEXT": {
-        if (forStack.length === 0) throw makeError("syntax_error", "NEXT without active FOR");
-        const top = forStack[forStack.length - 1];
-        if (s.varName !== null && s.varName !== top.varName) {
-          throw makeError("next_mismatch", `NEXT ${s.varName} does not match active FOR ${top.varName}`);
-        }
-        const nextVal = requireFiniteNum(toNum(vars.get(top.varName) ?? 0) + top.step, "non-finite FOR increment");
-        setVar(top.varName, nextVal);
-        if ((top.step > 0 && nextVal <= top.stop) || (top.step < 0 && nextVal >= top.stop)) {
-          pc = top.startIdx + 1;
-        } else {
-          forStack.pop();
-          pc++;
-        }
-        return false;
-      }
-      case "WHILE": {
-        if (toNum(evalExpr(s.cond)) === 0) {
-          pc = s.endIdx + 1;
-        } else {
-          if (whileStack.length >= MAX_LOOP_DEPTH) throw makeError("stack_overflow", "WHILE nesting too deep");
-          whileStack.push({ startIdx: pc, endIdx: s.endIdx });
-          pc++;
-        }
-        return false;
-      }
-      case "WEND": {
-        if (whileStack.length === 0) throw makeError("syntax_error", "WEND without active WHILE");
-        const top = whileStack.pop();
-        pc = top.startIdx;
-        return false;
-      }
-      case "DO": {
-        if (s.kind === "WHILE" && toNum(evalExpr(s.cond)) === 0) {
-          pc = s.endIdx + 1;
-        } else if (s.kind === "UNTIL" && toNum(evalExpr(s.cond)) !== 0) {
-          pc = s.endIdx + 1;
-        } else {
-          if (doStack.length >= MAX_LOOP_DEPTH) throw makeError("stack_overflow", "DO nesting too deep");
-          doStack.push({ startIdx: pc, endIdx: s.endIdx });
-          pc++;
-        }
-        return false;
-      }
-      case "LOOP": {
-        if (doStack.length === 0) throw makeError("syntax_error", "LOOP without active DO");
-        const top = doStack.pop();
-        if (s.kind === "WHILE" && toNum(evalExpr(s.cond)) === 0) pc++;
-        else if (s.kind === "UNTIL" && toNum(evalExpr(s.cond)) !== 0) pc++;
-        else pc = top.startIdx;
-        return false;
-      }
-      case "EXIT": {
-        if (s.target === "FOR") {
-          if (forStack.length === 0) throw makeError("syntax_error", "EXIT FOR outside loop");
-          pc = forStack.pop().endIdx + 1;
-        } else if (s.target === "WHILE") {
-          if (whileStack.length === 0) throw makeError("syntax_error", "EXIT WHILE outside loop");
-          pc = whileStack.pop().endIdx + 1;
-        } else if (s.target === "DO") {
-          if (doStack.length === 0) throw makeError("syntax_error", "EXIT DO outside loop");
-          pc = doStack.pop().endIdx + 1;
-        }
-        return false;
-      }
-      default:
-        throw makeError("runtime_error", `unsupported stmt '${s.op}'`);
-    }
-  }
-
-  // Handle ELSEIF arriving cleanly from a previous true branch vs from falseJump.
-  function execStep() {
-    const s = program.stmts[pc];
-    if (s.op === "ELSEIF") {
-      // Check if previous executed statement was falseJump pointing here — handled below!
-      pc = s.endJump;
-      return false;
-    }
-    if (s.op === "IF_BLOCK") {
-      const cond = toNum(evalExpr(s.cond)) !== 0;
-      if (cond) {
-        pc++;
-        return false;
-      }
-      let target = s.falseJump;
-      while (target < program.stmts.length && program.stmts[target].op === "ELSEIF") {
-        const br = program.stmts[target];
-        if (toNum(evalExpr(br.cond)) !== 0) {
-          pc = target + 1;
-          return false;
-        }
-        target = br.falseJump;
-      }
-      pc = target;
-      return false;
-    }
-    return execStmt(s);
-  }
-
-  function stepFrame() {
-    if (halted) return { ok: false, ran: false, code: lastError || "halted" };
-    if (waitFrames > 0) {
-      waitFrames -= 1;
-      frameCount += 1;
-      prevJoyMask = joyMask;
-      return { ok: true, ran: true, frameCount, frameDirty: dirty };
-    }
-    fuelUsed = 0;
-    try {
-      while (pc >= 0 && pc < program.stmts.length) {
-        spendFuel(1);
-        const yielded = execStep();
-        if (yielded) break;
-      }
-      if (waitFrames === 0 && pc >= program.stmts.length) halted = true;
-      frameCount += 1;
-      prevJoyMask = joyMask;
-      return { ok: true, ran: true, frameCount, frameDirty: dirty };
-    } catch (err) {
-      halted = true;
-      lastError = err.code || "runtime_error";
-      return { ok: false, ran: false, code: lastError, reason: err.message };
-    }
-  }
-
-  function serializeState() {
-    return {
-      fbBase64: base64FromBytes(fb),
-      paletteBase64: base64FromBytes(palette),
-      storageBase64: base64FromBytes(storage),
-      vars: [...vars.entries()],
-      arrays: [...arrays.entries()].map(([k, v]) => [k, { dims: [...v.dims], isStr: v.isStr, data: [...v.data] }]),
-      ink,
-      cursorX,
-      cursorY,
-      pc,
-      forStack: forStack.map((f) => ({ ...f })),
-      whileStack: whileStack.map((w) => ({ ...w })),
-      doStack: doStack.map((d) => ({ ...d })),
-      gosubStack: [...gosubStack],
-      joyMask,
-      prevJoyMask,
-      frameCount,
-      waitFrames,
-      halted,
-      rngState,
-      audioEvents: audioEvents.map((e) => ({ ...e })),
-    };
-  }
-
-  function restoreState(s) {
-    if (!s || typeof s !== "object") return { ok: false, code: "invalid_payload", reason: "missing vm state" };
-    if (!Number.isInteger(s.pc) || s.pc < 0 || s.pc > program.stmts.length) {
-      return { ok: false, code: "invalid_payload", reason: "pc out of range in save" };
-    }
-    if (!Number.isInteger(s.frameCount) || s.frameCount < 0) {
-      return { ok: false, code: "invalid_payload", reason: "invalid frameCount in save" };
-    }
-    if (!Array.isArray(s.vars) || !Array.isArray(s.arrays) || !Array.isArray(s.gosubStack)) {
-      return { ok: false, code: "invalid_payload", reason: "invalid vars/arrays/stack in save" };
-    }
-    if (s.vars.length > MAX_VARS) {
-      return { ok: false, code: "memory_limit", reason: `restored vars exceed entry cap (${MAX_VARS})` };
-    }
-    if (s.waitFrames !== undefined &&
-        (!Number.isInteger(s.waitFrames) || s.waitFrames < 0 || s.waitFrames > MAX_WAIT_FRAMES)) {
-      return { ok: false, code: "invalid_payload", reason: "invalid waitFrames in save" };
-    }
-    if (!Number.isInteger(s.cursorX) || s.cursorX < 0 || s.cursorX > MAX_CURSOR_X ||
-        !Number.isInteger(s.cursorY) || s.cursorY < 0 || s.cursorY > MAX_CURSOR_Y) {
-      return { ok: false, code: "invalid_payload", reason: "cursor out of range in save" };
-    }
-    if (s.gosubStack.length > MAX_GOSUB_DEPTH) {
-      return { ok: false, code: "stack_overflow", reason: "gosubStack exceeds limit in save" };
-    }
-    if (s.ink !== undefined && (!Number.isInteger(s.ink) || s.ink < 0 || s.ink > 15)) {
-      return { ok: false, code: "invalid_payload", reason: "invalid ink in save" };
-    }
-    if (s.joyMask !== undefined && (!Number.isInteger(s.joyMask) || s.joyMask < 0 || s.joyMask > 0xff)) {
-      return { ok: false, code: "invalid_payload", reason: "invalid joyMask in save" };
-    }
-    if (s.prevJoyMask !== undefined && (!Number.isInteger(s.prevJoyMask) || s.prevJoyMask < 0 || s.prevJoyMask > 0xff)) {
-      return { ok: false, code: "invalid_payload", reason: "invalid prevJoyMask in save" };
-    }
-    if (s.halted !== undefined && typeof s.halted !== "boolean") {
-      return { ok: false, code: "invalid_payload", reason: "invalid halted flag in save" };
-    }
-    if (s.rngState !== undefined && (!Number.isInteger(s.rngState) || s.rngState < 0 || s.rngState > 0xffffffff)) {
-      return { ok: false, code: "invalid_payload", reason: "invalid rngState in save" };
-    }
-    const nextAudioEvents = [];
-    if (s.audioEvents !== undefined) {
-      if (!Array.isArray(s.audioEvents) || s.audioEvents.length > MAX_AUDIO_EVENTS) {
-        return { ok: false, code: "invalid_payload", reason: "invalid audioEvents in save" };
-      }
-      for (const ev of s.audioEvents) {
-        if (!ev || typeof ev !== "object" || Array.isArray(ev)) {
-          return { ok: false, code: "invalid_payload", reason: "invalid audioEvent entry in save" };
-        }
-        for (const k of Object.keys(ev)) {
-          if (k !== "kind" && k !== "voice" && k !== "pitch" && k !== "frame" && k !== "muted") {
-            return { ok: false, code: "invalid_payload", reason: `unexpected audioEvent field '${k}' in save` };
-          }
-        }
-        if (
-          ev.kind !== "play" ||
-          !Number.isInteger(ev.voice) ||
-          !Number.isInteger(ev.pitch) ||
-          !Number.isInteger(ev.frame) || ev.frame < 0 ||
-          (ev.muted !== undefined && typeof ev.muted !== "boolean")
-        ) {
-          return { ok: false, code: "invalid_payload", reason: "malformed audioEvent entry in save" };
-        }
-        nextAudioEvents.push({
-          kind: "play",
-          voice: ev.voice,
-          pitch: ev.pitch,
-          frame: ev.frame,
-          muted: true,
-        });
-      }
-    }
-    let nextFb, nextPal, nextStorage;
-    try {
-      nextFb = bytesFromBase64(s.fbBase64);
-      nextPal = bytesFromBase64(s.paletteBase64);
-      nextStorage = bytesFromBase64(s.storageBase64);
-    } catch {
-      return { ok: false, code: "invalid_payload", reason: "corrupt base64 in save" };
-    }
-    if (nextFb.length !== FB_PIXELS || nextPal.length !== 48 || nextStorage.length !== STORAGE_BYTES) {
-      return { ok: false, code: "invalid_payload_size", reason: "save buffer length mismatch" };
-    }
-    for (let i = 0; i < nextFb.length; i++) {
-      if (nextFb[i] >= 16) {
-        return { ok: false, code: "invalid_payload", reason: "framebuffer pixel index out of 0..15 range in save" };
-      }
-    }
-    const nextVars = new Map();
-    const nextVarStrByteLen = new Map();
-    let nextVarStrBytes = 0;
-    for (const pair of s.vars) {
-      if (!Array.isArray(pair) || pair.length !== 2 || typeof pair[0] !== "string" || pair[0].length === 0 || pair[0].length > MAX_STRING_LEN) {
-        return { ok: false, code: "invalid_payload", reason: "invalid var entry in save" };
-      }
-      if (nextVars.has(pair[0])) {
-        return { ok: false, code: "invalid_payload", reason: `duplicate variable '${pair[0]}' in save` };
-      }
-      const v = pair[1];
-      if (typeof v === "number") {
-        if (!Number.isFinite(v)) {
-          return { ok: false, code: "invalid_payload", reason: "non-finite var in save" };
-        }
-      } else if (typeof v === "string") {
-        if (v.length > MAX_STRING_LEN) {
-          return { ok: false, code: "invalid_payload", reason: "string var exceeds length cap in save" };
-        }
-        const b = utf8ByteLength(v);
-        nextVarStrBytes += b;
-        if (nextVarStrBytes > MAX_VAR_STR_BYTES) {
-          return { ok: false, code: "memory_limit", reason: `restored var strings exceed byte cap (${MAX_VAR_STR_BYTES})` };
-        }
-        nextVarStrByteLen.set(pair[0], b);
-      } else {
-        return { ok: false, code: "invalid_payload", reason: "invalid var type in save" };
-      }
-      nextVars.set(pair[0], v);
-    }
-    const nextArrays = new Map();
-    let nextTotal = 0;
-    let nextArrayStrBytes = 0;
-    for (const pair of s.arrays) {
-      if (!Array.isArray(pair) || pair.length !== 2 || typeof pair[0] !== "string" || pair[0].length === 0 || pair[0].length > MAX_STRING_LEN || !pair[1] || typeof pair[1] !== "object") {
-        return { ok: false, code: "invalid_payload", reason: "invalid array entry in save" };
-      }
-      if (nextArrays.has(pair[0])) {
-        return { ok: false, code: "invalid_payload", reason: `duplicate array '${pair[0]}' in save` };
-      }
-      const { dims, isStr, data } = pair[1];
-      if (typeof isStr !== "boolean" || isStr !== pair[0].endsWith("$")) {
-        return { ok: false, code: "invalid_payload", reason: `array '${pair[0]}' isStr mismatch in save` };
-      }
-      if (!Array.isArray(dims) || dims.length < 1 || dims.length > 2 || !Array.isArray(data)) {
-        return { ok: false, code: "invalid_payload", reason: "invalid array shape in save" };
-      }
-      if (!dims.every((d) => Number.isInteger(d) && d >= 1 && d <= MAX_TOTAL_ARRAY_ELEMS)) {
-        return { ok: false, code: "invalid_payload", reason: "invalid array dimensions in save" };
-      }
-      const expectedLen = dims.reduce((a, b) => a * b, 1);
-      if (!Number.isInteger(expectedLen) || !Number.isFinite(expectedLen) || expectedLen > MAX_TOTAL_ARRAY_ELEMS || expectedLen !== data.length) {
-        return { ok: false, code: "invalid_payload_size", reason: "array data length mismatch in save" };
-      }
-      let arrStrBytes = 0;
-      const elemBytes = isStr ? new Uint16Array(expectedLen) : null;
-      for (let i = 0; i < data.length; i++) {
-        const el = data[i];
-        if (isStr) {
-          if (typeof el !== "string" || el.length > MAX_STRING_LEN) {
-            return { ok: false, code: "invalid_payload", reason: "invalid string array element in save" };
-          }
-          const b = utf8ByteLength(el);
-          elemBytes[i] = b;
-          arrStrBytes += b;
-          nextArrayStrBytes += b;
-          if (nextArrayStrBytes > MAX_ARRAY_STR_BYTES) {
-            return { ok: false, code: "memory_limit", reason: `restored array strings exceed byte cap (${MAX_ARRAY_STR_BYTES})` };
-          }
-        } else {
-          if (typeof el !== "number" || !Number.isFinite(el)) {
-            return { ok: false, code: "invalid_payload", reason: "invalid numeric array element in save" };
-          }
-        }
-      }
-      nextTotal += expectedLen;
-      if (nextTotal > MAX_TOTAL_ARRAY_ELEMS) {
-        return { ok: false, code: "memory_limit", reason: "restored arrays exceed element cap" };
-      }
-      nextArrays.set(pair[0], { dims: [...dims], isStr, data: [...data], elemBytes, strBytes: arrStrBytes });
-    }
-
-    const nextForStack = [];
-    if (!Array.isArray(s.forStack) || s.forStack.length > MAX_LOOP_DEPTH) {
-      return { ok: false, code: "invalid_payload", reason: "invalid forStack in save" };
-    }
-    for (const f of s.forStack) {
-      if (!f || typeof f !== "object" || typeof f.varName !== "string" || f.varName.length === 0 || f.varName.length > MAX_STRING_LEN ||
-          typeof f.stop !== "number" || !Number.isFinite(f.stop) ||
-          typeof f.step !== "number" || !Number.isFinite(f.step) || f.step === 0 ||
-          !Number.isInteger(f.startIdx) || f.startIdx < 0 || f.startIdx >= program.stmts.length ||
-          !Number.isInteger(f.endIdx) || f.endIdx < 0 || f.endIdx >= program.stmts.length ||
-          f.startIdx > f.endIdx) {
-        return { ok: false, code: "invalid_payload", reason: "invalid forStack frame in save" };
-      }
-      nextForStack.push({ varName: f.varName, stop: f.stop, step: f.step, startIdx: f.startIdx, endIdx: f.endIdx });
-    }
-
-    const nextWhileStack = [];
-    if (!Array.isArray(s.whileStack) || s.whileStack.length > MAX_LOOP_DEPTH) {
-      return { ok: false, code: "invalid_payload", reason: "invalid whileStack in save" };
-    }
-    for (const w of s.whileStack) {
-      if (!w || typeof w !== "object" ||
-          !Number.isInteger(w.startIdx) || w.startIdx < 0 || w.startIdx >= program.stmts.length ||
-          !Number.isInteger(w.endIdx) || w.endIdx < 0 || w.endIdx >= program.stmts.length ||
-          w.startIdx > w.endIdx) {
-        return { ok: false, code: "invalid_payload", reason: "invalid whileStack frame in save" };
-      }
-      nextWhileStack.push({ startIdx: w.startIdx, endIdx: w.endIdx });
-    }
-
-    const nextDoStack = [];
-    if (!Array.isArray(s.doStack) || s.doStack.length > MAX_LOOP_DEPTH) {
-      return { ok: false, code: "invalid_payload", reason: "invalid doStack in save" };
-    }
-    for (const d of s.doStack) {
-      if (!d || typeof d !== "object" ||
-          !Number.isInteger(d.startIdx) || d.startIdx < 0 || d.startIdx >= program.stmts.length ||
-          !Number.isInteger(d.endIdx) || d.endIdx < 0 || d.endIdx >= program.stmts.length ||
-          d.startIdx > d.endIdx) {
-        return { ok: false, code: "invalid_payload", reason: "invalid doStack frame in save" };
-      }
-      nextDoStack.push({ startIdx: d.startIdx, endIdx: d.endIdx });
-    }
-
-    const nextGosubStack = [];
-    for (const g of s.gosubStack) {
-      if (!Number.isInteger(g) || g < 0 || g > program.stmts.length) {
-        return { ok: false, code: "invalid_payload", reason: "gosubStack return pc out of range in save" };
-      }
-      nextGosubStack.push(g);
-    }
-
-    // Atomic commit.
-    fb.set(nextFb);
-    palette.set(nextPal);
-    storage.set(nextStorage);
-    vars.clear();
-    for (const [k, v] of nextVars.entries()) vars.set(k, v);
-    varStrByteLen.clear();
-    for (const [k, b] of nextVarStrByteLen.entries()) varStrByteLen.set(k, b);
-    arrays.clear();
-    for (const [k, v] of nextArrays.entries()) arrays.set(k, v);
-    totalArrayElems = nextTotal;
-    totalVarStrBytes = nextVarStrBytes;
-    totalArrayStrBytes = nextArrayStrBytes;
-    ink = s.ink !== undefined ? s.ink : 7;
-    cursorX = s.cursorX;
-    cursorY = s.cursorY;
-    pc = s.pc;
-    forStack = nextForStack;
-    whileStack = nextWhileStack;
-    doStack = nextDoStack;
-    gosubStack = nextGosubStack;
-    joyMask = s.joyMask !== undefined ? s.joyMask : 0;
-    prevJoyMask = s.prevJoyMask !== undefined ? s.prevJoyMask : 0;
-    frameCount = s.frameCount;
-    waitFrames = s.waitFrames ?? 0;
-    halted = s.halted ?? false;
-    rngState = s.rngState !== undefined ? (s.rngState >>> 0) : 0x243f6a88;
-    audioEvents.length = 0;
-    for (const ev of nextAudioEvents) audioEvents.push(ev);
-    dirty = true;
-    lastError = null;
-    return { ok: true };
+  for (let i = 0; i < audioCount; i++) {
+    const voice = dv.getInt32(pos, true); pos += 4;
+    const pitch = dv.getInt32(pos, true); pos += 4;
+    const frame = dv.getUint32(pos, true); pos += 4;
+    audioEvents.push({ kind: "play", voice, pitch, frame, muted: true });
   }
 
   return {
-    getRgba() {
-      const rgba = new Uint8Array(FB_PIXELS * 4);
-      for (let i = 0; i < FB_PIXELS; i++) {
-        const p = fb[i] * 3;
-        const o = i * 4;
-        rgba[o] = palette[p];
-        rgba[o + 1] = palette[p + 1];
-        rgba[o + 2] = palette[p + 2];
-        rgba[o + 3] = 255;
-      }
-      return rgba;
-    },
-    isDirty: () => dirty,
-    clearDirty: () => { dirty = false; },
-    isHalted: () => halted,
-    getFrameCount: () => frameCount,
-    getFuelUsed: () => fuelUsed,
-    getPc: () => pc,
-    getStorage: () => new Uint8Array(storage),
-    getAudioEvents: () => Object.freeze(audioEvents.map((e) => Object.freeze({ ...e }))),
-    setKeyBit(bit, pressed) {
-      if (pressed) joyMask |= bit;
-      else joyMask &= ~bit;
-    },
-    setJoyMask(mask) {
-      joyMask = (Math.trunc(Number(mask)) & 0xff) >>> 0;
-    },
-    stepFrame,
-    serializeState,
-    restoreState,
-    getDebugInfo: () => ({
-      pc,
-      gosubDepth: gosubStack.length,
-      forDepth: forStack.length,
-      ink,
-      cursorX,
-      cursorY,
-      joyMask,
-      waitFrames,
-      frameCount,
-      fuelUsed,
-      halted,
-      varCount: vars.size,
-    }),
-    readMemory(offset, length) {
-      const fbLen = fb.length;
-      const palLen = palette.length;
-      const totalSize = fbLen + palLen + storage.length;
-      if (!Number.isFinite(offset) || !Number.isFinite(length) || totalSize <= 0) {
-        return new Uint8Array(0);
-      }
-      const start = Math.trunc(offset);
-      const len = Math.trunc(length);
-      if (start < 0 || len <= 0 || start >= totalSize) {
-        return new Uint8Array(0);
-      }
-      const end = Math.min(totalSize, start + len);
-      const out = new Uint8Array(end - start);
-      let pos = start;
-      let outPos = 0;
-      if (pos < fbLen) {
-        const take = Math.min(end - pos, fbLen - pos);
-        out.set(fb.subarray(pos, pos + take), outPos);
-        pos += take;
-        outPos += take;
-      }
-      if (pos < end && pos < fbLen + palLen) {
-        const palOff = pos - fbLen;
-        const take = Math.min(end - pos, palLen - palOff);
-        out.set(palette.subarray(palOff, palOff + take), outPos);
-        pos += take;
-        outPos += take;
-      }
-      if (pos < end) {
-        const storageOff = pos - fbLen - palLen;
-        const take = end - pos;
-        out.set(storage.subarray(storageOff, storageOff + take), outPos);
-      }
-      return out;
-    },
+    fbBase64: base64FromBytes(fb),
+    paletteBase64: base64FromBytes(pal),
+    storageBase64: base64FromBytes(sto),
+    vars,
+    arrays,
+    ink,
+    cursorX,
+    cursorY,
+    pc,
+    forStack,
+    whileStack,
+    doStack,
+    gosubStack,
+    joyMask,
+    prevJoyMask,
+    frameCount,
+    waitFrames,
+    halted,
+    rngState,
+    audioEvents,
   };
 }
 
+function validateAndEncodeJsonToLnx1(s, stmtCount, targetBuf) {
+  if (!s || typeof s !== "object") return { ok: false, code: "invalid_payload", reason: "missing vm state" };
+  if (!Number.isInteger(s.pc) || s.pc < 0 || s.pc > stmtCount) {
+    return { ok: false, code: "invalid_payload", reason: "pc out of range in save" };
+  }
+  if (!Number.isInteger(s.frameCount) || s.frameCount < 0) {
+    return { ok: false, code: "invalid_payload", reason: "invalid frameCount in save" };
+  }
+  if (!Array.isArray(s.vars) || !Array.isArray(s.arrays) || !Array.isArray(s.gosubStack)) {
+    return { ok: false, code: "invalid_payload", reason: "invalid vars/arrays/stack in save" };
+  }
+  if (s.vars.length > MAX_VARS) {
+    return { ok: false, code: "memory_limit", reason: `restored vars exceed entry cap (${MAX_VARS})` };
+  }
+  if (
+    s.waitFrames !== undefined &&
+    (!Number.isInteger(s.waitFrames) || s.waitFrames < 0 || s.waitFrames > MAX_WAIT_FRAMES)
+  ) {
+    return { ok: false, code: "invalid_payload", reason: "invalid waitFrames in save" };
+  }
+  if (
+    !Number.isInteger(s.cursorX) || s.cursorX < 0 || s.cursorX > MAX_CURSOR_X ||
+    !Number.isInteger(s.cursorY) || s.cursorY < 0 || s.cursorY > MAX_CURSOR_Y
+  ) {
+    return { ok: false, code: "invalid_payload", reason: "cursor out of range in save" };
+  }
+  if (s.gosubStack.length > MAX_GOSUB_DEPTH) {
+    return { ok: false, code: "stack_overflow", reason: "gosubStack exceeds limit in save" };
+  }
+  if (s.ink !== undefined && (!Number.isInteger(s.ink) || s.ink < 0 || s.ink > 15)) {
+    return { ok: false, code: "invalid_payload", reason: "invalid ink in save" };
+  }
+  if (s.joyMask !== undefined && (!Number.isInteger(s.joyMask) || s.joyMask < 0 || s.joyMask > 0xff)) {
+    return { ok: false, code: "invalid_payload", reason: "invalid joyMask in save" };
+  }
+  if (s.prevJoyMask !== undefined && (!Number.isInteger(s.prevJoyMask) || s.prevJoyMask < 0 || s.prevJoyMask > 0xff)) {
+    return { ok: false, code: "invalid_payload", reason: "invalid prevJoyMask in save" };
+  }
+  if (s.halted !== undefined && typeof s.halted !== "boolean") {
+    return { ok: false, code: "invalid_payload", reason: "invalid halted flag in save" };
+  }
+  if (s.rngState !== undefined && (!Number.isInteger(s.rngState) || s.rngState < 0 || s.rngState > 0xffffffff)) {
+    return { ok: false, code: "invalid_payload", reason: "invalid rngState in save" };
+  }
+
+  const nextAudioEvents = [];
+  if (s.audioEvents !== undefined) {
+    if (!Array.isArray(s.audioEvents) || s.audioEvents.length > MAX_AUDIO_EVENTS) {
+      return { ok: false, code: "invalid_payload", reason: "invalid audioEvents in save" };
+    }
+    for (const ev of s.audioEvents) {
+      if (!ev || typeof ev !== "object" || Array.isArray(ev)) {
+        return { ok: false, code: "invalid_payload", reason: "invalid audioEvent entry in save" };
+      }
+      for (const k of Object.keys(ev)) {
+        if (k !== "kind" && k !== "voice" && k !== "pitch" && k !== "frame" && k !== "muted") {
+          return { ok: false, code: "invalid_payload", reason: `unexpected audioEvent field '${k}' in save` };
+        }
+      }
+      if (
+        ev.kind !== "play" ||
+        !Number.isInteger(ev.voice) ||
+        !Number.isInteger(ev.pitch) ||
+        !Number.isInteger(ev.frame) || ev.frame < 0 ||
+        (ev.muted !== undefined && typeof ev.muted !== "boolean")
+      ) {
+        return { ok: false, code: "invalid_payload", reason: "malformed audioEvent entry in save" };
+      }
+      nextAudioEvents.push({ voice: ev.voice, pitch: ev.pitch, frame: ev.frame });
+    }
+  }
+
+  let nextFb, nextPal, nextStorage;
+  try {
+    nextFb = bytesFromBase64(s.fbBase64);
+    nextPal = bytesFromBase64(s.paletteBase64);
+    nextStorage = bytesFromBase64(s.storageBase64);
+  } catch {
+    return { ok: false, code: "invalid_payload", reason: "corrupt base64 in save" };
+  }
+  if (nextFb.length !== FB_PIXELS || nextPal.length !== 48 || nextStorage.length !== STORAGE_BYTES) {
+    return { ok: false, code: "invalid_payload_size", reason: "save buffer length mismatch" };
+  }
+  for (let i = 0; i < nextFb.length; i++) {
+    if (nextFb[i] >= 16) {
+      return { ok: false, code: "invalid_payload", reason: "framebuffer pixel index out of 0..15 range in save" };
+    }
+  }
+
+  const seenVars = new Set();
+  const encVars = [];
+  let nextVarStrBytes = 0;
+  for (const pair of s.vars) {
+    if (!Array.isArray(pair) || pair.length !== 2 || typeof pair[0] !== "string" || pair[0].length === 0 || pair[0].length > MAX_STRING_LEN) {
+      return { ok: false, code: "invalid_payload", reason: "invalid var entry in save" };
+    }
+    if (seenVars.has(pair[0])) {
+      return { ok: false, code: "invalid_payload", reason: `duplicate variable '${pair[0]}' in save` };
+    }
+    seenVars.add(pair[0]);
+    const nameBytes = TEXT_ENCODER.encode(pair[0]);
+    const v = pair[1];
+    if (typeof v === "number") {
+      if (!Number.isFinite(v)) {
+        return { ok: false, code: "invalid_payload", reason: "non-finite var in save" };
+      }
+      encVars.push({ nameBytes, isStr: false, num: v });
+    } else if (typeof v === "string") {
+      if (v.length > MAX_STRING_LEN) {
+        return { ok: false, code: "invalid_payload", reason: "string var exceeds length cap in save" };
+      }
+      const b = utf8ByteLength(v);
+      nextVarStrBytes += b;
+      if (nextVarStrBytes > MAX_VAR_STR_BYTES) {
+        return { ok: false, code: "memory_limit", reason: `restored var strings exceed byte cap (${MAX_VAR_STR_BYTES})` };
+      }
+      encVars.push({ nameBytes, isStr: true, strBytes: TEXT_ENCODER.encode(v) });
+    } else {
+      return { ok: false, code: "invalid_payload", reason: "invalid var type in save" };
+    }
+  }
+
+  const seenArrays = new Set();
+  const encArrays = [];
+  let nextTotal = 0;
+  let nextArrayStrBytes = 0;
+  for (const pair of s.arrays) {
+    if (!Array.isArray(pair) || pair.length !== 2 || typeof pair[0] !== "string" || pair[0].length === 0 || pair[0].length > MAX_STRING_LEN || !pair[1] || typeof pair[1] !== "object") {
+      return { ok: false, code: "invalid_payload", reason: "invalid array entry in save" };
+    }
+    if (seenArrays.has(pair[0])) {
+      return { ok: false, code: "invalid_payload", reason: `duplicate array '${pair[0]}' in save` };
+    }
+    seenArrays.add(pair[0]);
+    const { dims, isStr, data } = pair[1];
+    if (typeof isStr !== "boolean" || isStr !== pair[0].endsWith("$")) {
+      return { ok: false, code: "invalid_payload", reason: `array '${pair[0]}' isStr mismatch in save` };
+    }
+    if (!Array.isArray(dims) || dims.length < 1 || dims.length > 2 || !Array.isArray(data)) {
+      return { ok: false, code: "invalid_payload", reason: "invalid array shape in save" };
+    }
+    if (!dims.every((d) => Number.isInteger(d) && d >= 1 && d <= MAX_TOTAL_ARRAY_ELEMS)) {
+      return { ok: false, code: "invalid_payload", reason: "invalid array dimensions in save" };
+    }
+    const expectedLen = dims.reduce((a, b) => a * b, 1);
+    if (!Number.isInteger(expectedLen) || !Number.isFinite(expectedLen) || expectedLen > MAX_TOTAL_ARRAY_ELEMS || expectedLen !== data.length) {
+      return { ok: false, code: "invalid_payload_size", reason: "array data length mismatch in save" };
+    }
+    const encData = new Array(expectedLen);
+    for (let i = 0; i < data.length; i++) {
+      const el = data[i];
+      if (isStr) {
+        if (typeof el !== "string" || el.length > MAX_STRING_LEN) {
+          return { ok: false, code: "invalid_payload", reason: "invalid string array element in save" };
+        }
+        const b = utf8ByteLength(el);
+        nextArrayStrBytes += b;
+        if (nextArrayStrBytes > MAX_ARRAY_STR_BYTES) {
+          return { ok: false, code: "memory_limit", reason: `restored array strings exceed byte cap (${MAX_ARRAY_STR_BYTES})` };
+        }
+        encData[i] = TEXT_ENCODER.encode(el);
+      } else {
+        if (typeof el !== "number" || !Number.isFinite(el)) {
+          return { ok: false, code: "invalid_payload", reason: "invalid numeric array element in save" };
+        }
+        encData[i] = el;
+      }
+    }
+    nextTotal += expectedLen;
+    if (nextTotal > MAX_TOTAL_ARRAY_ELEMS) {
+      return { ok: false, code: "memory_limit", reason: "restored arrays exceed element cap" };
+    }
+    encArrays.push({ nameBytes: TEXT_ENCODER.encode(pair[0]), dims, isStr, encData });
+  }
+
+  const nextForStack = [];
+  if (!Array.isArray(s.forStack) || s.forStack.length > MAX_LOOP_DEPTH) {
+    return { ok: false, code: "invalid_payload", reason: "invalid forStack in save" };
+  }
+  for (const f of s.forStack) {
+    if (
+      !f || typeof f !== "object" || typeof f.varName !== "string" || f.varName.length === 0 || f.varName.length > MAX_IDENT_LEN ||
+      typeof f.stop !== "number" || !Number.isFinite(f.stop) ||
+      typeof f.step !== "number" || !Number.isFinite(f.step) || f.step === 0 ||
+      !Number.isInteger(f.startIdx) || f.startIdx < 0 || f.startIdx >= stmtCount ||
+      !Number.isInteger(f.endIdx) || f.endIdx < 0 || f.endIdx >= stmtCount ||
+      f.startIdx > f.endIdx
+    ) {
+      return { ok: false, code: "invalid_payload", reason: "invalid forStack frame in save" };
+    }
+    nextForStack.push({ nameBytes: TEXT_ENCODER.encode(f.varName), stop: f.stop, step: f.step, startIdx: f.startIdx, endIdx: f.endIdx });
+  }
+
+  const nextWhileStack = [];
+  if (!Array.isArray(s.whileStack) || s.whileStack.length > MAX_LOOP_DEPTH) {
+    return { ok: false, code: "invalid_payload", reason: "invalid whileStack in save" };
+  }
+  for (const w of s.whileStack) {
+    if (
+      !w || typeof w !== "object" ||
+      !Number.isInteger(w.startIdx) || w.startIdx < 0 || w.startIdx >= stmtCount ||
+      !Number.isInteger(w.endIdx) || w.endIdx < 0 || w.endIdx >= stmtCount ||
+      w.startIdx > w.endIdx
+    ) {
+      return { ok: false, code: "invalid_payload", reason: "invalid whileStack frame in save" };
+    }
+    nextWhileStack.push({ startIdx: w.startIdx, endIdx: w.endIdx });
+  }
+
+  const nextDoStack = [];
+  if (!Array.isArray(s.doStack) || s.doStack.length > MAX_LOOP_DEPTH) {
+    return { ok: false, code: "invalid_payload", reason: "invalid doStack in save" };
+  }
+  for (const d of s.doStack) {
+    if (
+      !d || typeof d !== "object" ||
+      !Number.isInteger(d.startIdx) || d.startIdx < 0 || d.startIdx >= stmtCount ||
+      !Number.isInteger(d.endIdx) || d.endIdx < 0 || d.endIdx >= stmtCount ||
+      d.startIdx > d.endIdx
+    ) {
+      return { ok: false, code: "invalid_payload", reason: "invalid doStack frame in save" };
+    }
+    nextDoStack.push({ startIdx: d.startIdx, endIdx: d.endIdx });
+  }
+
+  const nextGosubStack = [];
+  for (const g of s.gosubStack) {
+    if (!Number.isInteger(g) || g < 0 || g > stmtCount) {
+      return { ok: false, code: "invalid_payload", reason: "gosubStack return pc out of range in save" };
+    }
+    nextGosubStack.push(g);
+  }
+
+  // Encode into targetBuf (WASM state_buf)
+  const dv = new DataView(targetBuf.buffer, targetBuf.byteOffset, targetBuf.byteLength);
+  let pos = 0;
+  const ensure = (n) => pos + n <= targetBuf.byteLength;
+  if (!ensure(40 + FB_PIXELS + 48 + STORAGE_BYTES)) {
+    return { ok: false, code: "memory_limit", reason: "state buffer capacity exceeded" };
+  }
+  targetBuf[pos++] = 0x4c; // 'L'
+  targetBuf[pos++] = 0x4e; // 'N'
+  targetBuf[pos++] = 0x58; // 'X'
+  targetBuf[pos++] = 0x31; // '1'
+  dv.setUint32(pos, s.pc, true); pos += 4;
+  dv.setUint32(pos, s.frameCount, true); pos += 4;
+  dv.setUint32(pos, s.waitFrames ?? 0, true); pos += 4;
+  dv.setUint32(pos, s.rngState !== undefined ? (s.rngState >>> 0) : 0x243f6a88, true); pos += 4;
+  targetBuf[pos++] = s.ink !== undefined ? s.ink : 7;
+  targetBuf[pos++] = s.cursorX;
+  targetBuf[pos++] = s.cursorY;
+  targetBuf[pos++] = s.joyMask !== undefined ? s.joyMask : 0;
+  targetBuf[pos++] = s.prevJoyMask !== undefined ? s.prevJoyMask : 0;
+  targetBuf[pos++] = s.halted ? 1 : 0;
+  dv.setUint16(pos, 0, true); pos += 2;
+  dv.setUint16(pos, encVars.length, true); pos += 2;
+  dv.setUint16(pos, encArrays.length, true); pos += 2;
+  targetBuf[pos++] = nextForStack.length;
+  targetBuf[pos++] = nextWhileStack.length;
+  targetBuf[pos++] = nextDoStack.length;
+  targetBuf[pos++] = nextGosubStack.length;
+  dv.setUint16(pos, nextAudioEvents.length, true); pos += 2;
+  dv.setUint16(pos, 0, true); pos += 2;
+
+  targetBuf.set(nextFb, pos); pos += FB_PIXELS;
+  targetBuf.set(nextPal, pos); pos += 48;
+  targetBuf.set(nextStorage, pos); pos += STORAGE_BYTES;
+
+  for (const v of encVars) {
+    const need = 2 + v.nameBytes.length + 1 + (v.isStr ? 2 + v.strBytes.length : 8);
+    if (!ensure(need)) return { ok: false, code: "memory_limit", reason: "state buffer capacity exceeded" };
+    dv.setUint16(pos, v.nameBytes.length, true); pos += 2;
+    targetBuf.set(v.nameBytes, pos); pos += v.nameBytes.length;
+    if (v.isStr) {
+      targetBuf[pos++] = 1;
+      dv.setUint16(pos, v.strBytes.length, true); pos += 2;
+      targetBuf.set(v.strBytes, pos); pos += v.strBytes.length;
+    } else {
+      targetBuf[pos++] = 0;
+      dv.setFloat64(pos, v.num, true); pos += 8;
+    }
+  }
+
+  for (const a of encArrays) {
+    if (!ensure(2 + a.nameBytes.length + 10)) return { ok: false, code: "memory_limit", reason: "state buffer capacity exceeded" };
+    dv.setUint16(pos, a.nameBytes.length, true); pos += 2;
+    targetBuf.set(a.nameBytes, pos); pos += a.nameBytes.length;
+    targetBuf[pos++] = a.isStr ? 1 : 0;
+    targetBuf[pos++] = a.dims.length;
+    dv.setUint32(pos, a.dims[0], true); pos += 4;
+    dv.setUint32(pos, a.dims.length === 2 ? a.dims[1] : 1, true); pos += 4;
+    if (a.isStr) {
+      for (const sb of a.encData) {
+        if (!ensure(2 + sb.length)) return { ok: false, code: "memory_limit", reason: "state buffer capacity exceeded" };
+        dv.setUint16(pos, sb.length, true); pos += 2;
+        targetBuf.set(sb, pos); pos += sb.length;
+      }
+    } else {
+      if (!ensure(a.encData.length * 8)) return { ok: false, code: "memory_limit", reason: "state buffer capacity exceeded" };
+      for (const num of a.encData) {
+        dv.setFloat64(pos, num, true); pos += 8;
+      }
+    }
+  }
+
+  for (const f of nextForStack) {
+    if (!ensure(2 + f.nameBytes.length + 24)) return { ok: false, code: "memory_limit", reason: "state buffer capacity exceeded" };
+    dv.setUint16(pos, f.nameBytes.length, true); pos += 2;
+    targetBuf.set(f.nameBytes, pos); pos += f.nameBytes.length;
+    dv.setFloat64(pos, f.stop, true); pos += 8;
+    dv.setFloat64(pos, f.step, true); pos += 8;
+    dv.setUint32(pos, f.startIdx, true); pos += 4;
+    dv.setUint32(pos, f.endIdx, true); pos += 4;
+  }
+
+  for (const w of nextWhileStack) {
+    if (!ensure(8)) return { ok: false, code: "memory_limit", reason: "state buffer capacity exceeded" };
+    dv.setUint32(pos, w.startIdx, true); pos += 4;
+    dv.setUint32(pos, w.endIdx, true); pos += 4;
+  }
+
+  for (const d of nextDoStack) {
+    if (!ensure(8)) return { ok: false, code: "memory_limit", reason: "state buffer capacity exceeded" };
+    dv.setUint32(pos, d.startIdx, true); pos += 4;
+    dv.setUint32(pos, d.endIdx, true); pos += 4;
+  }
+
+  for (const g of nextGosubStack) {
+    if (!ensure(4)) return { ok: false, code: "memory_limit", reason: "state buffer capacity exceeded" };
+    dv.setUint32(pos, g, true); pos += 4;
+  }
+
+  for (const ev of nextAudioEvents) {
+    if (!ensure(12)) return { ok: false, code: "memory_limit", reason: "state buffer capacity exceeded" };
+    dv.setInt32(pos, ev.voice, true); pos += 4;
+    dv.setInt32(pos, ev.pitch, true); pos += 4;
+    dv.setUint32(pos, ev.frame, true); pos += 4;
+  }
+
+  return { ok: true, byteLength: pos };
+}
+
 /**
- * Create a Contract #3 compliant clean-room LowRes NX adapter.
+ * Create a Contract #3 & #4 compliant clean-room LowRes NX WASM-backed adapter.
  */
-export function createLowresNxAdapter(options = {}) {
+export function createLowresNxAdapter(options = {}, extraOpts = {}) {
   const { descriptor: validatedDesc, isDirectDescriptor } = resolveSingleSystemAdapterDescriptor(
     options,
     "lowres-nx",
     "LowRes NX",
     LOWRES_NX_SYSTEM_DESCRIPTOR,
   );
-  const rawMaxFuel =
-    !isDirectDescriptor && options !== null && typeof options === "object" && !Array.isArray(options)
-      ? options.maxFuelPerFrame
-      : undefined;
+  const baseOpts = !isDirectDescriptor && options !== null && typeof options === "object" && !Array.isArray(options)
+    ? options
+    : {};
+  const extra = extraOpts !== null && typeof extraOpts === "object" && !Array.isArray(extraOpts)
+    ? extraOpts
+    : {};
+  const rawMaxFuel = extra.maxFuelPerFrame !== undefined ? extra.maxFuelPerFrame : baseOpts.maxFuelPerFrame;
   const maxFuelPerFrame =
     Number.isInteger(rawMaxFuel) && rawMaxFuel > 0
       ? rawMaxFuel
@@ -2093,18 +1614,44 @@ export function createLowresNxAdapter(options = {}) {
   if (!descRes.ok) throw new Error(`invalid LowRes NX descriptor: ${descRes.errors.join("; ")}`);
   const descriptor = descRes.value;
 
+  const rawCoreWasmBytes = extra.coreWasmBytes !== undefined ? extra.coreWasmBytes : baseOpts.coreWasmBytes;
+  let defaultCoreBytes = rawCoreWasmBytes !== undefined ? rawCoreWasmBytes : null;
+  let cachedMod = null;
+  let cachedModDigest = null;
+
+  let core = null;
   let loaded = false;
   let paused = false;
   let pinnedBytes = null;
   let loadedSha256 = null;
   let loadedCartId = null;
-  let vm = null;
+  let joyMask = 0;
   let loadMs = 0;
   let frameMs = 0;
   let guestMs = 0;
   let abiMs = 0;
   let budgetMisses = 0;
   let lastErrorCode = null;
+
+  function ensureCompiledModule(overrideBytes) {
+    const raw = overrideBytes !== undefined && overrideBytes !== null ? overrideBytes : defaultCoreBytes;
+    if (!raw) {
+      return { ok: false, code: "missing_core_wasm", reason: "coreWasmBytes is required to run lowres-nx WASM core" };
+    }
+    const bytes = toBytes(raw);
+    if (!bytes) {
+      return { ok: false, code: "invalid_input", reason: "coreWasmBytes must be Uint8Array or ArrayBuffer" };
+    }
+    const digest = sha256Hex(bytes);
+    if (cachedMod && cachedModDigest === digest) {
+      return { ok: true, mod: cachedMod };
+    }
+    const comp = compileCoreModule(bytes);
+    if (!comp.ok) return comp;
+    cachedMod = comp.mod;
+    cachedModDigest = comp.digest;
+    return { ok: true, mod: cachedMod };
+  }
 
   function validate(bytes) {
     const parsed = parseLowresNx(bytes);
@@ -2120,27 +1667,55 @@ export function createLowresNxAdapter(options = {}) {
     };
   }
 
-  function compileAndInit(bytesCopy) {
-    const parsed = parseLowresNx(bytesCopy);
-    if (!parsed.ok) return parsed;
-    return { ok: true, vm: createLowresNxVm(parsed, maxFuelPerFrame) };
+  function readAudioEventsFromCore() {
+    if (!core) return Object.freeze([]);
+    const ex = core.exports;
+    const count = ex.lowres_nx_get_audio_count() >>> 0;
+    if (count === 0) return Object.freeze([]);
+    const ptr = ex.lowres_nx_get_audio_ptr() >>> 0;
+    const dv = new DataView(core.memory.buffer, ptr, count * 16);
+    const out = new Array(count);
+    for (let i = 0; i < count; i++) {
+      const off = i * 16;
+      out[i] = Object.freeze({
+        kind: "play",
+        voice: dv.getInt32(off, true),
+        pitch: dv.getInt32(off + 4, true),
+        frame: dv.getUint32(off + 8, true),
+        muted: true,
+      });
+    }
+    return Object.freeze(out);
+  }
+
+  function readRgbaFromCore() {
+    if (!core) return new Uint8Array(FB_PIXELS * 4);
+    const ex = core.exports;
+    ex.lowres_nx_render_rgba();
+    const ptr = ex.lowres_nx_get_fb_ptr() >>> 0;
+    const len = ex.lowres_nx_get_fb_len() >>> 0;
+    return new Uint8Array(core.memory.buffer.slice(ptr, ptr + len));
   }
 
   function runOneFrame() {
-    if (!loaded || !vm) return { ok: false, ran: false, code: "not_loaded", frameCount: 0, frameDirty: false };
+    if (!loaded || !core) return { ok: false, ran: false, code: "not_loaded", frameCount: 0, frameDirty: false };
+    const ex = core.exports;
     const t0 = nowMs();
-    const res = vm.stepFrame();
+    const errCode = ex.lowres_nx_run_frame(maxFuelPerFrame) >>> 0;
     const elapsed = nowMs() - t0;
     guestMs = elapsed;
     frameMs = elapsed;
     abiMs = 0;
     if (elapsed > BUDGET_MS) budgetMisses += 1;
-    if (!res.ok) {
-      lastErrorCode = res.code;
-      return { ...res, frameCount: vm.getFrameCount(), frameDirty: vm.isDirty() };
+    const fc = ex.lowres_nx_get_frame_count() >>> 0;
+    const dirty = ex.lowres_nx_get_frame_dirty() !== 0;
+    if (errCode !== 0) {
+      const code = CORE_ERROR_CODES[errCode] || "runtime_error";
+      lastErrorCode = code;
+      return { ok: false, ran: false, code, reason: `lowres-nx core error: ${code}`, frameCount: fc, frameDirty: dirty };
     }
     lastErrorCode = null;
-    return res;
+    return { ok: true, ran: true, frameCount: fc, frameDirty: dirty };
   }
 
   return Object.freeze({
@@ -2154,19 +1729,56 @@ export function createLowresNxAdapter(options = {}) {
         return { ok: false, code: "invalid_input", reason: "expected Uint8Array or ArrayBuffer" };
       }
       const copy = bytes instanceof Uint8Array ? new Uint8Array(bytes) : new Uint8Array(bytes.slice(0));
-      const res = compileAndInit(copy);
-      loadMs = nowMs() - t0;
-      if (!res.ok) {
-        lastErrorCode = res.code;
-        return res;
+      const parsed = parseLowresNx(copy);
+      if (!parsed.ok) {
+        loadMs = nowMs() - t0;
+        lastErrorCode = parsed.code;
+        return parsed;
       }
+
+      const modRes = ensureCompiledModule(meta.coreWasmBytes);
+      if (!modRes.ok) {
+        loadMs = nowMs() - t0;
+        lastErrorCode = modRes.code;
+        return modRes;
+      }
+
+      const instRes = instantiateCore(modRes.mod);
+      if (!instRes.ok) {
+        loadMs = nowMs() - t0;
+        lastErrorCode = instRes.code;
+        return instRes;
+      }
+
+      const ex = instRes.exports;
+      const romPtr = ex.lowres_nx_get_rom_ptr() >>> 0;
+      const romCap = ex.lowres_nx_get_rom_cap() >>> 0;
+      if (copy.length > romCap) {
+        loadMs = nowMs() - t0;
+        lastErrorCode = "oversized_cartridge";
+        return { ok: false, code: "oversized_cartridge", reason: `ROM exceeds core capacity (${romCap})` };
+      }
+      new Uint8Array(instRes.memory.buffer, romPtr, copy.length).set(copy);
+      const rc = ex.lowres_nx_load_rom(copy.length) >>> 0;
+      loadMs = nowMs() - t0;
+      if (rc !== 0) {
+        const code = CORE_ERROR_CODES[rc] || "syntax_error";
+        lastErrorCode = code;
+        return { ok: false, code, reason: `lowres-nx core rejected program (${code})` };
+      }
+
+      if (meta.coreWasmBytes !== undefined && meta.coreWasmBytes !== null) {
+        defaultCoreBytes = meta.coreWasmBytes;
+      }
+      core = instRes;
       pinnedBytes = copy;
       loadedSha256 = sha256Hex(copy);
-      const safeMeta = meta && typeof meta === "object" ? meta : {};
-      loadedCartId = typeof safeMeta.cartId === "string" && safeMeta.cartId.trim() ? safeMeta.cartId.trim() : `lowres-nx/${loadedSha256.slice(0, 12)}`;
-      vm = res.vm;
+      loadedCartId = typeof meta.cartId === "string" && meta.cartId.trim()
+        ? meta.cartId.trim()
+        : `lowres-nx/${loadedSha256.slice(0, 12)}`;
       loaded = true;
       paused = false;
+      joyMask = 0;
       frameMs = 0;
       guestMs = 0;
       abiMs = 0;
@@ -2175,52 +1787,64 @@ export function createLowresNxAdapter(options = {}) {
       return { ok: true, sha256: loadedSha256, cartId: loadedCartId };
     },
     runFrame() {
-      if (!loaded || !vm) return { ok: false, ran: false, code: "not_loaded", frameCount: 0, frameDirty: false };
-      if (paused) return { ok: true, ran: false, paused: true, frameCount: vm.getFrameCount(), frameDirty: vm.isDirty() };
+      if (!loaded || !core) return { ok: false, ran: false, code: "not_loaded", frameCount: 0, frameDirty: false };
+      if (paused) {
+        const ex = core.exports;
+        return {
+          ok: true,
+          ran: false,
+          paused: true,
+          frameCount: ex.lowres_nx_get_frame_count() >>> 0,
+          frameDirty: ex.lowres_nx_get_frame_dirty() !== 0,
+        };
+      }
       return runOneFrame();
     },
     step: runOneFrame,
     tickTimer() {
-      if (!loaded || !vm) return { ok: false, frameCount: 0 };
-      return { ok: true, paused, frameCount: vm.getFrameCount() };
+      if (!loaded || !core) return { ok: false, frameCount: 0 };
+      return { ok: true, paused, frameCount: core.exports.lowres_nx_get_frame_count() >>> 0 };
     },
     setInput(state) {
-      if (!loaded || !vm || !state || typeof state !== "object") return false;
+      if (!loaded || !core || !state || typeof state !== "object") return false;
       if (typeof state.joyMask === "number") {
-        vm.setJoyMask(state.joyMask);
+        joyMask = (Math.trunc(Number(state.joyMask)) & 0xff) >>> 0;
+        core.exports.lowres_nx_set_input(joyMask);
         return true;
       }
       return true;
     },
     keyDown(key) {
-      if (!loaded || !vm || !Object.prototype.hasOwnProperty.call(KEY_TO_BIT, key)) return false;
-      vm.setKeyBit(KEY_TO_BIT[key], true);
+      if (!loaded || !core || !Object.prototype.hasOwnProperty.call(KEY_TO_BIT, key)) return false;
+      joyMask = (joyMask | KEY_TO_BIT[key]) & 0xff;
+      core.exports.lowres_nx_set_input(joyMask);
       return true;
     },
     keyUp(key) {
-      if (!loaded || !vm || !Object.prototype.hasOwnProperty.call(KEY_TO_BIT, key)) return false;
-      vm.setKeyBit(KEY_TO_BIT[key], false);
+      if (!loaded || !core || !Object.prototype.hasOwnProperty.call(KEY_TO_BIT, key)) return false;
+      joyMask = (joyMask & ~KEY_TO_BIT[key]) & 0xff;
+      core.exports.lowres_nx_set_input(joyMask);
       return true;
     },
     sendText() {
       return { ok: false, reason: "lowres-nx does not accept text stream input" };
     },
     getFrame() {
-      if (!loaded || !vm) {
+      if (!loaded || !core) {
         return { width: WIDTH, height: HEIGHT, rgba: new Uint8Array(FB_PIXELS * 4), dirty: false };
       }
-      const dirty = vm.isDirty();
-      const rgba = vm.getRgba();
-      vm.clearDirty();
+      const ex = core.exports;
+      const dirty = ex.lowres_nx_get_frame_dirty() !== 0;
+      const rgba = readRgbaFromCore();
+      ex.lowres_nx_clear_frame_dirty();
       return { width: WIDTH, height: HEIGHT, rgba, dirty };
     },
     pause() { paused = true; },
     resume() { paused = false; },
     resetSameRom() {
-      if (!pinnedBytes) return { ok: false, code: "not_loaded", reason: "no cartridge pinned to reset" };
-      const res = compileAndInit(new Uint8Array(pinnedBytes));
-      if (!res.ok) { lastErrorCode = res.code; return res; }
-      vm = res.vm;
+      if (!pinnedBytes || !core) return { ok: false, code: "not_loaded", reason: "no cartridge pinned to reset" };
+      core.exports.lowres_nx_reset();
+      joyMask = 0;
       paused = false;
       lastErrorCode = null;
       return { ok: true, sha256: loadedSha256 };
@@ -2231,7 +1855,8 @@ export function createLowresNxAdapter(options = {}) {
       pinnedBytes = null;
       loadedSha256 = null;
       loadedCartId = null;
-      vm = null;
+      core = null;
+      joyMask = 0;
       loadMs = 0;
       frameMs = 0;
       guestMs = 0;
@@ -2240,15 +1865,21 @@ export function createLowresNxAdapter(options = {}) {
       lastErrorCode = null;
     },
     snapshot() {
-      if (!loaded || !vm) return { ok: false, code: "not_loaded", reason: "no active cartridge to snapshot" };
+      if (!loaded || !core) return { ok: false, code: "not_loaded", reason: "no active cartridge to snapshot" };
       try {
+        const ex = core.exports;
+        const n = ex.lowres_nx_save_state() >>> 0;
+        if (n === 0) return { ok: false, code: "snapshot_failed", reason: "WASM core failed to serialize state" };
+        const ptr = ex.lowres_nx_get_state_ptr() >>> 0;
+        const raw = new Uint8Array(core.memory.buffer, ptr, n);
+        const vmState = decodeLnx1StateToJson(raw);
         const envelope = createSaveEnvelope({
           systemId: descriptor.systemId,
           profileId: descriptor.profileId,
           cartId: loadedCartId,
           sha256: loadedSha256,
           stateVersion: 1,
-          payload: { paused, vmState: vm.serializeState() },
+          payload: { paused, vmState },
         });
         return { ok: true, envelope };
       } catch (err) {
@@ -2259,7 +1890,7 @@ export function createLowresNxAdapter(options = {}) {
       }
     },
     restore(blob) {
-      if (!loaded || !vm) return { ok: false, code: "not_loaded", reason: "load cartridge before restoring snapshot" };
+      if (!loaded || !core) return { ok: false, code: "not_loaded", reason: "load cartridge before restoring snapshot" };
       let valid;
       try {
         valid = validateSaveEnvelope(blob, {
@@ -2289,20 +1920,32 @@ export function createLowresNxAdapter(options = {}) {
         lastErrorCode = "invalid_payload";
         return { ok: false, code: "invalid_payload", reason: "invalid lowres-nx save payload" };
       }
-      const res = vm.restoreState(p.vmState);
-      if (!res.ok) { lastErrorCode = res.code; return res; }
+      const ex = core.exports;
+      const stmtCount = ex.lowres_nx_get_stmt_count() >>> 0;
+      const ptr = ex.lowres_nx_get_state_ptr() >>> 0;
+      const cap = ex.lowres_nx_get_state_cap() >>> 0;
+      const stateView = new Uint8Array(core.memory.buffer, ptr, cap);
+      const encRes = validateAndEncodeJsonToLnx1(p.vmState, stmtCount, stateView);
+      if (!encRes.ok) { lastErrorCode = encRes.code; return encRes; }
+      const ok = ex.lowres_nx_load_state(encRes.byteLength) !== 0;
+      if (!ok) {
+        lastErrorCode = "invalid_payload";
+        return { ok: false, code: "invalid_payload", reason: "WASM core rejected restored state" };
+      }
+      joyMask = ex.lowres_nx_get_joy_mask() >>> 0;
       paused = p.paused;
       lastErrorCode = null;
       return { ok: true };
     },
     getDiagnostics() {
+      const ex = core ? core.exports : null;
       return Object.freeze({
         runtimeId: descriptor.runtimeId,
         systemId: descriptor.systemId,
         profileId: descriptor.profileId,
         guestHash: loaded ? loadedSha256 : null,
-        executionTier: "js-interpreter-bounded",
-        frameCount: vm ? vm.getFrameCount() : 0,
+        executionTier: "browser-wasm-sync",
+        frameCount: ex ? (ex.lowres_nx_get_frame_count() >>> 0) : 0,
         loadMs,
         frameMs,
         guestMs,
@@ -2310,14 +1953,14 @@ export function createLowresNxAdapter(options = {}) {
         renderMs: 0,
         budgetMs: BUDGET_MS,
         budgetMisses,
-        fuelUsed: vm ? vm.getFuelUsed() : 0,
-        memBytes: vm ? FB_PIXELS + 48 + STORAGE_BYTES : 0,
+        fuelUsed: ex ? (ex.lowres_nx_get_fuel_used() >>> 0) : 0,
+        memBytes: core ? FB_PIXELS + 48 + STORAGE_BYTES : 0,
         cycles: 0,
         timers: 0,
         audioUnderruns: 0,
-        halted: !loaded || paused || (vm ? vm.isHalted() : true),
-        frameDirty: vm ? vm.isDirty() : false,
-        audioEvents: vm ? vm.getAudioEvents().length : 0,
+        halted: !loaded || paused || (ex ? ex.lowres_nx_get_halted() !== 0 : true),
+        frameDirty: ex ? ex.lowres_nx_get_frame_dirty() !== 0 : false,
+        audioEvents: ex ? (ex.lowres_nx_get_audio_count() >>> 0) : 0,
         paused,
         loaded,
         stepMode: "frame",
@@ -2325,10 +1968,16 @@ export function createLowresNxAdapter(options = {}) {
         lastErrorCode,
       });
     },
-    getStorage: () => (vm ? vm.getStorage() : new Uint8Array(STORAGE_BYTES)),
-    getAudioEvents: () => (vm ? vm.getAudioEvents() : Object.freeze([])),
+    getStorage() {
+      if (!loaded || !core) return new Uint8Array(STORAGE_BYTES);
+      const ex = core.exports;
+      const ptr = ex.lowres_nx_get_storage_ptr() >>> 0;
+      const len = ex.lowres_nx_get_storage_len() >>> 0;
+      return new Uint8Array(core.memory.buffer.slice(ptr, ptr + len));
+    },
+    getAudioEvents: readAudioEventsFromCore,
     getDebugState() {
-      if (!loaded || !vm) {
+      if (!loaded || !core) {
         return {
           pc: 0,
           sp: 0,
@@ -2341,26 +1990,26 @@ export function createLowresNxAdapter(options = {}) {
           regions: [],
         };
       }
-      const info = vm.getDebugInfo();
+      const ex = core.exports;
       return {
-        pc: info.pc,
-        sp: info.gosubDepth,
+        pc: ex.lowres_nx_get_pc() >>> 0,
+        sp: ex.lowres_nx_get_gosub_depth() >>> 0,
         registers: {
-          ink: info.ink,
-          cursorX: info.cursorX,
-          cursorY: info.cursorY,
-          joyMask: info.joyMask,
-          waitFrames: info.waitFrames,
-          forDepth: info.forDepth,
-          varCount: info.varCount,
-          fuelUsed: info.fuelUsed,
+          ink: ex.lowres_nx_get_ink() >>> 0,
+          cursorX: ex.lowres_nx_get_cursor_x() | 0,
+          cursorY: ex.lowres_nx_get_cursor_y() | 0,
+          joyMask: ex.lowres_nx_get_joy_mask() >>> 0,
+          waitFrames: ex.lowres_nx_get_wait_frames() >>> 0,
+          forDepth: ex.lowres_nx_get_for_depth() >>> 0,
+          varCount: ex.lowres_nx_get_var_count() >>> 0,
+          fuelUsed: ex.lowres_nx_get_fuel_used() >>> 0,
         },
         flags: {
-          halted: info.halted,
+          halted: ex.lowres_nx_get_halted() !== 0,
           paused,
         },
         cycleCount: 0,
-        frameCount: info.frameCount,
+        frameCount: ex.lowres_nx_get_frame_count() >>> 0,
         memorySize: FB_PIXELS + 48 + STORAGE_BYTES,
         vramSize: FB_PIXELS,
         regions: [
@@ -2371,19 +2020,30 @@ export function createLowresNxAdapter(options = {}) {
       };
     },
     readMemory(offset, length) {
-      if (!loaded || !vm) return new Uint8Array(0);
-      return vm.readMemory(offset, length);
+      if (!loaded || !core) return new Uint8Array(0);
+      const totalSize = FB_PIXELS + 48 + STORAGE_BYTES;
+      if (!Number.isFinite(offset) || !Number.isFinite(length)) return new Uint8Array(0);
+      const start = Math.trunc(offset);
+      const len = Math.trunc(length);
+      if (start < 0 || len <= 0 || start >= totalSize) return new Uint8Array(0);
+      const end = Math.min(totalSize, start + len);
+      const out = new Uint8Array(end - start);
+      const ex = core.exports;
+      for (let i = 0; i < out.length; i++) {
+        out[i] = ex.lowres_nx_read_byte(start + i) & 0xff;
+      }
+      return out;
     },
     getVramSnapshot() {
       return {
         width: WIDTH,
         height: HEIGHT,
-        pixels: loaded && vm ? vm.getRgba() : new Uint8Array(0),
+        pixels: loaded && core ? readRgbaFromCore() : new Uint8Array(0),
       };
     },
   });
 }
 
-export function createAdapter(options) {
-  return createLowresNxAdapter(options);
+export function createAdapter(options, extraOpts) {
+  return createLowresNxAdapter(options, extraOpts);
 }

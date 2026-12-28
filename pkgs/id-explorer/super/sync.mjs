@@ -550,6 +550,10 @@ export function connect(api,route=null) {
       api.onAdminChange?.({...adminState})
       return
     }
+    if(m.type==='cabinet-update'){api.onCabinetUpdate?.(m);return}
+    if(m.type==='cabinet-sync'){api.onCabinetSync?.(m.placements);return}
+    if(m.type==='cabinet-carry'){api.onCabinetCarry?.(m);return}
+    if(m.type==='arcade-layout'){api.onArcadeLayout?.(m.slots);return}
     if(m.type==='safety'){
       if(m.actor!==undefined&&m.actor!==attached)return
       if(m.blocks)dirty=true
@@ -601,6 +605,9 @@ export function connect(api,route=null) {
         adminState={member:false,owner:false,group:'admins'}
       }
       api.onAdminChange?.({...adminState})
+      if(Array.isArray(m.cabinetPlacements))api.onCabinetSync?.(m.cabinetPlacements)
+      if(m.arcadeLayout!==undefined)api.onArcadeLayout?.(m.arcadeLayout)
+      if(Array.isArray(m.carriedCabinets))api.onCarriedSync?.(m.carriedCabinets)
       const initial={x:m.player.x,y:m.player.y,n:m.n}
       const same=anchor.n===m.n&&anchor.x===initial.x&&anchor.y===initial.y
       const committed=pending.some(q=>q.n===m.n&&q.x===initial.x&&q.y===initial.y)

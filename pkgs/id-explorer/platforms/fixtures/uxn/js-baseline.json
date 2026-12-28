@@ -1,0 +1,164 @@
+{
+  "schema": "id.vm-benchmark-baseline/v1",
+  "capturedAt": "2026-12-28T03:47:35.834Z",
+  "nodeVersion": "v22.23.5",
+  "systemId": "uxn",
+  "executionTier": "browser-js-interpreter",
+  "backend": "js",
+  "fixture": "beacon.rom",
+  "fixtureSha256": "f5beef74c1d68c8cc460bed4cec7a784a82852f4221382535096e31a9c1092f6",
+  "golden": {
+    "framesRun": 10,
+    "frameWidth": 256,
+    "frameHeight": 160,
+    "rgbaSha256": "23c91711c45c80493b72a036854e6a52f2b8554d0feb7f4bb9cf7c00082d01eb",
+    "diagnosticsKeys": [
+      "abiMs",
+      "audioEvents",
+      "audioUnderruns",
+      "budgetMisses",
+      "budgetMs",
+      "cycles",
+      "executionTier",
+      "frameCount",
+      "frameDirty",
+      "frameMs",
+      "fuelUsed",
+      "guestHash",
+      "guestMs",
+      "halted",
+      "instructionStep",
+      "lastErrorCode",
+      "loadMs",
+      "loaded",
+      "memBytes",
+      "paused",
+      "pc",
+      "profileId",
+      "renderMs",
+      "runtimeId",
+      "stepMode",
+      "systemId",
+      "timers"
+    ],
+    "diagnosticsSubset": {
+      "loaded": true,
+      "paused": false,
+      "halted": false,
+      "frameCount": 10,
+      "cycles": 873,
+      "pc": 504,
+      "stepMode": "instruction",
+      "instructionStep": true,
+      "memBytes": 66304,
+      "lastErrorCode": null,
+      "fuelUsed": 92
+    },
+    "debugStateShape": {
+      "pc": 504,
+      "sp": 0,
+      "halted": false,
+      "flags": {
+        "vectorActive": false,
+        "resetDone": true,
+        "halted": false,
+        "exited": false,
+        "paused": false
+      },
+      "registersKeys": [
+        "RST_PTR",
+        "WST_PTR",
+        "exitCode",
+        "totalDenials",
+        "vectorKind"
+      ],
+      "registers": {
+        "WST_PTR": 0,
+        "RST_PTR": 0,
+        "vectorKind": "screen",
+        "exitCode": 0,
+        "totalDenials": 0
+      },
+      "memorySize": 65536,
+      "vramSize": 81920,
+      "memoryRegions": [
+        "zero_page",
+        "rom_ram"
+      ]
+    },
+    "audioEvents": [
+      {
+        "channel": 0,
+        "pitch": 64,
+        "adsr": 258,
+        "length": 0,
+        "addr": 0,
+        "volume": 136,
+        "frameCount": 1
+      },
+      {
+        "channel": 0,
+        "pitch": 64,
+        "adsr": 258,
+        "length": 0,
+        "addr": 0,
+        "volume": 136,
+        "frameCount": 3
+      },
+      {
+        "channel": 0,
+        "pitch": 64,
+        "adsr": 258,
+        "length": 0,
+        "addr": 0,
+        "volume": 136,
+        "frameCount": 5
+      },
+      {
+        "channel": 0,
+        "pitch": 64,
+        "adsr": 258,
+        "length": 0,
+        "addr": 0,
+        "volume": 136,
+        "frameCount": 7
+      },
+      {
+        "channel": 0,
+        "pitch": 64,
+        "adsr": 258,
+        "length": 0,
+        "addr": 0,
+        "volume": 136,
+        "frameCount": 9
+      }
+    ],
+    "deviceDenials": {
+      "total": 16,
+      "byDevice": {
+        "system.expansion": 2,
+        "console": 2,
+        "reserved-0x70": 2,
+        "file0": 2,
+        "file1": 2,
+        "datetime": 2,
+        "reserved-0xd0": 2,
+        "reserved-0xf0": 2
+      }
+    }
+  },
+  "timing": {
+    "workload": "beacon.rom (20 warmup + 200 measured frames)",
+    "warmupRuns": 20,
+    "measuredRuns": 200,
+    "loadMs": 0.630732,
+    "samples": 200,
+    "meanMs": 0.315077,
+    "medianMs": 0.241917,
+    "p95Ms": 0.581261,
+    "minMs": 0.191294,
+    "maxMs": 0.96513,
+    "throughputOpsPerSec": 3173.83,
+    "throughputUnit": "frames/sec"
+  }
+}

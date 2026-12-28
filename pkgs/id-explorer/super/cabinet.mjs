@@ -1,21 +1,48 @@
 import {hasArcadeControls} from './arcade-games.mjs'
 
-// A game URL stays on the current Launchpad origin. Keep app, room and variant
-// routing intact. Feedback retains the ordinary discussion UI.
-export function cabinetURL(game,origin){
-  let url
-  try{url=new URL(game.launch,origin)}catch{return null}
-  if(url.origin!==origin||url.protocol!==new URL(origin).protocol||url.username||url.password||!url.pathname.startsWith('/try/'))return null
-  url.searchParams.set('return','super')
-  if(game.id!=='irc'&&/^\/try\/(player|live|reach|haven|realms|flight|tables|crew|signal|system)\//.test(url.pathname))
-    url.searchParams.set('cabinet','1')
-  return url
-}
-
 const VALID_CABINET_ID_RE=/^[a-z0-9][a-z0-9-]{0,79}$/
 const GENRE_SLUG_RE=/^[a-z0-9]+(?:-[a-z0-9]+)*$/
 const UNSAFE_URL_CHARS_RE=/[\s\u0000-\u001f\u007f\\]/
 const EXPLICIT_CREDENTIALS_RE=/^https?:\/\/[^/?#]*@/i
+
+// A repo game URL stays on the current Launchpad origin. Web-published apps
+// (non-'id' namespace or origin === 'web') may launch safe external https:// URLs.
+export function cabinetURL(game,origin,opts={}){
+  if(!game||typeof game.launch!=='string'||!game.launch||game.launch.length>2048)return null
+  const raw=game.launch
+  if(UNSAFE_URL_CHARS_RE.test(raw)||raw.startsWith('//')||EXPLICIT_CREDENTIALS_RE.test(raw))return null
+  const allowExternal=opts?.allowExternal===true||
+    (typeof game.namespace==='string'&&game.namespace!==''&&game.namespace!=='id')||
+    game.origin==='web'
+  let base,url
+  try{
+    base=new URL(origin)
+    url=new URL(raw,origin)
+  }catch{return null}
+  if(url.username||url.password)return null
+  if(url.origin===base.origin){
+    if(url.protocol!==base.protocol||!url.pathname.startsWith('/try/'))return null
+    const rawPath=raw.startsWith('/')?raw.split(/[?#]/,1)[0]:raw.replace(/^[a-z][a-z0-9+.-]*:\/\/[^/?#]*/i,'').split(/[?#]/,1)[0]
+    if(rawPath.includes('..'))return null
+    let decodedRaw=rawPath
+    for(let pass=0;pass<2;pass++){
+      let next
+      try{next=decodeURIComponent(decodedRaw)}catch{return null}
+      if(next.includes('..')||UNSAFE_URL_CHARS_RE.test(next)||next.includes('//'))return null
+      if(next===decodedRaw)break
+      decodedRaw=next
+    }
+    let decodedPath
+    try{decodedPath=decodeURIComponent(url.pathname)}catch{return null}
+    if(UNSAFE_URL_CHARS_RE.test(decodedPath)||decodedPath.includes('..'))return null
+    url.searchParams.set('return','super')
+    if(game.id!=='irc'&&/^\/try\/(player|live|reach|haven|realms|flight|tables|crew|signal|system)\//.test(url.pathname))
+      url.searchParams.set('cabinet','1')
+    return url
+  }
+  if(allowExternal&&/^https:\/\//i.test(raw)&&url.protocol==='https:'&&Boolean(url.hostname)&&!url.username&&!url.password)return url
+  return null
+}
 
 const CATEGORY_GENRE_MAP=Object.freeze({
   game:'arcade',

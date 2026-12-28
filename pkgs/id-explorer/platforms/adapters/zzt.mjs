@@ -1,14 +1,11 @@
-// Clean-room bounded ZZT-OOP world engine adapter (Contract #3, Epic #31813, #31706).
+// Clean-room bounded ZZT-OOP world engine adapter backed by an import-free
+// Zig 0.16.0 wasm32-freestanding core (Contract #3 + #4, Epic #31813, #31706).
 //
-// Implements:
-// - Classic .ZZT binary world parser with strict 512-byte header & anti-RLE-bomb checks
-// - Bounded 60x25 board simulation with player movement, board exits, keys/doors,
-//   gems/ammo/torches, passages, walls, water, boulders, sliders, and HUD sidebar
-// - Clean-room ZZT-OOP interpreter with per-tick fuel and #send recursion guards
-// - Dual rendering:
-//     1. getFrame()      -> 640x400 RGBA (80x25 cells of 8x16, 16-color CGA/EGA palette)
-//     2. getTextScreen() -> 80x25 line-mode printable text screen
-// - Zero DOS binaries, zero RES/DEMO.ZZT, zero ambient FS/net/DOM/eval/wall-clock.
+// All guest .ZZT board simulation, player movement, exits, pickups, keys/doors,
+// passages, ZZT-OOP interpretation with fuel & #send depth guards, 80x25 text
+// screen layout, 640x400 CGA16 RGBA rendering, dialog ring, and audio metadata
+// ring execute inside `zzt_core.wasm` (plaza_abi_version() === 1).
+// Zero host WASM imports, zero DOS binaries, zero ambient FS/net/DOM/eval/clock.
 //
 // Behavioral reference: asiekierka/reconstruction-of-zzt (MIT; strictly excludes
 // TOOLS/LZEXE.EXE, TOOLS/LZEXE.DOC, BUILD.BAT, and RES/DEMO.ZZT).
@@ -19,7 +16,6 @@ import {
   assertDescriptorForSystem,
   deepFreeze,
   resolveSingleSystemAdapterDescriptor,
-  validateSystemDescriptor,
 } from "../system-registry.mjs";
 
 export const ZZT_BOARD_W = 60;
@@ -31,6 +27,7 @@ export const ZZT_CELL_W = 8;
 export const ZZT_CELL_H = 16;
 export const ZZT_WIDTH = ZZT_SCREEN_COLS * ZZT_CELL_W; // 640
 export const ZZT_HEIGHT = ZZT_SCREEN_ROWS * ZZT_CELL_H; // 400
+export const ZZT_FB_BYTES = ZZT_WIDTH * ZZT_HEIGHT * 4; // 1,024,000
 export const ZZT_HEADER_SIZE = 512;
 export const ZZT_MAX_ROM_BYTES = 524_288; // 512 KiB
 export const ZZT_MAX_BOARDS = 100;
@@ -38,15 +35,13 @@ export const ZZT_MAX_STATS = 151;
 export const ZZT_MAX_CODE_BYTES = 32_768;
 export const ZZT_MAX_FLAGS = 64;
 export const ZZT_DEFAULT_FUEL_PER_TURN = 10_000;
-const MAX_AUDIO_EVENTS = 256;
-const MAX_SEND_DEPTH = 16;
-const MAX_BOARDS_JSON_LEN = 2_000_000;
-const MAX_BOARD_B64_LEN = 4_096;
-const MAX_STAT_VALUE = 32_767;
-const MAX_ERROR_CODE_LEN = 64;
-const MAX_JSON_CHECK_DEPTH = 32;
-const DANGEROUS_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+export const ZZT_CORE_MAX_MEMORY_BYTES = 8 * 1024 * 1024; // 8 MiB (128 WASM pages)
+export const ZZT_MAX_CORE_WASM_BYTES = 4 * 1024 * 1024;
+export const ZZT_CORE_WASM_URL = new URL("../fixtures/zzt/core/zzt_core.wasm", import.meta.url);
+
+const WASM_PAGE_BYTES = 65536;
 const BUDGET_MS = 1000 / 18;
+const AUDIO_EVENT_BYTES = 72;
 
 export const ZZT_SYSTEM_DESCRIPTOR = deepFreeze({
   systemId: "zzt",
@@ -148,210 +143,173 @@ export const ZZT_ELEM = Object.freeze({
   TEXT_WHITE: 53,
 });
 
-const ELEM_BY_NAME = Object.freeze(Object.assign(Object.create(null), {
-  empty: ZZT_ELEM.EMPTY,
-  boardedge: ZZT_ELEM.BOARD_EDGE,
-  player: ZZT_ELEM.PLAYER,
-  ammo: ZZT_ELEM.AMMO,
-  torch: ZZT_ELEM.TORCH,
-  gem: ZZT_ELEM.GEM,
-  key: ZZT_ELEM.KEY,
-  door: ZZT_ELEM.DOOR,
-  scroll: ZZT_ELEM.SCROLL,
-  passage: ZZT_ELEM.PASSAGE,
-  bomb: ZZT_ELEM.BOMB,
-  energizer: ZZT_ELEM.ENERGIZER,
-  bullet: ZZT_ELEM.BULLET,
-  water: ZZT_ELEM.WATER,
-  forest: ZZT_ELEM.FOREST,
-  solid: ZZT_ELEM.SOLID,
-  normal: ZZT_ELEM.NORMAL,
-  breakable: ZZT_ELEM.BREAKABLE,
-  boulder: ZZT_ELEM.BOULDER,
-  sliderns: ZZT_ELEM.SLIDER_NS,
-  sliderew: ZZT_ELEM.SLIDER_EW,
-  fake: ZZT_ELEM.FAKE,
-  invisible: ZZT_ELEM.INVISIBLE,
-  line: ZZT_ELEM.LINE,
-  ricochet: ZZT_ELEM.RICOCHET,
-  object: ZZT_ELEM.OBJECT,
-  bear: ZZT_ELEM.BEAR,
-  ruffian: ZZT_ELEM.RUFFIAN,
-  lion: ZZT_ELEM.LION,
-  tiger: ZZT_ELEM.TIGER,
-  shark: ZZT_ELEM.SHARK,
-  slime: ZZT_ELEM.SLIME,
-  pusher: ZZT_ELEM.PUSHER,
-}));
-
-const COLOR_BY_NAME = Object.freeze(Object.assign(Object.create(null), {
-  blue: 9,
-  green: 10,
-  cyan: 11,
-  red: 12,
-  purple: 13,
-  yellow: 14,
-  white: 15,
-}));
-
-// Authentic 16-color CGA/EGA palette (RGB).
-const CGA_PALETTE = Object.freeze([
-  [0x00, 0x00, 0x00], // 0 black
-  [0x00, 0x00, 0xaa], // 1 blue
-  [0x00, 0xaa, 0x00], // 2 green
-  [0x00, 0xaa, 0xaa], // 3 cyan
-  [0xaa, 0x00, 0x00], // 4 red
-  [0xaa, 0x00, 0xaa], // 5 magenta
-  [0xaa, 0x55, 0x00], // 6 brown
-  [0xaa, 0xaa, 0xaa], // 7 light gray
-  [0x55, 0x55, 0x55], // 8 dark gray
-  [0x55, 0x55, 0xff], // 9 light blue
-  [0x55, 0xff, 0x55], // 10 light green
-  [0x55, 0xff, 0xff], // 11 light cyan
-  [0xff, 0x55, 0x55], // 12 light red
-  [0xff, 0x55, 0xff], // 13 light magenta
-  [0xff, 0xff, 0x55], // 14 yellow
-  [0xff, 0xff, 0xff], // 15 white
-]);
-
-const ELEM_ASCII = Object.freeze({
-  [ZZT_ELEM.EMPTY]: " ",
-  [ZZT_ELEM.BOARD_EDGE]: " ",
-  [ZZT_ELEM.PLAYER]: "@",
-  [ZZT_ELEM.AMMO]: "a",
-  [ZZT_ELEM.TORCH]: "t",
-  [ZZT_ELEM.GEM]: "*",
-  [ZZT_ELEM.KEY]: "k",
-  [ZZT_ELEM.DOOR]: "D",
-  [ZZT_ELEM.SCROLL]: "?",
-  [ZZT_ELEM.PASSAGE]: "P",
-  [ZZT_ELEM.BOMB]: "o",
-  [ZZT_ELEM.ENERGIZER]: "E",
-  [ZZT_ELEM.BULLET]: ".",
-  [ZZT_ELEM.WATER]: "~",
-  [ZZT_ELEM.FOREST]: "%",
-  [ZZT_ELEM.SOLID]: "#",
-  [ZZT_ELEM.NORMAL]: "=",
-  [ZZT_ELEM.BREAKABLE]: ":",
-  [ZZT_ELEM.BOULDER]: "O",
-  [ZZT_ELEM.SLIDER_NS]: "|",
-  [ZZT_ELEM.SLIDER_EW]: "-",
-  [ZZT_ELEM.FAKE]: "=",
-  [ZZT_ELEM.INVISIBLE]: " ",
-  [ZZT_ELEM.LINE]: "+",
-  [ZZT_ELEM.RICOCHET]: "*",
-  [ZZT_ELEM.OBJECT]: "&",
-  [ZZT_ELEM.BEAR]: "B",
-  [ZZT_ELEM.RUFFIAN]: "R",
-  [ZZT_ELEM.LION]: "L",
-  [ZZT_ELEM.TIGER]: "T",
-  [ZZT_ELEM.SHARK]: "^",
-  [ZZT_ELEM.SLIME]: "*",
-  [ZZT_ELEM.PUSHER]: "X",
+// W3C WebAssembly v1 canonical section order (DataCount 12 precedes Code 10).
+const WASM_SECTION_ORDER = Object.freeze({
+  1: 1,
+  2: 2,
+  3: 3,
+  4: 4,
+  5: 5,
+  6: 6,
+  7: 7,
+  8: 8,
+  9: 9,
+  12: 10,
+  10: 11,
+  11: 12,
 });
 
-// Clean-room 5x7 ASCII bitmap font (scaled cleanly into 8x16 cells).
-const FONT_5X7 = Object.freeze({
-  0x20: [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00],
-  0x21: [0x04, 0x04, 0x04, 0x04, 0x04, 0x00, 0x04],
-  0x22: [0x0a, 0x0a, 0x00, 0x00, 0x00, 0x00, 0x00],
-  0x23: [0x1f, 0x1f, 0x1f, 0x1f, 0x1f, 0x1f, 0x1f],
-  0x24: [0x04, 0x0f, 0x14, 0x0e, 0x05, 0x1e, 0x04],
-  0x25: [0x1a, 0x15, 0x0a, 0x15, 0x0a, 0x15, 0x0b],
-  0x26: [0x0e, 0x1b, 0x1f, 0x11, 0x1f, 0x0e, 0x04],
-  0x27: [0x04, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00],
-  0x28: [0x02, 0x04, 0x08, 0x08, 0x08, 0x04, 0x02],
-  0x29: [0x08, 0x04, 0x02, 0x02, 0x02, 0x04, 0x08],
-  0x2a: [0x04, 0x0e, 0x1f, 0x1f, 0x0e, 0x04, 0x00],
-  0x2b: [0x00, 0x04, 0x04, 0x1f, 0x04, 0x04, 0x00],
-  0x2c: [0x00, 0x00, 0x00, 0x00, 0x04, 0x04, 0x08],
-  0x2d: [0x00, 0x00, 0x00, 0x1f, 0x00, 0x00, 0x00],
-  0x2e: [0x00, 0x00, 0x00, 0x00, 0x00, 0x0c, 0x0c],
-  0x2f: [0x00, 0x01, 0x02, 0x04, 0x08, 0x10, 0x00],
-  0x30: [0x0e, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0e],
-  0x31: [0x04, 0x0c, 0x04, 0x04, 0x04, 0x04, 0x0e],
-  0x32: [0x0e, 0x11, 0x01, 0x02, 0x04, 0x08, 0x1f],
-  0x33: [0x1f, 0x02, 0x04, 0x02, 0x01, 0x11, 0x0e],
-  0x34: [0x02, 0x06, 0x0a, 0x12, 0x1f, 0x02, 0x02],
-  0x35: [0x1f, 0x10, 0x1e, 0x01, 0x01, 0x11, 0x0e],
-  0x36: [0x06, 0x08, 0x10, 0x1e, 0x11, 0x11, 0x0e],
-  0x37: [0x1f, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08],
-  0x38: [0x0e, 0x11, 0x11, 0x0e, 0x11, 0x11, 0x0e],
-  0x39: [0x0e, 0x11, 0x11, 0x0f, 0x01, 0x02, 0x0c],
-  0x3a: [0x00, 0x0c, 0x0c, 0x00, 0x0c, 0x0c, 0x00],
-  0x3b: [0x00, 0x0c, 0x0c, 0x00, 0x04, 0x04, 0x08],
-  0x3c: [0x02, 0x04, 0x08, 0x10, 0x08, 0x04, 0x02],
-  0x3d: [0x15, 0x0a, 0x15, 0x0a, 0x15, 0x0a, 0x15],
-  0x3e: [0x08, 0x04, 0x02, 0x01, 0x02, 0x04, 0x08],
-  0x3f: [0x0e, 0x11, 0x01, 0x02, 0x04, 0x00, 0x04],
-  0x40: [0x0e, 0x11, 0x17, 0x15, 0x17, 0x10, 0x0e],
-  0x41: [0x0e, 0x11, 0x11, 0x1f, 0x11, 0x11, 0x11],
-  0x42: [0x1e, 0x11, 0x11, 0x1e, 0x11, 0x11, 0x1e],
-  0x43: [0x0e, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0e],
-  0x44: [0x1c, 0x12, 0x11, 0x11, 0x11, 0x12, 0x1c],
-  0x45: [0x1f, 0x10, 0x10, 0x1e, 0x10, 0x10, 0x1f],
-  0x46: [0x1f, 0x10, 0x10, 0x1e, 0x10, 0x10, 0x10],
-  0x47: [0x0e, 0x11, 0x10, 0x17, 0x11, 0x11, 0x0f],
-  0x48: [0x11, 0x11, 0x11, 0x1f, 0x11, 0x11, 0x11],
-  0x49: [0x0e, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0e],
-  0x4a: [0x07, 0x02, 0x02, 0x02, 0x02, 0x12, 0x0c],
-  0x4b: [0x11, 0x12, 0x14, 0x18, 0x14, 0x12, 0x11],
-  0x4c: [0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1f],
-  0x4d: [0x11, 0x1b, 0x15, 0x15, 0x11, 0x11, 0x11],
-  0x4e: [0x11, 0x19, 0x15, 0x13, 0x11, 0x11, 0x11],
-  0x4f: [0x0e, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0e],
-  0x50: [0x1e, 0x11, 0x11, 0x1e, 0x10, 0x10, 0x10],
-  0x51: [0x0e, 0x11, 0x11, 0x11, 0x15, 0x12, 0x0d],
-  0x52: [0x1e, 0x11, 0x11, 0x1e, 0x14, 0x12, 0x11],
-  0x53: [0x0f, 0x10, 0x10, 0x0e, 0x01, 0x01, 0x1e],
-  0x54: [0x1f, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04],
-  0x55: [0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0e],
-  0x56: [0x11, 0x11, 0x11, 0x11, 0x11, 0x0a, 0x04],
-  0x57: [0x11, 0x11, 0x11, 0x15, 0x15, 0x1b, 0x11],
-  0x58: [0x11, 0x11, 0x0a, 0x04, 0x0a, 0x11, 0x11],
-  0x59: [0x11, 0x11, 0x0a, 0x04, 0x04, 0x04, 0x04],
-  0x5a: [0x1f, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1f],
-  0x5b: [0x0e, 0x08, 0x08, 0x08, 0x08, 0x08, 0x0e],
-  0x5d: [0x0e, 0x02, 0x02, 0x02, 0x02, 0x02, 0x0e],
-  0x5e: [0x04, 0x0a, 0x11, 0x00, 0x00, 0x00, 0x00],
-  0x5f: [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1f],
-  0x61: [0x00, 0x00, 0x0e, 0x01, 0x0f, 0x11, 0x0f], // a
-  0x62: [0x10, 0x10, 0x1e, 0x11, 0x11, 0x11, 0x1e], // b
-  0x63: [0x00, 0x00, 0x0e, 0x10, 0x10, 0x10, 0x0e], // c
-  0x64: [0x01, 0x01, 0x0f, 0x11, 0x11, 0x11, 0x0f], // d
-  0x65: [0x00, 0x00, 0x0e, 0x11, 0x1f, 0x10, 0x0e], // e
-  0x66: [0x06, 0x08, 0x1e, 0x08, 0x08, 0x08, 0x08], // f
-  0x67: [0x00, 0x00, 0x0f, 0x11, 0x0f, 0x01, 0x0e], // g
-  0x68: [0x10, 0x10, 0x1e, 0x11, 0x11, 0x11, 0x11], // h
-  0x69: [0x04, 0x00, 0x0c, 0x04, 0x04, 0x04, 0x0e], // i
-  0x6a: [0x02, 0x00, 0x06, 0x02, 0x02, 0x12, 0x0c], // j
-  0x6b: [0x10, 0x10, 0x12, 0x14, 0x18, 0x14, 0x12], // k
-  0x6c: [0x0c, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0e], // l
-  0x6d: [0x00, 0x00, 0x1a, 0x15, 0x15, 0x11, 0x11], // m
-  0x6e: [0x00, 0x00, 0x1e, 0x11, 0x11, 0x11, 0x11], // n
-  0x6f: [0x00, 0x00, 0x0e, 0x11, 0x11, 0x11, 0x0e], // o
-  0x70: [0x00, 0x00, 0x1e, 0x11, 0x1e, 0x10, 0x10], // p
-  0x71: [0x00, 0x00, 0x0f, 0x11, 0x0f, 0x01, 0x01], // q
-  0x72: [0x00, 0x00, 0x16, 0x19, 0x10, 0x10, 0x10], // r
-  0x73: [0x00, 0x00, 0x0f, 0x10, 0x0e, 0x01, 0x1e], // s
-  0x74: [0x08, 0x08, 0x1e, 0x08, 0x08, 0x09, 0x06], // t
-  0x75: [0x00, 0x00, 0x11, 0x11, 0x11, 0x13, 0x0d], // u
-  0x76: [0x00, 0x00, 0x11, 0x11, 0x11, 0x0a, 0x04], // v
-  0x77: [0x00, 0x00, 0x11, 0x11, 0x15, 0x15, 0x0a], // w
-  0x78: [0x00, 0x00, 0x11, 0x0a, 0x04, 0x0a, 0x11], // x
-  0x79: [0x00, 0x00, 0x11, 0x11, 0x0f, 0x01, 0x0e], // y
-  0x7a: [0x00, 0x00, 0x1f, 0x02, 0x04, 0x08, 0x1f], // z
-  0x7c: [0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04],
-  0x7e: [0x00, 0x08, 0x15, 0x02, 0x00, 0x00, 0x00],
+const ERR_CODE_BY_ID = Object.freeze({
+  1: "world_too_large",
+  2: "truncated_header",
+  3: "bad_magic",
+  4: "invalid_board_count",
+  5: "truncated_board",
+  6: "oob_board",
+  7: "truncated_rle",
+  8: "rle_bomb",
+  9: "invalid_stat_count",
+  10: "truncated_stat",
+  11: "oob_stat_code",
+  12: "oop_loop_limit",
+  13: "invalid_payload",
 });
+
+function decodeCoreError(rc) {
+  const codeId = rc < 0 ? -rc : rc;
+  return ERR_CODE_BY_ID[codeId] || "core_error";
+}
+
+function safeErrorMessage(err) {
+  if (err && typeof err === "object" && typeof err.message === "string") {
+    return err.message.slice(0, 200);
+  }
+  return String(err).slice(0, 200);
+}
+
+const NativeUint8Array = Uint8Array;
+const NativeArrayBuffer = ArrayBuffer;
+const NativeBuffer = typeof Buffer !== "undefined" ? Buffer : null;
+const NativeBufferFrom = NativeBuffer ? NativeBuffer.from.bind(NativeBuffer) : null;
+const NativeBufferToString = NativeBuffer ? NativeBuffer.prototype.toString : null;
+const STRICT_BASE64_RE =
+  /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}[AEIMQUYcgkosw048]=|[A-Za-z0-9+/][AQgw]==)?$/;
 
 function toBytes(input) {
-  if (input instanceof Uint8Array) return input;
-  if (input instanceof ArrayBuffer) return new Uint8Array(input);
+  if (input instanceof NativeUint8Array) {
+    try {
+      const len = input.byteLength;
+      return new NativeUint8Array(input.buffer, input.byteOffset, len);
+    } catch {
+      return null;
+    }
+  }
+  if (input instanceof NativeArrayBuffer) {
+    try {
+      return new NativeUint8Array(input);
+    } catch {
+      return null;
+    }
+  }
   if (ArrayBuffer.isView(input)) {
-    return new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
+    try {
+      return new NativeUint8Array(input.buffer, input.byteOffset, input.byteLength);
+    } catch {
+      return null;
+    }
   }
   return null;
+}
+
+function encodeBase64(bytes) {
+  if (NativeBufferFrom && NativeBufferToString) {
+    return NativeBufferToString.call(
+      NativeBufferFrom(bytes.buffer, bytes.byteOffset, bytes.byteLength),
+      "base64"
+    );
+  }
+  let binary = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
+function isCanonicalBase64(b64) {
+  return typeof b64 === "string" && (b64.length & 3) === 0 && STRICT_BASE64_RE.test(b64);
+}
+
+function decodeBase64(b64) {
+  if (!isCanonicalBase64(b64)) return null;
+  if (NativeBufferFrom && NativeBufferToString) {
+    const buf = NativeBufferFrom(b64, "base64");
+    if (NativeBufferToString.call(buf, "base64") !== b64) return null;
+    return new NativeUint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+  }
+  const binary = atob(b64);
+  const out = new NativeUint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    out[i] = binary.charCodeAt(i);
+  }
+  return out;
+}
+
+function snapshotPlainValueOnce(value, depth, seen, budget) {
+  if (depth > 8) return { ok: false, code: "invalid_envelope", reason: "envelope nesting too deep" };
+  if (budget.nodes++ > 4096) return { ok: false, code: "invalid_envelope", reason: "envelope too large" };
+  if (value === null || typeof value !== "object") {
+    return { ok: true, value };
+  }
+  if (seen.has(value)) {
+    return { ok: false, code: "invalid_envelope", reason: "cyclic envelope object" };
+  }
+  seen.add(value);
+  if (Array.isArray(value)) {
+    const out = new Array(value.length);
+    for (let i = 0; i < value.length; i++) {
+      const child = snapshotPlainValueOnce(value[i], depth + 1, seen, budget);
+      if (!child.ok) return child;
+      out[i] = child.value;
+    }
+    seen.delete(value);
+    return { ok: true, value: out };
+  }
+  const out = {};
+  for (const key of Object.keys(value)) {
+    if (key === "__proto__" || key === "constructor" || key === "prototype") continue;
+    let raw;
+    try {
+      raw = value[key];
+    } catch {
+      return { ok: false, code: "invalid_envelope", reason: `getter threw on key '${key}'` };
+    }
+    const child = snapshotPlainValueOnce(raw, depth + 1, seen, budget);
+    if (!child.ok) return child;
+    out[key] = child.value;
+  }
+  seen.delete(value);
+  return { ok: true, value: out };
+}
+
+function readLebU32(bytes, state, limit) {
+  let result = 0;
+  let shift = 0;
+  for (let i = 0; i < 5; i++) {
+    if (state.pos >= limit) {
+      return { ok: false, code: "truncated_leb128", reason: "unexpected EOF while reading LEB128 u32" };
+    }
+    const b = bytes[state.pos++];
+    if (i === 4 && (b & 0xf0) !== 0) {
+      return { ok: false, code: "leb128_overflow", reason: "LEB128 u32 overflow" };
+    }
+    result |= (b & 0x7f) << shift;
+    if ((b & 0x80) === 0) {
+      return { ok: true, value: result >>> 0 };
+    }
+    shift += 7;
+  }
+  return { ok: false, code: "truncated_leb128", reason: "unexpected EOF while reading LEB128 u32" };
 }
 
 function readI16LE(bytes, off) {
@@ -361,16 +319,6 @@ function readI16LE(bytes, off) {
 
 function readU16LE(bytes, off) {
   return bytes[off] | (bytes[off + 1] << 8);
-}
-
-function readU32LE(bytes, off) {
-  return (
-    (bytes[off] |
-      (bytes[off + 1] << 8) |
-      (bytes[off + 2] << 16) |
-      (bytes[off + 3] << 24)) >>>
-    0
-  );
 }
 
 function readPascal(bytes, off, maxLen) {
@@ -383,54 +331,170 @@ function readPascal(bytes, off, maxLen) {
   return s;
 }
 
-function bytesToBase64(bytes) {
-  let bin = "";
-  const step = 0x8000;
-  for (let i = 0; i < bytes.length; i += step) {
-    bin += String.fromCharCode(...bytes.subarray(i, i + step));
+function decodeAsciiBytes(bytes) {
+  if (!bytes || bytes.length === 0) return "";
+  let s = "";
+  for (let i = 0; i < bytes.length; i++) {
+    const c = bytes[i];
+    s += c >= 0x20 && c <= 0x7e ? String.fromCharCode(c) : " ";
   }
-  return btoa(bin);
+  return s;
 }
 
-function base64ToBytes(b64, maxLen = MAX_BOARD_B64_LEN) {
-  if (typeof b64 !== "string" || b64.length > maxLen) {
-    throw new Error("base64 length exceeds limit");
+// ---------------- Pre-Compile WASM & World Validators ----------------
+
+/**
+ * Pure-JS pre-compile validator for the ZZT WASM core binary.
+ */
+export function validateZztCoreWasm(
+  input,
+  { maxMemoryBytes = ZZT_CORE_MAX_MEMORY_BYTES, maxCoreBytes = ZZT_MAX_CORE_WASM_BYTES } = {}
+) {
+  const bytes = toBytes(input);
+  if (!bytes) {
+    return { ok: false, code: "invalid_input", reason: "core WASM must be Uint8Array or ArrayBuffer" };
   }
-  const bin = atob(b64);
-  const out = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-  return out;
-}
+  if (bytes.length > maxCoreBytes) {
+    return {
+      ok: false,
+      code: "core_too_large",
+      reason: `WASM binary size ${bytes.length} exceeds limit ${maxCoreBytes}`,
+    };
+  }
+  if (bytes.length < 8) {
+    return { ok: false, code: "truncated_header", reason: "WASM binary shorter than 8-byte header" };
+  }
+  if (
+    bytes[0] !== 0x00 ||
+    bytes[1] !== 0x61 ||
+    bytes[2] !== 0x73 ||
+    bytes[3] !== 0x6d ||
+    bytes[4] !== 0x01 ||
+    bytes[5] !== 0x00 ||
+    bytes[6] !== 0x00 ||
+    bytes[7] !== 0x00
+  ) {
+    return { ok: false, code: "bad_wasm_header", reason: "invalid WASM v1 magic/version" };
+  }
 
-function sanitizeControlChars(str, maxLen = 56) {
-  return String(str).replace(/[\x00-\x1f\x7f-\x9f]/g, "").slice(0, maxLen);
-}
+  const maxPages = Math.floor(maxMemoryBytes / WASM_PAGE_BYTES);
+  const state = { pos: 8 };
+  let definedMemory = false;
+  let declaredPages = 0;
+  let lastSectionOrder = 0;
+  const seenSections = new Set();
 
-function clampStatValue(n) {
-  if (!Number.isFinite(n)) return 0;
-  return Math.max(0, Math.min(MAX_STAT_VALUE, Math.trunc(n)));
-}
-
-function hasDangerousKeysRecursive(value, depth = 0) {
-  if (depth > MAX_JSON_CHECK_DEPTH) return true;
-  if (value === null || typeof value !== "object") return false;
-  if (Array.isArray(value)) {
-    for (let i = 0; i < value.length; i++) {
-      if (hasDangerousKeysRecursive(value[i], depth + 1)) return true;
+  while (state.pos < bytes.length) {
+    const secId = bytes[state.pos++];
+    if (secId > 12) {
+      return { ok: false, code: "invalid_section_id", reason: `unknown WASM section id ${secId}` };
     }
-    return false;
-  }
-  const keys = Object.getOwnPropertyNames(value);
-  for (let i = 0; i < keys.length; i++) {
-    const k = keys[i];
-    if (DANGEROUS_KEYS.has(k)) return true;
-    if (hasDangerousKeysRecursive(value[k], depth + 1)) return true;
-  }
-  return false;
-}
+    const sizeRes = readLebU32(bytes, state, bytes.length);
+    if (!sizeRes.ok) return sizeRes;
+    const secEnd = state.pos + sizeRes.value;
+    if (secEnd > bytes.length) {
+      return { ok: false, code: "truncated_section", reason: `WASM section ${secId} exceeds EOF` };
+    }
+    if (secId === 8) {
+      return { ok: false, code: "start_section_forbidden", reason: "WASM start section is forbidden" };
+    }
+    if (secId === 2) {
+      return {
+        ok: false,
+        code: "imports_forbidden",
+        reason: "ZZT core WASM must not contain an import section (section 2)",
+      };
+    }
 
-function isWalkable(elem) {
-  return elem === ZZT_ELEM.EMPTY || elem === ZZT_ELEM.FAKE || elem === ZZT_ELEM.FOREST;
+    if (secId !== 0) {
+      const order = WASM_SECTION_ORDER[secId];
+      if (seenSections.has(secId)) {
+        return {
+          ok: false,
+          code: secId === 5 ? "duplicate_memory" : "duplicate_section",
+          reason:
+            secId === 5
+              ? "multiple WASM memory sections/entries forbidden"
+              : `duplicate WASM section id ${secId}`,
+        };
+      }
+      if (order < lastSectionOrder) {
+        return {
+          ok: false,
+          code: "invalid_section_order",
+          reason: `WASM section ${secId} appears out of canonical W3C order`,
+        };
+      }
+      seenSections.add(secId);
+      lastSectionOrder = order;
+    }
+
+    if (secId === 5) {
+      const countRes = readLebU32(bytes, state, secEnd);
+      if (!countRes.ok) return countRes;
+      if (countRes.value === 0) {
+        return { ok: false, code: "empty_memory_section", reason: "WASM memory section must declare one memory entry" };
+      }
+      if (countRes.value > 1 || definedMemory) {
+        return { ok: false, code: "duplicate_memory", reason: "multiple WASM memory sections/entries forbidden" };
+      }
+      if (state.pos >= secEnd) {
+        return { ok: false, code: "truncated_section", reason: "truncated memory limits" };
+      }
+      const flags = bytes[state.pos++];
+      if ((flags & ~0x01) !== 0) {
+        return {
+          ok: false,
+          code: "invalid_memory_flags",
+          reason: `invalid WASM memory limits flags 0x${flags.toString(16).padStart(2, "0")}`,
+        };
+      }
+      const minRes = readLebU32(bytes, state, secEnd);
+      if (!minRes.ok) return minRes;
+      if ((flags & 0x01) === 0) {
+        return {
+          ok: false,
+          code: "memory_limit_exceeded",
+          reason: "WASM memory section must declare a maximum page limit",
+        };
+      }
+      const maxRes = readLebU32(bytes, state, secEnd);
+      if (!maxRes.ok) return maxRes;
+      if (minRes.value === 0) {
+        return { ok: false, code: "memory_too_small", reason: "WASM memory must be >= 1 page" };
+      }
+      if (minRes.value > maxPages || maxRes.value > maxPages || minRes.value > maxRes.value) {
+        return {
+          ok: false,
+          code: "memory_too_large",
+          reason: `WASM memory limits (${minRes.value}..${maxRes.value} pages) exceed ${maxPages} pages`,
+        };
+      }
+      definedMemory = true;
+      declaredPages = maxRes.value;
+      if (state.pos !== secEnd) {
+        return { ok: false, code: "corrupt_section", reason: "memory section trailing bytes" };
+      }
+    }
+
+    state.pos = secEnd;
+  }
+
+  if (!definedMemory) {
+    return {
+      ok: false,
+      code: "missing_memory_section",
+      reason: "ZZT core WASM must declare a bounded linear memory section",
+    };
+  }
+
+  return {
+    ok: true,
+    definedMemory,
+    declaredPages,
+    sizeBytes: bytes.length,
+    digest: sha256Hex(bytes),
+  };
 }
 
 /**
@@ -499,9 +563,8 @@ export function parseZztWorld(rawInput, { maxRomBytes = ZZT_MAX_ROM_BYTES } = {}
     const boardName = readPascal(bytes, p, 50);
     p += 51;
 
-    // RLE decode exactly 60x25 = 1500 tiles with strict anti-bomb guard.
-    const elems = new Uint8Array(ZZT_TILES_PER_BOARD);
-    const colors = new Uint8Array(ZZT_TILES_PER_BOARD);
+    const elems = new NativeUint8Array(ZZT_TILES_PER_BOARD);
+    const colors = new NativeUint8Array(ZZT_TILES_PER_BOARD);
     let tileIdx = 0;
     while (tileIdx < ZZT_TILES_PER_BOARD) {
       if (p + 3 > boardEnd) {
@@ -529,7 +592,7 @@ export function parseZztWorld(rawInput, { maxRomBytes = ZZT_MAX_ROM_BYTES } = {}
     }
     const maxShots = bytes[p];
     const isDark = bytes[p + 1] !== 0;
-    const exits = [bytes[p + 2], bytes[p + 3], bytes[p + 4], bytes[p + 5]]; // N, S, W, E
+    const exits = [bytes[p + 2], bytes[p + 3], bytes[p + 4], bytes[p + 5]];
     const restartWhenZapped = bytes[p + 6] !== 0;
     const message = readPascal(bytes, p + 7, 58);
     const enterX = bytes[p + 66];
@@ -537,7 +600,6 @@ export function parseZztWorld(rawInput, { maxRomBytes = ZZT_MAX_ROM_BYTES } = {}
     const timeLimit = readI16LE(bytes, p + 68);
     const numStatsMinus1 = readI16LE(bytes, p + 86);
     p += 88;
-    // Note: classic ZZT layout has 86 bytes after properties start including 16 unused bytes + 2-byte stat count = 88 total.
     if (p > boardEnd) {
       return { ok: false, code: "truncated_board", reason: `board ${b} stat count truncated` };
     }
@@ -569,7 +631,6 @@ export function parseZztWorld(rawInput, { maxRomBytes = ZZT_MAX_ROM_BYTES } = {}
       const underColor = bytes[p + 16];
       const currentInstruction = readI16LE(bytes, p + 21);
       const codeLen = readI16LE(bytes, p + 23);
-      // bytes p+25..p+32 are 8 bytes runtime padding.
       p += 33;
 
       let code = "";
@@ -653,768 +714,380 @@ export function parseZztWorld(rawInput, { maxRomBytes = ZZT_MAX_ROM_BYTES } = {}
   };
 }
 
-function tileIdx(x, y) {
-  return (y - 1) * ZZT_BOARD_W + (x - 1);
+function sliceWasmBytes(core, ptr, len) {
+  const buf = core.memory.buffer;
+  if (ptr + len > buf.byteLength) return null;
+  return new NativeUint8Array(buf, ptr, len);
 }
 
-function cloneBoard(b) {
-  return {
-    name: b.name,
-    elems: new Uint8Array(b.elems),
-    colors: new Uint8Array(b.colors),
-    maxShots: b.maxShots,
-    isDark: b.isDark,
-    exits: [...b.exits],
-    restartWhenZapped: b.restartWhenZapped,
-    message: b.message,
-    enterX: b.enterX,
-    enterY: b.enterY,
-    timeLimit: b.timeLimit,
-    stats: b.stats.map((s) => ({ ...s })),
-  };
-}
+function instantiateZztCore(coreBytes, maxMemoryBytes) {
+  const check = validateZztCoreWasm(coreBytes, { maxMemoryBytes });
+  if (!check.ok) return check;
 
-function extractObjectName(code) {
-  if (!code) return "";
-  const first = code.split("\n")[0].trim();
-  return first.startsWith("@") ? first.slice(1).trim().toLowerCase() : "";
-}
+  let mod;
+  try {
+    mod = new WebAssembly.Module(coreBytes);
+  } catch (err) {
+    return {
+      ok: false,
+      code: "wasm_compile_error",
+      reason: `failed to compile ZZT core WASM: ${safeErrorMessage(err)}`,
+    };
+  }
 
-function createInitialState(parsed) {
-  const boards = parsed.boards.map((b) => {
-    const cb = cloneBoard(b);
-    for (const s of cb.stats) {
-      s.name = extractObjectName(s.code);
+  const imports = WebAssembly.Module.imports(mod);
+  if (imports.length !== 0) {
+    return {
+      ok: false,
+      code: "imports_forbidden",
+      reason: `defense-in-depth check rejected ${imports.length} WASM imports`,
+    };
+  }
+
+  let instance;
+  try {
+    instance = new WebAssembly.Instance(mod, {});
+  } catch (err) {
+    return {
+      ok: false,
+      code: "wasm_instantiate_error",
+      reason: `failed to instantiate ZZT core WASM: ${safeErrorMessage(err)}`,
+    };
+  }
+
+  const ex = instance.exports;
+  if (!ex || typeof ex.memory !== "object" || !(ex.memory instanceof WebAssembly.Memory)) {
+    return { ok: false, code: "missing_memory_export", reason: "ZZT core WASM must export memory" };
+  }
+  if (typeof ex.plaza_abi_version !== "function") {
+    return { ok: false, code: "abi_mismatch", reason: "ZZT core WASM plaza_abi_version must return 1" };
+  }
+  let abiVersion;
+  try {
+    abiVersion = ex.plaza_abi_version();
+  } catch (err) {
+    return { ok: false, code: "abi_error", reason: `plaza_abi_version trapped: ${safeErrorMessage(err)}` };
+  }
+  if (abiVersion !== 1) {
+    return { ok: false, code: "abi_mismatch", reason: "ZZT core WASM plaza_abi_version must return 1" };
+  }
+
+  const requiredExports = [
+    "zzt_reset",
+    "zzt_load_rom",
+    "zzt_set_input",
+    "zzt_run_frame",
+    "zzt_step",
+    "zzt_render_fb",
+    "zzt_build_screen",
+    "zzt_save_state",
+    "zzt_load_state",
+    "zzt_get_rom_ptr",
+    "zzt_get_rom_cap",
+    "zzt_get_fb_ptr",
+    "zzt_get_fb_len",
+    "zzt_get_state_ptr",
+    "zzt_get_state_len",
+    "zzt_get_screen_chars_ptr",
+    "zzt_get_screen_colors_ptr",
+    "zzt_get_audio_ptr",
+    "zzt_get_audio_count",
+    "zzt_get_pc",
+    "zzt_get_board_count",
+    "zzt_get_health",
+    "zzt_get_ammo",
+    "zzt_get_gems",
+    "zzt_get_torches",
+    "zzt_get_score",
+    "zzt_get_rng",
+    "zzt_get_tick",
+    "zzt_get_frame_count",
+    "zzt_get_fuel_used",
+    "zzt_get_halted",
+    "zzt_get_frame_dirty",
+    "zzt_get_last_error",
+    "zzt_get_is_dark",
+    "zzt_get_player_x",
+    "zzt_get_player_y",
+    "zzt_get_keys_mask",
+    "zzt_get_world_name_ptr",
+    "zzt_get_world_name_len",
+    "zzt_get_board_name_ptr",
+    "zzt_get_board_name_len",
+    "zzt_get_flag_count",
+    "zzt_get_flag_ptr",
+    "zzt_get_flag_len",
+    "zzt_get_dialog_count",
+    "zzt_get_dialog_ptr",
+    "zzt_get_dialog_len",
+    "zzt_read_byte",
+  ];
+  for (const name of requiredExports) {
+    if (typeof ex[name] !== "function") {
+      return {
+        ok: false,
+        code: "missing_core_export",
+        reason: `ZZT core WASM missing required export '${name}'`,
+      };
     }
-    return cb;
-  });
-  return {
-    worldName: parsed.worldName,
-    boards,
-    currentBoard: parsed.startBoard,
-    ammo: parsed.ammo,
-    gems: parsed.gems,
-    keys: [...parsed.keys],
-    health: parsed.health,
-    torches: parsed.torches,
-    torchCycles: parsed.torchCycles,
-    energizerCycles: parsed.energizerCycles,
-    score: parsed.score,
-    flags: [...parsed.flags],
-    dialog: [],
-    statusMessage: boards[parsed.startBoard]?.message || "",
-    audioEvents: [],
-    pendingDir: null,
-    pendingShoot: false,
-    rng: 0x1357_9bdf >>> 0,
-    tick: 0,
-    frameCount: 0,
-    fuelUsed: 0,
-    halted: false,
-    errorCode: null,
-    frameDirty: true,
-  };
+  }
+
+  const memLen = ex.memory.buffer.byteLength;
+  if (memLen > maxMemoryBytes) {
+    return {
+      ok: false,
+      code: "memory_too_large",
+      reason: `ZZT core linear memory size ${memLen} exceeds limit ${maxMemoryBytes}`,
+    };
+  }
+
+  let fbPtr, fbLen, romPtr, romCap, statePtr, stateLen, scrCharsPtr, scrColorsPtr;
+  try {
+    fbPtr = ex.zzt_get_fb_ptr() >>> 0;
+    fbLen = ex.zzt_get_fb_len() >>> 0;
+    romPtr = ex.zzt_get_rom_ptr() >>> 0;
+    romCap = ex.zzt_get_rom_cap() >>> 0;
+    statePtr = ex.zzt_get_state_ptr() >>> 0;
+    stateLen = ex.zzt_get_state_len() >>> 0;
+    scrCharsPtr = ex.zzt_get_screen_chars_ptr() >>> 0;
+    scrColorsPtr = ex.zzt_get_screen_colors_ptr() >>> 0;
+  } catch (err) {
+    return { ok: false, code: "abi_error", reason: `ABI pointer query trapped: ${safeErrorMessage(err)}` };
+  }
+
+  if (fbLen !== ZZT_FB_BYTES || fbPtr + fbLen > memLen) {
+    return { ok: false, code: "abi_bounds_error", reason: `invalid framebuffer bounds (${fbPtr}+${fbLen})` };
+  }
+  if (romCap < ZZT_MAX_ROM_BYTES || romPtr + romCap > memLen) {
+    return { ok: false, code: "abi_bounds_error", reason: `invalid ROM buffer bounds (${romPtr}+${romCap})` };
+  }
+  if (stateLen === 0 || statePtr + stateLen > memLen) {
+    return { ok: false, code: "abi_bounds_error", reason: `invalid state buffer bounds (${statePtr}+${stateLen})` };
+  }
+  const scrCells = ZZT_SCREEN_COLS * ZZT_SCREEN_ROWS;
+  if (scrCharsPtr + scrCells > memLen || scrColorsPtr + scrCells > memLen) {
+    return { ok: false, code: "abi_bounds_error", reason: "invalid text screen buffer bounds" };
+  }
+
+  return { ok: true, instance, exports: ex, memory: ex.memory, coreDigest: check.digest };
 }
 
-export function createZztAdapter(systemDescriptor = ZZT_SYSTEM_DESCRIPTOR) {
-  const descriptor = assertDescriptorForSystem(systemDescriptor, "zzt", "ZZT");
-  const maxFuel = descriptor.limits.maxFuelPerFrame;
-  const rgbaOut = new Uint8Array(ZZT_WIDTH * ZZT_HEIGHT * 4);
+const ALLOWED_ADAPTER_OPTION_KEYS = new Set(["systemDescriptor", "coreWasmBytes"]);
 
-  let state = null;
-  let pinnedBytes = null;
+export function createZztAdapter(arg = ZZT_SYSTEM_DESCRIPTOR) {
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    throw new Error(
+      "Invalid createZztAdapter argument: expected descriptor object or { systemDescriptor, coreWasmBytes }"
+    );
+  }
+  let rawDescriptor = ZZT_SYSTEM_DESCRIPTOR;
+  let hasProvidedCoreBytes = false;
+  let defaultCoreWasmBytes = null;
+
+  if ("systemId" in arg) {
+    rawDescriptor = arg;
+  } else {
+    for (const key of Object.keys(arg)) {
+      if (!ALLOWED_ADAPTER_OPTION_KEYS.has(key)) {
+        throw new Error(`Unknown createZztAdapter option '${key}'`);
+      }
+    }
+    if (arg.systemDescriptor !== undefined) rawDescriptor = arg.systemDescriptor;
+    if (arg.coreWasmBytes !== undefined) {
+      hasProvidedCoreBytes = true;
+      defaultCoreWasmBytes = arg.coreWasmBytes;
+    }
+  }
+
+  const descriptor = assertDescriptorForSystem(rawDescriptor, "zzt", "ZZT");
+  const maxFuel = descriptor.limits.maxFuelPerFrame;
+  const rgbaOut = new NativeUint8Array(ZZT_FB_BYTES);
+
+  let core = null;
+  let pinnedCoreBytes = null;
+  let pinnedRomBytes = null;
   let loadedSha256 = null;
   let loadedCartId = null;
   let loaded = false;
   let paused = false;
   let lastErrorCode = null;
 
-  function nextRand() {
-    let x = state.rng >>> 0;
-    x ^= x << 13;
-    x ^= x >>> 17;
-    x ^= x << 5;
-    state.rng = x >>> 0;
-    return x >>> 0;
+  if (hasProvidedCoreBytes && defaultCoreWasmBytes !== null) {
+    const b = toBytes(defaultCoreWasmBytes);
+    if (!b) throw new Error("coreWasmBytes must be a Uint8Array or ArrayBuffer");
+    const check = validateZztCoreWasm(b, { maxMemoryBytes: ZZT_CORE_MAX_MEMORY_BYTES });
+    if (!check.ok) throw new Error(`Invalid ZZT coreWasmBytes: ${check.reason}`);
+    pinnedCoreBytes = new NativeUint8Array(b);
   }
 
-  function currentBoard() {
-    return state.boards[state.currentBoard];
+  function readCoreString(ptr, len) {
+    if (!core || len === 0) return "";
+    const view = sliceWasmBytes(core, ptr, len);
+    return view ? decodeAsciiBytes(view) : "";
   }
 
-  function getStatAt(b, x, y) {
-    for (let i = 0; i < b.stats.length; i++) {
-      if (b.stats[i].x === x && b.stats[i].y === y) return i;
+  function readDialogLines() {
+    if (!loaded || !core) return [];
+    const ex = core.exports;
+    const count = ex.zzt_get_dialog_count() >>> 0;
+    const out = new Array(count);
+    for (let i = 0; i < count; i++) {
+      out[i] = readCoreString(ex.zzt_get_dialog_ptr(i) >>> 0, ex.zzt_get_dialog_len(i) >>> 0);
     }
-    return -1;
+    return out;
   }
 
-  function resolveDir(dirToken, stat, b) {
-    const t = (dirToken || "").toLowerCase();
-    const player = b.stats[0];
-    if (t === "n" || t === "north") return [0, -1];
-    if (t === "s" || t === "south") return [0, 1];
-    if (t === "w" || t === "west") return [-1, 0];
-    if (t === "e" || t === "east") return [1, 0];
-    if (t === "i" || t === "idle") return [0, 0];
-    if (t === "flow") return [stat.stepX, stat.stepY];
-    if (t === "opp") return [-stat.stepX, -stat.stepY];
-    if (t === "rnd") {
-      const dirs = [[0, -1], [0, 1], [-1, 0], [1, 0]];
-      return dirs[nextRand() % 4];
+  function readFlags() {
+    if (!loaded || !core) return [];
+    const ex = core.exports;
+    const count = ex.zzt_get_flag_count() >>> 0;
+    const out = new Array(count);
+    for (let i = 0; i < count; i++) {
+      out[i] = readCoreString(ex.zzt_get_flag_ptr(i) >>> 0, ex.zzt_get_flag_len(i) >>> 0);
     }
-    if (t === "seek" && player) {
-      const dx = player.x - stat.x;
-      const dy = player.y - stat.y;
-      if (Math.abs(dx) >= Math.abs(dy) && dx !== 0) return [dx > 0 ? 1 : -1, 0];
-      if (dy !== 0) return [0, dy > 0 ? 1 : -1];
-      return [0, 0];
-    }
-    return [0, 0];
+    return out;
   }
 
-  function getCodeLines(b, stat) {
-    let source = stat.code;
-    if (!source && stat.bindIndex >= 0 && stat.bindIndex < b.stats.length) {
-      source = b.stats[stat.bindIndex].code;
-    }
-    if (!source) return [];
-    return source.split("\n");
+  function syncFramebufferFromCore() {
+    if (!core) return;
+    core.exports.zzt_render_fb();
+    const fbPtr = core.exports.zzt_get_fb_ptr() >>> 0;
+    const view = sliceWasmBytes(core, fbPtr, ZZT_FB_BYTES);
+    if (view) rgbaOut.set(view);
   }
 
-  function findLabelLine(lines, label) {
-    const target = ":" + label.toLowerCase();
-    for (let i = 0; i < lines.length; i++) {
-      if (lines[i].trim().toLowerCase() === target) return i + 1;
+  function loadIntoExistingCore(targetCore, clonedRom, romDigest) {
+    const romPtr = targetCore.exports.zzt_get_rom_ptr() >>> 0;
+    const romView = sliceWasmBytes(targetCore, romPtr, clonedRom.length);
+    if (!romView) {
+      lastErrorCode = "abi_bounds_error";
+      return { ok: false, code: "abi_bounds_error", reason: "ROM copy out of WASM memory bounds" };
     }
-    return -1;
-  }
+    romView.set(clonedRom);
 
-  function moveStatTo(b, statIdx, nx, ny) {
-    const stat = b.stats[statIdx];
-    if (nx < 1 || nx > ZZT_BOARD_W || ny < 1 || ny > ZZT_BOARD_H) return false;
-    const oldI = tileIdx(stat.x, stat.y);
-    const newI = tileIdx(nx, ny);
-    const elem = b.elems[oldI];
-    const color = b.colors[oldI];
-    const destElem = b.elems[newI];
-    const destColor = b.colors[newI];
-    b.elems[oldI] = stat.underElem;
-    b.colors[oldI] = stat.underColor;
-    stat.underElem = destElem === ZZT_ELEM.FAKE || destElem === ZZT_ELEM.WATER ? destElem : ZZT_ELEM.EMPTY;
-    stat.underColor = stat.underElem !== ZZT_ELEM.EMPTY ? destColor : 0;
-    b.elems[newI] = elem;
-    b.colors[newI] = color;
-    stat.x = nx;
-    stat.y = ny;
-    state.frameDirty = true;
-    return true;
-  }
-
-  function executeOopSend(b, targetName, label, budget, depth) {
-    if (depth > MAX_SEND_DEPTH) {
-      return { ok: false, code: "oop_loop_limit" };
+    let rc;
+    try {
+      rc = targetCore.exports.zzt_load_rom(clonedRom.length);
+    } catch (err) {
+      lastErrorCode = "wasm_trap";
+      return { ok: false, code: "wasm_trap", reason: `zzt_load_rom trapped: ${safeErrorMessage(err)}` };
     }
-    const lowerTarget = targetName.toLowerCase();
-    for (let i = 1; i < b.stats.length; i++) {
-      const s = b.stats[i];
-      if (s.locked) continue;
-      if (lowerTarget === "all" || lowerTarget === "others" || s.name === lowerTarget) {
-        const lines = getCodeLines(b, s);
-        const lineNo = findLabelLine(lines, label);
-        if (lineNo >= 0) {
-          s.currentInstruction = lineNo;
-          s.ended = false;
-          const r = runStatOop(b, i, budget, depth + 1);
-          if (!r.ok) return r;
-        }
-      }
-    }
-    return { ok: true };
-  }
-
-  function checkCondition(b, stat, tokens) {
-    if (tokens.length === 0) return false;
-    let negate = false;
-    let idx = 0;
-    if (tokens[0].toLowerCase() === "not") {
-      negate = true;
-      idx = 1;
-    }
-    const cond = (tokens[idx] || "").toLowerCase();
-    let res = false;
-    const player = b.stats[0];
-    if (cond === "alligned" || cond === "aligned") {
-      res = Boolean(player && (player.x === stat.x || player.y === stat.y));
-    } else if (cond === "contact") {
-      res = Boolean(player && Math.abs(player.x - stat.x) + Math.abs(player.y - stat.y) === 1);
-    } else if (cond === "blocked") {
-      const [dx, dy] = resolveDir(tokens[idx + 1], stat, b);
-      const nx = stat.x + dx;
-      const ny = stat.y + dy;
-      if (nx < 1 || nx > ZZT_BOARD_W || ny < 1 || ny > ZZT_BOARD_H) res = true;
-      else res = !isWalkable(b.elems[tileIdx(nx, ny)]);
-    } else if (cond === "energized") {
-      res = state.energizerCycles > 0;
-    } else {
-      res = state.flags.includes(cond);
-    }
-    return negate ? !res : res;
-  }
-
-  function runStatOop(b, statIdx, budget, depth = 0) {
-    if (depth > MAX_SEND_DEPTH) {
-      return { ok: false, code: "oop_loop_limit" };
-    }
-    const stat = b.stats[statIdx];
-    if (!stat || stat.ended) return { ok: true };
-    const lines = getCodeLines(b, stat);
-    if (lines.length === 0) return { ok: true };
-    if (stat.currentInstruction < 0) stat.currentInstruction = 0;
-
-    while (stat.currentInstruction < lines.length) {
-      if (budget.used >= budget.limit) {
-        return { ok: false, code: "oop_loop_limit" };
-      }
-      budget.used += 1;
-
-      const raw = lines[stat.currentInstruction].trim();
-      stat.currentInstruction += 1;
-      if (!raw || raw.startsWith("@") || raw.startsWith(":") || raw.startsWith("'")) {
-        continue;
-      }
-
-      if (raw.startsWith("#")) {
-        const res = execOopCommand(b, statIdx, raw.slice(1).trim(), budget, depth);
-        if (!res.ok) return res;
-        if (res.stop) break;
-      } else if (raw.startsWith("/")) {
-        const [dx, dy] = resolveDir(raw.slice(1).trim(), stat, b);
-        const nx = stat.x + dx;
-        const ny = stat.y + dy;
-        if (nx >= 1 && nx <= ZZT_BOARD_W && ny >= 1 && ny <= ZZT_BOARD_H && isWalkable(b.elems[tileIdx(nx, ny)])) {
-          moveStatTo(b, statIdx, nx, ny);
-        }
-        break;
-      } else {
-        const safeLine = sanitizeControlChars(raw, 56);
-        state.dialog.push(safeLine);
-        if (state.dialog.length > 12) state.dialog.shift();
-        state.statusMessage = safeLine;
-        state.frameDirty = true;
-      }
-    }
-    return { ok: true };
-  }
-
-  function execOopCommand(b, statIdx, cmdText, budget, depth = 0) {
-    if (depth > MAX_SEND_DEPTH) {
-      return { ok: false, code: "oop_loop_limit" };
-    }
-    if (budget.used >= budget.limit) {
-      return { ok: false, code: "oop_loop_limit" };
-    }
-    budget.used += 1;
-    const stat = b.stats[statIdx];
-    const parts = cmdText.replace(/^#+\s*/, "").split(/\s+/).filter(Boolean);
-    if (parts.length === 0) return { ok: true };
-    const verb = parts[0].toLowerCase();
-
-    if (verb === "end") {
-      stat.ended = true;
-      return { ok: true, stop: true };
-    }
-    if (verb === "restart") {
-      stat.currentInstruction = 0;
-      return { ok: true };
-    }
-    if (verb === "idle") {
-      return { ok: true, stop: true };
-    }
-    if (verb === "lock") {
-      stat.locked = true;
-      return { ok: true };
-    }
-    if (verb === "unlock") {
-      stat.locked = false;
-      return { ok: true };
-    }
-    if (verb === "set") {
-      const f = (parts[1] || "").toLowerCase();
-      if (f && !state.flags.includes(f) && state.flags.length < ZZT_MAX_FLAGS) {
-        state.flags.push(f);
-      }
-      return { ok: true };
-    }
-    if (verb === "clear") {
-      const f = (parts[1] || "").toLowerCase();
-      const idx = state.flags.indexOf(f);
-      if (idx >= 0) state.flags.splice(idx, 1);
-      return { ok: true };
-    }
-    if (verb === "char") {
-      const n = Number.parseInt(parts[1], 10);
-      if (Number.isInteger(n)) stat.p1 = n & 0xff;
-      state.frameDirty = true;
-      return { ok: true };
-    }
-    if (verb === "color") {
-      const n = Number.parseInt(parts[1], 10);
-      if (Number.isInteger(n)) b.colors[tileIdx(stat.x, stat.y)] = n & 0xff;
-      state.frameDirty = true;
-      return { ok: true };
-    }
-    if (verb === "cycle") {
-      const n = Number.parseInt(parts[1], 10);
-      if (Number.isInteger(n) && n >= 0) stat.cycle = Math.min(255, n);
-      return { ok: true };
-    }
-    if (verb === "walk") {
-      const [dx, dy] = resolveDir(parts[1], stat, b);
-      stat.walkX = dx;
-      stat.walkY = dy;
-      return { ok: true };
-    }
-    if (verb === "go" || verb === "try") {
-      const [dx, dy] = resolveDir(parts[1], stat, b);
-      const nx = stat.x + dx;
-      const ny = stat.y + dy;
-      if (nx >= 1 && nx <= ZZT_BOARD_W && ny >= 1 && ny <= ZZT_BOARD_H && isWalkable(b.elems[tileIdx(nx, ny)])) {
-        moveStatTo(b, statIdx, nx, ny);
-        return { ok: true, stop: true };
-      }
-      if (verb === "try" && parts[2]) {
-        return execOopCommand(b, statIdx, `send ${parts.slice(2).join(" ")}`, budget, depth + 1);
-      }
-      return { ok: true, stop: true };
-    }
-    if (verb === "put") {
-      const [dx, dy] = resolveDir(parts[1], stat, b);
-      let color = 0x0f;
-      let kindTok = parts[2] || "";
-      if (COLOR_BY_NAME[kindTok.toLowerCase()] !== undefined && parts[3]) {
-        color = COLOR_BY_NAME[kindTok.toLowerCase()];
-        kindTok = parts[3];
-      }
-      const elem = ELEM_BY_NAME[kindTok.toLowerCase()];
-      const nx = stat.x + dx;
-      const ny = stat.y + dy;
-      if (elem !== undefined && nx >= 1 && nx <= ZZT_BOARD_W && ny >= 1 && ny <= ZZT_BOARD_H) {
-        const ti = tileIdx(nx, ny);
-        b.elems[ti] = elem;
-        b.colors[ti] = color;
-        state.frameDirty = true;
-      }
-      return { ok: true };
-    }
-    if (verb === "change") {
-      const fromE = ELEM_BY_NAME[(parts[1] || "").toLowerCase()];
-      const toE = ELEM_BY_NAME[(parts[2] || "").toLowerCase()];
-      if (fromE !== undefined && toE !== undefined) {
-        for (let i = 0; i < ZZT_TILES_PER_BOARD; i++) {
-          if (b.elems[i] === fromE) b.elems[i] = toE;
-        }
-        state.frameDirty = true;
-      }
-      return { ok: true };
-    }
-    if (verb === "give" || verb === "take") {
-      const field = (parts[1] || "").toLowerCase();
-      const parsedAmount = Number.parseInt(parts[2], 10);
-      const amount = Number.isFinite(parsedAmount) && parsedAmount > 0 ? parsedAmount : 0;
-      const sign = verb === "give" ? 1 : -1;
-      const ok = (() => {
-        if (field === "health") {
-          if (sign < 0 && state.health < amount) return false;
-          state.health = clampStatValue(state.health + sign * amount);
-          return true;
-        }
-        if (field === "ammo") {
-          if (sign < 0 && state.ammo < amount) return false;
-          state.ammo = clampStatValue(state.ammo + sign * amount);
-          return true;
-        }
-        if (field === "gems") {
-          if (sign < 0 && state.gems < amount) return false;
-          state.gems = clampStatValue(state.gems + sign * amount);
-          return true;
-        }
-        if (field === "score") {
-          if (sign < 0 && state.score < amount) return false;
-          state.score = clampStatValue(state.score + sign * amount);
-          return true;
-        }
-        if (field === "torches") {
-          if (sign < 0 && state.torches < amount) return false;
-          state.torches = clampStatValue(state.torches + sign * amount);
-          return true;
-        }
-        return true;
-      })();
-      if (!ok && parts[3]) {
-        return execOopCommand(b, statIdx, `send ${parts[3]}`, budget, depth + 1);
-      }
-      state.frameDirty = true;
-      return { ok: true };
-    }
-    if (verb === "play") {
-      if (state.audioEvents.length >= MAX_AUDIO_EVENTS) state.audioEvents.shift();
-      state.audioEvents.push({
-        tick: state.tick,
-        mml: parts.slice(1).join(" ").slice(0, 64),
-      });
-      return { ok: true };
-    }
-    if (verb === "die") {
-      const ti = tileIdx(stat.x, stat.y);
-      b.elems[ti] = stat.underElem;
-      b.colors[ti] = stat.underColor;
-      stat.ended = true;
-      state.frameDirty = true;
-      return { ok: true, stop: true };
-    }
-    if (verb === "become") {
-      const elem = ELEM_BY_NAME[(parts[1] || "").toLowerCase()];
-      if (elem !== undefined) {
-        b.elems[tileIdx(stat.x, stat.y)] = elem;
-        stat.ended = true;
-        state.frameDirty = true;
-      }
-      return { ok: true, stop: true };
-    }
-    if (verb === "bind") {
-      const name = (parts[1] || "").toLowerCase();
-      const target = b.stats.findIndex((s) => s.name === name);
-      if (target >= 0) {
-        stat.bindIndex = target;
-        stat.currentInstruction = 0;
-      }
-      return { ok: true };
-    }
-    if (verb === "if") {
-      // Find first token that is a command or just split condition from action.
-      let cmdStart = 1;
-      if ((parts[1] || "").toLowerCase() === "not") cmdStart = 2;
-      const kw = (parts[cmdStart] || "").toLowerCase();
-      const condLen = kw === "blocked" ? 2 : 1;
-      const condTokens = parts.slice(1, cmdStart + condLen);
-      const rest = parts.slice(cmdStart + condLen).join(" ");
-      if (checkCondition(b, stat, condTokens) && rest) {
-        return execOopCommand(b, statIdx, rest, budget, depth + 1);
-      }
-      return { ok: true };
-    }
-    if (verb === "send") {
-      const spec = parts[1] || "";
-      if (spec.includes(":")) {
-        const [target, lbl] = spec.split(":", 2);
-        return executeOopSend(b, target, lbl, budget, depth + 1);
-      }
-      const lines = getCodeLines(b, stat);
-      const lineNo = findLabelLine(lines, spec);
-      if (lineNo >= 0) {
-        stat.currentInstruction = lineNo;
-        stat.ended = false;
-        return { ok: true };
-      }
-      return { ok: true };
-    }
-    // Shorthand `#label` jumps to local label.
-    const lines = getCodeLines(b, stat);
-    const lineNo = findLabelLine(lines, verb);
-    if (lineNo >= 0) {
-      stat.currentInstruction = lineNo;
-      stat.ended = false;
-    }
-    return { ok: true };
-  }
-
-  function transitionBoard(targetBoardIdx, entryX, entryY) {
-    if (targetBoardIdx < 0 || targetBoardIdx >= state.boards.length) return false;
-    state.currentBoard = targetBoardIdx;
-    const nb = currentBoard();
-    const p = nb.stats[0];
-    if (p) {
-      const oldTi = tileIdx(p.x, p.y);
-      nb.elems[oldTi] = p.underElem;
-      nb.colors[oldTi] = p.underColor;
-      const nx = Math.max(1, Math.min(ZZT_BOARD_W, entryX || nb.enterX));
-      const ny = Math.max(1, Math.min(ZZT_BOARD_H, entryY || nb.enterY));
-      const newTi = tileIdx(nx, ny);
-      p.underElem = isWalkable(nb.elems[newTi]) ? nb.elems[newTi] : ZZT_ELEM.EMPTY;
-      p.underColor = nb.colors[newTi];
-      nb.elems[newTi] = ZZT_ELEM.PLAYER;
-      nb.colors[newTi] = 0x1f;
-      p.x = nx;
-      p.y = ny;
-    }
-    state.statusMessage = nb.message || nb.name;
-    state.frameDirty = true;
-    return true;
-  }
-
-  function movePlayer(dx, dy, budget) {
-    const b = currentBoard();
-    const p = b.stats[0];
-    if (!p) return { ok: true };
-    const nx = p.x + dx;
-    const ny = p.y + dy;
-
-    if (nx < 1) {
-      if (b.exits[2] > 0 && b.exits[2] < state.boards.length) {
-        transitionBoard(b.exits[2], ZZT_BOARD_W, p.y);
-      }
-      return { ok: true };
-    }
-    if (nx > ZZT_BOARD_W) {
-      if (b.exits[3] > 0 && b.exits[3] < state.boards.length) {
-        transitionBoard(b.exits[3], 1, p.y);
-      }
-      return { ok: true };
-    }
-    if (ny < 1) {
-      if (b.exits[0] > 0 && b.exits[0] < state.boards.length) {
-        transitionBoard(b.exits[0], p.x, ZZT_BOARD_H);
-      }
-      return { ok: true };
-    }
-    if (ny > ZZT_BOARD_H) {
-      if (b.exits[1] > 0 && b.exits[1] < state.boards.length) {
-        transitionBoard(b.exits[1], p.x, 1);
-      }
-      return { ok: true };
+    if (rc !== 0) {
+      const code = decodeCoreError(rc);
+      lastErrorCode = code;
+      return { ok: false, code, reason: `ZZT core rejected world (${code})` };
     }
 
-    const ti = tileIdx(nx, ny);
-    const elem = b.elems[ti];
-    const color = b.colors[ti];
-
-    if (isWalkable(elem)) {
-      moveStatTo(b, 0, nx, ny);
-      return { ok: true };
-    }
-    if (elem === ZZT_ELEM.GEM) {
-      b.elems[ti] = ZZT_ELEM.EMPTY;
-      state.gems = clampStatValue(state.gems + 1);
-      state.health = clampStatValue(state.health + 1);
-      state.score = clampStatValue(state.score + 10);
-      moveStatTo(b, 0, nx, ny);
-      return { ok: true };
-    }
-    if (elem === ZZT_ELEM.AMMO) {
-      b.elems[ti] = ZZT_ELEM.EMPTY;
-      state.ammo = clampStatValue(state.ammo + 5);
-      moveStatTo(b, 0, nx, ny);
-      return { ok: true };
-    }
-    if (elem === ZZT_ELEM.TORCH) {
-      b.elems[ti] = ZZT_ELEM.EMPTY;
-      state.torches = clampStatValue(state.torches + 1);
-      moveStatTo(b, 0, nx, ny);
-      return { ok: true };
-    }
-    if (elem === ZZT_ELEM.KEY) {
-      const kIdx = (color & 0x0f) - 9;
-      if (kIdx >= 0 && kIdx < 7) {
-        state.keys[kIdx] = true;
-        b.elems[ti] = ZZT_ELEM.EMPTY;
-        state.statusMessage = "Collected key!";
-        moveStatTo(b, 0, nx, ny);
-      }
-      return { ok: true };
-    }
-    if (elem === ZZT_ELEM.DOOR) {
-      const kIdx = ((color >> 4) & 0x07) - 1;
-      if (kIdx >= 0 && kIdx < 7 && state.keys[kIdx]) {
-        state.keys[kIdx] = false;
-        b.elems[ti] = ZZT_ELEM.EMPTY;
-        state.statusMessage = "Door unlocked!";
-        moveStatTo(b, 0, nx, ny);
-      } else {
-        state.statusMessage = "Door is locked.";
-      }
-      return { ok: true };
-    }
-    if (elem === ZZT_ELEM.PASSAGE) {
-      const si = getStatAt(b, nx, ny);
-      if (si >= 0) {
-        const destBoard = b.stats[si].p3;
-        if (destBoard > 0 && destBoard < state.boards.length) {
-          transitionBoard(destBoard, state.boards[destBoard].enterX, state.boards[destBoard].enterY);
-        }
-      }
-      return { ok: true };
-    }
-    if (elem === ZZT_ELEM.OBJECT) {
-      const si = getStatAt(b, nx, ny);
-      if (si >= 1) {
-        const s = b.stats[si];
-        const lines = getCodeLines(b, s);
-        const touchLine = findLabelLine(lines, "touch");
-        if (touchLine >= 0) {
-          s.currentInstruction = touchLine;
-          s.ended = false;
-        }
-        return runStatOop(b, si, budget, 0);
-      }
-    }
-    return { ok: true };
-  }
-
-  function stepTick() {
-    if (!loaded || !state) {
-      return { ok: false, code: "not_loaded" };
-    }
-    if (paused) {
-      return { ok: true, paused: true, ran: false, frameCount: state.frameCount };
-    }
-    if (state.halted) {
-      return { ok: state.errorCode === null, halted: true, ran: false, code: state.errorCode, frameCount: state.frameCount };
-    }
-    state.tick += 1;
-    const budget = { used: 0, limit: maxFuel };
-    const b = currentBoard();
-
-    if (state.pendingDir) {
-      const [dx, dy] = state.pendingDir;
-      state.pendingDir = null;
-      const moveRes = movePlayer(dx, dy, budget);
-      if (!moveRes.ok) {
-        state.halted = true;
-        state.errorCode = moveRes.code;
-        lastErrorCode = moveRes.code;
-        state.fuelUsed = budget.used;
-        return { ok: false, code: moveRes.code, fuelUsed: budget.used, frameCount: state.frameCount };
-      }
-    }
-
-    for (let i = 1; i < b.stats.length; i++) {
-      const s = b.stats[i];
-      if (s.ended || s.cycle <= 0) continue;
-      if (state.tick % s.cycle !== 0) continue;
-      if (s.walkX !== 0 || s.walkY !== 0) {
-        const nx = s.x + s.walkX;
-        const ny = s.y + s.walkY;
-        if (nx >= 1 && nx <= ZZT_BOARD_W && ny >= 1 && ny <= ZZT_BOARD_H && isWalkable(b.elems[tileIdx(nx, ny)])) {
-          moveStatTo(b, i, nx, ny);
-        }
-      }
-      const res = runStatOop(b, i, budget, 0);
-      if (!res.ok) {
-        state.halted = true;
-        state.errorCode = res.code;
-        lastErrorCode = res.code;
-        state.fuelUsed = budget.used;
-        return { ok: false, code: res.code, fuelUsed: budget.used, frameCount: state.frameCount };
-      }
-    }
-
-    state.fuelUsed = budget.used;
-    state.frameCount += 1;
-    return { ok: true, ran: true, frameCount: state.frameCount, fuelUsed: budget.used, frameDirty: state.frameDirty };
-  }
-
-  function buildScreenCells() {
-    const b = currentBoard();
-    const chars = new Uint8Array(ZZT_SCREEN_COLS * ZZT_SCREEN_ROWS);
-    const colors = new Uint8Array(ZZT_SCREEN_COLS * ZZT_SCREEN_ROWS);
-    chars.fill(0x20);
-    colors.fill(0x1f);
-
-    // 60x25 board viewport.
-    for (let y = 0; y < ZZT_BOARD_H; y++) {
-      for (let x = 0; x < ZZT_BOARD_W; x++) {
-        const ti = y * ZZT_BOARD_W + x;
-        const elem = b.elems[ti];
-        const col = b.colors[ti];
-        let ch = ELEM_ASCII[elem] || " ";
-        if (elem === ZZT_ELEM.OBJECT) {
-          const si = getStatAt(b, x + 1, y + 1);
-          if (si >= 0 && b.stats[si].p1 >= 0x20 && b.stats[si].p1 <= 0x7e) {
-            ch = String.fromCharCode(b.stats[si].p1);
-          }
-        }
-        const ci = y * ZZT_SCREEN_COLS + x;
-        chars[ci] = ch.charCodeAt(0);
-        colors[ci] = elem === ZZT_ELEM.EMPTY ? 0x00 : col;
-      }
-    }
-
-    // 20-col classic sidebar HUD.
-    const writeHud = (row, text, attr = 0x1f) => {
-      const clipped = text.slice(0, 20);
-      for (let i = 0; i < clipped.length; i++) {
-        const ci = row * ZZT_SCREEN_COLS + ZZT_BOARD_W + i;
-        chars[ci] = clipped.charCodeAt(i);
-        colors[ci] = attr;
-      }
+    const ex = targetCore.exports;
+    const worldName = readCoreString(ex.zzt_get_world_name_ptr() >>> 0, ex.zzt_get_world_name_len() >>> 0);
+    const boardCount = ex.zzt_get_board_count() >>> 0;
+    return {
+      ok: true,
+      sha256: romDigest,
+      sizeBytes: clonedRom.length,
+      worldName,
+      boardCount,
     };
-    writeHud(0, " - - - - - - - - - ", 0x1e);
-    writeHud(1, `   ZZT-OOP CLASSIC  `, 0x1f);
-    writeHud(2, " - - - - - - - - - ", 0x1e);
-    writeHud(4, ` World: ${(state.worldName || "Untitled").slice(0, 11)}`, 0x1b);
-    writeHud(5, ` Board: ${(b.name || "").slice(0, 11)}`, 0x1f);
-    writeHud(7, ` Health: ${state.health}`, 0x1e);
-    writeHud(8, `   Ammo: ${state.ammo}`, 0x1b);
-    writeHud(9, `Torches: ${state.torches}`, 0x16);
-    writeHud(10, `   Gems: ${state.gems}`, 0x1b);
-    writeHud(11, `  Score: ${state.score}`, 0x1f);
-    writeHud(12, `   Keys: ${state.keys.map((k, i) => (k ? String(i + 1) : ".")).join("")}`, 0x1e);
-    writeHud(14, " Arrows: Move", 0x17);
-    writeHud(15, ` Turn: ${state.tick}`, 0x17);
-    if (state.statusMessage) {
-      writeHud(20, state.statusMessage.slice(0, 20), 0x1e);
-    }
-    return { chars, colors };
   }
 
-  function renderRgba() {
-    const { chars, colors } = buildScreenCells();
-    rgbaOut.fill(0);
-    for (let row = 0; row < ZZT_SCREEN_ROWS; row++) {
-      for (let col = 0; col < ZZT_SCREEN_COLS; col++) {
-        const ci = row * ZZT_SCREEN_COLS + col;
-        const ch = chars[ci];
-        const attr = colors[ci];
-        const fg = CGA_PALETTE[attr & 0x0f];
-        const bg = CGA_PALETTE[(attr >> 4) & 0x07];
-        const glyph = FONT_5X7[ch] || FONT_5X7[0x20];
-        const baseX = col * ZZT_CELL_W;
-        const baseY = row * ZZT_CELL_H;
-
-        for (let gy = 0; gy < ZZT_CELL_H; gy++) {
-          const srcY = gy >= 2 && gy < 16 ? (gy - 2) >> 1 : -1;
-          const rowBits = srcY >= 0 ? glyph[srcY] : 0;
-          const py = baseY + gy;
-          for (let gx = 0; gx < ZZT_CELL_W; gx++) {
-            const on = gx >= 1 && gx <= 5 && ((rowBits >> (5 - gx)) & 1) === 1;
-            const rgb = on ? fg : bg;
-            const oi = (py * ZZT_WIDTH + (baseX + gx)) * 4;
-            rgbaOut[oi] = rgb[0];
-            rgbaOut[oi + 1] = rgb[1];
-            rgbaOut[oi + 2] = rgb[2];
-            rgbaOut[oi + 3] = 255;
-          }
-        }
-      }
+  function initFromBytes(rawBytes, coreWasmOverride) {
+    const bytes = toBytes(rawBytes);
+    if (!bytes) {
+      return { ok: false, code: "invalid_input", reason: "ZZT world must be Uint8Array or ArrayBuffer" };
     }
-  }
+    if (bytes.length > descriptor.limits.maxRomBytes) {
+      return {
+        ok: false,
+        code: "world_too_large",
+        reason: `ZZT world ${bytes.length} exceeds ${descriptor.limits.maxRomBytes}`,
+      };
+    }
 
-  function initFromBytes(clonedBytes) {
-    const parsed = parseZztWorld(clonedBytes, { maxRomBytes: descriptor.limits.maxRomBytes });
-    if (!parsed.ok) return parsed;
-    state = createInitialState(parsed);
-    pinnedBytes = clonedBytes;
-    loadedSha256 = parsed.digest;
+    const coreSource = coreWasmOverride !== undefined ? coreWasmOverride : pinnedCoreBytes;
+    if (!coreSource) {
+      lastErrorCode = "missing_core_wasm";
+      return {
+        ok: false,
+        code: "missing_core_wasm",
+        reason: "ZZT WASM core bytes (coreWasmBytes) must be supplied to createZztAdapter or load()",
+      };
+    }
+    const coreBytes = toBytes(coreSource);
+    if (!coreBytes) {
+      lastErrorCode = "invalid_input";
+      return { ok: false, code: "invalid_input", reason: "coreWasmBytes must be Uint8Array or ArrayBuffer" };
+    }
+    const nextCore = instantiateZztCore(coreBytes, ZZT_CORE_MAX_MEMORY_BYTES);
+    if (!nextCore.ok) {
+      lastErrorCode = nextCore.code;
+      return nextCore;
+    }
+
+    const clonedRom = new NativeUint8Array(bytes);
+    const romDigest = sha256Hex(clonedRom);
+    const loadRes = loadIntoExistingCore(nextCore, clonedRom, romDigest);
+    if (!loadRes.ok) {
+      return loadRes;
+    }
+
+    core = nextCore;
+    pinnedCoreBytes = new NativeUint8Array(coreBytes);
+    pinnedRomBytes = clonedRom;
+    loadedSha256 = romDigest;
     loaded = true;
     paused = false;
     lastErrorCode = null;
+    return loadRes;
+  }
+
+  function stepTick() {
+    if (!loaded || !core) {
+      return { ok: false, code: "not_loaded" };
+    }
+    const ex = core.exports;
+    if (paused) {
+      return { ok: true, paused: true, ran: false, frameCount: ex.zzt_get_frame_count() >>> 0 };
+    }
+    if (ex.zzt_get_halted() !== 0) {
+      const errId = ex.zzt_get_last_error() >>> 0;
+      const errCode = errId !== 0 ? decodeCoreError(errId) : null;
+      return {
+        ok: errCode === null,
+        halted: true,
+        ran: false,
+        code: errCode,
+        frameCount: ex.zzt_get_frame_count() >>> 0,
+      };
+    }
+
+    let rc;
+    try {
+      rc = ex.zzt_run_frame(maxFuel);
+    } catch (err) {
+      lastErrorCode = "wasm_trap";
+      return {
+        ok: false,
+        code: "wasm_trap",
+        reason: `zzt_run_frame trapped: ${safeErrorMessage(err)}`,
+        fuelUsed: ex.zzt_get_fuel_used() >>> 0,
+        frameCount: ex.zzt_get_frame_count() >>> 0,
+      };
+    }
+
+    const fuelUsed = ex.zzt_get_fuel_used() >>> 0;
+    const frameCount = ex.zzt_get_frame_count() >>> 0;
+    if (rc !== 0) {
+      const code = decodeCoreError(rc);
+      lastErrorCode = code;
+      return { ok: false, code, fuelUsed, frameCount };
+    }
+
     return {
       ok: true,
-      sha256: parsed.digest,
-      sizeBytes: parsed.sizeBytes,
-      worldName: parsed.worldName,
-      boardCount: parsed.boards.length,
+      ran: true,
+      frameCount,
+      fuelUsed,
+      frameDirty: ex.zzt_get_frame_dirty() !== 0,
     };
   }
 
@@ -1434,12 +1107,7 @@ export function createZztAdapter(systemDescriptor = ZZT_SYSTEM_DESCRIPTOR) {
     },
     load(rawBytes, rawMeta) {
       const meta = rawMeta !== null && typeof rawMeta === "object" ? rawMeta : {};
-      const bytes = toBytes(rawBytes);
-      if (!bytes) {
-        return { ok: false, code: "invalid_input", reason: "ZZT world must be Uint8Array or ArrayBuffer" };
-      }
-      const cloned = new Uint8Array(bytes);
-      const res = initFromBytes(cloned);
+      const res = initFromBytes(rawBytes, meta.coreWasmBytes);
       if (!res.ok) return res;
       loadedCartId =
         typeof meta.cartId === "string" && meta.cartId.trim()
@@ -1450,78 +1118,101 @@ export function createZztAdapter(systemDescriptor = ZZT_SYSTEM_DESCRIPTOR) {
     runFrame: stepTick,
     step: stepTick,
     tickTimer() {
-      if (!loaded || !state || paused || state.halted) {
+      if (!loaded || !core || paused || core.exports.zzt_get_halted() !== 0) {
         return { ok: true, ticked: false, paused };
       }
-      return { ok: true, ticked: true, frameCount: state.frameCount };
+      return { ok: true, ticked: true, frameCount: core.exports.zzt_get_frame_count() >>> 0 };
     },
     setInput(rawInput) {
       const input = rawInput !== null && typeof rawInput === "object" ? rawInput : {};
-      if (!loaded || !state) return;
-      if (input.dir === "up" || input.dir === "north") state.pendingDir = [0, -1];
-      else if (input.dir === "down" || input.dir === "south") state.pendingDir = [0, 1];
-      else if (input.dir === "left" || input.dir === "west") state.pendingDir = [-1, 0];
-      else if (input.dir === "right" || input.dir === "east") state.pendingDir = [1, 0];
+      if (!loaded || !core) return;
+      const ex = core.exports;
+      if (input.dir === "up" || input.dir === "north") ex.zzt_set_input(1);
+      else if (input.dir === "down" || input.dir === "south") ex.zzt_set_input(2);
+      else if (input.dir === "left" || input.dir === "west") ex.zzt_set_input(3);
+      else if (input.dir === "right" || input.dir === "east") ex.zzt_set_input(4);
     },
     keyDown(key) {
-      if (!loaded || !state) return false;
-      if (key === "ArrowUp" || key === "w" || key === "W") { state.pendingDir = [0, -1]; return true; }
-      if (key === "ArrowDown" || key === "s" || key === "S") { state.pendingDir = [0, 1]; return true; }
-      if (key === "ArrowLeft" || key === "a" || key === "A") { state.pendingDir = [-1, 0]; return true; }
-      if (key === "ArrowRight" || key === "d" || key === "D") { state.pendingDir = [1, 0]; return true; }
+      if (!loaded || !core) return false;
+      const ex = core.exports;
+      if (key === "ArrowUp" || key === "w" || key === "W") { ex.zzt_set_input(1); return true; }
+      if (key === "ArrowDown" || key === "s" || key === "S") { ex.zzt_set_input(2); return true; }
+      if (key === "ArrowLeft" || key === "a" || key === "A") { ex.zzt_set_input(3); return true; }
+      if (key === "ArrowRight" || key === "d" || key === "D") { ex.zzt_set_input(4); return true; }
       return false;
     },
     keyUp() {
       return false;
     },
     sendText(text) {
-      if (!loaded || !state || typeof text !== "string") return { ok: false, reason: "no world loaded" };
+      if (!loaded || !core || typeof text !== "string") return { ok: false, reason: "no world loaded" };
       const clean = text.trim().toLowerCase();
-      if (clean === "n" || clean === "north" || clean === "up") { state.pendingDir = [0, -1]; return { ok: true }; }
-      if (clean === "s" || clean === "south" || clean === "down") { state.pendingDir = [0, 1]; return { ok: true }; }
-      if (clean === "w" || clean === "west" || clean === "left") { state.pendingDir = [-1, 0]; return { ok: true }; }
-      if (clean === "e" || clean === "east" || clean === "right") { state.pendingDir = [1, 0]; return { ok: true }; }
+      const ex = core.exports;
+      if (clean === "n" || clean === "north" || clean === "up") { ex.zzt_set_input(1); return { ok: true }; }
+      if (clean === "s" || clean === "south" || clean === "down") { ex.zzt_set_input(2); return { ok: true }; }
+      if (clean === "w" || clean === "west" || clean === "left") { ex.zzt_set_input(3); return { ok: true }; }
+      if (clean === "e" || clean === "east" || clean === "right") { ex.zzt_set_input(4); return { ok: true }; }
       return { ok: false, reason: "unrecognized direction text" };
     },
     getFrame() {
-      if (!loaded || !state) {
-        return { width: ZZT_WIDTH, height: ZZT_HEIGHT, rgba: new Uint8Array(ZZT_WIDTH * ZZT_HEIGHT * 4), dirty: false };
+      if (!loaded || !core) {
+        return { width: ZZT_WIDTH, height: ZZT_HEIGHT, rgba: new NativeUint8Array(ZZT_FB_BYTES), dirty: false };
       }
-      renderRgba();
-      return { width: ZZT_WIDTH, height: ZZT_HEIGHT, rgba: rgbaOut.slice(), dirty: state.frameDirty };
+      syncFramebufferFromCore();
+      return {
+        width: ZZT_WIDTH,
+        height: ZZT_HEIGHT,
+        rgba: rgbaOut.slice(),
+        dirty: core.exports.zzt_get_frame_dirty() !== 0,
+      };
     },
     getTextScreen() {
-      if (!loaded || !state) {
-        return { width: ZZT_SCREEN_COLS, height: ZZT_SCREEN_ROWS, lines: Array(ZZT_SCREEN_ROWS).fill(" ".repeat(ZZT_SCREEN_COLS)), boardName: "", dialog: [] };
+      if (!loaded || !core) {
+        return {
+          width: ZZT_SCREEN_COLS,
+          height: ZZT_SCREEN_ROWS,
+          lines: Array(ZZT_SCREEN_ROWS).fill(" ".repeat(ZZT_SCREEN_COLS)),
+          boardName: "",
+          dialog: [],
+        };
       }
-      const { chars } = buildScreenCells();
-      const lines = [];
+      const ex = core.exports;
+      ex.zzt_build_screen();
+      const charsPtr = ex.zzt_get_screen_chars_ptr() >>> 0;
+      const charsView = sliceWasmBytes(core, charsPtr, ZZT_SCREEN_COLS * ZZT_SCREEN_ROWS);
+      const lines = new Array(ZZT_SCREEN_ROWS);
       for (let r = 0; r < ZZT_SCREEN_ROWS; r++) {
         let s = "";
+        const base = r * ZZT_SCREEN_COLS;
         for (let c = 0; c < ZZT_SCREEN_COLS; c++) {
-          const code = chars[r * ZZT_SCREEN_COLS + c];
+          const code = charsView ? charsView[base + c] : 0x20;
           s += code >= 0x20 && code <= 0x7e ? String.fromCharCode(code) : " ";
         }
-        lines.push(s);
+        lines[r] = s;
       }
       return {
         width: ZZT_SCREEN_COLS,
         height: ZZT_SCREEN_ROWS,
         lines,
-        boardName: currentBoard().name,
-        dialog: [...state.dialog],
+        boardName: readCoreString(ex.zzt_get_board_name_ptr() >>> 0, ex.zzt_get_board_name_len() >>> 0),
+        dialog: readDialogLines(),
       };
     },
     pause() { paused = true; },
     resume() { paused = false; },
     resetSameRom() {
-      if (!pinnedBytes) return { ok: false, code: "not_loaded", reason: "no ZZT world pinned to reset" };
-      const res = initFromBytes(new Uint8Array(pinnedBytes));
-      return res.ok ? { ...res, cartId: loadedCartId } : res;
+      if (!pinnedRomBytes || !core || !loadedSha256) {
+        return { ok: false, code: "not_loaded", reason: "no ZZT world pinned to reset" };
+      }
+      const res = loadIntoExistingCore(core, pinnedRomBytes, loadedSha256);
+      if (!res.ok) return res;
+      paused = false;
+      lastErrorCode = null;
+      return { ...res, cartId: loadedCartId };
     },
     eject() {
-      state = null;
-      pinnedBytes = null;
+      core = null;
+      pinnedRomBytes = null;
       loadedSha256 = null;
       loadedCartId = null;
       rgbaOut.fill(0);
@@ -1530,24 +1221,24 @@ export function createZztAdapter(systemDescriptor = ZZT_SYSTEM_DESCRIPTOR) {
       lastErrorCode = null;
     },
     snapshot() {
-      if (!loaded || !state || !loadedSha256) {
+      if (!loaded || !core || !loadedSha256) {
         return { ok: false, code: "not_loaded", reason: "no active ZZT world to snapshot" };
       }
-      // Encode board state compactly via JSON string (1 clone node) so worlds stay well under MAX_CLONE_NODES.
-      const boardPack = state.boards.map((b) => ({
-        name: b.name,
-        elemsB64: bytesToBase64(b.elems),
-        colorsB64: bytesToBase64(b.colors),
-        maxShots: b.maxShots,
-        isDark: b.isDark,
-        exits: b.exits,
-        restartWhenZapped: b.restartWhenZapped,
-        message: b.message,
-        enterX: b.enterX,
-        enterY: b.enterY,
-        timeLimit: b.timeLimit,
-        stats: b.stats,
-      }));
+      const ex = core.exports;
+      let stateLen;
+      try {
+        stateLen = ex.zzt_save_state() >>> 0;
+      } catch (err) {
+        lastErrorCode = "wasm_trap";
+        return { ok: false, code: "wasm_trap", reason: `zzt_save_state trapped: ${safeErrorMessage(err)}` };
+      }
+      const statePtr = ex.zzt_get_state_ptr() >>> 0;
+      const stateView = sliceWasmBytes(core, statePtr, stateLen);
+      if (!stateView || stateLen === 0) {
+        return { ok: false, code: "abi_bounds_error", reason: "failed to read saved state buffer" };
+      }
+      const stateCopy = new NativeUint8Array(stateView);
+      const stateSha256 = sha256Hex(stateCopy);
       const envelope = createSaveEnvelope({
         systemId: descriptor.systemId,
         profileId: descriptor.profileId,
@@ -1555,36 +1246,25 @@ export function createZztAdapter(systemDescriptor = ZZT_SYSTEM_DESCRIPTOR) {
         sha256: loadedSha256,
         stateVersion: 1,
         payload: {
-          boardsJson: JSON.stringify(boardPack),
-          worldName: state.worldName,
-          currentBoard: state.currentBoard,
-          ammo: state.ammo,
-          gems: state.gems,
-          keys: state.keys,
-          health: state.health,
-          torches: state.torches,
-          torchCycles: state.torchCycles,
-          energizerCycles: state.energizerCycles,
-          score: state.score,
-          flags: state.flags,
-          dialog: state.dialog,
-          statusMessage: state.statusMessage,
-          rng: state.rng,
-          tick: state.tick,
-          frameCount: state.frameCount,
-          fuelUsed: state.fuelUsed,
-          halted: state.halted,
-          errorCode: state.errorCode,
+          stateBase64: encodeBase64(stateCopy),
+          stateSha256,
           paused,
         },
       });
       return { ok: true, envelope };
     },
     restore(envelope) {
-      if (!loaded || !state || !loadedSha256) {
+      if (!loaded || !core || !loadedSha256) {
         return { ok: false, code: "not_loaded", reason: "load matching ZZT world before restoring" };
       }
-      const check = validateSaveEnvelope(envelope, {
+      const snap = snapshotPlainValueOnce(envelope, 0, new Set(), { nodes: 0 });
+      if (!snap.ok) {
+        lastErrorCode = snap.code;
+        return snap;
+      }
+      const cleanEnv = snap.value;
+
+      const check = validateSaveEnvelope(cleanEnv, {
         systemId: descriptor.systemId,
         profileId: descriptor.profileId,
         sha256: loadedSha256,
@@ -1593,161 +1273,92 @@ export function createZztAdapter(systemDescriptor = ZZT_SYSTEM_DESCRIPTOR) {
         lastErrorCode = check.code;
         return check;
       }
-      const env = check.value;
+      const env = check.value || cleanEnv;
       if (env.stateVersion !== 1) {
         lastErrorCode = "unsupported_state_version";
         return { ok: false, code: "unsupported_state_version", reason: `unsupported ZZT save version ${env.stateVersion}` };
       }
-      const p = env.payload;
-      let validDialog = true;
-      if (p && p.dialog !== undefined) {
-        if (!Array.isArray(p.dialog)) {
-          validDialog = false;
-        } else {
-          for (let i = 0; i < p.dialog.length; i++) {
-            if (typeof p.dialog[i] !== "string") {
-              validDialog = false;
-              break;
-            }
-          }
-        }
-      }
-      if (
-        !p ||
-        typeof p.boardsJson !== "string" ||
-        p.boardsJson.length > MAX_BOARDS_JSON_LEN ||
-        !Number.isInteger(p.currentBoard) ||
-        p.currentBoard < 0 ||
-        !Number.isInteger(p.frameCount) ||
-        p.frameCount < 0 ||
-        typeof p.halted !== "boolean" ||
-        typeof p.paused !== "boolean" ||
-        !(p.errorCode === null || p.errorCode === undefined || (typeof p.errorCode === "string" && p.errorCode.length <= MAX_ERROR_CODE_LEN)) ||
-        !validDialog
-      ) {
+
+      const payload = env.payload;
+      if (!payload || typeof payload !== "object" || typeof payload.paused !== "boolean") {
         lastErrorCode = "invalid_payload";
         return { ok: false, code: "invalid_payload", reason: "ZZT save payload invalid" };
       }
-      let nextBoards;
+      if (typeof payload.stateBase64 !== "string" || !isCanonicalBase64(payload.stateBase64)) {
+        lastErrorCode = "invalid_payload";
+        return { ok: false, code: "invalid_payload", reason: "stateBase64 is not canonical RFC 4648 base64" };
+      }
+      const ex = core.exports;
+      const stateCap = ex.zzt_get_state_len() >>> 0;
+      const maxBase64Len = Math.ceil(stateCap / 3) * 4;
+      if (payload.stateBase64.length > maxBase64Len) {
+        lastErrorCode = "invalid_payload";
+        return { ok: false, code: "invalid_payload", reason: "stateBase64 exceeds state capacity" };
+      }
+      const decoded = decodeBase64(payload.stateBase64);
+      if (!decoded || decoded.length === 0 || decoded.length > stateCap) {
+        lastErrorCode = "invalid_payload";
+        return { ok: false, code: "invalid_payload", reason: "decoded state length invalid" };
+      }
+      if (typeof payload.stateSha256 === "string" && sha256Hex(decoded) !== payload.stateSha256) {
+        lastErrorCode = "state_checksum_mismatch";
+        return { ok: false, code: "state_checksum_mismatch", reason: "state payload SHA-256 mismatch" };
+      }
+
+      // Backup current state for atomic rollback on failure.
+      const statePtr = ex.zzt_get_state_ptr() >>> 0;
+      const backupLen = ex.zzt_save_state() >>> 0;
+      const backupView = sliceWasmBytes(core, statePtr, backupLen);
+      if (!backupView || backupLen === 0) {
+        return { ok: false, code: "abi_bounds_error", reason: "failed to backup current state" };
+      }
+      const backupBytes = new NativeUint8Array(backupView);
+      const prevPaused = paused;
+
+      const targetView = sliceWasmBytes(core, statePtr, decoded.length);
+      if (!targetView) {
+        return { ok: false, code: "abi_bounds_error", reason: "state buffer out of bounds" };
+      }
+      targetView.set(decoded);
+      let rc;
       try {
-        const rawBoards = JSON.parse(p.boardsJson);
-        if (hasDangerousKeysRecursive(rawBoards)) {
-          throw new Error("forbidden key in board pack");
+        rc = ex.zzt_load_state(decoded.length);
+      } catch (err) {
+        const rbView = sliceWasmBytes(core, statePtr, backupBytes.length);
+        if (rbView) {
+          rbView.set(backupBytes);
+          ex.zzt_load_state(backupBytes.length);
         }
-        if (!Array.isArray(rawBoards) || rawBoards.length === 0 || rawBoards.length > ZZT_MAX_BOARDS) {
-          throw new Error("bad board array");
+        paused = prevPaused;
+        lastErrorCode = "wasm_trap";
+        return { ok: false, code: "wasm_trap", reason: `zzt_load_state trapped: ${safeErrorMessage(err)}` };
+      }
+      if (rc !== 0) {
+        const rbView = sliceWasmBytes(core, statePtr, backupBytes.length);
+        if (rbView) {
+          rbView.set(backupBytes);
+          ex.zzt_load_state(backupBytes.length);
         }
-        nextBoards = rawBoards.map((b) => {
-          if (!b || typeof b !== "object" || Array.isArray(b)) {
-            throw new Error("bad board entry");
-          }
-          const elems = base64ToBytes(b.elemsB64, MAX_BOARD_B64_LEN);
-          const colors = base64ToBytes(b.colorsB64, MAX_BOARD_B64_LEN);
-          if (elems.length !== ZZT_TILES_PER_BOARD || colors.length !== ZZT_TILES_PER_BOARD) {
-            throw new Error("bad board tile size");
-          }
-          if (!Array.isArray(b.exits) || b.exits.length !== 4 || !b.exits.every((v) => Number.isInteger(v) && v >= 0 && v <= 255)) {
-            throw new Error("bad board exits");
-          }
-          if (!Number.isInteger(b.enterX) || b.enterX < 1 || b.enterX > ZZT_BOARD_W || !Number.isInteger(b.enterY) || b.enterY < 1 || b.enterY > ZZT_BOARD_H) {
-            throw new Error("bad board entry coordinates");
-          }
-          if (!Array.isArray(b.stats) || b.stats.length > ZZT_MAX_STATS) {
-            throw new Error("bad board stats array");
-          }
-          const stats = b.stats.map((s) => {
-            if (!s || typeof s !== "object" || Array.isArray(s)) {
-              throw new Error("bad stat entry");
-            }
-            if (typeof s.code !== "string" || s.code.length > ZZT_MAX_CODE_BYTES) {
-              throw new Error("bad stat code");
-            }
-            if (!Number.isInteger(s.x) || s.x < 1 || s.x > ZZT_BOARD_W || !Number.isInteger(s.y) || s.y < 1 || s.y > ZZT_BOARD_H) {
-              throw new Error("bad stat coordinates");
-            }
-            if (!Number.isInteger(s.cycle) || s.cycle < -32768 || s.cycle > 32767) {
-              throw new Error("bad stat cycle");
-            }
-            return {
-              x: s.x,
-              y: s.y,
-              stepX: Number.isFinite(Number(s.stepX)) ? Math.trunc(Number(s.stepX)) : 0,
-              stepY: Number.isFinite(Number(s.stepY)) ? Math.trunc(Number(s.stepY)) : 0,
-              cycle: s.cycle,
-              p1: Number.isFinite(Number(s.p1)) ? Number(s.p1) & 0xff : 0,
-              p2: Number.isFinite(Number(s.p2)) ? Number(s.p2) & 0xff : 0,
-              p3: Number.isFinite(Number(s.p3)) ? Number(s.p3) & 0xff : 0,
-              follower: Number.isFinite(Number(s.follower)) ? Math.trunc(Number(s.follower)) : -1,
-              leader: Number.isFinite(Number(s.leader)) ? Math.trunc(Number(s.leader)) : -1,
-              underElem: Number.isFinite(Number(s.underElem)) ? Number(s.underElem) & 0xff : 0,
-              underColor: Number.isFinite(Number(s.underColor)) ? Number(s.underColor) & 0xff : 0,
-              currentInstruction: Number.isFinite(Number(s.currentInstruction)) ? Math.trunc(Number(s.currentInstruction)) : 0,
-              code: s.code,
-              bindIndex: Number.isFinite(Number(s.bindIndex)) ? Math.trunc(Number(s.bindIndex)) : -1,
-              locked: Boolean(s.locked),
-              ended: Boolean(s.ended),
-              name: typeof s.name === "string" ? sanitizeControlChars(s.name, 64).toLowerCase() : "",
-              walkX: Number.isFinite(Number(s.walkX)) ? Math.trunc(Number(s.walkX)) : 0,
-              walkY: Number.isFinite(Number(s.walkY)) ? Math.trunc(Number(s.walkY)) : 0,
-            };
-          });
-          return {
-            name: sanitizeControlChars(b.name || "", 50),
-            elems,
-            colors,
-            maxShots: Number.isFinite(Number(b.maxShots)) ? Math.trunc(Number(b.maxShots)) : 0,
-            isDark: Boolean(b.isDark),
-            exits: [...b.exits],
-            restartWhenZapped: Boolean(b.restartWhenZapped),
-            message: sanitizeControlChars(b.message || "", 58),
-            enterX: b.enterX,
-            enterY: b.enterY,
-            timeLimit: Number.isFinite(Number(b.timeLimit)) ? Math.trunc(Number(b.timeLimit)) : 0,
-            stats,
-          };
-        });
-      } catch {
-        lastErrorCode = "invalid_payload";
-        return { ok: false, code: "invalid_payload", reason: "corrupt board pack in ZZT save payload" };
+        paused = prevPaused;
+        const errCode = decodeCoreError(rc);
+        lastErrorCode = errCode;
+        return { ok: false, code: errCode, reason: `ZZT core rejected saved state (${errCode})` };
       }
-      if (p.currentBoard >= nextBoards.length) {
-        lastErrorCode = "invalid_payload";
-        return { ok: false, code: "invalid_payload", reason: "currentBoard out of bounds" };
-      }
-      // Atomic commit.
-      state.boards = nextBoards;
-      state.worldName = sanitizeControlChars(p.worldName || "", 20);
-      state.currentBoard = p.currentBoard;
-      state.ammo = clampStatValue(Number(p.ammo) || 0);
-      state.gems = clampStatValue(Number(p.gems) || 0);
-      state.keys = Array.isArray(p.keys) ? p.keys.slice(0, 7).map(Boolean) : Array(7).fill(false);
-      state.health = clampStatValue(Number(p.health) || 0);
-      state.torches = clampStatValue(Number(p.torches) || 0);
-      state.torchCycles = Number.isFinite(Number(p.torchCycles)) ? Math.max(0, Math.trunc(Number(p.torchCycles))) : 0;
-      state.energizerCycles = Number.isFinite(Number(p.energizerCycles)) ? Math.max(0, Math.trunc(Number(p.energizerCycles))) : 0;
-      state.score = clampStatValue(Number(p.score) || 0);
-      state.flags = Array.isArray(p.flags) ? p.flags.slice(0, ZZT_MAX_FLAGS).map((f) => sanitizeControlChars(f, 20).toLowerCase()) : [];
-      state.dialog = Array.isArray(p.dialog) ? p.dialog.slice(0, 12).map((line) => sanitizeControlChars(line, 56)) : [];
-      state.statusMessage = sanitizeControlChars(p.statusMessage || "", 58);
-      state.rng = (Number(p.rng) >>> 0) || 1;
-      state.tick = Number.isFinite(Number(p.tick)) ? Math.max(0, Math.trunc(Number(p.tick))) : 0;
-      state.frameCount = p.frameCount;
-      state.fuelUsed = Number.isFinite(Number(p.fuelUsed)) ? Math.max(0, Math.trunc(Number(p.fuelUsed))) : 0;
-      state.halted = p.halted;
-      state.errorCode = typeof p.errorCode === "string" ? p.errorCode : null;
-      paused = p.paused;
-      state.frameDirty = true;
-      lastErrorCode = state.errorCode;
+
+      paused = payload.paused;
+      const restoredErr = ex.zzt_get_last_error() >>> 0;
+      lastErrorCode = restoredErr !== 0 ? decodeCoreError(restoredErr) : null;
       return { ok: true };
     },
     getDiagnostics() {
+      const ex = loaded && core ? core.exports : null;
       return Object.freeze({
         runtimeId: descriptor.runtimeId,
         systemId: descriptor.systemId,
         profileId: descriptor.profileId,
         guestHash: loaded ? loadedSha256 : null,
-        executionTier: "browser-js-interpreter",
-        frameCount: state ? state.frameCount : 0,
+        executionTier: "browser-wasm-sync",
+        frameCount: ex ? ex.zzt_get_frame_count() >>> 0 : 0,
         loadMs: 0,
         frameMs: 0,
         guestMs: 0,
@@ -1755,15 +1366,15 @@ export function createZztAdapter(systemDescriptor = ZZT_SYSTEM_DESCRIPTOR) {
         renderMs: 0,
         budgetMs: BUDGET_MS,
         budgetMisses: 0,
-        fuelUsed: state ? state.fuelUsed : 0,
-        memBytes: state ? state.boards.length * ZZT_TILES_PER_BOARD * 2 : 0,
-        cycles: state ? state.tick : 0,
-        pc: state ? state.currentBoard : 0,
+        fuelUsed: ex ? ex.zzt_get_fuel_used() >>> 0 : 0,
+        memBytes: ex ? (ex.zzt_get_board_count() >>> 0) * ZZT_TILES_PER_BOARD * 2 : 0,
+        cycles: ex ? ex.zzt_get_tick() >>> 0 : 0,
+        pc: ex ? ex.zzt_get_pc() >>> 0 : 0,
         timers: 0,
         audioUnderruns: 0,
-        halted: !state ? false : state.halted,
-        frameDirty: state ? state.frameDirty : false,
-        audioEvents: state ? state.audioEvents.length : 0,
+        halted: ex ? ex.zzt_get_halted() !== 0 : false,
+        frameDirty: ex ? ex.zzt_get_frame_dirty() !== 0 : false,
+        audioEvents: ex ? ex.zzt_get_audio_count() >>> 0 : 0,
         paused,
         loaded,
         stepMode: "turn",
@@ -1772,29 +1383,50 @@ export function createZztAdapter(systemDescriptor = ZZT_SYSTEM_DESCRIPTOR) {
       });
     },
     getAudioEvents() {
-      return Object.freeze(state ? state.audioEvents.map((ev) => Object.freeze({ ...ev })) : []);
+      if (!loaded || !core) return Object.freeze([]);
+      const ex = core.exports;
+      const count = ex.zzt_get_audio_count() >>> 0;
+      if (count === 0) return Object.freeze([]);
+      const ptr = ex.zzt_get_audio_ptr() >>> 0;
+      const bytes = sliceWasmBytes(core, ptr, count * AUDIO_EVENT_BYTES);
+      if (!bytes) return Object.freeze([]);
+      const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      const out = new Array(count);
+      for (let i = 0; i < count; i++) {
+        const base = i * AUDIO_EVENT_BYTES;
+        const evTick = dv.getUint32(base, true);
+        const mmlLen = Math.min(64, dv.getUint8(base + 4));
+        const mml = decodeAsciiBytes(bytes.subarray(base + 8, base + 8 + mmlLen));
+        out[i] = Object.freeze({ tick: evTick, mml });
+      }
+      return Object.freeze(out);
     },
     getWorldState() {
-      if (!state) return null;
-      const b = currentBoard();
+      if (!loaded || !core) return null;
+      const ex = core.exports;
+      const keysMask = ex.zzt_get_keys_mask() >>> 0;
+      const keysArr = new Array(7);
+      for (let i = 0; i < 7; i++) {
+        keysArr[i] = (keysMask & (1 << i)) !== 0;
+      }
       return Object.freeze({
-        worldName: state.worldName,
-        boardIndex: state.currentBoard,
-        boardName: b.name,
-        boardCount: state.boards.length,
-        health: state.health,
-        ammo: state.ammo,
-        gems: state.gems,
-        score: state.score,
-        keys: Object.freeze([...state.keys]),
-        flags: Object.freeze([...state.flags]),
-        dialog: Object.freeze([...state.dialog]),
-        playerX: b.stats[0]?.x ?? 0,
-        playerY: b.stats[0]?.y ?? 0,
+        worldName: readCoreString(ex.zzt_get_world_name_ptr() >>> 0, ex.zzt_get_world_name_len() >>> 0),
+        boardIndex: ex.zzt_get_pc() >>> 0,
+        boardName: readCoreString(ex.zzt_get_board_name_ptr() >>> 0, ex.zzt_get_board_name_len() >>> 0),
+        boardCount: ex.zzt_get_board_count() >>> 0,
+        health: ex.zzt_get_health() | 0,
+        ammo: ex.zzt_get_ammo() | 0,
+        gems: ex.zzt_get_gems() | 0,
+        score: ex.zzt_get_score() | 0,
+        keys: Object.freeze(keysArr),
+        flags: Object.freeze(readFlags()),
+        dialog: Object.freeze(readDialogLines()),
+        playerX: ex.zzt_get_player_x() >>> 0,
+        playerY: ex.zzt_get_player_y() >>> 0,
       });
     },
     getDebugState() {
-      if (!loaded || !state) {
+      if (!loaded || !core) {
         return {
           pc: 0,
           registers: {},
@@ -1805,35 +1437,37 @@ export function createZztAdapter(systemDescriptor = ZZT_SYSTEM_DESCRIPTOR) {
           regions: [],
         };
       }
-      const b = currentBoard();
+      const ex = core.exports;
+      const curBoard = ex.zzt_get_pc() >>> 0;
+      const bCount = ex.zzt_get_board_count() >>> 0;
       const boardBytes = ZZT_TILES_PER_BOARD * 2;
-      const totalSize = state.boards.length * boardBytes;
-      const curBase = state.currentBoard * boardBytes;
+      const totalSize = bCount * boardBytes;
+      const curBase = curBoard * boardBytes;
       return {
-        pc: state.currentBoard,
+        pc: curBoard,
         registers: {
-          boardIndex: state.currentBoard,
-          boardCount: state.boards.length,
-          health: state.health,
-          ammo: state.ammo,
-          gems: state.gems,
-          torches: state.torches,
-          score: state.score,
-          playerX: b?.stats[0]?.x ?? 0,
-          playerY: b?.stats[0]?.y ?? 0,
-          rng: state.rng,
+          boardIndex: curBoard,
+          boardCount: bCount,
+          health: ex.zzt_get_health() | 0,
+          ammo: ex.zzt_get_ammo() | 0,
+          gems: ex.zzt_get_gems() | 0,
+          torches: ex.zzt_get_torches() | 0,
+          score: ex.zzt_get_score() | 0,
+          playerX: ex.zzt_get_player_x() >>> 0,
+          playerY: ex.zzt_get_player_y() >>> 0,
+          rng: ex.zzt_get_rng() >>> 0,
         },
         flags: {
-          halted: state.halted,
-          isDark: Boolean(b?.isDark),
-          activeFlags: state.flags.length,
+          halted: ex.zzt_get_halted() !== 0,
+          isDark: ex.zzt_get_is_dark() !== 0,
+          activeFlags: ex.zzt_get_flag_count() >>> 0,
           paused,
         },
-        cycleCount: state.tick,
-        frameCount: state.frameCount,
+        cycleCount: ex.zzt_get_tick() >>> 0,
+        frameCount: ex.zzt_get_frame_count() >>> 0,
         memorySize: totalSize,
         regions:
-          state.boards.length > 0
+          bCount > 0
             ? [
                 {
                   name: "current_board_elems",
@@ -1850,57 +1484,57 @@ export function createZztAdapter(systemDescriptor = ZZT_SYSTEM_DESCRIPTOR) {
       };
     },
     readMemory(offset, length) {
-      if (!loaded || !state) return new Uint8Array(0);
-      const boardBytes = ZZT_TILES_PER_BOARD * 2;
-      const totalSize = state.boards.length * boardBytes;
+      if (!loaded || !core) return new NativeUint8Array(0);
+      const ex = core.exports;
+      const totalSize = (ex.zzt_get_board_count() >>> 0) * ZZT_TILES_PER_BOARD * 2;
       if (!Number.isFinite(offset) || !Number.isFinite(length) || totalSize <= 0) {
-        return new Uint8Array(0);
+        return new NativeUint8Array(0);
       }
       const start = Math.trunc(offset);
       const len = Math.trunc(length);
       if (start < 0 || len <= 0 || start >= totalSize) {
-        return new Uint8Array(0);
+        return new NativeUint8Array(0);
       }
       const end = Math.min(totalSize, start + len);
-      const out = new Uint8Array(end - start);
-      let pos = start;
-      let outPos = 0;
-      while (pos < end) {
-        const boardIdx = Math.floor(pos / boardBytes);
-        const withinBoard = pos % boardBytes;
-        const board = state.boards[boardIdx];
-        if (!board) break;
-        if (withinBoard < ZZT_TILES_PER_BOARD) {
-          const take = Math.min(end - pos, ZZT_TILES_PER_BOARD - withinBoard);
-          out.set(board.elems.subarray(withinBoard, withinBoard + take), outPos);
-          pos += take;
-          outPos += take;
-        } else {
-          const colorOff = withinBoard - ZZT_TILES_PER_BOARD;
-          const take = Math.min(end - pos, ZZT_TILES_PER_BOARD - colorOff);
-          out.set(board.colors.subarray(colorOff, colorOff + take), outPos);
-          pos += take;
-          outPos += take;
-        }
+      const out = new NativeUint8Array(end - start);
+      for (let i = 0; i < out.length; i++) {
+        out[i] = ex.zzt_read_byte(start + i) & 0xff;
       }
       return out;
     },
     getVramSnapshot() {
+      if (!loaded || !core) {
+        return {
+          width: ZZT_WIDTH,
+          height: ZZT_HEIGHT,
+          pixels: new NativeUint8Array(0),
+        };
+      }
+      syncFramebufferFromCore();
       return {
         width: ZZT_WIDTH,
         height: ZZT_HEIGHT,
-        pixels: loaded && state ? new Uint8Array(rgbaOut) : new Uint8Array(0),
+        pixels: new NativeUint8Array(rgbaOut),
       };
     },
   });
 }
 
-export function createAdapter(options) {
+export function createAdapter(options, extraOpts) {
   const { descriptor } = resolveSingleSystemAdapterDescriptor(
     options,
     "zzt",
     "ZZT",
-    ZZT_SYSTEM_DESCRIPTOR,
+    ZZT_SYSTEM_DESCRIPTOR
   );
+  const coreWasmBytes =
+    extraOpts && typeof extraOpts === "object" && extraOpts.coreWasmBytes !== undefined
+      ? extraOpts.coreWasmBytes
+      : options && typeof options === "object" && options.coreWasmBytes !== undefined
+        ? options.coreWasmBytes
+        : undefined;
+  if (coreWasmBytes !== undefined) {
+    return createZztAdapter({ systemDescriptor: descriptor, coreWasmBytes });
+  }
   return createZztAdapter(descriptor);
 }

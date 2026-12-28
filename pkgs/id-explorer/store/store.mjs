@@ -161,6 +161,21 @@ async function api(command, signal) {
   }
   return response;
 }
+async function apiGet(params, signal) {
+  const search = new URLSearchParams();
+  if (community) search.set("community", "1");
+  for (const [k, v] of Object.entries(params || {})) {
+    if (v != null && v !== "") search.set(k, String(v));
+  }
+  const qs = search.toString();
+  const res = await fetch(qs ? "./api?" + qs : "./api", { cache: "no-store", signal });
+  signal?.throwIfAborted();
+  if (!res.ok) {
+    const detail = await res.json().catch(() => null);
+    throw Object.assign(new Error(detail?.error || "Store unavailable"), { retryAfterMs: retryAfter(res) });
+  }
+  return res.json();
+}
 let app, data, visible, tab = "all", session;
 let saved = new Set();
 const key = () => "launchpad/" + data.actor.id + (community ? "/community" : "");
@@ -1330,7 +1345,7 @@ function scanCopies() {
   } catch { /* Storage is optional. */ }
 }
 // BEGIN_DISCOVERY_HELPERS
-const SUPER_LAUNCH_RE = /^\/try\/(?:(?:player|reach|live|haven|realms|sprites|services|platforms|tables|crew|signal|flight|graph|peers)\/|#[a-z0-9-]+$|$)/;
+const SUPER_LAUNCH_RE = /^\/try\/(?:(?:player|reach|live|haven|realms|sprites|services|platforms|tables|crew|signal|flight|graph|peers|warehouse-sim)\/|#[a-z0-9-]+$|$)/;
 const normDiscoveryToken = v => (typeof v === "string" ? v.trim().toLowerCase().replace(/[\s_]+/g, "-") : "");
 const asArray = v => (Array.isArray(v) ? v : []);
 const safeNum = v => {
@@ -1374,10 +1389,69 @@ function pickRandomApp(list, currentId = "") {
   return src[Math.floor(Math.random() * src.length)];
 }
 
+const UNSAFE_LAUNCH_CHARS_RE = /[\s\u0000-\u001f\u007f\\]/;
+const USERINFO_AUTHORITY_RE = /^https?:\/\/[^/?#]*@/i;
+
+function isSafeExternalLaunch(launch) {
+  if (typeof launch !== "string" || !launch || launch.length > 2048) return false;
+  if (UNSAFE_LAUNCH_CHARS_RE.test(launch)) return false;
+  if (launch.startsWith("//") || USERINFO_AUTHORITY_RE.test(launch)) return false;
+  if (!/^https:\/\//i.test(launch)) return false;
+  try {
+    const parsed = new URL(launch);
+    return (
+      parsed.protocol === "https:" &&
+      Boolean(parsed.hostname) &&
+      !parsed.username &&
+      !parsed.password
+    );
+  } catch {
+    return false;
+  }
+}
+
+function isSafeSameOriginLaunch(raw) {
+  if (typeof raw !== "string" || !raw || raw.length > 2048) return false;
+  if (UNSAFE_LAUNCH_CHARS_RE.test(raw)) return false;
+  if (!raw.startsWith("/") || raw.startsWith("//") || raw.includes("..")) return false;
+  const rawPath = raw.split(/[?#]/, 1)[0];
+  let decodedRaw = rawPath;
+  for (let pass = 0; pass < 2; pass++) {
+    let next;
+    try {
+      next = decodeURIComponent(decodedRaw);
+    } catch {
+      return false;
+    }
+    if (next.includes("..") || UNSAFE_LAUNCH_CHARS_RE.test(next) || next.includes("//")) {
+      return false;
+    }
+    if (next === decodedRaw) break;
+    decodedRaw = next;
+  }
+  let parsed;
+  try {
+    parsed = new URL(raw, "https://example.invalid");
+  } catch {
+    return false;
+  }
+  if (parsed.origin !== "https://example.invalid" || parsed.username || parsed.password) return false;
+  let decoded;
+  try {
+    decoded = decodeURIComponent(parsed.pathname);
+  } catch {
+    return false;
+  }
+  if (decoded.includes("..") || UNSAFE_LAUNCH_CHARS_RE.test(decoded) || !SUPER_LAUNCH_RE.test(decoded)) {
+    return false;
+  }
+  return SUPER_LAUNCH_RE.test(parsed.pathname) && SUPER_LAUNCH_RE.test(raw);
+}
+
 function isSuperHosted(x) {
   if (!x || typeof x !== "object" || x.hidden) return false;
   const id = typeof x.id === "string" ? x.id.trim() : "";
-  if (!id || x.namespace !== "id" || isNonAppItem(x) || id.toLowerCase() === "super") return false;
+  if (!id || isNonAppItem(x) || id.toLowerCase() === "super") return false;
   if (
     [
       "tool", "utility", "tools", "finance", "home-everyday",
@@ -1387,13 +1461,44 @@ function isSuperHosted(x) {
     x.playStyle === "tool"
   ) return false;
   if (id === "rally" || id === "lanterns") return true;
-  return SUPER_LAUNCH_RE.test(typeof x.launch === "string" ? x.launch : "");
+  const rawLaunch = typeof x.launch === "string" ? x.launch : "";
+  if (rawLaunch) {
+    if (UNSAFE_LAUNCH_CHARS_RE.test(rawLaunch)) return false;
+    if (isSafeSameOriginLaunch(rawLaunch)) return true;
+    const ns = typeof x.namespace === "string" ? x.namespace.trim() : "";
+    if (ns && ns !== "id" && isSafeExternalLaunch(rawLaunch)) return true;
+    return false;
+  }
+  const hasPlacement = Boolean(
+    x.cabinetPlacement?.slot &&
+    Number.isFinite(Number(x.cabinetPlacement.slot.x)) &&
+    Number.isFinite(Number(x.cabinetPlacement.slot.y)),
+  );
+  if (hasPlacement) return true;
+  const ns = typeof x.namespace === "string" ? x.namespace.trim() : "";
+  const kindToken = normDiscoveryToken(x.kind);
+  if (ns && ns !== "id") {
+    return kindToken === "app" || kindToken === "cartridge" || Boolean(x.systemId) || Boolean(x.sha256);
+  }
+  return false;
 }
 
 function superDeepLink(x) {
   if (!isSuperHosted(x)) return "";
   const id = typeof x.id === "string" ? x.id.trim() : "";
-  return "/try/super/?goto=" + encodeURIComponent(id);
+  let url = "/try/super/?goto=" + encodeURIComponent(id);
+  const slot = x.cabinetPlacement?.slot;
+  if (slot && Number.isFinite(Number(slot.x)) && Number.isFinite(Number(slot.y))) {
+    url += "&sx=" + encodeURIComponent(String(Number(slot.x))) + "&sy=" + encodeURIComponent(String(Number(slot.y)));
+    if (slot.slotIndex != null && slot.slotIndex !== "" && Number.isInteger(Number(slot.slotIndex))) {
+      url += "&slot=" + encodeURIComponent(String(Number(slot.slotIndex)));
+    }
+  }
+  const worldPos = x.cabinetPlacement?.worldPos;
+  if (worldPos && Number.isFinite(Number(worldPos.x)) && Number.isFinite(Number(worldPos.y))) {
+    url += "&wx=" + encodeURIComponent(String(Number(worldPos.x))) + "&wy=" + encodeURIComponent(String(Number(worldPos.y)));
+  }
+  return url;
 }
 
 function isReplayCapable(x, extraReplay = false) {
@@ -3861,7 +3966,7 @@ function show() {
     }
   }
   if (data.namespaces.includes(x.namespace)) body.append(button("Publish new version",()=>publish(x)));
-  if (data.actor.admin) (builtIn ? info : body).append(curation(x));
+  if (data.actor.admin) body.append(curation(x));
   if (compact) root.append(body);
   else {
     const poster = artwork(x);
@@ -3903,6 +4008,372 @@ async function curate(command) {
   await api(command);
   await refresh();
 }
+// BEGIN_ADMIN_UI_HELPERS
+const ARCADE_SLOT_COUNT = 24;
+
+function isSafeAccentColor(color) {
+  return typeof color === "string" && /^#[0-9a-fA-F]{3,8}$/.test(color.trim());
+}
+
+function normalizeArcadeSlots(rawSlots, total = ARCADE_SLOT_COUNT) {
+  const count = Number.isInteger(total) && total > 0 ? total : ARCADE_SLOT_COUNT;
+  const out = Array(count).fill(null);
+  if (!Array.isArray(rawSlots)) return out;
+  for (let i = 0; i < count && i < rawSlots.length; i++) {
+    const val = typeof rawSlots[i] === "string" ? rawSlots[i].trim() : "";
+    out[i] = val || null;
+  }
+  return out;
+}
+
+function moveArcadeSlot(slots, index, delta) {
+  const next = normalizeArcadeSlots(slots, Array.isArray(slots) && slots.length ? slots.length : ARCADE_SLOT_COUNT);
+  const target = index + delta;
+  if (!Number.isInteger(index) || !Number.isInteger(target)) return next;
+  if (index < 0 || index >= next.length || target < 0 || target >= next.length) return next;
+  const tmp = next[index];
+  next[index] = next[target];
+  next[target] = tmp;
+  return next;
+}
+
+function parseOptionalFiniteNumber(raw) {
+  if (raw == null || String(raw).trim() === "") return null;
+  const num = Number(raw);
+  return Number.isFinite(num) ? num : NaN;
+}
+
+function buildCabinetMovePayload(id, { mode = "world", slotX, slotY, slotIndex, worldX, worldY, reason = "admin-move" } = {}) {
+  const cleanId = typeof id === "string" ? id.trim() : "";
+  if (!cleanId) throw new Error("Cabinet ID is required.");
+  const payload = {
+    op: "cabinet_move",
+    id: cleanId,
+    reason: typeof reason === "string" && reason.trim() ? reason.trim() : "admin-move",
+  };
+  const includeSlot = mode === "slot" || mode === "both";
+  const includeWorld = mode === "world" || mode === "both";
+  if (includeSlot) {
+    const sx = parseOptionalFiniteNumber(slotX);
+    const sy = parseOptionalFiniteNumber(slotY);
+    const si = parseOptionalFiniteNumber(slotIndex);
+    if (sx == null || sy == null || si == null || Number.isNaN(sx) || Number.isNaN(sy) || Number.isNaN(si)) {
+      throw new Error("Station X, Station Y, and Slot # must be finite numbers.");
+    }
+    if (!Number.isInteger(sx) || !Number.isInteger(sy) || !Number.isInteger(si) || si < 0) {
+      throw new Error("Slot coordinates must be integers with Slot # >= 0.");
+    }
+    payload.slot = { x: sx, y: sy, slotIndex: si };
+  }
+  if (includeWorld) {
+    const wx = parseOptionalFiniteNumber(worldX);
+    const wy = parseOptionalFiniteNumber(worldY);
+    if (wx == null || wy == null || Number.isNaN(wx) || Number.isNaN(wy)) {
+      throw new Error("World X and World Y must be finite numbers.");
+    }
+    payload.worldPos = { x: wx, y: wy };
+  }
+  if (!payload.slot && !payload.worldPos) {
+    throw new Error("Provide slot coordinates or world coordinates.");
+  }
+  return payload;
+}
+
+function buildCabinetShufflePayload({ mode = "nudge", cycles = 2, seed = "" } = {}) {
+  const cleanMode = mode === "reroll" ? "reroll" : "nudge";
+  const parsedCycles = Math.round(Number(cycles));
+  const cleanCycles = Number.isFinite(parsedCycles) ? Math.min(3, Math.max(1, parsedCycles)) : 2;
+  const cleanSeed = typeof seed === "string" ? seed.trim() : "";
+  const payload = { op: "cabinet_shuffle", mode: cleanMode, cycles: cleanCycles };
+  if (cleanSeed) payload.seed = cleanSeed;
+  return payload;
+}
+
+function buildCabinetRerollPayload({ seed = "" } = {}) {
+  const cleanSeed = typeof seed === "string" ? seed.trim() : "";
+  const payload = { op: "cabinet_reroll", includeSeeds: true };
+  if (cleanSeed) payload.seed = cleanSeed;
+  return payload;
+}
+
+function formatPointPair(pt, xKey = "x", yKey = "y") {
+  if (!pt || typeof pt !== "object") return "—";
+  const x = Number(pt[xKey]);
+  const y = Number(pt[yKey]);
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return "—";
+  return `(${x}, ${y})`;
+}
+
+function formatSlotCoord(slot) {
+  if (!slot || typeof slot !== "object") return "—";
+  const x = Number(slot.x);
+  const y = Number(slot.y);
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return "—";
+  const idx = Number.isInteger(Number(slot.slotIndex)) && slot.slotIndex != null && slot.slotIndex !== ""
+    ? ` · #${Number(slot.slotIndex)}`
+    : "";
+  return `(${x}, ${y})${idx}`;
+}
+
+function formatCabinetPlacementSummary(placement) {
+  if (!placement || typeof placement !== "object") {
+    return {
+      placed: false,
+      slotText: "Not placed",
+      worldText: "—",
+      offsetText: "—",
+      accent: "",
+      familyText: "—",
+    };
+  }
+  const familyParts = [placement.kind, placement.vmFamily, placement.origin].filter(Boolean);
+  return {
+    placed: true,
+    slotText: formatSlotCoord(placement.slot),
+    worldText: formatPointPair(placement.worldPos, "x", "y"),
+    offsetText: formatPointPair(placement.slotOffset, "dx", "dy"),
+    accent: isSafeAccentColor(placement.familyAccent) ? placement.familyAccent.trim() : "",
+    familyText: familyParts.length ? familyParts.join(" · ") : "—",
+  };
+}
+
+function formatCabinetHistoryEntry(entry) {
+  if (!entry || typeof entry !== "object") {
+    return {
+      seqLabel: "#?",
+      reason: "unknown",
+      timestamp: "",
+      actor: "system",
+      slotTransition: "— → —",
+      worldTransition: "— → —",
+      offsetTransition: "— → —",
+      telemetryText: "",
+    };
+  }
+  const seqLabel = Number.isFinite(Number(entry.seq)) ? `#${Number(entry.seq)}` : "#?";
+  const reason = typeof entry.reason === "string" && entry.reason.trim() ? entry.reason.trim() : "unknown";
+  const timestamp = typeof entry.timestamp === "string" ? entry.timestamp : "";
+  const actor = typeof entry.actor === "string" && entry.actor.trim() ? entry.actor.trim() : "system";
+  const slotTransition = `${formatSlotCoord(entry.prevSlot)} → ${formatSlotCoord(entry.nextSlot)}`;
+  const worldTransition = `${formatPointPair(entry.prevWorldPos, "x", "y")} → ${formatPointPair(entry.nextWorldPos, "x", "y")}`;
+  const offsetTransition = `${formatPointPair(entry.prevSlotOffset, "dx", "dy")} → ${formatPointPair(entry.nextSlotOffset, "dx", "dy")}`;
+  const telemetry = entry.telemetry && typeof entry.telemetry === "object" ? entry.telemetry : null;
+  const telemetryParts = [];
+  if (telemetry?.mode) telemetryParts.push(`mode=${telemetry.mode}`);
+  if (telemetry?.clusterId != null && telemetry.clusterId !== "") telemetryParts.push(`cluster=${telemetry.clusterId}`);
+  if (telemetry?.seed != null && telemetry.seed !== "") telemetryParts.push(`seed=${telemetry.seed}`);
+  if (Array.isArray(telemetry?.epicenters)) telemetryParts.push(`epicenters=${telemetry.epicenters.length}`);
+  return {
+    seqLabel,
+    reason,
+    timestamp,
+    actor,
+    slotTransition,
+    worldTransition,
+    offsetTransition,
+    telemetryText: telemetryParts.join(" · "),
+  };
+}
+// END_ADMIN_UI_HELPERS
+
+function cabinetLocationEditor(x) {
+  const details = el("details", null, "admin-cabinet-editor");
+  details.open = true;
+  details.append(el("summary", "Warehouse cabinet location"));
+
+  const summaryBox = el("div", null, "cabinet-placement-summary");
+  const status = el("p", "", "admin-status");
+  status.role = "status";
+
+  let currentPlacement = x.cabinetPlacement || null;
+
+  const modeSelect = el("select");
+  modeSelect.id = "cabinet-move-mode";
+  modeSelect.setAttribute("aria-label", "Coordinate edit mode");
+  for (const [val, labelText] of [
+    ["world", "World coordinates (x, y)"],
+    ["slot", "Slot coordinates (station x, y, slot #)"],
+    ["both", "Both slot and world coordinates"],
+  ]) {
+    const opt = el("option", labelText);
+    opt.value = val;
+    modeSelect.append(opt);
+  }
+
+  const makeNumberInput = (id, labelText, value, { step = "1", min = null, max = null } = {}) => {
+    const wrap = el("label", labelText, "admin-field");
+    const input = el("input");
+    input.id = id;
+    input.type = "number";
+    input.step = step;
+    if (min != null) input.min = String(min);
+    if (max != null) input.max = String(max);
+    if (value != null && Number.isFinite(Number(value))) input.value = String(Number(value));
+    wrap.append(input);
+    return { wrap, input };
+  };
+
+  const slotXField = makeNumberInput("cabinet-slot-x", "Station X", currentPlacement?.slot?.x, { step: "1" });
+  const slotYField = makeNumberInput("cabinet-slot-y", "Station Y", currentPlacement?.slot?.y, { step: "1" });
+  const slotIdxField = makeNumberInput("cabinet-slot-index", "Slot #", currentPlacement?.slot?.slotIndex, { step: "1", min: 0, max: 23 });
+  const worldXField = makeNumberInput("cabinet-world-x", "World X", currentPlacement?.worldPos?.x, { step: "any" });
+  const worldYField = makeNumberInput("cabinet-world-y", "World Y", currentPlacement?.worldPos?.y, { step: "any" });
+
+  const reasonWrap = el("label", "Reason", "admin-field");
+  const reasonInput = el("input");
+  reasonInput.id = "cabinet-move-reason";
+  reasonInput.type = "text";
+  reasonInput.value = "admin-move";
+  reasonInput.maxLength = 64;
+  reasonWrap.append(reasonInput);
+
+  const slotGroup = el("div", null, "admin-field-grid");
+  slotGroup.append(slotXField.wrap, slotYField.wrap, slotIdxField.wrap);
+  const worldGroup = el("div", null, "admin-field-grid");
+  worldGroup.append(worldXField.wrap, worldYField.wrap, reasonWrap);
+
+  function syncModeVisibility() {
+    const m = modeSelect.value;
+    slotGroup.hidden = m === "world";
+    worldGroup.hidden = m === "slot";
+  }
+  modeSelect.onchange = syncModeVisibility;
+
+  function renderPlacement(placement) {
+    currentPlacement = placement || null;
+    const info = formatCabinetPlacementSummary(currentPlacement);
+    summaryBox.replaceChildren();
+    const row = el("div", null, "cabinet-summary-row");
+    if (info.accent) {
+      const swatch = el("span", "", "cabinet-accent-swatch");
+      swatch.style.backgroundColor = info.accent;
+      swatch.setAttribute("aria-label", "Family accent " + info.accent);
+      row.append(swatch);
+    }
+    const accentLabel = info.accent ? `Accent ${info.accent}` : "Accent —";
+    row.append(
+      el("span", `Slot: ${info.slotText}`, "cabinet-meta-chip"),
+      el("span", `World: ${info.worldText}`, "cabinet-meta-chip"),
+      el("span", `Offset: ${info.offsetText}`, "cabinet-meta-chip"),
+      el("span", accentLabel, "cabinet-meta-chip"),
+    );
+    if (info.familyText !== "—") {
+      row.append(el("span", info.familyText, "cabinet-meta-chip"));
+    }
+    summaryBox.append(row);
+
+    if (currentPlacement?.slot) {
+      if (Number.isFinite(Number(currentPlacement.slot.x))) slotXField.input.value = String(Number(currentPlacement.slot.x));
+      if (Number.isFinite(Number(currentPlacement.slot.y))) slotYField.input.value = String(Number(currentPlacement.slot.y));
+      if (Number.isInteger(Number(currentPlacement.slot.slotIndex))) slotIdxField.input.value = String(Number(currentPlacement.slot.slotIndex));
+    }
+    if (currentPlacement?.worldPos) {
+      if (Number.isFinite(Number(currentPlacement.worldPos.x))) worldXField.input.value = String(Number(currentPlacement.worldPos.x));
+      if (Number.isFinite(Number(currentPlacement.worldPos.y))) worldYField.input.value = String(Number(currentPlacement.worldPos.y));
+    }
+  }
+
+  renderPlacement(currentPlacement);
+  syncModeVisibility();
+
+  if (!currentPlacement) {
+    apiGet({ placements: "1" }).then(res => {
+      const list = Array.isArray(res?.placements) ? res.placements : [];
+      const found = list.find(p => p && p.id === x.id);
+      if (found) renderPlacement(found);
+    }).catch(() => {});
+  }
+
+  const modeLabel = el("label", "Edit mode", "admin-field");
+  modeLabel.append(modeSelect);
+
+  const actions = el("div", null, "admin-actions");
+  actions.append(
+    button("Save location", async () => {
+      const payload = buildCabinetMovePayload(x.id, {
+        mode: modeSelect.value,
+        slotX: slotXField.input.value,
+        slotY: slotYField.input.value,
+        slotIndex: slotIdxField.input.value,
+        worldX: worldXField.input.value,
+        worldY: worldYField.input.value,
+        reason: reasonInput.value,
+      });
+      status.textContent = "Saving cabinet location…";
+      const result = await api(payload);
+      if (result?.placement) renderPlacement(result.placement);
+      status.textContent = "Cabinet location saved.";
+      await refresh(x.id);
+    }, "cabinet-save-location", "primary"),
+    button("Sync Registration", async () => {
+      status.textContent = "Syncing slot registration…";
+      const result = await api({ op: "cabinet_sync", id: x.id });
+      if (result?.placement) renderPlacement(result.placement);
+      status.textContent = "Registration synced to closest unselected slot.";
+      await refresh(x.id);
+    }, "cabinet-sync-registration"),
+  );
+
+  details.append(summaryBox, modeLabel, slotGroup, worldGroup, actions, status);
+  return details;
+}
+
+function cabinetHistoryViewer(x) {
+  const details = el("details", null, "admin-cabinet-history");
+  details.append(el("summary", "Cabinet location history"));
+
+  const status = el("p", "", "admin-status");
+  status.role = "status";
+  const list = el("ol", null, "cabinet-history-list");
+  let loaded = false;
+
+  async function loadHistory() {
+    status.textContent = "Loading cabinet location history…";
+    try {
+      const res = await apiGet({ cabinet_history: x.id });
+      const entries = Array.isArray(res?.history) ? res.history : [];
+      loaded = true;
+      list.replaceChildren();
+      if (!entries.length) {
+        status.textContent = "No location history recorded yet.";
+        return;
+      }
+      status.textContent = `${entries.length} location ${entries.length === 1 ? "entry" : "entries"} recorded.`;
+      for (const raw of entries) {
+        const formatted = formatCabinetHistoryEntry(raw);
+        const li = el("li", null, "cabinet-history-item");
+        const head = el("div", null, "cabinet-history-head");
+        head.append(
+          el("strong", formatted.seqLabel),
+          el("span", formatted.reason, "cabinet-history-reason"),
+          el("span", formatted.actor, "cabinet-history-actor"),
+        );
+        if (formatted.timestamp) head.append(el("small", formatted.timestamp, "cabinet-history-time"));
+        li.append(head);
+        li.append(
+          el("div", `Slot: ${formatted.slotTransition}`, "cabinet-history-line"),
+          el("div", `World: ${formatted.worldTransition} · Offset: ${formatted.offsetTransition}`, "cabinet-history-line"),
+        );
+        if (formatted.telemetryText) {
+          li.append(el("small", `Telemetry: ${formatted.telemetryText}`, "cabinet-history-telemetry"));
+        }
+        list.append(li);
+      }
+    } catch (error) {
+      status.textContent = error.message || "Failed to load location history.";
+    }
+  }
+
+  details.addEventListener("toggle", () => {
+    if (details.open && !loaded) loadHistory();
+  });
+
+  const controls = el("div", null, "admin-actions");
+  controls.append(button("Refresh history", loadHistory, "cabinet-history-refresh"));
+  details.append(controls, status, list);
+  return details;
+}
+
 // A feature change or catalog refresh may redraw this listing while
 // the administrator is typing. Keep only the alias for this release.
 let aliasDraft;
@@ -3915,12 +4386,22 @@ function curation(x) {
   input.maxLength = 256;
   input.setAttribute("aria-label","Default alias");
   const assign = button("Set default",()=>curate({op:"alias",alias:input.value,id:x.id}),"assign");
-  section.append(el("h2","Store admin"),
+  const topControls = el("div", null, "curation-controls");
+  topControls.append(
     button(x.featured ? "Unfeature" : "Feature",()=>curate({op:"feature",id:x.id,featured:!x.featured}),"feature"),
-    input,assign);
-  if (x.namespace !== "id") section.append(button(x.hidden ? "Restore release" : "Hide release",
+    input,
+    assign,
+  );
+  if (x.namespace !== "id") topControls.append(button(x.hidden ? "Restore release" : "Hide release",
     ()=>curate({op:"hide",id:x.id,hidden:!x.hidden}),"hide-release"));
-  for (const alias of aliases(x)) section.append(button("Remove · "+alias,()=>curate({op:"alias",alias,id:""})));
+  for (const alias of aliases(x)) topControls.append(button("Remove · "+alias,()=>curate({op:"alias",alias,id:""})));
+  topControls.append(button("Arcade & Warehouse Admin", () => groups("arcade"), "open-warehouse-admin"));
+  section.append(
+    el("h2","Store admin"),
+    topControls,
+    cabinetLocationEditor(x),
+    cabinetHistoryViewer(x),
+  );
   return section;
 }
 
@@ -3978,27 +4459,251 @@ function allowanceEditor() {
   return section;
 }
 
-function groups() {
-  const box = $("#form"), group = el("input"), member = el("input");
-  group.id = "group"; member.id = "member";
-  group.placeholder = "g-studio"; member.placeholder = "u-…";
+function arcadeLayoutEditor() {
+  const section = el("section", null, "admin-arcade-section");
+  const status = el("p", "Loading Arcade Room 24-slot layout…", "admin-status");
+  status.role = "status";
+  const list = el("ol", null, "arcade-slots-list");
+  let slots = normalizeArcadeSlots([], ARCADE_SLOT_COUNT);
+
+  const eligibleListings = asArray(data?.listings)
+    .filter(item => item && !item.hidden && typeof item.id === "string" && item.id.trim())
+    .slice()
+    .sort((a, b) => String(a.title || a.id).localeCompare(String(b.title || b.id)));
+  const listingIds = new Set(eligibleListings.map(item => item.id));
+
+  function renderRows() {
+    list.replaceChildren();
+    for (let i = 0; i < ARCADE_SLOT_COUNT; i++) {
+      const currentVal = slots[i] || "";
+      const row = el("li", null, "arcade-slot-row");
+      const slotLabel = el("span", `Slot ${i + 1}`, "arcade-slot-label");
+      const select = el("select");
+      select.id = `arcade-slot-${i}`;
+      select.setAttribute("aria-label", `Arcade slot ${i + 1}`);
+
+      const emptyOpt = el("option", "— Empty slot —");
+      emptyOpt.value = "";
+      select.append(emptyOpt);
+
+      if (currentVal && !listingIds.has(currentVal)) {
+        const extraOpt = el("option", `${currentVal} (current)`);
+        extraOpt.value = currentVal;
+        select.append(extraOpt);
+      }
+      for (const item of eligibleListings) {
+        const opt = el("option", `${item.title || item.id} (${item.id})`);
+        opt.value = item.id;
+        select.append(opt);
+      }
+      select.value = currentVal;
+      select.onchange = () => {
+        slots[i] = select.value.trim() || null;
+      };
+
+      const upBtn = button("↑", () => {
+        slots = moveArcadeSlot(slots, i, -1);
+        renderRows();
+      }, `arcade-slot-up-${i}`, "arcade-slot-btn");
+      upBtn.setAttribute("aria-label", `Move slot ${i + 1} up`);
+      upBtn.disabled = i === 0;
+
+      const downBtn = button("↓", () => {
+        slots = moveArcadeSlot(slots, i, 1);
+        renderRows();
+      }, `arcade-slot-down-${i}`, "arcade-slot-btn");
+      downBtn.setAttribute("aria-label", `Move slot ${i + 1} down`);
+      downBtn.disabled = i === ARCADE_SLOT_COUNT - 1;
+
+      const clearBtn = button("Clear", () => {
+        slots[i] = null;
+        renderRows();
+      }, `arcade-slot-clear-${i}`, "arcade-slot-btn");
+      clearBtn.setAttribute("aria-label", `Clear slot ${i + 1}`);
+
+      row.append(slotLabel, select, upBtn, downBtn, clearBtn);
+      list.append(row);
+    }
+  }
+
+  async function loadLayout() {
+    status.textContent = "Loading Arcade Room 24-slot layout…";
+    try {
+      const res = await apiGet({ arcade_layout: "1" });
+      slots = normalizeArcadeSlots(res?.slots, ARCADE_SLOT_COUNT);
+      renderRows();
+      const filled = slots.filter(Boolean).length;
+      status.textContent = `Loaded 24 Arcade slots (${filled} assigned).`;
+    } catch (error) {
+      renderRows();
+      status.textContent = error.message || "Failed to load Arcade layout.";
+    }
+  }
+
+  const actions = el("div", null, "admin-actions");
+  actions.append(
+    button("Save Arcade Layout", async () => {
+      status.textContent = "Saving Arcade Room layout…";
+      const normalized = normalizeArcadeSlots(slots, ARCADE_SLOT_COUNT);
+      const res = await api({ op: "arcade_layout", slots: normalized });
+      slots = normalizeArcadeSlots(res?.slots || normalized, ARCADE_SLOT_COUNT);
+      renderRows();
+      status.textContent = "Arcade Room layout saved (24 slots).";
+    }, "arcade-layout-save", "primary"),
+    button("Reload slots", loadLayout, "arcade-layout-reload"),
+  );
+
+  section.append(
+    el("h2", "Arcade Room (24 Slots)"),
+    el("p", "Choose which apps occupy the 24 Super Arcade Room cabinets and rearrange their order."),
+    actions,
+    status,
+    list,
+  );
+  loadLayout();
+  return section;
+}
+
+function warehouseControlsPanel() {
+  const section = el("section", null, "admin-warehouse-section");
+  const status = el("p", "", "admin-status");
+  status.role = "status";
+
+  const modeSelect = el("select");
+  modeSelect.id = "warehouse-shuffle-mode";
+  modeSelect.setAttribute("aria-label", "Shuffle mode");
+  for (const [val, text] of [
+    ["nudge", "Nudge (relative to initial placement)"],
+    ["reroll", "Reroll (1-by-1 full replacement cycles)"],
+  ]) {
+    const opt = el("option", text);
+    opt.value = val;
+    modeSelect.append(opt);
+  }
+  const modeLabel = el("label", "Shuffle mode", "admin-field");
+  modeLabel.append(modeSelect);
+
+  const cyclesInput = el("input");
+  cyclesInput.id = "warehouse-shuffle-cycles";
+  cyclesInput.type = "number";
+  cyclesInput.min = "1";
+  cyclesInput.max = "3";
+  cyclesInput.step = "1";
+  cyclesInput.value = "2";
+  const cyclesLabel = el("label", "Cycles (1–3)", "admin-field");
+  cyclesLabel.append(cyclesInput);
+
+  const shuffleSeedInput = el("input");
+  shuffleSeedInput.id = "warehouse-shuffle-seed";
+  shuffleSeedInput.type = "text";
+  shuffleSeedInput.placeholder = "Optional deterministic seed";
+  const shuffleSeedLabel = el("label", "Shuffle seed", "admin-field");
+  shuffleSeedLabel.append(shuffleSeedInput);
+
+  const shuffleGrid = el("div", null, "admin-field-grid");
+  shuffleGrid.append(modeLabel, cyclesLabel, shuffleSeedLabel);
+
+  const shuffleActions = el("div", null, "admin-actions");
+  shuffleActions.append(
+    button("Shuffle Warehouse", async () => {
+      const payload = buildCabinetShufflePayload({
+        mode: modeSelect.value,
+        cycles: cyclesInput.value,
+        seed: shuffleSeedInput.value,
+      });
+      status.textContent = `Running warehouse shuffle (${payload.mode}, ${payload.cycles} cycles)…`;
+      const res = await api(payload);
+      const moved = Array.isArray(res?.placements) ? res.placements.length : (res?.count ?? "");
+      status.textContent = moved !== "" ? `Warehouse shuffle complete (${moved} cabinets updated).` : "Warehouse shuffle complete.";
+      await refresh();
+    }, "warehouse-shuffle-run", "primary"),
+  );
+
+  const rerollSeedInput = el("input");
+  rerollSeedInput.id = "warehouse-reroll-seed";
+  rerollSeedInput.type = "text";
+  rerollSeedInput.placeholder = "Optional migration seed";
+  const rerollSeedLabel = el("label", "Migration reroll seed", "admin-field");
+  rerollSeedLabel.append(rerollSeedInput);
+
+  const rerollActions = el("div", null, "admin-actions");
+  rerollActions.append(
+    button("Migration Reroll", async () => {
+      const payload = buildCabinetRerollPayload({ seed: rerollSeedInput.value });
+      status.textContent = "Running warehouse migration reroll…";
+      const res = await api(payload);
+      const count = Array.isArray(res?.placements) ? res.placements.length : (res?.count ?? "");
+      status.textContent = count !== "" ? `Migration reroll complete (${count} cabinets placed).` : "Migration reroll complete.";
+      await refresh();
+    }, "warehouse-reroll-run"),
+  );
+
+  const simLink = link("Open Warehouse Placement Simulator ↗", "/try/warehouse-sim/");
+  simLink.id = "warehouse-sim-link";
+  simLink.className = "action-link";
+
+  section.append(
+    el("h2", "Warehouse Controls"),
+    el("p", "Run multi-cycle shuffles, trigger a full migration reroll, or preview placement dynamics in the interactive map simulator."),
+    el("h3", "Shuffle Warehouse"),
+    shuffleGrid,
+    shuffleActions,
+    el("h3", "Migration Reroll"),
+    rerollSeedLabel,
+    rerollActions,
+    el("p", null, "admin-sim-row"),
+    status,
+  );
+  section.querySelector(".admin-sim-row").append(simLink);
+  return section;
+}
+
+function groups(initialTab = "groups") {
+  const box = $("#form");
+  const activeTab = ["groups", "arcade", "warehouse"].includes(initialTab) ? initialTab : "groups";
   const error = el("p"); error.id = "form-error"; error.role = "alert";
-  const change = async (op,namespace,member)=>{
-    await curate({op,namespace,member});
-    groups();
-  };
-  const a = el("label","Group namespace"), b = el("label","Publisher ID");
-  a.append(group); b.append(member);
-  box.replaceChildren(el("h2","Group publishers"),
-    el("p","Grant an ID permission to publish and update all releases in a group. Removing access leaves existing releases available."),
-    a,b,button("Grant access",()=>change("grant",group.value.trim(),member.value.trim()),"grant","primary"),error);
-  if (data.privateAllowances && data.actor.admin) box.append(allowanceEditor());
-  for (const team of data.groups) {
-    box.append(el("h3",team.namespace));
-    for (const id of team.members) {
-      const who = el("small",null,"path");
-      who.append(publisherName(id,true));
-      box.append(who,button("Revoke",()=>change("revoke",team.namespace,id)));
+
+  const tabBar = el("div", null, "admin-modal-tabs");
+  tabBar.setAttribute("role", "tablist");
+  for (const [key, labelText] of [
+    ["groups", "Groups & Limits"],
+    ["arcade", "Arcade Room (24 Slots)"],
+    ["warehouse", "Warehouse Controls"],
+  ]) {
+    const tabBtn = button(labelText, () => groups(key), `admin-tab-${key}`, "admin-tab-btn");
+    tabBtn.setAttribute("role", "tab");
+    tabBtn.setAttribute("aria-selected", String(activeTab === key));
+    tabBtn.setAttribute("aria-pressed", String(activeTab === key));
+    tabBar.append(tabBtn);
+  }
+
+  box.replaceChildren(tabBar, error);
+
+  if (activeTab === "arcade") {
+    box.append(arcadeLayoutEditor());
+  } else if (activeTab === "warehouse") {
+    box.append(warehouseControlsPanel());
+  } else {
+    const group = el("input"), member = el("input");
+    group.id = "group"; member.id = "member";
+    group.placeholder = "g-studio"; member.placeholder = "u-…";
+    const change = async (op,namespace,member)=>{
+      await curate({op,namespace,member});
+      groups("groups");
+    };
+    const a = el("label","Group namespace"), b = el("label","Publisher ID");
+    a.append(group); b.append(member);
+    box.append(el("h2","Group publishers"),
+      el("p","Grant an ID permission to publish and update all releases in a group. Removing access leaves existing releases available."),
+      a,b,button("Grant access",()=>change("grant",group.value.trim(),member.value.trim()),"grant","primary"));
+    if (data.privateAllowances && data.actor.admin) box.append(allowanceEditor());
+    for (const team of data.groups) {
+      box.append(el("h3",team.namespace));
+      for (const id of team.members) {
+        const who = el("small",null,"path");
+        who.append(publisherName(id,true));
+        box.append(who,button("Revoke",()=>change("revoke",team.namespace,id)));
+      }
     }
   }
   if (!$("#modal").open) $("#modal").showModal();
@@ -4214,7 +4919,8 @@ async function start() {
     catch { $("#copy").textContent = "Clipboard unavailable"; }
   };
   $("#manage").hidden = !data.actor.admin;
-  $("#manage").onclick = groups;
+  if (data.actor.admin) $("#manage").textContent = "Admin";
+  $("#manage").onclick = () => groups();
   const sharedAudio = getSharedAudio();
   const audioButton = $("#audio-prefs");
   if (audioButton) {

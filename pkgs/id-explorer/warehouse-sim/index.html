@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Warehouse Placement Map Simulator · ID</title>
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23041b13'/%3E%3Cpath d='M4 16h24M16 4v24' stroke='%23205736' stroke-width='2'/%3E%3Ccircle cx='11' cy='11' r='3' fill='%236dffad'/%3E%3Ccircle cx='21' cy='11' r='3' fill='%23ffca55'/%3E%3Ccircle cx='21' cy='21' r='3' fill='%237ce8ff'/%3E%3C/svg%3E"
+    />
+    <link rel="stylesheet" href="./style.css" />
+    <script type="module" src="./app.mjs"></script>
+  </head>
+  <body>
+    <a class="skip-link" href="#main-content">Skip to main content</a>
+
+    <header class="sim-header">
+      <div class="header-brand">
+        <h1>Warehouse Placement Map Simulator</h1>
+        <span class="badge">1 placement / tick · live engine</span>
+      </div>
+      <nav class="header-nav" aria-label="Primary navigation">
+        <a class="nav-link" href="/try/store/">Launchpad</a>
+        <a class="nav-link" href="/try/super/">Super Warehouse</a>
+      </nav>
+      <div id="hud-stats" class="hud-stats" aria-live="polite">
+        <div class="stat-pill"><span class="stat-label">Cabinets</span><strong id="stat-count">0</strong></div>
+        <div class="stat-pill"><span class="stat-label">Clusters</span><strong id="stat-clusters">0</strong></div>
+        <div class="stat-pill"><span class="stat-label">Split Families</span><strong id="stat-splits">0</strong></div>
+        <div class="stat-pill"><span class="stat-label">Repo / Web</span><strong id="stat-origin">0 / 0</strong></div>
+        <div class="stat-pill"><span class="stat-label">Zoom</span><strong id="stat-zoom">100%</strong></div>
+      </div>
+    </header>
+
+    <main id="main-content" class="sim-layout" tabindex="-1">
+      <section class="map-stage" aria-label="Warehouse Placement Map">
+        <div class="canvas-wrap">
+          <canvas
+            id="sim-canvas"
+            tabindex="0"
+            aria-label="Interactive warehouse placement map. Drag to pan, scroll to zoom, click a cabinet to inspect telemetry."
+          ></canvas>
+
+          <div class="map-overlay-tools" role="toolbar" aria-label="Map camera controls">
+            <button type="button" id="btn-zoom-in" title="Zoom in (+)">+</button>
+            <button type="button" id="btn-zoom-out" title="Zoom out (-)">−</button>
+            <button type="button" id="btn-fit" title="Fit all cabinets (0)">Fit Map</button>
+            <button type="button" id="btn-origin" title="Center on origin (0,0)">Origin (0,0)</button>
+            <label class="toggle-chip">
+              <input type="checkbox" id="chk-autofit" checked />
+              <span>Auto-Fit</span>
+            </label>
+          </div>
+
+          <div id="cursor-coords" class="cursor-coords" role="status">Grid (0.0, 0.0) · World (0, 0)</div>
+        </div>
+
+        <div class="transport-bar" role="toolbar" aria-label="Simulation transport">
+          <div class="transport-group">
+            <button type="button" id="btn-play" class="primary">Play</button>
+            <button type="button" id="btn-pause">Pause</button>
+            <button type="button" id="btn-step-1">+1</button>
+            <button type="button" id="btn-step-10">+10</button>
+            <button type="button" id="btn-step-50">+50</button>
+            <button type="button" id="btn-reset">Reset</button>
+            <button type="button" id="btn-reroll">Reroll All</button>
+          </div>
+
+          <div class="transport-group">
+            <label class="inline-field" for="inp-speed">
+              <span>Speed</span>
+              <input type="range" id="inp-speed" min="1" max="60" step="1" value="12" />
+              <output id="out-speed" for="inp-speed">12/s</output>
+            </label>
+
+            <label class="inline-field" for="inp-seed">
+              <span>Seed</span>
+              <input type="text" id="inp-seed" value="warehouse-sim-1" size="16" />
+            </label>
+            <button type="button" id="btn-rand-seed">New Seed</button>
+          </div>
+        </div>
+      </section>
+
+      <aside class="sim-sidebar" aria-label="Simulation Controls and Telemetry">
+        <details open class="control-panel">
+          <summary>Layer Visibility</summary>
+          <div class="panel-body checkbox-grid">
+            <label><input type="checkbox" id="layer-edge-curves" checked /> Edge Curves</label>
+            <label><input type="checkbox" id="layer-epicenters" checked /> Epicenter Dots</label>
+            <label><input type="checkbox" id="layer-split-clusters" checked /> Split Clusters</label>
+            <label><input type="checkbox" id="layer-block-grid" checked /> Warehouse Grid</label>
+            <label><input type="checkbox" id="layer-boxes-shelves" checked /> Boxes &amp; Shelves</label>
+            <label><input type="checkbox" id="layer-origin-ring" checked /> Origin Ring (Web)</label>
+            <label><input type="checkbox" id="layer-labels" checked /> Labels &amp; Legend</label>
+          </div>
+        </details>
+
+        <details open class="control-panel">
+          <summary>Family &amp; Origin Ratios</summary>
+          <div class="panel-body">
+            <div class="slider-row">
+              <label for="ratio-repo-roc">Repo Roc</label>
+              <input type="range" id="ratio-repo-roc" min="0" max="100" step="1" value="35" />
+              <output id="out-ratio-repo-roc" for="ratio-repo-roc">35</output>
+            </div>
+            <div class="slider-row">
+              <label for="ratio-repo-wasm">Repo Custom WASM</label>
+              <input type="range" id="ratio-repo-wasm" min="0" max="100" step="1" value="10" />
+              <output id="out-ratio-repo-wasm" for="ratio-repo-wasm">10</output>
+            </div>
+            <div class="slider-row">
+              <label for="ratio-repo-cart">Repo VM Cartridge</label>
+              <input type="range" id="ratio-repo-cart" min="0" max="100" step="1" value="25" />
+              <output id="out-ratio-repo-cart" for="ratio-repo-cart">25</output>
+            </div>
+            <div class="slider-row">
+              <label for="ratio-web-roc">Web Roc</label>
+              <input type="range" id="ratio-web-roc" min="0" max="100" step="1" value="12" />
+              <output id="out-ratio-web-roc" for="ratio-web-roc">12</output>
+            </div>
+            <div class="slider-row">
+              <label for="ratio-web-wasm">Web Custom WASM</label>
+              <input type="range" id="ratio-web-wasm" min="0" max="100" step="1" value="6" />
+              <output id="out-ratio-web-wasm" for="ratio-web-wasm">6</output>
+            </div>
+            <div class="slider-row">
+              <label for="ratio-web-cart">Web VM Cartridge</label>
+              <input type="range" id="ratio-web-cart" min="0" max="100" step="1" value="12" />
+              <output id="out-ratio-web-cart" for="ratio-web-cart">12</output>
+            </div>
+            <div class="slider-row">
+              <label for="ratio-vm-host">VM Host % (Roc/WASM)</label>
+              <input type="range" id="ratio-vm-host" min="0" max="50" step="1" value="8" />
+              <output id="out-ratio-vm-host" for="ratio-vm-host">8%</output>
+            </div>
+            <div class="slider-row">
+              <label for="inp-vm-family-count">Active VM Families</label>
+              <input type="range" id="inp-vm-family-count" min="1" max="25" step="1" value="6" />
+              <output id="out-vm-family-count" for="inp-vm-family-count">6</output>
+            </div>
+            <div id="vm-family-pills" class="vm-family-pills" aria-label="Active VM cartridge families"></div>
+          </div>
+        </details>
+
+        <details class="control-panel">
+          <summary>Grouping, Clumping &amp; Sparsity</summary>
+          <div class="panel-body">
+            <div class="slider-row">
+              <label for="weight-clump">3-Cabinet Clump Pref</label>
+              <input type="range" id="weight-clump" min="0" max="3" step="0.05" value="1.35" />
+              <output id="out-weight-clump" for="weight-clump">1.35</output>
+            </div>
+            <div class="slider-row">
+              <label for="weight-sparsity">Distance Sparsity Ramp</label>
+              <input type="range" id="weight-sparsity" min="0.1" max="2.5" step="0.05" value="1.00" />
+              <output id="out-weight-sparsity" for="weight-sparsity">1.00</output>
+            </div>
+            <div class="slider-row">
+              <label for="weight-outlier">Outlier Probability</label>
+              <input type="range" id="weight-outlier" min="0" max="0.25" step="0.01" value="0.04" />
+              <output id="out-weight-outlier" for="weight-outlier">0.04</output>
+            </div>
+            <div class="slider-row">
+              <label for="weight-edge-balance">Infill ↔ Edge Growth</label>
+              <input type="range" id="weight-edge-balance" min="0" max="1" step="0.05" value="0.65" />
+              <output id="out-weight-edge-balance" for="weight-edge-balance">0.65</output>
+            </div>
+          </div>
+        </details>
+
+        <details class="control-panel">
+          <summary>Force Weights &amp; Spontaneous Split</summary>
+          <div class="panel-body">
+            <div class="slider-row">
+              <label for="force-vm-push">VM Edge Push-Out</label>
+              <input type="range" id="force-vm-push" min="0" max="4" step="0.1" value="2.2" />
+              <output id="out-force-vm-push" for="force-vm-push">2.2</output>
+            </div>
+            <div class="slider-row">
+              <label for="force-same-vm">Same-VM Attraction</label>
+              <input type="range" id="force-same-vm" min="0" max="4" step="0.1" value="2.4" />
+              <output id="out-force-same-vm" for="force-same-vm">2.4</output>
+            </div>
+            <div class="slider-row">
+              <label for="force-other-vm">Other-VM Repulsion</label>
+              <input type="range" id="force-other-vm" min="0" max="4" step="0.1" value="1.8" />
+              <output id="out-force-other-vm" for="force-other-vm">1.8</output>
+            </div>
+            <div class="slider-row">
+              <label for="force-roc-mag">Roc Magnetism</label>
+              <input type="range" id="force-roc-mag" min="0" max="2" step="0.05" value="0.35" />
+              <output id="out-force-roc-mag" for="force-roc-mag">0.35</output>
+            </div>
+            <div class="slider-row">
+              <label for="force-web-edge">Web Majority Edge Push</label>
+              <input type="range" id="force-web-edge" min="0" max="3" step="0.05" value="1.35" />
+              <output id="out-force-web-edge" for="force-web-edge">1.35</output>
+            </div>
+            <div class="slider-row">
+              <label for="inp-split-threshold">Split Distance Threshold</label>
+              <input type="range" id="inp-split-threshold" min="1.5" max="12" step="0.25" value="4.5" />
+              <output id="out-split-threshold" for="inp-split-threshold">4.50</output>
+            </div>
+          </div>
+        </details>
+
+        <details open class="control-panel">
+          <summary>Multi-Cycle Warehouse Shuffle</summary>
+          <div class="panel-body">
+            <div class="field-stack">
+              <label for="sel-shuffle-mode">Shuffle Mode</label>
+              <select id="sel-shuffle-mode">
+                <option value="nudge">Nudge (2–3 ticks relative to initial)</option>
+                <option value="reroll">Reroll (1-by-1 full cycles)</option>
+              </select>
+            </div>
+            <div class="slider-row">
+              <label for="inp-shuffle-cycles">Cycles</label>
+              <input type="range" id="inp-shuffle-cycles" min="1" max="3" step="1" value="2" />
+              <output id="out-shuffle-cycles" for="inp-shuffle-cycles">2</output>
+            </div>
+            <div class="shuffle-actions">
+              <button type="button" id="btn-shuffle" class="accent">Run Shuffle</button>
+              <span id="shuffle-status" class="muted-note" role="status"></span>
+            </div>
+          </div>
+        </details>
+
+        <details open class="control-panel" id="inspector-panel">
+          <summary>Selected Cabinet Telemetry</summary>
+          <div id="inspector-body" class="panel-body inspector-body">
+            <p class="muted-note">Click any cabinet on the map to inspect placement telemetry and forces.</p>
+          </div>
+        </details>
+      </aside>
+    </main>
+  </body>
+</html>

@@ -84,6 +84,20 @@ const CORE_WASM_PATHS = Object.freeze({
   genesis: { url: "/try/platforms/fixtures/genesis/core/genesis_core.wasm", optionKey: "coreWasmBytes" },
   psx: { url: "/try/platforms/fixtures/psx/core/psx_core.wasm", optionKey: "coreWasmBytes" },
   n64: { url: "/try/platforms/fixtures/n64/core/n64_core.wasm", optionKey: "coreWasmBytes" },
+  uxn: { url: "/try/platforms/fixtures/uxn/core/uxn_core.wasm", optionKey: "coreWasmBytes" },
+  vircon32: { url: "/try/platforms/fixtures/vircon32/core/vircon32_core.wasm", optionKey: "coreWasmBytes" },
+  zmachine: { url: "/try/platforms/fixtures/zmachine/core/zmachine_core.wasm", optionKey: "coreWasmBytes" },
+  glulx: { url: "/try/platforms/fixtures/glulx/core/glulx_core.wasm", optionKey: "coreWasmBytes" },
+  chip8: { url: "/try/platforms/fixtures/chip8/core/chip8_core.wasm", optionKey: "coreWasmBytes" },
+  superchip: { url: "/try/platforms/fixtures/chip8/core/chip8_core.wasm", optionKey: "coreWasmBytes" },
+  xochip: { url: "/try/platforms/fixtures/chip8/core/chip8_core.wasm", optionKey: "coreWasmBytes" },
+  zzt: { url: "/try/platforms/fixtures/zzt/core/zzt_core.wasm", optionKey: "coreWasmBytes" },
+  "makecode-arcade": { url: "/try/platforms/fixtures/makecode-arcade/core/makecode_arcade_core.wasm", optionKey: "coreWasmBytes" },
+  "lowres-nx": { url: "/try/platforms/fixtures/lowres-nx/core/lowres_nx_core.wasm", optionKey: "coreWasmBytes" },
+  tic80: { url: "/try/platforms/fixtures/tic80/core/tic80_core.wasm", optionKey: "coreWasmBytes" },
+  pico8: { url: "/try/platforms/fixtures/pico8/core/pico8_core.wasm", optionKey: "coreWasmBytes" },
+  liko12: { url: "/try/platforms/fixtures/liko12/core/liko12_core.wasm", optionKey: "coreWasmBytes" },
+  pyxel: { url: "/try/platforms/fixtures/pyxel/core/pyxel_core.wasm", optionKey: "coreWasmBytes" },
 });
 
 const CHIP8_SMOKE_FIXTURES = Object.freeze({
@@ -1493,12 +1507,34 @@ async function activateChip8Family(sys, requestedSlug, requestedShaPrefix, frami
   const hostRes = await tryInitChip8Host();
   if (seq !== switchSeq) return;
 
+  let coreOpts = null;
+  if (!hostRes.ok) {
+    try {
+      coreOpts = await fetchCoreBytes(sys.systemId);
+    } catch {
+      coreOpts = null;
+    }
+    if (seq !== switchSeq) return;
+  }
+
+  const hasBackend = hostRes.ok || Boolean(coreOpts?.coreWasmBytes);
   const profileSpec = CHIP8_PROFILES.find((p) => p.id === sys.profileId) || CHIP8_PROFILES[0];
-  const adapter = mod.createAdapter({
-    profileId: profileSpec.id,
-    host: hostRes.ok ? hostRes.host : null,
-    executionTier: hostRes.ok ? "roc-wasm" : "degraded-preview",
-  });
+  const adapter = hostRes.ok
+    ? mod.createAdapter({
+        profileId: profileSpec.id,
+        host: hostRes.host,
+        executionTier: "roc-wasm",
+      })
+    : coreOpts?.coreWasmBytes
+      ? mod.createAdapter({
+          profileId: profileSpec.id,
+          coreWasmBytes: coreOpts.coreWasmBytes,
+        })
+      : mod.createAdapter({
+          profileId: profileSpec.id,
+          host: null,
+          executionTier: "degraded-preview",
+        });
   activeAdapter = adapter;
 
   const publishedCarts = await fetchPublishedCartridges(sys.systemId);
@@ -1527,7 +1563,7 @@ async function activateChip8Family(sys, requestedSlug, requestedShaPrefix, frami
     const loadId = (activeLoadSeq += 1);
     const loadStart = performance.now();
 
-    if (!hostRes.ok) {
+    if (!hasBackend) {
       activeCartEntry = entry;
       activeCartDigest =
         typeof entry?.sha256 === "string" && SHA256_RE.test(entry.sha256.toLowerCase())
@@ -1698,7 +1734,7 @@ async function activateChip8Family(sys, requestedSlug, requestedShaPrefix, frami
     }
   }
 
-  if (!hostRes.ok) {
+  if (!hasBackend) {
     activeCartEntry = matched;
     activeCartDigest =
       typeof matched?.sha256 === "string" && SHA256_RE.test(matched.sha256.toLowerCase())

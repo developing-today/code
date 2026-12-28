@@ -1,0 +1,165 @@
+{
+  "schema": "id.vm-benchmark-baseline/v1",
+  "capturedAt": "2026-12-28T05:01:50.687Z",
+  "nodeVersion": "v22.23.5",
+  "systemId": "pico8",
+  "executionTier": "js-interpreter-bounded",
+  "backend": "js",
+  "fixture": "beacon.p8",
+  "fixtureSha256": "029f725e0889f1cba4438e7fc3365847fc9b1ec1aa14ce2be4fb5abb76fe3871",
+  "golden": {
+    "framesRun": 10,
+    "frameWidth": 128,
+    "frameHeight": 128,
+    "frameFormat": "rgba8888",
+    "rgbaSha256": "053cbb7558672f3ca7aca3ff775c572da716f5bceb08dd63b235f10210e12116",
+    "diagnosticsKeys": [
+      "abiMs",
+      "audioEvents",
+      "audioUnderruns",
+      "budgetMisses",
+      "budgetMs",
+      "cycles",
+      "executionTier",
+      "frameCount",
+      "frameDirty",
+      "frameMs",
+      "fuelUsed",
+      "guestHash",
+      "guestMs",
+      "halted",
+      "instructionStep",
+      "lastErrorCode",
+      "loadMs",
+      "loaded",
+      "memBytes",
+      "paused",
+      "profileId",
+      "renderMs",
+      "runtimeId",
+      "stepMode",
+      "systemId",
+      "timers"
+    ],
+    "diagnosticsSubset": {
+      "loaded": true,
+      "paused": false,
+      "halted": false,
+      "frameCount": 10,
+      "cycles": 0,
+      "stepMode": "frame",
+      "instructionStep": false,
+      "memBytes": 32768,
+      "lastErrorCode": null,
+      "fuelUsed": 186
+    },
+    "debugStateShape": {
+      "pc": 0,
+      "halted": false,
+      "flags": {
+        "halted": false,
+        "paused": false
+      },
+      "registersKeys": [
+        "buttons",
+        "camX",
+        "camY",
+        "drawColor",
+        "fuelUsed",
+        "targetHz"
+      ],
+      "registers": {
+        "drawColor": 10,
+        "camX": 0,
+        "camY": 0,
+        "targetHz": 30,
+        "buttons": 18,
+        "fuelUsed": 186
+      },
+      "memorySize": 32768,
+      "vramSize": 16384,
+      "memoryRegions": [
+        "ram"
+      ]
+    },
+    "audioEvents": [
+      {
+        "kind": "sfx",
+        "n": 0,
+        "channel": -1,
+        "offset": 0,
+        "length": 0,
+        "frame": 1,
+        "muted": true
+      },
+      {
+        "kind": "sfx",
+        "n": 0,
+        "channel": -1,
+        "offset": 0,
+        "length": 0,
+        "frame": 3,
+        "muted": true
+      },
+      {
+        "kind": "sfx",
+        "n": 0,
+        "channel": -1,
+        "offset": 0,
+        "length": 0,
+        "frame": 5,
+        "muted": true
+      },
+      {
+        "kind": "sfx",
+        "n": 0,
+        "channel": -1,
+        "offset": 0,
+        "length": 0,
+        "frame": 7,
+        "muted": true
+      },
+      {
+        "kind": "sfx",
+        "n": 0,
+        "channel": -1,
+        "offset": 0,
+        "length": 0,
+        "frame": 9,
+        "muted": true
+      }
+    ],
+    "storageHead": [
+      5,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "traceEntries": [
+      "pico8:beacon:init",
+      "pico8:beacon:ping",
+      "pico8:beacon:ping",
+      "pico8:beacon:ping",
+      "pico8:beacon:ping",
+      "pico8:beacon:ping"
+    ]
+  },
+  "timing": {
+    "workload": "beacon.p8 (20 warmup + 200 measured frames)",
+    "warmupRuns": 20,
+    "measuredRuns": 200,
+    "loadMs": 1.990144,
+    "samples": 200,
+    "meanMs": 0.149327,
+    "medianMs": 0.088579,
+    "p95Ms": 0.341718,
+    "minMs": 0.070552,
+    "maxMs": 1.254525,
+    "throughputOpsPerSec": 6696.72,
+    "throughputUnit": "frames/sec"
+  }
+}

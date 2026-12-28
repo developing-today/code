@@ -9,6 +9,12 @@ import { POOL_EXCLUDED_IDS, isPoolExcluded } from "./pool-id.mjs";
 import { publicReplayCounts } from "./runs.mjs";
 import { GENRE_CATALOG } from "../store/publish.mjs";
 import { checkSpdxPolicy, defaultRegistry } from "../platforms/system-registry.mjs";
+import {
+  buildPublishProvenanceGraph,
+  compileSource,
+  encodeBase64,
+  persistSourceCompileGraph,
+} from "./source-compile.mjs";
 
 export { GENRE_CATALOG };
 const GENRE_CATALOG_SET = new Set(GENRE_CATALOG);
@@ -63,6 +69,7 @@ export function normalizeRegistrationGenres(primaryGenre, genres) {
 
 const FALLBACK_GENRES_BY_ID = new Map([
   ["flight", ["simulation", "sandbox"]],
+  ["warehouse-sim", ["simulation", "sandbox"]],
   ["crew-calls", ["social", "productivity"]],
   ["signal-loom", ["puzzle", "logic"]],
   ["table-workshop", ["productivity", "utility"]],
@@ -237,6 +244,7 @@ function categoryFallbackGenre(item) {
 
 const WEB_SEED_TAXONOMY = new Map([
   ["flight", { category: "simulation", topics: ["simulations", "science"], hosts: ["canvas-screen"], tags: ["simulation", "sandbox", "flocking", "replay"] }],
+  ["warehouse-sim", { category: "simulation", topics: ["simulations", "dev"], hosts: ["canvas-screen"], tags: ["simulation", "sandbox", "warehouse", "flocking"] }],
   ["crew-calls", { category: "social", topics: ["communication", "time"], hosts: ["html"], tags: ["social", "scheduling", "calendar", "time-zones"] }],
   ["signal-loom", { category: "game", topics: ["puzzles"], hosts: ["html"], tags: ["puzzle", "logic", "daily", "game"] }],
   ["table-workshop", { category: "tool", topics: ["productivity", "dev"], hosts: ["html"], tags: ["csv", "spreadsheet", "export", "offline-first"] }],
@@ -321,6 +329,7 @@ const seeds = [
   ["table-workshop", "Table Workshop", "Open a CSV or TSV, find rows, choose columns and remove duplicates. Export a clean CSV or JSON on this device.", "/try/tables/", "People working with spreadsheets", [], "/try/tables.download"],
   ["peers", "Compare Copies", "Compare two ID exports, send just the missing changes or save a combined copy.", "/try/peers/", "ID workspace owners", [], null],
   ["graph", "Connections", "Link files, annotate relationships and share a graph pack with or without source data.", "/try/graph/", "People organizing research and notes", [], null],
+  ["warehouse-sim", "Warehouse Placement Simulator", "Watch warehouse cabinets land one per tick with flock centers, dynamic edge curves, split groups, and shuffle cycles.", "/try/warehouse-sim/", "Warehouse curators and simulation fans", ["Canvas"], null],
   ["web-wasm", "Roc Web Platform", "Download the JavaScript host for WebWasmApp modules. See it in action with the Everyday apps.", "/try/", "Roc developers", ["WebAssembly"], "/try/runtime.mjs"],
 ].map(([id,title,description,launch,audience,required,asset], i) => {
   const pkgMeta = PACKAGED_SEED_META.get(id);
@@ -511,7 +520,7 @@ const KNOWN_PLATFORMS = new Set([
 ]);
 const APP_ID_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const PACKAGED_BY_ID = new Map(packagedApps.map(app => [app.id, app]));
-const WEB_APP_IDS = new Set([...courses.map(([id])=>id), "super", "garden", "flight", "crew-calls", "signal-loom", "table-workshop", "peers", "graph"]);
+const WEB_APP_IDS = new Set([...courses.map(([id])=>id), "super", "garden", "flight", "warehouse-sim", "crew-calls", "signal-loom", "table-workshop", "peers", "graph"]);
 const SERVICE_IDS = new Set(["atlas-notes", "meeting-planner"]);
 const LINE_MODE_FALSE_IDS = new Set(runSupport.lineModeOff);
 
@@ -1394,6 +1403,12 @@ export function manifest(m) {
     };
   } else {
     launchUrl = url(m.launch, "launch");
+    const rawSpdx = text(m.spdx ?? "", 128, "spdx").trim();
+    if (rawSpdx) {
+      const spdxCheck = checkSpdxPolicy(rawSpdx);
+      check(spdxCheck.ok, spdxCheck.ok ? "" : spdxCheck.reason);
+      cartridgeMeta = { spdx: rawSpdx };
+    }
   }
   return {
     namespace:text(m.namespace,66,"namespace",true), name,
@@ -1430,9 +1445,9 @@ async function parse(request, actor) {
   check(typeof c?.op === "string","Invalid command");
   check(!actor.guest || c.op === "download" || c.op === "open", "Sign in to change the catalog.", 403);
   if (c.op !== "publish" && c.op !== "prepare") return c;
-  const filename = text(c.filename,180,"filename",true);
-  check(!/[/\\\x00-\x1f\x7f]/.test(filename) && !/^\.+$/.test(filename), "Invalid filename");
   if (c.op === "prepare") {
+    const filename = text(c.filename,180,"filename",true);
+    check(!/[/\\\x00-\x1f\x7f]/.test(filename) && !/^\.+$/.test(filename), "Invalid filename");
     const listing = manifest(c.listing);
     if (listing.kind === "cartridge") {
       check(
@@ -1442,6 +1457,21 @@ async function parse(request, actor) {
     }
     return { op:c.op, listing, filename, size:c.size, sha256:c.sha256 };
   }
+  const hasSourceFiles = Array.isArray(c.sourceFiles) && c.sourceFiles.length > 0;
+  const hasProvenance = Boolean(
+    hasSourceFiles ||
+    (Array.isArray(c.licenseFiles) && c.licenseFiles.length > 0) ||
+    (Array.isArray(c.previousLicenseFiles) && c.previousLicenseFiles.length > 0) ||
+    (typeof c.spdx === "string" && c.spdx.trim()) ||
+    (Array.isArray(c.spdxIds) && c.spdxIds.length > 0) ||
+    c.repo || c.githubRepo || c.dtRepo || c.commit,
+  );
+  if (typeof c.base64 !== "string" && hasSourceFiles) {
+    // Defer source compilation until after checkTokenScope(actor, command.op) in storeResponse.
+    return { op: c.op, needsSourceCompile: true, rawPublish: c };
+  }
+  const filename = text(c.filename,180,"filename",true);
+  check(!/[/\\\x00-\x1f\x7f]/.test(filename) && !/^\.+$/.test(filename), "Invalid filename");
   let raw;
   try { if (typeof c.base64 === "string") raw = atob(c.base64); } catch {}
   check(raw?.length && raw.length <= 1048576,"Choose a file up to 1 MiB");
@@ -1451,7 +1481,23 @@ async function parse(request, actor) {
   if (listing.kind === "cartridge") {
     check(sha256 === listing.cartridgeSha256, "cartridgeSha256 does not match uploaded bytes");
   }
-  return {op:c.op, listing, filename, bytes, sha256};
+  const parsed = { op: c.op, listing, filename, bytes, sha256 };
+  if (hasProvenance) {
+    parsed.provenance = {
+      compiled: null,
+      sourceFiles: hasSourceFiles ? c.sourceFiles : null,
+      sourceEntry: c.sourceEntry ?? c.entry ?? null,
+      licenseFiles: c.licenseFiles ?? [],
+      previousLicenseFiles: c.previousLicenseFiles ?? [],
+      spdx: c.spdx ?? listing.spdx ?? null,
+      spdxIds: c.spdxIds ?? [],
+      repo: c.repo ?? null,
+      githubRepo: c.githubRepo ?? null,
+      dtRepo: c.dtRepo ?? null,
+      commit: c.commit ?? null,
+    };
+  }
+  return parsed;
 }
 
 function checkTokenScope(actor, op) {
@@ -1459,7 +1505,7 @@ function checkTokenScope(actor, op) {
   const scopes = actor.scopes ?? [];
   const required = op === "GET" || op === "releases" || op === "download"
     ? "read"
-    : op === "PUT" || op === "prepare" || op === "publish"
+    : op === "PUT" || op === "prepare" || op === "publish" || op === "compile_source"
       ? "publish"
       : op === "rollback"
         ? "rollback"
@@ -1555,6 +1601,24 @@ export async function storeResponse(request, storage, actor, assets, bucket, opt
           host: host ?? undefined,
         }), { headers });
       }
+      if (reqUrl.searchParams.get("placements") === "1") {
+        const includeOverlay = reqUrl.searchParams.get("overlay") === "1";
+        return Response.json(catalog.listPlacements({ includeOverlay }), { headers });
+      }
+      if (reqUrl.searchParams.has("cabinet_history") || reqUrl.searchParams.has("cabinetHistory")) {
+        const id = reqUrl.searchParams.get("cabinet_history") ?? reqUrl.searchParams.get("cabinetHistory") ?? "";
+        check(id.length > 0 && id.length <= 256, "Invalid listing ID.");
+        const limitRaw = reqUrl.searchParams.get("limit");
+        let limit = 200;
+        if (limitRaw !== null) {
+          check(/^[1-9][0-9]{0,2}$/.test(limitRaw), "Invalid history limit.");
+          limit = Number(limitRaw);
+        }
+        return Response.json(catalog.cabinetHistory(id, { limit }), { headers });
+      }
+      if (reqUrl.searchParams.get("arcade_layout") === "1") {
+        return Response.json(catalog.getArcadeLayout(), { headers });
+      }
       const maxPackageBytes = bucket ? MAX_PACKAGE : 1048576;
       const kindFilter = reqUrl.searchParams.get("kind");
       const systemIdFilter = reqUrl.searchParams.get("systemId");
@@ -1584,8 +1648,73 @@ export async function storeResponse(request, storage, actor, assets, bucket, opt
         headers:{...headers, "content-type":"application/json"},
       });
     }
-    const command = await parse(request, actor);
+    let command = await parse(request, actor);
     checkTokenScope(actor, command.op);
+    if (command.op === "publish" && command.needsSourceCompile) {
+      const c = command.rawPublish;
+      const targetKind = c.listing?.kind === "cartridge" ? "cartridge" : (c.targetKind || "roc");
+      const compiledResult = await compileSource({
+        targetKind,
+        systemId: c.listing?.systemId ?? c.systemId,
+        profile: c.profile,
+        files: c.sourceFiles,
+        entry: c.sourceEntry ?? c.entry,
+        spdx: c.spdx ?? c.listing?.spdx,
+        spdxIds: c.spdxIds,
+        licenseFiles: c.licenseFiles,
+        previousLicenseFiles: c.previousLicenseFiles,
+        repo: c.repo,
+        githubRepo: c.githubRepo,
+        dtRepo: c.dtRepo,
+        commit: c.commit,
+        buildProof: c.buildProof,
+        service: options?.compileService ?? null,
+        options: c.compileOptions,
+      });
+      check(
+        compiledResult.ok && compiledResult.artifactBytes instanceof Uint8Array &&
+        compiledResult.artifactBytes.byteLength > 0 && compiledResult.artifactBytes.byteLength <= 1048576,
+        compiledResult.status === "isolated-build-required"
+          ? "Source compilation requires a signed isolated build proof"
+          : "Source compilation did not produce a valid release up to 1 MiB",
+      );
+      const rawName = (typeof c.filename === "string" && c.filename.trim())
+        ? c.filename
+        : (compiledResult.artifactFilename || "release.bin");
+      const filename = text(rawName, 180, "filename", true);
+      check(!/[/\\\x00-\x1f\x7f]/.test(filename) && !/^\.+$/.test(filename), "Invalid filename");
+      const u8 = compiledResult.artifactBytes;
+      const bytes = u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength);
+      const sha256 = compiledResult.artifactSha256;
+      const rawListing = c.listing && typeof c.listing === "object" ? { ...c.listing } : c.listing;
+      if (rawListing && rawListing.kind === "cartridge" && !rawListing.cartridgeSha256) {
+        rawListing.cartridgeSha256 = sha256;
+      }
+      const listing = manifest(rawListing);
+      if (listing.kind === "cartridge") {
+        check(sha256 === listing.cartridgeSha256, "cartridgeSha256 does not match uploaded bytes");
+      }
+      command = {
+        op: c.op,
+        listing,
+        filename,
+        bytes,
+        sha256,
+        provenance: {
+          compiled: compiledResult,
+          sourceFiles: c.sourceFiles,
+          sourceEntry: c.sourceEntry ?? c.entry ?? null,
+          licenseFiles: c.licenseFiles ?? [],
+          previousLicenseFiles: c.previousLicenseFiles ?? [],
+          spdx: c.spdx ?? listing.spdx ?? null,
+          spdxIds: c.spdxIds ?? [],
+          repo: c.repo ?? null,
+          githubRepo: c.githubRepo ?? null,
+          dtRepo: c.dtRepo ?? null,
+          commit: c.commit ?? null,
+        },
+      };
+    }
     if (command.op === "allowance" || command.op === "set_allowance") {
       check(options.privatePages === true, "Private store required.", 403);
       const result = storage.transactionSync(() => catalog.publicationAllowance(actor, command));
@@ -1649,14 +1778,111 @@ export async function storeResponse(request, storage, actor, assets, bucket, opt
     if (command.op === "token_revoke") {
       return Response.json(storage.transactionSync(()=>catalog.revokeToken(actor, command.prefix)), {headers});
     }
+    if (command.op === "compile_source") {
+      const compiled = await compileSource({
+        targetKind: command.targetKind,
+        systemId: command.systemId,
+        profile: command.profile,
+        files: command.files,
+        entry: command.entry,
+        spdx: command.spdx,
+        spdxIds: command.spdxIds,
+        licenseFiles: command.licenseFiles,
+        previousLicenseFiles: command.previousLicenseFiles,
+        repo: command.repo,
+        githubRepo: command.githubRepo,
+        dtRepo: command.dtRepo,
+        commit: command.commit,
+        buildProof: command.buildProof,
+        service: options?.compileService ?? null,
+        appId: command.appId,
+        options: command.options,
+      });
+      const persisted = await persistSourceCompileGraph(
+        options?.graph ?? null,
+        options?.graphBlobs ?? null,
+        compiled,
+        { actor: actor.id, createPackRoot: true },
+      );
+      return Response.json({
+        ok: compiled.ok,
+        status: compiled.status,
+        compilerMode: compiled.compilerMode,
+        targetKind: compiled.targetKind,
+        ...(compiled.systemId ? { systemId: compiled.systemId } : {}),
+        ...(compiled.profile ? { profile: compiled.profile } : {}),
+        ...(compiled.artifactSha256 ? {
+          artifactSha256: compiled.artifactSha256,
+          artifactBase64: compiled.artifactBase64,
+          artifactFilename: compiled.artifactFilename,
+          artifactSize: compiled.artifactSize,
+        } : {}),
+        ...(compiled.buildPlan ? { buildPlan: compiled.buildPlan } : {}),
+        ...(compiled.graphPack instanceof Uint8Array ? { graphPack: encodeBase64(compiled.graphPack) } : {}),
+        graphIds: compiled.graphIds,
+        graphPersisted: Boolean(persisted?.persisted),
+        ...(persisted?.persisted ? {
+          graphStats: {
+            root: persisted.root ?? null,
+            objectCount: persisted.objectCount ?? compiled.graphObjects.size,
+            uniqueBlobs: persisted.uniqueBlobs ?? compiled.graphBlobs.size,
+            dedupedBlobs: persisted.dedupedBlobs ?? 0,
+          },
+        } : {}),
+      }, { headers });
+    }
+    let publishGraphResult = null;
+    if (command.op === "publish" && command.provenance) {
+      const prov = command.provenance;
+      publishGraphResult = prov.compiled ?? buildPublishProvenanceGraph({
+        artifactBytes: new Uint8Array(command.bytes),
+        artifactLabel: command.filename || "id.artifact/v1",
+        sourceFiles: prov.sourceFiles,
+        sourceEntry: prov.sourceEntry,
+        targetKind: command.listing?.kind === "cartridge" ? "cartridge" : "roc",
+        systemId: command.listing?.systemId ?? null,
+        spdx: prov.spdx,
+        spdxIds: prov.spdxIds,
+        licenseFiles: prov.licenseFiles,
+        previousLicenseFiles: prov.previousLicenseFiles,
+        repo: prov.repo,
+        githubRepo: prov.githubRepo,
+        dtRepo: prov.dtRepo,
+        commit: prov.commit,
+        upstreamUrl: command.listing?.upstreamUrl ?? null,
+        upstreamRevision: command.listing?.upstreamRevision ?? null,
+      });
+    }
     if (command.op === "publish" && bucket) await scheduleSweep(storage);
     const result = storage.transactionSync(()=>catalog.write(actor,command));
     if (command.op === "publish") await collectRetired(catalog, bucket);
+    let provenanceOut = null;
+    if (command.op === "publish" && publishGraphResult) {
+      const persisted = await persistSourceCompileGraph(
+        options?.graph ?? null,
+        options?.graphBlobs ?? null,
+        publishGraphResult,
+        { actor: actor.id, createPackRoot: true },
+      );
+      provenanceOut = {
+        graphIds: publishGraphResult.graphIds,
+        graphPersisted: Boolean(persisted?.persisted),
+        ...(persisted?.root ? { graphPackRoot: persisted.root } : {}),
+      };
+    }
     if (command.op === "publish" && command.listing?.kind === "cartridge" && result?.id) {
       const hydrated = hydrateCartridgeListing({ ...command.listing, id: result.id });
-      return Response.json({ ...result, launch: hydrated.launch }, { headers });
+      return Response.json(
+        provenanceOut
+          ? { ...result, launch: hydrated.launch, provenance: provenanceOut }
+          : { ...result, launch: hydrated.launch },
+        { headers },
+      );
     }
-    return Response.json(result,{headers});
+    return Response.json(
+      provenanceOut ? { ...result, provenance: provenanceOut } : result,
+      { headers },
+    );
   } catch(error) {
     const status = error.status || 500;
     if (status >= 500) console.error("Launchpad request failed",error.message);

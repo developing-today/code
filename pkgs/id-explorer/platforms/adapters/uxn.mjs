@@ -1,15 +1,10 @@
-// Clean-room bounded Uxn / Varvara adapter (Contract #3, Epic #31813, #31697).
+// Clean-room bounded Uxn / Varvara adapter backed by an import-free Zig 0.16.0
+// wasm32-freestanding core (Contract #3 + #4, Epic #31813, #31697).
 //
-// Implements the public Uxn CPU (all 32 opcodes + short/return/keep modes +
-// BRK/LIT/JCI/JMI/JSI) and a default-deny bounded subset of Varvara devices:
-// - Allowed: System (0x00..0x0f EXCEPT expansion 0x02..0x03), Screen (0x20..0x2f),
-//   Audio0..3 muted metadata rings (0x30..0x6f), Controller (0x80..0x8f),
-//   Mouse (0x90..0x9f).
-// - Default-denied: System/expansion (0x02..0x03), Console (0x10..0x1f),
-//   Reserved (0x70..0x7f), File0 (0xa0..0xaf), File1 (0xb0..0xbf),
-//   Datetime (0xc0..0xcf), Reserved/Net (0xd0..0xff).
-//   Reads return 0, writes are dropped with zero side effects, and every
-//   attempt increments the internal denial counter exposed via getDeviceDenials().
+// All guest CPU execution, Varvara Screen 2-layer 2bpp rendering, Audio0..3
+// metadata ring, Controller/Mouse vectors, and 9-slot default-deny device
+// tracking execute inside `uxn_core.wasm` (plaza_abi_version() === 1).
+// Zero host WASM imports, zero ambient FS/network/DOM/eval APIs.
 
 import { sha256Hex } from "../sha256.mjs";
 import { createSaveEnvelope, validateSaveEnvelope } from "../save-envelope.mjs";
@@ -17,7 +12,6 @@ import {
   assertDescriptorForSystem,
   deepFreeze,
   resolveSingleSystemAdapterDescriptor,
-  validateSystemDescriptor,
 } from "../system-registry.mjs";
 
 export const UXN_RAM_BYTES = 65536;
@@ -27,9 +21,27 @@ export const UXN_STACK_BYTES = 256;
 export const UXN_DEV_BYTES = 256;
 export const UXN_WIDTH = 256;
 export const UXN_HEIGHT = 160;
+export const UXN_FB_BYTES = UXN_WIDTH * UXN_HEIGHT * 4; // 163,840
 export const UXN_DEFAULT_FUEL_PER_FRAME = 200_000;
-const MAX_AUDIO_EVENTS = 256;
+export const UXN_CORE_MAX_MEMORY_BYTES = 4 * 1024 * 1024; // 4 MiB (64 WASM pages)
+export const UXN_MAX_CORE_WASM_BYTES = 4 * 1024 * 1024;
+export const UXN_CORE_WASM_URL = new URL("../fixtures/uxn/core/uxn_core.wasm", import.meta.url);
+
+const WASM_PAGE_BYTES = 65536;
 const BUDGET_MS = 1000 / 60;
+const AUDIO_EVENT_BYTES = 16;
+const DENIAL_SLOT_NAMES = Object.freeze([
+  "system.expansion",
+  "console",
+  "reserved-0x70",
+  "file0",
+  "file1",
+  "datetime",
+  "reserved-0xd0",
+  "reserved-0xe0",
+  "reserved-0xf0",
+]);
+const VECTOR_KIND_NAMES = Object.freeze(["reset", "screen", "controller", "mouse"]);
 
 export const UXN_SYSTEM_DESCRIPTOR = deepFreeze({
   systemId: "uxn",
@@ -43,7 +55,7 @@ export const UXN_SYSTEM_DESCRIPTOR = deepFreeze({
     tier: "clean-room-subset",
     guestFormat: "Uxn bytecode ROM (.rom)",
     scope:
-      "Clean-room Uxn CPU (all 32 opcodes + short/return/keep modes) with default-deny Varvara device subset (System without expansion, Screen, Controller, Mouse, muted Audio0..3 metadata; Console, File0/1, Datetime, Expansion, and Net denied). Not an ID/Roc app platform.",
+      "Clean-room Uxn CPU (all 32 opcodes + short/return/keep modes) compiled to import-free wasm32-freestanding with default-deny Varvara device subset (System without expansion, Screen, Controller, Mouse, muted Audio0..3 metadata; Console, File0/1, Datetime, Expansion, and Net denied). Not an ID/Roc app platform.",
   },
   declarationPath: "pkgs/id/platforms/fantasy-console/uxn.toml",
   adapterModule: "pkgs/id-explorer/platforms/adapters/uxn.mjs",
@@ -101,38 +113,69 @@ const KEY_TO_BUTTON = Object.freeze({
   ArrowRight: UXN_BUTTON.RIGHT,
 });
 
-const BLEND_TABLE = Object.freeze([
-  [0, 0, 0, 0],
-  [0, 1, 2, 3],
-  [0, 2, 3, 1],
-  [0, 3, 1, 2],
-  [1, 0, 1, 1],
-  [1, 1, 1, 1],
-  [1, 2, 1, 2],
-  [1, 3, 1, 3],
-  [2, 0, 2, 2],
-  [2, 1, 2, 1],
-  [2, 2, 2, 2],
-  [2, 3, 2, 3],
-  [3, 0, 3, 3],
-  [3, 1, 3, 1],
-  [3, 2, 3, 2],
-  [3, 3, 3, 3],
-]);
+// W3C WebAssembly v1 canonical section order (DataCount 12 precedes Code 10).
+const WASM_SECTION_ORDER = Object.freeze({
+  1: 1,
+  2: 2,
+  3: 3,
+  4: 4,
+  5: 5,
+  6: 6,
+  7: 7,
+  8: 8,
+  9: 9,
+  12: 10,
+  10: 11,
+  11: 12,
+});
 
-// Canonical Uxn/Varvara default 4-color RGB444 palette (#0f7 / #f07 / #0af / #fff style clean colors).
-const DEFAULT_PALETTE_R = new Uint8Array([0x0f, 0xff, 0x00, 0xaa]);
-const DEFAULT_PALETTE_G = new Uint8Array([0x17, 0xff, 0xaa, 0x55]);
-const DEFAULT_PALETTE_B = new Uint8Array([0x2a, 0xff, 0xcc, 0xee]);
+const ERR_CODE_BY_ID = Object.freeze({
+  1: "empty_rom",
+  2: "rom_too_large",
+  3: "invalid_payload",
+  4: "fuel_exhausted",
+});
+
+function decodeCoreError(rc) {
+  const codeId = rc < 0 ? -rc : rc;
+  return ERR_CODE_BY_ID[codeId] || "core_error";
+}
+
+function safeErrorMessage(err) {
+  if (err && typeof err === "object" && typeof err.message === "string") {
+    return err.message.slice(0, 200);
+  }
+  return String(err).slice(0, 200);
+}
 
 const NativeUint8Array = Uint8Array;
+const NativeArrayBuffer = ArrayBuffer;
 const NativeBuffer = typeof Buffer !== "undefined" ? Buffer : null;
 const NativeBufferFrom = NativeBuffer ? NativeBuffer.from.bind(NativeBuffer) : null;
 const NativeBufferToString = NativeBuffer ? NativeBuffer.prototype.toString : null;
 const STRICT_BASE64_RE =
   /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}[AEIMQUYcgkosw048]=|[A-Za-z0-9+/][AQgw]==)?$/;
 
-function bytesToBase64(bytes) {
+function toBytes(input) {
+  if (input instanceof NativeUint8Array) {
+    try {
+      const len = input.byteLength;
+      return new NativeUint8Array(input.buffer, input.byteOffset, len);
+    } catch {
+      return null;
+    }
+  }
+  if (input instanceof NativeArrayBuffer) {
+    try {
+      return new NativeUint8Array(input);
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+function encodeBase64(bytes) {
   if (NativeBufferFrom && NativeBufferToString) {
     return NativeBufferToString.call(
       NativeBufferFrom(bytes.buffer, bytes.byteOffset, bytes.byteLength),
@@ -147,19 +190,16 @@ function bytesToBase64(bytes) {
   return btoa(binary);
 }
 
-function base64ToBytes(b64) {
-  if (typeof b64 !== "string" || (b64.length & 3) !== 0) {
-    throw new Error("non-canonical base64");
-  }
+function isCanonicalBase64(b64) {
+  return typeof b64 === "string" && (b64.length & 3) === 0 && STRICT_BASE64_RE.test(b64);
+}
+
+function decodeBase64(b64) {
+  if (!isCanonicalBase64(b64)) return null;
   if (NativeBufferFrom && NativeBufferToString) {
     const buf = NativeBufferFrom(b64, "base64");
-    if (NativeBufferToString.call(buf, "base64") !== b64) {
-      throw new Error("non-canonical base64");
-    }
+    if (NativeBufferToString.call(buf, "base64") !== b64) return null;
     return new NativeUint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
-  }
-  if (!STRICT_BASE64_RE.test(b64)) {
-    throw new Error("non-canonical base64");
   }
   const binary = atob(b64);
   const out = new NativeUint8Array(binary.length);
@@ -169,27 +209,217 @@ function base64ToBytes(b64) {
   return out;
 }
 
-function toU16Signed(v) {
-  const u = v & 0xffff;
-  return u >= 0x8000 ? u - 0x10000 : u;
+function snapshotPlainValueOnce(value, depth, seen, budget) {
+  if (depth > 8) return { ok: false, code: "invalid_envelope", reason: "envelope nesting too deep" };
+  if (budget.nodes++ > 4096) return { ok: false, code: "invalid_envelope", reason: "envelope too large" };
+  if (value === null || typeof value !== "object") {
+    return { ok: true, value };
+  }
+  if (seen.has(value)) {
+    return { ok: false, code: "invalid_envelope", reason: "cyclic envelope object" };
+  }
+  seen.add(value);
+  if (Array.isArray(value)) {
+    const out = new Array(value.length);
+    for (let i = 0; i < value.length; i++) {
+      const child = snapshotPlainValueOnce(value[i], depth + 1, seen, budget);
+      if (!child.ok) return child;
+      out[i] = child.value;
+    }
+    seen.delete(value);
+    return { ok: true, value: out };
+  }
+  const out = {};
+  for (const key of Object.keys(value)) {
+    if (key === "__proto__" || key === "constructor" || key === "prototype") continue;
+    let raw;
+    try {
+      raw = value[key];
+    } catch {
+      return { ok: false, code: "invalid_envelope", reason: `getter threw on key '${key}'` };
+    }
+    const child = snapshotPlainValueOnce(raw, depth + 1, seen, budget);
+    if (!child.ok) return child;
+    out[key] = child.value;
+  }
+  seen.delete(value);
+  return { ok: true, value: out };
 }
 
-function toI8(v) {
-  const u = v & 0xff;
-  return u >= 0x80 ? u - 0x100 : u;
+function readLebU32(bytes, state, limit) {
+  let result = 0;
+  let shift = 0;
+  for (let i = 0; i < 5; i++) {
+    if (state.pos >= limit) {
+      return { ok: false, code: "truncated_leb128", reason: "unexpected EOF while reading LEB128 u32" };
+    }
+    const b = bytes[state.pos++];
+    if (i === 4 && (b & 0xf0) !== 0) {
+      return { ok: false, code: "leb128_overflow", reason: "LEB128 u32 overflow" };
+    }
+    result |= (b & 0x7f) << shift;
+    if ((b & 0x80) === 0) {
+      return { ok: true, value: result >>> 0 };
+    }
+    shift += 7;
+  }
+  return { ok: false, code: "truncated_leb128", reason: "unexpected EOF while reading LEB128 u32" };
 }
 
-function deniedDeviceName(port) {
-  const p = port & 0xff;
-  if (p === 0x02 || p === 0x03) return "system.expansion";
-  const page = p & 0xf0;
-  if (page === 0x10) return "console";
-  if (page === 0x70) return "reserved-0x70";
-  if (page === 0xa0) return "file0";
-  if (page === 0xb0) return "file1";
-  if (page === 0xc0) return "datetime";
-  if (page >= 0xd0) return `reserved-0x${page.toString(16)}`;
-  return null;
+// ---------------- Pre-Compile WASM & ROM Validators ----------------
+
+/**
+ * Pure-JS pre-compile validator for the Uxn WASM core binary.
+ */
+export function validateUxnCoreWasm(
+  input,
+  { maxMemoryBytes = UXN_CORE_MAX_MEMORY_BYTES, maxCoreBytes = UXN_MAX_CORE_WASM_BYTES } = {}
+) {
+  const bytes = toBytes(input);
+  if (!bytes) {
+    return { ok: false, code: "invalid_input", reason: "core WASM must be Uint8Array or ArrayBuffer" };
+  }
+  if (bytes.length > maxCoreBytes) {
+    return {
+      ok: false,
+      code: "core_too_large",
+      reason: `WASM binary size ${bytes.length} exceeds limit ${maxCoreBytes}`,
+    };
+  }
+  if (bytes.length < 8) {
+    return { ok: false, code: "truncated_header", reason: "WASM binary shorter than 8-byte header" };
+  }
+  if (
+    bytes[0] !== 0x00 ||
+    bytes[1] !== 0x61 ||
+    bytes[2] !== 0x73 ||
+    bytes[3] !== 0x6d ||
+    bytes[4] !== 0x01 ||
+    bytes[5] !== 0x00 ||
+    bytes[6] !== 0x00 ||
+    bytes[7] !== 0x00
+  ) {
+    return { ok: false, code: "bad_wasm_header", reason: "invalid WASM v1 magic/version" };
+  }
+
+  const maxPages = Math.floor(maxMemoryBytes / WASM_PAGE_BYTES);
+  const state = { pos: 8 };
+  let definedMemory = false;
+  let declaredPages = 0;
+  let lastSectionOrder = 0;
+  const seenSections = new Set();
+
+  while (state.pos < bytes.length) {
+    const secId = bytes[state.pos++];
+    if (secId > 12) {
+      return { ok: false, code: "invalid_section_id", reason: `unknown WASM section id ${secId}` };
+    }
+    const sizeRes = readLebU32(bytes, state, bytes.length);
+    if (!sizeRes.ok) return sizeRes;
+    const secEnd = state.pos + sizeRes.value;
+    if (secEnd > bytes.length) {
+      return { ok: false, code: "truncated_section", reason: `WASM section ${secId} exceeds EOF` };
+    }
+    if (secId === 8) {
+      return { ok: false, code: "start_section_forbidden", reason: "WASM start section is forbidden" };
+    }
+    if (secId === 2) {
+      return {
+        ok: false,
+        code: "imports_forbidden",
+        reason: "Uxn core WASM must not contain an import section (section 2)",
+      };
+    }
+
+    if (secId !== 0) {
+      const order = WASM_SECTION_ORDER[secId];
+      if (seenSections.has(secId)) {
+        return {
+          ok: false,
+          code: secId === 5 ? "duplicate_memory" : "duplicate_section",
+          reason:
+            secId === 5
+              ? "multiple WASM memory sections/entries forbidden"
+              : `duplicate WASM section id ${secId}`,
+        };
+      }
+      if (order < lastSectionOrder) {
+        return {
+          ok: false,
+          code: "invalid_section_order",
+          reason: `WASM section ${secId} appears out of canonical W3C order`,
+        };
+      }
+      seenSections.add(secId);
+      lastSectionOrder = order;
+    }
+
+    if (secId === 5) {
+      const countRes = readLebU32(bytes, state, secEnd);
+      if (!countRes.ok) return countRes;
+      if (countRes.value === 0) {
+        return { ok: false, code: "empty_memory_section", reason: "WASM memory section must declare one memory entry" };
+      }
+      if (countRes.value > 1 || definedMemory) {
+        return { ok: false, code: "duplicate_memory", reason: "multiple WASM memory sections/entries forbidden" };
+      }
+      if (state.pos >= secEnd) {
+        return { ok: false, code: "truncated_section", reason: "truncated memory limits" };
+      }
+      const flags = bytes[state.pos++];
+      if ((flags & ~0x01) !== 0) {
+        return {
+          ok: false,
+          code: "invalid_memory_flags",
+          reason: `invalid WASM memory limits flags 0x${flags.toString(16).padStart(2, "0")}`,
+        };
+      }
+      const minRes = readLebU32(bytes, state, secEnd);
+      if (!minRes.ok) return minRes;
+      if ((flags & 0x01) === 0) {
+        return {
+          ok: false,
+          code: "memory_limit_exceeded",
+          reason: "WASM memory section must declare a maximum page limit",
+        };
+      }
+      const maxRes = readLebU32(bytes, state, secEnd);
+      if (!maxRes.ok) return maxRes;
+      if (minRes.value === 0) {
+        return { ok: false, code: "memory_too_small", reason: "WASM memory must be >= 1 page" };
+      }
+      if (minRes.value > maxPages || maxRes.value > maxPages || minRes.value > maxRes.value) {
+        return {
+          ok: false,
+          code: "memory_too_large",
+          reason: `WASM memory limits (${minRes.value}..${maxRes.value} pages) exceed ${maxPages} pages`,
+        };
+      }
+      definedMemory = true;
+      declaredPages = maxRes.value;
+      if (state.pos !== secEnd) {
+        return { ok: false, code: "corrupt_section", reason: "memory section trailing bytes" };
+      }
+    }
+
+    state.pos = secEnd;
+  }
+
+  if (!definedMemory) {
+    return {
+      ok: false,
+      code: "missing_memory_section",
+      reason: "Uxn core WASM must declare a bounded linear memory section",
+    };
+  }
+
+  return {
+    ok: true,
+    definedMemory,
+    declaredPages,
+    sizeBytes: bytes.length,
+    digest: sha256Hex(bytes),
+  };
 }
 
 /**
@@ -201,12 +431,8 @@ export function validateUxnRom(
   input,
   { maxRomBytes = UXN_MAX_ROM_BYTES, profileId = UXN_SYSTEM_DESCRIPTOR.profileId } = {}
 ) {
-  let bytes;
-  if (input instanceof Uint8Array) {
-    bytes = input;
-  } else if (input instanceof ArrayBuffer) {
-    bytes = new Uint8Array(input);
-  } else {
+  const bytes = toBytes(input);
+  if (!bytes) {
     return { ok: false, code: "invalid_input", reason: "ROM bytes must be Uint8Array or ArrayBuffer" };
   }
   if (bytes.length === 0) {
@@ -227,52 +453,207 @@ export function validateUxnRom(
   };
 }
 
-/**
- * Expand a 4-bit Varvara color nibble (0..15) to 8-bit RGB (0..255).
- */
-function expandNibble(n) {
-  const v = n & 0x0f;
-  return (v << 4) | v;
+function sliceWasmBytes(core, ptr, len) {
+  const buf = core.memory.buffer;
+  if (ptr + len > buf.byteLength) return null;
+  return new NativeUint8Array(buf, ptr, len);
 }
 
-function createInitialState() {
-  return {
-    ram: new Uint8Array(UXN_RAM_BYTES),
-    wst: new Uint8Array(UXN_STACK_BYTES),
-    rst: new Uint8Array(UXN_STACK_BYTES),
-    wstPtr: 0,
-    rstPtr: 0,
-    dev: new Uint8Array(UXN_DEV_BYTES),
-    bg: new Uint8Array(UXN_WIDTH * UXN_HEIGHT),
-    fg: new Uint8Array(UXN_WIDTH * UXN_HEIGHT),
-    palR: new Uint8Array(DEFAULT_PALETTE_R),
-    palG: new Uint8Array(DEFAULT_PALETTE_G),
-    palB: new Uint8Array(DEFAULT_PALETTE_B),
-    pc: UXN_LOAD_ADDR,
-    vectorActive: true,
-    vectorKind: "reset",
-    resetDone: false,
-    exited: false,
-    exitCode: 0,
-    halted: false,
-    frameCount: 0,
-    cycles: 0,
-    fuelUsed: 0,
-    frameDirty: true,
-    pendingControllerVector: false,
-    pendingMouseVector: false,
-    audioEvents: [],
-    denialCounts: Object.create(null),
-    totalDenials: 0,
-  };
+function instantiateUxnCore(coreBytes, maxMemoryBytes) {
+  const check = validateUxnCoreWasm(coreBytes, { maxMemoryBytes });
+  if (!check.ok) return check;
+
+  let mod;
+  try {
+    mod = new WebAssembly.Module(coreBytes);
+  } catch (err) {
+    return {
+      ok: false,
+      code: "wasm_compile_error",
+      reason: `failed to compile Uxn core WASM: ${safeErrorMessage(err)}`,
+    };
+  }
+
+  const imports = WebAssembly.Module.imports(mod);
+  if (imports.length !== 0) {
+    return {
+      ok: false,
+      code: "imports_forbidden",
+      reason: `defense-in-depth check rejected ${imports.length} WASM import(s)`,
+    };
+  }
+
+  let instance;
+  try {
+    instance = new WebAssembly.Instance(mod, {});
+  } catch (err) {
+    return {
+      ok: false,
+      code: "wasm_instantiate_error",
+      reason: `failed to instantiate Uxn core WASM: ${safeErrorMessage(err)}`,
+    };
+  }
+
+  const ex = instance.exports;
+  if (!ex || typeof ex.memory !== "object" || !(ex.memory instanceof WebAssembly.Memory)) {
+    return { ok: false, code: "missing_memory_export", reason: "Uxn core WASM must export memory" };
+  }
+  if (typeof ex.plaza_abi_version !== "function") {
+    return { ok: false, code: "abi_mismatch", reason: "Uxn core WASM plaza_abi_version must return 1" };
+  }
+  let abiVersion;
+  try {
+    abiVersion = ex.plaza_abi_version();
+  } catch (err) {
+    return { ok: false, code: "abi_error", reason: `plaza_abi_version trapped: ${safeErrorMessage(err)}` };
+  }
+  if (abiVersion !== 1) {
+    return { ok: false, code: "abi_mismatch", reason: "Uxn core WASM plaza_abi_version must return 1" };
+  }
+
+  const requiredExports = [
+    "uxn_reset",
+    "uxn_load_rom",
+    "uxn_step_instruction",
+    "uxn_run_frame",
+    "uxn_composite_fb",
+    "uxn_set_buttons",
+    "uxn_set_key",
+    "uxn_set_mouse",
+    "uxn_key_down",
+    "uxn_key_up",
+    "uxn_save_state",
+    "uxn_load_state",
+    "uxn_get_fb_ptr",
+    "uxn_get_fb_len",
+    "uxn_get_ram_ptr",
+    "uxn_get_ram_len",
+    "uxn_get_rom_ptr",
+    "uxn_get_rom_cap",
+    "uxn_get_wst_ptr",
+    "uxn_get_wst_len",
+    "uxn_get_rst_ptr",
+    "uxn_get_rst_len",
+    "uxn_get_dev_ptr",
+    "uxn_get_dev_len",
+    "uxn_get_pal_ptr",
+    "uxn_get_pal_len",
+    "uxn_get_state_ptr",
+    "uxn_get_state_len",
+    "uxn_get_audio_ptr",
+    "uxn_get_audio_count",
+    "uxn_get_denials_ptr",
+    "uxn_get_denials_total",
+    "uxn_get_pc",
+    "uxn_get_wst_ptr_val",
+    "uxn_get_rst_ptr_val",
+    "uxn_get_vector_kind",
+    "uxn_get_flags",
+    "uxn_get_exit_code",
+    "uxn_get_cycles",
+    "uxn_get_cycles_hi",
+    "uxn_get_frame_count",
+    "uxn_get_fuel_used",
+    "uxn_get_frame_dirty",
+    "uxn_get_halted",
+    "uxn_get_exited",
+    "uxn_get_last_error",
+    "uxn_read_byte",
+  ];
+  for (const name of requiredExports) {
+    if (typeof ex[name] !== "function") {
+      return {
+        ok: false,
+        code: "missing_core_export",
+        reason: `Uxn core WASM missing required export '${name}'`,
+      };
+    }
+  }
+
+  const memLen = ex.memory.buffer.byteLength;
+  if (memLen > maxMemoryBytes) {
+    return {
+      ok: false,
+      code: "memory_too_large",
+      reason: `Uxn core linear memory size ${memLen} exceeds limit ${maxMemoryBytes}`,
+    };
+  }
+
+  let fbPtr, fbLen, ramPtr, ramLen, romPtr, romCap, wstPtr, wstLen, rstPtr, rstLen, palPtr, palLen, statePtr, stateLen;
+  try {
+    fbPtr = ex.uxn_get_fb_ptr() >>> 0;
+    fbLen = ex.uxn_get_fb_len() >>> 0;
+    ramPtr = ex.uxn_get_ram_ptr() >>> 0;
+    ramLen = ex.uxn_get_ram_len() >>> 0;
+    romPtr = ex.uxn_get_rom_ptr() >>> 0;
+    romCap = ex.uxn_get_rom_cap() >>> 0;
+    wstPtr = ex.uxn_get_wst_ptr() >>> 0;
+    wstLen = ex.uxn_get_wst_len() >>> 0;
+    rstPtr = ex.uxn_get_rst_ptr() >>> 0;
+    rstLen = ex.uxn_get_rst_len() >>> 0;
+    palPtr = ex.uxn_get_pal_ptr() >>> 0;
+    palLen = ex.uxn_get_pal_len() >>> 0;
+    statePtr = ex.uxn_get_state_ptr() >>> 0;
+    stateLen = ex.uxn_get_state_len() >>> 0;
+  } catch (err) {
+    return { ok: false, code: "abi_error", reason: `ABI pointer query trapped: ${safeErrorMessage(err)}` };
+  }
+
+  if (fbLen !== UXN_FB_BYTES || fbPtr + fbLen > memLen) {
+    return { ok: false, code: "abi_bounds_error", reason: `invalid framebuffer bounds (${fbPtr}+${fbLen})` };
+  }
+  if (ramLen !== UXN_RAM_BYTES || ramPtr + ramLen > memLen) {
+    return { ok: false, code: "abi_bounds_error", reason: `invalid RAM bounds (${ramPtr}+${ramLen})` };
+  }
+  if (romCap < UXN_MAX_ROM_BYTES || romPtr + romCap > memLen) {
+    return { ok: false, code: "abi_bounds_error", reason: `invalid ROM buffer bounds (${romPtr}+${romCap})` };
+  }
+  if (wstLen !== UXN_STACK_BYTES || wstPtr + wstLen > memLen || rstLen !== UXN_STACK_BYTES || rstPtr + rstLen > memLen) {
+    return { ok: false, code: "abi_bounds_error", reason: "invalid stack buffer bounds" };
+  }
+  if (palLen !== 12 || palPtr + palLen > memLen) {
+    return { ok: false, code: "abi_bounds_error", reason: "invalid palette buffer bounds" };
+  }
+  if (stateLen === 0 || stateLen < ramLen || statePtr + stateLen > memLen) {
+    return { ok: false, code: "abi_bounds_error", reason: `invalid state buffer bounds (${statePtr}+${stateLen})` };
+  }
+
+  return { ok: true, instance, exports: ex, memory: ex.memory, coreDigest: check.digest };
 }
 
-export function createUxnAdapter(systemDescriptor = UXN_SYSTEM_DESCRIPTOR) {
-  const descriptor = assertDescriptorForSystem(systemDescriptor, "uxn", "Uxn");
+const ALLOWED_ADAPTER_OPTION_KEYS = new Set(["systemDescriptor", "coreWasmBytes"]);
+
+export function createUxnAdapter(arg = UXN_SYSTEM_DESCRIPTOR) {
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    throw new Error(
+      "Invalid createUxnAdapter argument: expected descriptor object or { systemDescriptor, coreWasmBytes }"
+    );
+  }
+  let rawDescriptor = UXN_SYSTEM_DESCRIPTOR;
+  let hasProvidedCoreBytes = false;
+  let defaultCoreWasmBytes = null;
+
+  if ("systemId" in arg) {
+    rawDescriptor = arg;
+  } else {
+    for (const key of Object.keys(arg)) {
+      if (!ALLOWED_ADAPTER_OPTION_KEYS.has(key)) {
+        throw new Error(`Unknown createUxnAdapter option '${key}'`);
+      }
+    }
+    if (arg.systemDescriptor !== undefined) rawDescriptor = arg.systemDescriptor;
+    if (arg.coreWasmBytes !== undefined) {
+      hasProvidedCoreBytes = true;
+      defaultCoreWasmBytes = arg.coreWasmBytes;
+    }
+  }
+
+  const descriptor = assertDescriptorForSystem(rawDescriptor, "uxn", "Uxn");
   const maxFuel = descriptor.limits.maxFuelPerFrame;
-  const rgbaOut = new Uint8Array(UXN_WIDTH * UXN_HEIGHT * 4);
+  const rgbaOut = new NativeUint8Array(UXN_FB_BYTES);
 
-  let state = null;
+  let core = null;
+  let pinnedCoreBytes = null;
   let pinnedRomBytes = null;
   let loadedSha256 = null;
   let loadedCartId = null;
@@ -284,561 +665,24 @@ export function createUxnAdapter(systemDescriptor = UXN_SYSTEM_DESCRIPTOR) {
   let budgetMisses = 0;
   let lastErrorCode = null;
 
-  function devPeek16(addr) {
-    return ((state.dev[addr & 0xff] << 8) | state.dev[(addr + 1) & 0xff]) & 0xffff;
+  if (hasProvidedCoreBytes && defaultCoreWasmBytes !== null) {
+    const b = toBytes(defaultCoreWasmBytes);
+    if (!b) throw new Error("coreWasmBytes must be a Uint8Array or ArrayBuffer");
+    const check = validateUxnCoreWasm(b, { maxMemoryBytes: UXN_CORE_MAX_MEMORY_BYTES });
+    if (!check.ok) throw new Error(`Invalid Uxn coreWasmBytes: ${check.reason}`);
+    pinnedCoreBytes = new NativeUint8Array(b);
   }
 
-  function devPoke16(addr, val) {
-    state.dev[addr & 0xff] = (val >> 8) & 0xff;
-    state.dev[(addr + 1) & 0xff] = val & 0xff;
+  function syncFramebufferFromCore() {
+    if (!core) return;
+    core.exports.uxn_composite_fb();
+    const fbPtr = core.exports.uxn_get_fb_ptr() >>> 0;
+    const view = sliceWasmBytes(core, fbPtr, UXN_FB_BYTES);
+    if (view) rgbaOut.set(view);
   }
 
-  function updatePaletteFromDev() {
-    const r = devPeek16(0x08);
-    const g = devPeek16(0x0a);
-    const b = devPeek16(0x0c);
-    for (let i = 0; i < 4; i++) {
-      const shift = (3 - i) * 4;
-      state.palR[i] = expandNibble((r >> shift) & 0x0f);
-      state.palG[i] = expandNibble((g >> shift) & 0x0f);
-      state.palB[i] = expandNibble((b >> shift) & 0x0f);
-    }
-    state.frameDirty = true;
-  }
-
-  function recordDenial(deviceName) {
-    state.totalDenials += 1;
-    state.denialCounts[deviceName] = (state.denialCounts[deviceName] || 0) + 1;
-  }
-
-  function putPixel(layerBuf, x, y, color) {
-    if (x < 0 || x >= UXN_WIDTH || y < 0 || y >= UXN_HEIGHT) return;
-    layerBuf[y * UXN_WIDTH + x] = color & 3;
-    state.frameDirty = true;
-  }
-
-  function handleScreenPixel(ctrl) {
-    const x = toU16Signed(devPeek16(0x28));
-    const y = toU16Signed(devPeek16(0x2a));
-    const color = ctrl & 0x03;
-    const isFg = (ctrl & 0x40) !== 0;
-    const isFill = (ctrl & 0x80) !== 0;
-    const flipX = (ctrl & 0x10) !== 0;
-    const flipY = (ctrl & 0x20) !== 0;
-    const layer = isFg ? state.fg : state.bg;
-
-    if (isFill) {
-      const x0 = flipX ? Math.max(0, x) : 0;
-      const x1 = flipX ? UXN_WIDTH : Math.min(UXN_WIDTH, x);
-      const y0 = flipY ? Math.max(0, y) : 0;
-      const y1 = flipY ? UXN_HEIGHT : Math.min(UXN_HEIGHT, y);
-      for (let py = y0; py < y1; py++) {
-        const row = py * UXN_WIDTH;
-        for (let px = x0; px < x1; px++) {
-          layer[row + px] = color;
-        }
-      }
-      state.frameDirty = true;
-    } else {
-      putPixel(layer, x, y, color);
-      const auto = state.dev[0x26];
-      if (auto & 0x01) devPoke16(0x28, (x + 1) & 0xffff);
-      if (auto & 0x02) devPoke16(0x2a, (y + 1) & 0xffff);
-    }
-  }
-
-  function drawSprite1bpp(layer, x, y, addr, ctrl) {
-    const flipX = (ctrl & 0x10) !== 0;
-    const flipY = (ctrl & 0x20) !== 0;
-    const color = ctrl & 0x0f;
-    const opaque = (color % 5) !== 0;
-    const rowTable = BLEND_TABLE[color];
-    for (let v = 0; v < 8; v++) {
-      const ch = state.ram[(addr + v) & 0xffff];
-      const py = y + (flipY ? 7 - v : v);
-      for (let h = 0; h < 8; h++) {
-        const bit = (ch >> (7 - h)) & 1;
-        if (!opaque && bit === 0) continue;
-        const px = x + (flipX ? 7 - h : h);
-        putPixel(layer, px, py, rowTable[bit]);
-      }
-    }
-  }
-
-  function drawSprite2bpp(layer, x, y, addr, ctrl) {
-    const flipX = (ctrl & 0x10) !== 0;
-    const flipY = (ctrl & 0x20) !== 0;
-    const color = ctrl & 0x0f;
-    const opaque = (color % 5) !== 0;
-    const rowTable = BLEND_TABLE[color];
-    for (let v = 0; v < 8; v++) {
-      const ch1 = state.ram[(addr + v) & 0xffff];
-      const ch2 = state.ram[(addr + v + 8) & 0xffff];
-      const py = y + (flipY ? 7 - v : v);
-      for (let h = 0; h < 8; h++) {
-        const shift = 7 - h;
-        const ch = ((ch1 >> shift) & 1) | (((ch2 >> shift) & 1) << 1);
-        if (!opaque && ch === 0) continue;
-        const px = x + (flipX ? 7 - h : h);
-        putPixel(layer, px, py, rowTable[ch]);
-      }
-    }
-  }
-
-  function handleScreenSprite(ctrl) {
-    const auto = state.dev[0x26];
-    const autoX = (auto & 0x01) !== 0;
-    const autoY = (auto & 0x02) !== 0;
-    const autoAddr = (auto & 0x04) !== 0;
-    const count = ((auto >> 4) & 0x0f) + 1;
-    const is2bpp = (ctrl & 0x80) !== 0;
-    const isFg = (ctrl & 0x40) !== 0;
-    const flipX = (ctrl & 0x10) !== 0;
-    const flipY = (ctrl & 0x20) !== 0;
-    const layer = isFg ? state.fg : state.bg;
-
-    let x = toU16Signed(devPeek16(0x28));
-    let y = toU16Signed(devPeek16(0x2a));
-    let addr = devPeek16(0x2c);
-    const stepAddr = is2bpp ? 16 : 8;
-    const dx = autoY ? (flipX ? -8 : 8) : 0;
-    const dy = autoX ? (flipY ? -8 : 8) : 0;
-
-    for (let i = 0; i < count; i++) {
-      if (is2bpp) {
-        drawSprite2bpp(layer, x, y, addr, ctrl);
-      } else {
-        drawSprite1bpp(layer, x, y, addr, ctrl);
-      }
-      x += dx;
-      y += dy;
-      if (autoAddr) addr = (addr + stepAddr) & 0xffff;
-    }
-
-    if (autoX) devPoke16(0x28, (toU16Signed(devPeek16(0x28)) + (flipX ? -8 : 8)) & 0xffff);
-    if (autoY) devPoke16(0x2a, (toU16Signed(devPeek16(0x2a)) + (flipY ? -8 : 8)) & 0xffff);
-    if (autoAddr) devPoke16(0x2c, addr);
-  }
-
-  function handleDei(port) {
-    const p = port & 0xff;
-    const denied = deniedDeviceName(p);
-    if (denied) {
-      recordDenial(denied);
-      return 0;
-    }
-    if (p === 0x04) return state.wstPtr & 0xff;
-    if (p === 0x05) return state.rstPtr & 0xff;
-    if (p === 0x22) return (UXN_WIDTH >> 8) & 0xff;
-    if (p === 0x23) return UXN_WIDTH & 0xff;
-    if (p === 0x24) return (UXN_HEIGHT >> 8) & 0xff;
-    if (p === 0x25) return UXN_HEIGHT & 0xff;
-    return state.dev[p];
-  }
-
-  function handleDeo(port, val, triggerEffects = true) {
-    const p = port & 0xff;
-    const v = val & 0xff;
-    const denied = deniedDeviceName(p);
-    if (denied) {
-      recordDenial(denied);
-      return;
-    }
-    state.dev[p] = v;
-    if (!triggerEffects) return;
-
-    if (p === 0x04) {
-      state.wstPtr = v;
-    } else if (p === 0x05) {
-      state.rstPtr = v;
-    } else if (p >= 0x08 && p <= 0x0d) {
-      updatePaletteFromDev();
-    } else if (p === 0x0f && v !== 0) {
-      state.exitCode = v;
-      state.exited = true;
-      state.halted = true;
-      state.vectorActive = false;
-    } else if (p === 0x2e) {
-      handleScreenPixel(v);
-    } else if (p === 0x2f) {
-      handleScreenSprite(v);
-    } else if ((p >= 0x30 && p <= 0x6f) && (p & 0x0f) === 0x0f) {
-      const base = p & 0xf0;
-      const channel = (base - 0x30) >> 4;
-      const event = {
-        channel,
-        pitch: v,
-        adsr: ((state.dev[base + 0x08] << 8) | state.dev[base + 0x09]) & 0xffff,
-        length: ((state.dev[base + 0x0a] << 8) | state.dev[base + 0x0b]) & 0xffff,
-        addr: ((state.dev[base + 0x0c] << 8) | state.dev[base + 0x0d]) & 0xffff,
-        volume: state.dev[base + 0x0e],
-        frameCount: state.frameCount,
-      };
-      if (state.audioEvents.length >= MAX_AUDIO_EVENTS) {
-        state.audioEvents.shift();
-      }
-      state.audioEvents.push(event);
-    }
-  }
-
-  function executeOneInstruction() {
-    if (!state.vectorActive || state.exited) {
-      return { executed: false, brk: false };
-    }
-
-    const op = state.ram[state.pc & 0xffff];
-    state.pc = (state.pc + 1) & 0xffff;
-    state.cycles += 1;
-    state.fuelUsed += 1;
-
-    // Immediate/special opcodes.
-    if (op === 0x00) {
-      // BRK
-      state.vectorActive = false;
-      if (state.vectorKind === "reset") {
-        state.resetDone = true;
-      }
-      return { executed: true, brk: true };
-    }
-    if (op === 0x20) {
-      // JCI
-      const off = (state.ram[state.pc] << 8) | state.ram[(state.pc + 1) & 0xffff];
-      state.pc = (state.pc + 2) & 0xffff;
-      state.wstPtr = (state.wstPtr - 1) & 0xff;
-      const cond = state.wst[state.wstPtr];
-      if (cond !== 0) state.pc = (state.pc + off) & 0xffff;
-      return { executed: true, brk: false };
-    }
-    if (op === 0x40) {
-      // JMI
-      const off = (state.ram[state.pc] << 8) | state.ram[(state.pc + 1) & 0xffff];
-      state.pc = (state.pc + 2 + off) & 0xffff;
-      return { executed: true, brk: false };
-    }
-    if (op === 0x60) {
-      // JSI
-      const off = (state.ram[state.pc] << 8) | state.ram[(state.pc + 1) & 0xffff];
-      const ret = (state.pc + 2) & 0xffff;
-      state.rst[state.rstPtr] = (ret >> 8) & 0xff;
-      state.rstPtr = (state.rstPtr + 1) & 0xff;
-      state.rst[state.rstPtr] = ret & 0xff;
-      state.rstPtr = (state.rstPtr + 1) & 0xff;
-      state.pc = (ret + off) & 0xffff;
-      return { executed: true, brk: false };
-    }
-    if (op === 0x80 || op === 0xa0 || op === 0xc0 || op === 0xe0) {
-      // LIT, LIT2, LITr, LIT2r
-      const useRst = (op & 0x40) !== 0;
-      const isShort = (op & 0x20) !== 0;
-      const stk = useRst ? state.rst : state.wst;
-      if (useRst) {
-        stk[state.rstPtr] = state.ram[state.pc];
-        state.rstPtr = (state.rstPtr + 1) & 0xff;
-        state.pc = (state.pc + 1) & 0xffff;
-        if (isShort) {
-          stk[state.rstPtr] = state.ram[state.pc];
-          state.rstPtr = (state.rstPtr + 1) & 0xff;
-          state.pc = (state.pc + 1) & 0xffff;
-        }
-      } else {
-        stk[state.wstPtr] = state.ram[state.pc];
-        state.wstPtr = (state.wstPtr + 1) & 0xff;
-        state.pc = (state.pc + 1) & 0xffff;
-        if (isShort) {
-          stk[state.wstPtr] = state.ram[state.pc];
-          state.wstPtr = (state.wstPtr + 1) & 0xff;
-          state.pc = (state.pc + 1) & 0xffff;
-        }
-      }
-      return { executed: true, brk: false };
-    }
-
-    const s2 = (op & 0x20) !== 0;
-    const sr = (op & 0x40) !== 0;
-    const sk = (op & 0x80) !== 0;
-
-    const src = sr ? state.rst : state.wst;
-    const dst = sr ? state.wst : state.rst;
-
-    let srcPtr = sr ? state.rstPtr : state.wstPtr;
-    const readPtr = { p: srcPtr };
-
-    const pop8 = () => {
-      readPtr.p = (readPtr.p - 1) & 0xff;
-      const val = src[readPtr.p];
-      if (!sk) srcPtr = readPtr.p;
-      return val;
-    };
-    const pop16 = () => {
-      const lo = pop8();
-      const hi = pop8();
-      return ((hi << 8) | lo) & 0xffff;
-    };
-    const pop = () => (s2 ? pop16() : pop8());
-
-    const push8 = (val) => {
-      src[srcPtr] = val & 0xff;
-      srcPtr = (srcPtr + 1) & 0xff;
-    };
-    const push16 = (val) => {
-      push8((val >> 8) & 0xff);
-      push8(val & 0xff);
-    };
-    const push = (val) => {
-      if (s2) push16(val);
-      else push8(val);
-    };
-
-    const pushOther8 = (val) => {
-      if (sr) {
-        state.wst[state.wstPtr] = val & 0xff;
-        state.wstPtr = (state.wstPtr + 1) & 0xff;
-      } else {
-        state.rst[state.rstPtr] = val & 0xff;
-        state.rstPtr = (state.rstPtr + 1) & 0xff;
-      }
-    };
-    const pushOther16 = (val) => {
-      pushOther8((val >> 8) & 0xff);
-      pushOther8(val & 0xff);
-    };
-
-    const commitSrcPtr = () => {
-      if (sr) state.rstPtr = srcPtr;
-      else state.wstPtr = srcPtr;
-    };
-
-    const base = op & 0x1f;
-    let a, b, c;
-
-    switch (base) {
-      case 0x01: // INC
-        a = pop();
-        push(a + 1);
-        break;
-      case 0x02: // POP
-        pop();
-        break;
-      case 0x03: // NIP
-        b = pop();
-        pop();
-        push(b);
-        break;
-      case 0x04: // SWP
-        b = pop();
-        a = pop();
-        push(b);
-        push(a);
-        break;
-      case 0x05: // ROT
-        c = pop();
-        b = pop();
-        a = pop();
-        push(b);
-        push(c);
-        push(a);
-        break;
-      case 0x06: // DUP
-        a = pop();
-        push(a);
-        push(a);
-        break;
-      case 0x07: // OVR
-        b = pop();
-        a = pop();
-        push(a);
-        push(b);
-        push(a);
-        break;
-      case 0x08: // EQU
-        b = pop();
-        a = pop();
-        push8(a === b ? 1 : 0);
-        break;
-      case 0x09: // NEQ
-        b = pop();
-        a = pop();
-        push8(a !== b ? 1 : 0);
-        break;
-      case 0x0a: // GTH
-        b = pop();
-        a = pop();
-        push8(a > b ? 1 : 0);
-        break;
-      case 0x0b: // LTH
-        b = pop();
-        a = pop();
-        push8(a < b ? 1 : 0);
-        break;
-      case 0x0c: // JMP
-        a = pop();
-        state.pc = s2 ? a & 0xffff : (state.pc + toI8(a)) & 0xffff;
-        break;
-      case 0x0d: // JCN
-        a = pop();
-        b = pop8();
-        if (b !== 0) {
-          state.pc = s2 ? a & 0xffff : (state.pc + toI8(a)) & 0xffff;
-        }
-        break;
-      case 0x0e: // JSR
-        a = pop();
-        pushOther16(state.pc);
-        state.pc = s2 ? a & 0xffff : (state.pc + toI8(a)) & 0xffff;
-        break;
-      case 0x0f: // STH
-        a = pop();
-        if (s2) pushOther16(a);
-        else pushOther8(a);
-        break;
-      case 0x10: // LDZ
-        a = pop8();
-        if (s2) push16((state.ram[a] << 8) | state.ram[(a + 1) & 0xff]);
-        else push8(state.ram[a]);
-        break;
-      case 0x11: // STZ
-        a = pop8();
-        if (s2) {
-          b = pop16();
-          state.ram[a] = (b >> 8) & 0xff;
-          state.ram[(a + 1) & 0xff] = b & 0xff;
-        } else {
-          b = pop8();
-          state.ram[a] = b;
-        }
-        break;
-      case 0x12: // LDR
-        a = (state.pc + toI8(pop8())) & 0xffff;
-        if (s2) push16((state.ram[a] << 8) | state.ram[(a + 1) & 0xffff]);
-        else push8(state.ram[a]);
-        break;
-      case 0x13: // STR
-        a = (state.pc + toI8(pop8())) & 0xffff;
-        if (s2) {
-          b = pop16();
-          state.ram[a] = (b >> 8) & 0xff;
-          state.ram[(a + 1) & 0xff] = b & 0xff;
-        } else {
-          b = pop8();
-          state.ram[a] = b;
-        }
-        break;
-      case 0x14: // LDA
-        a = pop16();
-        if (s2) push16((state.ram[a] << 8) | state.ram[(a + 1) & 0xffff]);
-        else push8(state.ram[a]);
-        break;
-      case 0x15: // STA
-        a = pop16();
-        if (s2) {
-          b = pop16();
-          state.ram[a] = (b >> 8) & 0xff;
-          state.ram[(a + 1) & 0xff] = b & 0xff;
-        } else {
-          b = pop8();
-          state.ram[a] = b;
-        }
-        break;
-      case 0x16: // DEI
-        a = pop8();
-        // Commit srcPtr before DEI in case of wst/rst read semantics.
-        commitSrcPtr();
-        if (s2) {
-          const hi = handleDei(a);
-          const lo = handleDei((a + 1) & 0xff);
-          push16((hi << 8) | lo);
-        } else {
-          push8(handleDei(a));
-        }
-        break;
-      case 0x17: // DEO
-        a = pop8();
-        if (s2) {
-          b = pop16();
-          commitSrcPtr();
-          handleDeo(a, (b >> 8) & 0xff, true);
-          handleDeo((a + 1) & 0xff, b & 0xff, true);
-          // Re-sync srcPtr if System/wst or System/rst was written.
-          if (a === 0x04 || a === 0x05 || ((a + 1) & 0xff) === 0x04 || ((a + 1) & 0xff) === 0x05) {
-            return { executed: true, brk: false };
-          }
-        } else {
-          b = pop8();
-          commitSrcPtr();
-          handleDeo(a, b, true);
-          if (a === 0x04 || a === 0x05) {
-            return { executed: true, brk: false };
-          }
-        }
-        break;
-      case 0x18: // ADD
-        b = pop();
-        a = pop();
-        push(a + b);
-        break;
-      case 0x19: // SUB
-        b = pop();
-        a = pop();
-        push(a - b);
-        break;
-      case 0x1a: // MUL
-        b = pop();
-        a = pop();
-        push(a * b);
-        break;
-      case 0x1b: // DIV
-        b = pop();
-        a = pop();
-        push(b === 0 ? 0 : Math.floor(a / b));
-        break;
-      case 0x1c: // AND
-        b = pop();
-        a = pop();
-        push(a & b);
-        break;
-      case 0x1d: // ORA
-        b = pop();
-        a = pop();
-        push(a | b);
-        break;
-      case 0x1e: // EOR
-        b = pop();
-        a = pop();
-        push(a ^ b);
-        break;
-      case 0x1f: // SFT
-        b = pop8();
-        a = pop();
-        push((a >>> (b & 0x0f)) << ((b >> 4) & 0x0f));
-        break;
-      default:
-        break;
-    }
-
-    commitSrcPtr();
-    return { executed: true, brk: false };
-  }
-
-  function startVector(kind, addr) {
-    state.pc = addr & 0xffff;
-    state.vectorActive = true;
-    state.vectorKind = kind;
-  }
-
-  function runVectorUntilBrk(fuelRemaining) {
-    let used = 0;
-    while (state.vectorActive && !state.exited) {
-      if (used >= fuelRemaining) {
-        return { completed: false, fuelExhausted: true, used };
-      }
-      executeOneInstruction();
-      used += 1;
-    }
-    return { completed: true, fuelExhausted: false, used };
-  }
-
-  function initFromRom(bytes) {
-    const startMs = performance.now();
+  function initFromRom(bytes, coreWasmOverride) {
+    const startMs = typeof performance !== "undefined" ? performance.now() : 0;
     const validation = validateUxnRom(bytes, {
       maxRomBytes: descriptor.limits.maxRomBytes,
       profileId: descriptor.profileId,
@@ -847,11 +691,52 @@ export function createUxnAdapter(systemDescriptor = UXN_SYSTEM_DESCRIPTOR) {
       lastErrorCode = validation.code;
       return validation;
     }
-    const cloned = bytes instanceof ArrayBuffer ? new Uint8Array(bytes.slice(0)) : new Uint8Array(bytes);
-    const next = createInitialState();
-    next.ram.set(cloned, UXN_LOAD_ADDR);
-    state = next;
-    pinnedRomBytes = cloned;
+
+    const coreSource = coreWasmOverride !== undefined ? coreWasmOverride : pinnedCoreBytes;
+    if (!coreSource) {
+      lastErrorCode = "missing_core_wasm";
+      return {
+        ok: false,
+        code: "missing_core_wasm",
+        reason: "Uxn WASM core bytes (coreWasmBytes) must be supplied to createUxnAdapter or load()",
+      };
+    }
+    const coreBytes = toBytes(coreSource);
+    if (!coreBytes) {
+      lastErrorCode = "invalid_input";
+      return { ok: false, code: "invalid_input", reason: "coreWasmBytes must be Uint8Array or ArrayBuffer" };
+    }
+    const nextCore = instantiateUxnCore(coreBytes, UXN_CORE_MAX_MEMORY_BYTES);
+    if (!nextCore.ok) {
+      lastErrorCode = nextCore.code;
+      return nextCore;
+    }
+
+    const clonedRom = new NativeUint8Array(bytes instanceof ArrayBuffer ? bytes.slice(0) : bytes);
+    const romPtr = nextCore.exports.uxn_get_rom_ptr() >>> 0;
+    const romView = sliceWasmBytes(nextCore, romPtr, clonedRom.length);
+    if (!romView) {
+      lastErrorCode = "abi_bounds_error";
+      return { ok: false, code: "abi_bounds_error", reason: "ROM copy out of WASM memory bounds" };
+    }
+    romView.set(clonedRom);
+
+    let rc;
+    try {
+      rc = nextCore.exports.uxn_load_rom(clonedRom.length);
+    } catch (err) {
+      lastErrorCode = "wasm_trap";
+      return { ok: false, code: "wasm_trap", reason: `uxn_load_rom trapped: ${safeErrorMessage(err)}` };
+    }
+    if (rc !== 0) {
+      const code = decodeCoreError(rc);
+      lastErrorCode = code;
+      return { ok: false, code, reason: `Uxn core rejected ROM (${code})` };
+    }
+
+    core = nextCore;
+    pinnedCoreBytes = new NativeUint8Array(coreBytes);
+    pinnedRomBytes = clonedRom;
     loadedSha256 = validation.digest;
     loaded = true;
     paused = false;
@@ -859,8 +744,15 @@ export function createUxnAdapter(systemDescriptor = UXN_SYSTEM_DESCRIPTOR) {
     guestMs = 0;
     budgetMisses = 0;
     lastErrorCode = null;
-    loadMs = performance.now() - startMs;
+    loadMs = typeof performance !== "undefined" ? performance.now() - startMs : 0;
     return { ok: true, digest: loadedSha256, sizeBytes: validation.sizeBytes };
+  }
+
+  function getCycles64() {
+    if (!core) return 0;
+    const lo = core.exports.uxn_get_cycles() >>> 0;
+    const hi = core.exports.uxn_get_cycles_hi() >>> 0;
+    return hi * 4294967296 + lo;
   }
 
   return Object.freeze({
@@ -872,7 +764,7 @@ export function createUxnAdapter(systemDescriptor = UXN_SYSTEM_DESCRIPTOR) {
       }),
     load(bytes, rawMeta) {
       const meta = rawMeta !== null && typeof rawMeta === "object" ? rawMeta : {};
-      const res = initFromRom(bytes);
+      const res = initFromRom(bytes, meta.coreWasmBytes);
       if (res.ok) {
         loadedCartId =
           typeof meta.cartId === "string" && meta.cartId.trim()
@@ -882,266 +774,193 @@ export function createUxnAdapter(systemDescriptor = UXN_SYSTEM_DESCRIPTOR) {
       return res;
     },
     runFrame() {
-      if (!loaded || !state) {
+      if (!loaded || !core) {
         return { ok: false, ran: false, code: "not_loaded", frameCount: 0, frameDirty: false };
       }
+      const ex = core.exports;
       if (paused) {
-        return { ok: true, ran: false, frameCount: state.frameCount, frameDirty: false };
+        return { ok: true, ran: false, frameCount: ex.uxn_get_frame_count() >>> 0, frameDirty: false };
       }
-      if (state.exited || state.halted) {
+      const isExited = ex.uxn_get_exited() !== 0;
+      const isHalted = ex.uxn_get_halted() !== 0;
+      if (isExited || isHalted) {
         return {
           ok: true,
           ran: false,
-          code: state.exited ? "exited" : "halted",
-          frameCount: state.frameCount,
+          code: isExited ? "exited" : "halted",
+          frameCount: ex.uxn_get_frame_count() >>> 0,
           frameDirty: false,
         };
       }
 
-      const t0 = performance.now();
-      state.fuelUsed = 0;
-      state.frameDirty = false;
-      let remaining = maxFuel;
-
-      // Finish reset vector (or interrupted vector) first.
-      if (state.vectorActive) {
-        const res = runVectorUntilBrk(remaining);
-        remaining -= res.used;
-        if (res.fuelExhausted) {
-          state.halted = true;
-          paused = true;
-          lastErrorCode = "fuel_exhausted";
-          guestMs = performance.now() - t0;
-          frameMs = guestMs;
-          return {
-            ok: false,
-            ran: true,
-            code: "fuel_exhausted",
-            frameCount: state.frameCount,
-            frameDirty: state.frameDirty,
-            fuelUsed: state.fuelUsed,
-          };
-        }
+      const t0 = typeof performance !== "undefined" ? performance.now() : 0;
+      let rc;
+      try {
+        rc = ex.uxn_run_frame(maxFuel);
+      } catch (err) {
+        paused = true;
+        lastErrorCode = "wasm_trap";
+        return {
+          ok: false,
+          ran: true,
+          code: "wasm_trap",
+          reason: `uxn_run_frame trapped: ${safeErrorMessage(err)}`,
+          frameCount: ex.uxn_get_frame_count() >>> 0,
+          frameDirty: false,
+        };
       }
-
-      // Deliver pending controller vector if queued.
-      if (state.pendingControllerVector && !state.exited) {
-        state.pendingControllerVector = false;
-        const ctrlVec = devPeek16(0x80);
-        if (ctrlVec !== 0) {
-          startVector("controller", ctrlVec);
-          const res = runVectorUntilBrk(remaining);
-          remaining -= res.used;
-          if (res.fuelExhausted) {
-            state.halted = true;
-            paused = true;
-            lastErrorCode = "fuel_exhausted";
-            guestMs = performance.now() - t0;
-            frameMs = guestMs;
-            return {
-              ok: false,
-              ran: true,
-              code: "fuel_exhausted",
-              frameCount: state.frameCount,
-              frameDirty: state.frameDirty,
-              fuelUsed: state.fuelUsed,
-            };
-          }
-        }
-      }
-
-      // Deliver pending mouse vector if queued.
-      if (state.pendingMouseVector && !state.exited) {
-        state.pendingMouseVector = false;
-        const mouseVec = devPeek16(0x90);
-        if (mouseVec !== 0) {
-          startVector("mouse", mouseVec);
-          const res = runVectorUntilBrk(remaining);
-          remaining -= res.used;
-          if (res.fuelExhausted) {
-            state.halted = true;
-            paused = true;
-            lastErrorCode = "fuel_exhausted";
-            guestMs = performance.now() - t0;
-            frameMs = guestMs;
-            return {
-              ok: false,
-              ran: true,
-              code: "fuel_exhausted",
-              frameCount: state.frameCount,
-              frameDirty: state.frameDirty,
-              fuelUsed: state.fuelUsed,
-            };
-          }
-        }
-      }
-
-      // Run screen vector for this frame.
-      if (!state.exited) {
-        const screenVec = devPeek16(0x20);
-        if (screenVec !== 0) {
-          startVector("screen", screenVec);
-          const res = runVectorUntilBrk(remaining);
-          if (res.fuelExhausted) {
-            state.halted = true;
-            paused = true;
-            lastErrorCode = "fuel_exhausted";
-            guestMs = performance.now() - t0;
-            frameMs = guestMs;
-            return {
-              ok: false,
-              ran: true,
-              code: "fuel_exhausted",
-              frameCount: state.frameCount,
-              frameDirty: state.frameDirty,
-              fuelUsed: state.fuelUsed,
-            };
-          }
-        }
-      }
-
-      state.frameCount += 1;
-      state.dev[0x83] = 0; // clear one-shot controller key byte after frame
-      guestMs = performance.now() - t0;
+      guestMs = typeof performance !== "undefined" ? performance.now() - t0 : 0;
       frameMs = guestMs;
+
+      if (rc !== 0) {
+        const code = decodeCoreError(rc);
+        paused = true;
+        lastErrorCode = code;
+        return {
+          ok: false,
+          ran: true,
+          code,
+          frameCount: ex.uxn_get_frame_count() >>> 0,
+          frameDirty: ex.uxn_get_frame_dirty() !== 0,
+          fuelUsed: ex.uxn_get_fuel_used() >>> 0,
+        };
+      }
+
       if (frameMs > BUDGET_MS) budgetMisses += 1;
       return {
         ok: true,
         ran: true,
-        frameCount: state.frameCount,
-        frameDirty: state.frameDirty,
-        fuelUsed: state.fuelUsed,
+        frameCount: ex.uxn_get_frame_count() >>> 0,
+        frameDirty: ex.uxn_get_frame_dirty() !== 0,
+        fuelUsed: ex.uxn_get_fuel_used() >>> 0,
         frameMs,
         guestMs,
       };
     },
     step() {
-      // True instruction-level step: executes exactly one Uxn opcode.
-      if (!loaded || !state) {
+      if (!loaded || !core) {
         return { ok: false, ran: false, code: "not_loaded", frameCount: 0, frameDirty: false };
       }
-      if (state.exited || state.halted) {
+      const ex = core.exports;
+      const isExited = ex.uxn_get_exited() !== 0;
+      const isHalted = ex.uxn_get_halted() !== 0;
+      if (isExited || isHalted) {
         return {
           ok: true,
           ran: false,
-          code: state.exited ? "exited" : "halted",
-          frameCount: state.frameCount,
+          code: isExited ? "exited" : "halted",
+          frameCount: ex.uxn_get_frame_count() >>> 0,
           frameDirty: false,
         };
       }
-      const t0 = performance.now();
-      state.frameDirty = false;
-      if (!state.vectorActive) {
-        const screenVec = devPeek16(0x20);
-        if (screenVec === 0) {
-          return { ok: true, ran: false, frameCount: state.frameCount, frameDirty: false };
-        }
-        startVector("screen", screenVec);
+      const t0 = typeof performance !== "undefined" ? performance.now() : 0;
+      let ran;
+      try {
+        ran = ex.uxn_step_instruction();
+      } catch (err) {
+        lastErrorCode = "wasm_trap";
+        return {
+          ok: false,
+          ran: false,
+          code: "wasm_trap",
+          reason: `uxn_step_instruction trapped: ${safeErrorMessage(err)}`,
+          frameCount: ex.uxn_get_frame_count() >>> 0,
+          frameDirty: false,
+        };
       }
-      const res = executeOneInstruction();
-      if (res.brk && state.vectorKind === "screen") {
-        state.frameCount += 1;
-      }
-      guestMs = performance.now() - t0;
+      guestMs = typeof performance !== "undefined" ? performance.now() - t0 : 0;
       frameMs = guestMs;
       return {
         ok: true,
-        ran: res.executed,
-        frameCount: state.frameCount,
-        frameDirty: state.frameDirty,
-        pc: state.pc,
-        cycles: state.cycles,
+        ran: ran !== 0,
+        frameCount: ex.uxn_get_frame_count() >>> 0,
+        frameDirty: ex.uxn_get_frame_dirty() !== 0,
+        pc: ex.uxn_get_pc() >>> 0,
+        cycles: getCycles64(),
       };
     },
     tickTimer() {
-      if (!loaded || !state) return { ok: false, frameCount: 0 };
-      return { ok: true, frameCount: state.frameCount };
+      if (!loaded || !core) return { ok: false, frameCount: 0 };
+      return { ok: true, frameCount: core.exports.uxn_get_frame_count() >>> 0 };
     },
     setInput(rawInput) {
       const input = rawInput !== null && typeof rawInput === "object" ? rawInput : {};
-      if (!loaded || !state) return;
+      if (!loaded || !core) return;
+      const ex = core.exports;
       if (typeof input.buttons === "number") {
-        const next = input.buttons & 0xff;
-        if (next !== state.dev[0x82]) {
-          state.dev[0x82] = next;
-          state.pendingControllerVector = true;
-        }
+        ex.uxn_set_buttons(input.buttons & 0xff);
       }
       if (typeof input.key === "number") {
-        state.dev[0x83] = input.key & 0xff;
-        if (state.dev[0x83] !== 0) state.pendingControllerVector = true;
+        ex.uxn_set_key(input.key & 0xff);
       }
+      let mask = 0;
+      let mx = 0;
+      let my = 0;
+      let ms = 0;
+      let sx = 0;
+      let sy = 0;
       if (typeof input.mouseX === "number") {
-        devPoke16(0x92, input.mouseX | 0);
-        state.pendingMouseVector = true;
+        mx = input.mouseX | 0;
+        mask |= 1;
       }
       if (typeof input.mouseY === "number") {
-        devPoke16(0x94, input.mouseY | 0);
-        state.pendingMouseVector = true;
+        my = input.mouseY | 0;
+        mask |= 2;
       }
       if (typeof input.mouseState === "number") {
-        state.dev[0x96] = input.mouseState & 0xff;
-        state.pendingMouseVector = true;
+        ms = input.mouseState & 0xff;
+        mask |= 4;
       }
       if (typeof input.scrollX === "number") {
-        devPoke16(0x9a, input.scrollX | 0);
-        state.pendingMouseVector = true;
+        sx = input.scrollX | 0;
+        mask |= 8;
       }
       if (typeof input.scrollY === "number") {
-        devPoke16(0x9c, input.scrollY | 0);
-        state.pendingMouseVector = true;
+        sy = input.scrollY | 0;
+        mask |= 16;
+      }
+      if (mask !== 0) {
+        ex.uxn_set_mouse(mx, my, ms, sx, sy, mask);
       }
     },
     keyDown(key) {
-      if (!loaded || !state) return false;
-      const mask = KEY_TO_BUTTON[key];
-      let handled = false;
-      if (mask) {
-        state.dev[0x82] |= mask;
-        state.pendingControllerVector = true;
-        handled = true;
-      }
+      if (!loaded || !core) return false;
+      const mask = KEY_TO_BUTTON[key] || 0;
+      let ascii = 0;
       if (typeof key === "string" && key.length === 1) {
         const code = key.charCodeAt(0);
-        if (code >= 0x20 && code <= 0x7e) {
-          state.dev[0x83] = code;
-          state.pendingControllerVector = true;
-          handled = true;
-        }
+        if (code >= 0x20 && code <= 0x7e) ascii = code;
       }
-      return handled;
+      if (mask === 0 && ascii === 0) return false;
+      core.exports.uxn_key_down(mask, ascii);
+      return true;
     },
     keyUp(key) {
-      if (!loaded || !state) return false;
-      const mask = KEY_TO_BUTTON[key];
+      if (!loaded || !core) return false;
+      const mask = KEY_TO_BUTTON[key] || 0;
       if (!mask) return false;
-      state.dev[0x82] &= ~mask;
-      state.pendingControllerVector = true;
+      core.exports.uxn_key_up(mask);
       return true;
     },
     sendText() {
       return { ok: false, reason: "uxn uses controller/keyboard events, not text stream input" };
     },
     getFrame() {
-      if (!loaded || !state) {
+      if (!loaded || !core) {
         return {
           width: UXN_WIDTH,
           height: UXN_HEIGHT,
-          rgba: new Uint8Array(UXN_WIDTH * UXN_HEIGHT * 4),
+          rgba: new NativeUint8Array(UXN_FB_BYTES),
           dirty: false,
         };
       }
-      const { bg, fg, palR, palG, palB } = state;
-      const total = UXN_WIDTH * UXN_HEIGHT;
-      let outIdx = 0;
-      for (let i = 0; i < total; i++) {
-        const ci = fg[i] !== 0 ? fg[i] : bg[i];
-        rgbaOut[outIdx++] = palR[ci];
-        rgbaOut[outIdx++] = palG[ci];
-        rgbaOut[outIdx++] = palB[ci];
-        rgbaOut[outIdx++] = 255;
-      }
-      return { width: UXN_WIDTH, height: UXN_HEIGHT, rgba: rgbaOut, dirty: state.frameDirty };
+      syncFramebufferFromCore();
+      return {
+        width: UXN_WIDTH,
+        height: UXN_HEIGHT,
+        rgba: rgbaOut,
+        dirty: core.exports.uxn_get_frame_dirty() !== 0,
+      };
     },
     pause() {
       paused = true;
@@ -1150,13 +969,13 @@ export function createUxnAdapter(systemDescriptor = UXN_SYSTEM_DESCRIPTOR) {
       paused = false;
     },
     resetSameRom() {
-      if (!pinnedRomBytes) {
+      if (!pinnedRomBytes || !pinnedCoreBytes) {
         return { ok: false, code: "not_loaded", reason: "no ROM pinned to reset" };
       }
-      return initFromRom(pinnedRomBytes);
+      return initFromRom(pinnedRomBytes, pinnedCoreBytes);
     },
     eject() {
-      state = null;
+      core = null;
       pinnedRomBytes = null;
       loadedSha256 = null;
       loadedCartId = null;
@@ -1166,9 +985,23 @@ export function createUxnAdapter(systemDescriptor = UXN_SYSTEM_DESCRIPTOR) {
       lastErrorCode = null;
     },
     snapshot() {
-      if (!loaded || !state || !loadedSha256) {
+      if (!loaded || !core || !loadedSha256) {
         return { ok: false, code: "not_loaded", reason: "no active ROM to snapshot" };
       }
+      let stateLen;
+      try {
+        stateLen = core.exports.uxn_save_state() >>> 0;
+      } catch (err) {
+        lastErrorCode = "wasm_trap";
+        return { ok: false, code: "wasm_trap", reason: `uxn_save_state trapped: ${safeErrorMessage(err)}` };
+      }
+      const statePtr = core.exports.uxn_get_state_ptr() >>> 0;
+      const stateView = sliceWasmBytes(core, statePtr, stateLen);
+      if (!stateView || stateLen === 0) {
+        return { ok: false, code: "abi_bounds_error", reason: "failed to read saved state buffer" };
+      }
+      const stateCopy = new NativeUint8Array(stateView);
+      const stateSha256 = sha256Hex(stateCopy);
       const envelope = createSaveEnvelope({
         systemId: descriptor.systemId,
         profileId: descriptor.profileId,
@@ -1176,37 +1009,25 @@ export function createUxnAdapter(systemDescriptor = UXN_SYSTEM_DESCRIPTOR) {
         sha256: loadedSha256,
         stateVersion: 1,
         payload: {
-          ramBase64: bytesToBase64(state.ram),
-          wstBase64: bytesToBase64(state.wst),
-          rstBase64: bytesToBase64(state.rst),
-          devBase64: bytesToBase64(state.dev),
-          bgBase64: bytesToBase64(state.bg),
-          fgBase64: bytesToBase64(state.fg),
-          wstPtr: state.wstPtr,
-          rstPtr: state.rstPtr,
-          palR: Array.from(state.palR),
-          palG: Array.from(state.palG),
-          palB: Array.from(state.palB),
-          pc: state.pc,
-          vectorActive: state.vectorActive,
-          vectorKind: state.vectorKind,
-          resetDone: state.resetDone,
-          exited: state.exited,
-          exitCode: state.exitCode,
-          halted: state.halted,
-          frameCount: state.frameCount,
-          cycles: state.cycles,
-          fuelUsed: state.fuelUsed,
+          stateBase64: encodeBase64(stateCopy),
+          stateSha256,
           paused,
         },
       });
       return { ok: true, envelope };
     },
     restore(envelope) {
-      if (!loaded || !state || !loadedSha256) {
+      if (!loaded || !core || !loadedSha256) {
         return { ok: false, code: "not_loaded", reason: "load matching ROM before restoring" };
       }
-      const check = validateSaveEnvelope(envelope, {
+      const snap = snapshotPlainValueOnce(envelope, 0, new Set(), { nodes: 0 });
+      if (!snap.ok) {
+        lastErrorCode = snap.code;
+        return snap;
+      }
+      const cleanEnv = snap.value;
+
+      const check = validateSaveEnvelope(cleanEnv, {
         systemId: descriptor.systemId,
         profileId: descriptor.profileId,
         sha256: loadedSha256,
@@ -1215,121 +1036,94 @@ export function createUxnAdapter(systemDescriptor = UXN_SYSTEM_DESCRIPTOR) {
         lastErrorCode = check.code;
         return check;
       }
-      if (envelope.stateVersion !== 1) {
+      const env = check.value || cleanEnv;
+      if (env.stateVersion > 1) {
+        lastErrorCode = "future_state_version";
+        return {
+          ok: false,
+          code: "future_state_version",
+          reason: `Uxn save stateVersion ${env.stateVersion} is newer than supported 1`,
+        };
+      }
+      if (env.stateVersion !== 1) {
         lastErrorCode = "unsupported_state_version";
         return {
           ok: false,
           code: "unsupported_state_version",
-          reason: `unsupported Uxn save stateVersion ${envelope.stateVersion}`,
+          reason: `unsupported Uxn save stateVersion ${env.stateVersion}`,
         };
       }
-      const p = envelope.payload;
-      if (
-        !p ||
-        typeof p.ramBase64 !== "string" ||
-        typeof p.wstBase64 !== "string" ||
-        typeof p.rstBase64 !== "string" ||
-        typeof p.devBase64 !== "string" ||
-        typeof p.bgBase64 !== "string" ||
-        typeof p.fgBase64 !== "string" ||
-        !Number.isInteger(p.wstPtr) ||
-        p.wstPtr < 0 ||
-        p.wstPtr > 0xff ||
-        !Number.isInteger(p.rstPtr) ||
-        p.rstPtr < 0 ||
-        p.rstPtr > 0xff ||
-        !Number.isInteger(p.pc) ||
-        p.pc < 0 ||
-        p.pc > 0xffff ||
-        !Number.isInteger(p.frameCount) ||
-        p.frameCount < 0 ||
-        !Number.isInteger(p.cycles) ||
-        p.cycles < 0 ||
-        typeof p.vectorActive !== "boolean" ||
-        typeof p.halted !== "boolean" ||
-        typeof p.exited !== "boolean" ||
-        typeof p.paused !== "boolean"
-      ) {
+
+      const payload = env.payload;
+      if (!payload || typeof payload !== "object" || typeof payload.paused !== "boolean") {
         lastErrorCode = "invalid_payload";
-        return { ok: false, code: "invalid_payload", reason: "Uxn save payload missing required fields or out of bounds" };
+        return { ok: false, code: "invalid_payload", reason: "Uxn save payload invalid" };
       }
-      const hasAnyPal = p.palR !== undefined || p.palG !== undefined || p.palB !== undefined;
-      const hasAllPal = p.palR !== undefined && p.palG !== undefined && p.palB !== undefined;
-      const validPal = (arr) =>
-        Array.isArray(arr) &&
-        arr.length === 4 &&
-        arr.every((v) => Number.isInteger(v) && v >= 0 && v <= 255);
-      if (
-        hasAnyPal &&
-        (!hasAllPal || !validPal(p.palR) || !validPal(p.palG) || !validPal(p.palB))
-      ) {
+      if (typeof payload.stateBase64 !== "string" || !isCanonicalBase64(payload.stateBase64)) {
         lastErrorCode = "invalid_payload";
-        return { ok: false, code: "invalid_payload", reason: "Uxn save palette array invalid" };
+        return { ok: false, code: "invalid_payload", reason: "stateBase64 is not canonical RFC 4648 base64" };
       }
-      let nextRam, nextWst, nextRst, nextDev, nextBg, nextFg;
+      const expectedStateLen = core.exports.uxn_get_state_len() >>> 0;
+      const maxBase64Len = Math.ceil(expectedStateLen / 3) * 4;
+      if (payload.stateBase64.length > maxBase64Len) {
+        lastErrorCode = "invalid_payload";
+        return { ok: false, code: "invalid_payload", reason: "stateBase64 exceeds expected state size" };
+      }
+      const decoded = decodeBase64(payload.stateBase64);
+      if (!decoded || decoded.length !== expectedStateLen) {
+        lastErrorCode = "invalid_payload";
+        return { ok: false, code: "invalid_payload", reason: "decoded state length mismatch" };
+      }
+      if (typeof payload.stateSha256 === "string" && sha256Hex(decoded) !== payload.stateSha256) {
+        lastErrorCode = "state_checksum_mismatch";
+        return { ok: false, code: "state_checksum_mismatch", reason: "state payload SHA-256 mismatch" };
+      }
+
+      // Backup current state for atomic rollback on failure.
+      const statePtr = core.exports.uxn_get_state_ptr() >>> 0;
+      const backupLen = core.exports.uxn_save_state() >>> 0;
+      const stateView = sliceWasmBytes(core, statePtr, expectedStateLen);
+      if (!stateView || backupLen !== expectedStateLen) {
+        return { ok: false, code: "abi_bounds_error", reason: "failed to backup current state" };
+      }
+      const backupBytes = new NativeUint8Array(stateView);
+      const prevPaused = paused;
+
+      stateView.set(decoded);
+      let rc;
       try {
-        nextRam = base64ToBytes(p.ramBase64);
-        nextWst = base64ToBytes(p.wstBase64);
-        nextRst = base64ToBytes(p.rstBase64);
-        nextDev = base64ToBytes(p.devBase64);
-        nextBg = base64ToBytes(p.bgBase64);
-        nextFg = base64ToBytes(p.fgBase64);
-      } catch {
-        lastErrorCode = "invalid_payload";
-        return { ok: false, code: "invalid_payload", reason: "corrupt base64 in Uxn save payload" };
+        rc = core.exports.uxn_load_state(decoded.length);
+      } catch (err) {
+        stateView.set(backupBytes);
+        core.exports.uxn_load_state(backupBytes.length);
+        paused = prevPaused;
+        lastErrorCode = "wasm_trap";
+        return { ok: false, code: "wasm_trap", reason: `uxn_load_state trapped: ${safeErrorMessage(err)}` };
       }
-      if (
-        nextRam.length !== UXN_RAM_BYTES ||
-        nextWst.length !== UXN_STACK_BYTES ||
-        nextRst.length !== UXN_STACK_BYTES ||
-        nextDev.length !== UXN_DEV_BYTES ||
-        nextBg.length !== UXN_WIDTH * UXN_HEIGHT ||
-        nextFg.length !== UXN_WIDTH * UXN_HEIGHT
-      ) {
-        lastErrorCode = "invalid_payload_size";
-        return { ok: false, code: "invalid_payload_size", reason: "Uxn save buffer length mismatch" };
+      if (rc !== 0) {
+        stateView.set(backupBytes);
+        core.exports.uxn_load_state(backupBytes.length);
+        paused = prevPaused;
+        const errCode = decodeCoreError(rc);
+        lastErrorCode = errCode;
+        return { ok: false, code: errCode, reason: `Uxn core rejected saved state (${errCode})` };
       }
-      // Atomic commit after validation succeeds.
-      state.ram.set(nextRam);
-      state.wst.set(nextWst);
-      state.rst.set(nextRst);
-      state.dev.set(nextDev);
-      state.bg.set(nextBg);
-      state.fg.set(nextFg);
-      state.wstPtr = p.wstPtr;
-      state.rstPtr = p.rstPtr;
-      if (hasAllPal) {
-        state.palR.set(p.palR);
-        state.palG.set(p.palG);
-        state.palB.set(p.palB);
-      } else {
-        state.palR.set(DEFAULT_PALETTE_R);
-        state.palG.set(DEFAULT_PALETTE_G);
-        state.palB.set(DEFAULT_PALETTE_B);
-      }
-      state.pc = p.pc;
-      state.vectorActive = p.vectorActive;
-      state.vectorKind = p.vectorKind === "reset" || p.vectorKind === "controller" || p.vectorKind === "mouse" ? p.vectorKind : "screen";
-      state.resetDone = Boolean(p.resetDone);
-      state.exited = p.exited;
-      state.exitCode = Number.isInteger(p.exitCode) ? p.exitCode & 0xff : 0;
-      state.halted = p.halted;
-      state.frameCount = p.frameCount;
-      state.cycles = p.cycles;
-      state.fuelUsed = Number.isInteger(p.fuelUsed) && p.fuelUsed >= 0 ? p.fuelUsed : 0;
-      paused = p.paused;
-      state.frameDirty = true;
+
+      paused = payload.paused;
       lastErrorCode = null;
+      syncFramebufferFromCore();
       return { ok: true };
     },
     getDiagnostics() {
+      const ex = loaded && core ? core.exports : null;
+      const coreHalted = ex ? ex.uxn_get_halted() !== 0 || ex.uxn_get_exited() !== 0 : false;
       return Object.freeze({
         runtimeId: descriptor.runtimeId,
         systemId: descriptor.systemId,
         profileId: descriptor.profileId,
         guestHash: loaded ? loadedSha256 : null,
-        executionTier: "browser-js-interpreter",
-        frameCount: state ? state.frameCount : 0,
+        executionTier: "browser-wasm-sync",
+        frameCount: ex ? ex.uxn_get_frame_count() >>> 0 : 0,
         loadMs,
         frameMs,
         guestMs,
@@ -1337,15 +1131,15 @@ export function createUxnAdapter(systemDescriptor = UXN_SYSTEM_DESCRIPTOR) {
         renderMs: 0,
         budgetMs: BUDGET_MS,
         budgetMisses,
-        fuelUsed: state ? state.fuelUsed : 0,
-        memBytes: state ? UXN_RAM_BYTES + UXN_STACK_BYTES * 2 + UXN_DEV_BYTES : 0,
-        cycles: state ? state.cycles : 0,
-        pc: state ? state.pc : 0,
+        fuelUsed: ex ? ex.uxn_get_fuel_used() >>> 0 : 0,
+        memBytes: ex ? UXN_RAM_BYTES + UXN_STACK_BYTES * 2 + UXN_DEV_BYTES : 0,
+        cycles: ex ? getCycles64() : 0,
+        pc: ex ? ex.uxn_get_pc() >>> 0 : 0,
         timers: 0,
         audioUnderruns: 0,
-        halted: !state || state.halted || state.exited || paused,
-        frameDirty: state ? state.frameDirty : false,
-        audioEvents: state ? state.audioEvents.length : 0,
+        halted: !ex || coreHalted || paused,
+        frameDirty: ex ? ex.uxn_get_frame_dirty() !== 0 : false,
+        audioEvents: ex ? ex.uxn_get_audio_count() >>> 0 : 0,
         paused,
         loaded,
         stepMode: "instruction",
@@ -1354,26 +1148,66 @@ export function createUxnAdapter(systemDescriptor = UXN_SYSTEM_DESCRIPTOR) {
       });
     },
     getDeviceDenials() {
-      if (!state) return Object.freeze({ total: 0, byDevice: Object.freeze({}) });
+      if (!loaded || !core) return Object.freeze({ total: 0, byDevice: Object.freeze({}) });
+      const ex = core.exports;
+      const total = ex.uxn_get_denials_total() >>> 0;
+      const ptr = ex.uxn_get_denials_ptr() >>> 0;
+      const bytes = sliceWasmBytes(core, ptr, DENIAL_SLOT_NAMES.length * 4);
+      const byDevice = {};
+      if (bytes) {
+        const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+        for (let i = 0; i < DENIAL_SLOT_NAMES.length; i++) {
+          const count = dv.getUint32(i * 4, true);
+          if (count > 0) {
+            byDevice[DENIAL_SLOT_NAMES[i]] = count;
+          }
+        }
+      }
       return Object.freeze({
-        total: state.totalDenials,
-        byDevice: Object.freeze({ ...state.denialCounts }),
+        total,
+        byDevice: Object.freeze(byDevice),
       });
     },
     getAudioEvents() {
-      return Object.freeze(state ? state.audioEvents.map((ev) => Object.freeze({ ...ev })) : []);
+      if (!loaded || !core) return Object.freeze([]);
+      const ex = core.exports;
+      const count = ex.uxn_get_audio_count() >>> 0;
+      if (count === 0) return Object.freeze([]);
+      const ptr = ex.uxn_get_audio_ptr() >>> 0;
+      const bytes = sliceWasmBytes(core, ptr, count * AUDIO_EVENT_BYTES);
+      if (!bytes) return Object.freeze([]);
+      const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      const out = new Array(count);
+      for (let i = 0; i < count; i++) {
+        const base = i * AUDIO_EVENT_BYTES;
+        out[i] = Object.freeze({
+          channel: dv.getUint8(base),
+          pitch: dv.getUint8(base + 1),
+          adsr: dv.getUint16(base + 4, true),
+          length: dv.getUint16(base + 6, true),
+          addr: dv.getUint16(base + 8, true),
+          volume: dv.getUint8(base + 2),
+          frameCount: dv.getUint32(base + 12, true),
+        });
+      }
+      return Object.freeze(out);
     },
     getStacks() {
-      if (!state) return { wst: new Uint8Array(0), rst: new Uint8Array(0), wstPtr: 0, rstPtr: 0 };
+      if (!loaded || !core) {
+        return { wst: new NativeUint8Array(0), rst: new NativeUint8Array(0), wstPtr: 0, rstPtr: 0 };
+      }
+      const ex = core.exports;
+      const wstView = sliceWasmBytes(core, ex.uxn_get_wst_ptr() >>> 0, UXN_STACK_BYTES);
+      const rstView = sliceWasmBytes(core, ex.uxn_get_rst_ptr() >>> 0, UXN_STACK_BYTES);
       return {
-        wst: new Uint8Array(state.wst),
-        rst: new Uint8Array(state.rst),
-        wstPtr: state.wstPtr,
-        rstPtr: state.rstPtr,
+        wst: wstView ? new NativeUint8Array(wstView) : new NativeUint8Array(UXN_STACK_BYTES),
+        rst: rstView ? new NativeUint8Array(rstView) : new NativeUint8Array(UXN_STACK_BYTES),
+        wstPtr: ex.uxn_get_wst_ptr_val() >>> 0,
+        rstPtr: ex.uxn_get_rst_ptr_val() >>> 0,
       };
     },
     getDebugState() {
-      if (!loaded || !state) {
+      if (!loaded || !core) {
         return {
           pc: 0,
           sp: 0,
@@ -1386,71 +1220,91 @@ export function createUxnAdapter(systemDescriptor = UXN_SYSTEM_DESCRIPTOR) {
           regions: [],
         };
       }
+      const ex = core.exports;
+      const wstPtrVal = ex.uxn_get_wst_ptr_val() >>> 0;
+      const rstPtrVal = ex.uxn_get_rst_ptr_val() >>> 0;
+      const vkind = ex.uxn_get_vector_kind() >>> 0;
+      const flagsBits = ex.uxn_get_flags() >>> 0;
       return {
-        pc: state.pc,
-        sp: state.wstPtr,
+        pc: ex.uxn_get_pc() >>> 0,
+        sp: wstPtrVal,
         registers: {
-          WST_PTR: state.wstPtr,
-          RST_PTR: state.rstPtr,
-          vectorKind: state.vectorKind,
-          exitCode: state.exitCode,
-          totalDenials: state.totalDenials,
+          WST_PTR: wstPtrVal,
+          RST_PTR: rstPtrVal,
+          vectorKind: VECTOR_KIND_NAMES[vkind] || "screen",
+          exitCode: ex.uxn_get_exit_code() >>> 0,
+          totalDenials: ex.uxn_get_denials_total() >>> 0,
         },
         flags: {
-          vectorActive: state.vectorActive,
-          resetDone: state.resetDone,
-          halted: state.halted,
-          exited: state.exited,
+          vectorActive: (flagsBits & 1) !== 0,
+          resetDone: (flagsBits & 2) !== 0,
+          halted: (flagsBits & 8) !== 0,
+          exited: (flagsBits & 4) !== 0,
           paused,
         },
-        cycleCount: state.cycles,
-        frameCount: state.frameCount,
-        memorySize: state.ram.length,
+        cycleCount: getCycles64(),
+        frameCount: ex.uxn_get_frame_count() >>> 0,
+        memorySize: UXN_RAM_BYTES,
         vramSize: UXN_WIDTH * UXN_HEIGHT * 2,
         regions: [
           { name: "zero_page", offset: 0x0000, size: 0x0100 },
-          { name: "rom_ram", offset: 0x0100, size: Math.max(0, state.ram.length - 0x0100) },
+          { name: "rom_ram", offset: 0x0100, size: UXN_RAM_BYTES - 0x0100 },
         ],
       };
     },
     readMemory(offset, length) {
-      if (!loaded || !state) return new Uint8Array(0);
-      const totalSize = state.ram.length;
-      if (!Number.isFinite(offset) || !Number.isFinite(length) || totalSize <= 0) {
-        return new Uint8Array(0);
+      if (!loaded || !core) return new NativeUint8Array(0);
+      if (!Number.isFinite(offset) || !Number.isFinite(length)) {
+        return new NativeUint8Array(0);
       }
       const start = Math.trunc(offset);
       const len = Math.trunc(length);
-      if (start < 0 || len <= 0 || start >= totalSize) {
-        return new Uint8Array(0);
+      if (start < 0 || len <= 0 || start >= UXN_RAM_BYTES) {
+        return new NativeUint8Array(0);
       }
-      const end = Math.min(totalSize, start + len);
-      return state.ram.slice(start, end);
+      const end = Math.min(UXN_RAM_BYTES, start + len);
+      const ramPtr = core.exports.uxn_get_ram_ptr() >>> 0;
+      const view = sliceWasmBytes(core, ramPtr + start, end - start);
+      return view ? new NativeUint8Array(view) : new NativeUint8Array(0);
     },
     getVramSnapshot() {
-      if (!loaded || !state) {
-        return { width: UXN_WIDTH, height: UXN_HEIGHT, pixels: new Uint8Array(0), palette: [] };
+      if (!loaded || !core) {
+        return { width: UXN_WIDTH, height: UXN_HEIGHT, pixels: new NativeUint8Array(0), palette: [] };
       }
+      syncFramebufferFromCore();
+      const palPtr = core.exports.uxn_get_pal_ptr() >>> 0;
+      const palBytes = sliceWasmBytes(core, palPtr, 12);
       const palette = [];
-      for (let i = 0; i < 4; i++) {
-        palette.push(((state.palR[i] & 0xff) << 16) | ((state.palG[i] & 0xff) << 8) | (state.palB[i] & 0xff));
+      if (palBytes) {
+        for (let i = 0; i < 4; i++) {
+          palette.push(((palBytes[i] & 0xff) << 16) | ((palBytes[4 + i] & 0xff) << 8) | (palBytes[8 + i] & 0xff));
+        }
       }
       return {
         width: UXN_WIDTH,
         height: UXN_HEIGHT,
-        pixels: new Uint8Array(rgbaOut),
+        pixels: new NativeUint8Array(rgbaOut),
         palette,
       };
     },
   });
 }
 
-export function createAdapter(options) {
+export function createAdapter(options, extraOpts) {
   const { descriptor } = resolveSingleSystemAdapterDescriptor(
     options,
     "uxn",
     "Uxn",
-    UXN_SYSTEM_DESCRIPTOR,
+    UXN_SYSTEM_DESCRIPTOR
   );
+  const coreWasmBytes =
+    extraOpts && typeof extraOpts === "object" && extraOpts.coreWasmBytes !== undefined
+      ? extraOpts.coreWasmBytes
+      : options && typeof options === "object" && options.coreWasmBytes !== undefined
+        ? options.coreWasmBytes
+        : undefined;
+  if (coreWasmBytes !== undefined) {
+    return createUxnAdapter({ systemDescriptor: descriptor, coreWasmBytes });
+  }
   return createUxnAdapter(descriptor);
 }

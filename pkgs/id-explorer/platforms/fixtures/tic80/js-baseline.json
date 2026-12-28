@@ -1,0 +1,175 @@
+{
+  "schema": "id.vm-benchmark-baseline/v1",
+  "capturedAt": "2026-12-28T05:01:50.608Z",
+  "nodeVersion": "v22.23.5",
+  "systemId": "tic80",
+  "executionTier": "js-interpreter-bounded",
+  "backend": "js",
+  "fixture": "beacon.tic",
+  "fixtureSha256": "671c947fb2a4f6dc76c691844abd0ef315b246e925b3e08cedb3c95e1d85d2b4",
+  "golden": {
+    "framesRun": 10,
+    "frameWidth": 240,
+    "frameHeight": 136,
+    "frameFormat": "rgba8888",
+    "rgbaSha256": "97c1421fa9a736a13cec57d08a02002efaa0f65c2b6ca333d73452c554a4c290",
+    "diagnosticsKeys": [
+      "abiMs",
+      "audioEvents",
+      "audioUnderruns",
+      "budgetMisses",
+      "budgetMs",
+      "cycles",
+      "executionTier",
+      "frameCount",
+      "frameDirty",
+      "frameMs",
+      "fuelUsed",
+      "guestHash",
+      "guestMs",
+      "halted",
+      "instructionStep",
+      "lastErrorCode",
+      "loadMs",
+      "loaded",
+      "memBytes",
+      "paused",
+      "profileId",
+      "renderMs",
+      "runtimeId",
+      "stepMode",
+      "systemId",
+      "timers"
+    ],
+    "diagnosticsSubset": {
+      "loaded": true,
+      "paused": false,
+      "halted": false,
+      "frameCount": 10,
+      "cycles": 0,
+      "stepMode": "frame",
+      "instructionStep": false,
+      "memBytes": 98304,
+      "lastErrorCode": null,
+      "fuelUsed": 460
+    },
+    "debugStateShape": {
+      "pc": 0,
+      "halted": false,
+      "flags": {
+        "halted": false,
+        "paused": false
+      },
+      "registersKeys": [
+        "buttons",
+        "clipH",
+        "clipW",
+        "clipX",
+        "clipY",
+        "fuelUsed"
+      ],
+      "registers": {
+        "buttons": 24,
+        "clipX": 0,
+        "clipY": 0,
+        "clipW": 240,
+        "clipH": 136,
+        "fuelUsed": 460
+      },
+      "memorySize": 98304,
+      "vramSize": 32640,
+      "memoryRegions": [
+        "ram"
+      ]
+    },
+    "audioEvents": [
+      {
+        "kind": "sfx",
+        "id": 0,
+        "note": 36,
+        "duration": 12,
+        "channel": 0,
+        "volume": 12,
+        "speed": 0,
+        "frame": 1,
+        "muted": true
+      },
+      {
+        "kind": "sfx",
+        "id": 0,
+        "note": 36,
+        "duration": 12,
+        "channel": 0,
+        "volume": 12,
+        "speed": 0,
+        "frame": 3,
+        "muted": true
+      },
+      {
+        "kind": "sfx",
+        "id": 0,
+        "note": 36,
+        "duration": 12,
+        "channel": 0,
+        "volume": 12,
+        "speed": 0,
+        "frame": 5,
+        "muted": true
+      },
+      {
+        "kind": "sfx",
+        "id": 0,
+        "note": 36,
+        "duration": 12,
+        "channel": 0,
+        "volume": 12,
+        "speed": 0,
+        "frame": 7,
+        "muted": true
+      },
+      {
+        "kind": "sfx",
+        "id": 0,
+        "note": 36,
+        "duration": 12,
+        "channel": 0,
+        "volume": 12,
+        "speed": 0,
+        "frame": 9,
+        "muted": true
+      }
+    ],
+    "storageHead": [
+      5,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "traceEntries": [
+      "tic80:beacon:init",
+      "tic80:beacon:ping",
+      "tic80:beacon:ping",
+      "tic80:beacon:ping",
+      "tic80:beacon:ping",
+      "tic80:beacon:ping"
+    ]
+  },
+  "timing": {
+    "workload": "beacon.tic (20 warmup + 200 measured frames)",
+    "warmupRuns": 20,
+    "measuredRuns": 200,
+    "loadMs": 4.291695,
+    "samples": 200,
+    "meanMs": 0.231726,
+    "medianMs": 0.184259,
+    "p95Ms": 0.460529,
+    "minMs": 0.092421,
+    "maxMs": 3.439918,
+    "throughputOpsPerSec": 4315.44,
+    "throughputUnit": "frames/sec"
+  }
+}

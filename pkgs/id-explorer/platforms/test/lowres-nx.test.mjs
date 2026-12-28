@@ -10,9 +10,11 @@ import { validateCartridgeManifest } from "../cartridge-manifest.mjs";
 import { sha256Hex } from "../sha256.mjs";
 import { validateSystemDescriptor } from "../system-registry.mjs";
 import {
+  LOWRES_NX_CORE_WASM_URL,
   LOWRES_NX_SYSTEM_DESCRIPTOR,
   createLowresNxAdapter,
   parseLowresNx,
+  validateLowresNxCoreWasm,
 } from "../adapters/lowres-nx.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -21,12 +23,18 @@ const adapterPath = path.resolve(here, "../adapters/lowres-nx.mjs");
 const noticePath = path.resolve(here, "../notices/lowres-nx.json");
 
 const readFixture = (name) => new Uint8Array(fs.readFileSync(path.join(fixturesDir, name)));
+const coreWasmBytes = readFixture("core/lowres_nx_core.wasm");
+const badImportWasm = readFixture("bad-import.wasm");
+const oversizedMemWasm = readFixture("oversized-mem.wasm");
+const startSectionWasm = readFixture("start-section.wasm");
 const starboxBytes = readFixture("starbox.nx");
 const infiniteLoopBytes = readFixture("infinite-loop.nx");
 const gosubOverflowBytes = readFixture("gosub-overflow.nx");
 const dimOomBytes = readFixture("dim-oom.nx");
 const binaryNullBytes = readFixture("binary-null.nx");
 const syntaxErrorBytes = readFixture("syntax-error.nx");
+
+const makeAdapter = (extra = {}) => createLowresNxAdapter({ coreWasmBytes, ...extra });
 
 function pixelRgba(frame, x, y) {
   const i = (y * frame.width + x) * 4;
@@ -39,7 +47,7 @@ test("LowRes NX descriptor and adapter satisfy Contracts #1 and #3 (oracle: syst
   assert.equal(descRes.value.cabinetRoute, "/try/system/lowres-nx/");
   assert.equal(descRes.value.status, "experimental");
 
-  const adapter = createLowresNxAdapter();
+  const adapter = makeAdapter();
   assertAdapterContract(adapter);
   const diag = adapter.getDiagnostics();
   assert.equal(validateDiagnostics(diag).ok, true);
@@ -88,7 +96,7 @@ test("starbox.nx runs WAIT VBL loop, renders PAL/BOXF/BOX/LINE/PLOT/TEXT, moves 
   const parsed = parseLowresNx(starboxBytes);
   assert.equal(parsed.ok, true);
 
-  const adapter = createLowresNxAdapter();
+  const adapter = makeAdapter();
   const mutable = new Uint8Array(starboxBytes);
   assert.equal(adapter.load(mutable, { cartId: "lowres-nx/starbox" }).ok, true);
   mutable.fill(0);
@@ -131,7 +139,7 @@ test("starbox.nx runs WAIT VBL loop, renders PAL/BOXF/BOX/LINE/PLOT/TEXT, moves 
 });
 
 test("LowRes NX rejects hostile/corrupt programs and handles division by zero cleanly (oracle: safety & resource bounds)", () => {
-  const adapter = createLowresNxAdapter({ maxFuelPerFrame: 1000 });
+  const adapter = makeAdapter({ maxFuelPerFrame: 1000 });
   assert.equal(adapter.load(starboxBytes, { cartId: "lowres-nx/starbox" }).ok, true);
   adapter.runFrame();
   const prevHash = adapter.getDiagnostics().guestHash;
@@ -159,7 +167,7 @@ test("LowRes NX rejects hostile/corrupt programs and handles division by zero cl
 });
 
 test("LowRes NX snapshot/restore round-trips WAIT VBL PC, stacks, arrays, palette, and storage (oracle: Contract #4)", () => {
-  const adapter = createLowresNxAdapter();
+  const adapter = makeAdapter();
   assert.equal(adapter.load(starboxBytes, { cartId: "lowres-nx/starbox" }).ok, true);
   adapter.keyDown("ArrowRight");
   adapter.keyDown("z");
@@ -186,7 +194,7 @@ test("LowRes NX build_fixtures.mjs enforces #3352 strict zero-arg CLI contract (
 });
 
 test("LowRes NX R2 hardening: restoreState rejects tampered dims, data types, vars, stacks, and fb indices (oracle: strict restore schema)", () => {
-  const a = createLowresNxAdapter();
+  const a = makeAdapter();
   assert.equal(a.load(starboxBytes, { cartId: "lowres-nx/starbox" }).ok, true);
   a.runFrame();
   const snap = a.snapshot();
@@ -223,7 +231,7 @@ test("LowRes NX R2 hardening: restoreState rejects tampered dims, data types, va
 });
 
 test("LowRes NX R2 hardening: keyDown/keyUp ignore prototype keys, WAIT rejects trailing/forbidden tokens (oracle: parser & input invariants)", () => {
-  const a = createLowresNxAdapter();
+  const a = makeAdapter();
   assert.equal(a.load(starboxBytes, { cartId: "lowres-nx/starbox" }).ok, true);
   assert.equal(a.keyDown("toString"), false);
   assert.equal(a.keyUp("__proto__"), false);
@@ -235,19 +243,19 @@ test("LowRes NX R2 hardening: keyDown/keyUp ignore prototype keys, WAIT rejects 
 
 test("LowRes NX R2 hardening: IF_INLINE self-GOTO loops to fuel_exhausted, FOR/NEXT mismatch rejected, JOY(0) AND 8 works (oracle: BASIC semantics)", () => {
   const selfGoto = new TextEncoder().encode("L: IF 1 THEN GOTO L\n");
-  const a1 = createLowresNxAdapter({ maxFuelPerFrame: 200 });
+  const a1 = makeAdapter({ maxFuelPerFrame: 200 });
   assert.equal(a1.load(selfGoto).ok, true);
   assert.equal(a1.runFrame().code, "fuel_exhausted");
 
   const mismatch = new TextEncoder().encode("FOR I = 1 TO 2\nNEXT J\n");
-  const a2 = createLowresNxAdapter();
+  const a2 = makeAdapter();
   assert.equal(a2.load(mismatch).ok, true);
   assert.equal(a2.runFrame().code, "next_mismatch");
 
   const bitmask = new TextEncoder().encode(
     "DO\n  IF JOY(0) AND 8 THEN\n    CLS 11\n  ELSE\n    CLS 8\n  END IF\n  IF (1 XOR 0) = 1 AND (1 = 1) THEN PLOT 0, 0, 7\n  WAIT VBL\nLOOP\n"
   );
-  const a3 = createLowresNxAdapter();
+  const a3 = makeAdapter();
   assert.equal(a3.load(bitmask).ok, true);
   a3.keyDown("ArrowRight");
   assert.equal(a3.runFrame().ok, true);
@@ -259,7 +267,7 @@ test("LowRes NX R2 hardening: IF_INLINE self-GOTO loops to fuel_exhausted, FOR/N
 });
 
 test("LowRes NX R3 hardening: restoreState enforces vars count, string bytes, cursor bounds, loop ordering, and waitFrames (oracle: strict restore invariants)", () => {
-  const a = createLowresNxAdapter();
+  const a = makeAdapter();
   assert.equal(a.load(starboxBytes, { cartId: "lowres-nx/starbox" }).ok, true);
   a.runFrame();
   const snap = a.snapshot();
@@ -300,7 +308,7 @@ test("LowRes NX R3 hardening: restoreState enforces vars count, string bytes, cu
 });
 
 test("LowRes NX R3 hardening: WAIT <num> validates 1..600 and waits exact frames across snapshot/restore (oracle: frame counter)", () => {
-  const a = createLowresNxAdapter();
+  const a = makeAdapter();
   assert.equal(a.load(new TextEncoder().encode("WAIT 0\n")).code, "value_error");
   assert.equal(a.load(new TextEncoder().encode("WAIT 1.5\n")).code, "value_error");
   assert.equal(a.load(new TextEncoder().encode("WAIT 999999\n")).code, "value_error");
@@ -341,7 +349,7 @@ test("LowRes NX R2 hardening: BOXF, BOX, LINE, TEXT, and CLS floods enforce prop
     { name: "CLS", src: "DO\n  CLS 1\nLOOP\n" },
   ];
   for (const tc of cases) {
-    const a = createLowresNxAdapter();
+    const a = makeAdapter();
     assert.equal(a.load(enc.encode(tc.src)).ok, true, `${tc.name} should load`);
     const t0 = performance.now();
     const r = a.runFrame();
@@ -354,21 +362,21 @@ test("LowRes NX R2 hardening: BOXF, BOX, LINE, TEXT, and CLS floods enforce prop
   }
 
   // Small budget never overshoots maxFuelPerFrame (e.g., 500 -> never 501).
-  const aSmall = createLowresNxAdapter({ maxFuelPerFrame: 500 });
+  const aSmall = makeAdapter({ maxFuelPerFrame: 500 });
   assert.equal(aSmall.load(infiniteLoopBytes).ok, true);
   assert.equal(aSmall.runFrame().code, "fuel_exhausted");
   assert.ok(aSmall.getDiagnostics().fuelUsed <= 500);
 
   // Non-finite drawing coordinates are safely ignored without crashing or stalling.
   const nanProg = enc.encode('LINE 0, 0, "bad", 10, 7\nBOX "bad", 0, 10, 10, 7\nBOXF 0, "bad", 10, 10, 7\nTEXT "bad", 0, "HI", 7\nWAIT VBL\n');
-  const aNan = createLowresNxAdapter();
+  const aNan = makeAdapter();
   assert.equal(aNan.load(nanProg).ok, true);
   assert.equal(aNan.runFrame().ok, true);
 });
 
 test("LowRes NX R2 hardening: IF_INLINE validates labels & rejects block ops, unified LIFO stack rejects interleaved blocks, and trailing tokens fail (oracle: missing_label & syntax_error)", () => {
   const enc = new TextEncoder();
-  const a = createLowresNxAdapter();
+  const a = makeAdapter();
 
   for (const prog of [
     "IF 1 THEN GOTO NO_SUCH_LABEL\nWAIT VBL\n",
@@ -403,7 +411,7 @@ test("LowRes NX R2 hardening: IF_INLINE validates labels & rejects block ops, un
 
 test("LowRes NX R2 hardening: NaN subscripts rejected, array type parity enforced, and runtime/restore var & string-array byte caps match (oracle: index_error, type_error, memory_limit)", () => {
   const enc = new TextEncoder();
-  const a = createLowresNxAdapter();
+  const a = makeAdapter();
 
   // NaN / string subscripts rejected on both read and write.
   assert.equal(a.load(enc.encode('DIM A(5)\nX = A("FOO")\nWAIT VBL\n')).ok, true);
@@ -447,7 +455,7 @@ test("LowRes NX R2 hardening: NaN subscripts rejected, array type parity enforce
 
 test("LowRes NX R2 hardening: &H hex overflow and non-finite runtime arithmetic rejected cleanly (oracle: syntax_error & math_error)", () => {
   const enc = new TextEncoder();
-  const a = createLowresNxAdapter();
+  const a = makeAdapter();
 
   assert.equal(a.validate(enc.encode("X = &H\n")).code, "syntax_error");
   assert.equal(a.validate(enc.encode(`X = &H${"F".repeat(300)}\n`)).code, "syntax_error");
@@ -463,7 +471,7 @@ test("LowRes NX R2 hardening: &H hex overflow and non-finite runtime arithmetic 
 });
 
 test("LowRes NX R2 hardening: Contract #3 validate() metadata, stateVersion=0 refusal, and load(bytes, null) safety (oracle: PROJECT.md Contracts #3 & #4)", () => {
-  const a = createLowresNxAdapter();
+  const a = makeAdapter();
   const v = a.validate(starboxBytes);
   assert.equal(v.ok, true);
   assert.equal(v.profileId, LOWRES_NX_SYSTEM_DESCRIPTOR.profileId);
@@ -488,7 +496,7 @@ test("LowRes NX R2 PBT: seeded fuzz mutations of parseLowresNx/validate never th
     state ^= state << 5;
     return state >>> 0;
   };
-  const adapter = createLowresNxAdapter();
+  const adapter = makeAdapter();
   const enc = new TextEncoder();
   for (let trial = 0; trial < 200; trial++) {
     let input;
@@ -528,7 +536,7 @@ test("LowRes NX R3 hardening: DIM re-allocation floods and repeated/alternating 
     { name: "arrAssign-utf8-unrolled", src: `DIM A$(1)\nS$ = "${cjk1}"\nWHILE 1\n${"  A$(0) = S$\n".repeat(20)}WEND\n` },
   ];
   for (const tc of cases) {
-    const a = createLowresNxAdapter();
+    const a = makeAdapter();
     assert.equal(a.load(enc.encode(tc.src)).ok, true, `${tc.name} should load`);
     const t0 = performance.now();
     const res = a.runFrame();
@@ -555,7 +563,7 @@ test("LowRes NX R3 hardening: DIM re-allocation floods and repeated/alternating 
     "WAIT VBL",
     "",
   ].join("\n");
-  const aUtf = createLowresNxAdapter();
+  const aUtf = makeAdapter();
   assert.equal(aUtf.load(enc.encode(utf8CapProg)).ok, true);
   assert.equal(aUtf.runFrame().ok, true);
   const snap = aUtf.snapshot();
@@ -566,7 +574,7 @@ test("LowRes NX R3 hardening: DIM re-allocation floods and repeated/alternating 
 });
 
 test("LowRes NX R3 hardening: restoreState rejects duplicate vars/arrays keys, isStr mismatches, and hostile deep blob.payload (oracle: restore accounting invariants & fail-closed envelope)", () => {
-  const a = createLowresNxAdapter();
+  const a = makeAdapter();
   assert.equal(a.load(starboxBytes, { cartId: "lowres-nx/starbox" }).ok, true);
   assert.equal(a.runFrame().ok, true);
   const snap = a.snapshot();
@@ -640,7 +648,7 @@ test("LowRes NX R4 hardening: metered toNum, hoisted drawLine/drawText clampCol,
     { name: "strcmp-eq-4k-50x", src: `S1$ = "${cjk1}"\nS2$ = "${cjk2}"\nWHILE 1\n${"  X = S1$ = S2$\n".repeat(50)}WEND\n` },
   ];
   for (const tc of cases) {
-    const a = createLowresNxAdapter();
+    const a = makeAdapter();
     assert.equal(a.load(enc.encode(tc.src)).ok, true, `${tc.name} should load`);
     const t0 = performance.now();
     const res = a.runFrame();
@@ -668,7 +676,7 @@ test("LowRes NX R4 semantics: hoisted LINE/TEXT/BOX color coercion and string/mi
     "WAIT VBL",
     "",
   ].join("\n");
-  const a = createLowresNxAdapter();
+  const a = makeAdapter();
   assert.equal(a.load(enc.encode(prog)).ok, true);
   assert.equal(a.runFrame().ok, true);
   const frame = a.getFrame();
@@ -692,7 +700,7 @@ test("LowRes NX R5 hardening [R4-REG-1 & R4-MED-2]: extreme float64 draw coords 
     "WEND",
     "",
   ].join("\n"));
-  const aExt = createLowresNxAdapter();
+  const aExt = makeAdapter();
   assert.equal(aExt.load(extremeProg).ok, true);
   const t0 = performance.now();
   const res = aExt.runFrame();
@@ -705,7 +713,7 @@ test("LowRes NX R5 hardening [R4-REG-1 & R4-MED-2]: extreme float64 draw coords 
   assert.ok(elapsed < 250, `extreme draw + loop took ${elapsed.toFixed(1)}ms, expected < 250ms`);
 
   // restoreState rejects oversized var/array/forStack keys, invalid scalar fields, and unallowlisted audioEvents.
-  const a = createLowresNxAdapter();
+  const a = makeAdapter();
   assert.equal(a.load(starboxBytes, { cartId: "lowres-nx/starbox" }).ok, true);
   a.keyDown("z");
   assert.equal(a.runFrame().ok, true);
@@ -759,7 +767,7 @@ test("LowRes NX R6 hardening [R5-HIGH-1]: tokenizeLine caps identifiers, string 
     ["257-label", `${"L".repeat(257)}:\nWAIT VBL\n`],
   ]) {
     const bytes = enc.encode(src);
-    const a = createLowresNxAdapter();
+    const a = makeAdapter();
     assert.equal(a.validate(bytes).code, "syntax_error", `${label} validate() must fail with syntax_error`);
     assert.equal(a.load(bytes).code, "syntax_error", `${label} load() must fail with syntax_error`);
   }
@@ -778,7 +786,7 @@ test("LowRes NX R6 hardening [R5-HIGH-1]: tokenizeLine caps identifiers, string 
     "LOOP",
     "",
   ].join("\n"));
-  const a256 = createLowresNxAdapter();
+  const a256 = makeAdapter();
   assert.equal(a256.load(prog256).ok, true);
   assert.equal(a256.runFrame().ok, true);
   assert.equal(a256.getStorage()[0], 42);
@@ -791,4 +799,47 @@ test("LowRes NX R6 hardening [R5-HIGH-1]: tokenizeLine caps identifiers, string 
   assert.equal(a256.runFrame().ok, true);
   assert.equal(a256.getStorage()[0], 43);
 });
+
+test("LowRes NX WASM core satisfies ABI v1, zero imports, bounded 8 MiB memory, and browser-wasm-sync tier (oracle: plaza_abi_version() == 1 & validateLowresNxCoreWasm)", () => {
+  assert.ok(LOWRES_NX_CORE_WASM_URL instanceof URL);
+  const val = validateLowresNxCoreWasm(coreWasmBytes);
+  assert.equal(val.ok, true, val.ok ? "" : val.reason);
+  assert.equal(val.declaredPages, 128);
+
+  const mod = new WebAssembly.Module(coreWasmBytes);
+  assert.equal(WebAssembly.Module.imports(mod).length, 0);
+  const inst = new WebAssembly.Instance(mod, {});
+  assert.equal(inst.exports.plaza_abi_version(), 1);
+  assert.equal(inst.exports.memory.buffer.byteLength, 8 * 1024 * 1024);
+
+  const a = makeAdapter();
+  assert.equal(a.load(starboxBytes, { cartId: "lowres-nx/starbox" }).ok, true);
+  assert.equal(a.getDiagnostics().executionTier, "browser-wasm-sync");
+});
+
+test("LowRes NX fails closed on missing coreWasmBytes and negative WASM fixtures (oracle: bad-import, oversized-mem, start-section)", () => {
+  const noCore = createLowresNxAdapter();
+  const miss = noCore.load(starboxBytes);
+  assert.equal(miss.ok, false);
+  assert.equal(miss.code, "missing_core_wasm");
+
+  assert.equal(validateLowresNxCoreWasm(badImportWasm).code, "imports_forbidden");
+  assert.equal(validateLowresNxCoreWasm(oversizedMemWasm).code, "memory_too_large");
+  assert.equal(validateLowresNxCoreWasm(startSectionWasm).code, "start_section_forbidden");
+
+  const aBadImp = createLowresNxAdapter({ coreWasmBytes: badImportWasm });
+  assert.equal(aBadImp.load(starboxBytes).code, "imports_forbidden");
+
+  const aOversized = createLowresNxAdapter({ coreWasmBytes: oversizedMemWasm });
+  assert.equal(aOversized.load(starboxBytes).code, "memory_too_large");
+
+  const aStart = createLowresNxAdapter({ coreWasmBytes: startSectionWasm });
+  assert.equal(aStart.load(starboxBytes).code, "start_section_forbidden");
+});
+
+test("LowRes NX build.sh enforces #3352 strict zero-arg CLI contract (oracle: exit code 2)", () => {
+  const res = spawnSync("bash", [path.join(fixturesDir, "build.sh"), "--unexpected"], { encoding: "utf8" });
+  assert.equal(res.status, 2);
+});
+
 

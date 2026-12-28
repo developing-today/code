@@ -12,8 +12,9 @@ import { sha256Hex } from "../sha256.mjs";
 import { validateSystemDescriptor } from "../system-registry.mjs";
 import {
   PYXEL_SYSTEM_DESCRIPTOR,
-  createPyxelAdapter,
+  createPyxelAdapter as createRawPyxelAdapter,
   parsePyxapp,
+  validatePyxelCoreWasm,
 } from "../adapters/pyxel.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -21,6 +22,8 @@ const fixturesDir = path.resolve(here, "../fixtures/pyxel");
 const adapterPath = path.resolve(here, "../adapters/pyxel.mjs");
 
 const readFixture = (name) => new Uint8Array(fs.readFileSync(path.join(fixturesDir, name)));
+const coreWasmBytes = readFixture("core/pyxel_core.wasm");
+const createPyxelAdapter = (opts = {}) => createRawPyxelAdapter({ coreWasmBytes, ...opts });
 const beaconBytes = readFixture("beacon.pyxapp");
 const unsafeImportBytes = readFixture("unsafe-import.pyxapp");
 const unsafeDunderBytes = readFixture("unsafe-dunder.pyxapp");
@@ -1778,3 +1781,40 @@ test("Pyxel R7 hardening [R6-HIGH-1]: toNum() meters <=16-char string parses in 
   assert.equal(aSem.load(wrapSrc(semSrc)).ok, true);
   assert.equal(aSem.getStorage()[0], 1);
 });
+
+test("Pyxel WASM ABI v1: zero imports, bounded memory, plaza_abi_version()===1, negative fixtures rejected, and fail-closed missing_core_wasm (oracle: Canonical Plaza ABI v1)", () => {
+  const vOk = validatePyxelCoreWasm(coreWasmBytes);
+  assert.equal(vOk.ok, true, vOk.ok ? "" : vOk.reason);
+  assert.equal(vOk.declaredPages, 256);
+
+  const mod = new WebAssembly.Module(coreWasmBytes);
+  assert.equal(WebAssembly.Module.imports(mod).length, 0);
+  const inst = new WebAssembly.Instance(mod, {});
+  assert.equal(inst.exports.plaza_abi_version(), 1);
+  assert.ok(inst.exports.memory instanceof WebAssembly.Memory);
+
+  // Negative WASM fixtures
+  const badImport = readFixture("bad-import.wasm");
+  const oversizedMem = readFixture("oversized-mem.wasm");
+  const startSection = readFixture("start-section.wasm");
+
+  assert.equal(validatePyxelCoreWasm(badImport).code, "imports_forbidden");
+  assert.equal(validatePyxelCoreWasm(oversizedMem).code, "memory_too_large");
+  assert.equal(validatePyxelCoreWasm(startSection).code, "start_section_forbidden");
+
+  // Adapter without coreWasmBytes satisfies Contract #3 and fails closed on load()
+  const raw = createRawPyxelAdapter();
+  assertAdapterContract(raw);
+  assert.equal(raw.getDiagnostics().executionTier, "browser-wasm-sync");
+  assert.equal(raw.load(beaconBytes).code, "missing_core_wasm");
+
+  // Rejects hostile WASM cores passed to load()
+  assert.equal(raw.load(beaconBytes, { coreWasmBytes: badImport }).code, "imports_forbidden");
+  assert.equal(raw.load(beaconBytes, { coreWasmBytes: oversizedMem }).code, "memory_too_large");
+  assert.equal(raw.load(beaconBytes, { coreWasmBytes: startSection }).code, "start_section_forbidden");
+
+  // build.sh enforces #3352 strict zero-arg CLI contract (exit 2 on unknown args)
+  const res = spawnSync("bash", [path.join(fixturesDir, "build.sh"), "--bogus"], { encoding: "utf8" });
+  assert.equal(res.status, 2);
+});
+

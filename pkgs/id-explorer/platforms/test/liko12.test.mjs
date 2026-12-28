@@ -11,8 +11,9 @@ import { sha256Hex } from "../sha256.mjs";
 import { validateSystemDescriptor } from "../system-registry.mjs";
 import {
   LIKO12_SYSTEM_DESCRIPTOR,
-  createLiko12Adapter,
+  createLiko12Adapter as rawCreateLiko12Adapter,
   parseLk12Disk,
+  validateLiko12CoreWasm,
 } from "../adapters/liko12.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -20,6 +21,8 @@ const fixturesDir = path.resolve(here, "../fixtures/liko12");
 const adapterPath = path.resolve(here, "../adapters/liko12.mjs");
 
 const readFixture = (name) => new Uint8Array(fs.readFileSync(path.join(fixturesDir, name)));
+const coreWasmBytes = readFixture("core/liko12_core.wasm");
+const createLiko12Adapter = (opts = {}) => rawCreateLiko12Adapter({ coreWasmBytes, ...opts });
 const scoutBytes = readFixture("scout.lk12");
 const badMagicBytes = readFixture("bad-magic.lk12");
 const bytecodeBytes = readFixture("luajit-bytecode.lk12");
@@ -939,4 +942,40 @@ test("LIKO-12 R6 hardening [R5-HIGH-1]: lexLua caps identifiers at MAX_IDENT_LEN
   assert.equal(a256.getStorage()[0], 43);
 });
 
+test("LIKO-12 WASM core satisfies canonical Plaza ABI v1, zero imports, and rejects negative .wasm fixtures (oracle: M5 WASM ABI)", () => {
+  const valid = validateLiko12CoreWasm(coreWasmBytes);
+  assert.equal(valid.ok, true, valid.ok ? "" : valid.reason);
+  const mod = new WebAssembly.Module(coreWasmBytes);
+  assert.equal(WebAssembly.Module.imports(mod).length, 0);
+  const inst = new WebAssembly.Instance(mod, {});
+  assert.equal(inst.exports.plaza_abi_version(), 1);
 
+  // Missing coreWasmBytes fails closed (no JS VM fallback)
+  const noCore = rawCreateLiko12Adapter();
+  const miss = noCore.load(scoutBytes);
+  assert.equal(miss.ok, false);
+  assert.equal(miss.code, "missing_core_wasm");
+
+  // Execution tier is browser-wasm-sync
+  const adapter = createLiko12Adapter();
+  assert.equal(adapter.load(scoutBytes).ok, true);
+  assert.equal(adapter.getDiagnostics().executionTier, "browser-wasm-sync");
+
+  // Negative .wasm fixtures
+  const badImport = readFixture("bad-import.wasm");
+  assert.equal(validateLiko12CoreWasm(badImport).code, "imports_forbidden");
+  assert.equal(rawCreateLiko12Adapter({ coreWasmBytes: badImport }).load(scoutBytes).code, "imports_forbidden");
+
+  const oversizedMem = readFixture("oversized-mem.wasm");
+  assert.equal(validateLiko12CoreWasm(oversizedMem).code, "memory_too_large");
+  assert.equal(rawCreateLiko12Adapter({ coreWasmBytes: oversizedMem }).load(scoutBytes).code, "memory_too_large");
+
+  const startSec = readFixture("start-section.wasm");
+  assert.equal(validateLiko12CoreWasm(startSec).code, "start_section_forbidden");
+  assert.equal(rawCreateLiko12Adapter({ coreWasmBytes: startSec }).load(scoutBytes).code, "start_section_forbidden");
+
+  // #3352 build.sh strict argument contract
+  const buildSh = path.join(fixturesDir, "build.sh");
+  const badArg = spawnSync("bash", [buildSh, "--unexpected"], { encoding: "utf8" });
+  assert.equal(badArg.status, 2);
+});

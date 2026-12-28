@@ -45,6 +45,7 @@ const EXPECTED_HTML_FILES = [
   "super/index.html",
   "system/index.html",
   "tables/index.html",
+  "warehouse-sim/index.html",
 ];
 
 const OWNED_JS_BUTTON_FILES = [
@@ -117,6 +118,7 @@ const OWNED_CSS_FILES = [
   "super/hotel.css",
   "system/system.css",
   "tables/workshop.css",
+  "warehouse-sim/style.css",
 ];
 
 function discoverHtmlFiles(dir, prefix = "") {

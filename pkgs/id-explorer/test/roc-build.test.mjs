@@ -5,7 +5,16 @@ import test from "node:test";
 import { Worker } from "node:worker_threads";
 import { descriptor, digest, unpack } from "../graph/pack.mjs";
 import { runIsolated } from "../player/isolation/sandbox.mjs";
-import { admitRocBuild, buildStatement, prepareRocBuild } from "../src/roc-build.mjs";
+import {
+  ROC_PLATFORM_PROFILES,
+  admitRocBuild,
+  buildStatement,
+  createRocSourcePlan,
+  isSafeRocPath,
+  prepareRocAppBuild,
+  prepareRocBuild,
+  resolveRocPlatformProfile,
+} from "../src/roc-build.mjs";
 import { buildSyntheticRocWasmBytes } from "./roc-wasm-fixture.mjs";
 
 const encode = text => new TextEncoder().encode(text);
@@ -225,4 +234,145 @@ test("a catalog UUID preserves the exact signed source graph and cannot borrow a
   assert.equal(JSON.parse(accepted.record).app, service.app);
   service.app = crypto.randomUUID();
   await assert.rejects(admitRocBuild(source, service), /isolated-build-required/);
+});
+
+test("oracle: ROC_PLATFORM_PROFILES and prepareRocAppBuild support roc-world-wasm and arbitrary src/core layouts", async () => {
+  assert.deepEqual(
+    Object.keys(ROC_PLATFORM_PROFILES).sort(),
+    ["roc-stdio", "roc-web-wasm", "roc-world-wasm"],
+  );
+  const { service, file, files, wasm } = await fixture();
+  const builder = await pair();
+  const worldPlatform = file("examples/roc-world/platform.roc", "platform \"world\"\n  requires {} { main : Str }\n  exposes []\n  packages {}\n  imports []\n  provides [main]");
+  const helper = file("src/helper.roc", "module [greet]\ngreet = \"hi\"");
+  const srcMain = file(
+    "src/main.roc",
+    'app [main] { pf: platform "../examples/roc-world/platform.roc" }\nmain = "ok"',
+    [helper, worldPlatform],
+  );
+  const coreMain = file(
+    "core/main.roc",
+    'app [init, update, view] { pf: platform "../examples/roc-world/platform.roc" }\ninit = 0',
+    [worldPlatform],
+  );
+  const worldService = {
+    ...service,
+    profile: "roc-world-wasm",
+    platform: worldPlatform,
+    host: null,
+    entryPath: "src/main.roc",
+    builder: hex(await crypto.subtle.exportKey("raw", builder.publicKey)),
+  };
+
+  const plan = await prepareRocAppBuild(srcMain, worldService);
+  assert.equal(plan.recipe.profile, "roc-world-wasm");
+  assert.equal(plan.recipe.abi, "id.roc-world-wasm/v1");
+  assert.equal(plan.recipe.host, null);
+  assert.equal(plan.recipe.entryPath, "src/main.roc");
+  assert.ok(plan.recipe.inputs.some(i => i.path === "src/helper.roc"));
+
+  // Missing proof must fail closed without spawning any compiler.
+  await assert.rejects(admitRocBuild(srcMain, worldService), /isolated-build-required/);
+
+  // Valid signed isolated-builder proof is admitted with the profile's ABI.
+  const used = { timeMs: 40, work: 200, memoryBytes: 16384, outputBytes: wasm.length };
+  const record = await buildStatement(plan.recipe, wasm, Date.now(), used);
+  const signature = hex(await crypto.subtle.sign("Ed25519", builder.privateKey, encode(record)));
+  const admitted = await admitRocBuild(srcMain, worldService, { bytes: wasm, record, signature });
+  assert.equal(JSON.parse(admitted.record).abi, "id.roc-world-wasm/v1");
+
+  // core/main.roc layout also works cleanly.
+  const corePlan = await prepareRocAppBuild(coreMain, { ...worldService, entryPath: "core/main.roc" });
+  assert.equal(corePlan.recipe.entryPath, "core/main.roc");
+  assert.notEqual(corePlan.key, plan.key);
+
+  // Tampered signature must fail closed.
+  const badSig = "0".repeat(128);
+  await assert.rejects(
+    admitRocBuild(coreMain, { ...worldService, entryPath: "core/main.roc" }, { bytes: wasm, record, signature: badSig }),
+    /builder-proof/,
+  );
+  assert.ok(files.size > 0);
+});
+
+test("oracle: custom service-registered Roc platform profile supports non-WASM bytes output and rejects invalid profiles", async () => {
+  const { service, file } = await fixture();
+  const builder = await pair();
+  const customProfile = {
+    id: "custom-cli-v1",
+    abi: "id.custom-cli/v1",
+    platformPath: "platforms/custom/main.roc",
+    hostRequired: false,
+    entryMode: "any-roc",
+    target: "native",
+    outputFormat: "bytes",
+  };
+  const customPlat = file("platforms/custom/main.roc", "platform \"custom\"\n  requires {} { main : Str }\n  exposes []\n  packages {}\n  imports []\n  provides [main]");
+  const entry = file("src/cli.roc", 'app [main] { pf: platform "../platforms/custom/main.roc" }\nmain = "hello"', [customPlat]);
+  const customService = {
+    ...service,
+    profile: customProfile,
+    platform: customPlat,
+    host: null,
+    entryPath: "src/cli.roc",
+    builder: hex(await crypto.subtle.exportKey("raw", builder.publicKey)),
+  };
+  const plan = await prepareRocAppBuild(entry, customService);
+  assert.equal(plan.recipe.profile, "custom-cli-v1");
+  assert.equal(plan.recipe.outputFormat, "bytes");
+
+  const binBytes = encode("CUSTOM-BINARY-OUTPUT");
+  const used = { timeMs: 12, work: 50, memoryBytes: 4096, outputBytes: binBytes.length };
+  const record = await buildStatement(plan.recipe, binBytes, Date.now(), used);
+  const signature = hex(await crypto.subtle.sign("Ed25519", builder.privateKey, encode(record)));
+  const admitted = await admitRocBuild(entry, customService, { bytes: binBytes, record, signature });
+  assert.deepEqual(admitted.bytes, binBytes);
+  assert.equal(JSON.parse(admitted.record).abi, "id.custom-cli/v1");
+
+  // Invalid custom profiles fail closed.
+  assert.throws(() => resolveRocPlatformProfile("nonexistent-profile"), /roc-profile/);
+  assert.throws(() => resolveRocPlatformProfile({ id: "bad", abi: "not-an-abi", platformPath: "p.roc" }), /roc-profile/);
+  assert.throws(() => resolveRocPlatformProfile({ id: "bad", abi: "id.ok/v1", platformPath: "../escape.roc" }), /roc-profile/);
+  assert.throws(() => resolveRocPlatformProfile({ id: "bad", abi: "id.ok/v1", platformPath: "p.roc", hostRequired: true, hostPath: null }), /roc-profile/);
+});
+
+test("oracle: generalized Roc builds and createRocSourcePlan reject traversal, NUL, spoofed headers, and oversized trees", async () => {
+  for (const bad of ["", "/abs.roc", "../escape.roc", "src/../escape.roc", "src/./a.roc", "a\\b.roc", "a\0b.roc", "src//a.roc"]) {
+    assert.equal(isSafeRocPath(bad), false, `expected unsafe path: ${JSON.stringify(bad)}`);
+  }
+  assert.equal(isSafeRocPath("src/main.roc"), true);
+
+  const { service, file } = await fixture();
+  const worldPlatform = file("examples/roc-world/platform.roc", "platform \"world\"");
+  const worldService = { ...service, profile: "roc-world-wasm", platform: worldPlatform, host: null };
+
+  for (const badEntry of ["../escape.roc", "/etc/passwd.roc", "src/a\0b.roc", "examples/roc-world/evil.roc", "src/main.txt"]) {
+    const src = file("src/main.roc", 'app [main] { pf: platform "../examples/roc-world/platform.roc" }', [worldPlatform]);
+    await assert.rejects(prepareRocAppBuild(src, { ...worldService, entryPath: badEntry }), /roc-entry/);
+  }
+
+  for (const spoofed of [
+    '# pf: platform "../examples/roc-world/platform.roc"\napp [main] {}',
+    'app [main] { pf: platform "../examples/roc-world/platform.roc", alt: platform "other.roc" }',
+    'app [main] { pf: platform "../examples/other/platform.roc" }',
+  ]) {
+    const src = file("src/main.roc", spoofed, [worldPlatform]);
+    await assert.rejects(prepareRocAppBuild(src, { ...worldService, entryPath: "src/main.roc" }), /roc-entry/);
+  }
+
+  // createRocSourcePlan determinism & validation
+  const files = [
+    { path: "src/util.roc", content: "module [x]\nx = 1" },
+    { path: "src/main.roc", content: 'app [main] { pf: platform "../examples/roc-world/platform.roc" }\nmain = 1' },
+  ];
+  const p1 = await createRocSourcePlan({ files, profile: "roc-world-wasm", app: "demo-app" });
+  const p2 = await createRocSourcePlan({ files: [...files].reverse(), profile: "roc-world-wasm", app: "demo-app" });
+  assert.equal(p1.schema, "id.roc.source-plan/v1");
+  assert.equal(p1.entry, "src/main.roc");
+  assert.equal(p1.planKey, p2.planKey);
+  assert.deepEqual(p1.files, p2.files);
+
+  await assert.rejects(createRocSourcePlan({ files: [{ path: "../evil.roc", content: "x" }], profile: "roc-world-wasm" }), /source-path/);
+  await assert.rejects(createRocSourcePlan({ files: [{ path: "src/main.roc", content: "app [main] { pf: platform \"x.roc\", b: platform \"y.roc\" }" }], profile: "roc-world-wasm" }), /roc-entry/);
+  await assert.rejects(createRocSourcePlan({ files: [{ path: "src/main.roc", bytes: new Uint8Array((6 << 20) + 1) }], profile: "roc-world-wasm" }), /closure-size/);
 });

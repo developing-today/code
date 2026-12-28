@@ -162,7 +162,10 @@ export function floor(api) {
   for(const [y,groups,count] of [[1450,[-1110,-445],3],[978,[-1210,-785,-360],2]]) {
     for(const cx of groups) for(const dy of [0,154]) for(let i=0;i<count;i++) {
       const list=Array.isArray(api?.catalog)?api.catalog:[]
-      const game=list.length?list[slot%list.length]:undefined
+      const rawCustom=Array.isArray(api?.arcadeLayout)?api.arcadeLayout[slot]:null
+      const customId=typeof rawCustom==='string'?rawCustom:typeof rawCustom?.id==='string'?rawCustom.id:null
+      const customGame=customId?list.find(g=>g?.id===customId):null
+      const game=customGame||(list.length?list[slot%list.length]:undefined)
       place('cabinet',cx+156*(i-(count-1)/2),y+dy,62,48,game?.title??'Cabinet',{game,slot:slot++,facing:dy?'south':'north'})
     }
   }

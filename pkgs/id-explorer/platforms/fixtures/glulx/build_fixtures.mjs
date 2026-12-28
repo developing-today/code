@@ -328,6 +328,35 @@ fs.writeFileSync(path.join(here, "bad-magic.ulx"), badMagic);
 fs.writeFileSync(path.join(here, "bad-version.ulx"), badVersion);
 fs.writeFileSync(path.join(here, "truncated.ulx"), truncated);
 
+// ---------- Negative .wasm Fixtures ----------
+// 1. bad-import.wasm: imports env.forbidden () -> ()
+const badImportWasm = new Uint8Array([
+  0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+  0x01, 0x04, 0x01, 0x60, 0x00, 0x00,
+  0x02, 0x11, 0x01,
+  0x03, 0x65, 0x6e, 0x76,
+  0x09, 0x66, 0x6f, 0x72, 0x62, 0x69, 0x64, 0x64, 0x65, 0x6e,
+  0x00, 0x00,
+]);
+fs.writeFileSync(path.join(here, "bad-import.wasm"), badImportWasm);
+
+// 2. oversized-mem.wasm: declares min=385, max=385 pages (> 24 MiB = 384 pages)
+const oversizedMemWasm = new Uint8Array([
+  0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+  0x05, 0x06, 0x01, 0x01, 0x81, 0x03, 0x81, 0x03,
+]);
+fs.writeFileSync(path.join(here, "oversized-mem.wasm"), oversizedMemWasm);
+
+// 3. start-section.wasm: contains forbidden start section (id 8)
+const startSectionWasm = new Uint8Array([
+  0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+  0x01, 0x04, 0x01, 0x60, 0x00, 0x00,
+  0x03, 0x02, 0x01, 0x00,
+  0x08, 0x01, 0x00,
+  0x0a, 0x04, 0x01, 0x02, 0x00, 0x0b,
+]);
+fs.writeFileSync(path.join(here, "start-section.wasm"), startSectionWasm);
+
 const ulxHash = sha256Hex(beaconUlx);
 const blorbHash = sha256Hex(beaconBlorb);
 
@@ -377,4 +406,7 @@ console.log("Generated Glulx fixtures:", {
   beaconUlx: beaconUlx.length,
   beaconBlorb: beaconBlorb.length,
   infUlx: infUlx.length,
+  badImportWasm: badImportWasm.length,
+  oversizedMemWasm: oversizedMemWasm.length,
+  startSectionWasm: startSectionWasm.length,
 });

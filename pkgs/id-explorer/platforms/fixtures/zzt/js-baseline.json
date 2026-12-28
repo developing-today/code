@@ -1,0 +1,141 @@
+{
+  "schema": "id.vm-benchmark-baseline/v1",
+  "capturedAt": "2026-12-28T04:18:48.713Z",
+  "nodeVersion": "v22.23.5",
+  "systemId": "zzt",
+  "executionTier": "browser-js-interpreter",
+  "backend": "js",
+  "fixture": "beacon_hall.zzt",
+  "fixtureSha256": "def791c8ee2603265935c9e1234d6b57d13ba970ae300906fd491f695ae7ecea",
+  "golden": {
+    "framesRun": 6,
+    "moves": [
+      "east",
+      "east",
+      "east",
+      "east",
+      "south"
+    ],
+    "textOutput": "############################################################ - - - - - - - - -  \n#                                                          #   ZZT-OOP CLASSIC  \n#                                                          # - - - - - - - - -  \n#                                                          #                    \n#                                                          # World: Beacon Hall \n#                                                          # Board: Entry Hall  \n#                                                          #                    \n#                                                          # Health: 101        \n#                                                          #   Ammo: 10         \n#                                                          #Torches: 2          \n#            *                                             #   Gems: 1          \n#            G     P                                          Score: 35         \n#           @                                              #   Keys: .......    \n#                                                          #                    \n#                                                          # Arrows: Move       \n#                                                          # Turn: 6            \n#                                                          #                    \n#                                                          #                    \n#                                                          #                    \n#                                                          #                    \n#                                                          #Safe travels, explor\n#                                                          #                    \n#                                                          #                    \n#                                                          #                    \n############################################################                    ",
+    "textOutputSha256": "8ae68ba3fb01db68978c167d28132955bb0965f207af360e040bc4caffa2e5b7",
+    "frameWidth": 640,
+    "frameHeight": 400,
+    "frameFormat": "rgba8888",
+    "rgbaSha256": "21c820056ed39dd83e74d2ae4679926afd3a6c71acf36ba93877b8d01e58fdf7",
+    "diagnosticsKeys": [
+      "abiMs",
+      "audioEvents",
+      "audioUnderruns",
+      "budgetMisses",
+      "budgetMs",
+      "cycles",
+      "executionTier",
+      "frameCount",
+      "frameDirty",
+      "frameMs",
+      "fuelUsed",
+      "guestHash",
+      "guestMs",
+      "halted",
+      "instructionStep",
+      "lastErrorCode",
+      "loadMs",
+      "loaded",
+      "memBytes",
+      "paused",
+      "pc",
+      "profileId",
+      "renderMs",
+      "runtimeId",
+      "stepMode",
+      "systemId",
+      "timers"
+    ],
+    "diagnosticsSubset": {
+      "loaded": true,
+      "paused": false,
+      "halted": false,
+      "frameCount": 6,
+      "cycles": 6,
+      "pc": 0,
+      "stepMode": "turn",
+      "instructionStep": false,
+      "memBytes": 6000,
+      "lastErrorCode": null,
+      "fuelUsed": 0
+    },
+    "debugStateShape": {
+      "pc": 0,
+      "halted": false,
+      "flags": {
+        "halted": false,
+        "isDark": false,
+        "activeFlags": 1,
+        "paused": false
+      },
+      "registersKeys": [
+        "ammo",
+        "boardCount",
+        "boardIndex",
+        "gems",
+        "health",
+        "playerX",
+        "playerY",
+        "rng",
+        "score",
+        "torches"
+      ],
+      "registers": {
+        "boardIndex": 0,
+        "boardCount": 2,
+        "health": 101,
+        "ammo": 10,
+        "gems": 1,
+        "torches": 2,
+        "score": 35,
+        "playerX": 13,
+        "playerY": 13,
+        "rng": 324508639
+      },
+      "memorySize": 6000,
+      "vramSize": null,
+      "memoryRegions": [
+        "current_board_elems",
+        "current_board_colors"
+      ]
+    },
+    "audioEvents": [
+      {
+        "tick": 1,
+        "mml": "c4e4g4"
+      }
+    ]
+  },
+  "timing": {
+    "workload": "oop-loop.zzt (5 warmup + 30 measured 10k-fuel OOP runs)",
+    "warmupRuns": 5,
+    "measuredRuns": 30,
+    "loadMs": 1.873039,
+    "samples": 30,
+    "meanMs": 5.960756,
+    "medianMs": 5.80364,
+    "p95Ms": 6.349857,
+    "minMs": 5.6339,
+    "maxMs": 9.734983,
+    "throughputOpsPerSec": 1677.64,
+    "throughputUnit": "k-fuel/sec"
+  },
+  "sessionTiming": {
+    "workload": "beacon_hall.zzt (5 warmup + 50 measured 6-turn + render sessions)",
+    "warmupRuns": 5,
+    "measuredRuns": 50,
+    "samples": 50,
+    "meanMs": 4.295694,
+    "medianMs": 4.425393,
+    "p95Ms": 5.287466,
+    "minMs": 3.547525,
+    "maxMs": 6.002173,
+    "throughputOpsPerSec": 1396.75,
+    "throughputUnit": "turns/sec"
+  }
+}

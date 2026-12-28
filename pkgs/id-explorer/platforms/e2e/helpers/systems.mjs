@@ -87,6 +87,8 @@ export const SYSTEM_SPECS = Object.freeze({
     stepMode: "instruction",
     adapterPaths: Object.freeze(["pkgs/id-explorer/platforms/adapters/chip8.mjs"]),
     canonicalFactories: Object.freeze(["createAdapter", "default", "createChip8Adapter"]),
+    coreWasmPaths: Object.freeze(["pkgs/id-explorer/platforms/fixtures/chip8/core/chip8_core.wasm"]),
+    coreWasmOptionKey: "coreWasmBytes",
     tomlPaths: Object.freeze(["pkgs/id/platforms/fantasy-console/chip8.toml"]),
     noticePaths: Object.freeze(["pkgs/id-explorer/platforms/notices/chip8-archive.json"]),
     fixtureDirs: Object.freeze(["pkgs/id/apps/chip8/fixtures"]),
@@ -105,6 +107,8 @@ export const SYSTEM_SPECS = Object.freeze({
     stepMode: "instruction",
     adapterPaths: Object.freeze(["pkgs/id-explorer/platforms/adapters/chip8.mjs"]),
     canonicalFactories: Object.freeze(["createAdapter", "default", "createChip8Adapter"]),
+    coreWasmPaths: Object.freeze(["pkgs/id-explorer/platforms/fixtures/chip8/core/chip8_core.wasm"]),
+    coreWasmOptionKey: "coreWasmBytes",
     tomlPaths: Object.freeze([
       "pkgs/id/platforms/fantasy-console/superchip.toml",
       "pkgs/id/platforms/fantasy-console/chip8.toml",
@@ -124,6 +128,8 @@ export const SYSTEM_SPECS = Object.freeze({
     stepMode: "instruction",
     adapterPaths: Object.freeze(["pkgs/id-explorer/platforms/adapters/chip8.mjs"]),
     canonicalFactories: Object.freeze(["createAdapter", "default", "createChip8Adapter"]),
+    coreWasmPaths: Object.freeze(["pkgs/id-explorer/platforms/fixtures/chip8/core/chip8_core.wasm"]),
+    coreWasmOptionKey: "coreWasmBytes",
     tomlPaths: Object.freeze([
       "pkgs/id/platforms/fantasy-console/xochip.toml",
       "pkgs/id/platforms/fantasy-console/chip8.toml",
@@ -143,6 +149,8 @@ export const SYSTEM_SPECS = Object.freeze({
     stepMode: "frame",
     adapterPaths: Object.freeze(["pkgs/id-explorer/platforms/adapters/tic80.mjs"]),
     canonicalFactories: Object.freeze(["createAdapter", "default", "createTic80Adapter"]),
+    coreWasmPaths: Object.freeze(["pkgs/id-explorer/platforms/fixtures/tic80/core/tic80_core.wasm"]),
+    coreWasmOptionKey: "coreWasmBytes",
     tomlPaths: Object.freeze(["pkgs/id/platforms/fantasy-console/tic80.toml"]),
     noticePaths: Object.freeze(["pkgs/id-explorer/platforms/notices/tic80.json"]),
     fixtureDirs: Object.freeze(["pkgs/id-explorer/platforms/fixtures/tic80"]),
@@ -158,6 +166,8 @@ export const SYSTEM_SPECS = Object.freeze({
     stepMode: "instruction",
     adapterPaths: Object.freeze(["pkgs/id-explorer/platforms/adapters/uxn.mjs"]),
     canonicalFactories: Object.freeze(["createAdapter", "default", "createUxnAdapter"]),
+    coreWasmPaths: Object.freeze(["pkgs/id-explorer/platforms/fixtures/uxn/core/uxn_core.wasm"]),
+    coreWasmOptionKey: "coreWasmBytes",
     tomlPaths: Object.freeze(["pkgs/id/platforms/fantasy-console/uxn.toml"]),
     noticePaths: Object.freeze(["pkgs/id-explorer/platforms/notices/uxn.json"]),
     fixtureDirs: Object.freeze(["pkgs/id-explorer/platforms/fixtures/uxn"]),
@@ -173,6 +183,8 @@ export const SYSTEM_SPECS = Object.freeze({
     stepMode: "turn",
     adapterPaths: Object.freeze(["pkgs/id-explorer/platforms/adapters/zmachine.mjs"]),
     canonicalFactories: Object.freeze(["createAdapter", "default", "createZmachineAdapter"]),
+    coreWasmPaths: Object.freeze(["pkgs/id-explorer/platforms/fixtures/zmachine/core/zmachine_core.wasm"]),
+    coreWasmOptionKey: "coreWasmBytes",
     tomlPaths: Object.freeze(["pkgs/id/platforms/fantasy-console/zmachine.toml"]),
     noticePaths: Object.freeze(["pkgs/id-explorer/platforms/notices/zmachine.json"]),
     fixtureDirs: Object.freeze(["pkgs/id-explorer/platforms/fixtures/zmachine"]),
@@ -188,6 +200,8 @@ export const SYSTEM_SPECS = Object.freeze({
     stepMode: "turn",
     adapterPaths: Object.freeze(["pkgs/id-explorer/platforms/adapters/glulx.mjs"]),
     canonicalFactories: Object.freeze(["createAdapter", "default", "createGlulxAdapter"]),
+    coreWasmPaths: Object.freeze(["pkgs/id-explorer/platforms/fixtures/glulx/core/glulx_core.wasm"]),
+    coreWasmOptionKey: "coreWasmBytes",
     tomlPaths: Object.freeze(["pkgs/id/platforms/fantasy-console/glulx.toml"]),
     noticePaths: Object.freeze(["pkgs/id-explorer/platforms/notices/glulx.json"]),
     fixtureDirs: Object.freeze(["pkgs/id-explorer/platforms/fixtures/glulx"]),
@@ -203,6 +217,8 @@ export const SYSTEM_SPECS = Object.freeze({
     stepMode: "frame",
     adapterPaths: Object.freeze(["pkgs/id-explorer/platforms/adapters/pico8.mjs"]),
     canonicalFactories: Object.freeze(["createAdapter", "default", "createPico8Adapter"]),
+    coreWasmPaths: Object.freeze(["pkgs/id-explorer/platforms/fixtures/pico8/core/pico8_core.wasm"]),
+    coreWasmOptionKey: "coreWasmBytes",
     tomlPaths: Object.freeze(["pkgs/id/platforms/fantasy-console/pico8.toml"]),
     noticePaths: Object.freeze(["pkgs/id-explorer/platforms/notices/pico8.json"]),
     fixtureDirs: Object.freeze(["pkgs/id-explorer/platforms/fixtures/pico8"]),
@@ -233,6 +249,8 @@ export const SYSTEM_SPECS = Object.freeze({
     stepMode: "frame",
     adapterPaths: Object.freeze(["pkgs/id-explorer/platforms/adapters/pyxel.mjs"]),
     canonicalFactories: Object.freeze(["createAdapter", "default", "createPyxelAdapter"]),
+    coreWasmPaths: Object.freeze(["pkgs/id-explorer/platforms/fixtures/pyxel/core/pyxel_core.wasm"]),
+    coreWasmOptionKey: "coreWasmBytes",
     tomlPaths: Object.freeze(["pkgs/id/platforms/fantasy-console/pyxel.toml"]),
     noticePaths: Object.freeze(["pkgs/id-explorer/platforms/notices/pyxel.json"]),
     fixtureDirs: Object.freeze(["pkgs/id-explorer/platforms/fixtures/pyxel"]),
@@ -248,6 +266,8 @@ export const SYSTEM_SPECS = Object.freeze({
     stepMode: "instruction",
     adapterPaths: Object.freeze(["pkgs/id-explorer/platforms/adapters/vircon32.mjs"]),
     canonicalFactories: Object.freeze(["createAdapter", "default", "createVircon32Adapter"]),
+    coreWasmPaths: Object.freeze(["pkgs/id-explorer/platforms/fixtures/vircon32/core/vircon32_core.wasm"]),
+    coreWasmOptionKey: "coreWasmBytes",
     tomlPaths: Object.freeze(["pkgs/id/platforms/fantasy-console/vircon32.toml"]),
     noticePaths: Object.freeze(["pkgs/id-explorer/platforms/notices/vircon32.json"]),
     fixtureDirs: Object.freeze(["pkgs/id-explorer/platforms/fixtures/vircon32"]),
@@ -263,6 +283,8 @@ export const SYSTEM_SPECS = Object.freeze({
     stepMode: "frame",
     adapterPaths: Object.freeze(["pkgs/id-explorer/platforms/adapters/liko12.mjs"]),
     canonicalFactories: Object.freeze(["createAdapter", "default", "createLiko12Adapter"]),
+    coreWasmPaths: Object.freeze(["pkgs/id-explorer/platforms/fixtures/liko12/core/liko12_core.wasm"]),
+    coreWasmOptionKey: "coreWasmBytes",
     tomlPaths: Object.freeze(["pkgs/id/platforms/fantasy-console/liko12.toml"]),
     noticePaths: Object.freeze(["pkgs/id-explorer/platforms/notices/liko12.json"]),
     fixtureDirs: Object.freeze(["pkgs/id-explorer/platforms/fixtures/liko12"]),
@@ -278,6 +300,8 @@ export const SYSTEM_SPECS = Object.freeze({
     stepMode: "turn",
     adapterPaths: Object.freeze(["pkgs/id-explorer/platforms/adapters/zzt.mjs"]),
     canonicalFactories: Object.freeze(["createAdapter", "default", "createZztAdapter"]),
+    coreWasmPaths: Object.freeze(["pkgs/id-explorer/platforms/fixtures/zzt/core/zzt_core.wasm"]),
+    coreWasmOptionKey: "coreWasmBytes",
     tomlPaths: Object.freeze(["pkgs/id/platforms/fantasy-console/zzt.toml"]),
     noticePaths: Object.freeze(["pkgs/id-explorer/platforms/notices/zzt.json"]),
     fixtureDirs: Object.freeze(["pkgs/id-explorer/platforms/fixtures/zzt"]),
@@ -298,6 +322,10 @@ export const SYSTEM_SPECS = Object.freeze({
       "createMakeCodeArcadeAdapter",
       "createMakecodeArcadeAdapter",
     ]),
+    coreWasmPaths: Object.freeze([
+      "pkgs/id-explorer/platforms/fixtures/makecode-arcade/core/makecode_arcade_core.wasm",
+    ]),
+    coreWasmOptionKey: "coreWasmBytes",
     tomlPaths: Object.freeze(["pkgs/id/platforms/fantasy-console/makecode-arcade.toml"]),
     noticePaths: Object.freeze(["pkgs/id-explorer/platforms/notices/makecode-arcade.json"]),
     fixtureDirs: Object.freeze(["pkgs/id-explorer/platforms/fixtures/makecode-arcade"]),
@@ -318,6 +346,10 @@ export const SYSTEM_SPECS = Object.freeze({
       "createLowresNxAdapter",
       "createLowResNxAdapter",
     ]),
+    coreWasmPaths: Object.freeze([
+      "pkgs/id-explorer/platforms/fixtures/lowres-nx/core/lowres_nx_core.wasm",
+    ]),
+    coreWasmOptionKey: "coreWasmBytes",
     tomlPaths: Object.freeze(["pkgs/id/platforms/fantasy-console/lowres-nx.toml"]),
     noticePaths: Object.freeze(["pkgs/id-explorer/platforms/notices/lowres-nx.json"]),
     fixtureDirs: Object.freeze(["pkgs/id-explorer/platforms/fixtures/lowres-nx"]),
@@ -441,7 +473,11 @@ function instantiateAdapterFromModule({ spec, systemId, mod, factory, factoryNam
   const safeOpts = options && typeof options === "object" ? options : {};
 
   if (CHIP8_FAMILY_SYSTEMS.includes(systemId)) {
-    return factory({ profileId: systemId, ...safeOpts });
+    return factory({
+      profileId: systemId,
+      ...(coreWasmBytes && !safeOpts.vmHost ? { [spec.coreWasmOptionKey]: coreWasmBytes } : {}),
+      ...safeOpts,
+    });
   }
 
   if (systemId === "gba") {

@@ -1,4 +1,5 @@
 // North freight floor. Grid Y grows north, world Y grows south.
+import {generateSparseBlockProps,getFamilyAccentColor,worldToStation} from './warehouse-placement.mjs'
 export const WAREHOUSE_W = 2176, WAREHOUSE_H = 1792
 export const WAREHOUSE_HALF_W = WAREHOUSE_W / 2, WAREHOUSE_HALF_H = WAREHOUSE_H / 2
 export const ENTRY_IRIS_OFFSET = 112
@@ -554,7 +555,49 @@ export function pickRandomCabinetStation(catalogue, rand = Math.random) {
   return { station: directory(idx), game: catalogue[idx] ?? null, index: idx }
 }
 
-function tile(p, catalog) {
+function normalizePlacementList(raw) {
+  if(!raw)return []
+  if(Array.isArray(raw))return raw.filter(p=>p&&typeof p.id==='string')
+  if(raw instanceof Map)return [...raw.values()].filter(p=>p&&typeof p.id==='string')
+  if(typeof raw==='object'){
+    if(raw.placements&&typeof raw.placements==='object')return Object.values(raw.placements).filter(p=>p&&typeof p.id==='string')
+    return Object.values(raw).filter(p=>p&&typeof p.id==='string')
+  }
+  return []
+}
+
+function buildPlacementIndex(rawPlacements, carriedIds = null, catalog = null) {
+  const list=normalizePlacementList(rawPlacements)
+  if(!list.length)return null
+  const byStation=new Map()
+  const byId=new Map()
+  for(const pl of list){
+    const wx=Number.isFinite(pl.worldPos?.x)?pl.worldPos.x:(pl.slot?pl.slot.x*W:0)
+    const wy=Number.isFinite(pl.worldPos?.y)?pl.worldPos.y:(pl.slot?-pl.slot.y*H:0)
+    const st=worldToStation(wx,wy)
+    const sk=st.x+','+st.y
+    if(!byStation.has(sk))byStation.set(sk,[])
+    byStation.get(sk).push(pl)
+    byId.set(pl.id,{placement:pl,station:st})
+  }
+  const catalogById=new Map()
+  if(Array.isArray(catalog)){
+    for(let i=0;i<catalog.length;i++){
+      const g=catalog[i]
+      if(g&&typeof g.id==='string'&&!catalogById.has(g.id))catalogById.set(g.id,g)
+    }
+  }
+  return {byStation,byId,catalogById,carriedIds:carriedIds instanceof Set?carriedIds:new Set(),size:list.length}
+}
+
+function overlapsAny(x,y,w,h,boxes,pad=24){
+  for(const b of boxes){
+    if(Math.abs(x-b.x)<(w+b.w)/2+pad && Math.abs(y-b.y)<(h+b.h)/2+pad)return true
+  }
+  return false
+}
+
+function tile(p, catalog, placementState = null) {
   const X=p.x*W, Y=-p.y*H, items=[]
   function add(kind,label,x,y,w,h,extra={}) {
     items.push({kind,label,x:X+x,y:Y+y,w,h,station:p,solid:true,...extra})
@@ -570,31 +613,76 @@ function tile(p, catalog) {
       const station={...p,port:v.port}
       if(outlet(station))add('iris',dot(station),v.dx,v.dy,60,40,{solid:false,station})
     }
-    const start=first(p)
-    const deal=catalog.length&&districtDeal(districtOrigin(p),catalog.length)
-    const bank=p.y%4*4+p.x%4
-    const layout=layoutForStation(p)
-    for (let i=0;i<BANK && catalog.length;i++) {
-      const index=start+i, primary=index<catalog.length
-      const base=catalog[primary?index:deal(bank*BANK+i)]
-      const game=primary?base:machine(base,p,i)
-      const [x,y]=layout[i]
-      add('cabinet',game.title,x,y,50,48,{game,primary,slot:i})
-    }
-    // Perimeter freight shelves & crates spaced far from cabinets and floor stencils.
-    add('shelf','',-970,-400,156,54)
-    add('shelf','',-970,-240,156,54)
-    add('shelf','',985,-410,144,54)
-    add('crate','',-980,-30,66,58)
-    add('crate','',-910,42,52,44)
-    add('crate','',950,-30,66,58)
-    add('crate','',1018,42,52,44)
-    if (p.y) {
-      add('shelf','',-970,380,156,54)
-      add('shelf','',985,380,144,54)
+    if (placementState && placementState.size > 0) {
+      const stationList=placementState.byStation.get(p.x+','+p.y)??[]
+      const occupiedSlots=[]
+      const cabBoxes=[]
+      for(const pl of stationList){
+        if(placementState.carriedIds.has(pl.id))continue
+        const baseGame=placementState.catalogById.get(pl.id)
+        const game=baseGame
+          ? {...baseGame,kind:baseGame.kind??pl.kind,vmFamily:baseGame.vmFamily??pl.vmFamily,origin:baseGame.origin??pl.origin,isVmHost:baseGame.isVmHost??pl.isVmHost}
+          : {id:pl.id,title:pl.title||pl.id,kind:pl.kind,vmFamily:pl.vmFamily,origin:pl.origin,isVmHost:pl.isVmHost}
+        const wx=Number.isFinite(pl.worldPos?.x)?pl.worldPos.x:X
+        const wy=Number.isFinite(pl.worldPos?.y)?pl.worldPos.y:Y
+        const slotIdx=Number.isInteger(pl.slot?.slotIndex)?pl.slot.slotIndex:0
+        const familyAccent=pl.familyAccent||getFamilyAccentColor(pl)
+        add('cabinet',game.title||pl.title||pl.id,wx-X,wy-Y,50,48,{
+          game,
+          primary:true,
+          slot:slotIdx,
+          registeredSlot:pl.slot,
+          worldPos:{x:wx,y:wy},
+          slotOffset:pl.slotOffset??{dx:0,dy:0},
+          familyAccent,
+          placement:pl,
+        })
+        cabBoxes.push({x:wx,y:wy,w:50,h:48})
+        if(pl.slot&&pl.slot.x===p.x&&pl.slot.y===p.y&&Number.isInteger(pl.slot.slotIndex)){
+          occupiedSlots.push(pl.slot.slotIndex)
+        }
+      }
+      const sparseProps=generateSparseBlockProps(p,occupiedSlots)
+      for(const prop of sparseProps){
+        if(!overlapsAny(X+prop.dx,Y+prop.dy,prop.w,prop.h,cabBoxes,20)){
+          add(prop.kind,'',prop.dx,prop.dy,prop.w,prop.h)
+        }
+      }
+      const perim=[
+        ['shelf',-970,-400,156,54],['shelf',-970,-240,156,54],['shelf',985,-410,144,54],
+        ['crate',-980,-30,66,58],['crate',-910,42,52,44],['crate',950,-30,66,58],['crate',1018,42,52,44],
+        ...(p.y?[['shelf',-970,380,156,54],['shelf',985,380,144,54]]:[['crate',-860,156,66,54],['crate',860,156,66,54]]),
+      ]
+      for(const [kind,dx,dy,w,h] of perim){
+        if(!overlapsAny(X+dx,Y+dy,w,h,cabBoxes,16))add(kind,'',dx,dy,w,h)
+      }
     } else {
-      add('crate','',-860,156,66,54)
-      add('crate','',860,156,66,54)
+      const start=first(p)
+      const deal=catalog.length&&districtDeal(districtOrigin(p),catalog.length)
+      const bank=p.y%4*4+p.x%4
+      const layout=layoutForStation(p)
+      for (let i=0;i<BANK && catalog.length;i++) {
+        const index=start+i, primary=index<catalog.length
+        const base=catalog[primary?index:deal(bank*BANK+i)]
+        const game=primary?base:machine(base,p,i)
+        const [x,y]=layout[i]
+        add('cabinet',game.title,x,y,50,48,{game,primary,slot:i,familyAccent:getFamilyAccentColor(game)})
+      }
+      // Perimeter freight shelves & crates spaced far from cabinets and floor stencils.
+      add('shelf','',-970,-400,156,54)
+      add('shelf','',-970,-240,156,54)
+      add('shelf','',985,-410,144,54)
+      add('crate','',-980,-30,66,58)
+      add('crate','',-910,42,52,44)
+      add('crate','',950,-30,66,58)
+      add('crate','',1018,42,52,44)
+      if (p.y) {
+        add('shelf','',-970,380,156,54)
+        add('shelf','',985,380,144,54)
+      } else {
+        add('crate','',-860,156,66,54)
+        add('crate','',860,156,66,54)
+      }
     }
   } else {
     // Non-game service void tile: full 2.5D shelving & crate bays with wide central aisles.
@@ -630,9 +718,13 @@ function drawItem(c,o,active,open,shut,time) {
   const lamp='#7bf8c0', silver='#b4c6cc', iron='#53657a', dark='#101c2a'
   oval(c,4,11,o.w*.64,o.h*.54,'#0005')
   if (o.kind==='cabinet') {
-    const accent='hsl('+((o.slot*51+o.station.x*93+o.station.y*7)%360)+' 88% 66%)'
+    const accent=o.familyAccent||o.placement?.familyAccent||(o.game?getFamilyAccentColor(o.game):null)||
+      'hsl('+(((o.slot??0)*51+(o.station?.x??0)*93+(o.station?.y??0)*7)%360)+' 88% 66%)'
     box(c,-26,-62,52,81,dark)
     box(c,-24,-60,48,78,'#30425a')
+    // Family accent side rails distinguish Roc, custom-WASM, web-published, and VM cartridge families.
+    box(c,-25,-38,3,32,accent)
+    box(c,22,-38,3,32,accent)
     box(c,-29,-62,58,21,dark)
     box(c,-27,-60,54,17,accent)
     const lines=fitLabel(o.label,11,2)
@@ -643,13 +735,16 @@ function drawItem(c,o,active,open,shut,time) {
     }
     box(c,-19,-37,38,30,'#081327')
     box(c,-16,-34,32,23,active?accent:'#183148')
-    for(let i=0;i<6;i++) box(c,-14+i*5,-17-(i+o.slot)%4*3,4,4,active?dark:accent)
+    for(let i=0;i<6;i++) box(c,-14+i*5,-17-(i+(o.slot??0))%4*3,4,4,active?dark:accent)
     box(c,-26,-5,52,8,iron)
     box(c,-16,-8,2,7,silver)
     oval(c,-15,-9,3,3,'#f67867')
     for(let i=0;i<3;i++) oval(c,6+i*6,-2-i,2,2,lamp)
     box(c,-10,6,20,10,dark)
     box(c,4,8,2,6,accent)
+    if(o.slotOffset&&(Math.abs(o.slotOffset.dx)>1||Math.abs(o.slotOffset.dy)>1)) {
+      box(c,-24,15,8,4,'#ffbe55')
+    }
     if(active) {
       const tip=fitLabel(o.label,18,1)[0]||o.label
       const pw=Math.min(180,Math.max(66,tip.length*9.5+18))
@@ -821,13 +916,93 @@ export function warehouse(api) {
   }
   const save=()=>api.save('transit.v1',prefs)
   let count=catalogue.length, taps=0, last=0, trip=null, time=0
+  function placementFingerprint(raw){
+    if(!raw)return ''
+    const list=normalizePlacementList(raw)
+    if(!list.length)return '0'
+    let h=0x811c9dc5
+    for(let i=0;i<list.length;i++){
+      const pl=list[i]
+      const wx=Number.isFinite(pl.worldPos?.x)?pl.worldPos.x:(pl.slot?pl.slot.x*W:0)
+      const wy=Number.isFinite(pl.worldPos?.y)?pl.worldPos.y:(pl.slot?-pl.slot.y*H:0)
+      const sig=`${pl.id}|${wx}|${wy}|${pl.slot?.x??''}|${pl.slot?.y??''}|${pl.slot?.slotIndex??''}|${pl.familyAccent??''}`
+      for(let j=0;j<sig.length;j++){
+        h^=sig.charCodeAt(j)
+        h=Math.imul(h,0x01000193)
+      }
+    }
+    return list.length+':'+(h>>>0)
+  }
+  const hasPlacementsGetter=typeof api.placements==='function'
+  let manualPlacementsOverride=false
+  let rawPlacements=hasPlacementsGetter?(api.placements()??null):(api.placements??api.cabinetPlacements??null)
+  let lastPlacementFp=placementFingerprint(rawPlacements)
+  let carriedIds=new Set()
+  if(api.carriedCabinets instanceof Map){
+    for(const cid of api.carriedCabinets.values()) if(typeof cid==='string'&&cid)carriedIds.add(cid)
+  }else if(Array.isArray(api.carriedCabinets)){
+    for(const entry of api.carriedCabinets){
+      const cid=typeof entry==='string'?entry:entry?.cabinetId
+      if(typeof cid==='string'&&cid)carriedIds.add(cid)
+    }
+  }
+  let placementState=buildPlacementIndex(rawPlacements,carriedIds,catalogue)
+  function refreshPlacements(){
+    const nextRaw=!manualPlacementsOverride&&hasPlacementsGetter?(api.placements()??null):rawPlacements
+    const nextFp=placementFingerprint(nextRaw)
+    if(nextRaw!==rawPlacements||nextFp!==lastPlacementFp){
+      rawPlacements=nextRaw
+      lastPlacementFp=nextFp
+      placementState=buildPlacementIndex(rawPlacements,carriedIds,catalogue)
+      tiles.clear()
+    }
+  }
+  function invalidateTiles(){
+    tiles.clear()
+  }
+  function setPlacements(next){
+    manualPlacementsOverride=true
+    rawPlacements=next??null
+    lastPlacementFp=placementFingerprint(rawPlacements)
+    placementState=buildPlacementIndex(rawPlacements,carriedIds,catalogue)
+    tiles.clear()
+  }
+  function setCarried(next){
+    carriedIds=new Set()
+    if(next instanceof Set){
+      for(const cid of next) if(typeof cid==='string'&&cid)carriedIds.add(cid)
+    }else if(next instanceof Map){
+      for(const cid of next.values()) if(typeof cid==='string'&&cid)carriedIds.add(cid)
+    }else if(Array.isArray(next)){
+      for(const entry of next){
+        const cid=typeof entry==='string'?entry:entry?.cabinetId
+        if(typeof cid==='string'&&cid)carriedIds.add(cid)
+      }
+    }else if(next&&typeof next==='object'){
+      for(const val of Object.values(next)){
+        const cid=typeof val==='string'?val:val?.cabinetId
+        if(typeof cid==='string'&&cid)carriedIds.add(cid)
+      }
+    }
+    placementState=buildPlacementIndex(rawPlacements,carriedIds,catalogue)
+    tiles.clear()
+  }
+  function getPlacement(id){
+    refreshPlacements()
+    return placementState?.byId?.get(id)?.placement??null
+  }
   const get=p=>{
-    if(count!==catalogue.length){tiles.clear(); count=catalogue.length}
+    refreshPlacements()
+    if(count!==catalogue.length){
+      tiles.clear()
+      count=catalogue.length
+      if(rawPlacements)placementState=buildPlacementIndex(rawPlacements,carriedIds,catalogue)
+    }
     const k=p.x+','+p.y
     if(!tiles.has(k)){
       p={x:p.x,y:p.y}
       if(tiles.size>=48) tiles.delete(tiles.keys().next().value)
-      tiles.set(k,tile(p,catalogue))
+      tiles.set(k,tile(p,catalogue,placementState))
     }
     return tiles.get(k)
   }
@@ -1021,6 +1196,11 @@ export function warehouse(api) {
     const quick=mode==='quick', init=mode==='activate'
     const panel=api.panel((full?'MAP':back?'RETURN':'TUBE')+'  /  '+(back?dot(s):key(s)))
     const index=full?walkInDirectory(s,catalogue):null
+    if(full&&placementState&&placementState.size>0){
+      for(const [id,rec] of placementState.byId){
+        if(rec?.station)index.set(id,rec.station)
+      }
+    }
     if(full)api.contacts?.protect()
     panel.innerHTML=`
     <section class="freight">
@@ -1464,5 +1644,5 @@ export function warehouse(api) {
   function drawRemote(c,subject,avatar) {
     drawRide(c,(ctx,x,y)=>avatar(ctx,{...subject,x,y}),subject.ride,subject)
   }
-  return {objects,draw,drawOverhead,paint:paintFixture,act,step,riding:()=>!!trip,drawRide,drawRemote,cancel,abort}
+  return {objects,draw,drawOverhead,paint:paintFixture,act,step,riding:()=>!!trip,drawRide,drawRemote,cancel,abort,setPlacements,setCarried,invalidateTiles,getPlacement}
 }

@@ -713,10 +713,15 @@ export class PublicLaunchpad {
         );
       }
     } else {
-      actor = await this.accounts.actor(request);
+      const sessionActor = await this.accounts.actor(request);
+      const isRootAdmin =
+        !sessionActor.guest &&
+        this.accounts.isSuperRootAdmin(sessionActor.id, this.env?.SUPER_ADMIN_EMAILS);
+      actor = isRootAdmin ? { ...sessionActor, admin: true } : sessionActor;
     }
     const response = await storeResponse(request, this.state.storage, actor, this.env.STARTER, this.env.PACKAGES, {
       graph: this.env.GRAPH,
+      graphBlobs: this.env.GRAPH_BLOBS,
       waitUntil: (p: Promise<unknown>) => this.state.waitUntil(p),
       admitOpen: (key: string) => this.admitGraph("store-open:" + key, 30),
     });
@@ -1376,7 +1381,7 @@ export default {
               headers.set("Content-Type", "image/svg+xml");
               headers.set("Cache-Control", "public, max-age=86400");
             } else if (
-              /^\/try\/(?:store|community|player|reach|live|system|platforms)\/.+\.(?:mjs|js|css)$/i.test(url.pathname)
+              /^\/try\/(?:store|community|player|reach|live|system|platforms|warehouse-sim)\/.+\.(?:mjs|js|css)$/i.test(url.pathname)
             ) {
               // Unversioned entrypoints change with the HTML and Worker APIs.
               // Revalidate before use instead of serving stale UI across a release.
@@ -1406,7 +1411,7 @@ export default {
         const cabinet =
           noOverride &&
           url.searchParams.get("cabinet") === "1" &&
-          /^\/try\/(?:player|live(?:\/races)?|reach|haven|realms|flight|tables|crew|signal|system(?:\/[a-z0-9-]+(?:\/cart\/[a-z0-9-]+)?)?)\/(?:index\.html)?$/.test(
+          /^\/try\/(?:player|live(?:\/races)?|reach|haven|realms|flight|tables|crew|signal|warehouse-sim|system(?:\/[a-z0-9-]+(?:\/cart\/[a-z0-9-]+)?)?)\/(?:index\.html)?$/.test(
             url.pathname,
           );
         const isStorePath = (p: string) => /^\/try\/store(?:\/(?:index\.html)?)?$/.test(p);

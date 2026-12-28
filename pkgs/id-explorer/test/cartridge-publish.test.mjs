@@ -636,3 +636,198 @@ test("oracle: bindReleasePreview invokes optional onInspect callback with sha256
   await onChange();
   assert.equal(inspected?.sha256, SHA256_A);
 });
+
+test("oracle: publish with sourceFiles + licenseFiles + repo/commit compiles and emits provenance graph without base64", async t => {
+  const db = catalogDb();
+  t.after(() => db.close());
+  const actor = await storeActor("issuer/bob", "bob@example.org", "owner@example.org", "bob@example.org");
+
+  const mitText = "MIT License\nPermission is hereby granted, free of charge.\n";
+  const res = await storeResponse(
+    postJson({
+      op: "publish",
+      sourceFiles: [{ path: "main.8o", content: "start:\n  CLS\n  LD V0, 0x05\n  JP start\n" }],
+      licenseFiles: [{ filename: "LICENSE-MIT", content: mitText, spdxId: "MIT" }],
+      repo: "developing-today/code",
+      dtRepo: "https://git.security.cab/developing-today/code.git",
+      commit: COMMIT_A,
+      listing: validCartridgeListing({
+        namespace: actor.id,
+        name: "Compiled Chip8",
+        title: "Compiled Chip8",
+        systemId: "chip8",
+        spdx: "MIT",
+        cartridgeSha256: "",
+        upstreamUrl: "",
+        upstreamRevision: "",
+      }),
+    }),
+    db,
+    actor,
+  );
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.ok(body.id);
+  assert.equal(body.launch, `/try/system/chip8/?cart=compiled-chip8&appId=${encodeURIComponent(body.id)}`);
+  assert.ok(body.provenance);
+  assert.equal(body.provenance.graphPersisted, false);
+  assert.ok(body.provenance.graphIds.artifactId);
+  assert.ok(body.provenance.graphIds.sourceId);
+  assert.ok(body.provenance.graphIds.buildId);
+  assert.equal(body.provenance.graphIds.licenseFileIds.length, 1);
+  assert.ok(body.provenance.graphIds.spdxIds.MIT);
+  assert.ok(body.provenance.graphIds.repoId);
+  assert.ok(body.provenance.graphIds.githubRepoId);
+  assert.ok(body.provenance.graphIds.dtRepoId);
+  assert.ok(body.provenance.graphIds.commitId);
+});
+
+test("oracle: store/publish.mjs .pub-compile-btn calls compile_source and submits compiled artifact with provenance", async t => {
+  const makeEl = (tag, extra = {}) => ({
+    tagName: tag.toUpperCase(),
+    className: "",
+    textContent: "",
+    innerHTML: "",
+    value: "",
+    valueAsNumber: NaN,
+    disabled: false,
+    required: false,
+    hidden: false,
+    readOnly: false,
+    files: [],
+    children: [],
+    parentElement: { hidden: false },
+    attributes: new Map(),
+    setAttribute(k, v) { this.attributes.set(k, String(v)); },
+    removeAttribute(k) { this.attributes.delete(k); },
+    getAttribute(k) { return this.attributes.get(k) ?? null; },
+    append(...xs) { this.children.push(...xs); },
+    replaceChildren(...xs) { this.children = [...xs]; },
+    add(o) { this.children.push(o); },
+    closest() { return null; },
+    remove() {},
+    focus() {},
+    addEventListener() {},
+    ...extra,
+  });
+
+  const fieldNames = [
+    "namespace", "kind", "name", "title", "version", "primaryGenre", "genres",
+    "description", "release", "launch", "platforms", "required", "optional",
+    "degraded", "audience", "topology", "shards", "capacity", "tickRate",
+    "serverFps", "minFps", "recommendedFps", "image", "video",
+    "systemId", "profileId", "spdx", "licenseState",
+    "upstreamUrl", "upstreamRevision", "vendorUrl", "vendorRevision", "cartridgeSha256",
+    "sourceFiles", "sourceEntry", "licenseFiles", "provenanceSpdx",
+    "repoFullName", "repoUrl", "dtRepoUrl", "commitSha",
+  ];
+  const fields = Object.fromEntries(fieldNames.map(n => [n, makeEl("input", { name: n })]));
+  fields.kind.value = "cartridge";
+  fields.topology.value = "local";
+  fields.shards.value = "2";
+  fields.shards.valueAsNumber = 2;
+  fields.licenseState.value = "declared";
+
+  const compileBtn = makeEl("button");
+  const compileStatus = makeEl("small");
+  const errorEl = makeEl("p");
+  const submitEl = makeEl("button", { textContent: "Publish release" });
+  const formStub = makeEl("form", {
+    elements: Object.assign(Object.values(fields), {
+      namedItem: name => fields[name] ?? null,
+    }),
+    querySelector: sel => ({
+      ".pub-cartridge": makeEl("fieldset"),
+      "#pub-spdx-list": makeEl("datalist"),
+      ".pub-role": makeEl("p"),
+      ".pub-error": errorEl,
+      ".pub-preview": makeEl("small"),
+      ".pub-limit": makeEl("small"),
+      ".pub-compile-btn": compileBtn,
+      ".pub-compile-status": compileStatus,
+      '[type="submit"]': submitEl,
+      ".pub-pages": makeEl("div"),
+      ".pub-add": makeEl("button"),
+      "h2": makeEl("h2"),
+    }[sel] ?? makeEl("div")),
+  });
+
+  const prevDoc = globalThis.document;
+  const prevOption = globalThis.Option;
+  globalThis.document = { createElement: tag => (tag === "form" ? formStub : makeEl(tag)) };
+  globalThis.Option = function FakeOption(text = "", value = text) {
+    return makeEl("option", { textContent: String(text), value: String(value) });
+  };
+  t.after(() => {
+    if (prevDoc === undefined) delete globalThis.document;
+    else globalThis.document = prevDoc;
+    if (prevOption === undefined) delete globalThis.Option;
+    else globalThis.Option = prevOption;
+  });
+
+  const apiCalls = [];
+  const submitted = [];
+  const compiledBytes = new Uint8Array([0x00, 0xe0, 0x12, 0x00]);
+  const compiledSha = sha256Hex(compiledBytes);
+  const compiledBase64 = Buffer.from(compiledBytes).toString("base64");
+
+  publishForm(
+    makeEl("div"),
+    { actor: { id: "u-bob" }, namespaces: ["u-bob"], listings: [], maxPackageBytes: 1048576 },
+    async cmd => { submitted.push(cmd); return { id: "cart-src-1" }; },
+    null,
+    async req => {
+      apiCalls.push(req);
+      return {
+        ok: true,
+        status: "compiled",
+        artifactBase64: compiledBase64,
+        artifactSha256: compiledSha,
+        artifactFilename: "main.ch8",
+        artifactSize: compiledBytes.byteLength,
+        graphIds: { artifactId: "content/raw-blake3-256." + "1".repeat(64) },
+      };
+    },
+  );
+
+  assert.match(formStub.innerHTML, /class="pub-provenance"/);
+  assert.match(formStub.innerHTML, /class="pub-compile-btn"/);
+
+  const srcBytes = new TextEncoder().encode("CLS\n");
+  const licBytes = new TextEncoder().encode("MIT License\n");
+  fields.systemId.value = "chip8";
+  fields.systemId.onchange();
+  fields.spdx.value = "MIT";
+  fields.repoFullName.value = "developing-today/code";
+  fields.dtRepoUrl.value = "https://git.security.cab/developing-today/code.git";
+  fields.commitSha.value = COMMIT_A;
+  fields.sourceFiles.files = [{ name: "main.8o", size: srcBytes.byteLength, arrayBuffer: async () => srcBytes.buffer }];
+  fields.licenseFiles.files = [{ name: "LICENSE-MIT", size: licBytes.byteLength, arrayBuffer: async () => licBytes.buffer }];
+
+  await compileBtn.onclick();
+  assert.equal(apiCalls.length, 1);
+  assert.equal(apiCalls[0].op, "compile_source");
+  assert.equal(apiCalls[0].targetKind, "cartridge");
+  assert.equal(apiCalls[0].systemId, "chip8");
+  assert.equal(fields.cartridgeSha256.value, compiledSha);
+  assert.match(compileStatus.textContent, /Compiled main\.ch8/);
+
+  // Submit without choosing a manual binary file in fields.release
+  fields.namespace.value = "u-bob";
+  fields.name.value = "Compiled UI Cart";
+  fields.version.value = "1.0.0";
+  fields.primaryGenre.value = "arcade";
+  fields.description.value = "Compiled via UI button.";
+  fields.platforms.value = "Web";
+  await formStub.onsubmit({ preventDefault() {} });
+
+  assert.equal(errorEl.textContent, "");
+  assert.equal(submitted.length, 1);
+  assert.equal(submitted[0].op, "publish");
+  assert.equal(submitted[0].base64, compiledBase64);
+  assert.equal(submitted[0].filename, "main.ch8");
+  assert.equal(submitted[0].repo.fullName, "developing-today/code");
+  assert.equal(submitted[0].dtRepo, "https://git.security.cab/developing-today/code.git");
+  assert.equal(submitted[0].commit, COMMIT_A);
+  assert.equal(submitted[0].licenseFiles.length, 1);
+});

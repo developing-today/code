@@ -1,0 +1,130 @@
+{
+  "schema": "id.vm-benchmark-baseline/v1",
+  "capturedAt": "2026-12-28T03:47:36.142Z",
+  "nodeVersion": "v22.23.5",
+  "systemId": "zmachine",
+  "executionTier": "browser-js-interpreter",
+  "backend": "js",
+  "fixture": "beacon.z3",
+  "fixtureSha256": "db8c6c64b30be7fc3c9b0882cba6827a7c12710816e8df29e7ba8e9e3ffb6e65",
+  "golden": {
+    "commands": [
+      "go",
+      "take",
+      "look",
+      "go",
+      "quit"
+    ],
+    "textOutput": "Beacon Station (v3)\nYou stand in the Beacon Room. A brass lantern glows nearby.\n> go\nIt is too dark to leave without the lantern.\n> take\nTaken: brass lantern.\n> look\nBeacon Room: A quiet stone tower overlooking the sea.\nYou are holding the brass lantern.\n> go\nYou light the beacon and step onto the harbor bridge.\n> quit\nGoodbye.\n",
+    "textOutputSha256": "42c159ea86317d28ad2b85e5225b081193bb5fb559ae591b29c5082be21a18ef",
+    "frameWidth": 320,
+    "frameHeight": 200,
+    "rgbaSha256": "3bf8852c38923ec630d4425a6b0777adb29e5fe83210133d68e0b86e9675a85f",
+    "diagnosticsKeys": [
+      "abiMs",
+      "audioEvents",
+      "audioUnderruns",
+      "budgetMisses",
+      "budgetMs",
+      "cycles",
+      "executionTier",
+      "frameCount",
+      "frameDirty",
+      "frameMs",
+      "fuelUsed",
+      "guestHash",
+      "guestMs",
+      "halted",
+      "instructionStep",
+      "lastErrorCode",
+      "loadMs",
+      "loaded",
+      "memBytes",
+      "paused",
+      "pc",
+      "profileId",
+      "renderMs",
+      "runtimeId",
+      "stepMode",
+      "systemId",
+      "timers"
+    ],
+    "diagnosticsSubset": {
+      "loaded": true,
+      "paused": false,
+      "halted": true,
+      "frameCount": 6,
+      "cycles": 63,
+      "pc": 1115,
+      "stepMode": "turn",
+      "instructionStep": false,
+      "memBytes": 1116,
+      "lastErrorCode": null,
+      "fuelUsed": 8
+    },
+    "debugStateShape": {
+      "pc": 1115,
+      "sp": 0,
+      "halted": true,
+      "flags": {
+        "waitingForInput": false,
+        "halted": true,
+        "paused": false
+      },
+      "registersKeys": [
+        "callDepth",
+        "dictAddr",
+        "evalStackLen",
+        "globalsAddr",
+        "objTableAddr",
+        "rngState",
+        "staticMemBase",
+        "version"
+      ],
+      "registers": {
+        "version": 3,
+        "callDepth": 0,
+        "evalStackLen": 0,
+        "staticMemBase": 732,
+        "globalsAddr": 64,
+        "objTableAddr": 628,
+        "dictAddr": 732,
+        "rngState": 305419896
+      },
+      "memorySize": 1116,
+      "vramSize": null,
+      "memoryRegions": [
+        "header",
+        "dynamic_mem",
+        "static_high_mem"
+      ]
+    }
+  },
+  "timing": {
+    "workload": "infinite-loop.z3 (5 warmup + 30 measured 100k-instr fuel runs)",
+    "warmupRuns": 5,
+    "measuredRuns": 30,
+    "loadMs": 0.06115,
+    "samples": 30,
+    "meanMs": 5.481917,
+    "medianMs": 5.298512,
+    "p95Ms": 6.45266,
+    "minMs": 4.937577,
+    "maxMs": 8.701889,
+    "throughputOpsPerSec": 18241.79,
+    "throughputUnit": "k-instr/sec"
+  },
+  "sessionTiming": {
+    "workload": "beacon.z3 (5 warmup + 50 measured 5-turn sessions)",
+    "warmupRuns": 5,
+    "measuredRuns": 50,
+    "samples": 50,
+    "meanMs": 0.184346,
+    "medianMs": 0.149278,
+    "p95Ms": 0.288785,
+    "minMs": 0.140232,
+    "maxMs": 0.728701,
+    "throughputOpsPerSec": 27122.87,
+    "throughputUnit": "turns/sec"
+  }
+}

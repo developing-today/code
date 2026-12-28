@@ -18,7 +18,8 @@ import {cabinetURL,cabinetView} from './cabinet.mjs'
 import {clickWalk,destinations} from './walk.mjs'
 import {touchControls,layoutControls} from './touch.mjs'
 import {art,seatedActor} from './art.mjs'
-import {warehouse,WAREHOUSE_HALF_W,WAREHOUSE_W,WAREHOUSE_H,directory as warehouseDirectory,layoutForStation,address as warehouseAddress} from './tube.mjs'
+import {warehouse,drawWarehouseItem,WAREHOUSE_HALF_W,WAREHOUSE_W,WAREHOUSE_H,directory as warehouseDirectory,layoutForStation,address as warehouseAddress} from './tube.mjs'
+import {worldToStation} from './warehouse-placement.mjs'
 import {atmosphere,alcoholStage,CHAT_CHANNELS,parseChatChannel,canHearMessage} from './atmosphere.mjs'
 import {backroom,createPoolAnimator,shoot} from './backroom.mjs'
 import {connect,movementOnly} from './sync.mjs'
@@ -894,7 +895,7 @@ function collectWarehouseProps(tubeObj,camX,camY,viewW,viewH) {
       if(!Array.isArray(list))continue
       for(const o of list){
         if(!o)continue
-        const key=o.kind+':'+o.x+':'+o.y
+        const key=o.kind==='cabinet'&&o.game?.id?'cabinet:'+o.game.id+':'+o.x+':'+o.y:o.kind+':'+o.x+':'+o.y
         if(seen.has(key))continue
         seen.add(key)
         if(Math.abs(camX-o.x)<viewW/2+(o.w||0)/2+320&&o.y-camY<viewH/2+420&&camY-o.y<viewH/2+185){
@@ -938,7 +939,29 @@ function isPublicArcadeCabinet(o) {
   return true
 }
 
-export function locateCabinetByGameId(gameId, hotelObjects = [], warehouseCatalog = []) {
+const NON_CABINET_WAREHOUSE_KINDS = new Set([
+  'shelf', 'crate', 'tube', 'iris', 'terminal', 'drop', 'locked', 'door', 'chair', 'table', 'wall', 'prop', 'box',
+])
+
+function lookupPersistedPlacement(placements, gameId) {
+  if (!placements || !gameId) return null
+  if (placements instanceof Map) return placements.get(gameId) ?? null
+  if (Array.isArray(placements)) {
+    for (const pl of placements) {
+      if (pl && typeof pl.id === 'string' && pl.id.trim().toLowerCase() === gameId) return pl
+    }
+    return null
+  }
+  if (typeof placements === 'object') {
+    if (placements[gameId]) return placements[gameId]
+    for (const [k, v] of Object.entries(placements)) {
+      if (k.trim().toLowerCase() === gameId) return v
+    }
+  }
+  return null
+}
+
+export function locateCabinetByGameId(gameId, hotelObjects = [], warehouseCatalog = [], placements = null) {
   const id = typeof gameId === 'string' ? gameId.trim().toLowerCase() : ''
   if (!id || !GOTO_ID_PATTERN.test(id) || GOTO_RESERVED_IDS.has(id)) return null
   if (Array.isArray(hotelObjects)) {
@@ -963,24 +986,64 @@ export function locateCabinetByGameId(gameId, hotelObjects = [], warehouseCatalo
       const entry = warehouseCatalog[i]
       if (!entry || typeof entry !== 'object') continue
       if (entry.secret || entry.hidden || entry.locked || entry.restricted) continue
-      if (entry.kind && entry.kind !== 'cabinet') continue
+      if (typeof entry.kind === 'string' && NON_CABINET_WAREHOUSE_KINDS.has(entry.kind.trim().toLowerCase())) continue
       if (typeof entry.room === 'string' && SECRET_ROOM_RE.test(entry.room.trim())) continue
       const gameObj = entry.game && typeof entry.game === 'object' ? entry.game : entry
       if (gameObj.secret || gameObj.hidden || gameObj.locked || gameObj.restricted) continue
       const rawId = typeof gameObj.id === 'string' ? gameObj.id.trim() : ''
       if (!rawId || rawId.toLowerCase() !== id) continue
+      const placement =
+        entry.cabinetPlacement ||
+        entry.placement ||
+        gameObj.cabinetPlacement ||
+        gameObj.placement ||
+        lookupPersistedPlacement(placements, id)
+      const hasPlacementWorldPos =
+        placement &&
+        typeof placement === 'object' &&
+        Number.isFinite(placement.worldPos?.x) &&
+        Number.isFinite(placement.worldPos?.y)
+      const hasPlacementSlot =
+        placement &&
+        typeof placement === 'object' &&
+        Number.isFinite(placement.slot?.x) &&
+        Number.isFinite(placement.slot?.y)
       const hasStation = Number.isFinite(entry.station?.x) && Number.isFinite(entry.station?.y)
-      const station = hasStation ? { x: entry.station.x, y: entry.station.y } : warehouseDirectory(i)
-      if (!warehouseAddress(String(station.x), String(station.y))) continue
-      const slot = Number.isInteger(entry.slot) ? entry.slot : (i % 24)
-      let x = Number.isFinite(entry.x) ? entry.x : NaN
-      let y = Number.isFinite(entry.y) ? entry.y : NaN
-      if (!Number.isFinite(x) || !Number.isFinite(y)) {
+      let station
+      let slot
+      let x = NaN
+      let y = NaN
+      if (hasPlacementWorldPos) {
+        x = placement.worldPos.x
+        y = placement.worldPos.y
+        station = worldToStation(x, y)
+        slot = Number.isInteger(placement.slot?.slotIndex)
+          ? placement.slot.slotIndex
+          : (Number.isInteger(entry.slot) ? entry.slot : (i % 24))
+      } else if (hasPlacementSlot) {
+        station = { x: placement.slot.x, y: placement.slot.y }
+        slot = Number.isInteger(placement.slot.slotIndex)
+          ? placement.slot.slotIndex
+          : (Number.isInteger(entry.slot) ? entry.slot : (i % 24))
         const layout = layoutForStation(station)
         const [dx, dy] = layout[slot] || [0, 0]
-        x = station.x * WAREHOUSE_W + dx
-        y = -station.y * WAREHOUSE_H + dy
+        const offX = Number.isFinite(placement.slotOffset?.dx) ? placement.slotOffset.dx : 0
+        const offY = Number.isFinite(placement.slotOffset?.dy) ? placement.slotOffset.dy : 0
+        x = station.x * WAREHOUSE_W + dx + offX
+        y = -station.y * WAREHOUSE_H + dy + offY
+      } else {
+        station = hasStation ? { x: entry.station.x, y: entry.station.y } : warehouseDirectory(i)
+        slot = Number.isInteger(entry.slot) ? entry.slot : (i % 24)
+        x = Number.isFinite(entry.x) ? entry.x : NaN
+        y = Number.isFinite(entry.y) ? entry.y : NaN
+        if (!Number.isFinite(x) || !Number.isFinite(y)) {
+          const layout = layoutForStation(station)
+          const [dx, dy] = layout[slot] || [0, 0]
+          x = station.x * WAREHOUSE_W + dx
+          y = -station.y * WAREHOUSE_H + dy
+        }
       }
+      if (!warehouseAddress(String(station.x), String(station.y))) continue
       const title = String(gameObj.title || entry.label || rawId)
       return {
         zone: 'warehouse',
@@ -1352,8 +1415,134 @@ if (HAS_DOM) {
     onRoomEmptyReload:room=>{say(room+' reset complete');if(room==='Arcade')refreshArcade?.();wake()},
     onTeleport:()=>{walker?.cancel?.();tube?.abort?.();travel?.stand?.();travel?.resetMotion?.();const rec=$('recover');if(rec)rec.hidden=true;cam=null;say('Teleported');wake()},
     onAdminChange:info=>{const el=$('admin');if(el)el.hidden=!info?.member},
+    readArcadeLayout:()=>liveArcadeLayout,
+    onCabinetSync:list=>{
+      if(!Array.isArray(list))return
+      livePlacements.clear()
+      for(const pl of list)if(pl&&typeof pl.id==='string')livePlacements.set(pl.id,pl)
+      api.cabinetPlacements=list
+      tube?.setPlacements?.(list)
+      wake()
+    },
+    onCabinetUpdate:m=>{
+      const pl=m?.placement
+      if(pl&&typeof pl.id==='string'){
+        livePlacements.set(pl.id,pl)
+        api.cabinetPlacements=[...livePlacements.values()]
+        tube?.setPlacements?.(api.cabinetPlacements)
+      }
+      if(typeof m?.clearedCarry==='string'){
+        carriedByActor.delete(m.clearedCarry)
+        if(m.clearedCarry===player.id)localCarried=null
+        tube?.setCarried?.(carriedByActor)
+      }
+      wake()
+    },
+    onCabinetCarry:m=>{
+      if(!m||typeof m.actor!=='string')return
+      if(typeof m.cabinetId==='string'&&m.cabinetId){
+        carriedByActor.set(m.actor,m.cabinetId)
+      }else{
+        carriedByActor.delete(m.actor)
+        if(m.actor===player.id)localCarried=null
+      }
+      tube?.setCarried?.(carriedByActor)
+      wake()
+    },
+    onCarriedSync:list=>{
+      carriedByActor.clear()
+      if(Array.isArray(list)){
+        for(const entry of list){
+          if(entry&&typeof entry.actor==='string'&&typeof entry.cabinetId==='string'){
+            carriedByActor.set(entry.actor,entry.cabinetId)
+          }
+        }
+      }
+      tube?.setCarried?.(carriedByActor)
+      wake()
+    },
+    onArcadeLayout:slots=>{
+      liveArcadeLayout=Array.isArray(slots)?slots:null
+      api.arcadeLayout=liveArcadeLayout
+      refreshArcade?.()
+      wake()
+    },
     sound:name=>atmo?.sound(name),night:()=>atmo?.night()??false,stage:()=>atmo?.stage?.(),log:(...args)=>session?.log(...args),
     get boardSource(){return resolveBoardSource(api.currentGame?.id)}}
+  const livePlacements=new Map()
+  const carriedByActor=new Map()
+  let localCarried=null
+  let liveArcadeLayout=null
+  function nearestWarehouseCabinet(){
+    if(player.y>=220||!tube)return null
+    const list=tube.objects(player.x,player.y).filter(o=>o?.kind==='cabinet'&&o.game?.id)
+    if(!list.length)return null
+    let best=null,bestD=110
+    for(const o of list){
+      const d=Math.hypot(o.x-player.x,o.y-player.y)
+      if(d<bestD){best=o;bestD=d}
+    }
+    return best
+  }
+  async function adminPickupNearest(){
+    if(!api.admin?.isAdmin?.()||player.y>=220||localCarried)return false
+    const cab=nearestWarehouseCabinet()
+    if(!cab?.game?.id){say('Stand next to a Warehouse cabinet to pick it up.');return false}
+    const res=await api.admin.request({op:'cabinet-pickup',cabinetId:cab.game.id})
+    if(res?.error){say(res.error);return false}
+    localCarried=cab
+    carriedByActor.set(player.id,cab.game.id)
+    tube?.setCarried?.(carriedByActor)
+    say('Carrying '+(cab.game.title||cab.game.id)+' · Press G to drop')
+    wake()
+    return true
+  }
+  async function adminDropCarried(){
+    if(!api.admin?.isAdmin?.()||!localCarried||player.y>=220)return false
+    const cid=localCarried.game?.id
+    const res=await api.admin.request({op:'cabinet-drop',cabinetId:cid,x:Math.round(player.x),y:Math.round(player.y)})
+    if(res?.error){say(res.error);return false}
+    localCarried=null
+    carriedByActor.delete(player.id)
+    if(res?.placement){
+      livePlacements.set(res.placement.id,res.placement)
+      api.cabinetPlacements=[...livePlacements.values()]
+      tube?.setPlacements?.(api.cabinetPlacements)
+    }
+    tube?.setCarried?.(carriedByActor)
+    say('Dropped '+cid+' at ('+Math.round(player.x)+', '+Math.round(player.y)+') · original slot kept until Sync Registration')
+    wake()
+    return true
+  }
+  async function adminCancelCarry(){
+    if(!api.admin?.isAdmin?.())return false
+    localCarried=null
+    carriedByActor.delete(player.id)
+    tube?.setCarried?.(carriedByActor)
+    await api.admin.request({op:'cabinet-cancel-carry'}).catch(()=>{})
+    say('Carry cancelled')
+    wake()
+    return true
+  }
+  async function adminSyncNearest(){
+    if(!api.admin?.isAdmin?.()||player.y>=220)return false
+    const cab=nearestWarehouseCabinet()
+    if(!cab?.game?.id){say('Stand next to a Warehouse cabinet to sync registration.');return false}
+    const res=await api.admin.request({op:'cabinet-sync-registration',cabinetId:cab.game.id})
+    if(res?.error){say(res.error);return false}
+    const s=res?.placement?.slot
+    say(s?`Synced ${cab.game.id} to (${s.x}, ${s.y}) slot #${s.slotIndex}`:`Synced ${cab.game.id}`)
+    wake()
+    return true
+  }
+  api.adminWarehouse={
+    nearestCabinet:nearestWarehouseCabinet,
+    pickupNearest:adminPickupNearest,
+    dropCarried:adminDropCarried,
+    cancelCarry:adminCancelCarry,
+    syncNearest:adminSyncNearest,
+    getCarried:()=>localCarried,
+  }
   function log(...args){api.log(...args)}
   function express(value){
     if(tube.riding()||player.emote==='fall'){close();return}
@@ -1472,15 +1661,29 @@ if (HAS_DOM) {
       dialog.appendChild(sourceDrawer)
     }
     const sourceButton=button(actions,'Source',toggleSourceDrawer)
+    const externalLink=url&&url.origin!==location.origin?document.createElement('a'):null
+    if(externalLink){
+      externalLink.href=url.href
+      externalLink.target='_blank'
+      externalLink.rel='noopener noreferrer'
+      externalLink.className='cabinet-external-link'
+      externalLink.textContent='Open externally ↗'
+      actions.append(externalLink)
+    }
     if(url){
       forums.setAttribute('aria-label',forums.textContent)
       forums.textContent='Forums'
-      api.onClose(()=>{forums.remove();chatButton.remove();sourceButton.remove();sourceDrawer?.remove();sourceDrawer=null})
+      api.onClose(()=>{forums.remove();chatButton.remove();sourceButton.remove();externalLink?.remove();sourceDrawer?.remove();sourceDrawer=null})
     }
     if(!url){api.currentGame=null;add(root,'p','This machine is unavailable.');return}
     player.game=game.id;api.pose()
     const frame=add(root,'iframe','')
-    frame.title=game.title;frame.allow='fullscreen; gamepad';frame.src=url.href
+    frame.title=game.title;frame.allow='fullscreen; gamepad'
+    if(url.origin!==location.origin){
+      frame.sandbox='allow-scripts allow-same-origin allow-forms allow-popups'
+      frame.referrerPolicy='no-referrer'
+    }
+    frame.src=url.href
     cabinetView(api,dialog,frame,preferences)
     mountCabinetNotice(game)
     api.onClose(()=>{if(api.currentGame===game)api.currentGame=null;log('end',{game:game.id});player.game='';player.view='';api.pose()})
@@ -1745,6 +1948,19 @@ if (HAS_DOM) {
       if(!compose.hidden){if(e.key==='Escape')dismiss();return}
       if(e.ctrlKey||e.altKey||e.metaKey||e.isComposing)return
       if(isEditableElement(e.target))return
+      if(!e.repeat&&api.admin?.isAdmin?.()&&player.y<220){
+        if(e.code==='KeyG'){
+          e.preventDefault()
+          if(localCarried)void adminDropCarried()
+          else void adminPickupNearest()
+          return
+        }
+        if(e.code==='KeyY'){
+          e.preventDefault()
+          void adminSyncNearest()
+          return
+        }
+      }
       const mapped=keyOwners.mapEvent(e)
       if(!mapped)return
       const k=mapped.action
@@ -2041,6 +2257,23 @@ if (HAS_DOM) {
       if(syncState!=='live')applyGrayscale(ctx)
       if(o.id!==player.id&&o.ride){tube.drawRemote(ctx,o,sprites.avatar);ctx.restore();continue}
       sprites.avatar(ctx,{...o,syncState,stride:o===player?travel.stride():undefined});ctx.restore()
+      const carriedId=o.id===player.id?(localCarried?.game?.id??carriedByActor.get(o.id)):carriedByActor.get(o.id)
+      if(carriedId&&o.y<220){
+        const carriedPl=livePlacements.get(carriedId)
+        const carriedObj=o.id===player.id&&localCarried
+          ? {...localCarried,x:o.x,y:o.y-42}
+          : {kind:'cabinet',label:carriedPl?.title||carriedId,x:o.x,y:o.y-42,w:50,h:48,slot:carriedPl?.slot?.slotIndex??0,station:carriedPl?.slot??{x:0,y:0},familyAccent:carriedPl?.familyAccent}
+        if(o.id===player.id){
+          ctx.save()
+          ctx.strokeStyle='#ffbe55'
+          ctx.lineWidth=2
+          ctx.beginPath()
+          ctx.ellipse(o.x,o.y+4,28,16,0,0,Math.PI*2)
+          ctx.stroke()
+          ctx.restore()
+        }
+        drawWarehouseItem(ctx,carriedObj,{time:timeSec})
+      }
     }
     if(shroudAlpha>0&&shroudAlpha<1&&x+w/2>-62&&x-w/2<830&&y+h/2>154&&y-h/2<1774){
       hotel.coverInterior(...scene,shroudAlpha,{repaintAtrium:false,stopAtAtriumRim:true})
@@ -2279,17 +2512,41 @@ if (HAS_DOM) {
       identityListeners.push([window,'online',retry])
       retry()
     } catch { say('Private result storage unavailable') }
-    const listings=store?.listings?.filter(x=>x.namespace==='id'&&!x.hidden).map(({
+    const listings=store?.listings?.filter(x=>!x.hidden).map(({
       id,title,launch,namespace,featured,category,surface,primaryGenre,qualityTier,qualityScore,
       verified,playable,degraded,hasReplayOverlay,hasProgression,graphIntegrated,cabinetIcon,screenshot,
+      kind,vmFamily,systemId,origin,isVmHost,runtimeKind,programKind,package:pkg,genres,tags,placement,cabinetPlacement,
       license,licenseSource,author,copyright,sourcePath,sourceCommit,sourceUrl,
       upstreamSourceUrl,upstreamRevision,vendorUrl,vendorRevision,
     })=>({
       id,title,launch,namespace,featured:featured===true,category,surface,primaryGenre,qualityTier,qualityScore,
       verified,playable,degraded,hasReplayOverlay,hasProgression,graphIntegrated,cabinetIcon,screenshot,
+      kind,vmFamily,systemId,origin,isVmHost,runtimeKind,programKind,package:pkg,genres,tags,placement,cabinetPlacement,
       license,licenseSource,author,copyright,sourcePath,sourceCommit,sourceUrl,
       upstreamSourceUrl,upstreamRevision,vendorUrl,vendorRevision,
     }))
+    const initialPlacements=Array.isArray(store?.cabinetPlacements)?store.cabinetPlacements:
+      Array.isArray(store?.placements)?store.placements:null
+    if(initialPlacements?.length){
+      for(const pl of initialPlacements)if(pl&&typeof pl.id==='string')livePlacements.set(pl.id,pl)
+      api.cabinetPlacements=initialPlacements
+    }
+    if(Array.isArray(store?.arcadeLayout)){
+      liveArcadeLayout=store.arcadeLayout
+      api.arcadeLayout=liveArcadeLayout
+    }
+    if(!initialPlacements){
+      fetch('/try/store/api?placements=1',{credentials:'same-origin',cache:'no-store'}).then(r=>r.ok?r.json():null).then(data=>{
+        const list=Array.isArray(data?.placements)?data.placements:Array.isArray(data?.cabinetPlacements)?data.cabinetPlacements:null
+        if(list?.length&&!livePlacements.size)api.onCabinetSync?.(list)
+      }).catch(()=>{})
+    }
+    if(!liveArcadeLayout){
+      fetch('/try/store/api?arcade_layout=1',{credentials:'same-origin',cache:'no-store'}).then(r=>r.ok?r.json():null).then(data=>{
+        const slots=Array.isArray(data?.slots)?data.slots:Array.isArray(data?.arcadeLayout)?data.arcadeLayout:null
+        if(slots&&!liveArcadeLayout)api.onArcadeLayout?.(slots)
+      }).catch(()=>{})
+    }
     if(listings?.length)save('catalog',listings)
     const available=listings?.length?listings:local('catalog',[])
     const provenanceById=new Map(available.map(o=>[o.id,o]))
@@ -2506,7 +2763,7 @@ if (HAS_DOM) {
       const cleanURL=new URL(location.href)
       cleanURL.searchParams.delete('goto')
       history.replaceState(history.state,'',cleanURL)
-      const target=locateCabinetByGameId(gotoId,hotel.objects,api.catalog)
+      const target=locateCabinetByGameId(gotoId,hotel.objects,api.catalog,api.cabinetPlacements)
       if(target)setGoto(target)
     }
     directions=startInput()

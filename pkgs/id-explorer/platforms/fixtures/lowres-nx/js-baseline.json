@@ -1,0 +1,154 @@
+{
+  "schema": "id.vm-benchmark-baseline/v1",
+  "capturedAt": "2026-12-28T04:18:49.109Z",
+  "nodeVersion": "v22.23.5",
+  "systemId": "lowres-nx",
+  "executionTier": "js-interpreter-bounded",
+  "backend": "js",
+  "fixture": "starbox.nx",
+  "fixtureSha256": "481dfc573671e580f00f2e3141ccb0c10869c612f8b87ffdd23a61f7f1542375",
+  "golden": {
+    "framesRun": 10,
+    "frameWidth": 160,
+    "frameHeight": 128,
+    "frameFormat": "rgba8888",
+    "rgbaSha256": "9ddfd142f6c1c890f1a65ece92bc5794187c93214a99f9c6febc4f79e74b1596",
+    "diagnosticsKeys": [
+      "abiMs",
+      "audioEvents",
+      "audioUnderruns",
+      "budgetMisses",
+      "budgetMs",
+      "cycles",
+      "executionTier",
+      "frameCount",
+      "frameDirty",
+      "frameMs",
+      "fuelUsed",
+      "guestHash",
+      "guestMs",
+      "halted",
+      "instructionStep",
+      "lastErrorCode",
+      "loadMs",
+      "loaded",
+      "memBytes",
+      "paused",
+      "profileId",
+      "renderMs",
+      "runtimeId",
+      "stepMode",
+      "systemId",
+      "timers"
+    ],
+    "diagnosticsSubset": {
+      "loaded": true,
+      "paused": false,
+      "halted": false,
+      "frameCount": 10,
+      "cycles": 0,
+      "stepMode": "frame",
+      "instructionStep": false,
+      "memBytes": 24624,
+      "lastErrorCode": null,
+      "fuelUsed": 553
+    },
+    "debugStateShape": {
+      "pc": 22,
+      "sp": 0,
+      "halted": false,
+      "flags": {
+        "halted": false,
+        "paused": false
+      },
+      "registersKeys": [
+        "cursorX",
+        "cursorY",
+        "forDepth",
+        "fuelUsed",
+        "ink",
+        "joyMask",
+        "varCount",
+        "waitFrames"
+      ],
+      "registers": {
+        "ink": 7,
+        "cursorX": 0,
+        "cursorY": 0,
+        "joyMask": 24,
+        "waitFrames": 0,
+        "forDepth": 0,
+        "varCount": 4,
+        "fuelUsed": 553
+      },
+      "memorySize": 24624,
+      "vramSize": 20480,
+      "memoryRegions": [
+        "framebuffer",
+        "palette",
+        "storage"
+      ]
+    },
+    "audioEvents": [
+      {
+        "kind": "play",
+        "voice": 0,
+        "pitch": 60,
+        "frame": 1,
+        "muted": true
+      },
+      {
+        "kind": "play",
+        "voice": 0,
+        "pitch": 60,
+        "frame": 3,
+        "muted": true
+      },
+      {
+        "kind": "play",
+        "voice": 0,
+        "pitch": 60,
+        "frame": 5,
+        "muted": true
+      },
+      {
+        "kind": "play",
+        "voice": 0,
+        "pitch": 60,
+        "frame": 7,
+        "muted": true
+      },
+      {
+        "kind": "play",
+        "voice": 0,
+        "pitch": 60,
+        "frame": 9,
+        "muted": true
+      }
+    ],
+    "storageHead": [
+      5,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ]
+  },
+  "timing": {
+    "workload": "starbox.nx (20 warmup + 200 measured frames)",
+    "warmupRuns": 20,
+    "measuredRuns": 200,
+    "loadMs": 2.090269,
+    "samples": 200,
+    "meanMs": 0.142864,
+    "medianMs": 0.072765,
+    "p95Ms": 0.198047,
+    "minMs": 0.039869,
+    "maxMs": 6.899445,
+    "throughputOpsPerSec": 6999.67,
+    "throughputUnit": "frames/sec"
+  }
+}
