@@ -555,3 +555,79 @@ test("a narrowed use limit remains signed and effective after opening a new wall
   assert.equal(blocked.reason, "capability");
   assert.deepEqual(second.prompts, []);
 });
+
+test("a newly opened wallet reviews and revokes a saved scope without relaunching the app", async t => {
+  const d = device(t), first = d.open({ uses: { "time.tick": 2 } });
+  const input = await signed(zones([{ op: "time.tick", maxUses: 5 }]));
+  assert.ok((await first.open(input)).ok);
+  const [active] = first.policy.list();
+  assert.deepEqual((await first.policy.saved()).grants, []);
+  d.advance(2000);
+  const next = d.open();
+  const original = d.row();
+  const { grants, next: cursor } = await next.policy.saved();
+  assert.equal(cursor, null);
+  assert.deepEqual(grants, [{ ...active, expiresInMs: active.expiresInMs - 2000 }]);
+  assert.deepEqual(next.policy.list(), []);
+  assert.deepEqual(next.prompts, []);
+  assert.deepEqual(next.runs, []);
+  assert.deepEqual(d.row(), original);
+  assert.equal(await next.policy.revokeSaved("peer", "checklist", active.id), true);
+  assert.deepEqual(first.policy.list(), []);
+  assert.deepEqual((await next.policy.saved()).grants, []);
+  assert.equal(await next.policy.revokeSaved("peer", "checklist", active.id), false);
+  const [receipt] = next.journal;
+  assert.ok(await verifyDecision(wallet.publicKey, receipt));
+  assert.equal(JSON.parse(receipt.record).previous, active.id);
+  assert.equal(JSON.parse(receipt.record).decision, "revoke");
+  const head = JSON.parse(d.row().proof);
+  assert.ok(await verifyDecision(wallet.publicKey, { record: head.record, signature: Buffer.from(head.signature, "hex") }));
+  assert.equal(JSON.parse(head.record).status, "withdrawn");
+  const later = d.open();
+  assert.ok((await later.open(input)).ok);
+  assert.equal(later.prompts[0].reason, "withdrawn");
+});
+
+test("wallet review keeps account and provider boundaries and cannot remove a replacement", async t => {
+  const d = device(t), first = d.open(), reader = d.open();
+  await first.open(await signed());
+  const [prior] = (await reader.policy.saved()).grants;
+  first.close();
+  for (const foreign of [d.open({ provider: "elsewhere" }), d.open({ user: "u2" })]) {
+    assert.deepEqual((await foreign.policy.saved()).grants, []);
+    assert.equal(await foreign.policy.revokeSaved("peer", "checklist", prior.id), false);
+  }
+  d.advance(1000);
+  const changed = d.open({ select: [read.ref] });
+  await changed.open(await signed(zones([read])));
+  assert.equal(await reader.policy.revokeSaved("peer", "checklist", prior.id), false);
+  const [replacement] = (await reader.policy.saved()).grants;
+  assert.deepEqual(replacement.selected, [read.ref]);
+  assert.notEqual(prior.id, replacement.id);
+  assert.deepEqual(reader.journal, []);
+  d.withdrawn.add(replacement.id);
+  assert.deepEqual((await reader.policy.saved()).grants, []);
+  d.withdrawn.clear();
+  d.advance(DEFAULT_WINDOW_MS);
+  assert.deepEqual((await reader.policy.saved()).grants, []);
+  reader.close();
+  await assert.rejects(reader.policy.saved(), /standing-unavailable/);
+});
+
+test("review scans bounded pages and refuses a foreign cursor or damaged approval", async t => {
+  const d = device(t), first = d.open(), reader = d.open();
+  for (let i = 0; i < 9; ++i) assert.ok((await first.open(await signed(zones(), { app: "app-" + i }))).ok);
+  first.close();
+  const page = await reader.policy.saved();
+  assert.equal(page.grants.length, 8);
+  assert.ok(page.next);
+  assert.equal(JSON.stringify(page.next), "{}");
+  await assert.rejects(d.open().policy.saved(page.next), /standing-unavailable/);
+  const last = await reader.policy.saved(page.next);
+  assert.deepEqual(last.grants.map(item => item.app), ["app-8"]);
+  assert.equal(last.next, null);
+  d.db.sql.exec("UPDATE wallet_launch_heads SET revision=revision+1,proof='{}' WHERE app='app-1'");
+  await assert.rejects(reader.policy.saved(), /standing-unavailable/);
+  await assert.rejects(reader.policy.revokeSaved("peer", "app-1", page.grants[1].id), /standing-unavailable/);
+  assert.deepEqual(reader.runs, []);
+});
