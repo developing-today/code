@@ -244,13 +244,17 @@ test("the hosted player retires only a confirmed name miss, even after an offlin
     }, { name, offline });
   };
   const fresh = ["saved drawing", "newest"], kept = ["saved drawing", "kept"];
+  const unresolved = ["unavailable", "unavailable"];
+  assert.deepEqual(await ask(true), unresolved);
+  assert.deepEqual([lookups, downloads], [0, 0]);
   assert.deepEqual(await ask(false), [fresh, fresh]);
   assert.deepEqual([lookups, downloads], [1, 1]);
   for (mode of ["offline", "page"]) assert.deepEqual(await ask(false), [kept, kept]);
   assert.deepEqual(await ask(true), [kept, kept]);
   mode = "missing";
   assert.deepEqual(await ask(false), ["not_found", "not_found"]);
-  assert.deepEqual(await ask(true), ["not_found", "not_found"]);
+  // The confirmed miss retires the binding. It is not a durable negative.
+  assert.deepEqual(await ask(true), unresolved);
   assert.deepEqual([lookups, downloads], [4, 1]);
   assert.equal(await page.evaluate(async ref => {
     const { browserGraphReader } = await import("./run.mjs");
@@ -263,6 +267,6 @@ test("the hosted player retires only a confirmed name miss, even after an offlin
   }, { name, ref });
   assert.deepEqual(await ask(true), [kept, kept]);
   assert.deepEqual(await ask(false), ["not_found", "not_found"]);
-  assert.deepEqual(await ask(true), ["not_found", "not_found"]);
+  assert.deepEqual(await ask(true), unresolved);
   assert.deepEqual([lookups, downloads], [5, 1]);
 });
