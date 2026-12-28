@@ -29,12 +29,12 @@ try {
   assert.equal((await (await client.get(home + "/version")).json()).version, "local");
   assert.equal((await client.get(home + "/try/store/")).status(), 200);
   assert.equal((await client.get(home + "/try/store/api")).status(), 200);
-  const cli = new URL(home);
-  const response = await client.get(cli.href + "version", { headers: { origin: "https://example.org" } });
+  const response = await client.get(home + "/version", { headers: { origin: "https://example.org" } });
   assert.equal(response.status(), 403);
   child.kill("SIGINT");
-  assert.deepEqual(await exited, [0, null]);
-  console.log("PASS local CLI, loopback Store API, foreign origin refusal and orderly shutdown");
+  // The pinned local runtime handles Ctrl+C itself with status 128 + SIGINT.
+  assert.deepEqual(await exited, [130, null]);
+  console.log("PASS local CLI, loopback Store API, foreign origin refusal and Ctrl+C exit");
 } finally {
   if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
   await exited;
