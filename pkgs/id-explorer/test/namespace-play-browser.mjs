@@ -4,12 +4,12 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { chromium } from "playwright-core";
-import { resolutionFixture } from "./namespace-play-fixture.mjs";
+import { playerFixture } from "./namespace-play-fixture.mjs";
 import { scoreRoutes } from "./namespace-score-fixture.mjs";
 
 test("private Chromium player confirms an altered play, replays exact held data and rejects a withdrawn score", async t => {
-  const fixture = await resolutionFixture(t);
-  const { a, b, open, select, drive, counts, withdraw, state } = fixture;
+  const fixture = await playerFixture(t);
+  const { a, b, open, select, drive, counts, withdraw, state, built } = fixture;
   const board = scoreRoutes(t, fixture);
   const runs = new Map(), submitted = new Map(), failures = [], external = [];
   const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN || undefined });
@@ -20,9 +20,12 @@ test("private Chromium player confirms an altered play, replays exact held data 
   const origin = "https://resolution.test";
   const source = await readFile(new URL("../player/resolution-play.mjs", import.meta.url), "utf8");
   const script = `
-    import { mountResolutionPlay } from "./player.mjs";
+    import { mountResolutionPlay, drivePrivateTrio } from "./player.mjs";
     const ctrl = new AbortController();
     document.querySelector("#close").addEventListener("click", () => ctrl.abort());
+    window.driveFixture = () => drivePrivateTrio(document.querySelector("main"), {
+      signal: ctrl.signal, allowed: () => !ctrl.signal.aborted, view: window.boardFixture, input: window.inputFixture,
+    });
     mountResolutionPlay(document.querySelector("main"), {
       signal: ctrl.signal, allowed: () => !ctrl.signal.aborted,
       play(confirm) {
@@ -43,9 +46,17 @@ test("private Chromium player confirms an altered play, replays exact held data 
     external.push(url);
     return route.abort();
   });
+  let active;
   const host = open().controls({
     async drive(session) {
       assert.equal(typeof session.view(), "string");
+      if (built) {
+        active = session;
+        try { await page.evaluate(() => window.driveFixture()); }
+        finally { active = undefined; }
+        assert.match(session.view(), /GAME OVER/);
+        return;
+      }
       await page.evaluate(() => new Promise(resolve => {
         const button = document.createElement("button");
         button.textContent = "Play turn";
@@ -71,6 +82,12 @@ test("private Chromium player confirms an altered play, replays exact held data 
     catch (error) { failures.push(error); throw error; }
   });
   await expose("freshFixture", () => host.play(change => page.evaluate(proposal => window.reviewFixture(proposal), change)));
+  await expose("boardFixture", () => active.view());
+  await expose("inputFixture", key => {
+    assert.equal(key, "x");
+    state.now += 200;
+    active.input(key);
+  });
   await expose("exactFixture", host.replay);
   await expose("scoreFixture", host.score);
 
@@ -83,12 +100,27 @@ test("private Chromium player confirms an altered play, replays exact held data 
     assert.deepEqual(failures, []);
     assert.match(await page.getByRole("status").innerText(), text);
   };
+  const finish = async offset => {
+    if (!built) return button("Play turn").click();
+    const drop = button("Drop");
+    await drop.waitFor();
+    await page.locator("pre").filter({ hasText: "[Drop]" }).waitFor();
+    const screen = await page.locator("pre").innerText();
+    assert.equal(screen.split("\n")[1].indexOf("@"), offset + 1);
+    for (let i = 0; i < 20; i++) {
+      await drop.click();
+      await page.waitForFunction(() => !document.querySelector("pre") ||
+        [...document.querySelectorAll("button")].some(node => node.textContent === "Drop" && !node.disabled));
+      if (!await drop.count()) return;
+    }
+    assert.fail("Trio Drop did not reach game over");
+  };
   await fresh.click();
-  await button("Play turn").click();
+  await finish(2);
   await status(/^Run saved/);
   const [original] = runs.keys();
   await score.click();
-  await status(/score verified/);
+  await status(/score verified\. \d+ points/);
   assert.equal((await board.league()).rows.length, 1);
   select();
   const baseline = state.reads;
@@ -99,7 +131,7 @@ test("private Chromium player confirms an altered play, replays exact held data 
   for (const value of [a.target, b.target, "rules/block", "user", "Try <b>other</b> rules"]) assert.ok(proposed.includes(value));
   assert.equal(await dialog.locator("b").count(), 0);
   assert.equal(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth), true);
-  assert.equal(await button("Play turn").count(), 0);
+  assert.equal(await button(built ? "Drop" : "Play turn").count(), 0);
   await button("Use changed target").evaluate(node => node.click());
   assert.equal(await dialog.isVisible(), true);
   await page.keyboard.press("Escape");
@@ -108,13 +140,20 @@ test("private Chromium player confirms an altered play, replays exact held data 
   assert.equal(state.reads, baseline);
   await fresh.click();
   await button("Use changed target").click();
-  await button("Play turn").click();
+  await finish(1);
   await status(/Altered run saved/);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
   const changed = [...runs.keys()][1];
   assert.deepEqual(counts(), [2, 2]);
   await score.click();
-  await status(/score verified/);
+  await status(/score verified\. \d+ points/);
+  if (built) {
+    for (const id of [original, changed]) {
+      const receipt = submitted.get(id).receipt;
+      assert.ok(receipt.score > 0);
+      assert.ok(runs.get(id).frames.filter(f => f.kind === "input").length >= 7);
+    }
+  }
   const alteredBoard = submitted.get(changed).receipt.board.id;
   assert.equal((await board.league(alteredBoard)).rows[0].runId, changed);
   assert.equal((await board.league()).rows[0].runId, original);

@@ -5,8 +5,9 @@ to an import-free game, its local recording and a [private competition](score-bo
 No public player, route, release or service binding enables this automatically.
 
 This adapter handles one startup `graph.get` of a named UTF-8 scalar.
-The query uses an immutable namespace ID and path. Its signed binding
-identifies raw bytes. The answer uses `via: "kept"` because the host must
+The query uses a namespace ID or a permanent primary account spelling
+and path. Only fresh play looks up the existing primary claim. The signed
+binding identifies raw bytes. The answer uses `via: "kept"` because the host must
 already hold the exact object. The ledger records the actual selection
 rule and reason. Other reads and privileged code admission remain outside
 this adapter.
@@ -62,8 +63,8 @@ runs the host's normal input loop until completion. Treat view output as
 untrusted app content. `save(owner, runId, bundle)` stores the private
 transcript. `load(owner, runId)` retrieves the same header and frames.
 The optional `verify(owner, runId, bundle)` submits stored evidence to
-the private verifier and returns its result. The host UI receives summaries
-only.
+the private verifier and returns its result and receipt. Only a matching
+owner, run and evidence commitment can display the verified points.
 
 A retracted recording can replay under the offline safety policy with
 held bytes. A missing or quarantined object leaves the ledger available for
@@ -79,3 +80,25 @@ with Chromium available. The isolated browser drives an ABI fixture and the
 private run and league handlers. On a combined checkout with the #32530
 account modules installed, run `node --test test/namespace-play-intake.mjs`
 to exercise a device-authenticated report, signed local suspension and lift.
+
+## Compiled Trio Drop verification
+
+The ordinary Core Graph and Trio Drop entry points do not issue startup
+`graph.get` requests. The private entry point in `test/roc-resolution`
+imports the repository's Trio Drop game and the regular Web ABI platform.
+It asks for a fixture owner's `rules/block` binding. An exact `center`
+answer keeps the normal opening. An approved `left` answer moves the
+first piece one column. Other answers cannot start a game. The ordinary
+entry point and published permissions remain unchanged.
+
+With the pinned Roc toolchain, Zig, wasm-opt, wasm-tools and Chromium,
+run `bash test/roc-resolution/verify.sh`. The script builds and validates
+both entry points in a temporary directory. It compares the normal
+opening against the unmodified game for every drop of the 84-point
+seed-1 run and compares the changed view with a left move in the original.
+The browser uses `drivePrivateTrio`, a manual input loop with trusted
+controls, in an isolated host. The signed bindings, primary namespace,
+ranking, composed policies, full replay and private standings are exercised
+with the compiled game. A combined checkout with #32530 also checks a
+signed operator suspension against these scores. All identities and
+inventory are local test data.

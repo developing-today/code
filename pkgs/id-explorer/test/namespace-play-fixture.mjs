@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { generateKeyPairSync, sign, verify } from "node:crypto";
 import { sha256HexSync } from "../../id/examples/roc-web-wasm/web/live-session.mjs";
 import { digest } from "../graph/pack.mjs";
 import { Catalog } from "../src/catalog.mjs";
+import { NamespaceDelegates } from "../src/namespace-delegates.mjs";
+import { rankNamespaces } from "../src/namespace-ranking.mjs";
+import { signNamespaceAction } from "../src/namespace-signatures.mjs";
 import { NamespaceAuthority } from "../src/namespace-registry.mjs";
 import { OverridePolicies, signOverridePolicy } from "../src/namespace-override-policy.mjs";
 import { signOverride } from "../src/namespace-overrides.mjs";
@@ -14,13 +18,19 @@ import { buildSyntheticRocWasmBytes } from "./roc-wasm-fixture.mjs";
 const bytes = value => new TextEncoder().encode(value);
 const proof = value => digest(bytes(value));
 const appId = "trio-drop", owner = "u-" + "a".repeat(64);
-const namespace = proof("namespace"), device = proof("device");
-const name = "rules/block", args = { name: namespace + "/" + name };
+const device = proof("device"), name = "rules/block";
 const key = generateKeyPairSync("ed25519");
 const message = body => bytes("id.run.receipt/v1\n" + body);
 const protection = { designated: false, featured: false, publisherRequested: false, approved: false };
 
-export async function resolutionFixture(t, projected) {
+export async function playerFixture(t, projected) {
+  const path = process.env.ID_PRIVATE_TRIO_WASM;
+  return resolutionFixture(t, projected, path ? {
+    wasm: await readFile(path), revision: process.env.ID_PRIVATE_TRIO_REVISION,
+  } : null);
+}
+
+export async function resolutionFixture(t, projected, built) {
   const db = catalogDb();
   t.after(db.close);
   const authority = new NamespaceAuthority(db), { sql } = authority;
@@ -35,27 +45,30 @@ export async function resolutionFixture(t, projected) {
     reason: "Play policy", settings: { pre1: "newest-within-branch", nonSemVer: "float-to-newest", tie: "ranked" },
     previous: null }));
   const policy = await policies.prepare("play");
-  const wasm = buildSyntheticRocWasmBytes({
+  const primary = built && await authority.primary(owner);
+  const namespace = primary?.genesis.id ?? proof("namespace");
+  const args = { name: (built ? owner : namespace) + "/" + name };
+  const wasm = built?.wasm ?? buildSyntheticRocWasmBytes({
     score: 17, phase: "over", app_result: { app_id: appId, players: ["player"], outcome: "finished", result_kind: "score" },
   }, { wants: JSON.stringify({ requests: [{ id: "level", cap: "graph.get", args }] }), afterUpdateWants: "{}" });
   const app = digest(wasm), buildSha256 = sha256HexSync(wasm), module = new WebAssembly.Module(wasm);
-  const release = { appId, appVersion: "2", buildSha256, validatorSha256: buildSha256,
-    revision: "a".repeat(40), abi: "id.roc-web-wasm/v1" };
+  const release = { appId, appVersion: built ? "0.1.0" : "2", buildSha256, validatorSha256: buildSha256,
+    revision: built ? built.revision : "a".repeat(40), abi: "id.roc-web-wasm/v1" };
   const issued = Date.now() - 1000, expires = issued + 600_000;
-  const rows = ["original", "replacement"].map((data, index) => ({
+  const rows = (built ? ["center", "left"] : ["original", "replacement"]).map((data, index) => ({
     namespace, name, target: proof(data), binding: proof(data + " binding"), created: issued + index,
-    version: String(index + 1), score: 10 - index, data,
+    version: built ? "0." + (index + 1) + ".0" : String(index + 1), score: 10 - index, data,
   }));
   const [a, b] = rows;
-  const profile = { release, input: "keyboard/v1", mode: "solo", rules: "standard/v1", protection,
-    defaults: { appVersion: "2" }, graph: [{ role: "level", args, ref: a.target }], primary: true, publishedDefault: true };
-  const rule = (issuer, target, reason) => signOverride(keys[issuer], {
-    issuer, scope: { name, namespace, ...(issuer === "app" ? { app } : { device, user: owner }) }, reason, issued, expires,
-    ...(issuer === "app" ? { confirm: true, mode: "pin-exact" } : { mode: "replace" }), target,
+  const profile = { release, input: "keyboard/v1", mode: "solo", rules: built ? "opening/v1" : "standard/v1", protection,
+    defaults: { appVersion: release.appVersion }, graph: [{ role: "level", args, ref: a.target }], primary: true, publishedDefault: true };
+  const prefer = (issuer, fields) => signOverride(keys[issuer], {
+    issuer, scope: { name, namespace, ...(issuer === "app" ? { app } : issuer === "user" ? { device, user: owner } : {}) },
+    reason: issuer + " choice", issued, expires, ...fields,
   });
-  const authored = await rule("app", a.target, "Original rules");
-  const changed = await rule("user", b.target, "Try <b>other</b> rules");
-  const same = await rule("user", a.target, "Deliberate override");
+  const authored = await prefer("app", { mode: "pin-exact", target: a.target, confirm: true, reason: "Original rules" });
+  const changed = await prefer("user", { mode: "replace", target: b.target, reason: "Try <b>other</b> rules" });
+  const same = await prefer("user", { mode: "replace", target: a.target, reason: "Deliberate override" });
   const state = { active: true, safe: true, held: true, rank: true, pin: true, stale: false, current: true,
     authoritative: true, now: 1000, records: [authored], reads: 0, signatures: 0, permission: true };
 
@@ -89,6 +102,43 @@ export async function resolutionFixture(t, projected) {
     local: () => ({ eligible: true, safe: state.safe, held: state.held, retracted: false,
       authoritative: state.authoritative, publishable: true }),
   };
+  if (built) {
+    const era = primary.proof.id, home = primary.claim.event.home;
+    const bindings = new NamespaceDelegates(authority, {
+      key: actor => actor === owner ? pins.user : null, ceiling: () => "public",
+      exists: (target, classification) => classification === "public" && rows.some(row => row.target === target),
+    });
+    for (const row of rows) {
+      const signed = await signNamespaceAction(keys.user, {
+        schema: "id.namespace.action/v1", actor: owner, owner, namespace, era, grant: null,
+        at: Date.now(), nonce: crypto.randomUUID(), operation: "publish",
+        path: name, version: row.version, target: row.target,
+      });
+      const recorded = await bindings.commit(signed);
+      row.binding = recorded.id;
+      row.created = recorded.receipt.event.timestamp;
+    }
+    const asOf = Date.now();
+    const history = () => {
+      assert.equal(state.rank, true, "No lookup on an exact check or replay");
+      return bindings.history(namespace, name, "public");
+    };
+    trust.eligible = (row, req) => req.query.namespace === namespace && req.query.name === name &&
+      history().some(({ id, event }) => id === row.binding && event.target === row.target &&
+        event.path === req.query.name && event.version === row.version && event.era === era);
+    trust.ranking = req => {
+      const head = history()[0];
+      const current = rows.find(row => row.binding === head.id);
+      return rankNamespaces(req.query, [{ ...current, kind: "text", era, signals: {
+        namespace, era, home, classification: "public", claimClass: "primary", canonical: false, asOf,
+      } }], { mode: "deterministic", asOf, state: head.id,
+        admit: row => trust.eligible(row, req) && takedowns.inspect({ target: row.target }).eligible === true });
+    };
+    trust.alternatives = () => {
+      const prior = history().slice(1);
+      return rows.filter(row => prior.some(record => record.id === row.binding));
+    };
+  }
   const held = (target, binding) => {
     state.reads++;
     const row = rows.find(item => item.target === target && item.binding === binding);
@@ -98,6 +148,15 @@ export async function resolutionFixture(t, projected) {
     profile, module, allowed: () => state.active, records: () => state.records, held,
     current: () => state.current, clock: () => state.now,
     consent: () => ({ privateArchive: state.permission, publicGraph: true }), ...overrides });
+  async function configure(settings) {
+    const previous = trust.policy("play").version;
+    const version = await policies.commit(await signOverridePolicy(keys.admin, {
+      admin: pins.admin, context: "play", previous, reason: "Review private opening rules",
+      settings: { pre1: "newest-within-branch", nonSemVer: "float-to-newest", tie: "ranked", ...settings },
+    }));
+    trust.policy = await policies.prepare("play");
+    return version;
+  }
   const env = {
     RUN_VALIDATORS: { [appId]: { module, ...release } }, RUN_ISSUER: "https://private.invalid",
     async signRunReceipt(body) {
@@ -111,6 +170,14 @@ export async function resolutionFixture(t, projected) {
   };
   const host = open();
   function drive(session) {
+    if (built) {
+      for (let i = 0; i < 20 && session.view().includes("[Drop]"); i++) {
+        state.now += 200;
+        session.input("x");
+      }
+      assert.match(session.view(), /GAME OVER/);
+      return;
+    }
     state.now += 800;
     session.input("a");
     state.now += 800;
@@ -129,5 +196,5 @@ export async function resolutionFixture(t, projected) {
   const counts = () => ["namespace_resolution_ledgers", "namespace_run_resolutions"]
     .map(table => sql("SELECT count(*) AS n FROM " + table)[0].n);
   const select = (override = changed) => { state.records = [authored, override]; };
-  return { a, b, open, play, drive, score, standings, select, counts, withdraw, same, state, sql, rows, env, trust };
+  return { a, b, built: !!built, open, play, drive, score, standings, select, counts, withdraw, same, state, sql, rows, env, trust, prefer, configure };
 }
