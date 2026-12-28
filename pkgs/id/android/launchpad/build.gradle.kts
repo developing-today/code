@@ -7,6 +7,8 @@ plugins {
     id("com.android.application")
 }
 
+val builtPlayer = rootProject.file("../../id-explorer/built/try/player")
+
 // Keep an install-time inventory even before the first successful public refresh.
 // The web host and Android read the same generated catalog.
 val seedCatalog by tasks.registering(Sync::class) {
@@ -18,16 +20,14 @@ val seedCatalog by tasks.registering(Sync::class) {
         include("target.mjs", "appearance.mjs", "appearance.css", "portraits.mjs", "audio.mjs")
         into("try/community")
     }
-    // Compile once in the web job and pass the verified tree to the
-    // Android job. A catalog-only build remains possible without Roc.
-    from(rootProject.file("../../id-explorer/built/try/player")) {
-        into("try/player")
-        include("*.html", "*.json", "*.css", "*.mjs", "club/*.mjs", "club/*.css", "touch/*.mjs")
-    }
-    // Only add player dependencies for an actual shell. Keep catalog-only
-    // builds free of an incomplete player tree. The handoff contains just
-    // built/try/player, so take the support modules from this checkout.
-    if (rootProject.file("../../id-explorer/built/try/player/index.html").isFile) {
+    // A catalog-producing web stage can leave catalog.json without a shell.
+    // Seed the player and its dependencies together only for a real entry page.
+    if (builtPlayer.resolve("index.html").isFile) {
+        from(builtPlayer) {
+            into("try/player")
+            include("*.html", "*.json", "*.css", "*.mjs", "club/*.mjs", "club/*.css", "touch/*.mjs")
+        }
+        // The web handoff contains only the player. Take its support modules from this checkout.
         from(rootProject.file("../../id-explorer")) {
             include("community/presence.mjs", "store/icon.svg",
                 "platforms/diagnostics-panel.mjs", "platforms/notices-panel.mjs",
@@ -167,6 +167,7 @@ tasks.withType<Test>().configureEach {
     val assets = layout.buildDirectory.dir("generated/catalogAssets")
     inputs.dir(assets)
     systemProperty("launchpad.assets", assets.get().asFile.absolutePath)
+    systemProperty("launchpad.playerSource", builtPlayer.absolutePath)
 }
 
 dependencies {
