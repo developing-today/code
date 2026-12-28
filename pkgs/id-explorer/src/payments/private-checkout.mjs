@@ -3,6 +3,7 @@
 import { readBoundedJson } from "../bounded-body.mjs";
 import { validPersonID } from "../linked-ids.mjs";
 import { graphId } from "./evidence.mjs";
+import { ownerWallet } from "./owner-wallet.mjs";
 import { scheduledPurchases } from "./purchase-alarm.mjs";
 import { walletBalances } from "./wallet-balances.mjs";
 import { publicKey, requireLedger } from "./stage.mjs";
@@ -16,12 +17,13 @@ const reply = (body, status = 200) => Response.json(body, { status, headers: {
 // Bind a direct signed-in principal to the *host's* verified wallet key.
 // A publisher ID is not a payment key. A linked or selected identity,
 // request field or provider reference cannot nominate a different key.
-export async function privateCheckout(storage, options, { accounts, walletFor, origin, schedule, balanceToken }) {
+export async function privateCheckout(storage, options, { accounts, walletFor, origin, schedule, balanceToken, exchange }) {
   check(new URL(origin).origin === origin && origin.startsWith("https://") &&
     typeof accounts?.sessionInfo === "function" && typeof accounts.links?.identity === "function" &&
     typeof walletFor === "function");
   const host = await scheduledPurchases(storage, options, schedule);
   const { service } = host;
+  const wallet = exchange && ownerWallet(storage, host, options, exchange);
 
   async function fetch(request) {
     try {
@@ -42,7 +44,13 @@ export async function privateCheckout(storage, options, { accounts, walletFor, o
         Object.hasOwn(body, "input") && current());
       const { action, input } = body;
       let result;
-      if (action === "balances") {
+      if (action === "exchange-review") {
+        check(wallet && graphId(input));
+        result = await wallet.review(input, buyer, current);
+      } else if (action === "exchange-accept") {
+        check(wallet);
+        result = await wallet.accept(input, buyer, current);
+      } else if (action === "balances") {
         check(input === buyer);
         result = await walletBalances(options, { buyer, current, token: balanceToken });
       } else if (action === "quote") {
@@ -69,5 +77,9 @@ export async function privateCheckout(storage, options, { accounts, walletFor, o
     }
   }
 
-  return Object.freeze({ fetch, alarm: host.alarm, projection: host.projection, history: host.history });
+  async function alarm() {
+    try { return await host.alarm(); }
+    finally { await wallet?.recover(); }
+  }
+  return Object.freeze({ fetch, alarm, projection: host.projection, history: host.history });
 }
