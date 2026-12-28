@@ -299,7 +299,7 @@ try {
   await page.evaluate(() => window.measurementGrant.abort());
   await dashboard.waitFor({ state: "detached" });
   assert.equal(await page.evaluate(() => window.stopped), 2);
-  await input.fill("add one Bread");
+  await input.fill("add two Bread");
   await input.press("Enter");
   await ready();
   assert.match(await view.innerText(), /Bread/);
