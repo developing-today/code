@@ -454,9 +454,26 @@ proptest! {
         let mut now = Instant::now();
         let mut expected_total: u64 = 0;
         let mut expected_refusals: u64 = 0;
+        // Model of the production window rule: the window is anchored
+        // at the first charge's arrival and rolls when an arrival lands
+        // at least FUEL_RATE_WINDOW (1s) after the window started — the
+        // roll happens on arrival, before the charge is attempted, so a
+        // refusal after a roll legitimately observes the fresh window.
+        let mut window_open = false;
+        let mut window_elapsed_ms: u64 = 0;
 
         for (dt_ms, fuel) in ops {
             now += Duration::from_millis(dt_ms);
+            let rolled = if window_open {
+                window_elapsed_ms += dt_ms;
+                window_elapsed_ms >= 1_000
+            } else {
+                false
+            };
+            if rolled {
+                window_elapsed_ms = 0;
+            }
+            window_open = true;
             let predicted = budget.would_admit(now, fuel);
             let pre_window_charged = budget.charged_in_window();
             let pre_total = budget.total_charged();
@@ -486,8 +503,15 @@ proptest! {
                     );
                     prop_assert_eq!(budget.total_charged(), pre_total);
                     prop_assert_eq!(budget.refusal_count(), expected_refusals);
-                    if dt_ms < 1_000 && pre_total > 0 {
+                    if !rolled && pre_total > 0 {
+                        // No roll on this arrival: the refusal charged
+                        // nothing, so the window total is untouched.
                         prop_assert_eq!(budget.charged_in_window(), pre_window_charged);
+                    }
+                    if rolled {
+                        // The roll reset the window before the refusal;
+                        // the refusal itself charged nothing into it.
+                        prop_assert_eq!(budget.charged_in_window(), 0);
                     }
                 }
             }

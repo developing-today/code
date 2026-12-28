@@ -170,7 +170,7 @@ proptest! {
 
             session.observe_frame(&json!({
                 "type": "view",
-                "revision": rev,
+                "view_revision": rev,
                 "data": screen_body,
             }));
             prop_assert_eq!(session.view_revision(), rev);
@@ -178,7 +178,7 @@ proptest! {
 
             session.observe_frame(&json!({
                 "type": "semantic_diff",
-                "revision": rev.saturating_add(1),
+                "view_revision": rev.saturating_add(1),
                 "changes": [{
                     "kind": "object_changed",
                     "entity_ref": "obj-1",

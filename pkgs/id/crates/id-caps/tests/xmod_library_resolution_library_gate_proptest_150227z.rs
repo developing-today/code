@@ -172,15 +172,19 @@ proptest! {
         flip in 1u8..=255u8,
     ) {
         let digest_hex = blake3::hash(&payload).to_hex().to_string();
+        // The current pin contract spells a manifest hash as
+        // `blake3:<64 lowercase hex>`; the resolver rejects any other
+        // pin shape as UrlPinError::InvalidPin before comparing bytes.
+        let pinned_hash = format!("blake3:{digest_hex}");
         let mut reg = MapRegistry::new();
-        reg.insert(make_manifest("url_lib", &digest_hex, &[]), Vec::new());
+        reg.insert(make_manifest("url_lib", &pinned_hash, &[]), Vec::new());
 
         // Non-URL import must return UrlPinError::NotUrlImport.
         let non_url_req = ImportRequest {
             importing_world: "demo".to_owned(),
             library_name: "url_lib".to_owned(),
             library_version: "1.0.0".to_owned(),
-            manifest_hash: digest_hex.clone(),
+            manifest_hash: pinned_hash.clone(),
             source: ImportSource::Registry,
         };
         prop_assert_eq!(

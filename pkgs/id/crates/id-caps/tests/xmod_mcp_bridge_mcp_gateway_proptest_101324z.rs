@@ -213,7 +213,10 @@ proptest! {
         let Ok(mut bridge) = BridgeSession::start(&defs) else {
             return Err(TestCaseError::fail("bridge start failed"));
         };
-        let join = bridge.tool_action("world.join", &json!({ "world": target_seg }));
+        let join = bridge.tool_action(
+            "world.join",
+            &json!({ "capability": "cap-1", "world": target_seg }),
+        );
         prop_assert!(matches!(join, Ok(ToolAction::SendFrame(_))));
     }
 }

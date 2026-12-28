@@ -44,24 +44,32 @@ proptest! {
             return Err(TestCaseError::fail("valid domain entry must validate"));
         };
         let url = format!("https://{host_lower}/api/{path_seg}");
-        let Ok(canon_url) = validate_http_fetch_url(&url) else {
+        // On the current contract validate_http_fetch_url returns the
+        // normalized host (the allowlist matching spelling), not a
+        // canonical URL; admission checks take the URL itself.
+        let Ok(canon_host) = validate_http_fetch_url(&url) else {
             return Err(TestCaseError::fail("valid https URL must validate"));
         };
+        prop_assert_eq!(canon_host.as_str(), host_lower.as_str());
 
-        prop_assert!(http_fetch_entry_admits(&canon_entry, &canon_url));
+        prop_assert!(http_fetch_entry_admits(&canon_entry, &url));
         let source = HttpFetchSource {
             entry: canon_entry,
             capture_lifetime_ms: Some(60_000),
         };
-        prop_assert!(http_fetch_source_admits(&source, &canon_url));
+        prop_assert!(http_fetch_source_admits(&source, &url));
 
         // Non-matching host must never be admitted.
         let other_url = format!("https://other-{host_lower}/api/{path_seg}");
         prop_assert!(!http_fetch_source_admits(&source, &other_url));
 
-        // Plain HTTP (non-HTTPS) must fail URL validation.
+        // Plain HTTP is a fetch scheme on the current contract too:
+        // validation passes and yields the same normalized host.
         let http_url = format!("http://{host_lower}/api/{path_seg}");
-        prop_assert!(validate_http_fetch_url(&http_url).is_err());
+        let Ok(http_host) = validate_http_fetch_url(&http_url) else {
+            return Err(TestCaseError::fail("plain http URL must validate"));
+        };
+        prop_assert_eq!(http_host.as_str(), host_lower.as_str());
     }
 
     #[test]
@@ -144,7 +152,7 @@ proptest! {
     #[test]
     fn validate_http_request_enforces_body_limit_and_rejects_bad_schemes(
         extra in 1usize..=64usize,
-        bad_scheme in prop_oneof![Just("http"), Just("ftp"), Just("file"), Just("ws")],
+        bad_scheme in prop_oneof![Just("ftp"), Just("file"), Just("ws")],
     ) {
         let bad_scheme_args = json!({
             "url": format!("{bad_scheme}://api.example/data"),

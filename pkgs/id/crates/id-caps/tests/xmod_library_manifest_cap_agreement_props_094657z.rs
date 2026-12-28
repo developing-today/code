@@ -17,8 +17,18 @@ use id_caps::cap_expr::{
     CapExpr, CapOfferSet, CapRequirementsDoc, EvalContext, evaluate_requirements,
 };
 use id_caps::library_manifest::{BuildMode, LibraryKind, LibraryManifest};
-use id_caps::world_caps::PROVIDER_REGISTRY;
+use id_caps::world_caps::{PRODUCTION_CATALOG_ENTRIES, PROVIDER_REGISTRY};
 use proptest::prelude::*;
+
+/// The catalog version a `time.now` requirement may pin: the manifest
+/// parser refuses any pin that differs from the catalog's own version
+/// (#5956 §1), so the only admissible pin is the catalog version itself.
+fn time_now_catalog_version() -> u32 {
+    PRODUCTION_CATALOG_ENTRIES
+        .iter()
+        .find(|e| e.name == "time.now")
+        .map_or(1, |e| e.version)
+}
 
 fn render_manifest(
     name: &str,
@@ -55,7 +65,7 @@ proptest! {
         major in 0_u32..10_u32,
         minor in 0_u32..20_u32,
         include_time in any::<bool>(),
-        pin in prop::option::of(1_u32..5_u32),
+        pin in prop::option::of(Just(time_now_catalog_version())),
         include_records in any::<bool>(),
     ) {
         let version = format!("{major}.{minor}.0");

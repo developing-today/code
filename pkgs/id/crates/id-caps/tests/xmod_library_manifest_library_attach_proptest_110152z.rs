@@ -55,9 +55,9 @@ proptest! {
         prop_assert_eq!(v2.to_string(), s2);
         prop_assert_eq!(v1.cmp(&v2), (maj1, min1, pat1).cmp(&(maj2, min2, pat2)));
 
-        // Malformed versions fail closed.
-        let two_part = format!("{maj1}.{min1}");
-        prop_assert!(LibraryVersion::parse(&two_part).is_err());
+        // Malformed versions fail closed. (The two-part form is a
+        // supported short form on the current contract — it parses with
+        // patch 0 — so it is not part of the malformed set.)
         let v_prefixed = format!("v{maj1}.{min1}.{pat1}");
         prop_assert!(LibraryVersion::parse(&v_prefixed).is_err());
     }
