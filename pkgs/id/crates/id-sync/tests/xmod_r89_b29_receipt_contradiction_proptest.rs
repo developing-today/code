@@ -207,7 +207,7 @@ proptest! {
             verify_commitment(&empty_registry, &signed, valid_from),
             Err(CommitmentError::Binding(BindingError::UnknownIdentity(_)))
                 | Err(CommitmentError::Binding(BindingError::UnboundKey { .. }))
-        ));
+        ), "expected UnknownIdentity or UnboundKey for empty registry");
 
         let mut empty_body = body.clone();
         empty_body.recipients = RecipientSet::Exact(Vec::new());
