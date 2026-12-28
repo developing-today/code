@@ -252,3 +252,79 @@ test("an altered, oversized or unrelated receipt never becomes part of a pull", 
     await assert.rejects(pull(subject), /replica-receipts-unavailable/);
   }
 });
+
+test("workerd verifies both ends of a private signed receipt transfer over a service binding", async t => {
+  const { createRequire } = await import("node:module");
+  const { build } = await import("esbuild");
+  const { fileURLToPath } = await import("node:url");
+  const require = createRequire(import.meta.url);
+  const { Miniflare, convertV4MiniflareOptions } = createRequire(require.resolve("wrangler"))("miniflare");
+  const { root, subject, write, right, people, store } = await exchangeFixture();
+  const head = await write(right, "serve", [root]);
+  const trust = [];
+  for (const [actor, person] of people) {
+    const pub = await crypto.subtle.exportKey("raw", person.publicKey);
+    trust.push([actor, person.grant, person.operations, [...new Uint8Array(pub)]]);
+  }
+  const packets = [];
+  for (const id of [root, head]) packets.push([id, [...await store.load(id)]]);
+  const shared = `
+    import { replicaReceiptService, replicaReceipts } from "./src/replica-receipts.mjs";
+    const subject = ${JSON.stringify(subject)};
+    const scope = subject.scope;
+    const actor = ${JSON.stringify(right.actor)};
+    async function policy() {
+      const keys = new Map();
+      for (const [who, grant, operations, key] of ${JSON.stringify(trust)}) {
+        const pub = await crypto.subtle.importKey("raw", new Uint8Array(key), "Ed25519", false, ["verify"]);
+        keys.set(who, { grant, operations, pub });
+      }
+      return { visible: () => true, trust(row) {
+        const key = keys.get(row.actor);
+        return key?.grant === row.grant && key.operations.includes(row.operation) ? key.pub : null;
+      } };
+    }
+  `;
+  async function module(name, contents) {
+    const out = await build({ stdin: { resolveDir: fileURLToPath(new URL("../", import.meta.url)),
+      contents: shared + contents }, format: "esm", bundle: true, write: false, platform: "browser" });
+    return { name, compatibilityDate: "2026-10-01", compatibilityFlags: ["nodejs_compat"],
+      modules: [{ type: "ESModule", path: name + ".mjs", contents: out.outputFiles[0].text }] };
+  }
+  const sender = await module("source", `
+    const rows = new Map(${JSON.stringify(packets)});
+    export default { async fetch(request) {
+      const handler = replicaReceiptService({ actor, policy: await policy(),
+        store: { scope, load: id => rows.has(id) ? new Uint8Array(rows.get(id)) : null },
+        session: () => ({ current: () => true }),
+        tip: () => ${JSON.stringify(head)}, allow: (_, row) => row.object === subject.object });
+      return handler(request);
+    } };
+  `);
+  const receiver = await module("destination", `
+    export default { async fetch(request, env) {
+      const mode = new URL(request.url).pathname;
+      let calls = 0, status = null;
+      const fetchTrail = replicaReceipts({ actor, policy: await policy(), current: () => true,
+        origin: "https://sender.internal", async dispatch(req) {
+          calls++;
+          if (req.redirect !== "manual") throw Error("redirect mode");
+          if (mode === "/redirect") return Response.redirect("https://other.invalid/");
+          const result = await env.SOURCE.fetch(req);
+          status = result.status;
+          return result;
+        } });
+      try {
+        const trail = await fetchTrail(mode === "/wrong" ? { ...subject, object: subject.hash } : subject);
+        return Response.json({ ids: trail.map(row => row.id), calls, status });
+      } catch { return Response.json({ ids: [], calls, status }); }
+    } };
+  `);
+  const options = { cf: {}, workers: [{ ...receiver, serviceBindings: { SOURCE: "source" } }, sender] };
+  const mf = new Miniflare(convertV4MiniflareOptions ? convertV4MiniflareOptions(options) : options);
+  t.after(() => mf.dispose());
+  const check = async path => (await mf.dispatchFetch("https://receiver.internal/" + path)).json();
+  assert.deepEqual(await check("ok"), { ids: [root, head], calls: 1, status: 200 });
+  assert.deepEqual(await check("wrong"), { ids: [], calls: 1, status: 403 });
+  assert.deepEqual(await check("redirect"), { ids: [], calls: 1, status: null });
+});

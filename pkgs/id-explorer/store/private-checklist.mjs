@@ -80,7 +80,10 @@ export function installChecklist({ signal, reader, publisher, app, approval, que
             release.signal.addEventListener("abort", finish, { once: true, signal: live });
             return true;
           },
-          interactive: { observe: (...args) => metrics?.observe(...args) },
+          interactive: {
+            observe: (...args) => metrics?.observe(...args),
+            trackFrames: () => metrics?.trackFrames?.(),
+          },
         });
         if (!accepted || live.aborted || !surface.isConnected) { close(); return finish(); }
         state.textContent = "Connected to the approved Checklist build.";
