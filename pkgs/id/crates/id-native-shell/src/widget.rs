@@ -39,7 +39,7 @@
 
 use bevy::prelude::{
     App, Color, Commands, Component, Entity, Has, IntoScheduleConfigs, Local, Plugin, Query, Res,
-    Resource, Update, With,
+    Resource, Update,
 };
 use id::world_presentation::{WidgetControl, WidgetSurface, WorldSurface};
 
@@ -429,7 +429,7 @@ fn mark_focused(
 mod tests {
     use super::*;
     use crate::render::{ScreenGrid, ShellRenderPlugin};
-    use bevy::prelude::MinimalPlugins;
+    use bevy::prelude::{MinimalPlugins, With};
 
     /// A session view carrying the example widgets, built through
     /// the same server-frame seam the session loop feeds.
