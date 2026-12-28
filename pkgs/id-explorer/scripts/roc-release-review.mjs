@@ -26,9 +26,10 @@ export function reviewListing(host, name) {
 
 function describe(host, ctx, packet, position, revision) {
   const { record, artifact } = packet;
-  const { app, publisher, buildSha256, route, priv, libraries } = JSON.parse(record);
+  const { app, publisher, buildSha256, route, priv, libraries, approval } = JSON.parse(record);
   const { services, demos, boot = null } = host.review;
-  requireReview(Array.isArray(services) && services.length <= 32 &&
+  requireReview(Object.keys(host.review).every(key => ["services", "demos", "boot", "listing"].includes(key)) &&
+    Array.isArray(services) && services.length <= 32 &&
     services.every(graph) && new Set(services).size === services.length);
   const source = ctx.source ?? null;
   const release = releaseManifest({ record, artifact, source, demos, boot });
@@ -39,7 +40,7 @@ function describe(host, ctx, packet, position, revision) {
   return structuredClone({
     schema: "id.roc.release-review/v1", app, publisher, actor: ctx.actor.id, group: current ? group : null,
     position, revision, listing: ctx.listing, manifest: release.id, buildSha256, artifact, source,
-    route, libraries, priv, services, demos, boot, ordinary,
+    route, evidence: route === "service-roc" ? packet.build : approval, libraries, priv, services, demos, boot, ordinary,
   });
 }
 
@@ -52,9 +53,9 @@ async function validate(host, ctx, packet, signal) {
     createHash("sha256").update(bytes).digest("hex") === buildSha256 &&
     descriptor({ kind: "file", format: "bytes", label: "id.roc.result/v1",
       hash: digest(bytes), size: bytes.length, sources: [] }) === artifact);
+  requireReview(host.profile.priv === undefined || same(claim.priv, host.profile.priv));
   if (ctx.source) {
-    requireReview(claim.route === "service-roc" && "content/raw-blake3-256." + claim.build === packet.build &&
-      (host.profile.priv === undefined || same(claim.priv, host.profile.priv)));
+    requireReview(claim.route === "service-roc" && "content/raw-blake3-256." + claim.build === packet.build);
   } else requireReview(["reviewed", "first-party"].includes(claim.route));
   return claim.expires;
 }
@@ -67,11 +68,12 @@ export async function stageReview(host, ctx, { position, revision, current, read
   const record = describe(host, ctx, packet, position, revision);
   const { app, ordinary, manifest: target } = record;
   const baseline = structuredClone(host.review);
+  const privileges = structuredClone(host.profile.priv);
   const previous = ctx.eligibility && draft ? promotion(ctx, packet) : null;
   function live(token) {
     requireReview(!signal.aborted && current(token) && host.runtime === runtime && Date.now() < expires &&
-      same(host.review, baseline) && (!draft || !host.review.listing) &&
-      (!ctx.source || same(ctx.profile.priv, host.profile.priv)) &&
+      host.catalog === catalog && host.storage === storage &&
+      same(host.review, baseline) && (!draft || !host.review.listing) && same(privileges, host.profile.priv) &&
       record.libraries.every(pin => runtime.pins?.get(pin.id) === pin.sha256));
   }
   const id = storage.transactionSync(() => {
@@ -92,6 +94,16 @@ export async function stageReview(host, ctx, { position, revision, current, read
   async function refresh(request, expected, token) {
     await identity(request, id);
     state(expected);
+    // Replay already passed for these immutable demo IDs. A missing
+    // or substituted demo must still prevent promotion after review.
+    if (expected === "approved") {
+      for (const demo of record.demos) {
+        const bytes = await host.readDemo(demo);
+        requireReview(bytes instanceof Uint8Array && bytes.length > 0 && bytes.length <= 256 << 10 &&
+          descriptor({ kind: "file", format: "record", label: "id.roc.demo/v1", sources: [],
+            hash: digest(bytes), size: bytes.length }) === demo);
+      }
+    }
     const next = await read(token);
     expires = await validate(host, ctx, next, signal);
     requireReview(same(describe(host, ctx, next, position, revision), record));

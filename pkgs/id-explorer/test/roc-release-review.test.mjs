@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import test from "node:test";
+import { reviewRocEntry } from "../scripts/roc-submission.mjs";
 import { releaseManifest } from "../src/named-release.mjs";
 import { graph, reviewFixture } from "./roc-review-fixture.mjs";
 
@@ -33,6 +34,7 @@ test("review state oracle: an authenticated source update is automatic, durable 
     return readDemo(key);
   };
   assert.equal((await draft.submit(post(), id)).state, "approved");
+  host.readDemo = readDemo;
   assert.ok(previous());
   await assert.rejects(draft.submit(post(), id), unavailable);
   await assert.rejects(decide(id, "approved", "Duplicate"), unavailable);
@@ -193,4 +195,73 @@ test("large update oracle: revocation during R2 upload preserves the old package
   assert.match(removed, /^launchpad\/v1\//);
   assert.ok(previous());
   assert.equal(catalog.one("SELECT count(*) AS n FROM release_history").n, 1);
+});
+
+test("promotion oracle: a disappearing demo, new privilege declaration or expired sign-in denies release", async t => {
+  const { host, stage, previous, logout, post } = await reviewFixture(t);
+  const draft = await stage();
+  await draft.submit(post(), draft.id);
+  const read = host.readDemo;
+  host.readDemo = () => Uint8Array.of(0);
+  await assert.rejects(draft.publish(post(), draft.id), unavailable);
+  host.readDemo = read;
+  host.profile.priv = { askedFor: [{ op: "time.tick" }], canAskFor: [], noAdditional: true };
+  await assert.rejects(draft.publish(post(), draft.id), unavailable);
+  delete host.profile.priv;
+  await logout();
+  await assert.rejects(draft.publish(post(), draft.id), unavailable);
+  assert.ok(previous());
+});
+
+test("atomicity oracle: a failed audit append rolls back the whole package update and lease revision", async t => {
+  const { host, stage, previous, catalog, post, rows } = await reviewFixture(t);
+  const draft = await stage();
+  await draft.submit(post(), draft.id);
+  const revision = catalog.publicationRevision(host.profile.app);
+  catalog.rows(`CREATE TRIGGER reject_audit BEFORE INSERT ON roc_review_events
+    WHEN NEW.state='published' BEGIN SELECT RAISE(ABORT,'review-write-failed'); END`);
+  await assert.rejects(draft.publish(post(), draft.id), /review-write-failed/);
+  assert.ok(previous());
+  assert.equal(catalog.publicationRevision(host.profile.app), revision);
+  assert.equal(catalog.one("SELECT count(*) AS n FROM release_history").n, 1);
+  assert.equal((await rows())[0].state, "approved");
+  catalog.rows("DROP TRIGGER reject_audit");
+  await draft.publish(post(), draft.id);
+  assert.equal((await rows())[0].state, "published");
+});
+
+test("concurrency oracle: two approved proposals for the same predecessor admit at most one replacement", async t => {
+  const { host, stage, catalog, post, rows, upload } = await reviewFixture(t);
+  const first = await stage();
+  const otherHost = { ...host, review: { ...host.review, listing: { ...host.review.listing, version: "3" } } };
+  const second = await reviewRocEntry(upload(), otherHost);
+  const both = [first, second];
+  await Promise.all(both.map(draft => draft.submit(post(), draft.id)));
+  const updates = await Promise.allSettled(both.map(draft => draft.publish(post(), draft.id)));
+  assert.equal(updates.filter(item => item.status === "fulfilled").length, 1);
+  assert.equal((await rows()).filter(item => item.state === "published").length, 1);
+  assert.equal(catalog.one("SELECT count(*) AS n FROM release_history").n, 2);
+});
+
+test("group grant oracle: a successful R2 update records the exact member and service decision", async t => {
+  const services = [graph("reviewed service")];
+  const { host, stage, post, decide, rows, authority, ledger, previous } =
+    await reviewFixture(t, { group: true, large: true, services });
+  const draft = await stage();
+  await draft.submit(post(), draft.id);
+  host.servicesAdmitted = (id, manifest, entries) =>
+    id === draft.id && manifest === draft.manifest && entries.length === 1 && entries[0] === services[0];
+  await decide(draft.id, "approved", "Service reviewed");
+  host.bucket = { async put(_path, stream) {
+    return { size: (await new Response(stream).arrayBuffer()).byteLength };
+  } };
+  await draft.publish(post(), draft.id);
+  const [row] = await rows();
+  assert.equal(row.state, "published");
+  assert.equal(row.record.group.owner, ledger.account);
+  assert.equal(row.record.group.member, authority.state.member);
+  assert.equal(row.record.group.grant, host.group.grant);
+  assert.deepEqual(row.record.services, services);
+  assert.deepEqual(states(row), ["draft", "submitted", "review-required", "approved", "published"]);
+  assert.equal(previous(), false);
 });

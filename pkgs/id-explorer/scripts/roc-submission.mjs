@@ -184,7 +184,8 @@ async function intake(request, host, runner, mode, viewer) {
   const eligibility = (draft || reviewing) && publisher !== actor.id ?
     await publisherScope(host, actor.id, listing.name) : null;
   const identity = { catalog, listing, profile, actor, draft, eligibility };
-  const current = token => !request.signal.aborted && eligible(identity, release.sha256, revision, token) &&
+  const current = token => !request.signal.aborted && (mode !== "submission" || host.review === undefined) &&
+    eligible(identity, release.sha256, revision, token) &&
     (!reviewing || (releasePosition(catalog, app) === position && session.expires > Date.now() &&
       host.profile.app === app && host.profile.publisher === publisher && host.draft === draft));
   async function check(token) {
@@ -193,6 +194,7 @@ async function intake(request, host, runner, mode, viewer) {
       live.root === actor.id && live.expires === session.expires && live.expires > Date.now() && current(token));
   }
   if (prebuilt) {
+    catalog.publicationAllowance(actor, { op: "allowance", namespace: publisher });
     const read = async token => {
       await check(token);
       const packet = structuredClone(await host.readPrebuilt(app, publisher));

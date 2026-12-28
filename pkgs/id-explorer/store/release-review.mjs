@@ -36,6 +36,7 @@ export async function mountReleaseReview(parent, { signal, id, read, act, review
     add("p", "Release " + record.manifest);
     add("p", "Review " + id);
     add("p", "Build " + record.buildSha256 + " · " + record.route);
+    add("p", "Admission evidence " + record.evidence);
     add("p", "Services " + (record.services.join(", ") || "None"));
     add("p", "Effects " + JSON.stringify(record.priv));
     add("p", "Libraries " + JSON.stringify(record.libraries));
