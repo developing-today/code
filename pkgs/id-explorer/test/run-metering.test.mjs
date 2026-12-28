@@ -4,7 +4,9 @@ import { createHash } from "node:crypto";
 import test from "node:test";
 import { Worker } from "node:worker_threads";
 import { matchRunParent, measureRunStage, newRunSpan, runTraceParent } from "../player/run-trace.mjs";
-import { createRunMeter } from "../player/run-metering.mjs";
+import { createRunMeter, runOutcomeLabels } from "../player/run-metering.mjs";
+import { graphPageSnapshot } from "../player/graph-pages.mjs";
+import { digest } from "../graph/pack.mjs";
 import { captureDemo, demoMeterScope, verifyDemo } from "../player/isolation/release-demo.mjs";
 import { runIsolated } from "../player/isolation/sandbox.mjs";
 import { buildSyntheticRocWasmBytes } from "./roc-wasm-fixture.mjs";
@@ -14,8 +16,8 @@ const source = "metering-test";
 const tags = { appId: "fixture", buildSha256: sha("build"), variantHash: sha("variant"), cache: "cold", source };
 const complete = { source, elapsedMs: 3.5, partial: false, outcome: "complete", fuel: 5 };
 
-function createWorker() {
-  const thread = new Worker(new URL("./isolation-worker.mjs", import.meta.url), { workerData: {} });
+function createWorker(workerData = {}) {
+  const thread = new Worker(new URL("./isolation-worker.mjs", import.meta.url), { workerData });
   const adapter = { terminate: () => thread.terminate(), postMessage: (...args) => thread.postMessage(...args) };
   thread.on("message", data => adapter.onmessage({ data }));
   thread.on("error", error => adapter.onerror(error));
@@ -583,4 +585,77 @@ test("listing frame batches preserve exact intervals under both grants and rejec
   assert.equal(report.n, 0);
   assert.equal(report.fps, 1000 * frames.length / frames.reduce((a, b) => a + b, 0));
   assert.equal((await send("inspect", [], mode)).rows, 256);
+});
+
+test("oracle: real graph and admission refusals survive the listing grant without exposing request data", async t => {
+  const keys = await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]);
+  const encode = value => new TextEncoder().encode(value);
+  const query = "search:private-query", item = digest(encode("private-item"));
+  const snapshot = graphPageSnapshot(query, [item], 2), ref = snapshot.ref;
+  const page = { ref, query, limit: 1, cursor: null };
+  const scope = { op: "graph.get", ref };
+  const graph = { policy: "test", resolve: () => ({ visibility: "public" }),
+    pages: { maxPageSize: 2, visible: () => true, resolve: () => snapshot } };
+  async function run(code, { args = page, budget, publicGraph = graph, askedFor = [scope] } = {}) {
+    const wants = JSON.stringify({ requests: [{ cap: "graph.get", id: "private-request", args }] });
+    const bytes = buildSyntheticRocWasmBytes({}, { wants });
+    const record = JSON.stringify({ schema: "id.roc.admission/v1", app: tags.appId, publisher: "test",
+      expires: Date.now() + 60_000, abi: "id.roc-web-wasm/v1", route: "first-party", libraries: [],
+      buildSha256: sha(bytes), approval: sha(bytes), priv: { askedFor, canAskFor: [], noAdditional: true } });
+    const signature = new Uint8Array(await crypto.subtle.sign("Ed25519", keys.privateKey, encode(record)));
+    const identity = { ...demoMeterScope(record), source, cache: "unknown" };
+    const meter = createRunMeter(identity);
+    const outcome = await runIsolated({ record, signature, bytes, actions: [{ op: "effects" }] }, {
+      authority: keys.publicKey, status: () => "active", grants: new Set([ref]), publicGraph,
+      budget: { source, ...budget }, observe: meter.observe, createWorker: () => createWorker({ missing: true }),
+    });
+    assert.equal(outcome.reason, code);
+    assert.equal(outcome.metering.outcome, code);
+    if (budget?.source) {
+      assert.equal(outcome.metering.source, undefined);
+      assert.equal(meter.report().n, 0);
+      return;
+    }
+    assert.equal(outcome.metering.source, source);
+    assert.deepEqual(meter.report().outcomes, { [code]: 1 });
+    assert.equal(meter.report().lifetimeLoss.droppedRuns, 0);
+    const [{ at, ...row }] = meter.read().receipts;
+    return { identity, row };
+  }
+
+  await run("budget", { budget: { pages: 0 } });
+  await run("budget", { budget: { source: "private/budget" } });
+  await run("duplicate-scope", { askedFor: [scope, scope] });
+  await run("not_found", { args: { ref }, publicGraph: null });
+  await run("cursor", { args: { ...page, cursor: { position: "1", context: ref } } });
+  await run("bad_page", { publicGraph: { ...graph, pages: { ...graph.pages, resolve: () => null } } });
+  const { identity, row } = await run("maxObjectBytes", { budget: { maxObjectBytes: 1 } });
+  const call = await sqliteMeter(t, identity);
+  const request = (action, args, roles) => call(action, args, { roles, durable: true, at: null,
+    options: { retentionMs: 900000, capacity: 8, frameCapacity: 8 } });
+  const publish = sample => request("listing", [identity, sample], ["write", "listing"]);
+  assert.equal(await publish(row), true);
+  for (const outcome of ["private/error", "__proto__", "constructor", ["cursor"]])
+    assert.equal(await publish({ ...row, outcome }), false);
+  assert.equal(await request("report", [], ["write", "listing"]), "refused");
+  assert.equal(await request("read", [], ["aggregate"]), "refused");
+  const report = await request("report", [], ["aggregate"]);
+  assert.deepEqual(report.outcomes, { maxObjectBytes: 1 });
+  assert.equal(report.metrics.elapsedMs.n, 1);
+  assert.equal(report.metrics.effects.n, 1);
+  assert.equal(report.lifetimeLoss.droppedRuns, 0);
+  for (const secret of [query, ref, item, "private-request", "private/error"])
+    assert.ok(!JSON.stringify(report).includes(secret));
+});
+
+test("oracle: each dashboard outcome is legal only with its assigned completion state", () => {
+  const interrupted = new Set(["worker", "time", "cancelled", "revoked", "disconnected"]);
+  const meter = createRunMeter(tags);
+  for (const [outcome, label] of Object.entries(runOutcomeLabels)) {
+    assert.ok(typeof label === "string" && label.length);
+    const partial = interrupted.has(outcome);
+    assert.equal(meter.observe({ ...complete, outcome, partial }), true, outcome);
+    assert.equal(meter.observe({ ...complete, outcome, partial: !partial }), false, outcome);
+  }
+  assert.deepEqual(Object.keys(meter.report().outcomes).sort(), Object.keys(runOutcomeLabels).sort());
 });

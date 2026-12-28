@@ -32,6 +32,14 @@ player's progress. A saved failed check from the old three-attempt limit
 can resume. Pending checks count as unsent work during cache cleanup.
 The bounded replay cache is still subject to device limits and eviction.
 
+The Player measures replay logs, recovery drafts and pending checkpoints
+for the active profile. **Clear Cache** removes that profile’s logs and
+drafts, including large bodies referenced by its exact recovery slots.
+It leaves checkpoint backups, other accounts, ambiguous legacy bodies
+and unreferenced bodies alone. The original device ID uses local draft
+slots and its own account for checkpoints. A profile switch retires the
+open cache controls.
+
 ## Durability and authority
 
 Use a separate durable object store for each account and classification on
