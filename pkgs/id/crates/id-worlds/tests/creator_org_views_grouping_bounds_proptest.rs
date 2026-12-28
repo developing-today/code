@@ -221,7 +221,7 @@ proptest! {
         prop_assert_eq!(grouped_total, view.totals.programs);
 
         prop_assert_eq!(
-            view.announcements,
+            view.announcements.clone(),
             Section::Unavailable(ViewUnavailable::ScheduleNotLoaded)
         );
         prop_assert!(view.announcements.value().is_none());
