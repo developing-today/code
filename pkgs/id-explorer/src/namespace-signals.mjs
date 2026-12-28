@@ -281,6 +281,14 @@ function inspect(sql, trust, state, verified, reader, audit, asOf) {
     similarity: similarity(sql, trust, state, reader, tables), asOf };
 }
 
+// Keep verified current ownership off the serializable signal projection.
+// A copied object or proof prepared for another reader cannot stand in.
+const owners = new WeakMap();
+export function matchesSignalOwner(authority, facts, reader, owner) {
+  const proof = owners.get(facts);
+  return proof !== undefined && proof.authority === authority && proof.reader === reader && proof.owner === owner;
+}
+
 export class NamespaceSignals {
   #authority;
   #trust;
@@ -302,7 +310,10 @@ export class NamespaceSignals {
       // An in-flight transfer, new edit, changed ceiling or freeze must
       // not pair a verified old proof with the new authority's state.
       if (JSON.stringify(capture()) !== JSON.stringify(before)) return null;
-      return immutable(inspect(sql, trust, before, proof, reader, audit, Date.now()));
+      const facts = immutable(inspect(sql, trust, before, proof, reader, audit, Date.now()));
+      if (!audit && !before.canonical)
+        owners.set(facts, { authority: this.#authority, reader, owner: proof.eras.at(-1).owner });
+      return facts;
     });
   }
 
