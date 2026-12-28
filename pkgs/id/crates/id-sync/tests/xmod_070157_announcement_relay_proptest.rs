@@ -218,10 +218,11 @@ proptest! {
         {
             prop_assert_eq!(out_base, base);
             prop_assert_eq!(req.method.as_str(), "PUT");
-            prop_assert_eq!(req.url.as_str(), format!("{base}/{expected_suffix}").as_str());
+            let expected_url = format!("{base}/{expected_suffix}");
+            prop_assert_eq!(req.url.as_str(), expected_url.as_str());
             prop_assert!(req.headers.iter().any(|(k, v)| {
                 k == "content-type" && v == "application/pkarr.org/relays#payload"
-            }));
+            }), "expected pkarr relay content-type header");
 
             match reply {
                 ScriptedReply::Status(status, _) if (200..300).contains(status) => {
@@ -245,7 +246,7 @@ proptest! {
                     prop_assert!(matches!(
                         outcome,
                         SinkOutcome::Unreachable { error } if error.contains(msg)
-                    ));
+                    ), "expected Unreachable outcome containing transport error message");
                 }
             }
         }
