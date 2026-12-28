@@ -17,6 +17,7 @@ export const defaultBudget = Object.freeze({
   moduleBytes: 24 << 20, inputBytes: 256 << 10, outputBytes: 1 << 20,
   bandwidthBytes: 1 << 20, effects: 16, maxObjectBytes: 64 << 20, maxOpen: 2, inFlightBytes: 2 << 20,
 });
+export { limits as executionBudget };
 function limits(policy) {
   const budget = { ...defaultBudget, ...policy };
   check(token(budget.source), "budget");

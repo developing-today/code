@@ -1,5 +1,6 @@
 // #32553, #32435. The authenticated top-level host owns the same SQLite
 // storage as Catalog and PublisherAccounts. No Worker route is registered.
+import { AccountRunControls } from "./account-run-controls.mjs";
 import { OverridePolicies } from "./namespace-override-policy.mjs";
 import { snapshotControl, verifyControl } from "./namespace-control-signatures.mjs";
 import { canReadNamespace } from "./namespace-policy.mjs";
@@ -31,12 +32,20 @@ export class AccountAdministration {
   #authority;
   #trust;
   #policies = new Map();
+  #runs;
+
+  // Only expose the binding to a connected release, never the admin writer.
+  get executionPolicy() {
+    check(this.#runs);
+    return Object.freeze({ bind: (id, budget) => this.#runs.bind(id, budget) });
+  }
 
   constructor(accounts, catalog, trust) {
     this.#accounts = accounts;
     this.#catalog = catalog;
     this.#authority = accounts.namespaces;
     this.#trust = trust;
+    if (trust.runBudget) this.#runs = new AccountRunControls(this.#authority, trust);
     const { sql } = this.#authority;
     sql(`CREATE TABLE IF NOT EXISTS account_curations(
       seq INTEGER PRIMARY KEY, id TEXT UNIQUE NOT NULL, release TEXT NOT NULL,
@@ -77,8 +86,8 @@ export class AccountAdministration {
 
   // These are publisher releases. Bundled seeds and the independent
   // package suspension journal are outside the curator's write authority.
-  #releases(session, release = null) {
-    if (!this.#access(session, "catalog")) return [];
+  #releases(session, release = null, area = "catalog") {
+    if (!this.#access(session, area)) return [];
     const rows = this.#authority.sql(`SELECT r.id,r.name,r.namespace,r.sha256,
       coalesce(v.revision,0) AS revision, coalesce(c.featured,0) AS featured,
       h.id IS NOT NULL AS hidden, coalesce(d.suspended,0) AS suspended,
@@ -169,8 +178,9 @@ export class AccountAdministration {
       const policies = contexts.map(({ context, pin }, i) => ({ context, admin: pin, ...prepared[i]() }));
       const releases = this.#releases(session);
       const subjects = this.#subjects(session);
-      check(policies.length || subjects.length || this.#access(session, "catalog"));
-      return { releases, policies, ...(subjects.length ? { subjects } : {}) };
+      const runs = this.#runs ? this.#releases(session, null, "runtime").map(row => this.#runs.view(row)) : [];
+      check(policies.length || subjects.length || runs.length || this.#access(session, "catalog"));
+      return { releases, policies, ...(subjects.length ? { subjects } : {}), ...(runs.length ? { runs } : {}) };
     });
   }
 
@@ -194,10 +204,11 @@ export class AccountAdministration {
 
   async #change(session, signed, op) {
     const { event } = signed, { data, actor, nonce } = event;
-    const admission = op === "admission";
+    const admission = op === "admission", runtime = op === "runtime";
     const { id, field, value, reason, expected, kind } = data;
-    const area = admission ? (kind === "ip" ? "network" : "accounts") : "catalog";
-    check(event.operation === (admission ? "set-login-access" : "curate-release") && actor === session.id);
+    const area = runtime ? "runtime" : admission ? (kind === "ip" ? "network" : "accounts") : "catalog";
+    const operation = runtime ? "set-run-controls" : admission ? "set-login-access" : "curate-release";
+    check(event.operation === operation && actor === session.id);
     check(typeof id === "string" && id.length <= 256 &&
       typeof reason === "string" && reason.trim() && reason.length <= 512 &&
       !/[\p{Cc}\p{Cs}\p{Bidi_Control}]/u.test(reason));
@@ -209,7 +220,13 @@ export class AccountAdministration {
       check(this.#access(session, area) && pin === this.#trust.key(actor) && event.at <= Date.now());
       const primary = sql("SELECT id FROM primary_namespaces WHERE actor=?", actor)[0];
       check(primary?.id === event.namespace && catalogRoot(sql, primary.id).era === event.era);
-      const receipt = graphRecord({ schema: admission ? "id.login-access/v1" : "id.curation/v1", signed }).id;
+      const schema = runtime ? "id.run.control/v1" : admission ? "id.login-access/v1" : "id.curation/v1";
+      const receipt = graphRecord({ schema, signed }).id;
+      if (runtime) {
+        const [row] = this.#releases(session, id, area);
+        check(row && this.#runs);
+        return this.#runs.apply(row, signed, receipt);
+      }
       if (admission) return this.#applyAccess(session, signed, receipt);
       check(Object.keys(data).join() === "expected,field,id,kind,reason,value" &&
         ["featured", "hidden"].includes(field) && typeof value === "boolean");
@@ -234,7 +251,7 @@ export class AccountAdministration {
     check(session && command.owner === session.id);
     if (command.op === "overview") return this.#overview(session);
     if (command.op === "policy") return this.#setPolicy(session, command.signed);
-    check(["curate", "admission"].includes(command.op));
+    check(["curate", "admission", "runtime"].includes(command.op));
     return this.#change(session, snapshotControl(command.signed), command.op);
   }
 }

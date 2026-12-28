@@ -70,7 +70,8 @@ export function mountAccountReview(root, { app, host, signal }) {
     const signed = await host.sign({ schema: "id.namespace.control/v1", actor, namespace, era, operation,
       at: Date.now(), nonce: crypto.randomUUID(), data }, signal);
     live();
-    const change = operation === "set-login-access" ? "admission" : "curate";
+    const change = operation === "set-run-controls" ? "runtime" :
+      operation === "set-login-access" ? "admission" : "curate";
     const result = await call(op, op === "administration" ? { owner: actor, op: change, signed } : signed);
     if (!result.id) throw Error("Missing decision");
     return result;
@@ -274,12 +275,12 @@ export function mountAccountReview(root, { app, host, signal }) {
   }
 
   let managing = false;
-  let releaseId, context, subjectId;
+  let releaseId, context, subjectId, runtimeId;
   async function administration() {
     list.replaceChildren();
     detail.replaceChildren();
     const send = data => call("administration", { owner: actor, ...data });
-    const { releases, policies, subjects = [] } = await send({ op: "overview" });
+    const { releases, policies, subjects = [], runs = [] } = await send({ op: "overview" });
     const reason = () => {
       const input = element("input");
       input.maxLength = 512;
@@ -360,6 +361,52 @@ export function mountAccountReview(root, { app, host, signal }) {
       choices.addEventListener("change", editAccess);
       list.append(element("h2", "Sign-in access"), labelled("Sign-in subject", choices), area);
       editAccess();
+    }
+    if (runs.length) {
+      const choices = select(runs.map(row => [row.id, row.kind + " · " + row.name]));
+      if (runs.some(row => row.id === runtimeId)) choices.value = runtimeId;
+      const area = element("div");
+      function editRun() {
+        const row = runs.find(entry => entry.id === choices.value);
+        runtimeId = row.id;
+        const state = select([["enabled", "Enabled"], ["disabled", "Disabled"]]);
+        state.value = row.disabled ? "disabled" : "enabled";
+        const why = reason(), controls = new Map();
+        area.replaceChildren(element("p", row.namespace + " · " + row.id, "hash"),
+          labelled("Connected execution", state));
+        for (const [name, title] of [["timeMs", "Timeout in milliseconds"], ["fuel", "Fuel units"],
+          ["pages", "Memory pages"], ["outputBytes", "Output bytes"], ["bandwidthBytes", "Transfer bytes"]]) {
+          const field = element("input");
+          field.type = "number";
+          field.min = ["timeMs", "pages"].includes(name) ? "1" : "0";
+          field.max = String(row.ceiling[name]);
+          field.step = "1";
+          field.required = true;
+          field.value = String(row.limits[name]);
+          area.append(labelled(title, field), element("small", "Maximum " + field.max));
+          controls.set(name, field);
+        }
+        area.append(labelled("Execution reason", why), button("Sign execution settings", async () => {
+          const limits = {};
+          for (const [name, field] of controls) {
+            if (!field.validity.valid) return "Check the execution limits against their maximums.";
+            limits[name] = field.valueAsNumber;
+          }
+          const disabled = state.value === "disabled";
+          if (disabled === row.disabled && Object.keys(limits).every(key => limits[key] === row.limits[key]))
+            return "Choose a change to save.";
+          if (!why.value.trim()) return "Give a reason for the execution change.";
+          await commit("administration", "set-run-controls", { id: row.id, kind: row.kind, expected: row.expected,
+            disabled, limits, reason: why.value.trim() });
+          await administration();
+          return "Execution settings recorded.";
+        }, true));
+      }
+      choices.addEventListener("change", editRun);
+      list.append(element("h2", "Execution limits"),
+        element("p", "Changes end current connected runs. They leave catalog visibility and local copies unchanged."),
+        labelled("Managed release", choices), area);
+      editRun();
     }
     if (!policies.length) return;
     const contexts = select(policies.map(row => [row.context, row.context]));

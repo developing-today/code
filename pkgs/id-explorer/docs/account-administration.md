@@ -69,3 +69,27 @@ granting a session. A missing or malformed source fails closed in this host.
 The fixture uses two synthetic sources and the real ID sign-in flow.
 No public caller opts in. This gate covers new sign-ins only. It leaves
 existing sessions, account visibility and appeals unchanged.
+
+## Connected execution
+
+The private account host may supply a `runBudget(releaseId)` ceiling and
+a separate `runtime` permission. Use the same long-lived administration
+instance for edits and for `executionPolicy` on trusted `connectedRelease`
+hosts. Bind the meter to the effective budget source returned by
+`administration.executionPolicy.bind(app, hostBudget).budget`. The host
+remains responsible for its admission key, grant checks and revocation
+signal. Publisher metadata cannot choose those controls.
+
+A runtime operator can disable connected execution independently of
+catalog visibility, or narrow timeout, fuel, memory pages, output and
+transfer quotas. The editor shows the administrator ceiling for each.
+The connected host can always impose a tighter limit. Each signed edit
+is scoped to a specific publisher release and requires the reviewed
+publication revision and policy head. The policy stays with the app
+across updates. A replaced build requires a fresh review before editing.
+
+A committed change invalidates existing connected leases. Re-enabling
+a release requires a new connection and the ordinary admission checks.
+The policy leaves local copies and replays alone. The integration in
+`test/connected-release.test.mjs` uses real worker execution and the run
+meter to check completion, fuel refusal, timeout and revocation.
