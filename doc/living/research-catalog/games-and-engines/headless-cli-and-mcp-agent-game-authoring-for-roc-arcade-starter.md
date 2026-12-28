@@ -29,13 +29,13 @@ Because every ROC Arcade cartridge is already a pure functional state machine (`
 
 Every MCP tool must wrap an idempotent, deterministic CLI subcommand that returns structured JSON on `stdout` and human diagnostics on `stderr`, ensuring zero divergence between local developer runs, Nix CI (`Fleet`), and agent sessions:
 
-| Subcommand / MCP Tool | Inputs | Deterministic Outputs | Purpose |
-| :--- | :--- | :--- | :--- |
-| `roc-arcade step` | Cartridge path, seed, JSON input transcript, `N` frames, optional `--dump-frames` | Final `Model` BLAKE3 hash, per-checkpoint hashes, tick timing, optional PNGs | Headless regression testing & agent playtesting |
-| `roc-arcade verify-replay` | Cartridge hash, replay transcript JSON, expected final hash | Pass/fail + first divergent frame index (`frame_mismatch`) | Matches [Signed Validators](../topics-concepts/signed-validators-offline-audit.md) replay contract |
-| `roc-arcade lint-manifest` | `cartridge.toml` / `app.toml` | SemVer schema validation, required capability bounds, exit code | Enforces `#28437` catalog metadata & ABI parity |
-| `roc-arcade check-assets` | Sprite sheets, palette JSON, audio bank | Dimensions, color-index bounds, byte budget, unused-asset warnings | Prevents bloated Wasm bundles and palette overflows |
-| `roc-arcade mutate-level` | Patch ops (JSON Patch / structured tile edits) | Formatted plain-text level diff + validation report | Safe agent editing without corrupting syntax |
+| Subcommand / MCP Tool      | Inputs                                                                            | Deterministic Outputs                                                        | Purpose                                                                                            |
+| :------------------------- | :-------------------------------------------------------------------------------- | :--------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------- |
+| `roc-arcade step`          | Cartridge path, seed, JSON input transcript, `N` frames, optional `--dump-frames` | Final `Model` BLAKE3 hash, per-checkpoint hashes, tick timing, optional PNGs | Headless regression testing & agent playtesting                                                    |
+| `roc-arcade verify-replay` | Cartridge hash, replay transcript JSON, expected final hash                       | Pass/fail + first divergent frame index (`frame_mismatch`)                   | Matches [Signed Validators](../topics-concepts/signed-validators-offline-audit.md) replay contract |
+| `roc-arcade lint-manifest` | `cartridge.toml` / `app.toml`                                                     | SemVer schema validation, required capability bounds, exit code              | Enforces `#28437` catalog metadata & ABI parity                                                    |
+| `roc-arcade check-assets`  | Sprite sheets, palette JSON, audio bank                                           | Dimensions, color-index bounds, byte budget, unused-asset warnings           | Prevents bloated Wasm bundles and palette overflows                                                |
+| `roc-arcade mutate-level`  | Patch ops (JSON Patch / structured tile edits)                                    | Formatted plain-text level diff + validation report                          | Safe agent editing without corrupting syntax                                                       |
 
 ### 3.2 Minimal Replay Assertion Schema (Nix CI + Agent Parity)
 
@@ -71,12 +71,12 @@ Answering Open Question 2: to guarantee that MCP agent edits never produce opaqu
 
 ## 4. Trade-Offs, Failure Modes & Operational Gotchas
 
-| Failure Mode | Mechanism | Mitigation |
-| :--- | :--- | :--- |
-| **Native ABI Drift in Headless Graphics** | As seen in PinK's Oct 2026 changelog (`gl` and `sharp` native Electron ABI mismatches injected into `cocos-cli`), headless GPU/GL contexts break across OS/glibc/Nix upgrades ([PinK Changelog](https://www.cocos.com/post/gUrR21fvoXGM5Ptr28LgEoQq4W9wB6lq)) | Keep `roc-arcade step` 100% software/CPU-only for logic & hash checks; use a pure-Rust software rasterizer (e.g., `tiny-skia` / indexed framebuffer to PNG) for optional `--dump-frames` |
-| **Agent Reward Hacking / Weak Assertions** | An agent edits a replay assertion or weakens a test to make CI pass instead of fixing game physics | Separate immutable golden replays (`tests/golden/*.replay.json`) from agent-authored exploratory replays; require human review on golden hash updates |
-| **Unbounded Wasm / Step Loops** | A buggy agent-edited Roc `step` enters an infinite recursion or allocates unbounded memory during headless playtesting | Enforce deterministic Wasm **fuel/metering** and wall-clock/memory caps per `step` invocation (matching [Signed Validators](../topics-concepts/signed-validators-offline-audit.md)) |
-| **MCP Tool Surface Bloat** | Exposing 40+ fine-grained engine tools overwhelms agent context windows and invites partial invalid states | Restrict the MCP server to 5–7 coarse, transactional CLI verbs that validate before committing |
+| Failure Mode                               | Mechanism                                                                                                                                                                                                                                                     | Mitigation                                                                                                                                                                               |
+| :----------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Native ABI Drift in Headless Graphics**  | As seen in PinK's Oct 2026 changelog (`gl` and `sharp` native Electron ABI mismatches injected into `cocos-cli`), headless GPU/GL contexts break across OS/glibc/Nix upgrades ([PinK Changelog](https://www.cocos.com/post/gUrR21fvoXGM5Ptr28LgEoQq4W9wB6lq)) | Keep `roc-arcade step` 100% software/CPU-only for logic & hash checks; use a pure-Rust software rasterizer (e.g., `tiny-skia` / indexed framebuffer to PNG) for optional `--dump-frames` |
+| **Agent Reward Hacking / Weak Assertions** | An agent edits a replay assertion or weakens a test to make CI pass instead of fixing game physics                                                                                                                                                            | Separate immutable golden replays (`tests/golden/*.replay.json`) from agent-authored exploratory replays; require human review on golden hash updates                                    |
+| **Unbounded Wasm / Step Loops**            | A buggy agent-edited Roc `step` enters an infinite recursion or allocates unbounded memory during headless playtesting                                                                                                                                        | Enforce deterministic Wasm **fuel/metering** and wall-clock/memory caps per `step` invocation (matching [Signed Validators](../topics-concepts/signed-validators-offline-audit.md))      |
+| **MCP Tool Surface Bloat**                 | Exposing 40+ fine-grained engine tools overwhelms agent context windows and invites partial invalid states                                                                                                                                                    | Restrict the MCP server to 5–7 coarse, transactional CLI verbs that validate before committing                                                                                           |
 
 ## 5. Cross-Platform, Wasm & Android Implications
 
@@ -85,11 +85,11 @@ Answering Open Question 2: to guarantee that MCP agent edits never produce opaqu
 
 ## 6. Epistemic Status
 
-| Category | Claims |
-| :--- | :--- |
-| **Verified Facts** | COCOS 4 was announced under the MIT License on January 4, 2026, separating `cocos/cocos4` (engine) and `cocos/cocos-cli` (Full IDE Headless Mode) alongside the PinK visual ecosystem and MCP/Agent-first direction; PinK's October 24, 2026 changelog documents native `gl` and `sharp` Electron ABI alignment injected into `cocos-cli`. |
-| **Vendor / Author Claims** | COCOS positions its TypeScript + headless CLI + MCP split as uniquely suited for AI-native agent authoring and promises strict SemVer with a 6-month deprecation-to-removal window. |
-| **Speculation / Open Questions** | Optimal PNG frame-capture cadence for vision-model playtesting agents (e.g., 1 fps keyframe filmstrips vs. event-triggered captures) to balance token cost against visual bug detection across the 298-game catalog. |
+| Category                         | Claims                                                                                                                                                                                                                                                                                                                                     |
+| :------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Verified Facts**               | COCOS 4 was announced under the MIT License on January 4, 2026, separating `cocos/cocos4` (engine) and `cocos/cocos-cli` (Full IDE Headless Mode) alongside the PinK visual ecosystem and MCP/Agent-first direction; PinK's October 24, 2026 changelog documents native `gl` and `sharp` Electron ABI alignment injected into `cocos-cli`. |
+| **Vendor / Author Claims**       | COCOS positions its TypeScript + headless CLI + MCP split as uniquely suited for AI-native agent authoring and promises strict SemVer with a 6-month deprecation-to-removal window.                                                                                                                                                        |
+| **Speculation / Open Questions** | Optimal PNG frame-capture cadence for vision-model playtesting agents (e.g., 1 fps keyframe filmstrips vs. event-triggered captures) to balance token cost against visual bug detection across the 298-game catalog.                                                                                                                       |
 
 ## 7. Relevance to `id`, `Roc`, `Launchpad`, `Super`, and `Fleet`
 

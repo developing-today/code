@@ -215,7 +215,19 @@ test("workerd delivers through a real batch and replays the stored decision unde
   assert.equal(record.actualBytes, transferred);
   assert.doesNotMatch(JSON.stringify(decisions), /private-note/);
   const policy = resolveTransferPolicy();
-  assert.equal(replayTransfer({ decision: record, policy }).strategy, "individual");
+  const replay = replayTransfer({ decision: record, policy });
+  assert.equal(replay.strategy, "individual");
+  assert.deepEqual(record.settings, policy.settings);
+  assert.equal(record.reason, "small");
+  assert.deepEqual(record.costsMs, replay.costsMs);
+  assert.throws(() => replayTransfer({ policy, decision: {
+    ...record, settings: { ...record.settings, smallBatch: 0 },
+  } }));
+  assert.throws(() => replayTransfer({ policy, decision: {
+    ...record, costsMs: { ...record.costsMs, individual: 0 },
+  } }));
+  assert.doesNotMatch(JSON.stringify(await call("read", {}, { permissions: ["aggregate"] })),
+    /smallBatch|settings|reason|costsMs/);
   const changed = resolveTransferPolicy({ user: { label: "test", settings: { smallBatch: 0 } } });
   assert.throws(() => replayTransfer({ decision: record, policy: changed }));
   const denied = await call("deliver", {}, { permissions: [] });
@@ -248,6 +260,33 @@ test("a fully held batch, partial failure and a noncontiguous reusable candidate
   const wrong = structuredClone(decisions[2]);
   wrong.inputs.covered = [0, 0];
   assert.equal(await call("write", { decision: wrong }), false);
+});
+
+test("decision pages retain approved thresholds and costs without leaking their private provenance", async t => {
+  const call = await fixture(t);
+  const evidence = "e".repeat(64);
+  const authority = { acceptEvidence: entry => entry.evidence === evidence };
+  const policy = resolveTransferPolicy({ host: { label: "private-label", evidence,
+    settings: { loadVeto: 0.3, assemblyFloorBytes: 10, flatBytes: 512 } } }, authority);
+  const picked = decideTransfer({ policy, authority, expectedVersion: policy.version,
+    inputs: { sizes: [20], ratios: [1], parallel: 1, overheadMs: 0, latencyMs: 1,
+      bandwidth: 1, assemblyMs: 2, bundleRatio: 0.5, load: 0.9 } });
+  const record = { ...picked, completed: true, actualBytes: 40,
+    settings: { ...picked.settings, provenance: policy.provenance },
+    costsMs: { ...picked.costsMs, trace: "private-tag" } };
+  assert.equal(await call("write", { decision: record }), true);
+  for (const invalid of [{ reason: "private-reason" }, { reason: "empty" },
+    { settings: { ...record.settings, loadVeto: 2 } }, { costsMs: { individual: -1 } }])
+    assert.equal(await call("write", { decision: { ...record, ...invalid } }), false);
+  const page = await call("read", { decisions: true });
+  assert.equal(page.dropped, 4);
+  assert.equal(page.decisions.length, 1);
+  assert.doesNotMatch(JSON.stringify(page), /private-|provenance|e{64}/);
+  const [saved] = page.decisions;
+  assert.equal(saved.reason, "load-veto");
+  assert.deepEqual(saved.settings, policy.settings);
+  assert.deepEqual(saved.costsMs, picked.costsMs);
+  assert.equal(replayTransfer({ policy, authority, decision: saved }).strategy, picked.strategy);
 });
 
 test("only a writer can pin limits and adopt a legacy log, preserving age and losses", async t => {

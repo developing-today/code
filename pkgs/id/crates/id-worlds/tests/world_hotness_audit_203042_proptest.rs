@@ -41,24 +41,17 @@ fn arb_valid_thresholds() -> impl Strategy<Value = HotnessThresholds> {
         1usize..8,
     )
         .prop_map(
-            |(
-                ceiling,
-                cmd_w,
-                cmd_extra,
-                j_w,
-                j_extra,
-                q_delta,
-                q_span,
-                min_samples,
-            )| HotnessThresholds {
-                command_rate_ceiling_per_minute: ceiling,
-                command_latency_warning_us: cmd_w,
-                command_latency_critical_us: cmd_w.saturating_add(cmd_extra),
-                journal_latency_warning_us: j_w,
-                journal_latency_critical_us: j_w.saturating_add(j_extra),
-                queue_growth_critical_min_delta: q_delta,
-                queue_growth_critical_min_span_ms: q_span,
-                min_samples,
+            |(ceiling, cmd_w, cmd_extra, j_w, j_extra, q_delta, q_span, min_samples)| {
+                HotnessThresholds {
+                    command_rate_ceiling_per_minute: ceiling,
+                    command_latency_warning_us: cmd_w,
+                    command_latency_critical_us: cmd_w.saturating_add(cmd_extra),
+                    journal_latency_warning_us: j_w,
+                    journal_latency_critical_us: j_w.saturating_add(j_extra),
+                    queue_growth_critical_min_delta: q_delta,
+                    queue_growth_critical_min_span_ms: q_span,
+                    min_samples,
+                }
             },
         )
 }

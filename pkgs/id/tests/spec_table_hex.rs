@@ -41,7 +41,8 @@ fn hex_encode_known_vectors_table() {
         assert_eq!(got, expected, "{note}");
         assert_eq!(got.len(), input.len() * 2, "{note}: exact 2x length");
         assert!(
-            got.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
+            got.bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
             "{note}: strictly lowercase ASCII hex"
         );
     }

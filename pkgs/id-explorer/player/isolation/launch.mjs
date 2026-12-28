@@ -126,6 +126,7 @@ function model(claim, declared, prior, reason, windowMs, explanation, walletLife
       .map(key => [key, Object.freeze({ ...declared.bounds[key],
         ...(!differs(key) && prior?.limited?.[key]) })]))),
     app: claim.app, publisher: claim.publisher, buildSha256: claim.buildSha256, reason, windowMs,
+    previousOnce: prior?.once === true,
     added: Object.freeze(eligible.filter(key => !previous.includes(key) || differs(key))),
     removed: Object.freeze(previous.filter(key => !eligible.includes(key) || differs(key))),
     retained: Object.freeze(previous.filter(key => eligible.includes(key) && !differs(key))),

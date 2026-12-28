@@ -20,13 +20,13 @@ Between `Godot 4.5` and `4.7 dev 5`, Godot closed two historical blockers for mo
 
 ## 2. Architecture, Mechanics & Integration Models
 
-| Dimension | `Godot 4.6`/`4.7` + `godot-rust` (`gdext`) | Custom Rust + `SDL3` / `wgpu` Host |
-| :--- | :--- | :--- |
-| **Runtime Model** | Full C++ scene-tree engine + Vulkan/GLES3 renderer + optional GDScript/GDExtension dynamic `.so` plugins | Minimal Rust host binary driving `SDL3` window/input/audio + `wgpu` or custom renderer + Roc/Wasm app logic |
-| **Android `16 KB` Compliance** | Handled out of the box in `4.5.1+` standard templates (C++ core); Mono/C# builds can still trip on third-party `.NET` diagnostic `.so`s | 100% controlled via `NDK r28+` (default `16 KB` aligned) or `NDK r27` + `-Wl,-z,max-page-size=16384` + `AGP 8.5.1+` |
-| **XR & Spatial Tooling** | Built-in OpenXR loader, Android XR Editor (`4.5.2`), Meta Quest 3, and `visionOS` windowed export | Requires wiring `openxr` / `oxr` bindings, swapchains, hand tracking, and passthrough manually |
-| **Rust Integration (`gdext`)** | `godot-rust/gdext` maps Godot 4 C GDExtension API (`4.6` API level `#1484`, Rust Edition 2024); Android/iOS/Wasm support still marked experimental | First-class native Rust; zero C++/GDExtension marshaling or `.gdextension` glue |
-| **Packaging & Build Pipeline** | Gradle custom build required for AABs and Android plugins; full export template archive historically ~1 GB (sliced per-platform in `4.7 dev 5`) | Single `cargo-ndk` + Gradle (or pure Nix) build producing lean `arm64-v8a` / `x86_64` `.so` libraries |
+| Dimension                      | `Godot 4.6`/`4.7` + `godot-rust` (`gdext`)                                                                                                         | Custom Rust + `SDL3` / `wgpu` Host                                                                                  |
+| :----------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------ |
+| **Runtime Model**              | Full C++ scene-tree engine + Vulkan/GLES3 renderer + optional GDScript/GDExtension dynamic `.so` plugins                                           | Minimal Rust host binary driving `SDL3` window/input/audio + `wgpu` or custom renderer + Roc/Wasm app logic         |
+| **Android `16 KB` Compliance** | Handled out of the box in `4.5.1+` standard templates (C++ core); Mono/C# builds can still trip on third-party `.NET` diagnostic `.so`s            | 100% controlled via `NDK r28+` (default `16 KB` aligned) or `NDK r27` + `-Wl,-z,max-page-size=16384` + `AGP 8.5.1+` |
+| **XR & Spatial Tooling**       | Built-in OpenXR loader, Android XR Editor (`4.5.2`), Meta Quest 3, and `visionOS` windowed export                                                  | Requires wiring `openxr` / `oxr` bindings, swapchains, hand tracking, and passthrough manually                      |
+| **Rust Integration (`gdext`)** | `godot-rust/gdext` maps Godot 4 C GDExtension API (`4.6` API level `#1484`, Rust Edition 2024); Android/iOS/Wasm support still marked experimental | First-class native Rust; zero C++/GDExtension marshaling or `.gdextension` glue                                     |
+| **Packaging & Build Pipeline** | Gradle custom build required for AABs and Android plugins; full export template archive historically ~1 GB (sliced per-platform in `4.7 dev 5`)    | Single `cargo-ndk` + Gradle (or pure Nix) build producing lean `arm64-v8a` / `x86_64` `.so` libraries               |
 
 ### `godot-rust` (`gdext`) Mechanics
 

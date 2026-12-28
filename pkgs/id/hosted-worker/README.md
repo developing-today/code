@@ -52,6 +52,15 @@ First local-only vertical slice of the hosted data plane (slice 3 of
   #12807); otherwise the front door strips client-supplied internal
   headers (and the credential itself) and forwards to the per-tenant
   Durable Object.
+- For `/ws/graph/data` and `/ws/graph/control`, inspect
+  `bindings.graph_session_service` and `auth.graph_caller_context` in
+  `GET /v1/capabilities` alongside `auth.front_door_callers` and
+  `bindings.tenancy_db`. These redacted flags check configuration only.
+  A graph upgrade needs a callable service binding, a dedicated graph
+  context key of at least 32 UTF-8 bytes, an issuer and an audience.
+  World settings cannot substitute for graph settings. The diagnostic
+  never contacts the service. Live readiness still requires independent
+  checks of tenancy, membership, pairing and revocation on both upgrades.
 - `src/routing.ts` — the only module that touches the raw `USERS`
   namespace. Objects are named by the stable `binding_id` minted at
   binding time (32 lowercase hex chars) — never email, never a provider
@@ -59,7 +68,7 @@ First local-only vertical slice of the hosted data plane (slice 3 of
   `env.USERS.jurisdiction(jurisdiction)` restricted namespace. There is
   no unrestricted fallback: an unavailable restriction fails closed.
 - `src/user-do.ts` — `UserDO`: versioned SQLite schema (`SCHEMA_VERSION = 3`,
-  core KV/blob/meter tables, 17 `bridge_*` tables, and `sync_coord` /
+  core KV/blob/meter tables, 18 `bridge_*` tables (including `bridge_range_total`), and `sync_coord` /
   `sync_coord_heads` from `src/sync-coord.ts`, #30582) bootstrapped
   idempotently in `blockConcurrencyWhile` before serving; the first
   routed request binds the object immutably to its
@@ -195,6 +204,11 @@ deterministic WFP script. Before an upload, TenantOps compares the trusted
 module digest with any active proof; it permits the same module on retry and
 refuses a changed module before the deterministic script is overwritten.
 Active code updates need versioned script names and a central route switch.
+Per-request tenant Worker execution limits are configured via the optional
+`TENANT_WORKER_LIMITS` JSON variable (`{ cpuMs?, subRequests? }`, `1..300000`
+ms CPU and `1..10000` subrequests, `src/tenant-worker-limits.ts`, #30975);
+absent or empty applies no override, while malformed values fail closed with
+`503 tenant_worker_limits_invalid`.
 No production deployment is part of this code-only change. See the [upload
 design and verification contract](../../../doc/2026-12-06T01-43-00Z_feature_tenant_worker_upload/2026-12-06T01-43-00Z_feature_tenant_worker_upload.md).
 

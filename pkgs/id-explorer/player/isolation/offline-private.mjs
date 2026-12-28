@@ -104,6 +104,9 @@ async function runtime({ signal:parent,decodeBrotli,createWorker,roots },reader)
       authorized:row=>device.active() && row.id===plan.id,
       forListing:row=>row.id===appId && row.sha256===buildSha256 &&
         (!row.version || row.version===plan.query.version) ? plan.id : null,
+      // An updated Store label cannot promote this single-release permit.
+      // It can still identify a previously opened copy of these exact bytes.
+      bookmarkQuery:row=>row.id===appId && row.sha256===buildSha256 ? plan.query : null,
       lookup:id=>live && id===plan.id ? { ...plan,title:live.title } : null,
       watchAccess(wake) {
         const timer = setInterval(()=>{

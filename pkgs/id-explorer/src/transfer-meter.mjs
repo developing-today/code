@@ -28,7 +28,7 @@ function fields(value, schema) {
 
 // Copy numeric inputs and bounded categories only. No request IDs,
 // private descriptors, raw receipts, URLs, names or client identifiers.
-function decision({ strategy, policy, estimatedBytes, actualBytes, inputs, completed }) {
+function decision({ strategy, policy, estimatedBytes, actualBytes, inputs, completed, settings, costsMs, reason }) {
   check(choices.includes(strategy) && hash(policy) && natural(estimatedBytes) && natural(actualBytes));
   const { sizes, ratios } = inputs;
   check(Array.isArray(sizes) && (sizes.length === 0) === (strategy === "none") && sizes.length <= 1000 &&
@@ -63,9 +63,32 @@ function decision({ strategy, policy, estimatedBytes, actualBytes, inputs, compl
     }
     clean.covered = [...seen];
   }
-  return { strategy, policy, estimatedBytes, actualBytes, completed, inputs: {
+  const record = { strategy, policy, estimatedBytes, actualBytes, completed, inputs: {
     sizes: items, ratios: compression, total, ...clean,
   } };
+  // Legacy writers only supplied the version. Preserve the planner's
+  // effective thresholds and alternatives when present, without retaining
+  // preference labels, evidence IDs or caller-supplied explanation text.
+  if (settings !== undefined) {
+    const optional = valid => n => n === null || valid(n);
+    record.settings = fields(settings, {
+      cover: fraction, waste: fraction, diff: fraction, smallBatch: natural,
+      flatBytes: optional(natural), assemblyFloorBytes: optional(natural), loadVeto: optional(fraction),
+    });
+    check(Object.keys(record.settings).length === 7);
+  }
+  if (costsMs !== undefined) {
+    record.costsMs = fields(costsMs, { none: finite, individual: finite, reusable: finite,
+      custom: finite, partial: finite });
+    check(Object.hasOwn(record.costsMs, strategy));
+  }
+  if (reason !== undefined) {
+    const reasons = { none: ["empty"], partial: ["diff"], individual: ["small", "load-veto"],
+      reusable: ["coverage", "load-veto"], custom: ["bandwidth", "assembly"] };
+    check(reasons[strategy].includes(reason));
+    record.reason = reason;
+  }
+  return record;
 }
 
 function sample(raw, publicBundle) {

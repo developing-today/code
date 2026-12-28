@@ -1,5 +1,6 @@
 import kit.Commands
 import kit.Panel
+import lib.RocJson
 import shared.Portions
 import util.Workspace
 import util.WorkspaceModes
@@ -80,28 +81,41 @@ panel : Model -> Panel.Data
 panel = |model| { app_id, title, lines: lines(model), message: model.message, ok: model.ok }
 
 layout : Model, U64, U64 -> Str
-layout = |model, _w, _h| "${Panel.with_help(panel(model), "Try an example, help, or play for the laundry quiz")}\n${buttons(model)}"
+layout = |model, _w, _h| Panel.render(panel(model), semantic_actions(model))
 
 stdio_view : Model -> Str
 stdio_view = |model| "${Panel.text(panel(model))}\n${buttons(model)}"
 
-## State-aware button row: every label is a command verbatim, exactly as
-## the parser accepts it (deck, text box and terminal share commands).
-buttons : Model -> Str
-buttons = |model| if model.game_on {
-    if model.game_hint_used or model.game_hints >= 3 {
-        "Buttons: [1] [2] [3] [4] [restart] [quit]"
+action_tokens : Model -> List(Str)
+action_tokens = |m| if m.game_on {
+    if m.game_hint_used or m.game_hints >= 3 {
+        ["1", "2", "3", "4", "restart", "quit"]
     } else {
-        "Buttons: [1] [2] [3] [4] [hint] [restart] [quit]"
+        ["1", "2", "3", "4", "hint", "restart", "quit"]
     }
-} else if model.game_over and model.game_won and model.game_campaign >= 20 {
-    "Buttons: [restart] [play] [quit]"
-} else if model.game_over and model.game_won {
-    "Buttons: [next] [restart] [play] [quit]"
-} else if model.game_over {
-    "Buttons: [restart] [play] [quit]"
+} else if m.game_over {
+    if m.game_won and m.game_campaign < 20 {
+        ["next", "restart", "play", "quit"]
+    } else {
+        ["restart", "play", "quit"]
+    }
 } else {
-    "Buttons: [decode wash40 nobleach tumblelow] [example] [play] [help]"
+    ["decode wash40 nobleach tumblelow", "example", "play", "help"]
+}
+
+semantic_actions : Model -> List(Panel.Action)
+semantic_actions = |m| List.map(action_tokens(m), |command| {
+    if Str.starts_with(command, "decode ") {
+        { id: "decode-example", action: command, label: "Decode sample label" }
+    } else {
+        { id: command, action: command, label: command }
+    }
+})
+
+buttons : Model -> Str
+buttons = |m| {
+    labels = List.map(action_tokens(m), |label| "[${label}]")
+    "Buttons: ${Str.join_with(labels, " ")}"
 }
 
 records : Model -> Str
@@ -757,6 +771,20 @@ expect !update(init(0), 1, "wash40").ok
 expect !update(init(0), 1, "decode wash40 bogus").ok
 expect restore(snapshot(example(init(0)))) == example(init(0))
 expect Str.contains(records(update(init(0), 1, "decode wash40 nobleach tumblelow")), "Do not bleach.")
+semantic_document_ok : Model -> Bool
+semantic_document_ok = |m| {
+    rendered = view(m)
+    match RocJson.decode(rendered) {
+        Ok(doc) => RocJson.get_string_or(doc, "kind", "") == "semantic" and !Str.contains(rendered, "Buttons:")
+        Err(_) => Bool.False
+    }
+}
+
+expect semantic_document_ok(init(0))
+expect semantic_document_ok(example(init(0)))
+expect semantic_document_ok(update(init(0), 1, "play"))
+expect action_tokens(update(init(0), 1, "play")) == ["1", "2", "3", "4", "hint", "restart", "quit"]
+
 expect Str.contains(view(example(init(0))), "Laundry & Fabric Care Symbol Decoder")
 
 # Portions is imported for parity with the sibling utility apps; the
@@ -967,9 +995,9 @@ expect {
 ## Quiz oracle: state-aware verbatim button rows, GOAL/DANGER lines, question options.
 expect {
     m1 = update(init(0), 1, "play")
-    Str.contains(view(init(0)), "Buttons: [decode wash40 nobleach tumblelow] [example] [play] [help]") and
-        Str.contains(view(m1), "Buttons: [1] [2] [3] [4] [hint] [restart] [quit]") and
-        Str.contains(view(update(m1, 1, "hint")), "Buttons: [1] [2] [3] [4] [restart] [quit]") and
+    Str.contains(stdio_view(init(0)), "Buttons: [decode wash40 nobleach tumblelow] [example] [play] [help]") and
+        Str.contains(stdio_view(m1), "Buttons: [1] [2] [3] [4] [hint] [restart] [quit]") and
+        Str.contains(stdio_view(update(m1, 1, "hint")), "Buttons: [1] [2] [3] [4] [restart] [quit]") and
         List.any(lines(m1), |l| Str.starts_with(l, "GOAL:")) and
         List.any(lines(m1), |l| Str.starts_with(l, "DANGER:")) and
         List.any(lines(m1), |l| Str.contains(l, "What does wash40 mean?")) and
@@ -981,7 +1009,7 @@ expect {
     m1 = update(init(0), 1, "play")
     won = update(update(update(update(update(update(m1, 1, "2"), 1, "3"), 1, "1"), 1, "3"), 1, "2"), 1, "1")
     c2 = update(won, 1, "next")
-    Str.contains(view(won), "Buttons: [next] [restart] [play] [quit]") and
+    Str.contains(stdio_view(won), "Buttons: [next] [restart] [play] [quit]") and
         c2.game_campaign == 2 and
         c2.game_lives == 2 and
         game_rounds(c2.game_campaign) == 7
@@ -1106,7 +1134,7 @@ expect {
     again = update(lost, 1, "restart")
     lost.game_over and
         !lost.game_won and
-        Str.contains(view(lost), "Buttons: [restart] [play] [quit]") and
+        Str.contains(stdio_view(lost), "Buttons: [restart] [play] [quit]") and
         again.game_on and
         again.game_campaign == 1 and
         again.game_lives == 3 and
@@ -1172,5 +1200,5 @@ expect {
     champ.game_won and
         champ.game_campaign == 20 and
         !update(champ, 1, "next").ok and
-        Str.contains(view(champ), "Buttons: [restart] [play] [quit]")
+        Str.contains(stdio_view(champ), "Buttons: [restart] [play] [quit]")
 }

@@ -19,10 +19,7 @@ fn directory_marks_enforces_recent_ordering_pin_toggle_and_json_roundtrip() {
         marks.touch_recent(&format!("world-{idx:02}"));
     }
     assert!(marks.recent.len() <= MAX_RECENT_WORLDS);
-    assert_eq!(
-        marks.recent.first().map(String::as_str),
-        Some("world-13")
-    );
+    assert_eq!(marks.recent.first().map(String::as_str), Some("world-13"));
 
     marks.toggle_pin("world-05");
     marks.toggle_pin("world-08");

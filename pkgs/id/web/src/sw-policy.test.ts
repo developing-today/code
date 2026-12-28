@@ -219,9 +219,16 @@ describe("isCacheableBlobResponse", () => {
     expect(
       isCacheableBlobResponse(blob("x", { headers: { "cache-control": "private, max-age=31536000, immutable" } })),
     ).toBe(false);
-    expect(
-      isCacheableBlobResponse(blob("x", { headers: { "set-cookie": "session=secret; HttpOnly" } })),
-    ).toBe(false);
+    const withSetCookie = blob("x");
+    const baseHeaders = withSetCookie.headers;
+    Object.defineProperty(withSetCookie, "headers", {
+      value: {
+        has: (name: string) => name.toLowerCase() === "set-cookie" || baseHeaders.has(name),
+        get: (name: string) =>
+          name.toLowerCase() === "set-cookie" ? "session=secret; HttpOnly" : baseHeaders.get(name),
+      },
+    });
+    expect(isCacheableBlobResponse(withSetCookie)).toBe(false);
   });
 
   it("answers an unkept blob offline with an uncacheable 503", () => {

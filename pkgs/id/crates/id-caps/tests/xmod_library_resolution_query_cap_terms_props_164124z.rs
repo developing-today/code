@@ -18,8 +18,10 @@ use id_caps::query_cap::QueryCap;
 use id_caps::query_cap_terms::{
     Narrowing, QueryCapTerms, ReadMode, TermsAttenuateError, freshness_narrows,
 };
+use id_core::graph::query::{
+    Query, Snapshot, StoredAssertion, TermPattern, TriplePattern, Variable,
+};
 use id_core::graph::read_freshness::FreshnessContract;
-use id_core::graph::query::{Query, Snapshot, StoredAssertion, TermPattern, TriplePattern, Variable};
 use id_core::graph::term::{Term, Triple};
 use id_core::id_shape::{ContentId, HashProfile};
 use id_core::signed_envelope::{EnvelopeId, LogicalGraphId};
@@ -83,7 +85,11 @@ fn make_snapshot_and_query(graph_byte: u8) -> (Snapshot, Query) {
         )),
         index: 0,
         graph: g,
-        triple: Triple::new(Term::typed(1, vec![10]), Term::typed(2, vec![20]), Term::typed(3, vec![30])),
+        triple: Triple::new(
+            Term::typed(1, vec![10]),
+            Term::typed(2, vec![20]),
+            Term::typed(3, vec![30]),
+        ),
         source_record: None,
     };
     let s = Variable::new("s").unwrap();

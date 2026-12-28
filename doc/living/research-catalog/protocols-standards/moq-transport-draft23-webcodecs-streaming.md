@@ -38,12 +38,12 @@ MOQT operates as a transport-layer pub/sub CDN over QUIC (native apps) and WebTr
 
 Answering Key Question 2: how MOQT handles packet loss differs fundamentally from WebRTC's RTP/RTCP pipeline:
 
-| Dimension | `MOQT` (QUIC Streams per Group + WebCodecs) | WebRTC (`RTP`/`SRTP` + NACK/FEC) |
-| :--- | :--- | :--- |
+| Dimension                   | `MOQT` (QUIC Streams per Group + WebCodecs)                                                                                                                                                         | WebRTC (`RTP`/`SRTP` + NACK/FEC)                                                                          |
+| :-------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------- |
 | **Loss recovery primitive** | Independent QUIC unidirectional stream per Group (or Object) avoids cross-Group head-of-line blocking; sender/relay cancels stale Group streams via QUIC `RESET_STREAM` when newer keyframes arrive | Packet-level NACK retransmissions, ULPFEC/FlexFEC forward error correction, and PLI/FIR keyframe requests |
-| **Congestion control** | Standard QUIC CC (CUBIC / BBR) plus MOQT subscriber/publisher priority ordering (audio tracks > video base layer > enhancement layers) | GCC (Google Congestion Control) / TWCC tightly coupled to encoder bitrate |
-| **Stale frame handling** | Relay drops or resets outdated Groups cleanly at Group boundaries—viewers skip straight to the next clean keyframe without visual smearing | Jitter buffer absorbs out-of-order packets; unrecovered P-frames freeze or smear until next PLI |
-| **Client decode control** | Application owns exact `VideoDecoder` / `AudioDecoder` queue via WebCodecs (custom buffer depth, zero forced WebRTC jitter buffer) | Browser WebRTC stack enforces internal playout delay and codec negotiation |
+| **Congestion control**      | Standard QUIC CC (CUBIC / BBR) plus MOQT subscriber/publisher priority ordering (audio tracks > video base layer > enhancement layers)                                                              | GCC (Google Congestion Control) / TWCC tightly coupled to encoder bitrate                                 |
+| **Stale frame handling**    | Relay drops or resets outdated Groups cleanly at Group boundaries—viewers skip straight to the next clean keyframe without visual smearing                                                          | Jitter buffer absorbs out-of-order packets; unrecovered P-frames freeze or smear until next PLI           |
+| **Client decode control**   | Application owns exact `VideoDecoder` / `AudioDecoder` queue via WebCodecs (custom buffer depth, zero forced WebRTC jitter buffer)                                                                  | Browser WebRTC stack enforces internal playout delay and codec negotiation                                |
 
 ## Cloudflare MoQ Relay Support & Browser Matrix (`50+` Viewers)
 
@@ -67,11 +67,11 @@ Answering Key Question 1 (relevant to LAN-bot-to-50+ viewer streaming):
 
 ## Epistemic Status
 
-| Category | Claims |
-| :--- | :--- |
-| **Verified Facts** | `draft-ietf-moq-transport` reached `-23` on Nov 2, 2026 after six wire-changing revisions (`-18` to `-23`) since May 2026; WebTransport reached HTTP/3 `draft-17` / HTTP/2 `draft-16` on Nov 2, 2026; WHIP is published as `RFC 9725`; Safari shipped WebTransport in March 2026; Cloudflare's beta MoQ relays are free during beta and recommend `draft-18` (with `-16` and `-14` still active); Meta uses MoQ for Instagram Live ingest; 11 vendors ran MoQ interop at NAB Show 2026. |
-| **Vendor / Author Claims** | Fora Soft reports `200–400 ms` glass-to-glass fan-out across MoQ relays and recommends a hybrid MoQ trunk with WebRTC/HLS fallback lanes until the IETF RFC finalizes. |
-| **Speculation / Open Questions** | Post-beta Cloudflare MoQ relay egress/request pricing in 2027; exact timeline for Cloudflare beta relays upgrading from `draft-18` to `draft-23` / final RFC; reliability of WebTransport inside Discord's embedded Activity iframe across desktop and mobile clients. |
+| Category                         | Claims                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| :------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Verified Facts**               | `draft-ietf-moq-transport` reached `-23` on Nov 2, 2026 after six wire-changing revisions (`-18` to `-23`) since May 2026; WebTransport reached HTTP/3 `draft-17` / HTTP/2 `draft-16` on Nov 2, 2026; WHIP is published as `RFC 9725`; Safari shipped WebTransport in March 2026; Cloudflare's beta MoQ relays are free during beta and recommend `draft-18` (with `-16` and `-14` still active); Meta uses MoQ for Instagram Live ingest; 11 vendors ran MoQ interop at NAB Show 2026. |
+| **Vendor / Author Claims**       | Fora Soft reports `200–400 ms` glass-to-glass fan-out across MoQ relays and recommends a hybrid MoQ trunk with WebRTC/HLS fallback lanes until the IETF RFC finalizes.                                                                                                                                                                                                                                                                                                                  |
+| **Speculation / Open Questions** | Post-beta Cloudflare MoQ relay egress/request pricing in 2027; exact timeline for Cloudflare beta relays upgrading from `draft-18` to `draft-23` / final RFC; reliability of WebTransport inside Discord's embedded Activity iframe across desktop and mobile clients.                                                                                                                                                                                                                  |
 
 ## Relevance to `id`, `Roc`, `Launchpad`, `Super`, and `Fleet`
 

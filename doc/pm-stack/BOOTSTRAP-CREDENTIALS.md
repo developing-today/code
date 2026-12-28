@@ -27,6 +27,7 @@ step 2 of `COLD-RESTORE-RUNBOOK.md`:
 
 **Sandbox scheduler re-creation** is a platform provisioning step, not a
 backup restore. Do it by the platform procedure, not from the backups.
+
 ## Schedule-registry cross-reference
 
 For the authoritative inventory of sandbox, laptop, and CI schedules to re-provision or verify after bootstrapping these roots of trust, see [doc/fleet-schedule-registry.md](../fleet-schedule-registry.md):

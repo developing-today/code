@@ -33,10 +33,10 @@ Starting **February 1, 2027**, Google Play will block updates for apps targeting
 
 Choosing the Cargo release panic strategy directly trades off binary size against FFI boundary safety:
 
-| Policy | Binary Size Impact | FFI / JNI / `UniFFI` Safety | Recommended Scope |
-| :--- | :--- | :--- | :--- |
-| **`panic = "unwind"`** | Larger `.so` (retains `.eh_frame` / unwind tables) | Supports `std::panic::catch_unwind` firewalls at JNI / `UniFFI` boundaries so Rust panics convert into Java/Kotlin exceptions instead of killing the JVM process | **Default for `id` JNI / `UniFFI` crates** where recoverable error propagation across Kotlin/Java boundaries matters |
-| **`panic = "abort"`** | Significant `.so` reduction (combines with `lto = "fat"`, `codegen-units = 1`, `opt-level = "z"`) | Disables `catch_unwind`; any panic immediately aborts the native process | **Leaf / isolated native workers or pure-native `GameActivity` apps** with no Kotlin `catch_unwind` recovery contract |
+| Policy                 | Binary Size Impact                                                                                | FFI / JNI / `UniFFI` Safety                                                                                                                                      | Recommended Scope                                                                                                     |
+| :--------------------- | :------------------------------------------------------------------------------------------------ | :--------------------------------------------------------------------------------------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------- |
+| **`panic = "unwind"`** | Larger `.so` (retains `.eh_frame` / unwind tables)                                                | Supports `std::panic::catch_unwind` firewalls at JNI / `UniFFI` boundaries so Rust panics convert into Java/Kotlin exceptions instead of killing the JVM process | **Default for `id` JNI / `UniFFI` crates** where recoverable error propagation across Kotlin/Java boundaries matters  |
+| **`panic = "abort"`**  | Significant `.so` reduction (combines with `lto = "fat"`, `codegen-units = 1`, `opt-level = "z"`) | Disables `catch_unwind`; any panic immediately aborts the native process                                                                                         | **Leaf / isolated native workers or pure-native `GameActivity` apps** with no Kotlin `catch_unwind` recovery contract |
 
 ### 2.3 Per-Crate Optimization Overrides
 

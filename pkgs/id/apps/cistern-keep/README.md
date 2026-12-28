@@ -65,3 +65,10 @@ This app implements the canonical host ABI contracts documented in
 - **Entrypoint bindings:** `program/main.roc` wires `Game.program` for `roc-world`, `web/main.roc` wires `Game.program` for `roc-web-wasm` (`web/cistern-keep-web.wasm`), and `stdio/main.roc` wires `Inspect.stdio(Game.program)` for `roc-stdio`.
 - **Manifest contract (`app.toml`):** `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`.
 - **Capability subscription (`wants`):** `game/Game.roc` defines `wants = |_m| "{}"` (lines 510–511), requesting no host capabilities under the [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md) and matching the pure manifest declaration.
+
+## Scheduled Checks & Fleet Registry
+
+Recurring CI verification covering the `cistern-keep` Roc Plaza strategy app (`pkgs/id/apps/cistern-keep`) is cataloged in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md):
+
+- [ID Roc Game Checks](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *` UTC daily)
+- [ID Workspace Checks](../../../../.github/workflows/id-check.yml) (`41 8 * * *` UTC daily)

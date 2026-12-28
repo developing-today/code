@@ -24,7 +24,12 @@ fn arb_bytes32() -> impl Strategy<Value = [u8; 32]> {
     prop::array::uniform32(any::<u8>())
 }
 
-fn distinct_signing_keys(s1: [u8; 32], mut s2: [u8; 32], mut s3: [u8; 32], mut s4: [u8; 32]) -> (SigningKey, SigningKey, SigningKey, SigningKey) {
+fn distinct_signing_keys(
+    s1: [u8; 32],
+    mut s2: [u8; 32],
+    mut s3: [u8; 32],
+    mut s4: [u8; 32],
+) -> (SigningKey, SigningKey, SigningKey, SigningKey) {
     let k1 = SigningKey::from_bytes(&s1);
     let pk1 = k1.verifying_key().to_bytes();
     while SigningKey::from_bytes(&s2).verifying_key().to_bytes() == pk1 {

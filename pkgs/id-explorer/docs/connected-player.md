@@ -75,7 +75,15 @@ effects. A normal Checklist build requests no clock input. A signed
 profile that asks for clock input gets a host permission prompt before
 the worker starts. Supply the authenticated wallet's signing pair and
 an `append` which returns true only after accepting a signed decision.
-Choices last for this connection. See [host launch decisions](launch-privileges.md).
+The authenticated Store installation keeps fresh standing choices in
+memory across player closes and changes of selection. Returning to the
+same approved listing lets the reader review successful launches and
+revoke a standing grant without reconnecting or starting the app.
+Each open still establishes a new port and checks the signed release.
+One-run access never carries over. Replacing the installation or receiving
+a live expiry or withdrawal notice discards these choices.
+This private view has no durable wallet journal. See
+[host launch decisions](launch-privileges.md).
 
 A trusted click calls `connect(signal)` for a fresh private MessagePort.
 The peer runs [serveRelease](../src/release-service.mjs) with the original
@@ -117,6 +125,20 @@ on withdrawal, sign-out or a change of account. The synchronous `allowed`
 callback checks eligibility for the admitted app, build, variant and
 budget source before display and collection. A page with no measurement
 permission can run with the observer omitted.
+
+Pass a trusted `settingsHash` when settings affect the variant. Use the
+same SHA-256 in `demoMeterScope(record, settingsHash)` on the private
+collector. A different setting receives a different variant partition.
+Omitting the hash preserves the default variant.
+
+To show sizes alongside the timings, pass the result of
+`measureReleaseSizes({ appId, buildSha256, bytes, sourceLengths })`
+from `player/release-sizes.mjs` as `sizes`. Compute it in the same host
+module instance for the exact admitted app and build. Include only source
+lengths the reader may see, or omit those lengths entirely. The dashboard
+checks the measured object against both identifiers and keeps compiled
+and gzip bytes separate from observed transfer costs. The host never
+sends the module or source contents to the measurement collector.
 
 This view measures warm interactions with the already verified module.
 It reports worker outcomes and first interactivity for this session. The

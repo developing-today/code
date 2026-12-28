@@ -36,7 +36,7 @@ Eg-walker reframes collaborative editing as a pure function `replay(G)` over a c
 
 ### 2.2 Loro's Moveable Tree & Fractional Indexing
 
-Loro combines an Eg-walker-inspired `OpLog` / `DocState` block architecture with a native **Moveable Tree** (`LoroTree`) based on Martin Kleppmann et al.'s *A Highly-Available Move Operation for Replicated Trees* ([Loro Movable Tree Blog](https://loro.dev/blog/movable-tree)).
+Loro combines an Eg-walker-inspired `OpLog` / `DocState` block architecture with a native **Moveable Tree** (`LoroTree`) based on Martin Kleppmann et al.'s _A Highly-Available Move Operation for Replicated Trees_ ([Loro Movable Tree Blog](https://loro.dev/blog/movable-tree)).
 
 - **Cycle Prevention via Globally Ordered Undo/Redo**: Every move operation carries a globally ordered logical timestamp. When a remote move arrives out of timestamp order, Loro rolls back affected moves with higher timestamps, applies the incoming move if it does not introduce a cycle (ignoring unsafe cycle-forming moves), and replays subsequent moves deterministically so every peer converges on an acyclic tree ([Loro Movable Tree Blog](https://loro.dev/blog/movable-tree)).
 - **Associated Node Metadata (`LoroMap`)**: Each `LoroTreeNode` owns a nested `LoroMap` container (`node.data`) that can hold arbitrary Loro sub-containers (Text, Rich Text, Maps, Lists), allowing an entire workspace tree and per-node properties to live in one causal graph ([Loro Tree Docs](https://loro.dev/docs/tutorial/tree)).
@@ -45,13 +45,13 @@ Loro combines an Eg-walker-inspired `OpLog` / `DocState` block architecture with
 
 ## 3. Comparative Matrix: Eg-walker (`diamond-types`) vs. Loro (`v1.5+`) vs. Automerge (`3.5`)
 
-| Dimension | Eg-walker / `diamond-types` | Loro (`v1.5+` / `1.20`) | Automerge (`3.5` + Repo `3.0`) |
-| :--- | :--- | :--- | :--- |
-| **Core Engine** | Rust event-graph replay; ephemeral YATA-variant merge state | Rust + Wasm; Eg-walker-inspired block `OpLog`/`DocState` + Fugue + Moveable Tree | Rust + Wasm; compressed columnar runtime (`3.0+`) + Hexane + Subduction |
+| Dimension                   | Eg-walker / `diamond-types`                                                             | Loro (`v1.5+` / `1.20`)                                                                  | Automerge (`3.5` + Repo `3.0`)                                                           |
+| :-------------------------- | :-------------------------------------------------------------------------------------- | :--------------------------------------------------------------------------------------- | :--------------------------------------------------------------------------------------- |
+| **Core Engine**             | Rust event-graph replay; ephemeral YATA-variant merge state                             | Rust + Wasm; Eg-walker-inspired block `OpLog`/`DocState` + Fugue + Moveable Tree         | Rust + Wasm; compressed columnar runtime (`3.0+`) + Hexane + Subduction                  |
 | **Hierarchical Tree Moves** | Plain text on `main` (`more_types` branch experimental JSON; no native cycle-free tree) | Native `LoroTree` (Kleppmann cycle-free move + fractional indexing + per-node `LoroMap`) | No native cycle-free movable tree; requires app-level parent-pointer or list conventions |
-| **History Compaction** | Event-graph trimming requires causal horizon agreement | Native **Shallow Snapshots** (`70–90%` typical size reduction; permanent redaction) | Sedimentree commit/fragment compaction in Repo `3.0` (retains full history by default) |
-| **Web Wasm Footprint** | Minimal for plain-text prototype builds | `~1.54 MB` min+gz (`1.20.0` full build, PkgPulse Apr 2026) | `~1.15 MB` min+gz (`3.5.0`, PkgPulse Apr 2026) |
-| **Built-in Auth / E2EE** | None (assumes reliable non-Byzantine broadcast) | None (transport- and auth-agnostic by design) | Optional **Keyhive** E2EE + Padme padding in `automerge-repo 3.0` |
+| **History Compaction**      | Event-graph trimming requires causal horizon agreement                                  | Native **Shallow Snapshots** (`70–90%` typical size reduction; permanent redaction)      | Sedimentree commit/fragment compaction in Repo `3.0` (retains full history by default)   |
+| **Web Wasm Footprint**      | Minimal for plain-text prototype builds                                                 | `~1.54 MB` min+gz (`1.20.0` full build, PkgPulse Apr 2026)                               | `~1.15 MB` min+gz (`3.5.0`, PkgPulse Apr 2026)                                           |
+| **Built-in Auth / E2EE**    | None (assumes reliable non-Byzantine broadcast)                                         | None (transport- and auth-agnostic by design)                                            | Optional **Keyhive** E2EE + Padme padding in `automerge-repo 3.0`                        |
 
 ## 4. Benchmarks, Trade-Offs & Failure Modes
 

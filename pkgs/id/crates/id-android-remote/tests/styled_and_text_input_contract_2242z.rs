@@ -50,7 +50,10 @@ fn styled_rows_merges_adjacent_runs_and_sanitizes_line_breaks() {
     });
 
     let Some(rows) = styled_rows(&surface) else {
-        assert!(false, "expected valid screen surface to produce styled rows");
+        assert!(
+            false,
+            "expected valid screen surface to produce styled rows"
+        );
         return;
     };
     assert_eq!(rows.len(), 2);

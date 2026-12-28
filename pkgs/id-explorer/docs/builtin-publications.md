@@ -108,11 +108,113 @@ The private operator entry point is `publishReviewedCatalog` in
 and an object containing `revision`, `catalogSha256`, `authorized`, `reviews`
 and an optional abort signal. Each review supplies its trusted `storage`,
 publication `host`, exact `selection` described above and a synchronous
-`current(selection)` that checks the review is still valid. Obtain these
+`current(selection, inputs)` that checks the review is still valid. Obtain these
 from the release authority independently of the staged files. The operator
 opens the reviewed version and binding against the host's signed names,
 checks the entire non-service inventory before any append, and reopens
 the promoted heads from storage before returning the receipt.
+
+### Prepare the inputs for independent review
+
+Start from a trusted, immutable copy of `pkgs/id` at the release revision
+with its actual wasm32 host and generated sprite Gallery in place. Keep
+the review tree separate from the candidate files it will be compared
+against. Use a new reader after any rebuild.
+
+In the private build environment run `bash packages/id-sprites/ensure-gallery.sh`
+and `ID_BUILTIN_SOURCES=1 bash apps/rain-harvest-calc/web/build.sh`
+from `pkgs/id` before freezing the tree. Rain Harvest Calc builds a separate
+compact host. Its private review copy is keyed by the final module SHA-256.
+The inventory binds its ID to a distinct platform descriptor. A missing
+copy stops review. Keep the copy out of public player assets.
+
+```js
+import { browserSources } from "./scripts/browser-sources.mjs";
+
+const inspect = await browserSources(root);
+const { source, platform, files, inputs } = await inspect(catalogId, storeId);
+```
+
+The first argument selects the repository layout for the app. An optional
+Store UUID changes only the entry descriptor label to match an existing
+admission. Compare both returned root IDs and every input edge with the
+independent review before handing `inputs` to the publication host.
+`files` contains the paths, descriptors and bytes for private inspection.
+Each path starts under `pkgs/id`. Share identical objects by ID after
+classification and review.
+
+The inventory includes the registry manifest `app.toml`, the first-party Roc
+headers, capitalized package modules, web recipe, shared helpers, linked host,
+its Zig sources and the generated gallery inputs where applicable.
+For packaged apps it also binds `examples/roc-web-wasm/build-apps.sh`
+to the entry. This driver controls the Roc cache for each build attempt.
+Use it when reproducing a catalog build. The Notes Wall tutorial runs
+its own recipe outside that driver.
+It includes sibling modules conservatively. Review their visibility too.
+The reader rejects unknown package paths, missing exposed modules, symlinks
+and cyclic package references. It never executes these files. Independent
+build verification still covers external tools, compiler versions, custom
+recipe behavior and any new input layout. This inventory grants no right
+to upload or run anything.
+
+On Fleet, set `ID_BUILTIN_SOURCES=1` and run
+`node --test test/browser-sources.test.mjs` to inspect every non-service
+app in `src/packaged.json`. The separate staged Checklist test also
+publishes those inputs in a private fixture and reads them back by ID.
+
+### Compare a complete independent build
+
+Pass `rebuild: { root, registry }` to `publishReviewedCatalog` to check the
+candidate against a second build before any promotion. Use the independent
+checkout's absolute `pkgs/id` directory for `root`. Build every browser
+target there, including the Notes Wall tutorial and the compact host above.
+Keep each final module in the app's own `web` directory. Regenerate
+`pkgs/id-explorer/src/packaged.json` with `python3 catalog.py --write` at
+the approved revision and pass its parsed array as `registry`. Check that
+`GITHUB_SHA`, if set, matches the independent checkout. Keep the tree
+immutable and separate from the staged candidate.
+
+The check recreates the exact player catalog bytes from the independent
+registry and approved module digests. It skips services as the player
+build does. It checks the source revision, paths and versions, then
+compares every local module digest, source, platform and dependency edge
+against the review. A different permissions list, build, generated file
+or manifest stops publication before the first append. Modules may exceed
+one graph pack up to the execution policy's module limit.
+
+This option compares existing outputs without running build scripts.
+The release authority remains responsible for independence and toolchain
+verification. Omitting `rebuild` keeps the existing review and stage checks
+without proving a second build. Older inventories need a new review to
+include the exact `app.toml` descriptor.
+
+The inventory retains an app's `cartridges/manifest.json` when present.
+This file supplies catalog provenance such as CHIP-8's upstream and
+vendor revisions. The app descriptor points to its exact bytes. Adding,
+removing or changing the manifest requires renewed review. Inspection
+does not fetch or execute any referenced cartridge.
+
+### Retain the reviewed source tree
+
+Each operator review also supplies `inputs`, the independent build inventory
+of exact `{ id, dependencies }` records rooted at the entry source and
+platform. Include the compiled host under the platform and every required
+module and package under its importing source. The synchronous approval
+callback receives the frozen selection and inventory. Match both against
+the release authority. Neither a path nor the entry file alone proves that
+the complete reviewed program is available.
+
+Before any append, every declared edge must agree with the publication
+host. The same check applies during transfer, retry and independent readback.
+The ordinary publication policy still controls visibility, signed upload
+evidence and retention. A missing reviewed dependency requires repairing
+the host inventory or obtaining a new review.
+
+On Fleet, set `ID_BUILTIN_SOURCES=1` and `ID_OWNED_PLAYER` to the private
+Checklist stage after building the wasm32 host, then run
+`node --test test/staged-builtins.test.mjs` to exercise full source readback.
+
+### Release the handles
 
 Keep the receipt private. At handoff require `receipt.current()` to be true.
 Call `receipt.disconnect()` in a finally block to release the connections.
@@ -142,3 +244,30 @@ containing the compiled `abyss-ledger-web.wasm` and
 suite exercises their authored inputs, restore, replay, archive retention
 and readback against a local R2 test service. These checks use test signing
 keys and grant no catalog or deployment authority.
+
+## Compare an already promoted browser release
+
+Use a second, clean checkout at the successful release commit. On Fleet,
+regenerate the registry with `python3 catalog.py --write` in its
+`pkgs/id-explorer` directory with `GITHUB_SHA` set to that revision.
+Rebuild the selected apps with the release toolchain in that checkout.
+Keep their outputs in the original web folders. Include the generated
+gallery and compact host sidecar for apps that use them.
+
+From the checker checkout's `pkgs/id-explorer` directory, run
+
+```sh
+node test/published-browser-builds.mjs "$release_checkout" "$revision" "$catalog_sha256" checklist core-graph notes-wall
+```
+
+Use the catalog digest recorded separately for the promoted release.
+The check compares the complete registry with the live catalog, then
+compares the requested modules with both the independent build and
+public bytes. It walks the source graph for each of those modules and
+counts shared inputs once. The origin and GET paths are fixed. The
+checker never runs downloaded modules. A revision or catalog change
+during the comparison invalidates the result.
+
+A match covers the listed binaries and registry metadata. The operator
+still needs the separate signed review and graph custody evidence for
+each publication.
