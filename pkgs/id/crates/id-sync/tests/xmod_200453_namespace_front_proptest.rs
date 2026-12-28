@@ -4,9 +4,7 @@
 //! negative caching, offline fallback staleness badges, `is_current`, and
 //! bounded oldest-first eviction.
 
-use id_sync::namespace_front::{
-    Answer, Fetched, Lookup, ResolverFront, is_current, name_key,
-};
+use id_sync::namespace_front::{Answer, Fetched, Lookup, ResolverFront, is_current, name_key};
 use id_sync::namespace_refresh::{OfflineAnswer, Staleness};
 use proptest::prelude::*;
 

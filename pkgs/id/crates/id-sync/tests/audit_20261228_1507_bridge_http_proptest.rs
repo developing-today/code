@@ -262,8 +262,7 @@ fn push_outcome_challenge_and_receipt_deserialize_all_variants() {
         })
     );
 
-    let waiting: Result<PushOutcome, _> =
-        serde_json::from_str(r#"{"kind":"waiting","id":"dd"}"#);
+    let waiting: Result<PushOutcome, _> = serde_json::from_str(r#"{"kind":"waiting","id":"dd"}"#);
     assert_eq!(
         waiting.ok(),
         Some(PushOutcome::Waiting {

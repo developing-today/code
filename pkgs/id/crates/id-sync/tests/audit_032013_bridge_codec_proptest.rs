@@ -134,5 +134,8 @@ fn bridge_codec_pinned_empty_hash_and_short_header_rejection() {
     let limits = BridgeLimits::default();
     assert!(decode_batch(&[], &limits).is_err());
     assert!(decode_batch(&[0, 0, 0], &limits).is_err());
-    assert_eq!(decode_batch(&[0, 0, 0, 0], &limits).expect("empty batch"), Vec::<Vec<u8>>::new());
+    assert_eq!(
+        decode_batch(&[0, 0, 0, 0], &limits).expect("empty batch"),
+        Vec::<Vec<u8>>::new()
+    );
 }

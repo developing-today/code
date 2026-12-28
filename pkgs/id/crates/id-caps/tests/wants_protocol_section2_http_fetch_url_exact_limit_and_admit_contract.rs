@@ -18,7 +18,10 @@ fn validate_http_fetch_url_enforces_exact_2048_byte_limit() {
     assert_eq!(MAX_HTTP_FETCH_SOURCES, 64);
 
     let prefix = "https://example.com/";
-    let exact_url = format!("{prefix}{}", "a".repeat(MAX_HTTP_FETCH_URL_BYTES - prefix.len()));
+    let exact_url = format!(
+        "{prefix}{}",
+        "a".repeat(MAX_HTTP_FETCH_URL_BYTES - prefix.len())
+    );
     assert_eq!(exact_url.len(), MAX_HTTP_FETCH_URL_BYTES);
     assert_eq!(
         validate_http_fetch_url(&exact_url).ok().as_deref(),
@@ -55,9 +58,14 @@ fn validate_http_fetch_entry_enforces_exact_byte_limit_and_host_normalization() 
     assert!(validate_http_fetch_entry(&over_entry).is_err());
     assert!(validate_http_fetch_entry("").is_err());
 
-    assert_eq!(normalize_http_fetch_host("API.Example.COM."), "api.example.com");
     assert_eq!(
-        validate_http_fetch_entry("API.Example.COM.:8443").ok().as_deref(),
+        normalize_http_fetch_host("API.Example.COM."),
+        "api.example.com"
+    );
+    assert_eq!(
+        validate_http_fetch_entry("API.Example.COM.:8443")
+            .ok()
+            .as_deref(),
         Some("api.example.com:8443")
     );
     assert!(validate_http_fetch_entry("https://example.com").is_err());
@@ -72,13 +80,31 @@ fn http_fetch_url_rejects_credentials_non_http_schemes_and_mismatched_ports() {
     assert!(validate_http_fetch_url("file:///etc/passwd").is_err());
 
     // Bare host admits scheme default port (443 for https, 80 for http) only.
-    assert!(http_fetch_entry_admits("example.com", "https://example.com:443/ok"));
-    assert!(http_fetch_entry_admits("example.com", "http://example.com:80/ok"));
-    assert!(!http_fetch_entry_admits("example.com", "https://example.com:8443/no"));
+    assert!(http_fetch_entry_admits(
+        "example.com",
+        "https://example.com:443/ok"
+    ));
+    assert!(http_fetch_entry_admits(
+        "example.com",
+        "http://example.com:80/ok"
+    ));
+    assert!(!http_fetch_entry_admits(
+        "example.com",
+        "https://example.com:8443/no"
+    ));
 
     // Explicit port entry admits that port only.
-    assert!(http_fetch_entry_admits("example.com:8443", "https://example.com:8443/ok"));
-    assert!(!http_fetch_entry_admits("example.com:8443", "https://example.com/no"));
+    assert!(http_fetch_entry_admits(
+        "example.com:8443",
+        "https://example.com:8443/ok"
+    ));
+    assert!(!http_fetch_entry_admits(
+        "example.com:8443",
+        "https://example.com/no"
+    ));
     // Out-of-range port in entry fails closed.
-    assert!(!http_fetch_entry_admits("example.com:70000", "https://example.com/no"));
+    assert!(!http_fetch_entry_admits(
+        "example.com:70000",
+        "https://example.com/no"
+    ));
 }
