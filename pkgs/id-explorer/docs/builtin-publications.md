@@ -240,3 +240,30 @@ containing the compiled `abyss-ledger-web.wasm` and
 suite exercises their authored inputs, restore, replay, archive retention
 and readback against a local R2 test service. These checks use test signing
 keys and grant no catalog or deployment authority.
+
+## Compare an already promoted browser release
+
+Use a second, clean checkout at the successful release commit. On Fleet,
+regenerate the registry with `python3 catalog.py --write` in its
+`pkgs/id-explorer` directory with `GITHUB_SHA` set to that revision.
+Rebuild the selected apps with the release toolchain in that checkout.
+Keep their outputs in the original web folders. Include the generated
+gallery and compact host sidecar for apps that use them.
+
+From the checker checkout's `pkgs/id-explorer` directory, run
+
+```sh
+node test/published-browser-builds.mjs "$release_checkout" "$revision" "$catalog_sha256" checklist core-graph notes-wall
+```
+
+Use the catalog digest recorded separately for the promoted release.
+The check compares the complete registry with the live catalog, then
+compares the requested modules with both the independent build and
+public bytes. It walks the source graph for each of those modules and
+counts shared inputs once. The origin and GET paths are fixed. The
+checker never runs downloaded modules. A revision or catalog change
+during the comparison invalidates the result.
+
+A match covers the listed binaries and registry metadata. The operator
+still needs the separate signed review and graph custody evidence for
+each publication.
