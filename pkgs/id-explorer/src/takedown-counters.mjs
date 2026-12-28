@@ -57,29 +57,41 @@ const source = `SELECT n.*,d.review AS ruling,d.rationale,d.filing,d.item,c.id A
   FROM takedown_notices n JOIN takedown_decisions d ON n.decision=d.id
   JOIN takedown_filings f ON d.filing=f.id JOIN takedown_cases c ON c.id=f.case_id`;
 
-export function notices(sql, trust, actor, pending, after, limit) {
+export function notices(sql, trust, actor, pending, after, limit, review = false) {
   const ceiling = trust.ceiling(actor);
-  if (pending) check(trust.operator(actor) === true && canReadNamespace("internal", ceiling));
-  const where = pending ? "n.sent IS NULL" : "n.sent IS NOT NULL AND (n.owner=? OR n.owner LIKE 'group:%')";
+  const operator = pending || review;
+  if (operator) check(trust.operator(actor) === true && canReadNamespace("internal", ceiling));
+  const where = pending ? "n.sent IS NULL" : review ? "n.sent IS NOT NULL AND n.dispute IS NOT NULL" :
+    "n.sent IS NOT NULL AND (n.owner=? OR n.owner LIKE 'group:%')";
   const visible = [];
   while (visible.length < limit) {
     const rows = sql(source + " WHERE " + where + " AND n.seq>? ORDER BY n.seq LIMIT 32",
-      ...(pending ? [] : [actor]), after);
+      ...(operator ? [] : [actor]), after);
     if (!rows.length) break;
     after = rows.at(-1).seq;
     for (const row of rows) {
-      if ((pending || represents(trust, actor, row)) &&
+      if ((operator || represents(trust, actor, row)) &&
         (row.classification !== "private" || canReadNamespace("private", ceiling))) visible.push(row);
       if (visible.length === limit) break;
     }
   }
-  return visible.map(row => ({
-    seq: row.seq, decision: row.decision, prior: row.prior, target: JSON.parse(row.ruling).target,
-    rationale: row.rationale, dispute: row.dispute, sent: row.sent,
-    ...(pending ? { due: row.delayed ?? row.updated, owner: row.owner } : {
-      instructions: "Sign a counter-notice identifying this decision and your evidence. You may request a temporary lift.",
-    }),
-  }));
+  return visible.map(row => {
+    const card = { seq: row.seq, decision: row.decision, prior: row.prior, target: JSON.parse(row.ruling).target,
+      rationale: row.rationale, dispute: row.dispute, sent: row.sent };
+    if (pending) return { ...card, due: row.delayed ?? row.updated, owner: row.owner };
+    // A notice may be delivered after another decision replaced it. Keep
+    // that notice visible without offering controls for a superseded ruling.
+    const latest = sql("SELECT id FROM takedown_decisions WHERE filing=? AND item=? ORDER BY seq DESC LIMIT 1",
+      row.filing, row.item)[0];
+    const status = row.dispute ? sql(`SELECT status,round,deadline,extended FROM namespace_disputes
+      WHERE case_id=? AND namespace=? AND ground='takedown'`, row.dispute, row.decision)[0] : null;
+    check(latest && (!row.dispute || status));
+    return { ...card, current: latest.id === row.decision, effect: row.effect ?? "suspended",
+      requested: !!row.requested, status, ...(review ?
+        { owner: row.owner, accuser: sql("SELECT actor FROM takedown_filings WHERE id=?", row.filing)[0].actor } : {
+          instructions: "Sign a counter-notice identifying this decision and your evidence. You may request a temporary lift.",
+        }) };
+  });
 }
 
 export function validateReview(event) {

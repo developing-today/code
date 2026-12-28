@@ -1,6 +1,8 @@
 // #32561, #32553. Mount only inside the authenticated top-level host.
 // Both surfaces use one inbox and the same server-authorized actions.
 // No cookies, private keys, inbox rows or contacts are cached locally.
+import { showCounters } from "./account-counter-review.mjs";
+
 const names = {
   activity: "New activity", comment: "New comment", content: "Content report", namespace: "Namespace report",
   user: "Account report", copyright: "Copyright report", "dmca-form": "Official DMCA claim",
@@ -70,7 +72,9 @@ export function mountAccountReview(root, { app, host, signal }) {
     const signed = await host.sign({ schema: "id.namespace.control/v1", actor, namespace, era, operation,
       at: Date.now(), nonce: crypto.randomUUID(), data }, signal);
     live();
-    const result = await call(op, signed);
+    const change = { "set-run-controls": "runtime", "set-login-access": "admission",
+      "curate-release": "curate", "set-profile-visibility": "profile" }[operation];
+    const result = await call(op, op === "administration" ? { owner: actor, op: change, signed } : signed);
     if (!result.id) throw Error("Missing decision");
     return result;
   }
@@ -107,7 +111,7 @@ export function mountAccountReview(root, { app, host, signal }) {
     for (;;) {
       const page = { limit: 16, after };
       const data = await call(op, id ? { id, page } : { ...page, pending: op === "notices" });
-      const rows = data.reports ?? data.decisions ?? data;
+      const rows = data.reports ?? data.decisions ?? data.reviews ?? data;
       for (const item of rows) if (accept(item)) return item;
       if (rows.length < 16) return null;
       const next = rows.at(-1).seq;
@@ -139,6 +143,17 @@ export function mountAccountReview(root, { app, host, signal }) {
     by.append(element("bdi", row.accuser));
     detail.append(heading, by, element("p", reason, "report-text"),
       element("p", "Evidence tier · " + row.review.tier));
+    const ladder = element("ol");
+    ladder.setAttribute("aria-label", "Evidence checklist");
+    for (const [key, text] of [["provenance", "Signature and provenance"],
+      ["first-publish", "First publication"], ["statement", "Signed statement alone"],
+      ["ownership", "Registry ownership for T3"]]) {
+      const current = row.review.tier === key;
+      const entry = element("li", text + (current ? " · Recorded" : ""));
+      if (current) entry.setAttribute("aria-current", "true");
+      ladder.append(entry);
+    }
+    detail.append(ladder);
     if (row.signed.event.data.evidence.length) {
       const references = element("details");
       references.append(element("summary", "Evidence references"));
@@ -272,7 +287,221 @@ export function mountAccountReview(root, { app, host, signal }) {
     if (before) list.append(button("Newest notifications", () => refresh()));
   }
 
-  bar.append(brand, element("h1", "Notifications"), button("Refresh", () => refresh()));
+  let releaseId, context, subjectId, runtimeId;
+  async function administration() {
+    list.replaceChildren();
+    detail.replaceChildren();
+    const send = data => call("administration", { owner: actor, ...data });
+    const { releases, policies, subjects = [], runs = [] } = await send({ op: "overview" });
+    const reason = () => {
+      const input = element("input");
+      input.maxLength = 512;
+      input.required = true;
+      input.autocomplete = "off";
+      return input;
+    };
+    list.append(element("h2", "Catalog controls"));
+    if (releases.length) {
+      const release = select(releases.map(row => [row.id, row.kind + " · " + row.name]));
+      if (releases.some(row => row.id === releaseId)) release.value = releaseId;
+      const editor = element("div");
+      function editRelease() {
+        const row = releases.find(row => row.id === release.value);
+        releaseId = row.id;
+        const action = select([["", "Choose a change"], ["featured", row.featured ? "Remove from Featured" : "Add to Featured"],
+          ["hidden", row.hidden ? "Show in catalog" : "Hide from catalog"]]);
+        const why = reason();
+        const state = [row.featured ? "Featured" : "Unfeatured", row.hidden ? "Hidden" : "Listed"];
+        editor.replaceChildren(element("p", state.join(" · ")),
+          element("p", row.namespace + " · " + row.id, "hash"));
+        if (row.suspended) editor.append(element("p", "Package suspended. Catalog edits cannot lift the suspension."));
+        editor.append(labelled("Catalog change", action), labelled("Catalog reason", why),
+          button("Sign catalog change", async () => {
+            const field = action.value;
+            if (!field || !why.value.trim()) return "Choose a change and give a reason.";
+            await commit("administration", "curate-release", { id: row.id, kind: row.kind, expected: row.expected,
+              field, value: !row[field], reason: why.value.trim() });
+            await administration();
+            return "Catalog change recorded.";
+          }, true));
+      }
+      release.addEventListener("change", editRelease);
+      list.append(labelled("Publisher release", release), editor);
+      editRelease();
+    } else list.append(element("p", "No releases available to manage."));
+    if (subjects.length) {
+      const choices = select(subjects.map(row => [row.id, (row.kind === "ip" ? "IP" : "User") + " · " + row.label]));
+      if (subjects.some(row => row.id === subjectId)) choices.value = subjectId;
+      const area = element("div");
+      function editAccess() {
+        const row = subjects.find(entry => entry.id === choices.value);
+        subjectId = row.id;
+        const state = row.blocked ? (row.until ? "Blocked until " + new Date(row.until).toLocaleString() :
+          "Blocked until restored") : "Sign-in permitted";
+        const why = reason();
+        area.replaceChildren(element("p", state), element("p", row.id, "hash"));
+        if (row.profile) {
+          const note = reason(), { hidden, prior } = row.profile;
+          area.append(element("p", hidden ? "Profile hidden from others" : "Profile visible to others"),
+            labelled("Profile visibility reason", note),
+            button(hidden ? "Sign profile restoration" : "Sign profile hide", async () => {
+              if (!note.value.trim()) return "Give a reason for changing profile visibility.";
+              await commit("administration", "set-profile-visibility", {
+                id: row.id, kind: "user", hidden: !hidden, prior, reason: note.value.trim(),
+              });
+              await administration();
+              return hidden ? "Profile restored." : "Profile hidden.";
+            }));
+        }
+        const duration = select([["", "Choose duration"], ["manual", "Until manually restored"],
+          ["minutes", "Set a timeout"]]);
+        const minutes = element("input");
+        minutes.type = "number";
+        minutes.min = "1";
+        minutes.step = "1";
+        const expires = labelled("Timeout in minutes", minutes);
+        expires.hidden = true;
+        const timed = !row.blocked && row.kind === "ip";
+        if (timed) {
+          duration.addEventListener("change", () => { expires.hidden = duration.value !== "minutes"; });
+          area.append(labelled("Block duration", duration), expires);
+        }
+        area.append(labelled("Access reason", why),
+          button(row.blocked ? "Sign restoration" : "Sign block", async () => {
+            if (!why.value.trim()) return "Give a reason for the sign-in change.";
+            if (timed && !duration.value) return "Choose how long to block this connection.";
+            let until = null;
+            if (timed && duration.value === "minutes") {
+              const count = minutes.valueAsNumber;
+              until = Date.now() + count * 60000;
+              if (count < 1 || !Number.isSafeInteger(count) || !Number.isSafeInteger(until) ||
+                !Number.isFinite(new Date(until).valueOf())) return "Enter a valid number of minutes.";
+            }
+            await commit("administration", "set-login-access", { id: row.id, kind: row.kind,
+              prior: row.prior, blocked: !row.blocked, until, reason: why.value.trim() });
+            await administration();
+            return row.blocked ? "Sign-in restored." : "Sign-in blocked.";
+          }, true));
+      }
+      choices.addEventListener("change", editAccess);
+      list.append(element("h2", "Sign-in access"), labelled("Sign-in subject", choices), area);
+      editAccess();
+    }
+    if (runs.length) {
+      const choices = select(runs.map(row => [row.id, row.kind + " · " + row.name]));
+      if (runs.some(row => row.id === runtimeId)) choices.value = runtimeId;
+      const area = element("div");
+      function editRun() {
+        const row = runs.find(entry => entry.id === choices.value);
+        runtimeId = row.id;
+        const state = select([["enabled", "Enabled"], ["disabled", "Disabled"]]);
+        state.value = row.disabled ? "disabled" : "enabled";
+        const why = reason(), controls = new Map();
+        area.replaceChildren(element("p", row.namespace + " · " + row.id, "hash"),
+          labelled("Connected execution", state));
+        for (const [name, title] of [["timeMs", "Timeout in milliseconds"], ["fuel", "Fuel units"],
+          ["pages", "Memory pages"], ["outputBytes", "Output bytes"], ["bandwidthBytes", "Transfer bytes"]]) {
+          const field = element("input");
+          field.type = "number";
+          field.min = ["timeMs", "pages"].includes(name) ? "1" : "0";
+          field.max = String(row.ceiling[name]);
+          field.step = "1";
+          field.required = true;
+          field.value = String(row.limits[name]);
+          area.append(labelled(title, field), element("small", "Maximum " + field.max));
+          controls.set(name, field);
+        }
+        area.append(labelled("Execution reason", why), button("Sign execution settings", async () => {
+          const limits = {};
+          for (const [name, field] of controls) {
+            if (!field.validity.valid) return "Check the execution limits against their maximums.";
+            limits[name] = field.valueAsNumber;
+          }
+          const disabled = state.value === "disabled";
+          if (disabled === row.disabled && Object.keys(limits).every(key => limits[key] === row.limits[key]))
+            return "Choose a change to save.";
+          if (!why.value.trim()) return "Give a reason for the execution change.";
+          await commit("administration", "set-run-controls", { id: row.id, kind: row.kind, expected: row.expected,
+            disabled, limits, reason: why.value.trim() });
+          await administration();
+          return "Execution settings recorded.";
+        }, true));
+      }
+      choices.addEventListener("change", editRun);
+      list.append(element("h2", "Execution limits"),
+        element("p", "Changes end current connected runs. They leave catalog visibility and local copies unchanged."),
+        labelled("Managed release", choices), area);
+      editRun();
+    }
+    if (!policies.length) return;
+    const contexts = select(policies.map(row => [row.context, row.context]));
+    if (policies.some(row => row.context === context)) contexts.value = context;
+    const editor = element("div");
+    function editPolicy() {
+      const row = policies.find(row => row.context === contexts.value);
+      context = row.context;
+      const modes = [["newest-within-branch", "Newest within branch"], ["float-to-newest", "Float to newest"]];
+      const ties = [["ascii", "ASCII order"], ["ranked", "Ranked"], ["recent", "Most recent"]];
+      const fields = [["stable", "Stable versions"], ["pre1", "Before 1.0"], ["nonSemVer", "Other versions"],
+        ["tie", "Break ties"]];
+      const controls = new Map(), why = reason();
+      const composition = row.settings?.strategies.join(", ") ?? "ladder";
+      editor.replaceChildren(element("p", row.previous ? "Current policy" : "No policy set"),
+        element("p", row.previous ?? "", "hash"), element("p", "Strategies · " + composition));
+      for (const [name, title] of fields) {
+        const choice = select([["", "Choose a rule"], ...(name === "tie" ? ties : modes)]);
+        if (row.settings) choice.value = row.settings[name];
+        controls.set(name, choice);
+        editor.append(labelled(title, choice));
+      }
+      editor.append(labelled("Policy reason", why), button("Sign float policy", async () => {
+        const settings = { ...row.settings };
+        for (const [name, input] of controls) {
+          if (!input.value) return "Choose a rule for each version group and tie.";
+          settings[name] = input.value;
+        }
+        if (!why.value.trim()) return "Give a reason for the policy.";
+        const signed = await host.signPolicy({ context: row.context, admin: row.admin,
+          previous: row.previous, settings, reason: why.value.trim() }, signal);
+        await send({ op: "policy", signed });
+        await administration();
+        return "Float policy recorded.";
+      }, true));
+    }
+    contexts.addEventListener("change", editPolicy);
+    detail.append(element("h2", "Version selection"), labelled("Resolution context", contexts), editor);
+    editPolicy();
+  }
+
+  const heading = element("h1", "Notifications");
+  const views = new Map([
+    ["inbox", "Notifications"], ["owner", "Owner notices"],
+    ...(host.administration === true ? [["operator", "Counter review"], ["admin", "Administration"]] : []),
+  ]);
+  const navigation = new Map();
+  let view = "inbox";
+  async function display(name) {
+    view = name;
+    heading.textContent = views.get(name);
+    for (const [key, control] of navigation) control.hidden = name === key;
+    const admin = name === "admin";
+    list.setAttribute("aria-label", admin ? "Catalog" : views.get(name));
+    detail.setAttribute("aria-label", admin ? "Version selection" : "Review");
+    if (followControls) followControls.hidden = name !== "inbox";
+    if (admin) await administration();
+    else if (name === "inbox") await refresh();
+    else await showCounters(name === "operator", {
+      list, detail, element, labelled, select, button, call, pages, commit,
+    });
+  }
+  bar.append(brand, heading, button("Refresh", () => display(view)));
+  for (const [key, name] of views) {
+    const control = button(key === "inbox" ? "Back to inbox" : name, () => display(key));
+    control.hidden = key === view;
+    navigation.set(key, control);
+    bar.append(control);
+  }
+  let followControls;
   if (host.topics?.length) {
     const topics = host.topics.map(({ kind, subject, label }) => ({ kind, subject, label }));
     const choices = select(topics.map(({ kind, label }, index) => [String(index), kind + " · " + label]));
@@ -284,6 +513,7 @@ export function mountAccountReview(root, { app, host, signal }) {
       await refresh();
       return enabled ? "Following." : "Stopped following.";
     }));
+    followControls = controls;
     bar.append(controls);
   }
   return run(() => refresh());

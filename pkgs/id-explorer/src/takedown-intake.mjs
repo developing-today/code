@@ -317,14 +317,15 @@ export class TakedownIntake {
     });
   }
 
-  async notices(request, { pending = false, after = 0, limit = 16 } = {}) {
+  async notices(request, { pending = false, review = false, after = 0, limit = 16 } = {}) {
     const session = await this.#authenticated(request);
-    check(typeof pending === "boolean" && Number.isSafeInteger(after) && after >= 0 &&
+    check(typeof pending === "boolean" && typeof review === "boolean" && !(pending && review) &&
+      Number.isSafeInteger(after) && after >= 0 &&
       Number.isInteger(limit) && limit > 0 && limit <= 64);
     const { sql, atomic } = this.#authority;
     return atomic(() => {
-      if (pending) this.#operator(session);
-      return notices(sql, this.#trust, this.#session(session), pending, after, limit);
+      if (pending || review) this.#operator(session);
+      return notices(sql, this.#trust, this.#session(session), pending, after, limit, review);
     });
   }
 

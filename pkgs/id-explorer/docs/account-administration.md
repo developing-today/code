@@ -1,0 +1,124 @@
+# Private ID administration
+
+The shared PM and ID Review panel offers **Administration** when the
+trusted host enables the entry point. Both surfaces use the authenticated
+account and the same catalog. Presentation never grants permissions.
+Operators can return to the shared inbox without changing identity.
+
+## Host bindings
+
+Use `AccountAdministration(accounts, catalog, trust)` in the same account
+Durable Object as the catalog and namespace authority. Pass the original
+same-origin POST and a bounded, parsed command to `handle`. The owner
+must match the direct active identity. The host supplies these bindings.
+
+- `authorize(actor, area)` explicitly grants `catalog` or `resolution`
+  independently. A PM service operator has neither permission by default.
+- `release(actor, id)` returns the trusted kind and classification of an
+  eligible publisher release. The manifest cannot make itself manageable.
+- `key(actor)`, `ceiling(actor)` and `policies` bind account keys, current
+  clearance and the allowed resolution contexts. Each context specifies
+  its own pinned administrator key and classification.
+- The web host supplies `administration`, `signPolicy` and an authenticated
+  `administration` command adapter, alongside the existing review signer.
+  Abort the view on account, role or surface changes.
+
+Featured and hide/show edits use `Catalog.write` and commit a signed audit
+record in the same transaction. Each change commits to a particular
+release, visibility, publication revision and preceding edit. A package
+suspension remains independent of manual visibility. A stale screen must
+refresh before editing. The panel excludes bundled releases.
+
+The version editor signs explicit stable, pre-1.0, other-version and tie
+rules. It preserves the other strategy settings and uses the verified
+`OverridePolicies` head for that context. The initial strategy is the
+signed-record ladder. The resolver continues to enforce all privilege
+and eligibility checks.
+
+## Verification
+
+Run `node --experimental-transform-types --test test/account-administration.test.mjs`
+and the Chromium command in [account-notifications.md](account-notifications.md).
+The fixture uses synthetic device identities, its own SQLite catalog and
+two private browser surfaces. It exercises real catalog projections and
+namespace resolution before and after a signed policy change.
+
+No public routes, live roles, PM infrastructure controls, payment approvals,
+external messages or production services are enabled here.
+
+## Private sign-in decisions
+
+Network access and user sign-in are separate permissions. A trusted
+host supplies the permitted subjects from `loginSubjects(actor)`. Each
+row contains a display label, a kind of `ip` or `user` and a stable ID.
+A network ID is an opaque reference to a verified address, never an
+address copied from an input or a forwarded header. A user ID identifies
+a current account. The administrator cannot block their own ID.
+
+Only a directly signed-in administrator with private clearance and
+`network` or `accounts` authority can see or change the corresponding
+subjects. The panel requires a reason. IP blocks can expire or remain
+until explicitly lifted. A user sign-in block requires an explicit
+restoration. Both start off. Each signed decision names its predecessor.
+
+The private host binds a source to a trusted connection and passes
+`actor => administration.loginAllowed(source, actor)` as the fourth
+argument to `PublisherAccounts.handle`. The source is checked at entry,
+and source and verified account are checked again immediately before
+granting a session. A missing or malformed source fails closed in this host.
+The fixture uses two synthetic sources and the real ID sign-in flow.
+No public caller opts in. This gate covers new sign-ins only. It leaves
+existing sessions, account visibility and appeals unchanged.
+
+## Connected execution
+
+The private account host may supply a `runBudget(releaseId)` ceiling and
+a separate `runtime` permission. Use the same long-lived administration
+instance for edits and for `executionPolicy` on trusted `connectedRelease`
+hosts. Bind the meter to the effective budget source returned by
+`administration.executionPolicy.bind(app, hostBudget).budget`. The host
+remains responsible for its admission key, grant checks and revocation
+signal. Publisher metadata cannot choose those controls.
+
+A runtime operator can disable connected execution independently of
+catalog visibility, or narrow timeout, fuel, memory pages, output and
+transfer quotas. The editor shows the administrator ceiling for each.
+The connected host can always impose a tighter limit. Each signed edit
+is scoped to a specific publisher release and requires the reviewed
+publication revision and policy head. The policy stays with the app
+across updates. A replaced build requires a fresh review before editing.
+
+A committed change invalidates existing connected leases. Re-enabling
+a release requires a new connection and the ordinary admission checks.
+The policy leaves local copies and replays alone. The integration in
+`test/connected-release.test.mjs` uses real worker execution and the run
+meter to check completion, fuel refusal, timeout and revocation.
+
+## Owner notices and counter review
+
+The owner inbox lists delivered decisions with target, scope, rationale,
+current effect and dispute status. A later decision keeps the earlier
+notice visible as history. Owners can sign a counter, submit evidence,
+request a temporary lift or file a single appeal with new evidence.
+
+The separate operator queue requires a current operator and case
+clearance. It includes the reporter, affected owner and authorized
+review history. The initial review shows all four evidence tiers and
+the assessed tier. An operator can screen the counter, extend the
+evidence period, rule on a lift, then record the outcome when eligible.
+
+Both surfaces submit signed actions against the current predecessor.
+The existing dispute engine checks evidence, permissions and deadlines.
+Filing, screening and requesting a lift leave the suspension in force.
+Only an approved lift or a subsequent ruling changes that effect.
+No notice leaves the account catalog.
+
+## Profile visibility
+
+A private account operator can hide or restore a user profile with a
+separate signed reason. The host passes `id => administration.profileVisible(id)`
+to the private `peopleResponse` adapter. A hidden profile projects as
+an unset profile for other viewers and its profile activity is withheld.
+The owner keeps their editor, and a viewer keeps their own nickname.
+Sign-in decisions, original profile fields and graph history are unchanged.
+This opt-in applies to profile lookup and profile activity only.

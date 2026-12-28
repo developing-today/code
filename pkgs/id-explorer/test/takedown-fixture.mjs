@@ -32,6 +32,8 @@ export async function fixture(t) {
   const { outputFiles } = await build({
     stdin: { resolveDir: fileURLToPath(new URL("../", import.meta.url)), contents: `
       import { PublisherAccounts } from "./src/identity.mjs";
+      import { peopleResponse } from "./src/people.mjs";
+      import { AdministrationFixture } from "./test/account-administration-host.mjs";
       import { TakedownIntake } from "./src/takedown-intake.mjs";
       import { formPaths, submitTakedownForm, takedownForm } from "./src/takedown-form.mjs";
       import { TakedownPolicy } from "./src/takedown-policy.mjs";
@@ -44,6 +46,7 @@ export async function fixture(t) {
       export class CatalogFixture {
         constructor(state) {
           this.accounts = new PublisherAccounts(state.storage);
+          this.storage = state.storage;
           this.intake = new TakedownIntake(this.accounts, {
             // Only this fixture issues device-key accounts exclusively.
             key: id => id.slice(2),
@@ -97,6 +100,18 @@ export async function fixture(t) {
         async fetch(request) {
           const path = new URL(request.url).pathname;
           if (path === "/try/store/auth") return this.accounts.handle(request);
+          if (path === "/fixture/people") {
+            this.administration ??= new AdministrationFixture(this.storage, this.accounts, "${operator}");
+            return peopleResponse(request, this.storage, this.accounts, () => true, null, null,
+              id => this.administration.admin.profileVisible(id));
+          }
+          // Test-only paths represent two distinct trusted network sources.
+          // No address or client-provided header participates in a real gate.
+          if (path.startsWith("/fixture/sign-in/")) {
+            this.administration ??= new AdministrationFixture(this.storage, this.accounts, "${operator}");
+            const source = path.endsWith("/one") ? proof(201) : path.endsWith("/two") ? proof(202) : null;
+            return this.accounts.handle(request, null, "", actor => this.administration.admin.loginAllowed(source, actor));
+          }
           if (Object.values(formPaths).includes(path)) {
             const headers = { "cache-control": "no-store", "referrer-policy": "no-referrer" };
             if (request.method === "GET")
@@ -111,6 +126,10 @@ export async function fixture(t) {
           const session = await this.accounts.sessionInfo(request);
           const { op, value, interrupt } = await request.json();
           const authority = this.accounts.namespaces;
+          if (op === "administration" || op.startsWith("admin:")) {
+            this.administration ??= new AdministrationFixture(this.storage, this.accounts, "${operator}");
+            return Response.json(await this.administration.handle(request, session, op, value, interrupt));
+          }
           if (op === "id") {
             const primary = await authority.primary(session.id);
             return Response.json({ id: primary.genesis.id, era: primary.proof.id, home: primary.claim.event.home });
@@ -268,6 +287,45 @@ export async function fixture(t) {
     const user = await signIn(runtime, keys);
     return { ...user, keys, ...await send(user, "id") };
   }
+  // Exercise the real ID device challenge and session path. Only the
+  // status and presence of a session are returned to the assertion.
+  async function signInFrom(source, user, beforeFinish) {
+    const denied = new Error("Sign-in denied");
+    let result, first = true;
+    try {
+      await signIn({ dispatchFetch: async (_url, options) => {
+        if (!first && beforeFinish) await beforeFinish();
+        first = false;
+        const response = await runtime.dispatchFetch(origin + "/fixture/sign-in/" + source, options);
+        result = { status: response.status, issued: response.headers.has("set-cookie") };
+        if (!response.ok) throw denied;
+        return response;
+      } }, user.keys);
+    } catch (error) { if (error !== denied) throw error; }
+    return result;
+  }
+  async function pairFrom(source, user, beforeFinish) {
+    const post = (command, cookie = "") => runtime.dispatchFetch(origin + "/fixture/sign-in/" + source, {
+      method: "POST", headers: { origin, cookie, "content-type": "application/json" },
+      body: JSON.stringify(command),
+    });
+    const start = await post({ op: "android-start" });
+    assert.equal(start.status, 200);
+    const { ticket, code, verifier } = await start.json();
+    const approval = await post({ op: "android-approve", ticket, owner: user.actor, response: { code } }, user.cookie);
+    assert.equal(approval.status, 200);
+    if (beforeFinish) await beforeFinish();
+    const response = await post({ op: "android-finish", response: { verifier } });
+    return { status: response.status, issued: response.headers.has("set-cookie") };
+  }
+  async function people(user, command) {
+    const response = await runtime.dispatchFetch(origin + "/fixture/people", {
+      method: "POST", headers: { cookie: user?.cookie ?? "", origin, "content-type": "application/json" },
+      body: JSON.stringify(command),
+    });
+    assert.equal(response.status, 200);
+    return response.json();
+  }
   await restart();
-  return { send, restart, login, form, operator: await login(admin), a: await login(await pair()), b: await login(await pair()) };
+  return { send, restart, login, signInFrom, pairFrom, people, form, operator: await login(admin), a: await login(await pair()), b: await login(await pair()) };
 }

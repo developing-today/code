@@ -7,6 +7,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { chromium } from "playwright-core";
+import { signOverridePolicy } from "../src/namespace-override-policy.mjs";
 import { signControl } from "../src/namespace-control-signatures.mjs";
 import { fixture, note, object, proof, submit } from "./takedown-fixture.mjs";
 
@@ -21,6 +22,8 @@ const app = `
     principal: () => config.principal,
     topics: config.topics,
     sign: event => window.signEvent(event),
+    administration: config.administration,
+    signPolicy: event => window.signPolicy(event),
     submit: (path, packet) => window.sendForm(path, packet),
     resolveClaim: (actor, claim) => window.resolveClaim(actor, claim),
     call: async (op, data) => {
@@ -46,7 +49,7 @@ const assertFits = async page => assert.equal(await page.evaluate(() =>
   [...document.querySelectorAll("button")].every(button => !button.offsetHeight || button.offsetHeight >= 44)), true);
 
 test("Chromium and workerd: private filing, shared review, follows and revocation", { timeout: 90000 }, async t => {
-  const { a, b, operator, send, form, login } = await fixture(t);
+  const { a, b, operator, send, form, login, signInFrom, people } = await fixture(t);
   const { outputFiles } = await build({
     stdin: { resolveDir: fileURLToPath(new URL("../", import.meta.url)), contents: app },
     bundle: true, write: false, format: "esm", platform: "browser",
@@ -62,7 +65,7 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     { kind: "chatroom", subject: proof(21), label: "Music room" },
   ];
   const reviewOps = new Set(["notifications", "pending", "reports", "history", "notices",
-    "contact", "moderate", "decide", "review"]);
+    "contact", "moderate", "decide", "review", "reviews", "administration"]);
   const example = "Example Creator", address = "One Example Street";
   const statement = "My original work <img src=x>";
   async function surface(user, app, path, mobile = false, beforeRead = async () => {}) {
@@ -71,7 +74,9 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     page.setDefaultTimeout(8000);
     page.on("pageerror", error => errors.push(error.message));
     const principal = { actor: user.actor, era: user.era, namespace: user.id };
-    await page.exposeFunction("hostConfig", () => ({ principal, topics: user === a ? topics : [] }));
+    await page.exposeFunction("hostConfig", () => ({ principal, topics: user === a ? topics : [],
+      administration: user === operator }));
+    await page.exposeFunction("signPolicy", event => signOverridePolicy(user.keys.privateKey, event));
     await page.exposeFunction("signEvent", event => {
       assert.equal(event.actor, user.actor);
       signatures.push(event.operation);
@@ -280,6 +285,8 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     await button(exact(pm), "Review report").click();
     await ready(pm);
     assert.equal(await pm.locator(".byline bdi").innerText(), a.actor);
+    assert.equal(await pm.getByRole("list", { name: "Evidence checklist" }).getByRole("listitem").count(), 4);
+    assert.equal(await pm.locator('li[aria-current="true"]').innerText(), "First publication · Recorded");
     assert.equal(await pm.locator(".report-text").innerText(), statement);
     assert.equal(await pm.locator("img").count(), 0);
     assert.equal(await pm.locator(".review-detail > form .hash").innerText(), proof(5));
@@ -367,6 +374,212 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     await admin.waitForFunction(() => window.contactReturned && !document.querySelector(".account-review"));
     assert.equal(await admin.locator("main").innerText(), "");
     await admin.close();
+  });
+  await t.test("PM and ID sign shared catalog edits and switch the active float policy", async () => {
+    const release = await send(a, "admin:publish", { kind: "app", name: "Atlas" });
+    await send(a, "admin:publish", { kind: "cabinet", name: "Cove", version: 2 });
+    const pm = await surface(operator, "pm", "/account");
+    const id = await surface(operator, "id", "/account", true);
+    const reader = await surface(a, "id", "/account");
+    const select = (scope, name) => scope.getByRole("combobox", { name, exact: true });
+    assert.equal(await button(reader, "Administration").count(), 0);
+    await button(pm, "Administration").click();
+    await button(id, "Administration").tap();
+    for (const page of [pm, id]) {
+      await ready(page);
+      assert.equal(await select(page, "Publisher release").inputValue(), release.id);
+      await assertFits(page);
+    }
+    await select(pm, "Catalog change").selectOption("featured");
+    await button(pm, "Sign catalog change").click();
+    await status(pm, "give a reason");
+    await pm.getByLabel("Catalog reason").fill("Reviewed release");
+    await button(pm, "Sign catalog change").click();
+    await status(pm, "Catalog change recorded");
+    assert.equal((await send(a, "admin:read")).find(item => item.id === release.id).featured, true);
+
+    await select(id, "Catalog change").selectOption("hidden");
+    await id.getByLabel("Catalog reason").fill("Outdated view");
+    await button(id, "Sign catalog change").tap();
+    await status(id, "Could not confirm");
+    await button(id, "Refresh").tap();
+    await ready(id);
+    await id.getByText("Featured · Listed", { exact: true }).waitFor();
+    await select(id, "Catalog change").selectOption("hidden");
+    await id.getByLabel("Catalog reason").fill("Pause this release");
+    await button(id, "Sign catalog change").tap();
+    await status(id, "Catalog change recorded");
+    assert.equal((await send(a, "admin:read")).some(row => row.id === release.id), false);
+    await button(pm, "Refresh").click();
+    await pm.getByText("Featured · Hidden", { exact: true }).waitFor();
+
+    await button(pm, "Sign float policy").click();
+    await status(pm, "Choose a rule");
+    for (const [name, value] of [["Stable versions", "newest-within-branch"], ["Before 1.0", "newest-within-branch"],
+      ["Other versions", "float-to-newest"], ["Break ties", "ascii"]])
+      await select(pm, name).selectOption(value);
+    await pm.getByLabel("Policy reason").fill("Use the release branch");
+    await button(pm, "Sign float policy").click();
+    await status(pm, "Float policy recorded");
+    assert.equal((await send(a, "admin:resolve")).binding, proof(31));
+    await button(id, "Refresh").tap();
+    await ready(id);
+    assert.equal(await select(id, "Before 1.0").inputValue(), "newest-within-branch");
+    await select(id, "Before 1.0").selectOption("float-to-newest");
+    await id.getByLabel("Policy reason").fill("Follow latest release");
+    await button(id, "Sign float policy").tap();
+    await status(id, "Float policy recorded");
+    assert.equal((await send(a, "admin:resolve")).binding, proof(30));
+    await assertFits(id);
+    await send(operator, "admin:access", { role: "catalog" });
+    await button(id, "Refresh").tap();
+    await ready(id);
+    assert.equal(await button(id, "Sign float policy").count(), 0);
+    await button(id, "Back to inbox").tap();
+    await id.getByRole("heading", { name: "Inbox" }).waitFor();
+    await Promise.all([pm.close(), id.close(), reader.close()]);
+  });
+  await t.test("private IP timeouts and user sign-in blocks share PM and ID state", async () => {
+    await send(operator, "admin:access", {});
+    await send(a, "admin:person");
+    const pm = await surface(operator, "pm", "/account");
+    const id = await surface(operator, "id", "/account", true);
+    await button(pm, "Administration").click();
+    await pm.getByLabel("Access reason").fill("Reviewed connection");
+    await button(pm, "Sign block").click();
+    await status(pm, "Choose how long");
+    await pm.getByRole("combobox", { name: "Block duration", exact: true }).selectOption("minutes");
+    await pm.getByLabel("Timeout in minutes").fill("15");
+    await button(pm, "Sign block").click();
+    await status(pm, "Sign-in blocked.");
+    assert.equal((await signInFrom("one", a)).status, 403);
+    assert.equal((await signInFrom("two", a)).status, 200);
+
+    await button(id, "Administration").tap();
+    await id.getByText(/Blocked until /).waitFor();
+    await id.getByLabel("Access reason").fill("Connection cleared");
+    await button(id, "Sign restoration").tap();
+    await status(id, "Sign-in restored.");
+    assert.equal((await signInFrom("one", a)).status, 200);
+    await id.getByRole("combobox", { name: "Sign-in subject", exact: true }).selectOption(a.actor);
+    assert.equal(await id.getByLabel("Block duration").count(), 0);
+    await people(a, { op: "profile", owner: a.actor, alias: "Moss", hue: 30 });
+    const profile = async () => (await people(b, { op: "lookup", ids: [a.actor] })).people[0];
+    assert.equal((await profile()).alias, "Moss");
+    await id.getByLabel("Profile visibility reason").fill("Review submitted");
+    await button(id, "Sign profile hide").tap();
+    await status(id, "Profile hidden.");
+    assert.equal((await profile()).alias, "");
+    assert.equal((await signInFrom("two", a)).status, 200);
+    await id.getByLabel("Access reason").fill("Account review");
+    await button(id, "Sign block").tap();
+    await status(id, "Sign-in blocked.");
+    assert.equal((await signInFrom("two", a)).status, 403);
+    await assertFits(id);
+    await button(pm, "Refresh").click();
+    await ready(pm);
+    await pm.getByRole("combobox", { name: "Sign-in subject", exact: true }).selectOption(a.actor);
+    await pm.getByLabel("Profile visibility reason").fill("Review complete");
+    await button(pm, "Sign profile restoration").click();
+    await status(pm, "Profile restored.");
+    assert.equal((await profile()).alias, "Moss");
+    assert.equal((await signInFrom("two", a)).status, 403);
+    await pm.getByLabel("Access reason").fill("Review complete");
+    await button(pm, "Sign restoration").click();
+    await status(pm, "Sign-in restored.");
+    assert.equal((await signInFrom("two", a)).status, 200);
+    await Promise.all([pm.close(), id.close()]);
+  });
+  await t.test("private execution edits stay on the selected app and respect the host ceiling", async () => {
+    await send(operator, "admin:access", { role: "runtime" });
+    const pm = await surface(operator, "pm", "/account");
+    const id = await surface(operator, "id", "/account", true);
+    await button(pm, "Administration").click();
+    await ready(pm);
+    assert.equal(await button(pm, "Sign catalog change").count(), 0);
+    const target = pm.getByRole("combobox", { name: "Managed release", exact: true });
+    await target.selectOption({ label: "cabinet · Cove" });
+    const cabinet = await target.inputValue();
+    await pm.getByLabel("Timeout in milliseconds").fill("999999");
+    await button(pm, "Sign execution settings").click();
+    await status(pm, "Check the execution limits");
+    await pm.getByLabel("Timeout in milliseconds").fill("2400");
+    await pm.getByLabel("Fuel units").fill("12345");
+    await pm.getByRole("combobox", { name: "Connected execution", exact: true }).selectOption("disabled");
+    await pm.getByLabel("Execution reason").fill("Review on hold");
+    await button(pm, "Sign execution settings").click();
+    await status(pm, "Execution settings recorded");
+    assert.equal((await send(a, "admin:run", { id: cabinet })).enabled, false);
+    await button(id, "Administration").tap();
+    await ready(id);
+    assert.equal(await id.getByLabel("Timeout in milliseconds").inputValue(), "5000");
+    await id.getByRole("combobox", { name: "Managed release", exact: true }).selectOption(cabinet);
+    assert.equal(await id.getByLabel("Timeout in milliseconds").inputValue(), "2400");
+    assert.equal(await id.getByLabel("Fuel units").inputValue(), "12345");
+    await id.getByRole("combobox", { name: "Connected execution", exact: true }).selectOption("enabled");
+    await id.getByLabel("Execution reason").fill("Ready with reviewed limits");
+    await button(id, "Sign execution settings").tap();
+    await status(id, "Execution settings recorded");
+    const current = await send(a, "admin:run", { id: cabinet });
+    assert.equal(current.enabled, true);
+    assert.equal(current.budget.fuel, 12345);
+    await assertFits(id);
+    await Promise.all([pm.close(), id.close()]);
+  });
+  await t.test("owner counters keep the suspension until a separate signed lift decision", async () => {
+    const pm = await surface(operator, "pm", "/account");
+    const owner = await surface(b, "id", "/account", true);
+    const select = (scope, name) => scope.getByRole("combobox", { name, exact: true });
+    const inspect = () => send(operator, "inspect", { target: proof(5) });
+    await button(owner, "Owner notices").tap();
+    await ready(owner);
+    assert.equal(await button(owner, "Counter review").count(), 0);
+    await button(card(owner, "Earlier ruling"), "View notice").tap();
+    await owner.getByText("A later decision replaced this ruling.").waitFor();
+    assert.equal(await button(owner, "Sign counter-notice").count(), 0);
+    await button(card(owner, "suspended"), "View notice").tap();
+    await owner.getByLabel("Counter evidence ID").fill(proof(12));
+    await button(owner, "Sign counter-notice").tap();
+    await status(owner, "Counter filed");
+    assert.equal((await inspect()).withheld, true);
+    await button(pm, "Counter review").click();
+    await button(pm, "Review counter").click();
+    await ready(pm);
+    assert.ok((await pm.locator(".review-detail").innerText()).includes(a.actor));
+    assert.ok((await pm.locator(".review-detail").innerText()).includes(proof(12)));
+    await select(pm, "Counter screening").selectOption("accept");
+    await pm.getByLabel("Public screening rationale").fill("reviewed");
+    await button(pm, "Sign screening").click();
+    await status(pm, "Screening recorded.");
+    assert.equal((await inspect()).withheld, true);
+    await button(owner, "Refresh").tap();
+    await button(owner, "View notice").last().tap();
+    await owner.getByLabel("Supporting evidence ID").fill(proof(13));
+    await button(owner, "Sign evidence").tap();
+    await status(owner, "Evidence recorded.");
+    await owner.getByLabel("Lift reason").fill("Review the new material");
+    await button(owner, "Request temporary lift").tap();
+    await status(owner, "Lift requested.");
+    assert.equal((await inspect()).withheld, true);
+    await assertFits(owner);
+    await button(pm, "Refresh").click();
+    await button(pm, "Review counter").click();
+    await select(pm, "Temporary lift").selectOption("approve");
+    await pm.getByLabel("Private lift reason").fill("Operator note");
+    await button(pm, "Sign lift decision").click();
+    await status(pm, "Lift decision recorded.");
+    assert.equal((await inspect()).withheld, false);
+    await button(owner, "Refresh").tap();
+    await button(owner, "View notice").last().tap();
+    await owner.getByText("Current state · annotated").waitFor();
+    const visible = await owner.locator("main").innerText();
+    for (const hidden of [a.actor, "Operator note", statement, address, example])
+      assert.equal(visible.includes(hidden), false);
+    await send(operator, "demote", true);
+    await button(pm, "Refresh").click();
+    await status(pm, "Could not confirm");
+    assert.equal(await pm.getByRole("article").count(), 0);
+    await Promise.all([pm.close(), owner.close()]);
   });
   assert.deepEqual(errors, []);
 });
