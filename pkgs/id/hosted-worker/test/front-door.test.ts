@@ -1602,6 +1602,64 @@ const graphContext = {
 const pairId = "d".repeat(64);
 const graphHeaders = { upgrade: "websocket", "x-id-graph-pair": pairId };
 
+test("graph capabilities agree with both upgrade gates without disclosing settings or probing services", async () => {
+  const { env, calls } = makeEnv();
+  let forwarded = 0;
+  const service = {
+    async fetch() {
+      forwarded++;
+      return new Response("private service refusal", { status: 409 });
+    },
+  };
+  const world = {
+    WORLD_SESSION_SERVICE: service,
+    WORLD_CALLER_CONTEXT_SECRET,
+    WORLD_CALLER_CONTEXT_ISSUER,
+    WORLD_CALLER_CONTEXT_AUDIENCE,
+  };
+  const configured = { ...graphContext, GRAPH_SESSION_SERVICE: service };
+  const scenarios = [
+    [{}, "unconfigured", "unconfigured"],
+    [graphContext, "unconfigured", "available"],
+    [{ GRAPH_SESSION_SERVICE: service }, "available", "unconfigured"],
+    [{ ...configured, GRAPH_SESSION_SERVICE: { fetch: 42 } }, "misconfigured", "available"],
+    [{ ...configured, GRAPH_CALLER_CONTEXT_SECRET: undefined }, "available", "misconfigured"],
+    [{ ...configured, GRAPH_CALLER_CONTEXT_SECRET: "é".repeat(15) + "a" }, "available", "misconfigured"],
+    [{ ...configured, GRAPH_CALLER_CONTEXT_ISSUER: 42 }, "available", "misconfigured"],
+    [{ ...configured, GRAPH_CALLER_CONTEXT_AUDIENCE: "   " }, "available", "misconfigured"],
+    [{ ...configured, GRAPH_CALLER_CONTEXT_SECRET: "é".repeat(16) }, "available", "available"],
+    [configured, "available", "available"],
+  ] as const;
+  for (const [settings, binding, context] of scenarios) {
+    const target = { ...env, ...world, ...settings } as never;
+    const before = forwarded;
+    const response = await worker.fetch(new Request("https://hosted.example/v1/capabilities"), target);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("cache-control"), "no-store");
+    const raw = await response.text();
+    for (const marker of [...Object.values(graphContext), "é", CALLER_TOKEN, A, WORLD_CALLER_CONTEXT_SECRET]) {
+      assert.ok(!raw.includes(marker));
+    }
+    const report = JSON.parse(raw);
+    assert.equal(report.auth.front_door_callers.status, "available");
+    assert.equal(report.auth.world_caller_context.status, "available");
+    assert.equal(report.bindings.world_session_service.status, "available");
+    assert.equal(report.bindings.graph_session_service.status, binding);
+    assert.equal(report.bindings.graph_session_service.fail_closed, binding !== "available");
+    assert.equal(report.auth.graph_caller_context.status, context);
+    assert.equal(report.auth.graph_caller_context.fail_closed, context !== "available");
+    assert.equal(forwarded, before);
+    const ready = binding === "available" && context === "available";
+    for (const channel of ["data", "control"]) {
+      const upgrade = await worker.fetch(front("/ws/graph/" + channel, { headers: graphHeaders }), target);
+      assert.equal(upgrade.status, ready ? 409 : 503);
+      assert.equal((await upgrade.json()).error, ready ? "graph_session_stale" : "graph_session_unavailable");
+    }
+    assert.equal(forwarded, before + (ready ? 2 : 0));
+  }
+  assert.equal(calls.stub, 0);
+});
+
 test("both graph upgrades carry a fresh scoped principal and only the admitted headers", async () => {
   const forwarded: Request[] = [];
   const base = makeEnv();
