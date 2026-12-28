@@ -60,7 +60,7 @@ proptest! {
             prop_assert!(false, "serde_json::from_slice failed");
             return Ok(());
         };
-        prop_assert_eq!(decoded, env);
+        prop_assert_eq!(&decoded, &env);
         prop_assert!(decoded.verify().is_ok());
         let Ok(id2) = decoded.message_id() else {
             prop_assert!(false, "decoded message_id failed");
@@ -266,7 +266,8 @@ proptest! {
                 ChainedContent::Inline { bytes: Vec::new() },
                 1,
             )
-            .is_err()
+            .is_err(),
+            "invalid chained envelope must be rejected"
         );
         prop_assert!(
             ChainedEnvelope::signed(
@@ -278,7 +279,8 @@ proptest! {
                 ChainedContent::Inline { bytes: Vec::new() },
                 1,
             )
-            .is_err()
+            .is_err(),
+            "invalid chained envelope must be rejected"
         );
 
         // Duplicate predecessor rejected.
@@ -292,7 +294,8 @@ proptest! {
                 ChainedContent::Inline { bytes: Vec::new() },
                 1,
             )
-            .is_err()
+            .is_err(),
+            "invalid chained envelope must be rejected"
         );
 
         // Oversized inline content rejected.
@@ -308,7 +311,8 @@ proptest! {
                 },
                 1,
             )
-            .is_err()
+            .is_err(),
+            "invalid chained envelope must be rejected"
         );
 
         // Malformed message_id rejected by HopRecord::signed.
