@@ -458,8 +458,10 @@ game_decode_into = |model, text, is_new| {
         on = on_raw and lives > 0 and answered < rounds and !won
         over = !on and ((over_raw and (won or lives == 0)) or (on_raw and lives == 0))
         round = if on or (!over and !won and lives > 0) { answered + 1 } else { answered }
-        hint_used = on and field(10) == "1"
         hints0 = game_clamp(if is_new { game_parse(field(13)) } else if field(10) == "1" { 1 } else { 0 }, 3)
+        # Only advancing a round clears a hint. Quit and the final
+        # answer keep it, with at least one hint spent.
+        hint_used = field(10) == "1" and (on or hints0 > 0)
         hints = if hint_used and hints0 == 0 { 1 } else { hints0 }
         debt = game_clamp(if is_new { game_parse(field(14)) } else { 0 }, 30 * hints)
         bank0 = game_clamp(if is_new { game_parse(field(12)) } else { game_parse(field(5)) }, game_cumulative_max(campaign - 1))
@@ -474,7 +476,9 @@ game_decode_into = |model, text, is_new| {
         score = game_clamp(game_parse(field(5)), bank0 + max_gain)
         bank = if bank0 > score + 30 * hints { score + 30 * hints } else { bank0 }
         streak = game_clamp(game_parse(field(6)), correct)
-        best0 = game_clamp(game_parse(field(7)), if campaign <= 1 { correct } else { 8 })
+        # A game2 restart resets correct answers but retains the best
+        # streak. No earlier campaign or attempt had more rounds.
+        best0 = game_clamp(game_parse(field(7)), if !is_new and campaign == 1 { correct } else { rounds })
         best = if best0 < streak { streak } else { best0 }
         {
             ..model,
@@ -1013,6 +1017,50 @@ expect {
     answered = update(game_start(init(8), 3, 0, 0), 1, "2")
     Str.contains(answered.game_feedback, "; split the load.") and
         restore(snapshot(answered)) == answered
+}
+
+## The first campaign can restart with a better streak than this attempt.
+expect {
+    first = update(update(init(1766560007919), 1, "play"), 1, "1")
+    again = update(first, 1, "restart")
+    blocked = update(update(again, 1, "d"), 1, "undo")
+    again.game_best == 1 and again.game_correct == 0 and
+        restore(snapshot(again)) == again and
+        !blocked.ok and blocked.game_best == 1 and blocked.game_streak == 0 and
+        restore(snapshot(blocked)) == blocked
+}
+
+## Hints and debt survive quitting, a refused restart and a resumed attempt.
+expect {
+    first = update(update(init(1766560007919), 1, "play"), 1, "1")
+    h1 = update(update(first, 1, "restart"), 1, "hint")
+    h2 = update(update(h1, 1, "restart"), 1, "hint")
+    closed = update(update(h2, 1, "quit"), 1, "restart")
+    resumed = update(restore(snapshot(closed)), 1, "play")
+    !closed.ok and closed.game_hint_used and closed.game_best == 1 and
+        closed.game_hints == 2 and closed.game_debt == 60 and
+        restore(snapshot(closed)) == closed and
+        !resumed.game_hint_used and resumed.game_hints == 2 and
+        update(resumed, 1, "1").game_score == 40
+}
+
+## Finishing on a hinted question retains the flag even after quit.
+expect {
+    start = update(init(0), 1, "play")
+    last = List.fold(["2", "3", "1", "3", "2", "hint"], start, |m, cmd| update(m, 1, cmd))
+    won = update(last, 1, "1")
+    lost = List.fold(["1", "1", "hint", "2"], start, |m, cmd| update(m, 1, cmd))
+    won.game_won and won.game_score == 870 and won.game_hint_used and
+        lost.game_over and lost.game_lives == 0 and lost.game_debt == 30 and lost.game_hint_used and
+        List.all([won, lost, update(won, 1, "quit"), update(lost, 1, "quit")], |m| restore(snapshot(m)) == m)
+}
+
+## Historical best is bounded by the actual campaign. Inactive hints need a spend.
+expect {
+    capped = restore("game2;;calc;1;0|0|0|1|1|0|9|99|3|0|1|0|0|0|90|closed;-;closed")
+    legacy = restore("game1;;calc;1;1|0|0|1|2|100|1|99|3|1|0|ok;-;ok")
+    capped.game_best == 6 and capped.game_streak == 0 and !capped.game_hint_used and
+        capped.game_debt == 0 and legacy.game_best == 1
 }
 
 ## Quiz oracle: legacy snapshots restore with the game off.
