@@ -40,7 +40,7 @@ test("the bound door receives only the scoped server request and needs no extern
     assert.equal(receiver, service);
     assert.equal(url, "https://pm-search-door.internal/search");
     assert.equal(init.method, "POST");
-    assert.equal(init.redirect, "error");
+    assert.equal(init.redirect, "manual");
     assert.ok(init.signal instanceof AbortSignal);
     assert.deepEqual(init.headers, {
       authorization: "Bearer fixture-only",
@@ -83,6 +83,7 @@ test("the binding cannot bypass authentication, scoped credentials or the upstre
   for (const [fetch, status] of [
     [async () => { throw new Error("provider unavailable"); }, 503],
     [async () => new Response(null, { status: 401 }), 503],
+    [async () => Response.redirect("https://elsewhere.invalid/", 307), 503],
     [async () => reply("u-" + "b".repeat(64)), 502],
   ]) {
     const binding = { fetch: async () => { boundCalls++; return fetch(); } };
@@ -90,6 +91,6 @@ test("the binding cannot bypass authentication, scoped credentials or the upstre
     assert.equal(refused.status, status);
     assert.deepEqual((await refused.json()).results, []);
   }
-  assert.equal(boundCalls, 3);
+  assert.equal(boundCalls, 4);
   assert.equal(externalCalls, 0);
 });

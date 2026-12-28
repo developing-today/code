@@ -2118,7 +2118,9 @@ export async function atlasSearchResponse(request, env, actor, options = {}) {
   try {
     const upstream = await requestDoor({
       method: "POST",
-      redirect: "error",
+      // The deployed Worker compatibility date rejects the "error" mode.
+      // Return redirects to the non-OK refusal below, never to another host.
+      redirect: "manual",
       signal: controller?.signal,
       headers: {
         authorization: `Bearer ${doorToken}`,
