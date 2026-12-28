@@ -1,3 +1,4 @@
+import { checkDemoSlot } from "./builtin-demo-slot.mjs";
 // Private publisher. Reuse the first-party examples behind the actual
 // forms. There are no submitted field values or scraped guest commands.
 import { commands } from "../player/commands.mjs";
@@ -37,12 +38,7 @@ export function formDemo(id) {
 // admitted build. captureDemo rechecks the actual bytes on every pass.
 // Its returned graph ID, never this recipe, belongs in the manifest.
 export async function captureFormDemo(entry, release, host) {
-  const { id, service, wasmSha256 } = entry;
+  checkDemoSlot(entry, release);
   const { record, signature, bytes } = release;
-  if (service !== false || typeof record !== "string" || record.length > 65536)
-    throw Error("builtin-form-release");
-  const pin = JSON.parse(record);
-  if (pin.route !== "first-party" || !pin.sourceId || pin.buildSha256 !== wasmSha256)
-    throw Error("builtin-form-release");
-  return captureDemo({ record, signature, bytes }, host, formDemo(id));
+  return captureDemo({ record, signature, bytes }, host, formDemo(entry.id));
 }
