@@ -142,8 +142,10 @@ function report(error) {
 }
 const community = new URL(location.href).searchParams.get("community") === "1";
 let accounts = false, hasCommunity = false;
-async function api(command, signal) {
-  const res = await fetch(community ? "./api?community=1" : "./api", command ? {
+async function api(command, signal, query = windowQuery) {
+  const url = community ? "./api?community=1" :
+    !command && data?.window && Object.keys(query).length ? "./api?" + new URLSearchParams(query) : "./api";
+  const res = await fetch(url, command ? {
     method:"POST", referrerPolicy:"same-origin", headers:{"content-type":"application/json"}, body:JSON.stringify(command),
     keepalive:command.op === "leave" || command.op === "open",
   } : {cache:"no-store",signal});
@@ -2399,6 +2401,10 @@ if ($("#directory-tag")) {
 $("#directory-close").onclick = ()=>directory.close();
 
 function filterPublisher(namespace) {
+  if (data.window) {
+    visitWindow(namespace ? {mode:"publisher",publisher:namespace} : {}).catch(report);
+    return;
+  }
   publisher = namespace;
   tab = "all";
   activeMood = "";
@@ -3279,7 +3285,8 @@ function browse(prefer = app.snapshot()) {
   send("clear");
   for (const x of visible) send("add\t" + x.id + "\t" + String(x.title ?? "").replace(/[\t\r\n]/g," "));
   if (visible.some(x=>x.id === prefer)) send("select\t"+prefer);
-  $("#all-apps").textContent = "All apps · "+entries().length;
+  $("#all-apps").textContent = data.window ? "Apps on this page" : "All apps · "+entries().length;
+  windowStatus?.();
   $("#all-apps").disabled = $("#games").disabled = false;
   if ($("#random-app")) $("#random-app").disabled = visible.length === 0;
   $("#count").hidden = visible.length === entries().length;
@@ -3871,12 +3878,100 @@ function show() {
 }
 
 let updates, refreshing = 0;
-async function refresh(id = app.snapshot()) {
+// The private host returns an indexed window. Public and community
+// sessions continue to use their existing API and browser controls.
+let windowQuery = {}, windowBack = [], windowStatus;
+function installCatalogWindow() {
+  if (!data.window) return;
+  const bar = el("section", null, "catalog-window");
+  bar.setAttribute("aria-label","Server catalog");
+  const controls = el("form");
+  const words = el("input");
+  words.type = "search";
+  words.placeholder = "Up to six exact words";
+  words.maxLength = 128;
+  words.setAttribute("aria-label","Search all published listings");
+  const field = (label, choices) => {
+    const input = el("input"), options = el("datalist");
+    input.placeholder = label;
+    input.setAttribute("aria-label",label);
+    input.maxLength = 64;
+    input.pattern = "[a-z0-9][a-z0-9\\-]{0,63}";
+    options.id = "catalog-" + label.toLowerCase();
+    input.setAttribute("list",options.id);
+    for (const value of choices) options.append(new Option(value,value));
+    controls.append(input,options);
+    return input;
+  };
+  controls.append(words);
+  const genre = field("Genre",GENRE_CATALOG);
+  const categories = new Set(data.listings.map(x=>x.category));
+  categories.add("community");
+  const category = field("Category",[...categories].sort());
+  const search = el("button","Search server");
+  search.type = "submit";
+  controls.append(search);
+  const back = button("Previous page",()=>visitWindow(windowBack.at(-1),windowBack.slice(0,-1)));
+  const next = button("Next page",()=>visitWindow(
+    { ...windowQuery, cursor:data.window.nextCursor },[...windowBack,windowQuery].slice(-64)));
+  const reset = button("Catalog home",()=>{
+    words.value = genre.value = category.value = "";
+    return visitWindow({});
+  });
+  controls.append(back,next,reset,button("My bookmarks",()=>visitWindow({mode:"saved"})),
+    button("My publications",()=>visitWindow({mode:"publisher",publisher:data.actor.id})));
+  if (data.actor.admin) controls.append(button("Moderate releases",()=>visitWindow({mode:"moderate"})));
+  controls.onsubmit = event => {
+    event.preventDefault();
+    visitWindow({q:words.value.trim(),category:category.value,genre:genre.value}).catch(report);
+  };
+  const status = el("small");
+  status.role = "status";
+  bar.append(controls,status);
+  $(".tools").before(bar);
+  $("#search").placeholder = "Filter this page or enter id:";
+  $("#search").setAttribute("aria-label","Filter current catalog page");
+  $("#directory-title").textContent = "Apps on this page";
+  windowStatus = () => {
+    const { counts, mode, nextCursor } = data.window;
+    back.hidden = !windowBack.length;
+    next.hidden = !nextCursor;
+    if (counts) {
+      const { apps, versions, variants } = counts.atLeast;
+      const query = Object.entries(counts.query).filter(([,v])=>v).map(([k,v])=>k+"="+v).join(", ");
+      status.textContent = "This server · " + (query || "all published listings") + " · at least " +
+        apps + " published apps, " + versions + " versions, " + variants + " variants as of " +
+        counts.observedAt + ". Filters and library tabs below apply to this page.";
+    } else {
+      status.textContent = (mode === "moderate" ? "Admin view including hidden releases." : "Your visible bookmarks.") +
+        " Filters below apply to this page.";
+    }
+    if (!data.listings.length && nextCursor) status.textContent += " No matches here. Continue to the next page.";
+  };
+  windowStatus();
+}
+
+async function visitWindow(query, history = []) {
+  if (!data.window || !query) return;
+  await refresh(null,query,()=>{
+    windowBack = history;
+    publisher = query.publisher || "";
+    tab = "all";
+    activeMood = activeGenre = activeTopic = activeTag = activeMechanic = "";
+    $("#search").value = $("#platform").value = "";
+    for (const selector of ["#directory-genre","#directory-topic","#directory-tag"]) {
+      if ($(selector)) $(selector).value = "";
+    }
+    syncTaxonomyUrl();
+  });
+}
+
+async function refresh(id = app.snapshot(), query = windowQuery, onApply) {
   updates?.defer();
   const request = ++generation;
   refreshing++;
   let latest;
-  try { latest = await api(); }
+  try { latest = await api(undefined,undefined,query); }
   finally { refreshing--; }
   if (generation !== request) return;
   if (latest.actor.id !== data.actor.id || latest.actor.admin !== data.actor.admin) {
@@ -3884,6 +3979,8 @@ async function refresh(id = app.snapshot()) {
     return;
   }
   data = latest;
+  windowQuery = query;
+  onApply?.();
   cancelSemanticSearch();
   libraryState();
   platformOptions();
@@ -4024,7 +4121,8 @@ function publish(existing) {
     $("#search").value = $("#platform").value = "";
     syncTaxonomyUrl();
     $("#modal").close();
-    await refresh(id);
+    if (data.window) await refresh(id,{id},()=>{ windowBack = []; });
+    else await refresh(id);
     $("#title")?.scrollIntoView({block:"center"});
   },existing,async (command)=>{
     const result = await api(command);
@@ -4169,6 +4267,16 @@ async function start() {
   if (accounts && data.actor.guest && !hasOverride(params)) {
     const provider=await import("./device-id.mjs");
     if (await provider.openDeviceSession()) data=await api();
+  }
+  if (data.window) {
+    const focus = ["id","namespace","name","alias"].filter(key=>params.has(key));
+    if (focus.length) windowQuery = Object.fromEntries(focus.map(key=>[key,params.get(key)]));
+    else if (params.has("publisher")) windowQuery = { mode:"publisher",publisher:params.get("publisher") };
+    if (Object.keys(windowQuery).length) {
+      try { data = await api(); }
+      catch (error) { windowQuery = {}; report(error); }
+    }
+    installCatalogWindow();
   }
   libraryState();
   window.addEventListener("id-saves-restored",({detail})=>{
@@ -4468,7 +4576,7 @@ async function start() {
       const revisions = catalog => catalog.listings
         .filter(item=>pins.has(item.id) || data.following.includes(item.namespace))
         .map(item=>[item.id,item.version,item.sha256,item.hidden]);
-      if (resume || JSON.stringify(snapshot.following) !== JSON.stringify(data.following) ||
+      if (resume || data.window || JSON.stringify(snapshot.following) !== JSON.stringify(data.following) ||
           JSON.stringify(snapshot.library) !== JSON.stringify(data.library) ||
           JSON.stringify(revisions(snapshot)) !== JSON.stringify(revisions(data))) {
         const id = app.snapshot();

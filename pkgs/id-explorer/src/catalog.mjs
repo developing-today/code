@@ -328,6 +328,66 @@ export class Catalog {
     };
   }
 
+  // The landing view keeps the finite, checked-in set (including app links
+  // and saved launch targets). Arbitrarily many uploads never enter a GET.
+  // Subsequent pages and filtered results each contain at most 40 rows.
+  storeWindow(actor, query = {}, now = Date.now()) {
+    checkActor(actor);
+    requireValue(!actor.guest, "Sign in to browse the private catalog.", 403);
+    const { q, category, genre, cursor, mode = "catalog", publisher = "" } = query;
+    const landing = mode === "catalog" && !q && !category && !genre && !cursor;
+    const admin = mode === "moderate";
+    requireValue(!admin || actor.admin === true, "Administrator required.", 403);
+    requireValue(!publisher || mode === "publisher", "Invalid catalog view.");
+    let page;
+    if (mode === "publisher") {
+      requireValue(personal(publisher) || GROUP.test(publisher) || publisher === "id", "Invalid publisher.");
+      page = selectPage(this, { q, category, genre, cursor, publisher, limit: 40 }, visiblePackage, now);
+    } else if (mode === "catalog") {
+      page = selectPage(this, { q, category, genre, cursor, limit: 40 }, visiblePackage, now, landing);
+      // A link, newly published listing or saved selection may lie outside
+      // the first release window. Resolve just that target, through the
+      // same visibility filter. Never change the window's continuation.
+      if (landing) {
+        const { alias, namespace, name } = query;
+        let id = query.id;
+        if (namespace && name && name.length <= 512 && namespace.length <= 66) {
+          id = this.one("SELECT id FROM releases WHERE namespace=? AND name=?",
+            namespace, name.normalize("NFC"))?.id;
+        } else if (alias && alias.length <= 512) {
+          const key = alias.normalize("NFC");
+          const row = this.one("SELECT id FROM aliases WHERE name=?", key);
+          id = row ? row.id : this.defaults.get(key);
+        }
+        if (typeof id === "string" && id.length <= 256 && id && !page.ids.includes(id)) page.ids.push(id);
+      }
+    } else {
+      requireValue(!q && !category && !genre, "Invalid catalog view.");
+      requireValue(admin || mode === "saved", "Invalid catalog view.");
+      const encode = value => btoa(encodeURIComponent(JSON.stringify([mode, publisher, value])));
+      let key = "";
+      if (cursor) {
+        try { key = JSON.parse(decodeURIComponent(atob(cursor)))[2]; }
+        catch { requireValue(false, "Invalid continuation."); }
+        requireValue(typeof key === "string" && key.length <= 512 && encode(key) === cursor,
+          "Invalid continuation.");
+      }
+      const rows = mode === "saved" ? this.rows(
+        "SELECT id, id AS key FROM library WHERE actor=? AND id>? ORDER BY id LIMIT 41", actor.id, key
+      ) : this.rows("SELECT id, id AS key FROM releases WHERE id>? ORDER BY id LIMIT 41", key);
+      page = { ids: rows.slice(0,40).map(row => row.id), nextCursor: rows.length > 40 ? encode(rows[39].key) : null };
+    }
+    const { ids, ...metadata } = page;
+    const view = this.#projection(admin, now, ids);
+    const byId = new Map(view.listings.map(row => [row.id, row]));
+    return {
+      ...this.#account(actor), aliases: view.aliases,
+      listings: ids.map(id => byId.get(id)).filter(Boolean),
+      ...this.#preferences(actor, view, true),
+      window: { mode, publisher, ...metadata },
+    };
+  }
+
   // Callers of the object API receive fresh, independently mutable rows.
   read(actor, now = Date.now()) {
     const account = this.#account(actor);
