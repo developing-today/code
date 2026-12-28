@@ -84,13 +84,14 @@ test("pin a published app in Store, reopen offline from Super, inspect and remov
         const html = await readFile(path.slice(5)+"index.html","utf8");
         return route.fulfill({ contentType:"text/html",body:html.replace("<body>","<body data-private-offline>") });
       }
-      if (/^\/try\/(store|super|player|community|platforms)\/[a-z0-9_./-]+\.(mjs|css|svg)$/.test(path)) {
+      if (/^\/try\/(store|super|player|community|platforms|services)\/[a-z0-9_./-]+\.(mjs|css|svg)$/.test(path)) {
         const source = path==="/try/store/runtime.mjs" || path==="/try/player/midway.mjs" ?
           "../id/examples/roc-web-wasm/web/"+path.split("/").at(-1) : path.slice(5);
         const contentType = path.endsWith(".mjs")?"text/javascript":path.endsWith(".css")?"text/css":"image/svg+xml";
         try { return await route.fulfill({ contentType,body:await readFile(source) }); }
         catch { if (path.endsWith(".mjs")) errors.push("missing "+path); }
       }
+      if (path.endsWith(".mjs")) errors.push("unhandled module "+path);
       return route.fulfill({ status:404,body:"unavailable" });
     });
 
@@ -156,7 +157,10 @@ test("pin a published app in Store, reopen offline from Super, inspect and remov
     await card.getByRole("button",{ name:"Keep offline" }).evaluate(node=>node.click());
     assert.deepEqual(downloads,[]);
     await tap(store,"Keep offline");
-    await late.promise;
+    await Promise.race([late.promise,new Promise((_,reject)=>{
+      const timer = setTimeout(()=>reject(Error("late pack not requested")),12000);
+      timer.unref();
+    })]);
     await tap(store,"Pause download");
     unlock.resolve();
     await tap(store,"Resume download");
@@ -180,7 +184,7 @@ test("pin a published app in Store, reopen offline from Super, inspect and remov
     await superPage.getByText("Ready",{ exact:true }).waitFor();
     await superPage.getByLabel("App command").fill("add a Milk");
     await tap(superPage,"Send command");
-    await superPage.getByLabel("App view").getByText(/Milk/).waitFor();
+    await superPage.getByLabel("App view").filter({ hasText:"Milk" }).waitFor();
     await superPage.evaluate(()=>testAccount.sync({ state:"unresolved" }));
     await superPage.getByText(/progress needs review/).waitFor();
     await tap(superPage,"End session");
