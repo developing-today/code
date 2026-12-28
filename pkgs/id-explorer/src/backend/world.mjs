@@ -73,7 +73,8 @@ export function hostedWorld({ storage, pool, instance, now = Date.now, authority
       const legacy = typeof entry === "string";
       if (!legacy && natural(entry?.at) && natural(entry.expires) &&
           entry.at <= at && at < deadline(entry)) return true;
-      if (state.waiting && (legacy ? digest(new TextEncoder().encode(entry)) : entry?.owner) === state.waiting.owner) {
+      const owner = legacy ? digest(new TextEncoder().encode(entry)) : entry?.owner;
+      if (state.waiting && owner === state.waiting.owner) {
         state.waiting = null;
         expiredInput = true;
       }
@@ -214,7 +215,7 @@ export function hostedWorld({ storage, pool, instance, now = Date.now, authority
     const owner = who && digest(new TextEncoder().encode(who));
     const online = state.clients.find(entry => entry.owner === owner);
     if (expired) append(state, "clients-expired", at);
-    if (expiredInput || state.waiting && state.waiting.expires <= at) {
+    if (expiredInput || (state.waiting && state.waiting.expires <= at)) {
       state.waiting = null;
       append(state, "input-expired", at);
     }
@@ -297,13 +298,11 @@ export function hostedWorld({ storage, pool, instance, now = Date.now, authority
       // catch-up chunk. Never let duplicate delivery accelerate a schedule.
       state.lastWake = at;
       state.due = at + m.schedule.intervalMs;
-    } else if (!catching) {
-      if (actor.kind === "app") {
-        const lease = { owner, at, expires: at + clientLeaseMs };
-        if (online) state.clients[state.clients.indexOf(online)] = lease;
-        else state.clients.push(lease);
-        state.lastActive = at;
-      }
+    } else if (!catching && actor.kind === "app") {
+      const lease = { owner, at, expires: at + clientLeaseMs };
+      if (online) state.clients[state.clients.indexOf(online)] = lease;
+      else state.clients.push(lease);
+      state.lastActive = at;
     }
     const operation = catching ? "catch-up" : action;
     const result = storage.transactionSync(() => {

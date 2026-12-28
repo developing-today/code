@@ -28,6 +28,23 @@ the same sequence and payload digest returns its original turn reference.
 Different bytes, a skipped sequence, missing authority and stale results
 are refused. No raw input goes into the audit or replay ledger.
 
+The trusted operator sets `clientLeaseMs` between one second and one hour.
+The private host defaults to five minutes. A successful player join, input
+or view starts a lease for that account and client artifact on that shard.
+A returning authenticated client can join again. Explicit leave ends the
+lease immediately. Retries of committed inputs, pure catch-up chunks,
+alarms, other shards and backend callers never extend an idle lease.
+
+On the next request, expired clients stop counting toward the 128-seat
+limit and the freeze policy. An abandoned input gives up its reserved
+place without applying its bytes. The next committed turn records the
+expiry without publishing account identities. No extra timer wakes the
+world. Persisted deadlines survive restarts. Earlier checkpoints without
+client deadlines require a fresh join, preserving the model and input
+sequences. A worker reply that outlives the lease is metered and discarded.
+These slots are separate from the pool's shorter, deduplicated accounting
+pulses. A retained seat cannot earn additional activity credits by itself.
+
 The actor reserves one bounded turn before execution. Its one in-flight
 sequence prevents simultaneous use of a slot. A stopped or crashed
 executor incurs the full reservation and preserves the previous state.

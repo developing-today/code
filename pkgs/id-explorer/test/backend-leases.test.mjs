@@ -111,6 +111,7 @@ test("a stopped worker is metered even if its caller expires before the checkpoi
   await assert.rejects(world.turn("call", request(1)), /backend-world-refused/);
   assert.equal(pool.reservation("a1").pending, false);
   assert.equal(pool.reservation("a1").sequence, 1);
+  assert.equal(pool.report().backends[0].used.fuel, 3);
   assert.equal(world.inspect().checkpoint, before.checkpoint);
   assert.equal(world.inspect().online, 0);
   await world.turn("join");
@@ -135,4 +136,6 @@ test("the operator bounds client leases, never extends old leases, and requires 
   await restored.turn("join");
   assert.equal(restored.inspect().checkpoint, prior);
   assert.equal(restored.inspect().online, 1);
+  clock.at = 2000;
+  assert.equal(open(1000).inspect().online, 0);
 });
