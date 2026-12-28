@@ -6,7 +6,7 @@
 use std::collections::BTreeSet;
 
 use id_core::residency::{Evidence, EvidenceVerifier, Hop, Jurisdiction, Plane, Policy, ResourceId, Scope};
-use id_worlds::world::WriteLease;
+use id_worlds::world::{DO_WRITE_LEASE_HOLDER, WriteLease};
 use id_worlds::world::spill_gate::{SpillDecision, SpillDeny, dispatch_spill, evaluate_spill};
 use id_worlds::world_cache_pins::{DEFAULT_PIN_GRACE_SECS, PinLedger, PinRefusal};
 use proptest::prelude::*;
@@ -216,7 +216,7 @@ proptest! {
     ) {
         let now_ms = now_s.saturating_mul(1_000);
         let mut lease = WriteLease::bootstrap();
-        if lease.apply_revoke("primary", 1, "handoff", grant_pos.saturating_sub(1)).is_err() {
+        if lease.apply_revoke(DO_WRITE_LEASE_HOLDER, 1, "handoff", grant_pos.saturating_sub(1)).is_err() {
             return Err(TestCaseError::fail("revoke failed"));
         }
         if lease
@@ -244,7 +244,7 @@ proptest! {
             &Scope::Unscoped,
             &[],
             &lease,
-            "primary",
+            DO_WRITE_LEASE_HOLDER,
             2,
             grant_pos,
             now_s,
@@ -287,7 +287,7 @@ proptest! {
     ) {
         let now_ms = now_s.saturating_mul(1_000);
         let mut lease = WriteLease::bootstrap();
-        if lease.apply_revoke("primary", 1, "handoff", 1).is_err() {
+        if lease.apply_revoke(DO_WRITE_LEASE_HOLDER, 1, "handoff", 1).is_err() {
             return Err(TestCaseError::fail("revoke failed"));
         }
         if lease
