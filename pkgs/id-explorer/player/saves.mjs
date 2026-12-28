@@ -125,7 +125,11 @@ export async function stageSubnetActivity(snapshot, instantiate) {
       !next.startsWith(snapshot + marker) ||
       !/^[01] [^\r\n]*$/.test(next.slice(snapshot.length + marker.length)))
     throw new SaveError("The app could not reopen this exact copy.");
-  return { candidate, legacyCommand: old.command };
+  // The old guest accepted a bare address or the ipv4 alias. The
+  // Network form is written as a "cidr " template; map only these exact
+  // spellings after the restored guest has already validated the bytes.
+  const network = /^(?:(?:ipv4|cidr) )?(\d{1,3}(?:\.\d{1,3}){3}(?:\/\d{1,2})?)$/i.exec(old.command);
+  return { candidate, legacyCommand: network ? "cidr " + network[1] : old.command };
 }
 
 const moved = "The saved copy changed in another tab. Check the latest copy and try again.";
