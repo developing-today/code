@@ -57,8 +57,9 @@ export function hostedWorld({ storage, pool, instance, now = Date.now, authority
     check(state.instance === instance && at >= state.updated);
     return { text, state, at };
   }
-  function append(state, action, at, actor = null) {
-    state.history.push({ action, at, version: state.version, generation: state.generation, actor });
+  function append(state, action, at, actor = null, link = null) {
+    state.history.push({ action, at, version: state.version, generation: state.generation, actor,
+      ...(link ? { link } : {}) });
     if (state.history.length > 64) state.history.shift();
   }
   function save(text, state, at) {
@@ -129,13 +130,40 @@ export function hostedWorld({ storage, pool, instance, now = Date.now, authority
     });
   }
 
-  function principal(m, action) {
+  function principal(m, action, state, input) {
     const actor = structuredClone(authority.caller());
     check(key(actor?.id) && key(actor.artifact));
+    const identity = { kind: actor.kind, id: actor.id, artifact: actor.artifact };
     if (actor.kind === "app") check(m.clients.includes(actor.artifact));
-    else check(actor.kind === "backend" && action === "call" && m.callers.includes(actor.artifact));
-    permit(action, m.version, actor);
-    return { kind: actor.kind, id: actor.id, artifact: actor.artifact };
+    else {
+      check(actor.kind === "backend" && action === "call" && m.callers.includes(actor.artifact));
+      // The trusted transport resolves the authenticated actor. The input
+      // body cannot specify a caller, source world, destination or grant.
+      const link = authority.link?.(actor.id);
+      check(key(link?.id) && link.actor === actor.id && link.abi === "id.backend.call/v1" &&
+        link.operation === "input" && positive(link.expires) && link.expires > clock() &&
+        positive(link.maxBytes) && link.maxBytes <= 1024 && typeof input.payload === "string" &&
+        input.payload.length <= link.maxBytes && bytes(input.payload) <= link.maxBytes);
+      const { source, target } = link;
+      check(target?.backend === backend && target.shard === shard && target.instance === instance &&
+        target.version === state.version && target.generation === state.generation);
+      check(name(source?.backend) && name(source.shard) && name(source.instance) &&
+        source.instance !== instance && key(source.version) && positive(source.generation));
+      const raw = sql("SELECT state FROM backend_worlds WHERE backend=? AND shard=?", source.backend, source.shard)[0];
+      check(raw);
+      const origin = JSON.parse(raw.state);
+      check(origin.status === "ready" && origin.instance === source.instance && origin.version === source.version &&
+        origin.generation === source.generation && !sql("SELECT 1 FROM backend_revoked WHERE backend=? AND version=?",
+          source.backend, source.version).length);
+      const manifest = authority.admitted(source.backend, source.version);
+      check(manifest?.backend === source.backend && manifest.version === source.version &&
+        manifest.artifact === actor.artifact && manifest.abi === m.abi);
+      check(authority.allowed({ action: "invoke", backend: source.backend, shard: source.shard,
+        instance: source.instance, version: source.version, actor: identity }) === true);
+      identity.link = { grant: link.id, version: source.version, generation: source.generation };
+    }
+    permit(action, m.version, identity);
+    return identity;
   }
 
   // A turn can run asynchronously. Every result is conditional on the
@@ -148,7 +176,7 @@ export function hostedWorld({ storage, pool, instance, now = Date.now, authority
         state.generation !== input.generation || state.version !== input.version)) return { status: "stale" };
     check(state.status === "ready");
     const m = resolve(state.version);
-    const actor = action === "wake" ? null : principal(m, action);
+    const actor = action === "wake" ? null : principal(m, action, state, input);
     if (actor === null) permit(action, m.version);
     const who = actor && actor.kind + ":" + actor.id + ":" + actor.artifact;
     const online = state.clients.includes(who);
@@ -215,10 +243,10 @@ export function hostedWorld({ storage, pool, instance, now = Date.now, authority
     const result = storage.transactionSync(() => {
       check(JSON.stringify(m) === JSON.stringify(resolve(state.version)));
       if (actor === null) permit(action, state.version);
-      else check(JSON.stringify(principal(m, action)) === JSON.stringify(actor));
+      else check(JSON.stringify(principal(m, action, state, input)) === JSON.stringify(actor));
       if (!catching && action === "call") sql(`INSERT OR REPLACE INTO backend_world_callers
         VALUES(?,?,?,?,?,?)`, backend, shard, who, input.sequence, payload, state.turns);
-      append(state, operation, at, actor?.artifact ?? m.schedule.review);
+      append(state, operation, at, actor?.artifact ?? m.schedule.review, actor?.link);
       save(text, state, at);
       return { status: operation, turn: state.turns, remaining: backlog - steps, timer: timer(state) };
     });
