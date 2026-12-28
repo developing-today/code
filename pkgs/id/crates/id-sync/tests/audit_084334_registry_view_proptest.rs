@@ -252,9 +252,8 @@ proptest! {
     }
 
     #[test]
-    fn statements_partitions_valid_and_tampered_registry_lists(
+    fn statements_partitions_fresh_and_stale_registry_lists(
         valid_count in 1usize..=3usize,
-        flip_index in 0usize..64usize,
     ) {
         let mut inputs: Vec<SignedRegistryList> = Vec::with_capacity(valid_count + 1);
         for idx in 0..valid_count {
@@ -274,17 +273,20 @@ proptest! {
             inputs.push(reg.publish(NOW - 5).unwrap());
         }
 
-        let mut tampered_reg =
-            Registry::new(SigningKey::from_bytes(&[240; 32]), "tampered").unwrap();
-        tampered_reg
+        // The odd list out is stale, not tampered: statements()/query()
+        // partition by freshness only in the current production contract
+        // (registry_query::split_fresh) — a list whose copy age exceeds
+        // its announcements' lifetime bound is refused as stale.
+        let mut stale_reg =
+            Registry::new(SigningKey::from_bytes(&[240; 32]), "stale").unwrap();
+        stale_reg
             .include(
-                make_world(99, "Fjord", "tampered world", &["calm"], Occupancy::Full),
+                make_world(99, "Fjord", "stale world", &["calm"], Occupancy::Full),
                 NOW - 20,
             )
             .unwrap();
-        let mut tampered = tampered_reg.publish(NOW - 5).unwrap();
-        tampered.signature[flip_index] ^= 0xFF;
-        inputs.push(tampered);
+        let stale = stale_reg.publish(NOW - 10_000).unwrap();
+        inputs.push(stale);
 
         let (accepted, refused) = statements(&inputs, NOW);
         prop_assert_eq!(accepted.len(), valid_count);

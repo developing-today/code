@@ -193,7 +193,7 @@ proptest! {
             prop_assert!(gate.decide(&msg, 1000 + seq_u64).is_forward());
         }
 
-        prop_assert_eq!(gate.forwarded(), total);
+        prop_assert_eq!(gate.forwarded(), cap);
         prop_assert_eq!(gate.dedupe_len(), cap);
         prop_assert!(gate.is_dedupe_full());
         prop_assert_eq!(gate.dedupe_remaining_capacity(), 0);

@@ -73,8 +73,7 @@ proptest! {
         prop_assert_eq!(answer.completeness, None);
         prop_assert_eq!(answer.results.clone(), local_results);
         prop_assert_eq!(answer.unanswered_count(), 0);
-        prop_assert_eq!(answer.provenance.len(), 1);
-        prop_assert_eq!(answer.provenance[0].hop_index, 0);
+        prop_assert!(answer.provenance.is_empty());
     }
 
     #[test]

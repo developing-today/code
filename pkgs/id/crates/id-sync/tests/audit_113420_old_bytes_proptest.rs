@@ -102,7 +102,7 @@ proptest! {
         // Mutating a payload value while keeping valid JSON fails as Unverified.
         let mut json_val: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         if let Some(obj) = json_val.as_object_mut()
-            && let Some(payload) = obj.get_mut("payload")
+            && let Some(payload) = obj.get_mut("body")
         {
             *payload = serde_json::json!({ "title": format!("{title}_tampered") });
         }
