@@ -111,8 +111,8 @@ export async function replaySubmittedRoc(request, host, selection) {
   try {
     watch = await watchRocHistory(request, host, selection);
     const { pin, record, signal, include } = watch;
-    const { profile, file, source, scope, key, actor, build, artifact, buildSha256 } =
-      retainedContext(host.history.reference, host);
+    const ctx = retainedContext(host.history.reference, host);
+    const { profile, source, scope, key, actor, build, artifact, buildSha256 } = ctx;
     requireUpload(actor.id === record.actor && source === record.source && build === record.evidence &&
       artifact === record.artifact && buildSha256 === record.buildSha256);
     const check = async () => {
@@ -120,8 +120,10 @@ export async function replaySubmittedRoc(request, host, selection) {
       requireUpload(profile.archive.live(key));
     };
     await check();
-    const ctx = { profile, file, source, scope, key, actor };
     const service = scopedService(ctx, check, { published: { build, artifact }, include });
+    const active = async () => requireUpload(await service.status({
+      app: record.app, publisher: record.publisher, scope, build, result: artifact,
+    }) === "active");
     const { packet, wasm, evidence, entry } = await reopenRocBuild(source, service);
     const manifest = releaseManifest({ ...record, record: packet.record });
     requireUpload(packet.build === build && packet.artifact === artifact && manifest.id === pin.manifest);
@@ -138,11 +140,11 @@ export async function replaySubmittedRoc(request, host, selection) {
       async status(...args) {
         await check();
         const status = await runtime.status(...args);
-        await check();
+        await active();
         return status;
       },
     }, pin.demo, copy);
-    await check();
+    await active();
     return { binding: pin.binding, manifest: pin.manifest, ...summary };
   } catch { throw Error("history-unavailable"); }
   finally { watch?.close(); }

@@ -3,11 +3,13 @@ import { mkdtemp, rm } from "node:fs/promises";
 import test from "node:test";
 import { captureDemo } from "../player/isolation/release-demo.mjs";
 import { replaySubmittedRoc } from "../scripts/roc-submission.mjs";
+import { Catalog } from "../src/catalog.mjs";
 import { releaseNames } from "../src/named-release.mjs";
 import { NamespaceDelegates } from "../src/namespace-delegates.mjs";
 import { signNamespaceAction } from "../src/namespace-signatures.mjs";
 import { graph, reviewFixture } from "./roc-review-fixture.mjs";
 import { buildSyntheticRocWasmBytes } from "./roc-wasm-fixture.mjs";
+import { intakeFor } from "./takedown-accounts.mjs";
 
 const unavailable = /history-unavailable/;
 
@@ -118,6 +120,12 @@ test("history rejects another reader, an unpinned name, a substitute archive or 
   files.get(dep).allowed = false;
   await assert.rejects(replay(), unavailable);
   files.get(dep).allowed = true;
+  const readDemo = history.readDemo;
+  history.readDemo = id => {
+    trusted.profile.status = () => "revoked";
+    return readDemo(id);
+  };
+  await assert.rejects(replay(), unavailable);
   await logout();
   await assert.rejects(replay(), unavailable);
   assert.equal(workers, 0);
@@ -137,4 +145,30 @@ test("withdrawal and restoration during a private replay invalidate that attempt
   assert.equal(workers, 1);
   trusted.runtime.createWorker = createWorker;
   assert.equal((await replay()).replayed, true);
+});
+
+test("independent old-package and signed dependency holds deny replay without hiding the replacement", async t => {
+  const { trusted, history, original, replacement, catalog, reviewer, files, dep, replay } = await replaced(t);
+  const { app, publisher, buildSha256 } = original.record;
+  const db = trusted.storage;
+  const decisions = new Map();
+  const writer = new Catalog(db.sql, [], { localPackageDecision: id => decisions.get(id) });
+  const decide = (action, previous = null) => {
+    const id = graph(action);
+    decisions.set(id, { id, previous, local: true, scope: "object", operator: reviewer.reader,
+      rationale: "abusive-content", sha256: buildSha256, action });
+    assert.equal(db.transactionSync(() => writer.applyPackageDecision(id)), true);
+    return id;
+  };
+  const revision = catalog.publicationRevision(app);
+  const denied = decide("suspend");
+  await assert.rejects(replay(), unavailable);
+  decide("restore", denied);
+  const report = await intakeFor({ db, query: history });
+  const hold = await report(files.get(dep).file.hash);
+  await hold.suspend();
+  await assert.rejects(replay(), unavailable);
+  await hold.clear();
+  assert.equal((await replay()).replayed, true);
+  assert.equal(catalog.published(app, publisher, replacement.record.buildSha256, revision), true);
 });
