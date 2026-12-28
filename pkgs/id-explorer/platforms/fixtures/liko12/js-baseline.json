@@ -1,0 +1,139 @@
+{
+  "schema": "id.vm-benchmark-baseline/v1",
+  "capturedAt": "2026-12-28T05:01:50.743Z",
+  "nodeVersion": "v22.23.5",
+  "systemId": "liko12",
+  "executionTier": "js-interpreter-bounded",
+  "backend": "js",
+  "fixture": "scout.lk12",
+  "fixtureSha256": "97af0c7dc390e0899dc3bc44a636c3ddeda62f6dc5ffd644f543b2f5f63f16d3",
+  "golden": {
+    "framesRun": 10,
+    "frameWidth": 192,
+    "frameHeight": 128,
+    "frameFormat": "rgba8888",
+    "rgbaSha256": "42713f0dad7d3f0580a4f24cc72e65cfe9db1b6631ee5be7f186b758b91c483a",
+    "diagnosticsKeys": [
+      "abiMs",
+      "audioEvents",
+      "audioUnderruns",
+      "budgetMisses",
+      "budgetMs",
+      "cycles",
+      "executionTier",
+      "frameCount",
+      "frameDirty",
+      "frameMs",
+      "fuelUsed",
+      "guestHash",
+      "guestMs",
+      "halted",
+      "instructionStep",
+      "lastErrorCode",
+      "loadMs",
+      "loaded",
+      "memBytes",
+      "paused",
+      "profileId",
+      "renderMs",
+      "runtimeId",
+      "stepMode",
+      "systemId",
+      "timers"
+    ],
+    "diagnosticsSubset": {
+      "loaded": true,
+      "paused": false,
+      "halted": false,
+      "frameCount": 10,
+      "cycles": 0,
+      "stepMode": "frame",
+      "instructionStep": false,
+      "memBytes": 28672,
+      "lastErrorCode": null,
+      "fuelUsed": 561
+    },
+    "debugStateShape": {
+      "pc": 0,
+      "halted": false,
+      "flags": {
+        "halted": false,
+        "paused": false
+      },
+      "registersKeys": [
+        "drawColor",
+        "fuelUsed",
+        "globalCount",
+        "rngState"
+      ],
+      "registers": {
+        "drawColor": 15,
+        "rngState": 2246822507,
+        "globalCount": 45,
+        "fuelUsed": 561
+      },
+      "memorySize": 28672,
+      "vramSize": 24576,
+      "memoryRegions": [
+        "framebuffer",
+        "storage"
+      ]
+    },
+    "audioEvents": [
+      {
+        "kind": "sfx",
+        "id": 0,
+        "frame": 1,
+        "muted": true
+      },
+      {
+        "kind": "sfx",
+        "id": 0,
+        "frame": 3,
+        "muted": true
+      },
+      {
+        "kind": "sfx",
+        "id": 0,
+        "frame": 5,
+        "muted": true
+      },
+      {
+        "kind": "sfx",
+        "id": 0,
+        "frame": 7,
+        "muted": true
+      },
+      {
+        "kind": "sfx",
+        "id": 0,
+        "frame": 9,
+        "muted": true
+      }
+    ],
+    "storageHead": [
+      5,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ]
+  },
+  "timing": {
+    "workload": "scout.lk12 (20 warmup + 200 measured frames)",
+    "warmupRuns": 20,
+    "measuredRuns": 200,
+    "loadMs": 0.967887,
+    "samples": 200,
+    "meanMs": 0.112976,
+    "medianMs": 0.077574,
+    "p95Ms": 0.210496,
+    "minMs": 0.048878,
+    "maxMs": 1.410871,
+    "throughputOpsPerSec": 8851.45,
+    "throughputUnit": "frames/sec"
+  }
+}

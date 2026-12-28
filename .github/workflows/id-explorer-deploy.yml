@@ -506,6 +506,50 @@ jobs:
             --var "GOOGLE_CLIENT_ID:${GOOGLE_CLIENT_ID:-disabled}" \
             --var "GOOGLE_ANDROID_CLIENT_ID:${GOOGLE_ANDROID_CLIENT_ID:-disabled}"
 
+      - name: Record Launchpad deploy commit provenance
+        if: steps.launchpad.outcome == 'success'
+        working-directory: pkgs/id-explorer
+        env:
+          DT_REPO_URL: https://git.security.cab/developing-today/code.git
+        run: |
+          set -euo pipefail
+          node --input-type=module -e '
+            import { buildRepoCommitGraph } from "./src/provenance-graph.mjs";
+            const sha = process.env.GITHUB_SHA;
+            const dtRepoUrl = process.env.DT_REPO_URL;
+            const graph = buildRepoCommitGraph({
+              repo: { fullName: "developing-today/code" },
+              dtRepoUrl,
+              commitSha: sha,
+              deploy: { worker: "id-launchpad", deployedAt: new Date().toISOString() },
+            });
+            const receipt = {
+              schema: "id.deploy-provenance-graph/v1",
+              worker: "id-launchpad",
+              commitSha: sha,
+              dtRepoUrl,
+              objectCount: graph.objects.size,
+              blobCount: graph.blobs.size,
+              ids: {
+                repoId: graph.ids.repoId,
+                githubRepoId: graph.ids.githubRepoId,
+                dtRepoId: graph.ids.dtRepoId,
+                commitId: graph.ids.commitId,
+                deployId: graph.ids.deployId,
+              },
+            };
+            console.log(JSON.stringify(receipt, null, 2));
+          '
+          python3 catalog.py --provenance-json --dt-repo-url "$DT_REPO_URL" > /tmp/catalog-provenance.json
+          if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+            {
+              echo "### Launchpad Deploy Provenance"
+              echo "- Commit: \`${GITHUB_SHA}\`"
+              echo "- Repo: \`developing-today/code\` (\`https://github.com/developing-today/code\`)"
+              echo "- DT Repo: \`${DT_REPO_URL}\`"
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
       - name: Verify deployed Launchpad revision and app catalog
         if: steps.launchpad.outcome == 'success'
         working-directory: pkgs/id-explorer
@@ -575,6 +619,8 @@ jobs:
 
       - name: Release the Worker
         working-directory: pkgs/id-explorer
+        env:
+          DT_REPO_URL: https://git.security.cab/developing-today/code.git
         run: node deploy.mjs --json
 
   android:

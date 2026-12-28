@@ -32,7 +32,7 @@ FRONT_BANK = [
 ]
 EXTRA_WEB_APPS = [
     "flight", "crew-calls", "signal-loom", "table-workshop", "peers", "graph", "lanterns",
-    "powder-gates", "skyline-roll", "summit-circuit", "windward",
+    "powder-gates", "skyline-roll", "summit-circuit", "windward", "warehouse-sim",
     # Epic #31813 system console cabinets (chip8 is already pinned at index 51).
     "gb", "gba", "gbc", "glulx", "liko12", "lowres-nx", "makecode-arcade", "microw8",
     "nes", "pico8", "pyxel", "superchip", "tic80", "uxn", "vircon32", "wasm4",
