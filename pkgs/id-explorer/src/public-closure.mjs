@@ -132,6 +132,12 @@ async function walk(release, host, restore) {
     requireProof(row.roles.every(role => row.decision.roles.includes(role)), "closure-denied");
   }
 
+  if (release.builtIn) {
+    const { dependencies, decision } = rows.get(release.manifest);
+    requireProof([release.source, release.builtIn.platform, decision.bootObject,
+      ...release.builtIn.shared.map(item => item.object)].every(root => dependencies.includes(root)),
+    "closure-built-in");
+  }
   if (release.builtIn && !restore) {
     // A listed demo is only a proposal until the actual admitted app
     // restores and replays it. This route requires first-party admission.
@@ -178,9 +184,7 @@ async function walk(release, host, restore) {
       requireProof(manifest.artifact === release.artifact && manifest.buildSha256 === release.buildSha256 &&
         (!manifest.boot || dependencies.includes(decision.bootObject)), "closure-manifest");
       if (release.builtIn) {
-        requireProof(manifest.source === release.source && manifest.boot &&
-          [release.source, release.builtIn.platform, ...release.builtIn.shared.map(item => item.object)]
-            .every(root => dependencies.includes(root)), "closure-built-in");
+        requireProof(manifest.source === release.source && manifest.boot, "closure-built-in");
       }
       if (manifest.boot) boot = { id: decision.bootObject, hash: manifest.boot };
     }

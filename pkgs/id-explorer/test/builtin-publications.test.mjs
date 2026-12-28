@@ -68,7 +68,7 @@ test("a built-in binds the platform, shared attribution, source, demos and verif
   assert.equal(manifest.boot, f.pack.id);
   assert.equal(manifest.source, f.source.id);
   assert.equal(new Set(f.transfers).size, f.transfers.length);
-  await assert.rejects(reopened.read(f.ledger.id), /closure-denied/);
+  await assert.rejects(reopened.read(f.plan.ledger), /closure-denied/);
   f.status.allowed = false;
   assert.equal(reopened.current(), false);
   await assert.rejects(reopened.read(f.source.id), /builtin-stale/);
@@ -82,9 +82,12 @@ test("an incomplete upgrade leaves the previous release available, a successful 
   const meta = { ...f.details, shared: [{ ...f.details.shared[0], license: "MIT" }] };
   const newer = await f.issue("3", meta);
   assert.notEqual(newer.manifest, f.first.manifest);
+  const workers = f.status.workers;
   const decision = f.rows.get(newer.manifest);
   decision.dependencies = decision.dependencies.filter(id => id !== f.platform.id);
   await assert.rejects(f.index.promote(newer, f.host, previous.binding), /closure-built-in/);
+  assert.equal(f.transfers.length, same, "missing direct edges must fail before uploading");
+  assert.equal(f.status.workers, workers, "missing direct edges must fail before demo execution");
   assert.equal((await f.index.open(f.first, f.host)).binding, previous.binding);
   assert.equal(view.current(), true);
   const fallback = await builtInPublications(f.db).latest(f.query, f.host);
