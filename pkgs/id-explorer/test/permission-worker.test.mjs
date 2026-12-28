@@ -644,7 +644,7 @@ test("a trusted touch keeps a narrowed grant for review and withdrawal in a fres
     const { build } = await import("esbuild");
     const script = (await build({ stdin: { resolveDir: process.cwd(), contents: [
       'export { showLaunchGrants } from "./player/isolation/grant-view.mjs";',
-      'export { webEscalationPrompt } from "./player/isolation/escalation-dialog.mjs";',
+      'export { readerPrompt } from "./player/isolation/reader-prompt.mjs";',
     ].join("\n") },
       bundle: true, format: "esm", write: false })).outputFiles[0].contents;
     const { start, view, current } = keptFixture(t);
@@ -665,8 +665,10 @@ test("a trusted touch keeps a narrowed grant for review and withdrawal in a fres
     const h = await fixture({ after: time });
     h.host.budget = { timeMs: 30_000 };
     const first = await start(model => page.evaluate(async model => {
-      const { webEscalationPrompt } = await import("./grants.mjs");
-      return webEscalationPrompt(document.querySelector("main"))(model, new AbortController().signal);
+      const { readerPrompt } = await import("./grants.mjs");
+      const signal = new AbortController().signal;
+      const display = { kind: "web", surface: document.querySelector("main") };
+      return readerPrompt(display, model, "apps/fixture", signal, () => true)(model, signal);
     }, model));
     const outcome = first.connect(h)([effects, inputTick]);
     const select = page.locator("dialog select");
