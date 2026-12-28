@@ -66,7 +66,8 @@ node test-web.mjs
 - **Wants & capability parity**: [`game/Game.roc`](game/Game.roc) lines 144–145
   return `wants = |_m| "{}"` (exercised by inline `wants` `expect` checks at
   `game/Game.roc:1339-1340`; zero runtime host subscriptions or capability
-  requests per [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)),
+  requests per [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and
+  [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)),
   matching [`app.toml`](app.toml) lines 22–23 (`purity = "pure"`, `permissions = []`;
-  `Game.program` at `game/Game.roc:59`, 19 inline `expect` checks in `game/Game.roc`
+  `Game.program` at `game/Game.roc:49-59`, 19 inline `expect` checks in `game/Game.roc`
   plus 29 in `game/HexRules.roc`, 48 total).

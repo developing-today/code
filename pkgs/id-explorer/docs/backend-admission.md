@@ -85,6 +85,32 @@ authorization check. The viewer must treat bytes as untrusted and never
 fetch embedded resources. The browser never receives a signing key or an
 execution handle. Abort and clear the page when the identity changes.
 
+### Player review before joining
+
+Mount `mountBackendJoin(root, { host, signal })` from
+`src/backend/publisher-form.mjs` in the trusted account page with the same
+stylesheet. Bind the player host to the authenticated account, approved
+client artifact and one world. Keep the guest, publisher form and reviewer
+operations out of that page. The host supplies `account()` and
+`call(operation, args, signal)`. Recheck the authenticated session on every
+call and abort the panel when the account or selected world changes.
+
+- `reviewJoin` takes no arguments. Return `world.reviewJoin()`. It checks
+  the same authority as a join and exposes only the backend, version,
+  declared effects and scheduled interval. Opening the panel never starts
+  catch-up, grants a lease or reveals a checkpoint.
+- `join` takes only the displayed version. Pass it to
+  `world.turn("join", { ack: version })` and return only `{ status }`.
+  Keep all other operations private. A version is an acknowledgment of
+  the disclosure. It cannot authorize a client or grant server access.
+
+Privileged versions require a checked confirmation and an explicit join.
+Declining sends no join. A changed version clears the previous confirmation
+and displays a new review even when the replacement drops all privileges.
+Pressure and each bounded catch-up batch require another user action.
+Only a committed `join` indicates membership. Closing the panel cannot
+undo a committed turn. Use the existing leave operation to end a lease.
+
 Run the isolated browser test with Chromium and the package dependencies.
 
 ```sh

@@ -19,7 +19,11 @@ fn render_head_escapes_all_fields_and_supports_root_relative_and_http_urls() -> 
     assert_eq!(meta.effective_og_type(), "article");
 
     let head = meta.render_head().map_err(|err| err.to_string())?;
-    assert!(head.contains("<title>Docs &amp; Guides &lt;v1&gt; &quot;Alpha&quot; &#39;Beta&#39;</title>"));
+    assert!(
+        head.contains(
+            "<title>Docs &amp; Guides &lt;v1&gt; &quot;Alpha&quot; &#39;Beta&#39;</title>"
+        )
+    );
     assert!(head.contains("content=\"Fast &lt;zero-wasm&gt; &amp; &#39;pure&#39;\""));
     assert!(head.contains("rel=\"canonical\" href=\"http://localhost:8080/docs?a=1&amp;b=2\""));
     assert!(head.contains("property=\"og:type\" content=\"article\""));
@@ -97,7 +101,10 @@ fn anonymous_access_fails_closed_by_default_and_enforces_read_only_spectator_cei
     assert!(spectator.allows_read_route("/native/feed"));
     assert!(!spectator.allows_read_route("/native/settings"));
 
-    assert_eq!(spectator.authorize("/native/home", GuestAction::Read), Ok(()));
+    assert_eq!(
+        spectator.authorize("/native/home", GuestAction::Read),
+        Ok(())
+    );
     assert_eq!(
         spectator.authorize("/native/home", GuestAction::Write),
         Err(AnonymousError::ExceedsCeiling)

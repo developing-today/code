@@ -76,6 +76,7 @@
                 "mcp_serve_stdio_answers_initialize_and_tools_list",
                 "mcp_serve_forwards_to_a_configured_stdio_endpoint",
                 "mcp_serve_relays_an_endpoint_tool_list_change",
+                "test_graph_document_history_requires_authority_without_creating_a_store",
                 "test_graph_document_merge_requires_host_pins_and_distinct_modes",
                 "test_graph_fetch_pin_option",
                 "test_graph_fork_cli",

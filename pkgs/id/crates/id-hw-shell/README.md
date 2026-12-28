@@ -73,6 +73,9 @@ its own iroh (or paired-node) transport.
 - `tests/hw_shell_parity_1530z.rs`: capability-statement exclusion
   parity, `HwError` classification, and `ThinClient` initial-state
   parity checks;
+- `tests/hw_thin_profile_1105z.rs` (`S3.16`): `ThinClient` initial
+  state, single-room subscribe/unsubscribe frame round-trips, and
+  guard errors (`AlreadySubscribed`, `WrongRoom`, invalid room IDs);
 - `tests/live_wake.rs`: the behavioral check against a
   self-hosted world (in-process host): wake → presence + journal
   head → presented choice → confirm → the program records the

@@ -1,11 +1,9 @@
-// Clean-room bounded Glulx (v2/v3) & Blorb adapter (Contract #3, Epic #31813, #31698).
+// Clean-room bounded Glulx (v2/v3) & Blorb WASM-backed adapter (Contract #1-#4).
 //
-// Implemented strictly from the public Glulx specification
-// (https://www.eblong.com/zarf/glulx/Glulx-Spec.html).
-// Includes strict Blorb (FORM...IFRS) chunk extraction and a default-deny
-// mediated Glk subset (text-buffer windows, character/string output, line
-// input, gestalt, select, exit). File, sound, and external Glk selectors are
-// default-denied and counted via getGlkDenials().
+// Executes Glulx v2/v3 (.ulx, .gblorb, .blb) stories inside an import-free
+// Zig 0.16.0 wasm32-freestanding core (plaza_abi_version() -> 1) implemented
+// strictly from the public Glulx specification with mediated default-deny Glk.
+// Zero ambient node:fs imports.
 
 import { sha256Hex } from "../sha256.mjs";
 import { createSaveEnvelope, validateSaveEnvelope } from "../save-envelope.mjs";
@@ -13,11 +11,13 @@ import {
   assertDescriptorForSystem,
   deepFreeze,
   resolveSingleSystemAdapterDescriptor,
-  validateSystemDescriptor,
 } from "../system-registry.mjs";
 
 export const GLULX_MAX_ROM_BYTES = 2_097_152;
 export const GLULX_MAX_MEMORY_BYTES = 4_194_304;
+export const GLULX_CORE_MAX_MEMORY_BYTES = 24 * 1024 * 1024; // 24 MiB linear WASM memory cap
+export const GLULX_MAX_CORE_WASM_BYTES = 4 * 1024 * 1024;
+export const GLULX_PAGE_BYTES = 65_536;
 export const GLULX_DEFAULT_FUEL_PER_TURN = 100_000;
 export const GLULX_MAX_CALL_DEPTH = 64;
 export const GLULX_MAX_OUTPUT_CHARS = 65_536;
@@ -27,6 +27,8 @@ export const GLULX_MAX_ARGC = 256;
 export const GLULX_MAX_WINDOWS = 64;
 export const GLULX_PREVIEW_WIDTH = 320;
 export const GLULX_PREVIEW_HEIGHT = 200;
+export const GLULX_FB_BYTES = GLULX_PREVIEW_WIDTH * GLULX_PREVIEW_HEIGHT * 4;
+export const GLULX_CORE_WASM_URL = new URL("../fixtures/glulx/core/glulx_core.wasm", import.meta.url);
 
 export const GLULX_SYSTEM_DESCRIPTOR = deepFreeze({
   systemId: "glulx",
@@ -72,95 +74,135 @@ export const GLULX_SYSTEM_DESCRIPTOR = deepFreeze({
   cabinetRoute: "/try/system/glulx/",
 });
 
-const PREVIEW_FONT = Object.freeze({
-  " ": [0, 0, 0, 0, 0, 0, 0],
-  "!": [4, 4, 4, 4, 4, 0, 4],
-  ",": [0, 0, 0, 0, 4, 4, 8],
-  "-": [0, 0, 0, 31, 0, 0, 0],
-  ".": [0, 0, 0, 0, 0, 12, 12],
-  ":": [0, 12, 12, 0, 12, 12, 0],
-  "?": [14, 17, 1, 2, 4, 0, 4],
-  ">": [8, 4, 2, 1, 2, 4, 8],
-  "0": [14, 17, 19, 21, 25, 17, 14],
-  "1": [4, 12, 4, 4, 4, 4, 14],
-  "2": [14, 17, 1, 2, 4, 8, 31],
-  "3": [31, 2, 4, 2, 1, 17, 14],
-  "4": [2, 6, 10, 18, 31, 2, 2],
-  "5": [31, 16, 30, 1, 1, 17, 14],
-  "6": [6, 8, 16, 30, 17, 17, 14],
-  "7": [31, 1, 2, 4, 8, 8, 8],
-  "8": [14, 17, 17, 14, 17, 17, 14],
-  "9": [14, 17, 17, 15, 1, 2, 12],
-  A: [14, 17, 17, 31, 17, 17, 17],
-  B: [30, 17, 17, 30, 17, 17, 30],
-  C: [14, 17, 16, 16, 16, 17, 14],
-  D: [28, 18, 17, 17, 17, 18, 28],
-  E: [31, 16, 16, 30, 16, 16, 31],
-  F: [31, 16, 16, 30, 16, 16, 16],
-  G: [14, 17, 16, 23, 17, 17, 15],
-  H: [17, 17, 17, 31, 17, 17, 17],
-  I: [14, 4, 4, 4, 4, 4, 14],
-  J: [7, 2, 2, 2, 2, 18, 12],
-  K: [17, 18, 20, 24, 20, 18, 17],
-  L: [16, 16, 16, 16, 16, 16, 31],
-  M: [17, 27, 21, 21, 17, 17, 17],
-  N: [17, 25, 21, 19, 17, 17, 17],
-  O: [14, 17, 17, 17, 17, 17, 14],
-  P: [30, 17, 17, 30, 16, 16, 16],
-  Q: [14, 17, 17, 17, 21, 18, 13],
-  R: [30, 17, 17, 30, 20, 18, 17],
-  S: [15, 16, 16, 14, 1, 1, 30],
-  T: [31, 4, 4, 4, 4, 4, 4],
-  U: [17, 17, 17, 17, 17, 17, 14],
-  V: [17, 17, 17, 17, 17, 10, 4],
-  W: [17, 17, 17, 21, 21, 27, 17],
-  X: [17, 17, 10, 4, 10, 17, 17],
-  Y: [17, 17, 10, 4, 4, 4, 4],
-  Z: [31, 1, 2, 4, 8, 16, 31],
+const CORE_ERROR_CODES = Object.freeze({
+  0: null,
+  1: "truncated_header",
+  2: "rom_too_large",
+  3: "bad_magic",
+  4: "unsupported_version",
+  5: "invalid_bounds",
+  6: "invalid_blorb",
+  7: "missing_glul_chunk",
+  8: "invalid_payload",
+  9: "invalid_payload_size",
+  10: "fuel_exhausted",
+  11: "stack_overflow",
+  12: "stack_underflow",
+  13: "call_stack_overflow",
+  14: "invalid_function_address",
+  15: "invalid_function_type",
+  16: "unsupported_local_type",
+  17: "unterminated_locals",
+  18: "invalid_addr_mode",
+  19: "invalid_store_mode",
+  20: "invalid_argc",
+  21: "unimplemented_opcode",
+  22: "not_waiting",
+  23: "not_loaded",
 });
 
-function renderTextPreview(rgba, text, width, height) {
-  for (let i = 0; i < rgba.length; i += 4) {
-    rgba[i] = 0x11;
-    rgba[i + 1] = 0x18;
-    rgba[i + 2] = 0x27;
-    rgba[i + 3] = 0xff;
-  }
-  const cols = Math.floor((width - 8) / 6);
-  const rows = Math.floor((height - 8) / 9);
-  const wrapped = [];
-  for (const rawLine of text.split("\n")) {
-    if (rawLine.length === 0) {
-      wrapped.push("");
-      continue;
+const REQUIRED_CORE_EXPORTS = Object.freeze([
+  "plaza_abi_version",
+  "glulx_reset",
+  "glulx_load_rom",
+  "glulx_step_instruction",
+  "glulx_run_frame",
+  "glulx_set_input",
+  "glulx_send_text",
+  "glulx_render_preview",
+  "glulx_get_fb_ptr",
+  "glulx_get_fb_len",
+  "glulx_get_rom_ptr",
+  "glulx_get_rom_cap",
+  "glulx_get_mem_ptr",
+  "glulx_get_mem_len",
+  "glulx_get_stack_ptr",
+  "glulx_get_stack_len",
+  "glulx_get_text_out_ptr",
+  "glulx_get_text_out_len",
+  "glulx_get_text_in_ptr",
+  "glulx_get_text_in_cap",
+  "glulx_get_glk_denials_ptr",
+  "glulx_get_glk_denials_count",
+  "glulx_get_glk_denials_total",
+  "glulx_get_windows_count",
+  "glulx_get_state_ptr",
+  "glulx_get_state_len",
+  "glulx_save_state",
+  "glulx_load_state",
+  "glulx_get_pc",
+  "glulx_get_sp",
+  "glulx_get_fp",
+  "glulx_get_va",
+  "glulx_get_locals_pos",
+  "glulx_get_call_depth",
+  "glulx_get_ram_start",
+  "glulx_get_iosys_mode",
+  "glulx_get_active_win",
+  "glulx_read_byte",
+  "glulx_get_cycles",
+  "glulx_get_cycles_hi",
+  "glulx_get_frame_count",
+  "glulx_get_fuel_used",
+  "glulx_get_waiting_for_input",
+  "glulx_get_halted",
+  "glulx_get_last_error",
+  "glulx_get_frame_dirty",
+]);
+
+const ALLOWED_ADAPTER_OPTION_KEYS = new Set(["systemDescriptor", "coreWasmBytes"]);
+
+const WASM_SECTION_ORDER = Object.freeze({
+  1: 1,
+  2: 2,
+  3: 3,
+  4: 4,
+  5: 5,
+  6: 6,
+  7: 7,
+  8: 8,
+  9: 9,
+  12: 10,
+  10: 11,
+  11: 12,
+});
+
+const TEXT_DECODER = new TextDecoder("utf-8");
+
+function safeErrorMessage(err) {
+  try {
+    if (err instanceof Error && typeof err.message === "string") return err.message;
+    if (typeof err === "string" || typeof err === "number" || typeof err === "boolean") {
+      return String(err);
     }
-    for (let i = 0; i < rawLine.length; i += cols) wrapped.push(rawLine.slice(i, i + cols));
+  } catch {
+    // fall through
   }
-  const visible = wrapped.slice(Math.max(0, wrapped.length - rows));
-  for (let r = 0; r < visible.length; r++) {
-    const line = visible[r].toUpperCase();
-    const y0 = 4 + r * 9;
-    for (let c = 0; c < line.length; c++) {
-      const glyph = PREVIEW_FONT[line[c]];
-      if (!glyph) continue;
-      const x0 = 4 + c * 6;
-      for (let gy = 0; gy < 7; gy++) {
-        const py = y0 + gy;
-        if (py >= height) break;
-        const rowBits = glyph[gy];
-        for (let gx = 0; gx < 5; gx++) {
-          if ((rowBits >> (4 - gx)) & 1) {
-            const px = x0 + gx;
-            if (px >= width) continue;
-            const idx = (py * width + px) * 4;
-            rgba[idx] = 0xd1;
-            rgba[idx + 1] = 0xfa;
-            rgba[idx + 2] = 0xe5;
-            rgba[idx + 3] = 0xff;
-          }
-        }
-      }
-    }
+  return "unstringifiable error";
+}
+
+function toBytes(input) {
+  if (input instanceof Uint8Array) {
+    if (input.buffer && input.buffer.detached) return null;
+    return input;
+  }
+  if (input instanceof ArrayBuffer) {
+    if (input.detached) return null;
+    return new Uint8Array(input);
+  }
+  return null;
+}
+
+function sliceWasmBytes(coreObj, ptr, len) {
+  try {
+    if (!coreObj || !coreObj.memory || !coreObj.memory.buffer) return null;
+    const buf = coreObj.memory.buffer;
+    if (!(buf instanceof ArrayBuffer) || buf.detached) return null;
+    if (!Number.isInteger(ptr) || !Number.isInteger(len) || ptr < 0 || len < 0) return null;
+    if (ptr + len > buf.byteLength) return null;
+    return new Uint8Array(buf, ptr, len);
+  } catch {
+    return null;
   }
 }
 
@@ -199,26 +241,158 @@ function readU32BE(bytes, offset) {
   );
 }
 
-function writeU32BE(bytes, offset, val) {
-  bytes[offset] = (val >>> 24) & 0xff;
-  bytes[offset + 1] = (val >>> 16) & 0xff;
-  bytes[offset + 2] = (val >>> 8) & 0xff;
-  bytes[offset + 3] = val & 0xff;
-}
-
-function readI16BE(bytes, offset) {
-  const u = ((bytes[offset] << 8) | bytes[offset + 1]) & 0xffff;
-  return u >= 0x8000 ? u - 0x10000 : u;
-}
-
-function readI8(bytes, offset) {
-  const u = bytes[offset] & 0xff;
-  return u >= 0x80 ? u - 0x100 : u;
+function readLebU32(bytes, state, end) {
+  let result = 0;
+  let shift = 0;
+  let count = 0;
+  while (state.pos < end) {
+    const byte = bytes[state.pos++];
+    count++;
+    if (count > 5) {
+      return { ok: false, code: "malformed_leb128", reason: "LEB128 u32 exceeds 5 bytes" };
+    }
+    if (count === 5 && (byte & 0xf0) !== 0) {
+      return { ok: false, code: "malformed_leb128", reason: "LEB128 u32 overflows 32 bits" };
+    }
+    result = (result | ((byte & 0x7f) << shift)) >>> 0;
+    if ((byte & 0x80) === 0) {
+      return { ok: true, value: result };
+    }
+    shift += 7;
+  }
+  return { ok: false, code: "truncated_leb128", reason: "unexpected EOF while reading LEB128 u32" };
 }
 
 /**
- * Extract the GLUL chunk from a Blorb container (FORM...IFRS), strictly bounded.
+ * Pure-JS pre-compile validator for the Glulx WASM core binary.
  */
+export function validateGlulxCoreWasm(
+  input,
+  { maxMemoryBytes = GLULX_CORE_MAX_MEMORY_BYTES, maxCoreBytes = GLULX_MAX_CORE_WASM_BYTES } = {}
+) {
+  const bytes = toBytes(input);
+  if (!bytes) {
+    return { ok: false, code: "invalid_input", reason: "core WASM must be Uint8Array or ArrayBuffer" };
+  }
+  if (bytes.length > maxCoreBytes) {
+    return {
+      ok: false,
+      code: "core_too_large",
+      reason: `WASM binary size ${bytes.length} exceeds limit ${maxCoreBytes}`,
+    };
+  }
+  if (bytes.length < 8) {
+    return { ok: false, code: "truncated_header", reason: "WASM binary shorter than 8-byte header" };
+  }
+  if (
+    bytes[0] !== 0x00 ||
+    bytes[1] !== 0x61 ||
+    bytes[2] !== 0x73 ||
+    bytes[3] !== 0x6d ||
+    bytes[4] !== 0x01 ||
+    bytes[5] !== 0x00 ||
+    bytes[6] !== 0x00 ||
+    bytes[7] !== 0x00
+  ) {
+    return { ok: false, code: "bad_wasm_header", reason: "invalid WASM v1 magic/version" };
+  }
+
+  const maxPages = Math.floor(maxMemoryBytes / GLULX_PAGE_BYTES);
+  const st = { pos: 8 };
+  let definedMemory = false;
+  let declaredPages = 0;
+  let lastSectionOrder = 0;
+  const seenSections = new Set();
+
+  while (st.pos < bytes.length) {
+    const secId = bytes[st.pos++];
+    if (secId > 12) {
+      return { ok: false, code: "invalid_section_id", reason: `unknown WASM section id ${secId}` };
+    }
+    const sizeRes = readLebU32(bytes, st, bytes.length);
+    if (!sizeRes.ok) return sizeRes;
+    const secEnd = st.pos + sizeRes.value;
+    if (secEnd > bytes.length) {
+      return { ok: false, code: "truncated_section", reason: `WASM section ${secId} exceeds EOF` };
+    }
+    if (secId === 8) {
+      return { ok: false, code: "start_section_forbidden", reason: "WASM start section is forbidden" };
+    }
+    if (secId === 2) {
+      return {
+        ok: false,
+        code: "imports_forbidden",
+        reason: "Glulx core WASM must not contain an import section (section 2)",
+      };
+    }
+    if (secId !== 0) {
+      const order = WASM_SECTION_ORDER[secId];
+      if (seenSections.has(secId) || order <= lastSectionOrder) {
+        return {
+          ok: false,
+          code: "invalid_section_order",
+          reason: `duplicate or out-of-order WASM section ${secId}`,
+        };
+      }
+      seenSections.add(secId);
+      lastSectionOrder = order;
+    }
+    if (secId === 5) {
+      const countRes = readLebU32(bytes, st, secEnd);
+      if (!countRes.ok) return countRes;
+      if (countRes.value !== 1) {
+        return {
+          ok: false,
+          code: "invalid_memory_count",
+          reason: `WASM memory section must declare exactly 1 memory, found ${countRes.value}`,
+        };
+      }
+      if (st.pos >= secEnd) {
+        return { ok: false, code: "truncated_section", reason: "truncated memory limits" };
+      }
+      const flags = bytes[st.pos++];
+      if (flags !== 0x01) {
+        return {
+          ok: false,
+          code: "unbounded_memory",
+          reason: `WASM memory must declare an explicit maximum limit (flags=0x01), got 0x${flags.toString(16)}`,
+        };
+      }
+      const minRes = readLebU32(bytes, st, secEnd);
+      if (!minRes.ok) return minRes;
+      const maxRes = readLebU32(bytes, st, secEnd);
+      if (!maxRes.ok) return maxRes;
+      if (minRes.value > maxRes.value) {
+        return { ok: false, code: "invalid_memory_limits", reason: "WASM memory min > max" };
+      }
+      if (maxRes.value > maxPages) {
+        return {
+          ok: false,
+          code: "memory_too_large",
+          reason: `WASM memory max ${maxRes.value} pages exceeds limit ${maxPages} pages`,
+        };
+      }
+      if (st.pos !== secEnd) {
+        return { ok: false, code: "trailing_section_bytes", reason: "trailing bytes in WASM memory section" };
+      }
+      definedMemory = true;
+      declaredPages = maxRes.value;
+    }
+    st.pos = secEnd;
+  }
+
+  if (!definedMemory) {
+    return { ok: false, code: "missing_memory", reason: "WASM binary missing memory section (section 5)" };
+  }
+
+  return {
+    ok: true,
+    digest: sha256Hex(bytes),
+    sizeBytes: bytes.length,
+    declaredPages,
+  };
+}
+
 function extractGlulFromBlorb(bytes, maxRomBytes) {
   if (bytes.length < 12) {
     return { ok: false, code: "invalid_blorb", reason: "Blorb container shorter than 12 bytes" };
@@ -268,12 +442,8 @@ export function validateGlulxStory(
     profileId = GLULX_SYSTEM_DESCRIPTOR.profileId,
   } = {}
 ) {
-  let rawBytes;
-  if (input instanceof Uint8Array) {
-    rawBytes = input;
-  } else if (input instanceof ArrayBuffer) {
-    rawBytes = new Uint8Array(input);
-  } else {
+  const rawBytes = toBytes(input);
+  if (!rawBytes) {
     return { ok: false, code: "invalid_input", reason: "story bytes must be Uint8Array or ArrayBuffer" };
   }
   if (rawBytes.length > maxRomBytes) {
@@ -351,813 +521,208 @@ export function validateGlulxStory(
   };
 }
 
-export function createGlulxAdapter(systemDescriptor = GLULX_SYSTEM_DESCRIPTOR) {
-  const descriptor = assertDescriptorForSystem(systemDescriptor, "glulx", "Glulx");
-  const maxFuel = descriptor.limits.maxFuelPerFrame;
-  const maxMem = descriptor.limits.maxMemoryBytes;
-  const rgbaOut = new Uint8Array(GLULX_PREVIEW_WIDTH * GLULX_PREVIEW_HEIGHT * 4);
+function instantiateGlulxCore(coreBytes, maxMemoryBytes = GLULX_CORE_MAX_MEMORY_BYTES) {
+  const check = validateGlulxCoreWasm(coreBytes, { maxMemoryBytes });
+  if (!check.ok) return check;
 
-  let state = null;
+  let mod;
+  try {
+    mod = new WebAssembly.Module(coreBytes);
+  } catch (err) {
+    return { ok: false, code: "wasm_compile_error", reason: `WASM compile failed: ${safeErrorMessage(err)}` };
+  }
+
+  // Layer 2 defense-in-depth: confirm zero imports on compiled module.
+  const imports = WebAssembly.Module.imports(mod);
+  if (imports.length !== 0) {
+    return {
+      ok: false,
+      code: "imports_forbidden",
+      reason: `Glulx core WASM must have 0 imports, found ${imports.length}`,
+    };
+  }
+
+  let instance;
+  try {
+    instance = new WebAssembly.Instance(mod, {});
+  } catch (err) {
+    return {
+      ok: false,
+      code: "wasm_instantiate_error",
+      reason: `WASM instantiate failed: ${safeErrorMessage(err)}`,
+    };
+  }
+
+  const exportsObj = instance.exports;
+  if (!(exportsObj.memory instanceof WebAssembly.Memory)) {
+    return { ok: false, code: "missing_memory_export", reason: "Glulx core WASM missing exported memory" };
+  }
+  if (exportsObj.memory.buffer.byteLength > maxMemoryBytes) {
+    return {
+      ok: false,
+      code: "memory_too_large",
+      reason: `exported WASM memory ${exportsObj.memory.buffer.byteLength} exceeds ${maxMemoryBytes}`,
+    };
+  }
+  for (const name of REQUIRED_CORE_EXPORTS) {
+    if (typeof exportsObj[name] !== "function") {
+      return { ok: false, code: "missing_export", reason: `Glulx core WASM missing export '${name}'` };
+    }
+  }
+  const abiVer = exportsObj.plaza_abi_version() >>> 0;
+  if (abiVer !== 1) {
+    return { ok: false, code: "abi_version_mismatch", reason: `expected plaza_abi_version() === 1, got ${abiVer}` };
+  }
+
+  return {
+    ok: true,
+    memory: exportsObj.memory,
+    exports: exportsObj,
+    coreDigest: check.digest,
+  };
+}
+
+export function createGlulxAdapter(arg = GLULX_SYSTEM_DESCRIPTOR) {
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    throw new Error(
+      "Invalid createGlulxAdapter argument: expected descriptor object or { systemDescriptor, coreWasmBytes }"
+    );
+  }
+  let rawDescriptor = GLULX_SYSTEM_DESCRIPTOR;
+  let hasProvidedCoreBytes = false;
+  let providedCoreBytes = undefined;
+  if ("coreWasmBytes" in arg || "systemDescriptor" in arg) {
+    for (const key of Object.keys(arg)) {
+      if (!ALLOWED_ADAPTER_OPTION_KEYS.has(key)) {
+        throw new Error(`Unknown createGlulxAdapter option '${key}' (allowed: systemDescriptor, coreWasmBytes)`);
+      }
+    }
+    if (arg.systemDescriptor !== undefined) rawDescriptor = arg.systemDescriptor;
+    if (arg.coreWasmBytes !== undefined) {
+      hasProvidedCoreBytes = true;
+      providedCoreBytes = arg.coreWasmBytes;
+    }
+  } else if ("systemId" in arg) {
+    rawDescriptor = arg;
+  } else {
+    const keys = Object.keys(arg);
+    throw new Error(
+      `Unknown createGlulxAdapter option(s): ${keys.length ? keys.join(", ") : "(empty object)"}`
+    );
+  }
+
+  const descriptor = assertDescriptorForSystem(rawDescriptor, "glulx", "Glulx");
+  const maxFuel = descriptor.limits.maxFuelPerFrame;
+  const rgbaOut = new Uint8Array(GLULX_FB_BYTES);
+
+  let defaultCoreBytes = null;
+  if (hasProvidedCoreBytes) {
+    const rawCore = toBytes(providedCoreBytes);
+    if (!rawCore) {
+      throw new Error("Invalid Glulx core WASM (invalid_input): coreWasmBytes must be Uint8Array or ArrayBuffer");
+    }
+    const cloned = new Uint8Array(rawCore);
+    const check = validateGlulxCoreWasm(cloned, { maxMemoryBytes: GLULX_CORE_MAX_MEMORY_BYTES });
+    if (!check.ok) {
+      throw new Error(`Invalid Glulx core WASM (${check.code}): ${check.reason}`);
+    }
+    defaultCoreBytes = cloned;
+  }
+
+  let core = null;
   let pinnedRawBytes = null;
   let loadedSha256 = null;
   let loadedCartId = null;
+  let loadedContainer = "ulx";
+  let loadedVersion = 0;
   let loaded = false;
   let paused = false;
+  let inputHistory = [];
   let loadMs = 0;
   let frameMs = 0;
   let guestMs = 0;
   let lastErrorCode = null;
   let frameDirty = false;
 
-  function appendText(s) {
-    if (!s) return;
-    state.textOutput += s;
-    if (state.textOutput.length > GLULX_MAX_OUTPUT_CHARS) {
-      state.textOutput = state.textOutput.slice(state.textOutput.length - GLULX_MAX_OUTPUT_CHARS);
-    }
-    frameDirty = true;
+  function decodeCoreError(code) {
+    const abs = code < 0 ? -code : code;
+    return CORE_ERROR_CODES[abs] || `core_error_${abs}`;
   }
 
-  function readMem8(addr) {
-    const a = addr >>> 0;
-    return a < state.mem.length ? state.mem[a] : 0;
-  }
-  function readMem16(addr) {
-    const a = addr >>> 0;
-    if (a + 1 >= state.mem.length) return 0;
-    return ((state.mem[a] << 8) | state.mem[a + 1]) & 0xffff;
-  }
-  function readMem32(addr) {
-    const a = addr >>> 0;
-    if (a + 3 >= state.mem.length) return 0;
-    return readU32BE(state.mem, a);
-  }
-  function writeMem8(addr, val) {
-    const a = addr >>> 0;
-    if (a < state.ramStart || a >= state.mem.length) return;
-    state.mem[a] = val & 0xff;
-  }
-  function writeMem16(addr, val) {
-    const a = addr >>> 0;
-    if (a < state.ramStart || a + 1 >= state.mem.length) return;
-    state.mem[a] = (val >>> 8) & 0xff;
-    state.mem[a + 1] = val & 0xff;
-  }
-  function writeMem32(addr, val) {
-    const a = addr >>> 0;
-    if (a < state.ramStart || a + 3 >= state.mem.length) return;
-    writeU32BE(state.mem, a, val >>> 0);
+  function readCycles() {
+    if (!core) return 0;
+    const lo = core.exports.glulx_get_cycles() >>> 0;
+    const hi = core.exports.glulx_get_cycles_hi() >>> 0;
+    return hi * 4294967296 + lo;
   }
 
-  function pushStk32(val) {
-    if (state.sp + 4 > state.stack.length) {
-      throw new Error("stack_overflow");
-    }
-    writeU32BE(state.stack, state.sp, val >>> 0);
-    state.sp += 4;
-  }
-  function popStk32() {
-    if (state.sp - 4 < state.va) {
-      return 0;
-    }
-    state.sp -= 4;
-    return readU32BE(state.stack, state.sp);
-  }
-  function readLocal32(off) {
-    const pos = state.localsPos + off;
-    if (pos + 4 > state.va) return 0;
-    return readU32BE(state.stack, pos);
-  }
-  function writeLocal32(off, val) {
-    const pos = state.localsPos + off;
-    if (pos + 4 > state.va) return;
-    writeU32BE(state.stack, pos, val >>> 0);
+  function readTextOutput() {
+    if (!loaded || !core) return "";
+    const ptr = core.exports.glulx_get_text_out_ptr() >>> 0;
+    const len = core.exports.glulx_get_text_out_len() >>> 0;
+    if (len === 0) return "";
+    const view = sliceWasmBytes(core, ptr, len);
+    if (!view) return "";
+    return TEXT_DECODER.decode(view);
   }
 
-  function pushCallStub(destType, destAddr, pc, framePtr) {
-    pushStk32(destType);
-    pushStk32(destAddr);
-    pushStk32(pc);
-    pushStk32(framePtr);
-  }
-
-  function enterFunction(funcAddr, args) {
-    if (state.callDepth >= GLULX_MAX_CALL_DEPTH) {
-      throw new Error("call_stack_overflow");
+  function syncFramebufferFromCore() {
+    if (!core) {
+      for (let i = 0; i < rgbaOut.length; i += 4) {
+        rgbaOut[i] = 0x11;
+        rgbaOut[i + 1] = 0x18;
+        rgbaOut[i + 2] = 0x27;
+        rgbaOut[i + 3] = 0xff;
+      }
+      return false;
     }
-    if (funcAddr < 0 || funcAddr >= state.mem.length) {
-      throw new Error("invalid_function_address");
-    }
-    const funcType = readMem8(funcAddr);
-    if (funcType !== 0xc0 && funcType !== 0xc1) {
-      throw new Error("invalid_function_type");
-    }
-    let cursor = funcAddr + 1;
-    const localsSpec = [];
-    let localsBytes = 0;
-    let terminated = false;
-    while (cursor + 1 < state.mem.length) {
-      const lType = readMem8(cursor++);
-      const lCount = readMem8(cursor++);
-      if (lType === 0 && lCount === 0) {
-        terminated = true;
-        break;
-      }
-      if (lType !== 4) {
-        throw new Error("unsupported_local_type");
-      }
-      localsSpec.push({ lType, lCount });
-      localsBytes += lCount * 4;
-    }
-    if (!terminated) {
-      throw new Error("unterminated_locals");
-    }
-
-    const frameStart = state.sp;
-    const formatBytes = localsSpec.length * 2 + 2;
-    const padBytes = (4 - (formatBytes % 4)) % 4;
-    const localsPos = frameStart + 8 + formatBytes + padBytes;
-    const va = localsPos + localsBytes;
-    if (va > state.stack.length) {
-      throw new Error("stack_overflow");
-    }
-
-    // Frame header: FrameLen, LocalsPos (relative to FrameStart).
-    writeU32BE(state.stack, frameStart, va - frameStart);
-    writeU32BE(state.stack, frameStart + 4, localsPos - frameStart);
-    let fp = frameStart + 8;
-    for (const s of localsSpec) {
-      state.stack[fp++] = s.lType;
-      state.stack[fp++] = s.lCount;
-    }
-    state.stack[fp++] = 0;
-    state.stack[fp++] = 0;
-    state.stack.fill(0, localsPos, va);
-
-    state.fp = frameStart;
-    state.localsPos = localsPos;
-    state.va = va;
-    state.sp = va;
-    state.pc = cursor;
-    state.callDepth += 1;
-
-    if (funcType === 0xc1) {
-      // Local-arg function: copy args into locals.
-      for (let i = 0; i < args.length && i * 4 < localsBytes; i++) {
-        writeU32BE(state.stack, localsPos + i * 4, args[i] >>> 0);
-      }
-    } else if (funcType === 0xc0) {
-      // Stack-arg function: push args reversed, then arg count.
-      for (let i = args.length - 1; i >= 0; i--) pushStk32(args[i] >>> 0);
-      pushStk32(args.length >>> 0);
-    } else {
-      throw new Error("invalid_function_type");
-    }
-  }
-
-  function doCall(funcAddr, args, destType, destAddr) {
-    if (funcAddr === 0) {
-      storeValue(destType, destAddr, 0);
-      return;
-    }
-    pushCallStub(destType, destAddr, state.pc, state.fp);
-    enterFunction(funcAddr, args);
-  }
-
-  function doReturn(retVal) {
-    if (state.callDepth <= 1) {
-      state.halted = true;
-      return;
-    }
-    if (state.fp < 16 || state.fp > state.stack.length || (state.fp & 3) !== 0) {
-      throw new Error("stack_underflow");
-    }
-    // Call stub layout pushed by pushCallStub(): destType, destAddr, oldPc, oldFp.
-    const stubPos = state.fp - 16;
-    const destType = readU32BE(state.stack, stubPos);
-    const destAddr = readU32BE(state.stack, stubPos + 4);
-    const oldPc = readU32BE(state.stack, stubPos + 8);
-    const oldFp = readU32BE(state.stack, stubPos + 12);
-    if ((oldFp & 3) !== 0 || oldFp + 8 > stubPos) {
-      throw new Error("stack_underflow");
-    }
-    const oldFrameLen = readU32BE(state.stack, oldFp);
-    const oldLocalsRel = readU32BE(state.stack, oldFp + 4);
-    if (
-      (oldFrameLen & 3) !== 0 ||
-      (oldLocalsRel & 3) !== 0 ||
-      oldLocalsRel < 8 ||
-      oldFrameLen < oldLocalsRel ||
-      oldFp + oldFrameLen > stubPos
-    ) {
-      throw new Error("stack_underflow");
-    }
-
-    state.sp = stubPos;
-    state.fp = oldFp;
-    state.localsPos = oldFp + oldLocalsRel;
-    state.va = oldFp + oldFrameLen;
-    state.pc = oldPc;
-    state.callDepth -= 1;
-
-    storeValue(destType, destAddr, retVal >>> 0);
-  }
-
-  function storeValue(destType, destAddr, val) {
-    const v = val >>> 0;
-    if (destType === 0) return;
-    if (destType === 1) {
-      writeMem32(destAddr, v);
-    } else if (destType === 2) {
-      writeLocal32(destAddr, v);
-    } else if (destType === 3) {
-      pushStk32(v);
-    }
-  }
-
-  function readModes(count) {
-    const modes = [];
-    const numBytes = Math.ceil(count / 2);
-    for (let i = 0; i < numBytes; i++) {
-      const b = readMem8(state.pc++);
-      modes.push(b & 0x0f);
-      if (modes.length < count) modes.push((b >> 4) & 0x0f);
-    }
-    return modes;
-  }
-
-  function loadOperand(mode) {
-    switch (mode) {
-      case 0:
-        return 0;
-      case 1:
-        return readI8(state.mem, state.pc++) >>> 0;
-      case 2: {
-        const v = readI16BE(state.mem, state.pc);
-        state.pc += 2;
-        return v >>> 0;
-      }
-      case 3: {
-        const v = readMem32(state.pc);
-        state.pc += 4;
-        return v >>> 0;
-      }
-      case 5:
-        return readMem32(readMem8(state.pc++));
-      case 6: {
-        const addr = readMem16(state.pc);
-        state.pc += 2;
-        return readMem32(addr);
-      }
-      case 7: {
-        const addr = readMem32(state.pc);
-        state.pc += 4;
-        return readMem32(addr);
-      }
-      case 8:
-        return popStk32();
-      case 9:
-        return readLocal32(readMem8(state.pc++));
-      case 10: {
-        const off = readMem16(state.pc);
-        state.pc += 2;
-        return readLocal32(off);
-      }
-      case 11: {
-        const off = readMem32(state.pc);
-        state.pc += 4;
-        return readLocal32(off);
-      }
-      case 13:
-        return readMem32(state.ramStart + readMem8(state.pc++));
-      case 14: {
-        const off = readMem16(state.pc);
-        state.pc += 2;
-        return readMem32(state.ramStart + off);
-      }
-      case 15: {
-        const off = readMem32(state.pc);
-        state.pc += 4;
-        return readMem32(state.ramStart + off);
-      }
-      default:
-        throw new Error("invalid_addr_mode");
-    }
-  }
-
-  function decodeStoreOperand(mode) {
-    switch (mode) {
-      case 0:
-        return { destType: 0, destAddr: 0 };
-      case 5:
-        return { destType: 1, destAddr: readMem8(state.pc++) };
-      case 6: {
-        const a = readMem16(state.pc);
-        state.pc += 2;
-        return { destType: 1, destAddr: a };
-      }
-      case 7: {
-        const a = readMem32(state.pc);
-        state.pc += 4;
-        return { destType: 1, destAddr: a };
-      }
-      case 8:
-        return { destType: 3, destAddr: 0 };
-      case 9:
-        return { destType: 2, destAddr: readMem8(state.pc++) };
-      case 10: {
-        const o = readMem16(state.pc);
-        state.pc += 2;
-        return { destType: 2, destAddr: o };
-      }
-      case 11: {
-        const o = readMem32(state.pc);
-        state.pc += 4;
-        return { destType: 2, destAddr: o };
-      }
-      case 13:
-        return { destType: 1, destAddr: state.ramStart + readMem8(state.pc++) };
-      case 14: {
-        const o = readMem16(state.pc);
-        state.pc += 2;
-        return { destType: 1, destAddr: state.ramStart + o };
-      }
-      case 15: {
-        const o = readMem32(state.pc);
-        state.pc += 4;
-        return { destType: 1, destAddr: state.ramStart + o };
-      }
-      default:
-        throw new Error("invalid_store_mode");
-    }
-  }
-
-  function doBranch(offset) {
-    const off = offset | 0;
-    if (off === 0) doReturn(0);
-    else if (off === 1) doReturn(1);
-    else state.pc = (state.pc + off - 2) >>> 0;
-  }
-
-  function readCString(addr) {
-    let s = "";
-    let a = addr >>> 0;
-    let guard = 0;
-    while (a < state.mem.length && guard < 4096) {
-      const b = state.mem[a++];
-      if (b === 0) break;
-      s += String.fromCharCode(b);
-      guard += 1;
-    }
-    return s;
-  }
-
-  function streamStringAt(addr) {
-    const tag = readMem8(addr);
-    if (tag === 0xe0) {
-      appendText(readCString(addr + 1));
-    } else if (tag === 0xe2) {
-      let s = "";
-      let a = (addr + 4) >>> 0;
-      let guard = 0;
-      while (a + 3 < state.mem.length && guard < 4096) {
-        const cp = readMem32(a);
-        a += 4;
-        if (cp === 0) break;
-        if (cp <= 0x10ffff) s += String.fromCodePoint(cp);
-        guard += 1;
-      }
-      appendText(s);
-    }
-  }
-
-  function recordGlkDenial(selector) {
-    state.glkDenials += 1;
-    const key = `0x${(selector >>> 0).toString(16)}`;
-    state.glkDenialsBySelector[key] = (state.glkDenialsBySelector[key] || 0) + 1;
-  }
-
-  function handleGlk(selector, args) {
-    switch (selector >>> 0) {
-      case 0x0001: // glk_exit
-        state.halted = true;
-        return 0;
-      case 0x0004: // glk_gestalt
-        return 0;
-      case 0x0023: { // glk_window_open
-        if (state.windows.length >= GLULX_MAX_WINDOWS) return 0;
-        const winId = state.nextWinId++;
-        state.windows.push(winId);
-        return winId;
-      }
-      case 0x002f: // glk_set_window
-        state.activeWin = args[0] >>> 0;
-        return 0;
-      case 0x002c: // glk_window_get_stream
-        return (args[0] ?? 0) >>> 0;
-      case 0x0047: // glk_stream_set_current
-        state.activeStream = (args[0] ?? 0) >>> 0;
-        return 0;
-      case 0x0048: // glk_stream_get_current
-        return state.activeStream >>> 0;
-      case 0x0080: // glk_put_char
-      case 0x0081: { // glk_put_char_stream
-        const ch = (selector === 0x0080 ? args[0] : args[1]) & 0xff;
-        if (ch === 10 || ch === 13) appendText("\n");
-        else if (ch >= 32 && ch <= 126) appendText(String.fromCharCode(ch));
-        return 0;
-      }
-      case 0x0082: // glk_put_string
-      case 0x0083: { // glk_put_string_stream
-        const addr = (selector === 0x0082 ? args[0] : args[1]) >>> 0;
-        const tag = readMem8(addr);
-        if (tag === 0xe0) appendText(readCString(addr + 1));
-        else appendText(readCString(addr));
-        return 0;
-      }
-      case 0x0084: // glk_put_buffer
-      case 0x0085: { // glk_put_buffer_stream
-        const addr = (selector === 0x0084 ? args[0] : args[1]) >>> 0;
-        const len = Math.min(4096, (selector === 0x0084 ? args[1] : args[2]) >>> 0);
-        let s = "";
-        for (let i = 0; i < len && addr + i < state.mem.length; i++) {
-          const b = state.mem[addr + i];
-          if (b === 10 || b === 13) s += "\n";
-          else if (b >= 32 && b <= 126) s += String.fromCharCode(b);
-        }
-        appendText(s);
-        return 0;
-      }
-      case 0x00d0: { // glk_request_line_event(win, buf, maxlen, initlen)
-        state.lineRequest = {
-          win: args[0] >>> 0,
-          bufAddr: args[1] >>> 0,
-          maxLen: args[2] >>> 0,
-        };
-        return 0;
-      }
-      case 0x00c0: { // glk_select(eventStructAddr)
-        const evAddr = args[0] >>> 0;
-        state.waitingForInput = true;
-        state.pendingSelectAddr = evAddr;
-        return 0;
-      }
-      default:
-        // Default-deny file, sound, graphics, timer, and external Glk selectors.
-        recordGlkDenial(selector);
-        return 0;
-    }
-  }
-
-  function decodeOpcode() {
-    const b0 = readMem8(state.pc++);
-    if (b0 < 0x80) return b0;
-    if (b0 < 0xc0) return ((b0 & 0x3f) << 8) | readMem8(state.pc++);
-    const b1 = readMem8(state.pc++);
-    const b2 = readMem8(state.pc++);
-    const b3 = readMem8(state.pc++);
-    return (((b0 & 0x3f) << 24) | (b1 << 16) | (b2 << 8) | b3) >>> 0;
-  }
-
-  function executeOneInstruction() {
-    if (state.halted || state.waitingForInput) return false;
-    const op = decodeOpcode();
-    state.cycles += 1;
-    state.fuelUsed += 1;
-
-    switch (op) {
-      case 0x00: // nop
-        break;
-      case 0x10: // add L1 L2 S1
-      case 0x11: // sub
-      case 0x12: // mul
-      case 0x13: // div
-      case 0x14: // mod
-      case 0x18: // bitand
-      case 0x19: // bitor
-      case 0x1a: // bitxor
-      case 0x1c: // shiftl
-      case 0x1d: // sshiftr
-      case 0x1e: { // ushiftr
-        const m = readModes(3);
-        const a = loadOperand(m[0]);
-        const b = loadOperand(m[1]);
-        const dst = decodeStoreOperand(m[2]);
-        let r = 0;
-        if (op === 0x10) r = (a + b) >>> 0;
-        else if (op === 0x11) r = (a - b) >>> 0;
-        else if (op === 0x12) r = Math.imul(a | 0, b | 0) >>> 0;
-        else if (op === 0x13) r = (b | 0) === 0 ? 0 : Math.trunc((a | 0) / (b | 0)) >>> 0;
-        else if (op === 0x14) r = (b | 0) === 0 ? 0 : ((a | 0) % (b | 0)) >>> 0;
-        else if (op === 0x18) r = (a & b) >>> 0;
-        else if (op === 0x19) r = (a | b) >>> 0;
-        else if (op === 0x1a) r = (a ^ b) >>> 0;
-        else if (op === 0x1c) r = (b >>> 0) >= 32 ? 0 : (a << (b & 31)) >>> 0;
-        else if (op === 0x1d) r = (b >>> 0) >= 32 ? ((a | 0) < 0 ? 0xffffffff : 0) : ((a | 0) >> (b & 31)) >>> 0;
-        else if (op === 0x1e) r = (b >>> 0) >= 32 ? 0 : (a >>> (b & 31)) >>> 0;
-        storeValue(dst.destType, dst.destAddr, r);
-        break;
-      }
-      case 0x15: // neg L1 S1
-      case 0x1b: { // bitnot L1 S1
-        const m = readModes(2);
-        const a = loadOperand(m[0]);
-        const dst = decodeStoreOperand(m[1]);
-        storeValue(dst.destType, dst.destAddr, op === 0x15 ? (-(a | 0)) >>> 0 : (~a) >>> 0);
-        break;
-      }
-      case 0x20: { // jump L1
-        const m = readModes(1);
-        doBranch(loadOperand(m[0]));
-        break;
-      }
-      case 0x22: // jz L1 L2
-      case 0x23: { // jnz L1 L2
-        const m = readModes(2);
-        const a = loadOperand(m[0]);
-        const off = loadOperand(m[1]);
-        if (op === 0x22 ? a === 0 : a !== 0) doBranch(off);
-        break;
-      }
-      case 0x24: // jeq
-      case 0x25: // jne
-      case 0x26: // jlt
-      case 0x27: // jge
-      case 0x28: // jgt
-      case 0x29: // jle
-      case 0x2a: // jltu
-      case 0x2b: // jgeu
-      case 0x2c: // jgtu
-      case 0x2d: { // jleu
-        const m = readModes(3);
-        const a = loadOperand(m[0]);
-        const b = loadOperand(m[1]);
-        const off = loadOperand(m[2]);
-        let cond = false;
-        if (op === 0x24) cond = a === b;
-        else if (op === 0x25) cond = a !== b;
-        else if (op === 0x26) cond = (a | 0) < (b | 0);
-        else if (op === 0x27) cond = (a | 0) >= (b | 0);
-        else if (op === 0x28) cond = (a | 0) > (b | 0);
-        else if (op === 0x29) cond = (a | 0) <= (b | 0);
-        else if (op === 0x2a) cond = (a >>> 0) < (b >>> 0);
-        else if (op === 0x2b) cond = (a >>> 0) >= (b >>> 0);
-        else if (op === 0x2c) cond = (a >>> 0) > (b >>> 0);
-        else if (op === 0x2d) cond = (a >>> 0) <= (b >>> 0);
-        if (cond) doBranch(off);
-        break;
-      }
-      case 0x30: { // call L1 L2 S1
-        const m = readModes(3);
-        const addr = loadOperand(m[0]);
-        const argc = loadOperand(m[1]);
-        const dst = decodeStoreOperand(m[2]);
-        if (!Number.isInteger(argc) || argc < 0 || argc > GLULX_MAX_ARGC) {
-          throw new Error("invalid_argc");
-        }
-        if (state.sp - argc * 4 < state.va) {
-          throw new Error("stack_underflow");
-        }
-        const args = [];
-        for (let i = 0; i < argc; i++) args.push(popStk32());
-        doCall(addr, args, dst.destType, dst.destAddr);
-        break;
-      }
-      case 0x31: { // return L1
-        const m = readModes(1);
-        doReturn(loadOperand(m[0]));
-        break;
-      }
-      case 0x40: // copy L1 S1
-      case 0x41: // copys
-      case 0x42: // copyb
-      case 0x44: // sexs
-      case 0x45: { // sexb
-        const m = readModes(2);
-        const a = loadOperand(m[0]);
-        const dst = decodeStoreOperand(m[1]);
-        let r = a >>> 0;
-        if (op === 0x41) r = a & 0xffff;
-        else if (op === 0x42) r = a & 0xff;
-        else if (op === 0x44) r = ((a << 16) >> 16) >>> 0;
-        else if (op === 0x45) r = ((a << 24) >> 24) >>> 0;
-        storeValue(dst.destType, dst.destAddr, r);
-        break;
-      }
-      case 0x48: // aload L1 L2 S1
-      case 0x49: // aloads
-      case 0x4a: // aloadb
-      case 0x4b: { // aloadbit
-        const m = readModes(3);
-        const base = loadOperand(m[0]);
-        const idx = loadOperand(m[1]) | 0;
-        const dst = decodeStoreOperand(m[2]);
-        let r = 0;
-        if (op === 0x48) r = readMem32((base + idx * 4) >>> 0);
-        else if (op === 0x49) r = readMem16((base + idx * 2) >>> 0);
-        else if (op === 0x4a) r = readMem8((base + idx) >>> 0);
-        else {
-          const byteAddr = (base + Math.floor(idx / 8)) >>> 0;
-          const bit = ((idx % 8) + 8) % 8;
-          r = (readMem8(byteAddr) >> bit) & 1;
-        }
-        storeValue(dst.destType, dst.destAddr, r);
-        break;
-      }
-      case 0x4c: // astore L1 L2 L3
-      case 0x4d: // astores
-      case 0x4e: // astoreb
-      case 0x4f: { // astorebit
-        const m = readModes(3);
-        const base = loadOperand(m[0]);
-        const idx = loadOperand(m[1]) | 0;
-        const val = loadOperand(m[2]);
-        if (op === 0x4c) writeMem32((base + idx * 4) >>> 0, val);
-        else if (op === 0x4d) writeMem16((base + idx * 2) >>> 0, val);
-        else if (op === 0x4e) writeMem8((base + idx) >>> 0, val);
-        else {
-          const byteAddr = (base + Math.floor(idx / 8)) >>> 0;
-          const bit = ((idx % 8) + 8) % 8;
-          const cur = readMem8(byteAddr);
-          writeMem8(byteAddr, val ? cur | (1 << bit) : cur & ~(1 << bit));
-        }
-        break;
-      }
-      case 0x50: { // stkcount S1
-        const m = readModes(1);
-        const dst = decodeStoreOperand(m[0]);
-        storeValue(dst.destType, dst.destAddr, (state.sp - state.va) / 4);
-        break;
-      }
-      case 0x70: { // streamchar L1
-        const m = readModes(1);
-        const ch = loadOperand(m[0]) & 0xff;
-        if (ch === 10 || ch === 13) appendText("\n");
-        else if (ch >= 32 && ch <= 126) appendText(String.fromCharCode(ch));
-        break;
-      }
-      case 0x71: { // streamnum L1
-        const m = readModes(1);
-        appendText(String(loadOperand(m[0]) | 0));
-        break;
-      }
-      case 0x72: { // streamstr L1
-        const m = readModes(1);
-        streamStringAt(loadOperand(m[0]));
-        break;
-      }
-      case 0x73: { // streamunichar L1
-        const m = readModes(1);
-        const cp = loadOperand(m[0]);
-        if (cp === 10 || cp === 13) appendText("\n");
-        else if (cp >= 32 && cp <= 0x10ffff) appendText(String.fromCodePoint(cp));
-        break;
-      }
-      case 0x100: { // gestalt L1 L2 S1
-        const m = readModes(3);
-        const sel = loadOperand(m[0]);
-        loadOperand(m[1]);
-        const dst = decodeStoreOperand(m[2]);
-        let r = 0;
-        if (sel === 0) r = 0x00030103; // Glulx spec version
-        else if (sel === 1) r = 0x00010000; // terp version
-        else if (sel === 2) r = 1; // resize mem
-        else if (sel === 5) r = 1; // unicode
-        storeValue(dst.destType, dst.destAddr, r);
-        break;
-      }
-      case 0x102: { // getmemsize S1
-        const m = readModes(1);
-        const dst = decodeStoreOperand(m[0]);
-        storeValue(dst.destType, dst.destAddr, state.mem.length);
-        break;
-      }
-      case 0x103: { // setmemsize L1 S1
-        const m = readModes(2);
-        const nextSize = loadOperand(m[0]);
-        const dst = decodeStoreOperand(m[1]);
-        if (nextSize >= state.extStart && nextSize <= maxMem && (nextSize & 0xff) === 0) {
-          const grown = new Uint8Array(nextSize);
-          grown.set(state.mem.subarray(0, Math.min(state.mem.length, nextSize)));
-          state.mem = grown;
-          storeValue(dst.destType, dst.destAddr, 0);
-        } else {
-          storeValue(dst.destType, dst.destAddr, 1);
-        }
-        break;
-      }
-      case 0x104: { // jumpabs L1
-        const m = readModes(1);
-        state.pc = loadOperand(m[0]) >>> 0;
-        break;
-      }
-      case 0x120: // quit
-        state.halted = true;
-        break;
-      case 0x130: { // glk L1 L2 S1
-        const m = readModes(3);
-        const selector = loadOperand(m[0]);
-        const argc = loadOperand(m[1]);
-        const dst = decodeStoreOperand(m[2]);
-        if (!Number.isInteger(argc) || argc < 0 || argc > GLULX_MAX_ARGC) {
-          throw new Error("invalid_argc");
-        }
-        if (state.sp - argc * 4 < state.va) {
-          throw new Error("stack_underflow");
-        }
-        const args = [];
-        for (let i = 0; i < argc; i++) args.push(popStk32());
-        const r = handleGlk(selector, args);
-        storeValue(dst.destType, dst.destAddr, r);
-        break;
-      }
-      case 0x148: { // getiosys S1 S2
-        const m = readModes(2);
-        const d1 = decodeStoreOperand(m[0]);
-        const d2 = decodeStoreOperand(m[1]);
-        storeValue(d1.destType, d1.destAddr, state.iosysMode);
-        storeValue(d2.destType, d2.destAddr, state.iosysRock);
-        break;
-      }
-      case 0x149: { // setiosys L1 L2
-        const m = readModes(2);
-        state.iosysMode = loadOperand(m[0]);
-        state.iosysRock = loadOperand(m[1]);
-        break;
-      }
-      case 0x160: // callf L1 S1
-      case 0x161: // callfi L1 L2 S1
-      case 0x162: // callfii L1 L2 L3 S1
-      case 0x163: { // callfiii L1 L2 L3 L4 S1
-        const argc = op - 0x160;
-        const m = readModes(argc + 2);
-        const addr = loadOperand(m[0]);
-        const args = [];
-        for (let i = 0; i < argc; i++) args.push(loadOperand(m[1 + i]));
-        const dst = decodeStoreOperand(m[1 + argc]);
-        doCall(addr, args, dst.destType, dst.destAddr);
-        break;
-      }
-      default:
-        throw new Error("unimplemented_opcode");
-    }
+    const ptr = core.exports.glulx_get_fb_ptr() >>> 0;
+    const len = core.exports.glulx_get_fb_len() >>> 0;
+    const view = sliceWasmBytes(core, ptr, len);
+    if (!view || len !== GLULX_FB_BYTES) return false;
+    rgbaOut.set(view);
     return true;
   }
 
-  function runUntilPause() {
-    if (!loaded || !state) {
-      return { ok: false, ran: false, code: "not_loaded", frameCount: 0, frameDirty: false };
-    }
-    if (state.halted) {
-      return { ok: true, ran: false, code: "halted", frameCount: state.frameCount, frameDirty: false };
-    }
-    if (state.waitingForInput) {
-      return { ok: true, ran: false, code: "waiting_for_input", frameCount: state.frameCount, frameDirty: false };
-    }
-    const t0 = performance.now();
-    state.fuelUsed = 0;
-    frameDirty = false;
-    try {
-      while (!state.halted && !state.waitingForInput) {
-        if (state.fuelUsed >= maxFuel) {
-          state.halted = true;
-          paused = true;
-          lastErrorCode = "fuel_exhausted";
-          guestMs = performance.now() - t0;
-          frameMs = guestMs;
-          return {
-            ok: false,
-            ran: true,
-            code: "fuel_exhausted",
-            frameCount: state.frameCount,
-            frameDirty,
-            fuelUsed: state.fuelUsed,
-          };
-        }
-        executeOneInstruction();
-      }
-    } catch (err) {
-      state.halted = true;
-      paused = true;
-      lastErrorCode = err && err.message ? err.message : "vm_trap";
-      guestMs = performance.now() - t0;
-      frameMs = guestMs;
-      return { ok: false, ran: true, code: lastErrorCode, frameCount: state.frameCount, frameDirty };
-    }
-    state.frameCount += 1;
+  function interpretRunRc(rc, t0) {
     guestMs = performance.now() - t0;
     frameMs = guestMs;
+    const fc = core.exports.glulx_get_frame_count() >>> 0;
+    const fu = core.exports.glulx_get_fuel_used() >>> 0;
+    frameDirty = (core.exports.glulx_get_frame_dirty() >>> 0) !== 0;
+
+    if (rc === 1) {
+      return { ok: true, ran: false, code: "halted", frameCount: fc, frameDirty: false };
+    }
+    if (rc === 2) {
+      return { ok: true, ran: false, code: "waiting_for_input", frameCount: fc, frameDirty: false };
+    }
+    if (rc < 0) {
+      const errCode = decodeCoreError(rc);
+      paused = true;
+      lastErrorCode = errCode;
+      return {
+        ok: false,
+        ran: true,
+        code: errCode,
+        frameCount: fc,
+        frameDirty,
+        fuelUsed: fu,
+      };
+    }
+    lastErrorCode = null;
+    const isHalted = (core.exports.glulx_get_halted() >>> 0) !== 0;
     return {
       ok: true,
       ran: true,
-      code: state.halted ? "halted" : "waiting_for_input",
-      frameCount: state.frameCount,
+      code: isHalted ? "halted" : "waiting_for_input",
+      frameCount: fc,
       frameDirty,
-      fuelUsed: state.fuelUsed,
+      fuelUsed: fu,
     };
   }
 
-  function loadStory(bytes) {
+  function loadStory(bytes, meta) {
     const startMs = performance.now();
     const val = validateGlulxStory(bytes, {
       maxRomBytes: descriptor.limits.maxRomBytes,
@@ -1168,56 +733,69 @@ export function createGlulxAdapter(systemDescriptor = GLULX_SYSTEM_DESCRIPTOR) {
       lastErrorCode = val.code;
       return val;
     }
-    const clonedRaw =
-      bytes instanceof ArrayBuffer ? new Uint8Array(bytes.slice(0)) : new Uint8Array(bytes);
-    const storySlice = clonedRaw.subarray(val.storyOffset, val.storyOffset + val.storyLength);
-    const mem = new Uint8Array(val.endMem);
-    mem.set(storySlice.subarray(0, Math.min(storySlice.length, val.endMem)));
 
-    const prevState = state;
-    const nextState = {
-      mem,
-      ramStart: val.ramStart,
-      extStart: val.extStart,
-      stack: new Uint8Array(val.stackSize),
-      sp: 0,
-      fp: 0,
-      localsPos: 0,
-      va: 0,
-      pc: val.startFunc,
-      callDepth: 0,
-      iosysMode: 2, // Glk by default for clean mediated output
-      iosysRock: 0,
-      nextWinId: 1,
-      windows: [],
-      activeWin: 0,
-      activeStream: 0,
-      lineRequest: null,
-      pendingSelectAddr: 0,
-      waitingForInput: false,
-      halted: false,
-      textOutput: "",
-      inputHistory: [],
-      glkDenials: 0,
-      glkDenialsBySelector: Object.create(null),
-      frameCount: 0,
-      cycles: 0,
-      fuelUsed: 0,
-    };
-    state = nextState;
-    try {
-      enterFunction(val.startFunc, []);
-    } catch (err) {
-      state = prevState;
-      const code = err && err.message ? err.message : "invalid_start_function";
-      lastErrorCode = code;
-      return { ok: false, code, reason: `Glulx STARTFUNC failed: ${code}` };
+    let candidateCoreBytes = defaultCoreBytes;
+    if (meta && typeof meta === "object" && !Array.isArray(meta) && meta.coreWasmBytes !== undefined) {
+      const rawMetaCore = toBytes(meta.coreWasmBytes);
+      if (!rawMetaCore) {
+        lastErrorCode = "invalid_input";
+        return { ok: false, code: "invalid_input", reason: "meta.coreWasmBytes must be Uint8Array or ArrayBuffer" };
+      }
+      candidateCoreBytes = new Uint8Array(rawMetaCore);
+    }
+    if (!candidateCoreBytes) {
+      lastErrorCode = "missing_core_wasm";
+      return {
+        ok: false,
+        code: "missing_core_wasm",
+        reason:
+          "Glulx core WASM bytes must be supplied via createGlulxAdapter({ coreWasmBytes }) or load(rom, { coreWasmBytes })",
+      };
     }
 
+    // Fresh instance per load() guarantees 100% atomicity if STARTFUNC fails.
+    const inst = instantiateGlulxCore(candidateCoreBytes, GLULX_CORE_MAX_MEMORY_BYTES);
+    if (!inst.ok) {
+      lastErrorCode = inst.code;
+      return inst;
+    }
+
+    const clonedRaw = new Uint8Array(toBytes(bytes));
+    const romPtr = inst.exports.glulx_get_rom_ptr() >>> 0;
+    const romCap = inst.exports.glulx_get_rom_cap() >>> 0;
+    if (clonedRaw.length > romCap) {
+      lastErrorCode = "rom_too_large";
+      return { ok: false, code: "rom_too_large", reason: "story exceeds core ROM buffer capacity" };
+    }
+    const romDest = sliceWasmBytes(inst, romPtr, clonedRaw.length);
+    if (!romDest) {
+      lastErrorCode = "abi_bounds_error";
+      return { ok: false, code: "abi_bounds_error", reason: "failed to map core ROM buffer" };
+    }
+    romDest.set(clonedRaw);
+
+    let rc;
+    try {
+      rc = inst.exports.glulx_load_rom(clonedRaw.length);
+    } catch (err) {
+      lastErrorCode = "wasm_trap";
+      return { ok: false, code: "wasm_trap", reason: `glulx_load_rom trapped: ${safeErrorMessage(err)}` };
+    }
+    if (rc !== 0) {
+      const errCode = decodeCoreError(rc);
+      lastErrorCode = errCode;
+      return { ok: false, code: errCode, reason: `Glulx STARTFUNC/load failed: ${errCode}` };
+    }
+
+    // Atomic commit
+    core = inst;
     pinnedRawBytes = clonedRaw;
     loadedSha256 = val.digest;
+    loadedContainer = val.container;
+    loadedVersion = val.version;
     loaded = true;
     paused = false;
+    inputHistory = [];
     frameDirty = true;
     frameMs = 0;
     guestMs = 0;
@@ -1229,6 +807,7 @@ export function createGlulxAdapter(systemDescriptor = GLULX_SYSTEM_DESCRIPTOR) {
       sizeBytes: val.sizeBytes,
       container: val.container,
       version: val.version,
+      coreDigest: inst.coreDigest,
     };
   }
 
@@ -1242,7 +821,7 @@ export function createGlulxAdapter(systemDescriptor = GLULX_SYSTEM_DESCRIPTOR) {
       }),
     load(bytes, rawMeta) {
       const meta = rawMeta !== null && typeof rawMeta === "object" ? rawMeta : {};
-      const res = loadStory(bytes);
+      const res = loadStory(bytes, meta);
       if (res.ok) {
         loadedCartId =
           typeof meta.cartId === "string" && meta.cartId.trim()
@@ -1252,19 +831,68 @@ export function createGlulxAdapter(systemDescriptor = GLULX_SYSTEM_DESCRIPTOR) {
       return res;
     },
     runFrame() {
-      if (paused && loaded && state) {
-        return { ok: true, ran: false, frameCount: state.frameCount, frameDirty: false };
+      if (!loaded || !core) {
+        return { ok: false, ran: false, code: "not_loaded", frameCount: 0, frameDirty: false };
       }
-      return runUntilPause();
+      if (paused) {
+        return {
+          ok: true,
+          ran: false,
+          frameCount: core.exports.glulx_get_frame_count() >>> 0,
+          frameDirty: false,
+        };
+      }
+      const t0 = performance.now();
+      let rc;
+      try {
+        rc = core.exports.glulx_run_frame(maxFuel);
+      } catch (err) {
+        paused = true;
+        lastErrorCode = "wasm_trap";
+        guestMs = performance.now() - t0;
+        frameMs = guestMs;
+        return {
+          ok: false,
+          ran: true,
+          code: "wasm_trap",
+          reason: safeErrorMessage(err),
+          frameCount: core.exports.glulx_get_frame_count() >>> 0,
+          frameDirty,
+        };
+      }
+      return interpretRunRc(rc, t0);
     },
     step() {
-      return runUntilPause();
+      if (!loaded || !core) {
+        return { ok: false, ran: false, code: "not_loaded", frameCount: 0, frameDirty: false };
+      }
+      const t0 = performance.now();
+      let rc;
+      try {
+        rc = core.exports.glulx_run_frame(maxFuel);
+      } catch (err) {
+        paused = true;
+        lastErrorCode = "wasm_trap";
+        guestMs = performance.now() - t0;
+        frameMs = guestMs;
+        return {
+          ok: false,
+          ran: true,
+          code: "wasm_trap",
+          reason: safeErrorMessage(err),
+          frameCount: core.exports.glulx_get_frame_count() >>> 0,
+          frameDirty,
+        };
+      }
+      return interpretRunRc(rc, t0);
     },
     tickTimer() {
-      if (!loaded || !state) return { ok: false, frameCount: 0 };
-      return { ok: true, frameCount: state.frameCount };
+      if (!loaded || !core) return { ok: false, frameCount: 0 };
+      return { ok: true, frameCount: core.exports.glulx_get_frame_count() >>> 0 };
     },
-    setInput() {},
+    setInput(mask) {
+      if (core) core.exports.glulx_set_input(mask >>> 0);
+    },
     keyDown() {
       return false;
     },
@@ -1272,7 +900,7 @@ export function createGlulxAdapter(systemDescriptor = GLULX_SYSTEM_DESCRIPTOR) {
       return false;
     },
     sendText(line) {
-      if (!loaded || !state) {
+      if (!loaded || !core) {
         return { ok: false, code: "not_loaded", reason: "no Glulx story loaded" };
       }
       if (typeof line !== "string") {
@@ -1281,35 +909,48 @@ export function createGlulxAdapter(systemDescriptor = GLULX_SYSTEM_DESCRIPTOR) {
       if (paused) {
         return { ok: false, code: "paused", reason: "VM is paused" };
       }
-      if (!state.waitingForInput) {
+      if ((core.exports.glulx_get_waiting_for_input() >>> 0) === 0) {
         return { ok: false, code: "not_waiting", reason: "VM is not awaiting Glk input" };
       }
       const clean = line.replace(/\r?\n/g, "");
-      if (state.inputHistory.length >= GLULX_MAX_INPUT_HISTORY) state.inputHistory.shift();
-      state.inputHistory.push(clean.slice(0, GLULX_MAX_INPUT_LINE_CHARS));
+      const cappedStr = clean.slice(0, GLULX_MAX_INPUT_LINE_CHARS);
+      if (inputHistory.length >= GLULX_MAX_INPUT_HISTORY) inputHistory.shift();
+      inputHistory.push(cappedStr);
 
-      let written = 0;
-      if (state.lineRequest) {
-        const { bufAddr, maxLen } = state.lineRequest;
-        written = Math.max(0, Math.min(clean.length, maxLen, state.mem.length - bufAddr));
-        for (let i = 0; i < written; i++) {
-          writeMem8(bufAddr + i, clean.charCodeAt(i) & 0xff);
-        }
-        if (state.pendingSelectAddr !== 0) {
-          writeMem32(state.pendingSelectAddr, 3); // evtype_LineInput
-          writeMem32(state.pendingSelectAddr + 4, state.lineRequest.win);
-          writeMem32(state.pendingSelectAddr + 8, written);
-          writeMem32(state.pendingSelectAddr + 12, 0);
-        }
-        state.lineRequest = null;
+      const inPtr = core.exports.glulx_get_text_in_ptr() >>> 0;
+      const inCap = core.exports.glulx_get_text_in_cap() >>> 0;
+      const writeLen = Math.min(cappedStr.length, inCap);
+      const inView = sliceWasmBytes(core, inPtr, writeLen);
+      if (!inView) {
+        lastErrorCode = "abi_bounds_error";
+        return { ok: false, code: "abi_bounds_error", reason: "failed to map core input buffer" };
       }
-      appendText(clean.slice(0, GLULX_MAX_INPUT_LINE_CHARS) + "\n");
-      state.pendingSelectAddr = 0;
-      state.waitingForInput = false;
-      return runUntilPause();
+      for (let i = 0; i < writeLen; i++) {
+        inView[i] = cappedStr.charCodeAt(i) & 0xff;
+      }
+
+      const t0 = performance.now();
+      let rc;
+      try {
+        rc = core.exports.glulx_send_text(writeLen, maxFuel);
+      } catch (err) {
+        paused = true;
+        lastErrorCode = "wasm_trap";
+        guestMs = performance.now() - t0;
+        frameMs = guestMs;
+        return {
+          ok: false,
+          ran: true,
+          code: "wasm_trap",
+          reason: safeErrorMessage(err),
+          frameCount: core.exports.glulx_get_frame_count() >>> 0,
+          frameDirty,
+        };
+      }
+      return interpretRunRc(rc, t0);
     },
     getFrame() {
-      renderTextPreview(rgbaOut, state ? state.textOutput : "", GLULX_PREVIEW_WIDTH, GLULX_PREVIEW_HEIGHT);
+      syncFramebufferFromCore();
       return {
         width: GLULX_PREVIEW_WIDTH,
         height: GLULX_PREVIEW_HEIGHT,
@@ -1324,25 +965,49 @@ export function createGlulxAdapter(systemDescriptor = GLULX_SYSTEM_DESCRIPTOR) {
       paused = false;
     },
     resetSameRom() {
-      if (!pinnedRawBytes) {
+      if (!loaded || !core || !pinnedRawBytes) {
         return { ok: false, code: "not_loaded", reason: "no story pinned to reset" };
       }
-      return loadStory(pinnedRawBytes);
+      core.exports.glulx_reset();
+      paused = false;
+      inputHistory = [];
+      frameDirty = true;
+      frameMs = 0;
+      guestMs = 0;
+      lastErrorCode = null;
+      return {
+        ok: true,
+        digest: loadedSha256,
+        sizeBytes: pinnedRawBytes.length,
+        container: loadedContainer,
+        version: loadedVersion,
+      };
     },
     eject() {
-      state = null;
+      core = null;
       pinnedRawBytes = null;
       loadedSha256 = null;
       loadedCartId = null;
+      loadedContainer = "ulx";
+      loadedVersion = 0;
       loaded = false;
       paused = false;
+      inputHistory = [];
       frameDirty = false;
       lastErrorCode = null;
     },
     snapshot() {
-      if (!loaded || !state || !loadedSha256) {
+      if (!loaded || !core || !loadedSha256) {
         return { ok: false, code: "not_loaded", reason: "no active Glulx story to snapshot" };
       }
+      const stateLen = core.exports.glulx_save_state() >>> 0;
+      const statePtr = core.exports.glulx_get_state_ptr() >>> 0;
+      const stateView = sliceWasmBytes(core, statePtr, stateLen);
+      if (!stateView || stateLen === 0) {
+        lastErrorCode = "snapshot_failed";
+        return { ok: false, code: "snapshot_failed", reason: "Glulx core failed to serialize state" };
+      }
+      const stateCopy = new Uint8Array(stateView);
       const envelope = createSaveEnvelope({
         systemId: descriptor.systemId,
         profileId: descriptor.profileId,
@@ -1350,35 +1015,17 @@ export function createGlulxAdapter(systemDescriptor = GLULX_SYSTEM_DESCRIPTOR) {
         sha256: loadedSha256,
         stateVersion: 1,
         payload: {
-          memBase64: bytesToBase64(state.mem),
-          stackBase64: bytesToBase64(state.stack),
-          sp: state.sp,
-          fp: state.fp,
-          localsPos: state.localsPos,
-          va: state.va,
-          pc: state.pc,
-          callDepth: state.callDepth,
-          iosysMode: state.iosysMode,
-          iosysRock: state.iosysRock,
-          nextWinId: state.nextWinId,
-          windows: [...state.windows],
-          activeWin: state.activeWin,
-          activeStream: state.activeStream,
-          lineRequest: state.lineRequest ? { ...state.lineRequest } : null,
-          pendingSelectAddr: state.pendingSelectAddr,
-          waitingForInput: state.waitingForInput,
-          halted: state.halted,
-          textOutput: state.textOutput,
-          inputHistory: [...state.inputHistory],
-          frameCount: state.frameCount,
-          cycles: state.cycles,
+          stateBase64: bytesToBase64(stateCopy),
+          stateSha256: sha256Hex(stateCopy),
+          windowsCount: core.exports.glulx_get_windows_count() >>> 0,
           paused,
+          inputHistory: [...inputHistory],
         },
       });
       return { ok: true, envelope };
     },
     restore(envelope) {
-      if (!loaded || !state || !loadedSha256) {
+      if (!loaded || !core || !loadedSha256) {
         return { ok: false, code: "not_loaded", reason: "load matching story before restoring" };
       }
       const check = validateSaveEnvelope(envelope, {
@@ -1397,133 +1044,68 @@ export function createGlulxAdapter(systemDescriptor = GLULX_SYSTEM_DESCRIPTOR) {
       const p = envelope.payload;
       if (
         !p ||
-        typeof p.memBase64 !== "string" ||
-        typeof p.stackBase64 !== "string" ||
-        !Number.isInteger(p.pc) ||
-        !Number.isInteger(p.sp) ||
-        !Number.isInteger(p.fp) ||
-        !Number.isInteger(p.localsPos) ||
-        !Number.isInteger(p.va) ||
-        !Number.isInteger(p.callDepth) ||
-        !Number.isInteger(p.iosysMode) ||
-        !Number.isInteger(p.iosysRock) ||
-        !Number.isInteger(p.nextWinId) ||
-        !Number.isInteger(p.activeWin) ||
-        !Number.isInteger(p.activeStream) ||
-        !Number.isInteger(p.pendingSelectAddr) ||
-        !Array.isArray(p.windows) ||
-        !p.windows.every((w) => Number.isInteger(w) && w >= 0) ||
-        typeof p.textOutput !== "string" ||
+        typeof p !== "object" ||
+        typeof p.stateBase64 !== "string" ||
+        typeof p.stateSha256 !== "string" ||
+        typeof p.paused !== "boolean" ||
         !Array.isArray(p.inputHistory) ||
-        !p.inputHistory.every((h) => typeof h === "string") ||
-        typeof p.waitingForInput !== "boolean" ||
-        typeof p.halted !== "boolean" ||
-        !Number.isInteger(p.frameCount) ||
-        p.frameCount < 0 ||
-        (p.cycles !== undefined && (!Number.isInteger(p.cycles) || p.cycles < 0)) ||
-        typeof p.paused !== "boolean"
+        !p.inputHistory.every((h) => typeof h === "string")
       ) {
         lastErrorCode = "invalid_payload";
         return { ok: false, code: "invalid_payload", reason: "Glulx save payload invalid" };
       }
-      let nextMem, nextStack;
+      let nextState;
       try {
-        nextMem = base64ToBytes(p.memBase64);
-        nextStack = base64ToBytes(p.stackBase64);
+        nextState = base64ToBytes(p.stateBase64);
       } catch {
         lastErrorCode = "invalid_payload";
         return { ok: false, code: "invalid_payload", reason: "corrupt base64 in Glulx save payload" };
       }
-      if (
-        nextMem.length < state.extStart ||
-        nextMem.length > maxMem ||
-        (nextMem.length & 0xff) !== 0 ||
-        nextStack.length !== state.stack.length
-      ) {
-        lastErrorCode = "invalid_payload_size";
-        return { ok: false, code: "invalid_payload_size", reason: "Glulx save buffer size mismatch" };
-      }
-      const lineReqValid =
-        p.lineRequest === null ||
-        p.lineRequest === undefined ||
-        (typeof p.lineRequest === "object" &&
-          !Array.isArray(p.lineRequest) &&
-          Number.isInteger(p.lineRequest.win) &&
-          p.lineRequest.win >= 0 &&
-          Number.isInteger(p.lineRequest.bufAddr) &&
-          p.lineRequest.bufAddr >= 0 &&
-          p.lineRequest.bufAddr <= nextMem.length &&
-          Number.isInteger(p.lineRequest.maxLen) &&
-          p.lineRequest.maxLen >= 0);
-      if (
-        p.pc < 0 ||
-        p.pc >= nextMem.length ||
-        p.fp < 0 ||
-        p.fp > nextStack.length ||
-        (p.fp & 3) !== 0 ||
-        (p.callDepth >= 2 && p.fp < 16) ||
-        p.localsPos < p.fp ||
-        p.localsPos > nextStack.length ||
-        (p.localsPos & 3) !== 0 ||
-        p.va < p.localsPos ||
-        p.va > p.sp ||
-        (p.va & 3) !== 0 ||
-        p.sp > nextStack.length ||
-        (p.sp & 3) !== 0 ||
-        p.callDepth < 0 ||
-        p.callDepth > GLULX_MAX_CALL_DEPTH ||
-        p.iosysMode < 0 ||
-        p.nextWinId < 1 ||
-        p.activeWin < 0 ||
-        p.activeStream < 0 ||
-        p.pendingSelectAddr < 0 ||
-        p.pendingSelectAddr > nextMem.length ||
-        p.windows.length > GLULX_MAX_WINDOWS ||
-        !lineReqValid
-      ) {
+      if (sha256Hex(nextState) !== p.stateSha256) {
         lastErrorCode = "invalid_payload";
-        return { ok: false, code: "invalid_payload", reason: "Glulx save registers out of bounds" };
+        return { ok: false, code: "invalid_payload", reason: "Glulx save stateSha256 mismatch" };
       }
-      // Atomic commit after all validation passes.
-      state.mem = nextMem;
-      state.stack.set(nextStack);
-      state.sp = p.sp;
-      state.fp = p.fp;
-      state.localsPos = p.localsPos;
-      state.va = p.va;
-      state.pc = p.pc >>> 0;
-      state.callDepth = p.callDepth;
-      state.iosysMode = p.iosysMode;
-      state.iosysRock = p.iosysRock;
-      state.nextWinId = p.nextWinId;
-      state.windows = [...p.windows];
-      state.activeWin = p.activeWin;
-      state.activeStream = p.activeStream;
-      state.lineRequest = p.lineRequest
-        ? { win: p.lineRequest.win, bufAddr: p.lineRequest.bufAddr, maxLen: p.lineRequest.maxLen }
-        : null;
-      state.pendingSelectAddr = p.pendingSelectAddr;
-      state.waitingForInput = p.waitingForInput;
-      state.halted = p.halted;
-      state.textOutput = p.textOutput.slice(-GLULX_MAX_OUTPUT_CHARS);
-      state.inputHistory = p.inputHistory
+
+      const statePtr = core.exports.glulx_get_state_ptr() >>> 0;
+      const stateDest = sliceWasmBytes(core, statePtr, nextState.length);
+      if (!stateDest) {
+        lastErrorCode = "invalid_payload";
+        return { ok: false, code: "invalid_payload", reason: "Glulx save state exceeds core state buffer" };
+      }
+      stateDest.set(nextState);
+
+      let rc;
+      try {
+        rc = core.exports.glulx_load_state(nextState.length);
+      } catch (err) {
+        lastErrorCode = "wasm_trap";
+        return { ok: false, code: "wasm_trap", reason: `glulx_load_state trapped: ${safeErrorMessage(err)}` };
+      }
+      if (rc !== 0) {
+        const errCode = decodeCoreError(rc);
+        lastErrorCode = errCode;
+        return { ok: false, code: errCode, reason: `Glulx core rejected save state (${errCode})` };
+      }
+
+      paused = p.paused;
+      inputHistory = p.inputHistory
         .slice(-GLULX_MAX_INPUT_HISTORY)
         .map((h) => h.slice(0, GLULX_MAX_INPUT_LINE_CHARS));
-      state.frameCount = p.frameCount;
-      state.cycles = Number.isInteger(p.cycles) ? p.cycles : 0;
-      paused = p.paused;
       frameDirty = true;
       lastErrorCode = null;
       return { ok: true };
     },
     getDiagnostics() {
+      const isHalted = !loaded || !core || (core.exports.glulx_get_halted() >>> 0) !== 0 || paused;
+      const memLen = core ? core.exports.glulx_get_mem_len() >>> 0 : 0;
+      const stackLen = core ? core.exports.glulx_get_stack_len() >>> 0 : 0;
       return Object.freeze({
         runtimeId: descriptor.runtimeId,
         systemId: descriptor.systemId,
         profileId: descriptor.profileId,
         guestHash: loaded ? loadedSha256 : null,
-        executionTier: "browser-js-interpreter",
-        frameCount: state ? state.frameCount : 0,
+        executionTier: "browser-wasm-sync",
+        frameCount: core ? core.exports.glulx_get_frame_count() >>> 0 : 0,
         loadMs,
         frameMs,
         guestMs,
@@ -1531,13 +1113,13 @@ export function createGlulxAdapter(systemDescriptor = GLULX_SYSTEM_DESCRIPTOR) {
         renderMs: 0,
         budgetMs: 0,
         budgetMisses: 0,
-        fuelUsed: state ? state.fuelUsed : 0,
-        memBytes: state ? state.mem.length + state.stack.length : 0,
-        cycles: state ? state.cycles : 0,
-        pc: state ? state.pc : 0,
+        fuelUsed: core ? core.exports.glulx_get_fuel_used() >>> 0 : 0,
+        memBytes: memLen + stackLen,
+        cycles: readCycles(),
+        pc: core ? core.exports.glulx_get_pc() >>> 0 : 0,
         timers: 0,
         audioUnderruns: 0,
-        halted: !state || state.halted || paused,
+        halted: isHalted,
         frameDirty,
         audioEvents: 0,
         paused,
@@ -1547,18 +1129,35 @@ export function createGlulxAdapter(systemDescriptor = GLULX_SYSTEM_DESCRIPTOR) {
         lastErrorCode,
       });
     },
-    getTextOutput: () => (state ? state.textOutput : ""),
-    getInputHistory: () => Object.freeze(state ? [...state.inputHistory] : []),
-    isWaitingForInput: () => Boolean(state && state.waitingForInput),
-    getGlkDenials: () =>
-      state
-        ? Object.freeze({
-            total: state.glkDenials,
-            bySelector: Object.freeze({ ...state.glkDenialsBySelector }),
-          })
-        : Object.freeze({ total: 0, bySelector: Object.freeze({}) }),
+    getTextOutput: () => readTextOutput(),
+    getInputHistory: () => Object.freeze([...inputHistory]),
+    isWaitingForInput: () => Boolean(loaded && core && (core.exports.glulx_get_waiting_for_input() >>> 0) !== 0),
+    getGlkDenials() {
+      if (!loaded || !core) {
+        return Object.freeze({ total: 0, bySelector: Object.freeze({}) });
+      }
+      const total = core.exports.glulx_get_glk_denials_total() >>> 0;
+      const count = core.exports.glulx_get_glk_denials_count() >>> 0;
+      const ptr = core.exports.glulx_get_glk_denials_ptr() >>> 0;
+      const bySelector = Object.create(null);
+      if (count > 0) {
+        const view = sliceWasmBytes(core, ptr, count * 8);
+        if (view) {
+          const dv = new DataView(view.buffer, view.byteOffset, view.byteLength);
+          for (let i = 0; i < count; i++) {
+            const sel = dv.getUint32(i * 8, true);
+            const cnt = dv.getUint32(i * 8 + 4, true);
+            bySelector[`0x${sel.toString(16)}`] = cnt;
+          }
+        }
+      }
+      return Object.freeze({
+        total,
+        bySelector: Object.freeze(bySelector),
+      });
+    },
     getDebugState() {
-      if (!loaded || !state) {
+      if (!loaded || !core) {
         return {
           pc: 0,
           sp: 0,
@@ -1570,28 +1169,29 @@ export function createGlulxAdapter(systemDescriptor = GLULX_SYSTEM_DESCRIPTOR) {
           regions: [],
         };
       }
-      const memLen = state.mem.length;
-      const ramStart = Math.min(state.ramStart, memLen);
+      const memLen = core.exports.glulx_get_mem_len() >>> 0;
+      const ramStart = Math.min(core.exports.glulx_get_ram_start() >>> 0, memLen);
+      const sp = core.exports.glulx_get_sp() >>> 0;
       return {
-        pc: state.pc,
-        sp: state.sp,
+        pc: core.exports.glulx_get_pc() >>> 0,
+        sp,
         registers: {
-          SP: state.sp,
-          FP: state.fp,
-          VA: state.va,
-          localsPos: state.localsPos,
-          callDepth: state.callDepth,
-          ramStart: state.ramStart,
-          iosysMode: state.iosysMode,
-          activeWin: state.activeWin,
+          SP: sp,
+          FP: core.exports.glulx_get_fp() >>> 0,
+          VA: core.exports.glulx_get_va() >>> 0,
+          localsPos: core.exports.glulx_get_locals_pos() >>> 0,
+          callDepth: core.exports.glulx_get_call_depth() >>> 0,
+          ramStart: core.exports.glulx_get_ram_start() >>> 0,
+          iosysMode: core.exports.glulx_get_iosys_mode() >>> 0,
+          activeWin: core.exports.glulx_get_active_win() >>> 0,
         },
         flags: {
-          waitingForInput: state.waitingForInput,
-          halted: state.halted,
+          waitingForInput: (core.exports.glulx_get_waiting_for_input() >>> 0) !== 0,
+          halted: (core.exports.glulx_get_halted() >>> 0) !== 0,
           paused,
         },
-        cycleCount: state.cycles,
-        frameCount: state.frameCount,
+        cycleCount: readCycles(),
+        frameCount: core.exports.glulx_get_frame_count() >>> 0,
         memorySize: memLen,
         regions: [
           { name: "rom", offset: 0, size: ramStart },
@@ -1600,8 +1200,8 @@ export function createGlulxAdapter(systemDescriptor = GLULX_SYSTEM_DESCRIPTOR) {
       };
     },
     readMemory(offset, length) {
-      if (!loaded || !state) return new Uint8Array(0);
-      const totalSize = state.mem.length;
+      if (!loaded || !core) return new Uint8Array(0);
+      const totalSize = core.exports.glulx_get_mem_len() >>> 0;
       if (!Number.isFinite(offset) || !Number.isFinite(length) || totalSize <= 0) {
         return new Uint8Array(0);
       }
@@ -1611,24 +1211,50 @@ export function createGlulxAdapter(systemDescriptor = GLULX_SYSTEM_DESCRIPTOR) {
         return new Uint8Array(0);
       }
       const end = Math.min(totalSize, start + len);
-      return state.mem.slice(start, end);
+      const memPtr = core.exports.glulx_get_mem_ptr() >>> 0;
+      const memView = sliceWasmBytes(core, memPtr, totalSize);
+      if (!memView) return new Uint8Array(0);
+      return memView.slice(start, end);
     },
     getVramSnapshot() {
+      if (loaded && core) {
+        syncFramebufferFromCore();
+      }
       return {
         width: GLULX_PREVIEW_WIDTH,
         height: GLULX_PREVIEW_HEIGHT,
-        pixels: loaded && state ? new Uint8Array(rgbaOut) : new Uint8Array(0),
+        pixels: loaded && core ? new Uint8Array(rgbaOut) : new Uint8Array(0),
       };
     },
   });
 }
 
-export function createAdapter(options) {
+export function createAdapter(options, extraOpts) {
   const { descriptor } = resolveSingleSystemAdapterDescriptor(
     options,
     "glulx",
     "Glulx",
-    GLULX_SYSTEM_DESCRIPTOR,
+    GLULX_SYSTEM_DESCRIPTOR
   );
+  const coreWasmBytes =
+    extraOpts &&
+    typeof extraOpts === "object" &&
+    !Array.isArray(extraOpts) &&
+    "coreWasmBytes" in extraOpts &&
+    extraOpts.coreWasmBytes !== undefined
+      ? extraOpts.coreWasmBytes
+      : options &&
+          typeof options === "object" &&
+          !Array.isArray(options) &&
+          "coreWasmBytes" in options &&
+          options.coreWasmBytes !== undefined
+        ? options.coreWasmBytes
+        : undefined;
+  if (coreWasmBytes !== undefined) {
+    return createGlulxAdapter({
+      systemDescriptor: descriptor,
+      coreWasmBytes,
+    });
+  }
   return createGlulxAdapter(descriptor);
 }

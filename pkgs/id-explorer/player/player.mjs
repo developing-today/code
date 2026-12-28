@@ -29,7 +29,7 @@ import { installPacifism, pacifismReplay } from "./club/pacifism.mjs";
 import { checkpoints, slots } from "./checkpoints.mjs";
 import { makeTiles } from "./tiles.mjs";
 import { connectActivity, decodeActivity } from "./activity.mjs";
-import { installSaves, portable, stageCopy, stageSubnetActivity } from "./saves.mjs";
+import { installSaves, portable, stageCopy, stageChip8Activity, stageSubnetActivity } from "./saves.mjs";
 import { installProgress, progressOwner, deviceOwner, gameBackupEnabled, signedInDevice } from "./progress.mjs";
 import * as runtimeApi from "./runtime.mjs";
 import * as rendererApi from "./renderer.mjs";
@@ -40,7 +40,10 @@ import {
   createLocalRunStore,
   createRunSyncClient,
   isPoolExcludedId,
+  localGraphFields,
+  localReplayBundle,
   mountReplayPanel,
+  resolveGraphRead,
   readRunConsent,
 } from "./replay-viewer.mjs";
 import { renderSurface } from "./renderer.mjs";
@@ -511,6 +514,7 @@ function activeRunConsent() {
 async function persistLocalRun(finalized = false) {
   if (!runStore || !runSession || pair?.live) return;
   const bundle = runSession.exportBundle();
+  const graphFields = localGraphFields(runSession);
   const runId = bundle.header.runId;
   await trackLocalWrite(runId, async () => {
     const READ_FAILED = Symbol("read-failed");
@@ -540,6 +544,7 @@ async function persistLocalRun(finalized = false) {
       header: bundle.header,
       frames: bundle.frames,
       summary: bundle.summary,
+      ...graphFields,
     };
     if (verifyDone) record.verifyDone = true;
     if (verifyAttempts > 0 || prev?.verifyAttempts !== undefined) record.verifyAttempts = verifyAttempts;
@@ -917,6 +922,7 @@ function archiveDetachedSession(prevSession, reason) {
     try { prevSession.end({ reason, seat: player }); } catch {}
   }
   const bundle = prevSession.exportBundle();
+  const graphFields = localGraphFields(prevSession);
   const prevAcked = runAckedSeq;
   const prevStarted = runStartedRemote;
   if (runStore && bundle.frames.length) {
@@ -949,6 +955,7 @@ function archiveDetachedSession(prevSession, reason) {
         header: bundle.header,
         frames: bundle.frames,
         summary: bundle.summary,
+        ...graphFields,
       };
       if (verifyDone) record.verifyDone = true;
       if (verifyAttempts > 0 || prev?.verifyAttempts !== undefined) record.verifyAttempts = verifyAttempts;
@@ -2165,13 +2172,13 @@ function schedule(id,at) {
 // The hashing module loads only for an app that reads the graph.
 let graphReader;
 const graphAnswers = [];
-function askGraph(args) {
+function askGraph(args, onBinding) {
   // The installed player has an APK-only HTTPS origin. Do not try a
   // hosted graph endpoint when its local adapter or a dependency is absent.
   graphReader ??= location.origin === "https://appassets.androidplatform.net"
     ? import(new URL("../graph/android-ordered.mjs", location.href).href).then(m => m.androidGraphReader())
     : import("../graph/browser-ordered.mjs").then(m => m.browserGraphReader({ offline: Boolean(edition) }));
-  return graphReader.then(read => read(args));
+  return graphReader.then(read => read(args, onBinding));
 }
 // Hand each request to the graph and carry on. The recorder keeps the exact
 // answer with the run, so replaying or checking it needs no graph at all.
@@ -2183,8 +2190,10 @@ function readGraph() {
     Object.keys(r).every(k => ["cap", "id", "args"].includes(k)) && left-- > 0);
   for (const call of calls) {
     const { args } = call.request;
-    void (validGraphRequest(args) ? askGraph(args) : Promise.reject({ code: "bad_args" })).then(
-      value => ({ value }), error => ({ error: typeof error?.code === "string" ? error.code : "failed" }),
+    let binding;
+    const ask = validGraphRequest(args) ? askGraph(args, row => { binding = row; }) : Promise.reject({ code: "bad_args" });
+    void ask.then(
+      value => ({ value, binding }), error => ({ error: typeof error?.code === "string" ? error.code : "failed" }),
     ).then(answer => {
       graphAnswers.push({ session, call, ...answer });
       deliverGraph();
@@ -2194,7 +2203,7 @@ function readGraph() {
 function deliverGraph() {
   // Hold answers while a replay or an older save is on screen.
   if (replayActive || restoring) return;
-  for (const { session, call, value, error } of graphAnswers.splice(0)) {
+  for (const { session, call, value, binding, error } of graphAnswers.splice(0)) {
     // The app may have restarted or withdrawn its request since it asked.
     if (session !== runSession || !session.recordsGuest(app) || !call.waiting()) continue;
     if (!canDeliverGraph(meta.permissions, call.request, app.wants().requests,
@@ -2203,7 +2212,7 @@ function deliverGraph() {
       const before = suppressAppHook;
       suppressAppHook = true;
       try {
-        if (value) call.resolve(value);
+        if (value) resolveGraphRead(session, call, value, binding, liveSessionApi);
         else call.reject({ error });
       } finally {
         suppressAppHook = before;
@@ -3245,6 +3254,8 @@ async function enableRecovery(instantiate,challenge) {
       if (command) next.update(value.player,command);
     } else if (id==="subnet-cidr" && value.version==="0.1.0") {
       ({candidate:next,legacyCommand:legacyToolCommand}=await stageSubnetActivity(value.state,instantiate));
+    } else if (id==="chip8" && value.version==="0.1.0") {
+      next=await stageChip8Activity(value.state,instantiate);
     } else {
       next=await stageCopy(value.state,instantiate);
     }
@@ -3539,7 +3550,7 @@ async function start() {
     catalog = edition.catalog;
     window.addEventListener("hashchange",()=>location.reload());
   } else {
-    const response = await fetch("./catalog.json");
+    const response = await fetch("./catalog.json", { cache: "no-cache" });
     if (!response.ok) throw new Error("Could not read the bundled catalog.");
     catalog = (await response.json()).filter(entry=>knownId(entry.id));
   }
@@ -3581,7 +3592,7 @@ async function start() {
   const seed = replay?.seed ?? (challenge && /^\d{1,16}$/.test(challenge) ? BigInt(challenge) : BigInt(Date.now()));
   const url = "./apps/"+id+"-web.wasm";
   // Keep the bytes for an isolated candidate when reopening a save.
-  let bytes;
+  let bytes, hostedDigest;
   if (edition) {
     const encoded = Uint8Array.from(atob(edition.wasm[id]),c=>c.charCodeAt(0));
     // Decode only the selected guest. Hashing and save/replay pins use the
@@ -3593,9 +3604,20 @@ async function start() {
       bytes = encoded;
     }
   } else {
-    const response = await fetch(url);
-    if (!response.ok) throw new Error("Could not load the app.");
-    bytes = await response.arrayBuffer();
+    // A mutable path can still serve the prior build during rollout.
+    // Retry once, keeping the original catalog decision fixed.
+    const pinned = Object.hasOwn(meta, "wasmSha256");
+    if (pinned && (typeof meta.wasmSha256 !== "string" || !/^[a-f0-9]{64}$/.test(meta.wasmSha256)))
+      throw new Error("The app catalog has an invalid build identifier.");
+    for (const cache of ["no-cache", "reload"]) {
+      const response = await fetch(url, { cache });
+      if (!response.ok) throw new Error("Could not load the app.");
+      bytes = await response.arrayBuffer();
+      hostedDigest = await computeWasmSha256(bytes);
+      if (!pinned || hostedDigest === meta.wasmSha256) break;
+      if (!hostedDigest) throw new Error("This browser cannot verify the app build.");
+      if (cache === "reload") throw new Error("The app does not match the catalog. Try again after the update.");
+    }
   }
   if (!edition && !document.querySelector('link[href="./replay.css"]')) {
     const link = document.createElement("link");
@@ -3606,7 +3628,7 @@ async function start() {
   const instantiate = (customSeed = seed) => WebWasmApp.instantiate(bytes, customSeed);
   currentWasmBytes = bytes;
   currentSeed = BigInt.asUintN(64, seed);
-  currentBuildSha256 = (await computeWasmSha256(bytes)) ?? "unpinned";
+  currentBuildSha256 = (edition ? await computeWasmSha256(bytes) : hostedDigest) ?? "unpinned";
   app = instrumentApp(await instantiate(seed));
   await chooseStorage();
   if (id==="pacifism") {
@@ -4071,8 +4093,9 @@ async function start() {
         if (appId!==id || !owner || owner!==current()) return false;
         const record=await runStore.getRun(runId);
         if (owner!==current() || !cabinetHistoryRow(record,id,owner)?.replayable) return false;
+        const bundle = localReplayBundle(record, liveSessionApi);
         replayPanel.details.open=true;
-        await replayPanel.openBundle({format:"id.run/v1",header:record.header,frames:record.frames,summary:record.summary});
+        await replayPanel.openBundle(bundle);
         return replayPanel.isReplaying();
       },
     };
@@ -4098,7 +4121,7 @@ async function start() {
     void (async () => {
       try {
         const local = await runStore.getRun(replayParam);
-        if (local) return await replayPanel.openBundle({ format: local.format || "id.run/v1", header: local.header, frames: local.frames, summary: local.summary });
+        if (local) return await replayPanel.openBundle(localReplayBundle(local, liveSessionApi));
         if (isRunHosted()) {
           const remote = await runSync.fetchRun(replayParam);
           await replayPanel.openBundle(remote);

@@ -58,8 +58,12 @@ fn normalize_key_validates_ed25519_points_and_folds_case() {
     let upper = lower.to_ascii_uppercase();
 
     assert_eq!(
-        normalize_key(&format!("  {upper}
-")).ok().as_deref(),
+        normalize_key(&format!(
+            "  {upper}
+"
+        ))
+        .ok()
+        .as_deref(),
         Some(lower.as_str())
     );
     assert!(normalize_key("").is_err());

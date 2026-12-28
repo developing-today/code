@@ -12,16 +12,17 @@
 **`miniaudio` `v0.11.26`** (released October 31, 2026; dual-licensed Public Domain / MIT-0) is a zero-dependency C89 audio playback, capture, node-graph, resource-manager, and 3D spatialization library bundling `dr_wav`, `dr_flac`, `dr_mp3`, and `c89atomic`. Across `v0.11.22` (Feb 2025) through `v0.11.26` (Oct 2026), upstream hardened the exact surfaces that break cross-platform arcade hosts: **Android AAudio rerouting**, **Emscripten Web Audio `AudioWorklet` + `ALLOW_MEMORY_GROWTH`**, **async resource-manager teardown use-after-free (UAF) races**, **Linux PulseAudio/PipeWire `s24_32` stalls**, and **ring-buffer (`ma_pcm_rb`) underrun semantics**, while preparing the **`v0.12` split `miniaudio.c`/`miniaudio.h` build layout**.
 
 **Verdict for `developing-today/code`**:
+
 - Adopt **`miniaudio` `v0.11.26`** (compiled as a separate static C translation unit behind a narrow opaque-handle C ABI) for **minimal C, Zig, or Roc native arcade hosts** that require direct OS audio backend coverage (WASAPI, CoreAudio, ALSA/PulseAudio/PipeWire, AAudio, Web Audio) with MIT-0 licensing and minimal binary bloat.
 - Adopt **[Kira](./kira-rust-expressive-game-audio-clocks-tweens-mixer-and-wasm-limits-2026.md)** instead when building a **pure-Rust game engine** that needs beat-synced musical clocks, parameter tweens, and dynamic music transitions without hand-writing C FFI wrappers.
 
 ## 2. History & `v0.11.22` → `v0.11.26` Hardening Timeline
 
-| Release | Date | Critical Engineering Changes | Host Migration Impact |
-| :--- | :--- | :--- | :--- |
-| **`v0.11.22`** | Feb 2025 | Announced `v0.12` split `.c`/`.h` transition; deprecated `isLooping` for `MA_SOUND_FLAG_LOOPING`; `ma_pcm_rb` pads underruns with silence (never returns `MA_AT_END`); raised AAudio default min SDK to `27` and stopped hinting period size by default (`aaudio.allowSetBufferCapacity`). | Update loop flags, remove `MA_AT_END` underrun checks, and verify Android minSdk >= 27. |
-| **`v0.11.23`–`v0.11.25`** | Sep 2025 – Mar 2026 | Fixed ring-buffer alignment bugs; eliminated C undefined behavior in `s16`→`s32` conversion, MurmurHash3, and LCG RNG; added `MA_NO_PTHREAD_REALTIME_PRIORITY_FALLBACK`; improved Android `pthread`, MSVC AArch64, and Emscripten macro hygiene. | Eliminates UBSan/ASan noise in CI and stabilizes ARM64 Windows & Android builds. |
-| **`v0.11.26`** | Oct 31, 2026 | Fixed `ma_sound` premature end-of-playback cutoff; fixed SSE2/multichannel volume smoothing & sound/group volume races; fixed scheduled node start times & duplex resampling ring-buffer overflow; fixed async resource-manager teardown UAF; fixed PulseAudio `s24_32`/startup stalls; fixed AAudio rerouting crash; fixed Emscripten `AudioWorklet` init, unsafe stack cleanup, `ALLOW_MEMORY_GROWTH`, and 64-bit pointer bugs. | **Mandatory baseline floor** for any ROC Arcade native, Android, or Emscripten Web host. |
+| Release                   | Date                | Critical Engineering Changes                                                                                                                                                                                                                                                                                                                                                                                                      | Host Migration Impact                                                                    |
+| :------------------------ | :------------------ | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :--------------------------------------------------------------------------------------- |
+| **`v0.11.22`**            | Feb 2025            | Announced `v0.12` split `.c`/`.h` transition; deprecated `isLooping` for `MA_SOUND_FLAG_LOOPING`; `ma_pcm_rb` pads underruns with silence (never returns `MA_AT_END`); raised AAudio default min SDK to `27` and stopped hinting period size by default (`aaudio.allowSetBufferCapacity`).                                                                                                                                        | Update loop flags, remove `MA_AT_END` underrun checks, and verify Android minSdk >= 27.  |
+| **`v0.11.23`–`v0.11.25`** | Sep 2025 – Mar 2026 | Fixed ring-buffer alignment bugs; eliminated C undefined behavior in `s16`→`s32` conversion, MurmurHash3, and LCG RNG; added `MA_NO_PTHREAD_REALTIME_PRIORITY_FALLBACK`; improved Android `pthread`, MSVC AArch64, and Emscripten macro hygiene.                                                                                                                                                                                  | Eliminates UBSan/ASan noise in CI and stabilizes ARM64 Windows & Android builds.         |
+| **`v0.11.26`**            | Oct 31, 2026        | Fixed `ma_sound` premature end-of-playback cutoff; fixed SSE2/multichannel volume smoothing & sound/group volume races; fixed scheduled node start times & duplex resampling ring-buffer overflow; fixed async resource-manager teardown UAF; fixed PulseAudio `s24_32`/startup stalls; fixed AAudio rerouting crash; fixed Emscripten `AudioWorklet` init, unsafe stack cleanup, `ALLOW_MEMORY_GROWTH`, and 64-bit pointer bugs. | **Mandatory baseline floor** for any ROC Arcade native, Android, or Emscripten Web host. |
 
 ## 3. Architecture, Audio Threading & State Model
 
@@ -51,14 +52,14 @@
 
 ## 5. Benchmarks, Latency Budget & Engine Comparison
 
-| Criterion | `miniaudio` `v0.11.26` (C89) | `Kira` (Rust) | `raylib` `raudio` (`5.5`→`6.0`) |
-| :--- | :--- | :--- | :--- |
-| **Language & License** | C89, Public Domain / MIT-0 | Pure Rust, MIT / Apache-2.0 | C99 wrapper over `miniaudio`, zlib |
-| **External Dependencies** | Zero (bundled WAV/FLAC/MP3 + `c89atomic`) | `cpal` + Rust audio/decoder crates | Ships bundled `miniaudio` (often lagging upstream) |
-| **Binary Footprint** | Very small (~200–450 KB compiled C object) | Larger Rust monomorphization + `cpal` | Tied to raylib core |
-| **Musical Clocks / Tweens** | Manual (scheduled PCM frame starts only) | First-class beat clocks, tweens, modulators | Manual |
-| **Wasm / Web Audio** | Emscripten `AudioWorklet` (hardened in `0.11.26`) | `cpal` Web Audio (main-thread / worklet limits) | Inherits bundled `miniaudio` version |
-| **Android AAudio** | Native AAudio API 27+ with `0.11.26` reroute fix | Via `cpal` / Oboe | Inherits bundled `miniaudio` version |
+| Criterion                   | `miniaudio` `v0.11.26` (C89)                      | `Kira` (Rust)                                   | `raylib` `raudio` (`5.5`→`6.0`)                    |
+| :-------------------------- | :------------------------------------------------ | :---------------------------------------------- | :------------------------------------------------- |
+| **Language & License**      | C89, Public Domain / MIT-0                        | Pure Rust, MIT / Apache-2.0                     | C99 wrapper over `miniaudio`, zlib                 |
+| **External Dependencies**   | Zero (bundled WAV/FLAC/MP3 + `c89atomic`)         | `cpal` + Rust audio/decoder crates              | Ships bundled `miniaudio` (often lagging upstream) |
+| **Binary Footprint**        | Very small (~200–450 KB compiled C object)        | Larger Rust monomorphization + `cpal`           | Tied to raylib core                                |
+| **Musical Clocks / Tweens** | Manual (scheduled PCM frame starts only)          | First-class beat clocks, tweens, modulators     | Manual                                             |
+| **Wasm / Web Audio**        | Emscripten `AudioWorklet` (hardened in `0.11.26`) | `cpal` Web Audio (main-thread / worklet limits) | Inherits bundled `miniaudio` version               |
+| **Android AAudio**          | Native AAudio API 27+ with `0.11.26` reroute fix  | Via `cpal` / Oboe                               | Inherits bundled `miniaudio` version               |
 
 - **Latency Target**: Within the ROC Arcade [input-to-photon and audio latency budget](./arcade-input-to-photon-latency-budget-for-roc-arcade.md), target `< 20 ms` end-to-end audio trigger latency on native desktop/Android (128–256 frame periods at 48 kHz) and `< 40 ms` in browser `AudioWorklet` mode. Using `miniaudio v0.11.26` directly rather than waiting for downstream `raylib` bumps ensures immediate access to the `ma_sound` tail-cutoff fix and scheduled-node timing fixes for rhythm and arcade stingers.
 
@@ -81,12 +82,14 @@
 ## 8. Cross-References & Primary Citations
 
 ### Related Catalog Articles
+
 - Deep dive: [`miniaudio` `v0.11.22`–`v0.11.26` Split C Header, AAudio, AudioWorklet & Ring-Buffer Safety](./miniaudio-01122-to-01126-split-c-header-aaudio-audioworklet-and-ring-buffer-safety-2026.md)
 - Rust alternative: [Kira Rust Expressive Game Audio, Clocks, Tweens & Wasm Limits](./kira-rust-expressive-game-audio-clocks-tweens-mixer-and-wasm-limits-2026.md)
 - Downstream wrapper: [raylib `5.5`→`6.0` CPU Software Renderer, Platform Memory & CLI Config](./raylib-55-to-60-cpu-software-renderer-platform-memory-and-cli-config-2026.md)
 - Latency envelope: [Arcade Input-to-Photon Latency Budget for ROC Arcade](./arcade-input-to-photon-latency-budget-for-roc-arcade.md)
 
 ### Primary External Citations
+
 1. [`mackron/miniaudio` — Official `CHANGES.md` (`v0.11.22`–`v0.11.26`)](https://github.com/mackron/miniaudio/blob/master/CHANGES.md)
 2. [`mackron/miniaudio` — GitHub Releases (`v0.11.26`, Oct 31, 2026)](https://github.com/mackron/miniaudio/releases)
 3. [Lib.rs — Rust Audio Crates & `miniaudio v0.11.26` Ecosystem Bindings](https://lib.rs/multimedia/audio)

@@ -396,7 +396,10 @@ export async function verifyAccessAssertion(request: Request, env: OAuthEnv): Pr
 
   const now = Math.floor(Date.now() / 1000);
   if (typeof claims.exp !== "number" || !Number.isFinite(claims.exp) || claims.exp <= now) return null;
-  if (claims.nbf !== undefined && (typeof claims.nbf !== "number" || !Number.isFinite(claims.nbf) || claims.nbf > now)) {
+  if (
+    claims.nbf !== undefined &&
+    (typeof claims.nbf !== "number" || !Number.isFinite(claims.nbf) || claims.nbf > now)
+  ) {
     return null;
   }
   const audiences = Array.isArray(claims.aud) ? claims.aud : [claims.aud];

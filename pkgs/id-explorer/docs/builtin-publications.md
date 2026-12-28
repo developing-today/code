@@ -121,12 +121,21 @@ with its actual wasm32 host and generated sprite Gallery in place. Keep
 the review tree separate from the candidate files it will be compared
 against. Use a new reader after any rebuild.
 
-In the private build environment run `bash packages/id-sprites/ensure-gallery.sh`
-and `ID_BUILTIN_SOURCES=1 bash apps/rain-harvest-calc/web/build.sh`
-from `pkgs/id` before freezing the tree. Rain Harvest Calc builds a separate
-compact host. Its private review copy is keyed by the final module SHA-256.
-The inventory binds its ID to a distinct platform descriptor. A missing
-copy stops review. Keep the copy out of public player assets.
+In the private build environment run these commands from `pkgs/id` before
+freezing the tree.
+
+```sh
+bash packages/id-sprites/ensure-gallery.sh
+ID_BUILTIN_SOURCES=1 bash apps/rain-harvest-calc/web/build.sh
+ID_BUILTIN_SOURCES=1 bash apps/launchpad/web/build.sh
+ID_BUILTIN_SOURCES=1 bash examples/roc-web-wasm/build-apps.sh \
+  brass-lantern-if drive-time pet-feeding-calc race-pace-splits whiteboard
+```
+
+These seven apps build compact hosts in isolated directories. Each private
+review copy is keyed by the final module SHA-256. The inventory binds
+the exact linked host to the platform descriptor. A missing copy stops
+review. Keep these copies out of public player assets.
 
 ```js
 import { browserSources } from "./scripts/browser-sources.mjs";
@@ -167,7 +176,7 @@ publishes those inputs in a private fixture and reads them back by ID.
 Pass `rebuild: { root, registry }` to `publishReviewedCatalog` to check the
 candidate against a second build before any promotion. Use the independent
 checkout's absolute `pkgs/id` directory for `root`. Build every browser
-target there, including the Notes Wall tutorial and the compact host above.
+target there, including the Notes Wall tutorial and both compact hosts above.
 Keep each final module in the app's own `web` directory. Regenerate
 `pkgs/id-explorer/src/packaged.json` with `python3 catalog.py --write` at
 the approved revision and pass its parsed array as `registry`. Check that
@@ -193,6 +202,24 @@ This file supplies catalog provenance such as CHIP-8's upstream and
 vendor revisions. The app descriptor points to its exact bytes. Adding,
 removing or changing the manifest requires renewed review. Inspection
 does not fetch or execute any referenced cartridge.
+
+### Verify a retained catalog without publishing
+
+Call `verifyReviewedCatalog(directory, { revision, catalogSha256, authorized,
+reviews, signal, rebuild })` from `scripts/publish-reviewed-catalog.mjs`.
+Supply the same independently approved slots and build inventory as for
+publication. Each slot also needs the previously recorded graph ID in
+`selection.evidence`. Require that value in the slot's current approval.
+The independent rebuild is mandatory. The reader needs the signer actor
+and scope, read access to both archives and the current policy. It needs
+neither a signing key nor a writable publication index.
+
+The check pins the staged bytes, resolves every exact release, rechecks
+the retained signatures and holds, and refuses missing objects. It does
+not run guests, fetch missing objects, or promote any slot. It returns
+`{ revision, catalogSha256, verifiedSlots }` only after the final catalog
+and authority checks. The result describes that instant. Recheck live
+authority before serving or promoting anything.
 
 ### Retain the reviewed source tree
 
@@ -311,3 +338,78 @@ including fetch, verification, first guest view and the three offline
 passes. An unobserved phase has zero samples. Insufficient ranks stay
 null. These are local test-host timings in milliseconds. They exclude
 screen paint, human interaction and network latency on a deployed site.
+
+### Capture a portable game preview
+
+For an ID in `gameDemoIds` use `captureGameDemo(entry, release, host)`
+from `scripts/builtin-game-demos.mjs`. The same private admission, slot
+review, graph retention and boot steps apply. Pass the preview seed from
+`BigInt(gameDemo(id).seed)` when tracing that preview. Input comes from
+the existing authored portable playthroughs. Single keys, whole commands
+and participant-issued ticks keep their original meaning. Practice matches
+include the actual computer turns. Chess and Checkers use two local
+participants. The Reef Rush listing demonstrates the first kelp bed.
+The complete four-bed run exceeds the preview fuel budget.
+
+For a recipe marked `clock: "recorded"`, use the explicitly authorized
+[recorded clock](roc-build-evidence.md) profile. No wall clock or
+presence events are available. Never replace a refused subscription
+with an implicit grant.
+
+In Fleet, build the listed games from the same trusted checkout. Run
+`ID_GAME_DEMOS=all node --test test/builtin-game-demos.test.mjs` or set
+the variable to a comma-separated subset. The private exercise checks
+actual visible changes and Midway outcomes, promotes a signed test release
+and reopens the retained demo without its source. No score is submitted.
+
+Portable previews can use the authored clock plan for up to sixteen
+ticks. Each step records the exact subscription interval and cumulative
+elapsed milliseconds. The isolated host checks every timer request
+against the running guest and the signed grant. An altered subscription
+therefore invalidates that preview. The complete gameplay routes stay
+in the cross-host test suite.
+
+Territory, Glass Orchard, Loomdeep, Sonar Hunt and Tide Lines start in
+their local preset. Territory seats its first participant on the first
+claim. None of these examples needs a live roster or a clock grant.
+
+### Account for the whole catalog
+
+In the private publisher, use `previewCoverage(entries)` from
+`scripts/builtin-catalog-demos.mjs` before preparing a release. Inspect
+`missing` separately from `services`. The other three groups identify
+the portable games, form examples and individual app listings. This is
+an inventory of authored inputs only. A recipe cannot approve an app,
+predict a successful replay or stand in for the recorded graph object.
+
+Use `catalogDemo(id)` for the seed and any recorded clock requirement.
+Pass the independently approved slot and exact first-party admission to
+`captureCatalogDemo(entry, release, host)`. Retain the returned object
+with the release as above. If the host refuses it, keep the previous
+release. Do not fill a gap with arbitrary key presses or live grants.
+
+To verify the individual listings on Fleet, build the guests and run
+`ID_LISTING_DEMOS=all node --test test/builtin-catalog-demos.test.mjs`
+or supply a comma-separated subset. A trusted, already staged browser
+build may instead be selected with `ID_LISTING_STAGE` (the player
+directory) and `ID_LISTING_CATALOG_SHA256` (the independent catalog
+digest). Use the matching entry sources. The test checks the file hash
+of each selected module and exercises only the private fixture authority.
+A staged pass cannot prove an independent rebuild or public promotion.
+
+### Measure paired demo openings
+
+In the private Fleet exercise, set `ID_DEMO_PROFILE=1` alongside
+`ID_GAME_DEMOS` or `ID_LISTING_DEMOS` to profile the selected guests.
+For example, run `ID_DEMO_PROFILE=1 ID_GAME_DEMOS=reversi node --test test/builtin-game-demos.test.mjs`.
+Selected form demos already include these measurements.
+
+Each guest contributes one empty-cache and one warm-cache opening of
+the same signed release. The report rejects missing or duplicate samples
+and checks the build, variant and offline demo on both openings. It
+reports separate cold and warm distributions for transfer, boot,
+worker startup, first view, run, reload and replay. Each metric has its
+own sample count. A warm fetch has no timing sample. A null percentile
+means there are too few observations. These fixture measurements cover
+the verified boot payload and offline demo only. They collect no live
+traffic and do not measure browser frame rate.

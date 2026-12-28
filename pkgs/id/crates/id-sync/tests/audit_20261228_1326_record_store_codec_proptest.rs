@@ -45,20 +45,22 @@ fn arb_envelope() -> impl Strategy<Value = Envelope> {
         prop::array::uniform32(any::<u8>()),
         any::<u64>(),
     )
-        .prop_map(|(signer, verifying_key, sig_vec, scope, payload, event_id, issued_at)| {
-            let signature = sig_vec.and_then(|v| <[u8; 64]>::try_from(v).ok());
-            let digest = payload_digest(&payload);
-            Envelope {
-                signer,
-                verifying_key,
-                signature,
-                scope,
-                payload_digest: digest,
-                payload,
-                event_id,
-                issued_at,
-            }
-        })
+        .prop_map(
+            |(signer, verifying_key, sig_vec, scope, payload, event_id, issued_at)| {
+                let signature = sig_vec.and_then(|v| <[u8; 64]>::try_from(v).ok());
+                let digest = payload_digest(&payload);
+                Envelope {
+                    signer,
+                    verifying_key,
+                    signature,
+                    scope,
+                    payload_digest: digest,
+                    payload,
+                    event_id,
+                    issued_at,
+                }
+            },
+        )
 }
 
 fn arb_report_status() -> impl Strategy<Value = ReportStatus> {

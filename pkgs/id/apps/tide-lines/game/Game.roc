@@ -16,6 +16,7 @@ import lib.RocJson
 # Every fresh board bumps the attempt, flipping the starting tide and
 # moving the cursor, so reset never re-deals the identical game.
 Model : {
+    local_only : Bool,
     board : List(Str),
     moves : List(U64),
     cursor : U64,
@@ -54,7 +55,8 @@ Game := {}.{
 }
 
 init : U64 -> Model
-init = |_seed| {
+init = |seed| {
+    local_only: seed == 18446744073709551615,
     board: List.repeat(".", 25),
     moves: [],
     cursor: 0,
@@ -183,6 +185,7 @@ fresh_board = |m, bank, note| {
     attempt = m.attempt + 1
     {
         ..init(0),
+        local_only: m.local_only,
         note: note,
         hint_debt: m.hint_debt,
         level: next_level,
@@ -611,6 +614,7 @@ update = |m, pid, ev| {
         } else if paired and empty {
             {
                 ..init(0),
+                local_only: m.local_only,
                 note: "Reset. Pairing cancelled.",
                 hint_debt: m.hint_debt,
                 level: m.level,
@@ -782,6 +786,7 @@ undo_move = |m, pid| {
         drop = if m.solo and turn(m) == "X" and count >= 2 { 2 } else { 1 }
         base = {
             ..init(0),
+            local_only: m.local_only,
             first: m.first,
             second: m.second,
             note: "Undone.",
@@ -976,7 +981,12 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 wants : Model -> Str
-wants = |_m| "{\"v\":1,\"subscribe\":[\"players\"],\"requests\":[]}"
+wants = |m|
+    if m.local_only {
+        "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+    } else {
+        "{\"v\":1,\"subscribe\":[\"players\"],\"requests\":[]}"
+    }
 
 encode : RocJson -> Str
 encode = |doc| match RocJson.encode(doc) {
@@ -1041,7 +1051,10 @@ snapshot = |m| {
     e9 = if m.solo { List.append(e8, { key: "solo", value: RocJson.String("1") }) } else { e8 }
     e10 = if m.forfeited { List.append(e9, { key: "forfeit", value: RocJson.String(other(m.outcome)) }) } else { e9 }
     e11 = if m.note != "" { List.append(e10, { key: "note", value: RocJson.String(m.note) }) } else { e10 }
-    encode(RocJson.Object(e11))
+    saved = if m.local_only {
+        List.append(e11, { key: "local_only", value: RocJson.Number("1") })
+    } else { e11 }
+    encode(RocJson.Object(saved))
 }
 
 number : RocJson -> U64
@@ -1094,6 +1107,10 @@ restore = |s|
                     wins_o = number(RocJson.get_or_null(doc, "wins_o"))
                     draws = number(RocJson.get_or_null(doc, "draws"))
                     attempt = number(RocJson.get_or_null(doc, "attempt"))
+                    local_only = match RocJson.as_number(RocJson.get_or_null(doc, "local_only")) {
+                        Ok(text) => text == "1"
+                        Err(_) => Bool.False
+                    }
                     solo_raw = number(RocJson.get_or_null(doc, "solo"))
                     loser = text_field(doc, "forfeit")
                     note = text_field(doc, "note")
@@ -1109,6 +1126,7 @@ restore = |s|
                         and attempt <= 9999 and solo_raw <= 1
                     base = {
                         ..init(0),
+                        local_only: local_only,
                         note: note,
                         hint_debt: debt,
                         hints_used: hints,
@@ -1440,4 +1458,29 @@ expect {
     and quit.forfeited and quit.outcome == "O" and restore(snapshot(quit)) == quit
     and !paired.solo and paired.first == 1 and restore(snapshot(paired)) == paired
     and restore(snapshot({ ..manual, undos: 0 })) == init(0)
+}
+
+# Oracle: the reserved launch starts at seed zero with no live inputs.
+# Ordinary saves stay compatible and participant commands survive restore.
+expect {
+    live_start = init(0)
+    local_start = init(18446744073709551615)
+    join_event = "{\"cap\":\"players\",\"event\":\"joined\",\"participant\":{\"id\":7,\"name\":\"Ann\"}}"
+    played = update(local_start, 1, "x")
+    lobby = update(local_start, 1, "p")
+    rematch = update({ ..victory, local_only: Bool.True }, 1, "next")
+    local_start == { ..live_start, local_only: Bool.True }
+    and wants(live_start) == "{\"v\":1,\"subscribe\":[\"players\"],\"requests\":[]}"
+    and wants(restore(snapshot(live_start))) == wants(live_start)
+    and wants(local_start) == "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+    and update(local_start, 0, join_event) == local_start
+    and restore(snapshot(played)) == played
+    and wants(played) == wants(local_start)
+    and wants(update(played, 1, "reset")) == wants(local_start)
+    and !(Str.contains(snapshot(live_start), "local_only"))
+    and List.len(played.moves) == 1
+    and update(played, 1, "undo").local_only
+    and update(lobby, 1, "restart").local_only
+    and rematch.local_only and rematch.attempt == 1
+    and restore(snapshot(rematch)) == rematch
 }

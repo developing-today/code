@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {encodeSave, decodeSave, maxBytes, stageCopy, recoverSaved, checkPrevious} from "../player/saves.mjs";
+import {encodeSave, decodeSave, maxBytes, stageChip8Activity, stageCopy, recoverSaved, checkPrevious} from "../player/saves.mjs";
 const meta = {id:"checklist", version:"1.0.0"};
 const sample = JSON.stringify({tasks:[{text:"Call Jo 🐘"}]});
 
@@ -53,4 +53,22 @@ test("oracle: replacement requires a fresh exact restore of the previous copy",a
   await assert.rejects(checkPrevious(meta, text.replace("Jo","Ed"),guest),denied);
   await assert.rejects(checkPrevious({...meta, version:"2.0.0"}, text, guest),denied);
   await assert.rejects(checkPrevious({...meta, id:"irc"}, text, guest),denied);
+});
+
+// A v1 save's RNG is stored as decimal text. Comparing via JavaScript
+// Number would change this exact historical value.
+test("CHIP-8 permits only an exact v1 byte projection of the v2 guest state",async()=>{
+  const legacy='{"v_ver":1,"mem":"f00a1202","rng":18446744073709551614,"demo":0}';
+  const canonical='{"v_ver":2,"mem":"f00a1202","rng":18446744073709551614,"demo":0,"cart_id":"","cart_digest":"","cart_profile":"chip8","cart_rom":"","cart_seed":18446744073709551614,"running":false,"tickrate":10}';
+  const make=snapshot=>async()=>({restore(){},snapshot:()=>snapshot,view:()=>"CHIP-8"});
+  assert.equal((await stageChip8Activity(legacy,make(canonical))).snapshot(),canonical);
+  assert.equal((await stageChip8Activity(canonical,make(canonical))).snapshot(),canonical);
+  for (const change of [
+    s=>s.replace("f00a1202","f00a1201"),
+    s=>s.replace('"cart_seed":18446744073709551614','"cart_seed":18446744073709551615'),
+    s=>s.replace('"rng":18446744073709551614','"rng":18446744073709551615'),
+    s=>s.replace('"running":false','"running":true'),
+    s=>s.replace('"tickrate":10','"tickrate":9'),
+  ]) await assert.rejects(stageChip8Activity(legacy,make(change(canonical))),/exact copy/);
+  await assert.rejects(stageChip8Activity(legacy.replace('"v_ver":1','"v_ver":3'),make(canonical)),/exact copy/);
 });

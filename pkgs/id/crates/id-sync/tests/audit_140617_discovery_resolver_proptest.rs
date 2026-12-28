@@ -9,9 +9,7 @@
 
 use ed25519_dalek::SigningKey;
 use id_sync::announcement::{Announcement, Occupancy, SignedAnnouncement, Subject, Visibility};
-use id_sync::discovery_resolver::{
-    Layer, Offer, Outcome, arbitrate, registry_offer, search,
-};
+use id_sync::discovery_resolver::{Layer, Offer, Outcome, arbitrate, registry_offer, search};
 use id_sync::registry::{Registry, SignedRegistryList};
 use proptest::prelude::*;
 

@@ -7,9 +7,7 @@
 //! exact 5 subscription names (`2` included, `3` excluded), the sole `Event`
 //! entry (`form.result`), and the exact 24 default-included runtime providers.
 
-use id_caps::world_caps::{
-    DefaultCeiling, PRODUCTION_CATALOG_ENTRIES, ProviderKind,
-};
+use id_caps::world_caps::{DefaultCeiling, PRODUCTION_CATALOG_ENTRIES, ProviderKind};
 
 #[test]
 fn production_catalog_provider_kind_and_ceiling_counts_match_section4() {
