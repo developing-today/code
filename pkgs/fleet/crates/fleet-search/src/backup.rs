@@ -211,6 +211,8 @@ pub fn run_backup_w(cfg: &BackupConfig, date: &str, skip_dedupe: bool, out: &mut
         return 0;
     }
 
+    let _lock_guard = InstanceLock(lock_file);
+
     // --- tools.
     let sqlite3 = match resolve_tool(cfg.sqlite3.as_deref(), "sqlite3", &[]) {
         Some(p) => p,
@@ -543,6 +545,24 @@ pub fn run_backup_w(cfg: &BackupConfig, date: &str, skip_dedupe: bool, out: &mut
         "ATLAS-BACKUP {date} OK sha256={digest} size={size} laptop=ok backupdrive=ok drive=ok counts={counts_csv} extracts={extracts_s}"
     );
     0
+}
+
+/// Release the flock while our own descriptor is still open. Closing it
+/// alone can leave the lock held by a concurrent fork until that child
+/// reaches exec and closes its inherited CLOEXEC descriptor.
+struct InstanceLock(fs::File);
+
+impl Drop for InstanceLock {
+    fn drop(&mut self) {
+        use std::os::unix::io::AsRawFd;
+        loop {
+            if unsafe { libc::flock(self.0.as_raw_fd(), libc::LOCK_UN) } == 0
+                || std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted
+            {
+                break;
+            }
+        }
+    }
 }
 
 /// Removes the staging dir on drop — the shell original's EXIT trap.
@@ -1570,6 +1590,46 @@ fn now_utc_string() -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn instance_lock_releases_even_with_inherited_descriptor() {
+        use std::os::unix::io::AsRawFd;
+
+        let path = std::env::temp_dir().join(format!(
+            "atlas-backup-inherited-lock-test-{}",
+            std::process::id()
+        ));
+        let open = || {
+            fs::OpenOptions::new()
+                .create(true)
+                .write(true)
+                .truncate(false)
+                .open(&path)
+                .unwrap()
+        };
+        let lock = open();
+        let inherited = lock.try_clone().unwrap();
+        let contender = open();
+        let try_lock = |file: &fs::File| unsafe {
+            libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB)
+        };
+        assert_eq!(try_lock(&lock), 0);
+        let guard = InstanceLock(lock);
+        assert_ne!(
+            try_lock(&contender),
+            0,
+            "a genuine concurrent run must be excluded"
+        );
+        drop(guard);
+        assert_eq!(
+            try_lock(&contender),
+            0,
+            "a duplicate descriptor must not retain the completed run's lock"
+        );
+        drop(inherited);
+        drop(contender);
+        fs::remove_file(path).unwrap();
+    }
+
     use super::*;
 
     #[test]
