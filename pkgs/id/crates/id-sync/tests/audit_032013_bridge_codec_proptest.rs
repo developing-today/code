@@ -86,8 +86,7 @@ proptest! {
         let hash = body_hash_hex(&body);
         let raw = auth_transcript(&binding, &nonce, &context, &hash);
         let text = String::from_utf8(raw).expect("valid utf-8 transcript");
-        let lines: Vec<&str> = text.split('
-').collect();
+        let lines: Vec<&str> = text.split('\n').collect();
         prop_assert_eq!(lines.len(), 5);
         prop_assert_eq!(lines[0], "id.bridge-auth.v1");
         prop_assert_eq!(lines[1], binding.as_str());
