@@ -64,7 +64,14 @@ export function mountGraphBrowser(root, { signal } = {}) {
   }
   signal?.addEventListener("abort", close, { once: true });
 
-  async function open(reference, query, pin = null) {
+  function open(reference, query, pin = null) {
+    // Snapshot the lookup, including a qualified home. A later edit to
+    // the form or the caller's query must not redirect either button.
+    const lookup = structuredClone({ reference, query, pin });
+    return inspect(lookup.reference, lookup.query, lookup.pin, lookup.pin);
+  }
+
+  async function inspect(reference, query, pin, saved) {
     if (closed) return false;
     clear();
     const controller = active = new AbortController();
@@ -78,6 +85,8 @@ export function mountGraphBrowser(root, { signal } = {}) {
       const start = performance.now();
       const selected = await post({ method: "open", reference, query, pin }, controller.signal);
       if (controller !== active) return false;
+      if (pin && (pin.binding !== selected.binding || pin.target !== selected.target))
+        throw Error("Pin changed");
       const remaining = selected.lifetime - (performance.now() - start);
       if (!(remaining > 0 && remaining <= 300000)) throw Error("Expired");
       timer = setTimeout(unavailable, remaining);
@@ -96,9 +105,27 @@ export function mountGraphBrowser(root, { signal } = {}) {
       const details = el("details");
       details.append(el("summary", pin ? "Pinned binding" : "Selected binding"),
         el("p", "Home · " + selected.home), el("p", "Namespace · " + selected.namespace),
-        el("p", "Binding · " + selected.binding));
-      info.replaceChildren(details);
-      status.textContent = "Read-only view";
+        el("p", "Binding · " + selected.binding), el("p", "Target · " + selected.target));
+      const action = el("button", pin ? "Open current binding" :
+        saved ? "Reopen pinned binding" : "Pin this binding");
+      action.type = "button";
+      action.style.cssText = "padding:.8em 1em;margin:.5em 0;cursor:pointer";
+      action.addEventListener("click", () => {
+        if (controller !== active) return;
+        const exact = saved ?? { binding: selected.binding, target: selected.target };
+        void inspect(reference, query, pin ? null : exact, exact);
+      });
+      info.replaceChildren(details, action);
+      if (pin) status.textContent = "Pinned for this lookup. A new search clears the pin.";
+      else if (!saved) status.textContent = "Read-only view";
+      else if (saved.binding === selected.binding && saved.target === selected.target)
+        status.textContent = "The current binding matches your pin.";
+      else {
+        status.textContent = saved.target === selected.target ?
+          "The binding changed. The target still matches your pin." :
+          "The name now points to a different revision. Your pin is unchanged.";
+        details.append(el("p", "Pinned binding · " + saved.binding), el("p", "Pinned target · " + saved.target));
+      }
       return true;
     } catch { unavailable(); return false; }
   }

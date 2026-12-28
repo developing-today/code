@@ -141,6 +141,14 @@ const browser = mountGraphBrowser(panel, { signal });
 await browser.open(reference, { name: path, kind }, { binding, target });
 ```
 
+**Pin this binding** reopens the displayed name's exact binding and target
+for the current lookup. **Open current binding** checks the same original
+namespace, home and typed query even if the form has been edited. Inspect
+the binding details to compare IDs, then choose **Reopen pinned binding**
+to return to the earlier revision. A new lookup, refusal, expiry or sign-out
+clears this temporary selection. The panel stores no persistent preference
+and cannot change a name.
+
 Opening a name verifies the publication and records an opaque view for
 this account session. Every read rechecks the same home, proof, policy,
 binding, target and permissions. Only the root and neighbors revealed by
