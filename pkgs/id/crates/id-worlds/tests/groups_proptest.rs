@@ -37,7 +37,8 @@ proptest! {
         let json_res = serde_json::to_string(&iso);
         prop_assert!(json_res.is_ok());
         if let Ok(json) = json_res {
-            prop_assert_eq!(json.as_str(), format!("\"{expected_str}\"").as_str());
+            let expected_json = format!("\"{expected_str}\"");
+            prop_assert_eq!(json.as_str(), expected_json.as_str());
             let decoded: Result<Isolation, _> = serde_json::from_str(&json);
             prop_assert_eq!(decoded.ok(), Some(iso));
         }
