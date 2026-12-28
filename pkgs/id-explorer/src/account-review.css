@@ -107,6 +107,26 @@
   max-width: 100%;
   white-space: normal;
 }
+[data-account-ui] .stage-scroll {
+  overflow-x: auto;
+}
+[data-account-ui] .stage-scroll table {
+  border-collapse: collapse;
+  white-space: nowrap;
+  width: 100%;
+}
+[data-account-ui] .stage-scroll :is(th, td) {
+  padding: 0.5rem;
+  border-bottom: 1px solid var(--line);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+[data-account-ui] .stage-scroll th:first-child {
+  text-align: left;
+}
+[data-account-ui] .stage-scroll thead {
+  background: var(--tint);
+}
 [data-account-ui] .review-columns {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);

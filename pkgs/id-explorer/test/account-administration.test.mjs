@@ -115,3 +115,44 @@ test("workerd: signed float choices drive real pre-1.0 resolution and preserve o
   assert.equal((await read()).settings.pre1, newest);
   assert.deepEqual(await send(operator, "admin:counts"), { curations: 0, policies: 2 });
 });
+
+test("oracle: fixed aggregate only for a direct metrics operator with private clearance at delivery", async t => {
+  const { send, operator, a, login } = await fixture(t);
+  const command = { op: "stages", owner: operator.actor };
+  const read = (extra = {}, interrupt) => send(operator, "administration", { ...command, ...extra }, interrupt);
+  const access = (role, ceiling = "private") => send(operator, "admin:access", { role, ceiling });
+  for (const role of ["none", "catalog", "runtime", "resolution", "accounts", "network", "recordings"]) {
+    await access(role);
+    assert.deepEqual(await read(), denied);
+  }
+  await access("metrics", "internal");
+  assert.deepEqual(await read(), denied);
+  await access("metrics");
+  assert.deepEqual(await send(null, "administration", command), denied);
+  assert.deepEqual(await send(a, "administration", { ...command, owner: a.actor }), denied);
+  assert.deepEqual(await send(operator, "administration", command, null, "https://other.test"), denied);
+  assert.deepEqual(await read({ owner: a.actor }), denied);
+  for (const key of ["filter", "scopes", "windowMs", "deployment", "query", "through", "tags", "signed"])
+    assert.deepEqual(await read({ [key]: null }), denied);
+  assert.deepEqual(await send(operator, "administration", overview(operator)), denied);
+  const report = await read();
+  assert.deepEqual(report.selection, { site: "instance", query: "pull" });
+  assert.deepEqual([report.tags.appId, report.n, report.through - report.since, report.incomplete],
+    ["checklist", 3, 1000, true]);
+  assert.deepEqual(report.series[0].metrics.elapsedMs, { n: 3, p50: 5, p90: null, p99: null });
+  const pin = n => n.toString(16).padStart(64, "0");
+  assert.deepEqual([report.tags.buildSha256, report.tags.variantHash], [pin(211), pin(212)]);
+  for (const secret of [operator.actor, a.actor, pin(213), pin(214), pin(215), pin(216),
+    "scopes", "spans", "traceId", "push"]) assert.equal(JSON.stringify(report).includes(secret), false);
+  assert.deepEqual(await read({}, "metrics-withdraw"), denied);
+  assert.deepEqual(await read({}, "metrics-revoke"), denied);
+  assert.deepEqual(await read(), denied);
+  await access("metrics");
+  for (const interruption of ["metrics-expire", "metrics-sign-out"]) {
+    const device = await login(operator.keys);
+    const current = interrupt => send(device, "administration", command, interrupt);
+    assert.deepEqual(await current(), report);
+    assert.deepEqual(await current(interruption), denied);
+    assert.deepEqual(await current(), denied);
+  }
+});

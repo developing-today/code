@@ -28,7 +28,7 @@ const app = `
     topics: config.topics, circleFollows: config.circles,
     reportTargets: config.reportTargets,
     sign: event => window.signEvent(event),
-    administration: config.administration,
+    administration: config.administration, stageMetrics: config.stageMetrics,
     peerNotices: true, deliveryPeers: config.deliveryPeers,
     signPolicy: event => window.signPolicy(event),
     submit: (path, packet) => window.sendForm(path, packet),
@@ -109,7 +109,7 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     page.on("pageerror", error => errors.push(error.message));
     const principal = { actor: user.actor, era: user.era, namespace: user.id };
     await page.exposeFunction("hostConfig", () => ({ principal, circles: !!activity,
-      reportTargets: kit?.reportTargets, deliveryPeers: kit?.deliveryPeers,
+      reportTargets: kit?.reportTargets, deliveryPeers: kit?.deliveryPeers, stageMetrics: kit?.stageMetrics,
       topics: activity?.topics ?? (user === a ? topics : []),
       administration: user === (kit?.operator ?? operator) }));
     await page.exposeFunction("signPolicy", event => signOverridePolicy(user.keys.privateKey, event));
@@ -445,6 +445,42 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     await admin.waitForFunction(() => window.contactReturned && !document.querySelector(".account-review"));
     assert.equal(await admin.locator("main").innerText(), "");
     await admin.close();
+  });
+  await t.test("oracle: ID and PM show identical aggregate costs and discard withdrawn reports", async () => {
+    const before = signatures.length;
+    await send(operator, "admin:access", { role: "metrics" });
+    const plain = await surface(operator, "id", "/account");
+    assert.equal(await button(plain, "Stage metrics").count(), 0);
+    await plain.close();
+    const open = (app, mobile) => surface(operator, app, "/account", mobile, undefined, null, { stageMetrics: true });
+    const pm = await open("pm", false), id = await open("id", true);
+    for (const page of [pm, id]) {
+      await button(page, "Stage metrics").click();
+      await ready(page);
+      const panel = page.getByRole("region", { name: "Stage metrics", exact: true });
+      await panel.getByText("checklist · cold cache", { exact: true }).waitFor();
+      assert.match(await panel.innerText(), /One instance · Query pull/);
+      assert.match(await panel.innerText(), /dropped or overwritten/);
+      const costs = panel.getByRole("table", { name: "Stage costs", exact: true });
+      assert.deepEqual(await costs.locator("tbody tr > *").allTextContents(),
+        ["peer · sync", "3", "1", "5", "Too few", "Too few", "3", "170", "Missing", "Overflow"]);
+      await panel.getByText("Transfer percentiles", { exact: true }).click();
+      const transfer = panel.getByRole("table", { name: "Stage transfers · Transferred bytes", exact: true });
+      assert.deepEqual(await transfer.locator("tbody tr > *").allTextContents(),
+        ["peer · sync", "170", "3", "50", "Too few", "Too few"]);
+      await assertFits(page);
+    }
+    await button(id, "Back to inbox").tap();
+    await ready(id);
+    assert.equal(await id.getByText("checklist · cold cache").count(), 0);
+    await send(operator, "admin:access", { role: "runtime" });
+    await button(pm, "Refresh").click();
+    await status(pm, "Could not confirm");
+    assert.equal(await pm.locator("table").count(), 0);
+    assert.equal((await pm.locator("main").innerText()).includes("d3".padStart(64, "0")), false);
+    await send(operator, "admin:access", {});
+    assert.equal(signatures.length, before);
+    await Promise.all([pm.close(), id.close()]);
   });
   await t.test("PM and ID sign shared catalog edits and switch the active float policy", async () => {
     const release = await send(a, "admin:publish", { kind: "app", name: "Atlas" });
