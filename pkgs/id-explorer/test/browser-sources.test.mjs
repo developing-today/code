@@ -66,6 +66,15 @@ if (process.env.ID_BUILTIN_SOURCES === "1") test("inventory the browser registry
       const gallery = files.find(item => item.path === "packages/id-sprites/Gallery.roc");
       assert.ok(gallery.dependencies.includes(files.find(item => item.path === "packages/id-sprites/generate.mjs").id));
     }
+    if (id === "chip8") {
+      const provenance = files.find(item => item.path === prefix + "cartridges/manifest.json");
+      assert.ok(provenance);
+      assert.deepEqual(files.find(item => item.path === prefix + "app.toml").dependencies, [provenance.id]);
+      const vendor = JSON.parse(new TextDecoder().decode(provenance.bytes));
+      const row = rows.find(entry => entry.id === id);
+      assert.equal(vendor.upstreamRevision, row.upstreamRevision);
+      assert.equal(vendor.vendorRevision, row.vendorRevision);
+    }
     if (id === "abyss-ledger") assert.ok(files.some(item => item.path === "scripts/build-midway.sh"));
     if (id === "rain-harvest-calc") {
       const linked = files.find(item => /\.review-host-[0-9a-f]{64}\.wasm$/.test(item.path));

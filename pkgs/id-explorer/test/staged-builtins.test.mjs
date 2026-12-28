@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { tmpdir } from "node:os";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { publishReviewedCatalog } from "../scripts/publish-reviewed-catalog.mjs";
@@ -353,6 +353,9 @@ test("Notes Wall requires matching independent metadata, module and complete bui
   };
   const output = base + "/web/notes-wall-web.wasm";
   const manifest = '[app]\nid = "notes-wall"\nversion = "2"';
+  const provenance = base + "/cartridges/manifest.json";
+  const original = JSON.stringify({ upstreamRevision: revision, vendorRevision: revision });
+  await put(provenance, original);
   await put(base + "/app.toml", manifest);
   await put(base + "/web/main.roc", source);
   await put(base + "/core/main.roc", "package [App] {}");
@@ -381,6 +384,15 @@ test("Notes Wall requires matching independent metadata, module and complete bui
   await assert.rejects(publish(), /builtin-source: notes-wall/);
   assert.equal(f.transfers.length, 0);
   await put(base + "/app.toml", manifest);
+  await put(provenance, JSON.stringify({ upstreamRevision: revision, vendorRevision: "f".repeat(40) }));
+  await assert.rejects(publish(), /builtin-source: notes-wall/);
+  await rm(join(root, provenance));
+  await assert.rejects(publish(), /builtin-source: notes-wall/);
+  await symlink(join(root, base, "app.toml"), join(root, provenance));
+  await assert.rejects(publish(), /builtin-source: .*cartridges/);
+  await rm(join(root, provenance));
+  await put(provenance, original);
+  assert.equal(f.transfers.length, 0);
   const receipt = await publish();
   t.after(receipt.disconnect);
   assert.ok(receipt.current());

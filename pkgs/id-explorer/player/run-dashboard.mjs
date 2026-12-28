@@ -57,12 +57,12 @@ function snapshot({ appId, buildSha256, source, variants, windowMs, signal }) {
   if (!token(appId) || !hash(buildSha256) || !token(source) || !Number.isSafeInteger(windowMs) ||
       windowMs <= 0 || windowMs > 86_400_000 || !Array.isArray(variants) || !variants.length ||
       new Set(variants.map(v => v.variantHash)).size !== variants.length) throw Error("invalid scope");
-  const states = variants.some(v => v.unknown) ? Object.keys(caches) : ["cold", "warm"];
+  const states = variants.some(v => v.unknown || v.views?.unknown || v.tuning?.unknown)
+    ? Object.keys(caches) : ["cold", "warm"];
   const rows = variants.map(({ variantHash, ...reports }, index) => {
     if (!hash(variantHash)) throw Error("invalid variant");
     const row = { variantHash, views: {}, tuning: {}, label: "V" + (index + 1) };
     for (const cache of states) {
-      if (!reports[cache]) continue;
       function read(handle) {
         signal.throwIfAborted();
         const report = handle(windowMs), tags = report.tags;
@@ -71,7 +71,7 @@ function snapshot({ appId, buildSha256, source, variants, windowMs, signal }) {
           throw Error("meter mismatch");
         return report;
       }
-      row[cache] = read(reports[cache]);
+      if (reports[cache]) row[cache] = read(reports[cache]);
       if (reports.views?.[cache]) row.views[cache] = read(reports.views[cache]);
       if (reports.tuning?.[cache]) row.tuning[cache] = read(reports.tuning[cache]);
     }
@@ -176,7 +176,9 @@ export function showRunDashboard(region, options) {
     variant = control(filters, "Variant", Object.fromEntries(state.rows.map((row, i) =>
       [i, row.label + " · " + row.variantHash.slice(0, 12)])));
     cache = control(filters, "Cache", Object.fromEntries(state.states.map(key => [key, caches[key]])));
-    cache.value = state.states.find(key => state.rows[0][key]) ?? "cold";
+    const first = state.rows[0];
+    cache.value = state.states.find(key => first[key]) ??
+      state.states.find(key => first.tuning[key] || first.views[key]) ?? "cold";
     pass = control(filters, "Pass", passes);
     status = add(view, "p");
     status.setAttribute("role", "status");
@@ -235,6 +237,17 @@ export function showRunDashboard(region, options) {
       load: "Server load fraction", assemblyMs: "Assembly (ms)", assembledBytes: "Assembly input (bytes)",
       latencyMs: "Client latency (ms)", bandwidth: "Body read rate (bytes/ms)", diffBytes: "Changed chunks (bytes)",
     }, window);
+    if (window.assemblyByLoad?.length) {
+      const addBand = table(detail, "Assembly by server load",
+        ["Load", "Samples", "Input p50 (bytes)", "Time p50 (ms)", "Time p90 (ms)", "Time p99 (ms)"]);
+      for (const { band, assemblyMs, assembledBytes } of window.assemblyByLoad) {
+        if (!Number.isInteger(band) || band < 0 || band > 9 || assemblyMs.n !== assembledBytes.n)
+          throw Error("invalid load band");
+        const label = band * 10 + "% to " + (band === 9 ? "100%" : "under " + (band + 1) * 10 + "%");
+        addBand(label, [number(assemblyMs.n), percentile(assembledBytes, "p50"),
+          ...["p50", "p90", "p99"].map(rank => percentile(assemblyMs, rank))]);
+      }
+    }
     const insert = table(detail, "Transfer ratios", ["Measure", "Samples", "Numerator", "Denominator", "Ratio"]);
     function rate(label, value) {
       const text = n => value.overflow ? "Overflow" : value.n ? number(n) : "Missing";
@@ -258,8 +271,15 @@ export function showRunDashboard(region, options) {
     const row = state.rows[variant.selectedIndex], window = row[cache.value];
     const name = [row.label, caches[cache.value], passes[pass.value]].join(" · ");
     add(add(detail, "p", "Variant "), "code", row.variantHash);
+    const tuning = row.tuning[cache.value], views = row.views[cache.value];
+    function extraTables() {
+      if (pass.value !== "all") return;
+      if (views) linkedStages(views);
+      if (tuning) transferOverview(tuning);
+    }
     if (!window) {
-      status.textContent = name + " · No meter connected";
+      status.textContent = name + (views || tuning ? " · No run meter connected" : " · No meter connected");
+      extraTables();
       return;
     }
     const timestamp = ms => new Date(ms).toISOString();
@@ -289,8 +309,7 @@ export function showRunDashboard(region, options) {
     distribution(detail, "Stage timings (ms)", stages, report);
     distribution(detail, "Transfers", transfers, report, true);
     distribution(detail, "Worker counters", resources, report);
-    if (pass.value === "all" && row.views[cache.value]) linkedStages(row.views[cache.value]);
-    if (pass.value === "all" && row.tuning[cache.value]) transferOverview(row.tuning[cache.value]);
+    extraTables();
   }
   function render(refresh) {
     if (mounted.get(region) !== clear) return;
