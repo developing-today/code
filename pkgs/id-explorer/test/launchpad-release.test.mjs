@@ -27,6 +27,16 @@ test("oracle: only pending push builds coalesce, active builds and explicit rele
   assert.doesNotMatch(top, /\n  queue: max/);
 });
 
+test("oracle: a stalled shard checkout cannot consume the browser compiler budget", () => {
+  const shards = workflow.split("\n  browser-modules:\n")[1].split("\n  apps:\n")[0];
+  assert.match(shards, /\n    timeout-minutes: 120\n/);
+  const checkout = shards.split("\n      - uses: actions\/checkout@")[1].split("\n      - ")[0];
+  assert.match(checkout, /^[0-9a-f]{40}[^\n]*\n        timeout-minutes: 5(?:\n|$)/);
+  assert.doesNotMatch(checkout, /continue-on-error/);
+  const compile = shards.split("\n      - name: Compile browser modules\n")[1].split("\n      - ")[0];
+  assert.doesNotMatch(compile, /timeout-minutes/);
+});
+
 test("oracle: the release candidate measures payments alone and gates on every Node test exactly once", t => {
   const candidate = workflow.split("\n  candidate:\n")[1].split("\n  image:\n")[0];
   const step = candidate.split("      - name: Check source before compiling the catalog\n")[1]
