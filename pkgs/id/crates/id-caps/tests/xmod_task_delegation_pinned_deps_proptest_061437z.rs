@@ -12,11 +12,10 @@ use id_caps::pinned_deps::{
     MAX_DEP_NAME_BYTES, PinnedDepError, PinnedDeps, RequirementStatus, UrlImport,
 };
 use id_caps::role_config::RoleRegistry;
-use id_caps::task_delegation::{
-    Assignee, DELEGATION_STATES, DelegationError, TaskDelegation, delegation_board,
-};
+use id_caps::task_delegation::{Assignee, DelegationError, TaskDelegation, delegation_board};
 use id_caps::work_surfaces::{ItemDraft, SurfaceActor, WorkSurfaces};
-use id_core::id_shape::{ContentId, HashProfile, ProfileDispatch};
+use id_core::hash_profile::ProfileDispatch;
+use id_core::id_shape::{ContentId, HashProfile};
 use proptest::prelude::*;
 
 const WORLD: &str = "studio";
@@ -128,9 +127,8 @@ proptest! {
 
         let draft = ItemDraft {
             title,
-            body,
-            initial_state: DELEGATION_STATES[0].to_owned(),
-            labels: Vec::new(),
+            description: body,
+            ..ItemDraft::default()
         };
         let item_id = delegation
             .create(
@@ -141,7 +139,7 @@ proptest! {
                 "work",
                 draft,
                 Assignee::Agent {
-                    agent: AgentId([1u8; 32]),
+                    agent: AgentId([1u8; 32]).to_hex(),
                     role: "participant".to_owned(),
                 },
                 T0 + 1,
