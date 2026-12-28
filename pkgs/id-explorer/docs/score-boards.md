@@ -49,4 +49,4 @@ Read `/try/league/api?scope=trio-drop` for the primary competition. Supply `&boa
 
 The catalog holds a private SQL projection keyed by issuer, owner and run. Verification retries are idempotent. Deletion and quota eviction retire the projection. A read checks at most 512 receipts totaling up to 4 MiB, with a 64 KiB per-receipt limit. Exceeding the read bound fails the query. Any change to the selected rows or visibility during verification requires a new read.
 
-Run `node --experimental-transform-types --test test/score-host.test.mjs test/score-boards.test.mjs` under Node 24. Set `ID_ARCHIVED_BOARD=1` to require the historical registry integration test explicitly.
+Run `node --experimental-transform-types --test test/score-host.test.mjs test/score-boards.test.mjs` under Node 24. Set `ID_ARCHIVED_BOARD=1` to require the historical registry integration test explicitly. With the classic and combo scoring adapters present, point `ID_EARLIER_BRICKS_WASM` and `ID_BRICKS_WASM` at the first-party Bricks guests built from `7c22207c7d58` and `bc149e7c4a89` respectively to exercise both run and league routes. These are private test descriptors assembled for this check.

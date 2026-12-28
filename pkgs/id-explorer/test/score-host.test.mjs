@@ -54,14 +54,15 @@ async function capture(game, runId, data, consent) {
   return { header, frames };
 }
 
-function harness(t, { featured = false, strengthen, inputSetup, onRead } = {}) {
+function harness(t, { featured = false, strengthen, inputSetup, onRead, installed = current, older = earlier } = {}) {
+  const { appId } = installed.profile.release;
   const catalog = catalogDb(), states = new Map(), keys = new Map();
   const signer = { get: k => keys.get(k), put: (k, v) => keys.set(k, v), transaction: fn => fn(signer) };
   const sql = (query, ...args) => catalog.sql.exec(query, ...args).toArray();
   t.after(() => { catalog.close(); for (const row of states.values()) row.storage.close(); });
   const held = new Map(), withdrawn = new Set(), publications = [];
   const competition = scoreBoards({
-    profiles: [{ ...current.profile, protection: { ...protection, featured } }, earlier.profile], strengthen,
+    profiles: [{ ...installed.profile, protection: { ...protection, featured } }, older.profile], strengthen,
     current: ({ runId }) => !withdrawn.has(runId),
     read(query) {
       assert.deepEqual(query.args, { name });
@@ -74,7 +75,7 @@ function harness(t, { featured = false, strengthen, inputSetup, onRead } = {}) {
   });
   const env = {
     ...runServices(signer, { put: () => publications.push("replication") }, issuer),
-    RUN_VALIDATORS: { [appId]: { ...current.profile.release, module: current.module } },
+    RUN_VALIDATORS: { [appId]: { ...installed.profile.release, module: installed.module } },
     PRIVATE_SCORE_HOST: privateScoreHost({ storage: catalog, issuer, competition,
       inputSetup: inputSetup ?? (({ runId }) => runId.startsWith("touch") ? "touch/v1" : "keyboard/v1") }),
     STORE: {
@@ -272,12 +273,9 @@ test("an enrolled scope requires explicit consent and never serves partial or st
 // Run automatically when the first-party archive helper is present. The
 // explicit switch turns a missing prerequisite into a failure in stack CI.
 if (process.env.ID_ARCHIVED_BOARD === "1" || existsSync(new URL("../score-validator-history.mjs", import.meta.url))) {
-  test("an approved earlier graph validator shares an explicit default and loses rank on evidence loss", async t => {
+  async function registerArchive(env, earlier) {
     const { prepareScoreHistory } = await import("../score-validator-history.mjs");
-    const { env, submit, league, post, publications } = harness(t, {
-      onRead: ({ runId }) => { if (runId === "midflight") allowed = false; },
-    });
-    const { revision, appVersion, buildSha256 } = earlier.profile.release;
+    const { revision, appId, appVersion, buildSha256 } = earlier.profile.release;
     const { descriptor, objects } = collect(revision, path => {
       if (path === "player/catalog.json")
         return Buffer.from(JSON.stringify([{ id: appId, version: appVersion, wasmSha256: buildSha256 }]));
@@ -291,10 +289,67 @@ if (process.env.ID_ARCHIVED_BOARD === "1" || existsSync(new URL("../score-valida
     const releaseSha256 = sha256HexSync(doc);
     const pin = { appId, revision, appVersion, buildSha256, releaseSha256 };
     env.RUN_VALIDATOR_HISTORY = prepareScoreHistory([pin], key => objects.get(key)).validators;
-    let allowed = true, descriptorBytes = doc;
-    env.allowHistoricalScore = evidence => allowed && evidence.releaseSha256 === releaseSha256;
+    const history = { allowed: true, bytes: doc, releaseSha256 };
+    env.allowHistoricalScore = evidence => history.allowed && evidence.releaseSha256 === releaseSha256;
     env.PACKAGES = { get: key => key === "validators-v1-release-" + revision + ".json"
-      ? { size: descriptorBytes.length, arrayBuffer: () => Uint8Array.from(descriptorBytes).buffer } : null };
+      ? { size: history.bytes.length, arrayBuffer: () => Uint8Array.from(history.bytes).buffer } : null };
+    return history;
+  }
+
+  if (process.env.ID_EARLIER_BRICKS_WASM && process.env.ID_BRICKS_WASM)
+    test("the two first-party Bricks releases keep distinct verified ranks through the run and league routes", async t => {
+      const fixture = (path, revision, primary, scoringPolicy) => {
+        const bytes = readFileSync(path), buildSha256 = sha256HexSync(bytes);
+        const release = { appId: "bricks", appVersion: "0.1.0", abi: "id.roc-web-wasm/v1",
+          revision, validatorSha256: buildSha256, buildSha256 };
+        const profile = { ...current.profile, release, defaults: { appVersion: release.appVersion },
+          primary, scoringPolicy, rules: "bricks/v1", graph: [],
+          compatibility: { adapter: "equal-points/v1", id: "bricks/v1" } };
+        return { bytes, module: new WebAssembly.Module(bytes), profile };
+      };
+      const old = fixture(process.env.ID_EARLIER_BRICKS_WASM,
+        "7c22207c7d58d3f271e0ee066ec2f07dc65fd3fb", false, "bricks-classic-v1");
+      const next = fixture(process.env.ID_BRICKS_WASM,
+        "bc149e7c4a89af50c441caf82bf156006fedecb4", true, "bricks-combo-v2");
+      const { env, post, league } = harness(t, { installed: next, older: old });
+      const history = await registerArchive(env, old);
+      const ids = [];
+      for (const [entry, expected] of [[old, 50], [next, 65]]) {
+        const { release, defaults } = entry.profile;
+        const guest = await WebWasmApp.fromModule(entry.module, 1n, release);
+        const run = new RunSession({ ...release, guest, runId: "bricks-" + expected, seed: 1n,
+          settings: defaults, startedAt: 1000, offline: true, modeRoot: "player",
+          participants: [{ seat: 1, playerId: "local" }], consent: { publicGraph: true, privateArchive: true } });
+        run.start();
+        for (let i = 1; i <= 89; i++) run.tick({ interval: 100, now: 1000 + 100 * i });
+        run.end({ nowMs: 9900 });
+        const { header, frames } = run.exportBundle();
+        delete frames.at(-1).payload.app_result;
+        await post(alice, "start", header);
+        let result;
+        for (let i = 0; i < frames.length; i += 5)
+          result = await post(alice, header.runId + "/frames", { frames: frames.slice(i, i + 5) });
+        assert.equal(result.rank, 1, result.verificationStatus);
+        assert.equal(result.score, expected);
+        assert.equal(result.receipt.scoringPolicy, entry.profile.scoringPolicy);
+        assert.equal(Boolean(result.receipt.validatorRelease), entry === old);
+        assert.deepEqual((await post(alice, header.runId + "/verify", {})).receipt, result.receipt);
+        ids.push(result.receipt.board.id);
+      }
+      assert.notEqual(ids[0], ids[1]);
+      assert.deepEqual((await league()).rows.map(r => r.score), [65]);
+      assert.deepEqual((await league("&board=" + ids[0])).rows.map(r => r.score), [50]);
+      history.allowed = false;
+      assert.deepEqual((await league("&board=" + ids[0])).rows, []);
+    });
+
+  test("an approved earlier graph validator shares an explicit default and loses rank on evidence loss", async t => {
+    const { env, submit, league, post, publications } = harness(t, {
+      onRead: ({ runId }) => { if (runId === "midflight") history.allowed = false; },
+    });
+    const { buildSha256 } = earlier.profile.release;
+    const history = await registerArchive(env, earlier);
+    const { releaseSha256, bytes: doc } = history;
     const first = await submit(alice, "earlier-run", { game: earlier });
     assert.equal(first.verified, true, first.verificationStatus);
     assert.equal(first.receipt.validatorRelease.releaseSha256, releaseSha256);
@@ -305,10 +360,10 @@ if (process.env.ID_ARCHIVED_BOARD === "1" || existsSync(new URL("../score-valida
     assert.deepEqual((await league("&build=" + buildSha256)).rows.map(r => r.runId), ["earlier-run"]);
     const bad = await submit(bob, "altered-old", { game: earlier, data: "untrusted" });
     assert.equal(bad.verified, false);
-    descriptorBytes = Buffer.from("{}");
+    history.bytes = Buffer.from("{}");
     assert.deepEqual((await league()).rows.map(r => r.score), [30]);
     assert.equal((await post(alice, "earlier-run/verify", {})).verified, false);
-    descriptorBytes = doc;
+    history.bytes = doc;
     assert.equal((await league()).totalPlayers, 2);
     const index = env.RUN_VALIDATOR_HISTORY;
     delete env.RUN_VALIDATOR_HISTORY;
@@ -318,7 +373,7 @@ if (process.env.ID_ARCHIVED_BOARD === "1" || existsSync(new URL("../score-valida
     env.RUN_VALIDATOR_HISTORY = index;
     const sign = t.mock.method(env, "signRunReceipt");
     assert.equal((await submit(bob, "midflight", { game: earlier })).verified, false);
-    assert.equal(allowed, false);
+    assert.equal(history.allowed, false);
     assert.equal(sign.mock.callCount(), 0);
     assert.deepEqual((await league()).rows.map(r => r.score), [30]);
     assert.equal((await post(alice, "earlier-run/verify", {})).verified, false);
