@@ -26,12 +26,14 @@ export const submit = (actor, data, overrides) => signControl(actor.keys.private
   at: Date.now(), nonce: crypto.randomUUID(), operation: "request-takedown", data, ...overrides,
 });
 
-export async function fixture(t) {
+export async function fixture(t, { circles = false } = {}) {
   const admin = await pair();
   const operator = "u-" + Buffer.from(await crypto.subtle.exportKey("raw", admin.publicKey)).toString("hex");
   const { outputFiles } = await build({
     stdin: { resolveDir: fileURLToPath(new URL("../", import.meta.url)), contents: `
       import { PublisherAccounts } from "./src/identity.mjs";
+      import { CircleActivity } from "./src/circle-activity.mjs";
+      import { circleResponse } from "./src/circles.mjs";
       import { peopleResponse } from "./src/people.mjs";
       import { AdministrationFixture } from "./test/account-administration-host.mjs";
       import { TakedownIntake } from "./src/takedown-intake.mjs";
@@ -47,6 +49,13 @@ export async function fixture(t) {
         constructor(state) {
           this.accounts = new PublisherAccounts(state.storage);
           this.storage = state.storage;
+          const activity = {
+            ceiling: () => this.restricted ? "internal" : "private",
+            canReadActivity: (actor, ref) => ref !== this.revoked,
+            canFollow: (actor, kind, subject) => subject !== proof(98) && subject !== this.unfollowable,
+            reviewSource: ref => this.source?.ref === ref ? this.source : null,
+          };
+          if (${!!circles}) this.circles = new CircleActivity(this.accounts, activity);
           this.intake = new TakedownIntake(this.accounts, {
             // Only this fixture issues device-key accounts exclusively.
             key: id => id.slice(2),
@@ -64,9 +73,7 @@ export async function fixture(t) {
                   standing: this.badStanding ? "blocked" : "good", gate: "standard",
                   minAgeMs: 0, minActivity: 1, verification: null } };
             },
-            notificationSource: ref => this.source?.ref === ref ? this.source : null,
-            canFollow: (actor, kind, subject) => subject !== proof(98) && subject !== this.unfollowable,
-            canReadActivity: (actor, ref) => ref !== this.revoked,
+            ...(this.circles?.bindings() ?? { ...activity, notificationSource: activity.reviewSource }),
             canReadReview: (actor, ref) => ref !== this.revoked,
             goodStanding: () => !this.badStanding,
             objectOwner: () => this.owner ?? "${operator}",
@@ -100,6 +107,13 @@ export async function fixture(t) {
         async fetch(request) {
           const path = new URL(request.url).pathname;
           if (path === "/try/store/auth") return this.accounts.handle(request);
+          if (path === "/fixture/circles" && this.circles) {
+            const index = this.circles.indexPost(this.intake.notifications);
+            return circleResponse(request, this.storage, await this.accounts.actor(request), () => true, null, id => {
+              const ok = index(id);
+              return this.refusePost ? false : ok;
+            });
+          }
           if (path === "/fixture/people") {
             this.administration ??= new AdministrationFixture(this.storage, this.accounts, "${operator}");
             return peopleResponse(request, this.storage, this.accounts, () => true, null, null,
@@ -187,6 +201,10 @@ export async function fixture(t) {
               contacts: authority.sql("SELECT count(*) AS n FROM takedown_contacts")[0].n,
               reads: authority.sql("SELECT count(*) AS n FROM takedown_contact_reads")[0].n });
             else if (op === "official") return Response.json(await this.intake.file(request, value.signed, value.contact));
+            else if (op === "circle-topics") return Response.json(await this.circles.topics(request, value));
+            else if (op === "circle-open")
+              return Response.json(await this.circles.open(request, this.intake.notifications, value));
+            else if (op === "refuse-post") this.refusePost = value;
             else if (op === "notifications") return Response.json(await this.intake.notifications.handle(request, value));
             else if (op === "source") {
               this.source = value;
@@ -276,6 +294,15 @@ export async function fixture(t) {
     if (!response.ok) assert.fail(response.status + " " + await response.text());
     return response.json();
   }
+  async function circle(user, data, status = 200) {
+    const response = await runtime.dispatchFetch(origin + "/fixture/circles", {
+      method: "POST", headers: { cookie: user?.cookie ?? "", origin, "content-type": "application/json" },
+      body: JSON.stringify({ viewer: user?.actor, ...data }),
+    });
+    assert.equal(response.status, status);
+    assert.match(response.headers.get("cache-control"), /no-store/);
+    return response.json();
+  }
   async function form(user, path, packet) {
     const response = await runtime.dispatchFetch(origin + path, {
       method: packet ? "POST" : "GET", headers: { cookie: user?.cookie ?? "", origin, "content-type": "application/json" },
@@ -328,5 +355,5 @@ export async function fixture(t) {
     return response.json();
   }
   await restart();
-  return { send, restart, login, signInFrom, pairFrom, people, form, operator: await login(admin), a: await login(await pair()), b: await login(await pair()) };
+  return { send, restart, login, signInFrom, pairFrom, people, form, circle, operator: await login(admin), a: await login(await pair()), b: await login(await pair()) };
 }
