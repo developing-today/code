@@ -76,3 +76,31 @@ The two-instance test sends app bytes across loopback. It passes cleared
 receipts through private test callbacks and reopens the receiver's R2
 store before auditing all four operations. Cross-machine receipt transport
 and production keys are separate work.
+
+## Compare an approved replay across transports
+
+The default exchange test still transfers Bricks without executing it.
+To check replay identity in Fleet, stage the exact Reversi module listed
+in [the browser inventory](browser-census-6100d311/modules.tsv) alongside
+the release assets. The test pins that first-party build independently
+of all network replies. Run one of the following commands.
+
+```sh
+ID_EXCHANGE_REPLAY=local node test/local-launchpad-exchange.mjs
+ID_EXCHANGE_REPLAY=cloudflare node test/local-launchpad-exchange.mjs
+```
+
+Both modes exercise disk, direct HTTPS, receiver restart with the sender
+absent and sender rejoin. They compare the board with the app's recorded
+opening, verify one content-addressed demo, and check fuel, memory,
+offline replay and save restoration at every step. Invalid signatures
+and modified modules must fail before a worker starts. The admission
+key exists only for this test. The two authorities use distinct storage
+and local loopback listeners on a single machine.
+
+Cloudflare mode also reads the public version, catalog and module without
+credentials or redirects. It requires the same revision before and after
+the download. An updated module fails this pinned comparison until its
+independent review and fixture are updated together. This checks hosted
+distribution only. It performs no hosted writes, name registration,
+private receipt exchange or public score submission.
