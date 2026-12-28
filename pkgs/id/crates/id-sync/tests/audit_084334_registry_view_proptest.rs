@@ -161,8 +161,8 @@ proptest! {
         prop_assert_eq!(keys_ab, keys_ba);
 
         for row in &view_ab.rows {
-            prop_assert_eq!(row.short_id.len(), SHORT_ID_CHARS);
-            prop_assert!(row.world_id.starts_with(&row.short_id));
+            prop_assert_eq!(row.world_id_short.len(), SHORT_ID_CHARS);
+            prop_assert!(row.world_id.starts_with(&row.world_id_short));
         }
     }
 
@@ -238,10 +238,13 @@ proptest! {
         let found = detail(&lists, &query_hex, NOW).unwrap();
         prop_assert_eq!(found.rows.len(), 1);
         prop_assert_eq!(found.rows[0].world_id.as_str(), expected_hex.as_str());
-        prop_assert!(found.rows[0]
-            .attributions
-            .iter()
-            .any(|attr| matches!(attr.standing, StandingView::Listed { .. })));
+        prop_assert!(
+            found.rows[0]
+                .attribution
+                .iter()
+                .any(|attr| matches!(attr.standing, StandingView::Listed { .. })),
+            "expected a Listed attribution"
+        );
 
         let absent_hex = hex_encode(&world_id_bytes(absent_seed));
         let err_missing = detail(&lists, &absent_hex, NOW).unwrap_err();
