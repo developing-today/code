@@ -170,3 +170,49 @@ test("local retraction stays private, quarantine blocks execution and revocation
   await assert.rejects(historicalPlayer({ ...f.host, current, allow: () => allowed }).play(f.text), /read-denied/);
   assert.equal(allowed, false);
 });
+
+test("release and dependency authorization survive neither a changed grant nor a changed digest", async () => {
+  const { text, host } = await recorded();
+  let allowed = true;
+  const player = historicalPlayer({ ...host, allow: () => allowed });
+  const fresh = await player.play(text);
+  allowed = false;
+  await assert.rejects(fresh.end(), /read-denied/);
+  const pinned = JSON.parse(text).sha256;
+  const onlyOriginal = historicalPlayer({ ...host, local: ({ source }) => source.sha256 === pinned && "active" });
+  assert.equal((await onlyOriginal.exact(text)).status, "exact");
+  const { bundle: { header, frames } } = reimportRunBundle(text);
+  header.runId = "cloned";
+  assert.equal((await onlyOriginal.exact(exportRunJson({ header, frames }))).reason, "withheld");
+});
+
+test("for every eligible tier, the first available answer wins and denial never tries another tier", async () => {
+  const old = await recorded(), unavailable = await recorded({ missing: "not_found" });
+  for (const stub of [true, false]) for (const substitute of [true, false]) {
+    for (const allowed of [true, false]) {
+      const { host, text } = stub ? old : unavailable;
+      const calls = [];
+      const reader = tier => ({ id: tier + "/v1", read() {
+        calls.push(tier);
+        if (tier === "adapter" && !substitute) return null;
+        return { answer: reply(tier), binding: digest(encode(tier)) };
+      } });
+      const player = historicalPlayer({ ...host, adapter: reader("adapter"), current: reader("current"),
+        allow: ({ source, tier }) => {
+          assert.equal(source.runId, "old");
+          assert.ok(["recorded", "compatible", "current"].includes(tier));
+          return allowed;
+        } });
+      if (!allowed) {
+        await assert.rejects(player.play(text), /read-denied/);
+        assert.deepEqual(calls, []);
+        continue;
+      }
+      const run = await player.play(text);
+      const { decisions, transcript } = await run.end();
+      assert.equal(decisions[0].source, stub ? "recorded" : substitute ? "compatible" : "current");
+      assert.deepEqual(calls, stub ? [] : substitute ? ["adapter"] : ["adapter", "current"]);
+      assert.equal((await historicalPlayer(host).exact(transcript)).status, "exact");
+    }
+  }
+});

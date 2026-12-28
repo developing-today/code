@@ -111,4 +111,31 @@ test("Checklist starts from cold, partially held, warm and host-supplied objects
   assert.notEqual(proof.finalStateHash, checked.finalStateHash);
   assert.equal(requests.length, 2);
   t.diagnostic(JSON.stringify({ buildSha256, historical: checked.status, newRequests: 0 }));
+
+  if (process.env.ID_HISTORICAL_BROWSER === "1") {
+    const { build } = await import("esbuild");
+    const { chromium } = await import("playwright-core");
+    const js = await build({ entryPoints: [new URL("../src/historical-play.mjs", import.meta.url).pathname],
+      platform: "browser", format: "iife", globalName: "Historical", bundle: true, write: false });
+    const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN });
+    t.after(() => browser.close());
+    const page = await browser.newPage({ offline: true, serviceWorkers: "block" });
+    const network = [];
+    page.on("request", request => network.push(request.method()));
+    await page.addScriptTag({ content: js.outputFiles[0].text });
+    const states = await page.evaluate(async ({ original, bytes, evidence }) => {
+      const module = await WebAssembly.compile(Uint8Array.fromBase64(bytes));
+      const player = Historical.historicalPlayer({ archive: [{ evidence, module }],
+        local: ({ release }) => release.releaseSha256 === evidence.releaseSha256 && "active" });
+      const old = await player.exact(original);
+      const fresh = await player.play(original, 13n);
+      await fresh.input("add m1 Milk");
+      await fresh.input("check m1");
+      const { transcript } = await fresh.end();
+      return [old, await player.exact(transcript)];
+    }, { original, bytes: Buffer.from(held).toString("base64"), evidence });
+    assert.deepEqual(states, [proof, checked]);
+    assert.deepEqual(network, []);
+    t.diagnostic("Offline Chromium reproduced both native Checklist state hashes with zero requests.");
+  }
 });

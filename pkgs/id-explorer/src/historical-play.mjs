@@ -87,9 +87,10 @@ function indexReads(frames) {
 }
 
 function provenance(bundle, release, reads) {
-  if (bundle.header.modeRoot !== "historical") return;
+  if (bundle.header.modeRoot !== "historical") return false;
   const origin = bundle.frames[0].payload.historical;
-  check(origin?.schema === "id.historical-play/v1" && hash(origin.source?.sha256) &&
+  check(origin?.schema === "id.historical-play/v1" && typeof origin.retracted === "boolean" &&
+    hash(origin.source?.sha256) &&
     typeof origin.source.runId === "string" && origin.source.runId !== bundle.header.runId &&
     canonicalRunJson(origin.release) === canonicalRunJson(release), "missing-origin");
   for (const row of reads) {
@@ -108,6 +109,7 @@ function provenance(bundle, release, reads) {
     }
     row.decision = decision;
   }
+  return origin.retracted;
 }
 
 function guard(local, context, reads) {
@@ -142,13 +144,13 @@ export function historicalPlayer({ archive, local, allow, adapter, current }) {
     const { release, module } = select(inventory, bundle.header);
     const context = { release, source: { runId: bundle.header.runId, sha256 } };
     const reads = indexReads(bundle.frames);
-    provenance(bundle, release, reads);
+    const priorRetraction = provenance(bundle, release, reads);
     const safety = () => guard(local, context, reads);
     safety();
     const proof = await replay(bundle, module);
     check(proof.verified && proof.ended, proof.status);
     return { header: bundle.header, context, reads, safety, module,
-      status: { status: "exact", finalStateHash: proof.finalStateHash, retracted: safety(), publishable: false } };
+      status: { status: "exact", finalStateHash: proof.finalStateHash, retracted: safety() || priorRetraction, publishable: false } };
   }
 
   async function exact(text) {
@@ -171,15 +173,19 @@ export function historicalPlayer({ archive, local, allow, adapter, current }) {
     check(run.runId !== header.runId, "duplicate-run");
     const remaining = reads.slice(), used = [], decisions = [];
     let retracted = status.retracted, busy = false, closed = false;
+    function permitted(request, source) {
+      check((!retracted || source === "recorded") &&
+        allow?.(clone({ ...context, runId: run.runId, request, tier: source })) === true, "read-denied");
+    }
     function eligible() {
       const held = safety(), selected = guard(local, context, used);
       retracted = held || selected || retracted;
+      for (const { request, decision } of used) permitted(request, decision.source);
       check(!run.truncated, "run-budget");
     }
     function authorize(request, source) {
       eligible();
-      check((!retracted || source === "recorded") &&
-        allow?.(clone({ ...context, runId: run.runId, request, source })) === true, "read-denied");
+      permitted(request, source);
     }
 
     async function answer(request) {
@@ -221,7 +227,7 @@ export function historicalPlayer({ archive, local, allow, adapter, current }) {
           const { request } = call;
           const { answer: value, decision } = await answer(request);
           used.push({ request, answer: value, decision });
-          authorize(request, decision.source);
+          eligible();
           const frame = call.resolve(value);
           check(frame, "run-budget");
           decisions.push({ seq: frame.seq, id: request.id, ref: value.ref, at: frame.nowMs, ...decision });
@@ -270,6 +276,7 @@ export function historicalPlayer({ archive, local, allow, adapter, current }) {
         // Annotate the new export only. Native issue and result payloads
         // stay intact and verification consumes the original effect order.
         const bundle = run.exportBundle();
+        bundle.frames[0].payload.historical.retracted = retracted;
         for (const item of decisions) bundle.frames[item.seq - 1].payload.provenance = item;
         bundle.summary.totalBytes = [bundle.header, ...bundle.frames].reduce((size, row) =>
           size + encode(canonicalRunJson(row)).length, 0);
