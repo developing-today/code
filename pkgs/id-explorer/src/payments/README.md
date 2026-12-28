@@ -120,3 +120,12 @@ The same-origin POST handler at `/private/purchases` is private to this
 composition. Keep it outside public routing and guest capabilities. Run
 `node test/purchase-view-browser.mjs` for the browser round trip through
 the private handler and simulated publisher transport.
+
+Opt in to wallet balance display with `balances: true` on the trusted
+client and a private `balanceToken` resolver on the host. The host reads
+both ordinary accounts through the currency library with independent
+account grants. Registry labels, unit IDs, freeze status and available
+and held amounts stay separate for each currency. The host rechecks
+both grants and registry heads before returning either result. Hiding
+or refreshing the wallet clears the display. No purchase action runs
+during a balance read.

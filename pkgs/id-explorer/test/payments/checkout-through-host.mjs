@@ -58,7 +58,7 @@ export async function privateCheckoutBrowser(browser) {
         const { mountPrivateCheckout } = await import("/checkout.mjs");
         const purchase = new URL(location.href).searchParams.get("purchase_id");
         const handle = await mountPrivateCheckout(document.querySelector("main"), {
-          buyer, ...(purchase ? { purchase } : { offer }), signal: new AbortController().signal,
+          buyer, balances: true, ...(purchase ? { purchase } : { offer }), signal: new AbortController().signal,
           method: { id: "steam", label: "Steam", origin: "https://store.steampowered.com" },
           approve: record => window.walletApprove(record), current: id => !purchase || purchase === id,
         });
@@ -83,6 +83,15 @@ export async function privateCheckoutBrowser(browser) {
     await page.getByText(/Purchase complete/).waitFor();
     assert.equal(state.captures, 1);
     assert.equal(approvals, 1);
+    await page.getByRole("button", { name: "View wallet balances" }).click();
+    const balances = page.locator('dl[aria-label="Wallet balances"]');
+    await balances.waitFor();
+    assert.deepEqual(await balances.locator("dt").allTextContents(),
+      ["Credits (credits)", "Pending credits (credits-p)"]);
+    assert.deepEqual(await balances.locator("dd").allTextContents(),
+      ["0 available, 0 held", "30 available, 0 held"]);
+    await page.getByRole("button", { name: "Refresh receipt" }).click();
+    await balances.waitFor({ state: "detached" });
     assert.equal((await ledger.account(buyer.id)).available, "30");
     assert.equal((await currency.account(buyer.id)).available, "0");
     await page.reload();
@@ -93,7 +102,7 @@ export async function privateCheckoutBrowser(browser) {
     assert.ok(actions.includes("destination"));
     assert.equal(actions.filter(a => a === "review").length, 2);
     assert.deepEqual(errors, []);
-    console.log("PASS private session checkout, hosted navigation, restored offer and one explicit capture");
+    console.log("PASS private session checkout, restored offer, one capture and separate registry balances");
   } finally {
     await context.close();
     for (const fn of cleanup.reverse()) await fn();

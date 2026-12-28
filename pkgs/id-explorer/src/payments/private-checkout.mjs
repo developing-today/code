@@ -4,6 +4,7 @@ import { readBoundedJson } from "../bounded-body.mjs";
 import { validPersonID } from "../linked-ids.mjs";
 import { graphId } from "./evidence.mjs";
 import { scheduledPurchases } from "./purchase-alarm.mjs";
+import { walletBalances } from "./wallet-balances.mjs";
 import { publicKey, requireLedger } from "./stage.mjs";
 
 const check = ok => requireLedger(ok, "purchase-unavailable");
@@ -15,7 +16,7 @@ const reply = (body, status = 200) => Response.json(body, { status, headers: {
 // Bind a direct signed-in principal to the *host's* verified wallet key.
 // A publisher ID is not a payment key. A linked or selected identity,
 // request field or provider reference cannot nominate a different key.
-export async function privateCheckout(storage, options, { accounts, walletFor, origin, schedule }) {
+export async function privateCheckout(storage, options, { accounts, walletFor, origin, schedule, balanceToken }) {
   check(new URL(origin).origin === origin && origin.startsWith("https://") &&
     typeof accounts?.sessionInfo === "function" && typeof accounts.links?.identity === "function" &&
     typeof walletFor === "function");
@@ -41,7 +42,10 @@ export async function privateCheckout(storage, options, { accounts, walletFor, o
         Object.hasOwn(body, "input") && current());
       const { action, input } = body;
       let result;
-      if (action === "quote") {
+      if (action === "balances") {
+        check(input === buyer);
+        result = await walletBalances(options, { buyer, current, token: balanceToken });
+      } else if (action === "quote") {
         check(input?.buyer === buyer);
         result = service.quote(input);
       } else if (action === "start") {
