@@ -154,7 +154,7 @@ proptest! {
                 Some(grant_pos - replayed_pos)
             );
         } else {
-            prop_assert_eq!(decision, SpillDecision::Allow);
+            prop_assert_eq!(decision.clone(), SpillDecision::Allow);
             prop_assert!(decision.denial_reasons().is_empty());
         }
     }
