@@ -73,7 +73,10 @@ export function showLaunchGrants(region, policy, signal, settings, grantSignal =
     add(add(article, "h3"), "bdi", grant.app);
     add(add(article, "p", "Published by "), "bdi", grant.publisher);
     const scopes = add(article, "ul");
-    for (const key of grant.selected) scope(scopes, key);
+    for (const key of grant.selected) {
+      scope(scopes, key);
+      if (grant.limits?.[key]) add(scopes.lastElementChild, "p", grant.limits[key]);
+    }
     add(article, "p", grant.noAdditional ? "This app cannot request additional access." :
       "Additional requests follow your permission rules.");
 
