@@ -1,0 +1,82 @@
+# Shared backend lifecycle
+
+The private `hostedWorld` host starts with the opt-in `counter` platform
+service. Each backend/shard is attached to one admitted instance in the
+[shared capacity pool](backend-capacity.md). Clients have no storage handle,
+clock, capacity control or executor selection. This stage has no public
+route, guest uploader, tunnel, production alarm binding or live service.
+
+## Host contract
+
+The operator supplies current authorization, admitted manifests and
+reviewed intervals. Only the operator installs, pauses, resumes, cancels
+a schedule or revokes a version. Use the current generation for each
+change. A version identifies the immutable full manifest. The trusted
+resolver must pin the publisher, exact executable, ABI, state codec,
+budget, tick policy, interval review and allowed client and backend
+artifacts. Never infer server authority from permission to open a client.
+The simulation executor accepts only the admitted state codec. An older
+still-admitted version can replace a newer version with compatible state.
+The checkpoint follows the world through both directions of rollout.
+
+`turn` resolves a current authenticated principal. A player joins an
+explicitly listed client, acknowledges any disclosed effects at the exact
+version, then sends monotonically sequenced inputs. Backend callers have
+a separate kind and allowlist and must also have current call authority.
+The private actor records each calling artifact. A repeated input with
+the same sequence and payload digest returns its original turn reference.
+Different bytes, a skipped sequence, missing authority and stale results
+are refused. No raw input goes into the audit or replay ledger.
+
+The actor reserves one bounded turn before execution. Its one in-flight
+sequence prevents simultaneous use of a slot. A stopped or crashed
+executor incurs the full reservation and preserves the previous state.
+A trusted host must prove the worker stopped before manually settling a
+reservation left pending across process loss. Current authorization,
+version and durable predecessor are checked again when committing the
+checkpoint and caller sequence together.
+
+## Idle policy
+
+A world without an interval has no timer. The `pure` model advances at
+most `maxSteps` on one request. Retry a catch-up result with the same
+input until caught up. Intermediate chunks carry no input or interval
+effects. Only the final chunk can deliver the waiting input. The
+`freeze` model skips elapsed time while empty. In both cases the
+checkpoint, simulated time and last active time are distinct.
+
+An accepted interval is at least one second, at most a day, and requires
+an independent host review on every resolution. A wake carries the exact
+version, generation and deadline. Early, duplicate and superseded wakes
+perform no work. The host coalesces missed periods into one current wake,
+then schedules from the current time. Cancellation persists through a
+pause, resume and restart. An explicit new installation creates a new
+schedule. The test operator exercises both edge and operator placement without
+routing real traffic.
+
+This adapter owns scheduling above the function boundary described in
+`pkgs/id/crates/id-worlds/src/world_function_host.rs`. Its initial service
+implements the platform counter transition directly. It does not evaluate
+publisher code or replace the native host's per-function sandbox.
+
+## Alarm ownership
+
+`backendAlarms` owns the single alarm for a private pool actor. Its host
+supplies an authenticated resolver for each pinned instance. Install
+and control through `change`, reconcile through `startup` after recovery,
+and delegate the actor alarm to `alarm`. A durable fallback is armed
+before a deadline-changing operation. Committed world records determine
+the next wake. The actor ignores revoked, paused and cancelled schedules.
+
+An alarm processes a bounded batch of due worlds, yielding between
+batches. One committed pure catch-up chunk consumes a complete review
+interval, including when several chunks remain. Reviewers should choose
+a chunk size that can cover the desired interval. A slower model needs
+player-driven catch-up or a freeze policy. A stalled worker retains its
+checkpoint and incurs a bounded retry delay. Failed or unavailable
+worlds back off independently. The retry record includes version,
+generation and deadline, so a stale retry cannot delay a new schedule.
+
+The workerd test waits for an actual private SQLite actor alarm and
+checks that cancellation clears it. Deterministic tests cover scheduler
+restart, failed arming, delayed recovery and two-shard fairness.
