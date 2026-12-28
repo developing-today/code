@@ -2,6 +2,7 @@
 // publication and decision storage stay in the trusted reader's host.
 import { descriptor, digest } from "../graph/pack.mjs";
 import { compareRevisions } from "./graph-compare.mjs";
+import { graphRecord } from "./namespace-registry.mjs";
 
 const tiers = ["public", "internal", "private"];
 const exact = id => typeof id === "string" && /^content\/raw-blake3-256\.[a-f0-9]{64}$/.test(id);
@@ -444,7 +445,11 @@ export function mountForkView(root, host) {
         const text = /\r\n/.test(initial) && !/(^|[^\r])\n/.test(initial) ?
           area.value.replace(/\n/g, "\r\n") : area.value;
         const bytes = new TextEncoder().encode(text);
-        const file = { ...object.file, size: bytes.length, hash: digest(bytes) };
+        // Reverting to an ancestor or converging on a sibling's bytes
+        // still produces a revision of this parent. Its original sources
+        // remain reachable through the signed parent edge.
+        const input = graphRecord({ schema: "id.fork.edit/v1", parent: id, operation }).id;
+        const file = { ...object.file, sources: [input], size: bytes.length, hash: digest(bytes) };
         const output = { file, bytes, id: descriptor(file) };
         check(source(output) !== null && output.id !== id);
         review.replaceChildren(diff(object, output),

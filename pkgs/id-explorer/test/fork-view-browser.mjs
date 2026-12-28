@@ -10,7 +10,7 @@ import { GraphForks, verifyFork } from "../src/graph-forks.mjs";
 import { mergeRevisions } from "../src/graph-compare.mjs";
 import { signControl } from "../src/namespace-control-signatures.mjs";
 import { NamespaceDelegates } from "../src/namespace-delegates.mjs";
-import { NamespaceAuthority } from "../src/namespace-registry.mjs";
+import { graphRecord, NamespaceAuthority } from "../src/namespace-registry.mjs";
 import { rankNamespaces, RANK_SIGNALS } from "../src/namespace-ranking.mjs";
 import { NamespaceSignals } from "../src/namespace-signals.mjs";
 import { signNamespaceAction } from "../src/namespace-signatures.mjs";
@@ -328,6 +328,35 @@ try {
   await wait("text · private · Personal edit");
   assert.equal(f.commits[2].signed.event.data.classification, "private");
   assert.equal(f.commits[2].signed.event.data.nominated, false);
+
+  // The same original bytes reached through different parents or
+  // operations must retain three distinct signed histories.
+  const restored = new Set([base.id]);
+  for (const [parent, operation] of [[left.id, "update"], [right.id, "update"], [left.id, "fork"]]) {
+    assert.ok(await open(parent));
+    await click("Create " + operation);
+    await textInput.fill(new TextDecoder().decode(base.bytes));
+    await click("Review " + operation);
+    const input = graphRecord({ schema: "id.fork.edit/v1", parent, operation }).id;
+    const target = descriptor({ ...base.file, sources: [input] });
+    await wait(target);
+    await click("Publish " + operation);
+    await wait("text · public · Personal edit");
+    const revision = await f.forks.view(target, alice);
+    assert.equal(revision.revision.signed.event.operation, operation);
+    assert.deepEqual(revision.parents, [parent]);
+    assert.deepEqual(revision.object.bytes, base.bytes);
+    assert.equal(revision.bindings.length, 0);
+    restored.add(target);
+  }
+  assert.equal(restored.size, 4);
+  const ancestor = await f.forks.view(base.id, alice);
+  assert.equal(ancestor.revision, null);
+  assert.deepEqual(ancestor.object.file, base.file);
+  assert.deepEqual(ancestor.object.bytes, base.bytes);
+  assert.equal(f.bindings.length, 4);
+  console.log("PASS reverts and convergent edits keep their own signed parents and leave the ancestor untouched");
+
   await open(binary.id);
   assert.equal(await button("Create update").count(), 0);
   await wait("Preview unavailable for this format or size.");
