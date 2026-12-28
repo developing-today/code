@@ -14,7 +14,10 @@ if [ ! -f ../../../examples/roc-web-wasm/targets/wasm32/host.wasm ]; then
   (cd ../../../examples/roc-web-wasm && bash ./build-host.sh >/dev/null)
 fi
 "$ROC" build --no-cache main.roc --target=wasm32 --wasm-memory=8454144 --output=fifteen-puzzle-web.wasm
-"$WASM_OPT" -Os -Oz --reorder-functions --all-features fifteen-puzzle-web.wasm -o fifteen-puzzle-web.wasm.opt
+# Keep optimizations inside the player’s metered instruction profile.
+"$WASM_OPT" -Os -Oz --reorder-functions --enable-simd --enable-bulk-memory --enable-sign-ext \
+  --enable-nontrapping-float-to-int --enable-multivalue --enable-mutable-globals \
+  fifteen-puzzle-web.wasm -o fifteen-puzzle-web.wasm.opt
 mv fifteen-puzzle-web.wasm.opt fifteen-puzzle-web.wasm
 $WASM_TOOLS strip fifteen-puzzle-web.wasm -o fifteen-puzzle-web.wasm.stripped
 mv fifteen-puzzle-web.wasm.stripped fifteen-puzzle-web.wasm
