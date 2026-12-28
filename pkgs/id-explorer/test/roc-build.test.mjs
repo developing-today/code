@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { rocReleaseArchive } from "../src/roc-release-archive.mjs";
 import { Worker } from "node:worker_threads";
 import { descriptor, digest, unpack } from "../graph/pack.mjs";
 import { runIsolated } from "../player/isolation/sandbox.mjs";
@@ -67,6 +68,54 @@ async function fixture() {
   }
   return { source, service, files, file, cache, visits, lookups, privileged, dep, attest, wasm, admission };
 }
+
+test("a connected build projection reauthorizes the cache and separates source, proof and artifact", async () => {
+  const { source, service, files, cache, privileged, attest, wasm } = await fixture();
+  const signal = new AbortController().signal;
+  const reader = "reader";
+  let allow = true, text = false, proof = false;
+  const publication = {
+    allowed: (who, row) => who === reader && row.source === source && row.app === service.app && allow,
+    sourceAllowed: () => text,
+    evidenceAllowed: () => proof,
+    read: (_, id) => files.get(id),
+    status: () => "active",
+  };
+  const open = () => rocReleaseArchive(source, service, publication);
+  await assert.rejects(open(), /isolated-build-required/);
+  const hit = await admitRocBuild(source, service, await attest());
+  const archive = await open();
+  assert.equal(cache.size, 1);
+  assert.deepEqual(Object.keys(archive).sort(), ["admission", "buildEvidence", "read", "status"]);
+  assert.equal(await archive.read("other", hit.artifact, signal), null);
+  assert.equal(await archive.read(reader, privileged, signal), null);
+  assert.equal(await archive.read(reader, hit.build, signal), null);
+  assert.equal(archive.buildEvidence(reader, hit.build, signal), null);
+  assert.deepEqual(await archive.read(reader, source, signal), { status: "denied" });
+  const packet = archive.admission(reader, hit.artifact, signal);
+  assert.deepEqual(Object.keys(packet).sort(), ["record", "signature"]);
+  packet.signature.fill(0);
+  assert.notDeepEqual(archive.admission(reader, hit.artifact, signal).signature, packet.signature);
+  (await archive.read(reader, hit.artifact, signal)).bytes.fill(0);
+  assert.deepEqual((await archive.read(reader, hit.artifact, signal)).bytes, wasm);
+  proof = true;
+  assert.equal(descriptor(archive.buildEvidence(reader, hit.build, signal).file), hit.build);
+  assert.deepEqual(await archive.read(reader, source, signal), { status: "denied" });
+  text = true;
+  assert.deepEqual((await archive.read(reader, source, signal)).bytes, files.get(source).bytes);
+  const status = () => archive.status(reader, service.app, sha(wasm), signal, packet.record);
+  assert.equal(await status(), "active");
+  publication.status = async () => { allow = false; return "active"; };
+  assert.equal(await status(), "revoked");
+  assert.equal(archive.admission(reader, hit.artifact, signal), null);
+  assert.equal(archive.buildEvidence(reader, hit.build, signal), null);
+  files.get(privileged).allowed = false;
+  await assert.rejects(open(), /dependency-denied/);
+  files.get(privileged).allowed = true;
+  const stored = cache.values().next().value;
+  stored[stored.length - 1] ^= 1;
+  await assert.rejects(open(), /damaged content/);
+});
 
 test("oracle: the entire authorized graph closure precedes cache lookup and compile handoff", async () => {
   const { source, service, files, file, lookups, visits, privileged, dep } = await fixture();
