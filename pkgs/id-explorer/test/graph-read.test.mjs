@@ -171,7 +171,8 @@ test("the scalar bound applies to warm content, descriptors and offline names", 
 
 test("a descriptor must agree with the byte count both online and offline", async () => {
   const held = memory();
-  for (const size of [0, bytes.length + 1, String(bytes.length)]) {
+  assert.throws(() => descriptor({ ...file, size: String(bytes.length) }), /Invalid content size/);
+  for (const size of [0, bytes.length + 1]) {
     const row = { ...file, size }, target = descriptor(row);
     const remote = upstream({ object: async () => bytes, describe: async () => row });
     await assert.rejects(reader([remote], held)({ ref: target }), refused("bad_content"));

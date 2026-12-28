@@ -108,6 +108,8 @@ test("oracle: fixed vector immediates cannot hide a loop or authorize other SIMD
     0x41,0, 0x20,1, 0xfd,0x0b,4,0, // store
     0x41,0, 0xfd,0,4,0, 0x20,1, 0xfd,0xae,1, // load and i32x4.add
     0xfd,0x1b,3, 0x1a, // extract and drop
+    0x41,0, 0x41,0, 0xfd,0x09,2,0xa8,0x1f, // load32_splat offset=4008
+    0xfd,0x58,0,0xff,0x12,3, // store8_lane offset=2431, lane byte resembles loop
   ];
   const run = await runIsolated(await fixture(body(...copy)), host());
   assert.equal(run.ok, true, run.reason);
