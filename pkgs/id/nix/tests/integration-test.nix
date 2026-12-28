@@ -76,6 +76,8 @@
                 "mcp_serve_stdio_answers_initialize_and_tools_list",
                 "mcp_serve_forwards_to_a_configured_stdio_endpoint",
                 "mcp_serve_relays_an_endpoint_tool_list_change",
+                "test_graph_document_merge_requires_host_pins_and_distinct_modes",
+                "test_graph_fetch_pin_option",
                 "test_graph_fork_cli",
             ],
             900,
@@ -129,7 +131,8 @@
         hits = [test for test in all_tests if any(f in test for f in filters)]
         if not hits:
             raise AssertionError(
-                f"[id-integration] group '{name}' matches no tests; update GROUPS"
+                f"[id-integration] group '{name}' matches no tests; update GROUPS "
+                f"(count={len(all_tests)} sample={all_tests[:10]})"
             )
         covered.append((name, hits))
 
