@@ -200,10 +200,13 @@ proptest! {
             prop_assert!(violations.contains(&CeilingViolation::UnknownTarget(unknown)));
         }
         for cap in requires.difference(&ceiling) {
-            prop_assert!(violations.contains(&CeilingViolation::AboveCeiling {
-                target: known.clone(),
-                capability: cap.clone(),
-            }));
+            prop_assert!(
+                violations.contains(&CeilingViolation::AboveCeiling {
+                    target: known.clone(),
+                    capability: cap.clone(),
+                }),
+                "expected AboveCeiling violation"
+            );
         }
     }
 
@@ -496,22 +499,34 @@ proptest! {
         };
         let mut session = PolicySession::new(grant, bridge, host_key, 1_000);
 
-        prop_assert!(matches!(
-            session.act("world.join", &json!({"capability": "cap-1"}), 1_000),
-            PolicyOutcome::Executed(ToolAction::SendFrame(_))
-        ));
-        prop_assert!(matches!(
-            session.act("chat.post", &json!({"text": "hi"}), 1_001),
-            PolicyOutcome::Executed(ToolAction::SendFrame(_))
-        ));
-        prop_assert!(matches!(
-            session.act("screen.read", &json!({}), 1_002),
-            PolicyOutcome::Refused(PolicyRefusal { kind: RefusalKind::Ceiling, .. })
-        ));
-        prop_assert!(matches!(
-            session.act("world.leave", &json!({}), 1_003),
-            PolicyOutcome::Executed(ToolAction::Close)
-        ));
+        prop_assert!(
+            matches!(
+                session.act("world.join", &json!({"capability": "cap-1"}), 1_000),
+                PolicyOutcome::Executed(ToolAction::SendFrame(_))
+            ),
+            "expected Executed SendFrame"
+        );
+        prop_assert!(
+            matches!(
+                session.act("chat.post", &json!({"text": "hi"}), 1_001),
+                PolicyOutcome::Executed(ToolAction::SendFrame(_))
+            ),
+            "expected Executed SendFrame"
+        );
+        prop_assert!(
+            matches!(
+                session.act("screen.read", &json!({}), 1_002),
+                PolicyOutcome::Refused(PolicyRefusal { kind: RefusalKind::Ceiling, .. })
+            ),
+            "expected Refused Ceiling"
+        );
+        prop_assert!(
+            matches!(
+                session.act("world.leave", &json!({}), 1_003),
+                PolicyOutcome::Executed(ToolAction::Close)
+            ),
+            "expected Executed Close"
+        );
 
         prop_assert_eq!(session.verify_audit(), Ok(()));
         prop_assert_eq!(session.audit_events().len(), 4);
@@ -566,10 +581,13 @@ proptest! {
         };
         let mut session = PolicySession::new(grant, bridge, host_key, 1_000);
 
-        prop_assert!(matches!(
-            session.act("world.join", &json!({"capability": "cap-1"}), 1_000),
-            PolicyOutcome::Executed(_)
-        ));
+        prop_assert!(
+            matches!(
+                session.act("world.join", &json!({"capability": "cap-1"}), 1_000),
+                PolicyOutcome::Executed(_)
+            ),
+            "expected Executed"
+        );
         session.observe_frame(&json!({
             "type": "view",
             "view_revision": rev,
@@ -577,10 +595,13 @@ proptest! {
         }));
 
         let stale = rev + 1;
-        prop_assert!(matches!(
-            session.act("chat.post", &json!({"text": "stale", "screen_revision": stale}), 1_000),
-            PolicyOutcome::Refused(PolicyRefusal { kind: RefusalKind::StaleInput, .. })
-        ));
+        prop_assert!(
+            matches!(
+                session.act("chat.post", &json!({"text": "stale", "screen_revision": stale}), 1_000),
+                PolicyOutcome::Refused(PolicyRefusal { kind: RefusalKind::StaleInput, .. })
+            ),
+            "expected Refused StaleInput"
+        );
         if let Some(last) = session.audit_events().last() {
             prop_assert_eq!(last.quota_charged, Quota::zero());
             prop_assert_eq!(
@@ -592,19 +613,28 @@ proptest! {
         }
 
         for _ in 0..max_calls {
-            prop_assert!(matches!(
-                session.act("chat.post", &json!({"text": "ok", "screen_revision": rev}), 1_000),
-                PolicyOutcome::Executed(_)
-            ));
+            prop_assert!(
+                matches!(
+                    session.act("chat.post", &json!({"text": "ok", "screen_revision": rev}), 1_000),
+                    PolicyOutcome::Executed(_)
+                ),
+                "expected Executed"
+            );
         }
-        prop_assert!(matches!(
-            session.act("chat.post", &json!({"text": "blocked", "screen_revision": rev}), 1_000),
-            PolicyOutcome::Refused(PolicyRefusal { kind: RefusalKind::RateLimited, .. })
-        ));
-        prop_assert!(matches!(
-            session.act("chat.post", &json!({"text": "after-window", "screen_revision": rev}), 1_000 + window_secs),
-            PolicyOutcome::Executed(_)
-        ));
+        prop_assert!(
+            matches!(
+                session.act("chat.post", &json!({"text": "blocked", "screen_revision": rev}), 1_000),
+                PolicyOutcome::Refused(PolicyRefusal { kind: RefusalKind::RateLimited, .. })
+            ),
+            "expected Refused RateLimited"
+        );
+        prop_assert!(
+            matches!(
+                session.act("chat.post", &json!({"text": "after-window", "screen_revision": rev}), 1_000 + window_secs),
+                PolicyOutcome::Executed(_)
+            ),
+            "expected Executed"
+        );
     }
 
     #[test]
@@ -626,10 +656,13 @@ proptest! {
         };
         let mut session = PolicySession::new(grant, bridge, host_key, 2_000);
 
-        prop_assert!(matches!(
-            session.act("world.join", &json!({"capability": "cap"}), 2_000),
-            PolicyOutcome::Executed(_)
-        ));
+        prop_assert!(
+            matches!(
+                session.act("world.join", &json!({"capability": "cap"}), 2_000),
+                PolicyOutcome::Executed(_)
+            ),
+            "expected Executed"
+        );
 
         let bad_ceiling = CapabilityCeiling {
             tools: BTreeSet::from(["world.join".to_owned()]),
@@ -638,10 +671,13 @@ proptest! {
             program_allowlist: BTreeSet::new(),
         };
         let prev_ceiling = session.grant().ceiling.clone();
-        prop_assert!(matches!(
-            session.refresh_ceiling(bad_ceiling),
-            Err(PolicyRefusal { kind: RefusalKind::Ceiling, .. })
-        ));
+        prop_assert!(
+            matches!(
+                session.refresh_ceiling(bad_ceiling),
+                Err(PolicyRefusal { kind: RefusalKind::Ceiling, .. })
+            ),
+            "expected Err Ceiling refusal"
+        );
         prop_assert_eq!(&session.grant().ceiling, &prev_ceiling);
 
         let good_ceiling = CapabilityCeiling {
