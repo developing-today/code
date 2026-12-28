@@ -70,7 +70,9 @@ fn missing_reference_and_hop_limit_fall_back_as_false_branches_in_any_of() {
     // Missing target is legal to save, evaluates false, and reports the Lock atom as deciding.
     assert!(validate_references(&at, &LockExpr::Lock(missing.clone()), &NoLocks).is_ok());
     let facts = AdmissionFacts {
-        roles: [String::from("member")].into_iter().collect::<BTreeSet<_>>(),
+        roles: [String::from("member")]
+            .into_iter()
+            .collect::<BTreeSet<_>>(),
         ..AdmissionFacts::default()
     };
     let missing_dec = evaluate(&LockExpr::Lock(missing.clone()), &facts, &NoLocks);
@@ -124,8 +126,12 @@ fn missing_reference_and_hop_limit_fall_back_as_false_branches_in_any_of() {
 #[test]
 fn short_circuit_deciding_witnesses_and_empty_combinator_indirect_fallback() {
     let facts = AdmissionFacts {
-        roles: [String::from("member")].into_iter().collect::<BTreeSet<_>>(),
-        tags: [String::from("verified")].into_iter().collect::<BTreeSet<_>>(),
+        roles: [String::from("member")]
+            .into_iter()
+            .collect::<BTreeSet<_>>(),
+        tags: [String::from("verified")]
+            .into_iter()
+            .collect::<BTreeSet<_>>(),
         ..AdmissionFacts::default()
     };
 
@@ -167,11 +173,19 @@ fn short_circuit_deciding_witnesses_and_empty_combinator_indirect_fallback() {
     );
 
     // Negated empty combinators yield deciding == None.
-    let not_empty_all = evaluate(&LockExpr::Not(Box::new(LockExpr::AllOf(vec![]))), &facts, &NoLocks);
+    let not_empty_all = evaluate(
+        &LockExpr::Not(Box::new(LockExpr::AllOf(vec![]))),
+        &facts,
+        &NoLocks,
+    );
     assert!(!not_empty_all.admitted);
     assert_eq!(not_empty_all.deciding, None);
 
-    let not_empty_any = evaluate(&LockExpr::Not(Box::new(LockExpr::AnyOf(vec![]))), &facts, &NoLocks);
+    let not_empty_any = evaluate(
+        &LockExpr::Not(Box::new(LockExpr::AnyOf(vec![]))),
+        &facts,
+        &NoLocks,
+    );
     assert!(not_empty_any.admitted);
     assert_eq!(not_empty_any.deciding, None);
 

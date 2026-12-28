@@ -39,11 +39,31 @@ fn section_3_all_7_error_codes_and_standardized_advisory_constructors() {
     }
 
     let custom_with_cases = [
-        (CapError::denied_with("custom_denied"), "cap_denied", "custom_denied"),
-        (CapError::unknown_with("custom_unknown"), "unknown_cap", "custom_unknown"),
-        (CapError::bad_args_with("custom_args"), "bad_args", "custom_args"),
-        (CapError::failed_with("custom_fail"), "failed", "custom_fail"),
-        (CapError::actor_denied_with("restarted"), "actor_denied", "restarted"),
+        (
+            CapError::denied_with("custom_denied"),
+            "cap_denied",
+            "custom_denied",
+        ),
+        (
+            CapError::unknown_with("custom_unknown"),
+            "unknown_cap",
+            "custom_unknown",
+        ),
+        (
+            CapError::bad_args_with("custom_args"),
+            "bad_args",
+            "custom_args",
+        ),
+        (
+            CapError::failed_with("custom_fail"),
+            "failed",
+            "custom_fail",
+        ),
+        (
+            CapError::actor_denied_with("restarted"),
+            "actor_denied",
+            "restarted",
+        ),
         (
             CapError::outside_ceiling_with("custom_ceil"),
             "outside_ceiling",
@@ -57,7 +77,11 @@ fn section_3_all_7_error_codes_and_standardized_advisory_constructors() {
             "device_lacks_affordance",
         ),
         (CapError::asr_unavailable(), "failed", "asr_unavailable"),
-        (CapError::consent_required(), "cap_denied", "consent_required"),
+        (
+            CapError::consent_required(),
+            "cap_denied",
+            "consent_required",
+        ),
         (
             CapError::isolation_boundary_violation(),
             "cap_denied",

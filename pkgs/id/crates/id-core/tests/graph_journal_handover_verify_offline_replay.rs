@@ -14,8 +14,8 @@ use id_core::canonical_cbor::{Value, encode_canonical};
 use id_core::graph::journal::{
     CheckpointTrustPolicy, JournalCheckpoint, JournalCheckpointPolicy, JournalEntry,
     JournalGenesis, JournalMode, JournalPayload, JournalScope, OpenedJournalCheckpoint,
-    OpenedJournalEntry, OpenedJournalGenesis, WitnessAttestation, WriterSetSpec,
-    advance_chain_acc, genesis_chain_acc,
+    OpenedJournalEntry, OpenedJournalGenesis, WitnessAttestation, WriterSetSpec, advance_chain_acc,
+    genesis_chain_acc,
 };
 use id_core::graph::journal_handover::{
     HandoverError, HandoverId, JOURNAL_HANDOVER_WIRE_VERSION, PrefixPrunePayload,

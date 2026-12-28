@@ -46,8 +46,9 @@ Standard MCP authorization shape, so Claude and ChatGPT can connect:
   clients only (`token_endpoint_auth_method: "none"`), redirect URIs
   must be https or loopback http. Clients live in the `OAUTH_KV`
   namespace under `client:<id>`. Requests are limited to 8 KiB, eight
-  redirect URIs, and bounded metadata strings. A Cloudflare rate-limit
-  binding allows five registrations per source IP per 60 seconds.
+  redirect URIs, and bounded metadata strings. The `REGISTRATION_LIMITER` Cloudflare rate-limit
+  binding (`namespace_id = "33013"`) allows five registrations per source IP
+  per 60 seconds.
 - `GET /authorize` — the approval page, and the ONE path still behind
   Cloudflare Access: the "desktop-commander" Access app is scoped to
   `commander.security.cab/authorize` with the owner-email policy only.

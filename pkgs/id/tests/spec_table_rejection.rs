@@ -18,7 +18,10 @@ fn rejection_reason_display_and_identity_table() {
         assert_eq!(copied, reason);
         assert_eq!(reason.to_string(), expected_display);
         assert!(!format!("{reason:?}").is_empty());
-        assert!(seen.insert(reason), "duplicate hash/eq for {expected_display}");
+        assert!(
+            seen.insert(reason),
+            "duplicate hash/eq for {expected_display}"
+        );
     }
     assert_eq!(seen.len(), 3);
     assert_ne!(Reason::Voided, Reason::Waiting);

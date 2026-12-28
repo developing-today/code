@@ -175,3 +175,10 @@ This app binds to the three canonical Roc host platforms via thin entrypoints:
 - **Browser WASM host (`web/main.roc` -> `Game.program`):** targets [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) and conforms to [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md), emitting `web/core-arena-web.wasm` for route `/core-arena` (`[interfaces.web] mode = "adapter"`).
 - **Native stdio host (`stdio/main.roc` -> `Game.stdio_program`):** targets [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) and the line-oriented Zig host protocol in [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig) (documented in [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md); `stdio/build.sh` compiles `--target=x64musl` to `stdio/core-arena-stdio`).
 - **Capabilities & `wants`:** `game/Game.roc:1700-1701` returns `wants = |_m| "{}"` with zero runtime host subscriptions or capability requests (per [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)), while `app.toml` pairs `purity = "pure"` with `permissions = ["graph", "graph.read"]` (`default_surface = "text"`, `line_mode = true`; `Game.program` at `game/Game.roc:97`, `Game.stdio_program` at `game/Game.roc:109`, 57 inline `expect` checks).
+
+## Scheduled Checks & Fleet Registry
+
+Recurring CI verification covering the `core-arena` Roc Plaza bot-wars app (`pkgs/id/apps/core-arena`) is cataloged in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md):
+
+- [ID Roc Game Checks](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *` UTC daily)
+- [ID Workspace Checks](../../../../.github/workflows/id-check.yml) (`41 8 * * *` UTC daily)

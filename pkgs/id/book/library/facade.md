@@ -97,7 +97,7 @@ Beyond whole modules, `src/lib.rs` re-exports individual items as the convenienc
 
 ## What the facade does not expose
 
-Of the workspace's 37 sub-members, the facade exposes modules from 10 sub-crates at `id::` paths (the 9 listed above plus `id-groups` via `src/groups/mod.rs`). Nothing from the remaining 27 sub-members is re-exported at `id::` paths: `id-config` (a dev-dependency of the facade only), `id-currency-registry` (consumed internally across `src/currency/` under its own crate path), `id-grants`, `id-wire`, `id-pcap`, `id-render`, `id-import-notion`, `id-import-local`, `id-import-atproto`, `id-client`, `id-pg`, `id-platform-html`, `id-platform-gopher`, `id-platform-gemini`, `id-bridge-irc`, `id-transport-nats`, `id-native-shell`, `id-hw-shell`, `id-tui-shell`, `id-android-remote`, `id-bevy-bridge`, `id-bevy-presenter`, `id-firmware`, and the four flock crates (`flock-component-contract`, `id-flock-avian`, `id-flock-comparison`, and `id-flock-rapier-replay`). A library consumer who wants those names the crates directly. The facade's role as the unified public surface holds for the split family, not for these sub-members.
+Of the workspace's 38 sub-members, the facade exposes modules from 10 sub-crates at `id::` paths (the 9 listed above plus `id-groups` via `src/groups/mod.rs`). Nothing from the remaining 28 sub-members is re-exported at `id::` paths: `id-config` (a dev-dependency of the facade only), `id-currency-registry` (consumed internally across `src/currency/` under its own crate path), `id-grants`, `id-wire`, `id-pcap`, `id-render`, `id-import-notion`, `id-import-local`, `id-import-atproto`, `id-client`, `id-pg`, `id-store-postgres` (optional behind `postgres-profile`), `id-platform-html`, `id-platform-gopher`, `id-platform-gemini`, `id-bridge-irc`, `id-transport-nats`, `id-native-shell`, `id-hw-shell`, `id-tui-shell`, `id-android-remote`, `id-bevy-bridge`, `id-bevy-presenter`, `id-firmware`, and the four flock crates (`flock-component-contract`, `id-flock-avian`, `id-flock-comparison`, and `id-flock-rapier-replay`). A library consumer who wants those names the crates directly. The facade's role as the unified public surface holds for the split family, not for these sub-members.
 
 An earlier documentation disagreement (LIB-15) is resolved: the `dht` feature comment in the root `Cargo.toml` used to state that `src/dht.rs` decides per server. It now states the implementation is in `id-sync` with the command wiring in `id-cli`, and no `src/dht.rs` exists in the facade; the module is `crates/id-sync/src/dht.rs`, re-exported as `id::dht`.
 
@@ -112,6 +112,7 @@ An earlier documentation disagreement (LIB-15) is resolved: the `dht` feature co
 - `dht` forwards to `id-sync/dht` and `id-cli/dht`.
 - `currency-poc-tb` adds the optional `tigerbeetle` dependency, the official TigerBeetle Rust client, for the #2289 live-cluster proof of concept.
 - `currency-registry-postgres` forwards to `id-currency-registry/postgres`, explicitly opting in to the durable currency-registry Postgres adapter; ordinary `id` builds keep Postgres out of their dependency graph.
+- `postgres-profile` forwards to `dep:id-store-postgres`, explicitly opting in to the V4 Postgres record-store capability profile (#10175) without adding a Postgres client dependency; gates `tests/postgres_conformance.rs`.
 
 ## Dependents
 

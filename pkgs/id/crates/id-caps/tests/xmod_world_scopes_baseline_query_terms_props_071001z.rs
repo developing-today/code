@@ -45,9 +45,8 @@ fn arb_class_subset() -> impl Strategy<Value = BTreeSet<String>> {
 fn arb_freshness_contract() -> impl Strategy<Value = FreshnessContract> {
     prop_oneof![
         Just(FreshnessContract::ServeAndName),
-        (0_u64..=60_000_u64).prop_map(|max_age_ms| FreshnessContract::RequireFreshProof {
-            max_age_ms,
-        }),
+        (0_u64..=60_000_u64)
+            .prop_map(|max_age_ms| FreshnessContract::RequireFreshProof { max_age_ms }),
     ]
 }
 

@@ -47,12 +47,22 @@ fn build_record(
     digest_tag: u8,
 ) -> ScopedRecord {
     let scope = if in_scope { "scope/a" } else { "scope/other" };
-    let tenant = if in_tenant { "tenant/a" } else { "tenant/other" };
+    let tenant = if in_tenant {
+        "tenant/a"
+    } else {
+        "tenant/other"
+    };
     let id = format!("rec-{idx:02}");
     let mut rec = if tombstone {
         ScopedRecord::tombstone(id, scope, tenant, admitted_at)
     } else {
-        ScopedRecord::live(id, scope, tenant, format!("sha256:{digest_tag:02x}"), admitted_at)
+        ScopedRecord::live(
+            id,
+            scope,
+            tenant,
+            format!("sha256:{digest_tag:02x}"),
+            admitted_at,
+        )
     };
     rec.authorized = authorized;
     rec

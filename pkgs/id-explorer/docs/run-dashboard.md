@@ -71,6 +71,13 @@ table. The stage snapshot has its own displayed time bounds and loss
 counters. A failed stage contributes to elapsed time and the failure
 count. Bytes and requests only include explicit observations.
 
+Use **Transfer measure** under **Stage costs** to compare requests,
+transferred bytes, cache hits or bytes from cache across the selected
+components and stages. Each row shows the total, observation count and
+p50, p90 and p99 for that counter. A span without a reported counter
+contributes to elapsed time only. A reported zero counts as a sample.
+Switching site or query updates both tables together.
+
 ## Fleet verification
 
 From `pkgs/id-explorer`, run with the staged Checklist player and Chromium.
@@ -122,9 +129,10 @@ see the independently authorized tables. Selecting a particular demo pass
 hides them because they summarize the entire window.
 
 The **Assembly by server load** table groups observed bundle assembly
-times by ten percentage points of load and shows median input size within
-each group. Only occupied groups appear. Compare input sizes alongside
-time before attributing a change in cost to load.
+times by ten percentage points of load. Each occupied group shows p50,
+p90 and p99 for input bytes and elapsed milliseconds over the same
+observations. Compare these distributions before attributing a change
+in cost to load.
 
 The **Graph transfers** section appears under **All runs**. Each read
 covers a single ingestion window in the transfer actor. Its bounds can
