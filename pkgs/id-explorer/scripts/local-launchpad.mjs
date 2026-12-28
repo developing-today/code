@@ -57,6 +57,7 @@ export async function launchLocal({ port = 8787, state = join(homedir(), ".local
     } };
   `;
   const options = { host, port, https: true, cf: {}, liveReload: false,
+    resourcePersistencePath: storage, isolatedResourcePersistencePath: storage,
     durableObjectsPersist: join(storage, "actors"), d1Persist: join(storage, "graph"),
     r2Persist: join(storage, "buckets"), cachePersist: join(storage, "cache"),
     workers: [{
