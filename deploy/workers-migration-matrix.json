@@ -654,7 +654,7 @@
       "protected_environments": [],
       "health_url": "https://lab-ops-hub.developing-today.workers.dev/version",
       "version_expect_field": "version",
-      "last_deployed_commit": "7188b4b11aa32b248dc554cd523805728e1dcb03",
+      "last_deployed_commit": "f3d132d0964c78c0973153014121885808cfd109",
       "baseline_missing": false,
       "secrets_referenced": ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN"],
       "target_adapter": "fleet-deploy-cf-container",
