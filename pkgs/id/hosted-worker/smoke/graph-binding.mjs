@@ -43,13 +43,19 @@ async function provision(db, nodes) {
   }
 }
 
-export async function graphBinding(origin = "http://127.0.0.1:3000", callers = [random(), random()]) {
+export async function graphBinding(origin = "http://127.0.0.1:3000", callers = [random(), random()], memberKeys) {
   const addresses = new URL(origin);
   assert.ok(addresses.protocol === "http:" && addresses.hostname === "127.0.0.1" && addresses.origin === origin);
   const nodes = ["us", "eu"].map((jurisdiction, i) => ({ bindingId: random(16), token: callers[i], jurisdiction }));
   // Only the provisioned registry and the admitted roster know these
   // member keys. The front door attests the binding and jurisdiction.
-  const members = nodes.map(({ bindingId, jurisdiction }) => ({ bindingId, jurisdiction, irohId: random() }));
+  if (memberKeys !== undefined) {
+    assert.ok(Array.isArray(memberKeys) && memberKeys.length === nodes.length &&
+      new Set(memberKeys).size === nodes.length && memberKeys.every(id => /^[a-f0-9]{64}$/.test(id)));
+  }
+  const members = nodes.map(({ bindingId, jurisdiction }, i) => ({
+    bindingId, jurisdiction, irohId: memberKeys ? memberKeys[i] : random(),
+  }));
   const key = random(), issuer = "https://id.invalid", audience = "graph-fixture";
   const identity = {
     FRONT_DOOR_CALLERS: JSON.stringify(nodes),
@@ -127,6 +133,7 @@ export async function graphBinding(origin = "http://127.0.0.1:3000", callers = [
         .bind(state, nodes[index].bindingId).run(),
       setAccount: (index, state) => db.prepare("UPDATE account SET state=? WHERE account_id=?")
         .bind(state, nodes[index].bindingId).run(),
+      revalidate: index => command("revalidate", index),
       advance: index => command("advance", index),
       withdraw: index => command("withdraw", index),
       counts: () => command("counts"),

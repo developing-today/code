@@ -141,3 +141,67 @@ test("registry outages, member loss and a half-close during an in-flight lookup 
     }
   }
 });
+
+// Oracle: one joined D1 snapshot controls every lease that existed at
+// notification time. No stale lease can survive a denial or be replayed.
+test("a binding notification covers pending, half-open and detached pairs in one read", async () => {
+  for (const change of ["missing", "rekey", "roster", "outage"]) {
+    const f = fixture();
+    try {
+      const pending = f.host.issue(f.grant);
+      const half = f.host.issue(f.grant);
+      await f.join(half, "data");
+      const ready = f.host.issue(f.grant);
+      await f.join(ready, "data");
+      await f.join(ready, "control");
+      assert.equal(f.receiver.pending, 2);
+      const check = () => f.receiver.revalidate(member.bindingId);
+      assert.equal(await check(), 0);
+      assert.equal(f.reads(), 7);
+      assert.ok(f.channels.every(({ signal }) => !signal.aborted));
+      f.state.admitted = change !== "roster";
+      f.state.resolve = async () => {
+        if (change === "outage") throw Error("registry unavailable");
+        if (change === "rekey") return { ...live, iroh_id: "6".repeat(64) };
+        return change === "missing" ? null : live;
+      };
+      if (change === "outage") await assert.rejects(check(), { status: 503 });
+      else assert.equal(await check(), 3);
+      assert.equal(f.receiver.pending, 0);
+      assert.ok(f.channels.every(({ signal }) => signal.aborted));
+      assert.equal(await check(), 0);
+      for (const pair of [pending, half, ready]) await assert.rejects(f.join(pair, "control"), { status: 403 });
+      assert.equal(f.reads(), 8);
+    } finally {
+      f.session.abort();
+    }
+  }
+});
+
+test("a delayed denial cannot close a replacement pair on the same binding", async (t) => {
+  const f = fixture();
+  t.after(() => f.session.abort());
+  const first = f.host.issue(f.grant);
+  await f.join(first, "data");
+  await f.join(first, "control");
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  f.state.resolve = async (step) => {
+    if (step !== 5) return live;
+    started.resolve();
+    await release.promise;
+    return null;
+  };
+  const stale = f.receiver.revalidate(member.bindingId);
+  await started.promise;
+  f.channels[0].retire();
+  const fresh = f.host.issue(f.grant);
+  await f.join(fresh, "control");
+  await f.join(fresh, "data");
+  release.resolve();
+  assert.equal(await stale, 0);
+  assert.deepEqual(f.channels.map(({ signal }) => signal.aborted), [true, true, false, false]);
+  f.roster.abort();
+  assert.equal(await f.receiver.revalidate(member.bindingId), 0);
+  assert.equal(f.reads(), 9);
+});
