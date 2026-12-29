@@ -1513,7 +1513,7 @@ function controls(kind) {
     if (id === "connect-four" && !isAddedReset && /^[0-6]$/.test(key)) {
       b.setAttribute("aria-label", "Column " + (Number(key) + 1));
     }
-    if (game?.family && !isAddedReset && !(id === "crank-castle" && Object.hasOwn(castleActions,key))) b.dataset.bind=key.toUpperCase();
+    if (game?.family && !isAddedReset && !(id === "crown-crossing" && key === "help") && !(id === "crank-castle" && Object.hasOwn(castleActions,key))) b.dataset.bind=key.toUpperCase();
     const shortcut = key === " " ? "Space" : key;
     if (screenKeys.includes(key) || /^[a-z0-9]$/i.test(key)) b.setAttribute("aria-keyshortcuts",shortcut);
     if (matchMedia("(hover: hover)").matches && !matchMedia("(any-pointer: coarse)").matches) b.title = shortcut;
