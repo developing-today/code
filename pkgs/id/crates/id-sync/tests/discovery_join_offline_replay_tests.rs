@@ -150,7 +150,7 @@ fn offline_replay_subscription_order_and_unsubscribed_registry_isolation() {
     let ann_rogue = sign_announcement(99, Visibility::Listed, Some(RELAY_B), NOW + 3_600, None);
 
     let reg_a = make_registry(1, Some(ann_a.clone()));
-    let reg_b = make_registry(2, Some(ann_b));
+    let reg_b = make_registry(2, Some(ann_b.clone()));
     let reg_unsubscribed = make_registry(3, Some(ann_rogue));
 
     let mut config = ClientDiscoveryConfig::fresh_self_host();
@@ -176,14 +176,21 @@ fn offline_replay_subscription_order_and_unsubscribed_registry_isolation() {
     // Unsubscribed seq=99 registry must never supersede subscribed seq=2 registries.
     let plan = run_plan(
         &config,
-        vec![reg_unsubscribed, reg_b, reg_a.clone()],
+        vec![reg_unsubscribed, reg_b.clone(), reg_a.clone()],
         None,
         None,
         NOW,
     )
     .expect("plan join");
-    assert_eq!(plan.resolution.layer, Layer::Registry(reg_a.list.registry_key));
-    assert_eq!(plan.resolution.announcement, ann_a);
+    // Equal seq (2) on both subscribed registries: arbitrate sorts offers
+    // by Layer (discovery_resolver.rs:122), and Layer::Registry orders by
+    // registry-key bytes, so reg_b's key ([129, 57, ..], seed 2) precedes
+    // reg_a's ([138, 136, ..], seed 1) and wins the tie -- not subscription
+    // order (production test on_equal_seq_the_earlier_layer_wins_whatever_
+    // the_offer_order, discovery_resolver.rs:609). Subscription order is
+    // what resolver.registries() above preserves.
+    assert_eq!(plan.resolution.layer, Layer::Registry(reg_b.list.registry_key));
+    assert_eq!(plan.resolution.announcement, ann_b);
 }
 
 #[test]
@@ -275,9 +282,13 @@ fn offline_replay_expired_and_forged_announcements_fail_closed_without_supersedi
     )
     .expect("fallback to valid registry on expired invite");
     assert_eq!(plan_after_expired.resolution.announcement, valid_low);
+    // An expired announcement that was served is Refused, not Failed:
+    // arbitrate maps a check() failure on Offer::Announcement to
+    // Outcome::Refused (discovery_resolver.rs:131-132); Failed is only
+    // for Offer::Failed (a layer that could not be asked, :129).
     assert!(matches!(
         plan_after_expired.resolution.considered[0].1,
-        Outcome::Failed(_)
+        Outcome::Refused(_)
     ));
 
     // Forged invite with seq=60 cannot supersede valid registry seq=2.

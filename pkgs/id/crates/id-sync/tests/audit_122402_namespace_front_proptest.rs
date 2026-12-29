@@ -49,7 +49,7 @@ proptest! {
         prop_assert_eq!(front.in_flight(), 1);
 
         let completion = front.complete(&key, Fetched::Found { value, ttl_ms }, now);
-        prop_assert_eq!(completion.answer, Answer::Found(value));
+        prop_assert_eq!(&completion.answer, &Answer::Found(value));
         prop_assert!(is_current(&completion.answer));
         prop_assert_eq!(completion.waiters, expected_waiters);
         prop_assert_eq!(front.in_flight(), 0);
@@ -109,7 +109,7 @@ proptest! {
 
         let _ = front.lookup(&key, now_ms);
         let comp = front.complete(&key, Fetched::NotFound { ttl_ms }, now_ms);
-        prop_assert_eq!(comp.answer, Answer::NotFound);
+        prop_assert_eq!(&comp.answer, &Answer::NotFound);
         prop_assert!(is_current(&comp.answer));
         prop_assert_eq!(front.bindings(), 0);
 
@@ -138,7 +138,7 @@ proptest! {
 
         let _ = front.lookup(&key, now);
         let first = front.complete(&key, Fetched::Unavailable, now);
-        prop_assert_eq!(first.answer, Answer::Unknown);
+        prop_assert_eq!(&first.answer, &Answer::Unknown);
         prop_assert!(!is_current(&first.answer));
 
         let _ = front.lookup(&key, now);

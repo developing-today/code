@@ -92,7 +92,7 @@ proptest! {
             prop_assert_eq!(listing.world_id(), ann.announcement.world_id);
             prop_assert_eq!(listing.content_address, expected_addr);
             prop_assert_eq!(listing.subject, ListingSubject::World { node_id });
-            prop_assert_eq!(listing.facts, ListingFacts::Verified(record.clone()));
+            prop_assert_eq!(&listing.facts, &ListingFacts::Verified(record.clone()));
             prop_assert_eq!(listing.operator(), Some(&record.facts.operator));
         }
     }
@@ -120,7 +120,7 @@ proptest! {
         let Ok(direct) = verify_listing(&ann, None, ListingSource::Direct, BASE_NOW) else {
             return Err(TestCaseError::fail("direct unlisted world was refused"));
         };
-        prop_assert_eq!(direct.facts, ListingFacts::Unbound);
+        prop_assert_eq!(&direct.facts, &ListingFacts::Unbound);
         prop_assert!(direct.operator().is_none());
     }
 
@@ -205,7 +205,7 @@ proptest! {
             return Err(TestCaseError::fail("clean app listing refused"));
         };
         prop_assert_eq!(listing.subject, ListingSubject::App { content_hash });
-        prop_assert_eq!(listing.facts, ListingFacts::Unbound);
+        prop_assert_eq!(&listing.facts, &ListingFacts::Unbound);
         prop_assert!(listing.operator().is_none());
     }
 

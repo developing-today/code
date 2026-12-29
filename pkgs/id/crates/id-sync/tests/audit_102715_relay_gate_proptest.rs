@@ -55,13 +55,15 @@ proptest! {
                 model.entry(group.clone()).or_default().insert(origin.clone());
             } else {
                 let actual = frontier.revoke(&group, &origin);
+                let mut empty_after = false;
                 let expected = model.get_mut(&group).is_some_and(|set| {
                     let removed = set.remove(&origin);
-                    if set.is_empty() {
-                        model.remove(&group);
-                    }
+                    empty_after = set.is_empty();
                     removed
                 });
+                if empty_after {
+                    model.remove(&group);
+                }
                 prop_assert_eq!(actual, expected);
             }
 
@@ -116,7 +118,7 @@ proptest! {
 
         let second = gate.decide(&inbound, received_at.saturating_add(1));
         prop_assert!(!second.is_forward());
-        prop_assert_eq!(second, GateDecision::Refuse(GateRefusal::Duplicate));
+        prop_assert_eq!(second.clone(), GateDecision::Refuse(GateRefusal::Duplicate));
         prop_assert_eq!(second.refusal(), Some(&GateRefusal::Duplicate));
         prop_assert_eq!(gate.forwarded(), 1);
     }
@@ -292,10 +294,13 @@ proptest! {
         prop_assert_eq!(gate_b.dedupe_len(), 1);
 
         let after_revoke = gate_b.decide(&msg2, 300);
-        prop_assert!(matches!(
-            after_revoke,
-            GateDecision::Refuse(GateRefusal::NotAuthorized { .. })
-        ));
+        prop_assert!(
+            matches!(
+                after_revoke,
+                GateDecision::Refuse(GateRefusal::NotAuthorized { .. })
+            ),
+            "expected NotAuthorized refusal"
+        );
         prop_assert_eq!(gate_b.dedupe_len(), 1);
     }
 }

@@ -277,7 +277,7 @@ proptest! {
                 prop_assert!(verdict.is_contradiction());
                 prop_assert!(finding.is_some());
                 if let Some(f) = finding {
-                    prop_assert_eq!(f.peer, "peer-a");
+                    prop_assert_eq!(f.peer.as_str(), "peer-a");
                     prop_assert!(f.is_live(f.retention_expires));
                     prop_assert!(!f.is_live(f.retention_expires + 1));
                 }
@@ -386,10 +386,13 @@ proptest! {
         // Oversized peer string triggers StatementTooLarge.
         let mut oversized = finding;
         oversized.peer = "p".repeat(MAX_STATEMENT_BYTES + 1);
-        prop_assert!(matches!(
-            finding_statement(&oversized),
-            Err(CommitmentError::StatementTooLarge { .. })
-        ));
+        prop_assert!(
+            matches!(
+                finding_statement(&oversized),
+                Err(CommitmentError::StatementTooLarge { .. })
+            ),
+            "expected StatementTooLarge"
+        );
     }
 }
 
