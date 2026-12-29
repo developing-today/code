@@ -237,15 +237,19 @@ export async function manageBoot(options, plan, load) {
     const freshnessRequired = requiresFresh();
     const usable = before && !before.denied && before.version === version &&
       !expired(before,now,settings) && now >= before.checkedAt && !freshnessRequired;
-    if (!revalidate && usable && now - before.checkedAt < settings.revalidateMs) status = "fresh";
+    // An installation-specific decision cannot be reused by another
+    // attachment to the same public pack. Its host retains the negative.
+    const individual = host.statusByInstallation===true;
+    if (!individual && !revalidate && usable && now - before.checkedAt < settings.revalidateMs) status = "fresh";
     else {
       // Only the trusted authority supplies a definitive result. Neither
       // a transport exception nor a peer miss can clear an earlier denial.
-      const answer = await host.status(options.id, options.signal);
+      const answer = await host.status(options.id, options.signal, options.installation);
       current();
       check(["current","absent","revoked","unavailable","not-held"].includes(answer),"cache-status");
       status = answer;
       if (status === "absent" || status === "revoked") {
+        if (individual) check(false,status);
         await ctx.run(async () => {
           const rows = await ctx.inventory();
           current();
