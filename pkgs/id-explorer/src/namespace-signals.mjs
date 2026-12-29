@@ -1,6 +1,7 @@
 // #32498. Read-only views of local catalog evidence. The host supplies
 // all trust decisions. Neither projection accepts a score or a write.
 import { digest } from "../graph/pack.mjs";
+import { versionRank } from "./graph-names.mjs";
 import { decode, verifyActor } from "./namespace-delegates.mjs";
 import { verifyControl } from "./namespace-control-signatures.mjs";
 import { disputeFreeze } from "./namespace-disputes.mjs";
@@ -228,7 +229,8 @@ function inspect(sql, trust, state, verified, reader, audit, asOf) {
   const { namespace, home, classification, canonical, normalized, skeleton, freeze } = state;
   const byEra = new Map(eras.map(({ owner, ...item }) => [item.era, { ...item, editTimes: [], activity: [] }]));
   const seen = new Set(), paths = new Set();
-  let firstPublished = null;
+  const revisions = new Map();
+  let firstPublished = null, reverts = 0;
   for (const { event, id, receipt } of actions) {
     const { actor, operation, grant, era, target, path } = event;
     const { timestamp, member } = receipt.event;
@@ -239,7 +241,21 @@ function inspect(sql, trust, state, verified, reader, audit, asOf) {
       if (canonical) item.effect = paths.has(path) ? "canonical-repoint" : "canonical-binding";
       paths.add(path);
       seen.add(id);
-      if (trust.exists(target, classification) === true) {
+      const visible = trust.exists(target, classification) === true;
+      if (!audit && era === eras.at(-1).era) {
+        // Catalog order breaks timestamp ties. Only a return to an earlier
+        // target of the same path and resolver version counts as a revert.
+        const key = JSON.stringify([path, versionRank(event.version)]);
+        if (!visible) revisions.delete(key);
+        else {
+          const revision = revisions.get(key) ?? { targets: new Set() };
+          if (revision.last !== target && revision.targets.has(target)) reverts++;
+          revision.targets.add(target);
+          revision.last = target;
+          revisions.set(key, revision);
+        }
+      }
+      if (visible) {
         const current = byEra.get(era);
         current.editTimes.push(timestamp);
         current.activity.push(timestamp);
@@ -277,7 +293,7 @@ function inspect(sql, trust, state, verified, reader, audit, asOf) {
     nameLength: normalized === null ? 0 : [...normalized].length,
     classification, claimClass, verified: claimClass === "verified",
     canonical, era: current.era, eras: history, firstPublished, ageMs: firstPublished === null ? null : asOf - firstPublished,
-    edits: current.edits, editTimes: current.editTimes, latestEdit: current.editTimes.at(-1) ?? null,
+    edits: current.edits, reverts, editTimes: current.editTimes, latestEdit: current.editTimes.at(-1) ?? null,
     activity: current.activity, freeze, annotations, dormant: dormant(sql, trust, state, tables, asOf),
     lapsed: false, revoked: normalized === null, skeleton: state.primary ? null : skeleton,
     similarity: similarity(sql, trust, state, reader, tables), asOf };
