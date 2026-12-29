@@ -85,7 +85,7 @@ fn registration_validation_and_snapshot_delta_lifecycle() {
 
     // Commit Insert -> Update (second support) -> Retract (withdraw both)
     host.commit(
-        &vis,
+            vis,
         vec![Change::Assert {
             key: b"k1".to_vec(),
             value: b"v1".to_vec(),
@@ -111,7 +111,7 @@ fn registration_validation_and_snapshot_delta_lifecycle() {
 
     // Withdraw sole support emits Retract
     host.commit(
-        &vis,
+            vis,
         vec![Change::Withdraw {
             key: b"k1".to_vec(),
             support: sup(1, 0),
@@ -151,7 +151,7 @@ fn resume_watermark_and_end_release_table() {
 
     let wm1 = host
         .commit(
-            &vis,
+            vis,
             vec![Change::Assert {
                 key: b"a".to_vec(),
                 value: b"1".to_vec(),
@@ -161,7 +161,7 @@ fn resume_watermark_and_end_release_table() {
         .unwrap();
     let _wm2 = host
         .commit(
-            &vis,
+            vis,
             vec![Change::Assert {
                 key: b"b".to_vec(),
                 value: b"2".to_vec(),

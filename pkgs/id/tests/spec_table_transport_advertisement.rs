@@ -150,16 +150,13 @@ fn select_freshest_priority_clock_skew_and_degraded_fallback_table() {
         build_ad(&key, now + CLOCK_SKEW_SECONDS + 1, now + 4000, 99).sign(&key);
 
     // Fresh ad beats both expired high-seq and future-past-skew ads.
-    let Some(sel1) = select_freshest(
-        &[
-            forged.clone(),
-            expired_high.clone(),
-            future_past_skew,
-            fresh_skew_ok.clone(),
-        ],
-        &pinned,
-        now,
-    ) else {
+    let candidates1 = [
+        forged.clone(),
+        expired_high.clone(),
+        future_past_skew,
+        fresh_skew_ok.clone(),
+    ];
+    let Some(sel1) = select_freshest(&candidates1, &pinned, now) else {
         panic!("expected fresh selection");
     };
     assert!(!sel1.degraded);
@@ -167,8 +164,8 @@ fn select_freshest_priority_clock_skew_and_degraded_fallback_table() {
 
     // When only expired valid ads exist, highest sequence wins with degraded = true.
     let expired_low = build_ad(&key, now - 5000, now - 500, 20).sign(&key);
-    let Some(sel2) = select_freshest(&[forged.clone(), expired_low, expired_high], &pinned, now)
-    else {
+    let candidates2 = [forged.clone(), expired_low, expired_high];
+    let Some(sel2) = select_freshest(&candidates2, &pinned, now) else {
         panic!("expected degraded fallback selection");
     };
     assert!(sel2.degraded);
