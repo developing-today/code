@@ -766,6 +766,42 @@ mod tests {
     }
 
     #[test]
+    fn load_rejects_unknown_fields_and_duplicate_keys() {
+        let ann = key(1);
+        let mut log = Log::default();
+        let record = log
+            .append(
+                &ann,
+                DirectoryEntry::AccountKeyed {
+                    id: public(1),
+                    name: "Ann".to_owned(),
+                },
+            )
+            .unwrap();
+        let line = serde_json::to_string(&record).unwrap();
+
+        // Inject an unknown field into an otherwise signed JSONL line.
+        let unknown_line = format!("{{\"extra\":true,{}\n", &line[1..]);
+        let unknown_loaded = load(&unknown_line);
+        assert!(unknown_loaded.log.is_empty());
+        assert_eq!(unknown_loaded.skipped_count(), 1);
+        assert!(matches!(
+            unknown_loaded.skipped[0].reason,
+            SkipReason::Malformed(_)
+        ));
+
+        // Inject a duplicate top-level key into an otherwise signed JSONL line.
+        let dup_line = format!("{{\"lamport\":999,{}\n", &line[1..]);
+        let dup_loaded = load(&dup_line);
+        assert!(dup_loaded.log.is_empty());
+        assert_eq!(dup_loaded.skipped_count(), 1);
+        assert!(matches!(
+            dup_loaded.skipped[0].reason,
+            SkipReason::Malformed(_)
+        ));
+    }
+
+    #[test]
     fn log_record_rejects_unknown_fields() {
         let mut log = Log::default();
         let ann = key(1);
