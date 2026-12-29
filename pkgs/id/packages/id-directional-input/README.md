@@ -43,8 +43,9 @@ on focus loss. Unknown releases are harmless; overflow leaves state intact.
 Run both the inline package suite and the external consumer suite from the repository root with the repository-pinned Roc compiler on Fleet:
 
 ```sh
-roc test pkgs/id/packages/id-directional-input/package.roc
-roc test pkgs/id/packages/id-directional-input/tests/package.roc
+nix develop ./pkgs/id --command roc check pkgs/id/packages/id-directional-input/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-directional-input/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-directional-input/tests/package.roc
 ```
 
 [`package.roc`](package.roc) exposes `[DirectionInput, Contacts]` with zero dependencies and carries 11 inline `expect` assertions ([`Contacts.roc`](Contacts.roc): 7, [`DirectionInput.roc`](DirectionInput.roc): 4). The [test manifest](tests/package.roc) mounts `input: "../package.roc"` and runs 19 `expect` assertions across three modules (30 total across package and consumer suites):
