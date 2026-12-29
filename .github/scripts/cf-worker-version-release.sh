@@ -286,11 +286,38 @@ else
   if [[ $seen_secrets_file == true ]]; then
     upload_args+=(--secrets-file "$secrets_file")
   fi
-  upload_output="$("$cli_bin" "${upload_args[@]}" 2>/dev/null)" || {
-    echo "$worker: version upload failed; the serving deployment is unchanged" >&2
-    exit 1
-  }
-  candidate="$(printf '%s\n' "$upload_output" | grep -oE "$version_pattern" | tail -n 1 || true)"
+  if [[ $cli_kind == wrangler ]]; then
+    upload_output="$("$cli_bin" "${upload_args[@]}" 2>/dev/null)" || {
+      echo "$worker: version upload failed; the serving deployment is unchanged" >&2
+      exit 1
+    }
+    candidate="$(printf '%s\n' "$upload_output" | grep -oE "$version_pattern" | tail -n 1 || true)"
+  else
+    # cf prints its whole upload report — including the single line
+    # "Worker Version ID: <uuid>" — on stderr, and nothing on stdout.
+    # Capture both and scrape the one UUID it prints; if a future cf
+    # stops printing it, fall back to the newest version for the
+    # worker (releases for one worker are serialized by the caller).
+    upload_output="$("$cli_bin" "${upload_args[@]}" 2>&1)" || {
+      echo "$worker: version upload failed; the serving deployment is unchanged" >&2
+      exit 1
+    }
+    candidate="$(printf '%s\n' "$upload_output" | grep -oE "$version_pattern" | tail -n 1 || true)"
+    if [[ -z $candidate ]]; then
+      candidate="$("$cli_bin" workers versions get latest --worker "$worker" 2>/dev/null \
+        | python3 -c '
+import json, sys
+try:
+    payload = json.load(sys.stdin)
+except ValueError:
+    payload = None
+version = payload if isinstance(payload, dict) else {}
+if isinstance(version.get("result"), dict):
+    version = version["result"]
+print(version.get("id", "") if isinstance(version, dict) else "")
+' 2>/dev/null || true)"
+    fi
+  fi
 fi
 if [[ -z $candidate ]]; then
   echo "$worker: candidate version has no version id; the serving deployment is unchanged" >&2
