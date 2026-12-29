@@ -96,7 +96,6 @@ export interface DriverState {
   wrapped: boolean;
 }
 
-type DriverState = MeterDriverState;
 
 export interface MeterDriverSummary {
   day: string;
@@ -138,22 +137,6 @@ export interface MeterRollupSummary {
   budget_steps: Record<string, number>;
 }
 
-/** Alias exported for operators and cron callers typing `meterTick` results. */
-export type MeterDriverState = DriverState;
-
-/** Aggregated content-free metering totals across a set of binding rollups. */
-export interface MeterRollupSummary {
-  bindings: number;
-  requests: number;
-  storage_bytes: number;
-  kv_count: number;
-  kv_bytes: number;
-  blob_count: number;
-  blob_bytes: number;
-  bridge_bytes: number;
-  max_log_head: number;
-  budget_steps: Record<string, number>;
-}
 
 interface ListStatement {
   bind(...values: Array<string | number | null>): ListStatement;
