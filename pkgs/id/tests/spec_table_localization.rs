@@ -3,6 +3,8 @@
 //! Covers `FLUENT_FORMAT_VERSION`, `MessageCatalog::new`, `validate_overlay`,
 //! `resolve`, `ResolutionStatus`, and `LocalizationError` fail-closed rules.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use std::collections::BTreeSet;
 
 use anyhow::{Context, Result, bail};

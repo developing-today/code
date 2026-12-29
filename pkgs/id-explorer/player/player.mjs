@@ -57,7 +57,7 @@ import { createRhythmStudio } from "./club/rhythm.mjs";
 import { mountTrail } from "./run-trail.mjs";
 import { createGridCanvas, usesPuzzleDeck, abyssPanel, abyssStep, extractTextGrid } from "./club/grid-canvas.mjs";
 import { createTouch } from "./touch/view.mjs";
-import { createToolForm } from "./touch/tool-form.mjs";
+import { createToolForm, legacyLedFormCommand } from "./touch/tool-form.mjs";
 import { createVirtualStick, getPadStyle, setPadStyle } from "./virtual-stick.mjs";
 import { installDeckLayout, bindSessionFilters, classifyDirectionalDeck, composeDeckCancelHold, createTerminal, deckPosition, declaredDeckUpdate, DECK_POSITION_KEY, defaultDeck, installDefaultHold, playControlsHidden, textBoxWanted } from "./default-controls.mjs";
 
@@ -3879,6 +3879,7 @@ async function start() {
       try {
         const snapshot=app.snapshot();
         const value=JSON.parse(snapshot);
+        if (id==="ohms-led-divider") return legacyLedFormCommand(value);
         return value?.app_id===id && typeof value.command==="string" ? value.command : "";
       } catch {
         try { return toolRestoreApps.has(id) ? app.snapshot() : ""; }

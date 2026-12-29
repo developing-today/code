@@ -1,5 +1,7 @@
 //! Spec-derived test table for `id::holders` (Refs #20793, #20785).
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};

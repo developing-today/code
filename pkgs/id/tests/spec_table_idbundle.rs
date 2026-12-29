@@ -6,6 +6,8 @@
 //! / `verify`, unsafe path and duplicate entry rejection, and `IdBundleV2Writer` /
 //! `verify_idbundle_v2` / `copy_verified_idbundle_v2_entry`.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use std::io::Cursor;
 
 use id_core::idbundle::{

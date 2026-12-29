@@ -2,6 +2,8 @@
 
 //! Spec-derived test table for `id_core::presentation_fallback` (Refs #20793, #20785).
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use std::collections::BTreeSet;
 
 use id_core::presentation_asset::{AssetRef, FilterRef};

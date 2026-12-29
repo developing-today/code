@@ -5,6 +5,8 @@
 //! Covers `L10N_BUNDLE_SCHEMA`, `publisher_id_for`, `SignedL10nBundle::sign` /
 //! `verify`, `admit_bundle`, `locale_fallback_chain`, and `BundleError` matrix.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use std::collections::BTreeSet;
 
 use ed25519_dalek::SigningKey;

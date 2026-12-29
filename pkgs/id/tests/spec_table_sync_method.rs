@@ -2,6 +2,8 @@
 
 //! Spec-derived test table for `id::sync_method` (Refs #20793, #20785).
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use id::sync_method::{
     Answer, CROSSOVER_PER_THOUSAND, Estimate, LogAndRange, LogSyncOnly, Request, SyncMethod,
     SyncStats, SyncSupport, choose,
