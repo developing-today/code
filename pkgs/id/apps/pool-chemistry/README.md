@@ -52,3 +52,8 @@ This utility integrates `id-utility-kit` (`util.Workspace`) for presets, history
 - `export csv` / `export md` / `export json` / `export graph`
 
 Plain legacy snapshots (for example `dose 30000 10 30`) remain accepted by `restore`, and non-default workspace state serializes cleanly with a `ws1` header (falling back to the initial state on malformed snapshots). Terminal output via `stdio_view` is escape-free ASCII wrapped to at most 78 columns.
+## Fleet Schedule & CI References
+
+- [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — authoritative inventory of scheduled CI workflows and cron cadences (`94/94` workflows verified across `187` workflow files).
+- [ID CI Check Workflow](../../../../.github/workflows/id-check.yml) — repository CI workflow covering `pkgs/id` checks.
+- [Patch Series Exchange Contract](../../../../doc/living/patch-series-exchange.md) — flat `r3` Drive patch-series publication and verification protocol.

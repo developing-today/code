@@ -51,7 +51,29 @@ export interface MeterDriverEnv {
   TENANT_WORKERS?: TenantWorkerNamespaceLike;
 }
 
-interface DriverState {
+/** Read-only operator view of today's metering rollup driver progress. */
+export interface MeterDriverStatus extends DriverState {
+  processed: number;
+  failureRate: number;
+}
+
+/** Fleet-wide content-free aggregate across a collection of daily rollups. */
+export interface MeterRollupFleetSummary {
+  bindingCount: number;
+  totalRequests: number;
+  totalStorageBytes: number;
+  totalKvCount: number;
+  totalKvBytes: number;
+  totalBlobCount: number;
+  totalBlobBytes: number;
+  totalBridgeBytes: number;
+  maxStorageBytes: number;
+  maxRequests: number;
+  budgetStepCounts: Record<string, number>;
+  days: string[];
+}
+
+export interface DriverState {
   v: 1;
   day: string;
   after: string;
@@ -73,6 +95,48 @@ interface DriverState {
   /** True once the pass has wrapped past the last binding. */
   wrapped: boolean;
 }
+
+
+export interface MeterDriverSummary {
+  day: string;
+  processed: number;
+  written: number;
+  failures: number;
+  failureRate: number;
+  done: boolean;
+  cursor: string;
+}
+
+export interface MeterRollupAggregate {
+  bindings: number;
+  requests: number;
+  storage_bytes: number;
+  kv_count: number;
+  kv_bytes: number;
+  blob_count: number;
+  blob_bytes: number;
+  bridge_bytes: number;
+  max_log_head: number;
+  budget_steps: Record<string, number>;
+}
+
+/** Alias exported for operators and cron callers typing `meterTick` results. */
+export type MeterDriverState = DriverState;
+
+/** Aggregated content-free metering totals across a set of binding rollups. */
+export interface MeterRollupSummary {
+  bindings: number;
+  requests: number;
+  storage_bytes: number;
+  kv_count: number;
+  kv_bytes: number;
+  blob_count: number;
+  blob_bytes: number;
+  bridge_bytes: number;
+  max_log_head: number;
+  budget_steps: Record<string, number>;
+}
+
 
 interface ListStatement {
   bind(...values: Array<string | number | null>): ListStatement;
@@ -193,7 +257,11 @@ export async function readBindingRollup(
   if (useTenantWorker) headers.set(HDR_TENANT_DATABASE_ID, databaseId as string);
   const res = await stub.fetch(new Request(`https://hosted.internal${METER_ROLLUP_PATH}`, { headers }));
   if (!res.ok) throw new Error(`meter rollup answered ${res.status}`);
-  const body = (await res.json()) as Omit<MeterRollup, "v" | "day" | "binding_id">;
+  const rawBody: unknown = await res.json();
+  if (rawBody === null || typeof rawBody !== "object" || Array.isArray(rawBody)) {
+    throw new Error("meter rollup answered malformed body");
+  }
+  const body = rawBody as Omit<MeterRollup, "v" | "day" | "binding_id">;
   const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : 0);
   return {
     v: 1,
@@ -330,4 +398,67 @@ export async function meterTick(
     }
   }
   return state;
+}
+
+/** Read-only operator view of today's metering rollup driver progress without
+ * mutating state. Returns null when no tenancy registry is bound. */
+export async function readMeterDriverState(
+  env: MeterDriverEnv,
+  now: Date = new Date(),
+): Promise<MeterDriverStatus | null> {
+  const db = env.TENANCY_DB;
+  if (db === undefined) return null;
+  const day = now.toISOString().slice(0, 10);
+  const state = await readState(db, day);
+  const processed = state.written + state.failures;
+  return {
+    ...state,
+    processed,
+    failureRate: processed === 0 ? 0 : state.failures / processed,
+  };
+}
+
+/** Pure, zero-I/O fleet rollup aggregator over content-free MeterRollup records. */
+export function summarizeMeterRollups(rollups: readonly MeterRollup[]): MeterRollupFleetSummary {
+  let totalRequests = 0;
+  let totalStorageBytes = 0;
+  let totalKvCount = 0;
+  let totalKvBytes = 0;
+  let totalBlobCount = 0;
+  let totalBlobBytes = 0;
+  let totalBridgeBytes = 0;
+  let maxStorageBytes = 0;
+  let maxRequests = 0;
+  const budgetStepCounts: Record<string, number> = {};
+  const daySet = new Set<string>();
+
+  for (const r of rollups) {
+    totalRequests += r.requests;
+    totalStorageBytes += r.storage_bytes;
+    totalKvCount += r.kv_count;
+    totalKvBytes += r.kv_bytes;
+    totalBlobCount += r.blob_count;
+    totalBlobBytes += r.blob_bytes;
+    totalBridgeBytes += r.bridge_bytes;
+    if (r.storage_bytes > maxStorageBytes) maxStorageBytes = r.storage_bytes;
+    if (r.requests > maxRequests) maxRequests = r.requests;
+    const step = r.budget_step || "normal";
+    budgetStepCounts[step] = (budgetStepCounts[step] ?? 0) + 1;
+    if (r.day) daySet.add(r.day);
+  }
+
+  return {
+    bindingCount: rollups.length,
+    totalRequests,
+    totalStorageBytes,
+    totalKvCount,
+    totalKvBytes,
+    totalBlobCount,
+    totalBlobBytes,
+    totalBridgeBytes,
+    maxStorageBytes,
+    maxRequests,
+    budgetStepCounts,
+    days: Array.from(daySet).sort(),
+  };
 }

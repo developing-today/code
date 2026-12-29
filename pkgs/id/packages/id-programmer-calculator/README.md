@@ -69,7 +69,15 @@ Bounded single-operation calculator expression evaluator (max 256 UTF-8 bytes, A
 
 ## Verification
 
-Consumer tests live under `tests/` (`Consumer.roc`, `RadixConsumer.roc`, `WordExprConsumer.roc`, `package.roc`).
+Run both the package and consumer test suites from the repository root with the pinned Roc compiler:
+
+```sh
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-programmer-calculator/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-programmer-calculator/tests/package.roc
+```
+
+- [package.roc](package.roc) exports `[Word32, Radix, WordExpr]` with `118` inline `expect` assertions (`43` in [Radix.roc](Radix.roc), `39` in [Word32.roc](Word32.roc), and `36` in [WordExpr.roc](WordExpr.roc)).
+- [tests/package.roc](tests/package.roc) imports this package via the `bits` alias and runs [tests/Consumer.roc](tests/Consumer.roc) (`13` `expect`s), [tests/RadixConsumer.roc](tests/RadixConsumer.roc) (`1` `expect`), and [tests/WordExprConsumer.roc](tests/WordExprConsumer.roc) (`18` `expect`s) — `32` consumer `expect` assertions (`150` total across package and consumer tests).
 
 ## Scheduled CI & Fleet Registry
 

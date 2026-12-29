@@ -60,11 +60,11 @@ Keyboard/text input works exactly as before.
 ## State, Records, and Snapshots
 
 - **Snapshots:** legacy `B4` core, byte-identical while no coach dart is spent and the level is 1, so old snapshots restore exactly as before: `B4<seed+10000000000><humans><difficulty><10+cursor><path>` (odd core length `17..=209` bytes). When coach darts are spent or the level is above 1, an additive `A<autos>L<100+level>` suffix carries those two fields (autos `0..3`, level `1..99`). `restore` replays committed throws (CPU darts via the same policy aim, so fast-forwarded matches replay identically; busts and best visit are recomputed) and falls back to `init(0)` unless `snapshot(candidate) == text`, which rejects crafted prefixes, out-of-range setup/cursor/suffix digits, the noncanonical zero suffix, invalid throw codes, CPU codes that are not the policy aim, and trailing codes after the match ends — forgery is bounded to states reachable by real throws. Transient feedback notices are not saved; a restored game shows the last throw's notice.
-- **Records & Wants:** `records` emits JSON with `p1`, `p2`, `p3`, `p4`, `humans`, `difficulty`, `seat`, `cpu`, `score`, and `app_result` (`app_id: "brass-darts"`, `result_kind: "match"`, `players: ["p1","p2","p3","p4"]`, `score`, `outcome` in `"in_progress" | "draw" | "p1" | "p2" | "p3" | "p4"`, `summary`), plus additive `points`, `grade` (`"-"` until the match ends, then `"S"`–`"F"`), and `level`. `wants` returns `{}`.
+- **Records & Wants:** `records` emits JSON with `p1`, `p2`, `p3`, `p4`, `humans`, `difficulty`, `seat`, `cpu`, `score`, and `app_result` (`app_id: "brass-darts"`, `result_kind: "match"`, `players: ["p1","p2","p3","p4"]`, `score`, `outcome` in `"in_progress" | "draw" | "p1" | "p2" | "p3" | "p4"`, `summary`), plus additive `points`, `grade` (`"-"` until the match ends, then `"S"`–`"F"`), and `level`. `wants` returns `{}` (`game/Game.roc:399-400`; see [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)).
 
 ## Platforms, Build, and Test
 
-Declared in `app.toml` (`id = "brass-darts"`, `version = "0.1.0"`, `kind = "roc-world"`, web adapter route `/brass-darts`, `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`). `platforms.supported` declares all 8 targets: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (the five line-mode gateway targets share the `roc-world` program via `line_mode = true`):
+Declared in `app.toml` (`id = "brass-darts"`, `name = "Brass Darts"`, `version = "0.1.0"`, `primary_genre = "dice"`, `genres = ["dice", "push-your-luck"]`, `[program]` `kind = "roc-world"`, `source = "program/"`, web adapter route `/brass-darts`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/brass-darts-web.wasm"`, `purity = "pure"`, `permissions = []`; 81 inline `expect` checks in `game/Game.roc`). `platforms.supported` declares all 8 targets: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (the five line-mode gateway targets share the `roc-world` program via `line_mode = true`):
 
 | Platform       | Entrypoint         | Build script            | Output                     |
 | -------------- | ------------------ | ----------------------- | -------------------------- |
@@ -75,7 +75,8 @@ Declared in `app.toml` (`id = "brass-darts"`, `version = "0.1.0"`, `kind = "roc-
 All three build scripts delegate to `../../scripts/build-midway.sh`. In `roc-stdio`, sending `records` prints the JSON `records` output instead of the text view. Run unit tests with:
 
 ```sh
-(source ../../examples/roc-toolchain.sh && "$ROC" test game/Game.roc)
+(source ../../examples/roc-toolchain.sh && "$ROC" check game/main.roc && "$ROC" test game/Game.roc)
+python3 ../../scripts/roc_app_census.py --check --app brass-darts
 ```
 
 ## Host ABI & Platform Contracts
