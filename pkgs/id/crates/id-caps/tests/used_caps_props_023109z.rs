@@ -12,9 +12,9 @@ use id_caps::used_caps::{UsedCaps, UsedCapsError, derive_used_caps};
 use id_caps::world_caps::{PurityLevel, UNKNOWN_CAP_USAGE_KEY};
 use proptest::prelude::*;
 
-const PLATFORM: &str = r#"platform "world-test"
-    requires { model } {
-        program : {
+const PLATFORM: &str = r#"platform ""
+    requires {
+        [Model : model] for program : {
             init : U64 -> model,
             update : model, U64, Str -> model,
             wants : model -> Str,

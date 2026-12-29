@@ -82,8 +82,15 @@ proptest! {
         prop_assert!(a.difference(b).intersect(b).is_empty());
         prop_assert_eq!(a.difference(b).union(a.intersect(b)), a);
 
+        // Production contract (world_scopes.rs `attenuate`): succeeds iff
+        // self holds DELEGATE, the request keeps JOIN, and the request is
+        // contained in self.implied() (CHAT implies HISTORY) — plain
+        // subset containment alone is not sufficient.
         let attenuated = a.attenuate(b);
-        if a.contains(b) {
+        if a.contains(WorldScopes::DELEGATE)
+            && b.contains(WorldScopes::JOIN)
+            && a.implied().contains(b)
+        {
             prop_assert_eq!(attenuated, Some(b));
         } else {
             prop_assert_eq!(attenuated, None);

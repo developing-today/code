@@ -535,7 +535,7 @@ proptest! {
 
         // Cross-module: audit event hashes and signatures round-trip through session_synth hex + ct_eq_32.
         for event in session_a.audit_events() {
-            prop_assert_eq!(event.outcome, AuditOutcome::Executed);
+            prop_assert_eq!(&event.outcome, &AuditOutcome::Executed);
             let h_hex = hex_encode(&event.hash);
             let h_dec = match hex_decode_32(&h_hex, "audit_hash") {
                 Ok(b) => b,

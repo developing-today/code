@@ -492,7 +492,7 @@ proptest! {
             if should_expire {
                 prop_assert_eq!(res, Err(DecideError::Expired));
                 prop_assert_eq!(queue.resolutions().len(), 1);
-                prop_assert_eq!(queue.resolutions()[0].decision, SharedDecision::Expired);
+                prop_assert_eq!(&queue.resolutions()[0].decision, &SharedDecision::Expired);
                 prop_assert!(queue.resolutions()[0].by.is_none());
             } else {
                 prop_assert!(matches!(res, Ok(Ok(_))));
@@ -512,10 +512,10 @@ proptest! {
             let res = queue.deny(req_id, OWNER, decide_at);
             if should_expire {
                 prop_assert_eq!(res, Err(DecideError::Expired));
-                prop_assert_eq!(queue.resolutions()[0].decision, SharedDecision::Expired);
+                prop_assert_eq!(&queue.resolutions()[0].decision, &SharedDecision::Expired);
             } else {
                 prop_assert_eq!(res, Ok(()));
-                prop_assert_eq!(queue.resolutions()[0].decision, SharedDecision::Denied);
+                prop_assert_eq!(&queue.resolutions()[0].decision, &SharedDecision::Denied);
                 prop_assert!(queue.resolutions()[0].executed_index.is_none());
             }
         }

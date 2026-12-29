@@ -311,7 +311,8 @@ proptest! {
         let err = validate_specializations(&contra, None, &PROVIDER_REGISTRY);
         match err {
             Err(e @ SpecializationError::EquivalenceContradiction { .. }) => {
-                prop_assert!(!format!("{}", e).is_empty());
+                let rendered = format!("{}", e);
+                prop_assert!(!rendered.is_empty());
             }
             other => prop_assert!(false, "expected EquivalenceContradiction, got {other:?}"),
         }

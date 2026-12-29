@@ -43,9 +43,14 @@ proptest! {
             prop_assert!(WorldScopes::from_bits(raw_a).is_none());
         }
 
-        // Attenuation succeeds iff requested is contained in self.implied().
+        // Attenuation succeeds iff self holds DELEGATE, the request keeps
+        // JOIN, and requested is contained in self.implied()
+        // (world_scopes.rs `attenuate`).
         let att = a.attenuate(b);
-        if a.implied().contains(b) {
+        if a.contains(WorldScopes::DELEGATE)
+            && b.contains(WorldScopes::JOIN)
+            && a.implied().contains(b)
+        {
             prop_assert_eq!(att, Some(b));
         } else {
             prop_assert!(att.is_none());

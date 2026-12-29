@@ -115,7 +115,18 @@ proptest! {
         let identity = default_surface_identity(surface);
         let decl = surface.declaration(identity, epoch, issued_at);
 
-        prop_assert_eq!(decl.platform.as_str(), surface.canonical_name());
+        // Declaration platform strings are the canonical name for every
+        // surface except Gemini, whose declaration is bridged from
+        // id-platform-gemini and carries its app-manifest alias
+        // "roc-gemini" (platforms.rs `gemini_surface_platform_declaration`;
+        // cf. wants_protocol_session_synth_platforms_contract.rs).
+        let expected_platform = if surface == BuiltinSurface::Gemini {
+            surface.app_manifest_alias()
+        } else {
+            surface.canonical_name()
+        };
+        prop_assert_eq!(decl.platform.as_str(), expected_platform);
+        prop_assert_eq!(BuiltinSurface::parse(decl.platform.as_str()), Some(surface));
         prop_assert_eq!(decl.identity, identity);
         prop_assert_eq!(decl.epoch, epoch);
         prop_assert_eq!(decl.issued_at, issued_at);

@@ -238,18 +238,24 @@ proptest! {
         sub in "[a-z0-9_-]{1,12}",
     ) {
         prop_assert!(is_valid_subscope(&parent, &parent));
-        prop_assert!(is_valid_subscope(&parent, &format!("{}/{}", parent, sub)));
-        prop_assert!(is_valid_subscope(&parent, &format!("{}:{}", parent, sub)));
+        let slash_child = format!("{}/{}", parent, sub);
+        prop_assert!(is_valid_subscope(&parent, &slash_child));
+        let colon_child = format!("{}:{}", parent, sub);
+        prop_assert!(is_valid_subscope(&parent, &colon_child));
 
         // Empty parent/child or empty suffix after delimiter must fail.
         prop_assert!(!is_valid_subscope("", &parent));
         prop_assert!(!is_valid_subscope(&parent, ""));
-        prop_assert!(!is_valid_subscope(&parent, &format!("{}/", parent)));
-        prop_assert!(!is_valid_subscope(&parent, &format!("{}:", parent)));
+        let trailing_slash = format!("{}/", parent);
+        prop_assert!(!is_valid_subscope(&parent, &trailing_slash));
+        let trailing_colon = format!("{}:", parent);
+        prop_assert!(!is_valid_subscope(&parent, &trailing_colon));
 
         // Prefix-collision escape without '/' or ':' delimiter must fail.
-        prop_assert!(!is_valid_subscope(&parent, &format!("{}-admin", parent)));
-        prop_assert!(!is_valid_subscope(&parent, &format!("{}{}", parent, sub)));
+        let dash_escape = format!("{}-admin", parent);
+        prop_assert!(!is_valid_subscope(&parent, &dash_escape));
+        let bare_concat = format!("{}{}", parent, sub);
+        prop_assert!(!is_valid_subscope(&parent, &bare_concat));
     }
 
     /// Suite 5 (`quota_cap/token.rs`): Canonical CBOR encode/decode round-trips
