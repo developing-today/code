@@ -2,9 +2,20 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { chromium } from "playwright-core";
 import { readLocalPdf } from "../player/saves.mjs";
+import { WebWasmApp } from "../../id/examples/roc-web-wasm/web/runtime.mjs";
 
 const origin="https://id.test";
 const mime={html:"text/html",css:"text/css",mjs:"text/javascript",wasm:"application/wasm",json:"application/json",svg:"image/svg+xml"};
+const fixture=await WebWasmApp.instantiate(await readFile("built/try/player/apps/docs-viewer-web.wasm"),1n);
+for(const action of ["page 3","search xref","export_pdf"])fixture.update(1,action);
+const snapshot=fixture.snapshot();
+fixture.restore(snapshot);
+assert.equal(fixture.snapshot(),snapshot,"the real guest reopens an exact copy for export");
+fixture.update(1,"download_pdf_artifact");
+const artifact=fixture.records();
+assert.equal(artifact?.format,"id.local-pdf/v1","the real guest produced an explicit artifact response");
+assert.equal(typeof artifact.pdf,"string");
+assert.ok(readLocalPdf(artifact),"guest PDF satisfies byte count and exact trailer checks");
 const browser=await chromium.launch({executablePath:process.env.CHROME_BIN});
 try {
   const page=await browser.newPage({viewport:{width:390,height:800},hasTouch:true,acceptDownloads:true,serviceWorkers:"block"});
@@ -30,7 +41,11 @@ try {
     await page.locator("#line").getByRole("button",{name:"Send",exact:true}).click();
   };
   const received=async state=>{
-    const [file]=await Promise.all([page.waitForEvent("download"),download.click()]);
+    const event=page.waitForEvent("download",{timeout:5000}).catch(()=>null);
+    await download.click();
+    const file=await event;
+    const feedback=await page.locator("[data-pdf-download] + [role=status]").textContent();
+    assert.ok(file,feedback || "No download event or visible failure");
     assert.equal(file.suggestedFilename(),"document.pdf");
     const bytes=await readFile(await file.path());
     assert.equal(bytes.length,state.pdf_bytes);

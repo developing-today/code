@@ -2638,17 +2638,22 @@ function paint(preserve = false, steering = false) {
         button.addEventListener("click", async () => {
           button.disabled = true;
           feedback.textContent = "";
+          let failure = "The current document could not be copied exactly.";
           try {
             const instance = app;
             const snapshot = instance.snapshot();
             const copy = await stageCopy(snapshot, instantiate);
             copy.update(player, "download_pdf_artifact");
-            const pdf = readLocalPdf(copy.records());
-            if (pdf === null || app !== instance || app.snapshot() !== snapshot)
-              throw new Error("PDF is unavailable");
+            const artifact = copy.records();
+            failure = "The app did not provide a valid PDF.";
+            const pdf = readLocalPdf(artifact);
+            if (pdf === null) throw new Error("Invalid PDF");
+            failure = "The document changed. Export it again before downloading.";
+            if (app !== instance || app.snapshot() !== snapshot) throw new Error("Document changed");
+            failure = "This browser could not save the PDF file.";
             downloadLocalText(pdf, "document.pdf", "application/pdf");
           } catch {
-            feedback.textContent = "Could not download this PDF. Try Export PDF again.";
+            feedback.textContent = failure;
           } finally {
             button.disabled = false;
           }
