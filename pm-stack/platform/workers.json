@@ -105,7 +105,7 @@
       "workflow": "mcpx-auto-release.yml",
       "address": "https://mcpx.security.cab",
       "next": "Main pushes under pkgs/mcpx/worker/ run typecheck/tests, upload the merge SHA with the existing per-version secrets, verify candidate bindings and OAUTH_KV at 0%, promote only after /version matches, and record the deployed commit. Manual deploy/rollback is through mcpx-auto-release.yml with explicit confirmation.",
-      "lastDeployedCommit": "167a61b1eba1be1044aa16d226928a7c79c44d83"
+      "lastDeployedCommit": "154e889ea0a59406a14d7eda18608e57565d9bb6"
     },
     {
       "name": "github-ci",
@@ -261,7 +261,7 @@
       "workflow": "atlas-search-worker-deploy.yml",
       "address": "https://atlas-search.developing-today.workers.dev",
       "next": "Atlas programme-owned automatic releases use an Atlas-specific 0% version stage, exact /version commit gate, and promotion; the shared generic Worker workflow is not used.",
-      "lastDeployedCommit": "74d129f3cb40b9e88318c679773331e59c33cfa0"
+      "lastDeployedCommit": "4dde9dd217795018e2ce8992e50f605fb32d89ef"
     },
     {
       "name": "d1-gateway",
@@ -313,7 +313,7 @@
       "workflow": "fleet-git-rehost-deploy.yml",
       "address": "https://git.security.cab",
       "next": "Main pushes under infra/github-backup/rehost/worker/ use the shared 0%-candidate exact-/version-SHA gate; successful releases record the deployed commit. The separate backup publisher continues to refresh R2 packs. Roll back via the shared workflow_dispatch.",
-      "lastDeployedCommit": "4b9f144841d4e146fe8cb73d2b07e1d2977c5af6"
+      "lastDeployedCommit": "759dd2a2c2c0ed0314a0ea724f578f28899455fa"
     },
     {
       "name": "pkarr",

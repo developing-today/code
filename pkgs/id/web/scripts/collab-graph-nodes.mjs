@@ -9,6 +9,7 @@ import { graphFixture, helper } from "./collab-graph-fixture.mjs";
 
 const [op, role, introduction, ...extra] = process.argv.slice(2);
 const host = role === "host";
+const privateWorker = process.env.ID_GRAPH_HOSTED === "1";
 const dir = process.env.ID_GRAPH_NODE_DIR;
 if (!dir || !isAbsolute(dir) || (!host && role !== "guest") || extra.length ||
     !(op === "prepare" && !introduction || op === "run" && introduction)) {
@@ -57,7 +58,7 @@ async function run() {
   const errors = [];
   const { http, origin } = await surface(errors);
   const native = helper(process.env.ID_GRAPH_AUTHORITY, ["--relay-proof"]);
-  let complete = false;
+  let complete = false, hosted;
   const stage = async sync => {
     const result = await native.request({ sync });
     assert.equal(result.stage, sync);
@@ -72,11 +73,20 @@ async function run() {
         host: [...Buffer.from(anchor.host, "hex")] } });
     assert.deepEqual(init.opening, opening);
     assert.equal(init.authors[sender], summary.member);
+    if (privateWorker) {
+      const { hostedReplica } = await import("../../hosted-worker/smoke/graph-session.mjs");
+      const roster = host ? [summary.member, remote.member] : [remote.member, summary.member];
+      assert.deepEqual(init.authors, roster);
+      hosted = await hostedReplica(origin, roster);
+    }
     const page = await browser.newPage();
     const starts = [], missed = [];
     page.setDefaultTimeout(45_000);
     observe(page, starts, missed, errors);
-    await page.exposeFunction("connectReplica", () => native.request({ action: "connect", sender }));
+    await page.exposeFunction("connectReplica", async () => {
+      const pair = await native.request({ action: "connect", sender });
+      return hosted ? hosted.issue(sender, pair) : pair;
+    });
     await page.exposeFunction("signFrame", frame => native.request({ action: "sign", sender, frame }));
     await page.exposeFunction("verifyFrame", (batch, frame, header) =>
       native.request({ action: "verify", sender, batch, frame, header }));
@@ -89,7 +99,8 @@ async function run() {
     else await edit(page, "a");
     await wait(page, 1);
     if (!host) {
-      await page.evaluate(() => window.client.disconnect());
+      if (hosted) await hosted.suspend(sender);
+      else await page.evaluate(() => window.client.disconnect());
       await wait(page, 1, "Offline");
       await edit(page, "!");
       await wait(page, 1, "Offline · Unsynced");
@@ -102,13 +113,17 @@ async function run() {
       await wait(page, 3);
     }
     await stage(2);
-    if (!host) await page.getByRole("button", { name: "Rejoin" }).click();
+    if (!host) {
+      await hosted?.resume(sender);
+      await page.getByRole("button", { name: "Rejoin" }).click();
+    }
     await wait(page, 4);
     const final = await page.evaluate(() => ({ ...window.client.read(), text: window.original.textContent }));
     assert.equal(final.text, "draftabc!");
     assert.equal(final.pm.content[0].content[0].text, final.text);
     assert.deepEqual(starts, host ? [[0, 0]] : [[0, 0], [1, 3]]);
     assert.deepEqual(missed, host ? [] : [1, 2]);
+    const upgrades = await hosted?.checkNode(sender, starts.length);
     await stage(3);
     if (!host) await wait(page, 4, "Offline");
     const reopened = await native.request({ action: "restart" });
@@ -121,9 +136,11 @@ async function run() {
     assert.deepEqual(errors, []);
     complete = true;
     console.log(JSON.stringify({ role, carrier: "owned-relay", starts, missed, version: final.version,
-      head: final.through.operation, replayed: true, revoked: true }));
+      head: final.through.operation, replayed: true, revoked: true,
+      upgrades, registryWithdrawal: hosted ? !host : undefined }));
   } finally {
     await browser.close();
+    await hosted?.close();
     http.closeAllConnections();
     http.close();
     await native.close().catch(e => { if (complete) throw e; });

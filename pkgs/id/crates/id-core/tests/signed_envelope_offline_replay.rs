@@ -199,7 +199,10 @@ fn decode_rejects_unknown_critical_fields_trailing_bytes_bad_version_and_empty_l
     }
     let bad_ver_err = Body::from_value(&Value::Map(body_entries))
         .expect_err("unsupported body version must fail");
-    assert_eq!(bad_ver_err, EnvelopeError::UnsupportedVersion(BODY_VERSION + 1));
+    assert_eq!(
+        bad_ver_err,
+        EnvelopeError::UnsupportedVersion(BODY_VERSION + 1)
+    );
 
     // Empty and over-length labels fail closed.
     let mut empty_domain = sample_body(&key, &payload);
