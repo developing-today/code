@@ -280,7 +280,7 @@ jobs:
               dir="pkgs/fleet/drive-door"; build="bun test && bun run typecheck"
               health_url="https://drive-door.developing-today.workers.dev/health"
               health_marker='"service":"drive-door"'
-              version_url="https://drive-door.developing-today.workers.dev/version" ;;
+              version_url="https://drive-door.developing-today.workers.dev/version"; driver="cf" ;;
             pm-notify)
               dir="pm-stack/notify-relay"; build="bun test && bun run typecheck"
               health_url="https://pm-notify.developing-today.workers.dev/status"
