@@ -38,9 +38,9 @@ Use `econ: "../package.roc"` ([`package.roc`](package.roc)) in a sibling consume
 
 ## Exported Module Surface
 
-- **`Currency`** (types: `CurrencySpec`, `Balance`, `SupplyTotal`, `EntryKind`, `LedgerEntry`, `Bank`; constants: `u64_max`, `max_decimals`): `empty`, `checked_add`, `checked_sub`, `checked_mul_bps`, `register_currency` (`InvalidCode`/`InvalidDecimals`/`DuplicateCurrency`), `has_currency`, `get_currency` (`UnknownCurrency`), `balance_of`, `has_balance`, `can_afford`, `mint`, `burn`, `transfer`, `total_supply` (`Overflow`), `total_minted`, `total_burned`, `supply_conserved`, `conserved`, `currency_count`, `currency_codes`, `ledger_len`, `ledger_entries`, `ledger_for_account`, `format_minor`, `format_amount`.
-- **`Trade`** (types: `Side`, `Phase`, `ItemStack`, `Offer`, `InventoryEntry`, `LedgerState`, `Session`, `Event`, `Error`): `empty_offer`, `open` (`InvalidParty`/`SameParty`), `validate_offer` (`DuplicateItem`/`ZeroItemQty`/`InvalidItemId`/`InvalidCurrency`), `offer_changed`, `lock`, `unlock`, `confirm`, `cancel`, `apply`, `item_balance`, `add_item`, `total_item_supply` (`Overflow`), `validate_escrow`, `execute`, `is_open`, `is_locked`, `is_confirmed`, `both_locked`, `both_confirmed`, `offer_for`, `is_empty_offer`, `total_offer_items` (`Overflow`).
-- **`Auction`** (types: `FeeConfig`, `Status`, `Listing`, `CreateParams`, `Refund`, `FeeSplit`, `BidOutcome`, `Settlement`, `Filter`, `House`, `Error`): `new_house` (`InvalidFeeBps`/`InvalidAccount`/`SameSystemAccount`), `calc_fee_split` (`InvalidFeeBps`), `minimum_next_bid` (`Overflow`), `calc_outbid_refund`, `effective_price`, `get_listing` (`ListingNotFound`), `create_listing`, `place_bid`, `buyout`, `settle_expired`, `cancel_listing`, `search`, `search_open_at`, `is_active`, `has_bids`, `has_buyout`, `is_open_at`, `time_remaining`, `active_count`, `seller_listings`.
+- **[`Currency`](Currency.roc)** (types: `CurrencySpec`, `Balance`, `SupplyTotal`, `EntryKind`, `LedgerEntry`, `Bank`; constants: `u64_max`, `max_decimals`): `empty`, `checked_add`, `checked_sub`, `checked_mul_bps`, `register_currency` (`InvalidCode`/`InvalidDecimals`/`DuplicateCurrency`), `has_currency`, `get_currency` (`UnknownCurrency`), `balance_of`, `has_balance`, `can_afford`, `mint`, `burn`, `transfer`, `total_supply` (`Overflow`), `total_minted`, `total_burned`, `supply_conserved`, `conserved`, `currency_count`, `currency_codes`, `ledger_len`, `ledger_entries`, `ledger_for_account`, `format_minor`, `format_amount`.
+- **[`Trade`](Trade.roc)** (types: `Side`, `Phase`, `ItemStack`, `Offer`, `InventoryEntry`, `LedgerState`, `Session`, `Event`, `Error`): `empty_offer`, `open` (`InvalidParty`/`SameParty`), `validate_offer` (`DuplicateItem`/`ZeroItemQty`/`InvalidItemId`/`InvalidCurrency`), `offer_changed`, `lock`, `unlock`, `confirm`, `cancel`, `apply`, `item_balance`, `add_item`, `total_item_supply` (`Overflow`), `validate_escrow`, `execute`, `is_open`, `is_locked`, `is_confirmed`, `both_locked`, `both_confirmed`, `offer_for`, `is_empty_offer`, `total_offer_items` (`Overflow`).
+- **[`Auction`](Auction.roc)** (types: `FeeConfig`, `Status`, `Listing`, `CreateParams`, `Refund`, `FeeSplit`, `BidOutcome`, `Settlement`, `Filter`, `House`, `Error`): `new_house` (`InvalidFeeBps`/`InvalidAccount`/`SameSystemAccount`), `calc_fee_split` (`InvalidFeeBps`), `minimum_next_bid` (`Overflow`), `calc_outbid_refund`, `effective_price`, `get_listing` (`ListingNotFound`), `create_listing`, `place_bid`, `buyout`, `settle_expired`, `cancel_listing`, `search`, `search_open_at`, `is_active`, `has_bids`, `has_buyout`, `is_open_at`, `time_remaining`, `active_count`, `seller_listings`.
 
 ## Tests
 
@@ -51,8 +51,11 @@ nix develop ./pkgs/id --command roc test pkgs/id/packages/id-economy/tests/packa
 nix develop ./pkgs/id --command roc test pkgs/id/packages/id-economy/package.roc
 ```
 
-The [test manifest](tests/package.roc) imports [`package.roc`](package.roc) under the `econ` alias and runs [`tests/Consumer.roc`](tests/Consumer.roc) (33 `expect` assertions) and [`tests/EconomyCurrency0225z.roc`](tests/EconomyCurrency0225z.roc) (1 `expect` assertion), complementing 9 inline `expect` assertions across `Currency.roc` (1), `Trade.roc` (4), and `Auction.roc` (4) (43 total).
+The [test manifest](tests/package.roc) imports [`package.roc`](package.roc) under the `econ` alias and runs 34 consumer `expect` assertions across [`tests/Consumer.roc`](tests/Consumer.roc) (33) and [`tests/EconomyCurrency0225z.roc`](tests/EconomyCurrency0225z.roc) (1), complementing 9 inline `expect` assertions across [`Currency.roc`](Currency.roc) (1), [`Trade.roc`](Trade.roc) (4), and [`Auction.roc`](Auction.roc) (4) (43 total).
 
 ## Scheduled CI & Fleet Registry
 
-Tracked in [`../../../../doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md) and checked by [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml).
+Tracked in [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md):
+
+- [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC), plus `workflow_dispatch`.
+- [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC), plus `workflow_dispatch`.

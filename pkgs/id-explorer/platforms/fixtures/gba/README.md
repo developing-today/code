@@ -19,3 +19,8 @@ Epic #31813 (M6 PR C).
   - `manifest.json` (`id.cartridge-manifest/v1`).
 - `build.sh`: strict zero-arg `#3352` script (any argument exits `2`).
   Reproduces `core/gba_core.wasm` and all fixtures bit-for-bit.
+## Fleet Schedule & CI References
+
+- [Fleet Schedule Registry](../../../../../doc/fleet-schedule-registry.md) — authoritative inventory of scheduled CI workflows and cron cadences (`94/94` workflows verified across `187` workflow files).
+- [ID Explorer Deploy Workflow](../../../../../.github/workflows/id-explorer-deploy.yml) — repository CI workflow covering `pkgs/id-explorer` deployment checks.
+- [Patch Series Exchange Contract](../../../../../doc/living/patch-series-exchange.md) — flat `r3` Drive patch-series publication and verification protocol.
