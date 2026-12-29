@@ -287,7 +287,7 @@ proptest! {
             prop_assert!(matches!(
                 builder.add_world(bad_id, bad_j.as_bytes()),
                 Err(GrowthError::Malformed { ref world_id, line: 2 }) if world_id == bad_id
-            , "expected Malformed { line: 2 }"));
+            ), "expected Malformed { line: 2 }");
 
             let view = builder.finish();
             let actual_ids: Vec<String> = view.worlds.iter().map(|w| w.world_id.clone()).collect();
@@ -352,7 +352,7 @@ proptest! {
             prop_assert!(matches!(
                 b.add_world(&expected_id, b"".as_slice()),
                 Err(GrowthError::MissingHeader { ref world_id }) if world_id == &expected_id
-            , "expected MissingHeader"));
+            ), "expected MissingHeader");
         }
 
         // First entry is Issued instead of Created -> MissingHeader.
@@ -361,7 +361,7 @@ proptest! {
             prop_assert!(matches!(
                 b.add_world(&expected_id, no_hdr.as_bytes()),
                 Err(GrowthError::MissingHeader { ref world_id }) if world_id == &expected_id
-            , "expected MissingHeader"));
+            ), "expected MissingHeader");
         }
 
         // Mismatched world_id -> WrongWorld.
@@ -372,7 +372,7 @@ proptest! {
                 b.add_world(&expected_id, wrong.as_bytes()),
                 Err(GrowthError::WrongWorld { ref world_id, ref found })
                     if world_id == &expected_id && found == &other_id
-            , "expected WrongWorld"));
+            ), "expected WrongWorld");
         }
 
         // Version 0 -> UnsupportedJournalVersion.
@@ -382,7 +382,7 @@ proptest! {
                 b.add_world(&expected_id, v0.as_bytes()),
                 Err(GrowthError::UnsupportedJournalVersion { ref world_id, version: 0 })
                     if world_id == &expected_id
-            , "expected UnsupportedJournalVersion version 0"));
+            ), "expected UnsupportedJournalVersion version 0");
         }
 
         // Version > MAX_JOURNAL_VERSION -> UnsupportedJournalVersion.
@@ -392,7 +392,7 @@ proptest! {
                 b.add_world(&expected_id, v_hi.as_bytes()),
                 Err(GrowthError::UnsupportedJournalVersion { ref world_id, version })
                     if world_id == &expected_id && version == too_high_version
-            , "expected UnsupportedJournalVersion"));
+            ), "expected UnsupportedJournalVersion");
         }
 
         // Valid version in 1..=MAX_JOURNAL_VERSION -> accepted and recorded.

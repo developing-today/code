@@ -250,7 +250,7 @@ proptest! {
         prop_assert!(matches!(
             import_dup_role,
             Err(TemplateImportError::DuplicateRole { ref name }) if name == &role_name
-        , "expected DuplicateRole"));
+        ), "expected DuplicateRole");
 
         // 4. Export currently permits duplicate program identities, while import rejects them.
         let dup_prog = ProgramIdentity {
@@ -273,7 +273,7 @@ proptest! {
         prop_assert!(matches!(
             import_dup_prog,
             Err(TemplateImportError::DuplicateProgram { .. })
-        , "expected DuplicateProgram"));
+        ), "expected DuplicateProgram");
     }
 
     #[test]
@@ -320,7 +320,7 @@ proptest! {
         prop_assert!(matches!(
             atomic_err,
             Err(TemplateImportError::ProvenanceViolation { .. })
-        , "expected ProvenanceViolation"));
+        ), "expected ProvenanceViolation");
         prop_assert!(imported.installs.is_empty());
         prop_assert_eq!(imported.gaps.len(), 2);
 
