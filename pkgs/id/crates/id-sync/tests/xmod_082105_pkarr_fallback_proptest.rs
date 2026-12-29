@@ -53,9 +53,9 @@ proptest! {
         let signing = SigningKey::from_bytes(&key_seed);
         let key = signing.verifying_key().to_bytes();
         let list_res = ServerList::new(addrs.clone());
-        prop_assert!(list_res.is_some());
+        prop_assert!(list_res.is_ok());
 
-        if let Some(list) = list_res {
+        if let Ok(list) = list_res {
             let seq_res = i64::try_from(now.saturating_mul(1_000_000));
             prop_assert!(seq_res.is_ok());
             if let Ok(seq) = seq_res {
@@ -95,13 +95,13 @@ proptest! {
             Ipv4Addr::new(multicast_first, octets[0], octets[1], octets[2]),
             port,
         );
-        prop_assert!(ServerList::new(vec![multicast]).is_none());
+        prop_assert!(ServerList::new(vec![multicast]).is_err());
 
         let unspecified = SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, port);
-        prop_assert!(ServerList::new(vec![unspecified]).is_none());
+        prop_assert!(ServerList::new(vec![unspecified]).is_err());
 
         let broadcast = SocketAddrV4::new(Ipv4Addr::BROADCAST, port);
-        prop_assert!(ServerList::new(vec![broadcast]).is_none());
+        prop_assert!(ServerList::new(vec![broadcast]).is_err());
     }
 
     #[test]
@@ -117,7 +117,7 @@ proptest! {
         let key = signing.verifying_key().to_bytes();
         let wrong_key = SigningKey::from_bytes(&wrong_seed).verifying_key().to_bytes();
 
-        if let (Some(list), Ok(seq)) = (
+        if let (Ok(list), Ok(seq)) = (
             ServerList::new(vec![addr]),
             i64::try_from(now.saturating_mul(1_000_000)),
         ) {
