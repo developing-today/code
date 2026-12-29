@@ -38,3 +38,10 @@ Any value other than `0`..`3` is invalid and must be rejected by the decoder.
 - Enforce lowercase field names and reject malformed pseudo-header or control-data sequences (method, scheme, authority, path for requests; status code for responses).
 - Support graceful truncation when EOF occurs on a section boundary while rejecting truncated mid-field or mid-chunk payloads.
 - Verify that every trailing byte after the final section is strictly `0x00`.
+- **Primary Source**: IETF RFC 9292 (August 2022), _Binary Representation of HTTP Messages_, M. Thomson and C. A. Wood (`https://www.rfc-editor.org/info/rfc9292/`)
+  | Framing Indicator | Message Kind | Length Mode |
+  | --- | --- | --- |
+  | `0` | HTTP Request | Known-Length |
+  | `1` | HTTP Response | Known-Length |
+  | `2` | HTTP Request | Indeterminate-Length |
+  | `3` | HTTP Response | Indeterminate-Length |

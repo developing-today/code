@@ -4,13 +4,13 @@
 
 A profile has one public avatar selection. Anyone viewing the profile can also open **ID presets** to see all three generated pictures and names, even if the owner chose a photo or alias. Clients derive all presets locally for every public ID, regardless of account age.
 
-| Stored avatar | Display | Behavior on upgrade |
-| --- | --- | --- |
-| Empty string | Follow latest, currently v2 | May change when the default edition changes |
-| `p1` | Original mirrored seven-row ID mark | Keeps the v1 pattern |
-| `p2:` and eight digits | Pinned preset or customized v2 portrait | Keeps all eight v2 choices |
-| `p3:` and ten digits | Pinned v3 portrait | Keeps eight shared traits plus frame and crest |
-| One of 12 allowed symbols (`🌱`, `🦊`, `🐙`, `🦉`, `🐝`, `🐢`, `🌻`, `🪐`, `🌙`, `🌊`, `🍄`, `🦋`) or a 4,096-char Base64 (`[A-Za-z0-9+/]`) 32 × 32 raw RGB picture (3,072 bytes) | Owner’s chosen image | Independent of portrait generation |
+| Stored avatar                                                                                                                                                                     | Display                                 | Behavior on upgrade                            |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------- | ---------------------------------------------- |
+| Empty string                                                                                                                                                                      | Follow latest, currently v2             | May change when the default edition changes    |
+| `p1`                                                                                                                                                                              | Original mirrored seven-row ID mark     | Keeps the v1 pattern                           |
+| `p2:` and eight digits                                                                                                                                                            | Pinned preset or customized v2 portrait | Keeps all eight v2 choices                     |
+| `p3:` and ten digits                                                                                                                                                              | Pinned v3 portrait                      | Keeps eight shared traits plus frame and crest |
+| One of 12 allowed symbols (`🌱`, `🦊`, `🐙`, `🦉`, `🐝`, `🐢`, `🌻`, `🪐`, `🌙`, `🌊`, `🍄`, `🦋`) or a 4,096-char Base64 (`[A-Za-z0-9+/]`) 32 × 32 raw RGB picture (3,072 bytes) | Owner’s chosen image                    | Independent of portrait generation             |
 
 For a favorite dolphin wizard, choose **Keep my v2 preset** and save. To try different costumes, lock **Animal** and **Headwear**, reroll, then save the combination you like. Locks apply during the editing session. Saving persists the resulting choices, including unlocked ones. The roll and the lock checkboxes are transient. **Revert** restores the last saved selection while editing.
 
@@ -36,8 +36,8 @@ digit(channel) = lowercase_base36(mix(id, channel, seed) mod size(channel))
 Append one zero-based digit per channel after `p2:`, following the frozen [v2 catalog](../../id-explorer/community/portraits.mjs).
 
 | Channel | base | hat | outfit | gear | pose | effect | background | palette |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Size | 36 | 16 | 12 | 12 | 8 | 8 | 10 | 16 |
+| ------- | ---- | --- | ------ | ---- | ---- | ------ | ---------- | ------- |
+| Size    | 36   | 16  | 12     | 12   | 8    | 8      | 10         | 16      |
 
 For example, `p2:11000000` selects Dolphin, Wizard and the first option in each remaining slot. Require exactly eight ASCII digits from `0-9a-z`. Reject out-of-range indices, extra characters, uppercase digits and unknown editions on write. Unassigned values remain reserved. Never reduce an incoming index modulo the catalog size. Modulo applies only during generation. The [compatibility tests](../../id-explorer/test/portraits.test.mjs) include an independent arithmetic oracle and boundary examples.
 

@@ -1,5 +1,15 @@
 import sample from "../hosted-worker/test/fixtures/hosted-export-sets.json" with { type: "json" };
-import { compare, inspect, MAX_BYTES, MAX_CHANGES, readView, saveView, transfer, type Location, type Snapshot } from "./view.ts";
+import {
+  compare,
+  inspect,
+  MAX_BYTES,
+  MAX_CHANGES,
+  readView,
+  saveView,
+  transfer,
+  type Location,
+  type Snapshot,
+} from "./view.ts";
 
 const get = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const kind = get<HTMLSelectElement>("kind");
@@ -26,14 +36,22 @@ function download(bytes: Uint8Array, name: string) {
 }
 
 const labels = new Map([
-  ["document.put", "File saved"], ["document.remove", "File removed"],
-  ["message", "Message"], ["chat.message.v1", "Chat message"],
-  ["note.create", "Note created"], ["note.revise", "Note edited"],
+  ["document.put", "File saved"],
+  ["document.remove", "File removed"],
+  ["message", "Message"],
+  ["chat.message.v1", "Chat message"],
+  ["note.create", "Note created"],
+  ["note.revise", "Note edited"],
 ]);
 
 // Keep imported paths intact even when a copy has no matching events.
-function options(select: HTMLSelectElement, title: string, values: Set<string>, selected: string | undefined,
-    label: (value: string) => string) {
+function options(
+  select: HTMLSelectElement,
+  title: string,
+  values: Set<string>,
+  selected: string | undefined,
+  label: (value: string) => string,
+) {
   select.replaceChildren(new Option(title, ""));
   for (const value of values) select.add(new Option(label(value), value));
   if (selected !== undefined && !values.has(selected)) select.add(new Option("No match in these copies", selected));
@@ -55,19 +73,33 @@ function render() {
   const all = compare(a, b, []);
   const rows = compare(a, b, prefix, locationFilter.value as Location);
   locationFilter.hidden = !b;
-  options(kind, "All changes", new Set(all.map(row => row.kind)), prefix[0], name => labels.get(name) ?? name);
-  const byKind = all.filter(row => row.kind === prefix[0]);
+  options(kind, "All changes", new Set(all.map((row) => row.kind)), prefix[0], (name) => labels.get(name) ?? name);
+  const byKind = all.filter((row) => row.kind === prefix[0]);
   author.hidden = !prefix.length;
-  options(author, "All signing keys", new Set(byKind.map(row => row.author)), prefix[1], key => "Key " + key.slice(0, 12));
+  options(
+    author,
+    "All signing keys",
+    new Set(byKind.map((row) => row.author)),
+    prefix[1],
+    (key) => "Key " + key.slice(0, 12),
+  );
   eventId.hidden = prefix.length < 2;
-  options(eventId, "All changes by this key", new Set(byKind.filter(row => row.author === prefix[1]).map(row => row.id)),
-    prefix[2], id => "Change " + id.slice(0, 12));
+  options(
+    eventId,
+    "All changes by this key",
+    new Set(byKind.filter((row) => row.author === prefix[1]).map((row) => row.id)),
+    prefix[2],
+    (id) => "Change " + id.slice(0, 12),
+  );
 
   send.disabled = !rows.length || rows.length > MAX_CHANGES;
-  const attachments = new Set(rows.map(row => row.fileHash).filter(Boolean)).size;
-  get("included").textContent = rows.length > MAX_CHANGES ? "Choose at most 2,000 changes."
-    : !rows.length ? "Nothing to transfer. Try a different filter."
-    : "Includes the changes shown below and " + attachments + (attachments === 1 ? " file." : " files.");
+  const attachments = new Set(rows.map((row) => row.fileHash).filter(Boolean)).size;
+  get("included").textContent =
+    rows.length > MAX_CHANGES
+      ? "Choose at most 2,000 changes."
+      : !rows.length
+        ? "Nothing to transfer. Try a different filter."
+        : "Includes the changes shown below and " + attachments + (attachments === 1 ? " file." : " files.");
   send.onclick = async () => {
     controls.disabled = true;
     progress.textContent = "Checking the selected changes…";
@@ -83,7 +115,9 @@ function render() {
   };
   get("summary").textContent = rows.length + (rows.length === 1 ? " change" : " changes");
   get("counts").textContent = b
-    ? ["Both", "A only", "B only"].map(label => label + " · " + rows.filter(r => r.location === label).length).join("    /    ")
+    ? ["Both", "A only", "B only"]
+        .map((label) => label + " · " + rows.filter((r) => r.location === label).length)
+        .join("    /    ")
     : "Only copy A is open.";
   for (const row of rows) {
     const li = document.createElement("li");
@@ -138,7 +172,8 @@ function demo() {
     b = snapshot;
     locationFilter.value = "All";
     sourceA = "A · Sample";
-    source = "Sample · Copy B has one more signed change than copy A. Choose “Missing from A” to download just that change.";
+    source =
+      "Sample · Copy B has one more signed change than copy A. Choose “Missing from A” to download just that change.";
     prefix = [];
   }, "Could not check the sample. Try a current browser with Ed25519 support on HTTPS.");
 }
@@ -150,32 +185,41 @@ for (const id of ["first", "second", "open-view"]) {
     input.value = "";
     if (!file) return;
     const filter = id === "open-view";
-    void load(async () => {
-      if (file.size > (filter ? 1024 : MAX_BYTES)) throw Error("File too large");
-      if (filter) {
-        prefix = readView(new Uint8Array(await file.arrayBuffer()));
-        return;
-      }
-      const snapshot = await inspect(JSON.parse(await file.text()));
-      locationFilter.value = "All";
-      if (id === "first") {
-        a = snapshot;
-        b = null;
-        sourceA = "A · " + file.name;
-        source = sourceA;
-      } else {
-        b = snapshot;
-        source = sourceA + "   /   B · " + file.name;
-      }
-      prefix = [];
-    }, filter ? "Choose an ID event filter without a time limit." :
-      "Could not verify this file. Choose an intact, small bridge export.");
+    void load(
+      async () => {
+        if (file.size > (filter ? 1024 : MAX_BYTES)) throw Error("File too large");
+        if (filter) {
+          prefix = readView(new Uint8Array(await file.arrayBuffer()));
+          return;
+        }
+        const snapshot = await inspect(JSON.parse(await file.text()));
+        locationFilter.value = "All";
+        if (id === "first") {
+          a = snapshot;
+          b = null;
+          sourceA = "A · " + file.name;
+          source = sourceA;
+        } else {
+          b = snapshot;
+          source = sourceA + "   /   B · " + file.name;
+        }
+        prefix = [];
+      },
+      filter
+        ? "Choose an ID event filter without a time limit."
+        : "Could not verify this file. Choose an intact, small bridge export.",
+    );
   };
 }
 
-get("sample").onclick = () => { void demo(); };
+get("sample").onclick = () => {
+  void demo();
+};
 get("reset").onclick = clear;
-kind.onchange = () => { prefix = kind.selectedIndex ? [kind.value] : []; render(); };
+kind.onchange = () => {
+  prefix = kind.selectedIndex ? [kind.value] : [];
+  render();
+};
 author.onchange = () => {
   prefix = author.selectedIndex ? [kind.value, author.value] : [kind.value];
   render();

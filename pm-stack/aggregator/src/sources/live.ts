@@ -1613,7 +1613,7 @@ export function liveSource(
           .then(extractUninstrumentedServices)
           .catch(() => []));
       const store = new SnapshotStore(cfg.snapshotsDir, opts?.snapshotRemote);
-      const history = await store.byService().catch(() => ({}));
+      const history = await store.byService({ dashboard: true }).catch(() => ({}));
       const domains =
         feed?.dns && isDnsSection(feed.dns)
           ? {

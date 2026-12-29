@@ -23,6 +23,11 @@
 //! - `content_id`: BLAKE3 content ids over a 4 KiB payload.
 //! - `graph_query`: one page of a subject-bound pattern over a
 //!   1,024-assertion in-memory graph snapshot.
+//!
+//! ABI.md drift audit (Run 85): pure Rust instruction-count benchmark binary;
+//! exposes no FFI/ABI symbols or host shims and introduces no drift against
+//! `pkgs/id/examples/roc-world/ABI.md`, `pkgs/id/examples/roc-web-wasm/ABI.md`,
+//! or `pkgs/id/examples/roc-stdio/platform.roc`.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 

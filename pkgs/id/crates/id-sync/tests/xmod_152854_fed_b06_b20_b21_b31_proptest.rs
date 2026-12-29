@@ -257,6 +257,21 @@ proptest! {
             expires_at: Some(expires_at),
         };
 
+        // Production precedence: direction is judged before the peer is
+        // looked up, so a mismatched direction denies as WrongDirection
+        // for missing, out-of-window, and present policies alike.
+        if dir != op.direction() {
+            prop_assert_eq!(
+                decide(None, op, dir, &gate, now),
+                Decision::Deny(DenyReason::WrongDirection)
+            );
+            prop_assert_eq!(
+                decide(Some(&policy), op, dir, &gate, now),
+                Decision::Deny(DenyReason::WrongDirection)
+            );
+            return Ok(());
+        }
+
         // Missing policy always denies as UnknownPeer.
         prop_assert_eq!(
             decide(None, op, dir, &gate, now),
@@ -271,12 +286,6 @@ proptest! {
             return Ok(());
         }
 
-        // Direction mismatch is always denied.
-        if dir != op.direction() {
-            prop_assert_eq!(decision, Decision::Deny(DenyReason::WrongDirection));
-            return Ok(());
-        }
-
         // CompletenessAuthority and CrossTenantAccess are never granted by class.
         if matches!(op, Operation::CompletenessAuthority | Operation::CrossTenantAccess) {
             prop_assert_eq!(decision, Decision::Deny(DenyReason::NotGrantedByClass));
@@ -288,12 +297,22 @@ proptest! {
             prop_assert!(matches!(decision, Decision::Deny(_)));
         }
 
-        // SendOnly forbids inbound; AcceptSignedFrom forbids outbound.
-        if class == PeerClass::SendOnly && dir == Direction::Inbound {
-            prop_assert!(matches!(decision, Decision::Deny(_)));
+        // Data transfer and relay are checked against the directional class.
+        if class == PeerClass::SendOnly && op == Operation::AcceptData {
+            prop_assert_eq!(decision, Decision::Deny(DenyReason::ClassForbids));
         }
-        if class == PeerClass::AcceptSignedFrom && dir == Direction::Outbound {
-            prop_assert!(matches!(decision, Decision::Deny(_)));
+        if class == PeerClass::AcceptSignedFrom && op == Operation::SendData {
+            prop_assert_eq!(decision, Decision::Deny(DenyReason::ClassForbids));
+        }
+        if op == Operation::QueryRelay {
+            let expected = if class == PeerClass::AcceptSignedFrom {
+                Decision::Deny(DenyReason::ClassForbids)
+            } else if relay_granted {
+                Decision::Allow
+            } else {
+                Decision::Deny(DenyReason::NotGrantedByClass)
+            };
+            prop_assert_eq!(decision, expected);
         }
     }
 }

@@ -1,0 +1,45 @@
+data.cloudflare_zone.developing_today: Reading...
+data.cloudflare_zone.developing_today_com: Reading...
+data.cloudflare_zone.developing_today_com: Read complete after 3s [id=6b678e8383852b0c872e87539eea2f2c]
+data.cloudflare_zone.developing_today: Read complete after 4s [id=8c2b73848a55fdda0291aabb9fd5d4f5]
+
+Changes to Outputs:
+  + developing_today_com_name_servers = [
+      + "eva.ns.cloudflare.com",
+      + "robert.ns.cloudflare.com",
+    ]
+  + developing_today_com_status       = "pending"
+  + developing_today_name_servers     = [
+      + "eva.ns.cloudflare.com",
+      + "robert.ns.cloudflare.com",
+    ]
+  + developing_today_status           = "pending"
+
+You can apply this plan to save these new output values to the OpenTofu
+state, without changing any real infrastructure.
+
+Error: Resource precondition failed
+
+  on main.tf line 45, in resource "terraform_data" "activation_gate":
+  45:       condition     = data.cloudflare_zone.developing_today.status == "active"
+    ├────────────────
+    │ data.cloudflare_zone.developing_today.status is "pending"
+    ├────────────────
+    │ Diff: 
+    │     "pending" -> "active"
+
+developing.today is not active on Cloudflare yet (status: pending). Do not
+proceed with post-flip applies.
+
+Error: Resource precondition failed
+
+  on main.tf line 49, in resource "terraform_data" "activation_gate":
+  49:       condition     = data.cloudflare_zone.developing_today_com.status == "active"
+    ├────────────────
+    │ data.cloudflare_zone.developing_today_com.status is "pending"
+    ├────────────────
+    │ Diff: 
+    │     "pending" -> "active"
+
+developing-today.com is not active on Cloudflare yet (status: pending). Do
+not proceed with post-flip applies.

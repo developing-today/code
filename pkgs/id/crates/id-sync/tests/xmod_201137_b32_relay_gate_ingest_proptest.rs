@@ -3,6 +3,8 @@
 //!
 //! Producer batch `20261222-201137` (Rank 3).
 
+#![expect(clippy::expect_used)]
+
 use std::collections::BTreeSet;
 
 use ed25519_dalek::SigningKey;

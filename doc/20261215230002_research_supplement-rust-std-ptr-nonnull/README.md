@@ -25,3 +25,5 @@
 - `as_ref<'a>(&self) -> &'a T` and `as_mut<'a>(&mut self) -> &'a mut T` return references with an **unbounded lifetime `'a`** chosen by the caller; callers must manually uphold alignment, initialization, single-allocation bounds, and Rust's aliasing rules.
 - Pointer offset operations (`offset`, `add`, `offset_from`) require offsets in bytes to fit in `isize`, remain within a single allocated object, and (for `offset_from`) be an exact multiple of `size_of::<T>()`.
 - Strict Provenance methods such as `with_addr(self, addr: NonZero<usize>) -> NonNull<T>` allow modifying a pointer's address while preserving the provenance of `self`.
+- **Primary Source**: Rust Standard Library Documentation, _`std::ptr::NonNull`_ (`https://doc.rust-lang.org/std/ptr/struct.NonNull.html`)
+  **Variance footgun**: If a custom type uses `NonNull<T>` to allow _mutating_ a `T` through a shared handle (for example, an arena or interior-mutable cell), covariance can be unsound unless paired with `PhantomData<*mut T>` or `PhantomData<UnsafeCell<T>>` to restore invariance.

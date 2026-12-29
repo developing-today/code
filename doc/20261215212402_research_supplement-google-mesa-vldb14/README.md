@@ -34,3 +34,4 @@ At query time for a target snapshot version `V`, Mesa selects a minimal disjoint
 
 - Modeling updates as associative deltas (`[V1, V2]`) decouples write throughput from query latency and makes multi-region replication idempotent and resumable.
 - Keeping compaction policy explicit and asynchronous allows systems to trade write amplification against read fan-in without blocking ingest.
+- **Primary Source**: A. Gupta, F. Yang, J. Govig, A. Kirsch, K. Chan, K. Lai, S. Wu et al., _Mesa: Geo-Replicated, Near Real-Time, Scalable Data Warehousing_, PVLDB Vol. 7, No. 12, pp. 1259-1270, August 2014 (`http://www.vldb.org/pvldb/vol7/p1259-gupta.pdf`)

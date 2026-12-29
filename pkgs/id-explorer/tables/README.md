@@ -47,3 +47,11 @@ the following in the Explorer Fleet browser environment from
 node --test tables/test/table.test.mjs
 CHROME_BIN=$(command -v chromium) node --experimental-transform-types tables/test/browser.mjs
 ```
+
+## Module API (`table.mjs`)
+
+- `maxBytes`: `2 * 1024 * 1024` (2 MiB UTF-8 import ceiling).
+- `parse(text, { separator = "auto", headings = true } = {})`: strips a leading UTF-8 BOM and leading blank lines, rejects control bytes `[\x00-\x08\x0B\x0C\x0E-\x1F]`, auto-detects `,`, `\t`, or `;` from the first unquoted line, and returns `{ headers, rows, separator }` (generating `Column 1..N` when `headings` is `false`).
+- `select(table, columns, query, unique)`: projects selected column indices, applies case-insensitive substring matching across included columns, optionally deduplicates exact rows, and returns `{ headers, rows, duplicates }`.
+- `json({ headers, rows })`: serializes an array of string-valued row objects keyed by header name.
+- `csvIssue({ headers, rows })` and `csv({ headers, rows })`: guard against spreadsheet formula injection by prefixing values matching `/^[\s\p{Cf}]*[=+\-@＝＋－＠\t\r\n]/u` with `'`; `csvIssue` returns an error string (or `""`) if prefixing causes duplicate headers, headers `> 80` code units, or cells `> 32,768` code units, and `csv` throws on any issue or emits UTF-8 BOM + CRLF quoted CSV.

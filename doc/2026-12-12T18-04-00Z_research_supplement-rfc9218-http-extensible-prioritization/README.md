@@ -53,3 +53,7 @@ HTTP/1.1, HTTP/2, and HTTP/3 via the `Priority` header field and hop-by-hop
 
 - RFC 9218 -- Extensible Prioritization Scheme for HTTP (IETF Standards Track, June 2022):
   https://www.rfc-editor.org/info/rfc9218/
+  | Parameter | Type & Range | Default (Request) | Scheduling Semantics |
+  | --- | --- | --- | --- |
+  | **`u` (Urgency)** | Integer `0..7` (`0` = highest, `7` = lowest) | `3` | Servers schedule lower-`u` responses strictly ahead of higher-`u` responses (e.g., `u=0` for HTML/CSS, `u=6` for background prefetch) |
+  | **`i` (Incremental)** | Boolean (`i` = true, `i=?0` = false) | `false` (`?0`) | When `false`, deliver responses of equal urgency sequentially (FIFO) so each finishes fast; when `true`, interleave chunks round-robin for progressive rendering (e.g., progressive images or streaming) |

@@ -131,3 +131,26 @@ export function savePolicy(policy) {
   window.dispatchEvent(new Event("id-color-policy"));
 }
 export const policyKey=key;
+
+export function showAccountIds(){
+  try {
+    return localStorage.getItem("id.showAccountIds")==="1" &&
+      !["1","true"].includes(localStorage.getItem("id.streamerMode"));
+  } catch {return false;}
+}
+export function accountSuffix(id){
+  return showAccountIds() && id ? " · #"+id.slice(-8) : "";
+}
+export function accountIdSetting(){
+  const line=document.createElement("label"), toggle=document.createElement("input");
+  line.className="id-check";
+  toggle.type="checkbox";
+  toggle.checked=showAccountIds();
+  toggle.onchange=()=>{
+    try {localStorage.setItem("id.showAccountIds",toggle.checked?"1":"0");} catch {}
+    toggle.checked=showAccountIds();
+    window.dispatchEvent(new CustomEvent("id-account-ids"));
+  };
+  line.append(toggle," Show account IDs");
+  return line;
+}

@@ -1,1 +1,1 @@
-package [Consumer] { util: "../package.roc" }
+package [Consumer, WorkspaceUndoSlots0225z] { util: "../package.roc" }

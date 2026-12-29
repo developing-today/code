@@ -355,6 +355,21 @@ class CloudflareLiveSnapshotTests(unittest.TestCase):
             self.assertIsNone(snapshot._git_tag_revision("git-aaaaaaaaaaaa"))
         self.assertIsNone(snapshot._git_tag_revision("release-aaaaaaaaaaaa"))
 
+    def test_git_tag_revision_scrubs_leaked_git_redirection_env(self):
+        # #24249: leaked GIT_DIR etc. must not retarget the proof at a decoy.
+        sha = "a" * 40
+        resolved = type("Resolved", (), {"returncode": 0, "stdout": sha + "\n"})()
+        leaked = {name: "/decoy" for name in snapshot.GIT_REDIRECTION_VARS}
+        with (
+            patch.dict(os.environ, {**leaked, "DD_KEEP": "1"}),
+            patch("subprocess.run", return_value=resolved) as run,
+        ):
+            self.assertEqual(snapshot._git_tag_revision("git-" + "a" * 12), sha)
+        env = run.call_args.kwargs["env"]
+        for name in snapshot.GIT_REDIRECTION_VARS:
+            self.assertNotIn(name, env)
+        self.assertEqual(env.get("DD_KEEP"), "1")
+
     def test_unreadable_revision_diagnostics_expose_shape_without_values(self):
         version_id = "12345678-1234-1234-1234-123456789abc"
         message_secret = "deploy-secret-value-should-not-leak"

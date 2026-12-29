@@ -29,3 +29,4 @@ For the alpha `profiles` signal, `otlpexporter` always sends exactly one `otlp-p
 - Confirm `tls.insecure: true` is restricted to trusted loopback or mesh-encrypted links and never used over untrusted networks.
 - Size `sending_queue` capacity and `timeout` against peak span/log burst rates and memory-limiter budgets to avoid OOM kills during backend outages.
 - Evaluate `compression: gzip` vs. `none` based on CPU vs. egress cost for high-volume intra-VPC hops.
+  - OpenTelemetry Collector, _OTLP gRPC Exporter (`otlpexporter`)_: https://github.com/open-telemetry/opentelemetry-collector/blob/main/exporter/otlpexporter/README.md

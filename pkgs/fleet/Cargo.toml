@@ -78,3 +78,6 @@ opt-level = "z"
 lto = true
 codegen-units = 1
 strip = true
+# Explicit (#27331): release wraps on integer overflow while
+# tests panic; size budget forbids the checks' code growth.
+overflow-checks = false

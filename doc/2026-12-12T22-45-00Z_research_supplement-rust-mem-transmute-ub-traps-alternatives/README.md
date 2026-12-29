@@ -50,3 +50,9 @@ whenever possible:
 
 - Rust Standard Library Documentation -- `std::mem::transmute`:
   https://doc.rust-lang.org/std/mem/fn.transmute.html
+  | Trap Category | What Goes Wrong |
+  | --- | --- |
+  | **Bit-Pattern Validity** | Both input and output MUST be valid values of their respective types (e.g., transmuting `u8` value `2` into `bool`, `0` into `NonZeroU32`, or invalid discriminant into an `enum` is immediate UB) |
+  | **Padding Bytes** | Because `transmute` passes values by value, any padding bytes in `Src` or `Dst` are **not guaranteed to be preserved** -- transmuting a padded struct to `[u8; N]` can read uninitialized padding (UB) |
+  | **Pointed-To Alignment** | While `Src` and `Dst` themselves are aligned by value, transmuting pointers/references (`&u8` -> `&u32`, `*const u8` -> `*const u64`) without verifying target alignment causes UB |
+  | **Pointer-to-Integer in `const`** | Transmuting pointers to integers (`*const ()` -> `usize`) in a `const` context is UB unless the pointer originated from an integer; integer operations on the result abort const evaluation |

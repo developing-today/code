@@ -3,6 +3,17 @@
 const day=86400000
 const reasons=['Harassment','Spam or scam','Hate or threats','Personal information','Other']
 const address=id=>typeof id==='string'&&/^[ug]-[a-f0-9]{32}$/.test(id)
+export const isSafetyAddress=address
+export const isValidReportReason=reason=>typeof reason==='string'&&reasons.includes(reason)
+export const safetyReasons=()=>[...reasons]
+export function receiptRemainingMs(target,nowMs=Date.now()) {
+  if(!target||typeof target!=='object')return 0
+  const hasReceipt=Number.isSafeInteger(target.seq)&&typeof target.proof==='string'&&target.proof.length===36
+  if(!hasReceipt||!Number.isFinite(target.at)||!Number.isFinite(nowMs))return 0
+  const age=nowMs-target.at
+  if(age<0||age>=15*60000)return 0
+  return 15*60000-age
+}
 const clean=s=>s.normalize('NFKC').toLowerCase().replace(/[\s\p{Cf}]/gu,'')
 const invalid={error:'Invalid safety request.'}
 export function openSafety(sql) {
@@ -82,7 +93,13 @@ export function openSafety(sql) {
 export function safetyLink(online,send,say,clearSpeaker) {
   let blocks=new Map(),serial=0,pending
   function restore(list,at) {
-    blocks=new Map((list??[]).map(({peer,alias,expires})=>[peer,{peer,alias,until:performance.now()+expires-at}]))
+    const baseAt=Number.isFinite(at)?at:Date.now()
+    const entries=[]
+    for(const item of list??[]){
+      if(!item||!address(item.peer)||!Number.isFinite(item.expires))continue
+      entries.push([item.peer,{peer:item.peer,alias:item.alias,until:performance.now()+item.expires-baseAt}])
+    }
+    blocks=new Map(entries)
     for(const id of blocks.keys())clearSpeaker?.(id)
   }
   const hidden=id=>blocks.has(id)&&blocks.get(id).until>performance.now()
@@ -95,6 +112,7 @@ export function safetyLink(online,send,say,clearSpeaker) {
     resolve(result)
   }
   function receive(m){
+    if(!m||typeof m!=='object')return
     if(m.notice)return say(m.notice)
     if(m.blocks&&m.request===serial)restore(m.blocks,m.at)
     if(pending&&pending.request===m.request)clear(m)
@@ -140,7 +158,7 @@ export function roomSafety(api,back,visitor,message) {
     e.onclick=action
     return e
   }
-  const label=(name,id)=>name+' · '+id.slice(-6)
+  const label=name=>name
   const status=add('p','')
   status.setAttribute('role','status')
   let busy=false

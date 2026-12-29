@@ -446,11 +446,11 @@ Browses, searches and shows worlds over local copies of signed registry lists (#
 id registry --list <PATH>... [--registry-key <HEX>...] [--json] <SUBCOMMAND>
 ```
 
-| Flag             | Argument            | Default  | Meaning                                                                                                                                      |
-| ---------------- | ------------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--list`         | file or dir path    | required | Signed registry list file, or a directory of list files (sorted by filename). Repeatable; the order given is the attribution order on rows.  |
-| `--registry-key` | 64 hex characters   | — (any)  | Serve only lists signed by this registry key. Repeatable; omitting it accepts every list that verifies against its own embedded key.         |
-| `--json`         | flag (global)       | `false`  | Print the `RegistryView` as pretty-printed JSON instead of formatted text lines. Accepted before or after the subcommand.                    |
+| Flag             | Argument          | Default  | Meaning                                                                                                                                     |
+| ---------------- | ----------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--list`         | file or dir path  | required | Signed registry list file, or a directory of list files (sorted by filename). Repeatable; the order given is the attribution order on rows. |
+| `--registry-key` | 64 hex characters | — (any)  | Serve only lists signed by this registry key. Repeatable; omitting it accepts every list that verifies against its own embedded key.        |
+| `--json`         | flag (global)     | `false`  | Print the `RegistryView` as pretty-printed JSON instead of formatted text lines. Accepted before or after the subcommand.                   |
 
 Behaviour common to all `registry` subcommands: every list is verified before rendering (its own signature and shape, plus every entry's world-key signature). Failures: omitting `--list` is a clap error, exit `2`; a malformed `--registry-key` (not 64 hex characters), unreadable path, invalid/unverified list, or key mismatch fails with an error on stderr and exits `1`.
 
@@ -462,9 +462,9 @@ Lists every live, listed world sorted by name then `world_id`.
 id registry --list <PATH>... browse [--occupancy <has_room|near_full|full>]
 ```
 
-| Flag          | Argument                      | Default  | Meaning                                                                                                                    |
-| ------------- | ----------------------------- | -------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `--occupancy` | `has_room\|near_full\|full`   | — (all)  | Filter rows by occupancy state. `parse_occupancy` trims, lowercases, and accepts hyphen spellings (`has-room`, `near-full`). |
+| Flag          | Argument                    | Default | Meaning                                                                                                                      |
+| ------------- | --------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `--occupancy` | `has_room\|near_full\|full` | — (all) | Filter rows by occupancy state. `parse_occupancy` trims, lowercases, and accepts hyphen spellings (`has-room`, `near-full`). |
 
 ### `registry search`
 
@@ -474,11 +474,11 @@ Finds listed worlds whose name or description matches a case-insensitive substri
 id registry --list <PATH>... search [<Q>] [--tag <TAG>] [--occupancy <has_room|near_full|full>]
 ```
 
-| Flag          | Argument                    | Default | Meaning                                                                                            |
-| ------------- | --------------------------- | ------- | -------------------------------------------------------------------------------------------------- |
-| `<Q>`         | text                        | `""`    | Case-insensitive substring matched against world name and description.                             |
-| `--tag`       | exact tag string            | —       | Filter by an exact tag (unsigned registry hint; reflects what a registry holds, not world truth).  |
-| `--occupancy` | `has_room\|near_full\|full` | — (all) | Filter rows by occupancy state (`has-room` and `near-full` are also accepted).                     |
+| Flag          | Argument                    | Default | Meaning                                                                                           |
+| ------------- | --------------------------- | ------- | ------------------------------------------------------------------------------------------------- |
+| `<Q>`         | text                        | `""`    | Case-insensitive substring matched against world name and description.                            |
+| `--tag`       | exact tag string            | —       | Filter by an exact tag (unsigned registry hint; reflects what a registry holds, not world truth). |
+| `--occupancy` | `has_room\|near_full\|full` | — (all) | Filter rows by occupancy state (`has-room` and `near-full` are also accepted).                    |
 
 ### `registry detail`
 
@@ -488,8 +488,8 @@ Shows one world by its full `world_id` in hex or a unique prefix, including ever
 id registry --list <PATH>... detail <WORLD>
 ```
 
-| Flag      | Argument             | Default             | Meaning                                                      |
-| --------- | -------------------- | ------------------- | ------------------------------------------------------------ |
-| `<WORLD>` | hex ID or hex prefix | required positional | The `world_id` in hex, or a unique prefix identifying it.    |
+| Flag      | Argument             | Default             | Meaning                                                   |
+| --------- | -------------------- | ------------------- | --------------------------------------------------------- |
+| `<WORLD>` | hex ID or hex prefix | required positional | The `world_id` in hex, or a unique prefix identifying it. |
 
 Failures: if `<WORLD>` matches zero worlds or multiple worlds ambiguously, `detail` prints an error to stderr and exits `1`.

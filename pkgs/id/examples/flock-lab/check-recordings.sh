@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Compare the complete browser recording, in addition to the engine's final-state check.
 # On Fleet, run bash pkgs/id/examples/flock-lab/check-recordings.sh with Cargo and Python 3.
+# Replays `../flock-roc/migration.flock` across native/browser hosts; invokes no
+# Wasm32 guest ABI exports (`../roc-web-wasm/ABI.md`, `../roc-world/ABI.md`) or
+# native stdio callbacks (`../roc-stdio/platform.roc`) directly.
 set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
 cargo build --locked --release --bin id-flock
@@ -40,42 +43,42 @@ if body[:stride] == body[stride:2 * stride]:
 PY
 
 compare_recording() {
-    local file="$work/$1.bin"
-    shift
-    # Keep a real pipe here to exercise non-seekable stdin.
-    # shellcheck disable=SC2002
-    cat "$plan" | "$runner" "${opts[@]}" --plan - --record "$file" "$@"
-    cmp "$work/packed.bin" "$file"
+  local file="$work/$1.bin"
+  shift
+  # Keep a real pipe here to exercise non-seekable stdin.
+  # shellcheck disable=SC2002
+  cat "$plan" | "$runner" "${opts[@]}" --plan - --record "$file" "$@"
+  cmp "$work/packed.bin" "$file"
 }
 
 for backend in hecs bevy parallel; do
-    compare_recording "$backend" --backend "$backend"
+  compare_recording "$backend" --backend "$backend"
 done
 compare_recording handoff --backend bevy --switch 97:parallel
 
 # Change one valid steering field to catch hosts that parse but ignore the policy.
 awk 'NR == 1 { $6 = ($6 == 8 ? -8 : 8) } { print }' "$plan" |
-    "$runner" "${opts[@]}" --backend packed --plan - --record "$work/changed.bin"
+  "$runner" "${opts[@]}" --backend packed --plan - --record "$work/changed.bin"
 if cmp -s "$work/packed.bin" "$work/changed.bin"; then
-    echo "changing wind at tick zero had no effect" >&2
-    exit 1
+  echo "changing wind at tick zero had no effect" >&2
+  exit 1
 elif [[ $? != 1 ]]; then
-    echo "could not compare the changed recording" >&2
-    exit 1
+  echo "could not compare the changed recording" >&2
+  exit 1
 fi
 
 # A truncated pipe must fail before any recording is created.
 if message=$(head -n "$((ticks - 1))" "$plan" | "$runner" "${opts[@]}" --backend packed \
-    --plan - --record "$work/short.bin" 2>&1); then
-    echo "an incomplete policy was accepted" >&2
-    exit 1
+  --plan - --record "$work/short.bin" 2>&1); then
+  echo "an incomplete policy was accepted" >&2
+  exit 1
 fi
-if [[ "$message" != *"policy ended"* ]]; then
-    echo "unexpected failure on short input: $message" >&2
-    exit 1
+if [[ $message != *"policy ended"* ]]; then
+  echo "unexpected failure on short input: $message" >&2
+  exit 1
 fi
 if [[ -e "$work/short.bin" ]]; then
-    echo "an incomplete policy left a recording behind" >&2
-    exit 1
+  echo "an incomplete policy left a recording behind" >&2
+  exit 1
 fi
 echo "Identical IDFLOCK1 recordings across four backends and a mid-flight switch."

@@ -654,7 +654,7 @@ export async function mountGarden(host) {
   fraction.id="garden-trail-count";
   const hint=item("p");
   hint.setAttribute("aria-live","polite");
-  caption.append(heading,fraction,hint);
+  caption.append(heading," ",fraction,hint);
   const actions=item("div","bc-actions");
   const start=button("garden-start","Start here",()=>selectTrail(nextTrail(-1)));
   const meet=button("garden-meet","Daily meetup",()=>openPlot(meetupPlot(snapshot.day,zone),0));
@@ -1200,7 +1200,7 @@ export async function mountGarden(host) {
     if(!e.isPrimary || e.button!==0) return;
     board.focus({preventScroll:true});
     pointer=e.pointerId;
-    board.setPointerCapture(pointer);
+    try { board.setPointerCapture?.(pointer); } catch {}
     drag(e,true);
   };
   board.onpointermove=e=>drag(e,false);

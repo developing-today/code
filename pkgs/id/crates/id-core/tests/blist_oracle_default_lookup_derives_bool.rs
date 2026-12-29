@@ -1,4 +1,4 @@
-//! BlockList oracle: default lookup() derives from is_blocked().
+//! `BlockList` oracle: default `lookup()` derives from `is_blocked()`.
 //!
 //! Refs #10192
 

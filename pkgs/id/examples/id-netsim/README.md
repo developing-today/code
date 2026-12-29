@@ -14,7 +14,7 @@ fleet queue dispatch --repo developing-today/code --ref "$ref" \
   --dispatch --json
 ```
 
-Omit the argument to run all 41 tests across the 5 test modules (`tests`: 23,
+Omit the argument to run all 43 tests across the 5 test modules (`tests`: 25,
 `clock::tests`: 6, `journal::tests`: 6, `ticket_compaction`: 2,
 `placement_trial`: 4). To reproduce one failure, append its fully qualified
 `module::test_name` (validated against `^[[:alpha:]_][[:alnum:]_]*(::[[:alpha:]_][[:alnum:]_]*)+$`):
@@ -34,7 +34,7 @@ example only; it is not evidence of live-peer or cross-platform conformance.
   `remove_partition`), per-link timing overrides (`set_link_timing`,
   `clear_link_timing`), duplicate delivery (`send_with_duplicate`), in-memory
   branching (`fork`), and range observation (`trace_through`, `trace_between`,
-  `observe_between`, `trace`). Hard bounds: `MAX_EVENTS = 4096`,
+  `observe_between`, `observe_direction_between`, `trace`). Hard bounds: `MAX_EVENTS = 4096`,
   `MAX_PARTITIONS = 128`, `MAX_LINK_TIMINGS = 128`, and `MAX_JITTER = 65_535`.
   Overflow or invalid inputs return `PlanError` without mutating state.
 - **`clock.rs` (`PeerClocks`, `ReceiverReading`, `ClockError`)**: Projects
@@ -87,16 +87,18 @@ though its first decision passes the sustained-demand rule.
 These are deterministic request counts for toy traces, not observed
 latency, production cost, a shipped planner, or authorization to move data.
 
+For a directed link drill, use `Plan::observe_direction_between` to inspect only that direction in an inclusive arrival window without consuming the plan. Observations retain their global insertion sequence and arrival-time partition outcome.
+
 ## Public modules, errors, and bounds
 
 Verified against `lib.rs`, `clock.rs`, `journal.rs`, and `verify.sh`:
 
 - **Root (`lib.rs`)**: `Direction { from: u16, to: u16 }`,
   `Outcome::{Delivered, Partitioned}`, `Observation { arrival, sequence,
-  direction, message_id, outcome }`, and `Plan` (`new`, `fork`,
+direction, message_id, outcome }`, and `Plan` (`new`, `fork`,
   `partition`, `remove_partition`, `set_link_timing`, `clear_link_timing`,
   `remaining_event_slots`, `send`, `send_with_duplicate`, `trace_through`,
-  `trace_between`, `observe_between`, `trace`).
+  `trace_between`, `observe_between`, `observe_direction_between`, `trace`).
   - `PlanError`: `InvalidPartition`, `TooManyPartitions`, `TooManyEvents`,
     `JitterTooLarge`, `InvalidLink`, `TooManyLinkTimings`,
     `DeadlineOverflow`, `InvalidTraceWindow`.
@@ -104,14 +106,14 @@ Verified against `lib.rs`, `clock.rs`, `journal.rs`, and `verify.sh`:
     `MAX_LINK_TIMINGS = 128`, `MAX_JITTER = 65_535`.
 - **Clock (`clock.rs`)**: `PeerClocks` (`set_offset`, `schedule_offset`,
   `cancel_offset`, `local_tick`, `project`), `ReceiverReading { event,
-  local_tick }`, and `ClockError::{TooManyPeers, TooManyChanges,
-  OutOfRange { peer, global_tick, offset }}`. Hard bounds:
+local_tick }`, and `ClockError::{TooManyPeers, TooManyChanges,
+OutOfRange { peer, global_tick, offset }}`. Hard bounds:
   `MAX_OFFSET_PEERS = 128`, `MAX_OFFSET_CHANGES = 256`.
 - **Journal (`journal.rs`)**: `VirtualJournal` (`stage`, `commit`,
   `stage_batch`, `commit_batch`, `crash`, `crash_during_single_append`,
   `reopen`, `reopen_with_repair`, `committed`) and
   `JournalError::{InvalidLength, Full, AlreadyStaged, NothingStaged,
-  Offline, WrongCommitKind}`. Hard bounds: `MAX_RECORD_BYTES = 4096`,
+Offline, WrongCommitKind}`. Hard bounds: `MAX_RECORD_BYTES = 4096`,
   `MAX_RECORDS = 128`.
 - **Harness (`verify.sh`)**: compiles `lib.rs` with
   `rustc --edition=2024 --test`, accepts at most one `module::test_name`

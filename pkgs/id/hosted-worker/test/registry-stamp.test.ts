@@ -283,20 +283,86 @@ test("a stale cached row is refused by the object and retried once on a fresh re
   assert.equal((await worker.fetch(front("/v1/state"), cached as never)).status, 200);
 });
 
-test("requests with a body and tenancy routes always read the registry fresh", async () => {
+async function kvValue(env: unknown, key: string): Promise<unknown> {
+  const response = await worker.fetch(front(`/v1/kv/${key}`), env as never);
+  return ((await response.json()) as { value?: unknown }).value;
+}
+
+function put(path: string, body: string, declared: string | null = String(new TextEncoder().encode(body).length)) {
+  const headers = new Headers({ authorization: `Bearer ${CALLER_TOKEN}` });
+  if (declared !== null) headers.set("content-length", declared);
+  return new Request("https://hosted.example" + path, { method: "PUT", headers, body });
+}
+
+test("with the cache on, a small write routes on the cached row and verifies within a second", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const rows = { current: { ...ACTIVE } };
+  const registry = switchableRegistry(rows);
+  const { env } = world(registry.db);
+  const cached = { ...env, REGISTRY_CACHE_TTL_MS: "60000" };
+  assert.equal((await worker.fetch(front("/v1/state"), cached as never)).status, 200);
+  const before = registry.reads();
+  for (let i = 0; i < 3; i++) {
+    assert.equal((await worker.fetch(put("/v1/kv/k", `v${i}`), cached as never)).status, 200);
+  }
+  // The front door read nothing, and the object's verified stamp was
+  // young enough for every write.
+  assert.equal(registry.reads() - before, 0);
+  // Past the write verify age the object reads its row once more.
+  t.mock.timers.tick(1_001);
+  assert.equal((await worker.fetch(put("/v1/kv/k", "v3"), cached as never)).status, 200);
+  assert.equal(registry.reads() - before, 1);
+  assert.equal(await kvValue(cached, "k"), "v3");
+});
+
+test("a write on a stale cached row is retried once with the same body", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const rows = { current: { ...ACTIVE } };
+  const registry = switchableRegistry(rows);
+  const { env } = world(registry.db);
+  const cached = { ...env, REGISTRY_CACHE_TTL_MS: "60000" };
+  assert.equal((await worker.fetch(front("/v1/state"), cached as never)).status, 200);
+  // A fact changes that still routes to the same object.
+  rows.current = { ...ACTIVE, iroh_id: "ab".repeat(32) };
+  t.mock.timers.tick(1_001);
+  const before = registry.reads();
+  const response = await worker.fetch(put("/v1/kv/r", "kept"), cached as never);
+  assert.equal(response.status, 200);
+  // The object read the new row and refused, then the front door read
+  // it fresh and sent the held body again.
+  assert.equal(registry.reads() - before, 2);
+  assert.equal(await kvValue(cached, "r"), "kept");
+});
+
+test("a suspended tenant's writes are refused within the write verify age", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const rows = { current: { ...ACTIVE } };
+  const registry = switchableRegistry(rows);
+  const { env } = world(registry.db);
+  const cached = { ...env, REGISTRY_CACHE_TTL_MS: "60000" };
+  assert.equal((await worker.fetch(put("/v1/kv/s", "before"), cached as never)).status, 200);
+  assert.equal((await worker.fetch(put("/v1/kv/s", "warm"), cached as never)).status, 200);
+  rows.current = { ...ACTIVE, tenant_state: "suspended" };
+  t.mock.timers.tick(1_001);
+  const response = await worker.fetch(put("/v1/kv/s", "after"), cached as never);
+  assert.equal(response.status, 403);
+  assert.equal(((await response.json()) as { error: string }).error, "tenant_suspended");
+  // Reads stay open while suspended, and the refused write left no trace.
+  assert.equal(await kvValue(cached, "s"), "warm");
+});
+
+test("writes with no declared length or over the replay limit, and tenancy routes, read the registry fresh", async () => {
   const rows = { current: { ...ACTIVE } };
   const registry = switchableRegistry(rows);
   const { env } = world(registry.db);
   const cached = { ...env, REGISTRY_CACHE_TTL_MS: "60000" };
   await worker.fetch(front("/v1/state"), cached as never);
-  const before = registry.reads();
-  const put = new Request("https://hosted.example/v1/kv/k", {
-    method: "PUT",
-    headers: { authorization: `Bearer ${CALLER_TOKEN}` },
-    body: "v",
-  });
-  await worker.fetch(put, cached as never);
-  assert.ok(registry.reads() - before >= 1, "a write reads the registry");
+  let before = registry.reads();
+  await worker.fetch(put("/v1/kv/k", "v", null), cached as never);
+  assert.ok(registry.reads() - before >= 1, "a write of unknown length reads the registry");
+  before = registry.reads();
+  await worker.fetch(put("/v1/kv/k", "v", String(1024 * 1024 + 1)), cached as never);
+  assert.ok(registry.reads() - before >= 1, "a write over the replay limit reads the registry");
   const mid = registry.reads();
   await worker.fetch(front("/v1/tenant"), cached as never);
   assert.equal(registry.reads() - mid, 1, "a tenancy route reads the registry");

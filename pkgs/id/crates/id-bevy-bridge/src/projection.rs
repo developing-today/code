@@ -34,6 +34,14 @@ pub enum ProjectionError {
     InvalidValue(String),
 }
 
+impl ProjectionError {
+    /// Whether this error indicates an out-of-order or mismatched journal position.
+    #[must_use]
+    pub const fn is_position_error(&self) -> bool {
+        matches!(self, Self::PositionOrder | Self::PositionMismatch { .. })
+    }
+}
+
 /// The last journal position applied to this world (design §2.1). Any
 /// system may read it; only the bridge advances it.
 #[derive(Resource, Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -44,6 +52,21 @@ impl AppliedPosition {
     #[must_use]
     pub const fn get(self) -> Option<u64> {
         self.0
+    }
+
+    /// Whether no journal position has been applied to this world yet.
+    #[must_use]
+    pub const fn is_empty(self) -> bool {
+        self.0.is_none()
+    }
+
+    /// Whether `position` is at or below the world's applied position watermark.
+    #[must_use]
+    pub const fn is_applied(self, position: u64) -> bool {
+        match self.0 {
+            Some(applied) => position <= applied,
+            None => false,
+        }
     }
 }
 
@@ -213,4 +236,33 @@ pub fn project_fixture(
 #[must_use]
 pub fn mapped_entity(world: &World, id: &str) -> Option<Entity> {
     world.get_resource::<IdEntityMap>()?.entity(id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn applied_position_and_projection_error_helpers() {
+        let empty = AppliedPosition::default();
+        assert!(empty.is_empty());
+        assert!(!empty.is_applied(0));
+        assert!(!empty.is_applied(1));
+
+        let applied = AppliedPosition(Some(5));
+        assert!(!applied.is_empty());
+        assert!(applied.is_applied(1));
+        assert!(applied.is_applied(5));
+        assert!(!applied.is_applied(6));
+
+        assert!(ProjectionError::PositionOrder.is_position_error());
+        assert!(
+            ProjectionError::PositionMismatch {
+                expected: 3,
+                found: 4,
+            }
+            .is_position_error()
+        );
+        assert!(!ProjectionError::InvalidValue("pos".to_owned()).is_position_error());
+    }
 }

@@ -2,6 +2,8 @@
 
 _Track F of the ID research fan-out ([#18437](https://github.com/developing-today/code/issues/18437)), written 2026-12-03 against `main` at `2f0d59e976` plus the Track A chapter branch. The commissioning prompt is [`doc/2026-12-02T18-50-08Z_design_id-research-fanout-prompt/PROMPT.md`](https://github.com/developing-today/code/blob/main/doc/2026-12-02T18-50-08Z_design_id-research-fanout-prompt/PROMPT.md). Code observations name files under `pkgs/id/` and were read at that revision; nothing here was built or run. Where a statement is an inference rather than a reading, it says so._
 
+> **Status update (2026-12-25, #32083):** Where this historical 2026-12-03 snapshot refers to fantasy consoles as "platform declarations", `#32083` reclassifies all declarations under `pkgs/id/platforms/fantasy-console/` and all 20 Epic `#31813` adapters under `pkgs/id-explorer/platforms/` strictly as **cartridge machine profiles / VM emulator runtimes** (`kind = "cartridge-machine"`, `roc_app_platform = false`). They run their own cartridge, story, or ROM formats rather than ordinary ~8.4 MiB Plaza ABI v1 Roc catalog apps. Actual ID/Roc app execution platform status is gated solely by `#21467` (`id-platform-conformance` / `pkgs/id/crates/id-caps/tests/platform_conformance_kit.rs` and `scripts/platform_conformance_shortfall.py`) with measured catalog majority and explicit exclusion reasons.
+
 ## The answer first
 
 ID does not lack apps. `pkgs/id/apps/` already holds roughly forty — games (asteroids, space-invaders, pacifism, chess, checkers, tic-tac-toe, chip8), viewers for other platforms' content (gemini-viewer, gopher-viewer, html-viewer, ssh-viewer, telnet-viewer, instagram, notion, obsidian, phpbb, twitter, jira), tools (sheets, notebook, file-explorer, graph-explorer, mind-map, decks, qr), and social pieces (irc, lounge, sticky-didit, qotd). What ID lacks is the three things this track was commissioned to name:
@@ -52,6 +54,14 @@ Apps that carry ID content to and from an external system as a peer, not a viewe
 
 Track G defined the shape: an impure shell gathers inputs, a pure core computes, the phase record (IDEA-0475) names the core and the content IDs on both sides. The missing piece this track adds: the first gatherer to build the phase record _for_. Candidate: a research gatherer that fetches a declared set of sources on a schedule, files them as graph objects (the curator kind above) and runs a pure summariser core over the captures. It exercises fetch declarations, captures, curation and the phase record in one app — the natural first Phase 4 build of this family.
 
+### Hand a date from notes to a calendar draft
+
+The [typed selection prototype](https://github.com/developing-today/code/blob/ebeb890bd9e59115687e1338a244384be1e3768d/scripts/typed_handoff.py) for [#22595](https://github.com/developing-today/code/issues/22595) illustrates the bridge between apps that do not know about each other. From a checkout, run `python3 scripts/typed_handoff.py` for a synthetic date-to-calendar check. It prints `typed_handoff self-check ok`; it does not launch the web or terminal app, send a message, or create a real calendar event.
+
+The intended interaction is to select a date, inspect the destination, fields and expiration, then decide whether to open a draft. With two compatible handlers, choose one rather than giving both the selection. With no handler, offer a portable file for explicit review: show the actual fields in the file before writing it, and do not include the unrelated note body. A calendar draft is not a calendar commit. If the recipient declines, keep the source draft and allow a deliberate retry; cancellation or revocation before commit changes no destination. If delivery repeats after commit, show the existing destination result without making another event. An app should not interpret imported text as instructions.
+
+Confirm those outcomes in authorized web and terminal fixtures separately before advertising either integration. The local prototype and its tests explain the interaction, not export privacy or a completed cross-app rollout.
+
 ## The starter library as a conformance suite
 
 IDEA-0452's claim is that the library is the conformance suite in disguise. Made concrete: each starter app is chosen because it is the _smallest complete proof_ of one platform property, and the library's catalogue records the pairing, so a platform regression has a named witness. Proposed catalogue — existing apps marked ●, to build marked ○:
@@ -90,7 +100,9 @@ Run the plain-text and structured witnesses separately: passing one does not imp
 
 ## Fantasy consoles and emulators
 
-A fantasy console is a platform with a tiny, fixed capability set — which makes it the perfect test of the declaration machinery: if ID cannot state Pico-8's contract exactly, the declaration format is not done.
+> **Taxonomy clarification (2026-12-25, #32083):** The historical proposal below uses the word "platform" loosely for fixed-capability consoles. In the current codebase, every declaration under `pkgs/id/platforms/fantasy-console/` is classified as `kind = "cartridge-machine"` with `roc_app_platform = false` and explicit `[compatibility]` scope. None of them is an ID/Roc app execution platform unless it passes `#21467` (`id-platform-conformance`) over a measured majority of ordinary eligible catalog apps.
+
+A fantasy console is a fixed-capability cartridge machine with a tiny, fixed capability set — which makes it a compact test of the declaration machinery: if ID cannot state Pico-8's contract exactly, the declaration format is not done.
 
 - **CHIP-8 as an app** (● in tree): proves ID can _host_ an emulator. Its capability footprint is the interesting datum — a CHIP-8 interpreter needs a framebuffer, a keypad, a timer and a beeper, and nothing else; it is a level-shaped app by construction.
 - **Pico-8** (the prompt's reference point): a fixed 128×128 display, 16 colours, cartridge-as-program with a size cap, Lua scripting. As an ID platform declaration it is a small component set plus tight resource caps — and its cartridge culture (programs shared as images) maps onto ID bundles with lineage.

@@ -45,6 +45,7 @@ try {
       if(!response.ok)console.error(path,response.status,await response.clone().text());
       return send(response);
     }
+    if(path==="/try/player/profile")return route.fulfill({json:{id:actor.id,name:"Pilot"}});
     if(path==="/.well-known/id-run-keys.json")return route.fulfill({json:{issuer:origin,keys:[await env.runKey()]}});
     if(path.startsWith(validatorsPath))return send(await validatorResponse(new Request(req.url()),bucket));
     if(path==="/try/reach/")return route.fulfill({contentType:"text/html",
@@ -55,35 +56,43 @@ try {
     }
     return route.abort();
   });
-  // The browser opens a local result made by the steering-only pilot.
-  await page.addInitScript(({file,row})=>{
-    localStorage.setItem("aurora.wake.records.v1",JSON.stringify([{...row,id:"own/run",posted:1234,control:"keyboard"}]));
-    localStorage.setItem("aurora.wake.replays.v1",JSON.stringify([{id:"own",file}]));
-  },{file,row});
   await page.goto(origin+"/try/reach/");
   await page.locator('#surf[data-mode="ready"]').waitFor();
   await page.locator('[data-surf-level="'+row.level+'"]').click();
+  await page.evaluate(({file,row})=>{
+    window.syncEvents=[];
+    window.addEventListener("id-sync-state",e=>window.syncEvents.push(e.detail));
+    window.dispatchEvent(new CustomEvent("wake-result",{detail:{
+      runId:"own",attempt:1,level:row.level,stage:row.stage||3,lap:row.lap,
+      status:row.stage===0||row.stage===3?"won":"upgrade",
+      stageScore:row.score,stageFrames:row.frames,score:row.score,runFrames:row.frames,
+      control:"keyboard",practice:false,replay:file,
+    }}));
+  },{file,row});
+  await page.waitForFunction(()=>window.syncEvents.some(e=>e.state==="synced"));
   await page.locator("#surfBoards").click();
   const button=name=>page.getByRole("button",{name,exact:true});
-  await button("Review & share replay").click();
-  await page.getByLabel("Public League name").fill("Pilot");
-  await page.getByRole("checkbox").check();
-  assert.deepEqual(posts,[]);
-  await button("Publish replay").click();
   await button("Verify & replay").click();
   await page.locator("#surfReplay canvas").waitFor();
   assert.match(await page.locator("#surfReplay").innerText(),/Signature and replay checked/);
   const receipt=JSON.parse(await page.locator("#surfReplay details code").last().textContent());
   assert.deepEqual([receipt.playerId,receipt.score,receipt.frames],[actor.id,row.score,row.frames]);
-  assert.deepEqual(posts.map(m=>m.action),["profile","replay"]);
+  assert.equal(posts[0].action,"profile");
+  assert.equal(posts[0].name,"Pilot");
+  assert.equal("avatar" in posts[0],false);
+  assert.equal(posts[1].action,"replay");
   assert.deepEqual(posts[1],{action:"replay",file,control:"keyboard",consent:true});
   await page.keyboard.press("Escape");
   page.once("dialog",dialog=>dialog.accept());
   await button("Remove League profile and all scores").click();
-  await page.getByText(/No published scores/).waitFor();
-  assert.deepEqual(posts.map(m=>m.action),["profile","replay","withdraw"]);
+  await page.getByText(/No ranked runs in this category yet/).waitFor();
+  assert.equal(posts.at(-1).action,"withdraw");
+  const actions=posts.map(p=>p.action);
+  assert.equal(actions[0],"profile");
+  assert.equal(actions.at(-1),"withdraw");
+  assert.ok(actions.slice(1,-1).length>=1 && actions.slice(1,-1).every(a=>a==="replay"));
   assert.deepEqual(errors,[]);
-  console.log("Wake full client and League passed profile, opt-in, signed replay, archived worker and withdrawal",row.score);
+  console.log("Wake full client and League passed auto-profile, auto-upload, signed replay, archived worker and withdrawal",row.score);
 } catch(error) {
   console.error(await browser.contexts()[0]?.pages()[0]?.locator("body").innerText());
   throw error;

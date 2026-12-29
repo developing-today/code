@@ -414,7 +414,7 @@ const TAG_BROADCAST_CAPACITY: usize = 256;
 ///
 /// # Initialization
 ///
-/// ```rust,ignore
+/// ```text
 /// let tag_store = TagStore::init(&docs, "node_id_hex").await?;
 /// tag_store.set_tag(&tag_store.global, "README.md", "label", Some("rust"), b"").await?;
 /// ```

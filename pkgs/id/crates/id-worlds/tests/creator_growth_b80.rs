@@ -1,5 +1,12 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+// ABI scope: Rust host-side integration test verifying `AuthorGrowth`
+// and `GrowthBuilder` daily join aggregation over JSONL journal streams
+// in `id-worlds`. Exercises host Rust types only and invokes no Wasm32
+// guest exports from `../../../examples/roc-world/ABI.md` (`plaza_*`),
+// `../../../examples/roc-web-wasm/ABI.md` (`web_*`), or
+// `../../../examples/roc-stdio/platform.roc`.
+
 use std::io::Cursor;
 
 use ed25519_dalek::SigningKey;

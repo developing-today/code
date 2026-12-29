@@ -1,0 +1,5 @@
+# Built by scripts/build-midway.sh and each app's own build.sh.
+/*/web/*-web.wasm
+/*/web/*-web.wasm.opt
+/*/program/*.wasm
+/*/stdio/*-stdio

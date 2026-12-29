@@ -28,3 +28,4 @@
 ## 3. Spec-Gen and Verification Implications
 
 - Autoscaling specs should explicitly define both `scaleUp` and `scaleDown` stabilization windows, verify maximum-across-metrics precedence when combining CPU with custom `Pods`/`External` metrics, and test manual scale-to-zero `ScalingActive=False` behavior.
+  - Kubernetes Documentation: _Horizontal Pod Autoscaling_ (`https://kubernetes.io/docs/concepts/workloads/autoscaling/horizontal-pod-autoscale/`).

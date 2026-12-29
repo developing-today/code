@@ -15,18 +15,18 @@
 
 ## Results (`Profile::INITIAL`, 40 queries per row)
 
-| Assertions | Shape | Steps | p50 | p99 | Refused | Before (steps, p50) |
-|---|---|---|---|---|---|---|
-| 10⁴ | point | 8 | 0.003 ms | 0.022 ms | 0 | 10⁴, 0.113 ms |
-| 10⁵ | point | 8 | 0.003 ms | 0.020 ms | 0 | 10⁵, 3.25 ms |
-| 10⁶ | point | 8 | 0.004 ms | 0.019 ms | 0 | 10⁶, 62.8 ms |
-| 10⁵ | neighbourhood_2 | 72 | 0.036 ms | 0.066 ms | 0 | 9×10⁵, 69.8 ms |
-| 10⁶ | neighbourhood_2 | 72 | 0.056 ms | 0.072 ms | 0 | refused 40/40 |
-| 10⁵ | path | 56 | 0.017 ms | 0.046 ms | 0 | 7×10⁵, 51 ms |
-| 10⁶ | path | 56 | 0.029 ms | 0.052 ms | 0 | refused 40/40 |
-| 10⁴ | hot_backlinks | 919 | 0.143 ms | 0.619 ms | 0 | 10⁴, 0.432 ms |
-| 10⁵ | hot_backlinks | 4,383 | 0.498 ms | 3.05 ms | 0 | 10⁵, 4.71 ms |
-| 10⁶ | hot_backlinks | 20,422 | 19.2 ms | 28.0 ms | 0 | 10⁶, 68.5 ms |
+| Assertions | Shape           | Steps  | p50      | p99      | Refused | Before (steps, p50) |
+| ---------- | --------------- | ------ | -------- | -------- | ------- | ------------------- |
+| 10⁴        | point           | 8      | 0.003 ms | 0.022 ms | 0       | 10⁴, 0.113 ms       |
+| 10⁵        | point           | 8      | 0.003 ms | 0.020 ms | 0       | 10⁵, 3.25 ms        |
+| 10⁶        | point           | 8      | 0.004 ms | 0.019 ms | 0       | 10⁶, 62.8 ms        |
+| 10⁵        | neighbourhood_2 | 72     | 0.036 ms | 0.066 ms | 0       | 9×10⁵, 69.8 ms      |
+| 10⁶        | neighbourhood_2 | 72     | 0.056 ms | 0.072 ms | 0       | refused 40/40       |
+| 10⁵        | path            | 56     | 0.017 ms | 0.046 ms | 0       | 7×10⁵, 51 ms        |
+| 10⁶        | path            | 56     | 0.029 ms | 0.052 ms | 0       | refused 40/40       |
+| 10⁴        | hot_backlinks   | 919    | 0.143 ms | 0.619 ms | 0       | 10⁴, 0.432 ms       |
+| 10⁵        | hot_backlinks   | 4,383  | 0.498 ms | 3.05 ms  | 0       | 10⁵, 4.71 ms        |
+| 10⁶        | hot_backlinks   | 20,422 | 19.2 ms  | 28.0 ms  | 0       | 10⁶, 68.5 ms        |
 
 The brute-force oracle matched 160 of 160 queries at 10⁴ (40 per shape,
 unbounded profile).
@@ -54,11 +54,11 @@ unbounded profile).
 - change under test: the last pattern stops extending once it holds the
   rows through the page's end plus one.
 
-| Assertions | hot_backlinks steps | p50 | p99 |
-|---|---|---|---|
-| 10⁴ | 101 (was 919) | 0.012 ms | 0.022 ms |
-| 10⁵ | 101 (was 4,383) | 0.011 ms | 0.067 ms |
-| 10⁶ | 101 (was 20,422) | 0.015 ms (was 19.2 ms) | 0.086 ms |
+| Assertions | hot_backlinks steps | p50                    | p99      |
+| ---------- | ------------------- | ---------------------- | -------- |
+| 10⁴        | 101 (was 919)       | 0.012 ms               | 0.022 ms |
+| 10⁵        | 101 (was 4,383)     | 0.011 ms               | 0.067 ms |
+| 10⁶        | 101 (was 20,422)    | 0.015 ms (was 19.2 ms) | 0.086 ms |
 
 Point, two-hop and path steps are unchanged (their results fit one
 page). The oracle again matched every query at 10⁴. A deep page still

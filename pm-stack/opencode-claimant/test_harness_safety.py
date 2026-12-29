@@ -34,6 +34,7 @@ class HarnessSafetyTests(unittest.TestCase):
                 (source / "test").mkdir()
                 (source / "test_claimant.py").write_text(injected_test)
                 (source / "test_babysitter.py").write_text("")
+                (source / "test_babysitter_report.py").write_text("")
                 (source / "test_nudges.py").write_text("")
                 (source / "test_poll.py").write_text("")
                 (source / "test/test_claimant.py").write_text("")

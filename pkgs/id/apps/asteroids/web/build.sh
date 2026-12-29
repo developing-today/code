@@ -8,7 +8,7 @@ WASM_OPT="${WASM_OPT:-wasm-opt}"
 if [ ! -f ../../../examples/roc-web-wasm/targets/wasm32/host.wasm ]; then
   (cd ../../../examples/roc-web-wasm && bash ./build-host.sh >/dev/null)
 fi
-"$ROC" build main.roc --target=wasm32 --wasm-memory=8454144 --output=asteroids-web.wasm
+"$ROC" build --no-cache main.roc --target=wasm32 --wasm-memory=8454144 --output=asteroids-web.wasm
 $WASM_OPT -Os --all-features asteroids-web.wasm -o asteroids-web.wasm.opt
 mv asteroids-web.wasm.opt asteroids-web.wasm
 $WASM_TOOLS strip asteroids-web.wasm -o asteroids-web.wasm.stripped

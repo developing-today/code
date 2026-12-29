@@ -822,7 +822,9 @@ pub(crate) fn frame_admin_token(frame: &ClientFrame) -> Option<&str> {
 /// the 32-byte BLAKE3 digest of the exact uploaded module bytes.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct ModuleSignature {
+    /// Hex-encoded Ed25519 verifying key of the module signer.
     pub public_key: String,
+    /// Hex-encoded Ed25519 signature over the domain-separated module BLAKE3 digest.
     pub signature: String,
 }
 
@@ -1329,6 +1331,10 @@ pub struct WorldService {
     /// Optional default billing account for direct `WorldService::update_bundle`
     /// calls when no session caller account is supplied.
     pub(crate) storage_account: Option<String>,
+    /// Optional tombstone set enforced on direct bundle sideloads and updates
+    /// (#28216 item 3). Defaults to `None` for backward compatibility.
+    pub(crate) tombstones:
+        Arc<std::sync::RwLock<Option<crate::program_gallery_admission::TombstoneSet>>>,
 }
 
 impl std::fmt::Debug for WorldService {
@@ -1339,5 +1345,167 @@ impl std::fmt::Debug for WorldService {
                 &self.admin_token.as_ref().map(|_| "[REDACTED]"),
             )
             .finish_non_exhaustive()
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod proptests {
+    use proptest::prelude::*;
+
+    use super::*;
+
+    fn arb_input_env() -> impl Strategy<Value = InputEnvironment> {
+        prop_oneof![
+            Just(InputEnvironment::Native),
+            Just(InputEnvironment::Web),
+            Just(InputEnvironment::Tui),
+            Just(InputEnvironment::Android),
+        ]
+    }
+
+    fn arb_pointer_event() -> impl Strategy<Value = PointerEvent> {
+        prop_oneof![
+            Just(PointerEvent::Press),
+            Just(PointerEvent::Release),
+            Just(PointerEvent::Cancel),
+            Just(PointerEvent::DragMove),
+            Just(PointerEvent::Scroll),
+            Just(PointerEvent::LongPress),
+            Just(PointerEvent::SecondaryPress),
+        ]
+    }
+
+    fn arb_hover_event() -> impl Strategy<Value = HoverEvent> {
+        prop_oneof![
+            Just(HoverEvent::HoverEnter),
+            Just(HoverEvent::HoverLeave),
+            Just(HoverEvent::HoverMove),
+        ]
+    }
+
+    fn arb_pointer_button() -> impl Strategy<Value = PointerButton> {
+        prop_oneof![Just(PointerButton::Primary), Just(PointerButton::Secondary)]
+    }
+
+    fn arb_refusal_reason() -> impl Strategy<Value = InputRefusalReason> {
+        prop_oneof![
+            Just(InputRefusalReason::NoTimingSource),
+            Just(InputRefusalReason::HoverUnsupported),
+            Just(InputRefusalReason::ContextMenuNotClaimed),
+            Just(InputRefusalReason::ReservedByBrowser),
+            Just(InputRefusalReason::NoSecondaryButton),
+            Just(InputRefusalReason::NotReportedByTerminal),
+            Just(InputRefusalReason::ButtonIdentityUnavailable),
+            Just(InputRefusalReason::NoTrackingMode),
+            Just(InputRefusalReason::GestureNotInSubset),
+            Just(InputRefusalReason::MultiTouchDeferred),
+            Just(InputRefusalReason::NotDeclaredByApp),
+            Just(InputRefusalReason::UnknownOrUnsupportedEvent),
+        ]
+    }
+
+    proptest! {
+        #[test]
+        fn pointer_and_region_wire_types_roundtrip_json(
+            env in arb_input_env(),
+            pointer in arb_pointer_event(),
+            hover in arb_hover_event(),
+            button in arb_pointer_button(),
+            refusal in arb_refusal_reason(),
+            x in any::<u16>(),
+            y in any::<u16>(),
+            width in 1_u16..=500_u16,
+            height in 1_u16..=200_u16,
+            public_key in "[0-9a-f]{64}",
+            signature in "[0-9a-f]{128}",
+        ) {
+            let env_s = serde_json::to_string(&env).unwrap();
+            prop_assert_eq!(serde_json::from_str::<InputEnvironment>(&env_s).unwrap(), env);
+
+            let ptr_s = serde_json::to_string(&pointer).unwrap();
+            prop_assert_eq!(serde_json::from_str::<PointerEvent>(&ptr_s).unwrap(), pointer);
+
+            let hov_s = serde_json::to_string(&hover).unwrap();
+            prop_assert_eq!(serde_json::from_str::<HoverEvent>(&hov_s).unwrap(), hover);
+
+            let btn_s = serde_json::to_string(&button).unwrap();
+            prop_assert_eq!(serde_json::from_str::<PointerButton>(&btn_s).unwrap(), button);
+
+            let ref_s = serde_json::to_string(&refusal).unwrap();
+            prop_assert_eq!(serde_json::from_str::<InputRefusalReason>(&ref_s).unwrap(), refusal);
+
+            let region = ScreenRegion { x, y, width, height };
+            let reg_s = serde_json::to_string(&region).unwrap();
+            prop_assert_eq!(serde_json::from_str::<ScreenRegion>(&reg_s).unwrap(), region);
+
+            let sig = ModuleSignature { public_key: public_key.clone(), signature: signature.clone() };
+            let sig_s = serde_json::to_string(&sig).unwrap();
+            let sig_back: ModuleSignature = serde_json::from_str(&sig_s).unwrap();
+            prop_assert_eq!(sig_back.public_key, public_key);
+            prop_assert_eq!(sig_back.signature, signature);
+        }
+
+        #[test]
+        fn admin_client_frames_preserve_token_and_prelookup_no_create_policy(
+            token in "[A-Za-z0-9_-]{1,48}",
+            opt_token in prop::option::of("[A-Za-z0-9_-]{1,48}"),
+            bundle_hex in "[0-9a-f]{2,32}",
+        ) {
+            let create: ClientFrame = serde_json::from_value(serde_json::json!({
+                "type": "create_world",
+                "admin_token": token,
+            })).unwrap();
+            prop_assert!(!create.is_prelookup_admin_no_create());
+            prop_assert_eq!(frame_admin_token(&create), Some(token.as_str()));
+
+            let list: ClientFrame = serde_json::from_value(serde_json::json!({
+                "type": "list_worlds",
+                "admin_token": token,
+            })).unwrap();
+            prop_assert!(!list.is_prelookup_admin_no_create());
+            prop_assert_eq!(frame_admin_token(&list), Some(token.as_str()));
+
+            let history: ClientFrame = serde_json::from_value(serde_json::json!({
+                "type": "event_history_admin",
+                "admin_token": token,
+            })).unwrap();
+            prop_assert!(history.is_prelookup_admin_no_create());
+            prop_assert_eq!(frame_admin_token(&history), Some(token.as_str()));
+
+            let discover: ClientFrame = serde_json::from_value(serde_json::json!({
+                "type": "discover_updates",
+                "admin_token": opt_token,
+                "offered": [],
+            })).unwrap();
+            prop_assert!(discover.is_prelookup_admin_no_create());
+            prop_assert_eq!(frame_admin_token(&discover), opt_token.as_deref());
+
+            let apply: ClientFrame = serde_json::from_value(serde_json::json!({
+                "type": "apply_update",
+                "admin_token": opt_token,
+                "bundle_hex": bundle_hex,
+            })).unwrap();
+            prop_assert!(apply.is_prelookup_admin_no_create());
+            prop_assert_eq!(frame_admin_token(&apply), opt_token.as_deref());
+
+            let directory: ClientFrame = serde_json::from_value(serde_json::json!({
+                "type": "directory",
+            })).unwrap();
+            prop_assert!(!directory.is_prelookup_admin_no_create());
+            prop_assert_eq!(frame_admin_token(&directory), None);
+        }
+
+        #[test]
+        fn semantic_event_classes_are_unique_snake_case_and_exclude_region_changed(_seed in 0_u8..4) {
+            let mut seen = std::collections::BTreeSet::new();
+            for &cls in SEMANTIC_EVENT_CLASSES {
+                prop_assert!(!cls.is_empty());
+                prop_assert!(cls.bytes().all(|b| b.is_ascii_lowercase() || b == b'_'));
+                prop_assert_ne!(cls, "region_changed");
+                prop_assert!(seen.insert(cls));
+            }
+            prop_assert_eq!(seen.len(), SEMANTIC_EVENT_CLASSES.len());
+        }
     }
 }

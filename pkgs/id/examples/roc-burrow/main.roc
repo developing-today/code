@@ -19,6 +19,9 @@ import pf.Screen
 # instance compares byte-identical through the regular host. The view is a
 # semantic text grid: A is the digger, s is soil, # is the rock, X is the
 # exit and . is open floor, with the remaining soil and quota as text.
+#
+# Targets ../roc-world/platform.roc (Plaza Wasm32 guest ABI v1; see
+# ../roc-world/ABI.md).
 
 Pos : { x : U64, y : U64 }
 Model : { digger : Pos, soil : List(Pos), cleared : U64, phase : Str, outcome : Str }

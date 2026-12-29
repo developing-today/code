@@ -89,6 +89,7 @@ use id_store::talk_page::{
 use p2panda_core::Hash;
 
 mod errors;
+pub mod graph;
 mod notes;
 pub use errors::{PublishCheckpointError, SessionEntryError, StepsRejected};
 pub use notes::{
@@ -1264,36 +1265,60 @@ impl CollabState {
     /// Notify clients editing a document that a new version was saved.
     ///
     /// Called by `save_handler` when a file is saved with a new hash.
-    /// Broadcasts `NewVersion` to all clients connected to the old hash session.
-    ///
-    /// The save arrived outside the step channel, so the live
-    /// session's content is stale the moment the store moves: replace
-    /// it with the saved bytes and broadcast a fresh `Init` (clients
-    /// re-initialize from it, as on reconnect) before the
-    /// `NewVersion` hash update (#17070). When the saved content's
-    /// mode no longer matches the session's, the session is dropped
-    /// instead — the next connect rehydrates from the store with the
-    /// correct mode.
+    /// Delegates to [`Self::notify_new_version_with_collab_version`] with
+    /// `collab_version: None`, replacing the live session's content and
+    /// resetting its version to 0 (#17070).
     pub async fn notify_new_version(&self, filename: &str, new_hash: &str, content: &[u8]) {
+        self.notify_new_version_with_collab_version(filename, new_hash, content, None)
+            .await;
+    }
+
+    /// Notify clients editing a document that a new version was saved,
+    /// optionally carrying the saving client's `ProseMirror` collab version.
+    ///
+    /// When `collab_version` is `Some(saved_ver)` and the live session is at
+    /// or ahead of `saved_ver` (`doc.version() >= saved_ver`), the save is a
+    /// checkpoint from a live collab participant (possibly slightly behind
+    /// concurrent steps). In that case we only update `doc.hash` and
+    /// broadcast `NewVersion` without calling `replace_content` or resetting
+    /// the session's version / broadcasting `Init`.
+    ///
+    /// When `collab_version` is `None` (external REST/CLI/offline-draft sync,
+    /// #17070) or `saved_ver > doc.version()`, the live session's content is
+    /// replaced with `content` and a fresh `Init { version: 0 }` is broadcast
+    /// before `NewVersion`. When the saved content's mode no longer matches
+    /// the session's, the session is dropped instead — the next connect
+    /// rehydrates from the store with the correct mode.
+    pub async fn notify_new_version_with_collab_version(
+        &self,
+        filename: &str,
+        new_hash: &str,
+        content: &[u8],
+        collab_version: Option<u64>,
+    ) {
         let doc = {
             let read = self.documents.read().await;
             read.get(filename).cloned()
         };
         if let Some(doc) = doc {
-            if doc.replace_content(content, filename).await {
-                let init = CollabMessage::Init {
-                    version: 0,
-                    doc: doc.doc.read().await.clone(),
-                    mode: doc.mode.as_str().to_owned(),
-                };
-                let _ = doc.broadcast.send(init);
-            } else {
-                tracing::info!(
-                    "[collab] Saved content for '{filename}' changed mode; \
-                     dropping the live session so the next connect rehydrates"
-                );
-                self.remove_document(filename).await;
-                return;
+            let is_in_session_save =
+                collab_version.is_some_and(|saved_ver| doc.version() >= saved_ver);
+            if !is_in_session_save {
+                if doc.replace_content(content, filename).await {
+                    let init = CollabMessage::Init {
+                        version: 0,
+                        doc: doc.doc.read().await.clone(),
+                        mode: doc.mode.as_str().to_owned(),
+                    };
+                    let _ = doc.broadcast.send(init);
+                } else {
+                    tracing::info!(
+                        "[collab] Saved content for '{filename}' changed mode; \
+                         dropping the live session so the next connect rehydrates"
+                    );
+                    self.remove_document(filename).await;
+                    return;
+                }
             }
             let msg = CollabMessage::NewVersion {
                 hash: new_hash.to_owned(),
@@ -3668,6 +3693,104 @@ mod tests {
         );
         assert_eq!(doc.version(), 0, "replacement resets the step version");
         assert!(doc.steps.read().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn test_notify_new_version_with_collab_version_preserves_live_session() {
+        let collab = CollabState::default();
+        let doc = collab
+            .get_or_create("notes.txt", "hash_base", Some(b"AAA"))
+            .await;
+        let step_a = vec![serde_json::json!({
+            "stepType": "replace",
+            "from": 4,
+            "to": 4,
+            "slice": {"content": [{"type": "text", "text": " B"}]},
+        })];
+        let step_b = vec![serde_json::json!({
+            "stepType": "replace",
+            "from": 6,
+            "to": 6,
+            "slice": {"content": [{"type": "text", "text": "BB"}]},
+        })];
+        assert_eq!(doc.try_apply_steps(0, &step_a, 1).await, Ok(1));
+        assert_eq!(doc.try_apply_steps(1, &step_b, 2).await, Ok(2));
+
+        let doc_before = doc.doc.read().await.clone();
+        let mut rx = doc.broadcast.subscribe();
+
+        // Save arrived from a live participant at version 1 while the
+        // server is already at version 2: must NOT clobber concurrent
+        // steps, reset version to 0, or broadcast Init.
+        collab
+            .notify_new_version_with_collab_version("notes.txt", "hash_saved", b"AAA", Some(1))
+            .await;
+
+        assert_eq!(doc.version(), 2, "in-session save must not reset version");
+        assert_eq!(doc.steps.read().await.len(), 2, "steps must stay intact");
+        assert_eq!(*doc.doc.read().await, doc_before, "doc must stay intact");
+        assert_eq!(*doc.hash.read().await, "hash_saved", "hash must update");
+
+        let msg = rx.try_recv();
+        assert!(
+            matches!(
+                msg,
+                Ok(CollabMessage::NewVersion { ref hash, ref name })
+                    if hash == "hash_saved" && name == "notes.txt"
+            ),
+            "expected only NewVersion broadcast, got {msg:?}"
+        );
+        assert!(
+            rx.try_recv().is_err(),
+            "in-session save must not broadcast Init or extra messages"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_notify_new_version_with_future_collab_version_replaces_live_content() {
+        let collab = CollabState::default();
+        let doc = collab
+            .get_or_create("notes.txt", "hash_base", Some(b"base text"))
+            .await;
+        let step = vec![serde_json::json!({ "stepType": "replace", "from": 0, "to": 0 })];
+        assert_eq!(doc.try_apply_steps(0, &step, 1).await, Ok(1));
+
+        let mut rx = doc.broadcast.subscribe();
+
+        // Saved version is ahead of the live session: fall back to
+        // replacing content and broadcasting Init { version: 0 }.
+        collab
+            .notify_new_version_with_collab_version(
+                "notes.txt",
+                "hash_future",
+                b"replacement content",
+                Some(5),
+            )
+            .await;
+
+        let served = doc.doc.read().await.clone();
+        assert!(
+            serde_json::to_string(&served)
+                .ok()
+                .is_some_and(|s| s.contains("replacement content")),
+            "future collab_version must replace live doc content, got {served}"
+        );
+        assert_eq!(doc.version(), 0, "replacement resets the step version");
+        assert!(doc.steps.read().await.is_empty());
+        assert_eq!(*doc.hash.read().await, "hash_future");
+
+        assert!(
+            matches!(rx.try_recv(), Ok(CollabMessage::Init { version: 0, .. })),
+            "expected Init message first"
+        );
+        assert!(
+            matches!(
+                rx.try_recv(),
+                Ok(CollabMessage::NewVersion { ref hash, ref name })
+                    if hash == "hash_future" && name == "notes.txt"
+            ),
+            "expected NewVersion message second"
+        );
     }
 
     #[tokio::test]

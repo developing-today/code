@@ -46,7 +46,9 @@ export function checkParams(params: RangeParams): RangeParams {
     throw new Error(`K must be a safe integer of at least 2, or a split makes no progress (got ${params.k})`);
   }
   if (!Number.isSafeInteger(params.t) || params.t < 1) {
-    throw new Error(`T must be a safe integer of at least 1, or one mismatched key never ends the sync (got ${params.t})`);
+    throw new Error(
+      `T must be a safe integer of at least 1, or one mismatched key never ends the sync (got ${params.t})`,
+    );
   }
   if (
     !Number.isSafeInteger(params.frameBudget) ||
@@ -163,6 +165,24 @@ export function allSkip(entries: RangeEntry[]): boolean {
   return entries.every((e) => e.mode.t === "skip");
 }
 
+/** True when a non-empty flight contains only `skip` entries (reconciliation converged). */
+export function isFlightConverged(entries: readonly RangeEntry[]): boolean {
+  return entries.length > 0 && entries.every((e) => e.mode.t === "skip");
+}
+
+/** Estimates a single entry's session-budget charge (ENTRY_CHARGE + bound + mode payload bytes). */
+export function estimateEntryBudgetCharge(entry: RangeEntry): number {
+  const boundBytes = entry.upper === null ? 0 : entry.upper.length;
+  let modeBytes = 1;
+  if (entry.mode.t === "fp") {
+    modeBytes += entry.mode.fp.length + 8;
+  } else if (entry.mode.t === "ids") {
+    // Each hex ID represents 32 raw bytes on the wire.
+    modeBytes += 1 + entry.mode.ids.length * 32;
+  }
+  return ENTRY_CHARGE + boundBytes + modeBytes;
+}
+
 /** A whole flight's bounds: each finite bound is 1..=72 bytes and
  * strictly increases; only the last entry may be +infinity. */
 export function checkBounds(entries: RangeEntry[]): void {
@@ -185,6 +205,13 @@ export function checkBounds(entries: RangeEntry[]): void {
 }
 
 // ----- the party -----------------------------------------------------
+
+/** What answers range flights: a `RangeParty`, or the store-backed
+ * `IndexedRangeParty` (range-index.ts, #29782). */
+export interface RangeResponder {
+  fullRange(): RangeEntry;
+  respond(msg: RangeEntry[], params: RangeParams, learned: Set<string>): RangeEntry[];
+}
 
 export class RangeParty {
   private keys: SyncKey[] = [];
@@ -565,13 +592,46 @@ export interface SimResult {
   maxFrame: number;
 }
 
+/** Bandwidth and convergence efficiency metrics derived from a {@link SimResult}. */
+export interface RangeSimSummary {
+  flights: number;
+  totalBytes: number;
+  bytesA: number;
+  bytesB: number;
+  totalLearned: number;
+  learnedA: number;
+  learnedB: number;
+  maxFrame: number;
+  /** Average wire bytes transferred per learned event (`0` when sets were already identical). */
+  bytesPerLearnedItem: number;
+}
+
+/** Summarizes total wire volume and bytes-per-learned-item for a simulated range exchange. */
+export function summarizeSimResult(result: SimResult): RangeSimSummary {
+  const totalBytes = result.bytesA + result.bytesB;
+  const learnedA = result.learnedA.size;
+  const learnedB = result.learnedB.size;
+  const totalLearned = learnedA + learnedB;
+  return {
+    flights: result.flights,
+    totalBytes,
+    bytesA: result.bytesA,
+    bytesB: result.bytesB,
+    totalLearned,
+    learnedA,
+    learnedB,
+    maxFrame: result.maxFrame,
+    bytesPerLearnedItem: totalLearned === 0 ? 0 : totalBytes / totalLearned,
+  };
+}
+
 /** range.rs `simulate`: runs the protocol between two in-memory
  * sets, through the same frames as the wire, each side with its own
  * params. `a` opens. */
 export function simulateExchange(
-  a: RangeParty,
+  a: RangeResponder,
   pa: RangeParams,
-  b: RangeParty,
+  b: RangeResponder,
   pb: RangeParams,
   maxFlights = 64,
 ): SimResult {

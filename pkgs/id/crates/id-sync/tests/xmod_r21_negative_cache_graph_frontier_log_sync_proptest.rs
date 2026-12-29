@@ -1,3 +1,8 @@
+// ABI scope: pure Rust id-sync cross-module proptest (`negative_cache`, `graph_frontier`, `log_sync`).
+// Outside the Wasm32 guest FFI boundaries in `pkgs/id/examples/roc-world/ABI.md`
+// (Plaza ABI v1) and `pkgs/id/examples/roc-web-wasm/ABI.md` (Web Wasm ABI v1);
+// defines no FFI exports, host shims, or Roc platform bindings.
+
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 //! Cross-module property-based contract tests for `negative_cache`, `graph_frontier`,
 //! and `log_sync` (Run 21, `id-sync`).

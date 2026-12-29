@@ -50,10 +50,15 @@ export function portraitV3(id, seed=0, source={}, retain=[]) {
     const choices = edition3[key];
     return [key, choices[mix(id,key,seed,3) % choices.length]];
   }));
-  for (const key of retain) {
-    if (!keys3.includes(key) || !edition3[key].includes(source[key]))
+  const src = source && typeof source === "object" ? source : {};
+  const keep = retain == null ? [] : retain;
+  if (typeof keep[Symbol.iterator] !== "function") {
+    throw new RangeError("Cannot inherit portrait trait.");
+  }
+  for (const key of keep) {
+    if (!keys3.includes(key) || !Object.hasOwn(src, key) || !edition3[key].includes(src[key]))
       throw new RangeError("Cannot inherit portrait trait.");
-    result[key] = source[key];
+    result[key] = src[key];
   }
   return result;
 }
@@ -361,16 +366,18 @@ function animal(base,pose,[p,s,a,b,d]) {
 }
 
 function trim({frame,crest},[p,s,a,b,d]) {
-  if (!frame) return "";
-  const spoke = {
+  if (typeof frame !== "string" || !frame) return "";
+  const spokes = {
     Halo: path("M-8 4H8L6 7H-6Z",gold,1),
     Pearls: dot(0,5,3,a,1),
     "Sun rays": path("M-4 2L0 10L4 2Z",gold,1),
     Mosaic: path("M-6 5L0 1L6 5L0 9Z",s,1),
     Orbit: star(0,6,6,white),
     Laurel: path("M-6 3Q4 0 6 8Q-2 10-6 3Z",b,1),
-  }[frame];
-  const badge = {
+  };
+  if (!Object.hasOwn(spokes, frame)) return "";
+  const spoke = spokes[frame];
+  const badges = {
     Star: star(0,0,10,gold),
     Moon: path("M3 -7A7 7 0 1 0 7 3Q-3 4 3 -7Z",white,0),
     Heart: path("M0 7Q-12 -2-6 -6Q-3 -8 0 -4Q3 -8 6 -6Q12 -2 0 7Z",pink,0),
@@ -378,16 +385,18 @@ function trim({frame,crest},[p,s,a,b,d]) {
     Gem: path("M-8 -2L-4 -6H4L8 -2L0 7Z",a,0)+path("M-7 -2H7","none",1),
     Bolt: path("M0 -8L-6 1H0L-2 8L7 -2H2L5 -8Z",gold,0),
     Anchor: dot(0,-5,2,white)+path("M0 -3V6M-6 1Q0 11 6 1M-4 -1H4","none",2).replace("<path ",'<path stroke="'+white+'" '),
-    Flower: pair(dot(4,0,4,pink))+dot(0,-4,4,pink)+dot(0,4,4,pink)+dot(0,0,3,gold),
-  }[crest];
+    Flower: dot(4,0,4,pink)+dot(-4,0,4,pink)+dot(0,-4,4,pink)+dot(0,4,4,pink)+dot(0,0,3,gold),
+  };
+  const badge = typeof crest === "string" && Object.hasOwn(badges, crest) ? badges[crest] : "";
   return '<g class="id-portrait-trim">'+
     Array.from({length:24},(_,i)=>move("rotate("+i*15+" 60 60) translate(60 0)",spoke)).join("")+
     move("translate(31 96)",dot(0,0,12,p,2)+dot(0,0,10,d)+badge)+'</g>';
 }
 
 export function portraitSVG(id,traits=portraitFor(id),hue,mode) {
-  const colors=portraitColors(id,traits,hue,mode);
-  const {base,hat,outfit,gear,pose,effect,background}=traits;
+  const t=traits && typeof traits==="object" ? traits : portraitFor(id);
+  const colors=portraitColors(id,t,hue,mode);
+  const {base,hat,outfit,gear,pose,effect,background}=t;
   const tilt=[0,11,-6,-3,5,0,-11,7][catalog.pose.indexOf(pose)] || 0;
   const lift=pose==="Surprised"?-4:pose==="Proud"?-2:pose==="Shy"?3:0;
   const face=animal(base,pose,colors)+headwear(hat,colors);
@@ -395,7 +404,133 @@ export function portraitSVG(id,traits=portraitFor(id),hue,mode) {
     'stroke="'+ink+'" stroke-linecap="round" stroke-linejoin="round">'+
     scenery(background,colors)+coat(outfit,colors)+
     move("translate(0 "+lift+") rotate("+tilt+" 60 68)",face)+
-    '<g class="id-portrait-effect">'+effects(effect,colors)+'</g>'+prop(gear,colors)+trim(traits,colors)+'</svg>';
+    '<g class="id-portrait-effect">'+effects(effect,colors)+'</g>'+prop(gear,colors)+trim(t,colors)+'</svg>';
+}
+
+// Back-of-head silhouettes matching every edition-2/3 species and hat.
+// No eyes, pupils, cheeks, snout, beak, mouth, or front visor appear from behind.
+function animalBack(base,[p,s,a,b,d]) {
+  const honey="#eda663", cocoa="#a46142", mist="#a4bbcb", milk="#ffdfad", leaf="#8ad694";
+  const round=(size,c)=>pair(dot(33,36,size,c,3.5));
+  const ears=c=>pair(path("M24 56Q16 42 22 16Q38 20 49 37Z",c,3.5));
+  const hair=move("translate(120 0) scale(-1 1)",path("M43 37Q36 20 57 27L63 20Q80 24 71 40Z",p));
+  const flippers=c=>pair(path("M28 56Q10 57 11 79Q23 71 36 71Z",c));
+  const fin=c=>move("translate(120 0) scale(-1 1)",path("M39 38Q39 19 64 16L60 36Z",c));
+  const feathers=pair(path("M25 52Q17 55 30 62L24 67 36 71 39 62Z",p,0));
+  const crownStripes=pair(path("M26 57L38 61 27 65ZM39 35L49 50 49 32Z",ink,0))+path("M55 31L60 48 65 31Z",ink,0);
+  const nape=path("M46 84Q60 88 74 84","none",2);
+  let back="", coatColor=p, marks=nape, outline="";
+  switch (base) {
+    case "Otter": back=round(10,cocoa); coatColor="#be7548"; break;
+    case "Dolphin": coatColor="#76cfef"; back=flippers(coatColor)+fin(coatColor); break;
+    case "Parakeet": back=hair; coatColor=leaf; marks=feathers+path("M46 44Q60 38 74 44","none",2)+nape; break;
+    case "Fox": coatColor="#ec7643"; back=ears(ink); marks=pair(path("M30 68L18 71 29 77",white,0))+nape; break;
+    case "Cat": back=ears(p); marks=crownStripes+nape; break;
+    case "Rabbit": coatColor=white; back=pair(oval(37,29,11,24,white,3.5)); break;
+    case "Panda": back=round(15,ink); coatColor=white; marks=path("M25 60Q60 72 95 60Q90 86 60 90Q30 86 25 60Z",ink,0)+nape; break;
+    case "Koala": back=pair(dot(25,45,21,mist,4)); coatColor=mist; break;
+    case "Bear": coatColor=cocoa; back=round(14,cocoa); break;
+    case "Raccoon": coatColor=mist; back=ears(dark); marks=path("M28 52Q60 46 92 52L90 66Q60 60 30 66Z",dark,0)+nape; break;
+    case "Tiger": coatColor="#ffa64b"; back=round(12,ink); marks=crownStripes+nape; break;
+    case "Lion":
+      back=Array.from({length:10},(_,n)=>move("rotate("+n*36+" 60 61)",dot(60,31,17,cocoa,3))).join("");
+      coatColor=cocoa; marks=path("M42 46Q60 34 78 46M36 62Q60 52 84 62","none",2); break;
+    case "Dog":
+      coatColor=milk; back=pair(path("M32 39Q18 23 11 53T25 70Z",cocoa));
+      marks=oval(77,56,14,19,honey)+nape; break;
+    case "Mouse": back=round(22,mist); coatColor=mist; break;
+    case "Deer":
+      back=pair(path("M35 46L22 25 21 11M23 26L12 19M27 32L34 19","none",5)+
+        path("M34 52Q16 56 10 36Q26 31 34 52Z",cocoa));
+      coatColor=honey; marks=pair(dot(42,46,3,milk))+nape; break;
+    case "Wolf": back=ears(dark); coatColor="#8297b0"; marks=path("M32 38Q60 22 88 38L84 64Q60 54 36 64Z",dark,0)+nape; break;
+    case "Bat":
+      back=pair(path("M29 55Q11 39 2 58Q14 54 10 70Q18 65 25 80Z",d))+pair(path("M27 50L17 12 46 35Z",dark));
+      coatColor=dark; break;
+    case "Red panda": back=ears(white); coatColor="#c9623c"; marks=path("M34 42Q60 32 86 42L82 54Q60 48 38 54Z","#a34b2a",0)+nape; break;
+    case "Cow":
+      back=pair(path("M28 51Q6 50 9 32L29 35Q19 25 31 14Q34 29 47 31Z",white));
+      coatColor=white; marks=oval(76,55,15,18,dark)+nape; break;
+    case "Sheep":
+      back=pair(oval(26,56,18,10,dark,3));
+      coatColor=white;
+      marks=Array.from({length:8},(_,n)=>move("rotate("+(n*45)+" 60 58)",dot(60,34,15,white,2))).join("")+nape; break;
+    case "Pig": back=pair(path("M27 53L14 27Q39 21 45 39Z","#fa9097")); coatColor="#ffb5b9"; break;
+    case "Frog": coatColor=leaf; marks=pair(dot(42,50,14,leaf,2.5))+nape; break;
+    case "Dragon":
+      back=pair(path("M26 50L9 39 14 58 6 67 28 79Z",s)+path("M34 42L22 13Q37 13 49 33Z",milk));
+      marks=path("M60 30L54 44 66 44ZM60 47L53 61 67 61ZM60 64L55 77 65 77Z",s,2)+nape; break;
+    case "Axolotl":
+      back=pair(path("M32 67Q-1 88 11 65L20 59Q-7 57 8 43L22 49Q1 21 19 25L34 43Z","#fb7899"));
+      coatColor="#ffccd3"; break;
+    case "Turtle":
+      back=oval(60,72,49,38,d,3); coatColor=leaf;
+      marks=oval(60,72,49,38,d,3)+path("M38 66L60 52 82 66 76 88 44 88Z",leaf,2); break;
+    case "Seal": coatColor="#d8e4eb"; back=flippers(mist); marks=pair(dot(44,48,3,mist))+nape; break;
+    case "Shark":
+      coatColor=mist; back=flippers(mist)+move("translate(120 0) scale(-1 1)",path("M43 37L55 7 75 37Z",mist));
+      marks=pair(path("M30 58L32 67M34 59L36 68","none",2))+nape; break;
+    case "Narwhal":
+      coatColor="#9fdbea";
+      back=flippers(p)+move("translate(120 0) scale(-1 1)",path("M46 39L13 12 34 48Z",milk)+path("M25 23L23 28M33 29L29 37","none",2));
+      marks=nape; break;
+    case "Owl": back=pair(path("M29 53L19 21 51 35Z",cocoa)); coatColor=cocoa; marks=pair(path("M42 56Q48 64 54 56","none",2))+nape; break;
+    case "Penguin": coatColor=dark; marks=nape; break;
+    case "Duck": coatColor=gold; back=hair; break;
+    case "Puffin": coatColor=ink; marks=nape; break;
+    case "Bee":
+      back=pair(path("M43 38L29 21")+dot(29,21,6,ink)+oval(23,70,17,20,white,3));
+      coatColor=gold; marks=path("M26 56Q60 48 94 56V66Q60 58 26 66ZM30 74Q60 68 90 74V82Q60 76 30 82Z",dark,0)+nape; break;
+    case "Moth":
+      back=pair(path("M36 47Q17 11 5 39T18 68Q7 90 29 90L37 71Z",s)+dot(18,49,8,b,2)+
+        path("M44 37Q25 7 29 21Q32 29 27 29"));
+      coatColor=a; marks=nape; break;
+    case "Octopus":
+      coatColor="#ff9486"; back=pair(path("M42 67Q3 68 23 91Q33 103 32 84L47 94Q57 95 54 75Z",coatColor)+dot(30,77,4,white));
+      marks=pair(dot(42,46,2.5,white))+nape; break;
+    case "Robot":
+      back=pair(path("M32 48H17V73H32Z",s)); coatColor=a;
+      outline=path("M37 30H83Q96 30 96 44V76Q96 90 83 90H37Q24 90 24 76V44Q24 30 37 30Z",a,4);
+      marks=path("M38 44H82V76H38Z",s,2)+path("M60 44V76M44 54H76M44 64H76","none",2); break;
+  }
+  return back+(outline||oval(60,61,36,31,coatColor,4))+marks;
+}
+
+function headwearBack(key,[p,s,a,b,d]) {
+  switch (key) {
+    case "Wizard": return move("translate(120 0) scale(-1 1)",
+      path("M33 39L53 9Q59 1 80 12L68 16 87 40Z",d)+
+      path("M39 30L79 28 84 36H35Z",s,2)+oval(60,39,39,6,d,3));
+    case "Miner": return path("M30 39Q34 14 60 13T90 39Z",gold)+path("M54 13H66V37H54Z",s,2)+
+      path("M25 36H95V44H25Z",gold);
+    case "Crown": return path("M39 39L34 15 49 25 60 9 71 25 86 15 81 39Z",gold)+pair(dot(34,15,3,white,2));
+    case "Beret": return move("translate(120 0) scale(-1 1)",path("M57 21L59 13 66 14 63 22Z",d)+path("M35 38C3 39 48 6 77 19Q104 34 78 36Z",s)+
+      path("M36 33L81 29 82 37 37 41Z",d));
+    case "Sailor": return path("M38 33Q18 17 33 16Q60 25 87 16Q102 17 82 33Z",white)+
+      path("M37 29Q60 34 83 29V40H37Z",d)+path("M54 40L50 58 55 54 58 58V40ZM66 40L70 58 65 54 62 58V40Z",d,1.5);
+    case "Sprout": return path("M60 35L61 19")+path("M60 28Q82 31 83 10Q61 10 60 28ZM60 22Q56 3 37 9Q40 28 60 22Z","#80d990");
+    case "Beanie": return path("M29 39Q34 12 60 12T91 39Z",s)+dot(60,12,8,a,3)+
+      path("M28 31Q60 26 92 31L93 43Q60 38 27 43Z",d);
+    case "Top hat": return path("M41 40L35 10Q60 4 85 10L79 40Z",dark)+path("M40 25H80V35H40Z",s,2)+oval(60,39,33,5,ink);
+    case "Sun hat": return path("M34 39Q34 14 60 14T86 39Z",gold)+path("M35 29H85L88 38H32Z",s,2)+oval(60,40,45,7,"#ffe59c",3);
+    case "Goggles": return path("M29 32H91V40H29Z",d)+path("M54 31H66V41H54Z",gold,2);
+    case "Bow": return move("translate(120 0) scale(-1 1)",move("rotate(19 77 29)",path("M76 28Q51 1 56 36Q57 46 76 33Q99 53 98 23Q97 10 76 28Z",s)+dot(76,30,7,a,3)));
+    case "Pilot": return path("M25 49Q20 18 60 17T95 49L80 42H40Z",d)+pair(oval(25,55,7,13,s,3));
+    case "Flower": return move("translate(120 0) scale(-1 1)",Array.from({length:6},(_,n)=>move("rotate("+n*60+" 79 30)",oval(79,19,6,9,b,2))).join("")+dot(79,30,8,gold,2));
+    case "Ball cap": return path("M30 38Q33 13 61 13T90 40Z",p)+path("M46 39A14 10 0 0 1 74 39Z",d,2)+path("M49 36H71",s,2.5)+dot(60,14,3,s,1.5);
+    case "Chef": return path("M38 33C8 26 36 3 47 14Q60-1 73 14C92 3 106 31 82 34V42H38Z",white)+path("M39 32H81M52 24V31M68 24V31","none",2);
+    default: return "";
+  }
+}
+
+export function portraitBackSVG(id,traits=portraitFor(id),hue,mode) {
+  const t=traits && typeof traits==="object" ? traits : portraitFor(id);
+  const colors=portraitColors(id,t,hue,mode);
+  const {base,hat}=t;
+  const face=animalBack(base,colors)+headwearBack(hat,colors);
+  return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" aria-hidden="true" '+
+    'stroke="'+ink+'" stroke-linecap="round" stroke-linejoin="round">'+
+    move("translate(0 0)",face)+'<g class="id-portrait-effect"></g></svg>';
 }
 
 // Only the fixed shapes and computed numbers above reach the SVG parser.

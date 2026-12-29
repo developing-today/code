@@ -2,6 +2,8 @@
 //!
 //! Refs #10192
 
+#![expect(clippy::expect_used)]
+
 use std::fmt::Write as _;
 
 use ed25519_dalek::SigningKey;
@@ -40,14 +42,14 @@ fn make_envelope(origin_seed: u8, group: &str, sequence: u64) -> ChainedEnvelope
 }
 
 #[test]
-fn echoed_message_carrying_own_hop_returns_already_in_chain() {
+fn echoed_message_carrying_own_hop_returns_already_in_chain() -> Result<(), &'static str> {
     let mut frontier = AllowlistFrontier::new();
     frontier.allow("group-1", &key_id(1));
     let mut gate = RelayGate::new(&key(7), frontier);
 
     let inbound = RelayedMessage::new(make_envelope(1, "group-1", 0));
     let GateDecision::Forward(forwarded) = gate.decide(&inbound, 2_000) else {
-        panic!("expected Forward");
+        return Err("expected Forward");
     };
 
     assert_eq!(
@@ -55,4 +57,6 @@ fn echoed_message_carrying_own_hop_returns_already_in_chain() {
         GateDecision::Refuse(GateRefusal::AlreadyInChain)
     );
     assert_eq!(gate.forwarded(), 1);
+
+    Ok(())
 }

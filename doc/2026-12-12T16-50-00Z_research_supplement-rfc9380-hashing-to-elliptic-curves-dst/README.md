@@ -62,3 +62,8 @@ security parameter `k` bits of excess entropy before reduction modulo `p`):
   https://www.rfc-editor.org/info/rfc9380/
 - IETF Datatracker -- RFC 9380 History & Specification Record:
   https://datatracker.ietf.org/doc/rfc9380/history/
+  | Construction | Internal Pipeline | Output Distribution & Security Property |
+  | --- | --- | --- |
+  | **`hash_to_curve(msg)`** | `hash_to_field(msg, 2)` -> two `map_to_curve` calls -> point addition `Q0 + Q1` -> `clear_cofactor` | **Indifferentiable from a random oracle** (uniform distribution over the prime-order subgroup) |
+  | **`encode_to_curve(msg)`** | `hash_to_field(msg, 1)` -> single `map_to_curve` call -> `clear_cofactor` | **Non-uniform** (covers only a subset of curve points); faster, suitable only when protocol proofs do not require random-oracle indifferentiability |
+  | **Try-and-Increment (Deprecated)** | Hash `msg || counter` until valid `x`-coordinate | **NOT RECOMMENDED** by RFC 9380 -- variable iteration count leaks input-dependent timing |

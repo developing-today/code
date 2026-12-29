@@ -172,6 +172,14 @@ export interface DriftReport {
   repaired: boolean;
 }
 
+export interface DriftSummary {
+  runs: number;
+  maxDriftRatio: number;
+  avgDriftRatio: number;
+  totalRepairedRuns: number;
+  latestDriftRatio: number | null;
+}
+
 export interface DriftHistoryRow {
   runId: number;
   reconciledAt: string;
@@ -298,12 +306,7 @@ export class ReferenceIndex {
   }
 
   /** Fold one outbox event. Returns true when the index changed. */
-  private applyEvent(
-    dbId: string,
-    ev: ReferenceEvent,
-    now: string,
-    seqCache?: Map<string, number>,
-  ): boolean {
+  private applyEvent(dbId: string, ev: ReferenceEvent, now: string, seqCache?: Map<string, number>): boolean {
     if (ev.jurisdiction !== this.partition.jurisdiction || ev.sensitivity_tier !== this.partition.tier) {
       // A store is bound to its partition, so this means a corrupt or
       // misrouted outbox. Refuse rather than index it somewhere else.
@@ -317,7 +320,11 @@ export class ReferenceIndex {
       ? seqCache.get(ev.reference_id)
       : (() => {
           const row = this.sql
-            .exec("SELECT source_seq FROM reference_index_entry WHERE db_id = ? AND reference_id = ?", dbId, ev.reference_id)
+            .exec(
+              "SELECT source_seq FROM reference_index_entry WHERE db_id = ? AND reference_id = ?",
+              dbId,
+              ev.reference_id,
+            )
             .toArray()[0];
           return row ? Number(row.source_seq) : undefined;
         })();
@@ -751,23 +758,137 @@ export class ReferenceIndex {
     };
   }
 
+  private static rowToDriftHistory(r: Record<string, unknown>): DriftHistoryRow {
+    return {
+      runId: Number(r.run_id),
+      reconciledAt: String(r.reconciled_at),
+      dbsScanned: Number(r.dbs_scanned),
+      authoritative: Number(r.authoritative),
+      indexed: Number(r.indexed),
+      missing: Number(r.missing),
+      stale: Number(r.stale),
+      mismatched: Number(r.mismatched),
+      driftRatio: Number(r.drift_ratio),
+      repaired: Number(r.repaired) === 1,
+    };
+  }
+
   /** Recorded reconciliation runs, oldest first: the drift
-   *  measurement the design asks for before grace defaults tighten. */
-  driftHistory(): DriftHistoryRow[] {
+   *  measurement the design asks for before grace defaults tighten.
+   *  Pass `limit` to bound the query to the most recent N runs while
+   *  preserving chronological oldest-first order. */
+  driftHistory(opts: { limit?: number } = {}): DriftHistoryRow[] {
+    if (opts.limit !== undefined) {
+      if (!Number.isSafeInteger(opts.limit) || opts.limit < 1) {
+        throw new FailClosed(400, "invalid_drift_limit", "drift history limit must be a positive safe integer");
+      }
+      return this.sql
+        .exec(
+          `SELECT * FROM (
+             SELECT * FROM reference_index_reconciliation ORDER BY run_id DESC LIMIT ?
+           ) ORDER BY run_id ASC`,
+          opts.limit,
+        )
+        .toArray()
+        .map((r) => ReferenceIndex.rowToDriftHistory(r));
+    }
     return this.sql
       .exec("SELECT * FROM reference_index_reconciliation ORDER BY run_id")
       .toArray()
-      .map((r) => ({
-        runId: Number(r.run_id),
-        reconciledAt: String(r.reconciled_at),
-        dbsScanned: Number(r.dbs_scanned),
-        authoritative: Number(r.authoritative),
-        indexed: Number(r.indexed),
-        missing: Number(r.missing),
-        stale: Number(r.stale),
-        mismatched: Number(r.mismatched),
-        driftRatio: Number(r.drift_ratio),
-        repaired: Number(r.repaired) === 1,
-      }));
+      .map((r) => ReferenceIndex.rowToDriftHistory(r));
+  }
+
+  /** O(1) lookup of the most recent reconciliation run for SLO/health probes. */
+  latestDrift(): DriftHistoryRow | null {
+    const row = this.sql.exec("SELECT * FROM reference_index_reconciliation ORDER BY run_id DESC LIMIT 1").toArray()[0];
+    return row ? ReferenceIndex.rowToDriftHistory(row) : null;
+  }
+
+  /** Single-pass aggregate drift summary across all runs or the latest `window` runs. */
+  driftSummary(opts: { window?: number } = {}): DriftSummary {
+    if (opts.window !== undefined && (!Number.isSafeInteger(opts.window) || opts.window < 1)) {
+      throw new FailClosed(400, "invalid_drift_window", "drift summary window must be a positive safe integer");
+    }
+    const agg =
+      opts.window !== undefined
+        ? this.sql
+            .exec(
+              `SELECT
+                 COUNT(*) AS runs,
+                 COALESCE(MAX(drift_ratio), 0) AS max_drift,
+                 COALESCE(AVG(drift_ratio), 0) AS avg_drift,
+                 COALESCE(SUM(repaired), 0) AS repaired_runs
+               FROM (
+                 SELECT drift_ratio, repaired
+                 FROM reference_index_reconciliation
+                 ORDER BY run_id DESC
+                 LIMIT ?
+               )`,
+              opts.window,
+            )
+            .toArray()[0]
+        : this.sql
+            .exec(
+              `SELECT
+                 COUNT(*) AS runs,
+                 COALESCE(MAX(drift_ratio), 0) AS max_drift,
+                 COALESCE(AVG(drift_ratio), 0) AS avg_drift,
+                 COALESCE(SUM(repaired), 0) AS repaired_runs
+               FROM reference_index_reconciliation`,
+            )
+            .toArray()[0];
+    const latest = this.latestDrift();
+    return {
+      runs: Number(agg?.runs ?? 0),
+      maxDriftRatio: Number(agg?.max_drift ?? 0),
+      avgDriftRatio: Number(agg?.avg_drift ?? 0),
+      totalRepairedRuns: Number(agg?.repaired_runs ?? 0),
+      latestDriftRatio: latest ? latest.driftRatio : null,
+    };
+  }
+
+  /**
+   * Indexed O(1) fast-path probe for whether `contentId` currently has at
+   * least one live reference, without hydrating referencing DBs or locations.
+   */
+  hasLiveReference(contentId: string): boolean {
+    const cid = parseContentId(contentId);
+    const row = this.sql
+      .exec("SELECT 1 AS found FROM reference_index_entry WHERE content_id = ? AND live = 1 LIMIT 1", cid)
+      .toArray()[0];
+    return row !== undefined;
+  }
+
+  /**
+   * Single-query aggregate count of fresh content IDs that currently have zero
+   * live references, for GC backlog telemetry without materializing candidate IDs.
+   */
+  countUnreferencedContent(): number {
+    const row = this.sql
+      .exec(
+        `SELECT COUNT(DISTINCT l.content_id) AS n
+         FROM reference_index_location l
+         WHERE l.state = 'fresh'
+           AND NOT EXISTS (
+             SELECT 1 FROM reference_index_entry e
+             WHERE e.content_id = l.content_id AND e.live = 1
+           )`,
+      )
+      .toArray()[0];
+    const count = Number(row?.n ?? 0);
+    return Number.isFinite(count) && count > 0 ? count : 0;
+  }
+
+  /**
+   * Snapshot all persisted per-database outbox cursors in one query for
+   * partition lag monitoring.
+   */
+  allCursors(): Map<string, number> {
+    const rows = this.sql.exec("SELECT db_id, last_seq FROM reference_index_cursor ORDER BY db_id").toArray();
+    const out = new Map<string, number>();
+    for (const row of rows) {
+      out.set(String(row.db_id), Number(row.last_seq));
+    }
+    return out;
   }
 }

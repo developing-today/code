@@ -149,3 +149,103 @@ impl WorldActor {
         Ok(true)
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    fn test_actor() -> WorldActor {
+        let core = WorldCore::new("membership-prop-world", WorldLimits::default()).unwrap();
+        WorldActor::for_test(core, Box::<EmptyWorldProgram>::default(), None)
+    }
+
+    fn issue_guest(actor: &mut WorldActor, name: &str) -> (u64, JoinCapability) {
+        let (participant, token) = actor
+            .core
+            .issue_capability(name, WorldScopes::GUEST, CapabilityBounds::default())
+            .unwrap();
+        (participant.id, token)
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(64))]
+
+        #[test]
+        fn prop_recorded_by_preserves_signed_key_and_maps_admin_to_none(
+            key in ".*",
+        ) {
+            prop_assert_eq!(recorded_by(&Authority::Admin), None);
+            prop_assert_eq!(
+                recorded_by(&Authority::Signed(key.clone())),
+                Some(key)
+            );
+        }
+
+        #[test]
+        fn prop_trusted_bootstrap_governance_rejects_any_signed_authority(
+            key in ".{1,48}",
+            bits in 0_u16..=GovernanceScopes::all_recognized().bits(),
+        ) {
+            let scopes = GovernanceScopes::from_bits(bits & GovernanceScopes::all_recognized().bits())
+                .unwrap();
+            let mut actor = test_actor();
+            let (_, target) = issue_guest(&mut actor, "target");
+
+            prop_assert!(
+                actor
+                    .trusted_bootstrap_governance(&Authority::Signed(key), &target, scopes)
+                    .is_err()
+            );
+        }
+
+        #[test]
+        fn prop_delegate_governance_enforces_attenuation_and_no_self_or_duplicate_grant(
+            root_raw in any::<u16>(),
+            child_raw in any::<u16>(),
+        ) {
+            let mask = GovernanceScopes::all_recognized().bits();
+            let root_scopes = GovernanceScopes::from_bits(root_raw & mask).unwrap();
+            let child_scopes = GovernanceScopes::from_bits(child_raw & mask).unwrap();
+
+            let mut actor = test_actor();
+            let (root_id, root_token) = issue_guest(&mut actor, "root");
+            let (target_id, target_token) = issue_guest(&mut actor, "target");
+
+            let bootstrapped = actor
+                .trusted_bootstrap_governance(&Authority::Admin, &root_token, root_scopes)
+                .unwrap();
+            prop_assert_eq!(bootstrapped, root_id);
+
+            // Self-delegation must always fail regardless of scopes.
+            prop_assert!(
+                actor
+                    .delegate_governance(&root_token, &root_token, child_scopes)
+                    .is_err()
+            );
+
+            let delegated = actor.delegate_governance(&root_token, &target_token, child_scopes);
+            if root_scopes.attenuate(child_scopes).is_some() {
+                prop_assert_eq!(delegated.unwrap(), target_id);
+                // Re-assigning governance to the same participant must fail.
+                prop_assert!(
+                    actor
+                        .delegate_governance(&root_token, &target_token, child_scopes)
+                        .is_err()
+                );
+            } else {
+                prop_assert!(delegated.is_err());
+            }
+        }
+
+        #[test]
+        fn prop_expel_rejects_unknown_account_and_admit_is_noop_when_not_expelled(
+            subject in "[a-z][a-z0-9_-]{0,15}",
+        ) {
+            let mut actor = test_actor();
+            prop_assert!(actor.expel(&Authority::Admin, &subject).is_err());
+            prop_assert_eq!(actor.admit(&Authority::Admin, &subject).unwrap(), false);
+        }
+    }
+}

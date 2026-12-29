@@ -130,6 +130,29 @@ pub struct FuelRateRefusal {
     pub requested_fuel: u64,
 }
 
+impl FuelRateRefusal {
+    /// Fuel still available in the current window when the charge was refused.
+    #[must_use]
+    pub const fn remaining_in_window(&self) -> u64 {
+        self.limit_per_second.saturating_sub(self.charged_in_window)
+    }
+
+    /// How many additional units beyond the current window's remaining allowance
+    /// the refused charge asked for.
+    #[must_use]
+    pub const fn deficit(&self) -> u64 {
+        self.requested_fuel
+            .saturating_sub(self.remaining_in_window())
+    }
+
+    /// Whether the requested charge exceeds the per-second limit on its own,
+    /// meaning it can never succeed even in a fresh window.
+    #[must_use]
+    pub const fn exceeds_limit_alone(&self) -> bool {
+        self.requested_fuel > self.limit_per_second
+    }
+}
+
 impl std::fmt::Display for FuelRateRefusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
@@ -201,6 +224,47 @@ impl FuelRateBudget {
     #[must_use]
     pub const fn refusal_count(&self) -> u64 {
         self.refusal_count
+    }
+
+    /// Remaining fuel in the current window as of the last charge.
+    #[must_use]
+    pub const fn remaining_in_window(&self) -> u64 {
+        self.limit_per_second.saturating_sub(self.charged_in_window)
+    }
+
+    /// Non-mutating remaining allowance at `now`, accounting for window rollover.
+    #[must_use]
+    pub fn remaining_at(&self, now: Instant) -> u64 {
+        match self.window_started {
+            None => self.limit_per_second,
+            Some(started)
+                if now
+                    .checked_duration_since(started)
+                    .is_some_and(|elapsed| elapsed >= FUEL_RATE_WINDOW) =>
+            {
+                self.limit_per_second
+            }
+            Some(_) => self.remaining_in_window(),
+        }
+    }
+
+    /// Non-mutating preflight check for whether `fuel` would be admitted at `now`.
+    #[must_use]
+    pub fn would_admit(&self, now: Instant, fuel: u64) -> bool {
+        fuel <= self.remaining_at(now)
+    }
+
+    /// Time remaining until the active window rolls over (`Duration::ZERO` if
+    /// no window is open or the window has already elapsed).
+    #[must_use]
+    pub fn time_until_rollover(&self, now: Instant) -> Duration {
+        let Some(started) = self.window_started else {
+            return Duration::ZERO;
+        };
+        match now.checked_duration_since(started) {
+            None => FUEL_RATE_WINDOW,
+            Some(elapsed) => FUEL_RATE_WINDOW.saturating_sub(elapsed),
+        }
     }
 
     /// Charge `fuel` at time `now`, or refuse the whole charge.
@@ -393,6 +457,39 @@ mod tests {
         };
         let budget = quotas.fuel_budget();
         assert_eq!(budget.limit_per_second(), 7);
+    }
+
+    #[test]
+    fn preflight_and_refusal_observability_helpers_match_window_state() {
+        let start = Instant::now();
+        let mut budget = FuelRateBudget::new(100);
+        assert_eq!(budget.remaining_in_window(), 100);
+        assert_eq!(budget.remaining_at(start), 100);
+        assert!(budget.would_admit(start, 100));
+        assert!(!budget.would_admit(start, 101));
+        assert_eq!(budget.time_until_rollover(start), Duration::ZERO);
+
+        budget.try_charge(start, 75).unwrap();
+        let mid = start + Duration::from_millis(400);
+        assert_eq!(budget.remaining_in_window(), 25);
+        assert_eq!(budget.remaining_at(mid), 25);
+        assert!(budget.would_admit(mid, 25));
+        assert!(!budget.would_admit(mid, 26));
+        assert_eq!(budget.time_until_rollover(mid), Duration::from_millis(600));
+
+        let refusal = budget.try_charge(mid, 40).unwrap_err();
+        assert_eq!(refusal.remaining_in_window(), 25);
+        assert_eq!(refusal.deficit(), 15);
+        assert!(!refusal.exceeds_limit_alone());
+
+        let too_large = budget.try_charge(mid, 101).unwrap_err();
+        assert!(too_large.exceeds_limit_alone());
+        assert_eq!(too_large.deficit(), 76);
+
+        let next_window = start + FUEL_RATE_WINDOW;
+        assert_eq!(budget.remaining_at(next_window), 100);
+        assert!(budget.would_admit(next_window, 100));
+        assert_eq!(budget.time_until_rollover(next_window), Duration::ZERO);
     }
 
     /// Property coverage for the ledger invariants

@@ -346,8 +346,11 @@ test("D1 store reads match the native bridge store for signed chains and fork-tr
   assert.equal(await d1.storedBytes(), native.storedBytes(), "both stores count signed and proof bytes equally");
 
   const page = await d1.eventsFrom(new Map(), 20);
-  const nativeSyncSet = native.heldEvents().sort(
-    (left, right) => left.author.localeCompare(right.author) || left.seq - right.seq || left.id.localeCompare(right.id),
-  );
+  const nativeSyncSet = native
+    .heldEvents()
+    .sort(
+      (left, right) =>
+        left.author.localeCompare(right.author) || left.seq - right.seq || left.id.localeCompare(right.id),
+    );
   assert.deepEqual(page, { events: nativeSyncSet, more: false }, "ordered range reads include the same fork evidence");
 });

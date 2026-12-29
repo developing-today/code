@@ -5345,9 +5345,14 @@ async function timeRecheckOne(store: QueueStore, env: QueueEnv, row: TaskRow): P
   const updated = await store.conditionalUpdateTask(
     row.id,
     {
-      status: "blocked", updated_at: row.updated_at, ready_condition: row.ready_condition,
-      blocked_deps: row.blocked_deps, progress: row.progress, result: row.result,
-      worker_id: null, lease_until: null,
+      status: "blocked",
+      updated_at: row.updated_at,
+      ready_condition: row.ready_condition,
+      blocked_deps: row.blocked_deps,
+      progress: row.progress,
+      result: row.result,
+      worker_id: null,
+      lease_until: null,
     },
     {
       status: "queued",

@@ -52,13 +52,18 @@ html[data-id-theme] :focus-visible {
   outline: 2px solid var(--id-warm);
   outline-offset: 2px;
 }
-html[data-id-theme] a:not(.button, .logo, .brand, .primary, .home) {
+html[data-id-theme] a:not(.button, .logo, .brand, .primary, .home, .skip-link) {
   color: var(--id-link);
 }
-html[data-id-theme] button.primary,
-html[data-id-theme] button.primary:hover {
+html[data-id-theme] button.primary {
   background: var(--id-accent);
   color: var(--id-on-accent);
+}
+@media (hover: hover) {
+  html[data-id-theme] button.primary:hover {
+    background: var(--id-accent);
+    color: var(--id-on-accent);
+  }
 }
 html[data-id-terminal] :is(h1, h2, .logo, summary, nav [aria-pressed="true"]) {
   text-shadow: var(--id-glow);
@@ -99,10 +104,15 @@ html[data-id-theme] #bank #grid button {
 html[data-id-theme] #bank #grid button[aria-pressed="true"] {
   border-color: var(--id-accent);
 }
-html[data-id-theme] #bank button:not(.primary):hover,
 html[data-id-theme] .toolset button[aria-pressed="true"] {
   background: var(--id-panel);
   color: var(--id-accent);
+}
+@media (hover: hover) {
+  html[data-id-theme] #bank button:not(.primary):hover {
+    background: var(--id-panel);
+    color: var(--id-accent);
+  }
 }
 html[data-id-theme] #bank summary {
   color: var(--id-text);
@@ -189,9 +199,11 @@ html[data-id-theme] #bank summary {
   outline: 2px solid var(--id-warm, #ffd58a);
   outline-offset: 2px;
 }
-#id-appearance button:hover,
-#id-appearance select:hover {
-  border-color: var(--ia-accent);
+@media (hover: hover) {
+  #id-appearance button:hover,
+  #id-appearance select:hover {
+    border-color: var(--ia-accent);
+  }
 }
 #id-appearance .ia-close {
   font: 400 1.6em / 1 system-ui;
@@ -361,4 +373,50 @@ html[data-id-theme] #bank summary {
     overflow: visible;
     margin-block: 0.65em;
   }
+}
+
+/* Shared accessibility helpers for all /try/* surfaces. */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+.skip-link {
+  position: fixed;
+  top: 8px;
+  left: 8px;
+  z-index: 10000;
+  padding: 0.6rem 0.95rem;
+  border-radius: 8px;
+  border: 2px solid var(--id-warm, #ffd58a);
+  background: var(--id-panel, #151e2c);
+  color: var(--id-text, #edf4ff);
+  font:
+    700 0.92rem / 1.2 var(--id-font, system-ui),
+    sans-serif;
+  text-decoration: none;
+  box-shadow: 0 6px 24px #0008;
+  transform: translateY(-200%);
+  opacity: 0;
+  pointer-events: none;
+}
+html[data-id-theme][data-id-theme] body a.skip-link {
+  background: var(--id-panel, #151e2c);
+  color: var(--id-text, #edf4ff);
+  border-color: var(--id-warm, #ffd58a);
+}
+.skip-link:focus,
+.skip-link:focus-visible {
+  transform: translateY(0);
+  opacity: 1;
+  pointer-events: auto;
+  outline: 2px solid var(--id-warm, #ffd58a);
+  outline-offset: 2px;
 }

@@ -237,6 +237,31 @@ WeekWindow := {}.{
         Ok(ranges) => if List.is_empty(ranges) { Ok(Gap.NoGap) }
             else { Ok(Gap.ClosedSpan(longest_in_ranges(ranges))) }
     }
+
+    ## Advance a valid local civil time forward by `delta_minutes`, wrapping across the week boundary.
+    shift_time : Time, U64 -> Try(Time, [InvalidTime])
+    shift_time = |time, delta_minutes| {
+        if !valid(time) { Err(InvalidTime) }
+        else {
+            shifted = (minute_in_week(time) + (delta_minutes % minutes_per_week)) % minutes_per_week
+            Ok({ day: shifted / minutes_per_day, minute: shifted % minutes_per_day })
+        }
+    }
+
+    ## Return civil minutes until the next open/closed transition, or Err(NoChange) for Always.
+    minutes_until_change : Position -> Try(U64, [NoChange])
+    minutes_until_change = |pos| match pos {
+        Position.Open(remaining) => Ok(remaining)
+        Position.Closed(remaining) => Ok(remaining)
+        Position.Always => Err(NoChange)
+    }
+
+    ## Report whether the union of windows covers all 10_080 civil minutes of the week.
+    is_fully_covered : List(Window) -> Try(Bool, ManyFailure)
+    is_fully_covered = |windows| match uncovered_minutes(windows) {
+        Err(reason) => Err(reason)
+        Ok(uncovered) => Ok(uncovered == 0)
+    }
 }
 
 longest_in_ranges : List(WeekWindow.Range) -> WeekWindow.Span
@@ -337,3 +362,13 @@ expect WeekWindow.is_open(WeekWindow.Position.Open(30))
 expect (match WeekWindow.uncovered_minutes([{ starts: { day: 0, minute: 0 }, length: 600 }]) { Ok(got__) => got__ == 9_480, _ => Bool.False })
     and (match WeekWindow.uncovered_minutes([{ starts: { day: 0, minute: 0 }, length: 10_080 }]) { Ok(got__) => got__ == 0, _ => Bool.False })
     and (match WeekWindow.uncovered_minutes([]) { Err(WeekWindow.ManyFailure.InvalidCount) => Bool.True, _ => Bool.False })
+
+expect (match WeekWindow.shift_time({ day: 6, minute: 1430 }, 20) { Ok(got__) => got__.day == 0 and got__.minute == 10, _ => Bool.False })
+    and (match WeekWindow.shift_time({ day: 7, minute: 0 }, 10) { Err(InvalidTime) => Bool.True, _ => Bool.False })
+
+expect (match WeekWindow.minutes_until_change(WeekWindow.Position.Open(45)) { Ok(got__) => got__ == 45, _ => Bool.False })
+    and (match WeekWindow.minutes_until_change(WeekWindow.Position.Closed(15)) { Ok(got__) => got__ == 15, _ => Bool.False })
+    and (match WeekWindow.minutes_until_change(WeekWindow.Position.Always) { Err(NoChange) => Bool.True, _ => Bool.False })
+
+expect (match WeekWindow.is_fully_covered([{ starts: { day: 0, minute: 0 }, length: 10_080 }]) { Ok(got__) => got__, _ => Bool.False })
+    and (match WeekWindow.is_fully_covered([{ starts: { day: 0, minute: 0 }, length: 600 }]) { Ok(got__) => !got__, _ => Bool.False })

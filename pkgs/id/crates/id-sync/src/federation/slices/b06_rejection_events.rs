@@ -303,10 +303,12 @@ impl ObservedGate {
     /// Export is off.
     pub fn new(signers: Vec<SignerAuthorization>, freshness: FreshnessWindow) -> Self {
         let policy_digest = policy_digest(&signers, freshness);
-        let bindings = signers
-            .iter()
-            .map(|signer| (signer.verifying_key, signer.identity.clone()))
-            .collect();
+        let mut bindings = BTreeMap::new();
+        for signer in &signers {
+            bindings
+                .entry(signer.verifying_key)
+                .or_insert_with(|| signer.identity.clone());
+        }
         Self {
             gate: IngestGate::new(signers, freshness),
             bindings,
@@ -391,6 +393,30 @@ impl ObservedGate {
     }
 }
 
+/// Whether `signers` binds the same verifying key to more than one distinct
+/// signer identity.
+///
+/// Both B32's [`IngestGate`] and [`ObservedGate`] resolve duplicate keys by
+/// first-match order; callers auditing a signer table can use this predicate
+/// to detect conflicting duplicate key bindings before constructing a gate.
+#[must_use]
+pub fn has_ambiguous_key_bindings(signers: &[SignerAuthorization]) -> bool {
+    let mut seen: BTreeMap<[u8; ED25519_PUBLIC_KEY_LEN], &str> = BTreeMap::new();
+    for signer in signers {
+        match seen.entry(signer.verifying_key) {
+            std::collections::btree_map::Entry::Vacant(slot) => {
+                slot.insert(signer.identity.as_str());
+            }
+            std::collections::btree_map::Entry::Occupied(slot) => {
+                if *slot.get() != signer.identity.as_str() {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
 /// Digest of the gate policy: the signer table, in a canonical order,
 /// and the freshness window.
 pub fn policy_digest(signers: &[SignerAuthorization], freshness: FreshnessWindow) -> RecordDigest {
@@ -434,4 +460,322 @@ fn sha256(bytes: &[u8]) -> [u8; 32] {
     let mut hasher = Sha256::new();
     hasher.update(bytes);
     hasher.finalize().into()
+}
+
+/// Point-in-time observability snapshot of a [`RejectionLog`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RejectionLogSnapshot {
+    /// Total number of recorded rejection events.
+    pub total_rejections: usize,
+    /// Number of distinct claimed signer identities observed.
+    pub distinct_signers: usize,
+    /// Number of distinct scopes observed across refused envelopes.
+    pub distinct_scopes: usize,
+    /// Number of refusals where the presented key was unbound.
+    pub unbound_key_rejections: usize,
+    /// Number of refusals where no signature was attached.
+    pub unsigned_rejections: usize,
+    /// Number of refusals where declared and presented payload digests differed.
+    pub digest_mismatch_rejections: usize,
+    /// Logical time of the earliest recorded refusal, if any.
+    pub first_observed_at: Option<LogicalTime>,
+    /// Logical time of the latest recorded refusal, if any.
+    pub last_observed_at: Option<LogicalTime>,
+    /// Current hash-chain head digest (`GENESIS` when empty).
+    pub head_digest: RecordDigest,
+    /// Per-class refusal counts across all [`REASON_CLASSES`].
+    pub counts_by_class: BTreeMap<&'static str, u64>,
+}
+
+impl RejectionLog {
+    /// Count recorded refusals by ingress path token (`local`, `loopback`,
+    /// `internal`, `hosted`, `remote`).
+    #[must_use]
+    pub fn counts_by_path(&self) -> BTreeMap<&'static str, u64> {
+        let mut counts = BTreeMap::new();
+        for event in &self.events {
+            *counts.entry(path_token(event.path)).or_default() += 1;
+        }
+        counts
+    }
+
+    /// Count recorded refusals by requested scope.
+    #[must_use]
+    pub fn counts_by_scope(&self) -> BTreeMap<String, u64> {
+        let mut counts = BTreeMap::new();
+        for event in &self.events {
+            *counts.entry(event.scope.clone()).or_default() += 1;
+        }
+        counts
+    }
+
+    /// Return the contiguous tail of events starting at `since_sequence`.
+    /// Returns an empty slice when `since_sequence` is at or past the log end.
+    #[must_use]
+    pub fn events_since(&self, since_sequence: u64) -> &[RejectionEvent] {
+        usize::try_from(since_sequence)
+            .ok()
+            .and_then(|idx| self.events.get(idx..))
+            .unwrap_or(&[])
+    }
+
+    /// Build a point-in-time observability snapshot of the local rejection log.
+    #[must_use]
+    pub fn snapshot(&self) -> RejectionLogSnapshot {
+        let mut signers = BTreeSet::new();
+        let mut scopes = BTreeSet::new();
+        let mut unbound_key_rejections = 0usize;
+        let mut unsigned_rejections = 0usize;
+        let mut digest_mismatch_rejections = 0usize;
+
+        for event in &self.events {
+            signers.insert(event.claimed_signer.as_str());
+            scopes.insert(event.scope.as_str());
+            if matches!(event.key_status, KeyStatus::Unbound) {
+                unbound_key_rejections += 1;
+            }
+            if !event.signed {
+                unsigned_rejections += 1;
+            }
+            if event.declared_digest != event.presented_digest {
+                digest_mismatch_rejections += 1;
+            }
+        }
+
+        RejectionLogSnapshot {
+            total_rejections: self.events.len(),
+            distinct_signers: signers.len(),
+            distinct_scopes: scopes.len(),
+            unbound_key_rejections,
+            unsigned_rejections,
+            digest_mismatch_rejections,
+            first_observed_at: self.events.first().map(|e| e.observed_at),
+            last_observed_at: self.events.last().map(|e| e.observed_at),
+            head_digest: self.head(),
+            counts_by_class: self.counts(),
+        }
+    }
+}
+
+impl ObservedGate {
+    /// Point-in-time observability snapshot of refusals recorded by this gate.
+    #[must_use]
+    pub fn snapshot(&self) -> RejectionLogSnapshot {
+        self.log.snapshot()
+    }
+}
+
+#[cfg(test)]
+mod observability_tests {
+    use super::*;
+
+    fn sample_envelope(
+        signer: &str,
+        key: [u8; ED25519_PUBLIC_KEY_LEN],
+        scope: &str,
+        event_id: EventId,
+        payload: &[u8],
+        declared_digest: PayloadDigest,
+    ) -> Envelope {
+        Envelope {
+            signer: signer.to_owned(),
+            verifying_key: key,
+            signature: None,
+            scope: scope.to_owned(),
+            event_id,
+            issued_at: 100,
+            payload_digest: declared_digest,
+            payload: payload.to_vec(),
+        }
+    }
+
+    #[test]
+    fn empty_gate_snapshot_reports_genesis_and_zero_counts() {
+        let gate = ObservedGate::new(
+            Vec::new(),
+            FreshnessWindow {
+                max_age: 60,
+                max_future_skew: 10,
+            },
+        );
+        let snap = gate.snapshot();
+        assert_eq!(snap.total_rejections, 0);
+        assert_eq!(snap.distinct_signers, 0);
+        assert_eq!(snap.distinct_scopes, 0);
+        assert_eq!(snap.unbound_key_rejections, 0);
+        assert_eq!(snap.unsigned_rejections, 0);
+        assert_eq!(snap.digest_mismatch_rejections, 0);
+        assert_eq!(snap.first_observed_at, None);
+        assert_eq!(snap.last_observed_at, None);
+        assert_eq!(snap.head_digest, GENESIS);
+        assert_eq!(snap.counts_by_class.len(), REASON_CLASSES.len());
+        assert!(gate.log().counts_by_path().is_empty());
+        assert!(gate.log().counts_by_scope().is_empty());
+        assert!(gate.log().events_since(0).is_empty());
+    }
+
+    #[test]
+    fn populated_log_tracks_paths_scopes_tail_and_anomalies() {
+        let mut gate = ObservedGate::new(
+            Vec::new(),
+            FreshnessWindow {
+                max_age: 60,
+                max_future_skew: 10,
+            },
+        );
+        let e1 = sample_envelope(
+            "alice",
+            [1u8; ED25519_PUBLIC_KEY_LEN],
+            "scope:a",
+            [10u8; 32],
+            b"hello",
+            payload_digest(b"hello"),
+        );
+        let e2 = sample_envelope(
+            "bob",
+            [2u8; ED25519_PUBLIC_KEY_LEN],
+            "scope:b",
+            [11u8; 32],
+            b"tampered",
+            payload_digest(b"original"),
+        );
+
+        assert!(gate.admit(IngressPath::Remote, &e1, 100).is_err());
+        assert!(gate.admit(IngressPath::Hosted, &e2, 105).is_err());
+
+        let snap = gate.snapshot();
+        assert_eq!(snap.total_rejections, 2);
+        assert_eq!(snap.distinct_signers, 2);
+        assert_eq!(snap.distinct_scopes, 2);
+        assert_eq!(snap.unbound_key_rejections, 2);
+        assert_eq!(snap.unsigned_rejections, 2);
+        assert_eq!(snap.digest_mismatch_rejections, 1);
+        assert_eq!(snap.first_observed_at, Some(100));
+        assert_eq!(snap.last_observed_at, Some(105));
+        assert_ne!(snap.head_digest, GENESIS);
+        assert_eq!(snap.counts_by_class.get("unsigned"), Some(&2));
+
+        let by_path = gate.log().counts_by_path();
+        assert_eq!(by_path.get("remote"), Some(&1));
+        assert_eq!(by_path.get("hosted"), Some(&1));
+
+        let by_scope = gate.log().counts_by_scope();
+        assert_eq!(by_scope.get("scope:a"), Some(&1));
+        assert_eq!(by_scope.get("scope:b"), Some(&1));
+
+        assert_eq!(gate.log().events_since(0).len(), 2);
+        assert_eq!(gate.log().events_since(1).len(), 1);
+        assert!(gate.log().events_since(2).is_empty());
+        assert!(gate.log().events_since(u64::MAX).is_empty());
+    }
+
+    #[test]
+    fn duplicate_verifying_key_binding_matches_b32_first_match_and_flags_ambiguity() {
+        let shared_key = [7u8; ED25519_PUBLIC_KEY_LEN];
+        let mut scopes = BTreeSet::new();
+        scopes.insert("scope:a".to_owned());
+
+        let alice = SignerAuthorization {
+            identity: "alice".to_owned(),
+            verifying_key: shared_key,
+            scopes: scopes.clone(),
+        };
+        let mallory = SignerAuthorization {
+            identity: "mallory".to_owned(),
+            verifying_key: shared_key,
+            scopes,
+        };
+
+        assert!(!has_ambiguous_key_bindings(&[alice.clone()]));
+        assert!(!has_ambiguous_key_bindings(&[alice.clone(), alice.clone()]));
+        assert!(has_ambiguous_key_bindings(&[alice.clone(), mallory.clone()]));
+
+        let mut gate = ObservedGate::new(
+            vec![alice, mallory],
+            FreshnessWindow {
+                max_age: 60,
+                max_future_skew: 10,
+            },
+        );
+        let mut env = sample_envelope(
+            "bob",
+            shared_key,
+            "scope:a",
+            [12u8; 32],
+            b"payload",
+            payload_digest(b"payload"),
+        );
+        env.signature = Some([0u8; 64]);
+
+        let err = gate.admit(IngressPath::Remote, &env, 100);
+        assert_eq!(
+            err,
+            Err(RejectReason::SignerMismatch {
+                claimed: "bob".to_owned(),
+                bound_to: "alice".to_owned(),
+            })
+        );
+        assert_eq!(gate.log().len(), 1);
+        assert_eq!(
+            gate.log().events()[0].key_status,
+            KeyStatus::BoundTo("alice".to_owned())
+        );
+    }
+
+    #[test]
+    fn verify_chain_detects_gaps_tampering_and_reordering_and_policy_digest_is_order_invariant() {
+        let mut scopes = BTreeSet::new();
+        scopes.insert("scope:a".to_owned());
+        let s1 = SignerAuthorization {
+            identity: "alice".to_owned(),
+            verifying_key: [1u8; ED25519_PUBLIC_KEY_LEN],
+            scopes: scopes.clone(),
+        };
+        let s2 = SignerAuthorization {
+            identity: "bob".to_owned(),
+            verifying_key: [2u8; ED25519_PUBLIC_KEY_LEN],
+            scopes,
+        };
+        let window = FreshnessWindow {
+            max_age: 60,
+            max_future_skew: 10,
+        };
+        assert_eq!(
+            policy_digest(&[s1.clone(), s2.clone()], window),
+            policy_digest(&[s2, s1], window)
+        );
+
+        let mut gate = ObservedGate::new(Vec::new(), window);
+        let e1 = sample_envelope(
+            "alice",
+            [1u8; ED25519_PUBLIC_KEY_LEN],
+            "scope:a",
+            [20u8; 32],
+            b"first",
+            payload_digest(b"first"),
+        );
+        let e2 = sample_envelope(
+            "bob",
+            [2u8; ED25519_PUBLIC_KEY_LEN],
+            "scope:b",
+            [21u8; 32],
+            b"second",
+            payload_digest(b"second"),
+        );
+        assert!(gate.admit(IngressPath::Local, &e1, 100).is_err());
+        assert!(gate.admit(IngressPath::Remote, &e2, 101).is_err());
+        assert_eq!(gate.log().verify_chain(), Ok(()));
+
+        let mut seq_gap = gate.log().events().to_vec();
+        seq_gap[1].sequence = 2;
+        assert_eq!(verify_chain(&seq_gap), Err(ChainError::Sequence(1)));
+
+        let mut tampered = gate.log().events().to_vec();
+        tampered[0].claimed_signer = "eve".to_owned();
+        assert_eq!(verify_chain(&tampered), Err(ChainError::Link(1)));
+
+        let mut reordered = gate.log().events().to_vec();
+        reordered.swap(0, 1);
+        assert_eq!(verify_chain(&reordered), Err(ChainError::Sequence(0)));
+    }
 }

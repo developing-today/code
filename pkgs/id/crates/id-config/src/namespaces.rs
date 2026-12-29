@@ -82,6 +82,35 @@ impl RegistryRef {
     }
 }
 
+impl RegistryRef {
+    /// Returns the stable kind label (`"builtin"`, `"server"`, or `"handle"`)
+    /// for structured logging and telemetry.
+    #[must_use]
+    pub const fn kind(&self) -> &'static str {
+        match self {
+            Self::Builtin => "builtin",
+            Self::Server(_) => "server",
+            Self::Handle(_) => "handle",
+        }
+    }
+
+    /// Returns `true` when this reference targets the built-in registry.
+    #[must_use]
+    pub const fn is_builtin(&self) -> bool {
+        matches!(self, Self::Builtin)
+    }
+
+    /// Returns the server ID or handle identifier, or `None` for
+    /// [`RegistryRef::Builtin`].
+    #[must_use]
+    pub fn identifier(&self) -> Option<&str> {
+        match self {
+            Self::Builtin => None,
+            Self::Server(id) | Self::Handle(id) => Some(id.as_str()),
+        }
+    }
+}
+
 impl fmt::Display for RegistryRef {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -155,5 +184,83 @@ impl ResolvedNamespaces {
     /// not come from a validated document.
     pub fn registry_ref(&self) -> Result<RegistryRef, ConfigError> {
         RegistryRef::parse(&self.registry)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn registry_ref_parse_display_and_introspection_cover_all_forms() {
+        let builtin = RegistryRef::parse("builtin");
+        assert!(matches!(builtin, Ok(RegistryRef::Builtin)));
+        if let Ok(r) = builtin {
+            assert_eq!(r.kind(), "builtin");
+            assert!(r.is_builtin());
+            assert_eq!(r.identifier(), None);
+            assert_eq!(r.to_string(), "builtin");
+        }
+
+        let server = RegistryRef::parse("server:srv-01");
+        assert!(matches!(server, Ok(RegistryRef::Server(_))));
+        if let Ok(r) = server {
+            assert_eq!(r.kind(), "server");
+            assert!(!r.is_builtin());
+            assert_eq!(r.identifier(), Some("srv-01"));
+            assert_eq!(r.to_string(), "server:srv-01");
+        }
+
+        let handle = RegistryRef::parse("handle:org.example");
+        assert!(matches!(handle, Ok(RegistryRef::Handle(_))));
+        if let Ok(r) = handle {
+            assert_eq!(r.kind(), "handle");
+            assert!(!r.is_builtin());
+            assert_eq!(r.identifier(), Some("org.example"));
+            assert_eq!(r.to_string(), "handle:org.example");
+        }
+    }
+
+    #[test]
+    fn registry_ref_rejects_malformed_and_oversized_inputs() {
+        for bad in [
+            "",
+            "other:abc",
+            "server:",
+            "handle:",
+            "server:has space",
+            "handle:has\ttab",
+        ] {
+            assert!(
+                RegistryRef::parse(bad).is_err(),
+                "expected error for {bad:?}"
+            );
+        }
+        let overlong = format!("server:{}", "a".repeat(MAX_NAMESPACE_REGISTRY_ID_LEN + 1));
+        assert!(RegistryRef::parse(&overlong).is_err());
+
+        let exact = format!("server:{}", "a".repeat(MAX_NAMESPACE_REGISTRY_ID_LEN));
+        assert!(RegistryRef::parse(&exact).is_ok());
+    }
+
+    #[test]
+    fn namespaces_default_resolution_and_validation_work() {
+        let default_ns = Namespaces::default();
+        assert!(default_ns.validate().is_ok());
+        let resolved = default_ns.resolved();
+        assert!(resolved.is_default());
+        assert_eq!(resolved, ResolvedNamespaces::default());
+        assert!(matches!(resolved.registry_ref(), Ok(RegistryRef::Builtin)));
+
+        let custom = Namespaces {
+            registry: Some("handle:prod-eu".to_owned()),
+        };
+        assert!(custom.validate().is_ok());
+        let resolved_custom = custom.resolved();
+        assert!(!resolved_custom.is_default());
+        match resolved_custom.registry_ref() {
+            Ok(RegistryRef::Handle(s)) => assert_eq!(s, "prod-eu"),
+            other => panic!("expected handle registry ref, got {other:?}"),
+        }
     }
 }

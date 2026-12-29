@@ -49,3 +49,14 @@ Local-first knowledge tools spend a disproportionate share of CPU time in byte-l
 3. Andrew Gallant, _`memchr` Crate_ (GitHub): https://github.com/BurntSushi/memchr
 4. Daniel Lemire & Geoff Langdale, _`simdjson`_ (GitHub): https://github.com/simdjson/simdjson
 5. Rust Project, _`portable-simd`_ (GitHub): https://github.com/rust-lang/portable-simd
+   | Kernel Domain | Recommended Crate / Approach | Stable Rust | Runtime Dispatch | Scalar Equivalence Oracle |
+   | :--- | :--- | :--- | :--- | :--- |
+   | Content hashing | `blake3` | Yes | Built-in | Reference scalar mode |
+   | Byte / literal search | `memchr` (`memchr`, `memmem`) | Yes | Built-in | `str::find` / slice scan |
+   | Structured JSON parsing | `simd-json` / `serde_json` | Yes | Built-in / N/A | `serde_json` canonical output |
+   | Custom vector kernels | `std::arch` + fallback (or `portable-simd` on nightly) | `std::arch` only | Explicit `is_*_feature_detected!` | Mandatory `proptest` oracle |
+6. Rust Standard Library Documentation, _`std::arch`_: https://doc.rust-lang.org/std/arch/index.html
+7. BLAKE3 Team, _BLAKE3 Cryptographic Hash Function_ (GitHub): https://github.com/BLAKE3-team/BLAKE3
+8. Andrew Gallant, _`memchr` Crate_ (GitHub): https://github.com/BurntSushi/memchr
+9. Daniel Lemire & Geoff Langdale, _`simdjson`_ (GitHub): https://github.com/simdjson/simdjson
+10. Rust Project, _`portable-simd`_ (GitHub): https://github.com/rust-lang/portable-simd

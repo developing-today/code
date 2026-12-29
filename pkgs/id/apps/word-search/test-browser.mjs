@@ -67,7 +67,8 @@ try {
     await page.locator("#surface").click({ position: { x: (end % 10) * cellWidth + cellWidth / 2, y: (Math.floor(end / 10) + 1.5) * lineHeight } });
     await page.getByText(new RegExp(`✓ ${word}`)).waitFor();
   }
-  await page.waitForFunction(() => document.querySelector("#surface").innerText.includes("\nWIN\n"));
+  // The status line reads "WIN  Score N" since the scoring pass.
+  await page.waitForFunction(() => /(^|\n)WIN\b/.test(document.querySelector("#surface").innerText));
   assert.deepEqual(errors, [], "browser console, page, or network errors");
   console.log("Word Search browser record verified the seeded fixture, all target feedback, WIN, and zero browser errors");
 } finally {

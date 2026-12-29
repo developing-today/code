@@ -271,7 +271,7 @@ fn sign_parse_round_trip_fields() {
             this_update: at,
             next_update: Some(CalendarDuration::days(7).add_to(at).unwrap()),
             signer: OcspSigner::Delegated {
-                cert: h.responder.clone(),
+                cert: Box::new(h.responder.clone()),
                 key_file: "leaf.pk8".into(),
                 source: SignerSource {
                     key_dir: h.responder_dir.join("private/keys"),
@@ -320,7 +320,7 @@ fn good_response(h: &Hierarchy, this_update: Rfc3339, next_update: Option<Rfc333
         this_update,
         next_update,
         signer: OcspSigner::Delegated {
-            cert: h.responder.clone(),
+            cert: Box::new(h.responder.clone()),
             key_file: "leaf.pk8".into(),
             source: SignerSource {
                 key_dir: h.responder_dir.join("private/keys"),

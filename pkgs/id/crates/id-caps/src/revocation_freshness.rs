@@ -228,6 +228,29 @@ impl NamespaceContracts {
         self.by_namespace.get(namespace).unwrap_or(&self.default)
     }
 
+    /// The default contract applied to undeclared namespaces.
+    #[must_use]
+    pub const fn default_contract(&self) -> &FreshnessContract {
+        &self.default
+    }
+
+    /// Number of namespaces with an explicit contract declaration.
+    #[must_use]
+    pub fn declared_count(&self) -> usize {
+        self.by_namespace.len()
+    }
+
+    /// Whether `namespace` has an explicit contract declaration.
+    #[must_use]
+    pub fn is_declared(&self, namespace: &str) -> bool {
+        self.by_namespace.contains_key(namespace)
+    }
+
+    /// Remove an explicit declaration so `namespace` falls back to the default.
+    pub fn undeclare(&mut self, namespace: &str) -> Option<FreshnessContract> {
+        self.by_namespace.remove(namespace)
+    }
+
     /// Decide whether a read in `namespace` may be served with the
     /// policy view at `position`, at time `now` (unix seconds).
     #[must_use]
@@ -381,6 +404,21 @@ impl FreshnessRefusal {
             Self::Diverged { .. } => "policy_view_diverged",
         }
     }
+
+    /// Whether the refusal is due to confirmation age or clock skew.
+    #[must_use]
+    pub const fn is_temporal(&self) -> bool {
+        matches!(
+            self,
+            Self::NeverConfirmed | Self::Stale { .. } | Self::ConfirmedInFuture { .. }
+        )
+    }
+
+    /// Whether the refusal is due to a lagging, missing, or diverged frontier.
+    #[must_use]
+    pub const fn is_frontier_mismatch(&self) -> bool {
+        matches!(self, Self::Behind { .. } | Self::Diverged { .. })
+    }
 }
 
 fn join_inputs(inputs: &[InputId]) -> String {
@@ -441,6 +479,38 @@ pub enum FreshnessDecision {
     Serve(ReadPosition),
     /// Refuse the read.
     Refuse(FreshnessRefusal),
+}
+
+impl FreshnessDecision {
+    /// Whether the read is served.
+    #[must_use]
+    pub const fn is_served(&self) -> bool {
+        matches!(self, Self::Serve(_))
+    }
+
+    /// Whether the read is refused.
+    #[must_use]
+    pub const fn is_refused(&self) -> bool {
+        matches!(self, Self::Refuse(_))
+    }
+
+    /// The served [`ReadPosition`], if the read was allowed.
+    #[must_use]
+    pub const fn position(&self) -> Option<&ReadPosition> {
+        match self {
+            Self::Serve(position) => Some(position),
+            Self::Refuse(_) => None,
+        }
+    }
+
+    /// The [`FreshnessRefusal`], if the read was refused.
+    #[must_use]
+    pub const fn refusal(&self) -> Option<&FreshnessRefusal> {
+        match self {
+            Self::Serve(_) => None,
+            Self::Refuse(refusal) => Some(refusal),
+        }
+    }
 }
 
 /// Check a read in `namespace` under `contract`, with the policy view
@@ -725,5 +795,47 @@ mod tests {
             contracts.declare("public", FreshnessContract::max_age(5)),
             Some(FreshnessContract::serve_and_name())
         );
+    }
+
+    #[test]
+    fn decision_refusal_and_namespace_introspection_helpers() {
+        let mut contracts = NamespaceContracts::with_default(FreshnessContract::max_age(30));
+        assert_eq!(
+            contracts.default_contract(),
+            &FreshnessContract::max_age(30)
+        );
+        assert_eq!(contracts.declared_count(), 0);
+        assert!(!contracts.is_declared("public"));
+
+        contracts.declare("public", FreshnessContract::serve_and_name());
+        assert_eq!(contracts.declared_count(), 1);
+        assert!(contracts.is_declared("public"));
+
+        let pos = PolicyPosition::unconfirmed(Frontier::new());
+        let ok = contracts.decide("public", &pos, 100);
+        assert!(ok.is_served());
+        assert!(!ok.is_refused());
+        assert!(ok.position().is_some());
+        assert!(ok.refusal().is_none());
+
+        let removed = contracts.undeclare("public");
+        assert_eq!(removed, Some(FreshnessContract::serve_and_name()));
+        assert_eq!(contracts.declared_count(), 0);
+        assert!(!contracts.is_declared("public"));
+
+        let err = contracts.decide("public", &pos, 100);
+        assert!(!err.is_served());
+        assert!(err.is_refused());
+        assert!(err.position().is_none());
+        let refusal = err.refusal().unwrap();
+        assert!(refusal.is_temporal());
+        assert!(!refusal.is_frontier_mismatch());
+
+        let behind = FreshnessRefusal::Behind {
+            missing: vec![InputId::new("roles")],
+            lagging: Vec::new(),
+        };
+        assert!(!behind.is_temporal());
+        assert!(behind.is_frontier_mismatch());
     }
 }

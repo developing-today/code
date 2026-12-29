@@ -212,7 +212,7 @@ pub fn comment_document(
 /// Serialise a document as the schema-stamped JSONL record the
 /// corpus files carry.
 pub fn document_to_record(doc: &CommentDocument) -> Json {
-    json!({
+    let mut record = json!({
         "schema": GITHUB_COMMENT_SCHEMA,
         "repo": doc.repo,
         "thread_number": doc.thread_number,
@@ -224,7 +224,12 @@ pub fn document_to_record(doc: &CommentDocument) -> Json {
         "updated_at": doc.updated_at,
         "provenance": doc.provenance,
         "text": doc.text,
-    })
+    });
+    let labels = crate::github_objects::author_labels(&doc.author);
+    if !labels.is_empty() {
+        record["generic_labels"] = json!(labels);
+    }
+    record
 }
 
 /// Parse a record back into a document; `None` for records the
@@ -397,6 +402,45 @@ mod tests {
         let other = json!({ "schema": "atlas-query-trace/v1" });
         assert!(!record_included(&other));
         assert_eq!(document_from_record(&other), None);
+    }
+
+    #[test]
+    fn comment_labels_preserve_author_login_and_ignore_body_or_supplied_labels() {
+        let mut c = comment();
+        c.body = "author: WrongUser".to_owned();
+        c.author = "Automation[bot]".to_owned();
+        let doc = comment_document(&thread(), &c, "2026-11-16");
+        let mut record = document_to_record(&doc);
+        assert_eq!(
+            record["generic_labels"],
+            json!({"owner": ["Automation[bot]"]})
+        );
+        record["generic_labels"] = json!({"owner": ["WrongUser"]});
+        let parsed = document_from_record(&record).expect("comment");
+        assert_eq!(
+            document_to_record(&parsed)["generic_labels"]["owner"],
+            json!([c.author])
+        );
+        record
+            .as_object_mut()
+            .expect("record")
+            .remove("generic_labels");
+        assert_eq!(document_from_record(&record), Some(doc));
+
+        for login in [
+            "",
+            "ghost",
+            "two users",
+            "id:someone",
+            " @login",
+            &"a".repeat(64),
+        ] {
+            c.author = login.to_owned();
+            let doc = comment_document(&thread(), &c, "2026-11-16");
+            let record = document_to_record(&doc);
+            assert!(record.get("generic_labels").is_none());
+            assert_eq!(document_from_record(&record), Some(doc));
+        }
     }
 
     #[test]

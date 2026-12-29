@@ -47,3 +47,8 @@ All three options are optional and support format placeholders referencing `{Sel
 - The Rust Reference -- Diagnostic Attributes: https://doc.rust-lang.org/reference/attributes/diagnostics.html
 - Rust RFC 3368 (`diagnostic-attribute-namespace`): https://rust-lang.github.io/rfcs/3368-diagnostic-attribute-namespace.html
 - Rust Issue #125231 (`E0277` vs `E0271` scope behavior): https://github.com/rust-lang/rust/issues/125231
+  | Option | Role in Compiler Output |
+  | --- | --- |
+  | `message = "..."` | Replaces the primary `error[E0277]: ...` diagnostic headline. |
+  | `label = "..."` | Replaces the inline span label pointing at the offending expression or type. |
+  | `note = "..."` | Appends an explanatory `note:` line (can be repeated or paired with `message`/`label`). |

@@ -124,8 +124,8 @@ Run `id --help` for command list, `id <command> --help` for options. See `crates
 
 ```
 src/                           # Root facade crate (`id`): main.rs, lib.rs re-exports, fileops.rs, graph/, groups/
-crates/                        # 32 workspace crates (e.g., id-cli, id-core, id-caps, id-store, id-events,
-│                              #   id-groups, id-sync, id-worlds, id-directory, id-web, id-render,
+crates/                        # 33 workspace crates (e.g., id-cli, id-core, id-caps, id-store, id-store-postgres,
+│                              #   id-events, id-groups, id-sync, id-worlds, id-directory, id-web, id-render,
 │                              #   id-platform-{html,gopher,gemini}, id-client, id-config, id-grants,
 │                              #   id-native-shell, id-hw-shell, id-tui-shell, importers, bridges)
 tests/cli_integration.rs       # Integration tests
@@ -149,6 +149,7 @@ tests/cli_integration.rs       # Integration tests
 2. Add unit tests in `#[cfg(test)] mod tests`
 3. Add integration tests in `tests/cli_integration.rs` for CLI behavior
 4. Run `just check` before completing
+5. For a new Roc module in `packages/<pkg>/`, add it to that package's `package [...]` header in the same change, import it with at least one expect in `tests/Consumer.roc`, and list it in `packages/README.md`. Nothing compiles an unexported module, and `python3 scripts/roc_package_modules.py` fails on it. Write current Roc: `or`, `and` and `!` (not `||`, `&&` or `not`), `Bool.True`/`Bool.False`, and `List.fold` (not `List.walk`). Declare a record as a plain alias (`State : { ... }`) when its values are compared with `==`. Don't name a module after a builtin type such as `Range`. Import id-foundation's `Ascii`, `JsonString` and `Sat` instead of copying byte, JSON-string or saturating helpers (see "One module per concept" in `packages/README.md`)
 
 When tests fail: ensure failure relates to your change, make tests _correct_ not just passing, update tests if behavior changed intentionally.
 

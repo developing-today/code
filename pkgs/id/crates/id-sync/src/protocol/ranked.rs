@@ -98,9 +98,11 @@ impl RankedFind {
         {
             return Ok(());
         }
-        self.total += 1;
+        self.total = self.total.saturating_add(1);
         let is_hash_match = name_match.is_none();
-        let rank = 2 * kind as usize + usize::from(is_hash_match == self.prefer_name);
+        let rank = (kind as usize)
+            .saturating_mul(2)
+            .saturating_add(usize::from(is_hash_match == self.prefer_name));
         if let Some(window) = self.window {
             let limit = window.rows() as usize;
             if limit == 0 {
@@ -110,33 +112,39 @@ impl RankedFind {
                 // Evict only if the new match belongs inside the requested
                 // window. For equal ranks append only for a trailing window.
                 let evicted = match window {
-                    FindWindow::Last(_) => {
-                        self.ranks[..=rank].iter_mut().find_map(VecDeque::pop_front)
-                    }
-                    _ => self.ranks[rank + 1..]
-                        .iter_mut()
-                        .rev()
-                        .find_map(VecDeque::pop_back),
+                    FindWindow::Last(_) => self
+                        .ranks
+                        .get_mut(..=rank)
+                        .and_then(|buckets| buckets.iter_mut().find_map(VecDeque::pop_front)),
+                    _ => self
+                        .ranks
+                        .get_mut(rank.saturating_add(1)..)
+                        .and_then(|buckets| buckets.iter_mut().rev().find_map(VecDeque::pop_back)),
                 };
                 let Some(old) = evicted else {
                     return Ok(());
                 };
-                self.bytes -= old.name.len() + ROW_OVERHEAD;
-                self.retained -= 1;
+                self.bytes = self
+                    .bytes
+                    .saturating_sub(old.name.len().saturating_add(ROW_OVERHEAD));
+                self.retained = self.retained.saturating_sub(1);
             }
+            let row_bytes = name.len().saturating_add(ROW_OVERHEAD);
             ensure!(
-                name.len() + ROW_OVERHEAD <= WINDOW_BYTES - self.bytes,
+                row_bytes <= WINDOW_BYTES.saturating_sub(self.bytes),
                 "Find window exceeds 8 MiB. Request fewer results."
             );
-            self.bytes += name.len() + ROW_OVERHEAD;
+            self.bytes = self.bytes.saturating_add(row_bytes);
         }
-        self.ranks[rank].push_back(FindMatch {
-            hash: item.hash,
-            name: name.into_owned(),
-            kind,
-            is_hash_match,
-        });
-        self.retained += 1;
+        if let Some(bucket) = self.ranks.get_mut(rank) {
+            bucket.push_back(FindMatch {
+                hash: item.hash,
+                name: name.into_owned(),
+                kind,
+                is_hash_match,
+            });
+            self.retained = self.retained.saturating_add(1);
+        }
         Ok(())
     }
 

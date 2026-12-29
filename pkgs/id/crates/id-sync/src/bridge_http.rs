@@ -243,7 +243,7 @@ struct HttpErrorBody {
 }
 
 /// Returns the response when it succeeded, or its named refusal.
-fn ensure_success(response: &HttpResponse) -> Result<()> {
+pub(crate) fn ensure_success(response: &HttpResponse) -> Result<()> {
     if (200..300).contains(&response.status) {
         return Ok(());
     }
@@ -265,6 +265,10 @@ fn ensure_success(response: &HttpResponse) -> Result<()> {
 /// The request header asking a signed leg to hand on the next
 /// leg's nonce, and the answer header carrying it (#29731).
 const WANT_NONCE_HEADER: &str = "x-id-want-nonce";
+/// Asks a push leg for the heads of its batch's authors only (#29956).
+const HEADS_FOR_HEADER: &str = "x-bridge-heads-for";
+/// Asks a pull leg for heads on its last page only (#29894).
+const HEADS_AT_END_HEADER: &str = "x-bridge-heads-at-end";
 const NEXT_NONCE_HEADER: &str = "x-id-next-nonce";
 
 /// Whether an answer is the server refusing a leg's proof (a stale
@@ -366,8 +370,14 @@ pub struct PullResult {
     pub events: Vec<Vec<u8>>,
     /// More of the sync set remains beyond this batch.
     pub more: bool,
-    /// The hosted store's chain heads.
+    /// The hosted store's chain heads. Empty on a page with `more`
+    /// from a store that leaves its heads out of the header (#29872);
+    /// the last page always carries them.
     pub heads: Vec<Head>,
+    /// Where the next window starts, on a page with `more` from a
+    /// server that pages by window (#31335); `None` from one that
+    /// does not.
+    pub next_from: Option<String>,
 }
 
 /// The longest validity a B02 snapshot may claim (#19800): the
@@ -519,7 +529,7 @@ impl B02SnapshotPublisher {
     #[must_use]
     pub fn refresh_due_at_ms(&self) -> Option<u64> {
         self.last_published_at_ms
-            .map(|issued| issued + self.ttl_ms / 2)
+            .map(|issued| issued.saturating_add(self.ttl_ms / 2))
     }
 
     /// Whether a refresh publish is due at `now_ms`: always true
@@ -572,6 +582,10 @@ struct PullBody<'a> {
     positions: &'a [PullPosition],
     #[serde(skip_serializing_if = "Option::is_none")]
     max_events: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    from: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    until: Option<&'a str>,
 }
 
 /// The native client for the bridge's one-shot HTTPS legs: one
@@ -666,11 +680,17 @@ impl BridgeHttpClient {
     fn proof_headers(&self, nonce: String, context: &str, body: &[u8]) -> Vec<(String, String)> {
         let transcript = auth_transcript(&self.binding_id, &nonce, context, &body_hash_hex(body));
         let signature = self.key.sign(&transcript);
-        vec![
+        let mut headers = vec![
             ("x-id-nonce".to_owned(), nonce),
             ("x-id-proof".to_owned(), hex_encode(&signature.to_bytes())),
             (WANT_NONCE_HEADER.to_owned(), "1".to_owned()),
-        ]
+        ];
+        if context == "pull" {
+            // Only the last pull page's heads are read (#29894); a
+            // server that knows the hint skips them on the others.
+            headers.push((HEADS_AT_END_HEADER.to_owned(), "1".to_owned()));
+        }
+        headers
     }
 
     fn take_handed_nonce(&self) -> Option<String> {
@@ -703,7 +723,7 @@ impl BridgeHttpClient {
     /// since), and the server then refuses the proof before acting,
     /// so that one refusal is retried once with a fresh challenge. A
     /// server that hands on no nonce simply costs the challenge.
-    async fn signed_leg<H: BridgeHttp>(
+    pub(crate) async fn signed_leg<H: BridgeHttp>(
         &self,
         http: &mut H,
         method: &str,
@@ -711,6 +731,29 @@ impl BridgeHttpClient {
         context: &str,
         body: Vec<u8>,
     ) -> Result<HttpResponse> {
+        self.signed_leg_with(http, method, path, context, body, &[])
+            .await
+    }
+
+    /// [`Self::signed_leg`] with unsigned hint headers added to the
+    /// request (the proof covers the body, not these).
+    async fn signed_leg_with<H: BridgeHttp>(
+        &self,
+        http: &mut H,
+        method: &str,
+        path: &str,
+        context: &str,
+        body: Vec<u8>,
+        hints: &[(&str, &str)],
+    ) -> Result<HttpResponse> {
+        let with_hints = |mut headers: Vec<(String, String)>| {
+            headers.extend(
+                hints
+                    .iter()
+                    .map(|(name, value)| ((*name).to_owned(), (*value).to_owned())),
+            );
+            headers
+        };
         let handed = self.take_handed_nonce();
         let reused = handed.is_some();
         let nonce = match handed {
@@ -721,7 +764,7 @@ impl BridgeHttpClient {
             .request(HttpRequest {
                 method: method.to_owned(),
                 url: self.url(path),
-                headers: self.proof_headers(nonce, context, &body),
+                headers: with_hints(self.proof_headers(nonce, context, &body)),
                 body: body.clone(),
             })
             .await?;
@@ -731,7 +774,7 @@ impl BridgeHttpClient {
                 .request(HttpRequest {
                     method: method.to_owned(),
                     url: self.url(path),
-                    headers: self.proof_headers(nonce, context, &body),
+                    headers: with_hints(self.proof_headers(nonce, context, &body)),
                     body,
                 })
                 .await?;
@@ -761,6 +804,28 @@ impl BridgeHttpClient {
         http: &mut H,
         events: &[Vec<u8>],
     ) -> Result<PushResult> {
+        self.push_leg(http, events, false).await
+    }
+
+    /// The push leg for a caller that already holds the hosted heads
+    /// (#29956): the answer's heads are only those of the batch's
+    /// authors, so the server need not read every author's chain on
+    /// every batch. A server without the hint answers with every head,
+    /// which merges the same way.
+    pub async fn push_for_batch<H: BridgeHttp>(
+        &self,
+        http: &mut H,
+        events: &[Vec<u8>],
+    ) -> Result<PushResult> {
+        self.push_leg(http, events, true).await
+    }
+
+    async fn push_leg<H: BridgeHttp>(
+        &self,
+        http: &mut H,
+        events: &[Vec<u8>],
+        batch_heads: bool,
+    ) -> Result<PushResult> {
         ensure!(
             events.len() <= self.limits.max_batch_events,
             "batch of {} events is over the {}-event bound",
@@ -782,8 +847,13 @@ impl BridgeHttpClient {
             body.len(),
             self.limits.max_batch_bytes
         );
+        let hints: &[(&str, &str)] = if batch_heads {
+            &[(HEADS_FOR_HEADER, "batch")]
+        } else {
+            &[]
+        };
         let response = self
-            .signed_leg(http, "POST", "/v1/bridge/push", "push", body)
+            .signed_leg_with(http, "POST", "/v1/bridge/push", "push", body, hints)
             .await?;
         ensure_success(&response)?;
         let body: PushBody = serde_json::from_slice(&response.body)
@@ -805,27 +875,62 @@ impl BridgeHttpClient {
         positions: &[PullPosition],
         max_events: Option<u32>,
     ) -> Result<PullResult> {
+        self.pull_window(http, positions, max_events, None, None)
+            .await
+    }
+
+    /// [`Self::pull`] over a window of authors (#31335): `from`
+    /// (inclusive) to `until` (exclusive), either open. Inside it
+    /// `positions` are the whole truth, an author they leave out being
+    /// pulled from zero, so only the window's positions need be sent;
+    /// past `until` the page ends with `more`, and
+    /// [`PullResult::next_from`] says where the next window starts.
+    pub async fn pull_window<H: BridgeHttp>(
+        &self,
+        http: &mut H,
+        positions: &[PullPosition],
+        max_events: Option<u32>,
+        from: Option<&str>,
+        until: Option<&str>,
+    ) -> Result<PullResult> {
         let body = serde_json::to_vec(&PullBody {
             positions,
             max_events,
+            from,
+            until,
         })
         .context("the bridge pull body does not serialize")?;
         let response = self
             .signed_leg(http, "POST", "/v1/bridge/pull", "pull", body)
             .await?;
         ensure_success(&response)?;
+        let more = response.header("x-bridge-more") == Some("1");
+        // The leg asks for heads only on the last page (#29894), so a
+        // page with more may leave them out.
+        let events = decode_batch(&response.body, &self.limits)?;
         let heads: Vec<Head> = match response.header("x-bridge-heads") {
             Some(raw) => {
                 serde_json::from_str(raw).context("the bridge pull heads header is not its JSON")?
             }
+            // A store with many authors leaves its heads out of the header
+            // (#29872); the last page reads them from the heads leg.
+            None if response.header("x-bridge-heads-omitted") == Some("1") => {
+                if more {
+                    Vec::new()
+                } else {
+                    self.heads(http)
+                        .await
+                        .context("read the heads the pull answer left out")?
+                }
+            }
             None => bail!("the bridge pull answer carries no heads header"),
         };
-        let more = response.header("x-bridge-more") == Some("1");
-        let events = decode_batch(&response.body, &self.limits)?;
+        let next_from = response.header("x-bridge-next-from").map(str::to_owned);
         Ok(PullResult {
             events,
             more,
             heads,
+            next_from,
         })
     }
 
@@ -877,6 +982,11 @@ impl BridgeHttpClient {
 /// guard against a hosted store that keeps answering `more`.
 pub const MAX_PULLS: usize = 100_000;
 
+/// How many authors' positions one [`pull_all`] page sends (#31335):
+/// about 370 KB, well inside the hosted pull body cap of 1 MiB, which
+/// every author's positions passed at about 11,000 authors.
+pub const PULL_WINDOW_AUTHORS: usize = 4096;
+
 /// What a whole-store transfer did, tallied across its batches.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TransferReport {
@@ -901,22 +1011,22 @@ pub struct TransferReport {
 impl TransferReport {
     /// Folds `other` into this report; its heads are the newer ones.
     fn add(&mut self, other: &TransferReport) {
-        self.events += other.events;
-        self.calls += other.calls;
-        self.accepted += other.accepted;
-        self.duplicate += other.duplicate;
-        self.waiting += other.waiting;
-        self.forks += other.forks;
+        self.events = self.events.saturating_add(other.events);
+        self.calls = self.calls.saturating_add(other.calls);
+        self.accepted = self.accepted.saturating_add(other.accepted);
+        self.duplicate = self.duplicate.saturating_add(other.duplicate);
+        self.waiting = self.waiting.saturating_add(other.waiting);
+        self.forks = self.forks.saturating_add(other.forks);
         self.refused.extend(other.refused.iter().cloned());
         self.heads.clone_from(&other.heads);
     }
 
     fn tally_push(&mut self, outcome: &PushOutcome) {
         match outcome {
-            PushOutcome::Accepted { .. } => self.accepted += 1,
-            PushOutcome::Duplicate { .. } => self.duplicate += 1,
-            PushOutcome::Waiting { .. } => self.waiting += 1,
-            PushOutcome::Fork { .. } => self.forks += 1,
+            PushOutcome::Accepted { .. } => self.accepted = self.accepted.saturating_add(1),
+            PushOutcome::Duplicate { .. } => self.duplicate = self.duplicate.saturating_add(1),
+            PushOutcome::Waiting { .. } => self.waiting = self.waiting.saturating_add(1),
+            PushOutcome::Fork { .. } => self.forks = self.forks.saturating_add(1),
             PushOutcome::Refused { reason, message } => {
                 self.refused.push(format!("{reason}: {message}"));
             }
@@ -925,10 +1035,12 @@ impl TransferReport {
 
     fn tally_ingest(&mut self, outcome: &Ingest) {
         match outcome {
-            Ingest::Accepted { .. } | Ingest::Voided { .. } => self.accepted += 1,
-            Ingest::Duplicate { .. } => self.duplicate += 1,
-            Ingest::Waiting { .. } => self.waiting += 1,
-            Ingest::Fork { .. } => self.forks += 1,
+            Ingest::Accepted { .. } | Ingest::Voided { .. } => {
+                self.accepted = self.accepted.saturating_add(1);
+            }
+            Ingest::Duplicate { .. } => self.duplicate = self.duplicate.saturating_add(1),
+            Ingest::Waiting { .. } => self.waiting = self.waiting.saturating_add(1),
+            Ingest::Fork { .. } => self.forks = self.forks.saturating_add(1),
             Ingest::Refused(refusal) => self.refused.push(match refusal {
                 Refusal::Malformed(message) => format!("malformed: {message}"),
                 Refusal::Frozen => "frozen: the event is above its author's fork point".to_owned(),
@@ -994,6 +1106,18 @@ fn key_author_seq(key: &[u8]) -> Option<(String, u64)> {
 /// never skipped silently: the push fails, naming the ids it could
 /// not send, rather than report a complete success that left the
 /// hosted store short of the local index (#20206).
+/// Replace or add each of `fresh` in `heads` by author, keeping the
+/// author order.
+fn merge_heads(heads: &mut Vec<Head>, fresh: Vec<Head>) {
+    for head in fresh {
+        match heads.iter_mut().find(|known| known.author == head.author) {
+            Some(known) => *known = head,
+            None => heads.push(head),
+        }
+    }
+    heads.sort_by(|a, b| a.author.cmp(&b.author));
+}
+
 pub async fn push_all<S: BridgeStore, H: BridgeHttp>(
     client: &BridgeHttpClient,
     http: &mut H,
@@ -1024,13 +1148,18 @@ pub async fn push_all<S: BridgeStore, H: BridgeHttp>(
         ..TransferReport::default()
     };
     for batch in push_batches(events, &client.limits)? {
-        let pushed = client.push(http, &batch).await.context("push a batch")?;
+        let pushed = client
+            .push_for_batch(http, &batch)
+            .await
+            .context("push a batch")?;
         report.calls += 1;
         report.events += batch.len();
         for outcome in &pushed.outcomes {
             report.tally_push(outcome);
         }
-        report.heads = pushed.heads;
+        // Each answer names the heads it read; the rest stand as the
+        // heads leg read them (#29956).
+        merge_heads(&mut report.heads, pushed.heads);
     }
     ensure!(
         missing.is_empty(),
@@ -1055,6 +1184,20 @@ pub async fn pull_all<S: BridgeStore, H: BridgeHttp>(
     store: &mut S,
     now_ms: u64,
 ) -> Result<TransferReport> {
+    pull_all_windowed(client, http, store, now_ms, PULL_WINDOW_AUTHORS).await
+}
+
+/// [`pull_all`] with `window` authors' positions a page (#31335). A
+/// server that names no next window is pulled with every position, as
+/// before.
+async fn pull_all_windowed<S: BridgeStore, H: BridgeHttp>(
+    client: &BridgeHttpClient,
+    http: &mut H,
+    store: &mut S,
+    now_ms: u64,
+    window: usize,
+) -> Result<TransferReport> {
+    let window = window.max(1);
     let admission = client
         .admission
         .as_deref()
@@ -1065,20 +1208,31 @@ pub async fn pull_all<S: BridgeStore, H: BridgeHttp>(
         .map(|head| (head.author, head.next_seq))
         .collect();
     let mut report = TransferReport::default();
+    // Where this page's window starts; `windowed` turns off for a
+    // server that does not page by window.
+    let mut from: Option<String> = None;
+    let mut windowed = true;
     loop {
         ensure!(
             report.calls < MAX_PULLS,
             "the hosted store still reports more after {MAX_PULLS} pulls"
         );
-        let list: Vec<PullPosition> = positions
-            .iter()
-            .map(|(author, next_seq)| PullPosition {
+        let in_window = |author: &String| from.as_ref().is_none_or(|f| author >= f);
+        let mut list: Vec<PullPosition> = Vec::new();
+        let mut until: Option<String> = None;
+        for (author, next_seq) in positions.iter().filter(|(author, _)| in_window(author)) {
+            if windowed && list.len() == window {
+                until = Some(author.clone());
+                break;
+            }
+            list.push(PullPosition {
                 author: author.clone(),
                 next_seq: *next_seq,
-            })
-            .collect();
+            });
+        }
+        let window_from = if windowed { from.clone() } else { None };
         let pulled = client
-            .pull(http, &list, None)
+            .pull_window(http, &list, None, window_from.as_deref(), until.as_deref())
             .await
             .context("pull a batch")?;
         report.calls += 1;
@@ -1125,10 +1279,30 @@ pub async fn pull_all<S: BridgeStore, H: BridgeHttp>(
         if !pulled.more {
             return Ok(report);
         }
-        ensure!(
-            advanced,
-            "the hosted pull reported more events but sent none past the local positions"
-        );
+        match pulled.next_from {
+            Some(next) if windowed => {
+                // A page may send nothing and only end its window; it
+                // must then move the window on.
+                ensure!(
+                    advanced || from.as_ref().is_none_or(|f| next > *f),
+                    "the hosted pull named no later window and sent nothing past the local positions"
+                );
+                from = Some(next);
+            }
+            _ => {
+                ensure!(
+                    advanced || (windowed && until.is_some()),
+                    "the hosted pull reported more events but sent none past the local positions"
+                );
+                if windowed && until.is_some() {
+                    // A server that ignores windows paged every author
+                    // with only this window's positions; pull the rest
+                    // with every position.
+                    windowed = false;
+                }
+                from = None;
+            }
+        }
     }
 }
 
@@ -1257,7 +1431,11 @@ pub const MAX_LOG_POLL: usize = 64;
 /// again while it holds the lease gets the same range back.
 #[must_use]
 pub fn log_poll_max(limits: &BridgeLimits, max_response_bytes: usize) -> usize {
-    let per_entry = limits.max_event_bytes.div_ceil(3) * 4 + 512;
+    let per_entry = limits
+        .max_event_bytes
+        .div_ceil(3)
+        .saturating_mul(4)
+        .saturating_add(512);
     (max_response_bytes.saturating_sub(4096) / per_entry).clamp(1, MAX_LOG_POLL)
 }
 
@@ -1875,9 +2053,19 @@ mod tests {
         groups: BTreeMap<String, MirrorGroup>,
         lease_counter: u64,
         lose_next_commit: bool,
+        // Leave the heads out of pull answers, as a store with many
+        // authors does (#29872).
+        omit_heads: bool,
+        // A push asked for its batch's heads only (#29956).
+        batch_heads_asked: bool,
+        // Honour the heads-at-end hint, as a current server does (#29894).
+        heads_at_end: bool,
         // Hand on the next leg's nonce when asked (#29731); off, the
         // mirror is a server from before nonce chaining.
         hands_nonces: bool,
+        // Page pulls by author window (#31335); off, the mirror is a
+        // server from before windows.
+        windows: bool,
         _dir: tempfile::TempDir,
     }
 
@@ -1906,7 +2094,11 @@ mod tests {
                 groups: BTreeMap::new(),
                 lease_counter: 0,
                 lose_next_commit: false,
+                omit_heads: false,
+                batch_heads_asked: false,
+                heads_at_end: false,
                 hands_nonces: false,
+                windows: true,
                 _dir: dir,
             }
         }
@@ -2286,11 +2478,40 @@ mod tests {
                             NOW_MS,
                         )
                         .unwrap();
+                    let batch_only = request
+                        .headers
+                        .iter()
+                        .any(|(name, value)| name == HEADS_FOR_HEADER && value == "batch");
+                    let heads = if batch_only {
+                        // The batch's authors, through the ids it carried.
+                        let ids: std::collections::HashSet<[u8; 32]> = events
+                            .iter()
+                            .map(|bytes| *blake3::hash(bytes).as_bytes())
+                            .collect();
+                        let authors: std::collections::HashSet<String> = self
+                            .store
+                            .bridge_sync_entries()
+                            .unwrap()
+                            .into_iter()
+                            .filter(|(_, id)| ids.contains(id))
+                            .filter_map(|(key, _)| key_author_seq(&key).map(|(author, _)| author))
+                            .collect();
+                        let all = self.store.bridge_heads().unwrap();
+                        serde_json::to_value(
+                            all.into_iter()
+                                .filter(|head| authors.contains(&head.author))
+                                .collect::<Vec<_>>(),
+                        )
+                        .unwrap()
+                    } else {
+                        self.heads_json()
+                    };
+                    self.batch_heads_asked |= batch_only;
                     Ok(Self::json(
                         200,
                         serde_json::json!({
                             "outcomes": outcomes.iter().map(outcome_json).collect::<Vec<_>>(),
-                            "heads": self.heads_json(),
+                            "heads": heads,
                         }),
                     ))
                 }
@@ -2303,6 +2524,8 @@ mod tests {
                         #[serde(default)]
                         positions: Vec<PullPosition>,
                         max_events: Option<u32>,
+                        from: Option<String>,
+                        until: Option<String>,
                     }
                     let parsed: PullIn = match serde_json::from_slice(&request.body) {
                         Ok(parsed) => parsed,
@@ -2323,11 +2546,21 @@ mod tests {
                     // prefix and payload (#14644).
                     let mut batch_bytes = 4usize;
                     let mut more = false;
+                    let mut last_author: Option<String> = None;
                     // The sync set is key-ordered: author, then
                     // sequence — the hosted pull's sort.
                     for (key, id) in self.store.bridge_sync_entries().unwrap() {
                         let author = hex_encode(&key[0..32]);
                         let seq = u64::from_be_bytes(key[32..40].try_into().unwrap());
+                        if self.windows {
+                            if parsed.from.as_ref().is_some_and(|from| author < *from) {
+                                continue;
+                            }
+                            if parsed.until.as_ref().is_some_and(|until| author >= *until) {
+                                more = true;
+                                break;
+                            }
+                        }
                         let wanted_from = parsed
                             .positions
                             .iter()
@@ -2363,7 +2596,21 @@ mod tests {
                         }
                         batch_bytes += 4 + bytes.len();
                         batch.push(bytes);
+                        last_author = Some(author);
                     }
+                    let next_from = last_author.or_else(|| parsed.until.clone());
+                    let heads_at_end = request
+                        .headers
+                        .iter()
+                        .any(|(name, value)| name == HEADS_AT_END_HEADER && value == "1");
+                    let heads = if self.omit_heads || (self.heads_at_end && heads_at_end && more) {
+                        ("x-bridge-heads-omitted".to_owned(), "1".to_owned())
+                    } else {
+                        (
+                            "x-bridge-heads".to_owned(),
+                            serde_json::to_string(&self.store.bridge_heads().unwrap()).unwrap(),
+                        )
+                    };
                     Ok(HttpResponse {
                         status: 200,
                         headers: vec![
@@ -2371,11 +2618,15 @@ mod tests {
                                 "x-bridge-more".to_owned(),
                                 if more { "1" } else { "0" }.to_owned(),
                             ),
-                            (
-                                "x-bridge-heads".to_owned(),
-                                serde_json::to_string(&self.store.bridge_heads().unwrap()).unwrap(),
-                            ),
-                        ],
+                            heads,
+                        ]
+                        .into_iter()
+                        .chain(
+                            next_from
+                                .filter(|_| self.windows && more)
+                                .map(|next| ("x-bridge-next-from".to_owned(), next)),
+                        )
+                        .collect(),
                         body: encode_batch(&batch),
                     })
                 }
@@ -2945,6 +3196,145 @@ mod tests {
                 "GET /v1/bridge/heads"
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn push_all_asks_for_batch_heads_and_ends_with_every_head() {
+        let mut mirror = MirrorDo::new(1);
+        let client = client(1).with_limits(BridgeLimits {
+            max_batch_events: 2,
+            ..BridgeLimits::default()
+        });
+        // Two authors already hosted, then a third author's events.
+        let first = make_events(7, 2);
+        let second = make_events(8, 1);
+        let (seeded, _seeded_dir) = local_store(&[first.clone(), second.clone()].concat());
+        push_all(&client, &mut mirror, &seeded).await.unwrap();
+        let third = make_events(9, 3);
+        let (local, _dir) = local_store(&[first, second, third].concat());
+        mirror.batch_heads_asked = false;
+        let report = push_all(&client, &mut mirror, &local).await.unwrap();
+        assert!(
+            mirror.batch_heads_asked,
+            "the push asked for its batch's heads"
+        );
+        let expected = client.heads(&mut mirror).await.unwrap();
+        assert_eq!(report.heads, expected, "the merged heads are every head");
+        assert_eq!(report.heads.len(), 3);
+    }
+
+    #[tokio::test]
+    async fn a_paged_pull_asks_for_heads_on_its_last_page_only() {
+        let mut mirror = MirrorDo::new(1);
+        mirror.limits.max_batch_events = 2;
+        mirror.heads_at_end = true;
+        let client = client(1).with_limits(BridgeLimits {
+            max_batch_events: 2,
+            ..BridgeLimits::default()
+        });
+        let events = make_events(7, 5);
+        let (local, _dir) = local_store(&events);
+        push_all(&client, &mut mirror, &local).await.unwrap();
+        let expected = client.heads(&mut mirror).await.unwrap();
+        mirror.seen.clear();
+        let (mut fresh, _fresh_dir) = local_store(&[]);
+        let pulled = pull_all(&client, &mut mirror, &mut fresh, NOW_MS)
+            .await
+            .unwrap();
+        assert_eq!(pulled.events, 5);
+        assert_eq!(pulled.heads, expected, "the last page carried them");
+        assert!(
+            !mirror
+                .seen
+                .iter()
+                .any(|call| call == "GET /v1/bridge/heads"),
+            "no extra heads read: {:?}",
+            mirror.seen
+        );
+    }
+
+    /// A fresh store and one holding part of a mirror of many authors
+    /// both converge by windowed pulls, with a window smaller than
+    /// their authors and pages that cut authors (#31335).
+    async fn windowed_pull_converges(windows: bool) {
+        let mut mirror = MirrorDo::new(1);
+        mirror.windows = windows;
+        mirror.limits.max_batch_events = 3;
+        let mut all = Vec::new();
+        for seed in 20..34u8 {
+            all.extend(make_events(seed, u64::from(seed % 3) + 1));
+        }
+        mirror.seed(&all);
+        let want = mirror.store.bridge_sync_entries().unwrap();
+        // One store holds every other author's first event.
+        let partial: Vec<Vec<u8>> = (20..34u8)
+            .filter(|seed| seed % 2 == 0)
+            .map(|seed| make_events(seed, 1).remove(0))
+            .collect();
+        for start in [Vec::new(), partial] {
+            // A client per store: an admission pipeline belongs to one
+            // store, and it skips a batch it already admitted as a replay.
+            let client = client(1).with_limits(BridgeLimits {
+                max_batch_events: 3,
+                ..BridgeLimits::default()
+            });
+            let (mut local, _dir) = local_store(&start);
+            let report = pull_all_windowed(&client, &mut mirror, &mut local, NOW_MS, 2)
+                .await
+                .unwrap();
+            assert_eq!(local.bridge_sync_entries().unwrap(), want);
+            if windows {
+                assert_eq!(
+                    report.events,
+                    want.len() - start.len(),
+                    "an event arrived twice"
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_windowed_pull_converges() {
+        windowed_pull_converges(true).await;
+    }
+
+    #[tokio::test]
+    async fn a_windowed_pull_from_a_server_without_windows_still_converges() {
+        // Such a server pages every author with only the first
+        // window's positions, so an event may arrive twice; the client
+        // then pulls with every position and still converges.
+        windowed_pull_converges(false).await;
+    }
+
+    #[tokio::test]
+    async fn a_pull_from_a_store_that_leaves_heads_out_reads_them_at_the_end() {
+        let mut mirror = MirrorDo::new(1);
+        mirror.limits.max_batch_events = 2;
+        let client = client(1).with_limits(BridgeLimits {
+            max_batch_events: 2,
+            ..BridgeLimits::default()
+        });
+        let events = make_events(7, 5);
+        let (local, _dir) = local_store(&events);
+        push_all(&client, &mut mirror, &local).await.unwrap();
+        let expected = client.heads(&mut mirror).await.unwrap();
+        mirror.omit_heads = true;
+        let first = client.pull(&mut mirror, &[], None).await.unwrap();
+        assert!(first.more);
+        assert!(first.heads.is_empty(), "a page with more carries no heads");
+        mirror.seen.clear();
+        let (mut fresh, _fresh_dir) = local_store(&[]);
+        let pulled = pull_all(&client, &mut mirror, &mut fresh, NOW_MS)
+            .await
+            .unwrap();
+        assert_eq!(pulled.events, 5);
+        assert_eq!(pulled.heads, expected, "the last page read the heads leg");
+        let heads_reads = mirror
+            .seen
+            .iter()
+            .filter(|call| call.as_str() == "GET /v1/bridge/heads")
+            .count();
+        assert_eq!(heads_reads, 1, "once, at the end: {:?}", mirror.seen);
     }
 
     #[tokio::test]

@@ -107,3 +107,7 @@ A vector side store of additional chunks staged on top of the main corpus file: 
 ### vec table
 
 The per-model table holding one vector per chunk, shaped `(chunk_id INTEGER PRIMARY KEY, vec BLOB NOT NULL)` in SQLite-shaped stores, the blob being little-endian float32 in dimension order. Atlas has exactly two named vec tables: the production **`vec_snowflake_m_v2_768_f32`** (Snowflake Arctic m-v2.0, 768 dimensions; in the Turso publish it is typed `F32_BLOB(768)` with the vector index named `vec_snowflake_m_v2_768_f32_idx`) and the dormant fallback `vec_bge_small_384_f32` (bge-small, 384 dimensions). The table name is the embedding space's address: a query vector from one table's space is meaningless against the other, which is why the Worker pins the table name into its cache key and refuses any embedding that does not name the production space.
+
+### watermark coordinator
+
+The Worker's second SQLite-backed Cloudflare **Durable Object** (`WatermarkCoordinator`, binding `WATERMARK`, migration `v2`, `worker/src/watermark_do.ts`, #18630): a single named instance per deployment holding one row (`id = 1`, `corpus_watermark`) in its `watermark` table. The search path posts each service response's `versions.corpus_watermark` to internal `POST /observe` (monotonic apply; lower values are refused and logged as `ignored-lower`) and reads the kept watermark via internal `GET /current`.

@@ -11,7 +11,6 @@
 //! own beyond the router-wide WebSecurity guard every route here
 //! already sits behind.
 
-use std::collections::HashMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::{
@@ -19,6 +18,15 @@ use axum::{
     http::{StatusCode, header},
     response::{IntoResponse, Response},
 };
+use serde::Deserialize;
+
+/// Well-known HTTPS path serving the signed transport advertisement.
+pub const TRANSPORT_AD_WELL_KNOWN_PATH: &str = "/.well-known/id-transport-advertisement";
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct TransportAdQuery {
+    subject: Option<String>,
+}
 
 use super::AppState;
 
@@ -31,15 +39,15 @@ use super::AppState;
 /// endpoint directly gets the same bytes a client would).
 pub(crate) async fn transport_advertisement_handler(
     State(state): State<AppState>,
-    Query(params): Query<HashMap<String, String>>,
+    Query(query): Query<TransportAdQuery>,
 ) -> Response {
     let Some(minter) = &state.transport_ad else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    if let Some(subject) = params.get("subject") {
-        if subject != &minter.subject() {
-            return StatusCode::NOT_FOUND.into_response();
-        }
+    if let Some(subject) = query.subject.as_deref()
+        && subject != minter.subject()
+    {
+        return StatusCode::NOT_FOUND.into_response();
     }
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -48,7 +56,10 @@ pub(crate) async fn transport_advertisement_handler(
     match minter.current_bytes(now) {
         Ok(Some(bytes)) => (
             StatusCode::OK,
-            [(header::CONTENT_TYPE, "application/json")],
+            [
+                (header::CONTENT_TYPE, "application/json"),
+                (header::CACHE_CONTROL, "no-store"),
+            ],
             bytes,
         )
             .into_response(),
@@ -185,7 +196,33 @@ mod tests {
 
         let (bare_state, _dir2) = bare_state().await;
         let router = create_router(bare_state, WebSecurity::default());
-        let (status, _) = get(router, "/.well-known/id-transport-advertisement").await;
+        let (status, _) = get(router, TRANSPORT_AD_WELL_KNOWN_PATH).await;
         assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn absent_subject_serves_ad_with_no_store_cache_control() {
+        let (state, minter, _dir) = state_with_minter().await;
+        let router = create_router(state, WebSecurity::default());
+        let resp = router
+            .oneshot(
+                Request::builder()
+                    .uri(TRANSPORT_AD_WELL_KNOWN_PATH)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(
+            resp.headers().get(header::CACHE_CONTROL),
+            Some(&header::HeaderValue::from_static("no-store"))
+        );
+        let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .to_vec();
+        let expected = minter.current_bytes(now()).unwrap().unwrap();
+        assert_eq!(body, expected);
     }
 }

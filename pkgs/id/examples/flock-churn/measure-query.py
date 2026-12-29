@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
 """Operator contract: `python3 -I measure-query.py`; it accepts no arguments."""
+# ABI boundary: native CLI benchmark harness driving the `flecs` host binary
+# and emitting NDJSON for summarize-query.py; invokes no Wasm guest exports
+# from ../roc-world/ABI.md (`plaza_*`, v1) or ../roc-web-wasm/ABI.md (`web_*`, v1).
 
 import hashlib
 import json

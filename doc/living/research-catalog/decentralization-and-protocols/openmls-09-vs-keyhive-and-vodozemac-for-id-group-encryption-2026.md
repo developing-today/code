@@ -13,9 +13,11 @@
   - [Jazz CoValues / CoJSON E2EE Local-First CRDT](./jazz-covalues-cojson-e2ee-local-first-crdt-2026.md)
 
 ## Key Takeaways
+
 - **OpenMLS `0.9.0`** (Rust 1.91 MSRV, `openmls_libcrux_crypto`, `openmls_sqlite_storage`, CBOR-only self-describing storage) is production-ready for **sequenced** group E2EE (e.g., NATS JetStream or relay-ordered rooms), provided teams pin classic ciphersuites until PQ-MLS wire formats stabilize (avoiding the post-`0.9` ML-KEM/X-Wing interop break).
 - **`vodozemac`** remains simpler for small pairwise/Megolm chats, while **Keyhive/BeeKEM** (and `p2panda-encryption`) better handle offline-first concurrent multi-writer CRDT edits without a central Delivery Service.
 - **`id` Engineering Rule**: Store all persistent group crypto state in self-describing CBOR (never `bincode`) so schema migrations never brick user vaults.
 
 ## Open Gaps
+
 - Benchmark `openmls_libcrux_crypto 0.4.0` commit/merge latency in `wasm32-unknown-unknown` for 50- and 500-member groups.

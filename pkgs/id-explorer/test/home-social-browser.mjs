@@ -39,9 +39,8 @@ try {
   assert.equal(await page.locator("#android-google").count(),0);
   await page.locator("#close").tap();
   console.log("PASS: compact home, verified ID, settings and unavailable Android provider");
-  // Isolate the host from the guest, which has its own mobile browser tests.
+  // Chess has its own mobile browser tests. Exercise the real race page through the Worker.
   await page.route("**/try/player/?app=chess*",route=>route.fulfill({contentType:"text/html",body:"<main>Chess</main>"}));
-  await page.route("**/try/live/races/**",route=>route.fulfill({contentType:"text/html",body:"<main>Race</main>"}));
   const races=page.locator("#racing-shelf");
   await races.locator('[data-pick="windward"]').waitFor();
   assert.deepEqual((await races.locator("[data-pick]").evaluateAll(nodes=>nodes.map(n=>n.dataset.pick))).slice(0,4),
@@ -49,6 +48,11 @@ try {
   await races.locator('[data-pick="windward"]').tap();
   await page.locator("#player.immersive[open] #session").waitFor();
   assert.match(await page.getAttribute("#session","src"),/races\/\?game=windward/);
+  const race=page.frameLocator("#session");
+  await race.getByRole("heading",{name:"Windward",exact:true}).waitFor();
+  await race.getByRole("button",{name:"Start",exact:true}).tap();
+  await race.getByRole("button",{name:"Pause",exact:true}).tap();
+  await race.getByRole("heading",{name:"Paused",exact:true}).waitFor();
   await page.locator("#stop").tap();
   await page.waitForFunction(()=>!document.fullscreenElement && !document.querySelector("#player").open);
   await page.goto(home+"?apps=1&category=touch-games");

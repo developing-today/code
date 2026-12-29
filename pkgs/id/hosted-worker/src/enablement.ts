@@ -85,7 +85,7 @@ export function createProductionEnablement(plan: unknown, modes: readonly string
   const enablement: ProductionEnablement = Object.freeze({
     jurisdiction: plan.jurisdiction,
     durableObjectBinding: plan.durableObjectBinding,
-    bucket: plan.bucket,
+    bucket: Object.freeze({ ...plan.bucket }),
     modes: Object.freeze(orderModes(modes as HostedProductionMode[])),
   });
   issuedEnablements.add(enablement);
@@ -120,4 +120,94 @@ export function requireProductionEnablement(enablement: unknown, mode: HostedPro
     throw new FailClosed(503, "mode_not_enabled", `production ${mode} is not enabled; failing closed`);
   }
   return active;
+}
+
+/** Non-throwing type guard for a supported hosted production mode. */
+export function isSupportedProductionMode(mode: unknown): mode is HostedProductionMode {
+  return typeof mode === "string" && HOSTED_PRODUCTION_MODE_SET.has(mode);
+}
+
+export interface ProductionEnablementSummary {
+  readonly active: boolean;
+  readonly jurisdiction: Jurisdiction | null;
+  readonly durableObjectBinding: string | null;
+  readonly bucketName: string | null;
+  readonly enabledModes: readonly HostedProductionMode[];
+  readonly disabledModes: readonly HostedProductionMode[];
+}
+
+/** Return a frozen, non-throwing operator telemetry snapshot. Forged look-alike
+ *  objects always report `active: false` with zero enabled modes. */
+export function describeProductionEnablement(enablement: unknown): ProductionEnablementSummary {
+  if (!isProductionEnablement(enablement)) {
+    return Object.freeze({
+      active: false,
+      jurisdiction: null,
+      durableObjectBinding: null,
+      bucketName: null,
+      enabledModes: Object.freeze([]),
+      disabledModes: Object.freeze([...HOSTED_PRODUCTION_MODES]),
+    });
+  }
+  const enabledModes = orderModes(enablement.modes);
+  const disabledModes = HOSTED_PRODUCTION_MODES.filter((m) => !enabledModes.includes(m));
+  return Object.freeze({
+    active: true,
+    jurisdiction: enablement.jurisdiction,
+    durableObjectBinding: enablement.durableObjectBinding,
+    bucketName: enablement.bucket.bucketName,
+    enabledModes: Object.freeze(enabledModes),
+    disabledModes: Object.freeze(disabledModes),
+  });
+}
+
+/** Fail-closed guard verifying that every requested production mode is enabled. */
+export function requireAllProductionModes(enablement: unknown, modes: readonly string[]): ProductionEnablement {
+  if (!Array.isArray(modes) || modes.length === 0) {
+    throw new FailClosed(503, "no_enablement_mode", "production enablement check requires at least one mode");
+  }
+  for (const mode of modes) {
+    if (!isSupportedProductionMode(mode)) {
+      throw new FailClosed(
+        503,
+        "unknown_enablement_mode",
+        `unknown production enablement mode "${String(mode)}"; failing closed`,
+      );
+    }
+  }
+  let active: ProductionEnablement | null = null;
+  for (const mode of modes as readonly HostedProductionMode[]) {
+    active = requireProductionEnablement(enablement, mode);
+  }
+  return active!;
+}
+
+export type EnablementCheckReason = "enabled" | "production_disabled" | "mode_not_enabled";
+
+export interface EnablementModeCheck {
+  readonly mode: HostedProductionMode;
+  readonly allowed: boolean;
+  readonly reason: EnablementCheckReason;
+}
+
+/** Non-throwing, fail-closed readiness probe matching `requireProductionEnablement`
+ *  authority semantics. Forged look-alike objects always report `production_disabled`. */
+export function evaluateProductionMode(enablement: unknown, mode: HostedProductionMode): EnablementModeCheck {
+  if (!isProductionEnablement(enablement)) {
+    return Object.freeze({ mode, allowed: false, reason: "production_disabled" });
+  }
+  if (!enablement.modes.includes(mode)) {
+    return Object.freeze({ mode, allowed: false, reason: "mode_not_enabled" });
+  }
+  return Object.freeze({ mode, allowed: true, reason: "enabled" });
+}
+
+/** Non-throwing readiness matrix for every mode in `HOSTED_PRODUCTION_MODES` in canonical order. */
+export function evaluateAllProductionModes(enablement: unknown): readonly EnablementModeCheck[] {
+  return Object.freeze(HOSTED_PRODUCTION_MODES.map((mode) => evaluateProductionMode(enablement, mode)));
+}
+
+/** Fast non-throwing check for whether an issued enablement authorizes at least one production mode. */
+export function hasAnyProductionMode(enablement: unknown): boolean {
+  return isProductionEnablement(enablement) && enablement.modes.length > 0;
 }

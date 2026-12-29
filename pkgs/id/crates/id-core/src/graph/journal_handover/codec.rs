@@ -222,7 +222,7 @@ pub(crate) fn check_raw_blake3_id(
 }
 
 /// Construct a `RawBlake3_256` [`EnvelopeId`] from raw 32-byte digest bytes.
-pub(crate) fn envelope_id_from_bytes(bytes: [u8; DIGEST_BYTES]) -> EnvelopeId {
+pub(crate) const fn envelope_id_from_bytes(bytes: [u8; DIGEST_BYTES]) -> EnvelopeId {
     EnvelopeId::from_content_id(ContentId::new(HashProfile::RawBlake3_256, bytes))
 }
 

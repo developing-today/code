@@ -868,6 +868,7 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::expect_used)]
     fn pending_transfer_wire_shape_preserves_id_amount_timeout_and_pending_flag() {
         let input = PendingTransfer {
             id: 17,

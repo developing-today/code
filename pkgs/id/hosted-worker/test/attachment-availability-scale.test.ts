@@ -20,7 +20,10 @@ function mockSource(values: readonly string[]): AttachmentSource {
       execute: async ({ args }) => {
         const after = String(args[0]);
         const limit = Number(args[3]);
-        const rows = values.filter((id) => id > after).slice(0, limit).map((content_id) => ({ content_id }));
+        const rows = values
+          .filter((id) => id > after)
+          .slice(0, limit)
+          .map((content_id) => ({ content_id }));
         return { rows };
       },
     },

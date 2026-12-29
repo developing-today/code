@@ -45,3 +45,7 @@ processors:
 
 - [Go Package Reference: metricsgenerationprocessor](https://pkg.go.dev/github.com/open-telemetry/opentelemetry-collector-contrib/processor/metricsgenerationprocessor)
 - [OpenTelemetry Collector Contrib: metricsgenerationprocessor/doc.go](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/processor/metricsgenerationprocessor/doc.go)
+
+## Follow-up
+
+- [AUDIT.md](AUDIT.md) — MatchAttributes gate audit (#27083).

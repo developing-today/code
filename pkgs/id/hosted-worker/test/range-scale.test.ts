@@ -32,14 +32,8 @@ test("checkParams rejects NaN, Infinity, and non-integer parameters", () => {
   assert.throws(() => checkParams({ ...DEFAULT_RANGE_PARAMS, k: 2.5 }), /K must be a safe integer/);
   assert.throws(() => checkParams({ ...DEFAULT_RANGE_PARAMS, t: Number.NaN }), /T must be a safe integer/);
   assert.throws(() => checkParams({ ...DEFAULT_RANGE_PARAMS, t: 1.2 }), /T must be a safe integer/);
-  assert.throws(
-    () => checkParams({ ...DEFAULT_RANGE_PARAMS, frameBudget: Number.POSITIVE_INFINITY }),
-    /frame budget/,
-  );
-  assert.throws(
-    () => checkParams({ ...DEFAULT_RANGE_PARAMS, sessionBudget: Number.NaN }),
-    /session budget/,
-  );
+  assert.throws(() => checkParams({ ...DEFAULT_RANGE_PARAMS, frameBudget: Number.POSITIVE_INFINITY }), /frame budget/);
+  assert.throws(() => checkParams({ ...DEFAULT_RANGE_PARAMS, sessionBudget: Number.NaN }), /session budget/);
 });
 
 test("keyBytes and keyFromBytes validate seq range and buffer length", () => {

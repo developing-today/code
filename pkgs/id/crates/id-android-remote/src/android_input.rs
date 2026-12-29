@@ -80,7 +80,7 @@ impl AndroidInputQueue {
             vx *= 0.75;
             vy *= 0.75;
         }
-        if batch.is_empty() || self.samples.len() + batch.len() > MAX_INPUT_SAMPLES {
+        if batch.is_empty() || self.samples.len().saturating_add(batch.len()) > MAX_INPUT_SAMPLES {
             return false;
         }
         self.samples.extend(batch);
@@ -103,6 +103,34 @@ impl AndroidInputQueue {
     #[must_use]
     pub fn is_overflowed(&self) -> bool {
         self.overflowed
+    }
+
+    /// Number of currently active (pressed) touch contacts tracked by the queue.
+    #[must_use]
+    pub fn active_contacts(&self) -> usize {
+        self.contacts.len()
+    }
+
+    /// Remaining sample slots before the queue reaches [`MAX_INPUT_SAMPLES`].
+    #[must_use]
+    pub fn remaining_capacity(&self) -> usize {
+        MAX_INPUT_SAMPLES.saturating_sub(self.samples.len())
+    }
+
+    /// True when multi-touch or capacity overflow has latched fling suppression
+    /// until the next clean single-contact press.
+    #[must_use]
+    pub fn is_multitouch(&self) -> bool {
+        self.multitouch
+    }
+
+    /// True when the queue is in a state that can accept a new finite fling batch.
+    #[must_use]
+    pub fn can_push_fling(&self) -> bool {
+        !self.overflowed
+            && self.contacts.is_empty()
+            && !self.multitouch
+            && self.samples.len() < MAX_INPUT_SAMPLES
     }
 
     /// Drain samples in producer order for the gesture translator.
@@ -510,5 +538,72 @@ mod tests {
         let samples: Vec<_> = queue.drain().collect();
         assert!(samples.len() <= MAX_INPUT_SAMPLES);
         assert_eq!(samples.len() % accepted, 0);
+    }
+
+    #[test]
+    fn test_queue_introspection_tracks_contacts_capacity_and_fling_readiness() {
+        let mut queue = AndroidInputQueue::default();
+        assert_eq!(queue.active_contacts(), 0);
+        assert_eq!(queue.remaining_capacity(), MAX_INPUT_SAMPLES);
+        assert!(!queue.is_multitouch());
+        assert!(queue.can_push_fling());
+
+        assert!(queue.push_touch(TouchInput::Down {
+            pointer_id: 0,
+            x: 1,
+            y: 2,
+            at_ms: 10,
+        }));
+        assert_eq!(queue.active_contacts(), 1);
+        assert_eq!(queue.remaining_capacity(), MAX_INPUT_SAMPLES - 1);
+        assert!(!queue.is_multitouch());
+        assert!(!queue.can_push_fling());
+
+        assert!(queue.push_touch(TouchInput::Down {
+            pointer_id: 1,
+            x: 2,
+            y: 2,
+            at_ms: 20,
+        }));
+        assert_eq!(queue.active_contacts(), 2);
+        assert!(queue.is_multitouch());
+        assert!(!queue.can_push_fling());
+
+        assert!(queue.push_touch(TouchInput::Up {
+            pointer_id: 1,
+            x: 2,
+            y: 2,
+            at_ms: 30,
+        }));
+        assert!(queue.push_touch(TouchInput::Up {
+            pointer_id: 0,
+            x: 1,
+            y: 2,
+            at_ms: 40,
+        }));
+        assert_eq!(queue.active_contacts(), 0);
+        assert!(
+            queue.is_multitouch(),
+            "multitouch latch stays set until next clean press"
+        );
+        assert!(!queue.can_push_fling());
+
+        queue.drain().for_each(drop);
+        assert_eq!(queue.remaining_capacity(), MAX_INPUT_SAMPLES);
+
+        assert!(queue.push_touch(TouchInput::Down {
+            pointer_id: 2,
+            x: 0,
+            y: 0,
+            at_ms: 50,
+        }));
+        assert!(!queue.is_multitouch());
+        assert!(queue.push_touch(TouchInput::Up {
+            pointer_id: 2,
+            x: 0,
+            y: 0,
+            at_ms: 60,
+        }));
+        assert!(queue.can_push_fling());
     }
 }

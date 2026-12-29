@@ -125,7 +125,7 @@ for downtime on the producer side.
    turso db destroy <source-db>
    ```
 
-   Only after step 5 passes. Keep the export files until the old database is
+   Only after step 6 passes. Keep the export files until the old database is
    gone and the new one has served real traffic.
 
 ## Related

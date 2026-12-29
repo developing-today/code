@@ -592,6 +592,8 @@ test('Archive oracle • non-best scores persist, offline retry survives reload,
   assert.equal(record(api,game,run(3)).duplicate,true)
   assert.equal(personal(api)[0].length,10)
   assert.equal(api.results.rows().length,15)
+  const first=api.results.rows()[0]
+  assert.equal(api.results.receipt(first.game,first.id),'pending')
   assert.equal(calls,0)
   api.results.stop()
   api.results=open()
@@ -599,9 +601,11 @@ test('Archive oracle • non-best scores persist, offline retry survives reload,
   await api.results.sync()
   assert.equal(calls,0)
   assert.deepEqual(api.results.rows(),[])
+  assert.equal(api.results.receipt(first.game,first.id),null)
   current=owner
   await api.results.sync()
   assert.equal(cloud.size,15)
+  assert.equal(api.results.receipt(first.game,first.id),'private')
   await api.results.sync()
   assert.equal(calls,15)
   assert.ok(api.results.clear())

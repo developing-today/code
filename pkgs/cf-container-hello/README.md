@@ -9,15 +9,21 @@ byte-for-byte into our account registry as `hello-world:v1`).
 Routes:
 
 - `/` — singleton HelloContainer (official image, default instance type)
-- `/lite` — HelloLite (official image, instance_type "lite")
-- `/probe` — CrawlerProbe: the Lab Ops Hub crawler image inside a fresh
+- `/name/<name>` — named HelloContainer instance via
+  `getContainer(env.HELLO_CONTAINER, name)` with URL-decoded `<name>`
+  (returns HTTP 400 `{"error":"malformed percent-encoding in name"}`
+  on malformed percent-encoding; `#2720`)
+- `/lite` — `HelloLite` via `env.HELLO_LITE` (official image, `instance_type` `"lite"`)
+- `/probe` — `CrawlerProbe` via `env.CRAWLER_PROBE`: the Lab Ops Hub crawler image inside a fresh
   container application (the isolation probe that split "our image" from
   "their platform" from "the wedged Oct-20 application")
 - `/worker-marker` — plain Worker response, to tell Worker-served from
   container-served apart (public; touches no container)
-- `/version` — unauthenticated `{ok, service, version}` deployed commit
-  stamp (`#15793`, verified by `cf-worker-versions-release.yml` and
-  polled by `pm-console-edge`; touches no container)
+- `GET /version` — unauthenticated `{ok, service, version}` deployed commit
+  stamp read from the deploy-stamped `VERSION` var (falls back to
+  `"unknown"` when unset; `405` on non-GET; `#15793`, verified by
+  `cf-worker-versions-release.yml` and polled by `pm-console-edge`;
+  touches no container)
 
 ## Auth — required before any deploy (#955)
 
@@ -76,7 +82,7 @@ the Worker's fail-closed gate sits before every container forward.
 - **Nightly tests (`.github/workflows/cf-container-hello.yml`):** runs
   `npm test` (with `pkgs/lab-ops-hub/container/requirements.txt`) daily at
   `07:17 UTC` (`17 7 * * *`) and on `workflow_dispatch` (`#1439`, `#17379`;
-  tracked in `doc/fleet-schedule-registry.md` Surface 6).
+  tracked in `doc/fleet-schedule-registry.md` Surface 4).
 - **Automatic release (`.github/workflows/cf-container-hello-deploy.yml`):**
   triggers on `main` pushes touching `pkgs/cf-container-hello/**` (and on
   `workflow_dispatch`), delegating to

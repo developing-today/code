@@ -3098,3 +3098,32 @@ test('#27793 capacity oracle • 20,000 owners allocate in constant time, counts
     assert.ok(max<mean+5*Math.sqrt(mean),`${buckets} buckets max ${max} mean ${mean}`)
   }
 })
+
+test('Directory /sync-meta and /public oracle • lists active public non-transferring rooms and enforces owner-only updates',async t=>{
+  const storage=await dbFor(t)
+  if(!storage)return
+  const alice='u-'+'1'.repeat(32),bob='u-'+'2'.repeat(32),carol='u-'+'3'.repeat(32)
+  const call=(path,actor,place=actor,extra={},now=1000)=>directory(storage.sql,new Request('https://super.internal'+path,{
+    method:'POST',headers:{'X-Super-Place':place,'X-Super-Actor':actor,...extra}}),{now})
+  assert.equal(call('/registered',alice).status,204)
+  assert.equal(call('/registered',bob).status,204)
+  assert.equal(call('/registered',carol).status,204)
+  // Non-owner cannot sync metadata.
+  assert.equal(call('/sync-meta',bob,alice,{'X-Super-Public':'1','X-Super-Name':encodeURIComponent('Hijack')}).status,403)
+  // Alice publishes with encoded name, Bob stays private, Carol publishes then starts transfer.
+  assert.equal(call('/sync-meta',alice,alice,{'X-Super-Public':'1','X-Super-Name':encodeURIComponent('Alice Lounge')},2000).status,204)
+  assert.equal(call('/sync-meta',bob,bob,{'X-Super-Public':'0','X-Super-Name':encodeURIComponent('Bob Vault')},3000).status,204)
+  assert.equal(call('/sync-meta',carol,carol,{'X-Super-Public':'1','X-Super-Name':encodeURIComponent('Carol Club')},4000).status,204)
+  const pub1=await (await directory(storage.sql,new Request('https://super.internal/public',{method:'POST'}))).json()
+  assert.deepEqual(pub1.rooms.map(r=>r.owner),[carol,alice])
+  assert.equal(pub1.rooms[0].name,'Carol Club')
+  assert.equal(pub1.rooms[1].name,'Alice Lounge')
+  // Transferring room is excluded from /public.
+  assert.equal(call('/transfer',carol,carol,{'X-Super-Target':'u-'+'4'.repeat(32),'X-Super-Transfer-Token':crypto.randomUUID()},5000).status,200)
+  const pub2=await (await directory(storage.sql,new Request('https://super.internal/public',{method:'POST'}))).json()
+  assert.deepEqual(pub2.rooms.map(r=>r.owner),[alice])
+  // Unpublishing removes Alice's room.
+  assert.equal(call('/sync-meta',alice,alice,{'X-Super-Public':'0','X-Super-Name':encodeURIComponent('Alice Lounge')},6000).status,204)
+  const pub3=await (await directory(storage.sql,new Request('https://super.internal/public',{method:'POST'}))).json()
+  assert.deepEqual(pub3.rooms,[])
+})

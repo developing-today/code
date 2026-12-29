@@ -86,7 +86,14 @@ test("restoreVerifiedBridgePeer fails closed on missing expiresAt or non-finite 
   raw.expiresAt = 1_500 + VERIFIED_PEER_TTL_MS;
   store.metaSet(metaKey, JSON.stringify(raw));
   assert.equal(
-    await restoreVerifiedBridgePeer(store, peer.receiptId, BINDING, key.publicHex, "ws", 1_500 + VERIFIED_PEER_TTL_MS + 1),
+    await restoreVerifiedBridgePeer(
+      store,
+      peer.receiptId,
+      BINDING,
+      key.publicHex,
+      "ws",
+      1_500 + VERIFIED_PEER_TTL_MS + 1,
+    ),
     null,
   );
   assert.equal(store.metaGet(metaKey), null);

@@ -350,7 +350,12 @@ fn column<'a>(
             problem: "is not a snapshot column".to_owned(),
         })?;
     batch
-        .column(index)
+        .columns()
+        .get(index)
+        .ok_or_else(|| SnapshotError::Column {
+            column: name,
+            problem: "missing from record batch".to_owned(),
+        })?
         .as_any()
         .downcast_ref::<StringArray>()
         .ok_or_else(|| SnapshotError::Column {
@@ -371,7 +376,12 @@ fn int_column<'a>(
             problem: "is not a snapshot column".to_owned(),
         })?;
     batch
-        .column(index)
+        .columns()
+        .get(index)
+        .ok_or_else(|| SnapshotError::Column {
+            column: name,
+            problem: "missing from record batch".to_owned(),
+        })?
         .as_any()
         .downcast_ref::<Int64Array>()
         .ok_or_else(|| SnapshotError::Column {
@@ -532,14 +542,17 @@ pub fn verify_snapshot(
         .offline
         .as_ref()
         .ok_or(SnapshotError::OfflineMissing)?;
-    let object = offline["object"]
-        .as_str()
+    let object = offline
+        .get("object")
+        .and_then(Json::as_str)
         .ok_or(SnapshotError::OfflineField { field: "object" })?;
-    let linked_rows = offline["rows"]
-        .as_u64()
+    let linked_rows = offline
+        .get("rows")
+        .and_then(Json::as_u64)
         .ok_or(SnapshotError::OfflineField { field: "rows" })?;
-    let linked_digest = offline["digest"]
-        .as_str()
+    let linked_digest = offline
+        .get("digest")
+        .and_then(Json::as_str)
         .ok_or(SnapshotError::OfflineField { field: "digest" })?;
     let digest = snapshot_digest(bytes);
     if digest != linked_digest {
@@ -549,7 +562,7 @@ pub fn verify_snapshot(
         });
     }
     let snapshot_rows = read_snapshot(bytes)?;
-    if snapshot_rows.len() as u64 != linked_rows {
+    if u64::try_from(snapshot_rows.len()).ok() != Some(linked_rows) {
         return Err(SnapshotError::RowCountMismatch {
             what: "offline.rows",
             actual: snapshot_rows.len(),

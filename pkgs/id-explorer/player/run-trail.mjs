@@ -276,10 +276,10 @@ export function mountTrail({id,after,source,scope,illustrate,suspend,device}){
   const note=node(host,"small");
   let epoch=0,busy=false,save,watch,erase,notice;
   if(shelf){
-    node(host,"p","Keep one replay on this device for this ID and game build. Other people using this browser profile may see it. Clear clip leaves the saved replay intact.");
+    node(host,"p","Cache one replay clip locally for this ID and game build. Signed-in runs also sync automatically to Cloudflare. Clear clip leaves the cached replay intact.");
     const library=node(host,"div");
     library.className="row";
-    save=button(library,"Save to device",()=>libraryAction("save"));
+    save=button(library,"Cache locally",()=>libraryAction("save"));
     watch=button(library,"Watch saved",()=>libraryAction("watch"));
     erase=button(library,"Delete saved",()=>libraryAction("delete"));
     notice=node(host,"div");
@@ -323,7 +323,7 @@ export function mountTrail({id,after,source,scope,illustrate,suspend,device}){
       let message;
       if(op==="save"){
         const saved=await shelf.save(active,clip.frames,clip.reason.includes("partial"));
-        message=saved?"Saved on this device.":"A replay is already saved. Delete it first to keep another.";
+        message=saved?"Cached locally.":"A replay is already cached. Delete it first to keep another.";
       }else if(op==="watch"){
         const copy=await shelf.read(active);
         if(!active())return;

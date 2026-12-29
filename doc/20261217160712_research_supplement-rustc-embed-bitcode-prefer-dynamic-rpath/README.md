@@ -39,3 +39,8 @@
 | Release binary with Thin/Fat LTO                       | `-C embed-bitcode=yes` + `-C lto=thin` or `-C lto=fat`        |
 | Multi-binary suite sharing identical toolchain runtime | `-C prefer-dynamic` + `-C rpath` (with controlled deployment) |
 | Self-contained portable binary                         | Omit `-C prefer-dynamic` (use default static `.rlib` linkage) |
+| Scenario                                               | Recommended Flag Combination                                  |
+| ---                                                    | ---                                                           |
+| Fast dev/CI builds without LTO                         | `-C embed-bitcode=no` (default via Cargo when LTO is off)     |
+| Release binary with Thin/Fat LTO                       | `-C embed-bitcode=yes` + `-C lto=thin` or `-C lto=fat`        |
+| Self-contained portable binary                         | Omit `-C prefer-dynamic` (use default static `.rlib` linkage) |

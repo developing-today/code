@@ -82,7 +82,9 @@ test("unreferencedContentPage, lookupBatch, and stats support bounded GC sweeps 
   index.ensureSchema();
 
   const ids = [1, 2, 3, 4, 5].map(contentId);
-  const refs = ids.map((id) => store.createReference({ contentId: id, refClass: "standard", createdBy: WRITER, now: T0 }).row);
+  const refs = ids.map(
+    (id) => store.createReference({ contentId: id, refClass: "standard", createdBy: WRITER, now: T0 }).row,
+  );
   index.consume(store, { now: T0 });
   for (const id of ids) index.notePublished(id, `r2/us/${id}`, { now: T0 });
   // Remove 4 of 5 references so 4 become unreferenced candidates

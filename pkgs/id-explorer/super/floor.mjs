@@ -14,16 +14,16 @@ const plans = [
   ['Atrium', -1460, 1840, 840, 2640],
   ['Reception', -1460, 2640, 840, 3792],
   ['Bar', -1460, 3792, 840, 5336],
-  ['Den', 1900, 220, 3072, 1300],
+  ['Den', 840, 220, 3072, 1300],
   ['Hall', 840, 220, 3072, 5336],
 ].map(([name,left,top,right,bottom])=>({name,left,top,right,bottom}))
 const room = (x,y) => plans.find(p=>x>=p.left && (x<p.right || (p.right===3072 && x===3072)) && y>=p.top && (y<p.bottom || (p.bottom===5336 && y===5336)))?.name ?? (y<220?'Warehouse':'Hall')
 const exterior = {left:-1460,top:220,right:3072,bottom:5336}
 function bounds(x,y) {
   const name = room(x,y)
-  if(name==='Arcade'||name==='Den') return plans.find(p=>p.name===name)
   if(name==='Backroom') return {...plans[1],top:y<780?220:780}
-  return exterior
+  const plan = plans.find(p=>p.name===name)
+  return plan ? {...plan} : {...exterior}
 }
 
 const base = {
@@ -41,11 +41,20 @@ export function floor(api) {
   }
   const dynamic=(o,when)=>Object.defineProperty(o,'solid',{enumerable:true,get:when})
   function wall(x,y,u,v) {
-    return place('wall',(x+u)/2,(y+v)/2,Math.abs(x-u)||20,Math.abs(y-v)||20)
+    const vertical=x===u&&y!==v
+    const w=Math.abs(x-u)||20,h=Math.abs(y-v)||20,cy=(y+v)/2
+    // Vertical walls sort at their north edge so characters along the whole span stay unoccluded.
+    // Horizontal walls sort at the top of their 54px cutaway extrusion (preserving fridge paintY=1841 > 1786).
+    const paintY=vertical?cy-h/2:cy-54
+    return place('wall',(x+u)/2,cy,w,h,'',{paintY,vertical})
   }
   function shutter(key,x,y,w,h) {
     const door=place('shutter',x,y,w,h,'',{key})
     dynamic(door,()=>api.read?.(key,false)??false)
+    Object.defineProperty(door,'paintY',{
+      enumerable:true,
+      get:()=>!door.solid?-1e9:(door.h>door.w?door.y-door.h/2:door.y-54)
+    })
     // A closed service door is its own control. Once open, let taps walk
     // through it and leave closing to the existing occupancy timer.
     if(key==='breakroom'){
@@ -55,37 +64,37 @@ export function floor(api) {
       })
     }
   }
-  // Envelope, maintenance passage, open-ended south partition, den and locked office.
+  // Envelope, maintenance passage, open-ended south partition, open NE den and locked room.
   wall(-1460,220,-1460,5336)
   wall(3072,220,3072,5336)
   wall(-1460,5336,3072,5336)
-  wall(-1460,220,-60,220)
-  wall(60,220,3072,220)
+  wall(-1460,220,-72,220)
+  const backroomNorthWestLip=wall(-72,220,-60,220); backroomNorthWestLip.backroomOnly=true
+  const backroomNorthWall=wall(60,220,840,220); backroomNorthWall.backroomOnly=true
+  wall(840,220,3072,220)
   wall(-72,220,-72,1250)
   wall(-72,1370,-72,1840)
   shutter('breakroom',-72,1310,20,120)
-  wall(72,220,72,780)
-  wall(72,780,840,780)
-  wall(840,220,840,1840)
+  const corridorWall=wall(72,220,72,780); corridorWall.backroomOnly=true
+  const backroomCeilingWall=wall(72,780,840,780); backroomCeilingWall.backroomOnly=true
+  wall(840,220,840,274)
+  place('locked',840,310,20,72,'Locked',{paintY:274})
+  wall(840,346,840,1840)
   wall(-1460,1840,-1180,1840)
   const atriumWall=wall(-348,1840,840,1840)
   shutter('arcade',-764,1840,832,20)
   place('button',-304,1880,32,24,'Shutter',{key:'arcade'})
-  wall(-1460,2640,840,2640)
+  wall(-1460,2640,-72,2640)
   wall(-1460,3792,840,3792)
-  wall(1900,220,1900,1300)
-  wall(1900,1300,2030,1300)
-  shutter('den',2430,1300,800,20)
-  place('button',1990,1340,32,24,'Shutter',{key:'den'})
-  wall(2830,1300,3072,1300)
-  wall(2630,220,2630,570)
-  wall(2630,570,3072,570)
-  place('locked',2800,585,72,14,'Locked')
-  for(const x of [-1090,-480,240,1140,1630,2130,2630]) place('window',x,5306,230,20)
-  for(const [x,y] of [[1450,259],[3001,3000],[3001,4710],[1971,410]]) place('fire',x,y,122,58)
+  shutter('den',1956,1300,2232,20)
+  place('button',884,1340,32,24,'Shutter',{key:'den'})
+  for(const x of [-1090,-480,240,1140,1630,2130,2630]) place('window',x,5306,230,20,'',{paintY:5283})
+  for(const [x,y] of [[1450,259],[3001,3000],[3001,4710],[2480,259]]) place('fire',x,y,122,58)
 
   const seat=(x,y,tone='wine',extra={})=>place('chair',x,y,46,38,'Sit',{tone,facing:'s',...extra})
-  const couch=(x,y,tone,facing='s')=>[-46,0,46].forEach(d=>seat(x+d,y,tone,{facing}))
+  const couch=(x,y,tone,facing='s')=>(facing==='e'||facing==='w'
+    ?[-38,0,38].forEach(d=>seat(x,y+d,tone,{facing}))
+    :[-46,0,46].forEach(d=>seat(x+d,y,tone,{facing})))
   function lounge(x,y,tone='wine',kind='table',booth) {
     const first=objects.length
     couch(x,y-84,tone,'s')
@@ -103,12 +112,14 @@ export function floor(api) {
   }
   const plant=(x,y,size=1)=>place('plant',x,y,44*size,34*size,'',{size})
   const lamp=(x,y)=>place('lamp',x,y,26,23)
-  for(const x of [-1330,-980,-336,120,554]) {
-    plant(x,2730,1.12)
-    plant(x+54,2740,.66)
-  }
-  plant(-842,2942)
-  plant(-222,2914,.85)
+  plant(-1360,2720,.92)
+  plant(-1360,2890,.86)
+  plant(-1180,2740,1.15)
+  plant(-960,2740,1.15)
+  plant(-120,2560,.92)
+  plant(-40,2710,.86)
+  plant(110,2650,1.15)
+  plant(-190,2850,1.12)
   lamp(-751,2840)
   lamp(-349,2840)
   place('desk',-550,2840,328,62,'Reception')
@@ -128,34 +139,33 @@ export function floor(api) {
     lounge(x,4980,'teal','table','booth'+(i+3))
     lamp(x+162,4396)
   }
-  for(const x of [-1230,-960,-710,-490,-278,36,276,638]) {
-    if(x===-710)continue
-    plant(x,2570,1.16)
+  for(const x of [-1230,-960,-490,-278]) {
+    plant(x,2570,1.12)
     plant(x-60,2570,.62)
-    plant(x+36,2510,.75)
     if(x!==-1230 && x!==-278) plant(x,1930,.94)
   }
   place('music',-1200,1910,176,58,'Compose')
   couch(-966,2030,'teal','s')
   couch(276,2080,'teal','s')
-  place('pool',538,1200,122,226,'Pool',{surfaceHeight:32})
-  place('chess',550,1540,82,76,'Chess',{surfaceHeight:25})
-  seat(550,1468,'metal',{activity:'chess',facing:'s'})
-  seat(550,1612,'metal',{activity:'chess',facing:'n'})
-  place('crt',730,870,134,60,'Computer')
-  seat(730,936,'metal',{activity:'crt',facing:'n'})
-  place('shelf',726,1796,206,62)
-  place('shelf',792,1697,72,136)
-  place('sink',552,1796,132,62,'Sink')
+  place('pool',538,1200,122,226,'Pool',{surfaceHeight:32,backroomOnly:true})
+  place('chess',550,1540,82,76,'Chess',{surfaceHeight:25,backroomOnly:true})
+  seat(550,1468,'metal',{activity:'chess',facing:'s',backroomOnly:true})
+  seat(550,1612,'metal',{activity:'chess',facing:'n',backroomOnly:true})
+  place('crt',730,870,134,60,'Computer',{backroomOnly:true})
+  seat(730,936,'metal',{activity:'crt',facing:'n',backroomOnly:true})
+  place('shelf',726,1796,206,62,'',{backroomOnly:true})
+  place('shelf',792,1697,72,136,'',{backroomOnly:true})
+  place('sink',552,1796,132,62,'Sink',{backroomOnly:true})
   // paintY=1841 orders the fridge after the South wall cutaway extrusion (y=1840) so the lower handle stays unoccluded.
-  place('fridge',446,1788,76,78,'Fridge',{paintY:1841})
-  seat(346,1662,'metal',{facing:'n'})
-  seat(278,1662,'metal',{facing:'n'})
+  place('fridge',446,1788,76,78,'Fridge',{paintY:1841,backroomOnly:true})
   let slot=0
   for(const [y,groups,count] of [[1450,[-1110,-445],3],[978,[-1210,-785,-360],2]]) {
     for(const cx of groups) for(const dy of [0,154]) for(let i=0;i<count;i++) {
       const list=Array.isArray(api?.catalog)?api.catalog:[]
-      const game=list.length?list[slot%list.length]:undefined
+      const rawCustom=Array.isArray(api?.arcadeLayout)?api.arcadeLayout[slot]:null
+      const customId=typeof rawCustom==='string'?rawCustom:typeof rawCustom?.id==='string'?rawCustom.id:null
+      const customGame=customId?list.find(g=>g?.id===customId):null
+      const game=customGame||(list.length?list[slot%list.length]:undefined)
       place('cabinet',cx+156*(i-(count-1)/2),y+dy,62,48,game?.title??'Cabinet',{game,slot:slot++,facing:dy?'south':'north'})
     }
   }
@@ -167,7 +177,7 @@ export function floor(api) {
   for(const [x,y] of [[2050,830],[2860,802]]) lounge(x,y,'plum')
   for(const y of [550,910,2480,3780,4250,5090]) {
     couch(y<1300?1120:2850,y,'teal',y<1300?'e':'w')
-    plant(y<1300?1240:2730,y)
+    plant(y<1300?1120:2850,y-84)
   }
   for(const x of [1210,1700,2190]) couch(x,5120,'wine','n')
   for(const x of [2130,2320,2510]) seat(x,370,'plum',{facing:'s'})
@@ -180,6 +190,10 @@ export function floor(api) {
       const gateLabel=side==='w'?'West gate':side==='s'?'South gate':side==='e'?'East gate':'Gate'
       const o=place(side?'gate':'rail',(x1+x2)/2,(y1+y2)/2,Math.abs(x1-x2)||10,Math.abs(y1-y2)||10,side?gateLabel:'',{key,gateKey})
       dynamic(o,()=>api.read(gateKey,true)&&(!side||api.read(key,true)))
+      Object.defineProperty(o,'paintY',{
+        enumerable:true,
+        get:()=>!o.solid?-1e9:(o.h>o.w?o.y-o.h/2:o.y-26)
+      })
     }
     for(const edge of [l,r]) {
       place('net',edge+(edge===l?-22:22),y,43,136,'',{solid:false})
@@ -197,24 +211,21 @@ export function floor(api) {
     place('button',l-48,b+44,32,24,'Pitch rails',{key:gateKey})
   })
 
-  // Extend the public tile grid behind the partition. This layer never
-  // exposes private fixtures, and repaints the raised face of the south wall.
-  const arcadeCover={...plans[0],right:plans[1].right}
-  function coverInterior(c,x,y,w,h,alpha){
+  // Paint seamless exterior void across the entire Backroom wing and northern
+  // pocket when viewed from the hotel. Callers in the live render loop pass
+  // { repaintAtrium: false, stopAtAtriumRim: true } so atriumWall never
+  // overpaints actors standing south of y=1840.
+  function coverInterior(c,x,y,w,h,alpha,opts={}){
     c.save()
     c.globalAlpha=alpha
-    c.beginPath();c.rect(-62,230,892,1600);c.clip()
-    draw(c,x,y,w,h,true)
-    for(const u of [28,260,566,766]){
-      if(u<x-w/2-80||u>x+w/2+80||y+h/2<1600||y-h/2>1760)continue
-      paint(c,{kind:'plant',size:1,x:u,y:1740,w:44,h:34})
-      paint(c,{kind:'plant',size:.65,x:u+42,y:1748,w:28,h:22})
-    }
-    paint(c,atriumWall)
+    c.fillStyle='#130e22'
+    c.fillRect(-62,154,892,opts?.stopAtAtriumRim?1620:1676)
     c.restore()
+    if(opts?.repaintAtrium!==false) paint(c,atriumWall)
   }
 
-  function draw(c,x,y,w,h,cover=false) {
+  function draw(c,x,y,w,h,opts={}) {
+    const hideBackroom=Boolean(opts?.hideBackroom)
     const l=x-w/2,t=y-h/2,r=x+w/2,b=y+h/2
     const box=(u,v,a,d,col)=>{c.fillStyle=col;c.fillRect(u,v,a,d)}
     const visible=(u,v,a,d)=>u-a/2<r&&u+a/2>l&&v-d/2<b&&v+d/2>t
@@ -225,7 +236,8 @@ export function floor(api) {
       Den:['#191831','#262042',64,52]
     }
     c.save()
-    for(const area of cover?[arcadeCover]:plans) {
+    for(const area of plans) {
+      if(hideBackroom&&area.name==='Backroom')continue
       const {left,top,right,bottom,name}=area
       if(left>=r||top>=b||right<=l||bottom<=t)continue
       const [a,z,dx,dy]=tile[name],boards=dy<=32
@@ -251,14 +263,13 @@ export function floor(api) {
       }
       if(name==='Arcade'||name==='Atrium'||name==='Bar'||name==='Reception') {
         const hue=({Arcade:p.violet,Atrium:p.mint,Bar:p.honey,Reception:p.gold})[name]
-        box(left,top+18,right-left,4,hue)
-        box(left,top+26,right-left,10,'#120f234c')
+        const accentW=name==='Reception'?-72-left:right-left
+        box(left,top+18,accentW,4,hue)
+        box(left,top+26,accentW,10,'#120f234c')
       }
       c.restore()
     }
-    if(cover){c.restore();return}
-    box(82,230,748,540,p.ink)
-    box(2640,230,422,330,p.ink)
+    if(!hideBackroom)box(82,230,748,540,p.ink)
     // Inlaid carpets. Keep transit paths free of signage.
     function rug(cx,cy,a,d,tone) {
       if(!visible(cx,cy,a,d))return
@@ -300,7 +311,7 @@ export function floor(api) {
   }
 
   let lastTable,table
-  function paint(c,o) {
+  function paint(c,o,opts={}) {
     const {x,y,kind}=o,w=o.topW??o.w,h=o.topH??o.h
     const a=-w/2,b=-h/2
     if(kind==='cabinet'&&o.game) return api.cabinet(c,o)
@@ -332,12 +343,13 @@ export function floor(api) {
         rect(i,b+h-e+5,3,e-9,'#ffe19647')
       }
     }
-    if(kind!=='wall'&&kind!=='shutter'&&kind!=='net'&&o.solid)rect(a+5,b+5,w,h,'#09081963')
+    const chairLayer=kind==='chair'?(opts?.layer||''):''
+    if(chairLayer!=='backrest'&&kind!=='wall'&&kind!=='shutter'&&kind!=='net'&&o.solid)rect(a+5,b+5,w,h,'#09081963')
     switch(kind) {
       case 'wall': {
-        if(w<h)block(a,b,w,h,23,p.stone,p.dark,p.metal)
+        if(o.vertical??(w<h))block(a,b,w,h,23,p.stone,p.dark,p.metal)
         else {
-          const ml=x-w/2<=-1460?10:0,mr=x+w/2>=3072?10:0
+          const ml=x-w/2<=-1460||x-w/2===840?10:0,mr=x+w/2>=3072||x+w/2===-72?10:0
           const mw=Math.max(0,w-ml-mr)
           block(a,b,w,h,54,p.stone,p.dark,p.metal)
           if(mw>0){
@@ -350,18 +362,11 @@ export function floor(api) {
       }
       case 'rail': case 'gate': case 'shutter': {
         const e=kind==='shutter'?75:26, hue=kind==='gate'?p.gold:kind==='shutter'?p.rose:p.neon
-        if(o.key==='breakroom'){
-          // Visible from either approach, including a narrow camera that
-          // stops at the wall centre. The chevrons point into the doorway.
-          for(const side of [-1,1]){
-            for(let j=0;j<2;j++)for(let i=0;i<6;i++){
-              const u=side*(24+18*j+i*2)
-              rect(u,-2-i*2,4,4,o.solid?p.gold:p.mint)
-              rect(u,-2+i*2,4,4,o.solid?p.gold:p.mint)
-            }
-          }
-        }
         if(!o.solid){
+          if(kind==='shutter'&&o.key==='den'){
+            rect(a,b+8,w,4,'#100d2438')
+            break
+          }
           if(kind==='shutter'&&h>w){
             rect(a-2,b,w+4,h,'#100d2455')
             rect(a-2,b,w+4,4,p.metal)
@@ -393,18 +398,28 @@ export function floor(api) {
         oval(0,-32,9,6,p.mint)
         break
       case 'locked':
-        block(a,b,w,h,80,p.wood,p.wood,p.honey)
-        rect(-24,-62,48,38,p.dark);rect(18,-15,9,5,p.gold)
+        if(h>w){
+          block(a,b,w,h,23,p.wood,p.wood,p.honey)
+          rect(a+3,b-15,w-6,h-8,p.dark)
+          rect(a+w-6,2,5,9,p.gold)
+        }else{
+          block(a,b,w,h,80,p.wood,p.wood,p.honey)
+          rect(-24,-62,48,38,p.dark);rect(18,-15,9,5,p.gold)
+        }
         break
       case 'chair': {
         const color=p[boothTone(api,o,0,o.tone)]
         const rim=p[o.tone==='metal'?'ivory':o.tone==='teal'?'mint':'rose']
         const facing=o.facing||'s'
         if(facing==='n'){
-          block(a+2,b+2,w-4,h-4,14,color,p.dark,color)
-          block(a,b+h-7,w,11,33,color,color,rim)
-          rect(a+5,b+h-11,w-10,4,'#0002')
-          rect(a+5,b+h-30,w-10,12,'#ffedcf27')
+          if(chairLayer!=='backrest'){
+            block(a+2,b+2,w-4,h-4,14,color,p.dark,color)
+          }
+          if(chairLayer!=='base'){
+            block(a,b+h-7,w,11,33,color,color,rim)
+            rect(a+5,b+h-11,w-10,4,'#0002')
+            rect(a+5,b+h-30,w-10,12,'#ffedcf27')
+          }
         }else if(facing==='e'){
           block(a+2,b+2,w-4,h-4,14,color,p.dark,color)
           block(a-2,b,11,h,33,color,color,rim)
@@ -524,7 +539,7 @@ export function floor(api) {
         break
       case 'fridge': {
         block(a,b,w,h,94,p.ivory,p.metal,p.ivory)
-        // Wall outlet & plugged-in cord on the South wall immediately west of the fridge (world x=366..408, y=1748..1772; clear of open door world x=386..408, y=1722..1834, chair x=323..369 y=1643..1681, and South wall rim y=1774).
+        // Wall outlet & plugged-in cord on the South wall immediately west of the fridge (world x=366..408, y=1748..1772; clear of open door world x=386..408, y=1722..1834 and South wall rim y=1774).
         rect(-80,-40,16,22,p.ivory);rect(-76,-35,3,5,p.ink);rect(-69,-35,3,5,p.ink)
         rect(-76,-28,8,8,p.dark);rect(-73,-20,3,4,p.ink);rect(-73,-19,35,3,p.ink)
         if(api.read('fridge',{}).open) {

@@ -1,0 +1,13 @@
+{
+  "schema": "id.license-notice/v1",
+  "systemId": "uxn",
+  "component": "clean-room-uxn-varvara-adapter-and-fixtures",
+  "spdx": "MIT",
+  "upstreamUrl": "https://wiki.xxiivv.com/site/uxn.html",
+  "revision": "original",
+  "attribution": "Copyright developing.today LLC & contributors to the project.",
+  "evidence": "Clean-room Uxn CPU and bounded default-deny Varvara host runtime (pkgs/id-explorer/platforms/adapters/uxn.mjs) plus original assembled fixtures (pkgs/id-explorer/platforms/fixtures/uxn/) written from the public Uxn and Varvara specifications with zero vendored third-party code or ROMs.",
+  "commercialUse": true,
+  "copyleftFamily": "none",
+  "licenseFile": "NOTICE"
+}

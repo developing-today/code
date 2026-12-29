@@ -73,7 +73,7 @@ resource "cloudflare_ruleset" "today_redirects" {
 
   rules = [{
     description = "everything except pki.developing.today -> developing-today.com, path preserved, 307"
-    expression  = "http.host ne \"pki.developing.today\""
+    expression  = "not (http.host in {\"pki.developing.today\" \"agent-inbox.developing.today\" \"atlas-search.developing.today\" \"bedside-and-away-backend.developing.today\" \"cold-store-rehydrator.developing.today\" \"d1-gateway.developing.today\" \"decision-events.developing.today\" \"developing-today-backup.developing.today\" \"drive-door.developing.today\" \"fleet-conductor-hosted.developing.today\" \"fleet-hosted.developing.today\" \"github-ci.developing.today\" \"id-explorer.developing.today\" \"id-hosted-worker.developing.today\" \"id-launchpad.developing.today\" \"lab-ops-hub.developing.today\" \"muse-agent-handoff.developing.today\" \"nix-cache.developing.today\" \"pkarr.developing.today\" \"pm-dispatch-hosted.developing.today\" \"pm-notify.developing.today\" \"pm-service.developing.today\" \"voice-line.developing.today\" \"webhook-gateway.developing.today\"})"
     enabled     = true
     action      = "redirect"
     action_parameters = {

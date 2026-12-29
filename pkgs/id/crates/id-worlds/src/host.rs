@@ -59,7 +59,7 @@ pub use live::{
     HOST_KEY_NAME, HostCeilings, WorldEgress, WorldInspection, WorldRunLimits, import_into_root,
     inspect_world, open_in_root, settings_body, snapshot_live_world, snapshot_settings_body,
 };
-use live::{open_in_root_with_jurisdiction, restore_export_dir};
+pub(crate) use live::{open_in_root_with_jurisdiction, restore_export_dir};
 pub use migrate::MigrationOut;
 
 /// Version of the [`HostFile`] schema written by this module.
@@ -760,6 +760,7 @@ impl HostFile {
             if !entry.path().join("journal.jsonl").is_file() {
                 continue;
             }
+            crate::host_replica::check_no_replica_collision_for_dir(root, &name)?;
             file.worlds.insert(
                 name,
                 WorldRecord {
@@ -849,6 +850,7 @@ impl HostFile {
                 dir.display()
             );
         }
+        crate::host_replica::check_no_replica_collision_for_dir(root, name)?;
         self.worlds.insert(
             name.to_owned(),
             WorldRecord {
@@ -864,6 +866,13 @@ impl HostFile {
         Ok(())
     }
 
+    /// Archive an asleep world in this host file without a running
+    /// supervisor (used by offline migration commit, #20627).
+    pub(crate) fn archive_offline(&mut self, name: &str, actor: &str) -> Result<()> {
+        check_operator_actor(actor)?;
+        self.transition(name, LifecycleState::Archived, actor, now_secs())
+    }
+
     fn record_mut(&mut self, name: &str) -> Result<&mut WorldRecord> {
         let root = self.data_root.display().to_string();
         self.worlds
@@ -873,7 +882,7 @@ impl HostFile {
 }
 
 /// Validate a world name before it becomes a directory name.
-fn validate_name(name: &str) -> Result<()> {
+pub(crate) fn validate_name(name: &str) -> Result<()> {
     if name.is_empty() || name.len() > 128 {
         bail!("world name must be 1..=128 bytes");
     }
@@ -885,6 +894,12 @@ fn validate_name(name: &str) -> Result<()> {
     }
     if name == SNAPSHOT_DIR_NAME {
         bail!("world name {name:?} is reserved for snapshot sets");
+    }
+    if name == crate::host_migration::MIGRATION_DIR_NAME {
+        bail!("world name {name:?} is reserved for migration state");
+    }
+    if name == crate::host_replica::REPLICA_DIR_NAME {
+        bail!("world name {name:?} is reserved for hosted replicas");
     }
     Ok(())
 }
@@ -995,6 +1010,18 @@ pub fn census_of(root: &Path, file: &HostFile) -> Census {
     let mut census = Census::default();
     let snapshot_root = file.snapshot_root(root);
     for (name, record) in &file.worlds {
+        // A recorded name that is not a plain directory name must
+        // never reach a path join (#25201): census it as missing
+        // with zero bytes instead of reading outside `root`.
+        if validate_name(name).is_err() {
+            census.add(WorldCensus {
+                name: name.clone(),
+                state: record.state,
+                missing: true,
+                ..WorldCensus::default()
+            });
+            continue;
+        }
         let dir = root.join(name);
         let snapshots = usage(&snapshot_root, name);
         let mut row = WorldCensus {
@@ -1088,8 +1115,11 @@ pub fn archive_proposals(
 
 /// The bytes `root/name` holds on disk, counted as the census counts
 /// them (journal, modules and every other file), or `None` when the
-/// directory cannot be read.
+/// directory cannot be read. A `name` that is not a plain directory
+/// name (absolute, or carrying `..`/separators) is refused before
+/// the join (#25201), so it can never read outside `root`.
 pub fn world_disk_bytes(root: &Path, name: &str) -> Option<u64> {
+    validate_name(name).ok()?;
     let inv = inventory(&root.join(name), WalkLimits::default()).ok()?;
     Some(
         inv.journal
@@ -1506,6 +1536,7 @@ impl HostLifecycle {
             bail!("no world {name:?} in this data root");
         }
         validate_name(name)?;
+        crate::host_replica::check_no_replica_collision(&self.root, name, Some(name))?;
         let mut next = file.clone();
         let mut record = WorldRecord {
             state: LifecycleState::Live,
@@ -1685,6 +1716,17 @@ impl HostLifecycle {
         Ok(manifest)
     }
 
+    /// Remove a freshly adopted world record when a migration's target
+    /// start fails before commit (#20627).
+    pub(crate) fn remove_uncommitted_adopt(&self, name: &str) -> Result<()> {
+        let mut file = self.lock();
+        let mut next = file.clone();
+        next.worlds.remove(name);
+        self.save(&next)?;
+        *file = next;
+        Ok(())
+    }
+
     /// The hub closed `name` (idle, or to make room): record it asleep by
     /// [`IDLE_CLOSE`]. A world not recorded live is left as it is, and so
     /// is a pinned one: a pin keeps a world live across closes and
@@ -1845,8 +1887,12 @@ impl Supervisor {
         let mut failures = Vec::new();
         let mut recovered = supervisor.file.clone();
         for name in &live_names {
-            let torn_tail = journal_facts(&supervisor.root.join(name).join(JOURNAL_FILE))
-                .is_ok_and(|facts| facts.torn_tail);
+            // Recorded names reach this join straight from the host
+            // file; a non-plain name must not read outside the root
+            // (#25201). `replay_live` refuses it on its own path.
+            let torn_tail = validate_name(name).is_ok()
+                && journal_facts(&supervisor.root.join(name).join(JOURNAL_FILE))
+                    .is_ok_and(|facts| facts.torn_tail);
             let outcome = supervisor.replay_live(name).await;
             let record = match &outcome {
                 Ok(report) => RecoveryRecord::replayed(now_secs(), torn_tail, report),
@@ -1897,6 +1943,11 @@ impl Supervisor {
         self.live.get(name).map(|held| &held.report)
     }
 
+    /// The running service for a held-live world, if held.
+    pub fn live_service(&self, name: &str) -> Option<&WorldService> {
+        self.live.get(name).map(|held| &held.service)
+    }
+
     /// Adopt a journal-bearing directory as an asleep world.
     ///
     /// # Errors
@@ -1911,9 +1962,24 @@ impl Supervisor {
         Ok(())
     }
 
+    /// Remove a freshly adopted world record when a migration's target
+    /// start fails before commit (#20627).
+    pub(crate) fn remove_uncommitted_adopt(&mut self, name: &str) -> Result<()> {
+        let mut next = self.file.clone();
+        next.worlds.remove(name);
+        next.save(&self.root)?;
+        self.file = next;
+        Ok(())
+    }
+
     /// Use `key` to sign world exports ([`Supervisor::export`]).
     pub fn set_signing_key(&mut self, key: SigningKey) {
         self.signing_key = Some(key);
+    }
+
+    /// The host's export signing key, if configured.
+    pub const fn signing_key(&self) -> Option<&SigningKey> {
+        self.signing_key.as_ref()
     }
 
     /// Export a live world to the new file `path`: its journal, directory
@@ -3013,6 +3079,20 @@ mod tests {
     }
 
     #[test]
+    fn disk_bytes_refuses_names_that_escape_the_root() {
+        // Oracle (#25201): an absolute or `..` name must never reach
+        // the path join, so it reads as unreadable; a benign plain
+        // name still counts.
+        let root = data_root_with(&["w"]);
+        std::fs::write(root.path().join("w").join("blob.bin"), [7u8; 10]).unwrap();
+        assert!(world_disk_bytes(root.path(), "w").is_some());
+        assert_eq!(world_disk_bytes(root.path(), ".."), None);
+        assert_eq!(world_disk_bytes(root.path(), "../w"), None);
+        assert_eq!(world_disk_bytes(root.path(), "/etc"), None);
+        assert_eq!(world_disk_bytes(root.path(), "w/../w"), None);
+    }
+
+    #[test]
     fn a_world_over_its_disk_limit_does_not_wake() {
         // Oracle (#13748): over its disk limit a world wakes neither for a
         // client nor for an operator start; a live world that grows past
@@ -3180,6 +3260,12 @@ mod tests {
         assert!(broken.journal_error.unwrap().contains("empty"));
 
         assert!(inspect_world(root.path(), &file, "nobody").is_err());
+        // #25201: a recorded non-plain name is refused before the
+        // root join, even when the host file carries it.
+        file.worlds
+            .insert("../outside".to_owned(), WorldRecord::default());
+        assert!(inspect_world(root.path(), &file, "../outside").is_err());
+        assert!(inspect_world(root.path(), &file, "/etc").is_err());
         assert!(!HostFile::path_for(root.path()).exists());
     }
 
@@ -4218,5 +4304,159 @@ mod tests {
             4
         );
         assert!(!operations.handoffs_enabled());
+    }
+
+    #[test]
+    fn migrations_directory_name_is_reserved_across_validate_adopt_and_rebuild() {
+        assert!(
+            validate_name(".migrations").is_err(),
+            "validate_name must reserve .migrations"
+        );
+        let root = TempDir::new().unwrap();
+        let mig_dir = root.path().join(".migrations");
+        std::fs::create_dir_all(&mig_dir).unwrap();
+        // Place a journal.jsonl inside .migrations to prove HostFile::rebuild
+        // skips it via validate_name rather than only because journal.jsonl is missing.
+        std::fs::write(mig_dir.join("journal.jsonl"), b"{}\n").unwrap();
+
+        let mut file = HostFile::empty(root.path());
+        let adopt_err = file.adopt(root.path(), ".migrations", "ops").unwrap_err();
+        assert!(
+            format!("{adopt_err:#}").contains("reserved"),
+            "unexpected adopt error: {adopt_err:#}"
+        );
+
+        let rebuilt = HostFile::rebuild(root.path()).unwrap();
+        assert!(
+            !rebuilt.worlds.contains_key(".migrations"),
+            "HostFile::rebuild must ignore .migrations even with journal.jsonl present"
+        );
+    }
+
+    #[test]
+    fn replicas_directory_name_is_reserved_across_validate_adopt_and_rebuild() {
+        assert!(
+            validate_name(".replicas").is_err(),
+            "validate_name must reserve .replicas"
+        );
+        let root = TempDir::new().unwrap();
+        let rep_dir = root.path().join(".replicas");
+        std::fs::create_dir_all(&rep_dir).unwrap();
+        std::fs::write(rep_dir.join("journal.jsonl"), b"{}\n").unwrap();
+
+        let mut file = HostFile::empty(root.path());
+        let adopt_err = file.adopt(root.path(), ".replicas", "ops").unwrap_err();
+        assert!(
+            format!("{adopt_err:#}").contains("reserved"),
+            "unexpected adopt error: {adopt_err:#}"
+        );
+
+        let rebuilt = HostFile::rebuild(root.path()).unwrap();
+        assert!(
+            !rebuilt.worlds.contains_key(".replicas"),
+            "HostFile::rebuild must ignore .replicas even with journal.jsonl present"
+        );
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod proptests {
+    use super::*;
+    use proptest::prelude::*;
+
+    fn valid_jurisdiction_strategy() -> impl Strategy<Value = String> {
+        "[a-z0-9][a-z0-9-]{0,20}"
+    }
+
+    fn valid_world_strategy() -> impl Strategy<Value = String> {
+        "[a-z][a-z0-9_-]{0,16}"
+    }
+
+    proptest! {
+        #[test]
+        fn prop_lifecycle_state_and_wake_mode_roundtrip_serde_and_display(
+            idx in 0usize..3,
+            wake_operator in any::<bool>(),
+            bad_wake in "[a-z]{1,16}".prop_filter(
+                "not connect or operator",
+                |s| s != "connect" && s != "operator",
+            ),
+        ) {
+            let state = LifecycleState::ALL[idx];
+            let json = serde_json::to_string(&state).unwrap();
+            let decoded: LifecycleState = serde_json::from_str(&json).unwrap();
+            prop_assert_eq!(decoded, state);
+            prop_assert_eq!(json, format!("\"{state}\""));
+
+            let wake = if wake_operator {
+                WakeMode::Operator
+            } else {
+                WakeMode::Connect
+            };
+            let parsed: WakeMode = wake.to_string().parse().unwrap();
+            prop_assert_eq!(parsed, wake);
+            let wake_json = serde_json::to_string(&wake).unwrap();
+            let wake_decoded: WakeMode = serde_json::from_str(&wake_json).unwrap();
+            prop_assert_eq!(wake_decoded, wake);
+            prop_assert!(bad_wake.parse::<WakeMode>().is_err());
+        }
+
+        #[test]
+        fn prop_host_file_bind_jurisdiction_is_idempotent_and_refuses_reassignment(
+            world in valid_world_strategy(),
+            j1 in valid_jurisdiction_strategy(),
+            j2 in valid_jurisdiction_strategy(),
+        ) {
+            prop_assume!(j1 != j2);
+            let mut host = HostFile::empty(Path::new("/tmp/id-worlds-proptest-host"));
+            host.worlds.insert(world.clone(), WorldRecord::default());
+
+            prop_assert!(host.bind_jurisdiction(&world, &j1).is_ok());
+            prop_assert_eq!(host.worlds.get(&world).and_then(WorldRecord::jurisdiction), Some(j1.as_str()));
+            // Idempotent repeat succeeds.
+            prop_assert!(host.bind_jurisdiction(&world, &j1).is_ok());
+            // Reassignment to a different jurisdiction fails without mutation.
+            prop_assert!(host.bind_jurisdiction(&world, &j2).is_err());
+            prop_assert_eq!(host.worlds.get(&world).and_then(WorldRecord::jurisdiction), Some(j1.as_str()));
+            // Empty / invalid jurisdiction labels fail.
+            prop_assert!(host.bind_jurisdiction(&world, "").is_err());
+            prop_assert!(host.bind_jurisdiction(&world, "UPPER").is_err());
+        }
+
+        #[test]
+        fn prop_host_file_bind_region_enforces_same_jurisdiction_and_no_self_shard(
+            world in valid_world_strategy(),
+            shard_same in valid_world_strategy(),
+            shard_other in valid_world_strategy(),
+            region in "[a-z0-9_-]{1,32}",
+            j1 in valid_jurisdiction_strategy(),
+            j2 in valid_jurisdiction_strategy(),
+        ) {
+            prop_assume!(world != shard_same && world != shard_other && shard_same != shard_other);
+            prop_assume!(j1 != j2);
+
+            let mut host = HostFile::empty(Path::new("/tmp/id-worlds-proptest-region"));
+            host.worlds.insert(world.clone(), WorldRecord::default());
+            host.worlds.insert(shard_same.clone(), WorldRecord::default());
+            host.worlds.insert(shard_other.clone(), WorldRecord::default());
+            host.bind_jurisdiction(&world, &j1).unwrap();
+            host.bind_jurisdiction(&shard_same, &j1).unwrap();
+            host.bind_jurisdiction(&shard_other, &j2).unwrap();
+
+            // Self-shard, empty region, oversized region, and cross-jurisdiction shard fail.
+            prop_assert!(host.bind_region(&world, &region, &world).is_err());
+            prop_assert!(host.bind_region(&world, "", &shard_same).is_err());
+            prop_assert!(host.bind_region(&world, &"r".repeat(129), &shard_same).is_err());
+            prop_assert!(host.bind_region(&world, &region, &shard_other).is_err());
+
+            // Same-jurisdiction bind succeeds and is idempotent.
+            prop_assert!(host.bind_region(&world, &region, &shard_same).is_ok());
+            prop_assert!(host.bind_region(&world, &region, &shard_same).is_ok());
+            prop_assert_eq!(
+                host.worlds.get(&world).and_then(|r| r.region_shard(&region)),
+                Some(shard_same.as_str())
+            );
+        }
     }
 }

@@ -27,6 +27,7 @@
 //! HTTP binding (`v2` proof format) is tracked on `#21543`.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 use std::sync::Mutex;
 
 use base64::Engine as _;
@@ -90,6 +91,12 @@ impl RemoteScope {
     }
 }
 
+impl fmt::Display for RemoteScope {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
 /// Whether `key_id` is safe for canonical newline-delimited framing:
 /// non-empty, at most [`MAX_KEY_ID_BYTES`], and printable non-whitespace ASCII.
 #[must_use]
@@ -110,6 +117,23 @@ pub struct PolicyKey {
     pub expires_at: Option<u64>,
 }
 
+impl PolicyKey {
+    /// Returns `true` when this key has an expiry timestamp and is expired at `now`.
+    #[must_use]
+    pub const fn is_expired_at(&self, now: u64) -> bool {
+        match self.expires_at {
+            Some(exp) => now >= exp,
+            None => false,
+        }
+    }
+
+    /// Returns `true` when this key grants `scope`.
+    #[must_use]
+    pub fn grants(&self, scope: RemoteScope) -> bool {
+        self.scopes.contains(&scope)
+    }
+}
+
 /// The operator-configured remote-access policy. Its absence (`None`) is
 /// the fail-closed default.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -120,6 +144,30 @@ pub struct RemoteAccessPolicy {
     /// Values above [`MAX_ALLOWED_PROOF_TTL_SECS`] are clamped down to it; `0`
     /// rejects every remote proof.
     pub max_proof_ttl_secs: u64,
+}
+
+impl RemoteAccessPolicy {
+    /// Effective maximum proof TTL in seconds, clamped to [`MAX_ALLOWED_PROOF_TTL_SECS`].
+    #[must_use]
+    pub const fn effective_max_ttl_secs(&self) -> u64 {
+        if self.max_proof_ttl_secs > MAX_ALLOWED_PROOF_TTL_SECS {
+            MAX_ALLOWED_PROOF_TTL_SECS
+        } else {
+            self.max_proof_ttl_secs
+        }
+    }
+
+    /// Returns the number of configured trusted keys.
+    #[must_use]
+    pub fn key_count(&self) -> usize {
+        self.keys.len()
+    }
+
+    /// Returns `true` when a key with `key_id` is configured in this policy.
+    #[must_use]
+    pub fn has_key(&self, key_id: &str) -> bool {
+        self.keys.contains_key(key_id)
+    }
 }
 
 /// A presented remote-access proof.
@@ -336,6 +384,28 @@ impl ReplayCache {
         seen.insert(key, expires_at);
         Ok(())
     }
+
+    /// Returns the configured global maximum entry capacity.
+    #[must_use]
+    pub const fn capacity(&self) -> usize {
+        self.max_entries
+    }
+
+    /// Returns the configured per-`key_id` maximum entry quota.
+    #[must_use]
+    pub const fn per_key_limit(&self) -> usize {
+        self.max_entries_per_key
+    }
+
+    /// Returns the count of currently live (non-expired at `now`) entries without mutating the cache.
+    ///
+    /// Returns `0` if the internal mutex is poisoned.
+    #[must_use]
+    pub fn live_count(&self, now: u64) -> usize {
+        self.seen.lock().map_or(0, |seen| {
+            seen.values().filter(|&&expiry| expiry > now).count()
+        })
+    }
 }
 
 /// Why a remote request was refused.
@@ -397,6 +467,14 @@ impl RemoteDeny {
     }
 }
 
+impl fmt::Display for RemoteDeny {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.code())
+    }
+}
+
+impl std::error::Error for RemoteDeny {}
+
 /// The gate's answer for one request.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GateDecision {
@@ -409,6 +487,38 @@ pub enum GateDecision {
     },
     /// Refused, with the reason.
     Denied(RemoteDeny),
+}
+
+impl GateDecision {
+    /// Returns `true` when the request is admitted (either locally or with a verified remote proof).
+    #[must_use]
+    pub const fn is_allowed(&self) -> bool {
+        !matches!(self, Self::Denied(_))
+    }
+
+    /// Returns `true` when the request was admitted as a local loopback request.
+    #[must_use]
+    pub const fn is_local(&self) -> bool {
+        matches!(self, Self::Local)
+    }
+
+    /// Returns the verified remote `key_id` when admitted via a remote proof.
+    #[must_use]
+    pub fn remote_key_id(&self) -> Option<&str> {
+        match self {
+            Self::Remote { key_id } => Some(key_id.as_str()),
+            Self::Local | Self::Denied(_) => None,
+        }
+    }
+
+    /// Returns the denial reason when this decision is [`Self::Denied`].
+    #[must_use]
+    pub const fn denied_reason(&self) -> Option<RemoteDeny> {
+        match self {
+            Self::Denied(reason) => Some(*reason),
+            Self::Local | Self::Remote { .. } => None,
+        }
+    }
 }
 
 /// Pure decision helper without replay tracking (equivalent to
@@ -1174,5 +1284,69 @@ mod tests {
             ),
             GateDecision::Denied(RemoteDeny::ProofWindowTooLong)
         );
+    }
+
+    #[test]
+    fn remote_access_ergonomics_and_display_helpers() {
+        assert_eq!(RemoteScope::Runs.to_string(), "runs");
+        assert_eq!(RemoteScope::Sessions.to_string(), "sessions");
+        assert_eq!(RemoteDeny::ReplayedProof.to_string(), "replayed_proof");
+        let err_ref: &dyn std::error::Error = &RemoteDeny::BadSignature;
+        assert_eq!(err_ref.to_string(), "bad_signature");
+
+        let local = GateDecision::Local;
+        assert!(local.is_allowed());
+        assert!(local.is_local());
+        assert_eq!(local.remote_key_id(), None);
+        assert_eq!(local.denied_reason(), None);
+
+        let remote = GateDecision::Remote {
+            key_id: "key-a".to_owned(),
+        };
+        assert!(remote.is_allowed());
+        assert!(!remote.is_local());
+        assert_eq!(remote.remote_key_id(), Some("key-a"));
+        assert_eq!(remote.denied_reason(), None);
+
+        let denied = GateDecision::Denied(RemoteDeny::UnknownKey);
+        assert!(!denied.is_allowed());
+        assert!(!denied.is_local());
+        assert_eq!(denied.remote_key_id(), None);
+        assert_eq!(denied.denied_reason(), Some(RemoteDeny::UnknownKey));
+
+        let mut scopes = BTreeSet::new();
+        scopes.insert(RemoteScope::Runs);
+        let key = PolicyKey {
+            verifying_key: [0_u8; 32],
+            scopes,
+            expires_at: Some(1_000),
+        };
+        assert!(key.grants(RemoteScope::Runs));
+        assert!(!key.grants(RemoteScope::Sessions));
+        assert!(!key.is_expired_at(999));
+        assert_eq!(key.is_expired_at(1_000), true);
+        assert!(key.is_expired_at(1_001));
+
+        let mut keys = BTreeMap::new();
+        keys.insert("key-a".to_owned(), key);
+        let policy = RemoteAccessPolicy {
+            keys,
+            max_proof_ttl_secs: MAX_ALLOWED_PROOF_TTL_SECS + 500,
+        };
+        assert_eq!(policy.effective_max_ttl_secs(), MAX_ALLOWED_PROOF_TTL_SECS);
+        assert_eq!(policy.key_count(), 1);
+        assert!(policy.has_key("key-a"));
+        assert!(!policy.has_key("missing"));
+
+        let cache = ReplayCache::with_per_key_limit(16, 4);
+        assert_eq!(cache.capacity(), 16);
+        assert_eq!(cache.per_key_limit(), 4);
+        assert_eq!(cache.live_count(100), 0);
+        assert_eq!(
+            cache.check_and_record("key-a", [1_u8; 16], 200, 100),
+            Ok(())
+        );
+        assert_eq!(cache.live_count(100), 1);
+        assert_eq!(cache.live_count(200), 0);
     }
 }

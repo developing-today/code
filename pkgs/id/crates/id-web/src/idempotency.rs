@@ -78,7 +78,7 @@ impl IdempotencyKey {
         if raw.is_empty() {
             return Err(KeyError::Empty);
         }
-        if raw.chars().count() > MAX_KEY_LENGTH {
+        if raw.len() > MAX_KEY_LENGTH && raw.chars().count() > MAX_KEY_LENGTH {
             return Err(KeyError::TooLong);
         }
         if !raw.bytes().all(|byte| (0x21..=0x7E).contains(&byte)) {
@@ -101,6 +101,14 @@ pub struct RecordedResponse {
     pub status: u16,
     /// The response body of the first execution.
     pub body: Vec<u8>,
+}
+
+impl RecordedResponse {
+    /// Length in bytes of the recorded response body.
+    #[must_use]
+    pub fn body_len(&self) -> usize {
+        self.body.len()
+    }
 }
 
 /// What [`IdempotencyStore::begin`] decided for one request.
@@ -128,8 +136,30 @@ enum EntryState {
     Completed(RecordedResponse),
 }
 
+/// Operational occupancy and outcome telemetry for [`IdempotencyStore`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct IdempotencyStats {
+    /// Total entries currently held (in-progress plus completed).
+    pub entries: usize,
+    /// Configured maximum number of retained entries.
+    pub capacity: usize,
+    /// Entries currently awaiting [`IdempotencyStore::complete`] or [`IdempotencyStore::abort`].
+    pub in_progress: usize,
+    /// Entries holding a recorded response ready for replay.
+    pub completed: usize,
+    /// Total entries evicted due to capacity pressure.
+    pub evictions: u64,
+    /// Total completed responses replayed.
+    pub replays: u64,
+    /// Total requests refused due to body fingerprint mismatch.
+    pub fingerprint_mismatches: u64,
+    /// Total in-progress entries released via [`IdempotencyStore::abort`].
+    pub aborts: u64,
+}
+
 #[derive(Clone, Debug)]
 struct Entry {
+    generation: u64,
     fingerprint: [u8; 32],
     state: EntryState,
 }
@@ -139,10 +169,19 @@ struct Entry {
 #[derive(Debug)]
 pub struct IdempotencyStore {
     capacity: usize,
-    entries: HashMap<(String, IdempotencyKey), Entry>,
+    len: usize,
+    in_progress: usize,
+    next_generation: u64,
+    evictions: u64,
+    replays: u64,
+    fingerprint_mismatches: u64,
+    aborts: u64,
+    entries: HashMap<String, HashMap<IdempotencyKey, Entry>>,
     /// Insertion order of the live entries, oldest first; the
-    /// eviction queue.
-    order: VecDeque<(String, IdempotencyKey)>,
+    /// eviction queue. Each entry carries its monotonic generation so
+    /// an aborted-then-retried key is never evicted by a stale queue
+    /// item.
+    order: VecDeque<(String, IdempotencyKey, u64)>,
 }
 
 impl IdempotencyStore {
@@ -153,6 +192,13 @@ impl IdempotencyStore {
     pub fn new(capacity: usize) -> Self {
         Self {
             capacity: capacity.max(1),
+            len: 0,
+            in_progress: 0,
+            next_generation: 1,
+            evictions: 0,
+            replays: 0,
+            fingerprint_mismatches: 0,
+            aborts: 0,
             entries: HashMap::new(),
             order: VecDeque::new(),
         }
@@ -161,13 +207,63 @@ impl IdempotencyStore {
     /// How many entries the store currently holds.
     #[must_use]
     pub fn len(&self) -> usize {
-        self.entries.len()
+        self.len
     }
 
     /// Whether the store holds no entries.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
+        self.len == 0
+    }
+
+    /// The maximum number of entries this store retains before evicting
+    /// the oldest entry.
+    #[must_use]
+    pub fn capacity(&self) -> usize {
+        self.capacity
+    }
+
+    /// Snapshot current occupancy and cumulative deduplication telemetry.
+    #[must_use]
+    pub fn stats(&self) -> IdempotencyStats {
+        IdempotencyStats {
+            entries: self.len,
+            capacity: self.capacity,
+            in_progress: self.in_progress,
+            completed: self.len.saturating_sub(self.in_progress),
+            evictions: self.evictions,
+            replays: self.replays,
+            fingerprint_mismatches: self.fingerprint_mismatches,
+            aborts: self.aborts,
+        }
+    }
+
+    /// Number of entries currently executing (`InProgress`).
+    #[must_use]
+    pub fn in_progress_count(&self) -> usize {
+        self.entries
+            .values()
+            .flat_map(|scoped| scoped.values())
+            .filter(|entry| matches!(entry.state, EntryState::InProgress))
+            .count()
+    }
+
+    /// Number of entries with a recorded completed response.
+    #[must_use]
+    pub fn completed_count(&self) -> usize {
+        self.entries
+            .values()
+            .flat_map(|scoped| scoped.values())
+            .filter(|entry| matches!(entry.state, EntryState::Completed(_)))
+            .count()
+    }
+
+    /// Whether an entry (in progress or completed) is currently stored for `(scope, key)`.
+    #[must_use]
+    pub fn contains(&self, scope: &str, key: &IdempotencyKey) -> bool {
+        self.entries
+            .get(scope)
+            .is_some_and(|scoped| scoped.contains_key(key))
     }
 
     fn fingerprint(request_body: &[u8]) -> [u8; 32] {
@@ -185,32 +281,46 @@ impl IdempotencyStore {
         request_body: &[u8],
     ) -> BeginOutcome {
         let fingerprint = Self::fingerprint(request_body);
-        let slot = (scope.to_owned(), key.clone());
-        if let Some(entry) = self.entries.get(&slot) {
+        if let Some(entry) = self.entries.get(scope).and_then(|scoped| scoped.get(key)) {
             if entry.fingerprint != fingerprint {
+                self.fingerprint_mismatches = self.fingerprint_mismatches.saturating_add(1);
                 return BeginOutcome::FingerprintMismatch;
             }
             return match &entry.state {
                 EntryState::InProgress => BeginOutcome::InProgress,
-                EntryState::Completed(recorded) => BeginOutcome::Replay(recorded.clone()),
+                EntryState::Completed(recorded) => {
+                    self.replays = self.replays.saturating_add(1);
+                    BeginOutcome::Replay(recorded.clone())
+                }
             };
         }
-        self.entries.insert(
-            slot.clone(),
-            Entry {
-                fingerprint,
-                state: EntryState::InProgress,
-            },
-        );
-        self.order.push_back(slot);
+        let generation = self.next_generation;
+        self.next_generation = self.next_generation.wrapping_add(1);
+        let entry = Entry {
+            generation,
+            fingerprint,
+            state: EntryState::InProgress,
+        };
+        if let Some(scoped) = self.entries.get_mut(scope) {
+            scoped.insert(key.clone(), entry);
+        } else {
+            let mut scoped = HashMap::new();
+            scoped.insert(key.clone(), entry);
+            self.entries.insert(scope.to_owned(), scoped);
+        }
+        self.len += 1;
+        self.in_progress += 1;
+        self.order
+            .push_back((scope.to_owned(), key.clone(), generation));
         self.evict_past_capacity();
         BeginOutcome::Started
     }
 
     /// Record the completed response for a request [`Self::begin`]
     /// started. Returns `false` when no in-progress entry exists
-    /// (it was evicted, or `complete` is called twice): the response
-    /// is then simply not recorded, and a later retry re-executes.
+    /// (it was evicted, aborted, or `complete` is called twice): the
+    /// response is then simply not recorded, and a later retry
+    /// re-executes.
     pub fn complete(
         &mut self,
         scope: &str,
@@ -218,8 +328,11 @@ impl IdempotencyStore {
         status: u16,
         response_body: Vec<u8>,
     ) -> bool {
-        let slot = (scope.to_owned(), key.clone());
-        let Some(entry) = self.entries.get_mut(&slot) else {
+        let Some(entry) = self
+            .entries
+            .get_mut(scope)
+            .and_then(|scoped| scoped.get_mut(key))
+        else {
             return false;
         };
         if matches!(entry.state, EntryState::Completed(_)) {
@@ -229,15 +342,81 @@ impl IdempotencyStore {
             status,
             body: response_body,
         });
+        self.in_progress = self.in_progress.saturating_sub(1);
         true
     }
 
+    /// Release an in-progress entry when execution fails before a
+    /// response can be recorded, allowing the client to retry cleanly
+    /// instead of remaining blocked behind [`BeginOutcome::InProgress`].
+    /// Returns `false` if the key is absent or already completed.
+    pub fn abort(&mut self, scope: &str, key: &IdempotencyKey) -> bool {
+        let remove_scope = {
+            let Some(scoped) = self.entries.get_mut(scope) else {
+                return false;
+            };
+            if !matches!(
+                scoped.get(key).map(|entry| &entry.state),
+                Some(EntryState::InProgress)
+            ) {
+                return false;
+            }
+            scoped.remove(key);
+            scoped.is_empty()
+        };
+        if remove_scope {
+            self.entries.remove(scope);
+        }
+        self.len = self.len.saturating_sub(1);
+        self.in_progress = self.in_progress.saturating_sub(1);
+        self.aborts = self.aborts.saturating_add(1);
+        self.compact_order_if_needed();
+        true
+    }
+
+    fn compact_order_if_needed(&mut self) {
+        let threshold = self.capacity.saturating_mul(2).max(16);
+        if self.order.len() <= threshold {
+            return;
+        }
+        self.order.retain(|(scope, key, generation)| {
+            self.entries
+                .get(scope)
+                .and_then(|scoped| scoped.get(key))
+                .is_some_and(|entry| entry.generation == *generation)
+        });
+    }
+
     fn evict_past_capacity(&mut self) {
-        while self.entries.len() > self.capacity {
-            let Some(oldest) = self.order.pop_front() else {
+        while self.len > self.capacity {
+            let Some((scope, key, generation)) = self.order.pop_front() else {
                 break;
             };
-            self.entries.remove(&oldest);
+            let mut remove_scope = false;
+            let evicted = if let Some(scoped) = self.entries.get_mut(&scope) {
+                if scoped
+                    .get(&key)
+                    .is_some_and(|entry| entry.generation == generation)
+                {
+                    let removed = scoped.remove(&key);
+                    remove_scope = scoped.is_empty();
+                    removed
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            if remove_scope {
+                self.entries.remove(&scope);
+            }
+            if let Some(entry) = evicted {
+                self.len = self.len.saturating_sub(1);
+                if matches!(entry.state, EntryState::InProgress) {
+                    self.in_progress = self.in_progress.saturating_sub(1);
+                }
+                self.evictions = self.evictions.saturating_add(1);
+            }
         }
     }
 }
@@ -363,5 +542,134 @@ mod tests {
             Err(KeyError::InvalidCharacter)
         );
         assert!(IdempotencyKey::parse("V1StGXR8_Z5jdHi6B-myT").is_ok());
+        assert_eq!(
+            IdempotencyKey::parse(&"é".repeat(MAX_KEY_LENGTH)),
+            Err(KeyError::InvalidCharacter)
+        );
+        assert_eq!(
+            IdempotencyKey::parse(&"é".repeat(MAX_KEY_LENGTH + 1)),
+            Err(KeyError::TooLong)
+        );
+    }
+
+    #[test]
+    fn abort_releases_in_progress_slot_and_ignores_completed_entries() {
+        let mut store = IdempotencyStore::new(2);
+        let k1 = key("retryable-1");
+        let k2 = key("other-2");
+        let k3 = key("other-3");
+
+        assert!(!store.abort("POST /v1/orders", &k1));
+        assert_eq!(
+            store.begin("POST /v1/orders", &k1, b"body"),
+            BeginOutcome::Started
+        );
+        assert!(store.abort("POST /v1/orders", &k1));
+        assert!(store.is_empty());
+
+        // Retrying after abort starts cleanly and is not evicted by the stale queue item.
+        assert_eq!(
+            store.begin("POST /v1/orders", &k1, b"body"),
+            BeginOutcome::Started
+        );
+        assert!(store.complete("POST /v1/orders", &k1, 201, b"ok".to_vec()));
+        // Completed entries cannot be aborted.
+        assert!(!store.abort("POST /v1/orders", &k1));
+
+        // Insert k2 (reaches capacity=2) — k1 must remain live despite the earlier aborted queue entry.
+        assert_eq!(
+            store.begin("POST /v1/orders", &k2, b"b2"),
+            BeginOutcome::Started
+        );
+        assert!(matches!(
+            store.begin("POST /v1/orders", &k1, b"body"),
+            BeginOutcome::Replay(_)
+        ));
+
+        // Insert k3 — now k1 (oldest live entry) is evicted and empty scopes are pruned.
+        assert_eq!(
+            store.begin("POST /v1/other", &k3, b"b3"),
+            BeginOutcome::Started
+        );
+        assert_eq!(store.len(), 2);
+        assert_eq!(store.stats().evictions, 1);
+    }
+
+    #[test]
+    fn stats_and_queue_compaction_stay_bounded_across_aborts_and_evictions() {
+        let mut store = IdempotencyStore::new(2);
+        assert_eq!(store.capacity(), 2);
+        for i in 0..40 {
+            let k = key(&format!("abort-{i}"));
+            assert_eq!(
+                store.begin("POST /v1/jobs", &k, b"p"),
+                BeginOutcome::Started
+            );
+            assert!(store.abort("POST /v1/jobs", &k));
+        }
+        assert!(store.is_empty());
+        assert!(store.order.len() <= 16);
+
+        let k = key("final");
+        assert_eq!(
+            store.begin("POST /v1/jobs", &k, b"a"),
+            BeginOutcome::Started
+        );
+        assert_eq!(
+            store.begin("POST /v1/jobs", &k, b"b"),
+            BeginOutcome::FingerprintMismatch
+        );
+        assert!(store.complete("POST /v1/jobs", &k, 200, b"done".to_vec()));
+        assert!(matches!(
+            store.begin("POST /v1/jobs", &k, b"a"),
+            BeginOutcome::Replay(_)
+        ));
+        assert_eq!(
+            store.stats(),
+            IdempotencyStats {
+                entries: 1,
+                capacity: 2,
+                in_progress: 0,
+                completed: 1,
+                evictions: 0,
+                replays: 1,
+                fingerprint_mismatches: 1,
+                aborts: 40,
+            }
+        );
+    }
+
+    #[test]
+    fn observability_helpers_track_capacity_states_and_recorded_body_len() {
+        let clamped = IdempotencyStore::new(0);
+        assert_eq!(clamped.capacity(), 1);
+        assert!(clamped.is_empty());
+
+        let mut store = IdempotencyStore::new(4);
+        assert_eq!(store.capacity(), 4);
+        let k1 = key("req-1");
+        let k2 = key("req-2");
+
+        assert_eq!(
+            store.begin("POST /v1/orders", &k1, b"a"),
+            BeginOutcome::Started
+        );
+        assert_eq!(
+            store.begin("POST /v1/orders", &k2, b"b"),
+            BeginOutcome::Started
+        );
+        assert!(store.contains("POST /v1/orders", &k1));
+        assert!(!store.contains("POST /v1/refunds", &k1));
+        assert_eq!(store.in_progress_count(), 2);
+        assert_eq!(store.completed_count(), 0);
+
+        assert!(store.complete("POST /v1/orders", &k1, 201, b"created".to_vec()));
+        assert_eq!(store.in_progress_count(), 1);
+        assert_eq!(store.completed_count(), 1);
+
+        let BeginOutcome::Replay(recorded) = store.begin("POST /v1/orders", &k1, b"a") else {
+            panic!("expected replay for completed key");
+        };
+        assert_eq!(recorded.body_len(), 7);
     }
 }

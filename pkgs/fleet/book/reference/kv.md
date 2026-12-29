@@ -30,7 +30,7 @@ placement (see `namespace` below).
   cache) and writes by compare-and-swap against the head it read, or
   against `--expect VERSION`. A moved head is a typed `conflict`
   (exit 1) whose proposed value central keeps. The central store is
-  `FLEET_KV_URL` with a bearer <redacted> in the file named by
+  `FLEET_KV_URL` with a bearer token in the file named by
   `FLEET_KV_TOKEN_FILE`; without them `--global` and `sync` exit 69
   with `central_not_configured`, before the local store is opened.
 
@@ -220,3 +220,7 @@ every deleted blob that no published row names.
 `unknown_namespace`, `backup_target_exists`, `not_a_snapshot`, …) ·
 2 usage error · 69 unavailable (`central_not_configured`,
 `identity_unavailable`, `no_blob_placement`, …).
+
+## Related: fleet schedule registry
+
+Scheduled fleet jobs that back up, reconcile, or inspect `fleet kv` namespaces across hosts and Cloudflare surfaces are indexed in the [fleet schedule registry](../../../../doc/fleet-schedule-registry.md). Keep that registry up to date in the same pass whenever scheduling or retiring automated `fleet kv` tasks.

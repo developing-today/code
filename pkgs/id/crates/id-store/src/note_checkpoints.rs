@@ -428,20 +428,6 @@ impl NoteCheckpoints {
             .ok_or(CheckpointError::UnknownNote(event_id))
     }
 
-    /// Publishes one checkpoint of `note`: a signed revision naming the
-    /// parents the caller chose. Naming a head extends it; naming an
-    /// older revision forks from it, and the fork is a head of its own —
-    /// no checkpoint ever overwrites or retires another session's head.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`CheckpointError::UnknownNote`] when the log has no
-    /// create event for `note`, [`CheckpointError::Note`] when the
-    /// revision breaks the note rules (no parents, a parent named
-    /// twice, too many parents, a content rule), and
-    /// [`CheckpointError::Fold`] when a parent is not a revision of
-    /// this note or the event ID is already in the log. On any error
-    /// the log is unchanged.
     /// Establishes a note with an access policy (see
     /// [`Self::create`], which records no policy: a note with none
     /// reads as [`NoteAccess::Public`]). The creator is recorded as the
@@ -517,7 +503,7 @@ impl NoteCheckpoints {
     /// log does not have and for a known note with no recorded policy
     /// — unlike [`Self::access`], which reports the latter as
     /// [`NoteAccess::Public`]. Callers that must tell those apart
-    /// (the #5678 resolution order in [`crate::read_authority` falls
+    /// (the #5678 resolution order in [`crate::read_authority`] falls
     /// a known note with no recorded policy through to the user
     /// default, then the server default) use this; callers that only
     /// need the effective policy use `access`.
@@ -721,6 +707,20 @@ impl NoteCheckpoints {
         self.checkpoint(note, event_id, author, content, heads)
     }
 
+    /// Publishes one checkpoint of `note`: a signed revision naming the
+    /// parents the caller chose. Naming a head extends it; naming an
+    /// older revision forks from it, and the fork is a head of its own —
+    /// no checkpoint ever overwrites or retires another session's head.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CheckpointError::UnknownNote`] when the log has no
+    /// create event for `note`, [`CheckpointError::Note`] when the
+    /// revision breaks the note rules (no parents, a parent named
+    /// twice, too many parents, a content rule), and
+    /// [`CheckpointError::Fold`] when a parent is not a revision of
+    /// this note or the event ID is already in the log. On any error
+    /// the log is unchanged.
     pub fn checkpoint(
         &mut self,
         note: Hash,
@@ -1550,5 +1550,408 @@ mod tests {
         assert_eq!(rebuilt.recorded_access(scoped), log.recorded_access(scoped));
         assert_eq!(rebuilt.recorded_access(plain), None);
         assert_eq!(rebuilt.policies().unwrap(), log.policies().unwrap());
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod proptests {
+    use super::*;
+    use proptest::prelude::*;
+
+    fn hash_from_u64(v: u64) -> Hash {
+        let mut bytes = [0u8; 32];
+        bytes[..8].copy_from_slice(&v.to_le_bytes());
+        Hash::from_bytes(bytes)
+    }
+
+    fn author_from_u8(v: u8) -> AuthorKey {
+        [v; 32]
+    }
+
+    fn doc(bytes: &[u8]) -> DocumentRef {
+        DocumentRef::for_bytes("text/markdown", bytes).unwrap()
+    }
+
+    fn arb_role() -> impl Strategy<Value = NoteRole> {
+        prop_oneof![
+            Just(NoteRole::Read),
+            Just(NoteRole::Write),
+            Just(NoteRole::Admin),
+        ]
+    }
+
+    proptest! {
+        #[test]
+        fn prop_linear_checkpoint_chain_preserves_single_head_and_note_id(
+            payloads in prop::collection::vec(prop::collection::vec(any::<u8>(), 0..64), 1..=12),
+            owner_byte in 1u8..=250u8,
+        ) {
+            let mut log = NoteCheckpoints::new();
+            let note_id = hash_from_u64(1);
+            let owner = author_from_u8(owner_byte);
+
+            let created = log.create(note_id, owner, doc(&payloads[0])).unwrap();
+            prop_assert_eq!(created.id, note_id);
+            prop_assert_eq!(created.heads, vec![note_id]);
+
+            let mut last_id = note_id;
+            for (idx, body) in payloads.iter().enumerate().skip(1) {
+                let rev_id = hash_from_u64((idx as u64) + 1);
+                let rec = log
+                    .checkpoint_on_heads(note_id, rev_id, owner, doc(body))
+                    .unwrap();
+                prop_assert_eq!(rec.id, note_id);
+                prop_assert_eq!(rec.revisions.len(), idx + 1);
+                prop_assert_eq!(rec.heads.clone(), vec![rev_id]);
+                prop_assert_eq!(rec.revision(rev_id).unwrap().parents.clone(), vec![last_id]);
+                prop_assert!(rec.revision(rev_id).unwrap().content.verify_content(body).is_ok());
+                last_id = rev_id;
+            }
+            prop_assert_eq!(log.heads(note_id).unwrap(), vec![last_id]);
+        }
+
+        #[test]
+        fn prop_concurrent_forks_require_explicit_merge_and_merge_collapses_heads(
+            fanout in 2usize..=6usize,
+            owner_byte in 1u8..=200u8,
+        ) {
+            let mut log = NoteCheckpoints::new();
+            let note_id = hash_from_u64(100);
+            let owner = author_from_u8(owner_byte);
+            log.create(note_id, owner, doc(b"root")).unwrap();
+
+            let mut expected_heads = Vec::with_capacity(fanout);
+            for i in 0..fanout {
+                let fork_id = hash_from_u64(200 + i as u64);
+                let author = author_from_u8(owner_byte.wrapping_add(i as u8));
+                let body = format!("fork-{i}");
+                log.checkpoint(note_id, fork_id, author, doc(body.as_bytes()), vec![note_id])
+                    .unwrap();
+                expected_heads.push(fork_id);
+            }
+            expected_heads.sort();
+
+            prop_assert_eq!(log.heads(note_id).unwrap(), expected_heads.clone());
+
+            let before_events = log.events().to_vec();
+            let refused = log.checkpoint_on_heads(
+                note_id,
+                hash_from_u64(900),
+                owner,
+                doc(b"implicit-join"),
+            );
+            prop_assert_eq!(
+                refused,
+                Err(CheckpointError::ExplicitMergeRequired {
+                    note: note_id,
+                    heads: expected_heads.clone(),
+                })
+            );
+            prop_assert_eq!(log.events(), before_events.as_slice());
+
+            let merge_id = hash_from_u64(901);
+            let merged = log.merge(note_id, merge_id, owner, doc(b"merged")).unwrap();
+            prop_assert_eq!(merged.heads.clone(), vec![merge_id]);
+            prop_assert_eq!(merged.revision(merge_id).unwrap().parents.clone(), expected_heads);
+
+            let second_merge = log.merge(note_id, hash_from_u64(902), owner, doc(b"again"));
+            prop_assert_eq!(
+                second_merge,
+                Err(CheckpointError::NotConcurrent {
+                    note: note_id,
+                    heads: vec![merge_id],
+                })
+            );
+        }
+
+        #[test]
+        fn prop_from_events_rebuild_is_order_independent(
+            seed in any::<u64>(),
+            fork_count in 2usize..=5usize,
+            body in prop::collection::vec(any::<u8>(), 0..32),
+        ) {
+            let mut log = NoteCheckpoints::new();
+            let owner = author_from_u8(1);
+            let writer = author_from_u8(2);
+            let note_a = hash_from_u64(10);
+            let note_b = hash_from_u64(20);
+
+            log.create_with_access(
+                note_a,
+                owner,
+                doc(&body),
+                NoteAccess::Scoped(vec![NoteGrant {
+                    principal: NotePrincipal::User(writer),
+                    role: NoteRole::Write,
+                }]),
+            )
+            .unwrap();
+            log.create(note_b, owner, doc(b"plain")).unwrap();
+
+            for i in 0..fork_count {
+                log.checkpoint(
+                    note_a,
+                    hash_from_u64(100 + i as u64),
+                    writer,
+                    doc(b"branch"),
+                    vec![note_a],
+                )
+                .unwrap();
+            }
+            log.merge(note_a, hash_from_u64(500), owner, doc(b"joined"))
+                .unwrap();
+            log.checkpoint_on_heads(note_b, hash_from_u64(501), owner, doc(b"b2"))
+                .unwrap();
+
+            let mut permuted = log.events().to_vec();
+            // Deterministic Fisher-Yates shuffle driven by proptest seed.
+            let mut state = seed.wrapping_add(1);
+            for i in (1..permuted.len()).rev() {
+                state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                let j = (state as usize) % (i + 1);
+                permuted.swap(i, j);
+            }
+
+            let rebuilt = NoteCheckpoints::from_events(permuted).unwrap();
+            prop_assert_eq!(rebuilt.notes().unwrap(), log.notes().unwrap());
+            prop_assert_eq!(rebuilt.heads(note_a).unwrap(), log.heads(note_a).unwrap());
+            prop_assert_eq!(rebuilt.heads(note_b).unwrap(), log.heads(note_b).unwrap());
+            prop_assert_eq!(rebuilt.policies().unwrap(), log.policies().unwrap());
+        }
+
+        #[test]
+        fn prop_policy_record_serde_and_seed_policies_roundtrip(
+            owner_byte in 1u8..=100u8,
+            grantee_byte in 101u8..=200u8,
+            role in arb_role(),
+        ) {
+            let mut log = NoteCheckpoints::new();
+            let owner = author_from_u8(owner_byte);
+            let grantee = author_from_u8(grantee_byte);
+            let scoped_note = hash_from_u64(1);
+            let plain_note = hash_from_u64(2);
+
+            let access = NoteAccess::Scoped(vec![NoteGrant {
+                principal: NotePrincipal::User(grantee),
+                role,
+            }]);
+            log.create_with_access(scoped_note, owner, doc(b"scoped"), access.clone())
+                .unwrap();
+            log.create(plain_note, owner, doc(b"plain")).unwrap();
+
+            let policies = log.policies().unwrap();
+            prop_assert_eq!(policies.len(), 1);
+            prop_assert_eq!(policies[0].note, scoped_note);
+            prop_assert_eq!(log.recorded_access(plain_note), None);
+            prop_assert_eq!(log.access(plain_note), Some((owner, NoteAccess::Public)));
+
+            let json = serde_json::to_string(&policies).unwrap();
+            let decoded: Vec<NotePolicyRecord> = serde_json::from_str(&json).unwrap();
+            prop_assert_eq!(decoded.clone(), policies);
+
+            let rebuilt =
+                NoteCheckpoints::from_events_with_policies(log.events().to_vec(), decoded)
+                    .unwrap();
+            prop_assert_eq!(rebuilt.policies().unwrap(), log.policies().unwrap());
+            prop_assert_eq!(rebuilt.recorded_access(plain_note), None);
+            prop_assert_eq!(rebuilt.access(scoped_note), Some((owner, access)));
+        }
+
+        #[test]
+        fn prop_seed_policies_rejects_wrong_owner_and_folded_conflict_atomically(
+            owner_byte in 1u8..=100u8,
+            other_byte in 101u8..=200u8,
+        ) {
+            let mut log = NoteCheckpoints::new();
+            let owner = author_from_u8(owner_byte);
+            let wrong_owner = author_from_u8(other_byte);
+            let note_id = hash_from_u64(42);
+            let folded_access = NoteAccess::Scoped(vec![NoteGrant {
+                principal: NotePrincipal::User(wrong_owner),
+                role: NoteRole::Read,
+            }]);
+            log.create_with_access(note_id, owner, doc(b"init"), folded_access)
+                .unwrap();
+
+            let before_policies = log.policies().unwrap();
+            let before_events = log.events().to_vec();
+
+            // Wrong owner must be rejected without mutating state.
+            let wrong_owner_res = log.seed_policies(vec![NotePolicyRecord {
+                note: note_id,
+                owner: wrong_owner,
+                access: NoteAccess::Public,
+            }]);
+            prop_assert!(matches!(wrong_owner_res, Err(CheckpointError::Note(_))));
+            prop_assert_eq!(log.policies().unwrap(), before_policies.clone());
+            prop_assert_eq!(log.events(), before_events.as_slice());
+
+            // Conflicting access against folded policy must be rejected without mutating state.
+            let conflict_res = log.seed_policies(vec![NotePolicyRecord {
+                note: note_id,
+                owner,
+                access: NoteAccess::Public,
+            }]);
+            prop_assert!(matches!(conflict_res, Err(CheckpointError::Note(_))));
+            prop_assert_eq!(log.policies().unwrap(), before_policies);
+            prop_assert_eq!(log.events(), before_events.as_slice());
+        }
+
+        #[test]
+        fn prop_access_control_owner_and_scoped_roles_enforced(
+            base in 1u8..=200u8,
+            body in prop::collection::vec(any::<u8>(), 0..32),
+        ) {
+            let owner = author_from_u8(base);
+            let reader = author_from_u8(base.wrapping_add(1));
+            let writer = author_from_u8(base.wrapping_add(2));
+            let admin = author_from_u8(base.wrapping_add(3));
+            let outsider = author_from_u8(base.wrapping_add(4));
+            let groups = GroupRoles::none();
+
+            let mut log = NoteCheckpoints::new();
+            let note_id = hash_from_u64(7);
+            log.create_with_access(
+                note_id,
+                owner,
+                doc(&body),
+                NoteAccess::Scoped(vec![
+                    NoteGrant { principal: NotePrincipal::User(reader), role: NoteRole::Read },
+                    NoteGrant { principal: NotePrincipal::User(writer), role: NoteRole::Write },
+                    NoteGrant { principal: NotePrincipal::User(admin), role: NoteRole::Admin },
+                ]),
+            )
+            .unwrap();
+
+            prop_assert_eq!(log.effective_role(note_id, owner, &groups), Some(NoteRole::Admin));
+            prop_assert!(log.may_read(note_id, reader, &groups));
+            prop_assert!(!log.may_append(note_id, reader, &groups));
+            prop_assert!(log.may_append(note_id, writer, &groups));
+            prop_assert!(!log.may_read(note_id, outsider, &groups));
+            prop_assert!(!log.may_append(note_id, outsider, &groups));
+
+            let before = log.events().to_vec();
+            for denied in [reader, outsider] {
+                prop_assert_eq!(
+                    log.checkpoint_checked(note_id, hash_from_u64(50), denied, doc(b"no"), vec![note_id], &groups),
+                    Err(CheckpointError::NotAuthorized { note: note_id, author: denied })
+                );
+                prop_assert_eq!(
+                    log.checkpoint_on_heads_checked(note_id, hash_from_u64(51), denied, doc(b"no"), &groups),
+                    Err(CheckpointError::NotAuthorized { note: note_id, author: denied })
+                );
+            }
+            for non_admin in [reader, writer, outsider] {
+                prop_assert_eq!(
+                    log.set_access(note_id, non_admin, NoteAccess::Public, &groups),
+                    Err(CheckpointError::NotAuthorized { note: note_id, author: non_admin })
+                );
+            }
+            prop_assert_eq!(log.events(), before.as_slice());
+
+            // Writer can checkpoint; admin can update policy.
+            log.checkpoint_on_heads_checked(note_id, hash_from_u64(60), writer, doc(b"ok"), &groups)
+                .unwrap();
+            log.set_access(note_id, admin, NoteAccess::Public, &groups)
+                .unwrap();
+            prop_assert_eq!(log.access(note_id), Some((owner, NoteAccess::Public)));
+        }
+
+        #[test]
+        fn prop_group_role_resolution_gates_checked_appends(
+            group_seed in 1u64..=1000u64,
+            member_role in prop::option::of(arb_role()),
+        ) {
+            let owner = author_from_u8(1);
+            let member = author_from_u8(2);
+            let group_id = hash_from_u64(group_seed);
+            let note_id = hash_from_u64(2000 + group_seed);
+
+            let mut log = NoteCheckpoints::new();
+            log.create_with_access(
+                note_id,
+                owner,
+                doc(b"group-note"),
+                NoteAccess::Scoped(vec![NoteGrant {
+                    principal: NotePrincipal::Group(group_id),
+                    role: NoteRole::Write,
+                }]),
+            )
+            .unwrap();
+
+            let groups = GroupRoles::new(move |g, m| {
+                if g == group_id && m == member {
+                    member_role
+                } else {
+                    None
+                }
+            });
+
+            let can_read = member_role.is_some();
+            let can_write = member_role.is_some_and(|r| r >= NoteRole::Write);
+            prop_assert_eq!(log.may_read(note_id, member, &groups), can_read);
+            prop_assert_eq!(log.may_append(note_id, member, &groups), can_write);
+
+            let res = log.checkpoint_on_heads_checked(
+                note_id,
+                hash_from_u64(3000 + group_seed),
+                member,
+                doc(b"group-edit"),
+                &groups,
+            );
+            if can_write {
+                prop_assert!(res.is_ok());
+            } else {
+                prop_assert_eq!(
+                    res,
+                    Err(CheckpointError::NotAuthorized { note: note_id, author: member })
+                );
+            }
+        }
+
+        #[test]
+        fn prop_unknown_note_operations_fail_cleanly_without_mutation(
+            missing_seed in 10u64..=10_000u64,
+            caller_byte in 1u8..=250u8,
+        ) {
+            let mut log = NoteCheckpoints::new();
+            let missing = hash_from_u64(missing_seed);
+            let caller = author_from_u8(caller_byte);
+            let groups = GroupRoles::none();
+
+            prop_assert_eq!(log.access(missing), None);
+            prop_assert_eq!(log.recorded_access(missing), None);
+            prop_assert_eq!(log.heads(missing).unwrap(), Vec::<Hash>::new());
+            prop_assert_eq!(
+                log.checkpoint(missing, hash_from_u64(1), caller, doc(b"x"), vec![missing]),
+                Err(CheckpointError::UnknownNote(missing))
+            );
+            prop_assert_eq!(
+                log.checkpoint_checked(missing, hash_from_u64(1), caller, doc(b"x"), vec![missing], &groups),
+                Err(CheckpointError::UnknownNote(missing))
+            );
+            prop_assert_eq!(
+                log.checkpoint_on_heads(missing, hash_from_u64(1), caller, doc(b"x")),
+                Err(CheckpointError::UnknownNote(missing))
+            );
+            prop_assert_eq!(
+                log.checkpoint_on_heads_checked(missing, hash_from_u64(1), caller, doc(b"x"), &groups),
+                Err(CheckpointError::UnknownNote(missing))
+            );
+            prop_assert_eq!(
+                log.set_access(missing, caller, NoteAccess::Public, &groups),
+                Err(CheckpointError::UnknownNote(missing))
+            );
+            prop_assert_eq!(
+                log.seed_policies(vec![NotePolicyRecord {
+                    note: missing,
+                    owner: caller,
+                    access: NoteAccess::Public,
+                }]),
+                Err(CheckpointError::UnknownNote(missing))
+            );
+            prop_assert!(log.events().is_empty());
+        }
     }
 }

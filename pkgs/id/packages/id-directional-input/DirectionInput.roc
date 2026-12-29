@@ -36,6 +36,19 @@ DirectionInput := {}.{
     }
 
     ## True when a direction is currently held by any input source.
+    ## Release every input source at once, for example on focus loss or pause.
+    cancel_all : State -> State
+    cancel_all = |_| { keyboard: clear, pad: clear, touch: clear }
+
+    ## Read the held flags for one specific input source.
+    source_held : State, Source -> Held
+    source_held = |state, source| match source {
+        Source.Keyboard => state.keyboard
+        Source.Pad => state.pad
+        Source.Touch => state.touch
+    }
+
+    ## True when a direction is currently held by any input source.
     is_held : State, Direction -> Bool
     is_held = |state, direction| match direction {
         Direction.North => state.keyboard.north or state.pad.north or state.touch.north

@@ -19,7 +19,22 @@ import { EditorState } from "prosemirror-state";
 import { EditorView } from "prosemirror-view";
 import { afterEach, describe, expect, it } from "vitest";
 import { richSchema } from "./editor";
-import { ImageNodeView } from "./image-node-view";
+import { altTextFromFileName, ImageNodeView } from "./image-node-view";
+
+describe("altTextFromFileName (#26259)", () => {
+  it("humanizes file names into meaningful alt text", () => {
+    expect(altTextFromFileName("sunset-over-lake.png")).toBe("sunset over lake");
+    expect(altTextFromFileName("IMG_2041.JPG")).toBe("IMG 2041");
+    expect(altTextFromFileName("myCatOnPorch.webp")).toBe("my Cat On Porch");
+    expect(altTextFromFileName("photos/2026/family_dinner.jpg")).toBe("family dinner");
+    expect(altTextFromFileName("cat.png")).toBe("cat");
+  });
+
+  it("returns empty only when the name carries no words", () => {
+    expect(altTextFromFileName(".png")).toBe("");
+    expect(altTextFromFileName("")).toBe("");
+  });
+});
 
 const START_W = 200;
 const START_H = 100;
@@ -292,6 +307,49 @@ describe("committed attrs on mouse-up", () => {
     const committed = view.state.doc.firstChild?.firstChild;
     expect(committed?.attrs.width).toBe(240);
     expect(committed?.attrs.height).toBe(120);
+  });
+
+  it("zero-delta click on a resize handle does not commit width/height attrs", () => {
+    const { view } = createViewWithImage();
+    views.push(view);
+    const unsized = richSchema.nodes.image.create({
+      src: "/blob/fakehash?filename=test.png",
+      alt: "original alt",
+    });
+    const { nv, img } = createNodeView(view, unsized);
+    nodeViews.push(nv);
+    img.style.width = "110px";
+    img.style.height = "20px";
+
+    const initialDoc = view.state.doc;
+    const handle = nv.dom.querySelector<HTMLElement>(".pm-image-resize-nw");
+    expect(handle).not.toBeNull();
+    mouse(handle as Element, "mousedown", 100);
+    mouse(document, "mouseup", 100);
+
+    expect(view.state.doc).toBe(initialDoc);
+  });
+
+  it("zero-delta mousemove on a resize handle does not commit width/height attrs", () => {
+    const { view } = createViewWithImage();
+    views.push(view);
+    const unsized = richSchema.nodes.image.create({
+      src: "/blob/fakehash?filename=test.png",
+      alt: "original alt",
+    });
+    const { nv, img } = createNodeView(view, unsized);
+    nodeViews.push(nv);
+    img.style.width = "110px";
+    img.style.height = "20px";
+
+    const initialDoc = view.state.doc;
+    const handle = nv.dom.querySelector<HTMLElement>(".pm-image-resize-se");
+    expect(handle).not.toBeNull();
+    mouse(handle as Element, "mousedown", 100);
+    mouse(document, "mousemove", 100);
+    mouse(document, "mouseup", 100);
+
+    expect(view.state.doc).toBe(initialDoc);
   });
 });
 

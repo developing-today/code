@@ -28,11 +28,10 @@
 //!      or host validation/plan/diff returned a fail-closed refusal
 //! - 4: invalid registry/records, unreadable input file or git snapshot, or registry coverage gap
 
-#[allow(dead_code)]
-#[path = "deploy_host.rs"]
-mod deploy_host;
-
-use deploy_host::{
+// deploy_host lives in the lib target (pub mod deploy_host in
+// lib.rs); including it here via #[path] broke its `mod json;`
+// submodule resolution in the bin crate (E0583, #30255).
+use fleet::deploy_host::{
     GenerationLedger, HostManifest, RefusalReason, check_release_claim, diff_manifests,
     is_valid_unit_name, plan_host_deploy, plan_host_rollback,
 };

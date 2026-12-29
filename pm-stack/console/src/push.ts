@@ -117,8 +117,24 @@ async function hkdf(
   return new Uint8Array(await crypto.subtle.deriveBits({ name: "HKDF", hash: "SHA-256", salt, info }, key, length * 8));
 }
 
-/** Encrypt one message for one subscription (RFC 8291). */
+/** The aes128gcm record size (rs) both senders advertise in the
+ * header (RFC 8188). One record is emitted, so the plaintext plus
+ * its delimiter (1 octet) and the AES-GCM tag (16 octets) must fit
+ * inside it: at most rs - 17 = 4079 octets of plaintext. */
+export const RECORD_SIZE = 4096;
+export const MAX_PLAINTEXT = RECORD_SIZE - 17;
+
+/** Encrypt one message for one subscription (RFC 8291). Rejects
+ * plaintext that would make the single record exceed the
+ * advertised rs, rather than emitting a record a receiver may
+ * refuse; callers that fit messages to the push limit (see
+ * `fitted`) never reach this. */
 export async function encrypt(sub: Subscription, plaintext: Uint8Array): Promise<Uint8Array> {
+  if (plaintext.length > MAX_PLAINTEXT) {
+    throw new RangeError(
+      `push plaintext is ${plaintext.length} octets; one aes128gcm record of rs=${RECORD_SIZE} holds at most ${MAX_PLAINTEXT}`,
+    );
+  }
   const uaPublic = unb64u(sub.keys.p256dh);
   const authSecret = unb64u(sub.keys.auth);
   const local = (await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, [
@@ -138,7 +154,7 @@ export async function encrypt(sub: Subscription, plaintext: Uint8Array): Promise
   );
   const header = new Uint8Array(16 + 4 + 1 + localPublic.length);
   header.set(salt, 0);
-  new DataView(header.buffer).setUint32(16, 4096);
+  new DataView(header.buffer).setUint32(16, RECORD_SIZE);
   header[20] = localPublic.length;
   header.set(localPublic, 21);
   return concat(header, sealed);

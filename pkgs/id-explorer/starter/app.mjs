@@ -195,8 +195,8 @@ function describeStorage() {
   const s = state();
   const status = byId("storage-status");
   let message = s.previous === null
-    ? "Autosave is on for this browser."
-    : "Inputs and pins saved in this browser.";
+    ? "Local cache is on; syncs to Cloudflare when signed in to Launchpad."
+    : "Inputs and pins cached locally; syncs when signed in to Launchpad.";
   if (s.error) message = s.error;
   if (s.conflict) message = "Saved inputs changed in another tab. Your changes are only in this tab.";
   if (s.damaged) message = "This saved workspace could not be opened. Download the original before resetting. New edits stay in this tab.";
@@ -207,7 +207,7 @@ function describeStorage() {
   byId("original").hidden = !s.damaged;
 }
 function unavailable() {
-  state().error = "Autosave unavailable. Download a backup before leaving.";
+  state().error = "Local cache unavailable. Download a backup before leaving.";
   describeStorage();
 }
 function checkChange() {
@@ -355,7 +355,7 @@ action("save", () => {
   const text = JSON.stringify(inputData());
   if (saveStorage().getItem(key()) !== null && !confirm("Replace this app’s saved version?")) return;
   saveStorage().setItem(key(), text);
-  notice.textContent = "Saved in this browser.";
+  notice.textContent = "Cached locally; syncs to Cloudflare when signed in.";
 });
 action("load", () => openInputs(parseFile(saveStorage().getItem(key())), "Opened the saved version."));
 action("forget", () => {
@@ -417,7 +417,7 @@ byId("file").onchange = async event => {
     if (ticket !== revision) throw new Error("Your inputs changed. Choose the file again.");
     let format;
     try { format = JSON.parse(text)?.format; } catch { /* parseFile explains invalid files. */ }
-    const message = "Opened " + file.name + " on this device.";
+    const message = "Opened " + file.name + " (cached locally).";
     if (format === workspaceFormat) {
       const {draft, pins} = readWorkspace(text);
       const title = tools.find(tool=>tool.id===draft.app).title;

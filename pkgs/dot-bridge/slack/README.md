@@ -55,3 +55,11 @@ A valid Slack signature establishes Slack transport provenance, not approval to 
 - [Bot messages](https://docs.slack.dev/reference/events/message/bot_message/): bot messages may carry a user plus bot_id.
 
 Fleet's prior Archer puller informed channel/thread correlation, but its fetch-time watermark advance is deliberately replaced by a persisted inbox plus explicit consumer ACK. No Fleet queue tasks, OpenCode sessions, application installations, external notifications or deployments are created.
+
+## Scheduled CI coverage
+
+Nightly regression testing for `pkgs/dot-bridge/slack` runs via `.github/workflows/scripts-test.yml` and is tracked in `doc/fleet-schedule-registry.md` (Surface 4):
+
+- `.github/workflows/scripts-test.yml` runs nightly at `17 7 * * *` (07:17 UTC) and on `workflow_dispatch` (no `push` or `pull_request` trigger; `timeout-minutes: 15`, Python `3.12` and `3.14` matrix). It executes `python3 -I -m unittest discover -s pkgs/dot-bridge/slack -p 'test_bridge.py' -v`.
+
+Update `doc/fleet-schedule-registry.md` (Surface 4) in the same pass whenever this scheduled workflow cadence or test entrypoint changes.

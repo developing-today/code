@@ -961,3 +961,134 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod proptests {
+    use proptest::prelude::*;
+
+    use super::*;
+
+    fn arb_request() -> impl Strategy<Value = RegistryRequest> {
+        prop_oneof![
+            (
+                prop::option::of("[0-9a-f]{1,64}"),
+                prop::option::of("[a-z0-9_-]{1,32}"),
+            )
+                .prop_map(|(author, name)| RegistryRequest::List { author, name }),
+            "[0-9a-f]{1,64}".prop_map(|content_hash| RegistryRequest::Fetch { content_hash }),
+            any::<u64>().prop_map(|length| RegistryRequest::Publish { length }),
+            ("[0-9a-f]{1,64}", "[0-9a-f]{1,128}").prop_map(|(content_hash, signature)| {
+                RegistryRequest::Unpublish {
+                    content_hash,
+                    signature,
+                }
+            }),
+            (
+                prop::option::of(any::<u64>()),
+                prop::option::of(0_usize..=10_000_usize)
+            )
+                .prop_map(|(offset, limit)| RegistryRequest::Tombstones { offset, limit }),
+        ]
+    }
+
+    fn arb_response() -> impl Strategy<Value = RegistryResponse> {
+        prop_oneof![
+            any::<u64>().prop_map(|count| RegistryResponse::Records { count }),
+            any::<u64>().prop_map(|length| RegistryResponse::Bundle { length }),
+            (any::<u64>(), prop::option::of(any::<u64>()))
+                .prop_map(|(count, total)| RegistryResponse::Tombstones { count, total }),
+            ("[a-z_]{1,24}", "[a-zA-Z0-9 ._-]{0,64}")
+                .prop_map(|(code, message)| refused(&code, &message)),
+        ]
+    }
+
+    proptest! {
+        #[test]
+        fn registry_request_roundtrips_and_rejects_unknown_fields(
+            req in arb_request(),
+            extra_key in "[a-z]{1,12}",
+        ) {
+            prop_assume!(
+                !matches!(
+                    extra_key.as_str(),
+                    "op" | "author" | "name" | "content_hash" | "length" | "signature" | "offset" | "limit" | "tombstone"
+                )
+            );
+            let encoded = serde_json::to_vec(&req).unwrap();
+            let decoded: RegistryRequest =
+                id_core::json_unique::from_slice_without_duplicate_keys(&encoded).unwrap();
+            prop_assert_eq!(decoded, req.clone());
+
+            let mut obj: serde_json::Map<String, serde_json::Value> =
+                serde_json::from_slice(&encoded).unwrap();
+            if let RegistryRequest::List { author, name } = &req {
+                prop_assert_eq!(obj.contains_key("author"), author.is_some());
+                prop_assert_eq!(obj.contains_key("name"), name.is_some());
+            }
+            if let RegistryRequest::Tombstones { offset, limit } = &req {
+                prop_assert_eq!(obj.contains_key("offset"), offset.is_some());
+                prop_assert_eq!(obj.contains_key("limit"), limit.is_some());
+            }
+
+            obj.insert(extra_key, serde_json::Value::Bool(true));
+            let mutated = serde_json::to_vec(&obj).unwrap();
+            prop_assert!(
+                id_core::json_unique::from_slice_without_duplicate_keys::<RegistryRequest>(&mutated)
+                    .is_err()
+            );
+        }
+
+        #[test]
+        fn registry_response_roundtrips_and_rejects_unknown_fields(
+            resp in arb_response(),
+            extra_key in "[a-z]{1,12}",
+        ) {
+            prop_assume!(
+                !matches!(
+                    extra_key.as_str(),
+                    "status" | "count" | "length" | "record" | "listed" | "unlisted_by" | "total" | "tombstone" | "updated" | "code" | "message"
+                )
+            );
+            let encoded = serde_json::to_vec(&resp).unwrap();
+            let decoded: RegistryResponse =
+                id_core::json_unique::from_slice_without_duplicate_keys(&encoded).unwrap();
+            prop_assert_eq!(decoded, resp.clone());
+
+            let mut obj: serde_json::Map<String, serde_json::Value> =
+                serde_json::from_slice(&encoded).unwrap();
+            if let RegistryResponse::Tombstones { total, .. } = &resp {
+                prop_assert_eq!(obj.contains_key("total"), total.is_some());
+            }
+
+            obj.insert(extra_key, serde_json::Value::Number(1_u64.into()));
+            let mutated = serde_json::to_vec(&obj).unwrap();
+            prop_assert!(
+                id_core::json_unique::from_slice_without_duplicate_keys::<RegistryResponse>(&mutated)
+                    .is_err()
+            );
+        }
+
+        #[test]
+        fn refused_and_unexpected_preserve_error_semantics(
+            code in "[a-z_]{1,24}",
+            message in "[a-zA-Z0-9 ._-]{0,64}",
+            resp in arb_response(),
+        ) {
+            let err_resp = refused(&code, &message);
+            prop_assert_eq!(
+                err_resp,
+                RegistryResponse::Error {
+                    code,
+                    message,
+                }
+            );
+            match unexpected(&resp) {
+                RegistryNetError::Invalid(text) => {
+                    prop_assert!(text.starts_with("unexpected answer "));
+                }
+                other => prop_assert!(false, "expected Invalid error, got {other:?}"),
+            }
+        }
+    }
+}

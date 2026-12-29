@@ -1,6 +1,6 @@
 # Dragon Inn restoration
 
-Pure zero-dependency Roc package (`package [Inn]`) implementing a
+Pure zero-dependency Roc package ([`package.roc`](package.roc), `package [Inn]`, module [`Inn.roc`](Inn.roc)) implementing a
 deterministic daily-turn loop for rebuilding a fictional inn. Use the three
 turns in each day to forage supplies, brew a batch for coins, repair the inn,
 or host a story night. Repairs spend wood and earn coins and renown; story
@@ -10,8 +10,10 @@ four renown the cellar opens for supply orders.
 Advance days manually once all daily turns are spent. Rollover preserves
 supplies, coins, and renown while resetting the once-per-day flags. Refused
 actions cost nothing. Resource counters and renown saturate at `999` during
-daily actions, and the calendar ends on day `366`. There is no real-time
-clock, online economy, host, or deployment.
+daily actions, and the calendar ends on day `366`. This pure package has no
+real-time clock, online economy, or host dependency; live repository consumers
+built on it include the [Dragon Inn stdio example](../../examples/dragon-inn-stdio/README.md)
+and the [Dragon Inn Door app](../../apps/dragon-inn-door/README.md).
 
 ## Public API (`Inn`)
 
@@ -57,3 +59,34 @@ clock, online economy, host, or deployment.
   Rejects noncanonical fields and incompatible turn/renown/flag combinations;
   it does not attest to the original action history, and a restored day does
   not grant new turns until normal `Inn.tomorrow` rollover.
+
+  Valid states require `1 <= day <= 366`, `turns <= 3`, and `coins`, `wood`,
+  `herbs`, and `renown` each `<= 999`. Portable snapshots additionally enforce
+  `repair + story <= 3 - turns` and
+  `today <= renown <= (day - 1) * 3 + today`, where `today = repair * 2 + story`
+  (`repair` and `story` are `1` when the corresponding daily flag is set, else
+  `0`).
+
+## Testing
+
+Run with the repository-pinned Roc compiler from the repository root:
+
+```sh
+nix develop ./pkgs/id --command roc check pkgs/id/packages/id-dragon-inn/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-dragon-inn/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-dragon-inn/tests/package.roc
+```
+
+- [`package.roc`](package.roc) exposes [`Inn.roc`](Inn.roc) (`0` inline `expect` assertions).
+- [`tests/package.roc`](tests/package.roc) aliases `inn: "../package.roc"` and runs
+  [`tests/Consumer.roc`](tests/Consumer.roc) (`40` `expect` assertions covering daily turns,
+  cellar commissions, `DI1` snapshot/restore round-trips, and refusal paths).
+
+## Scheduled CI & Fleet Registry
+
+Automated checks and scheduled runs covering `pkgs/id` packages are tracked in
+the repository's central schedule registry and GitHub Actions workflows:
+
+- [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
+- [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC).
+- [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC).

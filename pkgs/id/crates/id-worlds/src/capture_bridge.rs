@@ -338,7 +338,8 @@ impl SegmentCommit {
     /// Sequence number of the segment's last frame.
     #[must_use]
     pub fn last_seq(&self) -> u64 {
-        self.first_seq + u64::from(self.frame_count) - 1
+        self.first_seq
+            .saturating_add(u64::from(self.frame_count).saturating_sub(1))
     }
 
     fn to_value(self) -> Value {
@@ -519,17 +520,19 @@ impl CaptureRing {
         let data = std::fs::read(&path)?;
         let mut file = OpenOptions::new().write(true).open(&path)?;
         let header = data.get(..RING_HEADER_LEN).ok_or(CaptureError::BadHeader)?;
-        if &header[..8] != RING_MAGIC {
+        if header.get(..8) != Some(RING_MAGIC) {
             return Err(CaptureError::BadHeader);
         }
         let first_seq = u64::from_le_bytes(
-            header[8..16]
-                .try_into()
-                .map_err(|_e| CaptureError::BadHeader)?,
+            header
+                .get(8..16)
+                .and_then(|slice| slice.try_into().ok())
+                .ok_or(CaptureError::BadHeader)?,
         );
-        let anchor: [u8; 32] = header[16..48]
-            .try_into()
-            .map_err(|_e| CaptureError::BadHeader)?;
+        let anchor: [u8; 32] = header
+            .get(16..48)
+            .and_then(|slice| slice.try_into().ok())
+            .ok_or(CaptureError::BadHeader)?;
 
         let mut mac = mac_start(&mac_key, first_seq, &anchor);
         let mut state = anchor;
@@ -538,12 +541,13 @@ impl CaptureRing {
         let mut pos = RING_HEADER_LEN;
         let end = data.len();
         while pos < end {
-            let Some((frame, record_mac, used)) = parse_record(&data[pos..], &mac_key, &mac, seq)
+            let remaining = data.get(pos..).unwrap_or_default();
+            let Some((frame, record_mac, used)) = parse_record(remaining, &mac_key, &mac, seq)
             else {
                 // A torn final record is dropped; a bad record with
                 // anything after it means the ring was altered.
-                let declared = record_len(&data[pos..]);
-                if declared.is_some_and(|len| pos + len < end) {
+                let declared = record_len(remaining);
+                if declared.is_some_and(|len| pos.checked_add(len).is_some_and(|next| next < end)) {
                     return Err(CaptureError::Tampered { seq });
                 }
                 break;
@@ -551,10 +555,10 @@ impl CaptureRing {
             state = advance_state(&state, seq, frame);
             mac = record_mac;
             pending.push(frame.to_vec());
-            pos += used;
+            pos = pos.saturating_add(used);
             seq = seq.checked_add(1).ok_or(CaptureError::SeqOverflow)?;
         }
-        let torn = (end - pos) as u64;
+        let torn = end.saturating_sub(pos) as u64;
         if torn > 0 {
             file.set_len(pos as u64)?;
             file.sync_data()?;
@@ -774,7 +778,7 @@ fn record_len(data: &[u8]) -> Option<usize> {
         // An impossible length cannot be a torn write of a valid record.
         return Some(0);
     }
-    Some(RECORD_OVERHEAD + len)
+    RECORD_OVERHEAD.checked_add(len)
 }
 
 /// Parse and verify one record; `None` if it is incomplete or does not verify.
@@ -789,8 +793,9 @@ fn parse_record<'a>(
         return None;
     }
     let seq = u64::from_le_bytes(data.get(..8)?.try_into().ok()?);
-    let frame = data.get(12..total - 32)?;
-    let mac: [u8; 32] = data.get(total - 32..total)?.try_into().ok()?;
+    let mac_start = total.checked_sub(32)?;
+    let frame = data.get(12..mac_start)?;
+    let mac: [u8; 32] = data.get(mac_start..total)?.try_into().ok()?;
     if seq != expected_seq {
         return None;
     }
@@ -859,7 +864,7 @@ fn decompress_body(
     let limit = (BODY_HEADER_LEN as u64)
         .saturating_add(u64::from(commit.frame_count) * (4 + MAX_FRAME_BYTES as u64))
         .min(MAX_SEGMENT_BODY_BYTES);
-    let mut body = ZlibDecoder::new(bytes).take(limit + 1);
+    let mut body = ZlibDecoder::new(bytes).take(limit.saturating_add(1));
     let mut first = [0u8; 8];
     let mut count = [0u8; 4];
     read_segment_bytes(&mut body, &mut first)?;
@@ -893,7 +898,10 @@ fn decompress_body(
         }
         frame.resize(len, 0);
         read_segment_bytes(&mut body, &mut frame)?;
-        state = advance_state(&state, first_seq + offset, &frame);
+        let frame_seq = first_seq
+            .checked_add(offset)
+            .ok_or(CaptureError::SeqOverflow)?;
+        state = advance_state(&state, frame_seq, &frame);
         if retain_frames {
             frames.push(std::mem::take(&mut frame));
         }
@@ -946,6 +954,14 @@ pub struct ReplaySegmentRef<'a> {
     pub blob: &'a OpenedBlobObject,
     /// The compressed bytes to verify.
     pub bytes: &'a [u8],
+}
+
+impl std::fmt::Debug for ReplaySegmentRef<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ReplaySegmentRef")
+            .field("bytes_len", &self.bytes.len())
+            .finish_non_exhaustive()
+    }
 }
 
 /// An all-or-nothing replay batch could not be verified.
@@ -1098,7 +1114,10 @@ impl ReplayCursor {
         if state != commit.state {
             return Err(CaptureError::Mismatch("replayed state differs from commit"));
         }
-        self.next_seq = commit.first_seq + u64::from(commit.frame_count);
+        self.next_seq = commit
+            .first_seq
+            .checked_add(u64::from(commit.frame_count))
+            .ok_or(CaptureError::SeqOverflow)?;
         self.state = state;
         Ok(ReplayedSegment { commit, frames })
     }
@@ -1278,5 +1297,67 @@ mod tests {
             .unwrap();
         assert_eq!(verified.frames, frames);
         assert_eq!(replay.next_seq(), 3);
+    }
+
+    mod capture_bridge_proptests {
+        use super::*;
+        use proptest::prelude::*;
+
+        proptest! {
+            #[test]
+            fn segment_commit_last_seq_never_panics_and_matches_exact_range(
+                first_seq in any::<u64>(),
+                frame_count in any::<u32>(),
+            ) {
+                let commit = SegmentCommit {
+                    first_seq,
+                    frame_count,
+                    blob_id: EnvelopeId::from_content_id(ContentId::new(
+                        HashProfile::RawBlake3_256,
+                        [0u8; 32],
+                    )),
+                    prev_state: [0u8; 32],
+                    state: [0u8; 32],
+                };
+                let last = commit.last_seq();
+                if frame_count == 0 {
+                    prop_assert_eq!(last, first_seq);
+                } else if let Some(exact) = first_seq.checked_add(u64::from(frame_count) - 1) {
+                    prop_assert_eq!(last, exact);
+                } else {
+                    prop_assert_eq!(last, u64::MAX);
+                }
+            }
+
+            #[test]
+            fn record_len_and_parse_record_handle_arbitrary_untrusted_bytes_without_panicking(
+                raw in proptest::collection::vec(any::<u8>(), 0..256),
+                key in proptest::array::uniform32(any::<u8>()),
+                prev_mac in proptest::array::uniform32(any::<u8>()),
+                seq in any::<u64>(),
+            ) {
+                let _ = record_len(&raw);
+                let _ = parse_record(&raw, &key, &prev_mac, seq);
+            }
+
+            #[test]
+            fn advance_state_is_deterministic_and_sensitive_to_seq_and_payload(
+                anchor in proptest::array::uniform32(any::<u8>()),
+                seq in 0u64..(u64::MAX - 1),
+                frame in proptest::collection::vec(any::<u8>(), 1..128),
+            ) {
+                let s1 = advance_state(&anchor, seq, &frame);
+                let s2 = advance_state(&anchor, seq, &frame);
+                prop_assert_eq!(s1, s2);
+
+                let s_next_seq = advance_state(&anchor, seq + 1, &frame);
+                prop_assert_ne!(s1, s_next_seq);
+
+                let mut flipped = frame;
+                flipped[0] ^= 0xff;
+                let s_flipped = advance_state(&anchor, seq, &flipped);
+                prop_assert_ne!(s1, s_flipped);
+            }
+        }
     }
 }

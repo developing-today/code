@@ -192,10 +192,6 @@ impl CapNotice {
         !self.client_side.is_empty() || !self.server_side.is_empty()
     }
 
-    /// The classes a connecting choice may deny: the new client-side
-    /// classes only. Server-side lines are disclosure only and carry
-    /// no controls (#5959 §4).
-    #[must_use]
     /// The declared `http.fetch` sources as fixed disclosure lines,
     /// one per source, in declaration order (#18746): the entry
     /// verbatim, plus the stated capture lifetime when the app
@@ -216,6 +212,10 @@ impl CapNotice {
             .collect()
     }
 
+    /// The classes a connecting choice may deny: the new client-side
+    /// classes only. Server-side lines are disclosure only and carry
+    /// no controls (#5959 §4).
+    #[must_use]
     pub fn deniable_classes(&self) -> BTreeSet<&str> {
         self.client_side
             .iter()
@@ -355,12 +355,7 @@ pub fn apply_choice(
             remembered: None,
             load_bearing_refusal: false,
         },
-        NoticeChoice::ConnectOnce => AppliedChoice {
-            connects: true,
-            remembered: None,
-            load_bearing_refusal: false,
-        },
-        NoticeChoice::ConnectAndRemember => {
+        NoticeChoice::ConnectOnce | NoticeChoice::ConnectAndRemember => {
             let deniable = notice.deniable_classes();
             let denied: BTreeSet<&str> = denied_classes
                 .iter()
@@ -378,14 +373,15 @@ pub fn apply_choice(
                     load_bearing_refusal: true,
                 };
             }
-            let remembered: BTreeSet<String> = new
-                .iter()
-                .filter(|class| !denied.contains(class.as_str()))
-                .cloned()
-                .collect();
+            let remembered = matches!(choice, NoticeChoice::ConnectAndRemember).then(|| {
+                new.iter()
+                    .filter(|class| !denied.contains(class.as_str()))
+                    .cloned()
+                    .collect()
+            });
             AppliedChoice {
                 connects: true,
-                remembered: Some(remembered),
+                remembered,
                 load_bearing_refusal: false,
             }
         }
@@ -944,5 +940,57 @@ mod tests {
         let unknown = uncomputable_notice("world-1", "deny");
         assert!(unknown.fetch_sources.is_empty());
         assert!(unknown.fetch_source_lines().is_empty());
+    }
+
+    #[test]
+    fn connect_once_refuses_when_load_bearing_or_uncomputable_class_is_denied() {
+        let accepted = baseline(&[CLASS_CHAT_READ]);
+        let declared = names(&["chat.history", "client.file.read"]);
+        let new = crate::cap_diff::message_set(&PROVIDER_REGISTRY, &declared, &BTreeSet::new());
+        let diff = accepted.evaluate(&new);
+        let load_bearing = refs(&[CLASS_FS_READ_SELECTED]);
+        let notice = notice_for_diff(
+            "world-1",
+            &PROVIDER_REGISTRY,
+            &declared,
+            &BTreeSet::new(),
+            &load_bearing,
+            &diff,
+            &[],
+            "deny",
+        );
+
+        let refused = apply_choice(
+            NoticeChoice::ConnectOnce,
+            &notice,
+            &new.iter()
+                .map(|s| (*s).to_string())
+                .collect::<BTreeSet<String>>(),
+            &refs(&[CLASS_FS_READ_SELECTED]),
+        );
+        assert_eq!(
+            refused,
+            AppliedChoice {
+                connects: false,
+                remembered: None,
+                load_bearing_refusal: true,
+            }
+        );
+
+        let uncomputable = uncomputable_notice("world-1", "deny");
+        let unknown_refused = apply_choice(
+            NoticeChoice::ConnectOnce,
+            &uncomputable,
+            &names(&[CLASS_UNKNOWN]),
+            &refs(&[CLASS_UNKNOWN]),
+        );
+        assert_eq!(
+            unknown_refused,
+            AppliedChoice {
+                connects: false,
+                remembered: None,
+                load_bearing_refusal: true,
+            }
+        );
     }
 }

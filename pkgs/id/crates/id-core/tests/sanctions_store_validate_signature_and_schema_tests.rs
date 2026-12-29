@@ -24,10 +24,10 @@ fn signed_version(
     entries: Vec<SanctionsEntry>,
 ) -> ListVersion {
     let mut lv = ListVersion {
-        id: id.to_string(),
+        id: id.to_owned(),
         version,
         source: ListSource::OperatorSupplied {
-            derivation: "operator fixture".to_string(),
+            derivation: "operator fixture".to_owned(),
         },
         effective_from,
         effective_to: None,
@@ -40,15 +40,15 @@ fn signed_version(
 
 fn country(code: &str) -> SanctionsEntry {
     SanctionsEntry::Country {
-        code: code.to_string(),
+        code: code.to_owned(),
     }
 }
 
 fn store_boundary(id: &str) -> SanctionsBoundary {
     SanctionsBoundary::new(
-        id.to_string(),
+        id.to_owned(),
         BTreeSet::from([EnforcementPoint::AccountCreation, EnforcementPoint::Login]),
-        "appeal@example.org".to_string(),
+        "appeal@example.org".to_owned(),
     )
     .unwrap()
 }

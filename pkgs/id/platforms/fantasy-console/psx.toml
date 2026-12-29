@@ -1,0 +1,77 @@
+# PlayStation 1 (PSX) homebrew cartridge machine declaration.
+#
+# Written in the provider declaration format family (format_version = 1).
+# Clean-room MIT MIPS R3000A + GPU GP0/GP1 emulator compiled from Zig 0.16.0 to
+# import-free wasm32-freestanding WebAssembly. Loads standard PS-X EXE homebrew
+# binaries with OpenBIOS-style HLE and zero Sony BIOS bytes. Not an ID/Roc app
+# execution platform (roc_app_platform = false).
+
+format_version = 1
+kind = "cartridge-machine"
+roc_app_platform = false
+name = "psx"
+display_name = "PlayStation (PS-X EXE Homebrew)"
+version = 1
+epoch = 1
+provenance = "host-attested-catalogue"
+
+companions = []
+
+[compatibility]
+upstream_name = "Sony PlayStation (PSX)"
+tier = "homebrew-subset"
+guest_format = "PlayStation PS-X EXE homebrew executable (.exe, .psx)"
+scope = "Clean-room Zig WASM MIPS R3000A + GPU GP0/GP1 + OpenBIOS HLE homebrew subset (320x240 BGR555 VRAM, 2 MiB main RAM, Joypad MMIO, zero Sony BIOS bytes, audio omitted). Not an ID/Roc app platform."
+
+[components.cpu]
+kind = "mips-r3000a"
+word_bits = 32
+endian = "little"
+clock_hz = 33868800
+ram_bytes = 2097152
+scratchpad_bytes = 1024
+instruction_step = true
+bios = "openbios-hle-firmware-free"
+
+[components.display]
+kind = "framebuffer"
+width = 320
+height = 240
+color_format = "bgr555"
+vram_bytes = 1048576
+frame_rate_hz = 60
+
+[components.cartridge]
+kind = "program"
+format = "ps-x-exe"
+header_bytes = 2048
+load_address = 2147549184
+max_bytes = 1048576
+
+[components.input]
+kind = "gamepad"
+buttons = 14
+button_names = ["select", "start", "up", "right", "down", "left", "l2", "r2", "l1", "r1", "triangle", "circle", "cross", "square"]
+active_low = true
+
+[components.audio]
+kind = "none"
+mode = "none"
+
+[capabilities]
+required = [
+  "display.framebuffer",
+  "input.gamepad",
+  "program.psx",
+  "step.instruction",
+]
+optional = []
+
+[specializations]
+optional = []
+
+[performance]
+class = "ecs-frame-locked"
+frame_rate_hz = 60
+cycles_per_frame = 564480
+iteration = "bounded-cycle-budget-per-frame"

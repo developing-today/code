@@ -9,6 +9,12 @@ use anyhow::{Context, Result, bail, ensure};
 const SCHEME: &str = "id:invite?";
 const HTTPS_PATH: &str = "/invite?";
 const MAX_NAME_CHARS: usize = 64;
+/// Maximum byte length of an invite query string after `?`.
+const MAX_QUERY_BYTES: usize = 2048;
+/// Maximum byte length of an `id:invite?...` link passed to [`Invite::parse`].
+const MAX_INVITE_BYTES: usize = 2112;
+/// Maximum number of `&`-separated query pairs accepted in [`Invite::from_query`].
+const MAX_QUERY_PAIRS: usize = 32;
 
 /// What an invite names: an account, the server it is on, and the name it states.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -83,6 +89,10 @@ impl Invite {
     ///
     /// Fails if the text does not start with `id:invite?` or its query is invalid.
     pub fn parse(text: &str) -> Result<Self> {
+        ensure!(
+            text.len() <= MAX_INVITE_BYTES,
+            "invite link exceeds maximum length of {MAX_INVITE_BYTES} bytes"
+        );
         let query = text
             .trim()
             .strip_prefix(SCHEME)
@@ -96,10 +106,20 @@ impl Invite {
     ///
     /// Fails if `key`, `node` or `name` is missing or invalid.
     pub fn from_query(query: &str) -> Result<Self> {
+        ensure!(
+            query.len() <= MAX_QUERY_BYTES,
+            "invite query exceeds maximum length of {MAX_QUERY_BYTES} bytes"
+        );
         let mut key = None;
         let mut node = None;
         let mut name = None;
+        let mut pairs = 0usize;
         for pair in query.split('&').filter(|pair| !pair.is_empty()) {
+            pairs += 1;
+            ensure!(
+                pairs <= MAX_QUERY_PAIRS,
+                "invite query exceeds maximum of {MAX_QUERY_PAIRS} parameters"
+            );
             let (field, value) = pair.split_once('=').context("a query pair needs =")?;
             match field {
                 "key" => {
@@ -393,5 +413,37 @@ mod tests {
         assert_eq!(invite.name, "Ann Lee");
         let invite = Invite::from_query(&format!("key={KEY}&node={NODE}&name=+Ann+Lee+")).unwrap();
         assert_eq!(invite.name, "Ann Lee");
+    }
+
+    #[test]
+    fn rejects_oversized_invite_link_and_query() {
+        let oversized_query = format!(
+            "key={KEY}&node={NODE}&name=alice&pad={}",
+            "a".repeat(MAX_QUERY_BYTES)
+        );
+        let err = Invite::from_query(&oversized_query).unwrap_err();
+        assert!(err.to_string().contains("maximum length"), "{err}");
+
+        let oversized_link = format!("id:invite?{oversized_query}");
+        let err = Invite::parse(&oversized_link).unwrap_err();
+        assert!(err.to_string().contains("maximum length"), "{err}");
+    }
+
+    #[test]
+    fn rejects_excessive_query_parameter_count() {
+        let mut query = format!("key={KEY}&node={NODE}&name=alice");
+        for i in 0..MAX_QUERY_PAIRS {
+            query.push_str(&format!("&x{i}=1"));
+        }
+        let err = Invite::from_query(&query).unwrap_err();
+        assert!(err.to_string().contains("parameters"), "{err}");
+    }
+
+    #[test]
+    fn accepts_max_length_multibyte_name_within_query_bound() {
+        let name = "\u{1f980}".repeat(MAX_NAME_CHARS);
+        let invite = Invite::new(KEY, NODE, &name).unwrap();
+        let url = invite.url();
+        assert_eq!(Invite::parse(&url).unwrap(), invite);
     }
 }

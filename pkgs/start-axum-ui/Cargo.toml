@@ -4,7 +4,6 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-cfg-if = "1"
 hyper = "0.14.27"
 leptos = "=0.4.10"
 leptos_axum = { version = "=0.4.10", optional = true }

@@ -167,3 +167,77 @@ test("checkResumeToken fails closed and prunes on expired or corrupted metadata"
   assert.equal(checkResumeToken(store, "corrupt", BINDING, 1_000), false);
   assert.equal(store.metaGet("bridge:resume:corrupt"), null);
 });
+
+test("verifyProof and restoreVerifiedBridgePeer reject transcript-breaking bindingId, invalid context, and malformed nonce", async () => {
+  const key = await importIdKey(new Uint8Array(32).fill(11));
+  const body = new TextEncoder().encode("payload");
+  const nonce = "cd".repeat(32);
+
+  // Newline-injected bindingId fails closed and still consumes the single-use nonce.
+  const injectedBinding = `${BINDING}\n${nonce}\npush`;
+  const sigInjected = bytesToHex(await key.sign(authTranscript(injectedBinding, nonce, "push", bodyHashHex(body))));
+  const storeInjected = fakeMetaStore();
+  storeInjected.metaSet("bridge:nonce", JSON.stringify({ nonce, expiresAt: 10_000 }));
+  assert.equal(
+    await verifyProof(storeInjected, {
+      bindingId: injectedBinding,
+      irohHex: key.publicHex,
+      context: "push",
+      body,
+      nonce,
+      signatureHex: sigInjected,
+      nowMs: 1_000,
+    }),
+    null,
+  );
+  assert.equal(storeInjected.metaGet("bridge:nonce"), null, "nonce is consumed on rejected bindingId");
+
+  // Unknown runtime AuthContext fails closed.
+  const storeBadCtx = fakeMetaStore();
+  storeBadCtx.metaSet("bridge:nonce", JSON.stringify({ nonce, expiresAt: 10_000 }));
+  const badCtx = "admin-override" as unknown as "push";
+  const sigBadCtx = bytesToHex(await key.sign(authTranscript(BINDING, nonce, badCtx, bodyHashHex(body))));
+  assert.equal(
+    await verifyProof(storeBadCtx, {
+      bindingId: BINDING,
+      irohHex: key.publicHex,
+      context: badCtx,
+      body,
+      nonce,
+      signatureHex: sigBadCtx,
+      nowMs: 1_000,
+    }),
+    null,
+  );
+
+  // restoreVerifiedBridgePeer rejects empty receiptId, newline bindingId, invalid topic, and non-64-hex persisted nonce.
+  const storeRestore = fakeMetaStore();
+  const emptySig = bytesToHex(
+    await key.sign(authTranscript(BINDING, "not-hex-nonce", "ws", bodyHashHex(new Uint8Array(0)))),
+  );
+  storeRestore.metaSet(
+    "bridge:verified-peer:bad-nonce",
+    JSON.stringify({
+      bindingId: BINDING,
+      peerId: key.publicHex,
+      topic: "ws",
+      nonce: "not-hex-nonce",
+      signatureHex: emptySig,
+      expiresAt: 10_000,
+    }),
+  );
+  assert.equal(await restoreVerifiedBridgePeer(storeRestore, "", BINDING, key.publicHex, "ws", 1_000), null);
+  assert.equal(
+    await restoreVerifiedBridgePeer(storeRestore, "bad-nonce", `${BINDING}\nextra`, key.publicHex, "ws", 1_000),
+    null,
+  );
+  assert.equal(await restoreVerifiedBridgePeer(storeRestore, "bad-nonce", BINDING, key.publicHex, badCtx, 1_000), null);
+  assert.equal(await restoreVerifiedBridgePeer(storeRestore, "bad-nonce", BINDING, key.publicHex, "ws", 1_000), null);
+
+  // issueResumeToken and checkResumeToken reject newline or empty bindingId / empty token.
+  assert.throws(() => issueResumeToken(storeRestore, `${BINDING}\nforged`, 1_000), RangeError);
+  const tok = issueResumeToken(storeRestore, BINDING, 1_000);
+  assert.equal(checkResumeToken(storeRestore, "", BINDING, 1_000), false);
+  assert.equal(checkResumeToken(storeRestore, tok, "", 1_000), false);
+  assert.equal(checkResumeToken(storeRestore, tok, `${BINDING}\nforged`, 1_000), false);
+});

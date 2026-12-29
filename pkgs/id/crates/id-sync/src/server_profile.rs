@@ -337,7 +337,7 @@ impl ChunkReassembler {
         self.streams.retain(|_, stream| {
             if now_ms.saturating_sub(stream.last_seen_ms) >= timeout {
                 freed = freed.saturating_add(stream.accounted_bytes);
-                evicted += 1;
+                evicted = evicted.saturating_add(1);
                 false
             } else {
                 true
@@ -671,7 +671,7 @@ impl FlowController {
         let next_consumed = self.total_consumed.checked_add(bytes).ok_or_else(|| {
             ServerProfileError::InvalidBackpressure("total_consumed overflow".to_owned())
         })?;
-        self.available_credit -= bytes;
+        self.available_credit = self.available_credit.saturating_sub(bytes);
         self.total_consumed = next_consumed;
         Ok(())
     }

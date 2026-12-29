@@ -42,3 +42,4 @@ Kubernetes separates cluster storage infrastructure (**`PersistentVolume` / PV**
   2. Verify deleting a `PVC` bound to a `Retain` `PV` transitions the `PV` to `Released` (not `Available`) and preserves `spec.claimRef` so no other `PVC` can silently steal prior tenant data.
   3. Verify deleting a `PVC` currently mounted by a running Pod leaves the `PVC` in `Terminating` due to `kubernetes.io/pvc-protection` until the Pod terminates.
   4. Verify patching `pvc.spec.resources.requests.storage` to a smaller value is rejected by API validation.
+- **Primary Source**: Kubernetes Documentation, _Persistent Volumes_ -- https://kubernetes.io/docs/concepts/storage/persistent-volumes/

@@ -96,4 +96,21 @@ Canonical wire codec for finished games plus explicit scoring agreements:
 
 ## Verification
 
-Consumer tests live under `tests/` (`Consumer.roc`, `TextConsumer.roc`, `package.roc`).
+Run both the package and consumer test suites from the repository root with the pinned Roc compiler:
+
+```sh
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-go9/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-go9/tests/package.roc
+```
+
+- [package.roc](package.roc) exports `[Go9, GoText, Transcript]` with `98` inline `expect` assertions (`44` in [Go9.roc](Go9.roc), `18` in [GoText.roc](GoText.roc), and `36` in [Transcript.roc](Transcript.roc)).
+- [tests/package.roc](tests/package.roc) imports this package via the `game` alias (`package [Consumer, TextConsumer] { game: "../package.roc" }`).
+- [tests/Consumer.roc](tests/Consumer.roc) exercises the `Go9` rules API with `8` `expect` assertions.
+- [tests/TextConsumer.roc](tests/TextConsumer.roc) exercises `GoText` and `Transcript` with `3` `expect` assertions (`11` consumer / `109` total across package and consumer tests).
+
+## Scheduled CI & Fleet Registry
+
+Package checks and game-suite schedules are tracked in [doc/fleet-schedule-registry.md](../../../../doc/fleet-schedule-registry.md):
+
+- [.github/workflows/id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` UTC.
+- [.github/workflows/id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` UTC.

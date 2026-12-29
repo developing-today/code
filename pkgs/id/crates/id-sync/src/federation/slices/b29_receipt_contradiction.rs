@@ -166,7 +166,7 @@ impl RecipientSet {
     /// membership, or a valid inclusion proof against the root.
     pub fn contains(&self, key: &KeyBytes) -> bool {
         match self {
-            Self::Exact(keys) => canonical_keys(keys).contains(key),
+            Self::Exact(keys) => keys.contains(key),
             Self::Root { root, proof } => &proof.leaf_key == key && verify_proof(root, proof),
         }
     }
@@ -301,6 +301,22 @@ pub enum CommitmentError {
     },
 }
 
+impl CommitmentError {
+    /// Low-cardinality metric label for commitment rejection telemetry.
+    pub const fn label(&self) -> &'static str {
+        match self {
+            Self::EmptyRecipients => "empty_recipients",
+            Self::TooManyRecipients { .. } => "too_many_recipients",
+            Self::InvalidInterval => "invalid_interval",
+            Self::Binding(_) => "binding",
+            Self::BadSignature => "bad_signature",
+            Self::NotYetValid => "not_yet_valid",
+            Self::Expired => "expired",
+            Self::StatementTooLarge { .. } => "statement_too_large",
+        }
+    }
+}
+
 impl std::fmt::Display for CommitmentError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -354,16 +370,14 @@ pub fn verify_commitment(
     commitment: &SignedCommitment,
     now: LogicalTime,
 ) -> Result<VerifiedCommitment, CommitmentError> {
-    match &commitment.body.recipients {
-        RecipientSet::Exact(keys) if canonical_keys(keys).is_empty() => {
+    if let RecipientSet::Exact(keys) = &commitment.body.recipients {
+        let canonical_len = canonical_keys(keys).len();
+        if canonical_len == 0 {
             return Err(CommitmentError::EmptyRecipients);
         }
-        RecipientSet::Exact(keys) if canonical_keys(keys).len() > MAX_RECIPIENTS => {
-            return Err(CommitmentError::TooManyRecipients {
-                len: canonical_keys(keys).len(),
-            });
+        if canonical_len > MAX_RECIPIENTS {
+            return Err(CommitmentError::TooManyRecipients { len: canonical_len });
         }
-        _ => {}
     }
     let body = &commitment.body;
     if body.valid_from > body.valid_until {
@@ -482,6 +496,56 @@ pub enum Verdict {
     Contradiction(ContradictionCase),
     /// Anything else: mismatch, wrong semantics, or nothing to check.
     InsufficientEvidence(InsufficientReason),
+}
+
+impl MismatchDimension {
+    /// Low-cardinality metric label for mismatch dimensions.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::ObjectDigest => "object_digest",
+            Self::Scope => "scope",
+            Self::Policy => "policy",
+            Self::Interval => "interval",
+            Self::Authorization => "authorization",
+            Self::ClaimSemantics => "claim_semantics",
+        }
+    }
+}
+
+impl InsufficientReason {
+    /// Low-cardinality metric label for insufficient-evidence outcomes.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Consistent => "consistent",
+            Self::Dimension(dim) => dim.label(),
+            Self::NoCounterpart => "no_counterpart",
+        }
+    }
+}
+
+impl ContradictionCase {
+    /// Low-cardinality metric label for positive contradiction cases.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::NonMemberAdmission => "non_member_admission",
+            Self::DivergentCommitments => "divergent_commitments",
+        }
+    }
+}
+
+impl Verdict {
+    /// Whether this verdict is a positive contradiction finding.
+    pub const fn is_contradiction(self) -> bool {
+        matches!(self, Self::Contradiction(_))
+    }
+
+    /// Low-cardinality metric label for evaluator verdicts.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Contradiction(case) => case.label(),
+            Self::InsufficientEvidence(reason) => reason.label(),
+        }
+    }
 }
 
 fn intervals_overlap(
@@ -713,6 +777,25 @@ impl ContradictionCounter {
     pub fn meets_threshold(&self, peer: &str, threshold: u32, now: LogicalTime) -> bool {
         self.count_attributable(peer, now) >= threshold
     }
+
+    /// Total number of stored findings (including any not yet pruned).
+    pub fn len(&self) -> usize {
+        self.findings.len()
+    }
+
+    /// Whether the counter holds no stored findings.
+    pub fn is_empty(&self) -> bool {
+        self.findings.is_empty()
+    }
+
+    /// Drop findings whose retention has expired at `now`, returning
+    /// the number of pruned entries to bound long-running memory use.
+    pub fn prune_expired(&mut self, now: LogicalTime) -> usize {
+        let before = self.findings.len();
+        self.findings
+            .retain(|finding| now <= finding.retention_expires);
+        before - self.findings.len()
+    }
 }
 
 /// Render a finding as a public-log claim statement: domain-separated,
@@ -787,4 +870,58 @@ pub fn publish_finding(
     .map_err(|_| ClaimError::EmptyStatement)?;
     let event = sign_event(&body, signing);
     log.append(registry, &event.encode())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn verdict_and_error_labels() {
+        assert_eq!(CommitmentError::EmptyRecipients.label(), "empty_recipients");
+        assert_eq!(CommitmentError::Expired.label(), "expired");
+        assert!(Verdict::Contradiction(ContradictionCase::NonMemberAdmission).is_contradiction());
+        assert_eq!(
+            Verdict::Contradiction(ContradictionCase::DivergentCommitments).label(),
+            "divergent_commitments"
+        );
+        assert!(
+            !Verdict::InsufficientEvidence(InsufficientReason::NoCounterpart).is_contradiction()
+        );
+        assert_eq!(
+            Verdict::InsufficientEvidence(InsufficientReason::Dimension(MismatchDimension::Scope))
+                .label(),
+            "scope"
+        );
+    }
+
+    #[test]
+    fn counter_prune_expired_bounds_storage() {
+        let mut counter = ContradictionCounter::new();
+        assert!(counter.is_empty());
+        assert_eq!(counter.len(), 0);
+
+        let f1 = Contradiction {
+            case: ContradictionCase::NonMemberAdmission,
+            transfer_id: [1u8; 32],
+            payload_digest: [2u8; 32],
+            peer: "peer-a".to_owned(),
+            at: 10,
+            retention_policy: [3u8; 32],
+            retention_expires: 100,
+        };
+        let f2 = Contradiction {
+            transfer_id: [4u8; 32],
+            retention_expires: 200,
+            ..f1.clone()
+        };
+        counter.record(&f1);
+        counter.record(&f2);
+        assert_eq!(counter.len(), 2);
+        assert_eq!(counter.prune_expired(150), 1);
+        assert_eq!(counter.len(), 1);
+        assert_eq!(counter.count_attributable("peer-a", 150), 1);
+        assert_eq!(counter.prune_expired(201), 1);
+        assert!(counter.is_empty());
+    }
 }

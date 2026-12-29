@@ -77,8 +77,17 @@ impl BwsSdkSource {
         }
         let organization_id =
             Uuid::parse_str(config.secrets.bws_organization_id.as_deref()?).ok()?;
+        if organization_id.is_nil() {
+            return None;
+        }
         let project_id = match selected_project {
-            Some(project) => Some(Uuid::parse_str(project).ok()?),
+            Some(project) => {
+                let id = Uuid::parse_str(project).ok()?;
+                if id.is_nil() {
+                    return None;
+                }
+                Some(id)
+            }
             None => None,
         };
         Some(Self::with_client(
@@ -112,7 +121,12 @@ impl SecretSource for BwsSdkSource {
             .client
             .resolve(self.organization_id, self.project_id, name)
         {
-            Ok(Some(value)) if !value.is_empty() => Ok(SecretValue::from_resolved(value)),
+            Ok(Some(value)) if value.contains('\0') => Err(SecretError::Unavailable {
+                source: self.source_name(),
+                name: name.to_string(),
+                detail: "Bitwarden SDK returned a secret containing NUL bytes".to_string(),
+            }),
+            Ok(Some(value)) if !value.trim().is_empty() => Ok(SecretValue::from_resolved(value)),
             Ok(Some(_)) => Err(SecretError::Unavailable {
                 source: self.source_name(),
                 name: name.to_string(),
@@ -316,5 +330,42 @@ mod tests {
             SecretError::Unavailable { detail, .. }
                 if detail == "Bitwarden SDK returned an invalid response"
         ));
+    }
+
+    #[test]
+    fn invalid_secret_name_is_rejected_before_calling_sdk() {
+        let client = FakeSdkClient::returning(Ok(Some("should-not-resolve")));
+        let calls = client.calls.clone();
+        let source = source(client);
+        assert!(source.resolve("").is_err());
+        assert!(source.resolve("bad\nname").is_err());
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn empty_whitespace_and_nul_secret_values_fail_closed_without_leaking_value() {
+        for bad in ["", "   \n\t  ", "secret\0tail"] {
+            let err = source(FakeSdkClient::returning(Ok(Some(bad))))
+                .resolve("some.name")
+                .expect_err("invalid secret value must fail closed");
+            let diagnostic = format!("{err:?}");
+            assert!(!diagnostic.contains("secret\0tail"));
+            assert!(matches!(err, SecretError::Unavailable { .. }));
+        }
+    }
+
+    #[test]
+    fn from_config_rejects_nil_organization_and_project_uuids() {
+        let mut config = fleet_config::Config::default();
+        config.secrets.bws_embedded_read = true;
+        config.secrets.bws_organization_id = Some(Uuid::nil().to_string());
+        assert!(BwsSdkSource::from_config(&config, None).is_none());
+
+        config.secrets.bws_organization_id =
+            Some("00000000-0000-0000-0000-000000000001".to_string());
+        assert!(
+            BwsSdkSource::from_config(&config, Some("00000000-0000-0000-0000-000000000000"))
+                .is_none()
+        );
     }
 }

@@ -9,9 +9,12 @@ than being held between ticks, when a session-facing agent may claim it.
 
 ## What this slice does
 
-- `GET /health` — unauthenticated: Worker version + live reachability
-  of the `fleet-conductor` D1 store through the direct binding.
-- `GET /version` — unauthenticated: `{ ok, service, version }`.
+- `GET /health` (alias `GET /`) — unauthenticated: Worker version
+  (`VERSION` var, falling back to `CF_VERSION_METADATA.id` from the
+  `[version_metadata]` binding or `"unknown"`) + live reachability of
+  the `fleet-conductor` D1 store through the direct binding.
+- `GET /version` — unauthenticated: `{ ok, service, version }` (same
+  `VERSION` / `CF_VERSION_METADATA.id` resolution).
 - `GET /driver` — authenticated (route `driver:read`, fleet-hosted
   tenancy-style caller auth, fail-closed): the `conductor_driver`
   single-driver lease row as stored, plus the current holder computed
@@ -72,6 +75,21 @@ the Worker). Reads fall back to the laptop conductor log over the
 standing laptop route when the door is unreachable, and say so;
 writes have no laptop fallback and fail loudly.
 
+## Worker configuration
+
+`wrangler.toml` declares the hosted Worker (`name = "fleet-conductor-hosted"`,
+`main = "src/index.ts"`, `compatibility_date = "2025-09-15"`,
+`workers_dev = true`, `[observability] enabled = true`) with:
+
+- `DB` (`[[d1_databases]]`) — D1 binding for `database_name = "fleet-conductor"`
+  (`database_id = "2b1edc83-5c7f-4bbe-ae87-589a8f06bdb8"`,
+  `migrations_dir = "migrations"`, including `migrations/0001_hosted_meta.sql`
+  for `conductor_hosted_meta`).
+- `CF_VERSION_METADATA` (`[version_metadata]`) — fallback version metadata
+  binding read by `/health` and `/version`.
+- `[triggers] crons = ["*/15 * * * *"]` — every-15-minute hosted control-plane
+  tick.
+
 ## Deploy / rollback
 
 CF-1 versions standard only: `.github/workflows/cf-worker-versions-release.yml`,
@@ -104,9 +122,9 @@ family), and any cadence change the real cycle record argues for.
 
 ## Schedule & CI registry alignment
 
-Cross-reference with `doc/fleet-schedule-registry.md` (§4 and §6, #16851, #17839, #15793):
+Cross-reference with [`doc/fleet-schedule-registry.md`](../../../doc/fleet-schedule-registry.md) (**Surface 4** and **Surface 7**, #16851, #17839, #15793):
 
-- **Worker cron trigger (`wrangler.toml` `[triggers]`):** `*/15 * * * *` (every 15 minutes UTC) runs the hosted control-plane tick in `src/index.ts` (`scheduled`), claiming and releasing the `conductor_driver` lease around each tick's writes (and standing down when another driver holds a live lease).
-- **Scheduled health polling:** polled every 5 minutes (`*/5 * * * *` UTC) by `pm-console-edge` via the `FLEET_CONDUCTOR_HOSTED` service binding (`pm-stack/console/edge/wrangler.jsonc`).
-- **Nightly CI (`29 7 * * *` UTC + `workflow_dispatch`):** `.github/workflows/fleet-hosted-worker-tests.yml` runs `bun test` for `pkgs/fleet/conductor-hosted` (#17839).
-- **Automatic deploy (not scheduled):** `.github/workflows/fleet-conductor-hosted-deploy.yml` triggers on pushes to `main` touching `pkgs/fleet/conductor-hosted/**` and delegates to `.github/workflows/cf-worker-versions-release.yml`.
+- **Worker cron trigger ([`wrangler.toml`](wrangler.toml) `[triggers]`):** `*/15 * * * *` (every 15 minutes UTC) runs the hosted control-plane tick in [`src/index.ts`](src/index.ts) (`scheduled`), claiming and releasing the `conductor_driver` lease around each tick's writes (and standing down when another driver holds a live lease).
+- **Scheduled health polling:** polled every 5 minutes (`*/5 * * * *` UTC) by `pm-console-edge` via the `FLEET_CONDUCTOR_HOSTED` service binding ([`pm-stack/console/edge/wrangler.jsonc`](../../../pm-stack/console/edge/wrangler.jsonc)).
+- **Nightly CI (`29 7 * * *` UTC + `workflow_dispatch`):** [`.github/workflows/fleet-hosted-worker-tests.yml`](../../../.github/workflows/fleet-hosted-worker-tests.yml) runs `bun test` for `pkgs/fleet/conductor-hosted` (#17839).
+- **Automatic deploy (not scheduled):** [`.github/workflows/fleet-conductor-hosted-deploy.yml`](../../../.github/workflows/fleet-conductor-hosted-deploy.yml) triggers on pushes to `main` touching `pkgs/fleet/conductor-hosted/**` and delegates to [`.github/workflows/cf-worker-versions-release.yml`](../../../.github/workflows/cf-worker-versions-release.yml).

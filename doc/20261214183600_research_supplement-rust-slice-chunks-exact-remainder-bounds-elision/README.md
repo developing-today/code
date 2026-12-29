@@ -34,3 +34,4 @@ This supplement synthesizes [Rust Standard Library Documentation: `std::slice::C
 
 - [Rust Standard Library: `std::slice::ChunksExact`](https://doc.rust-lang.org/std/slice/struct.ChunksExact.html)
 - [Rust Core Library: `primitive::slice`](https://doc.rust-lang.org/core/primitive.slice.html)
+- **Fixed-length non-overlapping chunks**: Created via `slice.chunks_exact(chunk_size)`, `ChunksExact<'a, T>` yields non-overlapping sub-slices of _exactly_ `chunk_size` elements starting from the front of the slice.

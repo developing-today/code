@@ -189,15 +189,26 @@ async function loadCatalog(catalogPath, catalogUrl) {
   return response.json();
 }
 
+// Value of an option-taking flag, validated before any I/O. A missing
+// value (flag last) or an option consumed as the value (--catalog --foo)
+// is a usage error, so a bare `--catalog` can never silently fall through
+// to the remote catalog fetch.
+function optionValue(argv, i, flag) {
+  if (i + 1 >= argv.length) throw new Error(`missing value for ${flag}`);
+  const value = argv[++i];
+  if (value.startsWith('--')) throw new Error(`missing value for ${flag}`);
+  return value;
+}
+
 async function main(argv) {
   let configPath = DEFAULT_CONFIG;
   let catalogPath = null;
   let catalogUrl = DEFAULT_CATALOG_URL;
   let json = false;
   for (let i = 0; i < argv.length; i += 1) {
-    if (argv[i] === '--config') configPath = argv[++i];
-    else if (argv[i] === '--catalog') catalogPath = argv[++i];
-    else if (argv[i] === '--catalog-url') catalogUrl = argv[++i];
+    if (argv[i] === '--config') configPath = optionValue(argv, i, '--config');
+    else if (argv[i] === '--catalog') catalogPath = optionValue(argv, i, '--catalog');
+    else if (argv[i] === '--catalog-url') catalogUrl = optionValue(argv, i, '--catalog-url');
     else if (argv[i] === '--json') json = true;
     else throw new Error(`unknown argument: ${argv[i]}`);
   }

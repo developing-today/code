@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import {
   acquireTarget,
   httpFetch,
@@ -64,6 +65,8 @@ async function withActorContext(target, actor, fn, opts = {}) {
         },
       ]);
     }
+    if (opts.configureContext) await opts.configureContext(context);
+    if (opts.initScript) await context.addInitScript(opts.initScript);
     const page = await context.newPage();
     page.setDefaultTimeout(opts.timeoutMs ?? 12000);
     const pageErrors = [];
@@ -2134,5 +2137,97 @@ defineSuperCase(
     } finally {
       s.ws.close();
     }
+  },
+);
+
+// Observe the real camera transform at the overscanned scene clear without
+// replacing any drawing. The later exact-viewport lighting fills do not match.
+function observeSceneTransform() {
+  const nativeFill = CanvasRenderingContext2D.prototype.fillRect;
+  CanvasRenderingContext2D.prototype.fillRect = function (x, y, w, h) {
+    if (this.canvas.id === "world") {
+      const { a, b, c, d, e, f } = this.getTransform();
+      if (a > 0 && d > 0 && b === 0 && c === 0 &&
+          x * a + e < -1 && y * d + f < -1 &&
+          (x + w) * a + e > this.canvas.width + 1 &&
+          (y + h) * d + f > this.canvas.height + 1) {
+        window.__superTestSceneTransform = { a, d, e, f };
+      }
+    }
+    return Reflect.apply(nativeFill, this, [x, y, w, h]);
+  };
+}
+
+async function readBackroomFloorPixels(page, room) {
+  // The same world-space floor positions in both views, away from the door.
+  const points = [[24, 1412], [38, 1476], [52, 1536]];
+  const result = await page.waitForFunction(({ room, points }) => {
+    if (document.getElementById("room")?.textContent.trim() !== room) return false;
+    const canvas = document.getElementById("world");
+    const camera = window.__superTestSceneTransform;
+    if (!canvas || !camera) return false;
+    const pixels = points.map(([x, y]) => [
+      Math.round(x * camera.a + camera.e), Math.round(y * camera.d + camera.f),
+    ]);
+    if (pixels.some(([x, y]) => x < 1 || y < 1 || x >= canvas.width - 1 || y >= canvas.height - 1)) return false;
+    const ctx = canvas.getContext("2d");
+    return pixels.map(([x, y]) => Array.from(ctx.getImageData(x, y, 1, 1).data).slice(0, 3));
+  }, { room, points }, { timeout: 5000 });
+  try {
+    return await result.jsonValue();
+  } finally {
+    await result.dispose();
+  }
+}
+
+defineSuperCase(
+  {
+    id: "T1-A4-B01-03",
+    feature: "A4-B01",
+    tier: 1,
+    milestone: "m4",
+    oracle: ["ORA-FLOORPLAN-TOPO"],
+    title: "Chromium Backroom exterior mask hides the same pixels that the cutaway reveals",
+  },
+  async (ctx) => {
+    const target = await getTarget();
+    const mask = [19, 14, 34];
+    const approach = WAYPOINTS_ARCADE_TO_POOL.slice(0, -1);
+    const { actor: outside } = await walkFreshActorTo(target, "backroom-mask-outside", [
+      ...approach, { x: -155, y: 1310 },
+    ]);
+    const { actor: inside } = await walkFreshActorTo(target, "backroom-mask-inside", [
+      ...approach, { x: 112, y: 1310 },
+    ]);
+    const opts = {
+      reducedMotion: "reduce",
+      viewport: { width: 960, height: 720 },
+      initScript: observeSceneTransform,
+      // The isolated fixture's asset allowlist predates the notices imports.
+      // Supply only the two checked-in modules, and never intercept live assets.
+      configureContext: async (context) => {
+        if (target.kind !== "miniflare") return;
+        for (const filename of ["notices-panel.mjs", "system-registry.mjs"]) {
+          const body = await readFile(new URL("../../../platforms/" + filename, import.meta.url));
+          await context.route(target.origin + "/try/platforms/" + filename, (route) =>
+            route.fulfill({ contentType: "text/javascript; charset=utf-8", body }));
+        }
+      },
+    };
+    await withActorContext(target, outside, async (page, _context, pageErrors) => {
+      await waitOnline(page);
+      const pixels = await readBackroomFloorPixels(page, "Arcade");
+      ctx.assert.deepEqual(pixels, [mask, mask, mask], "the exterior must look like the unpainted void");
+      ctx.assert.deepEqual(pageErrors, []);
+    }, opts);
+    await withActorContext(target, inside, async (page, _context, pageErrors) => {
+      await waitOnline(page);
+      const pixels = await readBackroomFloorPixels(page, "Backroom");
+      for (const rgb of pixels) {
+        const distance = rgb.reduce((sum, value, i) => sum + Math.abs(value - mask[i]), 0);
+        ctx.assert.ok(distance > 25, "the cutaway floor must differ from the exterior mask: " + rgb);
+      }
+      ctx.assert.deepEqual(pageErrors, []);
+    }, opts);
   },
 );

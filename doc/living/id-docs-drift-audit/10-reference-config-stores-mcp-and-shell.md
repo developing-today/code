@@ -5,6 +5,13 @@
 - **Tracking**: Refs #20792, Refs #18437, Refs #20785
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`)
 
+> **Status update (2026-12-28, verified at `b24876d4d3`)**: Verified defaults and exit-code findings hold, with line shifts since the 2026-12-10 (`82cb70e4a5`) snapshot:
+>
+> - `CFG-02`: `default_deadline_ms` (`5_000`) and `default_per_peer_timeout_ms` (`2_000`) in `pkgs/id/crates/id-config/src/lib.rs` shifted from `:291-297` to `:307,311`.
+> - `CFG-05`: `FORMAT` (`id.events.store.v9`) and `FORMAT_V8` (`id.events.store.v8`) in `pkgs/id/crates/id-events/src/event_store/mod.rs` shifted from `:277,287` to `:319,329`.
+> - `CFG-11`: `std::process::exit(2)` in `pkgs/id/crates/id-tui-shell/src/main.rs` shifted from `:351` to `:426` (`CFG-01` `identity.rs:80,84` and `CFG-10` `id-native-shell/src/main.rs:781,790,813,840` still hold).
+> - Removed a corrupted duplicate copy of the Claim Verification Matrix that had been appended under `## Notes`.
+
 ## Coverage Statement
 
 - **Audited docs**: `pkgs/id/book/reference/configuration.md`, `pkgs/id/book/reference/data-stores.md`, `pkgs/id/book/reference/mcp.md`, `pkgs/id/book/reference/native-shell.md`

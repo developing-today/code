@@ -2,6 +2,8 @@
 //!
 //! Producer batch `20261223-124739z` (Refs #4403, Refs #25105).
 
+#![expect(clippy::expect_used)]
+
 use std::collections::{BTreeSet, HashMap};
 
 use id_caps::fuel_budget::{

@@ -1,7 +1,7 @@
 ---
 created: 2026-12-20
-last-modified: 2026-12-23
-revision: 3
+last-modified: 2026-12-28
+revision: 4
 ---
 
 # Research Catalog
@@ -11,6 +11,10 @@ Living, cross-domain research section covering every game/platform, software/too
 > **Framing rule** (from [`doc/README.md`](../../README.md)): every entry describes its subject generically — its features, architecture, state of the art, strengths, and limits on its own terms — useful to any reader. Applicability to `developing-today/code` belongs only in a clearly marked `## Supplemental: Relevance to developing-today/code` section at the bottom.
 >
 > **Zero duplication:** canonical per-game and platform docs for the 1,214-entry ROC Arcade Catalog live in `doc/roc-arcade-program/games/` (see [`games/README.md`](games/README.md)). Dated Phase 1 research records live in `doc/2026-12-02T19-30-00Z_research_track-*/`.
+
+## Synchronized Status Tracker & Queue
+
+- Multi-lane trackers & per-batch logs (Lanes 1–4): per-lane/batch `STATUS-lane{1..4}-b*.md` files in this directory (for example, [`STATUS-lane4.md`](STATUS-lane4.md))
 
 ## Template & Badge Convention
 
@@ -32,6 +36,8 @@ Living, cross-domain research section covering every game/platform, software/too
 
 ## Change log
 
+- r2 (2026-12-20): Added synchronized multi-lane `STATUS.md` (later split into per-lane `STATUS-lane*.md` trackers); Lane 3 Batch 001 added deep entries (`zig`, `dynamic-linking-abi-boundaries`), refreshed `roc` to `Deep Research Complete`, and added cross-linked starter drafts (`rust`, `android-ndk-jni`, `openblas`).
 - r1 (2026-12-20): Created living Research Catalog structure with template, five category indexes, and 26 initial entries grounded in verified repo state.
 - r2 (2026-12-20): Wave 5 recursive exploration Passes 1 & 2 under Root Epic `#28659` — **34 total entries** (+8 starter drafts, 5 next-wave discoveries queued in `program-status-tracker/README.md`).
 - r3 (2026-12-23): Pass 3 recursive exploration under `#29321` / `#28659` — **39 total entries** (+5 starter drafts: `gopher-gemini-spartan`, `quic-masque-relays`, `ecs-archetype-rollback`, `content-addressed-bao-merkle`, `wfp-dynamic-dispatch-isolation`).
+- r4 (2026-12-28): Replaced broken `STATUS.md` links with the live per-lane `STATUS-lane*.md` tracker layout (linking `STATUS-lane4.md`) and removed malformed merge-conflict remnant lines from the `## Change log`.

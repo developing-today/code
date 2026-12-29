@@ -250,6 +250,7 @@ fn schema(detail: impl Into<String>) -> RelationError {
 // Closed enums
 // ---------------------------------------------------------------------------
 
+#[collapse_debuginfo(yes)]
 macro_rules! closed_enum {
     (
         $(#[$meta:meta])*

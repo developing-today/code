@@ -1,3 +1,9 @@
+# ABI drift audit (2026-12-27): pure Roc consumer test module (`AcceptConsumer`) importing
+# `cal.Icalendar`, `cal.ImportAccept`, `cal.ImportPreview`, and `cal.Journal` with `expect`
+# suites covering import preview/accept/replay, 128-selection capacity, and duplicate/stale
+# refusal; defines no Roc `platform` header, FFI exports, or host ABI shims.
+# Checked against `pkgs/id/examples/roc-world/ABI.md`, `pkgs/id/examples/roc-web-wasm/ABI.md`,
+# and `pkgs/id/examples/roc-stdio/platform.roc`; zero ABI drift observed (Refs #20792, Refs #20785).
 import cal.Icalendar
 import cal.ImportAccept
 import cal.ImportPreview

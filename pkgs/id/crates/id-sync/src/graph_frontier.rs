@@ -69,6 +69,43 @@ impl GraphFrontier {
     pub fn new(store: SharedEventStore<EventStore>) -> Self {
         Self { store }
     }
+
+    /// Borrow the underlying shared event store handle.
+    #[must_use]
+    pub fn store(&self) -> &SharedEventStore<EventStore> {
+        &self.store
+    }
+
+    /// Number of memoized group roster entries currently held by the store.
+    #[must_use]
+    pub fn roster_cache_entries(&self) -> usize {
+        self.store
+            .read(|store| Ok(store.roster_cache_entries()))
+            .unwrap_or(0)
+    }
+
+    /// Total payload bytes retained by the store's memoized group roster cache.
+    #[must_use]
+    pub fn roster_cache_payload_bytes(&self) -> usize {
+        self.store
+            .read(|store| Ok(store.roster_cache_payload_bytes()))
+            .unwrap_or(0)
+    }
+
+    /// Number of resolved members currently on `group`'s roster.
+    ///
+    /// Returns `None` if `group` does not parse as a group hash or the
+    /// backing store read fails, matching the fail-closed identifier
+    /// parsing of [`MembershipFrontier::is_authorized`].
+    #[must_use]
+    pub fn roster_len(&self, group: &str) -> Option<usize> {
+        let Ok(group) = Hash::from_str(group.trim()) else {
+            return None;
+        };
+        self.store
+            .read(|store| Ok(store.roster(&group)?.len()))
+            .ok()
+    }
 }
 
 impl MembershipFrontier for GraphFrontier {
@@ -446,5 +483,37 @@ mod tests {
         events.ensure_identity_event().unwrap();
         assert!(frontier.is_authorized(&pkey_id(&bob), &group_text));
         assert!(!frontier.is_authorized(&pkey_id(&carol), &group_text));
+    }
+
+    #[test]
+    fn observability_helpers_report_roster_size_and_cache_usage() {
+        let (alice, bob) = (pkey(91), pkey(92));
+        let (_dir, store, group) = store_with_group(&alice, &bob);
+        let shared = SharedEventStore::new(store);
+        let frontier = GraphFrontier::new(shared.clone());
+        let group_text = group.to_string();
+
+        assert_eq!(frontier.roster_cache_entries(), 0);
+        assert_eq!(frontier.roster_cache_payload_bytes(), 0);
+        assert_eq!(frontier.roster_len(&group_text), Some(2));
+        assert_eq!(frontier.roster_len(&format!("  {group_text}  ")), Some(2));
+        assert_eq!(frontier.roster_len("not-a-hash"), None);
+
+        let unknown = Hash::digest(b"unknown-group-for-observability").to_string();
+        assert_eq!(frontier.roster_len(&unknown), Some(0));
+
+        assert!(frontier.roster_cache_entries() >= 1);
+        assert!(frontier.roster_cache_payload_bytes() > 0);
+        assert_eq!(
+            frontier.roster_cache_entries(),
+            frontier
+                .store()
+                .read(|s| Ok(s.roster_cache_entries()))
+                .unwrap()
+        );
+        assert_eq!(
+            frontier.roster_cache_payload_bytes(),
+            shared.read(|s| Ok(s.roster_cache_payload_bytes())).unwrap()
+        );
     }
 }

@@ -29,7 +29,7 @@ fn matching_host_and_filename_produce_zero_reports() {
     f.insert("produced_by".to_owned(), json!("scanner-v1"));
     let proj = project(&json!({"schema_version": 1, "fields": f}));
     assert!(proj.projectable);
-    assert!(proj.reports.is_empty());
+    assert_eq!(proj.reports, [] as [id_core::vfs_location::Report; 0]);
     let view = proj.view.unwrap();
     assert_eq!(view.host.as_deref(), Some("workstation-7"));
     assert_eq!(view.filename.as_deref(), Some("report.pdf"));

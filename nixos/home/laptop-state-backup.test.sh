@@ -90,7 +90,9 @@ check "happy path exits 0" [ "$RC" -eq 0 ]
 check "OK verdict line" grep -q "OK laptop state backed up" <<<"$OUT"
 check "marker written" [ -f "$H/backups/restic/.laptop-state-last-success-epoch" ]
 check "local repo snapshotted" grep -q "laptop-state-daily" "$H/backups/restic/laptop-state/snapshots"
-check "three backups (local+r2+drive)" [ "$(grep -c ' backup ' "$C" 2>/dev/null || echo 0)" = "3" ]
+check "three backups (local+drive-backup+drive)" [ "$(grep -c ' backup ' "$C" 2>/dev/null || echo 0)" = "3" ]
+check "offsite leg targets the backup Drive repo" grep -q "backupdrive:R2 Migration (2026-12-21)/supabase-backups/restic-laptop-state" "$C"
+check "no leg targets R2" bash -c "! grep -q 's3:' '$C'"
 check "tag used" grep -q "laptop-state-daily" "$C"
 check "opencode state backed up" grep -q "state/opencode" "$C"
 check "claimant state backed up" grep -q "state/opencode-claimant" "$C"

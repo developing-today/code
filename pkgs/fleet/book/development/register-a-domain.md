@@ -8,7 +8,7 @@ A domain exists in fleet because three things agree: the registry names it, a Ca
 
 ### Domains
 
-`pub const DOMAINS: &[Domain]` is the full registry, in help order, with 27 entries: `queue`, `serve`, `proxy`, `dispatch`, `dispatch-test`, `secrets`, `gh`, `bridge`, `orgs`, `kv`, `id`, `opencode`, `openchamber`, `mcpx`, `mcp`, `remote`, `agent`, `shell`, `search`, `cert`, `laptop-agent`, `commander`, `http`, `ssh`, `laptop`, `host`, `actions`. `pub fn domain(name)` is a linear find over it.
+`pub const DOMAINS: &[Domain]` is the full registry, in help order, with 28 entries: `queue`, `serve`, `proxy`, `dispatch`, `dispatch-test`, `secrets`, `gh`, `bridge`, `orgs`, `kv`, `deploy`, `id`, `opencode`, `openchamber`, `mcpx`, `mcp`, `remote`, `agent`, `shell`, `search`, `cert`, `laptop-agent`, `commander`, `http`, `ssh`, `laptop`, `host`, `actions`. `pub fn domain(name)` is a linear find over it.
 
 `struct Domain` is the unit that help lists, stubs name, and config disables:
 
@@ -21,17 +21,17 @@ A domain exists in fleet because three things agree: the registry names it, a Ca
 | `aliases: &'static [&str]`            | The domain's argv0 aliases.                                                                                                                                                                                      |
 | `subcommands: &'static [&str]`        | The top-level verb inventory, rendered by domain help and checked by the DOC-01 machine test.                                                                                                                    |
 
-`struct AliasRoute { domain, implied_arg }` and `pub fn alias_route(argv0)` define the argv0 map. The shipped aliases are: `repo-queue` → `queue`; `queue-broker` → `serve` with implied arg `queue-broker`; `secrets-broker` → `serve` with implied arg `secrets-broker`; `laptop-agent-broker` → `proxy` with implied arg `serve`; `atlas-search` → `search`; `laptop-agent` → `laptop-agent`. An argv0 that is none of {`fleet`, a variant name, an alias} is a usage error at exit 2 naming the expected names. `is_known_invocation_name(name)` is `fleet` ∨ variant name ∨ alias.
+`struct AliasRoute { domain, implied_arg }` and `pub fn alias_route(argv0)` define the argv0 map. The shipped aliases are: `repo-queue` → `queue`; `queue-broker` → `serve` with implied arg `queue-broker`; `secrets-broker` → `serve` with implied arg `secrets-broker`; `laptop-agent-broker` → `proxy` with implied arg `serve`; `atlas-search` → `search`; `pki` → `cert`; `laptop-agent` → `laptop-agent`. An argv0 that is none of {`fleet`, a variant name, an alias} is a usage error at exit 2 naming the expected names. `is_known_invocation_name(name)` is `fleet` ∨ variant name ∨ alias.
 
-### Capabilities: the 27 atoms
+### Capabilities: the 28 atoms
 
-`enum Capability` has 24 variants with stable string ids (`Capability::id`, `Capability::ALL`):
+`enum Capability` has 28 variants with stable string ids (`Capability::id`, `Capability::ALL`):
 
-`proxy-connect`, `proxy-serve`, `proxy-raw-splice`, `queue`, `queue-broker`, `secrets-broker`, `search`, `search-serve`, `dispatch`, `dispatch-test`, `laptop-agent`, `secrets`, `gh`, `bridge`, `agent`, `commander`, `laptop-http`, `laptop-ssh`, `laptop`, `cert`, `actions`, `orgs`, `kv`, `id`, `tools`, `mcp-serve`, `remote`.
+`proxy-connect`, `proxy-serve`, `proxy-raw-splice`, `queue`, `queue-broker`, `secrets-broker`, `search`, `search-serve`, `dispatch`, `dispatch-test`, `laptop-agent`, `secrets`, `gh`, `bridge`, `agent`, `commander`, `laptop-http`, `laptop-ssh`, `laptop`, `cert`, `actions`, `orgs`, `kv`, `id`, `tools`, `mcp-serve`, `remote`, `deploy`.
 
 Note there is no `shell` capability atom: the `shell` domain rides on the `agent` capability.
 
-`CapabilitySet` is a `BTreeSet<Capability>`, built with `capability_set(&[…])`. Named sets: `full_capabilities()` (all 27), `serve_capabilities()` = {ProxyConnect, ProxyServe, ProxyRawSplice, QueueBroker, SecretsBroker, SearchServe, Secrets}, and `connect_capabilities()` = {ProxyConnect, ProxyRawSplice}.
+`CapabilitySet` is a `BTreeSet<Capability>`, built with `capability_set(&[…])`. Named sets: `full_capabilities()` (all 28), `serve_capabilities()` = {ProxyConnect, ProxyServe, ProxyRawSplice, QueueBroker, SecretsBroker, SearchServe, Secrets}, and `connect_capabilities()` = {ProxyConnect, ProxyRawSplice}.
 
 ### `CapState`: the four availability states
 
@@ -55,7 +55,7 @@ Two layers, and both must agree.
 **Layer 1 — Cargo features on the binary crate** (`crates/fleet/Cargo.toml`, `[features]`):
 
 - `default = ["full"]`.
-- `full = [proxy-serve, queue, queue-broker, secrets-broker, search, search-serve, dispatch, dispatch-test, laptop-agent, secrets, gh, bridge, agent, opencode-probe]`.
+- `full = [proxy-serve, queue, queue-broker, secrets-broker, search, search-serve, dispatch, dispatch-test, laptop-agent, commander, http, ssh, laptop, host, secrets, gh, bridge, agent, cert, actions, orgs, kv, deploy, release, id, tools, mcp-serve, mcp-http, remote, opencode-probe, generate]`.
 - `serve = [proxy-serve, queue-broker, secrets-broker, search-serve, secrets, opencode-probe]` — the broker-side subset, shipped as one feature for the Nix build.
 - The connect build is `--no-default-features` with nothing optional on.
 - `proxy-connect` is **not** a feature: it is compiled into every variant.
@@ -93,3 +93,7 @@ Help renders the same states without stubbing: domain help is registry data and 
 6. **Capabilities JSON.** Nothing extra to write: `fleet capabilities` is generated from the registry plus `compiled_capabilities()`, so a correctly registered domain appears in it automatically, with its per-domain `state` one of `available`, `not-in-build`, `narrowed-by-name`, `disabled-by-config`. Verify it does, on both a full build and a narrowed build.
 7. **Build and smoke coverage.** A Nix attribute only if the domain needs a new variant (rare — variants are profiles, not domains). Smoke coverage in `pkgs/fleet/smoke.sh` that the domain renders in help on every variant and stubs at 69 where it is unavailable.
 8. **Docs in the same change (DOC-01).** `pkgs/fleet/docs/verbs.md` and this book in the same change — see [Keeping this book current](keeping-this-book-current.md). The DOC-01 machine test (`pmo_operator_docs_match_registered_help_inventory`) ties the README's operator contract to the registered inventory, so a registry entry without its contract docs fails the workspace suite.
+
+## Related documentation
+
+- [Fleet schedule registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of recurring fleet automation, scheduled GitHub Actions workflows, and host timer cadences across the estate.

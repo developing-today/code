@@ -20,3 +20,4 @@ Origin servers frequently cannot emit the final HTTP response header block immed
 ## 3. Spec-Gen and Verification Implications
 
 - HTTP gateway and client specs supporting `103 Early Hints` should verify multi-`1xx` framing before the final status line, ensure `103` headers never overwrite final-response security or caching semantics, and test graceful degradation when the final response is a redirect or error.
+- **Primary Reference**: K. Oku, _An HTTP Status Code for Indicating Hints_, IETF RFC 8297, Experimental, December 2017 (`https://www.rfc-editor.org/info/rfc8297/`).

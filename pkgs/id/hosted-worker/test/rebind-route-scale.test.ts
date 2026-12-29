@@ -1,10 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import {
-  getRebindRouteStats,
-  handleRebindRequest,
-  resetRebindRouteStats,
-} from "../src/rebind-route.ts";
+import { getRebindRouteStats, handleRebindRequest, resetRebindRouteStats } from "../src/rebind-route.ts";
 
 const KEY_HEX = "a".repeat(64);
 const BASE_RECORD = {

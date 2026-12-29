@@ -126,6 +126,16 @@ FLEET_HEADER_CONFIG='//! Rehomed verbatim copy of pkgs/atlas-search'\''s server_
 //! limit: mirror every change in both copies. Drift guard:
 //! .github/scripts/check-fleet-search-parity.sh.'
 
+ATLAS_HEADER_WS='//! Source of the verbatim copy in pkgs/fleet'\''s fleet-search crate:
+//! mirror every change there. Drift guard:
+//! .github/scripts/check-fleet-search-parity.sh.
+//!'
+
+FLEET_HEADER_WS='//! Rehomed verbatim copy of pkgs/atlas-search'\''s server_ws.rs (#34352):
+//! the streaming door must behave identically under either name, so
+//! mirror every change in both copies. Drift guard:
+//! .github/scripts/check-fleet-search-parity.sh.'
+
 # Guard the mktemp result before use (#24127): an empty result
 # would turn every "$TMP/..." path into a root-relative write.
 TMP="$(mktemp -d)" || TMP=""
@@ -203,8 +213,9 @@ check_pair server/server_feedback.rs "$ATLAS_HEADER_FEEDBACK" "$FLEET_HEADER_FEE
 check_pair server/server_http.rs "$ATLAS_HEADER_HTTP" "$FLEET_HEADER_HTTP"
 check_pair server/server_error.rs "$ATLAS_HEADER_ERROR" "$FLEET_HEADER_ERROR"
 check_pair server/server_config.rs "$ATLAS_HEADER_CONFIG" "$FLEET_HEADER_CONFIG"
+check_pair server/server_ws.rs "$ATLAS_HEADER_WS" "$FLEET_HEADER_WS"
 
 if [ "$fail" -ne 0 ]; then
   exit 1
 fi
-echo "fleet-search parity: OK - pyjson.rs, render.rs, server.rs, server/server_feedback.rs, server/server_http.rs, server/server_error.rs and server/server_config.rs match atlas-search byte-for-byte outside the pinned parity headers (#5433 contract, guard #5920)"
+echo "fleet-search parity: OK - pyjson.rs, render.rs, server.rs, server/server_feedback.rs, server/server_http.rs, server/server_error.rs, server/server_config.rs and server/server_ws.rs match atlas-search byte-for-byte outside the pinned parity headers (#5433 contract, guard #5920)"

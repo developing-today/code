@@ -26,10 +26,13 @@ outcome and the link list.
 ./build.sh
 ```
 
-`main.roc` imports `pf.RocJson` and `pf.Screen` on `../roc-world/platform.roc`
-and ignores host events (participant 0). `build.sh` sources
-`../roc-toolchain.sh` (enforcing `../../nix/roc-version`), builds
-`../roc-world/build-host.sh`, compiles `main.roc` with
+[`main.roc`](main.roc) imports `pf.RocJson` and `pf.Screen` on [`../roc-world/platform.roc`](../roc-world/platform.roc),
+ignores host events (participant 0), and emits `wants = |_model| "{}"`
+([`main.roc`](main.roc):140-141; no subscriptions or runtime capability requests under
+[`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
+and [`../roc-world/ABI.md#capability-protocol`](../roc-world/ABI.md#capability-protocol)). [`build.sh`](build.sh) sources
+[`../roc-toolchain.sh`](../roc-toolchain.sh) (enforcing `../../nix/roc-version`), builds
+[`../roc-world/build-host.sh`](../roc-world/build-host.sh), compiles `main.roc` with
 `--target=wasm32 --wasm-memory=8454144`, shrinks with
 `wasm-opt -Os --all-features` and `wasm-tools strip` (keeping the `name`
 section so Wasmtime trap traces resolve), and validates `mind-map.wasm` with
@@ -47,3 +50,11 @@ id serve --data-dir ./data --world --world-admin-token "$ADMIN" \
 
 Join with SSH or the web page and send an input such as
 `{"kind":"Rename","id":"U","name":"Inbox"}` to relabel U.
+
+## Scheduled CI & Fleet Registry
+
+Recurring `pkgs/id` verification schedules are tracked in the repository
+[fleet schedule registry](../../../../doc/fleet-schedule-registry.md):
+
+- [`id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml): scheduled daily at `17 7 * * *` (UTC).
+- [`id-check.yml`](../../../../.github/workflows/id-check.yml): scheduled daily at `41 8 * * *` (UTC).

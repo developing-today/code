@@ -260,7 +260,7 @@ impl GestureTranslator {
                 // threshold but below the long-press threshold is a
                 // deliberate slow press — a plain release, not a
                 // click and not a long press.
-                let held_duration_ms = at_ms - active.down_at_ms;
+                let held_duration_ms = at_ms.saturating_sub(active.down_at_ms);
                 // A platform may coalesce intermediate motion. The release
                 // cell must still match the start cell to count as a tap.
                 let is_click = !active.moved
@@ -1114,5 +1114,226 @@ mod tests {
         let cancel = frames(gestures.disconnect());
         assert_eq!(cancel.len(), 1);
         assert_eq!(cancel[0]["event"], "cancel");
+    }
+}
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod proptests {
+    use super::*;
+    use proptest::prelude::*;
+
+    fn arb_touch_input() -> impl Strategy<Value = TouchInput> {
+        prop_oneof![
+            (0u32..4, any::<u16>(), any::<u16>(), 0u64..10_000).prop_map(
+                |(pointer_id, x, y, at_ms)| TouchInput::Down {
+                    pointer_id,
+                    x,
+                    y,
+                    at_ms,
+                }
+            ),
+            (0u32..4, any::<u16>(), any::<u16>()).prop_map(|(pointer_id, x, y)| TouchInput::Move {
+                pointer_id,
+                x,
+                y,
+            }),
+            (0u32..4, any::<u16>(), any::<u16>(), 0u64..10_000).prop_map(
+                |(pointer_id, x, y, at_ms)| TouchInput::Up {
+                    pointer_id,
+                    x,
+                    y,
+                    at_ms,
+                }
+            ),
+            (0u32..4).prop_map(|pointer_id| TouchInput::Cancel { pointer_id }),
+            (any::<u16>(), any::<u16>(), -1000i64..1000, -1000i64..1000)
+                .prop_map(|(x, y, dx, dy)| TouchInput::Pan { x, y, dx, dy }),
+            Just(TouchInput::PinchStart),
+            (any::<u16>(), any::<u16>()).prop_map(|(x, y)| TouchInput::StylusHover { x, y }),
+            (any::<u16>(), any::<u16>()).prop_map(|(x, y)| TouchInput::SecondaryDown { x, y }),
+        ]
+    }
+
+    proptest! {
+        #[test]
+        fn prop_arbitrary_touch_sequence_never_panics_and_disconnect_is_idempotent(
+            inputs in prop::collection::vec(arb_touch_input(), 0..64),
+            ticks in prop::collection::vec(0u64..20_000, 0..16),
+        ) {
+            let mut gestures = AndroidGestures::new();
+            for (idx, input) in inputs.into_iter().enumerate() {
+                for out in gestures.handle(input) {
+                    match out {
+                        AndroidGestureOutput::Frame(val) => {
+                            prop_assert_eq!(val.get("type").and_then(|v| v.as_str()), Some("pointer"));
+                            prop_assert_eq!(
+                                val.get("environment").and_then(|v| v.as_str()),
+                                Some("android")
+                            );
+                        }
+                        AndroidGestureOutput::Refused { gesture, reason } => {
+                            prop_assert!(!gesture.is_empty());
+                            prop_assert!(!reason.is_empty());
+                        }
+                    }
+                }
+                if let Some(&now_ms) = ticks.get(idx) {
+                    let _ = gestures.advance_time(now_ms);
+                }
+            }
+            let _ = gestures.disconnect();
+            prop_assert!(gestures.disconnect().is_empty());
+        }
+
+        #[test]
+        fn prop_stationary_release_click_band_matches_threshold(
+            pointer_id in any::<u32>(),
+            x in any::<u16>(),
+            y in any::<u16>(),
+            click_threshold_ms in 0u64..2_000,
+            long_press_threshold_ms in 0u64..2_000,
+            down_at_ms in 0u64..100_000,
+            held_ms in 0u64..5_000,
+        ) {
+            let mut tr = GestureTranslator::with_thresholds(click_threshold_ms, long_press_threshold_ms);
+            let _ = tr.handle(TouchInput::Down {
+                pointer_id,
+                x,
+                y,
+                at_ms: down_at_ms,
+            });
+            let up_at_ms = down_at_ms.saturating_add(held_ms);
+            let outs = tr.handle(TouchInput::Up {
+                pointer_id,
+                x,
+                y,
+                at_ms: up_at_ms,
+            });
+            prop_assert_eq!(outs.len(), 1);
+            match &outs[0] {
+                GestureOutput::Frame(ClientFrame::Pointer {
+                    event: PointerEvent::Release,
+                    held_duration_ms: Some(duration),
+                    is_click: Some(is_click),
+                    ..
+                }) => {
+                    prop_assert_eq!(*duration, up_at_ms.saturating_sub(down_at_ms));
+                    prop_assert_eq!(*is_click, *duration < click_threshold_ms);
+                }
+                other => prop_assert!(false, "expected Release frame, got {other:?}"),
+            }
+        }
+
+        #[test]
+        fn prop_coalesced_cell_mismatch_never_classifies_as_click(
+            pointer_id in any::<u32>(),
+            x0 in any::<u16>(),
+            y0 in any::<u16>(),
+            x1 in any::<u16>(),
+            y1 in any::<u16>(),
+            down_at_ms in 0u64..10_000,
+            held_ms in 0u64..CLICK_THRESHOLD_MS,
+        ) {
+            prop_assume!((x0, y0) != (x1, y1));
+            let mut tr = GestureTranslator::new();
+            let _ = tr.handle(TouchInput::Down {
+                pointer_id,
+                x: x0,
+                y: y0,
+                at_ms: down_at_ms,
+            });
+            let outs = tr.handle(TouchInput::Up {
+                pointer_id,
+                x: x1,
+                y: y1,
+                at_ms: down_at_ms.saturating_add(held_ms),
+            });
+            prop_assert_eq!(outs.len(), 1);
+            match &outs[0] {
+                GestureOutput::Frame(ClientFrame::Pointer {
+                    event: PointerEvent::Release,
+                    is_click: Some(is_click),
+                    ..
+                }) => prop_assert!(!*is_click),
+                other => prop_assert!(false, "expected Release frame, got {other:?}"),
+            }
+        }
+
+        #[test]
+        fn prop_long_press_synthesized_at_most_once_when_stationary(
+            pointer_id in any::<u32>(),
+            x in any::<u16>(),
+            y in any::<u16>(),
+            down_at_ms in 0u64..10_000,
+            threshold in 1u64..2_000,
+            probe_offsets in prop::collection::vec(0u64..4_000, 1..20),
+        ) {
+            let mut tr = GestureTranslator::with_thresholds(CLICK_THRESHOLD_MS, threshold);
+            let _ = tr.handle(TouchInput::Down {
+                pointer_id,
+                x,
+                y,
+                at_ms: down_at_ms,
+            });
+            let mut long_press_count = 0usize;
+            let mut reached_threshold = false;
+            for offset in probe_offsets {
+                let now_ms = down_at_ms.saturating_add(offset);
+                if now_ms.saturating_sub(down_at_ms) >= threshold {
+                    reached_threshold = true;
+                }
+                let outs = tr.advance_time(now_ms);
+                long_press_count += outs.len();
+            }
+            prop_assert_eq!(long_press_count, usize::from(reached_threshold));
+        }
+
+        #[test]
+        fn prop_second_simultaneous_contact_refused_without_corrupting_active(
+            p1 in any::<u32>(),
+            p2 in any::<u32>(),
+            x1 in any::<u16>(),
+            y1 in any::<u16>(),
+            x2 in any::<u16>(),
+            y2 in any::<u16>(),
+        ) {
+            let mut tr = GestureTranslator::new();
+            let _ = tr.handle(TouchInput::Down {
+                pointer_id: p1,
+                x: x1,
+                y: y1,
+                at_ms: 100,
+            });
+            let refused = tr.handle(TouchInput::Down {
+                pointer_id: p2,
+                x: x2,
+                y: y2,
+                at_ms: 110,
+            });
+            prop_assert_eq!(refused.len(), 1);
+            prop_assert!(matches!(
+                refused[0],
+                GestureOutput::Refused {
+                    gesture: "press",
+                    reason: InputRefusalReason::MultiTouchDeferred,
+                }
+            ), "expected MultiTouchDeferred refusal");
+            let cancel = tr.disconnect();
+            prop_assert_eq!(cancel.len(), 1);
+            match &cancel[0] {
+                GestureOutput::Frame(ClientFrame::Pointer {
+                    event: PointerEvent::Cancel,
+                    pointer_id,
+                    x,
+                    y,
+                    ..
+                }) => {
+                    prop_assert_eq!(*pointer_id, p1);
+                    prop_assert_eq!(*x, x1);
+                    prop_assert_eq!(*y, y1);
+                }
+                other => prop_assert!(false, "expected Cancel for p1, got {other:?}"),
+            }
+        }
     }
 }

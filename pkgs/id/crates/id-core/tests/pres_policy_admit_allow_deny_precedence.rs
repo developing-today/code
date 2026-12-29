@@ -1,3 +1,8 @@
+//! ABI drift audit (`2026-12-26T05:05:17Z`): Rust-only `PresentationPolicy` precedence test
+//! with no C FFI exports or Roc host shims; verified free of drift against
+//! `pkgs/id/examples/roc-world/ABI.md`, `pkgs/id/examples/roc-web-wasm/ABI.md`,
+//! and `pkgs/id/examples/roc-stdio/platform.roc`.
+//!
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use id_core::presentation_policy::{

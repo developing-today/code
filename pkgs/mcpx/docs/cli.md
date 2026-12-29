@@ -105,20 +105,21 @@ is really about which kind one is looking at.
 
 ### Kind 1: hand-parsed global flags, before the subcommand
 
-A short list, parsed by hand in `cmd/mcpx/main.go` before any
-subcommand is chosen. These, and only these, have fixed global
-meanings:
+A short list, parsed by hand in `internal/cli/run.go` (called from
+`cmd/mcpx/main.go`) before any subcommand is chosen. These, and only
+these, have fixed global meanings:
 
-| flag              | what it does                                          |
-| ----------------- | ----------------------------------------------------- |
-| `--json`          | one machine-readable document instead of human output |
-| `--tui`           | open the TUI browser (also a subcommand)              |
-| `--profile <a,b>` | add profiles to the active set                        |
-| `--skip-default`  | narrow the active set to exactly the named profiles   |
-| `--all-profiles`  | activate every profile                                |
-| `--config <file>` | use this config file alone                            |
-| `--version`, `-v` | print the version and exit                            |
-| `--help`, `-h`    | print help and exit                                   |
+| flag                   | what it does                                          |
+| ---------------------- | ----------------------------------------------------- |
+| `--json`               | one machine-readable document instead of human output |
+| `--tui`                | open the TUI browser (also a subcommand)              |
+| `--profile <a,b>`      | add profiles to the active set                        |
+| `--skip-default`       | narrow the active set to exactly the named profiles   |
+| `--all-profiles`       | activate every profile                                |
+| `--config <file>`      | use this config file alone                            |
+| `--paths-config <a,b>` | seed config file paths before settings load (`#1842`) |
+| `--version`, `-v`      | print the version and exit                            |
+| `--help`, `-h`         | print help and exit                                   |
 
 One extension to that list: a setting that **every** command
 accepts is also accepted as a global flag, so
@@ -197,6 +198,10 @@ grouping `mcpx help` presents, and what each group is for:
 | **configuration** | shaping mcpx itself: `config`, `settings`, `servers`, `secrets`, `init`, `install`, `uninstall`, `registry`, `api`, `adapter`, `plugin`, plus `help`, `man` and `completion` |
 | **inspection**    | looking at what happened: `diagnose`, `elicit`, `doctor`, `tui`, `explore`, `dashboard`, `interactions`, `log`, `stats`, `hook`, `want`                                      |
 | **operations**    | one generated command per `/v1` operation (for example `mcpx artifact list`) — these exist the moment an operation is declared, with flags from its parameters               |
+
+The table lists canonical command names; `internal/cli/dispatch.go`
+also registers three hand-written aliases (`list` and `namespaces` for
+`ls`, and `logs` for `log`).
 
 For any one command, `mcpx help <command>` is the reference: it
 is printed from the same declaration the table is generated

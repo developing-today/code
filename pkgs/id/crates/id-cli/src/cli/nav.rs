@@ -97,6 +97,14 @@ pub struct NavArgs {
     pub json: bool,
 }
 
+/// Arguments for `id nav-export`.
+#[derive(Args, Debug, Clone, PartialEq, Eq)]
+pub struct NavExportArgs {
+    /// Write the snapshot envelope to this file instead of stdout.
+    #[arg(long)]
+    pub out: Option<PathBuf>,
+}
+
 impl NavArgs {
     /// The wire request these arguments name.
     #[must_use]

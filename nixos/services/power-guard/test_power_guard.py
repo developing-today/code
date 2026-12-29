@@ -203,6 +203,25 @@ class DaemonSubprocessTests(unittest.TestCase):
             out, err = proc.communicate(timeout=10)
             return proc.returncode, out, err, False
 
+    def wait_for_marker(self, env, seconds=10):
+        deadline = time.time() + seconds
+        proc = subprocess.Popen(
+            [sys.executable, str(DAEMON)],
+            env=env,
+            cwd=self.tmp.name,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        try:
+            while time.time() < deadline and not self.marker.exists():
+                if proc.poll() is not None:
+                    break
+                time.sleep(0.05)
+        finally:
+            proc.terminate()
+            proc.communicate(timeout=10)
+
     def test_invalid_overrides_exit_nonzero_named_no_traceback_no_fire(self):
         cases = [
             {"POWER_GUARD_CONFIRM": "0"},
@@ -522,25 +541,7 @@ class SleepCmdDaemonTests(unittest.TestCase):
     setUp = DaemonSubprocessTests.setUp
     daemon_env = DaemonSubprocessTests.daemon_env
     run_daemon = DaemonSubprocessTests.run_daemon
-
-    def wait_for_marker(self, env, seconds=10):
-        deadline = time.time() + seconds
-        proc = subprocess.Popen(
-            [sys.executable, str(DAEMON)],
-            env=env,
-            cwd=self.tmp.name,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-        )
-        try:
-            while time.time() < deadline and not self.marker.exists():
-                if proc.poll() is not None:
-                    break
-                time.sleep(0.05)
-        finally:
-            proc.terminate()
-            proc.communicate(timeout=10)
+    wait_for_marker = DaemonSubprocessTests.wait_for_marker
 
     def test_invalid_sleep_cmd_exits_named_before_polling(self):
         for raw in ("", "   ", "systemctl 'hybrid-sleep"):

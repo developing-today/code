@@ -1,13 +1,13 @@
 # runtime-db-export
 
 Periodic export of the Muse runtime records DB into the Turso DB
-`muse-mirror` (`agent_mirror_*` tables). Built 2026-10-29, approved by
+`fleet-mirror` (renamed from `muse-mirror`, `#6619`; `agent_mirror_*` tables). Built 2026-10-29, approved by
 the user 2026-10-28. Runs as an agent cron job `runtime-db-export` every 6 hours
 (America/Chicago) — it must be an agent job because scripts cannot reach the
 runtime DB (per-exec mount namespaces hide the socket); the only source
 route is the `muse.db` tool inside an agent run.
 
-Turso is the store: everything here lands in the Turso DB `muse-mirror`
+Turso is the store: everything here lands in the Turso DB `fleet-mirror`
 (`agent_mirror_*`).
 
 ## Files
@@ -22,19 +22,20 @@ Turso is the store: everything here lands in the Turso DB `muse-mirror`
 - `turso_client.py` — the Turso transport (libsql HTTP pipeline) + the
   SQLite DDL for all 28 landing tables (created on first use; the 20
   migration-copied tables already exist). Token by BWS name only
-  (`turso.muse-mirror-rw-token`), resolved via `fleet secrets get` with an
+  (`turso.fleet-mirror-rw-token`), resolved via `fleet secrets get` with an
   automatic direct-BWS fallback when the broker's cached value is rejected.
-  Also provides the staging mode: `RDE_TURSO_URL=file:/path.db` runs the
-  identical SQL path against a local SQLite file.
+  Also provides the staging mode (`RDE_TURSO_URL=file:/path.db` runs the
+  identical SQL path against a local SQLite file) and `RDE_PRINT_SQL=1`
+  to print generated statements without executing.
 - `load_from_output.py` / `page_load.py` — feed saved oversized muse.db
   outputs into the loader without rows passing through agent generation;
   page_load prints the next keyset cursor.
-- `run_sql.py` — raw SQL files → Turso muse-mirror (prunes, reconciliation
+- `run_sql.py` — raw SQL files → Turso `fleet-mirror` (prunes, reconciliation
   counts). Translates the PG dialect the job body uses (`agent.mirror_*`
   names, `now()`, `DATE 'YYYY-MM-DD'`) to SQLite/libsql.
 - `set_state.py` — records a unit's outcome in BOTH `state.json` and
   `agent_mirror_export_state`.
-- `spec_m1..m8.json`, `spec_r1.json`, `spec_r2.json`, `spec_s5.json` —
+- `spec_m1..m5.json`, `spec_m8.json`, `spec_r1.json`, `spec_r2.json`, `spec_s5.json` —
   loader specs for the saved-output flow.
 - `prune_m1.sql`, `prune_m4.sql` — SQL prune scripts executed via `run_sql.py`.
 - `state.json` _(runtime state file — not checked into this directory)_ —
@@ -53,7 +54,7 @@ This directory also holds the laptop credential-snapshot scripts (separate from 
 - `test-backup.sh` — offline regression suite for `backup.sh` (`#3340`, `#4602`, `#6178`).
 - CI workflow: [`.github/workflows/agent-backup-tests.yml`](../../.github/workflows/agent-backup-tests.yml) runs `test-backup.sh` and `test_turso_client.py` nightly (`17 7 * * *`, 07:17 UTC) and on `workflow_dispatch` (inventoried in [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md)).
 
-## Landing tables (28, all in Turso `muse-mirror` as `agent_mirror_*`)
+## Landing tables (28, all in Turso `fleet-mirror` as `agent_mirror_*`)
 
 Mirrors: mirror_scheduler_jobs (162), mirror_scheduler_job_runs,
 mirror_agent_agents, mirror_goals_goals (49), mirror_goals_updates,
@@ -129,8 +130,8 @@ every run.)
 
 ## Operations
 
-- Inspect health: `agent_mirror_export_state` in muse-mirror
-  (`turso db shell muse-mirror`) or `state.json` (last_status / last_error
+- Inspect health: `agent_mirror_export_state` in `fleet-mirror`
+  (`turso db shell fleet-mirror`) or `state.json` (last_status / last_error
   per unit; failures are isolated per unit and named in the run's report
   line).
 - Manual run: `cron.run runtime-db-export`. Cadence changes need the user.

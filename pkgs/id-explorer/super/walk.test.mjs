@@ -44,8 +44,8 @@ test('walk around reception using ordinary inputs, route east via Hall into Atri
   assert.equal(h.log.at(-1)[1].phase,'arrive')
   assert.ok(Math.hypot(h.p.x-goal.x,h.p.y-goal.y)<=1)
   assert.deepEqual(h.actions,[])
-  // Reception-to-Atrium wall at y=2640 is solid, so route bypasses east through Hall.
-  assert.ok(h.points.some(p=>p.x>=840&&p.y<2640))
+  // Reception-to-Atrium baffle at y=2640 ends at x=-72, so route bypasses east of x=-72.
+  assert.ok(h.points.some(p=>p.x>=-72&&p.y<2640))
   const trace=h.points.filter((_,i)=>i%3===2).map(p=>({...p,ms:150}))
   assert.ok(validateTrace({...spawn,n:0},trace,h.points.length*50,h.blocked))
 })
@@ -115,7 +115,7 @@ test('a newly closed shutter cannot be walked through, a replaced cabinet cannot
 
 test('blocked solids, invalid points and distant requests cannot teleport or interact',()=>{
   const h=hotel()
-  assert.equal(h.nav.go({x:-842,y:2942}),false)
+  assert.equal(h.nav.go({x:-1360,y:2890}),false)
   assert.equal(h.nav.go({x:NaN,y:2}),false)
   assert.equal(h.nav.go({x:1e9,y:1e9}),false)
   assert.equal(h.nav.active(),false)
@@ -350,3 +350,30 @@ test('Door oracle • continuous gamepad movement enters and exits via the ordin
     assert.ok((p.x+72)*side<0)
   }
 })
+
+test('Hidden Backroom exterior oracle • tapping inside shrouded Backroom or on hidden fixtures fails from outside',()=>{
+  const h=hotel({x:-200,y:1310})
+  h.states.breakroom=false
+  const pool=h.api.objects.find(o=>o.kind==='pool')
+  const fridge=h.api.objects.find(o=>o.kind==='fridge')
+  assert.ok(pool&&fridge)
+  assert.equal(h.nav.go({x:pool.x,y:pool.y}),false,'hidden pool table must not be clickable from Arcade')
+  assert.equal(h.nav.go({x:fridge.x,y:fridge.y}),false,'hidden fridge must not be clickable from Arcade')
+  assert.equal(h.nav.go({x:300,y:1200}),false,'hidden Backroom floor must not be clickable from Arcade')
+  // Stepping right across the open breakroom doorway remains allowed.
+  assert.equal(h.nav.go({x:-36,y:1310}),true,'stepping across open breakroom door stays valid')
+  // From inside Backroom, tapping the pool table works normally.
+  const inside=hotel({x:420,y:1200})
+  assert.equal(inside.nav.go({x:pool.x,y:pool.y}),true)
+})
+
+test('Chair backrest approach oracle • tapping a north-facing chair from behind requires walking to its front',()=>{
+  const h=hotel({x:-310,y:4130})
+  const stool=h.api.objects.find(o=>o.kind==='chair'&&o.facing==='n'&&o.x===-310&&o.y===4084)
+  assert.ok(stool)
+  assert.equal(h.nav.go({x:stool.x,y:stool.y}),true)
+  // Must keep an active route instead of immediately triggering sit behind the backrest (y > stool.y).
+  assert.equal(h.nav.active(),true,'must route around chair rather than accepting behind-backrest')
+  assert.equal(h.actions.length,0,'must not immediately fire sit from behind backrest')
+})
+

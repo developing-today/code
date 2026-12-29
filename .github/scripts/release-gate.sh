@@ -18,9 +18,9 @@
 #   2. Every watched workflow must report a completed `success` verdict,
 #      judged by trigger class (verified against the workflow files on
 #      main, 2026-11-13):
-#      - Unfiltered push workflows (mcpx) require a successful push
+#      - MCPX has path filters but still requires a successful push
 #        on the exact release SHA. Older successes never substitute.
-#      - Path-filtered push workflows (currently none) can fall back
+#      - Workflows eligible for path fallback (currently none) can fall back
 #        to the latest push when no exact-SHA run exists.
 #      - Non-push workflows (schedule/workflow_dispatch only) use
 #        their latest completed run on main, of any event, whose head
@@ -358,10 +358,14 @@ FAKE_GH
   run_gate_case failed 1
   run_gate_case missing 1
   run_gate_case pending 1
-  # mcpx.yml pushes on every main commit. Never accept an older run.
+  # MCPX path filters limit scheduling. Never accept an older run.
   check "mcpx requires a push" 1 -- is_non_push mcpx
   check "mcpx has no path fallback" 1 -- is_path_filtered mcpx
   run_gate_case fallback 1
+  if ! grep -Fq 'mcpx: no push run on aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa (exact-SHA run required; older runs cannot qualify)' "$tmp/output"; then
+    echo "NOT OK: missing MCPX push must identify the uncovered release commit"
+    failures=$((failures + 1))
+  fi
   run_gate_case fallback-red 1
   run_gate_case success 1 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 
@@ -784,11 +788,8 @@ for wf in "${WATCHED_WORKFLOWS[@]}"; do
   basis="exact-SHA run"
   if [ -z "$run_json" ]; then
     if ! is_path_filtered "$wf"; then
-      # Not path-filtered: this workflow runs on every push to main (or is
-      # expected to), so a missing exact-SHA run means its verdict on the
-      # tagged code does not exist yet — refuse rather than judge an
-      # older run.
-      verdict_fail "$wf: no push run on $SHA (exact-SHA run required; workflow is not path-filtered)"
+      # Trigger paths and permission to reuse older evidence are separate.
+      verdict_fail "$wf: no push run on $SHA (exact-SHA run required; older runs cannot qualify)"
       failures=$((failures + 1))
       continue
     fi

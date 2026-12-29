@@ -1,3 +1,7 @@
+//! ABI.md drift audit (20261228-052309, base `9cb51103d89b`, Refs #20792, Refs #20785):
+//! Verified pure safe Rust with zero `unsafe` blocks, zero `extern "C"` or
+//! `#[no_mangle]` FFI exports, and zero Roc host ABI shims; no drift against
+//! `pkgs/id/examples/roc-world/ABI.md` or `pkgs/id/examples/roc-web-wasm/ABI.md`.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::collections::BTreeSet;
@@ -35,7 +39,7 @@ fn sign_blob(
 fn thumbnail_enforces_ceilings_and_non_relaxing_authority() {
     let key = SigningKey::from_bytes(&[13u8; 32]);
     let eu = BlobResidencyScope::Scoped {
-        jurisdictions: ["eu-west".to_owned()].into_iter().collect::<BTreeSet<_>>(),
+        jurisdictions: std::iter::once("eu-west".to_owned()).collect::<BTreeSet<_>>(),
     };
     let eu_us = BlobResidencyScope::Scoped {
         jurisdictions: ["eu-west".to_owned(), "us-east".to_owned()]

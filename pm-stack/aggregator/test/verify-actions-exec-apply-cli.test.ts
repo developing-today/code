@@ -115,6 +115,8 @@ describe("verify-actions-exec-apply verdicts", () => {
   test("an unreadable artifact is exit 2, not a fake verdict", async () => {
     const dir = await mkdtemp(join(tmpdir(), "verify-apply-"));
     cleanups.push(dir);
+    await writeFile(join(dir, "server.ts"), SERVER_S3);
+    await writeFile(join(dir, "ledger.json"), EMPTY_LEDGER);
     const r = await run([
       "--deployed-applier",
       join(dir, "missing.ts"),

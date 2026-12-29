@@ -122,7 +122,7 @@ function persist() {
       saved = raw;
     }
   } catch { saveIssue = "Browser storage is unavailable. Download a save before leaving."; }
-  $("#autosave").textContent = saveIssue || "Saved on this device";
+  $("#autosave").textContent = saveIssue || "Cached locally · syncs on Launchpad";
 }
 function chime(celebrate) {
   if (!sound || !window.AudioContext) return;
@@ -422,7 +422,7 @@ function orderButton(key, image, name, effect) {
 }
 function selectCoat(i) {
   coat = i;
-  let message = uniforms[coat][0] + " · Saved on this device.";
+  let message = uniforms[coat][0] + " · Cached locally.";
   try { saveStorage().setItem(liverySlot, String(i)); }
   catch { message = uniforms[coat][0] + " · Browser storage unavailable. Colors last for this visit."; }
   $("#coatInfo").textContent = message;
@@ -478,7 +478,7 @@ function openCamp() {
     });
   }
   showBeacon(f, paused);
-  $("#coatInfo").textContent = "Dress the crew and change the hall flag on this device.";
+  $("#coatInfo").textContent = "Dress the crew and change the hall flag (cached locally; syncs on Launchpad).";
   $("#liveries").replaceChildren(...uniforms.map(([name],i) => {
     const button = el("button");
     button.dataset.coat = i;
@@ -519,8 +519,8 @@ for (const b of document.querySelectorAll("[data-close]")) b.onclick = () => b.c
 $("#menu").onclick = () => {
   if (!app) return;
   $("#save-info").textContent = saveIssue || (globalThis.idSaveStorage
-    ? "Every decision saves locally. Launchpad backs up your trail privately when sync is on."
-    : "Saved after every decision on this device. Use a file to continue elsewhere.");
+    ? "Every decision caches locally and syncs privately to Cloudflare when signed in to Launchpad."
+    : "Cached locally after every decision; syncs when signed in to Launchpad. Use a file to continue elsewhere.");
   $("#file-status").textContent = "";
   $("#settings").showModal();
 };

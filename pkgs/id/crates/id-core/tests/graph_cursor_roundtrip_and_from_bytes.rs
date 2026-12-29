@@ -10,7 +10,7 @@ fn cursor_roundtrips_through_opaque_bytes_and_resumes_exact_offset() {
 
     for (generation, after) in [(0u64, 0u64), (1, 25), (42, 10_000), (u64::MAX, u64::MAX)] {
         let cursor = Cursor::new(frontier, query, generation, after);
-        assert!(!cursor.as_bytes().is_empty());
+        assert_ne!(cursor.as_bytes(), [] as [u8; 0]);
         let rebuilt = Cursor::from_bytes(cursor.as_bytes().to_vec());
         assert_eq!(rebuilt, cursor);
         assert_eq!(rebuilt.resume(frontier, query, generation), Ok(after));

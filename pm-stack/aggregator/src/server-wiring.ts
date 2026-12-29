@@ -50,6 +50,7 @@ import { SpendRollupStore } from "./spend-rollups.ts";
 import { costAnomalyCensusSeams, productionCostAnomalyEvidence } from "./cost-anomaly-activation.ts";
 import { CostAnomalyCensusStore } from "./cost-anomaly-census-store.ts";
 import { productionSpendIngestion } from "./spend-ingestion.ts";
+import { productionClosureRead } from "./cost-anomaly-closure-read.ts";
 import { buildSpendCards, type SpendCardsView } from "./spend-cards.ts";
 import { identitiesFromRecords, type AuthorIdentity } from "./registry.ts";
 import { type CommentFormOpts } from "./render.ts";
@@ -135,6 +136,10 @@ export const spendRollupIngestion = productionSpendIngestion(
   spendRollupStore,
   undefined,
   costAnomalyCensus,
+  // #4825: GitHub closure-census read (epic sub-issue trees), built
+  // only when a GitHub token is configured; absent token = no
+  // closure entries recorded, burn-without-progress suppressed.
+  productionClosureRead(process.env),
 );
 
 export async function readyAgentDispatchStates(items: Map<RefKey, GhItem>) {

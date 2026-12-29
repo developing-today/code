@@ -1501,9 +1501,12 @@ def execute_rollback_cloudflare(name, defn, entries, *, state=None, actor=None):
 
 # --- Sandbox manifest + restore (slice 4, issue #5770) ------------------
 #
-# Oracle: design §4.4. The manifest is the list of currently-activated
+# Oracle: design §4.4. The manifest's targets are the currently-activated
 # sandbox targets, a file in the persistent home (the state dir):
 # {name: {"profile": <profile link path>, "units": [<unit file>, ...]}}.
+# A pending record temporarily carries one candidate across activation. The
+# deploy and boot restorers finish that candidate after a crash between unit
+# activation and the atomic manifest commit.
 # The restorer — `deploy restore` here, restore.py standalone at boot —
 # reads it and links each target's current generation's rendered units
 # into the unit dir, daemon-reloads, and enables each target's enable
@@ -1517,14 +1520,43 @@ def sandbox_manifest_path(explicit_state=None):
 
 
 def read_sandbox_manifest(explicit_state=None):
+    return read_sandbox_manifest_document(explicit_state)["targets"]
+
+
+def read_sandbox_manifest_document(explicit_state=None):
     path = sandbox_manifest_path(explicit_state)
     if not os.path.exists(path):
-        return {}
+        return {"targets": {}, "pending": None}
     with open(path, "r", encoding="utf-8") as fh:
         data = json.load(fh, object_pairs_hook=_no_duplicate_keys)
     if not isinstance(data, dict) or not isinstance(data.get("targets", {}), dict):
         raise ValueError(f"sandbox manifest {path} is not a targets object")
-    return data.get("targets", {})
+    pending = data.get("pending")
+    if pending is not None and (
+        not isinstance(pending, dict)
+        or not isinstance(pending.get("target"), str)
+        or not isinstance(pending.get("entry"), dict)
+    ):
+        raise ValueError(f"sandbox manifest {path} has an invalid pending target")
+    return {"targets": data.get("targets", {}), "pending": pending}
+
+
+def write_sandbox_manifest(targets, explicit_state=None, pending=None):
+    """Atomically persist targets and an optional activation recovery record."""
+    path = sandbox_manifest_path(explicit_state)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = f"{path}.tmp-{os.getpid()}"
+    try:
+        with open(tmp, "w", encoding="utf-8") as fh:
+            data = {"targets": targets}
+            if pending is not None:
+                data["pending"] = pending
+            json.dump(data, fh, indent=2, sort_keys=True)
+            fh.write("\n")
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
 
 
 def record_sandbox_target(name, unit_files, base=None, explicit_state=None):
@@ -1534,14 +1566,25 @@ def record_sandbox_target(name, unit_files, base=None, explicit_state=None):
         "profile": profile_link(name, base),
         "units": sorted(unit_files),
     }
-    path = sandbox_manifest_path(explicit_state)
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = f"{path}.tmp-{os.getpid()}"
-    with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump({"targets": targets}, fh, indent=2, sort_keys=True)
-        fh.write("\n")
-    os.replace(tmp, path)
+    write_sandbox_manifest(targets, explicit_state)
     return targets[name]
+
+
+def stage_sandbox_target(name, unit_files, base=None, explicit_state=None):
+    """Journal one candidate before activation; keep old targets authoritative."""
+    document = read_sandbox_manifest_document(explicit_state)
+    entry = {"profile": profile_link(name, base), "units": sorted(unit_files)}
+    pending = {"target": name, "entry": entry}
+    write_sandbox_manifest(document["targets"], explicit_state, pending=pending)
+    return entry
+
+
+def clear_pending_sandbox_target(name, explicit_state=None):
+    """Discard an uncommitted activation while preserving every old target."""
+    document = read_sandbox_manifest_document(explicit_state)
+    pending = document["pending"]
+    if pending is not None and pending["target"] == name:
+        write_sandbox_manifest(document["targets"], explicit_state)
 
 
 def _link_generation_units(profile, unit_files, units_dir):
@@ -1604,7 +1647,11 @@ def restore_sandbox(base=None, state=None, units_dir=None):
     deployed yet); a target whose generation is missing fails its
     own line without stopping the others."""
     try:
-        targets = read_sandbox_manifest(state)
+        document = read_sandbox_manifest_document(state)
+        targets = dict(document["targets"])
+        if document["pending"] is not None:
+            pending = document["pending"]
+            targets[pending["target"]] = pending["entry"]
     except (OSError, ValueError) as exc:
         return 1, [f"deploy restore: cannot read the sandbox manifest: {exc}"]
     if not targets:
@@ -1612,6 +1659,7 @@ def restore_sandbox(base=None, state=None, units_dir=None):
     units_dir = units_dir if units_dir is not None else unit_dir(scope="system")
     lines = []
     code = 0
+    restored = set()
     for name in sorted(targets):
         entry = targets[name]
         try:
@@ -1622,9 +1670,22 @@ def restore_sandbox(base=None, state=None, units_dir=None):
             code = 1
             lines.append(f"deploy restore: {name}: FAILED: {exc}")
             continue
+        restored.add(name)
         enable = enable_unit_for(linked)
         lines.append(
             f"deploy restore: {name}: linked {', '.join(linked)}; {enable} active"
+        )
+    pending = document["pending"]
+    if pending is not None and pending["target"] in restored:
+        targets[pending["target"]] = pending["entry"]
+        try:
+            write_sandbox_manifest(targets, state)
+        except OSError as exc:
+            return 1, lines + [
+                f"deploy restore: could not commit recovered manifest target {pending['target']}: {exc}"
+            ]
+        lines.append(
+            f"deploy restore: committed recovered manifest target {pending['target']}"
         )
     return code, lines
 
@@ -2030,13 +2091,17 @@ def _generation_unit_files(name, defn, generation, base, state):
     return sorted(render_sandbox_units(name, defn, base))
 
 
-def _flip_back_sandbox(name, defn, *, previous, base, state, units_dir):
+def _flip_back_sandbox(
+    name, defn, *, previous, base, state, units_dir, failed_unit_files=None
+):
     """Restore the previous generation after a failed sandbox
     activation; with no previous generation, disable the target's
     units and unlink them. Never raises (same contract as _flip_back)."""
     if previous is None:
         manifest = read_sandbox_manifest(state)
-        unit_files = manifest.get(name, {}).get("units", [unit_name(name)])
+        unit_files = failed_unit_files or manifest.get(name, {}).get(
+            "units", [unit_name(name)]
+        )
         run_cmd(
             systemctl_argv("system", "disable", "--now", enable_unit_for(unit_files))
         )
@@ -2090,23 +2155,33 @@ def execute_deploy_sandbox(
         )
         return 1, [f"deploy {name}: REFUSED: {refusal}"]
     lines = []
+    unit_files = [unit_name(name)]
     try:
+        unit_files = sorted(render_sandbox_units(name, defn, base))
         link = install_generation(name, artifact, generation, base)
         lines.append(f"installed generation {generation} into the profile {link}")
         unit_files = write_sandbox_units(name, defn, generation, base)
-        record_sandbox_target(name, unit_files, base=base, explicit_state=state)
+        stage_sandbox_target(name, unit_files, base=base, explicit_state=state)
         lines.append(
-            f"rendered {', '.join(unit_files)} into generation "
-            f"{generation} and recorded {name} in the sandbox manifest"
+            f"rendered {', '.join(unit_files)} into generation {generation} "
+            f"and staged {name} in the sandbox manifest"
         )
         _restore_target(name, link, unit_files, defn, units_dir=units_dir)
+        record_sandbox_target(name, unit_files, base=base, explicit_state=state)
         lines.append(
             f"linked the units into {units_dir}; {enable_unit_for(unit_files)} active"
         )
-    except (ActivationError, ValueError) as exc:
+    except (ActivationError, OSError, ValueError) as exc:
         outcome = _flip_back_sandbox(
-            name, defn, previous=current, base=base, state=state, units_dir=units_dir
+            name,
+            defn,
+            previous=current,
+            base=base,
+            state=state,
+            units_dir=units_dir,
+            failed_unit_files=unit_files,
         )
+        clear_pending_sandbox_target(name, state)
         record_generation(
             name,
             artifact=artifact,
@@ -2225,7 +2300,7 @@ ATTESTATION_HEADER = "release-attestation:v1"
 # .github/scripts/release-gate.sh (which mirrors main-broken.yml's
 # workflow_run.workflows list). Renaming a watched workflow means
 # updating all three places together — the same instruction the gate
-# script carries. mcpx runs on every main push. The other workflows
+# script carries. mcpx requires a push on the release SHA. The other workflows
 # are scheduled or manually dispatched.
 WATCHED_WORKFLOWS = [
     "nix ci",
@@ -2515,17 +2590,18 @@ def _judge_runs(runs, workflow, commit, repo):
 
 
 def _judge_push_runs(runs, workflow, commit):
-    """The gate script's push rules, for a watched workflow that has
-    regained a push trigger: an exact-SHA run judges; a path-filtered
-    workflow with no run on the SHA falls back to its latest push run
-    on main; any other workflow without an exact-SHA run refuses."""
+    """Only workflows explicitly eligible for fallback can use an older
+    push. MCPX filters paths but requires a push on the release commit."""
     exact = [r for r in runs if r.get("head_sha") == commit]
     if exact:
         run = _runs_by_recency(exact)[0]
     elif workflow in PATH_FILTERED_WORKFLOWS and runs:
         run = _runs_by_recency(runs)[0]
     else:
-        raise ReleaseError(f"{workflow}: no push run on the release commit")
+        raise ReleaseError(
+            f"{workflow}: no push run on the release commit {commit} "
+            "(exact-SHA run required; older runs cannot qualify)"
+        )
     if run.get("status") != "completed" or run.get("conclusion") != "success":
         raise ReleaseError(
             f"{workflow}: push run {run.get('id')} on {run.get('head_sha')} "

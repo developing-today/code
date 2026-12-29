@@ -4,7 +4,7 @@ use id_core::graph::term::{ObjectRef, Term};
 use id_core::graph::version::{Admission, Resolution, SucceedsEdge, Version, VersionDag};
 use id_core::id_shape::{ContentId, HashProfile};
 
-fn cref(byte: u8) -> ObjectRef {
+const fn cref(byte: u8) -> ObjectRef {
     ObjectRef::Content(ContentId::new(HashProfile::RawBlake3_256, [byte; 32]))
 }
 
@@ -55,6 +55,6 @@ fn pending_edge_waits_for_both_versions_and_resolves_when_second_arrives() {
             outcome: Ok(Admission::Accepted),
         }]
     );
-    assert!(dag.pending().is_empty());
+    assert_eq!(dag.pending(), []);
     assert_eq!(dag.edges(), vec![edge]);
 }

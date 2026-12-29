@@ -1,4 +1,8 @@
 """Verify the native MML exporter and MIDI file-writing CLI together."""
+# Subprocess CLI smoke harness invoking `export.py` against the native
+# `roc-stdio` binary; invokes no `roc_init`/`roc_update`/`roc_view` callbacks
+# or Wasm32 guest ABI exports directly (see `../roc-stdio/platform.roc`,
+# `../roc-stdio/README.md`, and `../roc-world/ABI.md`).
 
 from pathlib import Path
 import subprocess

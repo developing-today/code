@@ -115,6 +115,41 @@ impl DrillPlan {
             Some(self.now_secs)
         }
     }
+
+    /// Total due worlds (`run_now + deferred`), saturating on overflow.
+    #[must_use]
+    pub const fn due_count(&self) -> usize {
+        self.run_now.len().saturating_add(self.deferred.len())
+    }
+
+    /// Total non-deleted worlds tracked by this plan (`run_now + deferred + upcoming`).
+    #[must_use]
+    pub const fn total_active_worlds(&self) -> usize {
+        self.due_count().saturating_add(self.upcoming.len())
+    }
+
+    /// Whether no world is due or deferred at `now_secs`.
+    #[must_use]
+    pub const fn is_idle(&self) -> bool {
+        self.run_now.is_empty() && self.deferred.is_empty()
+    }
+
+    /// Number of scheduled worlds whose alarm is currently firing.
+    #[must_use]
+    pub fn alarm_count(&self) -> usize {
+        self.run_now
+            .iter()
+            .chain(&self.deferred)
+            .chain(&self.upcoming)
+            .filter(|drill| drill.alarm)
+            .count()
+    }
+
+    /// Whether at least one tracked world is currently alarming.
+    #[must_use]
+    pub fn has_alarms(&self) -> bool {
+        self.alarm_count() > 0
+    }
 }
 
 /// Schedule `worlds` at `now_secs` from their drill `records`.
@@ -404,5 +439,263 @@ mod tests {
         let json = serde_json::to_value(&plan).unwrap();
         assert_eq!(json["run_now"][0]["reason"]["reason"], "never_drilled");
         assert_eq!(json["run_now"][0]["alarm"], true);
+    }
+
+    #[test]
+    fn drill_plan_summary_helpers_reflect_due_deferred_and_alarm_state() {
+        let empty = plan_drills(&[], &[], NOW, &DrillCadence::default());
+        assert!(empty.is_idle());
+        assert_eq!(empty.due_count(), 0);
+        assert_eq!(empty.total_active_worlds(), 0);
+        assert_eq!(empty.alarm_count(), 0);
+        assert!(!empty.has_alarms());
+
+        let idle_records = [
+            drill("fresh", DAY, DrillOutcome::Pass),
+            tombstone("gone", DAY),
+        ];
+        let idle = plan_drills(
+            &idle_records,
+            &worlds(&["fresh", "gone"]),
+            NOW,
+            &DrillCadence::default(),
+        );
+        assert!(idle.is_idle());
+        assert_eq!(idle.due_count(), 0);
+        assert_eq!(idle.total_active_worlds(), 1);
+        assert_eq!(idle.alarm_count(), 0);
+        assert!(!idle.has_alarms());
+
+        let busy_records = [
+            drill("stale", 9 * DAY, DrillOutcome::Pass),
+            drill("due", 4 * DAY, DrillOutcome::Pass),
+            drill("fresh", DAY, DrillOutcome::Pass),
+        ];
+        let cadence = DrillCadence {
+            max_per_run: Some(1),
+            ..DrillCadence::default()
+        };
+        let busy = plan_drills(
+            &busy_records,
+            &worlds(&["stale", "due", "fresh"]),
+            NOW,
+            &cadence,
+        );
+        assert!(!busy.is_idle());
+        assert_eq!(busy.due_count(), 2);
+        assert_eq!(busy.total_active_worlds(), 3);
+        assert_eq!(busy.alarm_count(), 1);
+        assert!(busy.has_alarms());
+    }
+}
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod proptests {
+    use std::collections::BTreeSet;
+
+    use proptest::prelude::*;
+
+    use super::*;
+    use crate::host_drill::{DeletionTombstone, DrillRecordKind};
+
+    fn world_name_strategy() -> impl Strategy<Value = String> {
+        prop_oneof![
+            Just("alpha".to_owned()),
+            Just("beta".to_owned()),
+            Just("gamma".to_owned()),
+            Just("delta".to_owned()),
+            Just("epsilon".to_owned()),
+        ]
+    }
+
+    fn record_strategy() -> impl Strategy<Value = DrillRecord> {
+        (world_name_strategy(), any::<u64>(), 0u8..3u8).prop_map(|(world, at_secs, kind_tag)| {
+            match kind_tag {
+                0 => DrillRecord {
+                    kind: DrillRecordKind::Drill,
+                    tombstone: None,
+                    at_secs,
+                    world,
+                    outcome: DrillOutcome::Pass,
+                    stage: "compare".to_owned(),
+                    source: None,
+                    restored: None,
+                    journal_identical: true,
+                    mismatches: Vec::new(),
+                    export_entries: None,
+                    error: None,
+                },
+                1 => DrillRecord {
+                    kind: DrillRecordKind::Drill,
+                    tombstone: None,
+                    at_secs,
+                    world,
+                    outcome: DrillOutcome::Fail,
+                    stage: "compare".to_owned(),
+                    source: None,
+                    restored: None,
+                    journal_identical: false,
+                    mismatches: Vec::new(),
+                    export_entries: None,
+                    error: Some("simulated failure".to_owned()),
+                },
+                _ => DrillRecord {
+                    kind: DrillRecordKind::Tombstone,
+                    tombstone: Some(DeletionTombstone {
+                        journal_head: 1,
+                        journal_digest: "00".repeat(32),
+                    }),
+                    at_secs,
+                    world,
+                    outcome: DrillOutcome::Pass,
+                    stage: "tombstone".to_owned(),
+                    source: None,
+                    restored: None,
+                    journal_identical: true,
+                    mismatches: Vec::new(),
+                    export_entries: None,
+                    error: None,
+                },
+            }
+        })
+    }
+
+    fn cadence_strategy() -> impl Strategy<Value = DrillCadence> {
+        (
+            any::<u64>(),
+            any::<u64>(),
+            any::<u64>(),
+            prop::option::of(0usize..8usize),
+        )
+            .prop_map(
+                |(interval_secs, retry_after_failure_secs, alarm_max_age_secs, max_per_run)| {
+                    DrillCadence {
+                        interval_secs,
+                        retry_after_failure_secs,
+                        alarm_max_age_secs,
+                        max_per_run,
+                    }
+                },
+            )
+    }
+
+    proptest! {
+        #[test]
+        fn plan_drills_conserves_unique_worlds_and_is_permutation_invariant(
+            records in prop::collection::vec(record_strategy(), 0..24),
+            worlds in prop::collection::vec(world_name_strategy(), 0..16),
+            now_secs in any::<u64>(),
+            cadence in cadence_strategy(),
+        ) {
+            let plan = plan_drills(&records, &worlds, now_secs, &cadence);
+            prop_assert_eq!(plan.now_secs, now_secs);
+
+            let expected: BTreeSet<String> = worlds.iter().cloned().collect();
+            let mut seen: Vec<String> = Vec::new();
+            seen.extend(plan.run_now.iter().map(|d| d.world.clone()));
+            seen.extend(plan.deferred.iter().map(|d| d.world.clone()));
+            seen.extend(plan.upcoming.iter().map(|d| d.world.clone()));
+            seen.extend(plan.deleted.iter().cloned());
+
+            let unique_seen: BTreeSet<String> = seen.iter().cloned().collect();
+            prop_assert_eq!(seen.len(), unique_seen.len());
+            prop_assert_eq!(unique_seen, expected);
+
+            let mut reversed_worlds = worlds.clone();
+            reversed_worlds.reverse();
+            let reversed_plan = plan_drills(&records, &reversed_worlds, now_secs, &cadence);
+            prop_assert_eq!(&plan, &reversed_plan);
+
+            let mut doubled_worlds = worlds;
+            doubled_worlds.extend(reversed_worlds);
+            let doubled_plan = plan_drills(&records, &doubled_worlds, now_secs, &cadence);
+            prop_assert_eq!(&plan, &doubled_plan);
+        }
+
+        #[test]
+        fn plan_drills_enforces_cap_ordering_and_next_run_invariants(
+            records in prop::collection::vec(record_strategy(), 0..24),
+            worlds in prop::collection::vec(world_name_strategy(), 0..16),
+            now_secs in any::<u64>(),
+            cadence in cadence_strategy(),
+        ) {
+            let plan = plan_drills(&records, &worlds, now_secs, &cadence);
+
+            if let Some(cap) = cadence.max_per_run {
+                prop_assert!(plan.run_now.len() <= cap);
+                if !plan.deferred.is_empty() {
+                    prop_assert_eq!(plan.run_now.len(), cap);
+                }
+            } else {
+                prop_assert!(plan.deferred.is_empty());
+            }
+
+            let due: Vec<&ScheduledDrill> = plan.run_now.iter().chain(plan.deferred.iter()).collect();
+            for drill in &due {
+                prop_assert!(drill.due_at_secs <= now_secs);
+            }
+            for pair in due.windows(2) {
+                let left = (!pair[0].alarm, pair[0].due_at_secs, pair[0].world.as_str());
+                let right = (!pair[1].alarm, pair[1].due_at_secs, pair[1].world.as_str());
+                prop_assert!(left <= right);
+            }
+
+            for drill in &plan.upcoming {
+                prop_assert!(drill.due_at_secs > now_secs);
+            }
+            for pair in plan.upcoming.windows(2) {
+                let left = (pair[0].due_at_secs, pair[0].world.as_str());
+                let right = (pair[1].due_at_secs, pair[1].world.as_str());
+                prop_assert!(left <= right);
+            }
+
+            for pair in plan.deleted.windows(2) {
+                prop_assert!(pair[0] < pair[1]);
+            }
+
+            let expected_next = if !plan.run_now.is_empty() || !plan.deferred.is_empty() {
+                Some(now_secs)
+            } else {
+                plan.upcoming.first().map(|d| d.due_at_secs)
+            };
+            prop_assert_eq!(plan.next_run_at_secs(), expected_next);
+        }
+
+        #[test]
+        fn plan_drills_extreme_u64_timestamps_never_overflow(
+            at_offset in 0u64..10_000u64,
+            now_offset in 0u64..10_000u64,
+            interval_offset in 0u64..10_000u64,
+            retry_offset in 0u64..10_000u64,
+            failed in any::<bool>(),
+        ) {
+            let at_secs = u64::MAX - at_offset;
+            let now_secs = u64::MAX - now_offset;
+            let cadence = DrillCadence {
+                interval_secs: u64::MAX - interval_offset,
+                retry_after_failure_secs: u64::MAX - retry_offset,
+                alarm_max_age_secs: u64::MAX,
+                max_per_run: Some(1),
+            };
+            let record = DrillRecord {
+                kind: DrillRecordKind::Drill,
+                tombstone: None,
+                at_secs,
+                world: "edge".to_owned(),
+                outcome: if failed { DrillOutcome::Fail } else { DrillOutcome::Pass },
+                stage: "compare".to_owned(),
+                source: None,
+                restored: None,
+                journal_identical: !failed,
+                mismatches: Vec::new(),
+                export_entries: None,
+                error: None,
+            };
+            let plan = plan_drills(&[record], &["edge".to_owned()], now_secs, &cadence);
+            prop_assert_eq!(
+                plan.run_now.len() + plan.deferred.len() + plan.upcoming.len() + plan.deleted.len(),
+                1
+            );
+        }
     }
 }

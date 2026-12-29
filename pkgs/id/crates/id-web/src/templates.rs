@@ -88,7 +88,7 @@ pub fn render_main_page_wrapper(content: &str) -> String {
 
     // Header - same style as editor inline header
     html.push_str("    <header class=\"inline-header flex items-center justify-between px-3 py-1 bg-base-100 border-b border-base-300 text-xs\" id=\"main-header\">\n");
-    html.push_str("        <span class=\"font-bold\"><a href=\"/\" data-nav class=\"crt-bloom\">id</a> <span class=\"text-muted\" id=\"header-subtitle\">// p2p file sharing</span></span>\n");
+    html.push_str("        <span class=\"font-bold flex items-center gap-2\"><img class=\"id-mark\" data-mark-img src=\"/assets/mark-green.png\" alt=\"\" width=\"28\" height=\"28\"><a href=\"/\" data-nav class=\"crt-bloom\">id</a> <span class=\"text-muted\" id=\"header-subtitle\">// p2p file sharing</span></span>\n");
     html.push_str("        <nav class=\"flex items-center gap-3\">\n");
     html.push_str("            <a href=\"/files\" data-nav class=\"crt-glow\">files</a>\n");
     html.push_str("            <a href=\"/peers\" data-nav class=\"crt-glow\">peers</a>\n");
@@ -602,7 +602,7 @@ pub fn render_editor_mode(
     html.push_str("    <div class=\"editor-inline-header\" id=\"editor-header\">\n");
     let _ = write!(
         html,
-        "        <span class=\"font-bold truncate\"><a href=\"/\" data-nav>id</a> // <a href=\"{}\" class=\"hover:text-primary\">{}</a></span>\n",
+        "        <span class=\"font-bold truncate flex items-center gap-2\"><img class=\"id-mark\" data-mark-img src=\"/assets/mark-green.png\" alt=\"\" width=\"28\" height=\"28\"><span class=\"truncate\"><a href=\"/\" data-nav>id</a> // <a href=\"{}\" class=\"hover:text-primary\">{}</a></span></span>\n",
         edit_url, name_escaped
     );
     html.push_str("        <nav class=\"flex items-center gap-3\">\n");
@@ -919,6 +919,30 @@ pub fn render_settings(node_id: &str) -> String {
     html.push_str("            <button class=\"theme-btn theme-choice theme-choice-mech\" data-theme=\"mech\" aria-label=\"Mech theme\" title=\"Mech theme\"><span class=\"theme-dot\" aria-hidden=\"true\"></span><span class=\"theme-label\">Mech</span></button>\n");
     html.push_str("        </div>\n");
     html.push_str("        \n");
+
+    // Mark Color section: the eight ID mark colorways (green default),
+    // wired by the mark-btn delegation in main.ts and persisted by
+    // mark-color.ts in localStorage, the same store as the theme choice.
+    html.push_str("        <h3 class=\"mt-8\">Mark Color</h3>\n");
+    html.push_str("        <p class=\"text-muted mb-4\">Choose the color of the ID mark. Green is the default.</p>\n");
+    html.push_str("        <div class=\"flex gap-4 flex-wrap\">\n");
+    for (color, label) in [
+        ("green", "Green (default)"),
+        ("cyan", "Cyan"),
+        ("orange", "Orange"),
+        ("purple", "Purple"),
+        ("red", "Red"),
+        ("yellow", "Yellow"),
+        ("pink", "Pink"),
+        ("white", "White"),
+    ] {
+        let _ = write!(
+            html,
+            "            <button class=\"mark-btn mark-choice\" data-mark-color=\"{color}\" aria-label=\"{label} mark\" title=\"{label} mark\"><img class=\"mark-choice-img\" src=\"/assets/mark-{color}.png\" alt=\"\" width=\"40\" height=\"40\"><span class=\"mark-label\">{label}</span></button>\n"
+        );
+    }
+    html.push_str("        </div>\n");
+    html.push_str("        \n");
     html.push_str(r#"
         <section class="mt-8" aria-labelledby="server-opener-heading">
             <h3 id="server-opener-heading">Open another ID server</h3>
@@ -964,6 +988,7 @@ pub fn render_settings(node_id: &str) -> String {
     html.push_str("        \n");
 
     html.push_str("        <h3 class=\"mt-8\">Keyboard Shortcuts</h3>\n");
+    html.push_str("        <div class=\"overflow-x-auto max-w-full\">\n");
     html.push_str("        <table class=\"table table-xs\">\n");
     html.push_str("            <tr><td><kbd>Alt+T</kbd></td><td>Cycle themes</td></tr>\n");
     html.push_str(
@@ -978,6 +1003,7 @@ pub fn render_settings(node_id: &str) -> String {
         "            <tr><td><kbd>Alt+L</kbd></td><td>Toggle line numbers (in editor)</td></tr>\n",
     );
     html.push_str("        </table>\n");
+    html.push_str("        </div>\n");
     html.push_str("    </div>\n");
     html.push_str("</div>");
 
@@ -1317,6 +1343,7 @@ pub fn render_peers_content(
     if peers.is_empty() {
         html.push_str("        <p class=\"text-muted\">No peers discovered yet.</p>\n");
     } else {
+        html.push_str("        <div class=\"overflow-x-auto max-w-full\">\n");
         html.push_str("        <table class=\"table table-xs\">\n");
         html.push_str(
             "            <tr><th>Node ID</th><th>Name</th><th>Blobs</th><th>Last Seen</th><th>Status</th><th></th></tr>\n",
@@ -1378,6 +1405,7 @@ pub fn render_peers_content(
             }
         }
         html.push_str("        </table>\n");
+        html.push_str("        </div>\n");
     }
 
     html.push_str("    </div>\n");
@@ -1441,6 +1469,7 @@ pub fn render_blocks(blocks: &[Block]) -> String {
         html.push_str("        <p class=\"text-muted\">No blocks. The list is empty.</p>\n");
     } else {
         let now_ms = id_core::time::unix_ms();
+        html.push_str("        <div class=\"overflow-x-auto max-w-full\">\n");
         html.push_str("        <table class=\"table table-xs\">\n");
         html.push_str(
             "            <tr><th>Kind</th><th>Value</th><th>Added</th><th>Reason</th><th>Expires</th><th></th></tr>\n",
@@ -1483,6 +1512,7 @@ pub fn render_blocks(blocks: &[Block]) -> String {
             );
         }
         html.push_str("        </table>\n");
+        html.push_str("        </div>\n");
     }
 
     html.push_str("        <h3 class=\"text-sm font-bold mt-6 mb-2\">Add a block</h3>\n");
@@ -1650,6 +1680,30 @@ mod tests {
     }
 
     #[test]
+    fn test_render_settings_has_mark_color_choices() {
+        // Mark colorways: the settings page carries one choice button per
+        // colorway (green labelled as the default), each pointing at that
+        // colorway's served asset; headers render the mark image with the
+        // green default asset, which mark-color.ts swaps per preference.
+        // Oracle: all eight data-mark-color values and asset paths present.
+        let html = render_settings("node-123");
+        let theme_pos = html.find("Theme").unwrap();
+        let mark_pos = html.find("Mark Color").unwrap();
+        let prefs_pos = html.find("Editor Preferences").unwrap();
+        assert!(theme_pos < mark_pos && mark_pos < prefs_pos);
+        for color in [
+            "green", "cyan", "orange", "purple", "red", "yellow", "pink", "white",
+        ] {
+            assert!(html.contains(&format!("data-mark-color=\"{color}\"")));
+            assert!(html.contains(&format!("/assets/mark-{color}.png")));
+        }
+        assert!(html.contains("Green (default)"));
+        let main = render_main_page_wrapper("");
+        assert!(main.contains("data-mark-img"));
+        assert!(main.contains("/assets/mark-green.png"));
+    }
+
+    #[test]
     fn test_render_blocks_add_form_button_has_accessible_label() {
         // Palette #14990: the destructive Add-a-block submit is a short-text
         // button like its per-row block/unblock siblings, so it carries the
@@ -1658,6 +1712,23 @@ mod tests {
         assert!(html.contains(
             "<button type=\"submit\" class=\"btn btn-warning btn-xs\" title=\"Add block\" aria-label=\"Add block\">block</button>",
         ));
+    }
+
+    #[test]
+    fn test_render_tables_wrapped_for_horizontal_scroll() {
+        let wrap =
+            "<div class=\"overflow-x-auto max-w-full\">\n        <table class=\"table table-xs\">";
+        assert!(render_settings("node-123").contains(wrap));
+        let peers = vec![("abcdef0123456789".to_owned(), "peer".to_owned(), 1, 5)];
+        assert!(render_peers_content(&peers, &std::collections::HashSet::new()).contains(wrap));
+        let blocks = vec![Block {
+            kind: BlockKind::Ip,
+            value: b"127.0.0.1".to_vec(),
+            added_at_ms: 1_700_000_000_000,
+            reason: "test".to_owned(),
+            expires_at_ms: None,
+        }];
+        assert!(render_blocks(&blocks).contains(wrap));
     }
 
     #[test]

@@ -195,7 +195,7 @@ impl BoardReceiptStore {
         match row {
             None => Ok(None),
             Some((record_json, receipt)) => {
-                let object = decode_record(&record_json)?;
+                let object = decode_record(hash, &record_json)?;
                 Ok(Some((object, decode_receipt(hash, receipt)?)))
             }
         }
@@ -277,13 +277,31 @@ impl BoardReceiptStore {
     /// Returns an error if a read fails or a stored record no longer
     /// verifies.
     pub fn records_in_receipt_order(&self) -> Result<Vec<(SignedBoardObject, u64)>> {
-        self.hashes_in_receipt_order()?
-            .into_iter()
-            .map(|(hash, _)| {
-                self.get(&hash)?
-                    .context("board record vanished during ordered read")
+        let mut stmt = self
+            .conn
+            .prepare(&format!(
+                "SELECT hash, record_json, first_receipt_ms FROM {BOARD_RECEIPTS_TABLE} \
+                 ORDER BY first_receipt_ms ASC, hash ASC"
+            ))
+            .context("prepare board records in receipt order")?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, i64>(2)?,
+                ))
             })
-            .collect()
+            .context("read board records in receipt order")?;
+        let mut ordered = Vec::new();
+        for row in rows {
+            let (hash, record_json, receipt) = row.context("read board record order row")?;
+            let hash = ArtifactHash::new(hash)?;
+            let object = decode_record(&hash, &record_json)?;
+            let first_receipt_ms = decode_receipt(&hash, receipt)?;
+            ordered.push((object, first_receipt_ms));
+        }
+        Ok(ordered)
     }
 }
 
@@ -306,10 +324,18 @@ fn decode_receipt(hash: &ArtifactHash, stored: i64) -> Result<u64> {
         .with_context(|| format!("the first receipt of {} is negative", hash.as_str()))
 }
 
-fn decode_record(record_json: &str) -> Result<SignedBoardObject> {
+fn decode_record(expected_hash: &ArtifactHash, record_json: &str) -> Result<SignedBoardObject> {
     let artifact: SignedArtifact =
         serde_json::from_str(record_json).context("stored board record is malformed")?;
-    SignedBoardObject::from_artifact(artifact)
+    let object = SignedBoardObject::from_artifact(artifact)?;
+    let actual_hash = object.hash()?;
+    ensure!(
+        actual_hash == *expected_hash,
+        "stored board record hash {} does not match row key {}",
+        actual_hash.as_str(),
+        expected_hash.as_str()
+    );
+    Ok(object)
 }
 
 #[cfg(test)]
@@ -470,6 +496,42 @@ mod tests {
                 (first.hash().unwrap(), 1_000),
                 (second.hash().unwrap(), 2_000)
             ]
+        );
+    }
+
+    #[test]
+    fn tampered_row_substituting_another_valid_record_is_rejected() {
+        let mut store = BoardReceiptStore::open_in_memory().unwrap();
+        let board_a = board("alpha");
+        let board_b = board("beta");
+        let hash_a = board_a.hash().unwrap();
+        store.ingest(&board_a, 1_000).unwrap();
+        store.ingest(&board_b, 2_000).unwrap();
+
+        // Replace row `hash_a`'s payload with `board_b`'s validly signed JSON.
+        let swapped_json = serde_json::to_string(&board_b.artifact).unwrap();
+        store
+            .conn
+            .execute(
+                &format!("UPDATE {BOARD_RECEIPTS_TABLE} SET record_json = ?1 WHERE hash = ?2"),
+                params![swapped_json, hash_a.as_str()],
+            )
+            .unwrap();
+
+        let get_err = store.get(&hash_a).expect_err(
+            "get must reject a row whose signed body hash differs from its primary key",
+        );
+        assert!(
+            get_err.to_string().contains("does not match row key"),
+            "unexpected get error: {get_err}"
+        );
+
+        let replay_err = store
+            .records_in_receipt_order()
+            .expect_err("ordered replay must reject a row with a mismatched primary key");
+        assert!(
+            replay_err.to_string().contains("does not match row key"),
+            "unexpected replay error: {replay_err}"
         );
     }
 }

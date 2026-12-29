@@ -94,7 +94,10 @@ impl WorldCore {
             // Each ancestor is independently bound to a still-valid ordinary
             // participant capability tree, even across different such trees.
             let mut participant = Some(id);
+            let mut cap_remaining = self.capabilities.len();
             while let Some(id) = participant {
+                ensure!(cap_remaining > 0, "cyclic governance capability ancestry");
+                cap_remaining -= 1;
                 let record = self
                     .capabilities
                     .get(&id)
@@ -118,10 +121,14 @@ impl WorldCore {
     /// older one. Assignments are immutable and admission forbids cycles.
     pub(crate) fn governance_grant_entries(&self) -> Vec<JournalEntry> {
         let mut grants: Vec<_> = self.governance_grants.iter().collect();
+        let max_depth = self.governance_grants.len();
         grants.sort_by_key(|(id, _)| {
             let mut depth = 0;
             let mut cursor = Some(**id);
-            while let Some(grant) = cursor.and_then(|id| self.governance_grants.get(&id)) {
+            while depth < max_depth {
+                let Some(grant) = cursor.and_then(|id| self.governance_grants.get(&id)) else {
+                    break;
+                };
                 depth += 1;
                 cursor = grant.delegated_by;
             }

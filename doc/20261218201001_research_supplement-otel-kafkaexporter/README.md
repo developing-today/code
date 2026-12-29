@@ -33,3 +33,4 @@
   2. Verify `topic_from_metadata_key` overrides both `topic_from_attribute` and static `topic` when the metadata key is present and non-empty, and falls back cleanly when absent.
   3. Verify `sasl.mechanism: OAUTHBEARER` without `sasl.oauthbearer_token_source` (or referencing an extension omitted from `service.extensions`) is rejected during validation.
   4. Verify an absent or empty metadata value for `message_key_from_metadata_key` produces a Kafka record with a `nil` key rather than an empty-byte key or runtime error.
+- **Primary Source**: OpenTelemetry Collector Contrib, _Kafka Exporter (`exporter/kafkaexporter`)_ -- https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/exporter/kafkaexporter/README.md

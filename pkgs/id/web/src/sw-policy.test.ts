@@ -184,6 +184,20 @@ describe("classifyRequest", () => {
       "passthrough",
     );
   });
+
+  it("passes Authorization headers, case-variant/capability query params, and URL userinfo through", () => {
+    const authHeader = new Headers({ authorization: "Bearer ucan-token-123" });
+    expect(classifyRequest({ ...get("/blob/abc123"), headers: authHeader }, ORIGIN)).toBe("passthrough");
+    expect(classifyRequest({ ...get("/edit/notes.md", "navigate"), headers: authHeader }, ORIGIN)).toBe("passthrough");
+    expect(classifyRequest({ ...get("/assets/main.ab12cd34.js"), headers: authHeader }, ORIGIN)).toBe("passthrough");
+    for (const query of ["Token=secret", "TOKEN=secret", "access_token=abc", "grant=g1", "ucan=u1", "capability=c1"]) {
+      expect(classifyRequest(get(`/blob/abc123?${query}`), ORIGIN)).toBe("passthrough");
+      expect(classifyRequest(get(`/edit/notes.md?${query}`, "navigate"), ORIGIN)).toBe("passthrough");
+    }
+    expect(
+      classifyRequest({ method: "GET", url: "http://user:pass@localhost:3000/blob/abc123", mode: "cors" }, ORIGIN),
+    ).toBe("passthrough");
+  });
 });
 
 describe("isCacheableBlobResponse", () => {
@@ -202,6 +216,19 @@ describe("isCacheableBlobResponse", () => {
     const redirected = blob("x");
     Object.defineProperty(redirected, "redirected", { value: true });
     expect(isCacheableBlobResponse(redirected)).toBe(false);
+    expect(
+      isCacheableBlobResponse(blob("x", { headers: { "cache-control": "private, max-age=31536000, immutable" } })),
+    ).toBe(false);
+    const withSetCookie = blob("x");
+    const baseHeaders = withSetCookie.headers;
+    Object.defineProperty(withSetCookie, "headers", {
+      value: {
+        has: (name: string) => name.toLowerCase() === "set-cookie" || baseHeaders.has(name),
+        get: (name: string) =>
+          name.toLowerCase() === "set-cookie" ? "session=secret; HttpOnly" : baseHeaders.get(name),
+      },
+    });
+    expect(isCacheableBlobResponse(withSetCookie)).toBe(false);
   });
 
   it("answers an unkept blob offline with an uncacheable 503", () => {

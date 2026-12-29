@@ -50,3 +50,18 @@ Local-first applications must remain available while offline and converge determ
 3. Kyle Kingsbury, _Jepsen: Consistency Models_: https://jepsen.io/consistency
 4. Hydro Project, _Hydro / Lattice-Based Distributed Programming in Rust_ (GitHub): https://github.com/hydro-project/hydro
 5. Martin Kleppmann et al., _Local-First Software_ (Ink & Switch): https://www.inkandswitch.com/local-first/
+
+- **Core Result**: Hellerstein and Alvaro proved that a distributed program has a consistent, coordination-free implementation if and only if it is _logically monotonic_ -- adding new facts/messages only grows the output and never retracts previously emitted conclusions ([Keeping CALM, arXiv:1901.01930](https://arxiv.org/abs/1901.01930)).
+  | Operation Class in ID | Monotonic? | Needs Coordination? | Recommended Representation |
+  | :--- | :--- | :--- | :--- |
+  | Append immutable content blob / event | Yes | No | Content-addressed set union |
+  | Add tag / link / annotation | Yes | No | Observed-remove set (OR-Set) |
+  | Edit note text / metadata concurrently | Yes (via causal lattice) | No | Text CRDT / LWW-Element-Map |
+  | Claim globally unique human handle | No (uniqueness check) | Yes (or namespace-scoped) | Scoped `peer_id/name` or consensus registry |
+  | Hard-delete / GC unreferenced blob | No (global absence check) | Yes (epoch / lease barrier) | Tombstone first, coordinated GC sweep later |
+
+1. Joseph M. Hellerstein & Peter Alvaro, _Keeping CALM: When Distributed Consistency is Easy_ (arXiv:1901.01930): https://arxiv.org/abs/1901.01930
+2. Marc Shapiro et al., _A Comprehensive Study of Convergent and Commutative Replicated Data Types_ (Inria RR-7506): https://inria.hal.science/inria-00555588/
+3. Kyle Kingsbury, _Jepsen: Consistency Models_: https://jepsen.io/consistency
+4. Hydro Project, _Hydro / Lattice-Based Distributed Programming in Rust_ (GitHub): https://github.com/hydro-project/hydro
+5. Martin Kleppmann et al., _Local-First Software_ (Ink & Switch): https://www.inkandswitch.com/local-first/

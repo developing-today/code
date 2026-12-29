@@ -43,6 +43,10 @@ test("Oracle: real Chrome drives staged player.mjs, #step next_tick, playable #r
     mkdirSync(join(playerDir, "apps"), { recursive: true });
     cpSync("player", playerDir, { recursive: true });
     cpSync("community", join(tryRoot, "community"), { recursive: true });
+    mkdirSync(join(tryRoot, "platforms"), { recursive: true });
+    for (const file of ["diagnostics-panel.mjs", "notices-panel.mjs", "system-registry.mjs", "first-load-notice.mjs"]) {
+      cpSync(join("platforms", file), join(tryRoot, "platforms", file));
+    }
     for (const file of ["renderer.mjs", "runtime.mjs", "live-session.mjs", "run-replay.mjs", "midway.mjs", "styles.css"]) {
       cpSync(join("../id/examples/roc-web-wasm/web", file), join(playerDir, file));
     }
@@ -93,6 +97,11 @@ test("Oracle: real Chrome drives staged player.mjs, #step next_tick, playable #r
     };
     mf = new Miniflare(convertV4MiniflareOptions ? convertV4MiniflareOptions(options) : options);
 
+    // Add an empty custom section. The stale module is valid and would run.
+    const stale = Buffer.concat([Buffer.from(wasmBytes), Buffer.from([0, 2, 1, 120])]);
+    assert.ok(WebAssembly.validate(stale));
+    let moduleRequests = 0, staleOnly = false;
+    const playerHeaders = new Map();
     server = http.createServer(async (req, res) => {
       try {
         // Simulate the separate archive binding at this exact content address.
@@ -118,8 +127,16 @@ test("Oracle: real Chrome drives staged player.mjs, #step next_tick, playable #r
         for (const [k, v] of workerRes.headers) {
           outHeaders[k] = v;
         }
+        const payload = Buffer.from(await workerRes.arrayBuffer());
+        const path = new URL(url).pathname;
+        playerHeaders.set(path, workerRes.headers.get("cache-control"));
+        if (path === "/try/player/apps/switchback-web.wasm" && (++moduleRequests === 1 || staleOnly)) {
+          res.writeHead(200, { "content-type": "application/wasm", "cache-control": "no-store" });
+          res.end(stale);
+          return;
+        }
         res.writeHead(workerRes.status, outHeaders);
-        res.end(Buffer.from(await workerRes.arrayBuffer()));
+        res.end(payload);
       } catch (err) {
         res.writeHead(500);
         res.end(String(err));
@@ -172,6 +189,10 @@ test("Oracle: real Chrome drives staged player.mjs, #step next_tick, playable #r
     // 1. Open player in real Chrome at 390x844
     await page.call("Page.navigate", { url: `${base}/try/player/?app=switchback` });
     await waitFor('document.body?.dataset?.state === "ready"');
+
+    assert.equal(moduleRequests, 2, "one stale response followed by one matching retry");
+    assert.equal(playerHeaders.get("/try/player/catalog.json"), "no-cache");
+    assert.equal(playerHeaders.get("/try/player/apps/switchback-web.wasm"), "no-cache");
 
     // Seed protected id-launchpad-device key to assert Clear Cache leaves it untouched
     await evalJs('localStorage.setItem("id-launchpad-device", "chrome-device-secret")');
@@ -288,10 +309,14 @@ test("Oracle: real Chrome drives staged player.mjs, #step next_tick, playable #r
     })()`);
     assert.ok(uploadedRunId);
 
-    // 5. Clear Cache in real Chrome (mock confirm -> true) -> verifies 0 B readback & id-launchpad-device intact
+    // 5. The current profile can verify a clean cache on a shared browser.
+    const otherDraft = "id-activity/v1/rally/u-" + "b".repeat(64);
+    await evalJs('localStorage.setItem(' + JSON.stringify(otherDraft) + ', "another profile")');
     await evalJs('window.confirm = () => true; document.getElementById("cache-clear").click()');
     await waitFor('document.getElementById("cache-status").textContent.includes("0 B verified")');
     assert.equal(await evalJs('localStorage.getItem("id-launchpad-device")'), "chrome-device-secret");
+
+    assert.equal(await evalJs('localStorage.getItem(' + JSON.stringify(otherDraft) + ')'), "another profile");
 
     // F-06: Submitting non-timed input after Clear Cache saves cleanly with zero conflict error
     await evalJs(`(() => {
@@ -370,6 +395,12 @@ test("Oracle: real Chrome drives staged player.mjs, #step next_tick, playable #r
     })()`);
     assert.equal(standaloneExportErr.state, "verified", `R5-CHAL2-STANDALONE-CHROME: ${JSON.stringify(standaloneExportErr)}`);
     assert.match(standaloneExportErr.text, /standalone export boom/);
+    const beforeMismatch = moduleRequests;
+    staleOnly = true;
+    await page.call("Page.navigate", { url: base + "/try/player/?app=switchback" });
+    await waitFor('document.body?.dataset?.state === "error"');
+    assert.match(await evalJs('document.getElementById("status").textContent'), /does not match the catalog/);
+    assert.equal(moduleRequests - beforeMismatch, 2, "persistent mismatch stops after one retry");
     assert.deepEqual(pageErrors, [], "Zero runtime exceptions in real Chrome");
   },
 );
@@ -398,6 +429,10 @@ test("Oracle: real Chrome notebook preserves DOM/draft on #replay-exit (R5-CHAL2
     mkdirSync(join(playerDir, "apps"), { recursive: true });
     cpSync("player", playerDir, { recursive: true });
     cpSync("community", join(tryRoot, "community"), { recursive: true });
+    mkdirSync(join(tryRoot, "platforms"), { recursive: true });
+    for (const file of ["diagnostics-panel.mjs", "notices-panel.mjs", "system-registry.mjs", "first-load-notice.mjs"]) {
+      cpSync(join("platforms", file), join(tryRoot, "platforms", file));
+    }
     for (const file of ["renderer.mjs", "runtime.mjs", "live-session.mjs", "run-replay.mjs", "midway.mjs", "styles.css"]) {
       cpSync(join("../id/examples/roc-web-wasm/web", file), join(playerDir, file));
     }

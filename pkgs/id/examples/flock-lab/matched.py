@@ -1,4 +1,7 @@
 """Run from the lab with python3 -I matched.py after a locked --features cpu build."""
+# ABI boundary: native Python benchmark driver for the --features cpu binary;
+# invokes no Wasm guest exports directly (src/pilot.rs and examples/feedback.rs
+# drive ../roc-web-wasm/ABI.md `web_*` v1, distinct from ../roc-world/ABI.md).
 import filecmp
 import hashlib
 import json

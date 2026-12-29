@@ -1,16 +1,19 @@
 # The Workers, as one platform
 
-This repository holds thirty-two Cloudflare Workers (registry counts
-verified 2026-12-22 at `b1c2bdd`). The registry records thirty in
+This repository holds thirty-five Cloudflare Workers (registry counts
+verified 2026-12-29 at `a834388`). The registry records thirty-three in
 service and two not deployed (`id-worker-poc` and `id-d1-journal-poc`).
-Twenty-six in-service entries use Actions release workflows (including
-`atlas-search` via `atlas-search-worker-deploy.yml` and `pkarr` via
-`pkarr-worker-auto-release.yml`); four in-service entries still use
+Twenty-nine in-service entries use Actions release workflows (including
+`pm-search-door` via `pm-search-door-deploy.yml`, `id-nav` via
+`id-nav-auto-release.yml`, `atlas-search` via
+`atlas-search-worker-deploy.yml`, `pkarr` via
+`pkarr-worker-auto-release.yml`, and `bedside-and-away-backend` via
+`bedside-and-away-release.yml`); four in-service entries still use
 by-hand release paths (`agent-inbox`, `webhook-gateway`,
 `webhook-gateway-sink`, and `ledger-svc`). By-hand release paths do not
 automatically refresh `lastDeployedCommit` in the registry.
 
-[`workers.json`](workers.json) lists all thirty-two: where each lives,
+[`workers.json`](workers.json) lists all thirty-five: where each lives,
 what it does, whether it is in service, how it gets there, and what
 joining the platform means for it. The PM app's Platform screen (More,
 Platform) is drawn from that file, read from the repository by the
@@ -45,7 +48,8 @@ developing-today/code#13504.
 `workers.test.ts` holds the list to the repository: every tracked
 wrangler file (plus tracked non-wrangler prebuilt manifest generators,
 currently `pkgs/bedside-and-away/external/cf-build.mjs` for
-`bedside-and-away-backend`) is in it under its own name and directory,
+`bedside-and-away-backend` and `nixos/services/id-mail/worker/config.json`
+for `id-mail`) is in it under its own name and directory,
 nothing is in it that is not in the repository, a workflow it names
 exists, can be started by hand and works in that Worker's directory,
 and `not deployed` or internal-only RPC Workers (`workers_dev = false`,
@@ -62,11 +66,12 @@ schedule (#15793, steps 1–2 of #13494): it asks each by the binding
 for the commit it was deployed from — a Worker cannot ask another on
 the same account by its public address without a setting the console
 does not have — and keeps the answers, shown in its health answer.
-The edge holds a service binding (`WORKER_BINDINGS` in
+The edge holds service bindings (`WORKER_BINDINGS` in
 `pm-stack/console/edge/src/worker-checks.ts` and `services` in
-`pm-stack/console/edge/wrangler.jsonc`) to every public HTTP in-service
-Worker other than itself (28 bindings plus its own self record, covering
-29 of the 30 in-service Workers); internal-only RPC Workers
+`pm-stack/console/edge/wrangler.jsonc`) for public HTTP in-service
+Workers other than itself (currently 30 bindings plus its own self
+record, covering 31 of the 33 in-service Workers; `id-nav` is not yet
+wired into `WORKER_BINDINGS`); internal-only RPC Workers
 (`RPC_ONLY_WORKERS`, currently `ledger-svc`) have no default `fetch`
 handler and intentionally carry no HTTP probe binding, while the
 hand-written `state` still covers the Workers that are not deployed,
@@ -91,3 +96,23 @@ deploys it (and `runDeploys` when a run that succeeds is a deploy),
 `address` when it is in service and exposes a public HTTP surface
 (`null` when not deployed or internal RPC-only), and `next` in a
 sentence.
+
+## Scheduled CI Consumers
+
+The worker inventory in `pm-stack/platform/workers.json` is consumed on
+recurring schedules by the following GitHub Actions workflows (all also
+support `workflow_dispatch` and are catalogued in
+`doc/fleet-schedule-registry.md`):
+
+- `.github/workflows/fleet-delivery.yml` (`fleet-delivery`): every 30 minutes
+  (`7,37 * * * *` UTC).
+- `.github/workflows/pm-console-nightly.yml` (`pm-console nightly`): daily at
+  07:17 UTC (`17 7 * * *`).
+- [`.github/workflows/pm-stack-tests.yml`](../../.github/workflows/pm-stack-tests.yml)
+  (`pm-stack tests`): daily at 07:17 UTC (`17 7 * * *`) plus
+  `workflow_dispatch`, running `bun test` in `pm-stack/platform` in both job
+  `pm-search` (step `Test the Platform Worker inventory`) and job `test`
+  (step `Test the list of Workers against the repository`), catalogued under
+  Surface 4 in [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md).
+- `.github/workflows/drift-census.yml` (`drift census`): daily at 08:17 UTC
+  (`17 8 * * *`).

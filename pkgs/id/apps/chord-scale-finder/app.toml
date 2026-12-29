@@ -2,7 +2,7 @@
 id = "chord-scale-finder"
 name = "Guitar Chord & Scale Finder"
 version = "0.1.0"
-description = "Spell any chord or scale by letter, with guitar fingerings and fret diagrams in standard tuning, offline on web, stdio and roc-world."
+description = "Spell any chord or scale by letter, with guitar fingerings and fret diagrams in standard tuning, offline across roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, and roc-ssh."
 primary_genre = "music"
 genres = ["music", "utility"]
 

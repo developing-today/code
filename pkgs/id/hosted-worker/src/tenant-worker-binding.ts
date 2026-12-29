@@ -55,5 +55,13 @@ export function tenantWorkerBindings(
       class_name: "BlobHolderDO",
       script_name: HOSTED_WORKER_SCRIPT_NAME,
     },
+    // #30203: the script's UserDO reads its registry stamp here, so
+    // the front door can route this tenant on a cached row.
+    {
+      type: "durable_object_namespace",
+      name: "TENANT_OPS",
+      class_name: "TenantOpsDO",
+      script_name: HOSTED_WORKER_SCRIPT_NAME,
+    },
   ];
 }

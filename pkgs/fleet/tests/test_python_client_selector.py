@@ -76,6 +76,55 @@ class SelectorTests(unittest.TestCase):
             ["poll", "j", "--wait=-1"],
             ["fetch", "--chunk", "0", "a", "b"],
             ["fetch", "a", "b", "extra"],
+            ["kill", ""],
+            ["poll", ""],
+            ["exec-batch", ""],
+            ["fetch", "", "b"],
+            ["fetch", "a", ""],
+            ["exec", "--", ""],
+            ["exec", "--cwd", "", "--", "x"],
+            ["run", "--cwd=", "--", "x"],
+            ["kill", " "],
+            ["poll", "\t"],
+            ["exec-batch", "  "],
+            ["fetch", " ", "b"],
+            ["fetch", "a", " "],
+            ["exec", "--", " "],
+            ["exec", "--cwd", " ", "--", "x"],
+            # Job ids are single tokens: interior whitespace/controls
+            # can never name a job, and unbounded timeout/wait values
+            # overflow downstream deadlines.
+            ["kill", "a b"],
+            ["poll", "a\tb"],
+            ["kill", "a\x7fb"],
+            # Job ids reach a request path and a local offset-file
+            # path: separators/traversal/query markers escape both.
+            ["kill", "../x"],
+            ["poll", "a/b"],
+            ["kill", "a?b"],
+            ["poll", ".."],
+            ["kill", "-x"],
+            ["poll", ".hidden"],
+            # Unicode alphanumerics and unbounded ids are not plain
+            # ASCII tokens and cannot name a daemon job.
+            ["kill", "\u00e9"],
+            ["poll", "a" * 129],
+            ["run", "--timeout=86401", "--", "x"],
+            ["poll", "j", "--wait=86401"],
+            # Path-like arguments may contain spaces but never
+            # controls: a newline would forge journal/log lines
+            # downstream and can never name a real path here.
+            ["exec", "--cwd", "a\nb", "--", "x"],
+            ["fetch", "a\x7fb", "b"],
+            ["fetch", "a", "b\tc"],
+            ["exec-batch", "f\ng"],
+            # Invisible-only path/command arguments pass strip()
+            # (BiDi formatting is not whitespace) yet name nothing.
+            ["exec", "--cwd", "\u202e", "--", "x"],
+            ["exec", "--", "\u2066"],
+            ["fetch", "\u202e", "b"],
+            ["fetch", "a", "\u2066"],
+            ["exec-batch", "\u202e"],
         ]
         for args in invalid:
             with (
@@ -97,6 +146,13 @@ class SelectorTests(unittest.TestCase):
         self.assertEqual(
             selector.validate(["poll", "j", "--wait=2"]), ["poll", "j", "--wait", "2"]
         )
+        # A "--" separator is accepted by argparse but must not be
+        # forwarded: legacy reads rest[0] verbatim.
+        self.assertEqual(selector.validate(["kill", "--", "j"]), ["kill", "j"])
+        self.assertEqual(
+            selector.validate(["exec-batch", "--", "f.json"]),
+            ["exec-batch", "f.json"],
+        )
 
     def test_missing_binary_and_unready_use_legacy_once(self):
         for binary, ready in ((None, False), ("/fake/fleet", False)):
@@ -109,6 +165,22 @@ class SelectorTests(unittest.TestCase):
                 selector.select_main()
                 legacy.return_value.main.assert_called_once_with()
                 self.assertEqual(probe.call_count, int(binary is not None))
+
+    def test_relative_path_fleet_is_never_probed_or_executed(self):
+        # A relative PATH entry resolves against the caller's cwd, so
+        # "./fleet" is whatever the current directory contains, not
+        # the installed fleet. It must not even be probed.
+        for binary in ("./fleet", "bin/fleet"):
+            with (
+                self.subTest(binary=binary),
+                patch.object(sys, "argv", ["client", "health"]),
+                patch.object(selector.shutil, "which", return_value=binary),
+                patch.object(selector, "probe") as probe,
+                patch.object(selector, "_load_legacy") as legacy,
+            ):
+                selector.select_main()
+                probe.assert_not_called()
+                legacy.return_value.main.assert_called_once_with()
 
     def test_exec_failure_never_replays(self):
         with (
@@ -172,6 +244,27 @@ class ProcessTests(unittest.TestCase):
                 self.fleet(body)
                 with patch.object(selector, "PROBE_TIMEOUT_S", 0.08):
                     self.assertFalse(selector.probe(str(self.binary)))
+
+    def test_probe_never_killpg_after_reaping(self):
+        # Once wait() reaps the leader its pid can be recycled as an
+        # unrelated process-group id; the cleanup killpg must not fire.
+        read_fd, write_fd = os.pipe()
+        os.write(write_fd, json.dumps(DOCUMENT).encode())
+        os.close(write_fd)
+
+        class FakeProc:
+            pid = 424242
+            stdout = os.fdopen(read_fd, "rb")
+
+            def wait(self, timeout=None):
+                return 0
+
+        with (
+            patch.object(selector.subprocess, "Popen", return_value=FakeProc()),
+            patch.object(selector.os, "killpg") as killpg,
+        ):
+            self.assertTrue(selector.probe("/fake/fleet"))
+            killpg.assert_not_called()
 
     def test_probe_is_fresh_not_cached(self):
         self.fleet("print(" + repr(json.dumps(DOCUMENT)) + ")")

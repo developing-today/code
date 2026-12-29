@@ -1,3 +1,4 @@
+import {accountSuffix} from "../player/club/identity.mjs";
 import {parseIdLink, formatIdLink, resolveIdLink} from "./id-links.mjs";
 import {personID, shortID} from "../player/club/identity.mjs";
 
@@ -21,7 +22,7 @@ function directory(listings,actor,link,contacts) {
   const id=link.target;
   if (personID(id) && !known.has(id)) known.set(id,"Profile");
   for(const [target,name] of known) if (personID(target)) out.push({
-    kind:"user",id:target,names:[name],namespace:"id",title:name+" · "+shortID(target),href:profile(target),
+    kind:"user",id:target,names:[name],namespace:"id",title:name+accountSuffix(target),href:profile(target),
   });
   if (/^[a-f0-9]{32}$/.test(id)) out.push({
     kind:"page",id,namespace:"id",title:"Open page · access checked on arrival",href:"/try/pages/?id="+id,

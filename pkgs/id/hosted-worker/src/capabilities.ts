@@ -16,6 +16,12 @@
 //   static routing boundary test stays strictly enforced.
 
 import { frontDoorCallersFromEnv } from "./front-door-auth.ts";
+import {
+  isGraphSessionService,
+  sessionContextConfigured,
+  type GraphSessionEnv,
+  type SessionContextSettings,
+} from "./graph-session.ts";
 import { migrationOperatorEnabled } from "./migration-operator.ts";
 import type { HostedDirectoryDatabase } from "./persistent-account-directory.ts";
 import {
@@ -41,7 +47,7 @@ export interface QueueBindingLike {
 
 /** Structural env view inspected by `/v1/capabilities`. All fields are
  * optional so diagnostics fail closed cleanly even on minimal deploys. */
-export interface CapabilitiesEnv extends BlobsEnv, WorldBlobsEnv {
+export interface CapabilitiesEnv extends BlobsEnv, WorldBlobsEnv, GraphSessionEnv {
   TENANT_WORKERS?: TenantWorkerNamespaceLike;
   TENANT_OPS?: ObjectNamespaceLike;
   PUBLIC_PLANE?: ObjectNamespaceLike;
@@ -53,9 +59,7 @@ export interface CapabilitiesEnv extends BlobsEnv, WorldBlobsEnv {
   MIGRATION_OPERATOR_TOKEN?: string;
   TENANCY_REGISTRY_WRITE_TOKEN?: string;
   REBIND_SERVICE_PUBLIC_KEY?: string;
-  WORLD_CALLER_CONTEXT_SECRET?: string;
   WORLD_CALLER_CONTEXT_ISSUER?: string;
-  WORLD_CALLER_CONTEXT_AUDIENCE?: string;
   ASSET_CDN_BASE_URL?: string;
   R2_SIGNED_URL_SECRET?: string;
   PUBLICATION_CAPABILITY_KEY?: string;
@@ -80,12 +84,7 @@ export interface ClassifiedCloudflareError {
   reason: string;
 }
 
-export type CapabilityStatus =
-  | "available"
-  | "unconfigured"
-  | "misconfigured"
-  | "unentitled"
-  | "transient_error";
+export type CapabilityStatus = "available" | "unconfigured" | "misconfigured" | "unentitled" | "transient_error";
 
 export interface CapabilityEntry {
   status: CapabilityStatus;
@@ -133,6 +132,7 @@ export interface CapabilitiesReport {
     hosted_directory: CapabilityEntry;
     tenant_workers: CapabilityEntry;
     world_session_service: CapabilityEntry;
+    graph_session_service: CapabilityEntry;
     queues: CapabilityEntry;
   };
   auth: {
@@ -141,6 +141,7 @@ export interface CapabilitiesReport {
     tenancy_registry_write: CapabilityEntry;
     rebind_service_key: CapabilityEntry;
     world_caller_context: CapabilityEntry;
+    graph_caller_context: CapabilityEntry;
   };
   secrets_and_urls: {
     asset_cdn_base_url: CapabilityEntry;
@@ -163,7 +164,6 @@ const NETWORK_ERROR_RE =
 
 const TOKEN_RE = /^\S{1,4096}$/;
 const HEX_ED25519_KEY_RE = /^[0-9a-f]{64}$/;
-const TEXT_ENCODER = new TextEncoder();
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
@@ -472,44 +472,47 @@ function checkFrontDoorCallers(raw: string | undefined): CapabilityEntry {
   }
 }
 
-function checkWorldCallerContext(env: CapabilitiesEnv): CapabilityEntry {
-  const secret = env.WORLD_CALLER_CONTEXT_SECRET;
-  const issuer = env.WORLD_CALLER_CONTEXT_ISSUER;
-  const audience = env.WORLD_CALLER_CONTEXT_AUDIENCE;
-  const allBlank =
-    (secret === undefined || (typeof secret === "string" && secret.trim() === "")) &&
-    (issuer === undefined || (typeof issuer === "string" && issuer.trim() === "")) &&
-    (audience === undefined || (typeof audience === "string" && audience.trim() === ""));
-  if (allBlank) return unavailable("unconfigured", "world_session_unavailable");
-  if (
-    typeof secret === "string" &&
-    TEXT_ENCODER.encode(secret).byteLength >= 32 &&
-    typeof issuer === "string" &&
-    issuer.trim() !== "" &&
-    typeof audience === "string" &&
-    audience.trim() !== ""
-  ) {
-    return available();
-  }
-  return unavailable("misconfigured", "world_caller_context_misconfigured");
+function checkCallerContext(kind: "world" | "graph", env: CapabilitiesEnv): CapabilityEntry {
+  const settings: SessionContextSettings =
+    kind === "graph"
+      ? {
+          secret: env.GRAPH_CALLER_CONTEXT_SECRET,
+          issuer: env.GRAPH_CALLER_CONTEXT_ISSUER,
+          audience: env.GRAPH_CALLER_CONTEXT_AUDIENCE,
+        }
+      : {
+          secret: env.WORLD_CALLER_CONTEXT_SECRET,
+          issuer: env.WORLD_CALLER_CONTEXT_ISSUER,
+          audience: env.WORLD_CALLER_CONTEXT_AUDIENCE,
+        };
+  const allBlank = Object.values(settings).every(
+    (value) => value === undefined || (typeof value === "string" && value.trim() === ""),
+  );
+  if (allBlank) return unavailable("unconfigured", kind + "_session_unavailable");
+  return sessionContextConfigured(settings, kind === "graph" ? env : undefined)
+    ? available()
+    : unavailable("misconfigured", kind + "_caller_context_misconfigured");
 }
 
-function userBlobEntry(env: CapabilitiesEnv, jurisdiction: Jurisdiction, observedErrors?: CapabilitiesOptions["observedErrors"]): CapabilityEntry {
+function userBlobEntry(
+  env: CapabilitiesEnv,
+  jurisdiction: Jurisdiction,
+  observedErrors?: CapabilitiesOptions["observedErrors"],
+): CapabilityEntry {
   const key = `blobs_${jurisdiction}` as const;
-  const binding =
-    jurisdiction === "us" ? env.BLOBS_US : jurisdiction === "eu" ? env.BLOBS_EU : env.BLOBS_FEDRAMP;
+  const binding = jurisdiction === "us" ? env.BLOBS_US : jurisdiction === "eu" ? env.BLOBS_EU : env.BLOBS_FEDRAMP;
   const base = checkBinding(binding, hasR2BucketShape, "blobs_unavailable", KNOWN_ENTITLEMENT_CODES[key]);
   return applyObservedError(base, key, observedErrors);
 }
 
-function worldBlobEntry(env: CapabilitiesEnv, jurisdiction: Jurisdiction, observedErrors?: CapabilitiesOptions["observedErrors"]): CapabilityEntry {
+function worldBlobEntry(
+  env: CapabilitiesEnv,
+  jurisdiction: Jurisdiction,
+  observedErrors?: CapabilitiesOptions["observedErrors"],
+): CapabilityEntry {
   const key = `world_blobs_${jurisdiction}` as const;
   const binding =
-    jurisdiction === "us"
-      ? env.WORLD_BLOBS_US
-      : jurisdiction === "eu"
-        ? env.WORLD_BLOBS_EU
-        : env.WORLD_BLOBS_FEDRAMP;
+    jurisdiction === "us" ? env.WORLD_BLOBS_US : jurisdiction === "eu" ? env.WORLD_BLOBS_EU : env.WORLD_BLOBS_FEDRAMP;
   const base = checkBinding(binding, hasWorldR2BucketShape, "world_blobs_unavailable", KNOWN_ENTITLEMENT_CODES[key]);
   return applyObservedError(base, key, observedErrors);
 }
@@ -519,10 +522,7 @@ function worldBlobEntry(env: CapabilitiesEnv, jurisdiction: Jurisdiction, observ
  * bindings, jurisdictions, auth gates, and optional tiers are available
  * versus failing closed.
  */
-export function buildCapabilitiesReport(
-  env: CapabilitiesEnv,
-  options: CapabilitiesOptions,
-): CapabilitiesReport {
+export function buildCapabilitiesReport(env: CapabilitiesEnv, options: CapabilitiesOptions): CapabilitiesReport {
   const observed = options.observedErrors;
   const jurisdictions = {} as Record<Jurisdiction, JurisdictionCapabilities>;
   const availableJurisdictions: Jurisdiction[] = [];
@@ -542,9 +542,7 @@ export function buildCapabilitiesReport(
   }
 
   const bindings = {
-    user_do: options.hasPrimaryUserNamespace
-      ? available()
-      : unavailable("unconfigured", "jurisdiction_unavailable"),
+    user_do: options.hasPrimaryUserNamespace ? available() : unavailable("unconfigured", "jurisdiction_unavailable"),
     tenant_ops: checkBinding(
       env.TENANT_OPS,
       (v) => isRecord(v) && typeof v.get === "function",
@@ -580,12 +578,9 @@ export function buildCapabilitiesReport(
       (v) => isRecord(v) && typeof v.fetch === "function",
       "world_session_unavailable",
     ),
+    graph_session_service: checkBinding(env.GRAPH_SESSION_SERVICE, isGraphSessionService, "graph_session_unavailable"),
     queues: applyObservedError(
-      checkBinding(
-        env.QUEUES,
-        (v) => isRecord(v) && typeof v.send === "function",
-        "queues_unavailable",
-      ),
+      checkBinding(env.QUEUES, (v) => isRecord(v) && typeof v.send === "function", "queues_unavailable"),
       "queues",
       observed,
     ),
@@ -606,15 +601,12 @@ export function buildCapabilitiesReport(
       "rebind_service_unconfigured",
       "rebind_service_misconfigured",
     ),
-    world_caller_context: checkWorldCallerContext(env),
+    world_caller_context: checkCallerContext("world", env),
+    graph_caller_context: checkCallerContext("graph", env),
   };
 
   const secretsAndUrls = {
-    asset_cdn_base_url: checkHttpsBaseUrl(
-      env.ASSET_CDN_BASE_URL,
-      "asset_cdn_unconfigured",
-      "asset_cdn_misconfigured",
-    ),
+    asset_cdn_base_url: checkHttpsBaseUrl(env.ASSET_CDN_BASE_URL, "asset_cdn_unconfigured", "asset_cdn_misconfigured"),
     r2_signed_url_secret: checkSecretToken(
       env.R2_SIGNED_URL_SECRET,
       "r2_signed_url_secret_unconfigured",
@@ -649,11 +641,7 @@ export function buildCapabilitiesReport(
   ];
   const allAvailable = allEntries.every((entry) => entry.status === "available");
 
-  const overall: CapabilitiesReport["overall"] = !coreReady
-    ? "fail_closed"
-    : allAvailable
-      ? "ready"
-      : "degraded";
+  const overall: CapabilitiesReport["overall"] = !coreReady ? "fail_closed" : allAvailable ? "ready" : "degraded";
 
   return {
     schema: CAPABILITIES_SCHEMA,
@@ -669,11 +657,7 @@ export function buildCapabilitiesReport(
 }
 
 /** HTTP handler for `GET|HEAD /v1/capabilities`. Never leaks env secrets. */
-export function handleCapabilitiesRequest(
-  req: Request,
-  env: CapabilitiesEnv,
-  options: CapabilitiesOptions,
-): Response {
+export function handleCapabilitiesRequest(req: Request, env: CapabilitiesEnv, options: CapabilitiesOptions): Response {
   const headers = {
     "content-type": "application/json",
     "cache-control": "no-store",

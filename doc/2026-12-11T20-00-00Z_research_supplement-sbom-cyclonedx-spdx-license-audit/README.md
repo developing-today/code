@@ -58,3 +58,9 @@ Static SBOM scanners frequently generate false positives when a vulnerability li
 3. [cargo-deny Book](https://embarkstudios.github.io/cargo-deny/)
 4. [RustSec Advisory Database](https://rustsec.org/)
 5. [OpenVEX Specification](https://github.com/openvex/spec)
+   | Concern | Recommended Default for ID | Trade-Off / Guardrail |
+   | :--- | :--- | :--- |
+   | SBOM format | CycloneDX JSON per release binary + JS bundle | Keep SPDX license identifiers canonical inside every component entry |
+   | CI policy gate | `cargo-deny` checking licenses, sources, and RustSec vulnerabilities | Pin advisory DB fetch behavior in CI; allow explicit expiry-dated ignores |
+   | Duplicate crates | Warn on multiple major versions of core crypto/TLS/HTTP crates | Avoid hard-failing on benign small utility duplicates until workspace converges |
+   | Transitive CVE noise | Maintain a release-attached OpenVEX document for triaged non-issues | Require a concrete justification code and linked issue for every `not_affected` entry |

@@ -1,0 +1,346 @@
+name: id-nav automatic Worker release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "pkgs/id/nav-worker/**"
+      - ".github/scripts/cf-worker-version-release.sh"
+      - ".github/scripts/record-worker-deploy.sh"
+      - ".github/workflows/id-nav-auto-release.yml"
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Deploy main through the exact-SHA gate, bootstrap the first deploy, or roll back to one verified version
+        required: true
+        type: choice
+        options: [deploy, bootstrap, rollback]
+        default: rollback
+      version_id:
+        description: Required for rollback; leave blank for deploy and bootstrap
+        required: false
+        type: string
+        default: ""
+      confirm_action:
+        description: Confirm this exact id-nav deploy, bootstrap or rollback
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: id-nav-worker-lifecycle
+  cancel-in-progress: false
+
+jobs:
+  request-check:
+    name: Validate main release or rollback request
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Require main and validate the requested operation
+        env:
+          GH_EVENT: ${{ github.event_name }}
+          GH_REF: ${{ github.ref }}
+          OPERATION: ${{ inputs.operation }}
+          VERSION_ID: ${{ inputs.version_id }}
+          CONFIRM_ACTION: ${{ inputs.confirm_action }}
+        run: |
+          set -euo pipefail
+          if [[ "$GH_REF" != "refs/heads/main" ]]; then
+            echo "id-nav release requests must run from main (got $GH_REF)." >&2
+            exit 1
+          fi
+          if [[ "$GH_EVENT" == "push" ]]; then
+            exit 0
+          fi
+          [[ "$GH_EVENT" == "workflow_dispatch" && "$CONFIRM_ACTION" == "true" ]] || {
+            echo "Manual id-nav actions require explicit confirmation." >&2; exit 1;
+          }
+          case "$OPERATION" in
+            deploy|bootstrap)
+              [[ -z "$VERSION_ID" ]] || { echo "Leave version_id blank for deploy and bootstrap." >&2; exit 1; } ;;
+            rollback)
+              [[ "$VERSION_ID" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]] || {
+                echo "Rollback requires a full version UUID." >&2; exit 1;
+              } ;;
+            *) echo "Unsupported id-nav operation: $OPERATION" >&2; exit 1 ;;
+          esac
+
+  release:
+    name: Test, stage and promote the exact id-nav commit
+    needs: request-check
+    if: needs.request-check.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    environment: mcpx-production
+    outputs:
+      deployed_commit: ${{ steps.deploy.outputs.deployed_commit || steps.rollback.outputs.deployed_commit }}
+    defaults:
+      run:
+        working-directory: pkgs/id/nav-worker
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.22.0
+          cache: npm
+          cache-dependency-path: pkgs/id/nav-worker/package-lock.json
+      - name: Install the pinned Worker toolchain
+        run: npm ci --no-audit --no-fund
+      - name: Typecheck and test the Worker and release binding checker
+        if: github.event_name == 'push'
+        run: |
+          set -euo pipefail
+          npm run typecheck
+          npm test
+      - name: Check release wiring and shared fail-closed fixtures
+        if: github.event_name == 'push'
+        working-directory: ${{ github.workspace }}
+        run: |
+          set -euo pipefail
+          python3 scripts/tests/test_id_nav_auto_release.py
+          python3 scripts/tests/test_cf_worker_version_release.py
+          python3 scripts/tests/test_record_worker_deploy.py
+      - name: Install the cf binary path
+        run: echo "CF_BIN=$PWD/node_modules/.bin/cf" >> "$GITHUB_ENV"
+      - name: Provision the token and bucket, then deploy or bootstrap exact SHA
+        id: deploy
+        if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && (inputs.operation == 'deploy' || inputs.operation == 'bootstrap'))
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.MCPX_WORKER_CF_TOKEN }}
+          ID_NAV_SERVICE_TOKEN_VALUE: ${{ secrets.ID_NAV_SERVICE_TOKEN }}
+          GH_EVENT: ${{ github.event_name }}
+          OPERATION: ${{ inputs.operation }}
+          GITHUB_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          # Printable ASCII excluding space only: test -n counted
+          # NBSP/BOM/ZWSP-only or -padded secrets as present, so a
+          # paste-artifact credential was uploaded/used and failed
+          # obscurely downstream instead of failing fast (#24226).
+          [[ $CLOUDFLARE_ACCOUNT_ID =~ ^[!-~]+$ ]]
+          [[ $CLOUDFLARE_API_TOKEN =~ ^[!-~]+$ ]]
+          # Fetch the id-nav service token from the Fleet Secrets Door via
+          # OIDC when not staged as a GitHub secret (never writes GitHub
+          # secrets). Unlike the mcpx bindings this token is REQUIRED:
+          # the Worker fails closed without it and release-version.mjs
+          # refuses any version that lacks the secret binding, so a
+          # release without it could only ever produce a dead surface.
+          if [[ -z "$ID_NAV_SERVICE_TOKEN_VALUE" && -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" && -n "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ]]; then
+            oidc_response="$(curl -fsS -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
+              "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=fleet-secrets-turso-admin" || true)"
+            oidc_token="$(jq -er '.value | strings | select(length > 0)' <<< "$oidc_response" 2>/dev/null || true)"
+            if [[ -n "$oidc_token" ]]; then
+              lookup_json="$(curl -fsS -H "Authorization: Bearer ${oidc_token}" \
+                "https://fleet-hosted.developing-today.workers.dev/v1/secrets/actions/lookup?name=mcpx.id-nav-service-token" || true)"
+              # A one-name lookup answers in the door's single-entry
+              # shape ({name, found, value}), not the entries list the
+              # two-name mcpx lookup reads — accept both shapes.
+              val="$(jq -r 'if .entries then (.entries[] | select(.name == "mcpx.id-nav-service-token" and .found == true) | .value // empty) elif .found == true then (.value // empty) else empty end' <<< "$lookup_json" 2>/dev/null || true)"
+              if [[ -n "$val" ]]; then
+                echo "::add-mask::${val}"
+                ID_NAV_SERVICE_TOKEN_VALUE="$val"
+              fi
+              unset oidc_response oidc_token lookup_json val
+            fi
+          fi
+          [[ $ID_NAV_SERVICE_TOKEN_VALUE =~ ^[!-~]+$ ]] || {
+            echo "ID_NAV_SERVICE_TOKEN is not set in GitHub secrets or the Fleet Secrets Door; refusing to release an id-nav version that would fail closed (#32882, #32883)." >&2
+            exit 1
+          }
+          secrets_file="$RUNNER_TEMP/id-nav-worker-secrets.json"
+          trap 'rm -f "$secrets_file"' EXIT
+          node --input-type=module -e '
+            import { writeFileSync } from "node:fs";
+            const secrets = {
+              ID_NAV_SERVICE_TOKEN: process.env.ID_NAV_SERVICE_TOKEN_VALUE,
+            };
+            writeFileSync(process.argv[1], JSON.stringify(secrets), { mode: 0o600 });
+          ' "$secrets_file"
+          # The staged CLOUDFLARE_API_TOKEN is Workers-scoped: it
+          # cannot see R2, so a bucket check under it reads an empty
+          # list forever and the create dies with a Cloudflare
+          # authentication error (#34996, run 52434639284). Fetch the
+          # account token the Secrets Door grants this workflow
+          # (cloudflare.api-token-account-wide) and run the R2
+          # commands under it; when the door yields nothing the
+          # staged token stays in charge, exactly as before. The
+          # deploy itself keeps the staged token throughout.
+          bucket_token="$CLOUDFLARE_API_TOKEN"
+          if [[ -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" && -n "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ]]; then
+            cf_oidc_response="$(curl -fsS -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
+              "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=fleet-secrets-turso-admin" || true)"
+            cf_oidc_token="$(jq -er '.value | strings | select(length > 0)' <<< "$cf_oidc_response" 2>/dev/null || true)"
+            if [[ -n "$cf_oidc_token" ]]; then
+              cf_lookup_json="$(curl -fsS -H "Authorization: Bearer ${cf_oidc_token}" \
+                "https://fleet-hosted.developing-today.workers.dev/v1/secrets/actions/lookup?name=cloudflare.api-token-account-wide" || true)"
+              # Same door, same one-name lookup: accept both the
+              # single-entry shape and the entries list.
+              cf_val="$(jq -r 'if .entries then (.entries[] | select(.name == "cloudflare.api-token-account-wide" and .found == true) | .value // empty) elif .found == true then (.value // empty) else empty end' <<< "$cf_lookup_json" 2>/dev/null || true)"
+              if [[ -n "$cf_val" ]]; then
+                echo "::add-mask::${cf_val}"
+                bucket_token="$cf_val"
+              fi
+              unset cf_oidc_response cf_oidc_token cf_lookup_json cf_val
+            fi
+          fi
+          # The SNAPSHOTS binding is dead weight without its bucket:
+          # create the bucket when missing (idempotent) so both the
+          # bootstrap and the gated path land on a Worker that can
+          # actually load a snapshot.
+          if ! CLOUDFLARE_API_TOKEN="$bucket_token" "$CF_BIN" r2 buckets list 2>/dev/null | grep -q '"name": "id-nav-snapshots"'; then
+            CLOUDFLARE_API_TOKEN="$bucket_token" "$CF_BIN" r2 buckets create --name id-nav-snapshots
+          fi
+          unset bucket_token
+          operation="$OPERATION"
+          if [[ "$GH_EVENT" == "push" ]]; then
+            operation="deploy"
+          fi
+          if [[ "$operation" == "bootstrap" ]]; then
+            # First deploy only. cf-worker-version-release.sh handles an
+            # existing deployment; with nothing serving there is no prior
+            # version to preserve, so bootstrap is this explicit path —
+            # and it refuses to run over a live deployment, where the
+            # gated deploy path is the only safe route.
+            if "$CF_BIN" workers deployments list --worker id-nav >/dev/null 2>&1; then
+              echo "id-nav already has a deployment; bootstrap is first-deploy only — use the deploy operation." >&2
+              exit 1
+            fi
+            # cf has no var flag: cloudflare.config.ts stamps VERSION
+            # from GITHUB_SHA (set in this step's env to the same SHA).
+            "$CF_BIN" deploy \
+              --secrets-file "$secrets_file" \
+              --message "GHA bootstrap $GITHUB_SHA"
+            healthy=false
+            for _ in $(seq 1 20); do
+              body="$(curl -fsS --max-time 10 https://id-nav.developing-today.workers.dev/version 2>/dev/null || true)"
+              observed="$(printf '%s' "$body" | python3 -c 'import json,sys; value=json.load(sys.stdin); print(value.get("version", "") if isinstance(value, dict) else "")' 2>/dev/null || true)"
+              health="$(curl -fsS --max-time 10 https://id-nav.developing-today.workers.dev/healthz 2>/dev/null || true)"
+              if [[ "$observed" == "$GITHUB_SHA" ]] && printf '%s' "$health" | grep -q '"ok":true'; then
+                healthy=true
+                break
+              fi
+              sleep 6
+            done
+            if [[ "$healthy" != true ]]; then
+              echo "id-nav bootstrap health gate failed: /version did not report the bootstrap SHA." >&2
+              exit 1
+            fi
+            echo "deployed_commit=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+          else
+            bash "$GITHUB_WORKSPACE/.github/scripts/cf-worker-version-release.sh" \
+              --worker id-nav \
+              --commit "$GITHUB_SHA" \
+              --health-url https://id-nav.developing-today.workers.dev/version \
+              --cf-bin "$CF_BIN" \
+              --curl-bin "$(command -v curl)" \
+              --github-output "$GITHUB_OUTPUT" \
+              --secrets-file "$secrets_file" \
+              --version-checker "$GITHUB_WORKSPACE/pkgs/id/nav-worker/release-version.mjs"
+          fi
+      - name: Roll back to a verified id-nav Worker version
+        id: rollback
+        if: github.event_name == 'workflow_dispatch' && inputs.operation == 'rollback'
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.MCPX_WORKER_CF_TOKEN }}
+          VERSION_ID: ${{ inputs.version_id }}
+        run: |
+          set -euo pipefail
+          version_file="$RUNNER_TEMP/id-nav-rollback-version.json"
+          deployment_file="$RUNNER_TEMP/id-nav-rollback-deployments.json"
+          trap 'rm -f "$version_file" "$deployment_file"' EXIT
+          "$CF_BIN" workers versions get "$VERSION_ID" --worker id-nav > "$version_file"
+          node release-version.mjs verify-version "$version_file" "$VERSION_ID"
+          "$CF_BIN" workers deployments list --worker id-nav > "$deployment_file"
+          # cf has no `deployments status`: the serving version is the
+          # 100% entry of the newest deployment in the list (the same
+          # parse the shared cf driver uses, #35124).
+          previous="$(python3 -c '
+          import json, sys
+          try:
+              with open(sys.argv[1], encoding="utf-8") as handle:
+                  payload = json.load(handle)
+          except (ValueError, OSError):
+              payload = None
+          rows = []
+          if isinstance(payload, list):
+              rows = payload
+          elif isinstance(payload, dict):
+              result = payload.get("result")
+              if isinstance(result, list):
+                  rows = result
+              elif isinstance(result, dict):
+                  rows = result.get("items") or result.get("deployments") or []
+              if not rows and isinstance(payload.get("deployments"), list):
+                  rows = payload["deployments"]
+          deployments = [d for d in rows if isinstance(d, dict)]
+          deployments.sort(key=lambda d: str(d.get("created_on") or ""))
+          versions = (deployments[-1].get("versions") or []) if deployments else []
+          serving = [v.get("version_id", "") for v in versions if isinstance(v, dict) and v.get("percentage") == 100]
+          print(serving[0] if len(serving) == 1 else "")
+          ' "$deployment_file" || true)"
+          if [[ "$previous" != "$VERSION_ID" ]]; then
+            test -n "$previous"
+            # cf deployments carry no message flag; the version itself
+            # carries its tag + message, so this announcement is the
+            # record: manual rollback to verified id-nav version $VERSION_ID
+            echo "manual rollback to verified id-nav version $VERSION_ID"
+            "$CF_BIN" workers deployments create --worker id-nav --strategy percentage \
+              --versions "[{\"version_id\":\"$VERSION_ID\",\"percentage\":100}]"
+          fi
+          healthy=false
+          deployed_commit=""
+          for _ in $(seq 1 20); do
+            body="$(curl -fsS --max-time 10 https://id-nav.developing-today.workers.dev/version 2>/dev/null || true)"
+            deployed_commit="$(printf '%s' "$body" | node --input-type=module -e '
+              let body = "";
+              for await (const chunk of process.stdin) body += chunk;
+              try {
+                const value = JSON.parse(body);
+                if (value.service === "id-nav" && /^[0-9a-f]{40}$/i.test(value.version)) process.stdout.write(value.version);
+              } catch {}
+            ' 2>/dev/null || true)"
+            health="$(curl -fsS --max-time 10 https://id-nav.developing-today.workers.dev/healthz 2>/dev/null || true)"
+            if [[ -n "$deployed_commit" ]] && printf '%s' "$health" | grep -q '"ok":true'; then
+              healthy=true
+              break
+            fi
+            sleep 6
+          done
+          if [[ "$healthy" != true ]]; then
+            if [[ -n "$previous" && "$previous" != "$VERSION_ID" ]]; then
+              echo "restore prior id-nav deployment after failed rollback health gate"
+              "$CF_BIN" workers deployments create --worker id-nav --strategy percentage \
+                --versions "[{\"version_id\":\"$previous\",\"percentage\":100}]" || true
+            fi
+            echo "id-nav rollback health gate failed; restored the prior version when available" >&2
+            exit 1
+          fi
+          echo "deployed_commit=$deployed_commit" >> "$GITHUB_OUTPUT"
+
+  record:
+    name: Record the deployed commit in workers.json
+    needs: release
+    if: needs.release.outputs.deployed_commit != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+      - name: Write, commit, and push the deploy record
+        env:
+          WORKER: id-nav
+          DEPLOYED_COMMIT: ${{ needs.release.outputs.deployed_commit }}
+          WORKFLOW: id-nav-auto-release.yml
+        run: bash .github/scripts/record-worker-deploy.sh

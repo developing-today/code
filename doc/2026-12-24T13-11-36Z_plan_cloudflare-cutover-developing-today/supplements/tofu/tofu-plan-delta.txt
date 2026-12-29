@@ -1,0 +1,42 @@
+Scratch plan of the FULL post-flip infra/cloudflare root (main's current
+*.tf + staged workers.tf + staged amendments), local backend, empty state,
+OpenTofu 1.13.12, cloudflare provider 5.30.0, run 2026-12-24.
+Existing resources show as creates here because the scratch state is empty;
+against the real R2-backed state the same root plans 37 no-op + 1 create
+(workflow run 51589809200, see tofu-plan-existing-root-summary.md).
+
+Counts by type/action:
+  cloudflare_dns_record ('create',): 27
+  cloudflare_r2_bucket ('create',): 1
+  cloudflare_r2_custom_domain ('create',): 1
+  cloudflare_ruleset ('create',): 2
+  cloudflare_workers_custom_domain ('create',): 23
+  cloudflare_zone ('no-op',): 2
+  cloudflare_zone_setting ('no-op',): 6
+
+Delta resources (the new code in this plan):
+  CREATE cloudflare_ruleset.com_redirects  name='developing-today.com forwarding (Porkbun parity, pki carved out)' rules=6 (in production: UPDATE of the live ruleset)
+  CREATE cloudflare_ruleset.today_redirects  name='developing.today forwarding (Porkbun parity, pki carved out)' rules=1 (in production: UPDATE of the live ruleset)
+  CREATE cloudflare_workers_custom_domain.developing_today["agent-inbox"]  hostname=agent-inbox.developing.today service=agent-inbox zone_id=8c2b73848a55fdda0291aabb9fd5d4f5
+  CREATE cloudflare_workers_custom_domain.developing_today["atlas-search"]  hostname=atlas-search.developing.today service=atlas-search zone_id=8c2b73848a55fdda0291aabb9fd5d4f5
+  CREATE cloudflare_workers_custom_domain.developing_today["bedside-and-away-backend"]  hostname=bedside-and-away-backend.developing.today service=bedside-and-away-backend zone_id=8c2b73848a55fdda0291aabb9fd5d4f5
+  CREATE cloudflare_workers_custom_domain.developing_today["cold-store-rehydrator"]  hostname=cold-store-rehydrator.developing.today service=cold-store-rehydrator zone_id=8c2b73848a55fdda0291aabb9fd5d4f5
+  CREATE cloudflare_workers_custom_domain.developing_today["d1-gateway"]  hostname=d1-gateway.developing.today service=d1-gateway zone_id=8c2b73848a55fdda0291aabb9fd5d4f5
+  CREATE cloudflare_workers_custom_domain.developing_today["decision-events"]  hostname=decision-events.developing.today service=decision-events zone_id=8c2b73848a55fdda0291aabb9fd5d4f5
+  CREATE cloudflare_workers_custom_domain.developing_today["developing-today-backup"]  hostname=developing-today-backup.developing.today service=developing-today-backup zone_id=8c2b73848a55fdda0291aabb9fd5d4f5
+  CREATE cloudflare_workers_custom_domain.developing_today["drive-door"]  hostname=drive-door.developing.today service=drive-door zone_id=8c2b73848a55fdda0291aabb9fd5d4f5
+  CREATE cloudflare_workers_custom_domain.developing_today["fleet-conductor-hosted"]  hostname=fleet-conductor-hosted.developing.today service=fleet-conductor-hosted zone_id=8c2b73848a55fdda0291aabb9fd5d4f5
+  CREATE cloudflare_workers_custom_domain.developing_today["fleet-hosted"]  hostname=fleet-hosted.developing.today service=fleet-hosted zone_id=8c2b73848a55fdda0291aabb9fd5d4f5
+  CREATE cloudflare_workers_custom_domain.developing_today["github-ci"]  hostname=github-ci.developing.today service=github-ci zone_id=8c2b73848a55fdda0291aabb9fd5d4f5
+  CREATE cloudflare_workers_custom_domain.developing_today["id-explorer"]  hostname=id-explorer.developing.today service=id-explorer zone_id=8c2b73848a55fdda0291aabb9fd5d4f5
+  CREATE cloudflare_workers_custom_domain.developing_today["id-hosted-worker"]  hostname=id-hosted-worker.developing.today service=id-hosted-worker zone_id=8c2b73848a55fdda0291aabb9fd5d4f5
+  CREATE cloudflare_workers_custom_domain.developing_today["id-launchpad"]  hostname=id-launchpad.developing.today service=id-launchpad zone_id=8c2b73848a55fdda0291aabb9fd5d4f5
+  CREATE cloudflare_workers_custom_domain.developing_today["lab-ops-hub"]  hostname=lab-ops-hub.developing.today service=lab-ops-hub zone_id=8c2b73848a55fdda0291aabb9fd5d4f5
+  CREATE cloudflare_workers_custom_domain.developing_today["muse-agent-handoff"]  hostname=muse-agent-handoff.developing.today service=muse-agent-handoff zone_id=8c2b73848a55fdda0291aabb9fd5d4f5
+  CREATE cloudflare_workers_custom_domain.developing_today["nix-cache"]  hostname=nix-cache.developing.today service=nix-cache zone_id=8c2b73848a55fdda0291aabb9fd5d4f5
+  CREATE cloudflare_workers_custom_domain.developing_today["pkarr"]  hostname=pkarr.developing.today service=pkarr zone_id=8c2b73848a55fdda0291aabb9fd5d4f5
+  CREATE cloudflare_workers_custom_domain.developing_today["pm-dispatch-hosted"]  hostname=pm-dispatch-hosted.developing.today service=pm-dispatch-hosted zone_id=8c2b73848a55fdda0291aabb9fd5d4f5
+  CREATE cloudflare_workers_custom_domain.developing_today["pm-notify"]  hostname=pm-notify.developing.today service=pm-notify zone_id=8c2b73848a55fdda0291aabb9fd5d4f5
+  CREATE cloudflare_workers_custom_domain.developing_today["pm-service"]  hostname=pm-service.developing.today service=pm-service zone_id=8c2b73848a55fdda0291aabb9fd5d4f5
+  CREATE cloudflare_workers_custom_domain.developing_today["voice-line"]  hostname=voice-line.developing.today service=voice-line zone_id=8c2b73848a55fdda0291aabb9fd5d4f5
+  CREATE cloudflare_workers_custom_domain.developing_today["webhook-gateway"]  hostname=webhook-gateway.developing.today service=webhook-gateway zone_id=8c2b73848a55fdda0291aabb9fd5d4f5

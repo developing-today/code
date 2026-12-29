@@ -1,6 +1,8 @@
-//! Existence receipt oracle: StoredUnverifiedObservation is never proof of presence.
+//! Existence receipt oracle: `StoredUnverifiedObservation` is never proof of presence.
 //!
 //! Refs #10192
+
+#![expect(clippy::expect_used)]
 
 use ed25519_dalek::SigningKey;
 use id_core::existence_receipt::{

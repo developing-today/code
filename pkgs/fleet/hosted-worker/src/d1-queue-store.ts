@@ -513,7 +513,12 @@ export class D1QueueStore implements QueueStore {
     return rows.map((r) => readLaneShareRow(r as Record<string, unknown>));
   }
 
-  async conditionalUpdateTask(id: number, guard: Partial<TaskRow>, set: Partial<TaskRow>, recheck?: { leaseFree: true; quarantineEventId?: number }): Promise<boolean> {
+  async conditionalUpdateTask(
+    id: number,
+    guard: Partial<TaskRow>,
+    set: Partial<TaskRow>,
+    recheck?: { leaseFree: true; quarantineEventId?: number },
+  ): Promise<boolean> {
     const grec = guard as Record<string, unknown>;
     const srec = set as Record<string, unknown>;
     const setCols = Object.keys(srec);

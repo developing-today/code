@@ -533,6 +533,7 @@ impl From<http::response::Parts> for ResponseHead {
     }
 }
 
+#[collapse_debuginfo(yes)]
 macro_rules! shorthand {
     ($name:ident) => {
         paste::paste! {

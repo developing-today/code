@@ -93,3 +93,10 @@ daemon — scheduled watermark puller over a few watched channels +
 posting as Archer. Phase 2 only if latency matters: add Socket Mode
 for mentions/DMs. The built-in connector stays for everything
 "as Drew".
+
+## Schedule registry
+
+If Phase 1's scheduled watermark puller (cron or `systemd` timer) or Phase 2's
+supervised daemon is deployed, register its cadence, entrypoint, and kill
+criteria in [`doc/fleet-schedule-registry.md`](../../../doc/fleet-schedule-registry.md)
+in the same pass.

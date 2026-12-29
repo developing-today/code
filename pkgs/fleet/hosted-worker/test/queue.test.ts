@@ -2046,7 +2046,8 @@ test("quarantine-recheck: priority 15 is claimable but an external wait still ow
   const packet = fixPacket(23208, {}, { priority: 15 });
   const enq = await enqueue(store, nativeEnv(), packet);
   const id = (enq["row"] as JsonObject)["id"] as number;
-  const reason = "quarantined by claim path: packet failed validation (#5444): packet.priority: 15 is not on the design scale [10, 20, 30, 40, 50, 70, 90]";
+  const reason =
+    "quarantined by claim path: packet failed validation (#5444): packet.priority: 15 is not on the design scale [10, 20, 30, 40, 50, 70, 90]";
   await store.updateTask(id, {
     status: "blocked",
     last_error: reason,
@@ -2056,7 +2057,10 @@ test("quarantine-recheck: priority 15 is claimable but an external wait still ow
   const held = await verb(store, hostedEnv(), "quarantine-recheck", { task_id: id });
   assert.equal((held["row"] as JsonObject)["outcome"], "not_applicable");
   assert.equal((await store.getTask(id))!.status, "blocked");
-  assert.equal((await store.eventsForTask(id)).some((e) => e.kind === "unblocked"), false);
+  assert.equal(
+    (await store.eventsForTask(id)).some((e) => e.kind === "unblocked"),
+    false,
+  );
 
   // A new wait can land between selection and write within one timestamp.
   await store.updateTask(id, { ready_condition: null });

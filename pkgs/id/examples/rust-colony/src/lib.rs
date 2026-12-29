@@ -12,6 +12,13 @@
 //! The pure domain (`Colony::step`) sits on top; the Plaza entry points
 //! (`ColonyWorld`) wrap it with input parsing, replay folding by event id,
 //! records, a versioned snapshot and a text view.
+//!
+//! ABI contract (`../roc-world/ABI.md`): `plaza_sdk::plaza_guest!(ColonyWorld)`
+//! exports linear `memory` and the 14 core `plaza_*` symbols (including
+//! `plaza_abi_version() -> 1`). Like other Rust/Zig guests, it omits the two
+//! optional Roc-only profile getters (`plaza_compiler_dialect_version`,
+//! `plaza_state_codec_version`), so `id-worlds/src/sandbox.rs` admits it under
+//! the legacy unprofiled rule.
 
 use plaza_sdk::World;
 use plaza_sdk::json::{self, Value, quote};

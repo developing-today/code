@@ -211,12 +211,12 @@ async function probeConcurrentBatch() {
       { namespace: "notes", id: "note", value: "initial" },
       { namespace: "tags", id: "tag", value: "initial" },
     ];
-    const outcomes = await Promise.all([
-      first.commitBatch("shared", batch),
-      second.commitBatch("shared", batch),
-    ]);
+    const outcomes = await Promise.all([first.commitBatch("shared", batch), second.commitBatch("shared", batch)]);
     const afterConcurrent = [await first.scan("notes"), await second.scan("tags")];
-    await first.commitBatch("later", batch.map((write) => ({ ...write, value: "later" })));
+    await first.commitBatch(
+      "later",
+      batch.map((write) => ({ ...write, value: "later" })),
+    );
     await second.commitBatch("shared", batch);
     const afterReplay = [await second.scan("notes"), await first.scan("tags")];
     return { outcomes, afterConcurrent, afterReplay };

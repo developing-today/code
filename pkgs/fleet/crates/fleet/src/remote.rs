@@ -260,26 +260,34 @@ impl Remote {
 
     fn from_json(v: &Value) -> Option<Remote> {
         let s = |k: &str| v.get(k).and_then(Value::as_str).map(str::to_string);
+        let alias = s("alias")?;
+        if !valid_alias(&alias) {
+            return None;
+        }
+        let path: Vec<String> = v
+            .get("path")
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+        if path.iter().any(|hop| !valid_alias(hop)) {
+            return None;
+        }
         Some(Remote {
-            alias: s("alias")?,
+            alias,
             endpoint: s("endpoint")?,
             auth: s("auth"),
-            identity: s("identity"),
+            identity: s("identity").filter(|id| !id.trim().is_empty()),
             promotable: v
                 .get("promotable")
                 .and_then(Value::as_bool)
                 .unwrap_or(false),
             added_at: v.get("added_at").and_then(Value::as_u64).unwrap_or(0),
-            path: v
-                .get("path")
-                .and_then(Value::as_array)
-                .map(|a| {
-                    a.iter()
-                        .filter_map(Value::as_str)
-                        .map(str::to_string)
-                        .collect()
-                })
-                .unwrap_or_default(),
+            path,
         })
     }
 }
@@ -1240,7 +1248,9 @@ impl Target {
     /// no identity is known.
     fn key(&self) -> String {
         self.identity
-            .clone()
+            .as_deref()
+            .filter(|id| !id.trim().is_empty())
+            .map(|id| format!("id:{id}"))
             .unwrap_or_else(|| format!("path:{}", self.path.join(".")))
     }
 }
@@ -1662,6 +1672,11 @@ pub(crate) fn fan_out(
                 };
                 if let Some(first) = visited.get(&t.key()) {
                     let line = duplicate_line(&t, first);
+                    settle.take(Outcome::Duplicate, 0, line, sink);
+                    continue;
+                }
+                if parent.path.iter().any(|hop| hop == &kid.alias) {
+                    let line = duplicate_line(&t, &parent.path);
                     settle.take(Outcome::Duplicate, 0, line, sink);
                     continue;
                 }
@@ -3146,5 +3161,50 @@ exit 9
         assert_eq!((st["down1"].calls, st["down1"].unreachable), (1, 1));
         assert!(st["ok1"].last_seen.is_some() && st["down1"].last_seen.is_none());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn remote_from_json_rejects_invalid_alias_and_path_and_strips_blank_identity() {
+        assert!(
+            Remote::from_json(&json!({
+                "alias": "--inject",
+                "endpoint": "ssh://user@host"
+            }))
+            .is_none()
+        );
+        assert!(
+            Remote::from_json(&json!({
+                "alias": "a.b",
+                "endpoint": "ssh://user@host"
+            }))
+            .is_none()
+        );
+        assert!(
+            Remote::from_json(&json!({
+                "alias": "good",
+                "endpoint": "ssh://user@host",
+                "path": ["good", "bad;hop"]
+            }))
+            .is_none()
+        );
+        let blank_id = Remote::from_json(&json!({
+            "alias": "node1",
+            "endpoint": "ssh://user@host",
+            "identity": "   "
+        }))
+        .unwrap();
+        assert!(blank_id.identity.is_none());
+    }
+
+    #[test]
+    fn target_key_separates_identity_and_path_namespaces() {
+        let mut spoofed = fleet_of(&["a"])[0].clone();
+        spoofed.identity = Some("path:b".to_string());
+        let plain = fleet_of(&["b"])[0].clone();
+        assert_ne!(
+            Target::direct(&spoofed).key(),
+            Target::direct(&plain).key(),
+            "identity starting with path: must never collide with unpinned path keys"
+        );
     }
 }

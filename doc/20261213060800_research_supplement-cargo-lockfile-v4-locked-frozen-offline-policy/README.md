@@ -47,3 +47,8 @@ This supplement synthesizes Cargo lockfile lifecycle and deterministic build fla
 - [FAQ: Why have Cargo.lock in version control? -- The Cargo Book](https://doc.rust-lang.org/cargo/faq.html)
 - [Dependency Resolution -- The Cargo Book](https://doc.rust-lang.org/cargo/reference/resolver.html)
 - [cargo fetch & Manifest Options -- The Cargo Book](https://doc.rust-lang.org/cargo/commands/cargo-fetch.html)
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Silent lockfile drift in CI | Running `cargo test` or `cargo build` without `--locked` updates `Cargo.lock` in-memory on manifest mismatch | Require `--locked` (or `--frozen` in hermetic/offline builds) on all release and PR CI commands |
+  | Non-reproducible CLI installs | Users run `cargo install <crate>` without `--locked`, picking up newer transitive releases | Document and enforce `cargo install --locked` for published binaries |
+  | Broken downstream builds hidden by stale lockfile | Library commits `Cargo.lock` without testing fresh dependency resolution | Run a periodic CI job that resolves fresh dependencies alongside locked PR builds |

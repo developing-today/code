@@ -70,7 +70,11 @@ test("migration operator bounds token digest cache size and tracks oversized bod
     headers: { authorization: "Bearer rotating-secret-11", "content-type": "application/json" },
     body: JSON.stringify({ pad: "x".repeat(5000) }),
   });
-  const bigRes = await handleMigrationOperatorRequest(bigReq, { MIGRATION_OPERATOR_TOKEN: "rotating-secret-11" }, ports);
+  const bigRes = await handleMigrationOperatorRequest(
+    bigReq,
+    { MIGRATION_OPERATOR_TOKEN: "rotating-secret-11" },
+    ports,
+  );
   assert.equal(bigRes.status, 413);
 
   const stats = getMigrationOperatorStats();

@@ -47,3 +47,10 @@ Each sprint simulates its own pilot. The network carries coalesced positions and
 On an ordered Cloudflare socket, `watch: true` requests nearby views. With `patch: true`, a full roster starts the stream and a later packet can refer to the preceding view key. A changed entry includes its roster index, color, heading and sector-relative coordinates. Changed membership, a rotated roster, a missing neighbor or a late join forces a full update. A bad base or malformed patch discards the connection before changing the last view. Reconnect to get a new full snapshot. Legacy viewers still receive complete views.
 
 The [load driver](../test/reach-load.mjs) runs against disposable workerd and SQLite. Compare `--players 4096 --sprint` and `--players 4096 --patch`. It checks every four-sector view after six synchronized waves, runs 30 seconds of steering, drains outstanding updates, then verifies each published pose and terminal state one tick at a time. Use the reported simulation rate, skipped ticks, payload size, echo latency and final convergence time together. The driver uses synthetic controllers on loopback. Production capacity requires separate measurement.
+
+## Implementation surface
+
+- **`live/lanes.mjs`**: Exports `defineLane({ id, hz, duration, limit, source, init, apply, read, done = () => false })`.
+- **`live/session.mjs`**: Re-exports the two-seat session runtime from `../../id/examples/roc-web-wasm/web/live-session.mjs`.
+- **`live/races/course.mjs`**: Exports the 4 race course definitions in `events` (`summit-circuit`, `powder-gates`, `windward`, `skyline-roll`) alongside `clip(a, l, h)`, `race(id, stage = 1)`, `bend(s, z)`, `result(s)`, and `step(s, dt, axis, action, brake)`.
+- **`live/stage.sh`**: Enforces `Usage: bash live/stage.sh ./starter-stage.<id>/try` (exiting `2` on invalid arguments), stages `live/races/*`, `live/live.mjs`, `live/live.css`, `live/run-replay.mjs`, `live/session.mjs`, and `live/controls.mjs`, builds `live/driftline.wasm` with `--wasm-memory=8454144`, and emits `driftline.download` via `roc_kit_build.live_page`.

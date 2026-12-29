@@ -860,6 +860,7 @@ mod tests {
     /// Oracle: two real loopback `iroh::Endpoint`s using `subscribe_gossip_with_policy`
     /// with `DhtPolicy::Off` exchange `SignedPeerAnnouncement` frames with zero DHT.
     #[tokio::test]
+    #[expect(clippy::panic)]
     async fn subscribe_gossip_with_policy_dht_off_discovers_loopback_peer() {
         use iroh::{address_lookup::MemoryLookup, endpoint::RelayMode, protocol::Router};
         use iroh_gossip::net::GOSSIP_ALPN;

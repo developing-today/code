@@ -206,6 +206,7 @@ impl SharedOp {
 
 /// One refused shared edit held for the owner's one-shot decision.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SharedEditRequest {
     /// The request's id in its queue.
     pub id: u64,
@@ -246,6 +247,7 @@ pub enum SharedDecision {
 
 /// The queue's record of one request's end.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SharedEditResolution {
     /// The request.
     pub request_id: u64,
@@ -561,6 +563,7 @@ impl SharedEditQueue {
 
 /// The surface permission edit that would stop a pattern of refusals.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SurfacePermissionEdit {
     /// The surface whose configuration to edit.
     pub surface: SurfaceId,
@@ -572,6 +575,7 @@ pub struct SurfacePermissionEdit {
 
 /// Repeated refusals of one shape on one surface, as one line.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SurfaceRefusalDigest {
     /// The agent, lower-case hex.
     pub agent: String,
@@ -710,6 +714,7 @@ fn permission_for(kind: &str) -> Option<&'static str> {
 /// Spend on shared surfaces, attributed to the acting agent and
 /// aggregated per role, from the audit log.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SurfaceSpend {
     /// Per agent (lower-case hex).
     pub by_agent: BTreeMap<String, Quota>,
@@ -762,6 +767,7 @@ impl SurfaceSpend {
 
 /// A charge a ledger would not take.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct UnpaidCharge {
     /// The audit event's position.
     pub index: usize,
@@ -1418,5 +1424,119 @@ mod tests {
                 .definition,
             board_before
         );
+    }
+
+    #[test]
+    fn shared_review_structs_reject_unknown_fields() {
+        let req = SharedEditRequest {
+            id: 1,
+            agent: hex(3),
+            role: "archivist-editor".to_owned(),
+            owner: "owner".to_owned(),
+            op: SharedOp::Move {
+                board: BOARD.to_owned(),
+                item: 7,
+                to: "done".to_owned(),
+                seen_version: 1,
+            },
+            refused_index: 2,
+            held_at: T0,
+            expires_at: T0 + 3600,
+        };
+        let mut val = serde_json::to_value(&req).unwrap();
+        assert_eq!(
+            serde_json::from_value::<SharedEditRequest>(val.clone()).unwrap(),
+            req
+        );
+        val.as_object_mut()
+            .unwrap()
+            .insert("extra_field".to_owned(), serde_json::json!(true));
+        assert!(serde_json::from_value::<SharedEditRequest>(val).is_err());
+
+        let res = SharedEditResolution {
+            request_id: 1,
+            agent: hex(3),
+            role: "archivist-editor".to_owned(),
+            kind: "surface.item.move".to_owned(),
+            surface: SurfaceId::Board(BOARD.to_owned()),
+            decision: SharedDecision::Approved {
+                executed: true,
+                outcome: "executed".to_owned(),
+            },
+            by: Some("owner".to_owned()),
+            at: T0 + 10,
+            executed_index: Some(3),
+        };
+        let mut val = serde_json::to_value(&res).unwrap();
+        assert_eq!(
+            serde_json::from_value::<SharedEditResolution>(val.clone()).unwrap(),
+            res
+        );
+        val.as_object_mut()
+            .unwrap()
+            .insert("extra_field".to_owned(), serde_json::json!(true));
+        assert!(serde_json::from_value::<SharedEditResolution>(val).is_err());
+
+        let edit = SurfacePermissionEdit {
+            surface: SurfaceId::Board(BOARD.to_owned()),
+            role: "archivist-editor".to_owned(),
+            permission: "move_item".to_owned(),
+        };
+        let mut val = serde_json::to_value(&edit).unwrap();
+        assert_eq!(
+            serde_json::from_value::<SurfacePermissionEdit>(val.clone()).unwrap(),
+            edit
+        );
+        val.as_object_mut()
+            .unwrap()
+            .insert("extra_field".to_owned(), serde_json::json!(true));
+        assert!(serde_json::from_value::<SurfacePermissionEdit>(val).is_err());
+
+        let digest = SurfaceRefusalDigest {
+            agent: hex(3),
+            role: "archivist-editor".to_owned(),
+            kind: "surface.item.move".to_owned(),
+            surface: SurfaceId::Board(BOARD.to_owned()),
+            code: "not_permitted".to_owned(),
+            count: 5,
+            first_at: T0,
+            last_at: T0 + 20,
+            fix: Some(edit),
+        };
+        let mut val = serde_json::to_value(&digest).unwrap();
+        assert_eq!(
+            serde_json::from_value::<SurfaceRefusalDigest>(val.clone()).unwrap(),
+            digest
+        );
+        val.as_object_mut()
+            .unwrap()
+            .insert("extra_field".to_owned(), serde_json::json!(true));
+        assert!(serde_json::from_value::<SurfaceRefusalDigest>(val).is_err());
+
+        let spend = SurfaceSpend::default();
+        let mut val = serde_json::to_value(&spend).unwrap();
+        assert_eq!(
+            serde_json::from_value::<SurfaceSpend>(val.clone()).unwrap(),
+            spend
+        );
+        val.as_object_mut()
+            .unwrap()
+            .insert("extra_field".to_owned(), serde_json::json!(true));
+        assert!(serde_json::from_value::<SurfaceSpend>(val).is_err());
+
+        let unpaid = UnpaidCharge {
+            index: 4,
+            agent: hex(3),
+            reason: "no_ledger".to_owned(),
+        };
+        let mut val = serde_json::to_value(&unpaid).unwrap();
+        assert_eq!(
+            serde_json::from_value::<UnpaidCharge>(val.clone()).unwrap(),
+            unpaid
+        );
+        val.as_object_mut()
+            .unwrap()
+            .insert("extra_field".to_owned(), serde_json::json!(true));
+        assert!(serde_json::from_value::<UnpaidCharge>(val).is_err());
     }
 }

@@ -45,3 +45,9 @@ RFC 9728 introduces `/.well-known/oauth-protected-resource` so resource servers 
 
 - [RFC 9728: OAuth 2.0 Protected Resource Metadata](https://www.rfc-editor.org/rfc/rfc9728?utm_source=webpixie.io)
 - [How RFC 8414 OAuth 2.0 Authorization Server Metadata Works -- Duende Software](https://duendesoftware.com/rfc/how-rfc-8414-oauth-2-0-authorization-server-metadata-works)
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | `404` on multi-tenant discovery | Client appends `/.well-known/oauth-authorization-server` after the tenant path | Insert `.well-known/oauth-authorization-server` between host and path per RFC 8414 |
+  | Issuer mix-up / confused-deputy token theft | Client trusts fetched metadata without validating the `issuer` field | Strictly require `metadata.issuer == expected_issuer` before using any discovered endpoint or `jwks_uri` |
+  | Unbounded dynamic discovery (SSRF) | Client blindly fetches arbitrary `.well-known` URLs from untrusted headers | Enforce HTTPS, allowlists or trust roots, and private-IP egress blocks on metadata fetches |
+  | Hardcoded AS-to-API mappings drifting in production | Clients cache static authorization server URLs per API | Adopt RFC 9728 `/.well-known/oauth-protected-resource` discovery with bounded cache TTLs |

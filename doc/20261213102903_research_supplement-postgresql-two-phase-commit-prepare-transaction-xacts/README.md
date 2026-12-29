@@ -46,3 +46,7 @@ A prepared transaction left unresolved in `pg_prepared_xacts`:
 
 - [PREPARE TRANSACTION -- PostgreSQL Documentation](https://www.postgresql.org/docs/current/sql-prepare-transaction.html)
 - [Hot Standby (Chapter 26.4) -- PostgreSQL Documentation](https://www.postgresql.org/docs/current/hot-standby.html)
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Standby recovery halts after config change | Primary `max_prepared_transactions` raised above standby value | Always increase `max_prepared_transactions` on all standbys first, then on the primary |
+  | Accidental 2PC usage in standard app clusters | Leaving `max_prepared_transactions > 0` without a 2PC coordinator | Keep `max_prepared_transactions = 0` unless a dedicated distributed transaction manager owns recovery |

@@ -641,6 +641,20 @@ proptest! {
                 Step::Reappear => {
                     world.exists = true;
                     world.visible = true;
+                    // A reappearance supersedes deletion evidence
+                    // gathered before it: the scan that sees the
+                    // item again yields Hold(ContradictoryEvidence)
+                    // (or ReappearanceConflict), and the caller
+                    // resolves that hold by dropping the stale
+                    // event/review rather than replaying it as
+                    // fresh authority on a later absence. Without
+                    // this, Degrade -> Delete{authoritative} ->
+                    // Reappear -> AclShrink -> Recover confirms
+                    // deletion of a live, merely ACL-hidden item
+                    // from the pre-reappearance event.
+                    world.feed.clear();
+                    world.review = None;
+                    authoritative_event_since_bind = false;
                 }
                 Step::Degrade => world.healthy = false,
                 Step::Recover => world.healthy = true,

@@ -1,7 +1,15 @@
 // The public ID graph is authoritative. The editor and game player use the
 // same integrity checks, including when a link was sent by an unknown user.
 import { descriptor, digest } from './pack.mjs';
+import { defaultAlias, personID, trueColor } from '../player/club/identity.mjs';
 import { encode,validName } from '../../id/packages/id-sprites/web/codec.mjs';
+
+// Graph provenance keeps the full author ID. Gallery cards, accessible
+// names and exported captions only need a stable public display name.
+export function spriteAuthor(actor) {
+  if (actor==='id:catalog') return 'ID catalog';
+  return personID(actor) ? defaultAlias(trueColor(actor)) : 'Community member';
+}
 
 const api='/try/graph/api';
 const max=1<<20;

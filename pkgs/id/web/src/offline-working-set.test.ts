@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  documentOfflineReadiness,
+  offlineReadinessLabel,
   parseStoredOfflineWorkingSet,
   planOfflineWorkingSet,
   type OfflineWorkingSetObject,
@@ -91,6 +93,43 @@ describe("bounded offline working sets", () => {
       ]),
     ).toThrow(RangeError);
     expect(() => planOfflineWorkingSet({ ids: ["a", "a"], maxObjects: 1, maxBytes: 1 }, [])).toThrow(RangeError);
+  });
+});
+
+describe("per-document offline readiness (#26251)", () => {
+  const planFor = (objects: OfflineWorkingSetObject[], ids: string[]) =>
+    planOfflineWorkingSet({ ids, maxObjects: 64, maxBytes: 786432 }, objects);
+  const granted = (id: string, locallyAvailable = true): OfflineWorkingSetObject => ({
+    id,
+    authorization: "granted",
+    locallyAvailable,
+    bytes: 1,
+  });
+
+  it("derives ready, partial, and not-cached from the plan", () => {
+    const plan = planFor([granted("a"), granted("b", false)], ["a", "b"]);
+    expect(documentOfflineReadiness(plan, ["a"])).toBe("ready");
+    expect(documentOfflineReadiness(plan, ["a", "b"])).toBe("partial");
+    expect(documentOfflineReadiness(plan, ["b"])).toBe("not-cached");
+    expect(documentOfflineReadiness(plan, ["never-requested"])).toBe("not-cached");
+    expect(documentOfflineReadiness(plan, [])).toBe("not-cached");
+  });
+
+  it("never counts denied or unverified objects toward readiness", () => {
+    const plan = planFor(
+      [
+        { id: "secret", authorization: "denied", locallyAvailable: true, bytes: 1 },
+        { id: "stale", authorization: "unverified", locallyAvailable: true, bytes: 1 },
+      ],
+      ["secret", "stale"],
+    );
+    expect(documentOfflineReadiness(plan, ["secret", "stale"])).toBe("not-cached");
+  });
+
+  it("labels each readiness state without overstating it", () => {
+    expect(offlineReadinessLabel("ready")).toBe("Available offline");
+    expect(offlineReadinessLabel("partial")).toBe("Partially available offline");
+    expect(offlineReadinessLabel("not-cached")).toBe("Not available offline");
   });
 });
 

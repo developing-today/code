@@ -1,10 +1,115 @@
 # Cells (Conway's Game of Life)
 
-A platform-agnostic Roc Conway's Game of Life cellular automaton on a 5x5 grid with B3/S23 Moore-8 dead-exterior rules.
-Starts with a Gen 0 glider `[[1,0],[2,1],[0,2],[1,2],[2,2]]` that translates `(+1, +1)` after 4 generations.
+A platform-agnostic Roc cellular-automaton arcade game plus free-play lab
+(up to 38x16, 4 rules, 7 classic patterns).
 
-- Pure game logic: `game/Game.roc`
-- `roc-world` target: `program/main.roc`
-- `roc-web-wasm` target: `web/main.roc`
-- `roc-stdio` line target: `stdio/main.roc`
+## Challenge mode (default, `init(0)` / `init(1)`)
+
+Six escalating levels, then endless cycles with tighter edit budgets and
+slightly higher population targets. Each level has a goal, a generation
+limit, and a limited number of seed edits (`toggle`/`seed`/`kill`):
+
+1. **First Flight** — 5x5 glider `[[1,0],[2,1],[0,2],[1,2],[2,2]]`; survive
+   to gen 8 with pop >= 5 (the glider translates `(+1, +1)` every 4 gens).
+2. **Edge Rescue** — a blinker dying on the dead edge; seed one cell beside
+   its top cell and survive to gen 10.
+3. **Bloom** — reshape an L-tromino into an r-pentomino; reach pop >= 16.
+4. **Broken Pulsar** — restore the pulsar's 3 missing seeds so it settles
+   into its period-3 oscillation with pop >= 40.
+5. **Gun Club** — Gosper glider gun; seed a corner block/blinker so the
+   population peak reaches >= 68 (the gun alone peaks near 65).
+6. **Acorn Long Haul** — ride the acorn's eruption and survive to gen 60
+   with pop >= 15.
+
+Win by meeting the goal before the limit (multi-step runs stop the moment
+the level is decided); lose by extinction, deadline, or freezing into a
+still-life with no edits left. Score is live in the view and banks on a win
+(base + level + unused edits + time left + population; a loss banks a small
+survival credit). `next` advances keeping seed/score, `reset` retries the
+level, `hint` explains the level, `help` lists commands. Danger warnings
+flag collapsing/overcrowded populations and approaching deadlines.
+
+Commands are case-insensitive, tolerate extra whitespace, and accept
+aliases (`s`/`tick`/`go`, `ff`, `n`/`skip`, `r`/`retry`, `tip`, `?`,
+`t`/`flip`, cursor `h j k l`/arrows + space). The view declares a button
+row `[Step] [Run] [Hint] [Next] [Reset] [Help]`; each label is a command.
+Unknown or illegal input is refused with an explanatory notice, never a
+silent no-op. JSON commands (`Step`, `Run`, `Next`, `Hint`, `Help`, `Free`,
+`Challenge`, plus the lab kinds below) mirror the text commands.
+
+## Free play (sandbox)
+
+`free`/`sandbox`, any lab tool, or `init(seed >= 2)` (24x16 seeded soup)
+gives the original lab: resize 5..38 x 5..16 / `lab` (24x16), toroidal
+wrap toggle, 4 rules (`life`, `highlife`, `seeds`, `daynight`), 7 pattern
+stamps (`glider`, `lwss`, `pulsar`, `pentadecathlon`, `r-pentomino`,
+`acorn`, `gosper-gun`), seeded soup, multi-step fast-forward, cursor
+editing (cursor shown as `+`/`@`), and periodicity/extinction detection.
+Using a lab tool during a challenge ends that run and switches to free
+play (announced in the view); `challenge` returns to the current level.
+Graph.plan pattern export, RunGraph, and `auto_saved` persistence are
+preserved; records carry mode/level/status/score/edits/goal additively.
+
+- Pure game logic: `game/Game.roc` (`54` inline `expect` tests, including
+  play-to-completion wins for all six levels, a loss + retry, edit-budget
+  refusal, and legacy-snapshot restore; `wants = |_model| "{}"`)
+- Snapshots: lossless v2 with additive game fields; legacy v1 and
+  pre-game v2 snapshots restore as free play
+- `roc-world` target: `program/main.roc` (`bash program/build.sh` → `program/cells.wasm`)
+- `roc-web-wasm` target: `web/main.roc` (`bash web/build.sh` → `web/cells-web.wasm`)
+- `roc-stdio` line target: `stdio/main.roc` (`bash stdio/build.sh` → `stdio/cells-stdio`)
 - Additional declared `app.toml` host targets (via line/semantic adapters): `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+
+## Manifest & Platforms
+
+Declared in [`app.toml`](app.toml) and implemented in [`game/Game.roc`](game/Game.roc):
+
+- **Identity & metadata:** `id = "cells"`, `name = "Cells"`, `version = "0.1.0"`, `primary_genre = "simulation"`, `genres = ["simulation", "sandbox"]`
+- **Program entrypoint:** `[program]` `kind = "roc-world"`, `source = "program/"`
+- **Web interface:** `[interfaces.web]` `mode = "adapter"`, `route = "/cells"`, `wasm_bundle = "web/cells-web.wasm"`
+- **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Surface & I/O:** `default_surface = "screen"`, `line_mode = true`
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`game/Game.roc:1303-1304` sets `wants = |_model| "{}"`)
+
+Run unit tests, type checks, and host builds from the repository root inside the pinned `pkgs/id` Nix shell:
+
+```sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/cells/game/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/cells/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/cells/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/cells/stdio/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/cells/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/cells/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/cells/stdio/build.sh
+python3 pkgs/id/scripts/roc_app_census.py --check --app cells
+```
+
+## Host ABI & Platform Contracts
+
+- **World (`program/main.roc`)**: binds
+  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
+  (`Game.program` at `game/Game.roc:67-77`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Web (`web/main.roc`)**: binds
+  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
+  (`Game.program` at `game/Game.roc:67-77`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **Stdio (`stdio/main.roc`)**: binds
+  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
+  (`{ init, update, view }` delegating to `Game.program`) targeting the native `x64musl` 3-callback stdio platform
+  (`roc_init`, `roc_update`, `roc_view`), driven by
+  [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
+  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Capabilities & Wants (`WANTS_PROTOCOL.md`)**: `game/Game.roc:67-77` exports the
+  8-field `program` record (`init`, `update`, `view`, `layout`, `records`,
+  `wants`, `snapshot`, `restore`) with `wants = |_model| "{}"` at `game/Game.roc:1303-1304`,
+  matching `purity = "pure"` and `permissions = []` in `app.toml:22-23` per
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
+  and [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)
+  (verified by 54 inline `expect` tests in `game/Game.roc`).
+
+## Fleet Schedule & CI References
+
+- [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — authoritative inventory of scheduled CI workflows and cron cadences (`94/94` workflows verified across `187` workflow files).
+- [ID CI Check Workflow](../../../../.github/workflows/id-check.yml) — repository CI workflow covering `pkgs/id` checks.
+- [Patch Series Exchange Contract](../../../../doc/living/patch-series-exchange.md) — flat `r3` Drive patch-series publication and verification protocol.

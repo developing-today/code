@@ -5,6 +5,18 @@ TradeReview := {}.{
     Review := { reviewed : Offer }.{}
     Failure := [BadTradeId, EmptySide, TooManyItems, BadLine, DuplicateItem, ChangedOffer].{}
 
+    ## Maximum UTF-8 byte length for trade and item IDs.
+    max_id_bytes : U64
+    max_id_bytes = 48
+
+    ## Maximum distinct line items allowed per side of a trade offer.
+    max_items_per_side : U64
+    max_items_per_side = 16
+
+    ## Maximum unit quantity allowed on a single trade line.
+    max_units_per_line : U64
+    max_units_per_line = 999
+
     review : Offer -> Try(Review, Failure)
     review = |offer| match validate(offer) {
         Ok(_) => Ok({ reviewed: offer })
@@ -85,6 +97,33 @@ TradeReview := {}.{
     ## Whether a Change represents an item completely removed from a side.
     is_removed : Change -> Bool
     is_removed = |change| change.previous > 0 and change.current == 0
+
+    ## Look up a line item by item ID on one side of a trade offer.
+    find_line : List(Line), Str -> Try(Line, [NotFound])
+    find_line = |lines, item_id| match List.find_first(lines, |line| line.item == item_id) {
+        Ok(line) => Ok(line)
+        Err(_) => Err(NotFound)
+    }
+
+    ## Return the unit quantity for an item ID on a trade side, or 0 when absent.
+    units_for_item : List(Line), Str -> U64
+    units_for_item = |lines, item_id| match find_line(lines, item_id) {
+        Ok(line) => line.units
+        Err(_) => 0
+    }
+
+    ## Return Bool.True iff the item appears on either side of the trade offer.
+    has_item : Offer, Str -> Bool
+    has_item = |offer, item_id|
+        List.any(offer.give, |line| line.item == item_id) or List.any(offer.receive, |line| line.item == item_id)
+
+    ## Compare two offers for identical trade ID, revision, and unordered line terms.
+    same_terms : Offer, Offer -> Bool
+    same_terms = |left, right|
+        left.trade_id == right.trade_id
+            and left.revision == right.revision
+            and same_side(left.give, right.give)
+            and same_side(left.receive, right.receive)
 }
 
 units_for : List(TradeReview.Line), Str -> U64
@@ -172,6 +211,75 @@ expect {
             !TradeReview.matches(reviewed, bumped)
         _ => Bool.False
     }
+}
+
+expect {
+    offer = {
+        trade_id: "trade-99",
+        revision: 1,
+        give: [{ item: "ore", units: 4 }, { item: "wood", units: 2 }],
+        receive: [{ item: "gem", units: 1 }],
+    }
+    reordered = {
+        ..offer,
+        give: [{ item: "wood", units: 2 }, { item: "ore", units: 4 }],
+    }
+    revised = {
+        trade_id: "trade-99",
+        revision: 2,
+        give: [{ item: "ore", units: 5 }, { item: "clay", units: 3 }],
+        receive: [{ item: "gem", units: 1 }],
+    }
+    reviewed = TradeReview.review(offer) ?? crash "valid offer"
+    same_diff = TradeReview.difference(reviewed, reordered) ?? crash "same diff"
+    changed_diff = TradeReview.difference(reviewed, revised) ?? crash "changed diff"
+    added_change = { item: "clay", previous: 0, current: 3 }
+    removed_change = { item: "wood", previous: 2, current: 0 }
+    modified_change = { item: "ore", previous: 4, current: 5 }
+    TradeReview.is_unchanged(same_diff)
+        and TradeReview.change_count(same_diff) == 0
+        and !TradeReview.has_side_changes(same_diff)
+        and !TradeReview.is_unchanged(changed_diff)
+        and TradeReview.change_count(changed_diff) == 3
+        and TradeReview.has_side_changes(changed_diff)
+        and TradeReview.is_added(added_change)
+        and !TradeReview.is_removed(added_change)
+        and TradeReview.is_removed(removed_change)
+        and !TradeReview.is_added(removed_change)
+        and !TradeReview.is_added(modified_change)
+        and !TradeReview.is_removed(modified_change)
+}
+
+expect {
+    offer = {
+        trade_id: "trade-99",
+        revision: 1,
+        give: [{ item: "ore", units: 4 }, { item: "wood", units: 2 }],
+        receive: [{ item: "gem", units: 1 }],
+    }
+    reordered = { ..offer, give: [{ item: "wood", units: 2 }, { item: "ore", units: 4 }] }
+    changed_qty = { ..offer, receive: [{ item: "gem", units: 2 }] }
+    bad_trade = { ..offer, trade_id: "   " }
+    zero_units = { ..offer, give: [{ item: "ore", units: 0 }] }
+    over_units = { ..offer, give: [{ item: "ore", units: 1000 }] }
+    TradeReview.units_for_item(offer.give, "ore") == 4
+        and TradeReview.units_for_item(offer.give, "missing") == 0
+        and TradeReview.has_item(offer, "gem")
+        and !TradeReview.has_item(offer, "coal")
+        and TradeReview.same_terms(offer, reordered)
+        and !TradeReview.same_terms(offer, changed_qty)
+        and match TradeReview.find_line(offer.give, "wood") {
+            Ok(line) => line.units == 2
+            Err(_) => Bool.False
+        }
+        and match TradeReview.find_line(offer.give, "gem") {
+            Err(NotFound) => Bool.True
+            _ => Bool.False
+        }
+        and match (TradeReview.review(bad_trade), TradeReview.review(zero_units), TradeReview.review(over_units)) {
+            (Err(TradeReview.Failure.BadTradeId), Err(TradeReview.Failure.BadLine), Err(TradeReview.Failure.BadLine)) => Bool.True
+            _ => Bool.False
+        }
 }
 
 expect {

@@ -207,3 +207,37 @@ when its timing is decided — will touch the grants resolver surface, the
 capability scopes in `pkgs/id/crates/id-caps`, and the ID relay transport
 (#2036); none exists as replication code today, so this record is the
 contract that work builds against.
+
+## 2026-12-24T22:00:00Z Implementation: protocol core in id-core
+
+The decisions above now have a pure, I/O-free core in
+`pkgs/id/crates/id-core/src/partial_replication.rs` (refs #23072,
+IDEA-0206). The scope resolver is the caller's closure, so there is no
+second authority path (invariant 1). How each invariant is held:
+
+- **Invariants 1–2.** `cut_snapshot` asks the resolver at the cut, and
+  `IssuerStream::emit` and `recheck` ask it again at every emission.
+- **Invariant 3.** Snapshots and updates carry only included objects. A
+  withheld reference becomes `DeliveredRef::Placeholder`, a keyed BLAKE3
+  token. Its key comes from the issuer's secret and the grant id, so
+  tokens match within a grant and differ across grants. No message
+  carries a count or total.
+- **Invariant 4.** A target the issuer cannot find is placeholdered the
+  same way as an ungranted one, and the tests check that the two
+  snapshots are byte-identical.
+- **Invariant 5.** A held delete is `UpdateKind::Tombstone`. A held
+  object that leaves scope is `UpdateKind::ScopeExit`, which gives no
+  reason. A change the peer neither holds nor may hold emits nothing.
+- **Invariant 6.** A revoked or expired grant emits no update and no
+  resync cut.
+- **Invariant 7.** A `snapshot_once` grant refuses a second cut
+  (`AlreadyCut`) and cannot subscribe. `ChunkReceiver` resumes one cut
+  by (grant, epoch, chunk).
+- **Invariant 8.** Optional references are omitted per the schema flag
+  on `Reference`, and closure runs only under the grant's own flag.
+- **Invariant 9.** `Replica` enforces its own cap by pausing at its
+  epoch, and asks for a fresh snapshot on an epoch gap, never a range.
+
+Still open: wiring the core to the grants resolver in `id-caps` and to
+the relay transport, the event read-access policy, and the
+area-of-interest vs B09 transcript fixture (IDEA-0504).

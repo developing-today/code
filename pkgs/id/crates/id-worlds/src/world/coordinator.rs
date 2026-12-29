@@ -183,8 +183,36 @@ impl ActiveHandoff {
     /// with no export is never stuck; it is still `at_source`.
     #[must_use]
     pub fn is_stuck(&self, now_ms: u64) -> bool {
-        self.stage != HandoffStage::Started
-            && now_ms.saturating_sub(self.last_progress_at) > STUCK_THRESHOLD_MS
+        self.stage != HandoffStage::Started && self.idle_ms(now_ms) > STUCK_THRESHOLD_MS
+    }
+
+    /// Milliseconds elapsed since the latest journaled progress timestamp,
+    /// saturating at zero if `now_ms` precedes `last_progress_at`.
+    #[must_use]
+    pub const fn idle_ms(&self, now_ms: u64) -> u64 {
+        now_ms.saturating_sub(self.last_progress_at)
+    }
+
+    /// Total milliseconds elapsed since this handoff was originally requested,
+    /// saturating at zero if `now_ms` precedes `requested_at`.
+    #[must_use]
+    pub const fn age_ms(&self, now_ms: u64) -> u64 {
+        now_ms.saturating_sub(self.requested_at)
+    }
+
+    /// Whether the entity is still writable at its source region
+    /// (design #2818 §4 `at_source`).
+    #[must_use]
+    pub fn is_at_source(&self) -> bool {
+        self.stage == HandoffStage::Started
+    }
+
+    /// Whether this handoff is still eligible for coordinator-side
+    /// cancellation (still in [`HandoffStage::Started`] and no source export
+    /// dispatch boundary has been journaled yet).
+    #[must_use]
+    pub fn can_cancel(&self) -> bool {
+        self.stage == HandoffStage::Started && !self.export_dispatched
     }
 }
 
@@ -246,6 +274,15 @@ pub enum ObserveOutcome {
     Appended,
     /// The identical observation was already journaled; nothing changed.
     AlreadyRecorded,
+}
+
+impl ObserveOutcome {
+    /// Returns `true` when this observation appended a new journal entry
+    /// rather than deduplicating an already-recorded receipt.
+    #[must_use]
+    pub const fn is_appended(self) -> bool {
+        matches!(self, Self::Appended)
+    }
 }
 
 /// Where reconciliation of an in-flight handoff stopped.
@@ -2726,5 +2763,44 @@ mod model_tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn active_handoff_and_observe_outcome_introspection_helpers() {
+        let mut active = ActiveHandoff {
+            handoff_id: "h-1".to_string(),
+            entity_ref: "ent-1".to_string(),
+            source_region: "r-a".to_string(),
+            target_region: "r-b".to_string(),
+            destination_jurisdiction: None,
+            expected_owner_epoch: 1,
+            region_map_epoch: 1,
+            program_module_hash: "mod-hash".to_string(),
+            payload_schema: "v1".to_string(),
+            stage: HandoffStage::Started,
+            export_dispatched: false,
+            payload_digest: None,
+            requested_at: 1_000,
+            last_progress_at: 2_000,
+        };
+        assert!(active.is_at_source());
+        assert!(active.can_cancel());
+        assert_eq!(active.age_ms(5_500), 4_500);
+        assert_eq!(active.idle_ms(5_500), 3_500);
+        assert_eq!(active.idle_ms(500), 0);
+        assert!(!active.is_stuck(2_000 + STUCK_THRESHOLD_MS + 1));
+
+        active.export_dispatched = true;
+        assert!(active.is_at_source());
+        assert!(!active.can_cancel());
+
+        active.stage = HandoffStage::ExportObserved;
+        assert!(!active.is_at_source());
+        assert!(!active.can_cancel());
+        assert!(!active.is_stuck(2_000 + STUCK_THRESHOLD_MS));
+        assert!(active.is_stuck(2_000 + STUCK_THRESHOLD_MS + 1));
+
+        assert!(ObserveOutcome::Appended.is_appended());
+        assert!(!ObserveOutcome::AlreadyRecorded.is_appended());
     }
 }

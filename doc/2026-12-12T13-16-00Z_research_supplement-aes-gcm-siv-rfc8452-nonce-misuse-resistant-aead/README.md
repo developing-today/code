@@ -66,3 +66,10 @@ Primary references:
 3. **Rotate Keys Well Before Volume Bounds**: Enforce automated key rotation
    and key-ID versioning so no single key approaches RFC 8452's $2^{50}$
    message limit.
+   | Property | Standard AES-GCM | AES-GCM-SIV (RFC 8452) |
+   | --- | --- | --- |
+   | **Per-Nonce Key Derivation** | Uses the static key directly for CTR and GHASH | Derives fresh per-nonce **message-encryption key** and **message-authentication key** from the key-generating key and 96-bit nonce |
+   | **Authenticator & Input** | GHASH computed over **ciphertext** + AAD | **POLYVAL** (byte-reversed GHASH over $GF(2^{128})$) computed over **plaintext** + AAD |
+   | **Synthetic IV / Counter Block** | Derived directly from nonce + counter | 128-bit tag = `AES_ENC(msg_enc_key, (POLYVAL XOR nonce) & mask)` becomes both the authentication tag and the initial CTR block (with top bit set) |
+   | **Nonce-Reuse Failure Mode** | Catastrophic (plaintext XOR leak + GHASH key recovery / universal forgery) | Minimal deterministic leak (equality of identical `(nonce, AAD, plaintext)` tuples only) |
+   | **Pass Count & Throughput** | Single-pass streaming encryption/decryption | **Two-pass encryption** (must hash full plaintext before encrypting); decryption is ~5% slower than AES-GCM on multi-KB messages, encryption ~2/3 the speed |

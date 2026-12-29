@@ -9,7 +9,7 @@ use id_core::seed_phrase::{decode_key, encode_key};
 fn swapping_two_distinct_words_fails_decode_key() {
     let mut key = [0_u8; 32];
     for (i, b) in key.iter_mut().enumerate() {
-        *b = (i as u8).wrapping_mul(19).wrapping_add(1);
+        *b = u8::try_from(i).unwrap().wrapping_mul(19).wrapping_add(1);
     }
     let phrase = encode_key(&key).expect("encode key");
     let mut words: Vec<&str> = phrase.split_whitespace().collect();

@@ -550,6 +550,10 @@ fn apply_to(steps: &[ApplyStep], state: &mut WorldState) -> Result<usize> {
     for step in steps {
         match step {
             ApplyStep::InstallModule { hash, source, seed } => {
+                ensure!(
+                    hash.is_none() || source.is_none(),
+                    "module_hash and module_source are mutually exclusive"
+                );
                 if let Some(hash) = hash {
                     // Same hash form validate() enforces (lines above):
                     // a non-hex, empty, or over-long hash must not fold
@@ -631,7 +635,13 @@ fn apply_to(steps: &[ApplyStep], state: &mut WorldState) -> Result<usize> {
                 // ceilings and bad bounds instead of folding them into
                 // state. Duplicate names cannot survive parse, so the
                 // fold keeps declaration order verbatim.
+                let mut seen = std::collections::BTreeSet::new();
                 for role in roles {
+                    ensure!(
+                        seen.insert(role.name.as_str()),
+                        "duplicate role name {:?}",
+                        role.name
+                    );
                     role.validate().map_err(|error| {
                         anyhow::anyhow!("invalid role {:?}: {}", role.name, error.code())
                     })?;
@@ -1808,6 +1818,53 @@ digest_every_refusals = 10
             assert_eq!(apply(&steps, &mut state).unwrap(), 1);
             assert!(state.roles.is_empty());
             assert_eq!(plan(&manifest, &state), [] as [ApplyStep; 0]);
+        }
+
+        #[test]
+        fn apply_rejects_duplicate_role_names_atomically() {
+            let mut state = WorldState::default();
+            let role = starter_roles().into_iter().next().unwrap();
+            let steps = [
+                ApplyStep::SetGrants {
+                    grants: vec!["time.now".to_owned()],
+                },
+                ApplyStep::SetRoles {
+                    roles: vec![role.clone(), role],
+                },
+            ];
+            let err = apply(&steps, &mut state).unwrap_err();
+            assert!(
+                err.to_string().contains("duplicate role name"),
+                "unexpected error: {err}"
+            );
+            assert!(
+                state.grants.is_empty() && state.roles.is_empty(),
+                "failed apply must leave caller state untouched"
+            );
+        }
+
+        #[test]
+        fn apply_rejects_install_module_with_both_hash_and_source_atomically() {
+            let mut state = WorldState::default();
+            let steps = [
+                ApplyStep::SetGrants {
+                    grants: vec!["time.now".to_owned()],
+                },
+                ApplyStep::InstallModule {
+                    hash: Some("abc123".to_owned()),
+                    source: Some(PathBuf::from("world.roc")),
+                    seed: 7,
+                },
+            ];
+            let err = apply(&steps, &mut state).unwrap_err();
+            assert!(
+                err.to_string().contains("mutually exclusive"),
+                "unexpected error: {err}"
+            );
+            assert!(
+                state.grants.is_empty() && state.module_hash.is_none(),
+                "failed apply must leave caller state untouched"
+            );
         }
     }
 }

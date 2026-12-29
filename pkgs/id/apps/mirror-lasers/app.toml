@@ -3,8 +3,8 @@ id = "mirror-lasers"
 name = "Mirror Lasers"
 version = "0.1.0"
 description = "A deterministic optics puzzle: route beams through mirrors and splitters to light every crystal."
-primary_genre = "indie"
-genres = ["indie", "strategy"]
+primary_genre = "puzzle"
+genres = ["puzzle", "logic"]
 
 [program]
 kind = "roc-world"

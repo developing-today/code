@@ -28,3 +28,5 @@ Napa powers planetary-scale analytical data warehouses at Google, ingesting tens
 ## 4. Spec-Gen and Verification Implications
 
 - Analytical storage specs should model `QT` advancement explicitly as a gated invariant (advancing only once delta fan-in and view materialization satisfy latency bounds) rather than coupling read visibility directly to raw write commit time.
+  - A. Agiwal, K. Lai, G. N. B. Manoharan, I. Roy, J. Sankaranarayanan, H. Zhang, T. Zou, M. Chen, Z. Chen et al., _Napa: Powering Scalable Data Warehousing with Robust Query Performance at Google_, PVLDB 14(12): 2986-2998, 2021 (`http://www.vldb.org/pvldb/vol14/p2986-sankaranarayanan.pdf`, doi:10.14778/3476311.3476377).
+  - J. Sankaranarayanan et al., _Progressive Partitioning for Parallelized Query Execution in Napa_, PVLDB 16, 2023 (`https://www.vldb.org/pvldb/vol16/p3475-sankaranarayanan.pdf`).

@@ -162,6 +162,7 @@ def _make_full_live_snapshot() -> dict:
         "git",
         "zk",
         "zulip",
+        "*",
         "*.code",
         "*.git",
         "*.zk",
@@ -232,6 +233,41 @@ def _make_full_live_snapshot() -> dict:
                 "zone_id": z_today,
                 "enabled": True,
             }
+        ],
+        "workers_custom_domains": [
+            {
+                "id": f"wd-{name}",
+                "account_id": acct,
+                "zone_id": z_today,
+                "hostname": f"{name}.developing.today",
+                "service": name,
+                "enabled": True,
+            }
+            for name in [
+                "agent-inbox",
+                "atlas-search",
+                "bedside-and-away-backend",
+                "cold-store-rehydrator",
+                "d1-gateway",
+                "decision-events",
+                "developing-today-backup",
+                "drive-door",
+                "fleet-conductor-hosted",
+                "fleet-hosted",
+                "github-ci",
+                "id-explorer",
+                "id-hosted-worker",
+                "id-launchpad",
+                "lab-ops-hub",
+                "muse-agent-handoff",
+                "nix-cache",
+                "pkarr",
+                "pm-dispatch-hosted",
+                "pm-notify",
+                "pm-service",
+                "voice-line",
+                "webhook-gateway",
+            ]
         ],
     }
 
@@ -304,7 +340,7 @@ class TestImportInventory(unittest.TestCase):
             )
             self.assertEqual(proc.returncode, 0, proc.stderr)
             report = json.loads(report_out.read_text(encoding="utf-8"))
-            self.assertEqual(report["counts"]["declared-missing-live"], 38)
+            self.assertEqual(report["counts"]["declared-missing-live"], 62)
             self.assertEqual(report["counts"]["matched-import"], 0)
             self.assertEqual(report["counts"]["live-unmanaged"], 0)
             self.assertEqual(report["counts"]["ambiguous"], 0)
@@ -314,7 +350,7 @@ class TestImportInventory(unittest.TestCase):
             _assert_no_destroy_statements(self, hcl)
 
     def test_real_cloudflare_tf_full_live_roundtrip(self) -> None:
-        """Oracle: full live snapshot matches all 38 instances without duplicating zones.tf imports."""
+        """Oracle: full live snapshot matches all 62 instances without duplicating zones.tf imports."""
         snapshot = _make_full_live_snapshot()
         with tempfile.TemporaryDirectory() as td:
             live_path = Path(td) / "live.json"
@@ -341,9 +377,9 @@ class TestImportInventory(unittest.TestCase):
             )
             self.assertEqual(proc.returncode, 0, proc.stderr)
             report = json.loads(report_out.read_text(encoding="utf-8"))
-            self.assertEqual(report["counts"]["matched-import"], 38)
+            self.assertEqual(report["counts"]["matched-import"], 62)
             self.assertEqual(report["counts"]["existing_import_blocks"], 8)
-            self.assertEqual(report["counts"]["emitted_import_blocks"], 30)
+            self.assertEqual(report["counts"]["emitted_import_blocks"], 54)
             self.assertEqual(report["counts"]["declared-missing-live"], 0)
             self.assertEqual(report["counts"]["live-unmanaged"], 0)
             self.assertEqual(report["counts"]["ambiguous"], 0)
@@ -365,6 +401,8 @@ class TestImportInventory(unittest.TestCase):
                 'id = "234b866b99ce2b142d7963d8d139cbfa/pki-artifacts/pki.developing.today"',
                 hcl,
             )
+            # Workers custom domains import as <account_id>/<domain_id>.
+            self.assertIn('id = "234b866b99ce2b142d7963d8d139cbfa/wd-nix-cache"', hcl)
             self.assertIn(
                 'id = "zones/8c2b73848a55fdda0291aabb9fd5d4f5/rs-today-1"', hcl
             )
@@ -591,6 +629,7 @@ resource "cloudflare_origin_ca_certificate" "oc" {
             "zone_settings",
             "r2_buckets",
             "r2_custom_domains",
+            "workers_custom_domains",
         ]
         for trial in range(25):
             permuted = copy.deepcopy(base)

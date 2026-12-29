@@ -1265,6 +1265,10 @@ pub fn run_shadow(
     }
     // The reference program runs isolated: a panic or an error
     // ends this report, never the pick (design §5.3.4).
+    // UnwindSafe justification (#25959): the reference selection is
+    // a pure computation over borrowed candidates; on panic its
+    // outcome is discarded and the shadow report degrades to
+    // ShadowIncomplete, so no mutated state survives the unwind.
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         program.reference_selection(candidates, caller, filter)
     }));
@@ -1998,7 +2002,9 @@ mod sel07_tests {
     fn pmo_selection_shadow_live_side_from_production_sql() {
         let lifecycle = include_str!("../turso_queue/lifecycle.rs");
         assert!(
-            lifecycle.contains("ORDER BY (priority IS NULL), priority ASC, created_at ASC LIMIT 1")
+            lifecycle.contains(
+                "ORDER BY (priority IS NULL), priority ASC, created_at ASC, id ASC LIMIT 1"
+            )
         );
         assert!(lifecycle.contains("{pick_predicate}"));
         assert!(lifecycle.contains("PLATFORM_LIMIT_PICK_CLAUSE"));

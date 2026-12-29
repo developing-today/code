@@ -92,12 +92,17 @@ struct Parsed {
 }
 
 impl Parsed {
-    fn get(&self, name: &str) -> Option<&str> {
-        self.flags
+    fn get_unique(&self, verb: &str, name: &str) -> Result<Option<&str>, String> {
+        let mut matches = self
+            .flags
             .iter()
-            .rev()
-            .find(|(n, _)| n == name)
-            .map(|(_, v)| v.as_str())
+            .filter(|(n, _)| n == name)
+            .map(|(_, v)| v.as_str());
+        let first = matches.next();
+        if matches.next().is_some() {
+            return Err(err(verb, &format!("duplicate flag '{name}'")));
+        }
+        Ok(first)
     }
 
     fn get_all(&self, name: &str) -> Vec<&str> {
@@ -109,7 +114,7 @@ impl Parsed {
     }
 
     fn require(&self, verb: &str, name: &str) -> Result<String, String> {
-        self.get(name)
+        self.get_unique(verb, name)?
             .map(str::to_string)
             .ok_or_else(|| err(verb, &format!("missing required flag '{name}'")))
     }
@@ -156,7 +161,9 @@ fn parse_declared(verb: &str, tail: &[String], value_flags: &[&str]) -> Result<P
 }
 
 /// `--repo` is always OWNER/REPO: two non-empty segments of the
-/// characters GitHub allows in owner and repository names.
+/// characters GitHub allows in owner and repository names, rejecting
+/// relative path segments (`.` / `..`) and leading/trailing hyphens
+/// that could traverse REST paths or confuse downstream flag parsers.
 fn repo(parsed: &Parsed, verb: &str) -> Result<String, String> {
     let raw = parsed.require(verb, "--repo")?;
     let mut parts = raw.split('/');
@@ -164,6 +171,11 @@ fn repo(parsed: &Parsed, verb: &str) -> Result<String, String> {
         (Some(owner), Some(name), None) => {
             !owner.is_empty()
                 && !name.is_empty()
+                && !owner.starts_with('-')
+                && !owner.ends_with('-')
+                && !name.starts_with('-')
+                && name != "."
+                && name != ".."
                 && owner
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b == b'-')
@@ -183,10 +195,15 @@ fn repo(parsed: &Parsed, verb: &str) -> Result<String, String> {
     }
 }
 
-/// An item number: digits, with one optional leading `#`.
+/// An item number: canonical positive base-10 `u64` digits (no leading
+/// zeros, no zero, no overflow), with one optional leading `#`.
 fn item_number(verb: &str, raw: &str) -> Result<String, String> {
     let digits = raw.strip_prefix('#').unwrap_or(raw);
-    if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) {
+    let canonical = !digits.is_empty()
+        && !digits.starts_with('0')
+        && digits.bytes().all(|b| b.is_ascii_digit())
+        && digits.parse::<u64>().is_ok();
+    if canonical {
         Ok(digits.to_string())
     } else {
         Err(err(verb, &format!("'{raw}' is not an item number")))
@@ -236,7 +253,10 @@ fn no_positionals(verb: &str, parsed: &Parsed) -> Result<(), String> {
 /// the canonical call carries `--body` either way, and an unreadable
 /// file refuses the verb before any GitHub write.
 fn body(verb: &str, parsed: &Parsed) -> Result<String, String> {
-    match (parsed.get("--body"), parsed.get("--body-file")) {
+    match (
+        parsed.get_unique(verb, "--body")?,
+        parsed.get_unique(verb, "--body-file")?,
+    ) {
         (Some(_), Some(_)) => Err(err(verb, "give exactly one of '--body' and '--body-file'")),
         (Some(text), None) => Ok(text.to_string()),
         (None, Some(path)) => std::fs::read_to_string(path)
@@ -763,6 +783,75 @@ mod tests {
                 "extra"
             ])
             .contains("unexpected argument 'extra'")
+        );
+    }
+
+    #[test]
+    fn strict_parsing_refuses_path_traversal_non_canonical_items_and_duplicate_flags() {
+        // Relative repo segments must not pass into `gh api repos/{repo}/issues/{item}`.
+        for bad_repo in [
+            "owner/..",
+            "owner/.",
+            "-owner/repo",
+            "owner-/repo",
+            "owner/-repo",
+        ] {
+            let msg = refused(&["sync-issue-get", "--repo", bad_repo, "7"]);
+            assert!(
+                msg.contains("is not an OWNER/REPO slug"),
+                "{bad_repo}: {msg}"
+            );
+        }
+
+        // Zero, leading-zero, and overflowing item numbers break canonical replay keys.
+        for bad_item in ["0", "#0", "007", "#007", "99999999999999999999999999"] {
+            let msg = refused(&[
+                "sync-labels",
+                "--repo",
+                "developing-today/code",
+                "issue",
+                bad_item,
+            ]);
+            assert!(msg.contains("is not an item number"), "{bad_item}: {msg}");
+        }
+
+        // Duplicate single-valued flags must fail closed instead of silent last-wins.
+        let dup_repo = refused(&[
+            "sync-issue-get",
+            "--repo",
+            "developing-today/code",
+            "--repo",
+            "other/repo",
+            "7",
+        ]);
+        assert!(dup_repo.contains("duplicate flag '--repo'"), "{dup_repo}");
+
+        let dup_body = refused(&[
+            "sync-comment",
+            "--repo",
+            "developing-today/code",
+            "issue",
+            "7",
+            "--body",
+            "first",
+            "--body",
+            "second",
+        ]);
+        assert!(dup_body.contains("duplicate flag '--body'"), "{dup_body}");
+
+        let dup_reason = refused(&[
+            "sync-issue-close",
+            "--repo",
+            "developing-today/code",
+            "7",
+            "--reason",
+            "cancelled",
+            "--reason",
+            "duplicate",
+        ]);
+        assert!(
+            dup_reason.contains("duplicate flag '--reason'"),
+            "{dup_reason}"
         );
     }
 }

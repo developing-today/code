@@ -130,18 +130,22 @@ unsafe fn event_bytes<'a>(ptr: i32, len: i32) -> &'a [u8] {
     }
 }
 
-/// Generate the 14 documented Plaza ABI v1 exports for a [`World`]
+/// Generate the 14 core Plaza ABI v1 exports for a [`World`]
 /// implementation. Invoke once at the crate root of a `cdylib` crate:
 ///
-/// ```ignore
+/// ```text
 /// struct MyWorld;
 /// impl plaza_sdk::World for MyWorld { /* ... */ }
 /// plaza_sdk::plaza_guest!(MyWorld);
 /// ```
 ///
-/// ABI.md makes `plaza_snapshot`/`plaza_restore` an all-or-nothing
-/// pair and the conformance suite requires every documented export,
-/// so the macro always exports both: a `World` whose `snapshot`
+/// `roc-world/ABI.md` documents 16 Plaza ABI v1 exports in total: the
+/// 14 core exports generated here plus two optional Roc guest/library
+/// profile getters (`plaza_compiler_dialect_version` and
+/// `plaza_state_codec_version`) that non-Roc and legacy guests omit as
+/// a pair. `ABI.md` also makes `plaza_snapshot`/`plaza_restore` an
+/// all-or-nothing pair and the conformance suite requires every core
+/// export, so the macro always exports both: a `World` whose `snapshot`
 /// returns `None` gets a snapshot of the empty byte string and a
 /// restore through `World::restore`, keeping the pair total.
 #[macro_export]

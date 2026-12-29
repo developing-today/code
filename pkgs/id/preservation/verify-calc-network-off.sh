@@ -4,8 +4,8 @@
 # before the offline replay. This is not a general-purpose filesystem sandbox.
 set -euo pipefail
 if [[ $# != 2 || ! $2 =~ ^[a-f0-9]{64}$ ]]; then
-    printf 'usage: %s VERIFIED_CALC.wasm EXPECTED_SHA256\n' "$0" >&2
-    exit 2
+  printf 'usage: %s VERIFIED_CALC.wasm EXPECTED_SHA256\n' "$0" >&2
+  exit 2
 fi
 
 artifact=$(realpath -e -- "$1")
@@ -23,7 +23,7 @@ install -m 0444 -- "$artifact" "$scratch/verified.wasm"
 printf '%s  %s\n' "$digest" "$scratch/verified.wasm" | sha256sum --check --strict
 
 env -i PATH="$scratch/bin" HOME="$scratch/home" TMPDIR="$scratch/home" ROC="$scratch/no-roc" LC_ALL=C \
-    "$scratch/bin/python3" -I - "$seccomp_lib" "$harness" "$scratch/verified.wasm" "$digest" <<'PY'
+  "$scratch/bin/python3" -I - "$seccomp_lib" "$harness" "$scratch/verified.wasm" "$digest" <<'PY'
 import ctypes
 import errno
 import os

@@ -1,5 +1,11 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+// ABI scope: host-side native Rust integration test exercising
+// `id_worlds::attachment_dispatch` and `id_caps::library_attach` in-process.
+// Does not export or invoke Wasm32 guest `plaza_*` (`../../../examples/roc-world/ABI.md`),
+// browser Wasm32 `web_*` (`../../../examples/roc-web-wasm/ABI.md`), or native
+// `x64musl` stdio (`../../../examples/roc-stdio/platform.roc`) FFI symbols directly.
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use id_caps::library_attach::{EntityRecord, LibraryOffer, LibraryVersion};

@@ -35,3 +35,4 @@ RFC 5280 Section 6 specifies the normative state-machine algorithm for validatin
 - Verify path validators reject unknown `critical` extensions and enforce `Basic Constraints` (`cA = TRUE`, `pathLenConstraint`) on every intermediate CA.
 - Confirm CRL validation checks `cRLSign` in the CRL issuer's `Key Usage` extension.
 - Guard policy-tree validation against exponential-blowup inputs from malicious certificate chains.
+  - D. Cooper et al., _Internet X.509 Public Key Infrastructure Certificate and Certificate Revocation List (CRL) Profile_, IETF Standards Track, RFC 5280 (May 2008; obsoletes RFC 3280): https://www.rfc-editor.org/info/rfc5280/

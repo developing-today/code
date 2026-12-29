@@ -810,3 +810,163 @@ mod tests {
         assert_eq!(listed[0].verify().unwrap().lineage, vec![parent.identity()]);
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod proptests {
+    use proptest::prelude::*;
+
+    use super::*;
+    use crate::program_bundle::{ProgramSpec, export};
+
+    fn make_bundle(
+        payload: Vec<u8>,
+        name: &str,
+        version: u64,
+        author: &SigningKey,
+    ) -> ProgramBundle {
+        export(
+            payload,
+            ProgramSpec {
+                name,
+                version,
+                licence: None,
+                description: None,
+                categories: &[],
+                http_fetch_sources: &[],
+                level: None,
+            },
+            author,
+        )
+        .unwrap()
+    }
+
+    proptest! {
+        #[test]
+        fn publish_is_idempotent_and_fetch_round_trips(
+            seed in any::<[u8; 32]>(),
+            name in "[a-z][a-z0-9_-]{0,15}",
+            version in 1_u64..=1000,
+            payload in prop::collection::vec(any::<u8>(), 1..=128),
+        ) {
+            let author = SigningKey::from_bytes(&seed);
+            let bundle = make_bundle(payload, &name, version, &author);
+            let bytes = bundle.to_bytes();
+            let mut registry = Registry::in_memory(AdmitAll);
+
+            let first = registry.publish(&bytes).unwrap();
+            let second = registry.publish(&bytes).unwrap();
+            prop_assert_eq!(&first, &second);
+            prop_assert_eq!(registry.len(), 1);
+            prop_assert!(!registry.is_empty());
+
+            let hash = &bundle.manifest().content_hash;
+            let fetched = registry.fetch(hash).unwrap();
+            let decoded = ProgramBundle::decode(&fetched).unwrap();
+            prop_assert_eq!(decoded.identity(), bundle.identity());
+        }
+
+        #[test]
+        fn provenance_violation_refuses_different_payload_for_same_version(
+            seed in any::<[u8; 32]>(),
+            name in "[a-z][a-z0-9_-]{0,15}",
+            version in 1_u64..=1000,
+            payload_a in prop::collection::vec(any::<u8>(), 1..=64),
+            payload_b in prop::collection::vec(any::<u8>(), 1..=64),
+        ) {
+            prop_assume!(payload_a != payload_b);
+            let author = SigningKey::from_bytes(&seed);
+            let a = make_bundle(payload_a, &name, version, &author);
+            let b = make_bundle(payload_b, &name, version, &author);
+
+            let mut registry = Registry::in_memory(AdmitAll);
+            let rec_a = registry.publish(&a.to_bytes()).unwrap();
+            let err = registry.publish(&b.to_bytes()).unwrap_err();
+            prop_assert_eq!(err.code(), "provenance_violation");
+            prop_assert!(
+                matches!(err, RegistryError::ProvenanceViolation { .. }),
+                "expected ProvenanceViolation"
+            );
+
+            let conflicts = provenance_conflicts(&[rec_a, b.record()]);
+            prop_assert_eq!(conflicts.len(), 1);
+        }
+
+        #[test]
+        fn admit_authors_accepts_listed_and_refuses_unlisted(
+            allowed_seed in any::<[u8; 32]>(),
+            other_seed in any::<[u8; 32]>(),
+            name in "[a-z][a-z0-9_-]{0,15}",
+            payload in prop::collection::vec(any::<u8>(), 1..=64),
+        ) {
+            let allowed = SigningKey::from_bytes(&allowed_seed);
+            let other = SigningKey::from_bytes(&other_seed);
+            prop_assume!(allowed.verifying_key() != other.verifying_key());
+
+            let mut registry = Registry::in_memory(AdmitAuthors::new([allowed.verifying_key()]));
+            let ok_bundle = make_bundle(payload.clone(), &name, 1, &allowed);
+            let bad_bundle = make_bundle(payload, &name, 1, &other);
+
+            prop_assert!(registry.publish(&ok_bundle.to_bytes()).is_ok());
+            let err = registry.publish(&bad_bundle.to_bytes()).unwrap_err();
+            prop_assert_eq!(err.code(), "not_admitted");
+            prop_assert!(matches!(err, RegistryError::NotAdmitted(_)));
+        }
+
+        #[test]
+        fn unpublish_requires_author_signature_and_blocks_republish(
+            author_seed in any::<[u8; 32]>(),
+            other_seed in any::<[u8; 32]>(),
+            name in "[a-z][a-z0-9_-]{0,15}",
+            payload in prop::collection::vec(any::<u8>(), 1..=64),
+        ) {
+            let author = SigningKey::from_bytes(&author_seed);
+            let other = SigningKey::from_bytes(&other_seed);
+            prop_assume!(author.verifying_key() != other.verifying_key());
+
+            let bundle = make_bundle(payload, &name, 1, &author);
+            let bytes = bundle.to_bytes();
+            let hash = bundle.manifest().content_hash.clone();
+            let mut registry = Registry::in_memory(AdmitAll);
+            registry.publish(&bytes).unwrap();
+
+            let wrong_sig = sign_unpublish(&hash, &other);
+            let err = registry.unpublish(&hash, &wrong_sig).unwrap_err();
+            prop_assert_eq!(err.code(), "unpublish_signature");
+            prop_assert_eq!(registry.len(), 1);
+
+            let good_sig = sign_unpublish(&hash, &author);
+            prop_assert!(registry.unpublish(&hash, &good_sig).is_ok());
+            prop_assert!(registry.is_empty());
+
+            let repub = registry.publish(&bytes).unwrap_err();
+            prop_assert_eq!(repub.code(), "withdrawn");
+            prop_assert!(matches!(repub, RegistryError::Withdrawn(_)));
+        }
+
+        #[test]
+        fn list_query_filters_by_author_and_name_in_version_order(
+            seed in any::<[u8; 32]>(),
+            versions in prop::collection::btree_set(1_u64..=500, 1..=6),
+        ) {
+            let author = SigningKey::from_bytes(&seed);
+            let author_hex = encode_hex(&author.verifying_key().to_bytes());
+            let mut registry = Registry::in_memory(AdmitAll);
+            for &v in &versions {
+                let b = make_bundle(v.to_le_bytes().to_vec(), "alpha", v, &author);
+                registry.publish(&b.to_bytes()).unwrap();
+            }
+            let listed = registry.list(&ListQuery {
+                author: Some(author_hex),
+                name: Some("alpha".to_owned()),
+            });
+            prop_assert_eq!(listed.len(), versions.len());
+            let mut prev = 0_u64;
+            for rec in listed {
+                let manifest = rec.verify().unwrap();
+                prop_assert!(manifest.version > prev);
+                prev = manifest.version;
+            }
+        }
+    }
+}

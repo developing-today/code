@@ -45,3 +45,8 @@ Every JWT bearer assertion processed by an authorization server MUST satisfy:
 ## 5. Sources
 
 - [RFC 7523: JSON Web Token (JWT) Profile for OAuth 2.0 Client Authentication and Authorization Grants -- RFC Editor](https://www.rfc-editor.org/info/rfc7523/)
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Long-lived assertion replay | Issuing JWT assertions with long `exp` windows without tracking `jti` | Keep assertion lifetimes short (e.g., <= 60 seconds) and cache used `jti` values until `exp` |
+  | Cross-endpoint / cross-issuer confusion | Accepting broad or unvalidated `aud` claims across multiple token endpoints | Require exact `aud` matching to the authorization server's issuer or token endpoint URI and reject unexpected audiences |
+  | Conflating JWT assertions with JWT access tokens | Passing a client/grant assertion directly to a resource server API | Treat RFC 7523 JWTs strictly as token-endpoint inputs and enforce distinct `typ` / `aud` separation from RFC 9068 access tokens |

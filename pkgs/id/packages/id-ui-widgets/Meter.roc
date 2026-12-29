@@ -51,7 +51,6 @@ Meter := {}.{
         }
     }
 
-
     Transition := { change_bps : I64, band_changed : Bool, overflow_changed : Bool, scale_changed : Bool }.{}
 
     ## Compare rendered snapshots. Positive delta means a higher fill ratio.

@@ -7,15 +7,9 @@
       "197f6b23e16c8532c6abc838facd5ea789be0c76b2920334039bfa8b3d368d61",
       "fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565"
     ],
-    "topic_after_fork": [
-      "197f6b23e16c8532c6abc838facd5ea789be0c76b2920334039bfa8b3d368d61"
-    ],
-    "other_topic_before_fork": [
-      "4508a07aa941707f3eb2db94c8897a80b2c1197476b6de213ac273df7d86c4ff"
-    ],
-    "other_topic_after_fork": [
-      "4508a07aa941707f3eb2db94c8897a80b2c1197476b6de213ac273df7d86c4ff"
-    ]
+    "topic_after_fork": ["197f6b23e16c8532c6abc838facd5ea789be0c76b2920334039bfa8b3d368d61"],
+    "other_topic_before_fork": ["4508a07aa941707f3eb2db94c8897a80b2c1197476b6de213ac273df7d86c4ff"],
+    "other_topic_after_fork": ["4508a07aa941707f3eb2db94c8897a80b2c1197476b6de213ac273df7d86c4ff"]
   },
   "unsupported_trait_contract": {
     "schema": "tenant-d1-store-traits-unsupported/v1",

@@ -86,6 +86,18 @@ def main(args):
         if not names:
             raise ValueError("empty shard")
         subprocess.run(["bash", WEB / "build-apps.sh", *names], check=True)
+        # Replay known failures on fresh instances before uploading the
+        # shard. The assembled catalog still runs its complete play check.
+        subprocess.run(
+            [
+                "node",
+                ROOT.parent / "id-explorer/test/checkpoint-replays.mjs",
+                WEB / "web/apps",
+                *names,
+            ],
+            check=True,
+            timeout=90,
+        )
         dest = ROOT.parent / "id-explorer/roc-output"
         dest.mkdir()
         for name in outputs(names):

@@ -33,3 +33,5 @@ Alt-Svc: clear
 ## 4. Security Requirement: Host Authentication
 
 Before using an alternative service for an `https` origin, the client MUST verify that the alternative endpoint presents a valid TLS certificate authoritative for the **origin's** hostname (using SNI for the origin) -- never trusting an unauthenticated `Alt-Svc` redirect across origins.
+
+- **Primary Source**: M. Nottingham, P. McManus, and J. Reschke, IETF RFC 7838 (April 2016), _HTTP Alternative Services_ (`https://httpwg.org/specs/rfc7838.html`)

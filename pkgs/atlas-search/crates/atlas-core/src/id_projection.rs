@@ -896,17 +896,21 @@ mod tests {
                 let mut predicate =
                     predicate(&format!("batch-{n}"), *outcome);
                 predicate.prior_attestation = prior.clone();
-                let statement = BatchStatement::new(
+                // A rejected batch seals with an empty subject list
+                // (#6045 §4 & #13766, FDR-0013); other outcomes carry
+                // their subject.
+                let subjects = if *outcome == BatchOutcome::Rejected {
+                    Vec::new()
+                } else {
                     vec![SubjectEntry {
                         uri: format!("shard-0:chunk-{n}"),
                         digest: DigestSet {
                             sha256: format!("{n:064x}"),
                         },
                         annotations: SubjectAnnotations { spans: vec![] },
-                    }],
-                    vec![],
-                    predicate,
-                );
+                    }]
+                };
+                let statement = BatchStatement::new(subjects, vec![], predicate);
                 prior = Some(statement.envelope_digest().unwrap());
                 statements.push(statement);
             }

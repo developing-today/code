@@ -153,7 +153,7 @@ def apply(c, d):
 
 
 def main():
-    p = argparse.ArgumentParser(description=__doc__)
+    p = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     p.add_argument("mode", choices=["prepare", "run", "verify"])
     p.add_argument("candidate", type=Path)
     p.add_argument("--archive", type=Path)

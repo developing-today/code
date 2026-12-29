@@ -40,7 +40,7 @@ const fn graph(n: u8) -> LogicalGraphId {
     LogicalGraphId::new([n; 32])
 }
 
-fn record(n: u8) -> EnvelopeId {
+const fn record(n: u8) -> EnvelopeId {
     EnvelopeId::from_content_id(ContentId::new(HashProfile::RawBlake3_256, [n; 32]))
 }
 
@@ -52,7 +52,7 @@ fn text_term(s: &str) -> Term {
     Term::typed(TEXT_TAG, s.as_bytes().to_vec())
 }
 
-fn obj_term(seed: u8) -> Term {
+const fn obj_term(seed: u8) -> Term {
     Term::Object(ObjectRef::Content(ContentId::new(
         HashProfile::RawBlake3_256,
         [seed; 32],
@@ -63,7 +63,7 @@ fn var(name: &str) -> Variable {
     Variable::new(name).unwrap()
 }
 
-fn assertion(
+const fn assertion(
     graph_id: u8,
     record_id: u8,
     index: u32,

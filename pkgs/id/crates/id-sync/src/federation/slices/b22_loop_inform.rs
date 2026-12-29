@@ -80,6 +80,24 @@ pub enum NoticeKind {
     Loop,
 }
 
+impl NoticeKind {
+    /// Stable snake_case label for metrics and structured logs.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::DuplicateInFlight => "duplicate_in_flight",
+            Self::DuplicateCompleted { .. } => "duplicate_completed",
+            Self::Loop => "loop",
+        }
+    }
+
+    /// Whether this notice reports a signed loop.
+    #[must_use]
+    pub const fn is_loop(self) -> bool {
+        matches!(self, Self::Loop)
+    }
+}
+
 /// A reporting peer's signed statement about one arrival.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Notice {
@@ -173,6 +191,22 @@ pub enum Refusal {
     LedgerFull,
 }
 
+impl Refusal {
+    /// Stable snake_case label for metrics and structured logs.
+    #[must_use]
+    pub const fn as_str(&self) -> &'static str {
+        match self {
+            Self::Chain(_) => "chain",
+            Self::NotAddressed => "not_addressed",
+            Self::SelfGrant => "self_grant",
+            Self::Replay => "replay",
+            Self::BindingConflict => "binding_conflict",
+            Self::Expired => "expired",
+            Self::LedgerFull => "ledger_full",
+        }
+    }
+}
+
 /// What this peer does with one arrival.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Arrival {
@@ -193,6 +227,35 @@ pub enum Arrival {
     },
     /// Not accepted, and nothing is reported.
     Refused(Refusal),
+}
+
+impl Arrival {
+    /// Stable snake_case label for metrics and structured logs.
+    #[must_use]
+    pub const fn as_str(&self) -> &'static str {
+        match self {
+            Self::Run => "run",
+            Self::Duplicate { .. } => "duplicate",
+            Self::Loop { .. } => "loop",
+            Self::Refused(_) => "refused",
+        }
+    }
+
+    /// Whether the arrival should be executed locally.
+    #[must_use]
+    pub const fn should_run(&self) -> bool {
+        matches!(self, Self::Run)
+    }
+
+    /// The signed notice attached to this arrival, if any.
+    #[must_use]
+    pub fn notice(&self) -> Option<&Notice> {
+        match self {
+            Self::Duplicate { notice, .. } => notice.as_ref(),
+            Self::Loop { notice } => Some(notice),
+            Self::Run | Self::Refused(_) => None,
+        }
+    }
 }
 
 /// One peer's arrival handling for federated queries.
@@ -222,6 +285,12 @@ impl LoopInformer {
     /// Turn duplicate notices on or off (the rollback switch).
     pub const fn set_inform_duplicates(&mut self, on: bool) {
         self.inform_duplicates = on;
+    }
+
+    /// Whether duplicate notices are currently enabled.
+    #[must_use]
+    pub const fn inform_duplicates(&self) -> bool {
+        self.inform_duplicates
     }
 
     /// Handle `query` arriving with `grants` at `now`. With no grants,
@@ -363,4 +432,46 @@ pub fn verify_notice(query: &OriginQuery, notice: &Notice) -> Result<(), NoticeE
         return Err(NoticeError::NoSelfVisit);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn notice_kind_refusal_arrival_and_rollback_switch_helpers() {
+        assert_eq!(
+            NoticeKind::DuplicateInFlight.as_str(),
+            "duplicate_in_flight"
+        );
+        assert!(!NoticeKind::DuplicateInFlight.is_loop());
+        assert_eq!(
+            NoticeKind::DuplicateCompleted { outcome: [7u8; 32] }.as_str(),
+            "duplicate_completed"
+        );
+        assert_eq!(NoticeKind::Loop.as_str(), "loop");
+        assert!(NoticeKind::Loop.is_loop());
+
+        assert_eq!(Refusal::NotAddressed.as_str(), "not_addressed");
+        assert_eq!(Refusal::SelfGrant.as_str(), "self_grant");
+        assert_eq!(Refusal::Replay.as_str(), "replay");
+        assert_eq!(Refusal::BindingConflict.as_str(), "binding_conflict");
+        assert_eq!(Refusal::Expired.as_str(), "expired");
+        assert_eq!(Refusal::LedgerFull.as_str(), "ledger_full");
+
+        assert_eq!(Arrival::Run.as_str(), "run");
+        assert!(Arrival::Run.should_run());
+        assert!(Arrival::Run.notice().is_none());
+
+        let refused = Arrival::Refused(Refusal::Expired);
+        assert_eq!(refused.as_str(), "refused");
+        assert!(!refused.should_run());
+        assert!(refused.notice().is_none());
+
+        let key = SigningKey::from_bytes(&[9u8; 32]);
+        let mut informer = LoopInformer::new(key, 16, 30);
+        assert!(informer.inform_duplicates());
+        informer.set_inform_duplicates(false);
+        assert!(!informer.inform_duplicates());
+    }
 }

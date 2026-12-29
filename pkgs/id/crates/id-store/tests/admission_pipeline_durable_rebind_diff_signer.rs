@@ -1,4 +1,10 @@
 //! Durable cross-signer OperationId rebind refusal oracle for `AdmissionPipeline::run` (issue #10192).
+//!
+//! ABI.md drift audit (2026-12-26T21:08:27Z, base `d63271e7317c`, Refs #20792, Refs #20785):
+//! Audited line-by-line against `pkgs/id/examples/roc-world/ABI.md` and
+//! `pkgs/id/examples/roc-web-wasm/ABI.md`; pure safe Rust durable cross-signer
+//! `OperationId` rebind refusal oracle for `AdmissionPipeline::run` with zero
+//! FFI exports, `unsafe` blocks, or Roc host ABI drift.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 

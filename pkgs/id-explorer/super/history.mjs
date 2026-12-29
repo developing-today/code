@@ -173,7 +173,7 @@ export async function owner() {
 }
 
 export async function privatePage(id, command, body, send=fetch) {
-  if (!account(id)) throw Error('Sign in for private backups')
+  if (!account(id)) throw Error('Sign in to sync with Cloudflare')
   const header = encodeURIComponent(JSON.stringify({...command,owner:id,kind:'app'}))
   const res = await send('/try/store/saves',{...options,signal:AbortSignal.timeout(12000),
     headers:{'content-type':'application/octet-stream','x-id-save':header},body})
@@ -192,7 +192,9 @@ export async function privatePage(id, command, body, send=fetch) {
 // Each database contains one owner's records. Page keys are assigned in
 // transaction order even if two tabs or two clocks produce the same timestamp.
 export function memoryPages(limit=maxPages,retentionDays=30) {
-  let rows = [], next = 0, cap = limit, maxAgeMs = retentionDays * 86400000
+  const clampCap = v => Number.isFinite(v) ? Math.max(1, Math.min(2048, Math.round(v))) : maxPages
+  const clampAgeMs = d => (Number.isFinite(d) ? Math.max(0, Math.min(365, Math.round(d))) : 30) * 86400000
+  let rows = [], next = 0, cap = clampCap(limit), maxAgeMs = clampAgeMs(retentionDays)
   function prune(now=Date.now()) {
     let evicted = 0
     if (maxAgeMs > 0) {
@@ -219,8 +221,10 @@ export function memoryPages(limit=maxPages,retentionDays=30) {
       return prune()
     },
     add(row) {
-      rows.push({...row,at:row.at??Date.now(),key:++next})
-      return prune(row.at??Date.now()) || undefined
+      if (!row || typeof row !== 'object') return undefined
+      const ts = Number.isFinite(row.at) ? row.at : Date.now()
+      rows.push({...row,at:ts,key:++next})
+      return prune(ts) || undefined
     },
     read(before=Infinity) { return rows.filter(r=>r.key<before).at(-1) },
     pending() { return rows.find(r=>r.pending) },
@@ -342,7 +346,7 @@ export function history(api) {
     const codec = await import('../graph/pack.mjs').catch(()=>null)
     return {id,db,codec}
   })()
-  const enabled = id => sameOwner() && account(id) && api.local('history-cloud-'+id,false) === true
+  const enabled = id => sameOwner() && account(id) && api.local('history-cloud-'+id,true) !== false
   async function sync() {
     if (busy || !api.online() || !sameOwner()) return
     busy = true
@@ -351,7 +355,7 @@ export function history(api) {
       const start = generation
       for (let i=0;i<4 && enabled(id) && start===generation && api.online() && sameOwner();i++) {
         if (!await uploadOne(db,id)) break
-        status = 'Saved privately'
+        status = 'Synced to Cloudflare'
       }
     } catch (err) { status = err.message+' · upload pending' }
     finally { busy=false }
@@ -516,7 +520,7 @@ export function history(api) {
       }
       clearTimeout(tick)
       view.replaceChildren();nav.replaceChildren()
-      note.textContent=(db.volatile?'Memory only · ':'')+(row?'* Offline · movement and actions. ':'No more local pages. ')+status
+      note.textContent=(db.volatile?'Memory only · ':'')+(row?'* Offline · movement and actions. ':'No more cached pages. ')+status
       if(row) {
         try {
           play(decodeReplay(row.bytes,row.name,codec))
@@ -530,7 +534,7 @@ export function history(api) {
       }
       if(cancel||revision!==v||fenceLost())return
       if(before)button(nav,'Latest',()=>localPage())
-      if (account(id)) button(nav,'Private archive',()=>cloudPage(prefix))
+      if (account(id)) button(nav,'Cloud archive',()=>cloudPage(prefix))
     }
     async function cloudPage(cursor) {
       const v=++revision
@@ -544,7 +548,7 @@ export function history(api) {
       if(cancel||revision!==v||!sameOwner())return
       clearTimeout(tick)
       view.replaceChildren();nav.replaceChildren()
-      note.textContent='Private archive · select a route'
+      note.textContent='Cloud archive · select a route'
       for(const item of items) {
         if(item.deleted || !item.name.startsWith(prefix) || item.size>maxBytes) continue
         const {name,rev}=item
@@ -566,7 +570,7 @@ export function history(api) {
       }
       if(!view.childElementCount)node(view,'p','No recordings here.')
       if(next?.startsWith(prefix))button(nav,'Older',()=>cloudPage(next))
-      button(nav,'This device',()=>localPage())
+      button(nav,'Cached locally',()=>localPage())
     }
     ready.then(async({id,db})=>{
       if(cancel||!sameOwner()){
@@ -574,7 +578,7 @@ export function history(api) {
         return
       }
       if(account(id)) {
-        const label=()=>enabled(id)?'Pause private backup':'Back up new routes privately'
+        const label=()=>enabled(id)?'Pause Cloudflare sync':'Auto-sync routes to Cloudflare'
         button(tools,label(),async b=>{
           if(fenceLost())return
           await flush()
@@ -584,7 +588,7 @@ export function history(api) {
           if(enabled(id))void sync()
         })
       } else node(tools,'small',id==='unverified'?'Could not confirm this profile. Journal stays in memory until reload.':
-        api.place?'This room has a separate journal on this browser.':'Guest journal on this browser. Open Super signed in for private backups.')
+        api.place?'This room has a separate cached journal in this browser.':'Guest cache on this browser. Sign in to sync routes to Cloudflare.')
       button(tools,"Around me",()=>{if(fenceLost())return;reviewScene(api,scenes.read(performance.now()),show,sameOwner)})
       const stats=await db.stats?.()??{count:0,bytes:0,pendingCount:0}
       if(cancel||fenceLost())return
@@ -647,7 +651,7 @@ export function history(api) {
         api.save?.('history-cloud-'+id,false)
         if(cancel||fenceLost())return
         b.textContent='Clear local cache & journal'
-        status='Local cache & journal cleared; automatic cloud backup paused. Cloud archive, contacts and blocks unchanged.'
+        status='Local cache & journal cleared; automatic Cloudflare sync paused. Cloud archive, contacts and blocks unchanged.'
         await localPage(undefined,false)
       })
       await localPage()
@@ -691,6 +695,8 @@ function frameOf(entry,actors){
   return {at:entry.at,actors,offline:entry.offline,...(entry.controls?{controls:entry.controls}:{})}
 }
 export function recentScene({windowMs=60000,checkpointEvery=25}={}) {
+  const winMs = Number.isFinite(windowMs) && windowMs >= 0 ? windowMs : 60000
+  const every = Number.isInteger(checkpointEvery) && checkpointEvery >= 1 ? checkpointEvery : 25
   const ring=[]
   let last=-Infinity,prev=[],sinceCheckpoint=0
   // ring[0] is always a checkpoint, so the window can be decoded from its front.
@@ -701,7 +707,7 @@ export function recentScene({windowMs=60000,checkpointEvery=25}={}) {
     return out
   }
   function expire(at) {
-    while(ring.length && at-ring[0].at>windowMs){
+    while(ring.length && at-ring[0].at>winMs){
       if(ring.length>1 && !ring[1].actors){
         const next=ring[1]
         ring[1]={at:next.at,offline:next.offline,...(next.controls?{controls:next.controls}:{}),actors:decodeNext(ring[0].actors,next)}
@@ -711,7 +717,8 @@ export function recentScene({windowMs=60000,checkpointEvery=25}={}) {
     if(!ring.length){prev=[];sinceCheckpoint=0}
   }
   function capture(at,me,others,online,preferences) {
-    if(at<last+CAPTURE_INTERVAL_MS)return
+    if(!Number.isFinite(at))return
+    if(Number.isFinite(last)&&at>=last&&at<last+CAPTURE_INTERVAL_MS)return
     last=at
     expire(at)
     const actors=[]
@@ -726,7 +733,7 @@ export function recentScene({windowMs=60000,checkpointEvery=25}={}) {
         playing:!!p.game})
     }
     const head={at,offline:!online,...(preferences?{controls:controls(preferences)}:{})}
-    if(!ring.length || sinceCheckpoint+1>=checkpointEvery){
+    if(!ring.length || sinceCheckpoint+1>=every){
       ring.push({...head,actors})
       sinceCheckpoint=0
     }else{
@@ -741,7 +748,7 @@ export function recentScene({windowMs=60000,checkpointEvery=25}={}) {
     prev=actors
   }
   function read(at){
-    expire(at)
+    if(Number.isFinite(at))expire(at)
     const frames=[]
     let actors=[]
     for(const entry of ring){

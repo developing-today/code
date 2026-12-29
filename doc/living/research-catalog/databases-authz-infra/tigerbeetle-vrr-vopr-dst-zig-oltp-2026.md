@@ -7,7 +7,7 @@
 - **Parent Epic**: `Refs #20785`
 - **Related**:
   - [Viewstamped Replication Revisited (VRR) vs. Raft & Paxos (Starter)](./viewstamped-replication-revisited-vs-raft-starter.md)
-  - [FoundationDB 7.3–8.0 DST & Sharded RocksDB](./foundationdb-73-to-80-dst-ptree-sharded-rocksdb-2026.md) _(in b041)_
+  - [FoundationDB 7.3–8.0 DST & Sharded RocksDB](./foundationdb-73-to-80-2025-2026-deterministic-simulation-ptree-mvcc-sharded-rocksdb-redwood-backup-v2-and-version-vectors-2026.md)
 
 ## 1. Executive Summary & Scope
 

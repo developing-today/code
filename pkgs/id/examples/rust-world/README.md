@@ -19,10 +19,20 @@ in the 16-export `../roc-world/ABI.md` contract); the model is an opaque pointer
 back, outputs go through the one shared output slot, and host inputs
 arrive in `plaza_alloc` memory the host frees with `plaza_free`.
 
-`../rust-counter` is the playable example built on this SDK — the Rust
+`../rust-counter` is the baseline playable example built on this SDK — the Rust
 twin of `../roc-counter`, with the same events, screen, records, and
 snapshot text, and its checked-in module runs in the host's F12.7
-conformance suite (`pkgs/id/crates/id-worlds/src/sandbox.rs`).
+conformance suite (`pkgs/id/crates/id-worlds/src/sandbox.rs`). Four
+additional playable Rust guest crates in `pkgs/id/examples/` also depend on
+`plaza-sdk` (`path = "../rust-world"`): `../rust-cells`, `../rust-orbit`,
+`../rust-colony`, and `../rust-sketch`.
+
+## Tests
+
+Run `cargo test` in `pkgs/id/examples/rust-world` (also covered by
+`just test-rust-examples` from `pkgs/id`) to execute the unit tests and three
+contract integration suites: `tests/cap_contract.rs`,
+`tests/grid_screen_contract.rs`, and `tests/json_text_contract.rs`.
 
 ## Component model / WIT
 

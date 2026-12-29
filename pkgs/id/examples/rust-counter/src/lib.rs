@@ -1,5 +1,10 @@
 //! Rust counter world — the playable F12.8 example, twin of
-//! `examples/roc-counter/main.roc` on the Plaza ABI v1 contract:
+//! `examples/roc-counter/main.roc` on the Plaza ABI v1 contract
+//! (`../roc-world/ABI.md`). `plaza_sdk::plaza_guest!(CounterWorld)`
+//! exports linear `memory` and the 14 core `plaza_*` symbols
+//! (`plaza_abi_version() -> 1` through `plaza_error_len`), omitting the
+//! two optional Roc-only profile getters (`plaza_compiler_dialect_version`,
+//! `plaza_state_codec_version`):
 //!
 //! - `init` ignores the seed; the model is `{ count: i64 }` starting at 0.
 //! - `update` increments on a trimmed `inc` event, like the Roc program

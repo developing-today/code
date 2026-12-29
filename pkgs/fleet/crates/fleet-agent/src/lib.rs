@@ -60,9 +60,15 @@ usage: fleet agent <verb> [options]
   kinds                         the agent kinds this fleet can enrol
   enroll --kind K --name N      register an agent and save its profile
          [--groups a,b] [--dry-run] [--profile PATH]
-         [--bootstrap TOKEN]    provision from the owner's single-use
-                                bootstrap token instead of the shared
-                                fleet token (see fleet bridge exchange)
+         [--bootstrap TOKEN | --bootstrap-env VAR]
+                                provision from the owner's single-use
+                                bootstrap token (bridge exchange for
+                                binary seats; MCP OAuth exchange for
+                                http/connector seats)
+         [--mcp-exchange-url URL] [--mcp-resource URI]
+         [--mcp-client-id ID] [--token-store-ref REF]
+                                MCP OAuth bootstrap options (non-secret
+                                metadata and token store name only)
          [--model-provider P] [--model-id M] [--model-variant V]
                                 the lane's model stamp, recorded in
                                 the profile; `next` stamps its queue
@@ -104,18 +110,22 @@ The agent kinds this fleet can enrol."
         "enroll" => {
             "\
 usage: fleet agent enroll --kind K --name N [--groups a,b] [--dry-run] [--profile PATH]
-       fleet agent enroll --kind K --name N --bootstrap TOKEN
+       fleet agent enroll --kind K [--name N] (--bootstrap TOKEN | --bootstrap-env VAR)
+       [--mcp-exchange-url URL] [--mcp-resource URI] [--mcp-client-id ID] [--token-store-ref REF]
        [--model-provider P] [--model-id M] [--model-variant V]
 
-Register an agent and save its profile. With --bootstrap, the
-single-use token the owner minted for this agent is first exchanged
-for the agent's own bridge credentials (stored in the vault by name
-and recorded in the profile), and a Muse seat also gets its
-bridge wake hook written. The --model-* flags record the lane's
-model stamp in the profile; `fleet agent next` stamps its queue
-claims with it unless the caller passes its own --model-* flags,
-which is what lets completion telemetry carry the lane's effort
-(#4919). Re-enrolling without the flags keeps a recorded stamp."
+Register an agent and save its profile. With --bootstrap or --bootstrap-env,
+the single-use token the owner minted for this agent is exchanged first:
+binary seats use the bridge exchange (stored in the vault by name and
+recorded in the profile, with Muse seats also getting their bridge wake
+hook written); non-binary seats (dot, duet, http, claude, chatgpt) use
+the mcpx OAuth bootstrap exchange (POST JSON body, never in URLs or logs)
+and record only non-secret metadata and the token store reference name.
+The --model-* flags record the lane's model stamp in the profile;
+`fleet agent next` stamps its queue claims with it unless the caller
+passes its own --model-* flags, which is what lets completion telemetry
+carry the lane's effort (#4919). Re-enrolling without the flags keeps a
+recorded stamp."
         }
         "doctor" => {
             "\
@@ -239,6 +249,15 @@ pub trait World {
     /// Seconds since the Unix epoch.
     fn now(&self) -> u64;
     fn home(&self) -> Option<PathBuf>;
+    /// Exchange a single-use MCP bootstrap token by POSTing `body` as JSON
+    /// to `url` (never in URL query strings, argv, or logs).
+    fn mcp_bootstrap_exchange(&self, _url: &str, _body: &Value) -> Out {
+        Out {
+            code: EXIT_DOWN,
+            stdout: String::new(),
+            stderr: "MCP bootstrap exchange is not available on this world".to_string(),
+        }
+    }
 }
 
 pub struct RealWorld;
@@ -419,6 +438,104 @@ impl World for RealWorld {
         std::env::var_os("HOME")
             .map(PathBuf::from)
             .filter(|p| p.is_absolute())
+    }
+    fn mcp_bootstrap_exchange(&self, url: &str, body: &Value) -> Out {
+        use std::io::Write;
+        use std::process::{Command, Stdio};
+
+        let payload = body.to_string();
+        let boot_secret = body
+            .get("bootstrap_token")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let redact = |s: &str| {
+            if boot_secret.is_empty() {
+                s.to_string()
+            } else {
+                s.replace(boot_secret, "[REDACTED]")
+            }
+        };
+        let mut child = match Command::new("curl")
+            .args([
+                "-sS",
+                "--max-time",
+                "30",
+                "--proto",
+                "=http,https",
+                "-X",
+                "POST",
+                "-H",
+                "Content-Type: application/json",
+                "-H",
+                "Accept: application/json",
+                "-w",
+                "\n%{http_code}",
+                "--data-binary",
+                "@-",
+                url,
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(e) => {
+                return Out {
+                    code: EXIT_DOWN,
+                    stdout: String::new(),
+                    stderr: format!("cannot start curl for MCP bootstrap exchange: {e}"),
+                };
+            }
+        };
+        if let Some(mut stdin) = child.stdin.take() {
+            if let Err(e) = stdin.write_all(payload.as_bytes()) {
+                return Out {
+                    code: EXIT_DOWN,
+                    stdout: String::new(),
+                    stderr: format!("cannot send MCP bootstrap body on stdin: {e}"),
+                };
+            }
+        }
+        let output = match child.wait_with_output() {
+            Ok(o) => o,
+            Err(e) => {
+                return Out {
+                    code: EXIT_DOWN,
+                    stdout: String::new(),
+                    stderr: format!("MCP bootstrap exchange failed to finish: {e}"),
+                };
+            }
+        };
+        let raw_stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+        let raw_stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        if !output.status.success() {
+            return Out {
+                code: EXIT_DOWN,
+                stdout: String::new(),
+                stderr: redact(&raw_stderr),
+            };
+        }
+        let (resp_body, status_text) = raw_stdout
+            .rsplit_once('\n')
+            .unwrap_or((raw_stdout.as_str(), "0"));
+        let status: u16 = status_text.trim().parse().unwrap_or(0);
+        if (200..300).contains(&status) {
+            Out {
+                code: EXIT_OK,
+                stdout: resp_body.to_string(),
+                stderr: String::new(),
+            }
+        } else {
+            Out {
+                code: EXIT_DOWN,
+                stdout: String::new(),
+                stderr: redact(&format!(
+                    "MCP bootstrap exchange returned HTTP {status}: {}",
+                    resp_body.lines().next().unwrap_or("").trim()
+                )),
+            }
+        }
     }
 }
 

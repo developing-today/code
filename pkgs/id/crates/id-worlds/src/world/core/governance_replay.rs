@@ -47,3 +47,113 @@ impl WorldCore {
         }
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    fn fresh_core() -> WorldCore {
+        WorldCore::new("world-gov-replay-prop", WorldLimits::default()).unwrap()
+    }
+
+    proptest! {
+        #[test]
+        fn expulsion_and_admission_replay_round_trip(
+            subject in "[a-z0-9_-]{1,24}",
+            by in proptest::option::of("[0-9a-f]{64}"),
+            at_ms in proptest::option::of(any::<u64>()),
+        ) {
+            let mut core = fresh_core();
+            prop_assert!(!core.is_expelled(&subject));
+
+            // Admitting an account that is not expelled must fail.
+            prop_assert!(core.restore_governance_entry(JournalEntry::Admitted {
+                subject: subject.clone(),
+                by: by.clone(),
+                at_ms,
+            }).is_err(), "expected restore to fail");
+
+            // Expulsion marks the subject expelled.
+            core.restore_governance_entry(JournalEntry::Expelled {
+                subject: subject.clone(),
+                by: by.clone(),
+                at_ms,
+            }).unwrap();
+            prop_assert!(core.is_expelled(&subject));
+
+            // Re-expelling an already-expelled subject must fail.
+            prop_assert!(core.restore_governance_entry(JournalEntry::Expelled {
+                subject: subject.clone(),
+                by: by.clone(),
+                at_ms,
+            }).is_err(), "expected restore to fail");
+
+            // Admission clears the expulsion cleanly.
+            core.restore_governance_entry(JournalEntry::Admitted {
+                subject: subject.clone(),
+                by,
+                at_ms,
+            }).unwrap();
+            prop_assert!(!core.is_expelled(&subject));
+        }
+
+        #[test]
+        fn tag_add_and_remove_replay_invariants(
+            subject in "[a-z0-9_-]{1,24}",
+            tag in "[a-z][a-z0-9_-]{0,15}",
+            by in proptest::option::of("[0-9a-f]{64}"),
+            at_ms in proptest::option::of(any::<u64>()),
+        ) {
+            let mut core = fresh_core();
+            prop_assert!(!core.tags_of(&subject).contains(&tag));
+
+            // Removing an absent tag must fail.
+            prop_assert!(core.restore_governance_entry(JournalEntry::TagRemoved {
+                subject: subject.clone(),
+                tag: tag.clone(),
+                by: by.clone(),
+                at_ms,
+            }).is_err(), "expected restore to fail");
+
+            // Adding a new tag succeeds and is visible in tags_of.
+            core.restore_governance_entry(JournalEntry::TagAdded {
+                subject: subject.clone(),
+                tag: tag.clone(),
+                by: by.clone(),
+                at_ms,
+            }).unwrap();
+            prop_assert!(core.tags_of(&subject).contains(&tag));
+
+            // Re-adding an already-present tag must fail.
+            prop_assert!(core.restore_governance_entry(JournalEntry::TagAdded {
+                subject: subject.clone(),
+                tag: tag.clone(),
+                by: by.clone(),
+                at_ms,
+            }).is_err(), "expected restore to fail");
+
+            // Removing the tag clears it cleanly.
+            core.restore_governance_entry(JournalEntry::TagRemoved {
+                subject: subject.clone(),
+                tag: tag.clone(),
+                by,
+                at_ms,
+            }).unwrap();
+            prop_assert!(!core.tags_of(&subject).contains(&tag));
+        }
+
+        #[test]
+        fn non_governance_entries_are_refused(
+            world_id in "[a-z0-9-]{1,24}",
+            version in any::<u32>(),
+        ) {
+            let mut core = fresh_core();
+            let err = core
+                .restore_governance_entry(JournalEntry::Created { world_id, version })
+                .unwrap_err();
+            prop_assert!(err.to_string().contains("not a membership or governance journal entry"));
+        }
+    }
+}

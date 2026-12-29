@@ -30,3 +30,4 @@ SFS pushes both **human-friendly naming** and **user authentication** out of the
   2. Verify two different users on the same client host can run independent unprivileged agents with distinct certification paths and user-authentication mechanisms without cross-user credential leakage.
   3. Verify presence of a valid signed revocation certificate for `HostID` in the revocation directory causes the client agent to refuse access even when the server still holds the corresponding private key.
   4. Verify read-only replicated servers can serve authenticated content without storing the origin's private key online.
+- **Primary Source**: D. Mazieres, M. Kaminsky, M. F. Kaashoek, and E. Witchel, _Separating Key Management from File System Security_, 17th ACM SOSP (1999), Operating Systems Review 34(5):124-139 -- https://pdos.csail.mit.edu/papers/sfs:sosp99.pdf

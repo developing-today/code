@@ -29,3 +29,13 @@ By default, `pg_verifybackup` intentionally ignores the presence, absence, or mo
 
 - **WAL Verification Version Match**: Data-file manifest checks work across server versions that emit `backup_manifest`, but WAL verification invokes `pg_waldump` and requires the major version of `pg_verifybackup` matching the cluster that generated the backup.
 - **Not a Substitute for Test Restores**: `pg_verifybackup` proves archive completeness and manifest integrity, but does not execute crash recovery or query validation; production backup drills should pair `pg_verifybackup` with periodic isolated cluster startup tests.
+  | Option | Effect |
+  |---|---|
+  | `-F p` / `--format=plain` | Verifies a plain directory layout matching the source cluster's data directory and tablespaces. |
+  | `-F t` / `--format=tar` | Verifies tar-format backups (`base.tar`, `pg_wal.tar`, and `<oid>.tar` tablespaces, including compressed variants). |
+  | `-i path` / `--ignore=path` | Repeatable relative path (file or subtree) excluded from extra/missing, size, and checksum checks. |
+  | `-m path` / `--manifest-path=path` | Reads `backup_manifest` from an alternate path outside the backup root. |
+  | `-w path` / `--wal-path=path` | Parses WAL files from an external directory or tar archive instead of `pg_wal`. |
+  | `-s` / `--skip-checksums` | Checks file presence and byte sizes only, skipping full-file checksum reads for faster triage. |
+  | `-n` / `--no-parse-wal` | Skips WAL parsing via `pg_waldump`. |
+  | `-e` / `--exit-on-error` | Stops immediately on the first detected error instead of reporting all errors. |

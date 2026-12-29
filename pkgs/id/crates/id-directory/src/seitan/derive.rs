@@ -61,15 +61,19 @@ impl InviteId {
         out
     }
 
-    /// Parses the 32-character hex form. Anything else returns `None`.
+    /// Parses the canonical 32-character lowercase hex form ending in the
+    /// Seitan invite-ID tag (`0x27`). Anything else returns `None`.
     #[must_use]
     pub fn from_hex(s: &str) -> Option<Self> {
-        if s.len() != 32 || !s.bytes().all(|c| c.is_ascii_hexdigit()) {
+        if s.len() != 32 || !s.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f')) {
             return None;
         }
         let mut out = [0u8; 16];
         for (i, byte) in out.iter_mut().enumerate() {
             *byte = u8::from_str_radix(&s[2 * i..2 * i + 2], 16).ok()?;
+        }
+        if out[15] != INVITE_ID_TAG {
+            return None;
         }
         Some(Self(out))
     }
@@ -151,4 +155,19 @@ fn hmac_sha512(key: &[u8], message: &[u8]) -> Result<[u8; 64]> {
     let mut out = [0u8; 64];
     out.copy_from_slice(&mac.finalize().into_bytes());
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn from_hex_rejects_uppercase_and_wrong_tag_byte() {
+        let valid = "6303ec43bd61d21edb95a433faf06227";
+        assert!(InviteId::from_hex(valid).is_some());
+        assert!(InviteId::from_hex(&valid.to_ascii_uppercase()).is_none());
+        assert!(InviteId::from_hex("6303Ec43bd61d21edb95a433faf06227").is_none());
+        assert!(InviteId::from_hex("6303ec43bd61d21edb95a433faf06226").is_none());
+        assert!(InviteId::from_hex("00000000000000000000000000000000").is_none());
+    }
 }

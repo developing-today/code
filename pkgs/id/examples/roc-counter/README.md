@@ -4,8 +4,14 @@ A tiny pure Roc world program used by `id`'s multiplayer service. The host
 owns the authoritative state; guests send `inc` (`main.roc` trims incoming event
 text via `RocText.trim`, so `" inc "` also matches), and every participant sees
 the `count=N` boxed `Screen` JSON presentation (20×3 via `view`, or 30×3 via
-`layout` when `width >= 30`) over either Iroh or WebSocket. It also demonstrates
-the `records` export (structured data mirroring).
+`layout` when `width >= 30`) over either Iroh or WebSocket. Across the 8-callback
+`../roc-world/platform.roc` contract (`init`, `update`, `view`, `layout`,
+`records`, `wants`, `snapshot`, `restore`), it also demonstrates structured
+`records` mirroring (`{"count": N}`), returns `"{}"` from `wants` (declaring
+no host capabilities under
+[`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)), and implements a
+total `utf8-text-v1` `I64` decimal round-trip in `snapshot`/`restore` (falling
+back to `0` on parse error).
 
 ## Build
 
@@ -67,7 +73,7 @@ id world invite "$HOST_NODE" --world arena --admin-token "$WORLD_ADMIN" \
   --name Ada --share --addr "$HOST_ADDR" --no-relay
 ```
 
-Copy the complete single line beginning `idworld:invite:v1:` (not its label).
+Copy the complete single line beginning `id://ticket/` (not its label).
 Transfer it privately to the other device. In that device's Bash terminal,
 paste it at the hidden prompt, rather than putting the bearer in shell history:
 
@@ -157,3 +163,13 @@ message-size limits. A trap fails closed: that world program is marked
 unhealthy and must be reinstalled. A non-ephemeral world keeps its installed
 module and journal under `.id-worlds/lobby/`, so state survives restarts by
 deterministic replay.
+
+## Schedule Registry
+
+Nightly clean-distro Linux installation verification packages
+`pkgs/id/examples/roc-counter/counter.wasm` into `install-oracle-bundle` via
+[`.github/workflows/id-install-oracle.yml`](../../../../.github/workflows/id-install-oracle.yml)
+(**Surface 4**, `41 8 * * *` / daily `08:41 UTC` + `workflow_dispatch`,
+`240 min` pack / `30 min` oracle timeout, `#23089`), tracked in
+[`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md).
+Update the registry whenever the workflow cadence or scheduled coverage changes.

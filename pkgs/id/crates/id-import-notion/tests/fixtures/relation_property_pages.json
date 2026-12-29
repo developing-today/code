@@ -14,9 +14,7 @@
       "response": {
         "object": "list",
         "type": "property_item",
-        "results": [
-          { "object": "property_item", "id": "linked", "type": "relation", "relation": { "id": "row-b1" } }
-        ],
+        "results": [{ "object": "property_item", "id": "linked", "type": "relation", "relation": { "id": "row-b1" } }],
         "has_more": true,
         "next_cursor": "relation-next",
         "property_item": { "id": "linked", "type": "relation", "relation": {} }
@@ -27,9 +25,7 @@
       "response": {
         "object": "list",
         "type": "property_item",
-        "results": [
-          { "object": "property_item", "id": "linked", "type": "relation", "relation": { "id": "row-b2" } }
-        ],
+        "results": [{ "object": "property_item", "id": "linked", "type": "relation", "relation": { "id": "row-b2" } }],
         "has_more": false,
         "next_cursor": null,
         "property_item": { "id": "linked", "type": "relation", "relation": {} }

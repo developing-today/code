@@ -111,3 +111,8 @@
     flex-basis: 100%;
   }
 }
+:is(.follow-tools, .saved-list, .object-tools) :is(button, a, input, select, textarea):focus-visible,
+.saved-list article:focus-visible {
+  outline: 2px solid var(--id-warm, #ffd58a);
+  outline-offset: 2px;
+}

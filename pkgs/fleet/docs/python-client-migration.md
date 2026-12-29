@@ -80,3 +80,7 @@ argv/bytes/status (all verbs, stdin and no replay), and dependency-first install
 ordering including concurrent old-client imports. No real daemon or secrets are
 required. Full retirement remains on #16088, pending producer parity and deployed
 verification.
+
+## See also
+
+- [Fleet schedule registry](../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled laptop timers, OpenChamber tasks, and CI workflows that may invoke the laptop client during migration.

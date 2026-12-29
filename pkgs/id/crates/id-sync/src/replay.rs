@@ -24,6 +24,9 @@ const QUERY: u8 = 2;
 const TIMEOUT: Duration = Duration::from_secs(30);
 const HEADER: usize = 256;
 
+/// Default maximum concurrent replay connections served by one [`Replica`].
+pub const DEFAULT_MAX_CONCURRENT_SLOTS: usize = 8;
+
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields, tag = "op", rename_all = "snake_case")]
 enum Query {
@@ -46,13 +49,42 @@ pub struct Replica {
 }
 
 impl Replica {
-    /// Open a dedicated public replay store.
+    /// Open a dedicated public replay store with [`DEFAULT_MAX_CONCURRENT_SLOTS`].
     pub fn open(dir: &Path, pins: &[String], writers: &[EndpointId]) -> Result<Self> {
+        Self::open_with_slots(dir, pins, writers, DEFAULT_MAX_CONCURRENT_SLOTS)
+    }
+
+    /// Open a dedicated public replay store with an explicit concurrency slot cap
+    /// (clamped to at least 1 so the replica can always serve requests).
+    pub fn open_with_slots(
+        dir: &Path,
+        pins: &[String],
+        writers: &[EndpointId],
+        max_concurrent_slots: usize,
+    ) -> Result<Self> {
         Ok(Self {
             graph: Arc::new(ReplayGraph::open(dir, pins)?),
             writers: writers.to_vec(),
-            slots: Arc::new(Semaphore::new(8)),
+            slots: Arc::new(Semaphore::new(max_concurrent_slots.max(1))),
         })
+    }
+
+    /// Number of immediately available concurrency permits on this replica.
+    #[must_use]
+    pub fn available_slots(&self) -> usize {
+        self.slots.available_permits()
+    }
+
+    /// Number of authorized writer endpoints configured on this replica.
+    #[must_use]
+    pub fn writer_count(&self) -> usize {
+        self.writers.len()
+    }
+
+    /// Return `true` when `peer` is authorized to deposit into this replica.
+    #[must_use]
+    pub fn is_writer(&self, peer: &EndpointId) -> bool {
+        self.writers.contains(peer)
     }
 
     fn answer(&self, request: &[u8], can_write: bool) -> Result<Vec<u8>> {
@@ -184,6 +216,20 @@ pub struct Progress {
     pub quarantined: usize,
 }
 
+impl Progress {
+    /// Return `true` when this page reached the end of the remote scan.
+    #[must_use]
+    pub const fn is_complete(&self) -> bool {
+        self.next.is_none()
+    }
+
+    /// Count of newly copied objects that passed local pin verification.
+    #[must_use]
+    pub const fn pinned(&self) -> usize {
+        self.copied.saturating_sub(self.quarantined)
+    }
+}
+
 /// Mirror one bounded page from one explicit peer. Re-run with the returned
 /// cursor for the next page. A failed step may safely be retried.
 pub async fn mirror_page(
@@ -218,9 +264,9 @@ pub async fn mirror_page(
     for id in &ids {
         if !graph.contains(id)? {
             let e = pull(graph, endpoint, peer.clone(), id, include_untrusted).await?;
-            result.copied += 1;
+            result.copied = result.copied.saturating_add(1);
             if e.trust != Trust::Pinned {
-                result.quarantined += 1;
+                result.quarantined = result.quarantined.saturating_add(1);
             }
         }
     }
@@ -416,5 +462,45 @@ mod tests {
                 .await
                 .is_err()
         );
+    }
+
+    #[test]
+    fn replica_slots_and_progress_helpers() {
+        let dir = tempdir().unwrap();
+        let writer = iroh_base::SecretKey::from_bytes(&[3_u8; 32]).public();
+        let other = iroh_base::SecretKey::from_bytes(&[4_u8; 32]).public();
+
+        let clamped = Replica::open_with_slots(dir.path(), &pins(), &[writer], 0).unwrap();
+        assert_eq!(clamped.available_slots(), 1);
+        assert_eq!(clamped.writer_count(), 1);
+        assert!(clamped.is_writer(&writer));
+        assert!(!clamped.is_writer(&other));
+
+        let done = Progress {
+            next: None,
+            copied: 5,
+            quarantined: 2,
+        };
+        assert!(done.is_complete());
+        assert_eq!(done.pinned(), 3);
+
+        let more = Progress {
+            next: Some(ID.to_owned()),
+            copied: 1,
+            quarantined: 2,
+        };
+        assert!(!more.is_complete());
+        assert_eq!(more.pinned(), 0);
+    }
+
+    #[test]
+    fn check_page_rejects_oversized_and_non_advancing_cursors() {
+        let a = "0".repeat(64);
+        let b = format!("{}1", "0".repeat(63));
+        assert!(check_page(&[a.clone(), b.clone()], None).is_ok());
+        assert!(check_page(&[a.clone()], Some(&a)).is_err());
+        assert!(check_page(&[b, a], None).is_err());
+        let oversized = vec!["0".repeat(64); PAGE + 1];
+        assert!(check_page(&oversized, None).is_err());
     }
 }

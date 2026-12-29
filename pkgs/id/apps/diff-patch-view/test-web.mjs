@@ -94,4 +94,23 @@ for (const bad of [["@@ -1,2 +1,2 @@", " a"], ["+loose"], ["@@ -a +1 @@"], ["not
   assert.equal(r.ok, false, bad.join(" | "));
   assert.deepEqual(r.lines, before);
 }
+// Challenge second pass: canonical button commands, one hint per round,
+// stray words refused, and reset keeps the loaded diff.
+app.update(1, "example");
+const toolLines = app.records().lines;
+app.update(1, "[PLAY]");
+assert.equal(app.records().ok, true, app.records().message);
+assert.ok(app.records().lines.some(line => line.startsWith("GOAL round 1/8")), app.records().lines.join(" | "));
+assert.ok(app.records().buttons.includes("[Hint]"), app.records().buttons);
+app.update(1, "HINT");
+assert.equal(app.records().ok, true, app.records().message);
+app.update(1, "hint");
+assert.equal(app.records().ok, false, "second hint in a round is refused");
+app.update(1, "hint extra");
+assert.equal(app.records().ok, false, "stray words are refused");
+app.update(1, "reset");
+assert.equal(app.records().ok, true, app.records().message);
+assert.ok(app.records().lines.some(line => line.startsWith("GOAL round 1/8")), "reset restarts the campaign");
+app.update(1, "quit");
+assert.deepEqual(app.records().lines, toolLines, "reset and quit keep the loaded diff");
 console.log("Verified", tested, "generated diffs, their hunks and restores");

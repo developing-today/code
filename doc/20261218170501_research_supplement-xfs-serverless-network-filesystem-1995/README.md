@@ -32,3 +32,4 @@ xFS combines **Log-Structured File System (LFS)** write batching with **Zebra-st
   2. Verify a cooperative cache read hit serves data directly from a peer client's RAM when the manager's `cache_set` is non-empty, falling back to storage servers only when uncached.
   3. Verify single storage-server failure during a stripe read reconstructs the missing fragment from remaining data + parity fragments in the stripe group.
   4. Verify Manager Map reconfiguration preserves `imap` lookup consistency without losing committed log segments.
+- **Primary Source**: T. E. Anderson, M. D. Dahlin, J. M. Neefe, D. A. Patterson, D. S. Roselli, and R. Y. Wang, _Serverless Network File Systems_, SOSP 1995 / ACM TOCS 1996 -- https://dl.acm.org/doi/10.1145/224056.224066

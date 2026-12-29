@@ -244,16 +244,61 @@ export function parseB02SnapshotWire(body: Uint8Array): B02Snapshot {
  * rereads the projection before hooks and immediately before commit,
  * and refuses when it is missing, malformed, bound to another tenant
  * or past its validity. */
+interface IndexedSnapshot {
+  readonly raw: string;
+  readonly snapshot: StoredSnapshot;
+  readonly bySubject: ReadonlyMap<string, readonly B02BridgeRevocation[]>;
+  readonly byKey: ReadonlyMap<string, readonly B02BridgeRevocation[]>;
+}
+
+function indexSnapshot(raw: string, snapshot: StoredSnapshot): IndexedSnapshot {
+  const bySubject = new Map<string, B02BridgeRevocation[]>();
+  const byKey = new Map<string, B02BridgeRevocation[]>();
+  for (const record of snapshot.records) {
+    const value = record.subject.value;
+    let subjectList = bySubject.get(value);
+    if (subjectList === undefined) {
+      subjectList = [];
+      bySubject.set(value, subjectList);
+    }
+    subjectList.push(record);
+    if (record.subject.kind === "key") {
+      let keyList = byKey.get(value);
+      if (keyList === undefined) {
+        keyList = [];
+        byKey.set(value, keyList);
+      }
+      keyList.push(record);
+    }
+  }
+  return { raw, snapshot, bySubject, byKey };
+}
+
 export class BridgeRevocationRegistry {
+  private cached: IndexedSnapshot | null = null;
+
   constructor(private readonly journal: Pick<BridgeStore, "metaGet" | "metaSet">) {}
 
-  /** The installed snapshot, or a 503 refusal when none is readable. */
-  snapshot(): StoredSnapshot {
+  private loadIndexed(): IndexedSnapshot {
     const raw = this.journal.metaGet(B02_REVOCATIONS_KEY);
+    if (raw === null) {
+      this.cached = null;
+      throw new FailClosed(
+        503,
+        "bridge_revocation_state_unavailable",
+        "stored B02 revocation state is unreadable: no synchronized snapshot has been installed",
+      );
+    }
+    if (this.cached !== null && this.cached.raw === raw) {
+      return this.cached;
+    }
     try {
-      if (raw === null) throw new Error("no synchronized snapshot has been installed");
-      return decodeStored(raw);
+      const snapshot = decodeStored(raw);
+      const indexed = indexSnapshot(raw, snapshot);
+      this.cached = indexed;
+      return indexed;
     } catch (error) {
+      this.cached = null;
       throw new FailClosed(
         503,
         "bridge_revocation_state_unavailable",
@@ -262,8 +307,14 @@ export class BridgeRevocationRegistry {
     }
   }
 
+  /** The installed snapshot, or a 503 refusal when none is readable. */
+  snapshot(): StoredSnapshot {
+    const loaded = this.loadIndexed().snapshot;
+    return { ...loaded, records: loaded.records.slice() };
+  }
+
   records(): B02BridgeRevocation[] {
-    return this.snapshot().records;
+    return this.loadIndexed().snapshot.records.slice();
   }
 
   /** Atomically installs a complete authoritative B02 snapshot for
@@ -327,7 +378,9 @@ export class BridgeRevocationRegistry {
         }
       }
     }
-    this.journal.metaSet(B02_REVOCATIONS_KEY, encodeStored(next));
+    const encoded = encodeStored(next);
+    this.journal.metaSet(B02_REVOCATIONS_KEY, encoded);
+    this.cached = indexSnapshot(encoded, next);
     return { installed: true, sequence: next.sequence };
   }
 
@@ -352,7 +405,10 @@ export class BridgeRevocationRegistry {
       return;
     }
     const records = canonicalRecords([...current.records, canonical]);
-    this.journal.metaSet(B02_REVOCATIONS_KEY, encodeStored({ ...current, sequence: current.sequence + 1, records }));
+    const next: StoredSnapshot = { ...current, sequence: current.sequence + 1, records };
+    const encoded = encodeStored(next);
+    this.journal.metaSet(B02_REVOCATIONS_KEY, encoded);
+    this.cached = indexSnapshot(encoded, next);
   }
 
   /** Refuses a revoked peer or event author at `atMs`, and refuses
@@ -366,7 +422,8 @@ export class BridgeRevocationRegistry {
         "admission clock must be a non-negative safe integer",
       );
     }
-    const snapshot = this.snapshot();
+    const indexed = this.loadIndexed();
+    const { snapshot, bySubject, byKey } = indexed;
     if (snapshot.bindingId !== bindingId) {
       throw new FailClosed(
         503,
@@ -381,33 +438,100 @@ export class BridgeRevocationRegistry {
         "the installed B02 revocation snapshot has expired; the publisher must send a fresh one",
       );
     }
-    const records = snapshot.records;
     const active = (record: B02BridgeRevocation): boolean =>
       atMs >= record.effectiveFromMs && (record.effectiveUntilMs === null || atMs < record.effectiveUntilMs);
-    if (
-      records.some(
-        (record) =>
-          (record.subject.kind === "peer" || record.subject.kind === "key") &&
-          record.subject.value === peerId &&
-          active(record),
-      )
-    ) {
+    const peerMatches = bySubject.get(peerId);
+    if (peerMatches !== undefined && peerMatches.some(active)) {
       throw new FailClosed(
         403,
         "bridge_peer_revoked",
         "the Bridge peer is disabled or its key is revoked at admission time",
       );
     }
-    const authorKeySet = new Set(authorKeys);
-    if (
-      authorKeySet.size > 0 &&
-      records.some(
-        (record) => record.subject.kind === "key" && authorKeySet.has(record.subject.value) && active(record),
-      )
-    ) {
-      throw new FailClosed(403, "bridge_author_revoked", "an event-author key is revoked at admission time");
+    for (const authorKey of authorKeys) {
+      const keyMatches = byKey.get(authorKey);
+      if (keyMatches !== undefined && keyMatches.some(active)) {
+        throw new FailClosed(403, "bridge_author_revoked", "an event-author key is revoked at admission time");
+      }
     }
   }
+
+  /**
+   * Return cached freshness and cardinality telemetry for the installed B02
+   * revocation snapshot at `atMs` without allocating record clones.
+   */
+  status(atMs: number): BridgeRevocationSnapshotStatus {
+    if (!Number.isSafeInteger(atMs) || atMs < 0) {
+      throw new FailClosed(
+        400,
+        "bridge_revocation_clock_invalid",
+        "revocation clock must be a nonnegative safe integer",
+      );
+    }
+    const { snapshot, byKey } = this.loadIndexed();
+    const active = (record: B02BridgeRevocation): boolean =>
+      atMs >= record.effectiveFromMs && (record.effectiveUntilMs === null || atMs < record.effectiveUntilMs);
+    let activeRecords = 0;
+    const activePeerSubjects = new Set<string>();
+    for (const record of snapshot.records) {
+      if (active(record)) {
+        activeRecords += 1;
+        if (record.subject.kind === "peer") activePeerSubjects.add(record.subject.value);
+      }
+    }
+    const activeRevokedPeers = activePeerSubjects.size;
+    let activeRevokedKeys = 0;
+    for (const matches of byKey.values()) {
+      if (matches.some(active)) activeRevokedKeys += 1;
+    }
+    const expired = atMs >= snapshot.expiresAtMs;
+    return {
+      bindingId: snapshot.bindingId,
+      sequence: snapshot.sequence,
+      issuedAtMs: snapshot.issuedAtMs,
+      expiresAtMs: snapshot.expiresAtMs,
+      remainingValidityMs: expired ? 0 : snapshot.expiresAtMs - atMs,
+      expired,
+      totalRecords: snapshot.records.length,
+      activeRecords,
+      activeRevokedPeers,
+      activeRevokedKeys,
+    };
+  }
+
+  /**
+   * Return the subset of installed revocation records active at `atMs`
+   * (`effectiveFromMs <= atMs < effectiveUntilMs` or unbounded).
+   */
+  activeRecordsAt(atMs: number): B02BridgeRevocation[] {
+    if (!Number.isSafeInteger(atMs) || atMs < 0) {
+      throw new FailClosed(
+        400,
+        "bridge_revocation_clock_invalid",
+        "revocation clock must be a nonnegative safe integer",
+      );
+    }
+    const { snapshot } = this.loadIndexed();
+    return snapshot.records
+      .filter(
+        (record) =>
+          atMs >= record.effectiveFromMs && (record.effectiveUntilMs === null || atMs < record.effectiveUntilMs),
+      )
+      .map((record) => ({ ...record }));
+  }
+}
+
+export interface BridgeRevocationSnapshotStatus {
+  readonly bindingId: string;
+  readonly sequence: number;
+  readonly issuedAtMs: number;
+  readonly expiresAtMs: number;
+  readonly remainingValidityMs: number;
+  readonly expired: boolean;
+  readonly totalRecords: number;
+  readonly activeRecords: number;
+  readonly activeRevokedPeers: number;
+  readonly activeRevokedKeys: number;
 }
 
 export interface BridgePrepareInput {

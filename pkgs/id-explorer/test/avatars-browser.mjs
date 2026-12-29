@@ -20,7 +20,7 @@ try{
   const a=await mobile();
   await a.goto(origin+"/try/store/?account=1");
   await a.locator("#device-id:enabled").tap();
-  const id=await a.locator("#active-profile .id-person").getAttribute("title");
+  const id=await a.evaluate(async()=> (await (await fetch("/try/player/profile")).json()).id);
   await a.goto(origin+"/try/community/");
   const page=a.locator("#profile");
   await page.locator(".id-presets summary").tap();

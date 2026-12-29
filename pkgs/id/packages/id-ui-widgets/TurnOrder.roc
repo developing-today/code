@@ -10,6 +10,14 @@ TurnOrder := {}.{
     max_entries : U64
     max_entries = 64
 
+    ## Maximum UTF-8 byte length for a participant ID.
+    max_id_bytes : U64
+    max_id_bytes = 48
+
+    ## Maximum UTF-8 byte length for a participant display label.
+    max_label_bytes : U64
+    max_label_bytes = 160
+
     ## Preserve the caller's order, including waiting and out entries.
     ## Nothing is active when active_id is empty. A stale or inactive ID
     ## is rejected rather than moved to the first eligible participant.
@@ -33,6 +41,10 @@ TurnOrder := {}.{
     ## Whether any participant row is currently active.
     has_active : Panel -> Bool
     has_active = |panel| List.any(panel.rows, |row| row.active)
+
+    ## Whether the panel is idle (no participant row is currently active).
+    is_idle : Panel -> Bool
+    is_idle = |panel| !has_active(panel)
 
     ## Return the active participant entry, or NoActive when no row is active.
     active_entry : Panel -> Try(Entry, [NoActive])

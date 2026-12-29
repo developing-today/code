@@ -1,5 +1,7 @@
 //! Exercise the same offline preflight command a terminal user runs.
 
+#![expect(clippy::unwrap_used, clippy::expect_used)]
+
 use std::fs;
 use std::process::Command;
 
@@ -9,6 +11,13 @@ use id_caps::cap_expr::{CAP_EXPR_SCHEMA_VERSION, CapExpr, CapOfferSet, CapRequir
 use id_caps::session_synth::{MAX_PREFLIGHT_MANIFEST_BYTES, WorldPreflightManifest};
 #[cfg(feature = "world-state")]
 use id_caps::world_caps::{PROVIDER_REGISTRY, PurityLevel};
+
+fn id_command() -> Command {
+    let executable = std::env::var_os("CARGO_BIN_EXE_id")
+        .or_else(|| option_env!("CARGO_BIN_EXE_id").map(Into::into))
+        .expect("Cargo or the test runner must provide CARGO_BIN_EXE_id");
+    Command::new(executable)
+}
 
 #[cfg(feature = "world-state")]
 #[test]
@@ -36,7 +45,7 @@ fn world_preflight_reads_a_manifest_without_joining_or_writing() {
     fs::write(&path, &original).unwrap();
 
     let invoke = |json| {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_id"));
+        let mut command = id_command();
         command
             .args(["world", "preflight", "--manifest"])
             .arg(&path);
@@ -91,7 +100,7 @@ fn world_preflight_rejects_oversize_before_utf8_validation() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("manifest.json");
     let invoke = || {
-        Command::new(env!("CARGO_BIN_EXE_id"))
+        id_command()
             .args(["world", "preflight", "--manifest"])
             .arg(&path)
             .current_dir(dir.path())
@@ -151,7 +160,7 @@ fn world_preflight_expected_digest_refuses_other_valid_manifests() {
     assert_ne!(first.manifest_digest, second.manifest_digest);
     fs::write(&path, second.to_canonical_json().unwrap()).unwrap();
     let invoke = |json: bool, expected: &str| {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_id"));
+        let mut command = id_command();
         command
             .args(["world", "preflight", "--manifest"])
             .arg(&path);
@@ -206,7 +215,7 @@ fn world_preflight_minimal_build_refuses_without_a_report_or_file_change() {
     let original = b"untouched fixture";
     fs::write(&path, original).unwrap();
 
-    let output = Command::new(env!("CARGO_BIN_EXE_id"))
+    let output = id_command()
         .args(["world", "preflight", "--manifest"])
         .arg(&path)
         .arg("--json")

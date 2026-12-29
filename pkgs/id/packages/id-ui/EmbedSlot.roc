@@ -54,6 +54,18 @@ EmbedSlot := {}.{
         fallback: spec.fallback,
     }
 
+    ## True when the slot names its app and slot, and a Wasm slot also names
+    ## the module it loads.
+    is_valid : Spec -> Bool
+    is_valid = |spec| {
+        has_ids = spec.app_id != "" and spec.slot != ""
+        has_src = match spec.kind {
+            App => Bool.True
+            Wasm => spec.src != ""
+        }
+        has_ids and has_src
+    }
+
     ## True when the embed slot hosts a native/Roc app.
     is_app : Spec -> Bool
     is_app = |spec| spec.kind.to_str() == "app"

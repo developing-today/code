@@ -74,16 +74,19 @@ describe("error-boundary responses (#1211)", () => {
     expect(await bare.text()).toBe("<h1>X</h1>");
   });
 
-  test("error boundary: page routes get a styled 500, APIs get JSON 500 with the message", async () => {
+  test("error boundary: page routes get a styled 500, APIs get a generic JSON 500", async () => {
     const page = errorBoundaryResponse("/board", new Error("boom"), prov);
     expect(page.status).toBe(500);
     expect(page.headers.get("content-type")).toContain("text/html");
     const pageHtml = await page.text();
     expect(pageHtml).toContain("Something went wrong");
     expect(pageHtml).toContain('<link rel="stylesheet" href="/assets/app.css">');
-    const api = errorBoundaryResponse("/api/board.json", new Error("boom"));
+    const secretLikeMessage = "token=super-secret-value";
+    const api = errorBoundaryResponse("/api/board.json", new Error(secretLikeMessage));
     expect(api.status).toBe(500);
-    expect(((await api.json()) as { error: string }).error).toContain("boom");
+    const apiBody = await api.text();
+    expect(apiBody).not.toContain(secretLikeMessage);
+    expect(JSON.parse(apiBody)).toEqual({ error: "internal server error" });
   });
 });
 

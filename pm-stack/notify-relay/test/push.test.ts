@@ -12,6 +12,8 @@ import {
   b64uDecode,
   b64uEncode,
   encryptPayload,
+  MAX_PLAINTEXT,
+  RECORD_SIZE,
   sendPush,
   vapidAuthorization,
   VAPID_PUBLIC_KEY,
@@ -88,6 +90,16 @@ describe("RFC 8291 payload encryption", () => {
     const plain = await decrypt(receiver, body);
     expect(plain[plain.length - 1]).toBe(2);
     expect(new TextDecoder().decode(plain.subarray(0, plain.length - 1))).toBe(new TextDecoder().decode(message));
+  });
+
+  test("plaintext is bounded to the advertised record size", async () => {
+    const receiver = await makeReceiver();
+    expect(MAX_PLAINTEXT).toBe(4079);
+    const atBound = await encryptPayload(receiver.target, new Uint8Array(MAX_PLAINTEXT).fill(0x61));
+    // Header (16 salt + 4 rs + 1 idlen + 65 key) + one full record.
+    expect(atBound.length).toBe(86 + RECORD_SIZE);
+    expect(new DataView(atBound.buffer, atBound.byteOffset).getUint32(16)).toBe(RECORD_SIZE);
+    await expect(encryptPayload(receiver.target, new Uint8Array(MAX_PLAINTEXT + 1))).rejects.toThrow(RangeError);
   });
 
   test("a different auth secret cannot read it", async () => {

@@ -39,3 +39,8 @@ This supplement synthesizes IPv6 Neighbor Discovery (`NDP`), Neighbor Unreachabi
 
 - [RFC 4861: Neighbor Discovery for IP version 6 (IPv6) -- RFC Editor](https://www.rfc-editor.org/rfc/rfc4861.html)
 - [RFC 6957: Duplicate Address Detection Proxy -- RFC Editor](https://www.rfc-editor.org/info/rfc6957/)
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Off-link spoofed Router Advertisements or Redirects | Failing to enforce the RFC 4861 `Hop Limit == 255` validation check in custom IPv6/ICMPv6 packet parsers | Reject any ND ICMPv6 packet whose IPv6 Hop Limit is not strictly `255` before updating neighbor or router caches |
+  | Blackholed traffic during asymmetric link or router failure | Treating stale neighbor cache entries as indefinitely reachable without running NUD probes | Implement full NUD state transitions (`REACHABLE` -> `STALE` -> `DELAY` -> `PROBE`) and switch default routers on probe exhaustion |
+  | On-link rogue RA / neighbor spoofing on shared L2 segments | Hop Limit 255 blocks off-link attackers only, not malicious hosts sharing the same L2 broadcast domain | Deploy L2 RA Guard, DHCPv6 Guard, and ND inspection on access switches |

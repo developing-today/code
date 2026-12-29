@@ -39,3 +39,8 @@ This supplement synthesizes PostgreSQL's per-relation Free Space Map (`_fsm`) fo
 
 - [Free Space Map -- PostgreSQL Documentation](https://www.postgresql.org/docs/current/storage-fsm.html)
 - [`pg_freespacemap` -- PostgreSQL Documentation](https://www.postgresql.org/docs/current/pgfreespacemap.html)
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Table bloat despite deleted rows | `VACUUM` lags behind deletes/updates, leaving stale FSM entries so new inserts extend the relation instead of reusing pages | Tune autovacuum thresholds and monitor reclaimable page space with `pg_freespacemap` |
+  | Misinterpreting index `pg_freespace()` output as intra-page fill | Index FSM tracks only completely empty recyclable pages, not partial page slack | Use `pgstattuple` (`pgstatindex`) for B-tree page density analysis; treat index FSM strictly as empty-page availability |
+  | Treating `pg_freespace()` bytes as exact free-space accounting | FSM stores 1-byte quantized estimates (32-byte steps on 8 KB pages) and is lazily updated | Use `pg_freespace()` for fast bloat/reuse diagnostics, not exact byte-level sizing |

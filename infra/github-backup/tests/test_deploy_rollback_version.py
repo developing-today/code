@@ -1,30 +1,32 @@
 #!/usr/bin/env python3
 """test_deploy_rollback_version.py — regression tests for #3475.
 
-deploy.mjs's normal flow deployed the uploaded version, then set the
-Worker secrets — and `wrangler secret put` creates and deploys a NEW
-version carrying the bindings, so the version the script advertised
-("live: ... at version <uploaded id>") was the PRE-secrets version:
-rolling back to it would restore a Worker without the runtime
-configuration its authenticated endpoints need. The --deploy-version
-(rollback) path never provisioned secrets at all.
+The original hazard: deploy.mjs's normal flow deployed the uploaded
+version, then set the Worker secrets — and `wrangler secret put`
+created and deployed a NEW version carrying the bindings, so the
+version the script advertised was the PRE-secrets version: rolling
+back to it would restore a Worker without the runtime configuration
+its authenticated endpoints need. The --deploy-version (rollback)
+path never provisioned secrets at all.
 
-The fix: after provisioning, re-read the live deployment and advertise
-the final configured version. On the --deploy-version path the
-configuration cannot be added after the fact (ordinary `secret put`
-hard-errors when the latest version is not deployed — the rollback
-state by definition — and `versions secret put` patches the latest
-version, not the selected one), so the path verifies BEFORE deploying:
-a target missing the required secret bindings is refused with the
-roll-forward remedy named; a configured target deploys as-is.
+Converted to cf under the wrangler ban (#35124), the normal flow
+uploads the version WITH its secrets (--secrets-file on
+`cf workers versions create`, resolved from Bitwarden by name), so
+the uploaded version is born configured and is itself the sound
+rollback target — advertised only after a deployments re-read
+confirms it at 100% (#6507: if the re-read cannot confirm it, the
+run fails non-zero with the rollback target reported UNKNOWN). The
+rollback path verifies BEFORE deploying (a version's bindings cannot
+be added after the fact): a target missing the required secret
+bindings is refused with the roll-forward remedy named; a configured
+target deploys as-is via `cf workers deployments create`.
 
-Drives the real deploy.mjs (node) with stubbed bws/wrangler/git
-executables on PATH. The wrangler stub is stateful: `versions deploy`
-records the live version, each `secret put` replaces it with
-"configured-final" (modelling the new version secret put creates),
-and `deployments list --json` reports the recorded live version.
-Mock secret values are stubs; a check asserts they never reach stdout
-or stderr.
+Drives the real deploy.mjs (node) with stubbed bws/cf/git
+executables on PATH. The cf stub is stateful: `deployments create`
+records the live version, and `deployments list` reports it — or,
+under STUB_AFTER_DEPLOY, an empty / failing / split / garbage answer
+for the #6507 cases. Mock secret values are stubs; a check asserts
+they never reach stdout or stderr.
 
 Run: python3 infra/github-backup/tests/test_deploy_rollback_version.py
 """
@@ -66,45 +68,38 @@ echo '[{"key":"cloudflare.api-token-day-to-day","value":"stub-token"},\
 exit 0
 """
 
-WRANGLER_STUB = """#!/bin/sh
-echo "wrangler $@" >> "$STUB_LOG"
-case "$1 $2" in
-  "versions list")
-    echo '[{"id":"uploaded-v1","annotations":{"workers/tag":"git-0123456789ab"},"metadata":{"created_on":"2026-01-01T00:00:00Z"}}]';;
-  "versions deploy")
-    echo "$3" | cut -d@ -f1 > "$STUB_STATE/live";;
-  "versions upload")
-    echo uploaded;;
-  "deployments list")
+CF_STUB = """#!/bin/sh
+echo "cf $@" >> "$STUB_LOG"
+case "$1 $2 $3" in
+  "workers versions list")
+    echo '[{"id":"uploaded-v1","annotations":{"workers/tag":"git-0123456789ab"},"created_on":"2026-01-01T00:00:00Z"}]';;
+  "workers deployments create")
+    echo "$@" | grep -o '"version_id":"[^"]*"' | head -1 | cut -d'"' -f4 > "$STUB_STATE/live"
+    echo created;;
+  "workers versions create")
+    echo created;;
+  "workers deployments list")
     live=$(cat "$STUB_STATE/live" 2>/dev/null)
-    case " $* " in *" --json "*) json=1;; *) json=;; esac
-    if [ "$live" = "READFAIL" ] && [ -n "$json" ]; then
-      echo "stub: deployments list --json failed" >&2
+    mode="${STUB_AFTER_DEPLOY-unset}"
+    if [ "$mode" = "READFAIL" ]; then
+      echo "stub: deployments list failed" >&2
       exit 1
-    elif [ "$live" = "READFAIL" ]; then
-      echo "(human-readable deployments)"
-    elif [ "$live" = "SPLIT" ] && [ -z "$json" ]; then
-      echo "(human-readable deployments)"
-    elif [ "$live" = "SPLIT" ]; then
-      echo '[{"created_on":"2026-01-02T00:00:00Z","versions":[{"version_id":"a","percentage":50},{"version_id":"b","percentage":50}]}]'
-    elif [ "$live" = "GARBAGE" ] && [ -z "$json" ]; then
-      echo "(human-readable deployments)"
-    elif [ "$live" = "GARBAGE" ]; then
+    elif [ "$mode" = "SPLIT" ]; then
+      echo '{"deployments":[{"created_on":"2026-01-02T00:00:00Z","versions":[{"version_id":"a","percentage":50},{"version_id":"b","percentage":50}]}]}'
+    elif [ "$mode" = "GARBAGE" ]; then
       echo 'not json'
+    elif [ "$mode" = "" ]; then
+      echo '{"deployments":[]}'
     elif [ -n "$live" ]; then
-      echo "[{\\"created_on\\":\\"2026-01-02T00:00:00Z\\",\\"versions\\":[{\\"version_id\\":\\"$live\\",\\"percentage\\":100}]}]"
+      echo "{\\"deployments\\":[{\\"created_on\\":\\"2026-01-02T00:00:00Z\\",\\"versions\\":[{\\"version_id\\":\\"$live\\",\\"percentage\\":100}]}]}"
     else
-      echo '[]'
+      echo '{"deployments":[]}'
     fi;;
-  "secret put")
-    cat > /dev/null
-    # STUB_AFTER_SECRET models what the post-provisioning re-read sees.
-    echo "${STUB_AFTER_SECRET-configured-final}" > "$STUB_STATE/live";;
-  "versions view")
-    if [ "$3" = "old-v9" ]; then
-      echo '{"resources":{"bindings":[{"name":"DRAIN_BEARER","type":"secret_text"},{"name":"GITHUB_WEBHOOK_SECRET","type":"secret_text"}]}}'
+  "workers versions get")
+    if [ "$4" = "old-v9" ] || [ "$4" = "uploaded-v1" ]; then
+      echo '{"bindings":[{"name":"DRAIN_BEARER","type":"secret_text"},{"name":"GITHUB_WEBHOOK_SECRET","type":"secret_text"}]}'
     else
-      echo '{"resources":{"bindings":[]}}'
+      echo '{"bindings":[]}'
     fi;;
 esac
 exit 0
@@ -125,7 +120,7 @@ def run_deploy(args, extra_env=None):
     os.makedirs(state)
     for name, body in (
         ("bws", BWS_STUB),
-        ("wrangler", WRANGLER_STUB),
+        ("cf", CF_STUB),
         ("git", GIT_STUB),
     ):
         path = os.path.join(stub_bin, name)
@@ -151,26 +146,25 @@ def run_deploy(args, extra_env=None):
     return proc, calls
 
 
-# 1. normal deploy advertises the final configured version
+# 1. normal deploy: the upload carries the secrets, so the uploaded
+# version itself is the configured live version once confirmed.
 proc, calls = run_deploy([])
 check("normal: exit 0", proc.returncode == 0)
 check(
-    "normal: versions deploy of the upload happened",
-    "wrangler versions deploy uploaded-v1@100%" in calls,
+    "normal: version uploaded with its secrets file",
+    "cf workers versions create" in calls and "--secrets-file" in calls,
 )
 check(
-    "normal: both Worker secrets provisioned",
-    "wrangler secret put DRAIN_BEARER" in calls
-    and "wrangler secret put GITHUB_WEBHOOK_SECRET" in calls,
+    "normal: deployments create of the upload happened",
+    "cf workers deployments create" in calls and '"version_id":"uploaded-v1"' in calls,
 )
 check(
-    "normal: advertised live version is the configured version",
-    "at version configured-final" in proc.stdout,
+    "normal: advertised live version is the uploaded (configured) version",
+    "at version uploaded-v1" in proc.stdout,
 )
-live_lines = [ln for ln in proc.stdout.splitlines() if ln.startswith("live:")]
 check(
-    "normal: pre-secrets upload is NOT advertised as live",
-    live_lines and all("uploaded-v1" not in ln for ln in live_lines),
+    "normal: no secret-put successor step exists anymore",
+    "secret put" not in calls and "secrets update" not in calls,
 )
 check(
     "normal: no mock secret value in output",
@@ -183,17 +177,17 @@ proc, calls = run_deploy(["--deploy-version", "old-v9"])
 check("rollback: exit 0", proc.returncode == 0)
 check(
     "rollback: bindings verified before deploying",
-    "wrangler versions view old-v9" in calls
-    and calls.find("wrangler versions view old-v9")
-    < calls.find("wrangler versions deploy"),
+    "cf workers versions get old-v9" in calls
+    and calls.find("cf workers versions get old-v9")
+    < calls.find("cf workers deployments create"),
 )
 check(
-    "rollback: versions deploy at 100%", "wrangler versions deploy old-v9@100%" in calls
+    "rollback: deployments create at 100%",
+    "cf workers deployments create" in calls and '"version_id":"old-v9"' in calls,
 )
 check(
-    "rollback: no secret put (a configured version needs none, and "
-    "secret put would hard-error in the rollback state)",
-    "wrangler secret put" not in calls,
+    "rollback: no secrets-file upload (a configured version needs none)",
+    "versions create" not in calls,
 )
 check(
     "rollback: advertised live version is the target, verified",
@@ -212,19 +206,19 @@ check(
     "unconfigured: error names the missing bindings and the refusal",
     "DRAIN_BEARER" in proc.stderr and "refusing to roll back" in proc.stderr,
 )
-check("unconfigured: no versions deploy happened", "versions deploy" not in calls)
-check("unconfigured: no secret put attempted", "wrangler secret put" not in calls)
+check("unconfigured: no deployments create happened", "deployments create" not in calls)
+check("unconfigured: no versions create attempted", "versions create" not in calls)
 
-# 4. #6507: when the post-provisioning re-read cannot name a live
-# version, the pre-secrets upload must NOT be advertised as live or as
-# the rollback target; the run fails non-zero naming the problem.
+# 4. #6507: when the post-deploy re-read cannot confirm the uploaded
+# version as live, it must NOT be advertised as live or as the
+# rollback target; the run fails non-zero naming the problem.
 for label, mode in (
     ("empty deployments list", ""),
     ("deployments list read failure", "READFAIL"),
     ("no version at 100% (split rollout)", "SPLIT"),
     ("unparseable deployments output", "GARBAGE"),
 ):
-    proc, calls = run_deploy([], {"STUB_AFTER_SECRET": mode})
+    proc, calls = run_deploy([], {"STUB_AFTER_DEPLOY": mode})
     out = proc.stdout + proc.stderr
     check("indeterminate (%s): non-zero exit" % label, proc.returncode != 0)
     check(

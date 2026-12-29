@@ -23,6 +23,21 @@ silently repaired:
 - `ReversedWindow`: `from > through`
 - `InvalidEnding`: `Ending.Count(0)` or `Ending.Until(last)` with `last < start`
 
+Single-date and window query helpers share the same rule validation and
+`Daily.Failure` errors as `Daily.preview`:
+
+- `Daily.occurs_on(rule, date)` (`Rule, Recurrence.Date -> Try(Bool, Failure)`):
+  returns `Ok(Bool.True)` when `date` is a non-excluded occurrence of `rule`,
+  honoring `COUNT`, `UNTIL`, and `excluded`.
+- `Daily.first_in_window(rule, from, through)`
+  (`Rule, Recurrence.Date, Recurrence.Date -> Try(FirstMatch, Failure)`):
+  returns `Ok(FirstMatch.Found(date))` for the first non-excluded occurrence in
+  the inclusive `[from, through]` window, or `Ok(FirstMatch.NoneInWindow)` when
+  none matches (`FirstMatch := [Found(Recurrence.Date), NoneInWindow]`).
+- `Daily.count_in_window(rule, from, through, limit)`
+  (`Rule, Recurrence.Date, Recurrence.Date, U64 -> Try(U64, Failure)`):
+  counts non-excluded occurrences in `[from, through]` up to `limit` (`1..=366`).
+
 This is civil daily recurrence only. It does not implement timezones,
 alarms, parsing, or yearly rules. The existing weekly/monthly
 `Recurrence.preview` API keeps its separate exclusive-start semantics.
