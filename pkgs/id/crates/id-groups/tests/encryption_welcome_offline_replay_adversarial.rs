@@ -195,7 +195,10 @@ fn altered_chunk_bytes_rejected_before_buffering_and_does_not_corrupt_state() {
     for chunk in &chunks {
         out = reassembly.push(chunk).unwrap();
     }
-    assert_eq!(out, Some(env1));
+    // Envelope has no PartialEq on current main (see the sibling test
+    // above): compare canonical CBOR encodings.
+    let out = out.expect("reassembly completes on the final chunk");
+    assert_eq!(encode_cbor(&out).unwrap(), encode_cbor(&env1).unwrap());
 }
 
 #[test]

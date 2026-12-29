@@ -20,7 +20,7 @@ impl WorldAccess for StaticAccess {
     // Runtime adjudication (lane C r2): the trait gained
     // worlds_referencing on main; this fixture's world references no
     // blobs, and the pull-policy scenarios below do not exercise it.
-    fn worlds_referencing(&self, _hash: &iroh_blobs::hash::Hash) -> Vec<String> {
+    fn worlds_referencing(&self, _hash: &iroh_blobs::Hash) -> Vec<String> {
         Vec::new()
     }
 }
