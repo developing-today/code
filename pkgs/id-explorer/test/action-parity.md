@@ -15,8 +15,8 @@ throwaway page. It asserts both detections and runs checkDockyard on a
 fresh page. The default command emits informational JSON lines. Each page
 starts with local storage isolated, service workers blocked and requests
 fulfilled from staged assets only. Narrow screens use taps, desktop uses
-Enter. Step drives a normal race to completion. The typed next probe checks
-whether an advertised terminal command actually advances a level.
+Enter. Step drives a normal race to completion. One Next activation must start
+the second course in two-player mode and hide Next again.
 
 Read findings as candidates. A mismatch names the guest fields that failed
 to reach the expected value after one activation. Check observed values,
