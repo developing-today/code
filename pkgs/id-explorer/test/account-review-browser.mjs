@@ -19,6 +19,7 @@ import { fixture, note, object, proof, submit } from "./takedown-fixture.mjs";
 const app = `
   import { mountTakedownForm } from "./src/takedown-form.mjs";
   import { mountAccountReview } from "./src/account-review.mjs";
+  import { takedownTransport } from "./src/account-takedown-transport.mjs";
   const config = await window.hostConfig();
   const root = document.querySelector("main");
   const life = new AbortController();
@@ -41,6 +42,7 @@ const app = `
     open: item => window.openRecord(item),
     readCircle: route => window.readCircle(route),
   };
+  if (config.accountTransport) Object.assign(host, takedownTransport(host.principal));
   const { pathname, hostname } = location;
   if (pathname === "/account")
     await mountAccountReview(root, { app: hostname === "pm.test" ? "pm" : "id", host, signal: life.signal });
@@ -89,6 +91,7 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     page.on("pageerror", error => errors.push(error.message));
     const principal = { actor: user.actor, era: user.era, namespace: user.id };
     await page.exposeFunction("hostConfig", () => ({ principal, circles: !!activity,
+      accountTransport: !!kit?.accountRequest,
       reportTargets: kit?.reportTargets, deliveryPeers: kit?.deliveryPeers, stageMetrics: kit?.stageMetrics,
       topics: activity?.topics ?? (user === a ? topics : []),
       administration: user === (kit?.operator ?? operator) }));
@@ -108,6 +111,7 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
       return { scope: "name", id: proof(8), namespace: user.id };
     });
     await page.exposeFunction("catalog", async (op, data) => {
+      assert.ok(!kit?.accountRequest, "Private clients must use the shared account handler");
       assert.ok(reviewOps.has(op));
       await beforeRead(op);
       return (kit?.send ?? activity?.send ?? send)(user, op, data);
@@ -123,15 +127,28 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
       [site + "/review.css", ["text/css", css]],
       [site + "/view.mjs", ["text/javascript", outputFiles[0].text]],
     ]);
-    await page.route("**/*", route => {
-      const response = responses.get(route.request().url());
+    await page.route("**/*", async route => {
+      const req = route.request();
+      if (kit?.accountRequest && req.method() === "POST" && req.url() === site + "/private/takedowns") {
+        const headers = await req.allHeaders();
+        const result = await kit.accountRequest(user, req.url(), {
+          method: req.method(), body: req.postData(), headers: {
+            origin: headers.origin, "content-type": headers["content-type"],
+          },
+        });
+        return route.fulfill({ status: result.status, body: await result.text(), headers: {
+          "content-type": result.headers.get("content-type"), "cache-control": result.headers.get("cache-control"),
+        } });
+      }
+      const response = responses.get(req.url());
       if (!response || route.request().method() !== "GET") {
         errors.push("Unexpected network request");
         return route.abort();
       }
       const [contentType, body] = response;
       return route.fulfill({ contentType, body, headers: {
-        "content-security-policy": "default-src 'self'; connect-src 'none'; form-action 'none'; frame-ancestors 'none'",
+        "content-security-policy": "default-src 'self'; connect-src " +
+          (kit?.accountRequest ? "'self'" : "'none'") + "; form-action 'none'; frame-ancestors 'none'",
         "cache-control": "no-store", "referrer-policy": "no-referrer",
       } });
     });
@@ -1475,19 +1492,33 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     assert.equal(await button(subject, "Report an account").count(), 0);
     await Promise.all([pm.close(), id.close(), reporter.close(), subject.close()]);
   });
-  await t.test("PM signs a case disposition and mobile ID sees only the approved log entry", async t => {
-    const kit = await fixture(t);
-    const { a, b, operator, send } = kit;
+  await t.test("two private origins share a read mark, signed referral and independently signed case disposition", async t => {
+    // Oracle: both origins use their own direct account session and fetch
+    // through the authenticated handler. Only the approved public log fields
+    // may survive the independently signed PM disposition on mobile ID.
+    const kit = await fixture(t, { sharedReview: true });
+    const { a, b, operator, send, client } = kit;
+    const reviewer = await kit.login(operator.keys, "https://pm.test");
+    assert.equal(reviewer.actor, operator.actor);
+    assert.notEqual(reviewer.cookie, operator.cookie);
     await send(b, "admin:person");
-    await send(a, "file", await submit(a, note(a, "T4")));
-    const report = await send(a, "reportUser", await submit(a, {
+    await client(a).submit("/takedown", { contact: null, signed: await submit(a, note(a, "T4")) });
+    const report = await client(a).call("reportUser", await submit(a, {
       target: b.actor, reason: "Private statement", evidence: [{ kind: "support", id: proof(5) }],
     }, { operation: "file-user-report" }));
-    await send(operator, "reviewUser", await submit(operator, {
-      report: report.id, decision: "refer", reason: "For review",
-    }, { operation: "review-user-report" }));
-    const pm = await surface(operator, "pm", "/account", false, undefined, null, kit);
-    await button(card(pm, "Account report"), "Review report").click();
+    const pm = await surface(reviewer, "pm", "/account", false, undefined, null, { ...kit, operator: reviewer });
+    const id = await surface(operator, "id", "/account", true, undefined, null, kit);
+    const account = page => card(page, "Account report");
+    await button(account(pm), "Mark read").click();
+    await status(pm, "Marked read.");
+    await button(id, "Refresh").tap();
+    await button(account(id), "Mark unread").waitFor();
+    await button(account(id), "Review report").tap();
+    await id.getByLabel("Account report decision").selectOption("refer");
+    await id.getByLabel("Review reason").fill("For review");
+    await button(id, "Sign account review").tap();
+    await status(id, "Account review recorded.");
+    await button(account(pm), "Review report").click();
     await button(pm, "Review access for this case").click();
     await pm.getByLabel("Profile visibility reason").fill("Internal profile observation");
     await button(pm, "Sign profile hide").click();
@@ -1495,7 +1526,7 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     await pm.getByLabel("Case rationale").selectOption("impersonation");
     await button(pm, "Sign profile hide").click();
     await status(pm, "Profile hidden.");
-    const id = await surface(operator, "id", "/account", true, undefined, null, kit);
+    await button(id, "Refresh").tap();
     await button(card(id, "Content report"), "Review report").tap();
     await button(id, "Review case log").tap();
     const log = id.getByRole("region", { name: "Public log preview" });

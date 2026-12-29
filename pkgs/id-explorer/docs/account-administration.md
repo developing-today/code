@@ -21,6 +21,8 @@ must match the direct active identity. The host supplies these bindings.
   its own pinned administrator key and classification.
 - The web host supplies `administration`, `signPolicy` and an authenticated
   `administration` command adapter, alongside the existing review signer.
+  The [shared account handler](account-takedown-host.md#share-administration-with-the-review-panel)
+  can serve this command and the review inbox on both private origins.
   Abort the view on account, role or surface changes.
 
 Featured and hide/show edits use `Catalog.write` and commit a signed audit
