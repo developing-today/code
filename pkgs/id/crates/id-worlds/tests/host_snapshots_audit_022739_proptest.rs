@@ -63,7 +63,13 @@ proptest! {
         let bad_entries = format!("{valid_20}-{overflow_20}.{SNAPSHOT_EXTENSION}");
         let wrong_sep = format!("{valid_20}{bad_sep}{valid_20}.{SNAPSHOT_EXTENSION}");
         let upper_ext = format!("{valid_20}-{valid_20}.IDEXPORT");
-        let short_left = format!("{valid_num:019}-{valid_20}.{SNAPSHOT_EXTENSION}");
+        // `format!("{valid_num:019}")` is not a 19-char component when
+        // valid_num >= 10^19: the width is a minimum, so a 20-digit value
+        // stays 20 digits and the candidate becomes a genuine valid name
+        // that production correctly accepts (see FIXES.md Round 3).
+        // Drop one digit from the 20-wide form so the left component is
+        // 19 chars for every valid_num.
+        let short_left = format!("{}-{valid_20}.{SNAPSHOT_EXTENSION}", &valid_20[1..]);
         let trailing_partial = format!("{valid_20}-{valid_20}.{SNAPSHOT_EXTENSION}.partial");
 
         for candidate in [
