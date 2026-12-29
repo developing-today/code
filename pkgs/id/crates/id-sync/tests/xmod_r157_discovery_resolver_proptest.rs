@@ -91,7 +91,7 @@ proptest! {
         prop_assert!(Layer::Pkarr < lb);
         prop_assert_eq!(la.cmp(&lb), reg_a.cmp(&reg_b));
 
-        prop_assert_eq!(Layer::Invite.to_string(), "invite");
+        prop_assert_eq!(Layer::Invite.to_string(), "invite link");
         prop_assert_eq!(Layer::Pkarr.to_string(), "pkarr");
         let disp_a = la.to_string();
         prop_assert!(disp_a.starts_with("registry "));
