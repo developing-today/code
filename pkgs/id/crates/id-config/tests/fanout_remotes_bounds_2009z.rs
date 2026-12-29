@@ -16,7 +16,7 @@ fn fanout_remotes_sort_stably_by_priority_and_clamp_effective_timeouts() {
         "revision": 1,
         "mode": "federated-relay",
         "protocol_versions": ["id/2"],
-        "ceilings": {"max_hops": 4, "max_bytes": 4096, "max_time_ms": 10000, "max_fan_out": 8},
+        "ceilings": {"max_hops": 8, "max_bytes": 4096, "max_time_ms": 10000, "max_fan_out": 8},
         "peers": [
             {
                 "peer_id": "peer-slow", "policy_version": 1,
