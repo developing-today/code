@@ -125,7 +125,7 @@ export function mountGraphBrowser(root, { signal } = {}) {
         result.replaceChildren(panel);
       } else {
         const browser = mountForkView(result, {
-          signal: controller.signal, view: id => read(selected, id),
+          signal: controller.signal, view: id => read(selected, id), similar: "neighbors",
         });
         if (!await browser.open(selected.target)) throw Error("Unavailable");
       }
