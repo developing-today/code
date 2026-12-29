@@ -1,3 +1,5 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 //! Defensive offline-replay verification guards for `id_core::boundary`.
 //!
 //! Covers fail-closed `EnabledWithoutEnforcement` rejection, monotone version

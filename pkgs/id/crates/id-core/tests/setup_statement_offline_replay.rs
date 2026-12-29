@@ -1,3 +1,5 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 //! Defensive offline-replay verification tests for `id_core::setup_statement` (#20411).
 //!
 //! Covers canonical CBOR decoding, domain-separated Ed25519 signature verification,

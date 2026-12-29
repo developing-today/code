@@ -1,3 +1,5 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 // Probe: does Petnames::open replay records that Petnames::set refuses?
 // Updated for the load-time validation fix (issue #5225): open must now
 // fail loud on the first journal record set() would refuse, instead of
