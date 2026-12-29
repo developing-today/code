@@ -30,10 +30,13 @@ fn bits_are_disjoint_and_unknown_high_bits_are_rejected() {
 #[test]
 fn legacy_scope_implication_and_monotonic_attenuation() -> Result<()> {
     // Participant scopes imply zero operator powers.
-    assert_eq!(WorldPowers::implied_by(WorldScopes::ALL), WorldPowers::EMPTY);
+    assert_eq!(
+        WorldPowers::implied_by(WorldScopes::ALL),
+        WorldPowers::EMPTY
+    );
 
-    let builder = WorldScopes::from_role("builder")
-        .ok_or_else(|| anyhow::anyhow!("missing builder role"))?;
+    let builder =
+        WorldScopes::from_role("builder").ok_or_else(|| anyhow::anyhow!("missing builder role"))?;
     let moderator = WorldScopes::from_role("moderator")
         .ok_or_else(|| anyhow::anyhow!("missing moderator role"))?;
 

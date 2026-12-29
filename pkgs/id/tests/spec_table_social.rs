@@ -18,12 +18,7 @@ fn obj_ref(seed: u8) -> ObjectRef {
     ObjectRef::Content(ContentId::new(HashProfile::RawBlake3_256, [seed; 32]))
 }
 
-fn social_obj(
-    id: u8,
-    kind: SocialObjectKind,
-    author: &str,
-    parent: Option<u8>,
-) -> SocialObject {
+fn social_obj(id: u8, kind: SocialObjectKind, author: &str, parent: Option<u8>) -> SocialObject {
     SocialObject {
         object_id: obj_ref(id),
         kind,
@@ -111,7 +106,10 @@ fn social_traverse_depth_and_budget_truncation_table() {
         |_| true,
     );
     assert!(!depth_limited.complete);
-    assert_eq!(depth_limited.entries.last().unwrap().mark, TraversalMark::TruncatedDepth);
+    assert_eq!(
+        depth_limited.entries.last().unwrap().mark,
+        TraversalMark::TruncatedDepth
+    );
 
     let visited_limited = traverse(
         &objects,
@@ -216,11 +214,17 @@ fn social_feed_cursor_since_before_scope_and_generation_rotation() {
 
     let mut wrong_scope = mid_cursor.clone();
     wrong_scope.tenant_id = "other-tenant".to_owned();
-    assert_eq!(ledger.since(&wrong_scope).unwrap_err(), FeedError::CursorMismatch);
+    assert_eq!(
+        ledger.since(&wrong_scope).unwrap_err(),
+        FeedError::CursorMismatch
+    );
 
     ledger.rotate_generation();
     assert_eq!(ledger.generation(), 2);
-    assert_eq!(ledger.since(&mid_cursor).unwrap_err(), FeedError::CursorExpired);
+    assert_eq!(
+        ledger.since(&mid_cursor).unwrap_err(),
+        FeedError::CursorExpired
+    );
     let e4 = ledger
         .append("e4".to_owned(), obj_ref(4), src_pos("auth-a", 1, 4, 4))
         .unwrap();

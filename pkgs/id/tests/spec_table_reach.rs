@@ -76,7 +76,10 @@ fn reach_limits_initial_and_error_class_table() {
     let cases: [(ReachError, &str); 4] = [
         (ReachError::InvalidRequest("zero"), "invalid_request"),
         (ReachError::UnauthorizedGraph, "unauthorized_graph"),
-        (ReachError::DerivedExceeded { derived: 5 }, "derived_exceeded"),
+        (
+            ReachError::DerivedExceeded { derived: 5 },
+            "derived_exceeded",
+        ),
         (ReachError::BudgetExceeded { scanned: 9 }, "budget_exceeded"),
     ];
     for (err, expected) in cases {

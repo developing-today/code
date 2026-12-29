@@ -111,7 +111,12 @@ fn wire_graph_execute_json_and_error_codes_table() {
     assert!(text.contains("n2"));
 
     // Hidden target returns NotFound
-    let hidden_resp = execute(&nav, &WireRequest::new(WireOp::Neighbors, "secret"), &can_see, &bounds);
+    let hidden_resp = execute(
+        &nav,
+        &WireRequest::new(WireOp::Neighbors, "secret"),
+        &can_see,
+        &bounds,
+    );
     assert!(matches!(
         hidden_resp,
         WireResponse::Error {
@@ -121,7 +126,12 @@ fn wire_graph_execute_json_and_error_codes_table() {
     ));
 
     // Path without `to` returns BadRequest
-    let bad_path = execute(&nav, &WireRequest::new(WireOp::Path, "n1"), &can_see, &bounds);
+    let bad_path = execute(
+        &nav,
+        &WireRequest::new(WireOp::Path, "n1"),
+        &can_see,
+        &bounds,
+    );
     assert!(matches!(
         bad_path,
         WireResponse::Error {

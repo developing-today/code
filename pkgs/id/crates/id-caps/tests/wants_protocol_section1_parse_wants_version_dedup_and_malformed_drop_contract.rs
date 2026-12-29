@@ -39,8 +39,8 @@ fn parse_wants_enforces_version_and_rejects_duplicate_json_keys() -> Result<()> 
 }
 
 #[test]
-fn parse_wants_deduplicates_canonical_tick_and_loc_watch_and_caps_distinct_intervals()
--> Result<()> {
+fn parse_wants_deduplicates_canonical_tick_and_loc_watch_and_caps_distinct_intervals() -> Result<()>
+{
     let doc = r#"{
         "v": 1,
         "subscribe": [
@@ -59,7 +59,11 @@ fn parse_wants_deduplicates_canonical_tick_and_loc_watch_and_caps_distinct_inter
     let wants = parse_wants(doc)?;
     assert!(wants.subscribe.contains(&Subscription::Players));
     assert!(wants.subscribe.contains(&Subscription::Tick(500)));
-    assert!(wants.subscribe.contains(&Subscription::LocWatch(MIN_LOC_WATCH_INTERVAL_MS)));
+    assert!(
+        wants
+            .subscribe
+            .contains(&Subscription::LocWatch(MIN_LOC_WATCH_INTERVAL_MS))
+    );
     assert!(
         wants
             .subscribe
@@ -127,7 +131,10 @@ fn parse_wants_enforces_request_id_control_chars_args_types_and_compact_size() -
     // Non-object / non-null args rejected.
     for bad_args in ["123", "\"str\"", "[1,2]", "true"] {
         let input = format!(r#"{{"requests":[{{"id":"r0","cap":"chat.say","args":{bad_args}}}]}}"#);
-        assert!(parse_wants(&input).is_err(), "expected args error for {bad_args}");
+        assert!(
+            parse_wants(&input).is_err(),
+            "expected args error for {bad_args}"
+        );
     }
 
     // Raw whitespace inside args does not count against MAX_ARGS_BYTES.
@@ -140,9 +147,8 @@ fn parse_wants_enforces_request_id_control_chars_args_types_and_compact_size() -
 
     // Compact args exceeding MAX_ARGS_BYTES is rejected.
     let huge_val = "a".repeat(MAX_ARGS_BYTES);
-    let over_compact = format!(
-        r#"{{"requests":[{{"id":"r0","cap":"chat.say","args":{{"t":"{huge_val}"}}}}]}}"#
-    );
+    let over_compact =
+        format!(r#"{{"requests":[{{"id":"r0","cap":"chat.say","args":{{"t":"{huge_val}"}}}}]}}"#);
     assert!(parse_wants(&over_compact).is_err());
 
     Ok(())

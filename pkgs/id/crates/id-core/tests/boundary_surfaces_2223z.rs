@@ -43,7 +43,10 @@ fn surface_names_enforcement_points_and_hop_planes_match_scope_table() {
         &[Plane::Transport, Plane::Storage]
     );
 
-    assert_eq!(Surface::WorldMembershipBlobs.name(), "world_membership_blobs");
+    assert_eq!(
+        Surface::WorldMembershipBlobs.name(),
+        "world_membership_blobs"
+    );
     assert_eq!(
         Surface::WorldMembershipBlobs.enforcement_points(),
         &[
@@ -56,7 +59,10 @@ fn surface_names_enforcement_points_and_hop_planes_match_scope_table() {
         &[Plane::Storage, Plane::Processing]
     );
 
-    assert_eq!(Surface::BridgeFederationRelay.name(), "bridge_federation_relay");
+    assert_eq!(
+        Surface::BridgeFederationRelay.name(),
+        "bridge_federation_relay"
+    );
     assert_eq!(
         Surface::BridgeFederationRelay.enforcement_points(),
         &[
@@ -64,7 +70,10 @@ fn surface_names_enforcement_points_and_hop_planes_match_scope_table() {
             EnforcementPoint::RelayTransit
         ]
     );
-    assert_eq!(Surface::BridgeFederationRelay.hop_planes(), &[Plane::Transport]);
+    assert_eq!(
+        Surface::BridgeFederationRelay.hop_planes(),
+        &[Plane::Transport]
+    );
 
     assert_eq!(
         Surface::for_point(EnforcementPoint::AccountCreation),
@@ -96,8 +105,14 @@ fn surface_names_enforcement_points_and_hop_planes_match_scope_table() {
 #[test]
 fn assurance_conversions_roundtrip_between_boundary_and_residency() {
     for (res, bnd) in [
-        (ResidencyAssurance::SelfDeclared, BoundaryAssurance::SelfDeclared),
-        (ResidencyAssurance::OrgAttested, BoundaryAssurance::OrgAttested),
+        (
+            ResidencyAssurance::SelfDeclared,
+            BoundaryAssurance::SelfDeclared,
+        ),
+        (
+            ResidencyAssurance::OrgAttested,
+            BoundaryAssurance::OrgAttested,
+        ),
         (
             ResidencyAssurance::ProviderVerified,
             BoundaryAssurance::ProviderVerified,

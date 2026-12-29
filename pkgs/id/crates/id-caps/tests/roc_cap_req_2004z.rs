@@ -26,9 +26,16 @@ fn doc(caps: &[&str]) -> CapRequirementsDoc {
 fn pure_empty_surface_omits_declarations_while_impure_empty_fails_closed() {
     let empty = doc(&[]);
 
-    assert_eq!(generate_cap_req(&empty, PurityLevel::L1Pure).ok().as_deref(), Some(""));
     assert_eq!(
-        generate_cap_result(&empty, PurityLevel::L1Pure).ok().as_deref(),
+        generate_cap_req(&empty, PurityLevel::L1Pure)
+            .ok()
+            .as_deref(),
+        Some("")
+    );
+    assert_eq!(
+        generate_cap_result(&empty, PurityLevel::L1Pure)
+            .ok()
+            .as_deref(),
         Some("")
     );
     assert_eq!(
@@ -46,8 +53,12 @@ fn composed_pair_matches_canonical_tags_and_is_order_and_duplicate_invariant() {
     let d1 = doc(&["time.now", "random.u64", "time.now"]);
     let d2 = doc(&["random.u64", "time.now"]);
 
-    let pair1 = compose_capability_declarations(&d1, PurityLevel::UnscopedImpure).ok().flatten();
-    let pair2 = compose_capability_declarations(&d2, PurityLevel::UnscopedImpure).ok().flatten();
+    let pair1 = compose_capability_declarations(&d1, PurityLevel::UnscopedImpure)
+        .ok()
+        .flatten();
+    let pair2 = compose_capability_declarations(&d2, PurityLevel::UnscopedImpure)
+        .ok()
+        .flatten();
     assert!(pair1.is_some());
     assert_eq!(pair1, pair2);
 
@@ -83,10 +94,7 @@ fn choice_scoped_and_unsupported_result_surfaces_fail_closed() {
     // Prefer and AnyOf expressions require grant-aware composition.
     let prefer_doc = CapRequirementsDoc {
         schema_version: 1,
-        required: CapExpr::Prefer(vec![
-            CapExpr::atom("time.now"),
-            CapExpr::atom("random.u64"),
-        ]),
+        required: CapExpr::Prefer(vec![CapExpr::atom("time.now"), CapExpr::atom("random.u64")]),
         optional: Vec::new(),
     };
     assert!(generate_cap_req(&prefer_doc, PurityLevel::UnscopedImpure).is_err());
