@@ -122,7 +122,7 @@ proptest! {
             prop_assert!(rec1.is_ok());
 
             let err = reg.publish(&bundle2.to_bytes());
-            prop_assert!(matches!(err, Err(RegistryError::ProvenanceViolation { .. })));
+            prop_assert!(matches!(err, Err(RegistryError::ProvenanceViolation { .. })), "expected Err");
             if let Err(ref e) = err {
                 prop_assert_eq!(e.code(), "provenance_violation");
             }

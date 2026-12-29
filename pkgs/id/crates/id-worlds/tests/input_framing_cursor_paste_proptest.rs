@@ -226,7 +226,7 @@ proptest! {
         // Double ESC is malformed
         let mut asm_esc = InputAssembler::default();
         let esc_err = asm_esc.push(&[0x1b, 0x1b], now);
-        prop_assert!(matches!(esc_err, Err(AssemblyError::MalformedEscape { .. })));
+        prop_assert!(matches!(esc_err, Err(AssemblyError::MalformedEscape { .. })), "expected Err");
         if let Err(err) = esc_err {
             prop_assert!(err.to_string().contains("malformed escape"));
         }
@@ -234,7 +234,7 @@ proptest! {
         // Invalid UTF-8 lead byte
         let mut asm_utf8 = InputAssembler::default();
         let utf8_err = asm_utf8.push(&[bad_utf8_lead], now);
-        prop_assert!(matches!(utf8_err, Err(AssemblyError::InvalidUtf8 { .. })));
+        prop_assert!(matches!(utf8_err, Err(AssemblyError::InvalidUtf8 { .. })), "expected Err");
         if let Err(err) = utf8_err {
             prop_assert!(err.to_string().contains("invalid UTF-8"));
         }

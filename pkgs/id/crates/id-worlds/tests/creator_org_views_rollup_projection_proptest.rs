@@ -245,7 +245,7 @@ proptest! {
         prop_assert_eq!(check_schema_version(&parsed), Err(None));
 
         let text = view.to_text();
-        prop_assert!(text.contains(&format!("schema {ORG_VIEW_SCHEMA_VERSION}")));
+        prop_assert!(text.contains(&format!("schema {ORG_VIEW_SCHEMA_VERSION}")), "expected the asserted condition to hold");
         prop_assert!(text.contains(&now_ms.to_string()));
     }
 

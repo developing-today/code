@@ -150,7 +150,7 @@ proptest! {
             prop_assert!(matches!(
                 serve(&dashboard, Some(&wrong_role), &opt_out),
                 Err(EndpointError::WrongRole { role }) if role == non_author_role
-            ));
+            ), "expected Some");
 
             // Different valid author carrying Author role -> NotAuthor.
             let other_author = CallerAuth {

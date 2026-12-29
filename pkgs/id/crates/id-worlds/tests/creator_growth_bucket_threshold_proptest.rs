@@ -64,28 +64,28 @@ proptest! {
             prop_assert!(matches!(
                 builder.add_world(&world_id, Cursor::new(Vec::<u8>::new())),
                 Err(GrowthError::MissingHeader { .. })
-            ));
+            ), "expected Cursor::new");
 
             // Wrong world -> WrongWorld.
             let wrong = header_line(&other_world, 1).into_bytes();
             prop_assert!(matches!(
                 builder.add_world(&world_id, Cursor::new(wrong)),
                 Err(GrowthError::WrongWorld { .. })
-            ));
+            ), "expected Cursor::new");
 
             // Unsupported journal version -> UnsupportedJournalVersion.
             let bad_ver = header_line(&world_id, MAX_JOURNAL_VERSION.saturating_add(1)).into_bytes();
             prop_assert!(matches!(
                 builder.add_world(&world_id, Cursor::new(bad_ver)),
                 Err(GrowthError::UnsupportedJournalVersion { .. })
-            ));
+            ), "expected Cursor::new");
 
             // Malformed second line -> Malformed at line 2.
             let bad_line = format!("{}{{not-json\n", header_line(&world_id, 1)).into_bytes();
             prop_assert!(matches!(
                 builder.add_world(&world_id, Cursor::new(bad_line)),
                 Err(GrowthError::Malformed { line: 2, .. })
-            ));
+            ), "expected Cursor::new");
 
             // Valid header + torn tail succeeds and flags torn_tail.
             let hdr = header_line(&world_id, 1);

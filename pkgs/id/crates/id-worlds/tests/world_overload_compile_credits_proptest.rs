@@ -113,11 +113,11 @@ proptest! {
         prop_assert!(
             CompileResult::Succeeded { cpu_ms: lo }.credits()
                 <= CompileResult::Succeeded { cpu_ms: hi }.credits()
-        );
+        , "expected the asserted condition to hold");
         prop_assert!(
             CompileResult::Failed { cpu_ms: lo }.credits()
                 <= CompileResult::Failed { cpu_ms: hi }.credits()
-        );
+        , "expected the asserted condition to hold");
     }
 
     #[test]

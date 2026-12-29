@@ -202,7 +202,7 @@ proptest! {
                 epoch: 0,
                 reason: HandoffRefusal::BadPrefix { .. }
             }
-        ));
+        ), "expected HandoffFrame::Refuse");
         prop_assert!(peer.core().is_none());
 
         // Epoch 0 is not ahead of the default epoch 0 when holder differs.

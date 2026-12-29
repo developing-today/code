@@ -181,12 +181,12 @@ proptest! {
             prop_assert_eq!(report.band, HotnessBand::Critical);
             prop_assert!(report.fired.iter().any(|f| {
                 f.signal == HotnessSignal::CommandLatency && f.band == HotnessBand::Critical
-            }));
+            }), "expected the asserted condition to hold");
         } else if latency_us >= thresholds.command_latency_warning_us {
             prop_assert_eq!(report.band, HotnessBand::Warning);
             prop_assert!(report.fired.iter().any(|f| {
                 f.signal == HotnessSignal::CommandLatency && f.band == HotnessBand::Warning
-            }));
+            }), "expected the asserted condition to hold");
         } else {
             prop_assert_eq!(report.band, HotnessBand::Healthy);
         }

@@ -108,7 +108,7 @@ proptest! {
                 3,
             )?;
             let foreign_res = check_line(&installed, foreign_bundle.manifest());
-            prop_assert!(matches!(foreign_res, Err(UpdateRefusal::WrongLine { .. })));
+            prop_assert!(matches!(foreign_res, Err(UpdateRefusal::WrongLine { .. })), "expected Err");
         }
     }
 

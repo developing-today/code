@@ -379,7 +379,7 @@ proptest! {
         prop_assert!(matches!(
             eq_set.apply(signed_equiv, &trusted),
             Err(TombstoneError::Equivocation { .. })
-        ));
+        ), "expected the asserted condition to hold");
 
         // Author tombstone matches exact ProgramIdentity only, not a different version.
         prop_assert!(eq_set.is_identity_tombstoned(&id_a));

@@ -16,7 +16,7 @@ proptest! {
         let embedded = ShellContract::embedded().expect("embedded shell contract");
         let parsed = ShellContract::parse(SHELL_CONTRACT_JSON).expect("parse embedded JSON");
         prop_assert_eq!(SHELL_CONTRACT_VERSION, 1);
-        prop_assert!(parsed.check_server_frame(&serde_json::json!({ "type": unknown_type })).is_err());
+        prop_assert!(parsed.check_server_frame(&serde_json::json!({ "type": unknown_type })).is_err(), "expected the asserted condition to hold");
 
         let mut conf = Conformance::new(embedded);
         prop_assert_eq!(conf.phase(), Phase::Opening);

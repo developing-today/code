@@ -224,7 +224,7 @@ proptest! {
                     prop_assert!(false, "lookup after store failed");
                     return Ok(());
                 };
-                prop_assert!(matches!(lookup, MemoLookup::Hit { .. }));
+                prop_assert!(matches!(lookup, MemoLookup::Hit { .. }), "expected MemoLookup::Hit");
             }
             prop_assert!(memo.total_bytes() <= lru_bytes);
         }
