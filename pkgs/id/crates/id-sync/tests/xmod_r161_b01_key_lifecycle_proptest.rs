@@ -210,7 +210,7 @@ proptest! {
                 at: bad_at,
             })
         );
-        prop_assert_eq!(lineage.clone(), snap_before);
+        prop_assert_eq!(lineage.clone(), snap_before.clone());
 
         // Duplicate key rotation must fail without mutating.
         let good_at = t0 + delta;

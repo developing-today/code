@@ -160,7 +160,7 @@ proptest! {
 
         let early = reg.find_record("r-early").unwrap();
         prop_assert_eq!(
-            early.status,
+            &early.status,
             RecordStatus::Flagged {
                 flagged_at: 360,
                 cause: AffectCause::AdmittedBeforeRevocation,
@@ -172,7 +172,7 @@ proptest! {
 
         let mid = reg.find_record("r-mid").unwrap();
         prop_assert_eq!(
-            mid.status,
+            &mid.status,
             RecordStatus::Quarantined {
                 quarantined_at: 360,
                 cause: AffectCause::AdmittedUnderRevocation,
@@ -182,8 +182,8 @@ proptest! {
         prop_assert_eq!(mid.status.historical_validity(), HistoricalValidity::Indeterminate);
 
         // Record admitted after bounded `until` and unrelated subject stay Accepted
-        prop_assert_eq!(reg.find_record("r-late").unwrap().status, RecordStatus::Accepted);
-        prop_assert_eq!(reg.find_record("r-other").unwrap().status, RecordStatus::Accepted);
+        prop_assert_eq!(&reg.find_record("r-late").unwrap().status, RecordStatus::Accepted);
+        prop_assert_eq!(&reg.find_record("r-other").unwrap().status, RecordStatus::Accepted);
 
         // Wider earlier revocation escalates Flagged -> Quarantined
         let escalated = reg

@@ -297,8 +297,8 @@ proptest! {
         );
         prop_assert!(matches!(
             log.append(&registry, &unknown_evt.encode()),
-            Err(ClaimError::Binding(BindingError::UnknownIdentity(_)))
-        ));
+            Err(ClaimError::Binding(BindingError::UnboundKey { .. }))
+        ), "expected UnboundKey binding error");
 
         let unbound_evt = sign_event(
             &make_body(

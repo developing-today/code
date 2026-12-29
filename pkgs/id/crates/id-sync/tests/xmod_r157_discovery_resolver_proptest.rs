@@ -155,7 +155,7 @@ proptest! {
         prop_assert_eq!(forward.announcement.announcement.seq, seq_hi);
         prop_assert_eq!(forward.layer, reversed.layer);
         prop_assert_eq!(forward.announcement, reversed.announcement);
-        prop_assert_eq!(forward.considered, reversed.considered);
+        prop_assert_eq!(&forward.considered, &reversed.considered);
         prop_assert!(forward.considered.contains(&(
             Layer::Invite,
             Outcome::Superseded { seq: seq_lo },

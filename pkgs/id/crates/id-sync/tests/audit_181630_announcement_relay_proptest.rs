@@ -67,13 +67,18 @@ proptest! {
         host in "[a-z][a-z0-9]{1,10}",
         tail in "[a-z0-9]{1,8}",
     ) {
-        prop_assert!(RelaySinks::new([format!("ftp://{}.example/pkarr", host)]).is_err());
-        prop_assert!(RelaySinks::new([format!("{}.example/pkarr", host)]).is_err());
+        let ftp_url = format!("ftp://{}.example/pkarr", host);
+        prop_assert!(RelaySinks::new([ftp_url]).is_err());
+        let bare_url = format!("{}.example/pkarr", host);
+        prop_assert!(RelaySinks::new([bare_url]).is_err());
         prop_assert!(RelaySinks::new(["https://"]).is_err());
         prop_assert!(RelaySinks::new(["https:///pkarr"]).is_err());
-        prop_assert!(RelaySinks::new([format!("https://{}.example/pkarr?{}=1", host, tail)]).is_err());
-        prop_assert!(RelaySinks::new([format!("https://{}.example/pkarr#{}", host, tail)]).is_err());
-        prop_assert!(RelaySinks::new([format!("https://{}.example/pk arr/{}", host, tail)]).is_err());
+        let query_url = format!("https://{}.example/pkarr?{}=1", host, tail);
+        prop_assert!(RelaySinks::new([query_url]).is_err());
+        let fragment_url = format!("https://{}.example/pkarr#{}", host, tail);
+        prop_assert!(RelaySinks::new([fragment_url]).is_err());
+        let space_url = format!("https://{}.example/pk arr/{}", host, tail);
+        prop_assert!(RelaySinks::new([space_url]).is_err());
     }
 
     /// `PublishReport::succeeded` holds iff at least one relay returned

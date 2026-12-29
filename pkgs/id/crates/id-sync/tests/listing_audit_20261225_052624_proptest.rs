@@ -209,7 +209,7 @@ proptest! {
         let err_app =
             verify_listing(&ann_app_bad, Some(&record), ListingSource::Direct, BASE_NOW)
                 .unwrap_err();
-        prop_assert_eq!(err_app, ListingRefusal::FactsOnApp);
+        prop_assert_eq!(&err_app, &ListingRefusal::FactsOnApp);
         prop_assert_eq!(err_app.code(), "listing.facts_on_app");
 
         let ann_app_ok = make_signed_announcement(

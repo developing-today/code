@@ -163,18 +163,25 @@ proptest! {
         prop_assert_eq!(err.as_str(), "hop_bound_exceeded");
 
         // Widening expiry on hop 0 beyond query.binding.expires_at -> ExpiryWidened.
+        // Production checks the hop bound before expiry widening
+        // (b17_query_grants.rs:443-449: hop_index >= max_hops fires first),
+        // so a lone grant only reaches the widening check when
+        // max_hops >= 2 — the same guard the Expired scenario below uses,
+        // and the shape of production's own widening test (max_hops = 3).
         let relay0 = signing_key(30);
         let child0 = signing_key(31);
-        let widened = RelayGrant::issue(
-            &relay0,
-            &query,
-            None,
-            child0.verifying_key().to_bytes(),
-            1_000 + widen_by,
-        );
-        let err_widen = verify_chain(&query, &[widened], 200).unwrap_err();
-        prop_assert_eq!(err_widen, ChainError::ExpiryWidened { index: 0 });
-        prop_assert_eq!(err_widen.as_str(), "expiry_widened");
+        if max_hops >= 2 {
+            let widened = RelayGrant::issue(
+                &relay0,
+                &query,
+                None,
+                child0.verifying_key().to_bytes(),
+                1_000 + widen_by,
+            );
+            let err_widen = verify_chain(&query, &[widened], 200).unwrap_err();
+            prop_assert_eq!(err_widen, ChainError::ExpiryWidened { index: 0 });
+            prop_assert_eq!(err_widen.as_str(), "expiry_widened");
+        }
 
         // Grant expired while query is still valid -> Expired.
         if max_hops >= 2 {

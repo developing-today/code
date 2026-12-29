@@ -171,8 +171,9 @@ proptest! {
             next,
             watermark,
         };
+        let page_debug = format!("{:?}", page);
         prop_assert_eq!(page.clone(), page);
-        prop_assert!(!format!("{:?}", page).is_empty());
+        prop_assert!(!page_debug.is_empty());
 
         let export = PagedExport {
             objects: Vec::new(),
@@ -181,8 +182,9 @@ proptest! {
             pages,
             restarts,
         };
+        let export_debug = format!("{:?}", export);
         prop_assert_eq!(export.clone(), export);
-        prop_assert!(!format!("{:?}", export).is_empty());
+        prop_assert!(!export_debug.is_empty());
     }
 }
 
@@ -207,19 +209,22 @@ proptest! {
 
         rt.block_on(async {
             let zero_err = client.export_page(&mut http, None, 0).await.unwrap_err();
-            prop_assert!(format!("{:#}", zero_err).contains("1 to"));
+            let zero_msg = format!("{:#}", zero_err);
+            prop_assert!(zero_msg.contains("1 to"));
 
             let over_err = client
                 .export_page(&mut http, None, MAX_EXPORT_PAGE.saturating_add(over_delta))
                 .await
                 .unwrap_err();
-            prop_assert!(format!("{:#}", over_err).contains("1 to"));
+            let over_msg = format!("{:#}", over_err);
+            prop_assert!(over_msg.contains("1 to"));
 
             let no_colon_err = client
                 .export_page(&mut http, Some(&bad_cursor_no_colon), 1)
                 .await
                 .unwrap_err();
-            prop_assert!(format!("{:#}", no_colon_err).contains("export cursor"));
+            let no_colon_msg = format!("{:#}", no_colon_err);
+            prop_assert!(no_colon_msg.contains("export cursor"));
 
             let valid_author = to_lower_hex(&author_bytes);
             let bad_seq_cursor = format!("{valid_author}:{bad_seq}");
@@ -227,24 +232,28 @@ proptest! {
                 .export_page(&mut http, Some(&bad_seq_cursor), 1)
                 .await
                 .unwrap_err();
-            prop_assert!(format!("{:#}", seq_err).contains("export cursor"));
+            let seq_msg = format!("{:#}", seq_err);
+            prop_assert!(seq_msg.contains("export cursor"));
 
             let empty_seq_cursor = format!("{valid_author}:");
             let empty_seq_err = client
                 .export_page(&mut http, Some(&empty_seq_cursor), 1)
                 .await
                 .unwrap_err();
-            prop_assert!(format!("{:#}", empty_seq_err).contains("export cursor"));
+            let empty_seq_msg = format!("{:#}", empty_seq_err);
+            prop_assert!(empty_seq_msg.contains("export cursor"));
 
             let short_hash = &valid_author[..short_len];
             let short_blob_err = client.export_blob(&mut http, short_hash).await.unwrap_err();
-            prop_assert!(format!("{:#}", short_blob_err).contains("SHA-256 hex"));
+            let short_blob_msg = format!("{:#}", short_blob_err);
+            prop_assert!(short_blob_msg.contains("SHA-256 hex"));
 
             let mut upper_hash = valid_author.into_bytes();
             upper_hash[pos] = upper as u8;
             let upper_hash = String::from_utf8(upper_hash).unwrap();
             let upper_blob_err = client.export_blob(&mut http, &upper_hash).await.unwrap_err();
-            prop_assert!(format!("{:#}", upper_blob_err).contains("SHA-256 hex"));
+            let upper_blob_msg = format!("{:#}", upper_blob_err);
+            prop_assert!(upper_blob_msg.contains("SHA-256 hex"));
 
             Ok(())
         })?;

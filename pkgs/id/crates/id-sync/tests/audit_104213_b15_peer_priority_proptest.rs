@@ -7,25 +7,26 @@
 //! altering eligibility, local-first enforcement in `Search`, cross-source
 //! result deduplication, and deadline/limit/exhaustion stop semantics.
 
+#[path = "../src/federation/slices/b20_request_identity.rs"]
 #[allow(dead_code)]
-mod slices {
-    #[path = "../../src/federation/slices/b20_request_identity.rs"]
-    pub mod b20_request_identity;
-    #[path = "../../src/federation/slices/b31_peer_classes.rs"]
-    pub mod b31_peer_classes;
-    #[path = "../../src/federation/slices/b15_peer_priority.rs"]
-    pub mod b15_peer_priority;
-}
+mod b20_request_identity;
+
+#[path = "../src/federation/slices/b31_peer_classes.rs"]
+#[allow(dead_code)]
+mod b31_peer_classes;
+
+#[path = "../src/federation/slices/b15_peer_priority.rs"]
+mod b15_peer_priority;
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use proptest::prelude::*;
-use slices::b15_peer_priority::{
+use b15_peer_priority::{
     Answer, Next, RemoteEntry, RoutingAdvice, Search, SearchError, SkipReason, Source, StopReason,
     plan,
 };
-use slices::b20_request_identity::RequestId;
-use slices::b31_peer_classes::{PeerClass, PeerPolicy};
+use b20_request_identity::RequestId;
+use b31_peer_classes::{PeerClass, PeerPolicy};
 
 fn peer_class_strategy() -> impl Strategy<Value = PeerClass> {
     prop_oneof![
