@@ -26,6 +26,8 @@ Declared in `app.toml` (`id = "tents-and-trees"`, `name = "Tents and Trees"`, `v
 All three build scripts delegate to [`../../scripts/build-midway.sh`](../../scripts/build-midway.sh). In `roc-stdio`, sending `records` prints the JSON `records` output instead of the text grid. From the repository root (remote CI is the supported verification path; `game/Game.roc` contains 24 inline `expect` tests):
 
 ```sh
+nix develop ./pkgs/id --command roc check pkgs/id/apps/tents-and-trees/game/Game.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/tents-and-trees/game/main.roc
 nix develop ./pkgs/id --command roc test pkgs/id/apps/tents-and-trees/game/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/tents-and-trees/program/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/tents-and-trees/web/main.roc
@@ -47,5 +49,6 @@ python3 -I pkgs/id/scripts/roc_app_census.py --check --app tents-and-trees
 ## Fleet Schedule & CI Governance
 
 - **Fleet schedule registry**: [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and recurring fleet cadences.
-- **ID CI check workflow**: [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) — repository CI workflow covering `pkgs/id` checks.
+- **ID CI check workflow**: [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) — nightly `pkgs/id` workspace checks (`41 8 * * *` / daily `08:41 UTC` + `workflow_dispatch`).
+- **ID Roc game workflow**: [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) — nightly Roc game app build and contract checks (`17 7 * * *` / daily `07:17 UTC` + `workflow_dispatch`).
 - **Patch-series exchange contract**: [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md) — flat `r3` handoff rules for producer patch series.
