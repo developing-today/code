@@ -698,7 +698,7 @@ class ReleaseWorkflowWiringTest(unittest.TestCase):
             'bash "$GITHUB_WORKSPACE/.github/scripts/cf-worker-version-release.sh"',
             release_step,
         )
-        self.assertIn('--wrangler-bin "$PWD/node_modules/.bin/wrangler"', release_step)
+        self.assertIn('--cf-bin "$PWD/node_modules/.bin/cf"', release_step)
 
     def test_pm_dispatch_keeps_its_owned_release_path(self):
         generic = GENERIC_WORKFLOW.read_text()
