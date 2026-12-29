@@ -844,7 +844,7 @@ do_hint = |m| {
         else if east + west >= south + north and horiz != "" { horiz }
         else { vert }
     cost = if m.legacy { 0 } else { RocNum.min_u64(25, m.score) }
-    cost_note = if m.legacy { "" } else { " (-${cost.to_str()} pts, ${(3 - RocNum.min_u64(m.hints + 1, 3)).to_str()} left)" }
+    cost_note = if m.legacy { "" } else { " (${cost.to_str()} pts paid, no debt, ${(3 - RocNum.min_u64(m.hints + 1, 3)).to_str()} left)" }
     msg = "Hint: nearest ${label} at (${target.x.to_str()},${target.y.to_str()}), ${dist.to_str()} tiles — head ${heading}${cost_note}"
     { ..m, score: m.score - cost, hints: m.hints + 1, status: msg, tape: "${m.tape}h" }
 }
@@ -956,7 +956,7 @@ do_undo = |m| {
             score: RocNum.sub_floor(replayed.score, penalty),
             best: RocNum.max_u64(m.best, replayed.best),
             undos: new_undos,
-            status: "Undo (-${penalty.to_str()} pts total, ${(20 - new_undos).to_str()} left)",
+            status: "Undo (${RocNum.min_u64(replayed.score, penalty).to_str()} pts off restored score, ${penalty.to_str()} cap, no debt, ${(20 - new_undos).to_str()} left)",
             tape: "${m.tape}u",
         }
     }
@@ -1586,6 +1586,19 @@ expect {
     capped = play(init(0), "hhh")
     fourth = update(capped, 1, "hint")
     capped.hints == 3 and fourth.hints == 3 and Str.contains(fourth.status, "ERROR") and !Str.contains(view(capped), "hint")
+}
+
+expect {
+    low = update({ ..init(0), score: 12 }, 1, "hint")
+    low.score == 0 and Str.contains(low.status, "12 pts paid, no debt, 2 left")
+}
+expect {
+    early = play(init(0), "dhu")
+    early.score == 0 and early.hints == 0 and Str.contains(early.status, "0 pts off restored score, 25 cap, no debt, 19 left") and play(restore(snapshot(early)), "dsd").score == 100
+}
+expect {
+    low = play(init(0), "ddsdhhh..uu")
+    low.score == 0 and Str.contains(low.status, "25 pts off restored score, 75 cap, no debt, 18 left") and restore(snapshot(low)) == low
 }
 
 # Test 17: Undo is taped and penalised (25, escalating); redo nets a loss.
