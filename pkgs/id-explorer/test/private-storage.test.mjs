@@ -402,3 +402,60 @@ test("a legacy resolver cannot substitute the build for a requested dependency",
   assert.equal((await send("store", bytes, { extra })).status, 403);
   assert.equal((await a.call("account", a.id)).rate.uploads, 0);
 });
+
+if (process.env.ID_OWNED_PLAYER) test("signed limits govern the staged Checklist build and its exact dependencies", async t => {
+  const { readFile } = await import("node:fs/promises");
+  const { join } = await import("node:path");
+  const { createHash } = await import("node:crypto");
+  const { builtIn } = await import("./builtin-fixture.mjs");
+  const root = process.env.ID_OWNED_PLAYER;
+  const bytes = new Uint8Array(await readFile(join(root, "apps/checklist-web.wasm")));
+  const entries = JSON.parse(await readFile(join(root, "catalog.json"), "utf8"));
+  const sha = createHash("sha256").update(bytes).digest("hex");
+  assert.equal(sha, entries.find(row => row.id === "checklist").wasmSha256);
+  const source = new Uint8Array(await readFile("../id/apps/checklist/web/main.roc"));
+  const b = await builtIn(t, { bytes, source, actions: [
+    { op: "input", participant: 1, text: "add sample" },
+    { op: "touch", participant: 1, text: "check sample" },
+  ] });
+  const f = await storageFixture(t, b.db, { bandwidthBytes: 1 << 20 });
+  const user = await session(f, false, b.first.publisher), admin = await session(f, true);
+  const { id: account, namespace } = user;
+  await b.index.promote(b.first, b.host, null);
+  const files = [b.wasm, b.source, b.demo, b.art];
+  const dependencies = files.slice(1).map(item => item.id);
+  const policy = scope => scope.actor === account && scope.namespace === namespace &&
+    scope.binding === b.first.binding && files.some(item => item.id === scope.object);
+  const service = f.open(await b.index.storageResolver(b.first, b.host, policy, { dependencies }));
+  const send = (item, action) => service.fetch(new Request(endpoint + "/file/" + action, {
+    method: "POST", body: action === "store" ? item.bytes : undefined, headers: {
+      origin, cookie: user.request(null).headers.get("cookie"), "x-id-publication": b.first.binding,
+      "content-type": "application/octet-stream", ...(item !== b.wasm && { "x-id-dependency": item.id }),
+    },
+  }));
+  const total = files.reduce((sum, item) => sum + item.bytes.length, 0);
+  const change = async (storedBytes, previous) => admin.call("configure", {
+    account, namespace, previous, version: previous ?? f.initial.id,
+    limits: { ...defaults, storedBytes, egressBytes: 6 << 20 },
+  });
+  const low = await change(total - 1, null);
+  for (const item of files.slice(0, -1)) assert.equal((await send(item, "store")).status, 204);
+  assert.equal((await send(b.art, "store")).status, 403);
+  assert.equal((await user.call("account", account)).usage.storedBytes, total - b.art.bytes.length);
+  const exact = await change(total, low);
+  assert.equal((await send(b.art, "store")).status, 204);
+  for (const item of files) {
+    const result = await send(item, "serve");
+    assert.equal(result.status, 200);
+    assert.deepEqual(new Uint8Array(await result.arrayBuffer()), item.bytes);
+  }
+  assert.equal((await send(b.wasm, "replica")).status, 204);
+  assert.equal((await send(b.demo, "pin")).status, 204);
+  const report = await user.call("namespace", namespace);
+  assert.equal(report.version, exact);
+  assert.equal(report.rate.uploads, files.length);
+  assert.deepEqual(report.usage, { storedBytes: total, egressBytes: f.state.bytes, pinRequests: 1, replicaRequests: 1 });
+  assert.deepEqual((await admin.call("account", account)).usage, report.usage);
+  assert.ok(f.state.bytes >= total);
+  t.diagnostic(JSON.stringify({ sha, ...report.usage }));
+});
