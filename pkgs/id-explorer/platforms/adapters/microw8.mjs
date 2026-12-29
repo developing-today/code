@@ -12,6 +12,7 @@
 
 import { sha256Hex } from "../sha256.mjs";
 import { createSaveEnvelope, validateSaveEnvelope } from "../save-envelope.mjs";
+import { createTelemetryCollector } from "../vm-telemetry.mjs";
 import {
   assertDescriptorForSystem,
   deepFreeze,
@@ -135,6 +136,7 @@ export const MICROW8_ALLOWED_FUNC_IMPORTS = Object.freeze(
     "circleOutline",
   ])
 );
+export const MICROW8_OPTIONAL_TELEMETRY_IMPORT = "id_telemetry_v1";
 
 // Clean-room deterministic 256-color palette (16 primary + 6x6x6 cube + 24 grayscale).
 function buildDefaultPalette() {
@@ -389,7 +391,10 @@ export function validateMicrow8Binary(
         }
         if (kind === 0) {
           // Function import.
-          if (!MICROW8_ALLOWED_FUNC_IMPORTS.has(nameRes.value)) {
+          if (
+            !MICROW8_ALLOWED_FUNC_IMPORTS.has(nameRes.value) &&
+            nameRes.value !== MICROW8_OPTIONAL_TELEMETRY_IMPORT
+          ) {
             return {
               ok: false,
               code: "disallowed_import",
@@ -712,13 +717,17 @@ export function createMicrow8Adapter(systemDescriptor = MICROW8_SYSTEM_DESCRIPTO
     }
 
     // Defense-in-depth import inspection.
-    for (const imp of WebAssembly.Module.imports(mod)) {
+    const runtimeImports = WebAssembly.Module.imports(mod);
+    for (const imp of runtimeImports) {
       if (imp.module !== "env") {
         lastErrorCode = "disallowed_import";
         return { ok: false, code: "disallowed_import", reason: `disallowed module '${imp.module}'` };
       }
       if (imp.kind === "function") {
-        if (!MICROW8_ALLOWED_FUNC_IMPORTS.has(imp.name)) {
+        if (
+          !MICROW8_ALLOWED_FUNC_IMPORTS.has(imp.name) &&
+          imp.name !== MICROW8_OPTIONAL_TELEMETRY_IMPORT
+        ) {
           lastErrorCode = "disallowed_import";
           return { ok: false, code: "disallowed_import", reason: `disallowed function '${imp.name}'` };
         }
@@ -732,9 +741,28 @@ export function createMicrow8Adapter(systemDescriptor = MICROW8_SYSTEM_DESCRIPTO
         return { ok: false, code: "disallowed_import", reason: `disallowed import kind '${imp.kind}'` };
       }
     }
+    const wantsTelemetry = runtimeImports.some(
+      (imp) =>
+        imp.module === "env" &&
+        imp.kind === "function" &&
+        imp.name === MICROW8_OPTIONAL_TELEMETRY_IMPORT,
+    );
 
     const memoryRef = { current: null };
+    const telemetry = createTelemetryCollector();
+    const frameCountRef = { current: 0 };
     const env = makeSafeImports(memoryRef);
+    if (wantsTelemetry) {
+      env[MICROW8_OPTIONAL_TELEMETRY_IMPORT] = (
+        kindCode,
+        boardId,
+        valueLo,
+        valueHi = 0,
+        aux1 = 0,
+      ) => {
+        telemetry.pushAbiCall(frameCountRef.current, kindCode, boardId, valueLo, valueHi, aux1, 0, 0);
+      };
+    }
     let hostMemory = null;
     if (validation.importedMemory) {
       hostMemory = new WebAssembly.Memory({ initial: MW8_MAX_PAGES, maximum: MW8_MAX_PAGES });
@@ -791,6 +819,8 @@ export function createMicrow8Adapter(systemDescriptor = MICROW8_SYSTEM_DESCRIPTO
       mouseY: 0,
       mouseButtons: 0,
       frameCount: 0,
+      frameCountRef,
+      telemetry,
     };
     pinnedRomBytes = clonedRaw;
     loadedSha256 = validation.digest;
@@ -859,6 +889,9 @@ export function createMicrow8Adapter(systemDescriptor = MICROW8_SYSTEM_DESCRIPTO
     }
 
     active.frameCount += 1;
+    if (active.frameCountRef) {
+      active.frameCountRef.current = active.frameCount;
+    }
     frameDirty = dirty;
     const tEnd = performance.now();
     guestMs = tg1 - tg0;
@@ -1085,6 +1118,9 @@ export function createMicrow8Adapter(systemDescriptor = MICROW8_SYSTEM_DESCRIPTO
         instructionStep: false,
         lastErrorCode,
       });
+    },
+    getTelemetryEvents() {
+      return active && active.telemetry ? active.telemetry.list() : Object.freeze([]);
     },
     getDebugState() {
       if (!loaded || !active) {

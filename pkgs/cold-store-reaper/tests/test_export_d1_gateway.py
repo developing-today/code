@@ -184,7 +184,7 @@ class TestExportD1Gateway(unittest.TestCase):
             self.assertEqual(row[0], bytes.fromhex("00FF10C3A9"))
             self.assertEqual(row[1], 9007199254740993)
             self.assertEqual(row[2], 1.5)
-            self.assertEqual(row[3], "it's \"x\"")
+            self.assertEqual(row[3], 'it\'s "x"')
             self.assertIsNone(row[4])
             # WITHOUT ROWID tables take the OFFSET path and still land.
             self.assertEqual(

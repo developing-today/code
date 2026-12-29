@@ -77,8 +77,8 @@ and caches the result **indefinitely** (no TTL/eviction in v1).
   Cloudflare version id/tag when `CF_VERSION_METADATA` is bound (#18610);
   non-GET requests return `405 method_not_allowed`.
 - `POST /v1/search` `{query, k?, session?, no_cache?, realtime?, launchpad_user?}` — gated (`Authorization:
-  Bearer <GATE_TOKEN>`). Returns `{cache: "miss"|"hit", key,
-  query, result, meta}`. Optional `launchpad_user` (#30921, 1–128 chars
+Bearer <GATE_TOKEN>`). Returns `{cache: "miss"|"hit", key,
+query, result, meta}`. Optional `launchpad_user` (#30921, 1–128 chars
   of `[A-Za-z0-9._:-]`) scopes the search under `LAUNCHPAD_KEY_SCHEMA` 6
   and the `secret-bearing` ceiling; invalid values return `400 bad_request`.
 - `GET /v1/cache/inspect?query=..&k=..` — gated; DO metadata

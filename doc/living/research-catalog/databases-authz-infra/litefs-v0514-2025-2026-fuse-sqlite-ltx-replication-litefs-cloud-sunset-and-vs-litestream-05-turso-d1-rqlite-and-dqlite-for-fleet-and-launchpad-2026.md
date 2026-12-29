@@ -39,16 +39,16 @@
 
 ## 3. Comparative Matrix: Distributed SQLite Landscape (Late 2026)
 
-| System | Replication Mechanism | Consistency & Failover | Object Storage / R2 Fit | Ops Footprint & Portability |
-| :--- | :--- | :--- | :--- | :--- |
-| **LiteFS (`v0.5.14`)** | Linux FUSE passthrough -> LTX files | Single-writer (Consul/static lease); local read replicas | Requires separate S3/R2 backup (LiteFS Cloud sunset 2024) | Medium-High (`~30–50 MB` RAM + FUSE + Consul; Fly-centric) |
-| **Litestream `0.5.x`** | Async WAL -> LTX to object storage + `litestream-vfs` | Eventual DR + read-only VFS replicas; manual failover | Native S3 / R2 / GCS / Azure | Low (`~10–20 MB` RAM, single binary, no FUSE) |
-| **Cloudflare D1** | SQLite inside Durable Objects + global read replicas (Apr 2025) | Single primary DO; sequential consistency via Sessions API | Native Cloudflare edge ($5/mo Workers Paid: 25B reads, 50M writes) | Zero ops on Cloudflare; Workers-native |
-| **Turso (`libsql` / Rust SQLite)** | WAL frame streaming / embedded replicas / Turso Sync | Primary region writes + local µs embedded reads; `BEGIN CONCURRENT` MVCC in Rust rewrite | Managed Turso Cloud (Supabase acquisition announced Oct 2, 2026) | Low on servers; portable to Rust/edge/mobile |
-| **`rqlite` (`v10.10.x`)** | SQLite over Raft log + HTTP API | Linearizable / configurable reads; automatic Raft failover | Snapshot/backup to S3; CDC streaming | Medium (`~50–100 MB` RAM, requires HTTP API) |
-| **`dqlite` (`v1.18.x`)** | WAL-frame Raft in C (`cowsql`) | Linearizable Raft consensus (3/5/7 nodes) | No built-in object storage | High (C/Go embedding; used by Incus) |
+| System                             | Replication Mechanism                                           | Consistency & Failover                                                                   | Object Storage / R2 Fit                                            | Ops Footprint & Portability                                |
+| :--------------------------------- | :-------------------------------------------------------------- | :--------------------------------------------------------------------------------------- | :----------------------------------------------------------------- | :--------------------------------------------------------- |
+| **LiteFS (`v0.5.14`)**             | Linux FUSE passthrough -> LTX files                             | Single-writer (Consul/static lease); local read replicas                                 | Requires separate S3/R2 backup (LiteFS Cloud sunset 2024)          | Medium-High (`~30–50 MB` RAM + FUSE + Consul; Fly-centric) |
+| **Litestream `0.5.x`**             | Async WAL -> LTX to object storage + `litestream-vfs`           | Eventual DR + read-only VFS replicas; manual failover                                    | Native S3 / R2 / GCS / Azure                                       | Low (`~10–20 MB` RAM, single binary, no FUSE)              |
+| **Cloudflare D1**                  | SQLite inside Durable Objects + global read replicas (Apr 2025) | Single primary DO; sequential consistency via Sessions API                               | Native Cloudflare edge ($5/mo Workers Paid: 25B reads, 50M writes) | Zero ops on Cloudflare; Workers-native                     |
+| **Turso (`libsql` / Rust SQLite)** | WAL frame streaming / embedded replicas / Turso Sync            | Primary region writes + local µs embedded reads; `BEGIN CONCURRENT` MVCC in Rust rewrite | Managed Turso Cloud (Supabase acquisition announced Oct 2, 2026)   | Low on servers; portable to Rust/edge/mobile               |
+| **`rqlite` (`v10.10.x`)**          | SQLite over Raft log + HTTP API                                 | Linearizable / configurable reads; automatic Raft failover                               | Snapshot/backup to S3; CDC streaming                               | Medium (`~50–100 MB` RAM, requires HTTP API)               |
+| **`dqlite` (`v1.18.x`)**           | WAL-frame Raft in C (`cowsql`)                                  | Linearizable Raft consensus (3/5/7 nodes)                                                | No built-in object storage                                         | High (C/Go embedding; used by Incus)                       |
 
-*(Sources: [Kanopy Labs Dec 4, 2026](https://kanopylabs.com/blog/sqlite-for-production-turso-litefs-d1); [Onidel Oct 2025](https://onidel.com/blog/sqlite-replication-vps-2025); [TheProtec Oct 2026](https://www.theprotec.com/blog/distributed-sqlite-replication-rqlite-turso-litestream/).)*
+_(Sources: [Kanopy Labs Dec 4, 2026](https://kanopylabs.com/blog/sqlite-for-production-turso-litefs-d1); [Onidel Oct 2025](https://onidel.com/blog/sqlite-replication-vps-2025); [TheProtec Oct 2026](https://www.theprotec.com/blog/distributed-sqlite-replication-rqlite-turso-litestream/).)_
 
 ## 4. Concrete Recommendations for `Fleet`, `Launchpad`, and `id`
 

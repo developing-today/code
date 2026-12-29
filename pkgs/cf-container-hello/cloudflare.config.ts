@@ -9,24 +9,21 @@ import * as entrypoint from "./src/index.ts" with { type: "cf-worker" };
 const helloContainer = defineContainer({
   name: "HelloContainer",
   image: {
-    reference:
-      "registry.cloudflare.com/234b866b99ce2b142d7963d8d139cbfa/hello-world:v1",
+    reference: "registry.cloudflare.com/234b866b99ce2b142d7963d8d139cbfa/hello-world:v1",
   },
   maxInstances: 2,
 });
 const crawlerProbe = defineContainer({
   name: "CrawlerProbe",
   image: {
-    reference:
-      "registry.cloudflare.com/234b866b99ce2b142d7963d8d139cbfa/lab-ops-hub-crawlercontainer:v5",
+    reference: "registry.cloudflare.com/234b866b99ce2b142d7963d8d139cbfa/lab-ops-hub-crawlercontainer:v5",
   },
   maxInstances: 1,
 });
 const helloLite = defineContainer({
   name: "HelloLite",
   image: {
-    reference:
-      "registry.cloudflare.com/234b866b99ce2b142d7963d8d139cbfa/hello-world:v1",
+    reference: "registry.cloudflare.com/234b866b99ce2b142d7963d8d139cbfa/hello-world:v1",
   },
   instanceType: "lite",
   maxInstances: 1,
