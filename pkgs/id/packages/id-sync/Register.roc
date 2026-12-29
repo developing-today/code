@@ -130,6 +130,30 @@ Register := {}.{
         Later => Bool.False
     }
 
+    ## Extract the logical-clock stamp carried by a register entry.
+    stamp : Entry -> LogicalClock.Stamp
+    stamp = |entry| entry.stamp
+
+    ## Extract the writer identifier from a register entry's stamp.
+    writer : Entry -> U64
+    writer = |entry| entry.stamp.writer
+
+    ## Extract the logical tick from a register entry's stamp.
+    tick : Entry -> U64
+    tick = |entry| entry.stamp.tick
+
+    ## True when the entry is a deletion tombstone or holds an empty string.
+    is_empty_text : Entry -> Bool
+    is_empty_text = |entry| Register.text_bytes(entry) == 0
+
+    ## True when `incoming` would strictly supersede `current` on merge.
+    would_overwrite : Entry, Entry -> Bool
+    would_overwrite = |current, incoming| Register.dominates(incoming, current)
+
+    ## True when two entries share the exact same stamp with divergent content.
+    conflicts_with : Entry, Entry -> Bool
+    conflicts_with = |a, b| Register.same_stamp(a, b) and a.content != b.content
+
 
 }
 
@@ -160,3 +184,16 @@ expect Register.dominates(Register.present({ tick: 3, writer: 1 }, "new"), Regis
 expect Register.dominates(Register.present({ tick: 2, writer: 1 }, "old"), Register.present({ tick: 3, writer: 1 }, "new")) == Bool.False
 expect Register.same_stamp(Register.present({ tick: 2, writer: 1 }, "a"), Register.present({ tick: 2, writer: 1 }, "a")) == Bool.True
 expect Register.same_stamp(Register.present({ tick: 2, writer: 1 }, "a"), Register.present({ tick: 2, writer: 2 }, "a")) == Bool.False
+
+expect Register.stamp(Register.present({ tick: 4, writer: 7 }, "hi")) == { tick: 4, writer: 7 }
+expect Register.writer(Register.present({ tick: 4, writer: 7 }, "hi")) == 7
+expect Register.tick(Register.deleted({ tick: 9, writer: 2 })) == 9
+expect Register.is_empty_text(Register.deleted({ tick: 1, writer: 1 })) == Bool.True
+expect Register.is_empty_text(Register.present({ tick: 1, writer: 1 }, "")) == Bool.True
+expect Register.is_empty_text(Register.present({ tick: 1, writer: 1 }, "x")) == Bool.False
+expect Register.would_overwrite(Register.present({ tick: 1, writer: 1 }, "old"), Register.present({ tick: 2, writer: 1 }, "new")) == Bool.True
+expect Register.would_overwrite(Register.present({ tick: 2, writer: 1 }, "new"), Register.present({ tick: 1, writer: 1 }, "old")) == Bool.False
+expect Register.conflicts_with(Register.present({ tick: 2, writer: 1 }, "a"), Register.present({ tick: 2, writer: 1 }, "b")) == Bool.True
+expect Register.conflicts_with(Register.present({ tick: 2, writer: 1 }, "a"), Register.deleted({ tick: 2, writer: 1 })) == Bool.True
+expect Register.conflicts_with(Register.present({ tick: 2, writer: 1 }, "a"), Register.present({ tick: 2, writer: 1 }, "a")) == Bool.False
+expect Register.conflicts_with(Register.present({ tick: 2, writer: 1 }, "a"), Register.present({ tick: 3, writer: 1 }, "b")) == Bool.False

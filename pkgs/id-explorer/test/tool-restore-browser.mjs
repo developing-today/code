@@ -354,6 +354,55 @@ async function exercise() {
     assert.ok(!(await records()).lines.includes("Resistance: 2200 Ω"), "live round must not leak decode answer");
     await sameLegacyBytes(legacyChallenge);
     console.log("RESISTOR_LEGACY_ACTIVITY_OK");
+    for (const [id,label,value,cmd] of [
+      ["resistor-code","Ohms","2200","encode 2200"],
+      ["ohms-led-divider","Supply, volts","5","led supply=5 vf=2 i=20mA count=1"],
+    ]) {
+      await open(id);
+      const damaged=await page.evaluate(id=>{
+        const key=Object.keys(localStorage).find(k=>k.startsWith("id-activity/v1/"+id) && !k.includes("-recovery-"));
+        const save=JSON.parse(localStorage.getItem(key));
+        save.state="incompatible-old-state";
+        const bytes=JSON.stringify(save);
+        localStorage.setItem(key,bytes);
+        return {key,bytes};
+      },id);
+      await page.reload();
+      await page.waitForSelector('body[data-state="ready"]');
+      await page.waitForFunction(()=>!document.querySelector("#activity-original").hidden);
+      const showSaves = async () => {
+        const summary=page.locator("#recovery summary");
+        if(!await summary.isVisible()){
+          const options=page.locator("#cabinet-tools[aria-expanded=false]");
+          if(await options.isVisible())await options.click();
+          const saves=page.locator("#session-tabs [data-session-tab=saves]");
+          if(await saves.isVisible())await saves.click();
+        }
+        if(!await page.locator("#recovery").evaluate(el=>el.open))await summary.click();
+      };
+      await showSaves();
+      await Promise.all([
+        page.waitForURL(url=>url.searchParams.get("local")?.startsWith(id+"-recovery-")),
+        page.getByRole("button",{name:"Start separate local session",exact:true}).click(),
+      ]);
+      await page.waitForSelector('body[data-state="ready"]');
+      await page.getByRole("button",{name:id==="resistor-code"?"Value to colours":"LED resistor",exact:true}).click();
+      await page.getByLabel(label).fill(value);
+      await submit();
+      await waitForToolCommand(id,cmd);
+      await sameLegacyBytes(damaged);
+      await page.reload();
+      await page.waitForSelector('body[data-state="ready"]');
+      assert.equal(await page.getByLabel(label).inputValue(),value);
+      await showSaves();
+      await Promise.all([
+        page.waitForURL(url=>!url.searchParams.has("local")),
+        page.getByRole("link",{name:"Return to the original session",exact:true}).click(),
+      ]);
+      await page.waitForFunction(()=>!document.querySelector("#activity-original").hidden);
+      await sameLegacyBytes(damaged);
+      console.log("CALCULATOR_SEPARATE_SESSION_OK",id);
+    }
     if (published) {
       // Let the final platform notices and request diagnostics settle
       // before checking errors or disposing the browser request context.

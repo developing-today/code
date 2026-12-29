@@ -107,9 +107,9 @@ nix develop ./pkgs/id --command roc test pkgs/id/apps/ghost-armada/game/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/ghost-armada/program/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/ghost-armada/web/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/ghost-armada/stdio/main.roc
-bash pkgs/id/apps/ghost-armada/program/build.sh
-bash pkgs/id/apps/ghost-armada/web/build.sh
-bash pkgs/id/apps/ghost-armada/stdio/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/ghost-armada/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/ghost-armada/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/ghost-armada/stdio/build.sh
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app ghost-armada
 ```
 

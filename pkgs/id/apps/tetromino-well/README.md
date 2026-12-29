@@ -144,6 +144,30 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/tetromino-well/stdio/build.sh
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app tetromino-well
 ```
 
+## Host ABI & Platform Contracts
+
+- **World (`program/main.roc`)**: binds
+  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
+  (`Game.program`, `game/Game.roc:65`) targeting the Wasm32 8-callback Plaza ABI v1
+  (`plaza_*`, v1) specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Web (`web/main.roc`)**: binds
+  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
+  (`Game.program`, bundle `web/tetromino-well-web.wasm`) targeting the Web Wasm ABI v1
+  (`web_*`, v1) specified in [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **Stdio (`stdio/main.roc`)**: binds
+  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
+  (`Game.stdio_program`, `game/Game.roc:72`) targeting the native `x64musl` 3-callback
+  stdio platform (`roc_init`, `roc_update`, `roc_view`), driven by
+  [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
+  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Wants & capability parity (`app.toml` vs `game/Game.roc`, manifest-vs-code discrepancy noted)**:
+  [`game/Game.roc`](game/Game.roc) lines 1064–1065 return `wants = |_m| "{}"` unconditionally
+  (zero runtime host subscriptions or capability requests per
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)),
+  whereas [`app.toml`](app.toml) lines 22–23 declare `purity = "pure"` alongside
+  non-empty `permissions = ["graph", "graph.read"]` (`graph_records` are emitted inline
+  in `records` JSON; 50 inline `expect` checks in `game/Game.roc`).
+
 ## Fleet Schedule & CI Governance
 
 - **Fleet schedule registry**: [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and recurring fleet cadences.

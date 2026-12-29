@@ -67,12 +67,11 @@ python3 pkgs/id/scripts/roc_app_census.py --check --app riichi-mahjong
 
 ## Host ABI & Platform Contracts
 
-- **Canonical ABI specs**: [roc-world/ABI.md](../../examples/roc-world/ABI.md) (native `roc-world` host ABI) and [roc-web-wasm/ABI.md](../../examples/roc-web-wasm/ABI.md) (browser WASM host ABI).
-- **Platform bindings**:
-  - `program/main.roc` — binds `Game.program` to the `roc-world` platform.
-  - `web/main.roc` — binds `Game.program` to the `roc-web-wasm` platform (`wasm_bundle = "web/riichi-mahjong-web.wasm"`).
-  - `stdio/main.roc` — binds `Game.stdio_program` to the `roc-stdio` platform.
+- **World (`program/main.roc`)**: binds [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc) (`Game.program`, 8-field record at `game/Game.roc:125`) targeting the Wasm32 8-callback Plaza guest ABI v1 (`plaza_*`, `plaza_abi_version() -> 1`) specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Web (`web/main.roc`)**: binds [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) (`Game.program`, `wasm_bundle = "web/riichi-mahjong-web.wasm"`) targeting the browser Wasm32 ABI v1 (`web_*`, `web_abi_version() -> 1`) specified in [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **Stdio (`stdio/main.roc`)**: binds [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) (`Game.stdio_program` at `game/Game.roc:132`) targeting the native `x64musl` 3-callback stdio platform (`roc_init`, `roc_update`, `roc_view`; see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Build wrappers**: `program/build.sh`, `web/build.sh`, and `stdio/build.sh` each enforce a zero-argument `exit 2` guard and delegate to `pkgs/id/scripts/build-midway.sh`.
 - **Manifest & capability parity (`app.toml` vs `game/Game.roc`)**:
   - `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`.
   - `purity = "pure"`, `permissions = []`.
-  - `wants` (`game/Game.roc:2348-2349`) returns `"{}"` unconditionally (`wants = |_m| "{}"`), matching `purity = "pure"` and `permissions = []` with zero runtime ABI drift.
+  - `wants` (`game/Game.roc:2348-2349`) returns `"{}"` unconditionally (`wants = |_m| "{}"`), matching `purity = "pure"` and `permissions = []` with zero live subscriptions or requests under [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md).

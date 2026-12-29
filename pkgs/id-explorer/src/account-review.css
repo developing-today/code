@@ -239,3 +239,20 @@
     flex: 1 1 auto;
   }
 }
+
+/* The authenticated host opens this page over its existing shell. */
+button[data-private-review] {
+  min-height: 44px;
+}
+dialog.private-review-page[data-account-ui] {
+  box-sizing: border-box;
+  width: min(70rem, 100% - 1rem);
+  max-height: calc(100dvh - 1rem);
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--line);
+  border-radius: var(--corner);
+}
+dialog.private-review-page::backdrop {
+  background: rgb(6 23 30 / 60%);
+}

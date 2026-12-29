@@ -23,6 +23,7 @@ pub const WEB_ROUTE_DOMAIN: &str = "id/web/route";
 /// Canonical HTTP route request carried inside a [`WEB_ROUTE_DOMAIN`]
 /// admission envelope.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WebRouteRequest {
     /// Uppercase HTTP method (e.g., `"POST"`, `"DELETE"`, `"GET"`).
     pub method: String,
@@ -187,4 +188,31 @@ fn check_web_route_carrier(envelope: &Envelope) -> Result<WebRouteRequest, Lifec
         )));
     }
     Ok(request)
+}
+
+#[cfg(test)]
+mod serde_hardening_tests {
+    use super::*;
+
+    #[test]
+    fn web_route_request_denies_unknown_fields() {
+        let valid = r#"{"method":"POST","path":"/api/items","body_sha256":"abcd"}"#;
+        let parsed = serde_json::from_str::<WebRouteRequest>(valid);
+        assert!(
+            parsed.is_ok(),
+            "WebRouteRequest should accept valid JSON: {parsed:?}"
+        );
+
+        let with_extra = r#"{"method":"POST","path":"/api/items","extra_field":true}"#;
+        match serde_json::from_str::<WebRouteRequest>(with_extra) {
+            Err(err) => {
+                let msg = err.to_string();
+                assert!(
+                    msg.contains("unknown field"),
+                    "WebRouteRequest should fail with unknown field error, got: {msg}"
+                );
+            }
+            Ok(_) => assert!(false, "WebRouteRequest must reject unknown fields"),
+        }
+    }
 }

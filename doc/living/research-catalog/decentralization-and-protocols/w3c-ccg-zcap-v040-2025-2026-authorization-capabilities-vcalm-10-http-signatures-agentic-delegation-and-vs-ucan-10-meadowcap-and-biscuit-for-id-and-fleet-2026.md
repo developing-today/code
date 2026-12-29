@@ -10,8 +10,9 @@
 **W3C CCG Authorization Capabilities (`zcap`)**—formerly styled `ZCAP-LD` and standardized to lowercase `zcap` in July 2026 (`w3c-ccg/zcap-spec#62`, now at **[`v0.4.0`, October 20, 2026](https://w3c-ccg.github.io/zcap-spec/)**) —is the W3C Credentials Community Group's object-capability (ocap) specification built over JSON-LD, Decentralized Identifiers (DIDs), and W3C [Verifiable Credential Data Integrity 1.0](https://www.w3.org/TR/vc-data-integrity/).
 
 In late 2026, `zcap` sits at the center of two converging ecosystems:
+
 1. **Standardized Verifiable Credential Lifecycle APIs**: W3C **[VCALM v1.0](https://www.w3.org/TR/vcalm-1.0/)** (December 15, 2026) uses `zcap`'s `invocationTarget` and `allowedAction` semantics to enforce least-privilege HTTP access without ambient bearer tokens.
-2. **Cross-Organizational Agentic Delegation**: DIF's [*Delegated Authority Evaluations v1.0 Preview*](https://identity.foundation/delegated-authority-evaluations/) and IETF [`draft-helixar-hdp-agentic-delegation-02`](https://datatracker.ietf.org/doc/draft-helixar-hdp-agentic-delegation/02/) (September 11, 2026) evaluate `zcap` alongside **UCAN 1.0**, **Cedar**, and **AuthZEN** for bounded, attenuated, confused-deputy-resistant delegation to autonomous agents.
+2. **Cross-Organizational Agentic Delegation**: DIF's [_Delegated Authority Evaluations v1.0 Preview_](https://identity.foundation/delegated-authority-evaluations/) and IETF [`draft-helixar-hdp-agentic-delegation-02`](https://datatracker.ietf.org/doc/draft-helixar-hdp-agentic-delegation/02/) (September 11, 2026) evaluate `zcap` alongside **UCAN 1.0**, **Cedar**, and **AuthZEN** for bounded, attenuated, confused-deputy-resistant delegation to autonomous agents.
 
 For `id`, `fleet`, and `launchpad`, `zcap` illuminates a concrete architectural trade-off against **UCAN 1.0** (DAG-CBOR/CID proof graphs), **Meadowcap** (Willow namespace/path/time capabilities), and **Biscuit** (Datalog-attenuated tokens): `zcap` carries the **entire delegation chain inline** and binds natively to HTTP Signatures and W3C DIDs, at the cost of JSON-LD canonicalization overhead and online revocation checks.
 
@@ -37,6 +38,7 @@ Authority in `zcap` starts with a **Root Capability** (`urn:zcap:root:<percent-e
 ### 2. Dual Invocation Surfaces & 2026 Proof-Rule Clarification (`#103`)
 
 `zcap` is transport-agnostic (applicable to HTTP, DHTs, or P2P envelopes) and defines two invocation encodings:
+
 - **Invocation HTTP Requests**: Attaching `capability-invocation` and HTTP Signature headers directly to an HTTP request (used by `VCALM v1.0`).
 - **Invocation JSON Objects**: Attaching an embedded `capabilityInvocation` proof to a JSON-LD document's proof set.
 
@@ -44,21 +46,21 @@ In September 2026 ([`w3c-ccg/zcap-spec#103`](https://github.com/w3c-ccg/zcap-spe
 
 ## Comparative Matrix: `zcap v0.4.0` vs. `UCAN 1.0`, `Meadowcap` & `Biscuit`
 
-| Dimension | W3C CCG `zcap v0.4.0` | `UCAN 1.0` | Willow `Meadowcap` | `Biscuit` |
-| :--- | :--- | :--- | :--- | :--- |
-| **Wire Encoding** | JSON-LD (`https://w3id.org/zcap/v1`) + Data Integrity / HTTP Signatures | DAG-CBOR + `varsig` (binary, compact) | Binary capability chain over Willow `(namespace, subspace, path, time)` | Protobuf + Datalog blocks (Ed25519) |
-| **Proof Chain Resolution** | **Full chain carried inline** in invocation | Proofs referenced by **CID** (resolved from local store or network) | Linear delegation chain carried with sync/read/write ops | Self-contained multi-block token |
-| **Offline Verification** | Offline if all controllers use self-certifying DIDs (`did:key`); otherwise needs DID doc cache | Offline with `did:key` + cached CID proof closure | Fully offline / local-first P2P | Fully offline against root public key |
-| **Attenuation Model** | URL path/query prefix narrowing, `allowedAction` subset, extensible `caveat` vocabulary | Structured policy predicates (`not`, `and`, `or`, `==`, `<=`) | Strict 3D area narrowing (`subspace`, `path` prefix, `time` range) | Expressive Datalog facts & checks |
-| **Revocation** | Online verifier check (no universal in-band revocation) | Online / separate revocation message propagation | Out-of-band / epoch rotation | Online revocation-ID list |
-| **Ecosystem Fit (2026)** | W3C `VCALM 1.0`, DID ecosystems, HTTP APIs, agentic delegation evals | IPFS/Iroh/Storacha, local-first RPC, cross-org services | Willow P2P data sync (`id` local-first sync) | Microservices, `fleet`/`launchpad` edge gateways |
+| Dimension                  | W3C CCG `zcap v0.4.0`                                                                          | `UCAN 1.0`                                                          | Willow `Meadowcap`                                                      | `Biscuit`                                        |
+| :------------------------- | :--------------------------------------------------------------------------------------------- | :------------------------------------------------------------------ | :---------------------------------------------------------------------- | :----------------------------------------------- |
+| **Wire Encoding**          | JSON-LD (`https://w3id.org/zcap/v1`) + Data Integrity / HTTP Signatures                        | DAG-CBOR + `varsig` (binary, compact)                               | Binary capability chain over Willow `(namespace, subspace, path, time)` | Protobuf + Datalog blocks (Ed25519)              |
+| **Proof Chain Resolution** | **Full chain carried inline** in invocation                                                    | Proofs referenced by **CID** (resolved from local store or network) | Linear delegation chain carried with sync/read/write ops                | Self-contained multi-block token                 |
+| **Offline Verification**   | Offline if all controllers use self-certifying DIDs (`did:key`); otherwise needs DID doc cache | Offline with `did:key` + cached CID proof closure                   | Fully offline / local-first P2P                                         | Fully offline against root public key            |
+| **Attenuation Model**      | URL path/query prefix narrowing, `allowedAction` subset, extensible `caveat` vocabulary        | Structured policy predicates (`not`, `and`, `or`, `==`, `<=`)       | Strict 3D area narrowing (`subspace`, `path` prefix, `time` range)      | Expressive Datalog facts & checks                |
+| **Revocation**             | Online verifier check (no universal in-band revocation)                                        | Online / separate revocation message propagation                    | Out-of-band / epoch rotation                                            | Online revocation-ID list                        |
+| **Ecosystem Fit (2026)**   | W3C `VCALM 1.0`, DID ecosystems, HTTP APIs, agentic delegation evals                           | IPFS/Iroh/Storacha, local-first RPC, cross-org services             | Willow P2P data sync (`id` local-first sync)                            | Microservices, `fleet`/`launchpad` edge gateways |
 
-*Sources: [zcap v0.4.0](https://w3c-ccg.github.io/zcap-spec/), [W3C VCALM v1.0](https://www.w3.org/TR/vcalm-1.0/), [DIF Delegated Authority Evaluations v1.0 Preview](https://identity.foundation/delegated-authority-evaluations/), [IETF draft-helixar-hdp-agentic-delegation-02](https://datatracker.ietf.org/doc/draft-helixar-hdp-agentic-delegation/02/), and [arXiv:2605.11487v1](https://arxiv.org/html/2605.11487v1).*
+_Sources: [zcap v0.4.0](https://w3c-ccg.github.io/zcap-spec/), [W3C VCALM v1.0](https://www.w3.org/TR/vcalm-1.0/), [DIF Delegated Authority Evaluations v1.0 Preview](https://identity.foundation/delegated-authority-evaluations/), [IETF draft-helixar-hdp-agentic-delegation-02](https://datatracker.ietf.org/doc/draft-helixar-hdp-agentic-delegation/02/), and [arXiv:2605.11487v1](https://arxiv.org/html/2605.11487v1)._
 
 ## Failure Modes & Design Trade-Offs
 
 1. **JSON-LD & Canonicalization Complexity**: Unlike DAG-CBOR (`UCAN 1.0`) or Protobuf (`Biscuit`), JSON-LD Data Integrity proofs rely on RDF Dataset Canonicalization (URDNA2015/RDFC-1.0), adding parser/bundle weight in constrained Wasm or Android runtimes unless restricted to a fixed static `@context`.
-2. **Unknown Caveat Semantics**: As noted in DIF's [*Delegated Authority Evaluations*](https://identity.foundation/delegated-authority-evaluations/), verifiers MUST fail closed on unrecognized `caveat` types and enforce monotonic attenuation at every hop so an unrestricted intermediate delegation cannot widen earlier restrictions.
+2. **Unknown Caveat Semantics**: As noted in DIF's [_Delegated Authority Evaluations_](https://identity.foundation/delegated-authority-evaluations/), verifiers MUST fail closed on unrecognized `caveat` types and enforce monotonic attenuation at every hop so an unrestricted intermediate delegation cannot widen earlier restrictions.
 3. **Header Bloat on Deep Chains**: Carrying full JSON-LD chains inside HTTP headers hits reverse-proxy / Cloudflare Workers header-size limits quickly (4–16 KiB) on multi-hop agentic delegations—favoring short chain depths or body/CID indirection.
 4. **Revocation Latency Across Partitions**: Every delegated capability system (`zcap`, `UCAN`, `Biscuit`) shares the fundamental CAP trade-off: verification can be 100% offline with `did:key`, but **revocation is always online** (or bounded by short capability TTLs).
 

@@ -17,10 +17,10 @@ export function item(size) {
   return { file, bytes, object: descriptor(file) };
 }
 
-export async function storageFixture(t) {
+export async function storageFixture(t, catalog, { bandwidthBytes = 512 << 10 } = {}) {
   const db = catalogDb();
   t.after(() => db.close());
-  const signerKey = await signer(), accounts = new PublisherAccounts(db);
+  const signerKey = await signer(), accounts = new PublisherAccounts(catalog ?? db);
   const adminEmails = "storage-operator@example.invalid";
   function elevate(id, verified = true) {
     accounts.sql("INSERT OR REPLACE INTO google_emails VALUES(?,?,?,?)", id, adminEmails, +verified, Date.now());
@@ -37,19 +37,19 @@ export async function storageFixture(t) {
     }
     return meters.get(key);
   }
-  function open(resolveFile) {
+  function open(resolveFile, { resolvePublished, authorizePublic } = {}) {
     return privateStorage(db, {
-      origin, accounts, adminEmails, meter, resolveFile, operator: () => signerKey.id,
+      origin, accounts, adminEmails, meter, resolveFile, resolvePublished, authorizePublic, operator: () => signerKey.id,
       async approve(record) {
         state.actions.push(record);
         const signature = await sign(signerKey.key, "storage-allowance", record);
         await state.approved?.();
         return signature;
       },
-      classification: () => "private", ceiling: () => "private",
+      classification: () => state.classification ?? "private", ceiling: () => "private",
       member: (id, group) => state.members.get(group) === id,
       authorize: (id, scope) => !state.withdrawn && (scope.account === id || state.members.get(scope.account) === id),
-      transfer: () => ({ policy, expectedVersion: policy.version, bandwidthBytes: 512 << 10,
+      transfer: () => ({ policy, expectedVersion: policy.version, bandwidthBytes,
         inputs: { parallel: 2, overheadMs: 0, latencyMs: 3, bandwidth: 100,
           load: 0.3, assemblyMs: 2, bundleRatio: 0.9 },
         onBytes(n) { state.bytes += n; state.onBytes?.(); } }),

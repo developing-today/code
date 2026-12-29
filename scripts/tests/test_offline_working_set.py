@@ -70,6 +70,43 @@ class T(unittest.TestCase):
         self.assertTrue(plan["expired"])
         self.assertEqual(plan["rows"][0]["state"], "missing")
 
+    def test_readiness_requires_integer_epoch_timestamps(self):
+        for value in (None, True, "2000", 2000.5, float("nan")):
+            with self.subTest(value=value):
+                w = ws()
+                with self.assertRaisesRegex(WorkingSetError, "integer epoch seconds"):
+                    plan_readiness(w, value)
+                w.expires_at = value
+                with self.assertRaisesRegex(WorkingSetError, "integer epoch seconds"):
+                    plan_readiness(w, 1000)
+
+    def test_only_explicit_flags_can_make_a_member_ready(self):
+        w = WorkingSet(
+            [
+                Member(
+                    "unknown",
+                    None,
+                    authorized="false",
+                    present_locally=True,
+                    verified=True,
+                ),
+                Member("missing", 1, present_locally="false", verified=True),
+                Member("unverified", 1, present_locally=True, verified=1),
+                Member("ready", 1, present_locally=True, verified=True),
+            ],
+            byte_budget=10,
+            item_budget=4,
+            expires_at=2000,
+        )
+        for value in (w, apply_eviction(w, [])):
+            plan = plan_readiness(value, 1000)
+            self.assertEqual(plan["rows"][0], {"id": "unknown", "state": "denied"})
+            self.assertEqual(
+                [row["state"] for row in plan["rows"]],
+                ["denied", "missing", "missing", "ready"],
+            )
+            self.assertEqual((plan["used_items"], plan["ready"]), (3, 1))
+
     def test_eviction_deterministic(self):
         evicted = apply_eviction(ws(), ["a"])
         self.assertEqual(plan_readiness(evicted, 1000)["rows"][0]["state"], "missing")
