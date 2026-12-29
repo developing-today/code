@@ -11,7 +11,9 @@ digit, and its cells must add to its target.
 Build and exercise the actual program through Fleet using the pinned Roc
 environment in `pkgs/id-explorer/starter-tools.nix`. The focused command inside
 that environment is `cd ../id/examples/cage-sudoku-stdio && bash build.sh &&
-python3 -B smoke.py ./cage-sudoku`. This is not yet a hosted game.
+python3 -B smoke.py ./cage-sudoku` (prints `ID_CAGE_SUDOKU_NATIVE_OK`,
+`ID_CAGE_SUDOKU_NINE_OK`, `ID_CAGE_SUDOKU_CHECKPOINT_OK`, and
+`ID_CAGE_SUDOKU_CANDIDATES_OK`). This is not yet a hosted game.
 
 `puzzle 9` opens a complete 9×9 practice grid with 3×3 boxes and 36 cages.
 Use cell numbers 0–80 and digits 1–9. `puzzle 4` returns to the tutorial.
@@ -55,6 +57,12 @@ expected cell and digit`, `ERROR invalid checkpoint`).
 - Distinct from the Wasm host contracts in
   [`../roc-world/ABI.md`](../roc-world/ABI.md) (Plaza ABI v1) and
   [`../roc-web-wasm/ABI.md`](../roc-web-wasm/ABI.md) (Web Wasm ABI v1): the
-  3-callback `roc-stdio` platform omits `layout`, `records`, `wants` (see
-  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)),
+  3-callback `roc-stdio` platform ships no `app.toml` manifest and omits
+  `layout`, `records`, `wants` (see
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
+  and [`ABI.md#capability-protocol`](../roc-world/ABI.md#capability-protocol)),
   `snapshot`, and `restore`.
+
+## Scheduled CI coverage
+
+Scheduled validation for `pkgs/id` is tracked in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) and runs via [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`id`, daily at `08:41 UTC` via `41 8 * * *`, plus `workflow_dispatch`, with `5`–`60` minute per-job timeouts).

@@ -80,3 +80,10 @@ limits.
 - `History`
   - Functions: `start`, `can_undo`, `can_redo`, `clear`, `push`, `undo`, `redo`, `undo_depth`, `redo_depth`, `is_empty`, `peek_undo` (`Try(Str, [Empty])`), `peek_redo` (`Try(Str, [Empty])`), `undo_steps`, `redo_steps`, `total_entries` (retained snapshots including current), `clear_redo` (drops pending redo snapshots while keeping current and undo stack), `replace_current` (replaces current snapshot in place without recording an undo step), `resize_capacity` (adjusts capacity, dropping oldest undo and furthest redo entries when shrinking, or clearing both stacks at `0`), `undo_all` (rewinds to the oldest retained undo snapshot), `redo_all` (fast-forwards to the newest retained redo snapshot), `is_at_capacity` (true when the undo stack has reached or exceeded configured capacity), `remaining_undo_capacity` (additional undo entries that fit before oldest snapshots evict), `clear_undo` (drops the undo stack while keeping the current snapshot and pending redo stack).
   - Types: `State := { current, past, future, capacity }`.
+
+## Scheduled CI & Fleet Registry
+
+Automated schedules covering `pkgs/id` packages are tracked in the canonical [fleet schedule registry](../../../../doc/fleet-schedule-registry.md):
+
+- [`id roc game`](../../../../.github/workflows/id-roc-game.yml) — runs daily at `07:17 UTC` (`17 7 * * *`) and on `workflow_dispatch` (per-job timeouts `5`–`180` min).
+- [`id`](../../../../.github/workflows/id-check.yml) — runs daily at `08:41 UTC` (`41 8 * * *`) and on `workflow_dispatch` (per-job timeouts `10`–`360` min).

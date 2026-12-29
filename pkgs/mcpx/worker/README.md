@@ -35,9 +35,24 @@ only public door.
 The mcpx daemon listens on loopback only and is unauthenticated —
 it trusts its only caller, the local bridge proxy. This door is the
 security boundary: it exposes `/mcp` (and its bare-path twin `/`)
-only, behind OAuth/machine-bearer auth (plus unauthenticated `/version`
-and `/healthz` probes). The daemon's `/v1/*` API is never proxied and
-has no public path.
+only, behind OAuth/machine-bearer auth (plus unauthenticated `GET /version`,
+which reports the `VERSION` var stamped per deploy or `"unknown"` when
+unset and returns `405 {"error":"method not allowed"}` on non-GET, and
+`/healthz`, which returns `200 {"ok":true,"service":"mcpx"}` for any HTTP
+method). Upstream `/mcp` proxying targets
+`BRIDGE_BASE` (`https://mcpx-link.security.cab` in `wrangler.toml`)
+with `ACCESS_CLIENT_ID` and `ACCESS_CLIENT_SECRET`, failing closed with
+`500 {"error":"bridge credentials are not configured"}` when any of the
+three is missing. Wrong HTTP methods on `/register`, `/token`, `/revoke`,
+`/logout`, `/oauth/bootstrap/mint`, `/oauth/bootstrap/exchange` (non-POST)
+or `/authorize` (non-GET/POST) return `405 {"error":"method not allowed"}`;
+unknown paths return `404 {"error":"not found"}`. On `/mcp` (and `/`),
+non-POST requests without bridge scope return `405 {"error":"method not allowed"}`
+with `Allow: POST`, pure-bridge requests without `"mcpx"` or `"fleet:*"`
+scope return `403 {"error":"insufficient_scope",...}` (`Cache-Control: no-store`),
+and malformed JSON-RPC bodies on hosted-only (non-bridge) tokens return
+`400` with JSON-RPC `-32700` `"Parse error"` (`Cache-Control: no-store`).
+The daemon's `/v1/*` API is never proxied and has no public path.
 
 Alongside the laptop bridge upstream, `/mcp` also serves direct private
 MCP adapters in `src/index.ts` gated by token scope and capabilities

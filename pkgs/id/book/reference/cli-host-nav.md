@@ -1,6 +1,6 @@
 # Host mode and graph navigation: `id host` and `id nav`
 
-Source: `pkgs/id/crates/id-cli/src/cli/host.rs`, `pkgs/id/crates/id-cli/src/cli/nav.rs`, and the `Host`/`Nav` variants in `pkgs/id/crates/id-cli/src/cli/mod.rs` under https://github.com/developing-today/code/blob/main/pkgs/id/ — provenance only; this chapter is complete without following it.
+Source: `pkgs/id/crates/id-cli/src/cli/host.rs`, `pkgs/id/crates/id-cli/src/cli/nav.rs`, and the `Host`/`Nav`/`NavExport` variants in `pkgs/id/crates/id-cli/src/cli/mod.rs` under https://github.com/developing-today/code/blob/main/pkgs/id/ — provenance only; this chapter is complete without following it.
 
 Two top-level families sit outside the file/world/group families: `host`, which operates a data root of world directories, and `nav`, which walks a typed graph: a snapshot file, or the note graph of this node's event store. The global flags from [The id command line](cli.md) apply as usual.
 
@@ -323,4 +323,30 @@ $ id nav neighbors NOTE --graph graph.json
 $ id nav backlinks NOTE --graph graph.json --edge references
 $ id nav path NOTE --to REPLY --max-depth 4 --graph graph.json --json
 $ id nav backlinks NOTE_ID_HEX
+```
+
+## `id nav-export` — export a nav snapshot envelope
+
+```
+id nav-export [--out <FILE>]
+```
+
+`nav-export` (#32882) exports this node's note graph from `--event-store` (or the default event store) as a stamped `NavSnapshotEnvelope` JSON document for the hosted `id.nav` executor (`id_core::graph::navigation_wire::NavSnapshotEnvelope`). It projects the exact same `LocalEvents::note_navigation` graph that `id nav` walks over the store, serialized in the `--graph` wire form (`WireGraph`) with an empty `hidden` set (because the projection already enforces this node's read visibility).
+
+| Flag    | Argument | Default | Meaning                                                            |
+| ------- | -------- | ------- | ------------------------------------------------------------------ |
+| `--out` | `FILE`   | stdout  | Write the serialized `NavSnapshotEnvelope` JSON to `FILE` instead. |
+
+Envelope fields (`NavSnapshotEnvelope`):
+
+- `snapshot_version`: integer format version (`NAV_SNAPSHOT_VERSION = 1`).
+- `exported_at`: export timestamp in Unix seconds (`u64`).
+- `graph`: the serialized `WireGraph` (`nodes`, `edges`, `hidden`).
+
+Worked example (toy data):
+
+```
+$ id nav-export --out snapshot.json
+$ id nav-export | jq '.snapshot_version'
+1
 ```

@@ -39,3 +39,7 @@ The earlier Fleet placement (`fp_49bc86961550802e248bcf059d5c54c9`) never receiv
 - The queue-broker formatter fixture fingerprint is deterministic test data, not a certificate issued by the test CA.
 - The laptop-agent client/test-daemon row above remains separate from the daemon receiver rows.
 - These rows are illustrative test inputs and outcomes only. The Phase 3 production admission list remains unknown and requires a separate estate census.
+
+## Related documentation
+
+- [Fleet schedule registry](../../../doc/fleet-schedule-registry.md) — canonical inventory of recurring fleet automation, scheduled GitHub Actions workflows, and host timer cadences across the estate.

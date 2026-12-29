@@ -1,7 +1,7 @@
 // Private, live #32463 ranking inputs. Use only the authenticated reader's
-// own directory and the accepted pair shared with a verified local owner.
+// own directory and the accepted pair shared with a verified local owner or delegate.
 import { validPersonID } from "./linked-ids.mjs";
-import { matchesSignalOwner } from "./namespace-signals.mjs";
+import { matchesSignalDelegate, matchesSignalOwner } from "./namespace-signals.mjs";
 import { activeAccount, catalogRoot } from "./namespace-state.mjs";
 
 function check(ok, code = "stale") {
@@ -31,7 +31,7 @@ export async function socialReader(authority, trust, accounts, request) {
   const session = await accounts.sessionInfo(request);
   const { sql } = authority, reader = session?.id;
   check(validPersonID(reader) && session.root === reader, "session");
-  const observations = new Map();
+  const observations = [];
 
   function active() {
     const current = accounts.links.identity(session.sessionHash);
@@ -39,36 +39,45 @@ export async function socialReader(authority, trust, accounts, request) {
       session.expires > Date.now() && current?.root === reader && current.id === reader && activeAccount(sql, reader));
   }
 
-  function observe(facts) {
+  function observe(facts, scope, actor) {
     const { namespace, era } = facts;
     const root = catalogRoot(sql, namespace);
     check(root?.era === era && root.freeze !== "full" && matchesSignalOwner(authority, facts, reader, root.owner));
     const owner = root.owner;
     if (owner.startsWith("group:")) return {};
     check(validPersonID(owner) && activeAccount(sql, owner) && trust.personalize?.(reader, namespace, owner) === true);
-    return relationship(sql, reader, owner);
+    const values = relationship(sql, reader, owner);
+    if (trust.personalizeDelegate && matchesSignalDelegate(authority, facts, reader, scope, actor, trust) &&
+        trust.personalizeDelegate(reader, scope, owner, actor) === true) {
+      values.delegated = true;
+      // Consult only this reader's accepted pair. A delegate's friends
+      // list and other people's relationships stay private.
+      values.delegateFriend = relationship(sql, reader, actor).friend;
+    }
+    return values;
   }
 
   active();
   return {
     id: reader,
-    read(facts, mode) {
+    read(facts, mode, scope, actor) {
       // A matching account spelling at a different home proves nothing
       // about local contacts. Never label live social data as pinned.
       if (facts.mirror) return null;
       check(mode === "live");
       active();
-      const values = Object.freeze(observe(facts));
-      observations.set(facts, values);
+      const values = Object.freeze(observe(facts, scope, actor));
+      observations.push({ facts, scope, actor, values });
       return values;
     },
     current() {
       active();
-      for (const [facts, values] of observations) {
-        const next = observe(facts);
-        check(next.own === values.own && next.friend === values.friend && next.contact === values.contact);
+      for (const { facts, scope, actor, values } of observations) {
+        const next = observe(facts, scope, actor);
+        check(next.own === values.own && next.friend === values.friend && next.contact === values.contact &&
+          next.delegated === values.delegated && next.delegateFriend === values.delegateFriend);
       }
-      if (observations.size) active();
+      if (observations.length) active();
     },
   };
 }

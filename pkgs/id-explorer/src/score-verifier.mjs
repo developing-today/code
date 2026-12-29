@@ -6,6 +6,8 @@ import { prepareCompetition, finishCompetition } from "./score-boards.mjs";
 export { terminalPoints } from "../player/club/app-services.mjs";
 import { bricksCombo, bricksPolicy, hasSoloBoard, scoreSimulation } from "../player/club/app-services.mjs";
 import { publicScoreRun } from "../player/club/score-proof.mjs";
+import { isVmRunHeader, verifyVmRun } from "./vm-score-verifier.mjs";
+export { isVmRunHeader, verifyVmRun };
 
 const digest = value => typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
 const validIdToken = (value, max = 128) =>
@@ -211,6 +213,33 @@ async function available(env, evidence) {
 export async function verifyScore(bundle, env, context = null) {
   const { header, frames } = bundle;
   const id = header.appId;
+  if (!scoreGame(id) && isVmRunHeader(header, bundle.row)) {
+    const vmRes = await verifyVmRun({
+      env,
+      header,
+      frames,
+      romBytes: context?.romBytes ?? null,
+      untrustedRomSource: Boolean(context?.untrustedRomSource),
+      watchDescriptor: context?.watchDescriptor ?? null,
+      boardId: context?.boardId ?? bundle.row?.board_id ?? null,
+      maxFrames: context?.maxFrames,
+      verifyCheckpoints: context?.verifyCheckpoints,
+      hostBackend: context?.hostBackend,
+      allowDynamicWasm: context?.allowDynamicWasm,
+      ...(typeof context?.enableTelemetry === "boolean" ? { enableTelemetry: context.enableTelemetry } : {}),
+      vmCoreModules: context?.vmCoreModules ?? env?.VM_CORE_MODULES ?? null,
+      owner: context?.owner ?? null,
+      receivedAt: context?.receivedAt ?? bundle.row?.received_at ?? null,
+    });
+    const statusCode = vmRes.ok
+      ? 200
+      : vmRes.status === "issuer_unavailable" || vmRes.status === "signature_failed"
+        ? 503
+        : ["missing_rom_bytes", "requires_container_verifier", "pool_excluded", "core_module_unavailable"].includes(vmRes.status)
+          ? 200
+          : 422;
+    return { statusCode, result: vmRes };
+  }
   const selection = selectValidator(header, env);
   if (!selection.release) return selection;
   const { release, evidence: historical } = selection;

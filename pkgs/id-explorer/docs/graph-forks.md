@@ -165,8 +165,8 @@ counts each shared line twice and divides by the combined line count,
 including line endings in the comparison. Binary, document and
 incompatible revisions stay unscored. Overlap cannot establish ancestry.
 
-This surface supports reading, comparing and navigating signed branches
-and related posts. It cannot sign or publish. It accepts up to 8 KiB per
+The reader supports comparing and navigating signed branches and related
+posts. Its HTTP handler cannot sign or publish. It accepts up to 8 KiB per
 request, 32 incident edges and 8 MiB of files per branch inspection,
 1 MiB for the displayed object, 256 discovered IDs per view, and 3 MiB
 per encoded revision response. Larger histories require a narrower view.
@@ -177,3 +177,72 @@ Run `ID_GRAPH_BROWSER=1 npm run test:namespace-claims` with Chromium
 installed to exercise two private signed-in workerd homes, a qualified
 lookup, sibling comparison, account isolation and withdrawal after a
 SQLite restart. Sample files and the signing clients stay in the tests.
+
+### Optional owner actions
+
+To use the [fork view host](graph-fork-view.md#trusted-host-callbacks)
+inside this browser, opt in at both ends. By default the browser offers
+reading and temporary binding pins only.
+
+1. Supply a synchronous `allowOwner(actor, scope)` to
+   `privateGraphBrowser`. Return true only for an active owner workflow
+   under current host policy. A direct session must own the local root
+   in the same era as the selected current binding. Frozen roots, mirrors,
+   other readers and exact binding pins stay read-only.
+2. Pass `{ signal, owner }` to `mountGraphBrowser`. Tie the signal to the
+   login. The optional `owner(scope)` factory receives the opaque view
+   token, namespace, home, era, binding, target, policy, opening query
+   and a signal for this view. Return null for a reader. Otherwise return
+   the session's existing fork callbacks through the trusted host bridge.
+   Supply `commit` and optionally `preview` for publication. Supply
+   `resolve`, `remember`, `currentChoices` and the host's fixed global
+   `query` for durable child pins and ranked follow. The binding lookup
+   and the typed query for nominated children can use different names.
+   Pass the session journal's `replayChoice(parent, ledger)` to inspect a
+   signed historical receipt, and `choices(parent)` to list recent ones.
+   These callbacks use the same private bridge and current access checks.
+3. On the trusted side of that bridge call
+   `await browser.ownerScope(request, view)` for each operation. Pass the
+   current authenticated same-origin JSON POST and opaque view token.
+   This internal method reopens the exact binding, verifies visibility
+   and policy, and derives the actor from the original direct session.
+   Never use a browser-supplied actor or treat the scope as a grant.
+   Independently validate the exact operation, every input, classification
+   and nomination. Keep signing keys and the choice journal on the host.
+   Recheck current permissions and session at the write boundary.
+
+The built-in private dispatcher implements step 3. Supply `ownerActions`
+alongside `allowOwner` on the server and use
+`owner: privateOwnerBridge({ call, query, publish, documents })` from
+`src/graph-browser.mjs` on the client. The authenticated transport passes
+`call(packet, signal)` to `browser.ownerAction(request)` as a same-origin
+JSON POST containing the packet. Forward cancellation. No HTTP write
+route is registered. The packet contains only `view`, `operation` and
+`value`. The bridge accepts up to 5 MiB of JSON for byte arrays and
+up to 1 MiB of revision bytes, matching the reader's object limit.
+
+Configure the trusted host with these members of `ownerActions`.
+
+- `query(scope)` selects the fixed query for this view's choice journal.
+- `authorize(scope, operation, value)` must synchronously approve the
+  exact inputs and publication intent. It can be called repeatedly,
+  including inside the final write transaction. Never infer approval
+  from a view token or the presence of an enabled button.
+- When `publish` is enabled, `sign(scope, event)` returns the signed,
+  unchanged control command after owner approval. The catalog checks
+  the parent proofs and merge result before signing and at commit.
+- When `documents` is enabled, `persistDecision(scope, record, verify)`
+  calls `verify()` at the private write boundary and returns the saved
+  record ID. The transport never receives a document signer.
+
+A committed child becomes navigable only after the catalog supplies its
+signed parent edge. Publishing leaves the selected binding untouched.
+For private documents, `prepareDocument` can persist a verified catalog
+decision for separate owner review. It must never sign the owner's note.
+A later withdrawal or a change of session invalidates the current view.
+After interruption inspect the signed history before retrying a write.
+
+Run `node test/fork-view-browser.mjs` with Chromium available and
+`ID_GRAPH_DOCUMENT_FORK` unset to exercise the owner mount against a
+disposable catalog. The test checks account isolation, private pins,
+ranked follow, a signed update and permission withdrawal.

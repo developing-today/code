@@ -145,3 +145,7 @@ fleet id raw (--raw-path <path> | --subprogram <name> [--subprogram-field <field
 ```
 
 In addition to the four transport verbs above, `fleet-registry` registers `endpoint` and `raw` under `fleet id` (`crates/fleet/src/tools.rs`, design #10390 pass 1, gated on the `tools` capability). `endpoint` reports the resolved target (`--endpoint`, `[id] endpoint`, `FLEET_ID_ENDPOINT`, or `delegate`), and `raw` sends an exact HTTP path and optional body to it. By default `fleet id raw` sends no ambient credential (guest capabilities travel in the request body); `--admin` attaches `x-world-admin-token` from `ID_WORLD_ADMIN_TOKEN` (failing closed when unset). Full flag, safety, and credential rules are documented in [fleet opencode, openchamber, mcpx — tool adapters](tools.md).
+
+## See also
+
+- [Fleet schedule registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of recurring fleet schedules, laptop timers, and CI workflows across surfaces that exercise `fleet id` endpoints and transports.
