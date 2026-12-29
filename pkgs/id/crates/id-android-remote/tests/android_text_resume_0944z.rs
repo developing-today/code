@@ -93,7 +93,7 @@ fn session_drop_classification_and_backoff_schedule_are_stable() {
         SessionDropped::Send,
         SessionDropped::Patch,
     ] {
-        let err = anyhow::Error::new(drop_kind);
+        let err = anyhow::Error::msg(drop_kind);
         assert!(is_session_drop(&err));
         assert!(!format!("{drop_kind}").is_empty());
     }
