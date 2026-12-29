@@ -47,3 +47,18 @@ appropriate operator and evidence sources. It does not receive mail.
 Run `test/account-takedown-host.test.mjs` in Fleet to exercise the real
 device sign-in, signed form, review queue, local serving policy, owner
 delivery, account switching and access refusal with an isolated catalog.
+
+## Optional public log
+
+To serve signed decisions from this same catalog, configure
+`trust.publicTarget` to recheck current public eligibility and supply
+a separate synchronous `admitPublicLog()` rate budget. Mount only
+`GET /takedowns/log` for anonymous readers. Without this callback the
+path returns 404. A denied read receives 429. The reader does not use
+the account cookie or the private account budget.
+
+The [pagination contract](takedown-forms.md#public-decision-log) also
+applies to this host. Never cache pages. Withdrawing a public target,
+changing its alias or anonymizing its case affects the next read.
+Merging a private item hides the entire case. The local serving policy
+and private signed records remain intact.
