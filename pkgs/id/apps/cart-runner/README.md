@@ -4,6 +4,8 @@ A deterministic, pure integer fixed-tick fantasy-console runner built on `id-rng
 
 ## Controls
 
+Uppercase W, UP, S and R work, as do the displayed buttons `[JUMP]`, `[SLIDE]`, `[RESET]`, `[HELP]`, `[RESUME]` and `[RST]`.
+
 - `jump` (`j` / `w` / `x` / `up` / `space`) — leap over low (`#`) and double obstacles.
 - `slide` (`s` / `down`) — duck under high obstacles (or slam back to the ground from mid-air into a 4-tick slide).
 - `pause` / `resume` (`p` / `P` toggle) — freeze ticks and movement while `model.phase == "playing"` and drop the `time.tick` subscription.
@@ -19,24 +21,36 @@ A deterministic, pure integer fixed-tick fantasy-console runner built on `id-rng
 
 ## Hosts and checks
 
-`app.toml` declares `id = "cart-runner"` (`name = "Cart Runner"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "indie"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/cart-runner"`) and supports all eight platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`) with `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/cart-runner-web.wasm"`, `purity = "impure"`, and `permissions = ["time.tick"]`. In `game/Game.roc`, `wants` emits `{"v":1,"subscribe":["time.tick:<tick_ms>"],"requests":[]}` (`120`–`75` ms via `135 - 15 * speed_for_ticks(model.ticks)`) while `model.phase == "playing" and !model.paused` and `"{}"` otherwise; `game/Game.roc` contains 16 inline `expect` tests.
+`app.toml` declares `id = "cart-runner"` (`name = "Cart Runner"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/cart-runner"`) and supports all eight platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`) with `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/cart-runner-web.wasm"`, `purity = "impure"`, and `permissions = ["time.tick"]` (`app.toml:7`, `app.toml:22-23`). In `game/Game.roc:456-459`, `wants` emits `{"v":1,"subscribe":["time.tick:<tick_ms>"],"requests":[]}` (`120`–`75` ms via `135 - 15 * speed_for_ticks(model.ticks)`) while `model.phase == "playing" and !model.paused` and `"{}"` otherwise; `game/Game.roc` contains 18 inline `expect` tests.
 
-From `pkgs/id/apps/cart-runner`:
+From the repository root inside the `pkgs/id` Nix development shell:
 
 ```sh
-roc test game/main.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
-node test-web.mjs
+nix develop ./pkgs/id --command roc test pkgs/id/apps/cart-runner/game/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/cart-runner/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/cart-runner/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/cart-runner/stdio/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/cart-runner/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/cart-runner/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/cart-runner/stdio/build.sh
+nix develop ./pkgs/id --command node pkgs/id/apps/cart-runner/test-web.mjs
+python3 -I pkgs/id/scripts/roc_app_census.py --check --app cart-runner
 ```
 
 ## Host ABI & Platform Contracts
 
-- **Specs:** [`roc-world/ABI.md`](../../examples/roc-world/ABI.md), [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md), and [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md).
+- **Specs:** [`roc-world/ABI.md`](../../examples/roc-world/ABI.md) (and [`roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)), [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md), [`roc-stdio/README.md`](../../examples/roc-stdio/README.md), [`roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig), and [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md).
 - **Entrypoints:**
-  - `program/main.roc` binds `Game.program` against `../../examples/roc-world/platform.roc`.
-  - `web/main.roc` binds `Game.program` against `../../examples/roc-web-wasm/platform.roc`.
-  - `stdio/main.roc` wraps `Game.program` with `Inspect.stdio_full(Game.program, "cart-runner")` from `../../packages/id-midway-kit/package.roc` against `../../examples/roc-stdio/platform.roc`.
-- **Capability Wants:** `game/Game.roc` (lines 444–447) emits `{"v":1,"subscribe":["time.tick:<tick_ms>"],"requests":[]}` while `model.phase == "playing" and !model.paused`, and `"{}"` otherwise, matching `permissions = ["time.tick"]` in `app.toml`.
-- **Build Scripts:** `program/build.sh`, `web/build.sh`, and `stdio/build.sh` accept no arguments (exiting with status `2` on unexpected arguments) and delegate to `../../scripts/build-midway.sh`.
+  - `program/main.roc` binds `Game.program` (`game/Game.roc:39-49`) against [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc).
+  - `web/main.roc` binds `Game.program` (`game/Game.roc:39-49`) against [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc).
+  - `stdio/main.roc:12` wraps `Game.program` (`game/Game.roc:39-49`) with `Inspect.stdio_full(Game.program, "cart-runner")` from [`../../packages/id-midway-kit/package.roc`](../../packages/id-midway-kit/package.roc) against [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc), driven by [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig).
+- **Capability Wants:** `game/Game.roc:456-459` emits `{"v":1,"subscribe":["time.tick:<tick_ms>"],"requests":[]}` while `model.phase == "playing" and !model.paused`, and `"{}"` otherwise, matching `app.toml:22-23` (`purity = "impure"`, `permissions = ["time.tick"]`; 18 inline `expect` checks in `game/Game.roc`).
+- **Build Scripts:** `program/build.sh`, `web/build.sh`, and `stdio/build.sh` accept no arguments (exiting with status `2` on unexpected arguments) and delegate to [`../../scripts/build-midway.sh`](../../scripts/build-midway.sh).
+
+## Fleet Schedule & CI References
+
+Automated checks and scheduled runs covering `pkgs/id` components are tracked in the repository's central schedule registry and GitHub Actions workflows:
+
+- [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
+- [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC).
+- [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC).

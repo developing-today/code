@@ -223,6 +223,11 @@ impl Area {
     }
 
     /// Whether `point` lies inside the area on all three axes.
+    // The length guard compares `point.path` against `self.path_prefix`
+    // on purpose: this is a prefix test, and the slice comparison below
+    // pins the exact prefix. (The struct has no `path` field to confuse
+    // it with.)
+    #[allow(clippy::suspicious_operation_groupings)]
     #[must_use]
     pub fn includes(&self, point: &AreaPoint) -> bool {
         self.namespace == point.namespace

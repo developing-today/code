@@ -1,3 +1,8 @@
+//! ABI drift audit (2026-12-28T22:19:01Z, base e05b7143e314): pure Rust
+//! async integration test suite exercising pkgs/id/crates/id-core/src/frames.rs
+//! with zero FFI symbols, host shims, or Roc platform bindings; no drift against
+//! pkgs/id/examples/roc-world/ABI.md, pkgs/id/examples/roc-web-wasm/ABI.md, or
+//! pkgs/id/examples/roc-stdio/platform.roc. (Refs #20792, Refs #20785)
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use id_core::frames::{mark_binary_frame, read_frame_from, unmark_binary_frame, write_frame_to};

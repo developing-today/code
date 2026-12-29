@@ -15,20 +15,19 @@
 RFC 10013 defines a compact CBOR and JSON data model for representing
 individual measured components inside an Entity Attestation Token (EAT)
 `measurements` claim (RFC 9711 Section 4.2.16). It serves as a lightweight
-alternative or complement to Concise Software Identification (CoSWID, RFC
-9393) when attesting non-filesystem artifacts such as early-boot firmware
+alternative or complement to Concise Software Identification (CoSWID, RFC 9393) when attesting non-filesystem artifacts such as early-boot firmware
 images, runtime integrity checker (RTIC) regions, and CPU configuration
 registers.
 
 ## 2. Information Model (Section 3, Table 1)
 
-| Field | Requirement | Semantics |
-| --- | --- | --- |
-| Component Name | REQUIRED | Identifier for the measured artifact; MUST remain stable across software releases. |
-| Component Version | OPTIONAL | Release version string; Semantic Versioning (SemVer) is RECOMMENDED. |
-| Digested or Raw Value | REQUIRED | Either a cryptographic digest of the component or its raw measurement bytes. |
-| Digest Algorithm | REQUIRED (if digested) | Hash algorithm identifier from the IANA Named Information Hash Algorithm Registry. |
-| Authorities | OPTIONAL | Cryptographic identifiers of signing authorities for the component (distinct from the EAT signer). |
+| Field                 | Requirement            | Semantics                                                                                          |
+| --------------------- | ---------------------- | -------------------------------------------------------------------------------------------------- |
+| Component Name        | REQUIRED               | Identifier for the measured artifact; MUST remain stable across software releases.                 |
+| Component Version     | OPTIONAL               | Release version string; Semantic Versioning (SemVer) is RECOMMENDED.                               |
+| Digested or Raw Value | REQUIRED               | Either a cryptographic digest of the component or its raw measurement bytes.                       |
+| Digest Algorithm      | REQUIRED (if digested) | Hash algorithm identifier from the IANA Named Information Hash Algorithm Registry.                 |
+| Authorities           | OPTIONAL               | Cryptographic identifiers of signing authorities for the component (distinct from the EAT signer). |
 
 ## 3. CDDL Data Model (Section 4)
 
@@ -37,13 +36,13 @@ parity between JSON (`J`) and CBOR (`C`) encodings.
 
 ### 3.1 `measured-component` Map Keys
 
-| JSON Key | CBOR Key | CDDL Type / Structure | Notes |
-| --- | --- | --- | --- |
-| `id` | `1` | `[name: text, ?version: [val: text, ?scheme: coswid.$version-scheme]]` | Required component identity; optional version tuple reuses CoSWID version-scheme socket. |
-| `digested-measurement` | `2` | `digest = [alg: (int / text), val: JC<b64u, bytes>]` | Uses IANA Named Information Hash Algorithm Registry; `int` algorithm ID is RECOMMENDED. |
-| `authorities` | `3` | `[+ JC<b64u, bytes>]` | Non-empty list of public keys, certificates, or thumbprints identifying component signers. |
-| `flags` | `4` | `JC<bytes8-b64u, bytes8>` | Exact 8-byte (64-bit) profile-defined bitfield. |
-| `raw-measurement` | `5` | `bytes` (base64url in JSON) | Raw unhashed measurement value; decoders MAY enforce allocation bounds. |
+| JSON Key               | CBOR Key | CDDL Type / Structure                                                  | Notes                                                                                      |
+| ---------------------- | -------- | ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `id`                   | `1`      | `[name: text, ?version: [val: text, ?scheme: coswid.$version-scheme]]` | Required component identity; optional version tuple reuses CoSWID version-scheme socket.   |
+| `digested-measurement` | `2`      | `digest = [alg: (int / text), val: JC<b64u, bytes>]`                   | Uses IANA Named Information Hash Algorithm Registry; `int` algorithm ID is RECOMMENDED.    |
+| `authorities`          | `3`      | `[+ JC<b64u, bytes>]`                                                  | Non-empty list of public keys, certificates, or thumbprints identifying component signers. |
+| `flags`                | `4`      | `JC<bytes8-b64u, bytes8>`                                              | Exact 8-byte (64-bit) profile-defined bitfield.                                            |
+| `raw-measurement`      | `5`      | `bytes` (base64url in JSON)                                            | Raw unhashed measurement value; decoders MAY enforce allocation bounds.                    |
 
 ### 3.2 EAT Measurement Socket Extensions (Section 4.4)
 
@@ -81,10 +80,10 @@ the consumer **MUST reject the EAT**.
 
 ## 5. IANA Registrations (Section 7)
 
-| Media Type | CoAP Content-Format ID | Reference |
-| --- | --- | --- |
-| `application/measured-component+cbor` | `295` | RFC 10013 |
-| `application/measured-component+json` | `296` | RFC 10013 |
+| Media Type                            | CoAP Content-Format ID | Reference |
+| ------------------------------------- | ---------------------- | --------- |
+| `application/measured-component+cbor` | `295`                  | RFC 10013 |
+| `application/measured-component+json` | `296`                  | RFC 10013 |
 
 ## 6. Implementation Checklist for `developing-today/code`
 

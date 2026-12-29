@@ -1340,15 +1340,15 @@ With `--opaque`, prompts for the password once and runs an OPAQUE login; the wra
 id login enrol --server <URL> (--opaque <ACCOUNT_ID> | --oidc) --recovery-commitment <HEX> [--custody <PROFILE>] [--client] [--json]
 ```
 
-| Flag                    | Argument   | Default       | Meaning                                                                                 |
-| ----------------------- | ---------- | ------------- | --------------------------------------------------------------------------------------- |
-| `--server`              | URL        | required      | The authorizer's base URL: https, or http on a loopback host.                           |
-| `--opaque`              | account ID | none          | Log in with this OPAQUE (password) account identifier.                                  |
-| `--oidc`                | switch     | off           | Log in with the authorizer's OIDC provider instead of a password.                       |
-| `--recovery-commitment` | hex        | required      | SHA-256 of the identity's current recovery set, as 64 hex digits.                       |
+| Flag                    | Argument   | Default       | Meaning                                                                                                                   |
+| ----------------------- | ---------- | ------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `--server`              | URL        | required      | The authorizer's base URL: https, or http on a loopback host.                                                             |
+| `--opaque`              | account ID | none          | Log in with this OPAQUE (password) account identifier.                                                                    |
+| `--oidc`                | switch     | off           | Log in with the authorizer's OIDC provider instead of a password.                                                         |
+| `--recovery-commitment` | hex        | required      | SHA-256 of the identity's current recovery set, as 64 hex digits.                                                         |
 | `--custody`             | profile    | `b-user-held` | The custody profile the identity was set up under (`a-service-held`, `b-user-held`, `c-security-code`, `d-pseudo-login`). |
-| `--client`              | switch     | off           | Enrol the client key instead of the server key.                                         |
-| `--json`                | switch     | off           | Print JSON instead of lines (the family-level flag).                                    |
+| `--client`              | switch     | off           | Enrol the client key instead of the server key.                                                                           |
+| `--json`                | switch     | off           | Print JSON instead of lines (the family-level flag).                                                                      |
 
 Exactly one of `--opaque` and `--oidc` is required.
 

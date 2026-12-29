@@ -177,8 +177,8 @@ fn max_args_bytes_measures_compact_serialized_bytes_not_raw_whitespace()
 }
 
 #[test]
-fn request_order_args_normalization_and_duplicate_id_vs_duplicate_cap()
--> Result<(), Box<dyn Error>> {
+fn request_order_args_normalization_and_duplicate_id_vs_duplicate_cap() -> Result<(), Box<dyn Error>>
+{
     let doc = r#"{
         "v": 1,
         "requests": [

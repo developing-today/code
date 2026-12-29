@@ -22,6 +22,11 @@ import {
 } from './avatars/achievements.mjs'
 import {hasCapability,isNpcId,isReservedServiceId,isValidRole} from './themes/roles.mjs'
 import {WAREHOUSE_W,WAREHOUSE_H,WAREHOUSE_HALF_W,stationPoint} from './tube.mjs'
+import {
+  createPlacementState,placeNextCabinet,moveCabinetManual,syncCabinetRegistration,
+  shuffleWarehouse,rerollAllCabinets,getFamilyAccentColor,isValidStation,BANK as WAREHOUSE_BANK,
+  MAX_WORLD_COORD,
+} from './warehouse-placement.mjs'
 
 export {CHAT_CHANNELS,canHearMessage,parseChatChannel}
 export const SPRINT_MAX_SPEED = 390
@@ -663,6 +668,50 @@ export class SuperWorld {
       PRIMARY KEY(group_id, actor)
     )`)
     this.sql.exec('CREATE TABLE IF NOT EXISTS place_pw_attempts(place TEXT NOT NULL, actor TEXT NOT NULL, fails INTEGER NOT NULL, locked_until INTEGER NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY(place, actor))')
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS super_cabinet_placements(
+      id TEXT PRIMARY KEY,
+      title TEXT NOT NULL DEFAULT '',
+      slot_x INTEGER NOT NULL,
+      slot_y INTEGER NOT NULL,
+      slot_index INTEGER NOT NULL,
+      world_x REAL NOT NULL,
+      world_y REAL NOT NULL,
+      slot_dx REAL NOT NULL DEFAULT 0,
+      slot_dy REAL NOT NULL DEFAULT 0,
+      family_accent TEXT NOT NULL DEFAULT '',
+      kind TEXT NOT NULL DEFAULT 'roc',
+      vm_family TEXT,
+      origin TEXT NOT NULL DEFAULT 'repo',
+      is_vm_host INTEGER NOT NULL DEFAULT 0,
+      placed_at TEXT NOT NULL,
+      seed TEXT NOT NULL DEFAULT '',
+      telemetry_json TEXT,
+      updated_at INTEGER NOT NULL,
+      rev INTEGER NOT NULL DEFAULT 1
+    )`)
+    this.sql.exec('CREATE INDEX IF NOT EXISTS super_cabinet_placements_slot ON super_cabinet_placements(slot_x, slot_y, slot_index)')
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS super_cabinet_history(
+      seq INTEGER PRIMARY KEY AUTOINCREMENT,
+      cabinet_id TEXT NOT NULL,
+      cabinet_seq INTEGER NOT NULL,
+      timestamp TEXT NOT NULL,
+      actor TEXT NOT NULL,
+      reason TEXT NOT NULL,
+      prev_slot_json TEXT,
+      next_slot_json TEXT NOT NULL,
+      prev_world_json TEXT,
+      next_world_json TEXT NOT NULL,
+      prev_offset_json TEXT,
+      next_offset_json TEXT NOT NULL,
+      telemetry_json TEXT
+    )`)
+    this.sql.exec('CREATE INDEX IF NOT EXISTS super_cabinet_history_by_id ON super_cabinet_history(cabinet_id, cabinet_seq)')
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS super_arcade_layout(
+      slot INTEGER PRIMARY KEY CHECK(slot >= 0 AND slot < 24),
+      game_id TEXT NOT NULL,
+      updated_by TEXT NOT NULL,
+      updated_at INTEGER NOT NULL
+    )`)
     let [secretRow]=this.sql.exec('SELECT key_hex FROM achievement_secret WHERE id=1')
     if(!secretRow){
       const keyHex=randomHex32()
@@ -698,8 +747,185 @@ export class SuperWorld {
       onComplete:(actor,_kind,receiptId,now)=>this.issueAchievement(actor,'shop_artisan',{worldProof:receiptId,now}),
     })
     this.recentMovers=new Map()
+    this.carriedCabinets=new Map()
     this._adminQueue=Promise.resolve()
     this._pwInFlight=new Set()
+  }
+  _rowToPlacement(row){
+    let telemetry=null
+    if(typeof row.telemetry_json==='string'&&row.telemetry_json){
+      try{telemetry=JSON.parse(row.telemetry_json)}catch{telemetry=null}
+    }
+    return {
+      id:row.id,
+      title:row.title||row.id,
+      slot:{x:row.slot_x,y:row.slot_y,slotIndex:row.slot_index},
+      worldPos:{x:row.world_x,y:row.world_y},
+      slotOffset:{dx:row.slot_dx,dy:row.slot_dy},
+      familyAccent:row.family_accent||getFamilyAccentColor({kind:row.kind,vmFamily:row.vm_family,origin:row.origin,isVmHost:Boolean(row.is_vm_host)}),
+      kind:row.kind||'roc',
+      vmFamily:row.vm_family??null,
+      origin:row.origin||'repo',
+      isVmHost:Boolean(row.is_vm_host),
+      placedAt:row.placed_at,
+      seed:row.seed||'',
+      ...(telemetry?{telemetry}:{}),
+    }
+  }
+  _listCabinetPlacements(){
+    return [...this.sql.exec('SELECT * FROM super_cabinet_placements ORDER BY placed_at ASC, id ASC')].map(r=>this._rowToPlacement(r))
+  }
+  _loadPlacementState(){
+    const state=createPlacementState()
+    const rows=[...this.sql.exec('SELECT * FROM super_cabinet_placements ORDER BY placed_at ASC, id ASC')]
+    for(const row of rows){
+      const pl=this._rowToPlacement(row)
+      state.placements[pl.id]=pl
+      state.placementOrder.push(pl.id)
+      state.occupiedSlots[`${pl.slot.x},${pl.slot.y},${pl.slot.slotIndex}`]=pl.id
+      const sk=`${pl.slot.x},${pl.slot.y}`
+      if(!state.stationOccupancy[sk])state.stationOccupancy[sk]=[]
+      state.stationOccupancy[sk].push(pl.id)
+    }
+    for(const row of this.sql.exec('SELECT cabinet_id, MAX(cabinet_seq) AS max_seq FROM super_cabinet_history GROUP BY cabinet_id')){
+      if(row?.cabinet_id&&Number.isInteger(row.max_seq))state.seqByCabinet[row.cabinet_id]=row.max_seq
+    }
+    return state
+  }
+  _savePlacementRow(pl,now){
+    const telemetryJson=pl.telemetry?JSON.stringify(pl.telemetry):null
+    this.sql.exec(
+      `INSERT INTO super_cabinet_placements(
+        id,title,slot_x,slot_y,slot_index,world_x,world_y,slot_dx,slot_dy,
+        family_accent,kind,vm_family,origin,is_vm_host,placed_at,seed,telemetry_json,updated_at,rev
+      ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1)
+      ON CONFLICT(id) DO UPDATE SET
+        title=excluded.title,slot_x=excluded.slot_x,slot_y=excluded.slot_y,slot_index=excluded.slot_index,
+        world_x=excluded.world_x,world_y=excluded.world_y,slot_dx=excluded.slot_dx,slot_dy=excluded.slot_dy,
+        family_accent=excluded.family_accent,kind=excluded.kind,vm_family=excluded.vm_family,
+        origin=excluded.origin,is_vm_host=excluded.is_vm_host,seed=excluded.seed,
+        telemetry_json=excluded.telemetry_json,updated_at=excluded.updated_at,rev=super_cabinet_placements.rev+1`,
+      pl.id,
+      String(pl.title||pl.id).slice(0,120),
+      pl.slot.x,
+      pl.slot.y,
+      pl.slot.slotIndex,
+      pl.worldPos.x,
+      pl.worldPos.y,
+      pl.slotOffset?.dx??0,
+      pl.slotOffset?.dy??0,
+      pl.familyAccent||getFamilyAccentColor(pl),
+      pl.kind||'roc',
+      pl.vmFamily??null,
+      pl.origin||'repo',
+      pl.isVmHost?1:0,
+      pl.placedAt||new Date(now).toISOString(),
+      pl.seed||'',
+      telemetryJson,
+      now
+    )
+  }
+  _appendHistoryRow(entry){
+    this.sql.exec(
+      `INSERT INTO super_cabinet_history(
+        cabinet_id,cabinet_seq,timestamp,actor,reason,
+        prev_slot_json,next_slot_json,prev_world_json,next_world_json,
+        prev_offset_json,next_offset_json,telemetry_json
+      ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
+      entry.id,
+      Number.isInteger(entry.seq)?entry.seq:1,
+      entry.timestamp||new Date().toISOString(),
+      String(entry.actor||'system').slice(0,128),
+      String(entry.reason||'auto').slice(0,64),
+      entry.prevSlot?JSON.stringify(entry.prevSlot):null,
+      JSON.stringify(entry.nextSlot),
+      entry.prevWorldPos?JSON.stringify(entry.prevWorldPos):null,
+      JSON.stringify(entry.nextWorldPos),
+      entry.prevSlotOffset?JSON.stringify(entry.prevSlotOffset):null,
+      JSON.stringify(entry.nextSlotOffset??{dx:0,dy:0}),
+      entry.telemetry?JSON.stringify(entry.telemetry):null
+    )
+  }
+  _listCabinetHistory(cabinetId,limit=100){
+    const cap=Math.max(1,Math.min(500,Math.floor(Number(limit)||100)))
+    return [...this.sql.exec(
+      'SELECT * FROM super_cabinet_history WHERE cabinet_id=? ORDER BY cabinet_seq ASC LIMIT ?',
+      cabinetId,cap
+    )].map(row=>({
+      id:row.cabinet_id,
+      seq:row.cabinet_seq,
+      timestamp:row.timestamp,
+      actor:row.actor,
+      reason:row.reason,
+      prevSlot:row.prev_slot_json?JSON.parse(row.prev_slot_json):null,
+      nextSlot:JSON.parse(row.next_slot_json),
+      prevWorldPos:row.prev_world_json?JSON.parse(row.prev_world_json):null,
+      nextWorldPos:JSON.parse(row.next_world_json),
+      prevSlotOffset:row.prev_offset_json?JSON.parse(row.prev_offset_json):null,
+      nextSlotOffset:JSON.parse(row.next_offset_json),
+      ...(row.telemetry_json?{telemetry:JSON.parse(row.telemetry_json)}:{}),
+    }))
+  }
+  _getArcadeLayout(){
+    const rows=[...this.sql.exec('SELECT slot, game_id FROM super_arcade_layout ORDER BY slot ASC')]
+    if(!rows.length)return null
+    const slots=new Array(24).fill(null)
+    for(const r of rows){
+      if(Number.isInteger(r.slot)&&r.slot>=0&&r.slot<24)slots[r.slot]=r.game_id
+    }
+    return slots
+  }
+  _setArcadeLayout(rawSlots,actor,now){
+    const validGameId=id=>typeof id==='string'&&/^[a-z0-9][a-z0-9_-]{0,99}$/.test(id)&&!['super','constructor','prototype'].includes(id)
+    if(rawSlots===null||(Array.isArray(rawSlots)&&rawSlots.length===0)){
+      this.ctx.storage.transactionSync(()=>{
+        this.sql.exec('DELETE FROM super_arcade_layout')
+      })
+      return null
+    }
+    if(!Array.isArray(rawSlots))return undefined
+    const normalized=new Array(24).fill(null)
+    if(rawSlots.length&&typeof rawSlots[0]==='object'&&rawSlots[0]!==null&&Object.hasOwn(rawSlots[0],'slot')){
+      for(const item of rawSlots){
+        if(!item||!Number.isInteger(item.slot)||item.slot<0||item.slot>=24)return undefined
+        const gid=item.id??item.gameId??null
+        if(gid!==null&&!validGameId(gid))return undefined
+        normalized[item.slot]=gid
+      }
+    }else{
+      if(rawSlots.length>24)return undefined
+      for(let i=0;i<rawSlots.length;i++){
+        const gid=rawSlots[i]
+        if(gid!==null&&gid!==undefined&&gid!==''){
+          if(!validGameId(gid))return undefined
+          normalized[i]=gid
+        }
+      }
+    }
+    const seenGames=new Set()
+    for(const gid of normalized){
+      if(gid!==null){
+        if(seenGames.has(gid))return undefined
+        seenGames.add(gid)
+      }
+    }
+    this.ctx.storage.transactionSync(()=>{
+      this.sql.exec('DELETE FROM super_arcade_layout')
+      for(let i=0;i<24;i++){
+        if(normalized[i]){
+          this.sql.exec('INSERT INTO super_arcade_layout(slot,game_id,updated_by,updated_at) VALUES(?,?,?,?)',i,normalized[i],actor,now)
+        }
+      }
+    })
+    return normalized.some(Boolean)?normalized:null
+  }
+  _broadcastAll(payload){
+    for(const s of this.ctx.getWebSockets()){
+      if(s.readyState===1)send(s,payload)
+    }
+  }
+  _listCarried(){
+    return [...this.carriedCabinets.entries()].map(([actor,v])=>({actor,cabinetId:v.cabinetId}))
   }
   _isPasswordLocked(place,actor,now){
     const [row]=this.sql.exec('SELECT fails,locked_until,updated_at FROM place_pw_attempts WHERE place=? AND actor=?',place,actor)
@@ -1194,6 +1420,28 @@ export class SuperWorld {
       if(pathname==='/place/import')return this._importPlaceRoute(request)
       if(pathname==='/place/import/rollback')return this._importRollbackRoute(request)
       if(pathname==='/place/import/finalize_rollback')return this._finalizeRollbackRoute(request)
+      if(pathname==='/internal/cabinets/sync'){
+        let body
+        try{body=await request.json()}catch{return new Response(JSON.stringify({error:'Invalid JSON'}),{status:400,headers:{'Content-Type':'application/json'}})}
+        const rawList=Array.isArray(body?.placements)?body.placements:body?.placements&&typeof body.placements==='object'?Object.values(body.placements):[]
+        const now=Date.now()
+        this.ctx.storage.transactionSync(()=>{
+          for(const pl of rawList){
+            if(pl&&typeof pl.id==='string'&&pl.slot&&pl.worldPos)this._savePlacementRow(pl,now)
+          }
+        })
+        const placements=this._listCabinetPlacements()
+        this._broadcastAll({type:'cabinet-sync',placements})
+        return new Response(JSON.stringify({ok:true,count:placements.length}),{status:200,headers:{'Content-Type':'application/json'}})
+      }
+      if(pathname==='/internal/arcade-layout/sync'){
+        let body
+        try{body=await request.json()}catch{return new Response(JSON.stringify({error:'Invalid JSON'}),{status:400,headers:{'Content-Type':'application/json'}})}
+        const slots=this._setArcadeLayout(body?.slots??null,String(body?.actor||'catalog'),Date.now())
+        if(slots===undefined)return new Response(JSON.stringify({error:'Invalid arcade layout'}),{status:400,headers:{'Content-Type':'application/json'}})
+        this._broadcastAll({type:'arcade-layout',slots})
+        return new Response(JSON.stringify({ok:true,slots}),{status:200,headers:{'Content-Type':'application/json'}})
+      }
       if(['/registered','/delete','/deactivate','/restore','/transfer','/transfer/commit','/transfer/rollback','/quota','/lookup','/sync-meta','/public'].includes(pathname))
         return this.ctx.storage.transactionSync(()=>directory(this.sql,request,{quota:this.env?.PLACE_DIRECTORY_QUOTA}))
       return new Response('Place unavailable',{status:403})
@@ -2057,9 +2305,15 @@ export class SuperWorld {
         )
       }
       const admin={member:this.isAdminMember(id,a),owner:this.isAdminOwner(id,a),group:'admins'}
+      const cabinetPlacements=this._listCabinetPlacements()
+      const arcadeLayout=this._getArcadeLayout()
+      const carriedCabinets=this._listCarried()
       send(ws,{type:'welcome',player:presence(a,a.syncState===1),n,state:this.liveState(a.syncState===1),
         people:this.people(ws,a.interest??null,a.syncState===1),at:now,commit:a.commit,
         ...(m.interest!==undefined?{interest:a.interest??null}:{}),
+        ...(cabinetPlacements.length?{cabinetPlacements}:{}),
+        ...(arcadeLayout?{arcadeLayout}:{}),
+        ...(carriedCabinets.length?{carriedCabinets}:{}),
         admin,place,blocks:this.safety.list(id,now),freight:a.registry===1?{actor:id,...stops}:undefined})
       this.save(ws,a,'join',a.player)
       if(refusal&&Number.isSafeInteger(m.seatRequest))
@@ -2231,6 +2485,210 @@ export class SuperWorld {
           this.publishEdit({type:'edit',key:lineupKey,...lineup},undefined,fixtureMeta(lineupKey,lineup.value))
         }
         return replyAdmin({ok:true,lineup:lineup?.value??this.state[lineupKey]?.value??null})
+      }
+      if(m.op==='cabinet-list'){
+        return replyAdmin({
+          ok:true,
+          placements:this._listCabinetPlacements(),
+          arcadeLayout:this._getArcadeLayout(),
+          carried:this._listCarried(),
+        })
+      }
+      if(m.op==='cabinet-place'){
+        const cab=m.cabinet
+        if(!cab||typeof cab.id!=='string'||!cab.id.trim()||cab.id.length>100)return replyAdmin({error:'Invalid cabinet descriptor'})
+        const state=this._loadPlacementState()
+        if(Object.hasOwn(state.placements,cab.id)){
+          return replyAdmin({ok:true,existed:true,placement:state.placements[cab.id]})
+        }
+        try{
+          const res=placeNextCabinet(state,cab,{actor:p.id,reason:m.reason||'auto',timestamp:new Date(now).toISOString()})
+          this.ctx.storage.transactionSync(()=>{
+            this._savePlacementRow(res.placement,now)
+            this._appendHistoryRow(res.historyEntry)
+          })
+          this._broadcastAll({type:'cabinet-update',placement:res.placement,historyEntry:res.historyEntry})
+          return replyAdmin({ok:true,existed:false,placement:res.placement,historyEntry:res.historyEntry})
+        }catch(err){
+          return replyAdmin({error:err?.message||'Failed to place cabinet'})
+        }
+      }
+      if(m.op==='cabinet-pickup'){
+        const cabinetId=typeof m.cabinetId==='string'?m.cabinetId.trim():''
+        if(!cabinetId)return replyAdmin({error:'Invalid cabinet ID'})
+        const [exists]=this.sql.exec('SELECT id FROM super_cabinet_placements WHERE id=?',cabinetId)
+        if(!exists)return replyAdmin({error:'Cabinet not found'})
+        for(const [holder,info] of this.carriedCabinets){
+          if(info.cabinetId===cabinetId&&holder!==p.id)return replyAdmin({error:'Cabinet is already being carried'})
+        }
+        this.carriedCabinets.set(p.id,{cabinetId,pickedAt:now})
+        this._broadcastAll({type:'cabinet-carry',actor:p.id,cabinetId})
+        return replyAdmin({ok:true,cabinetId})
+      }
+      if(m.op==='cabinet-cancel-carry'){
+        this.carriedCabinets.delete(p.id)
+        this._broadcastAll({type:'cabinet-carry',actor:p.id,cabinetId:null})
+        return replyAdmin({ok:true})
+      }
+      if(m.op==='cabinet-drop'){
+        const carried=this.carriedCabinets.get(p.id)
+        const cabinetId=typeof m.cabinetId==='string'&&m.cabinetId.trim()?m.cabinetId.trim():carried?.cabinetId||''
+        if(!cabinetId)return replyAdmin({error:'No cabinet specified or carried'})
+        if(
+          typeof m.x!=='number'||!Number.isFinite(m.x)||typeof m.y!=='number'||!Number.isFinite(m.y)||
+          m.y>=220||m.x<-WAREHOUSE_HALF_W||Math.abs(m.x)>MAX_WORLD_COORD||Math.abs(m.y)>MAX_WORLD_COORD
+        ){
+          return replyAdmin({error:'Drop coordinates must be inside the Warehouse'})
+        }
+        const x=m.x,y=m.y
+        const state=this._loadPlacementState()
+        if(!Object.hasOwn(state.placements,cabinetId))return replyAdmin({error:'Cabinet not found'})
+        try{
+          const res=moveCabinetManual(state,cabinetId,{
+            worldPos:{x,y},
+            actor:p.id,
+            reason:'admin-pickup-drop',
+            timestamp:new Date(now).toISOString(),
+          })
+          this.ctx.storage.transactionSync(()=>{
+            this._savePlacementRow(res.placement,now)
+            this._appendHistoryRow(res.historyEntry)
+          })
+          this.carriedCabinets.delete(p.id)
+          const releasedHolders=[]
+          for(const [holder,info] of this.carriedCabinets){
+            if(info.cabinetId===cabinetId){
+              this.carriedCabinets.delete(holder)
+              releasedHolders.push(holder)
+            }
+          }
+          for(const holder of releasedHolders){
+            this._broadcastAll({type:'cabinet-carry',actor:holder,cabinetId:null})
+          }
+          this._broadcastAll({type:'cabinet-update',placement:res.placement,historyEntry:res.historyEntry,clearedCarry:p.id})
+          return replyAdmin({ok:true,placement:res.placement,historyEntry:res.historyEntry})
+        }catch(err){
+          return replyAdmin({error:err?.message||'Failed to drop cabinet'})
+        }
+      }
+      if(m.op==='cabinet-move'){
+        const cabinetId=typeof m.cabinetId==='string'?m.cabinetId.trim():''
+        if(!cabinetId)return replyAdmin({error:'Invalid cabinet ID'})
+        const state=this._loadPlacementState()
+        if(!Object.hasOwn(state.placements,cabinetId))return replyAdmin({error:'Cabinet not found'})
+        if(m.slot!=null){
+          if(!isValidStation(m.slot.x,m.slot.y)||!Number.isInteger(m.slot.slotIndex)||m.slot.slotIndex<0||m.slot.slotIndex>=WAREHOUSE_BANK){
+            return replyAdmin({error:'Invalid target slot'})
+          }
+        }
+        try{
+          const res=moveCabinetManual(state,cabinetId,{
+            worldPos:m.worldPos??undefined,
+            slot:m.slot??undefined,
+            actor:p.id,
+            reason:'admin-move',
+            timestamp:new Date(now).toISOString(),
+          })
+          this.ctx.storage.transactionSync(()=>{
+            this._savePlacementRow(res.placement,now)
+            this._appendHistoryRow(res.historyEntry)
+          })
+          this._broadcastAll({type:'cabinet-update',placement:res.placement,historyEntry:res.historyEntry})
+          return replyAdmin({ok:true,placement:res.placement,historyEntry:res.historyEntry})
+        }catch(err){
+          return replyAdmin({error:err?.message||'Failed to move cabinet'})
+        }
+      }
+      if(m.op==='cabinet-sync-registration'){
+        const cabinetId=typeof m.cabinetId==='string'?m.cabinetId.trim():''
+        if(!cabinetId)return replyAdmin({error:'Invalid cabinet ID'})
+        const state=this._loadPlacementState()
+        if(!Object.hasOwn(state.placements,cabinetId))return replyAdmin({error:'Cabinet not found'})
+        try{
+          const res=syncCabinetRegistration(state,cabinetId,{
+            actor:p.id,
+            timestamp:new Date(now).toISOString(),
+          })
+          this.ctx.storage.transactionSync(()=>{
+            this._savePlacementRow(res.placement,now)
+            this._appendHistoryRow(res.historyEntry)
+          })
+          this._broadcastAll({type:'cabinet-update',placement:res.placement,historyEntry:res.historyEntry})
+          return replyAdmin({ok:true,placement:res.placement,historyEntry:res.historyEntry})
+        }catch(err){
+          return replyAdmin({error:err?.message||'Failed to sync registration'})
+        }
+      }
+      if(m.op==='cabinet-history'){
+        const cabinetId=typeof m.cabinetId==='string'?m.cabinetId.trim():''
+        if(!cabinetId)return replyAdmin({error:'Invalid cabinet ID'})
+        return replyAdmin({ok:true,cabinetId,history:this._listCabinetHistory(cabinetId,m.limit)})
+      }
+      if(m.op==='warehouse-shuffle'){
+        const state=this._loadPlacementState()
+        const mode=m.mode==='reroll'?'reroll':'nudge'
+        const cycles=Math.max(1,Math.min(3,Math.floor(Number(m.cycles)||2)))
+        try{
+          const res=shuffleWarehouse(state,{
+            mode,
+            cycles,
+            seed:typeof m.seed==='string'&&m.seed?m.seed:undefined,
+            actor:p.id,
+            timestamp:new Date(now).toISOString(),
+          })
+          this.ctx.storage.transactionSync(()=>{
+            for(const pl of Object.values(res.placements))this._savePlacementRow(pl,now)
+            for(const entry of res.history)this._appendHistoryRow(entry)
+          })
+          const placements=this._listCabinetPlacements()
+          this._broadcastAll({type:'cabinet-sync',placements})
+          return replyAdmin({ok:true,count:placements.length,mode,cycles})
+        }catch(err){
+          return replyAdmin({error:err?.message||'Failed to shuffle warehouse'})
+        }
+      }
+      if(m.op==='warehouse-reroll'){
+        const state=this._loadPlacementState()
+        const descriptors=state.placementOrder.map(cid=>{
+          const pl=state.placements[cid]
+          return {id:pl.id,title:pl.title,kind:pl.kind,vmFamily:pl.vmFamily,origin:pl.origin,isVmHost:pl.isVmHost}
+        })
+        try{
+          const res=rerollAllCabinets(descriptors,{
+            seed:typeof m.seed==='string'&&m.seed?m.seed:undefined,
+            actor:p.id,
+            reason:'reroll',
+            timestamp:new Date(now).toISOString(),
+          })
+          this.ctx.storage.transactionSync(()=>{
+            for(const pl of Object.values(res.placements))this._savePlacementRow(pl,now)
+            for(const entry of res.history){
+              const prev=Object.hasOwn(state.placements,entry.id)?state.placements[entry.id]:undefined
+              const prevSeq=Object.hasOwn(state.seqByCabinet,entry.id)?state.seqByCabinet[entry.id]:0
+              this._appendHistoryRow({
+                ...entry,
+                seq:prevSeq+1,
+                prevSlot:prev?.slot??entry.prevSlot??null,
+                prevWorldPos:prev?.worldPos??entry.prevWorldPos??null,
+                prevSlotOffset:prev?.slotOffset??entry.prevSlotOffset??null,
+              })
+            }
+          })
+          const placements=this._listCabinetPlacements()
+          this._broadcastAll({type:'cabinet-sync',placements})
+          return replyAdmin({ok:true,count:placements.length})
+        }catch(err){
+          return replyAdmin({error:err?.message||'Failed to reroll warehouse'})
+        }
+      }
+      if(m.op==='arcade-layout-get'){
+        return replyAdmin({ok:true,slots:this._getArcadeLayout()})
+      }
+      if(m.op==='arcade-layout-set'){
+        const slots=this._setArcadeLayout(m.slots??null,p.id,now)
+        if(slots===undefined)return replyAdmin({error:'Invalid arcade layout'})
+        this._broadcastAll({type:'arcade-layout',slots})
+        return replyAdmin({ok:true,slots})
       }
       return replyAdmin({error:'Unknown admin operation'})
     }
@@ -2616,6 +3074,10 @@ export class SuperWorld {
     let p
     try{p=ws.deserializeAttachment()?.player}catch{return}
     if(!p||this.people(ws).some(q=>q.id===p.id)) return
+    if(this.carriedCabinets?.has(p.id)){
+      this.carriedCabinets.delete(p.id)
+      this._broadcastAll({type:'cabinet-carry',actor:p.id,cabinetId:null})
+    }
     this.record(p.id,'leave',{code})
     this.publish({type:'leave',id:p.id},ws,undefined,{pos:p,topic:'leave'})
     this.checkPendingRoomCloses(Date.now())

@@ -29,10 +29,10 @@ Single-stack resolvers lose reachability to parts of the DNS tree when any link 
 
 ## 3. Fragmentation Avoidance and Transport Sizing (Sections 3.2, 4.1)
 
-| Transport | Requirement / Guidance | Recommended Payload / MSS Limits | Notes |
-| --- | --- | --- | --- |
-| UDP + EDNS(0) | SHOULD follow RFC 9715 | Upper bound `1400` octets; MAY cap at `1232` octets (DNS Flag Day 2020) | `1232` octets fits IPv6 `1280`-octet minimum MTU without fragmentation; servers MAY set `IPV6_USE_MIN_MTU=1` (RFC 3542) |
-| TCP | MUST be available as fallback (RFC 7766 Sec 5) | RECOMMENDED Sender MSS (`MSS_S`) <= `1388` octets (<= 1448B packet); MAY use `1220` octets (<= 1280B packet) | Prevents silent TCP PMTUD stalls on tunnelled IPv6 and PPPoE paths |
+| Transport     | Requirement / Guidance                         | Recommended Payload / MSS Limits                                                                             | Notes                                                                                                                   |
+| ------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------- |
+| UDP + EDNS(0) | SHOULD follow RFC 9715                         | Upper bound `1400` octets; MAY cap at `1232` octets (DNS Flag Day 2020)                                      | `1232` octets fits IPv6 `1280`-octet minimum MTU without fragmentation; servers MAY set `IPV6_USE_MIN_MTU=1` (RFC 3542) |
+| TCP           | MUST be available as fallback (RFC 7766 Sec 5) | RECOMMENDED Sender MSS (`MSS_S`) <= `1388` octets (<= 1448B packet); MAY use `1220` octets (<= 1280B packet) | Prevents silent TCP PMTUD stalls on tunnelled IPv6 and PPPoE paths                                                      |
 
 ## 4. Operational Requirements by DNS Role (Section 4)
 

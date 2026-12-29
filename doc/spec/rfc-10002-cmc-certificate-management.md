@@ -26,12 +26,12 @@ RFC 10002 consolidates the Certificate Management over CMS (CMC) protocol by mer
 
 ### 2.1 Simple vs. Full PKI Messages
 
-| Message Type | Outer Envelope | Inner Payload | Notes |
-| --- | --- | --- | --- |
-| Simple PKI Request | Raw PKCS #10 (`CertificationRequest`) | Subject + public key | No Proof-of-Identity (POI); cannot perform encryption-only POP |
-| Simple PKI Response | CMS `SignedData` (`certs-only`) | Certificates/CRLs only | `encapContentInfo.eContent` omitted; `signerInfos` empty |
-| Full PKI Request | CMS `SignedData` or `AuthenticatedData` | `id-cct-PKIData` (`id-pkix 12 2`) | Supports controls, batching, RA wrapping, and full POP/POI |
-| Full PKI Response | CMS `SignedData` or `AuthenticatedData` | `id-cct-PKIResponse` (`id-pkix 12 3`) | Carries `controlSequence`, `cmsSequence`, `otherMsgSequence` |
+| Message Type        | Outer Envelope                          | Inner Payload                         | Notes                                                          |
+| ------------------- | --------------------------------------- | ------------------------------------- | -------------------------------------------------------------- |
+| Simple PKI Request  | Raw PKCS #10 (`CertificationRequest`)   | Subject + public key                  | No Proof-of-Identity (POI); cannot perform encryption-only POP |
+| Simple PKI Response | CMS `SignedData` (`certs-only`)         | Certificates/CRLs only                | `encapContentInfo.eContent` omitted; `signerInfos` empty       |
+| Full PKI Request    | CMS `SignedData` or `AuthenticatedData` | `id-cct-PKIData` (`id-pkix 12 2`)     | Supports controls, batching, RA wrapping, and full POP/POI     |
+| Full PKI Response   | CMS `SignedData` or `AuthenticatedData` | `id-cct-PKIResponse` (`id-pkix 12 3`) | Carries `controlSequence`, `cmsSequence`, `otherMsgSequence`   |
 
 ### 2.2 `PKIData` Structure and `BodyPartID`
 
@@ -56,29 +56,29 @@ To shroud enrollment traffic, `EnvelopedData` or `AuthEnvelopedData` wraps `id-S
 
 All controls reside under `id-cmc` (`id-pkix 7`). RFC 10002 defines 32 controls plus `at-cmc-changeSubjectName` (`id-cmc 36`, Section 7.1):
 
-| Arc Suffix | Control Name | Primary Role |
-| --- | --- | --- |
-| 1, 25 | `statusInfo`, `statusInfoV2` | Request/response status (`CMCStatus`: `0=success, 2=failed, 3=pending, 4=noSupport, 5=confirmRequired, 6=popRequired, 7=partial`; `CMCFailInfo`: `0..13`) |
-| 2 | `identification` | Shared-secret / user identity string |
-| 3, 34 | `identityProof`, `identityProofV2` | Shared-secret Proof-of-Identity (V2 adds algorithm agility) |
-| 4 | `dataReturn` | Opaque client state echoed back in response |
-| 5, 6, 7 | `transactionId`, `senderNonce`, `recipientNonce` | Transaction correlation and replay protection |
-| 8, 31 | `addExtensions` (deprecated), `modCertTemplate` | RA/CA certificate template modification (`modCertTemplate` replaces `addExtensions`) |
-| 9, 10 | `encryptedPOP`, `decryptedPOP` | Direct challenge-response POP for encryption and KEM keys (HMAC-SHA256) |
-| 11 | `lraPOPWitness` | Local RA attestation that POP was verified |
-| 15, 16 | `getCert`, `getCRL` | Certificate and CRL retrieval |
-| 17 | `revokeRequest` | Authenticated certificate revocation request |
-| 18, 19 | `regInfo`, `responseInfo` | Out-of-band registration and response metadata |
-| 21 | `queryPending` | Poll status of a pending enrollment transaction |
-| 22, 23, 33 | `popLinkRandom`, `popLinkWitness`, `popLinkWitnessV2` | Cryptographic binding between outer CMS signature and inner CSR |
-| 24 | `confirmCertAcceptance` | Client confirmation of issued certificate receipt |
-| 26 | `trustedAnchors` | Trust-anchor distribution (MUST implement SHA-256) |
-| 27 | `authData` | Pre-shared key / MAC authentication metadata |
-| 28, 29 | `batchRequests`, `batchResponses` | Correlated multi-request / multi-response batching |
-| 30 | `publishCert` | Request publication of issued certificate |
-| 32 | `controlProcessed` | Records which controls an RA/CA already handled |
-| 35 | `raIdentityWitness` | RA identity witness (`PKIData` only) |
-| 37 | `responseBody` | Structured response body reference (`PKIResponse` only) |
+| Arc Suffix | Control Name                                          | Primary Role                                                                                                                                              |
+| ---------- | ----------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1, 25      | `statusInfo`, `statusInfoV2`                          | Request/response status (`CMCStatus`: `0=success, 2=failed, 3=pending, 4=noSupport, 5=confirmRequired, 6=popRequired, 7=partial`; `CMCFailInfo`: `0..13`) |
+| 2          | `identification`                                      | Shared-secret / user identity string                                                                                                                      |
+| 3, 34      | `identityProof`, `identityProofV2`                    | Shared-secret Proof-of-Identity (V2 adds algorithm agility)                                                                                               |
+| 4          | `dataReturn`                                          | Opaque client state echoed back in response                                                                                                               |
+| 5, 6, 7    | `transactionId`, `senderNonce`, `recipientNonce`      | Transaction correlation and replay protection                                                                                                             |
+| 8, 31      | `addExtensions` (deprecated), `modCertTemplate`       | RA/CA certificate template modification (`modCertTemplate` replaces `addExtensions`)                                                                      |
+| 9, 10      | `encryptedPOP`, `decryptedPOP`                        | Direct challenge-response POP for encryption and KEM keys (HMAC-SHA256)                                                                                   |
+| 11         | `lraPOPWitness`                                       | Local RA attestation that POP was verified                                                                                                                |
+| 15, 16     | `getCert`, `getCRL`                                   | Certificate and CRL retrieval                                                                                                                             |
+| 17         | `revokeRequest`                                       | Authenticated certificate revocation request                                                                                                              |
+| 18, 19     | `regInfo`, `responseInfo`                             | Out-of-band registration and response metadata                                                                                                            |
+| 21         | `queryPending`                                        | Poll status of a pending enrollment transaction                                                                                                           |
+| 22, 23, 33 | `popLinkRandom`, `popLinkWitness`, `popLinkWitnessV2` | Cryptographic binding between outer CMS signature and inner CSR                                                                                           |
+| 24         | `confirmCertAcceptance`                               | Client confirmation of issued certificate receipt                                                                                                         |
+| 26         | `trustedAnchors`                                      | Trust-anchor distribution (MUST implement SHA-256)                                                                                                        |
+| 27         | `authData`                                            | Pre-shared key / MAC authentication metadata                                                                                                              |
+| 28, 29     | `batchRequests`, `batchResponses`                     | Correlated multi-request / multi-response batching                                                                                                        |
+| 30         | `publishCert`                                         | Request publication of issued certificate                                                                                                                 |
+| 32         | `controlProcessed`                                    | Records which controls an RA/CA already handled                                                                                                           |
+| 35         | `raIdentityWitness`                                   | RA identity witness (`PKIData` only)                                                                                                                      |
+| 37         | `responseBody`                                        | Structured response body reference (`PKIResponse` only)                                                                                                   |
 
 ## 4. RA Processing, EKUs, SIA, and Security (Sections 8-11)
 

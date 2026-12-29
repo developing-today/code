@@ -176,7 +176,10 @@ fn trust_classification_and_default_visibility_fail_closed() {
     assert!(graph.get(&e_unpinned.id, false).is_err());
     assert!(graph.get(&e_unsigned.id, false).is_err());
     assert!(graph.get(&e_invalid.id, false).is_err());
-    assert_eq!(graph.page(None, false).expect("page"), vec![e_pinned.id.clone()]);
+    assert_eq!(
+        graph.page(None, false).expect("page"),
+        vec![e_pinned.id.clone()]
+    );
 
     // Explicit opt-in exposes quarantined entries without promoting trust.
     let (got_inv, _) = graph.get(&e_invalid.id, true).expect("get untrusted");
@@ -196,7 +199,12 @@ fn predecessor_edge_persists_for_pinned_and_rejects_untrusted_or_invalid_links()
 
     let second_bytes = build_signed_envelope(&sk, "run", Some(first.id.clone()), b"second");
     let second = graph.put(&second_bytes, None).expect("put second");
-    assert!(graph.predecessor(&second.id).expect("pred second").is_some());
+    assert!(
+        graph
+            .predecessor(&second.id)
+            .expect("pred second")
+            .is_some()
+    );
 
     // Invalid uppercase previous ID must be rejected on put.
     let bad_prev = build_signed_envelope(&sk, "run", Some(first.id.to_uppercase()), b"bad");
@@ -204,7 +212,9 @@ fn predecessor_edge_persists_for_pinned_and_rejects_untrusted_or_invalid_links()
 
     // Unsigned object with a valid previous link cannot be queried via predecessor().
     let unsigned_child = build_unsigned_envelope("run", Some(first.id.clone()), b"u-child");
-    let u_ev = graph.put(&unsigned_child, None).expect("put unsigned child");
+    let u_ev = graph
+        .put(&unsigned_child, None)
+        .expect("put unsigned child");
     assert!(graph.predecessor(&u_ev.id).is_err());
 }
 

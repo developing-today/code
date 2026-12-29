@@ -113,11 +113,7 @@ fn merge_and_apply_converge_identically_across_permuted_replicas() -> Result<(),
             name: "node-a".to_owned(),
         },
     )?;
-    let r2 = LogRecord::sign(
-        &k1,
-        2,
-        DirectoryEntry::AccountVerified { id: pub_hex(21) },
-    )?;
+    let r2 = LogRecord::sign(&k1, 2, DirectoryEntry::AccountVerified { id: pub_hex(21) })?;
     let r3 = LogRecord::sign(
         &k2,
         1,
@@ -181,10 +177,7 @@ fn append_rejects_lamport_overflow_after_max_record() -> Result<(), Box<dyn Erro
     assert_eq!(log.highest_lamport(), u64::MAX);
 
     let err = log
-        .append(
-            &k1,
-            DirectoryEntry::AccountVerified { id: pub_hex(31) },
-        )
+        .append(&k1, DirectoryEntry::AccountVerified { id: pub_hex(31) })
         .err()
         .ok_or("expected lamport counter overflow")?;
     assert!(format!("{err:#}").contains("lamport counter overflow"));

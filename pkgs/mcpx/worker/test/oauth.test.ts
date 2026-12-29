@@ -178,6 +178,8 @@ describe("OAuth discovery", () => {
         "fleet:test",
         "fleet:pr:write",
         "fleet:pr:merge",
+        "launchpad:catalog:read",
+        "id:nav:read",
       ]);
     }
   });
@@ -195,7 +197,11 @@ describe("OAuth discovery", () => {
     expect(body.token_endpoint).toBe("https://mcpx.security.cab/token");
     expect(body.registration_endpoint).toBe("https://mcpx.security.cab/register");
     expect(body.code_challenge_methods_supported).toEqual(["S256"]);
-    expect(body.grant_types_supported).toEqual(["authorization_code", "refresh_token"]);
+    expect(body.grant_types_supported).toEqual([
+      "authorization_code",
+      "refresh_token",
+      "urn:ietf:params:oauth:grant-type:device_code",
+    ]);
     expect(body.token_endpoint_auth_methods_supported).toEqual(["none"]);
   });
 });

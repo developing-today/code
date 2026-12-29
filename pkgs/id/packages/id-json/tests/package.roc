@@ -1,1 +1,1 @@
-package [Consumer] { json: "../package.roc" }
+package [Consumer, JsonBoundary1629z] { json: "../package.roc" }

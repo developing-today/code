@@ -16,12 +16,12 @@ RFC 9994 defines the wire encoding, processing rules, scope semantics, ECMP muta
 
 An MNA Sub-Stack (NAS) consists of a Format A indicator LSE, followed immediately by a Format B initial opcode LSE, followed by `0..15` Format C (subsequent opcode) and Format D (additional data) LSEs:
 
-| Format | Role | Bit Layout (32 bits) | Normative Rules |
-| --- | --- | --- | --- |
-| **Format A** | Network Action Sub-Stack Indicator (NSI) | `MNA bSPL=4 (20b) \| TC (3b) \| S (1b) \| TTL (8b)` | `S` MUST be `0` (drop packet if `S=1`). `TTL` is preserved from top forwarding label to tolerate legacy PHP Uniform Mode TTL copy. |
-| **Format B** | Initial Opcode LSE (always 2nd LSE) | `Opcode (7b) \| Data (13b) \| R (1b=0) \| IHS (2b) \| S (1b) \| NASL (4b) \| U (1b) \| NAL (3b)` | Drop if `S=1` and `NASL > 0`. `NASL` counts Format C+D LSEs (max 15). `NAL` counts Format D LSEs for this opcode and MUST be `<= NASL` (else drop). |
-| **Format C** | Subsequent Opcode LSE | `Opcode (7b) \| Data (16b) \| S (1b) \| Data (4b) \| U (1b) \| NAL (3b)` | Carries 20 bits of ancillary data (`16b + 4b`). `NAL` MUST be `<= NASL`. |
-| **Format D** | Additional Data (AD) LSE | `1 (1b MSB) \| Data (22b) \| S (1b) \| Data (8b)` | MSB MUST be `1` to prevent bSPL misinterpretation. Carries 30 bits of ancillary data (`22b + 8b`). |
+| Format       | Role                                     | Bit Layout (32 bits)                                                                             | Normative Rules                                                                                                                                     |
+| ------------ | ---------------------------------------- | ------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Format A** | Network Action Sub-Stack Indicator (NSI) | `MNA bSPL=4 (20b) \| TC (3b) \| S (1b) \| TTL (8b)`                                              | `S` MUST be `0` (drop packet if `S=1`). `TTL` is preserved from top forwarding label to tolerate legacy PHP Uniform Mode TTL copy.                  |
+| **Format B** | Initial Opcode LSE (always 2nd LSE)      | `Opcode (7b) \| Data (13b) \| R (1b=0) \| IHS (2b) \| S (1b) \| NASL (4b) \| U (1b) \| NAL (3b)` | Drop if `S=1` and `NASL > 0`. `NASL` counts Format C+D LSEs (max 15). `NAL` counts Format D LSEs for this opcode and MUST be `<= NASL` (else drop). |
+| **Format C** | Subsequent Opcode LSE                    | `Opcode (7b) \| Data (16b) \| S (1b) \| Data (4b) \| U (1b) \| NAL (3b)`                         | Carries 20 bits of ancillary data (`16b + 4b`). `NAL` MUST be `<= NASL`.                                                                            |
+| **Format D** | Additional Data (AD) LSE                 | `1 (1b MSB) \| Data (22b) \| S (1b) \| Data (8b)`                                                | MSB MUST be `1` to prevent bSPL misinterpretation. Carries 30 bits of ancillary data (`22b + 8b`).                                                  |
 
 ### 2.1 `IHS` (In-Stack Scope) and `U` (Unknown NA Handling)
 

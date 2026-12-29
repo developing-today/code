@@ -24,7 +24,7 @@ same `update` that completes the human's turn, and its randomness
 comes from a xorshift PRNG carried in the model, so the journal
 replays a game exactly. `update` routes host events by their JSON
 `cap` field and everything else through `Key.parse`. The game
-is turn-based and subscribes only to `players`: `wants` is
+is turn-based. Its default subscription is
 `{"v":1,"subscribe":["players"],"requests":[]}`.
 
 Controls: arrow keys or WASD move the cursor (brackets; green marks
@@ -80,13 +80,27 @@ outcome, summary}`), so `id world records` and
 `id world mirror` show the game state and can replicate it
 peer-to-peer. Snapshots are the whole model as one JSON object;
 campaign fields are appended only when non-default, so a
-default-campaign snapshot is byte-identical to the legacy form and
+default-campaign snapshot in ordinary play is byte-identical to the legacy form and
 legacy snapshots restore exactly as before. `restore` bounds forged
 fields to reachable values (campaign consistency, capture counts
 against the pieces actually missing, a board the rules could
 produce, a phase the board supports) and rejects an out-of-bounds
 snapshot to a fresh game instead of trapping. `SetBoard` setup is
 host-only; a participant cannot forge a board.
+
+## Local replay
+
+For a game driven entirely by recorded participant inputs, start with
+the unsigned seed `18446744073709551615` (`18446744073709551615n` in
+JavaScript). This preset requests no subscriptions and ignores host
+events. Participant inputs claim seats under the usual turn rules.
+Only local snapshots include `"local_only":1`. Restoring a local save
+or starting another game in that session keeps the preset. All other
+launch seeds and legacy saves retain the `players` subscription.
+
+For a two-seat capture, participant 1 plays `a3b4`, participant 2
+plays `d6c5`, then participant 1 jumps with `b4d6`. Without a host
+roster, coordinate moves wait for the other participant.
 
 ## Two players
 
@@ -120,7 +134,7 @@ cd pkgs/id && python3 scripts/board-games-two-player.py --id-bin target/debug/id
 
 A later slice of #14862 adds the three-machine demonstration.
 
-## Build and test
+## Host ABI & Platform Contracts
 
 `app.toml` declares `id = "checkers"`, `name = "Checkers"`, `version = "0.1.0"`,
 `primary_genre = "board"`, `genres = ["board", "strategy"]`, `[program] kind = "roc-world"`,
@@ -129,13 +143,23 @@ A later slice of #14862 adds the three-machine demonstration.
 `supported = ["roc-world", "roc-web-wasm", "roc-stdio",
 "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
 (`default_surface = "screen"`, `line_mode = true`, `purity = "impure"`,
-`permissions = ["players"]`). All 111 inline `expect` unit tests live in
-`game/Game.roc`:
+`permissions = ["players"]`).
+
+- `game/Game.roc` implements the [`roc-world` ABI](../../examples/roc-world/ABI.md) and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md).
+- **Host adapters:**
+  - `program/main.roc` (`roc-world`): binds `Game.program`
+  - `web/main.roc` (`roc-web-wasm`, bundle `web/checkers-web.wasm`): binds `Game.program`
+  - `stdio/main.roc` (`roc-stdio`): local `{ init, update, view }` adapter wrapping `Game.program` (joins two synthetic players `Red` and `Black` in `init`)
+
+## Build and test
+
+From the repository root (remote CI is the supported verification path; all inline `expect` unit tests live in `game/Game.roc`):
 
 ```sh
-roc test game/main.roc
-(cd program && ROC=/path/to/roc ZIG=zig ./build.sh)
-(cd stdio && ROC=/path/to/roc ZIG=zig ./build.sh)
+nix develop ./pkgs/id --command roc test pkgs/id/apps/checkers/game/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/checkers/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/checkers/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/checkers/stdio/build.sh
 ```
 
 ## Run
@@ -148,17 +172,23 @@ id world join HOST_NODE --capability TOKEN       # then: arrows/WASD, Enter to s
 
 ## Standalone browser WASM (`roc-web-wasm`)
 
-All game logic lives in the platform-agnostic Roc package `game/` (`game/Game.roc`),
-shared across `program/main.roc` (`roc-world` for `id` CLI/server),
-`web/main.roc` (`roc-web-wasm`, `web/checkers-web.wasm`), and
+All game logic lives in the platform-agnostic Roc package `game/` (`game/Game.roc`,
+exporting the 8-field `program = { init, update, view, layout, records, wants, snapshot, restore }`
+record with inline `expect` tests), shared across `program/main.roc` (`roc-world`
+for `id` CLI/server), `web/main.roc` (`roc-web-wasm`, `web/checkers-web.wasm`), and
 `stdio/main.roc` (`roc-stdio`, `stdio/build.sh`). With `line_mode = true`
 (`default_surface = "screen"`, `purity = "impure"`, `permissions = ["players"]`),
 `app.toml` also declares `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`,
-and `roc-ssh`:
+and `roc-ssh`. The program conforms to the
+[`roc-world` ABI](../../examples/roc-world/ABI.md) and
+[WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md).
 
 ```sh
-cd web
-ROC=/path/to/roc ZIG=zig ./build.sh
+# Unit tests and host builds from the repository root (remote CI is the supported verification path):
+nix develop ./pkgs/id --command roc test pkgs/id/apps/checkers/game/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/checkers/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/checkers/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/checkers/stdio/build.sh
 # Or stage just checkers (or omit args to build all packaged web apps):
-bash ../../examples/roc-web-wasm/build-apps.sh checkers
+bash pkgs/id/examples/roc-web-wasm/build-apps.sh checkers
 ```

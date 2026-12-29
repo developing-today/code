@@ -14,7 +14,7 @@
 
 ## 1. Problem Statement and Vulnerability (Sections 1, 3)
 
-RFC 5280 Section 4.2.1.3 requires CRL issuer certificates to include the `keyUsage` extension with the `cRLSign` bit asserted. However, the CRL validation algorithm in RFC 5280 Section 6.3.3 step (f) originally stated: *"If a key usage extension is present in the CRL issuer's certificate, verify that the cRLSign bit is set."*
+RFC 5280 Section 4.2.1.3 requires CRL issuer certificates to include the `keyUsage` extension with the `cRLSign` bit asserted. However, the CRL validation algorithm in RFC 5280 Section 6.3.3 step (f) originally stated: _"If a key usage extension is present in the CRL issuer's certificate, verify that the cRLSign bit is set."_
 
 Because RFC 5280 Section 4 permits issuing non-CA / non-CRL end-entity certificates without a `keyUsage` extension, this conditional check creates a key-confusion vulnerability with **indirect CRLs**:
 

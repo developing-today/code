@@ -48,11 +48,7 @@ function assertFailClosed(fn: () => unknown, status: number, code: string): void
   });
 }
 
-async function assertFailClosedAsync(
-  fn: () => Promise<unknown>,
-  status: number,
-  code: string,
-): Promise<void> {
+async function assertFailClosedAsync(fn: () => Promise<unknown>, status: number, code: string): Promise<void> {
   await assert.rejects(fn, (err: unknown) => {
     assert.ok(err instanceof FailClosed);
     assert.equal(err.status, status);
@@ -103,16 +99,9 @@ test("worldBlobObjectKey validates 1..64 char world names and rejects traversal 
     worldBlobObjectKey({ jurisdiction: "fedramp", name: maxName }, CONTENT_1),
     `worlds/fedramp/${maxName}/${CONTENT_1}`,
   );
-  assert.equal(
-    worldBlobObjectKey({ jurisdiction: "us", name: "a" }, CONTENT_1),
-    `worlds/us/a/${CONTENT_1}`,
-  );
+  assert.equal(worldBlobObjectKey({ jurisdiction: "us", name: "a" }, CONTENT_1), `worlds/us/a/${CONTENT_1}`);
 
-  assertFailClosed(
-    () => worldBlobObjectKey(null as unknown as WorldBlobOwner, CONTENT_1),
-    400,
-    "invalid_world_owner",
-  );
+  assertFailClosed(() => worldBlobObjectKey(null as unknown as WorldBlobOwner, CONTENT_1), 400, "invalid_world_owner");
 
   for (const badName of ["", "a".repeat(65), "UpperCase", "../escape", "a/b", "world|pipe", "a.b"]) {
     assertFailClosed(
@@ -170,13 +159,7 @@ test("mint/verifyWorldBlobReadCapability enforces key length, pipe injection, ex
   );
   await assertFailClosedAsync(
     () =>
-      verifyWorldBlobReadCapability(
-        KEY_A,
-        owner,
-        CONTENT_1,
-        { ...cap, operation: "write" as unknown as "read" },
-        NOW,
-      ),
+      verifyWorldBlobReadCapability(KEY_A, owner, CONTENT_1, { ...cap, operation: "write" as unknown as "read" }, NOW),
     403,
     "capability_wrong_operation",
   );

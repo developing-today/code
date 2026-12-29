@@ -174,5 +174,9 @@ fn interest_scope_enforces_room_ceilings_per_profile() {
     // Thin profile permits at most 1 room; 2 rooms must be refused.
     let two_rooms = InterestScope::Rooms(vec!["room-1".to_owned(), "room-2".to_owned()]);
     assert!(two_rooms.validate_for_profile(WireProfile::Thin).is_err());
-    assert!(two_rooms.validate_for_profile(WireProfile::Standard).is_ok());
+    assert!(
+        two_rooms
+            .validate_for_profile(WireProfile::Standard)
+            .is_ok()
+    );
 }

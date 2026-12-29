@@ -20,7 +20,14 @@ use proptest::prelude::*;
 
 fn arb_known_caps() -> impl Strategy<Value = BTreeSet<String>> {
     prop::sample::subsequence(
-        vec!["Ui", "Line", "RocJson", "RocText", "time.now", "records.read"],
+        vec![
+            "Ui",
+            "Line",
+            "RocJson",
+            "RocText",
+            "time.now",
+            "records.read",
+        ],
         0..=6,
     )
     .prop_map(|v| v.into_iter().map(str::to_owned).collect())

@@ -29,12 +29,18 @@ Layout:
   production wiring steps.
 
 Status: this directory holds the local SQLite-file export and restore
-drill tooling (`bin/export_d1.py`, `bin/restore_drill.py`). The active
-production D1 backup plane (`fleet-queue` D1 -> `fleet-queue-backup`
-D1), systemd units (`fleet-queue-backup-export-d1.timer`,
-`fleet-queue-backup-d1-home.timer`, and retired Turso-source
-`fleet-queue-backup-export.timer`), and scheduled cloud workflow
-([`.github/workflows/fleet-queue-backup-d1.yml`](../../.github/workflows/fleet-queue-backup-d1.yml), `15 2 * * *` and
-`45 10,16,22 * * *` UTC) now live in
-[`infra/fleet-queue-backup/`](../fleet-queue-backup/README.md) and are tracked in
-[`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md) (Surface 2b and Surface 4; #14943, #13458).
+drill tooling (`bin/export_d1.py`, `bin/restore_drill.py`). Following
+the 2026-12-27 cutover (#32787), the active production backup plane is
+verified SQL archives on private Google Drive
+([`DRIVE-SNAPSHOT.md`](../fleet-queue-backup/docs/DRIVE-SNAPSHOT.md)),
+driven by [`.github/workflows/fleet-queue-backup-d1.yml`](../../.github/workflows/fleet-queue-backup-d1.yml)
+(daily Drive archive at `15 2 * * *` UTC, Drive freshness verification
+only at `45 10,16,22 * * *` UTC, plus `workflow_dispatch`). The
+historic `fleet-queue-backup` D1 database copy is frozen (no backup
+database is written), and all three laptop systemd timers
+(`fleet-queue-backup-export.timer`, `fleet-queue-backup-export-d1.timer`,
+and `fleet-queue-backup-d1-home.timer`) are retired. Production backup
+tooling and runbooks live in
+[`infra/fleet-queue-backup/`](../fleet-queue-backup/README.md) and are
+tracked in [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md)
+(Surface 2b and Surface 4; #32787, #14943, #13458).

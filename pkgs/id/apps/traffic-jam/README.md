@@ -93,3 +93,17 @@ node pkgs/id/apps/traffic-jam/test-web.mjs
 ```
 
 All game rules live in `game/Game.roc`; the three entrypoints only expose it.
+
+## Host ABI & Platform Contracts
+
+`traffic-jam` targets three Roc platform bindings ([`program/main.roc`](program/main.roc), [`web/main.roc`](web/main.roc), [`stdio/main.roc`](stdio/main.roc)) alongside adapter delivery declared in [`app.toml`](app.toml) (`supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `[interfaces.web] mode = "adapter"`, `route = "/traffic-jam"`, `wasm_bundle = "web/traffic-jam-web.wasm"`):
+
+- **`roc-world`** ([`program/main.roc`](program/main.roc) -> `Game.program` at [`game/Game.roc`](game/Game.roc) lines 59–69): Binds [`roc-world/platform.roc`](../../examples/roc-world/platform.roc) and implements the [`roc-world` Host ABI](../../examples/roc-world/ABI.md) for `wasm32` host execution (`program/traffic-jam.wasm` built with `--target=wasm32` via `program/build.sh`) and multi-protocol text adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`).
+- **`roc-web-wasm`** ([`web/main.roc`](web/main.roc) -> `Game.program` at [`game/Game.roc`](game/Game.roc) lines 59–69): Binds [`roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) and implements the [`roc-web-wasm` Host ABI](../../examples/roc-web-wasm/ABI.md) for browser WASM adapter delivery at `/traffic-jam`.
+- **`roc-stdio`** ([`stdio/main.roc`](stdio/main.roc) -> `Game.stdio_program` at [`game/Game.roc`](game/Game.roc) lines 70–75): Binds [`roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) ([`roc-stdio/README.md`](../../examples/roc-stdio/README.md), [`stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)) to build the native `x64musl` CLI (`stdio/traffic-jam-stdio` via `stdio/build.sh`) directly from `Game.stdio_program`.
+
+### Capabilities & Wants Contract
+
+- **Manifest declaration ([`app.toml`](app.toml))**: `purity = "pure"`, `permissions = []`.
+- **Runtime `wants` ([`game/Game.roc`](game/Game.roc) lines 710–711)**: `wants = |_model| "{}"` emits an empty capability request object on every state, conforming to the [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md).
+- **Audit status**: Pure manifest declaration and empty `wants` contract match across `app.toml` and Roc bindings with zero runtime ABI drift observed.

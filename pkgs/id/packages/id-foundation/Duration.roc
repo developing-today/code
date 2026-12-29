@@ -297,6 +297,29 @@ Duration := {}.{
     ## True when `step > 0` and `seconds` is an exact multiple of `step`.
     is_multiple_of : U64, U64 -> Bool
     is_multiple_of = |seconds, step| step > 0 and seconds % step == 0
+
+    ## Decompose elapsed seconds into whole 7-day weeks and sub-week remainder seconds.
+    split_weeks : U64 -> { weeks : U64, remainder : U64 }
+    split_weeks = |seconds| {
+        weeks: seconds / 604800,
+        remainder: seconds % 604800,
+    }
+
+    ## True when `a` is strictly longer than `b`.
+    is_longer_than : U64, U64 -> Bool
+    is_longer_than = |a, b| a > b
+
+    ## True when `a` is strictly shorter than `b`.
+    is_shorter_than : U64, U64 -> Bool
+    is_shorter_than = |a, b| a < b
+
+    ## True when `a` and `b` are within `tolerance` seconds of each other (inclusive).
+    within_tolerance : U64, U64, U64 -> Bool
+    within_tolerance = |a, b, tolerance| Duration.diff(a, b) <= tolerance
+
+    ## Remaining fraction of `target` left after `elapsed` seconds, in permille (`0..1000`).
+    remaining_permille : U64, U64 -> U64
+    remaining_permille = |elapsed, target| 1000 - Duration.progress_permille(elapsed, target)
 }
 
 combine_hms : U64, U64, U64 -> Try(U64, [InvalidDuration, Overflow])
@@ -505,3 +528,24 @@ expect Duration.is_multiple_of(0, 60)
 expect Duration.is_multiple_of(120, 60)
 expect !Duration.is_multiple_of(125, 60)
 expect !Duration.is_multiple_of(120, 0)
+
+expect {
+    w = Duration.split_weeks(1209665)
+    w.weeks == 2 and w.remainder == 65
+}
+expect {
+    w = Duration.split_weeks(0)
+    w.weeks == 0 and w.remainder == 0
+}
+expect Duration.is_longer_than(61, 60)
+expect !Duration.is_longer_than(60, 60)
+expect Duration.is_shorter_than(59, 60)
+expect !Duration.is_shorter_than(60, 60)
+expect Duration.within_tolerance(100, 105, 5)
+expect Duration.within_tolerance(105, 100, 5)
+expect !Duration.within_tolerance(100, 106, 5)
+expect Duration.remaining_permille(0, 100) == 1000
+expect Duration.remaining_permille(25, 100) == 750
+expect Duration.remaining_permille(100, 100) == 0
+expect Duration.remaining_permille(150, 100) == 0
+expect Duration.remaining_permille(0, 0) == 0

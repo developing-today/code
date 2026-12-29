@@ -33,43 +33,43 @@ Key updates from RFC 5274 and RFC 6402:
 
 ### 2.1 Mandatory Cryptographic Algorithms (Section 5.1)
 
-| Operation / Control | Mandatory Algorithm(s) | Notes / Conditional Requirements |
-| --- | --- | --- |
-| `SignedData` sign & verify | RSA-SHA256 (RFC 5754) | Other signature algorithms MAY be supported |
-| `EnvelopedData` content encryption | AES (RFC 3565) | Key transport: RSA (MUST); if key agreement supported: DH (MUST, RFC 2631) |
-| `AuthEnvelopedData` content encryption | AES-GCM (RFC 5084) | MUST support 12-octet nonce and 12-octet ICV; key transport RSA (MUST) |
-| `PasswordRecipientInfo` | PBKDF2 (RFC 9879) + AES Key Wrap (RFC 3394) | MUST be supported whenever `AuthenticatedData` is supported |
-| `Identity Proof V2` | `hashAlgId`: SHA-256; `macAlgId`: HMAC-SHA256 | RFC 10002 Sec 6.2.1 |
-| `POP Link Witness V2` | `keyGenAlgorithm`: SHA-256 (PBKDF2 MAY); `macAlgorithm`: HMAC-SHA256 | RFC 10002 Sec 6.3.1.1 |
-| `Encrypted POP` / `Decrypted POP` | `witnessAlgID`: SHA-256; `thePOPAlgID`: HMAC-SHA256 | Required for keys that cannot sign (paired with RFC 10002 Appendix C) |
-| `Publish Trust Anchors` | `hashAlgorithm`: SHA-256 | RFC 10002 Sec 6.15 |
-| Diffie-Hellman POP | RFC 6955 Sec 4 (MUST for DH-certifying EEs and POP-verifying CAs/RAs) | RFC 6955 Sec 3 MAY (EEs) / SHOULD (CAs/RAs) |
+| Operation / Control                    | Mandatory Algorithm(s)                                                | Notes / Conditional Requirements                                           |
+| -------------------------------------- | --------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| `SignedData` sign & verify             | RSA-SHA256 (RFC 5754)                                                 | Other signature algorithms MAY be supported                                |
+| `EnvelopedData` content encryption     | AES (RFC 3565)                                                        | Key transport: RSA (MUST); if key agreement supported: DH (MUST, RFC 2631) |
+| `AuthEnvelopedData` content encryption | AES-GCM (RFC 5084)                                                    | MUST support 12-octet nonce and 12-octet ICV; key transport RSA (MUST)     |
+| `PasswordRecipientInfo`                | PBKDF2 (RFC 9879) + AES Key Wrap (RFC 3394)                           | MUST be supported whenever `AuthenticatedData` is supported                |
+| `Identity Proof V2`                    | `hashAlgId`: SHA-256; `macAlgId`: HMAC-SHA256                         | RFC 10002 Sec 6.2.1                                                        |
+| `POP Link Witness V2`                  | `keyGenAlgorithm`: SHA-256 (PBKDF2 MAY); `macAlgorithm`: HMAC-SHA256  | RFC 10002 Sec 6.3.1.1                                                      |
+| `Encrypted POP` / `Decrypted POP`      | `witnessAlgID`: SHA-256; `thePOPAlgID`: HMAC-SHA256                   | Required for keys that cannot sign (paired with RFC 10002 Appendix C)      |
+| `Publish Trust Anchors`                | `hashAlgorithm`: SHA-256                                              | RFC 10002 Sec 6.15                                                         |
+| Diffie-Hellman POP                     | RFC 6955 Sec 4 (MUST for DH-certifying EEs and POP-verifying CAs/RAs) | RFC 6955 Sec 3 MAY (EEs) / SHOULD (CAs/RAs)                                |
 
 ### 2.2 CMC Control Attribute Compliance Matrix (Section 5.2, Table 1)
 
-| Control | EE | RA | CA |
-| --- | --- | --- | --- |
-| Extended CMC Status Info (`statusInfoV2`) | MUST | MUST | MUST |
-| CMC Status Info (`statusInfo`) | SHOULD | SHOULD | SHOULD |
-| Identity Proof Version 2 | MUST | MUST | MUST |
-| Identity Proof | SHOULD | SHOULD | SHOULD |
-| Identification | MUST | MUST | MUST |
-| POP Link Random | MUST | MUST | MUST |
-| POP Link Witness Version 2 | MUST | MUST | MUST |
-| POP Link Witness | SHOULD | MUST | MUST |
-| Data Return | MUST | MUST | MUST |
-| Modify Cert Request (`modCertTemplate`) | N/A | MUST | MUST if RA-enabled |
-| Add Extensions | N/A | MAY | SHOULD if RA-enabled |
-| Transaction ID / Sender Nonce / Recipient Nonce | MUST | MUST | MUST |
-| Encrypted POP / Decrypted POP | Conditional (key-agreement or non-signing HW keys) | SHOULD if RA POP Witness | SHOULD |
-| RA POP Witness (`lraPOPWitness`) | N/A | SHOULD | SHOULD if RA-enabled |
-| Get Certificate / Get CRL / Publication Info | OPTIONAL | OPTIONAL | OPTIONAL |
-| Revocation Request | SHOULD | SHOULD | MUST |
-| Registration Info / Response Information | SHOULD | SHOULD | SHOULD |
-| Query Pending / Confirm Cert. Acceptance | MUST | MUST | MUST |
-| Publish Trust Anchors / Authenticated Data | OPTIONAL (strongly suggested) | OPTIONAL (strongly suggested) | OPTIONAL (strongly suggested) |
-| Batch Request / Batch Responses / Control Processed / RA Identity Proof Witness | N/A | MUST | MUST if RA-enabled |
-| Response Body | SHOULD (MUST if RA validates ID or generates keys) | SHOULD (validate consistency) | N/A |
+| Control                                                                         | EE                                                 | RA                            | CA                            |
+| ------------------------------------------------------------------------------- | -------------------------------------------------- | ----------------------------- | ----------------------------- |
+| Extended CMC Status Info (`statusInfoV2`)                                       | MUST                                               | MUST                          | MUST                          |
+| CMC Status Info (`statusInfo`)                                                  | SHOULD                                             | SHOULD                        | SHOULD                        |
+| Identity Proof Version 2                                                        | MUST                                               | MUST                          | MUST                          |
+| Identity Proof                                                                  | SHOULD                                             | SHOULD                        | SHOULD                        |
+| Identification                                                                  | MUST                                               | MUST                          | MUST                          |
+| POP Link Random                                                                 | MUST                                               | MUST                          | MUST                          |
+| POP Link Witness Version 2                                                      | MUST                                               | MUST                          | MUST                          |
+| POP Link Witness                                                                | SHOULD                                             | MUST                          | MUST                          |
+| Data Return                                                                     | MUST                                               | MUST                          | MUST                          |
+| Modify Cert Request (`modCertTemplate`)                                         | N/A                                                | MUST                          | MUST if RA-enabled            |
+| Add Extensions                                                                  | N/A                                                | MAY                           | SHOULD if RA-enabled          |
+| Transaction ID / Sender Nonce / Recipient Nonce                                 | MUST                                               | MUST                          | MUST                          |
+| Encrypted POP / Decrypted POP                                                   | Conditional (key-agreement or non-signing HW keys) | SHOULD if RA POP Witness      | SHOULD                        |
+| RA POP Witness (`lraPOPWitness`)                                                | N/A                                                | SHOULD                        | SHOULD if RA-enabled          |
+| Get Certificate / Get CRL / Publication Info                                    | OPTIONAL                                           | OPTIONAL                      | OPTIONAL                      |
+| Revocation Request                                                              | SHOULD                                             | SHOULD                        | MUST                          |
+| Registration Info / Response Information                                        | SHOULD                                             | SHOULD                        | SHOULD                        |
+| Query Pending / Confirm Cert. Acceptance                                        | MUST                                               | MUST                          | MUST                          |
+| Publish Trust Anchors / Authenticated Data                                      | OPTIONAL (strongly suggested)                      | OPTIONAL (strongly suggested) | OPTIONAL (strongly suggested) |
+| Batch Request / Batch Responses / Control Processed / RA Identity Proof Witness | N/A                                                | MUST                          | MUST if RA-enabled            |
+| Response Body                                                                   | SHOULD (MUST if RA validates ID or generates keys) | SHOULD (validate consistency) | N/A                           |
 
 ### 2.3 CRMF Feature Restrictions (Section 5.3)
 

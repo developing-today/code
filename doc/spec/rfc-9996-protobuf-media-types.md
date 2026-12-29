@@ -14,10 +14,10 @@ RFC 9996 registers two official IANA media types for serialized Protocol Buffers
 
 ## 2. Registered Media Types (Section 7)
 
-| Media Type | Required Parameters | Optional Parameters | Deprecated Aliases | Change Controller |
-| --- | --- | --- | --- | --- |
-| `application/protobuf` | None | `encoding` (default `"binary"`), `version` (default `1`) | `application/x-protobuf`, `application/x-protobuffer` | IETF |
-| `application/protobuf+json` | `charset` (MUST be `utf-8`, case-insensitive) | `encoding` (default `"json"`), `version` (default `1`) | `application/x-protobuf+json` | IETF |
+| Media Type                  | Required Parameters                           | Optional Parameters                                      | Deprecated Aliases                                    | Change Controller |
+| --------------------------- | --------------------------------------------- | -------------------------------------------------------- | ----------------------------------------------------- | ----------------- |
+| `application/protobuf`      | None                                          | `encoding` (default `"binary"`), `version` (default `1`) | `application/x-protobuf`, `application/x-protobuffer` | IETF              |
+| `application/protobuf+json` | `charset` (MUST be `utf-8`, case-insensitive) | `encoding` (default `"json"`), `version` (default `1`)   | `application/x-protobuf+json`                         | IETF              |
 
 - **Intended usage:** `COMMON` for both registrations.
 - **Encoding considerations:** `binary` for `application/protobuf` (base64 per RFC 4648 recommended over non-binary transports); identical to `application/json` (RFC 8259 Section 11) for `application/protobuf+json`.

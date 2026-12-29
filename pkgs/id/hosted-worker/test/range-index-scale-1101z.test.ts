@@ -28,9 +28,7 @@ test("flightAuthorSpans returns empty for all-skip and merges adjacent/overlappi
   ];
   assert.deepEqual(flightAuthorSpans(allSkip), []);
 
-  const fullOpen: RangeEntry[] = [
-    { upper: null, mode: { t: "fp", fp: new Uint8Array(16), count: 0 } },
-  ];
+  const fullOpen: RangeEntry[] = [{ upper: null, mode: { t: "fp", fp: new Uint8Array(16), count: 0 } }];
   assert.deepEqual(flightAuthorSpans(fullOpen), [{ from: null, to: null }]);
 
   const mixed: RangeEntry[] = [

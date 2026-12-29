@@ -58,21 +58,27 @@ declares `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "ro
 with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, and
 `permissions = []` (web bundle: `web/farkle-web.wasm`).
 
+Run from the repository root using the pinned `pkgs/id` Nix development shell:
+
 ```sh
-# Unit tests (from pkgs/id/apps/farkle/: 64 expects in game/Game.roc + 5 in stdio/main.roc)
-roc test game/main.roc
-roc test stdio/main.roc
+# Unit tests (64 expects in game/Game.roc + 5 in stdio/main.roc)
+nix develop ./pkgs/id --command roc test pkgs/id/apps/farkle/game/main.roc
+nix develop ./pkgs/id --command roc test pkgs/id/apps/farkle/stdio/main.roc
 
 # roc-world host
-bash program/build.sh
+nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/farkle && bash program/build.sh'
 
-# roc-web-wasm and roc-stdio hosts (from pkgs/id/apps/farkle/)
-bash web/build.sh
-bash stdio/build.sh
+# roc-web-wasm and roc-stdio hosts
+nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/farkle && bash web/build.sh'
+nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/farkle && bash stdio/build.sh'
 ```
 
-CI builds and tests it with the pinned Roc toolchain in the `id roc game`
-workflow's board-games job.
+CI builds and tests it with the pinned Roc toolchain in the
+[`id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) workflow's
+`board-games` job (`17 7 * * *` UTC and `workflow_dispatch`,
+`timeout-minutes: 60`), running `roc test` on [`program/main.roc`](program/main.roc)
+and `bash` on [`program/build.sh`](program/build.sh) (see
+[`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)).
 
 ## Host ABI & Platform Contracts
 
@@ -90,3 +96,8 @@ workflow's board-games job.
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Wants & capability parity**: `game/Game.roc:380-381` returns `wants = |_model| "{}"`
+  (zero runtime host subscriptions or capability requests per
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)),
+  matching `app.toml` (`purity = "pure"`, `permissions = []`; `Game.program` at
+  `game/Game.roc:49`, 64 inline `expect` checks).

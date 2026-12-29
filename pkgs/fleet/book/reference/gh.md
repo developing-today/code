@@ -240,10 +240,14 @@ Not a `gh` subcommand: `fleet git-credential <get|store|erase>` is a root built-
 
 ## Audit and Cloudflare cache environment variables
 
-| Variable | Default | Meaning |
-| --- | --- | --- |
-| `FLEET_GH_AUDIT` | off | Set to `1` (or set `FLEET_GH_TRACE=1`) to append JSONL audit records for non-read `fleet gh` calls (`#9177`). |
-| `FLEET_GH_CALLER` | `unknown` | Component or session attribution recorded in the `caller` field of each audit log entry. |
-| `FLEET_GH_AUDIT_FILE` | `$HOME/.fleet/gh-audit.jsonl` | Destination JSONL file for durable `fleet gh` write-audit entries. |
-| `FLEET_GH_CACHE_CF_URL` | `[gh] cache_cf_url`, else unset | Per-process override for the Cloudflare tier-3 token endpoint base URL (`<url>/token`, `#16826`); unset everywhere skips the Cloudflare tier. |
-| `FLEET_GH_CACHE_CF_TOKEN_NAME` | `[gh] cache_cf_token_name`, else unset | Per-process override for the `fleet-secrets` name of the Cloudflare tier-3 bearer token (name only; resolved at call time). |
+| Variable                       | Default                                | Meaning                                                                                                                                       |
+| ------------------------------ | -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `FLEET_GH_AUDIT`               | off                                    | Set to `1` (or set `FLEET_GH_TRACE=1`) to append JSONL audit records for non-read `fleet gh` calls (`#9177`).                                 |
+| `FLEET_GH_CALLER`              | `unknown`                              | Component or session attribution recorded in the `caller` field of each audit log entry.                                                      |
+| `FLEET_GH_AUDIT_FILE`          | `$HOME/.fleet/gh-audit.jsonl`          | Destination JSONL file for durable `fleet gh` write-audit entries.                                                                            |
+| `FLEET_GH_CACHE_CF_URL`        | `[gh] cache_cf_url`, else unset        | Per-process override for the Cloudflare tier-3 token endpoint base URL (`<url>/token`, `#16826`); unset everywhere skips the Cloudflare tier. |
+| `FLEET_GH_CACHE_CF_TOKEN_NAME` | `[gh] cache_cf_token_name`, else unset | Per-process override for the `fleet-secrets` name of the Cloudflare tier-3 bearer token (name only; resolved at call time).                   |
+
+## Related: scheduled GitHub automations and registry
+
+Scheduled GitHub Actions workflows and recurring fleet jobs that run through `fleet gh` (including `sync-*` sweeps and closure audits) are tracked in the [fleet schedule registry](../../../../doc/fleet-schedule-registry.md). Update that registry alongside any changes to scheduled GitHub workflows or recurring `fleet gh` jobs.

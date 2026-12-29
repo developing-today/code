@@ -32,12 +32,12 @@ RFC 10003 defines four interoperable transport bindings for carrying RFC 10002 C
 - Uses MIME wrapping (wrapping between nested CMS layers is optional).
 - Non-ASCII characters are prohibited in `name` and `filename` MIME parameters.
 
-| CMC Message Type | MIME `Content-Type` | Extension |
-| --- | --- | --- |
-| Simple PKI Request | `application/pkcs10` | `.p10` |
-| Simple PKI Response | `application/pkcs7-mime; smime-type=certs-only` | `.p7c` |
-| Full PKI Request | `application/pkcs7-mime; smime-type=CMC-Request` | `.p7m` |
-| Full PKI Response | `application/pkcs7-mime; smime-type=CMC-Response` | `.p7m` |
+| CMC Message Type    | MIME `Content-Type`                               | Extension |
+| ------------------- | ------------------------------------------------- | --------- |
+| Simple PKI Request  | `application/pkcs10`                              | `.p10`    |
+| Simple PKI Response | `application/pkcs7-mime; smime-type=certs-only`   | `.p7c`    |
+| Full PKI Request    | `application/pkcs7-mime; smime-type=CMC-Request`  | `.p7m`    |
+| Full PKI Response   | `application/pkcs7-mime; smime-type=CMC-Response` | `.p7m`    |
 
 ### 2.3 HTTP-Based Transport (Section 6 -- Primary)
 

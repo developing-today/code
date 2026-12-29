@@ -289,7 +289,7 @@ async fn holder_leaving_mid_fetch_live() {
             if a.holder == 1 {
                 b_served_first = true;
             }
-            sched.apply(id_core::swarm::SchedEvent::Verified {
+            sched.apply(&id_core::swarm::SchedEvent::Verified {
                 holder: a.holder,
                 range: *r,
             });

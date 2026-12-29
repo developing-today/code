@@ -63,3 +63,11 @@ Propose an initial MCP tier for scoped queue summaries, individual task inspecti
 | V3 — operations   | Publish scoped report exports and measured S4 acceptance; consider queue mutation interfaces separately | Export replay is idempotent, measured trials have dated receipts, and losing a response never creates duplicate effects.                  |
 
 All milestones alter shared contracts. Tie the published chapter, command inventory, supported wire revision and named test oracle to the same reviewed change. Keep the existing PM, Atlas and ID tracking issues responsible for their own acceptance.
+
+## Schedule registry
+
+The S7 weekly review timer (`quota-weekly-review.timer`,
+`OnCalendar=Mon *-*-* 07:20:00`, `Persistent=true`, `RandomizedDelaySec=60`)
+is tracked on Surface 2 — and the PM-stack polling intervals on Surface 6 — of
+[`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md).
+Update that registry in the same pass when timer cadences or process intervals change.

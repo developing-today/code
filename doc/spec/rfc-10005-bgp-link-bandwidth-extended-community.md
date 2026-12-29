@@ -25,12 +25,12 @@ RFC 10005 standardizes the **Link Bandwidth Extended Community** (RFC 4360) for 
 +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
 ```
 
-| Field | Length | Encoding and Semantics |
-| --- | --- | --- |
-| `Type` | 1 octet | `0x00` (Transitive Two-Octet AS-Specific) or `0x40` (Non-Transitive Two-Octet AS-Specific) |
-| `SubType` | 1 octet | MUST be `0x04` (`Link Bandwidth`) |
+| Field                  | Length   | Encoding and Semantics                                                                                                                                     |
+| ---------------------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Type`                 | 1 octet  | `0x00` (Transitive Two-Octet AS-Specific) or `0x40` (Non-Transitive Two-Octet AS-Specific)                                                                 |
+| `SubType`              | 1 octet  | MUST be `0x04` (`Link Bandwidth`)                                                                                                                          |
 | `Global Administrator` | 2 octets | SHOULD be the originating 2-octet ASN (`AS_TRANS` per RFC 6793 for 4-octet ASNs), or MAY be any operator-assigned 2-octet value; does not affect semantics |
-| `Local Administrator` | 4 octets | Bandwidth in **bytes per second** (not bits per second), encoded as IEEE 754-2019 32-bit single-precision floating point |
+| `Local Administrator`  | 4 octets | Bandwidth in **bytes per second** (not bits per second), encoded as IEEE 754-2019 32-bit single-precision floating point                                   |
 
 Full 4-octet ASN encoding is intentionally not supported in this extended community format.
 

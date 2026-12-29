@@ -20,10 +20,11 @@ eligibleCount`) of ordinary eligible ID/Roc catalog apps via the general
    `scripts/platform_conformance_shortfall.py`) via `rocPlatformConformance`
    evidence with explicit numerator/denominator and grouped exclusion counts.
 2. **`cartridge-machine` (`rocAppPlatform: false`) — Cartridge Machine Profile /
-   VM Emulator Runtime:** Covers all 20 Epic #31813 Contract #3 adapters
+   VM Emulator Runtime:** Covers all 25 registered Contract #3 systems
    (`wasm4`, `chip8`, `superchip`, `xochip`, `tic80`, `uxn`, `zmachine`,
    `glulx`, `pico8`, `microw8`, `pyxel`, `vircon32`, `liko12`, `zzt`,
-   `makecode-arcade`, `lowres-nx`, `nes`, `gb`, `gbc`, `gba`). Each runs its
+   `makecode-arcade`, `lowres-nx`, `nes`, `gb`, `gbc`, `gba`, `dos`,
+   `snes`, `genesis`, `psx`, `n64`, backed by 22 modules under `adapters/`). Each runs its
    own supported cartridge, story, or ROM format inside bounded host sandboxes.
    They are **not** ID/Roc app platforms and are never auto-promoted.
 3. **`fixture-subset` (`rocAppPlatform: false`) — Fixture / Preview / Subset:**
@@ -47,9 +48,9 @@ Native ID world/app guests (`pkgs/id/examples/roc-world/ABI.md`) expose:
   `plaza_snapshot`, `plaza_restore`, `plaza_error_ptr`, `plaza_error_len`
 
 Contract #3 cartridge machine adapters (such as `adapters/wasm4.mjs`,
-`adapters/chip8.mjs`, and the other 18 Epic #31813 systems) sit **beside** Plaza
+`adapters/chip8.mjs`, and the other 23 registered systems) sit **beside** Plaza
 ABI v1 as uniform cartridge-machine host runtimes conforming to
-`adapter-contract.mjs` — **not** as ID/Roc app execution platforms. They
+`adapter-contract.mjs` (which exports `REQUIRED_ADAPTER_METHODS`, `ALLOWED_DIAGNOSTIC_KEYS`, `validateDiagnostics`, and `assertAdapterContract`) — **not** as ID/Roc app execution platforms. They
 translate machine-specific cartridge memory/framebuffer/audio/storage semantics
 into bounded host interfaces without widening host capabilities or claiming
 ordinary Roc catalog compatibility.
@@ -126,3 +127,9 @@ cartridge manifests use `quirks` as a plain object `{}`; `validate()` returns
 
 Raw ROM bytes, save blobs, `trace` strings, transcripts, and usernames are
 strictly forbidden in diagnostics.
+
+`adapter-contract.mjs` enforces these rules programmatically:
+
+- `REQUIRED_ADAPTER_METHODS` freezes the 18 required Contract #3 adapter methods (`describe`, `validate`, `load`, `runFrame`, `step`, `tickTimer`, `setInput`, `keyDown`, `keyUp`, `sendText`, `getFrame`, `pause`, `resume`, `resetSameRom`, `eject`, `snapshot`, `restore`, `getDiagnostics`).
+- `ALLOWED_DIAGNOSTIC_KEYS` freezes the 27 allowlisted keys above; `validateDiagnostics(diag)` requires a plain object with at most 256 own keys, no symbol or prototype-pollution keys (`__proto__`, `constructor`, `prototype`), finite numbers, strings `<= 64` chars, and non-null values for the 7 required keys (`systemId`, `profileId`, `executionTier`, `frameCount`, `paused`, `loaded`, `stepMode`).
+- `assertAdapterContract(adapter)` verifies all 18 methods, validates `describe()` via `validateSystemDescriptor` (requiring `compatibility` metadata and `(runtimeKind === "id-roc-platform") === rocAppPlatform`), validates `getDiagnostics()`, and enforces `systemId`/`profileId`/`stepMode` parity and `instructionStep !== true` for `frame`/`turn` adapters.

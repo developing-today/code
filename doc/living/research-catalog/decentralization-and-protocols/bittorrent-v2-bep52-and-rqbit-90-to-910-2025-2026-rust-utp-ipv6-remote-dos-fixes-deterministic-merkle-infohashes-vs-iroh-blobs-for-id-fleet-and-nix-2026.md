@@ -10,6 +10,7 @@
 While `iroh-blobs` (BLAKE3 + Bao over QUIC) is our primary verified-streaming layer for authenticated peer-to-peer sync in `id` and `fleet`, **BitTorrent v2 (`BEP 52`)** and pure-Rust engines led by **[`ikatson/rqbit`](https://github.com/ikatson/rqbit) (`librqbit` `9.0.0` → `9.1.0`, October 29, 2026)** remain uniquely relevant whenever multi-gigabyte **public** artifacts (open-weight AI models, Nix store snapshots, or large public game/asset packs) need untrusted public swarm offloading rather than paying Cloudflare R2 or GCP egress.
 
 Across 2025–2026, two developments reshaped the Rust BitTorrent landscape:
+
 1. **`rqbit` / `librqbit` `9.0`–`9.1.0`** migrated to Rust 2024, added optional **uTP** transport (`#322`), **default dualstack IPv6 + IPv4** (including pure-IPv6), stateless `rqbit download` CLI instances, HTTP API torrent creation (`#387`), and critical **remote-DoS crash fixes in `9.1.0` (October 29, 2026)** stopping remote peers from crashing clients via deeply nested bencode (`#660`), an off-by-one `ut_metadata` bounds check (`#704`), or listener accept panics (`#674`) ([rqbit Releases](https://github.com/ikatson/rqbit/releases); [librqbit on Lib.rs](https://lib.rs/crates/librqbit); [librqbit-core 9.1.0 on Docs.rs](https://docs.rs/crate/librqbit-core/latest)).
 2. **BitTorrent v2 (`BEP 52`)** — featuring per-file **SHA-256 Merkle trees** over **16 KiB blocks**, block-level corruption attribution, cross-swarm file deduplication, and `btmh` (`0x12 0x20`) magnet multihashes — saw renewed focus in 2026 for reproducible open-weight model distribution ([Deterministic BitTorrent Infohashes for Open-weight Models, Dec 13, 2026](https://petronellatech.com/blog/deterministic-bittorrent-infohashes-for-open-weight-models/)), while `rqbit`'s own `BEP 52` support remains in staged multi-PR design ([ikatson/rqbit #546, Feb 2, 2026](https://github.com/ikatson/rqbit/issues/546)).
 
@@ -27,6 +28,7 @@ Introduced in `libtorrent 2.0` (2020) and standardized in `BEP 52`, BitTorrent v
 ### Failure Mode: Infohash Serialization Drift
 
 As documented in December 2026 open-weight model packaging ([Deterministic BitTorrent Infohashes for Open-weight Models, Dec 13, 2026](https://petronellatech.com/blog/deterministic-bittorrent-infohashes-for-open-weight-models/)), any discrepancy in `info` dictionary construction splits a swarm completely because two different bencode byte sequences yield unrelated `btih`/`btmh` infohashes. Reproducible swarms require pinning:
+
 - Layout mode (always multi-file hybrid `files` + `file tree`, even for single files),
 - Exact `info.name` convention,
 - Raw UTF-8 byte-order sorting per path component and lexicographic bencode dictionary keys,
@@ -45,16 +47,17 @@ As documented in December 2026 open-weight model packaging ([Deterministic BitTo
 
 ### 2025–2026 Release Progression & Security Fixes
 
-| Release | Date | Verified Changes |
-| --- | --- | --- |
-| `8.1.1` | 2025-06-12 | Last `8.x` stable release ([Lib.rs](https://lib.rs/crates/librqbit)). |
-| `9.0.0-beta.0` / `beta.1` | 2025-06-15 | Added **uTP support** (disabled by default, `#322`), **full dualstack IPv6 + IPv4** by default (plus pure-IPv6), stateless `rqbit download` CLI (independent ports from `rqbit server`), HTTP API torrent creation (`#387`), and `backoff` -> `backon` (`#378`) ([rqbit Releases](https://github.com/ikatson/rqbit/releases)). |
-| `9.0.0-rc.0` → `9.0.0` / `9.0.1` | 2026-06-03 to 2026-08-20 | Refactored compact WebUI/desktop layout, configurable `DhtConfig::listen_addr` (`#591`), and pre-9 stabilization (`#604`) ([rqbit Releases](https://github.com/ikatson/rqbit/releases); [Docs.rs](https://docs.rs/crate/librqbit-core/latest)). |
-| `9.1.0` | 2026-10-29 | **Critical remote-DoS security & stability fixes**: bounded bencode deserializer recursion depth to stop remote stack-overflow aborts (`#660`), fixed off-by-one `ut_metadata` bounds check preventing remote panic (`#704`), and stopped panics in incoming-connection listener accept (`#674`) ([rqbit Releases](https://github.com/ikatson/rqbit/releases)). |
+| Release                          | Date                     | Verified Changes                                                                                                                                                                                                                                                                                                                                                |
+| -------------------------------- | ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `8.1.1`                          | 2025-06-12               | Last `8.x` stable release ([Lib.rs](https://lib.rs/crates/librqbit)).                                                                                                                                                                                                                                                                                           |
+| `9.0.0-beta.0` / `beta.1`        | 2025-06-15               | Added **uTP support** (disabled by default, `#322`), **full dualstack IPv6 + IPv4** by default (plus pure-IPv6), stateless `rqbit download` CLI (independent ports from `rqbit server`), HTTP API torrent creation (`#387`), and `backoff` -> `backon` (`#378`) ([rqbit Releases](https://github.com/ikatson/rqbit/releases)).                                  |
+| `9.0.0-rc.0` → `9.0.0` / `9.0.1` | 2026-06-03 to 2026-08-20 | Refactored compact WebUI/desktop layout, configurable `DhtConfig::listen_addr` (`#591`), and pre-9 stabilization (`#604`) ([rqbit Releases](https://github.com/ikatson/rqbit/releases); [Docs.rs](https://docs.rs/crate/librqbit-core/latest)).                                                                                                                 |
+| `9.1.0`                          | 2026-10-29               | **Critical remote-DoS security & stability fixes**: bounded bencode deserializer recursion depth to stop remote stack-overflow aborts (`#660`), fixed off-by-one `ut_metadata` bounds check preventing remote panic (`#704`), and stopped panics in incoming-connection listener accept (`#674`) ([rqbit Releases](https://github.com/ikatson/rqbit/releases)). |
 
 ### `BEP 52` Implementation Status in `rqbit` (`#546`)
 
 Full `BEP 52` support in `rqbit` is tracked in [Issue #546 (Feb 2, 2026)](https://github.com/ikatson/rqbit/issues/546) as a 4-phase, ~16-PR stacked design:
+
 1. **Core Types & Parsing**: `V2FileTreeNode`/`V2FileEntry`, `Option` on v1 `pieces`, strict `file tree` validation (root must be directory, path-traversal prevention for `../`, `./`, and path separators, raw byte-string key ordering).
 2. **Merkle Tree Verification**: `merkle.rs` in `librqbit-core` with `PieceVerifier` (`V1`/`V2`/`Hybrid`).
 3. **Peer Protocol Upgrade**: Handshake v2 bit + standard wire messages `21`/`22`/`23`.
@@ -64,13 +67,13 @@ Until `#546` merges, `rqbit` is **v1-only** in production; callers requiring str
 
 ## 4. Comparison: BitTorrent v2 (`BEP 52` / `rqbit`) vs. `iroh-blobs` (`BLAKE3` / `Bao`)
 
-| Dimension | BitTorrent v2 (`BEP 52`) + `librqbit 9.1.0` | `iroh-blobs` (`BLAKE3` + `Bao` over QUIC) |
-| --- | --- | --- |
-| Hash & Merkle structure | SHA-256 16 KiB Merkle tree per file (`btmh`); v1 SHA-1 in `rqbit 9.1.0` until `#546` | BLAKE3 1 KiB chunk / 16 KiB chunk-group Bao outboard verified streaming |
-| Transport & NAT traversal | TCP + optional uTP (UDP) + UPnP + BEP-5 DHT; weak symmetric-NAT traversal | QUIC (`noq`) with QNT holepunching + self-hosted relays + PQ TLS (`X25519MLKEM768` in `iroh 1.5–1.7`) |
-| Access control & privacy | Public swarms by default; IP addresses exposed to swarm peers/DHT | Authenticated peer/relay paths, hash-based capability/ACL gating, private cluster meshes |
-| Browser / Wasm / Android | Native Rust (`librqbit`) embeds cleanly on Linux/macOS/Windows/Android, **not** browsers (raw TCP/UDP) | First-class Rust, UniFFI Android/Swift, and browser WebAssembly via relay/WebTransport roadmap |
-| Primary sweet spot | Public bulk mirroring (open-weight models, ISOs, public Nix/dataset mirrors) to cut CDN egress | Authenticated `id` / `fleet` sync, mobile/NAT-traversed P2P, and verified Nix/artifact delivery inside private meshes |
+| Dimension                 | BitTorrent v2 (`BEP 52`) + `librqbit 9.1.0`                                                            | `iroh-blobs` (`BLAKE3` + `Bao` over QUIC)                                                                             |
+| ------------------------- | ------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------- |
+| Hash & Merkle structure   | SHA-256 16 KiB Merkle tree per file (`btmh`); v1 SHA-1 in `rqbit 9.1.0` until `#546`                   | BLAKE3 1 KiB chunk / 16 KiB chunk-group Bao outboard verified streaming                                               |
+| Transport & NAT traversal | TCP + optional uTP (UDP) + UPnP + BEP-5 DHT; weak symmetric-NAT traversal                              | QUIC (`noq`) with QNT holepunching + self-hosted relays + PQ TLS (`X25519MLKEM768` in `iroh 1.5–1.7`)                 |
+| Access control & privacy  | Public swarms by default; IP addresses exposed to swarm peers/DHT                                      | Authenticated peer/relay paths, hash-based capability/ACL gating, private cluster meshes                              |
+| Browser / Wasm / Android  | Native Rust (`librqbit`) embeds cleanly on Linux/macOS/Windows/Android, **not** browsers (raw TCP/UDP) | First-class Rust, UniFFI Android/Swift, and browser WebAssembly via relay/WebTransport roadmap                        |
+| Primary sweet spot        | Public bulk mirroring (open-weight models, ISOs, public Nix/dataset mirrors) to cut CDN egress         | Authenticated `id` / `fleet` sync, mobile/NAT-traversed P2P, and verified Nix/artifact delivery inside private meshes |
 
 ## 5. Concrete Relevance to `id`, `fleet`, `launchpad` & Nix
 

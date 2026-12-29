@@ -559,6 +559,7 @@ step_move = |m, key| {
         phase =
             if hit or cave_in_fatal { "crushed" }
             else if p == 0 and saved == 3 { "rescued" }
+            else if integrity == 0 { "crushed" }
             else if air == 0 { "out_of_air" }
             else { "in_progress" }
         opened = set_flag(m.opened, p, Bool.True)
@@ -633,7 +634,7 @@ update = |m, _pid, raw_key| {
     sel = parse_stage_select(key)
     if key == "reset" {
         init_stage(m.stage, m.shift, m.cleared)
-    } else if sel > 0 {
+    } else if sel > 0 and (sel == 1 or sel <= m.stage or mark_stage_bit(m.cleared, sel - 1) == m.cleared) {
         init_stage(sel, m.shift, m.cleared)
     } else if key == "n" {
         next_stage(m)
@@ -1118,10 +1119,11 @@ expect List.len(locked_state.undo_stack) == 0 and update(locked_state, 1, "u") =
 s2 = update(home, 1, "n")
 expect s2.stage == 2 and s2.cleared == 1 and stages_cleared_count(s2) == 1
 expect restore(snapshot(s2)) == s2
-s3 = update(init(4), 1, "3")
-s4 = update(init(4), 1, "4")
-s5 = update(init(4), 1, "5")
+s3 = update(init_stage(1, 4, 3), 1, "3")
+s4 = update(init_stage(1, 4, 7), 1, "4")
+s5 = update(init_stage(1, 4, 15), 1, "5")
 expect s3.stage == 3 and s4.stage == 4 and s5.stage == 5
+expect update(init(4), 1, "5").stage == 1
 expect stage_spec(3).quake_period == 4 and List.len(stage_spec(4).lanes) == 4 and stage_spec(5).braces == 6
 expect restore(snapshot(run(s5, ["d", "b", "x"]))) == run(s5, ["d", "b", "x"])
 expect restore("F260000") == init(0) and restore("F220032") == init(0) and restore("F220000!") == init(0)
@@ -1206,7 +1208,7 @@ crushed_state = run(init(0), ["s", "s", "x", "x", "x", "x", "x", "x", "x", "x", 
 expect crushed_state.phase == "crushed" and update(crushed_state, 1, "next") == init(0)
 expect update(run(init(0), List.repeat("x", 74)), 1, "n") == init(0)
 expect update(init(0), 1, "next") == init(0)
-stage5_fresh = update(init(0), 1, "5")
+stage5_fresh = init_stage(5, 0, 0)
 rescued5 = { ..stage5_fresh, phase: "rescued" }
 new_cycle = update(rescued5, 1, "next")
 expect new_cycle.stage == 1 and new_cycle.cleared == 16 and new_cycle.shift == 1 and new_cycle.phase == "in_progress"

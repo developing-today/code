@@ -28,12 +28,9 @@ test("tenant-worker-binding constants match hosted-worker dispatch contract", ()
 test("tenantWorkerScriptName normalizes valid UUIDs to lowercase and rejects malformed ids", () => {
   const mixed = "ABCDEF12-3456-7890-ABCD-EF1234567890";
   assert.equal(tenantWorkerScriptName(mixed), `tenant-d1-${mixed.toLowerCase()}`);
-  assert.equal(
-    tenantWorkerScriptName(`  ${mixed}  `),
-    `tenant-d1-${mixed.toLowerCase()}`,
-  );
-
+  // Database IDs are case-normalized, but whitespace is not part of a UUID.
   for (const invalid of [
+    `  ${mixed}  `,
     "",
     "   ",
     "not-a-uuid",
@@ -45,7 +42,7 @@ test("tenantWorkerScriptName normalizes valid UUIDs to lowercase and rejects mal
   ]) {
     assert.throws(
       () => tenantWorkerScriptName(invalid),
-      /invalid tenant D1 database id/i,
+      /requires a Cloudflare D1 database id/,
       `expected rejection for ${JSON.stringify(invalid)}`,
     );
   }
@@ -67,7 +64,7 @@ test("tenantWorkerBindings emits exact 6-binding layout for us, eu, and fedramp 
     assert.deepEqual(byName.get(TENANT_D1_BINDING_NAME), {
       type: "d1",
       name: "TENANT_DB",
-      id: dbId.toLowerCase(),
+      database_id: dbId.toLowerCase(),
     });
     assert.deepEqual(byName.get(TENANT_D1_ID_BINDING_NAME), {
       type: "plain_text",
@@ -126,7 +123,7 @@ test("tenantWorkerBindings enforces R2 bucket name boundaries (3..63 lowercase a
   ]) {
     assert.throws(
       () => tenantWorkerBindings(dbId, "us", badBucket),
-      /invalid R2 bucket name/i,
+      /requires its jurisdiction's blob bucket binding/,
       `expected rejection for bucket ${JSON.stringify(badBucket)}`,
     );
   }
@@ -146,8 +143,11 @@ test("high-fanout 2000-tenant script name and binding synthesis produces unique 
 
     const bindings = tenantWorkerBindings(uuid, jurisdiction, bucket);
     assert.equal(bindings.length, 6);
-    assert.equal(bindings[0].id, uuid.toLowerCase());
-    assert.equal(bindings[1].text, uuid.toLowerCase());
+    assert.equal(scriptName, `tenant-d1-${uuid.toLowerCase()}`);
+    assert.equal(bindings[0]!.database_id, uuid.toLowerCase());
+    assert.equal(bindings[1]!.text, uuid.toLowerCase());
+    assert.equal(bindings[3]!.name, `BLOBS_${jurisdiction.toUpperCase()}`);
+    assert.equal(bindings[3]!.bucket_name, bucket);
   }
 
   assert.equal(seenScripts.size, 2000);

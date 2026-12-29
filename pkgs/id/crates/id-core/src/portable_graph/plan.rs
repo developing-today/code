@@ -220,7 +220,7 @@ impl Plan {
                     subject,
                     key,
                     value,
-                } => property(resolve(subject, &ids)?, key, value.clone())?,
+                } => property(resolve(subject, &ids)?, key, value)?,
             };
             let id = validate(&object)?;
             writes.insert(id.clone(), object);
@@ -411,7 +411,7 @@ mod tests {
         };
         let (objects, ids) = plan.preview(Objects::new())?;
         let file_id = validate(&file(&cid(b"hello"), 5, "note", &[], "text")?)?;
-        let flag_id = validate(&property(&file_id, "public", json!(false))?)?;
+        let flag_id = validate(&property(&file_id, "public", &json!(false))?)?;
         assert_eq!(ids, [file_id, flag_id]);
         let wire = serde_json::to_value(&plan)?;
         assert_eq!(evaluate(&wire)?, json!({"objects":objects,"ids":ids}));

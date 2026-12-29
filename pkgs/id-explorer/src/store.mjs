@@ -5,9 +5,17 @@ import { bundled } from "./bundled.mjs";
 import packagedApps from "./packaged.json" with { type: "json" };
 import runSupport from "./run-support.json" with { type: "json" };
 import { MAX_PACKAGE, collectRetired, getPackage, putPackage, reserve, scheduleSweep } from "./r2.mjs";
-import { POOL_EXCLUDED_IDS, isPoolExcluded } from "./pool-id.mjs";
+import { POOL_EXCLUDED_IDS, isPoolExcluded as isBasePoolExcluded } from "./pool-id.mjs";
 import { publicReplayCounts } from "./runs.mjs";
 import { GENRE_CATALOG } from "../store/publish.mjs";
+import { checkSpdxPolicy, defaultRegistry } from "../platforms/system-registry.mjs";
+import {
+  buildPublishProvenanceGraph,
+  compileSource,
+  encodeBase64,
+  persistSourceCompileGraph,
+} from "./source-compile.mjs";
+import { isPoolExcludedScope, listBoardSpecs } from "./board-specs.mjs";
 
 export { GENRE_CATALOG };
 const GENRE_CATALOG_SET = new Set(GENRE_CATALOG);
@@ -62,6 +70,7 @@ export function normalizeRegistrationGenres(primaryGenre, genres) {
 
 const FALLBACK_GENRES_BY_ID = new Map([
   ["flight", ["simulation", "sandbox"]],
+  ["warehouse-sim", ["simulation", "sandbox"]],
   ["crew-calls", ["social", "productivity"]],
   ["signal-loom", ["puzzle", "logic"]],
   ["table-workshop", ["productivity", "utility"]],
@@ -95,18 +104,148 @@ const FALLBACK_GENRES_BY_ID = new Map([
   ["yarn-yardage-scaler", ["calculator", "everyday-tool"]],
 ]);
 
+const DATA_GAME_CATEGORIES = new Set([
+  "game", "simulation",
+  "arcade-action", "puzzle-logic", "tabletop-cards", "simulations", "strategy-roguelikes",
+]);
+const DATA_TOOL_CATEGORIES = new Set([
+  "utility", "tool", "tools", "finance", "home-everyday",
+  "dev-electronics", "notes-productivity", "reference-tools", "viewers-media",
+]);
+const DATA_RACING_GAME_CATEGORIES = new Set([
+  "game", "arcade-action", "puzzle-logic", "tabletop-cards", "strategy-roguelikes",
+]);
+const SEED_LEGACY_GAME_GENRES = new Set([
+  "action", "adventure", "arcade", "bbs-door", "beat-em-up", "board",
+  "bullet-heaven", "card", "casino", "casual", "cozy", "deckbuilder",
+  "deduction", "dice", "dungeon-crawler", "economy", "falling-sand",
+  "fighting", "idle", "incremental", "indie", "interactive-fiction",
+  "maze", "mmorpg", "party", "pinball", "platformer", "precision-platformer",
+  "programming", "puzzle", "racing", "rhythm", "roguelike", "rpg",
+  "sailing", "sandbox", "shooter", "simulation", "sports", "stealth",
+  "stealth-puzzle", "strategy", "survival", "tabletop", "tactics",
+  "tower-defense", "trivia", "word",
+]);
+const SEED_FIXTURE_APP_IDS = new Set(["burrow", "colony", "cells", "orbit"]);
+const SEED_HOSTED_GAME_IDS = new Set(["driftline", "garden", "signal-loom"]);
+const SEED_RACE_TITLES = new Set([
+  "summit-circuit", "windward", "powder-gates", "skyline-roll", "driftline",
+  "comet-rally", "dockyard-dash", "lantern-karts", "slipstream-sleds",
+  "gravity-slalom", "aurora-reach", "river-crossing",
+]);
+const SEED_ARCADE_ACTION_GENRES = new Set([
+  "arcade", "action", "action-roguelike", "beat-em-up", "bullet-heaven",
+  "casual", "fighting", "maze", "pinball", "platformer",
+  "precision-platformer", "racing", "rhythm", "sailing", "shooter",
+  "sports", "survivors-like",
+]);
+const SEED_PUZZLE_LOGIC_GENRES = new Set([
+  "deduction", "interactive-fiction", "language", "logic", "match-3",
+  "mystery", "puzzle", "stealth-puzzle", "trivia", "word",
+]);
+const SEED_TABLETOP_CARD_GENRES = new Set([
+  "board", "card", "casino", "dice", "party", "push-your-luck", "tabletop",
+]);
+const SEED_SIMULATION_GENRES = new Set([
+  "automation", "falling-sand", "sandbox", "simulation",
+]);
+const SEED_HOME_EVERYDAY_TOPICS = new Set(["home-diy", "cooking", "garden", "crafts", "health", "travel"]);
+const SEED_DEV_TECH_TOPICS = new Set(["dev", "electronics", "networking", "security", "science"]);
+const SEED_NOTES_WORK_TOPICS = new Set(["productivity", "time", "education", "text"]);
+const SEED_MEDIA_REF_TOPICS = new Set(["media", "reference"]);
+
+export function deriveDataDrivenCategory(x) {
+  if (!x || typeof x !== "object" || x.namespace !== "id") return "community";
+  if (x.kind === "platform") return "platforms";
+  if (x.kind === "cartridge-machine") return "cartridge-machines";
+  if (x.kind === "fixture-subset" || (typeof x.id === "string" && SEED_FIXTURE_APP_IDS.has(x.id))) {
+    return "examples-fixtures";
+  }
+
+  const topics = Array.isArray(x.topics) ? x.topics : [];
+  const primaryGenre = typeof x.primaryGenre === "string" && x.primaryGenre
+    ? x.primaryGenre
+    : (Array.isArray(x.genres) && typeof x.genres[0] === "string" ? x.genres[0] : "");
+  const recommendable = !x.hidden &&
+    x.playable !== false &&
+    x.degraded !== true &&
+    typeof x.launch === "string" &&
+    x.launch.startsWith("/try/") &&
+    !SEED_FIXTURE_APP_IDS.has(x.id);
+  const isRacing = recommendable && (
+    SEED_RACE_TITLES.has(x.id) ||
+    (DATA_RACING_GAME_CATEGORIES.has(x.category) &&
+      [
+        primaryGenre,
+        ...(Array.isArray(x.genres) ? x.genres : []),
+        ...(Array.isArray(x.tags) ? x.tags : []),
+      ].some(g => g === "racing" || g === "sailing"))
+  );
+  const isLegacyGameFallback =
+    x.category == null &&
+    x.qualityTier !== "utility" &&
+    x.playStyle !== "tool" &&
+    SEED_LEGACY_GAME_GENRES.has(primaryGenre);
+  const isRawGame =
+    isRacing ||
+    (typeof x.id === "string" && SEED_HOSTED_GAME_IDS.has(x.id)) ||
+    DATA_GAME_CATEGORIES.has(x.category) ||
+    isLegacyGameFallback;
+
+  if (isRawGame) {
+    if (isRacing || SEED_ARCADE_ACTION_GENRES.has(primaryGenre)) return "arcade-action";
+    if (SEED_PUZZLE_LOGIC_GENRES.has(primaryGenre)) return "puzzle-logic";
+    if (SEED_TABLETOP_CARD_GENRES.has(primaryGenre)) return "tabletop-cards";
+    if (
+      x.category === "simulation" ||
+      x.category === "simulations" ||
+      SEED_SIMULATION_GENRES.has(primaryGenre) ||
+      (Array.isArray(x.genres) && (x.genres.includes("simulation") || x.genres.includes("sandbox")) && x.id === "garden")
+    ) {
+      return "simulations";
+    }
+    return "strategy-roguelikes";
+  }
+
+  if (x.category === "social" || (primaryGenre === "social" && !DATA_TOOL_CATEGORIES.has(x.category))) {
+    return "social";
+  }
+  if ((typeof x.id === "string" && x.id.endsWith("-viewer")) || topics[0] === "media") {
+    return "viewers-media";
+  }
+  if (topics[0] === "finance") return "finance";
+  if (SEED_HOME_EVERYDAY_TOPICS.has(topics[0])) return "home-everyday";
+  if (SEED_DEV_TECH_TOPICS.has(topics[0]) || primaryGenre === "dev-tool") return "dev-electronics";
+  if (SEED_NOTES_WORK_TOPICS.has(topics[0]) || primaryGenre === "productivity") return "notes-productivity";
+  if (
+    SEED_MEDIA_REF_TOPICS.has(topics[0]) ||
+    topics.some(t => SEED_HOME_EVERYDAY_TOPICS.has(t) || SEED_DEV_TECH_TOPICS.has(t) || SEED_NOTES_WORK_TOPICS.has(t))
+  ) {
+    return "reference-tools";
+  }
+  return "tools";
+}
+
 function categoryFallbackGenre(item) {
   if (item.kind === "platform") return "platform";
+  if (item.kind === "cartridge") return "arcade";
   if (item.kind === "cartridge-machine") return "programming";
   if (item.kind === "fixture-subset") return "simulation";
-  if (item.category === "game") return "arcade";
-  if (item.category === "simulation") return "simulation";
+  if (
+    item.category === "game" ||
+    item.category === "arcade-action" ||
+    item.category === "puzzle-logic" ||
+    item.category === "tabletop-cards" ||
+    item.category === "strategy-roguelikes"
+  ) return "arcade";
+  if (item.category === "simulation" || item.category === "simulations") return "simulation";
   if (item.category === "social") return "social";
   return "utility";
 }
 
 const WEB_SEED_TAXONOMY = new Map([
   ["flight", { category: "simulation", topics: ["simulations", "science"], hosts: ["canvas-screen"], tags: ["simulation", "sandbox", "flocking", "replay"] }],
+  ["warehouse-sim", { category: "simulation", topics: ["simulations", "dev"], hosts: ["canvas-screen"], tags: ["simulation", "sandbox", "warehouse", "flocking"] }],
   ["crew-calls", { category: "social", topics: ["communication", "time"], hosts: ["html"], tags: ["social", "scheduling", "calendar", "time-zones"] }],
   ["signal-loom", { category: "game", topics: ["puzzles"], hosts: ["html"], tags: ["puzzle", "logic", "daily", "game"] }],
   ["table-workshop", { category: "tool", topics: ["productivity", "dev"], hosts: ["html"], tags: ["csv", "spreadsheet", "export", "offline-first"] }],
@@ -133,13 +272,13 @@ const WEB_SEED_TAXONOMY = new Map([
 
 function ensureSeedGenres(item) {
   const seedTax = WEB_SEED_TAXONOMY.get(item.id);
-  const category = typeof item.category === "string" && item.category
+  const coarseCategory = typeof item.category === "string" && item.category
     ? item.category
     : (seedTax?.category || (["platform", "cartridge-machine", "fixture-subset"].includes(item.kind) ? "tool" : "utility"));
   const rawGenres = Array.isArray(item.genres) ? item.genres.filter(isValidGenreSlug) : [];
   const rawPrimary = isValidGenreSlug(item.primaryGenre) ? item.primaryGenre : "";
   const idFallback = FALLBACK_GENRES_BY_ID.get(item.id);
-  const primaryGenre = rawPrimary || rawGenres[0] || idFallback?.[0] || categoryFallbackGenre({ ...item, category });
+  const primaryGenre = rawPrimary || rawGenres[0] || idFallback?.[0] || categoryFallbackGenre({ ...item, category: coarseCategory });
   const sourceList = rawGenres.length ? rawGenres : (idFallback ?? [primaryGenre]);
   const genres = [primaryGenre, ...new Set(sourceList.filter(g => g !== primaryGenre))].slice(0, 8);
   const rawTopics = Array.isArray(item.topics) && item.topics.length ? item.topics : (seedTax?.topics ?? []);
@@ -153,6 +292,9 @@ function ensureSeedGenres(item) {
     : genreFallbackIcon(primaryGenre);
   // The browser renderer may provide a touch board even for a text guest.
   const controls=hasArcadeControls(item) || ["super","garden","signal-loom","flight"].includes(item.id);
+  const category = deriveDataDrivenCategory({
+    ...item, category: coarseCategory, primaryGenre, genres, topics, hosts, tags,
+  });
   return { ...item, category, primaryGenre, genres, topics, hosts, tags, cabinetIcon, ...(controls ? {gameControls:true} : {}) };
 }
 
@@ -188,6 +330,7 @@ const seeds = [
   ["table-workshop", "Table Workshop", "Open a CSV or TSV, find rows, choose columns and remove duplicates. Export a clean CSV or JSON on this device.", "/try/tables/", "People working with spreadsheets", [], "/try/tables.download"],
   ["peers", "Compare Copies", "Compare two ID exports, send just the missing changes or save a combined copy.", "/try/peers/", "ID workspace owners", [], null],
   ["graph", "Connections", "Link files, annotate relationships and share a graph pack with or without source data.", "/try/graph/", "People organizing research and notes", [], null],
+  ["warehouse-sim", "Warehouse Placement Simulator", "Watch warehouse cabinets land one per tick with flock centers, dynamic edge curves, split groups, and shuffle cycles.", "/try/warehouse-sim/", "Warehouse curators and simulation fans", ["Canvas"], null],
   ["web-wasm", "Roc Web Platform", "Download the JavaScript host for WebWasmApp modules. See it in action with the Everyday apps.", "/try/", "Roc developers", ["WebAssembly"], "/try/runtime.mjs"],
 ].map(([id,title,description,launch,audience,required,asset], i) => {
   const pkgMeta = PACKAGED_SEED_META.get(id);
@@ -256,6 +399,119 @@ function url(value, label) {
   check(u?.protocol === "https:" && !u.username && !u.password && u.href.length <= 1024, "Use an HTTPS URL for " + label);
   return u.href;
 }
+
+export const ALLOWED_LISTING_KINDS = Object.freeze(["app", "platform", "cartridge"]);
+export const ALLOWED_LICENSE_STATES = Object.freeze(["declared", "detected", "disagreement", "unknown"]);
+const HEX_40_RE = /^[0-9a-f]{40}$/;
+const HEX_64_RE = /^[0-9a-f]{64}$/;
+const GITHUB_COMMIT_PIN_RE = /^\/[^/]+\/[^/]+\/(?:tree|blob|commit)\/([0-9a-f]{40})(?:\/.*)?$/;
+const RAW_GITHUB_COMMIT_PIN_RE = /^\/[^/]+\/[^/]+\/([0-9a-f]{40})\/.+$/;
+
+export function cartridgeSlug(name) {
+  const raw = typeof name === "string" ? name.normalize("NFC").toLowerCase() : "";
+  const slug = raw.replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 64);
+  return slug || "cartridge";
+}
+
+export function cartridgeLaunchUrl(systemId, slug, appId = "") {
+  const base = `/try/system/${encodeURIComponent(systemId)}/?cart=${encodeURIComponent(slug)}`;
+  return appId ? `${base}&appId=${encodeURIComponent(appId)}` : base;
+}
+
+function extractGitHubCommitSha(href) {
+  if (!href) return "";
+  const parsed = new URL(href);
+  if (parsed.hostname === "github.com" || parsed.hostname === "www.github.com") {
+    const match = GITHUB_COMMIT_PIN_RE.exec(parsed.pathname);
+    return match ? match[1] : "";
+  }
+  if (parsed.hostname === "raw.githubusercontent.com") {
+    const match = RAW_GITHUB_COMMIT_PIN_RE.exec(parsed.pathname);
+    return match ? match[1] : "";
+  }
+  return "";
+}
+
+const VENDORED_GITHUB_COMMIT_PIN_RE =
+  /^https:\/\/github\.com\/developing-today-vendored\/[^/]+\/(?:tree|blob|commit)\/[0-9a-f]{40}(?:\/.*)?$/;
+
+function hasUnsafeUrlPathSegments(rawUrl, pathname) {
+  const pathsToCheck = [pathname];
+  if (typeof rawUrl === "string") {
+    const schemeIdx = rawUrl.indexOf("://");
+    if (schemeIdx >= 0) {
+      const rest = rawUrl.slice(schemeIdx + 3);
+      const pathStart = rest.search(/[/?#\\]/);
+      if (pathStart >= 0 && rest[pathStart] !== "?" && rest[pathStart] !== "#") {
+        const afterHost = rest.slice(pathStart);
+        const endIdx = afterHost.search(/[?#]/);
+        const rawPath = endIdx >= 0 ? afterHost.slice(0, endIdx) : afterHost;
+        if (rawPath.includes("\\")) return true;
+        pathsToCheck.push(rawPath);
+      }
+    }
+  }
+  for (const p of pathsToCheck) {
+    for (const seg of p.split("/")) {
+      let decoded = seg;
+      try { decoded = decodeURIComponent(seg); } catch {}
+      let decodedTwice = decoded;
+      try { decodedTwice = decodeURIComponent(decoded); } catch {}
+      for (const candidate of [seg, decoded, decodedTwice]) {
+        if (
+          candidate === "." ||
+          candidate === ".." ||
+          candidate.includes("/") ||
+          candidate.includes("\\") ||
+          /[\x00-\x1f\x7f]/.test(candidate)
+        ) {
+          return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
+function validateCommitPinnedUrl(value, label, required = false) {
+  const raw = typeof value === "string" ? value.trim() : "";
+  if (raw) {
+    check(!/[\x00-\x1f\x7f]/.test(raw), "Invalid " + label);
+  }
+  const href = url(value, label);
+  if (!href) {
+    check(!required, "Invalid " + label);
+    return "";
+  }
+  const parsed = new URL(href);
+  check(!parsed.hostname.endsWith("."), "Invalid hostname for " + label);
+  check(
+    !hasUnsafeUrlPathSegments(raw, parsed.pathname),
+    "URL path for " + label + " must not contain dot or encoded separator segments",
+  );
+  if (parsed.hostname === "github.com" || parsed.hostname === "www.github.com") {
+    check(
+      GITHUB_COMMIT_PIN_RE.test(parsed.pathname),
+      "GitHub URL for " + label + " must be pinned to a 40-character commit SHA",
+    );
+  } else if (parsed.hostname === "raw.githubusercontent.com") {
+    check(
+      RAW_GITHUB_COMMIT_PIN_RE.test(parsed.pathname),
+      "GitHub URL for " + label + " must be pinned to a 40-character commit SHA",
+    );
+  }
+  return href;
+}
+
+export function hydrateCartridgeListing(item) {
+  if (!item || item.kind !== "cartridge" || !item.systemId) return item;
+  const slug = item.cartridgeSlug || cartridgeSlug(item.name || item.id || "cartridge");
+  const launch = (!item.launch || item.launch.startsWith("/try/system/"))
+    ? cartridgeLaunchUrl(item.systemId, slug, item.id || "")
+    : item.launch;
+  return { ...item, cartridgeSlug: slug, launch };
+}
+
 export const HOST_TARGETS = ["web", "world", "stdio", "native", "android"];
 export const EXCLUDED_LEADERBOARD_IDS = new Set(POOL_EXCLUDED_IDS);
 
@@ -265,7 +521,7 @@ const KNOWN_PLATFORMS = new Set([
 ]);
 const APP_ID_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const PACKAGED_BY_ID = new Map(packagedApps.map(app => [app.id, app]));
-const WEB_APP_IDS = new Set([...courses.map(([id])=>id), "super", "garden", "flight", "crew-calls", "signal-loom", "table-workshop", "peers", "graph"]);
+const WEB_APP_IDS = new Set([...courses.map(([id])=>id), "super", "garden", "flight", "warehouse-sim", "crew-calls", "signal-loom", "table-workshop", "peers", "graph"]);
 const SERVICE_IDS = new Set(["atlas-notes", "meeting-planner"]);
 const LINE_MODE_FALSE_IDS = new Set(runSupport.lineModeOff);
 
@@ -417,8 +673,12 @@ function isSafeWebPath(raw) {
   return raw.split("/").slice(1).every(seg => seg.length > 0 && seg !== "." && seg !== "..");
 }
 
+function isPoolValueExcluded(value, opts = { failClosedPercent: true }) {
+  return isBasePoolExcluded(value, opts) || isPoolExcludedScope(value, opts);
+}
+
 export function isLeaderboardExcluded(appId) {
-  return isPoolExcluded(appId);
+  return isPoolValueExcluded(appId);
 }
 
 export function isWorldOnlyManifest(raw) {
@@ -511,6 +771,21 @@ function resolveKnownEntryDefaults(entry) {
       permissions: entry.permissions ?? [],
     };
   }
+  if (kind === "cartridge" || entry.programKind === "cartridge") {
+    return {
+      id,
+      kind,
+      programKind: "cartridge",
+      supportedPlatforms: entry.supportedPlatforms ?? [],
+      hasWebInterface: entry.hasWebInterface ?? true,
+      hasCliInterface: entry.hasCliInterface ?? false,
+      cliCommands: entry.cliCommands ?? [],
+      lineMode: entry.lineMode ?? false,
+      surface: entry.surface ?? "canvas",
+      purity: entry.purity ?? null,
+      permissions: entry.permissions ?? [],
+    };
+  }
   if (kind === "cartridge-machine" || entry.programKind === "cartridge-machine") {
     return {
       id,
@@ -595,6 +870,7 @@ export function hostCompatibility(entry) {
   const isLocalService = programKind === "local-service" || Boolean(entry.service);
   const isFixture = kind === "fixture" || programKind === "fixture" || kind === "fixture-subset" || programKind === "fixture-subset";
   const isCartridgeMachine = kind === "cartridge-machine" || programKind === "cartridge-machine";
+  const isCartridge = kind === "cartridge" || programKind === "cartridge";
   const isWebApp = programKind === "web-app" || programKind === "js";
   const isWorldOnly = Boolean(entry.worldOnly) || (
     programKind === "roc-world" && supportedSet.size === 1 && supportedSet.has("roc-world") &&
@@ -603,10 +879,10 @@ export function hostCompatibility(entry) {
   );
   const hasWeb = resolved.hasWebInterface ?? (
     isWorldOnly ? false :
-    (supportedSet.has("roc-web-wasm") || Boolean(entry.launch) || isLocalService || isWebApp)
+    (supportedSet.has("roc-web-wasm") || Boolean(entry.launch) || isLocalService || isWebApp || isCartridge)
   );
   const hasWebWasm = supportedSet.has("roc-web-wasm") || programKind === "roc-web-wasm";
-  const hasWorld = !isLocalService && !isFixture && !isCartridgeMachine && !isWebApp && kind !== "platform" &&
+  const hasWorld = !isLocalService && !isFixture && !isCartridgeMachine && !isCartridge && !isWebApp && kind !== "platform" &&
     (isWorldOnly || supportedSet.has("roc-world") || programKind === "roc-world");
   const hasStdio = entry.hasStdio ?? (
     Boolean(resolved.hasCliInterface) || cliCommands.length > 0 ||
@@ -685,12 +961,17 @@ export function hostCompatibility(entry) {
   return { web, world, stdio, native, android };
 }
 
-export function discoverApp(entry) {
+export function discoverApp(rawEntry) {
+  const entry = hydrateCartridgeListing(rawEntry);
   const resolved = resolveKnownEntryDefaults(entry);
   const { id, kind, programKind } = resolved;
-  const excluded = isLeaderboardExcluded(entry.id) || isPoolExcluded(entry.name, { failClosedPercent: false });
+  const excluded =
+    isLeaderboardExcluded(entry.id) ||
+    isLeaderboardExcluded(entry.cartridgeSlug) ||
+    isPoolValueExcluded(entry.name, { failClosedPercent: false });
   const isFixture = kind === "fixture" || programKind === "fixture" || kind === "fixture-subset" || programKind === "fixture-subset";
   const isCartridgeMachine = kind === "cartridge-machine" || programKind === "cartridge-machine";
+  const isCartridge = kind === "cartridge" || programKind === "cartridge";
   const isPlatform = kind === "platform" || programKind === "platform";
   const isLocalService = programKind === "local-service" || Boolean(entry.service) || SERVICE_IDS.has(id);
   const isWebApp = programKind === "web-app" || programKind === "js";
@@ -698,7 +979,7 @@ export function discoverApp(entry) {
   const isDriftline = id === "driftline" && !entry.fromManifest;
 
   const hasAppResult = entry.hasAppResult ?? (
-    excluded || isFixture || isCartridgeMachine || isPlatform || isLocalService || isWebApp
+    excluded || isFixture || isCartridgeMachine || isCartridge || isPlatform || isLocalService || isWebApp
       ? false
       : isDriftline ? true
       : RESULT_KIND_BY_ID.has(id)
@@ -707,37 +988,64 @@ export function discoverApp(entry) {
     ? (excluded || !hasAppResult ? null : entry.resultKind)
     : (excluded || !hasAppResult ? null : isDriftline ? "score" : (RESULT_KIND_BY_ID.get(id) ?? null));
   const hasSeed = entry.hasSeed ?? (
-    excluded || isFixture || isCartridgeMachine || isPlatform || isLocalService || isWebApp
+    excluded || isFixture || isCartridgeMachine || isCartridge || isPlatform || isLocalService || isWebApp
       ? false
       : isDriftline ? true
       : HAS_SEED_IDS.has(id)
   );
   const hasSettings = entry.hasSettings ?? (
-    excluded || isFixture || isCartridgeMachine || isPlatform || isLocalService || isWebApp
+    excluded || isFixture || isCartridgeMachine || isCartridge || isPlatform || isLocalService || isWebApp
       ? false
       : isDriftline ? true
       : HAS_SETTINGS_IDS.has(id)
   );
   const hasPauseNextTick = entry.hasPauseNextTick ?? (
-    excluded || isFixture || isCartridgeMachine || isPlatform || isLocalService || isWebApp
+    excluded || isFixture || isCartridgeMachine || isCartridge || isPlatform || isLocalService || isWebApp
       ? false
       : isDriftline ? true
       : HAS_PAUSE_NEXT_TICK_IDS.has(id)
   );
+  const sysDesc = isCartridge && typeof entry.systemId === "string" && entry.systemId
+    ? defaultRegistry.get(entry.systemId)
+    : null;
+  const cartridgeLeaderboardEligible = Boolean(
+    isCartridge &&
+    !excluded &&
+    (sysDesc || entry.hasRamWatch === true || entry.hasReplaySupport === true || entry.hasHostAbi === true)
+  );
   const hasSnapshotRestore = entry.hasSnapshotRestore ?? (
-    excluded || isFixture || isCartridgeMachine || isPlatform || isLocalService || isWebApp
-      ? false
-      : (isDriftline || hasKnownRocMeta || programKind.startsWith("roc-"))
+    cartridgeLeaderboardEligible
+      ? true
+      : excluded || isFixture || isCartridgeMachine || isCartridge || isPlatform || isLocalService || isWebApp
+        ? false
+        : (isDriftline || hasKnownRocMeta || programKind.startsWith("roc-"))
   );
 
   const hosts = hostCompatibility({ ...entry, ...resolved });
   const excludedReason = excluded ? "pool_has_no_score" :
     isCartridgeMachine ? "cartridge_machine" :
+    isCartridge ? (cartridgeLeaderboardEligible ? null : "unsupported_cartridge_system") :
     isFixture ? (entry.excludedReason ?? (kind === "fixture-subset" ? "fixture_subset" : "fixture")) :
     isPlatform ? "platform" :
     isLocalService ? "local_service" :
     !hasAppResult ? "no_app_result" : null;
-  const leaderboardEligible = !excluded && !isFixture && !isCartridgeMachine && !isPlatform && !isLocalService && !isWebApp && hasAppResult;
+  const leaderboardEligible = !excluded && (
+    cartridgeLeaderboardEligible ||
+    (!isFixture && !isCartridgeMachine && !isCartridge && !isPlatform && !isLocalService && !isWebApp && hasAppResult)
+  );
+  const selfReportedLookup = !excluded;
+  const verificationTiers = excluded
+    ? []
+    : isCartridge
+      ? (cartridgeLeaderboardEligible
+          ? ["verified_replay", "verified_ram_watch", "verified_host_abi", "self_reported"]
+          : ["self_reported"])
+      : leaderboardEligible
+        ? ["verified_roc", "self_reported"]
+        : ["self_reported"];
+  const boards = excluded
+    ? []
+    : listBoardSpecs(id, { systemId: entry.systemId ?? null }).map((b) => b.boardId);
   const pkgMeta = typeof id === "string" ? PACKAGED_BY_ID.get(id) : undefined;
   const idFallback = typeof id === "string" ? FALLBACK_GENRES_BY_ID.get(id) : undefined;
   const rawEntryGenres = Array.isArray(entry.genres) ? entry.genres.filter(isValidGenreSlug) : [];
@@ -778,6 +1086,16 @@ export function discoverApp(entry) {
     ...(entry.compatibilityScope ? { compatibilityScope: entry.compatibilityScope } : {}),
     ...(entry.consoleRoute ? { consoleRoute: entry.consoleRoute } : {}),
     ...(entry.machineTarget ? { machineTarget: entry.machineTarget } : {}),
+    ...(entry.systemId ? { systemId: entry.systemId } : {}),
+    ...(entry.profileId ? { profileId: entry.profileId } : {}),
+    ...(entry.spdx ? { spdx: entry.spdx } : {}),
+    ...(entry.licenseState ? { licenseState: entry.licenseState } : {}),
+    ...(entry.upstreamUrl ? { upstreamUrl: entry.upstreamUrl } : {}),
+    ...(entry.upstreamRevision ? { upstreamRevision: entry.upstreamRevision } : {}),
+    ...(entry.vendorUrl ? { vendorUrl: entry.vendorUrl } : {}),
+    ...(entry.vendorRevision ? { vendorRevision: entry.vendorRevision } : {}),
+    ...(entry.cartridgeSha256 ? { cartridgeSha256: entry.cartridgeSha256 } : {}),
+    ...(entry.cartridgeSlug ? { cartridgeSlug: entry.cartridgeSlug } : {}),
     primaryGenre,
     genres,
     cabinetIcon,
@@ -807,7 +1125,11 @@ export function discoverApp(entry) {
       excluded,
       eligible: leaderboardEligible,
       reason: excludedReason,
+      selfReportedLookup,
+      defaultFilter: "verified_tier",
       provenance: ["audited", "verified", "self_reported", "offline"],
+      verificationTiers,
+      boards,
     },
     evidenceBasis: "manifest-declaration",
     hosts,
@@ -1034,7 +1356,7 @@ export function discoverCatalog(options = {}) {
 }
 
 export function manifest(m) {
-  check(m && ["app","platform"].includes(m.kind), "Choose app or platform");
+  check(m && ALLOWED_LISTING_KINDS.includes(m.kind), "Choose app, platform, or cartridge");
   check(["local","global","sharded"].includes(m.topology), "Invalid topology");
   const list = key => {
     const a = m[key] ?? [];
@@ -1054,24 +1376,92 @@ export function manifest(m) {
   check(Array.isArray(pages) && pages.length <= 5,"Up to five pages");
   const name = text(m.name,128,"name",true).normalize("NFC");
   if (
-    (isLeaderboardExcluded(m.id) || isPoolExcluded(name, { failClosedPercent: false })) &&
+    (isLeaderboardExcluded(m.id) ||
+      isLeaderboardExcluded(m.cartridgeSlug) ||
+      isPoolValueExcluded(name, { failClosedPercent: false })) &&
     (m.leaderboardSupport?.eligible === true ||
       m.leaderboardSupport?.supported === true ||
-      m.leaderboardSupport?.excluded === false)
+      m.leaderboardSupport?.excluded === false ||
+      m.leaderboardSupport?.selfReportedLookup === true)
   ) {
     check(false, "Pool tables have no ranked leaderboard.");
   }
   const { primaryGenre, genres } = normalizeRegistrationGenres(m.primaryGenre, m.genres);
+  let cartridgeMeta = null;
+  let launchUrl;
+  if (m.kind === "cartridge") {
+    const systemId = text(m.systemId, 64, "systemId", true).trim();
+    const sysDesc = defaultRegistry.get(systemId);
+    check(Boolean(sysDesc), "Unknown cartridge systemId");
+    const rawProfileId = text(m.profileId ?? "", 64, "profileId").trim();
+    const profileId = rawProfileId || sysDesc.profileId;
+    check(profileId === sysDesc.profileId, "profileId does not match registered system profile");
+    const spdx = text(m.spdx, 128, "spdx", true).trim();
+    const spdxCheck = checkSpdxPolicy(spdx);
+    check(spdxCheck.ok, spdxCheck.ok ? "" : spdxCheck.reason);
+    const licenseState = text(m.licenseState, 32, "licenseState", true).trim();
+    check(ALLOWED_LICENSE_STATES.includes(licenseState), "Invalid licenseState");
+    const upstreamUrl = validateCommitPinnedUrl(m.upstreamUrl, "upstreamUrl", false);
+    const rawUpstreamRev = text(m.upstreamRevision ?? "", 64, "upstreamRevision").trim();
+    if (upstreamUrl || rawUpstreamRev) {
+      check(Boolean(upstreamUrl), "upstreamUrl is required when upstreamRevision is provided");
+      check(HEX_40_RE.test(rawUpstreamRev), "upstreamRevision must be a 40-character lowercase hex commit SHA");
+      const upstreamSha = extractGitHubCommitSha(upstreamUrl);
+      if (upstreamSha) {
+        check(upstreamSha === rawUpstreamRev, "upstreamUrl commit SHA does not match upstreamRevision");
+      }
+    }
+    const vendorUrl = validateCommitPinnedUrl(m.vendorUrl, "vendorUrl", false);
+    const rawVendorRev = text(m.vendorRevision ?? "", 64, "vendorRevision").trim();
+    if (vendorUrl || rawVendorRev) {
+      check(Boolean(vendorUrl), "vendorUrl is required when vendorRevision is provided");
+      check(
+        VENDORED_GITHUB_COMMIT_PIN_RE.test(vendorUrl),
+        "vendorUrl must be a commit-SHA-pinned https://github.com/developing-today-vendored/<repo>/(tree|blob|commit)/<40-hex> URL",
+      );
+      check(HEX_40_RE.test(rawVendorRev), "vendorRevision must be a 40-character lowercase hex commit SHA");
+      const vendorSha = extractGitHubCommitSha(vendorUrl);
+      if (vendorSha) {
+        check(vendorSha === rawVendorRev, "vendorUrl commit SHA does not match vendorRevision");
+      }
+    }
+    const cartridgeSha256 = text(m.cartridgeSha256, 64, "cartridgeSha256", true).trim();
+    check(HEX_64_RE.test(cartridgeSha256), "cartridgeSha256 must be a 64-character lowercase hex SHA-256");
+    const slug = cartridgeSlug(name);
+    const rawLaunch = text(m.launch ?? "", 1024, "launch").trim();
+    launchUrl = rawLaunch ? url(rawLaunch, "launch") : cartridgeLaunchUrl(systemId, slug);
+    cartridgeMeta = {
+      systemId,
+      profileId,
+      spdx,
+      licenseState,
+      ...(upstreamUrl ? { upstreamUrl } : {}),
+      ...(rawUpstreamRev ? { upstreamRevision: rawUpstreamRev } : {}),
+      ...(vendorUrl ? { vendorUrl } : {}),
+      ...(rawVendorRev ? { vendorRevision: rawVendorRev } : {}),
+      cartridgeSha256,
+      cartridgeSlug: slug,
+    };
+  } else {
+    launchUrl = url(m.launch, "launch");
+    const rawSpdx = text(m.spdx ?? "", 128, "spdx").trim();
+    if (rawSpdx) {
+      const spdxCheck = checkSpdxPolicy(rawSpdx);
+      check(spdxCheck.ok, spdxCheck.ok ? "" : spdxCheck.reason);
+      cartridgeMeta = { spdx: rawSpdx };
+    }
+  }
   return {
     namespace:text(m.namespace,66,"namespace",true), name,
     title:text(m.title,100,"title").trim() || Array.from(name).slice(0,100).join(""),
     description:text(m.description,2000,"description",true), version:text(m.version,40,"version",true),
     kind:m.kind, primaryGenre, genres,
+    ...(cartridgeMeta ?? {}),
     platforms:list("platforms"), required:list("required"), optional:list("optional"),
     degraded:text(m.degraded,500,"fallback"), audience:text(m.audience,200,"audience"),
     topology:m.topology, shards, capacity:number("capacity",1e9), tickRate:number("tickRate"),
     serverFps:number("serverFps"), minFps, recommendedFps,
-    image:url(m.image,"image"), video:url(m.video,"video"), launch:url(m.launch,"launch"),
+    image:url(m.image,"image"), video:url(m.video,"video"), launch:launchUrl,
     pages:pages.map(p=>({title:text(p?.title,60,"page title",true),markdown:text(p?.markdown,5000,"Markdown",true)}))
   };
 }
@@ -1096,16 +1486,59 @@ async function parse(request, actor) {
   check(typeof c?.op === "string","Invalid command");
   check(!actor.guest || c.op === "download" || c.op === "open", "Sign in to change the catalog.", 403);
   if (c.op !== "publish" && c.op !== "prepare") return c;
+  if (c.op === "prepare") {
+    const filename = text(c.filename,180,"filename",true);
+    check(!/[/\\\x00-\x1f\x7f]/.test(filename) && !/^\.+$/.test(filename), "Invalid filename");
+    const listing = manifest(c.listing);
+    if (listing.kind === "cartridge") {
+      check(
+        typeof c.sha256 === "string" && c.sha256 === listing.cartridgeSha256,
+        "cartridgeSha256 does not match uploaded bytes",
+      );
+    }
+    return { op:c.op, listing, filename, size:c.size, sha256:c.sha256 };
+  }
+  const hasSourceFiles = Array.isArray(c.sourceFiles) && c.sourceFiles.length > 0;
+  const hasProvenance = Boolean(
+    hasSourceFiles ||
+    (Array.isArray(c.licenseFiles) && c.licenseFiles.length > 0) ||
+    (Array.isArray(c.previousLicenseFiles) && c.previousLicenseFiles.length > 0) ||
+    (typeof c.spdx === "string" && c.spdx.trim()) ||
+    (Array.isArray(c.spdxIds) && c.spdxIds.length > 0) ||
+    c.repo || c.githubRepo || c.dtRepo || c.commit,
+  );
+  if (typeof c.base64 !== "string" && hasSourceFiles) {
+    // Defer source compilation until after checkTokenScope(actor, command.op) in storeResponse.
+    return { op: c.op, needsSourceCompile: true, rawPublish: c };
+  }
   const filename = text(c.filename,180,"filename",true);
   check(!/[/\\\x00-\x1f\x7f]/.test(filename) && !/^\.+$/.test(filename), "Invalid filename");
-  if (c.op === "prepare") {
-    return { op:c.op, listing:manifest(c.listing), filename, size:c.size, sha256:c.sha256 };
-  }
   let raw;
   try { if (typeof c.base64 === "string") raw = atob(c.base64); } catch {}
   check(raw?.length && raw.length <= 1048576,"Choose a file up to 1 MiB");
   const bytes = Uint8Array.from(raw,x=>x.charCodeAt(0)).buffer;
-  return {op:c.op, listing:manifest(c.listing),filename,bytes,sha256:await digest(bytes)};
+  const listing = manifest(c.listing);
+  const sha256 = await digest(bytes);
+  if (listing.kind === "cartridge") {
+    check(sha256 === listing.cartridgeSha256, "cartridgeSha256 does not match uploaded bytes");
+  }
+  const parsed = { op: c.op, listing, filename, bytes, sha256 };
+  if (hasProvenance) {
+    parsed.provenance = {
+      compiled: null,
+      sourceFiles: hasSourceFiles ? c.sourceFiles : null,
+      sourceEntry: c.sourceEntry ?? c.entry ?? null,
+      licenseFiles: c.licenseFiles ?? [],
+      previousLicenseFiles: c.previousLicenseFiles ?? [],
+      spdx: c.spdx ?? listing.spdx ?? null,
+      spdxIds: c.spdxIds ?? [],
+      repo: c.repo ?? null,
+      githubRepo: c.githubRepo ?? null,
+      dtRepo: c.dtRepo ?? null,
+      commit: c.commit ?? null,
+    };
+  }
+  return parsed;
 }
 
 function checkTokenScope(actor, op) {
@@ -1113,7 +1546,7 @@ function checkTokenScope(actor, op) {
   const scopes = actor.scopes ?? [];
   const required = op === "GET" || op === "releases" || op === "download"
     ? "read"
-    : op === "PUT" || op === "prepare" || op === "publish"
+    : op === "PUT" || op === "prepare" || op === "publish" || op === "compile_source"
       ? "publish"
       : op === "rollback"
         ? "rollback"
@@ -1127,11 +1560,7 @@ export async function authenticateStoreToken(storage, authorizationHeader) {
   if (!authorizationHeader) return null;
   const match = authorizationHeader.match(/^Bearer (idp_[a-f0-9]{64})$/);
   if (!match) throw Object.assign(new Error("Invalid publisher token."), { status: 401 });
-  let catalog = catalogs.get(storage);
-  if (!catalog) {
-    catalog = new Catalog(storage.sql, seeds);
-    catalogs.set(storage, catalog);
-  }
+  const catalog = storeCatalog(storage);
   const tokenHash = await digest(new TextEncoder().encode(match[1]));
   const verified = catalog.verifyToken(tokenHash);
   if (!verified) throw Object.assign(new Error("Invalid or revoked publisher token."), { status: 401 });
@@ -1141,6 +1570,32 @@ export async function authenticateStoreToken(storage, authorizationHeader) {
 // Schema setup and seed indexing belong to the Durable Object lifetime.
 // The authenticated actor and request bindings remain request-local.
 const catalogs = new WeakMap();
+// Private policy is a property of the binding. Do not mutate a shared
+// public Catalog handle even if a caller reuses a test storage object.
+const privateCatalogs = new WeakMap();
+const publicCatalogs = new WeakMap();
+function pagedStoreCatalog(storage, privatePages) {
+  const handles = privatePages ? privateCatalogs : publicCatalogs;
+  let catalog = handles.get(storage);
+  if (!catalog) {
+    catalog = new Catalog(storage.sql, seeds);
+    storage.transactionSync(() => catalog.enableStorePages(!privatePages));
+    handles.set(storage, catalog);
+  }
+  return catalog;
+}
+
+// The connected host sees the same committed publication revisions as
+// downloads and moderation. Never retain a request or actor in this cache.
+export function storeCatalog(storage) {
+  let catalog = catalogs.get(storage);
+  if (!catalog) {
+    catalog = new Catalog(storage.sql, seeds);
+    catalogs.set(storage, catalog);
+  }
+  return catalog;
+}
+
 const replayRefreshes = new WeakSet();
 const REPLAY_COUNTS_TTL = 5 * 60_000;
 
@@ -1149,10 +1604,11 @@ export async function storeResponse(request, storage, actor, assets, bucket, opt
     "content-security-policy":"default-src 'none'; sandbox"};
   try {
     check(actor?.id,"Sign in to open the store",403);
-    let catalog = catalogs.get(storage);
-    if (!catalog) {
-      catalog = new Catalog(storage.sql, seeds);
-      catalogs.set(storage, catalog);
+    const privatePages = options.privatePages === true;
+    check(!privatePages || !actor.guest, "Private membership required.", 403);
+    const catalog = pagedStoreCatalog(storage, privatePages);
+    if (!actor.guest && !actor.apiToken) {
+      headers[privatePages ? "x-private-publication-allowances" : "x-launchpad-publication-allowances"] = "1";
     }
     if (request.method === "PUT") {
       checkTokenScope(actor, "PUT");
@@ -1176,21 +1632,149 @@ export async function storeResponse(request, storage, actor, assets, bucket, opt
         if (typeof options?.waitUntil === "function") options.waitUntil(refreshTask);
       }
       const reqUrl = new URL(request.url);
-      if (reqUrl.searchParams.get("discovery") === "1") {
-        const host = reqUrl.searchParams.get("host");
-        const snapshot = catalog.read(actor);
-        return Response.json(discoverCatalog({
-          listings: snapshot.listings,
-          host: host ?? undefined,
-        }), { headers });
+      if (reqUrl.searchParams.has("page")) {
+        const params = reqUrl.searchParams;
+        const keys = new Set(["page", "q", "category", "genre", "kind", "systemId", "cursor", "limit"]);
+        check(params.get("page") === "1" && [...params.keys()].every(key =>
+          keys.has(key) && params.getAll(key).length === 1), "Invalid catalog page.");
+        const query = Object.fromEntries(params);
+        if (params.has("limit")) {
+          check(/^[1-9][0-9]?$/.test(query.limit), "Invalid catalog page limit.");
+          query.limit = Number(query.limit);
+        }
+        const page = storage.transactionSync(() => catalog.page(actor, query, nowFn()));
+        const hydratedPage = Array.isArray(page?.listings)
+          ? { ...page, listings: page.listings.map(hydrateCartridgeListing) }
+          : page;
+        return Response.json({ ...hydratedPage, maxPackageBytes: bucket ? MAX_PACKAGE : 1048576 }, {headers});
+      }
+      const params = reqUrl.searchParams;
+      const keys = ["q", "category", "genre", "kind", "systemId", "cursor", "mode", "publisher", "id", "alias", "name", "namespace"];
+      if (privatePages || params.get("discovery") === "1" || keys.some(key => params.has(key))) {
+        check(keys.every(key => params.getAll(key).length <= 1) &&
+          (params.get("cursor")?.length ?? 0) <= 8192, "Invalid catalog window.");
+        const query = Object.fromEntries(keys.filter(key => params.has(key)).map(key => [key, params.get(key)]));
+        const snapshot = storage.transactionSync(() => catalog.storeWindow(actor, query, nowFn()));
+        if (params.get("discovery") === "1") {
+          check(snapshot.window.mode === "catalog", "Discovery requires the visible catalog.");
+          const host = params.get("host") ?? undefined;
+          const landing = !query.cursor && !query.genre && !query.category && !query.q && !query.kind && !query.systemId;
+          const discovery = discoverCatalog({
+            listings: snapshot.listings, host, includeFixtures: landing, includeWorldOnly: landing,
+          });
+          return Response.json({
+            ...discovery, window: snapshot.window, appCountScope: "Discovery records returned on this page",
+          }, { headers });
+        }
+        return Response.json({
+          ...snapshot, listings: snapshot.listings.map(hydrateCartridgeListing),
+          maxPackageBytes: bucket ? MAX_PACKAGE : 1048576,
+        }, { headers });
+      }
+      if (reqUrl.searchParams.get("placements") === "1") {
+        const includeOverlay = reqUrl.searchParams.get("overlay") === "1";
+        return Response.json(catalog.listPlacements({ includeOverlay }), { headers });
+      }
+      if (reqUrl.searchParams.has("cabinet_history") || reqUrl.searchParams.has("cabinetHistory")) {
+        const id = reqUrl.searchParams.get("cabinet_history") ?? reqUrl.searchParams.get("cabinetHistory") ?? "";
+        check(id.length > 0 && id.length <= 256, "Invalid listing ID.");
+        const limitRaw = reqUrl.searchParams.get("limit");
+        let limit = 200;
+        if (limitRaw !== null) {
+          check(/^[1-9][0-9]{0,2}$/.test(limitRaw), "Invalid history limit.");
+          limit = Number(limitRaw);
+        }
+        return Response.json(catalog.cabinetHistory(id, { limit }), { headers });
+      }
+      if (reqUrl.searchParams.get("arcade_layout") === "1") {
+        return Response.json(catalog.getArcadeLayout(), { headers });
       }
       const maxPackageBytes = bucket ? MAX_PACKAGE : 1048576;
-      return new Response(catalog.responseBody(actor, maxPackageBytes), {
+      // Only the unfiltered public landing can reuse its visible projection.
+      let body = catalog.responseBody(actor, maxPackageBytes, nowFn());
+      if (body.includes('"kind":"cartridge"')) {
+        const parsed = JSON.parse(body);
+        parsed.listings = parsed.listings.map(hydrateCartridgeListing);
+        body = JSON.stringify(parsed);
+      }
+      return new Response(body, {
         headers:{...headers, "content-type":"application/json"},
       });
     }
-    const command = await parse(request, actor);
+    let command = await parse(request, actor);
     checkTokenScope(actor, command.op);
+    if (command.op === "publisher_grants") {
+      return Response.json(catalog.publisherGrants(actor, command.cursor), { headers });
+    }
+    if (command.op === "publish" && command.needsSourceCompile) {
+      const c = command.rawPublish;
+      const targetKind = c.listing?.kind === "cartridge" ? "cartridge" : (c.targetKind || "roc");
+      const compiledResult = await compileSource({
+        targetKind,
+        systemId: c.listing?.systemId ?? c.systemId,
+        profile: c.profile,
+        files: c.sourceFiles,
+        entry: c.sourceEntry ?? c.entry,
+        spdx: c.spdx ?? c.listing?.spdx,
+        spdxIds: c.spdxIds,
+        licenseFiles: c.licenseFiles,
+        previousLicenseFiles: c.previousLicenseFiles,
+        repo: c.repo,
+        githubRepo: c.githubRepo,
+        dtRepo: c.dtRepo,
+        commit: c.commit,
+        buildProof: c.buildProof,
+        service: options?.compileService ?? null,
+        options: c.compileOptions,
+      });
+      check(
+        compiledResult.ok && compiledResult.artifactBytes instanceof Uint8Array &&
+        compiledResult.artifactBytes.byteLength > 0 && compiledResult.artifactBytes.byteLength <= 1048576,
+        compiledResult.status === "isolated-build-required"
+          ? "Source compilation requires a signed isolated build proof"
+          : "Source compilation did not produce a valid release up to 1 MiB",
+      );
+      const rawName = (typeof c.filename === "string" && c.filename.trim())
+        ? c.filename
+        : (compiledResult.artifactFilename || "release.bin");
+      const filename = text(rawName, 180, "filename", true);
+      check(!/[/\\\x00-\x1f\x7f]/.test(filename) && !/^\.+$/.test(filename), "Invalid filename");
+      const u8 = compiledResult.artifactBytes;
+      const bytes = u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength);
+      const sha256 = compiledResult.artifactSha256;
+      const rawListing = c.listing && typeof c.listing === "object" ? { ...c.listing } : c.listing;
+      if (rawListing && rawListing.kind === "cartridge" && !rawListing.cartridgeSha256) {
+        rawListing.cartridgeSha256 = sha256;
+      }
+      const listing = manifest(rawListing);
+      if (listing.kind === "cartridge") {
+        check(sha256 === listing.cartridgeSha256, "cartridgeSha256 does not match uploaded bytes");
+      }
+      command = {
+        op: c.op,
+        listing,
+        filename,
+        bytes,
+        sha256,
+        provenance: {
+          compiled: compiledResult,
+          sourceFiles: c.sourceFiles,
+          sourceEntry: c.sourceEntry ?? c.entry ?? null,
+          licenseFiles: c.licenseFiles ?? [],
+          previousLicenseFiles: c.previousLicenseFiles ?? [],
+          spdx: c.spdx ?? listing.spdx ?? null,
+          spdxIds: c.spdxIds ?? [],
+          repo: c.repo ?? null,
+          githubRepo: c.githubRepo ?? null,
+          dtRepo: c.dtRepo ?? null,
+          commit: c.commit ?? null,
+        },
+      };
+    }
+    if (command.op === "allowance" || command.op === "set_allowance") {
+      const result = storage.transactionSync(() => catalog.publicationAllowance(actor, command));
+      return Response.json(result, { headers });
+    }
     if (command.op === "open") {
       if (typeof options?.admitOpen === "function") {
         const bucketKey = request.headers.get("x-catalog-bucket") || actor.id;
@@ -1214,7 +1798,14 @@ export async function storeResponse(request, storage, actor, assets, bucket, opt
       }
       const ref = catalog.remote(command.id);
       const stream = ref ? await getPackage(bucket, ref) : null;
-      const item = storage.transactionSync(()=>catalog.download(command.id,ref?.token));
+      let item;
+      try {
+        item = storage.transactionSync(()=>catalog.download(command.id, ref?.token, ref?.revision));
+      } catch (error) {
+        // A withdrawal or superseding publication may have committed during R2 I/O.
+        if (stream) await stream.cancel().catch(() => {});
+        throw error;
+      }
       const body = stream ?? asset?.body ?? item.bytes;
       return new Response(body,{headers:{...headers,"content-type":"application/octet-stream",
         "content-disposition":"attachment; filename*=UTF-8''"+encodeURIComponent(item.filename).replace(/['()*]/g,x=>"%"+x.charCodeAt(0).toString(16))}});
@@ -1242,10 +1833,111 @@ export async function storeResponse(request, storage, actor, assets, bucket, opt
     if (command.op === "token_revoke") {
       return Response.json(storage.transactionSync(()=>catalog.revokeToken(actor, command.prefix)), {headers});
     }
+    if (command.op === "compile_source") {
+      const compiled = await compileSource({
+        targetKind: command.targetKind,
+        systemId: command.systemId,
+        profile: command.profile,
+        files: command.files,
+        entry: command.entry,
+        spdx: command.spdx,
+        spdxIds: command.spdxIds,
+        licenseFiles: command.licenseFiles,
+        previousLicenseFiles: command.previousLicenseFiles,
+        repo: command.repo,
+        githubRepo: command.githubRepo,
+        dtRepo: command.dtRepo,
+        commit: command.commit,
+        buildProof: command.buildProof,
+        service: options?.compileService ?? null,
+        appId: command.appId,
+        options: command.options,
+      });
+      const persisted = await persistSourceCompileGraph(
+        options?.graph ?? null,
+        options?.graphBlobs ?? null,
+        compiled,
+        { actor: actor.id, createPackRoot: true },
+      );
+      return Response.json({
+        ok: compiled.ok,
+        status: compiled.status,
+        compilerMode: compiled.compilerMode,
+        targetKind: compiled.targetKind,
+        ...(compiled.systemId ? { systemId: compiled.systemId } : {}),
+        ...(compiled.profile ? { profile: compiled.profile } : {}),
+        ...(compiled.artifactSha256 ? {
+          artifactSha256: compiled.artifactSha256,
+          artifactBase64: compiled.artifactBase64,
+          artifactFilename: compiled.artifactFilename,
+          artifactSize: compiled.artifactSize,
+        } : {}),
+        ...(compiled.buildPlan ? { buildPlan: compiled.buildPlan } : {}),
+        ...(compiled.graphPack instanceof Uint8Array ? { graphPack: encodeBase64(compiled.graphPack) } : {}),
+        graphIds: compiled.graphIds,
+        graphPersisted: Boolean(persisted?.persisted),
+        ...(persisted?.persisted ? {
+          graphStats: {
+            root: persisted.root ?? null,
+            objectCount: persisted.objectCount ?? compiled.graphObjects.size,
+            uniqueBlobs: persisted.uniqueBlobs ?? compiled.graphBlobs.size,
+            dedupedBlobs: persisted.dedupedBlobs ?? 0,
+          },
+        } : {}),
+      }, { headers });
+    }
+    let publishGraphResult = null;
+    if (command.op === "publish" && command.provenance) {
+      const prov = command.provenance;
+      publishGraphResult = prov.compiled ?? buildPublishProvenanceGraph({
+        artifactBytes: new Uint8Array(command.bytes),
+        artifactLabel: command.filename || "id.artifact/v1",
+        sourceFiles: prov.sourceFiles,
+        sourceEntry: prov.sourceEntry,
+        targetKind: command.listing?.kind === "cartridge" ? "cartridge" : "roc",
+        systemId: command.listing?.systemId ?? null,
+        spdx: prov.spdx,
+        spdxIds: prov.spdxIds,
+        licenseFiles: prov.licenseFiles,
+        previousLicenseFiles: prov.previousLicenseFiles,
+        repo: prov.repo,
+        githubRepo: prov.githubRepo,
+        dtRepo: prov.dtRepo,
+        commit: prov.commit,
+        upstreamUrl: command.listing?.upstreamUrl ?? null,
+        upstreamRevision: command.listing?.upstreamRevision ?? null,
+      });
+    }
     if (command.op === "publish" && bucket) await scheduleSweep(storage);
     const result = storage.transactionSync(()=>catalog.write(actor,command));
     if (command.op === "publish") await collectRetired(catalog, bucket);
-    return Response.json(result,{headers});
+    let provenanceOut = null;
+    if (command.op === "publish" && publishGraphResult) {
+      const persisted = await persistSourceCompileGraph(
+        options?.graph ?? null,
+        options?.graphBlobs ?? null,
+        publishGraphResult,
+        { actor: actor.id, createPackRoot: true },
+      );
+      provenanceOut = {
+        graphIds: publishGraphResult.graphIds,
+        graphPersisted: Boolean(persisted?.persisted),
+        ...(persisted?.root ? { graphPackRoot: persisted.root } : {}),
+      };
+    }
+    if (command.op === "publish" && command.listing?.kind === "cartridge" && result?.id) {
+      const hydrated = hydrateCartridgeListing({ ...command.listing, id: result.id });
+      return Response.json(
+        provenanceOut
+          ? { ...result, launch: hydrated.launch, provenance: provenanceOut }
+          : { ...result, launch: hydrated.launch },
+        { headers },
+      );
+    }
+    return Response.json(
+      provenanceOut ? { ...result, provenance: provenanceOut } : result,
+      { headers },
+    );
   } catch(error) {
     const status = error.status || 500;
     if (status >= 500) console.error("Launchpad request failed",error.message);
@@ -1317,23 +2009,33 @@ export function cosineSimilarity(a, b) {
 }
 
 function clampInt(raw, fallback, min, max) {
-  if (raw === null || raw === undefined || String(raw).trim() === "") return fallback;
+  if (typeof raw !== "number" && typeof raw !== "string") return fallback;
+  if (typeof raw === "string" && raw.trim() === "") return fallback;
   const n = Number(raw);
   if (!Number.isFinite(n)) return fallback;
   return Math.max(min, Math.min(max, Math.floor(n)));
 }
 
 function filterPublicListings(items) {
-  return (Array.isArray(items) ? items : []).filter(
-    (item) =>
-      item &&
-      typeof item === "object" &&
-      typeof item.id === "string" &&
-      item.id.length > 0 &&
-      !item.hidden &&
-      !item.private &&
-      String(item.visibility ?? "").toLowerCase() !== "private",
-  );
+  const seen = new Set();
+  const out = [];
+  for (const item of Array.isArray(items) ? items : []) {
+    if (
+      !item ||
+      typeof item !== "object" ||
+      typeof item.id !== "string" ||
+      item.id.length === 0 ||
+      seen.has(item.id) ||
+      item.hidden ||
+      item.private ||
+      (typeof item.visibility === "string" && item.visibility.trim().toLowerCase() === "private")
+    ) {
+      continue;
+    }
+    seen.add(item.id);
+    out.push(item);
+  }
+  return out;
 }
 
 function isValidHttpsDoorUrl(raw) {
@@ -1372,9 +2074,44 @@ function sanitizeAtlasUrl(raw) {
   }
   try {
     const parsed = new URL(trimmed);
-    if (parsed.protocol === "https:" || parsed.protocol === "http:") return parsed.href;
+    if ((parsed.protocol === "https:" || parsed.protocol === "http:") && !parsed.username && !parsed.password) {
+      return parsed.href;
+    }
   } catch {}
   return "";
+}
+
+const atlasUtf8Encoder = new TextEncoder();
+
+async function readUtf8Limited(source, maxBytes) {
+  const reader = source?.body?.getReader?.();
+  if (reader) {
+    let size = 0;
+    let text = "";
+    const decoder = new TextDecoder();
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        const chunk = value instanceof Uint8Array ? value : new Uint8Array(value);
+        size += chunk.byteLength;
+        if (size > maxBytes) {
+          try { await reader.cancel(); } catch {}
+          return { tooLarge: true, text: "" };
+        }
+        text += decoder.decode(chunk, { stream: true });
+      }
+      text += decoder.decode();
+      return { tooLarge: false, text };
+    } finally {
+      try { reader.releaseLock?.(); } catch {}
+    }
+  }
+  const text = typeof source?.text === "function" ? await source.text() : "";
+  if (atlasUtf8Encoder.encode(text).byteLength > maxBytes) {
+    return { tooLarge: true, text: "" };
+  }
+  return { tooLarge: false, text };
 }
 
 /**
@@ -1414,15 +2151,15 @@ export async function semanticSearchResponse(request, env, options = {}) {
 
   const model = options.model || SEMANTIC_EMBED_MODEL;
   const cache = options.vectorCache instanceof Map ? options.vectorCache : semanticVectorCache;
-  const publicListings = filterPublicListings(options.listings ?? seeds);
-  if (publicListings.length === 0) {
-    if (request.method === "HEAD") {
-      return new Response(null, { status: 200, headers: { ...publicHeaders, "content-type": "application/json" } });
-    }
-    return Response.json({ results: [], model }, { status: 200, headers: publicHeaders });
-  }
 
   try {
+    const publicListings = filterPublicListings(options.listings ?? seeds);
+    if (publicListings.length === 0) {
+      if (request.method === "HEAD") {
+        return new Response(null, { status: 200, headers: { ...publicHeaders, "content-type": "application/json" } });
+      }
+      return Response.json({ results: [], model }, { status: 200, headers: publicHeaders });
+    }
     const encoder = new TextEncoder();
     const docSpecs = await Promise.all(
       publicListings.map(async (listing) => {
@@ -1530,6 +2267,20 @@ export async function semanticSearchResponse(request, env, options = {}) {
   }
 }
 
+// Select one trusted server transport before sending anything. Never retry
+// a bound request (including its credential and query) over the network.
+function atlasDoorTransport(env, options) {
+  const service = env?.PM_SEARCH_DOOR_SVC;
+  if (service !== undefined) {
+    if (typeof service?.fetch !== "function") return null;
+    return (init) => service.fetch("https://pm-search-door.internal/search", init);
+  }
+  const base = isValidHttpsDoorUrl(env?.ATLAS_DOOR_URL);
+  if (!base) return null;
+  const fetchFn = typeof options.fetch === "function" ? options.fetch : globalThis.fetch;
+  return (init) => fetchFn(`${base}/search`, init);
+}
+
 /**
  * GET / POST /try/store/api/atlas
  * Same-origin proxy to pm-search door (/search) using Launchpad scope (#30921).
@@ -1546,6 +2297,7 @@ export async function atlasSearchResponse(request, env, actor, options = {}) {
     return Response.json({ results: [], error: "Method not allowed" }, { status: 405, headers: privateHeaders });
   }
 
+  const native = request.method === "POST" && request.headers.get("accept") === "application/vnd.launchpad.atlas+json";
   const reqUrl = new URL(request.url);
   if (request.method === "POST") {
     const originHeader = request.headers.get("origin");
@@ -1558,10 +2310,11 @@ export async function atlasSearchResponse(request, env, actor, options = {}) {
     }
   }
 
-  // Strictly derive launchpad_user from server-side authenticated session actor; never accept client input.
+  // Strictly derive launchpad_user from server-side authenticated session actor; never accept client input or publisher API tokens.
   const launchpadUser =
     actor &&
     actor.guest !== true &&
+    actor.apiToken !== true &&
     typeof actor.id === "string" &&
     actor.id !== GUEST_ACTOR_ID &&
     ATLAS_USER_RE.test(actor.id)
@@ -1572,9 +2325,9 @@ export async function atlasSearchResponse(request, env, actor, options = {}) {
     return Response.json({ results: [], authenticated: false }, { status: 401, headers: privateHeaders });
   }
 
-  const doorBase = isValidHttpsDoorUrl(env?.ATLAS_DOOR_URL);
+  const requestDoor = atlasDoorTransport(env, options);
   const doorToken = isValidSecretToken(env?.ATLAS_DOOR_TOKEN) ? env.ATLAS_DOOR_TOKEN.trim() : null;
-  if (!doorBase || !doorToken) {
+  if (!requestDoor || !doorToken) {
     return Response.json({ results: [], unavailable: true }, { status: 503, headers: privateHeaders });
   }
 
@@ -1586,12 +2339,13 @@ export async function atlasSearchResponse(request, env, actor, options = {}) {
   } else {
     let rawBody = "";
     try {
-      rawBody = await request.text();
+      const read = await readUtf8Limited(request, ATLAS_MAX_REQ_BYTES);
+      if (read.tooLarge) {
+        return Response.json({ results: [], error: "Request too large" }, { status: 413, headers: privateHeaders });
+      }
+      rawBody = read.text;
     } catch {
       return Response.json({ results: [], error: "Invalid request body" }, { status: 400, headers: privateHeaders });
-    }
-    if (rawBody.length > ATLAS_MAX_REQ_BYTES) {
-      return Response.json({ results: [], error: "Request too large" }, { status: 413, headers: privateHeaders });
     }
     let parsedBody;
     try {
@@ -1599,23 +2353,41 @@ export async function atlasSearchResponse(request, env, actor, options = {}) {
     } catch {
       return Response.json({ results: [], error: "Invalid JSON" }, { status: 400, headers: privateHeaders });
     }
-    query = String(parsedBody?.q ?? parsedBody?.query ?? "").trim().slice(0, 256);
-    perSource = clampInt(parsedBody?.limit ?? parsedBody?.perSource, 5, 1, 10);
+    if (!isPlainObject(parsedBody)) {
+      return Response.json({ results: [], error: "Expected JSON object" }, { status: 400, headers: privateHeaders });
+    }
+    // The native viewer expects this actor. Never forward a stale query on
+    // behalf of a new account. The session alone sets the upstream scope.
+    if (native && parsedBody.launchpad_user !== launchpadUser) {
+      return Response.json({ results: [], error: "account_changed" }, { status: 409, headers: privateHeaders });
+    }
+    if (parsedBody.q !== undefined && parsedBody.q !== null && typeof parsedBody.q !== "string") {
+      return Response.json({ results: [], error: "Expected string query" }, { status: 400, headers: privateHeaders });
+    }
+    if (parsedBody.query !== undefined && parsedBody.query !== null && typeof parsedBody.query !== "string") {
+      return Response.json({ results: [], error: "Expected string query" }, { status: 400, headers: privateHeaders });
+    }
+    query = (parsedBody.q || parsedBody.query || "").trim().slice(0, 256);
+    perSource = clampInt(parsedBody.limit ?? parsedBody.perSource, 5, 1, 10);
   }
 
   if (!query) {
+    if (native) {
+      return Response.json({ results: [], error: "Expected non-empty query" }, { status: 400, headers: privateHeaders });
+    }
     return Response.json({ results: [], source: "atlas-live" }, { status: 200, headers: privateHeaders });
   }
 
-  const fetchFn = typeof options.fetch === "function" ? options.fetch : globalThis.fetch;
   const timeoutMs = clampInt(options.timeoutMs, ATLAS_DEFAULT_TIMEOUT_MS, 50, 30000);
   const controller = typeof AbortController === "function" ? new AbortController() : null;
   const timeoutId = controller ? setTimeout(() => { try { controller.abort(); } catch {} }, timeoutMs) : null;
 
   try {
-    const upstream = await fetchFn(`${doorBase}/search`, {
+    const upstream = await requestDoor({
       method: "POST",
-      redirect: "error",
+      // The deployed Worker compatibility date rejects the "error" mode.
+      // Return redirects to the non-OK refusal below, never to another host.
+      redirect: "manual",
       signal: controller?.signal,
       headers: {
         authorization: `Bearer ${doorToken}`,
@@ -1633,10 +2405,11 @@ export async function atlasSearchResponse(request, env, actor, options = {}) {
       return Response.json({ results: [], unavailable: true }, { status: 503, headers: privateHeaders });
     }
 
-    const rawText = await upstream.text();
-    if (!rawText || rawText.length > ATLAS_MAX_RESPONSE_BYTES) {
+    const upstreamRead = await readUtf8Limited(upstream, ATLAS_MAX_RESPONSE_BYTES);
+    if (upstreamRead.tooLarge || !upstreamRead.text) {
       return Response.json({ results: [], unavailable: true }, { status: 502, headers: privateHeaders });
     }
+    const rawText = upstreamRead.text;
 
     let body;
     try {
@@ -1656,15 +2429,57 @@ export async function atlasSearchResponse(request, env, actor, options = {}) {
       return Response.json({ results: [], unavailable: true }, { status: 502, headers: privateHeaders });
     }
 
+    if (native && !Array.isArray(atlasGroup.results)) {
+      return Response.json({ results: [], unavailable: true }, { status: 502, headers: privateHeaders });
+    }
     const rawRows = Array.isArray(atlasGroup.results) ? atlasGroup.results : [];
-    const results = rawRows.slice(0, perSource).map((row) => ({
-      title: String(row?.title ?? "").trim().slice(0, 200),
-      snippet: String(row?.snippet ?? row?.text ?? "").trim().slice(0, 400),
-      url: sanitizeAtlasUrl(row?.url ?? row?.storeUrl ?? ""),
-      source: "atlas-live",
-      score: Number.isFinite(Number(row?.score)) ? Number(row.score) : 0,
-    }));
+    // Internal namespace ranking needs exact discovery hints. The PM door
+    // maps session_id to title. Its display truncation and fallback text
+    // cannot identify a session. No client field selects this projection.
+    if (native && options.sessionHints === true) {
+      if (body.query !== query || groups.filter(g => g?.source === "atlas-live").length !== 1 ||
+          rawRows.length > perSource) {
+        return Response.json({ unavailable: true }, { status: 502, headers: privateHeaders });
+      }
+      const sessions = rawRows.flatMap(row =>
+        typeof row?.title === "string" && /^[a-zA-Z0-9._:/-]{1,200}$/.test(row.title) ? [row.title] : []);
+      return Response.json({ sessions: [...new Set(sessions)] }, { headers: privateHeaders });
+    }
+    const results = [];
+    for (const row of rawRows) {
+      if (!isPlainObject(row)) continue;
+      const title = typeof row.title === "string" ? row.title.trim().slice(0, 200) : "";
+      const rawSnippet =
+        typeof row.snippet === "string" ? row.snippet : typeof row.text === "string" ? row.text : "";
+      const snippet = rawSnippet.trim().slice(0, 400);
+      const rawUrl =
+        typeof row.url === "string" ? row.url : typeof row.storeUrl === "string" ? row.storeUrl : "";
+      const url = sanitizeAtlasUrl(rawUrl);
+      if (!title && !snippet && !url) continue;
+      const rawScore =
+        typeof row.score === "number"
+          ? row.score
+          : typeof row.score === "string" && row.score.trim() !== ""
+            ? Number(row.score)
+            : 0;
+      results.push({
+        title,
+        snippet,
+        url,
+        source: "atlas-live",
+        score: Number.isFinite(rawScore) ? rawScore : 0,
+      });
+      if (results.length >= perSource) break;
+    }
 
+    if (native) {
+      // Preserve the verified upstream echo and only the sanitized Atlas
+      // results. Other clients continue to receive the flat Store response.
+      return Response.json({
+        launchpadUser: body.launchpadUser,
+        groups: [{ source: atlasGroup.source, status: atlasGroup.status, results }],
+      }, { headers: privateHeaders });
+    }
     return Response.json({ results, source: "atlas-live" }, { status: 200, headers: privateHeaders });
   } catch {
     return Response.json({ results: [], unavailable: true }, { status: 503, headers: privateHeaders });

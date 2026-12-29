@@ -2,7 +2,7 @@
 
 Typed semantic UI value contracts.
 
-`package.roc` exports four modules: `EmbedSlot`, `FocusRing`, `Viewport`, and `SplitPane`, depending on `layout` (`../id-layout/package.roc`).
+`package.roc` exports `EmbedSlot`, `FocusRing`, `Viewport`, `SplitPane` and `FocusTrap`, depending on `layout` (`../id-layout/package.roc`).
 
 ## Modules
 
@@ -51,6 +51,42 @@ Pure cross-platform adaptive split-pane and master-detail divider geometry with 
 - **Types**: `Config`.
 - **Functions**: `layout_mode`, `clamp_primary`, `primary_size`, `secondary_size`, `resize`, `snap_ratio_bps`, `toggle_collapse`.
 
+### `FocusTrap` (`FocusTrap.roc`)
+
+Pure modal and dialog focus-trap state machine with return-focus restoration across platforms.
+
+- **Types**:
+  - `TrapState : { active : Bool, slot_count : U64, current_slot : U64, return_slot : U64 }`
+  - `Release : { state : TrapState, restore_slot : U64 }`
+- **Functions**:
+  - `create : U64 -> Try(TrapState, [ZeroSlots])` — Creates an inactive focus trap over `slot_count` modal slots, returning `Err(ZeroSlots)` when `slot_count == 0`.
+  - `activate : TrapState, U64 -> TrapState` — Activates the trap, records `return_slot`, and focuses modal slot `0`.
+  - `deactivate : TrapState -> Release` — Deactivates the trap, resets `current_slot` to `0`, and returns `{ state, restore_slot }` with the saved `return_slot`.
+  - `step_next : TrapState -> TrapState` — Advances focus to the next modal slot, wrapping from `slot_count - 1` to `0` (no-op when inactive or `slot_count == 0`).
+  - `step_prev : TrapState -> TrapState` — Moves focus to the previous modal slot, wrapping from `0` to `slot_count - 1` (no-op when inactive or `slot_count == 0`).
+  - `focus_slot : TrapState, U64 -> Try(TrapState, [Inactive, OutOfBounds])` — Focuses a specific modal slot index while active, returning `Err(Inactive)` when inactive or `Err(OutOfBounds)` when `slot >= slot_count`.
+  - `is_active : TrapState -> Bool` — Returns whether the focus trap is currently active.
+  - `active_slot : TrapState -> Try(U64, [Inactive])` — Returns `Ok(current_slot)` when active, or `Err(Inactive)` otherwise.
+
 ## Verification
 
-Consumer tests live under `tests/` (`Consumer.roc`, `package.roc`).
+Run with the repository-pinned Roc compiler on Fleet:
+
+```sh
+roc test pkgs/id/packages/id-ui/tests/package.roc
+```
+
+The [test manifest](tests/package.roc) aliases `ui: "../package.roc"` and
+`layout: "../../id-layout/package.roc"` and runs [Consumer](tests/Consumer.roc)
+(exercising the exported contracts including zero-slot refusal and focus
+restoration) and [FocusRing0014z](tests/FocusRing0014z.roc) (public focus-ring
+navigation checks).
+
+## Scheduled CI & Fleet Registry
+
+Automated checks and scheduled runs covering `pkgs/id` packages are tracked in
+the repository's central schedule registry and GitHub Actions workflows:
+
+- [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
+- [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC).
+- [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC).

@@ -30,10 +30,12 @@ With **`iroh 1.0`** decoupling core QUIC transport (`n0-computer/iroh`, powered 
 ## Mechanics, Protocols & State Models
 
 ### Wire Protocol & Request Lifecycle
+
 - **Content Primitives**: A `Blob` is an untyped byte sequence addressed by its 32-byte `BLAKE3` `Hash`; a `HashSeq` is a blob whose payload is a contiguous sequence of 32-byte `BLAKE3` links (representing a manifest, directory tree, or CRDT chunk list).
 - **Stream Flow**: The requester acquires a QUIC connection via `ConnectionPool::get_or_connect(endpoint_id)`, opens a bidirectional QUIC stream under `iroh_blobs::ALPN`, and writes a `Get` (or range-bounded `GetMany`) request naming a `Hash` and byte ranges. The provider runs `iroh_blobs::provider::handle_connection(connection, store, progress)`, emits a provider event filtered by `EventMask`, and—only on an `OK` authorization response—streams `BLAKE3`-verified Bao chunks back on the same QUIC stream.
 
 ### `EventMask` Hash-ACL State Machine for `id`
+
 - **Authorization Hook (`limit_by_hash` Pattern)**: Passing `Some(EventSender)` into `BlobsProtocol::new(&store, Some(events))` with an `EventMask` subscribing to incoming `Get` requests forces every blob fetch through an async decision channel before any bytes leave the store.
 - **Mapping Peer Identity + Hash to `id` ReBAC**:
   1. Extract the authenticated remote `EndpointId` (Ed25519 public key verified by QUIC TLS handshake—zero extra auth round-trip).
@@ -43,6 +45,7 @@ With **`iroh 1.0`** decoupling core QUIC transport (`n0-computer/iroh`, powered 
 - **`HashSeq` Authorization Subtlety**: Authorizing the root `HashSeq` hash is necessary but not sufficient if a peer later requests child chunk hashes directly. `id` must propagate document-ACL membership to every child hash referenced by a `HashSeq` (or issue short-lived peer-scoped hash allowlists upon `HashSeq` approval) so child blobs cannot be fetched after membership revocation.
 
 ### `ConnectionPool` Lifecycle & `ConnectionRef`
+
 - `ConnectionPool` replaces ad-hoc `endpoint.connect()` calls with bounded connection reuse.
 - Active transfers hold a `ConnectionRef` guard; the pool tracks in-use references so idle eviction (`idle_timeout`) and capacity pressure (`max_connections`) only close quiescent connections, never mid-stream blob transfers.
 - Reusing `iroh-util`'s pool across `iroh-blobs` and custom `id` sync ALPNs prevents redundant QUIC handshakes and NAT hole-punching bursts when syncing both CRDT metadata and binary attachments.
@@ -51,12 +54,12 @@ With **`iroh 1.0`** decoupling core QUIC transport (`n0-computer/iroh`, powered 
 
 Because `iroh-blobs` `0.95`–`0.105` exposes configurable pool parameters without publishing a universal mobile-vs-desktop benchmark suite, the sizing table below synthesizes verified protocol mechanics with engineering budgets for `id` (explicitly separating verified mechanics from recommended starting profiles):
 
-| Environment Profile | Suggested `max_connections` | Suggested `idle_timeout` | Primary Constraint | Expected Trade-Off |
-| --- | --- | --- | --- | --- |
-| Desktop / Homelab Node (`id` daemon) | `64`–`128` | `60s`–`180s` | File descriptors, concurrent sync fanout | Amortizes QUIC + hole-punch cost across bursty multi-doc syncs |
-| Mobile Android Foreground (`id` app) | `8`–`16` | `15s`–`30s` | Radio tail energy, NAT pinhole keepalives | Lower memory/radio wakeups; occasional 1-RTT reconnect on idle |
-| Mobile Android Background / Doze | `2`–`4` | `5s`–`10s` | OS background execution limits, battery drain | Minimal keepalive chatter; relies on relay fallback if NAT drops |
-| Fleet Relay / Sync Hub (`Super`/`Fleet`) | `512`–`2048` | `30s`–`60s` | Socket memory, per-peer ACL cache cardinality | High fan-in without unbounded FD exhaustion under peer churn |
+| Environment Profile                      | Suggested `max_connections` | Suggested `idle_timeout` | Primary Constraint                            | Expected Trade-Off                                               |
+| ---------------------------------------- | --------------------------- | ------------------------ | --------------------------------------------- | ---------------------------------------------------------------- |
+| Desktop / Homelab Node (`id` daemon)     | `64`–`128`                  | `60s`–`180s`             | File descriptors, concurrent sync fanout      | Amortizes QUIC + hole-punch cost across bursty multi-doc syncs   |
+| Mobile Android Foreground (`id` app)     | `8`–`16`                    | `15s`–`30s`              | Radio tail energy, NAT pinhole keepalives     | Lower memory/radio wakeups; occasional 1-RTT reconnect on idle   |
+| Mobile Android Background / Doze         | `2`–`4`                     | `5s`–`10s`               | OS background execution limits, battery drain | Minimal keepalive chatter; relies on relay fallback if NAT drops |
+| Fleet Relay / Sync Hub (`Super`/`Fleet`) | `512`–`2048`                | `30s`–`60s`              | Socket memory, per-peer ACL cache cardinality | High fan-in without unbounded FD exhaustion under peer churn     |
 
 - **Zero-Copy Stream Overhead**: `iroh-blobs`'s `Bytes`-based stream traits avoid extra buffer copies in the default path and enable transparent wire-level compression (e.g., `sendme`-style wrappers) when `id` syncs uncompressed text/JSON blobs, while skipping compression for already-compressed media (WebP, Opus, Zstd).
 - **ACL Lookup Latency Budget**: Because `EventMask` sits synchronously in the `Get` accept path before the first Bao chunk is sent, the `EndpointId + Hash -> bool` check must run from an in-memory cache (`< 50 us` p99) rather than a blocking network RPC to an external authz server.

@@ -71,8 +71,8 @@ proptest! {
         let mut ledger = PinLedger::new(60);
         let initial_quota = bytes_a.saturating_add(bytes_b);
         ledger.set_quota("alice", initial_quota);
-        ledger.pin("alice", "k1", bytes_a, 100, 10).expect("pin k1");
-        ledger.pin("alice", "k2", bytes_b, 100, 10).expect("pin k2");
+        prop_assert_eq!(ledger.pin("alice", "k1", bytes_a, 100, 10), Ok(()));
+        prop_assert_eq!(ledger.pin("alice", "k2", bytes_b, 100, 10), Ok(()));
         ledger.note_hit("k2", 20);
 
         let _demoted = ledger.set_quota("alice", new_quota);

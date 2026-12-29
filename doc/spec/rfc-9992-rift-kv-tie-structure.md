@@ -18,22 +18,22 @@ RFC 9992 RECOMMENDS encoding KV payloads via a serialized Apache Thrift model. T
 
 ### 2.1 Generic KV Header
 
-| Field | Width | Valid Range | Validation Rule |
-| --- | --- | --- | --- |
-| `Key Type` | 1 byte | `1..255` | Value `0` is illegal; receiver MUST discard the KV element and log at least once. |
-| `Key Identifier` | 3 bytes | `1..16777215` | Value `0` is illegal; receiver MUST discard the KV element and log at least once. |
-| `Values` | Variable | Opaque / Thrift | Interpreted according to `Key Type` and `Key Identifier`. |
+| Field            | Width    | Valid Range     | Validation Rule                                                                   |
+| ---------------- | -------- | --------------- | --------------------------------------------------------------------------------- |
+| `Key Type`       | 1 byte   | `1..255`        | Value `0` is illegal; receiver MUST discard the KV element and log at least once. |
+| `Key Identifier` | 3 bytes  | `1..16777215`   | Value `0` is illegal; receiver MUST discard the KV element and log at least once. |
+| `Values`         | Variable | Opaque / Thrift | Interpreted according to `Key Type` and `Key Identifier`.                         |
 
 ### 2.2 Sub-Type KV Header
 
 The Sub-Type header MUST be used for Experimental (`Key Type = 1`) and Well-Known (`Key Type = 2`) keys, and is OPTIONAL for other key types:
 
-| Field | Width | Valid Range | Validation Rule |
-| --- | --- | --- | --- |
-| `Key Type` | 1 byte | `1..255` | `0` is illegal (discard and log). |
-| `Key Sub-Type` | 1 byte | `1..255` | `0` is illegal (discard and log). |
-| `Key Sub-Identifier` | 2 bytes | `1..65535` | `0` is illegal (discard and log). |
-| `Values` | Variable | Opaque / Thrift | Interpreted according to `Key Type`, `Key Sub-Type`, and `Key Sub-Identifier`. |
+| Field                | Width    | Valid Range     | Validation Rule                                                                |
+| -------------------- | -------- | --------------- | ------------------------------------------------------------------------------ |
+| `Key Type`           | 1 byte   | `1..255`        | `0` is illegal (discard and log).                                              |
+| `Key Sub-Type`       | 1 byte   | `1..255`        | `0` is illegal (discard and log).                                              |
+| `Key Sub-Identifier` | 2 bytes  | `1..65535`      | `0` is illegal (discard and log).                                              |
+| `Values`             | Variable | Opaque / Thrift | Interpreted according to `Key Type`, `Key Sub-Type`, and `Key Sub-Identifier`. |
 
 ### 2.3 Defined Key Types
 

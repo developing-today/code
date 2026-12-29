@@ -44,14 +44,14 @@ related_items:
 
 ## Trade-Offs, Failure Modes & Benchmarks
 
-| Dimension | `Eclipse Zenoh` (`1.5`–`1.7+`) + `Zenoh-Pico` | `NATS` (`2.12`–`2.15`) + `JetStream` | Winner for `Fleet` / Homelab |
-| --- | --- | --- | --- |
-| **Intra-Host Bulk IPC** | Native zero-copy `SHM` (Rust/C/C++), arena auto-expansion | Socket copy through broker (no native SHM) | **`Zenoh SHM`** (video, frames, high-rate sensors) |
-| **Small-Message Throughput** | Vendor-reported **>10M msg/s** (8-byte messages on MacBook in `1.5.0`) | Millions of msg/s in Core NATS; lower with durable JetStream fsync | Tie for Core; **`Zenoh`** on raw unbrokered P2P |
-| **Unreliable Real-Time Transport** | Native QUIC datagrams (`rel=0`) + configurable MTU discovery | TCP/WebSocket/Leaf nodes (reliable stream-oriented) | **`Zenoh`** for loss-tolerant telemetry/media |
-| **Durability, Replay & Batching** | Pluggable storage backends; no built-in Raft atomic batch | Built-in **JetStream** Raft, atomic batch (`2.12`/`2.14` EOB), `Nats-TTL`, scheduled downsampling | **`NATS JetStream`** (control plane, jobs, leases) |
-| **ESP32 / MCU Footprint** | Native C `Zenoh-Pico` with integer keys & write filtering | Built-in MQTT bridge or lightweight TCP client | **`Zenoh-Pico`** for LAN multicast; **`NATS` MQTT** for simple durable ingest |
-| **Security / Memory Safety** | Core `zenoh` in Rust; **`zenoh-pico` in C** (parser OOB risk) | Go server + Rust `async-nats` client; watch WebSocket/leaf CVEs | Tie (both require LAN/VLAN isolation & patching) |
+| Dimension                          | `Eclipse Zenoh` (`1.5`–`1.7+`) + `Zenoh-Pico`                          | `NATS` (`2.12`–`2.15`) + `JetStream`                                                              | Winner for `Fleet` / Homelab                                                  |
+| ---------------------------------- | ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| **Intra-Host Bulk IPC**            | Native zero-copy `SHM` (Rust/C/C++), arena auto-expansion              | Socket copy through broker (no native SHM)                                                        | **`Zenoh SHM`** (video, frames, high-rate sensors)                            |
+| **Small-Message Throughput**       | Vendor-reported **>10M msg/s** (8-byte messages on MacBook in `1.5.0`) | Millions of msg/s in Core NATS; lower with durable JetStream fsync                                | Tie for Core; **`Zenoh`** on raw unbrokered P2P                               |
+| **Unreliable Real-Time Transport** | Native QUIC datagrams (`rel=0`) + configurable MTU discovery           | TCP/WebSocket/Leaf nodes (reliable stream-oriented)                                               | **`Zenoh`** for loss-tolerant telemetry/media                                 |
+| **Durability, Replay & Batching**  | Pluggable storage backends; no built-in Raft atomic batch              | Built-in **JetStream** Raft, atomic batch (`2.12`/`2.14` EOB), `Nats-TTL`, scheduled downsampling | **`NATS JetStream`** (control plane, jobs, leases)                            |
+| **ESP32 / MCU Footprint**          | Native C `Zenoh-Pico` with integer keys & write filtering              | Built-in MQTT bridge or lightweight TCP client                                                    | **`Zenoh-Pico`** for LAN multicast; **`NATS` MQTT** for simple durable ingest |
+| **Security / Memory Safety**       | Core `zenoh` in Rust; **`zenoh-pico` in C** (parser OOB risk)          | Go server + Rust `async-nats` client; watch WebSocket/leaf CVEs                                   | Tie (both require LAN/VLAN isolation & patching)                              |
 
 ### Key Operational Failure Modes
 

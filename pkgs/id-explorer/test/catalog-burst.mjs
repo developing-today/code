@@ -11,7 +11,7 @@ const users = 2048;
 const actor = i=>({id:"u-"+i.toString(16).padStart(64,"0"),admin:false});
 const counters = ()=>({sql:0, schema:0, visits:0});
 let measured = counters();
-const storage = {sql:{
+const storage = {transactionSync:db.transactionSync,sql:{
   exec(sql,...params) {
     measured.sql++;
     if (/^CREATE/i.test(sql)) measured.schema++;
@@ -45,7 +45,7 @@ async function measure(cold,readers) {
       const i=offset+index;
       // A fresh wrapper on the same seeded SQLite database simulates the
       // schema and projection work of rebuilding the catalog per request.
-      const store=cold ? {sql:{exec:storage.sql.exec}} : storage;
+      const store=cold ? {transactionSync:db.transactionSync,sql:{exec:storage.sql.exec}} : storage;
       verify(await observe(store,actor(i)),i);
     }));
   }
@@ -77,8 +77,14 @@ try {
   assert.equal(cold.visits,64);
   assert.equal(warm.visits,1);
   assert.equal(warm.schema,cold.schema/64);
-  // Three viewer queries per signed-in user plus one fixed public read.
-  assert.ok(warm.sql<users*3+32);
+  // Bound the new fixed work separately from per-viewer queries. First
+  // use adds five allowance schema statements, four checks of index state
+  // and two keyset reads. Once warm, each new viewer still costs three.
+  assert.ok(warm.sql < users*3+32+11);
+  const hot = await measure(false,32);
+  assert.equal(hot.sql,32*3);
+  assert.equal(hot.visits,0);
+  assert.equal(hot.schema,0);
   measured=counters();
   for(let i=0;i<users;i++) {
     const snapshot=await observe(storage,{...actor(i),guest:true});
@@ -87,5 +93,5 @@ try {
     assert.deepEqual(snapshot.namespaces,[]);
   }
   assert.equal(measured.sql,0);
-  console.log(JSON.stringify({visits:100000,active:4096,cold,warm,guest:{readers:users,...measured}}));
+  console.log(JSON.stringify({visits:100000,active:4096,cold,warm,hot,guest:{readers:users,...measured}}));
 } finally { db.close(); }

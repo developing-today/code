@@ -22,7 +22,7 @@ Health-adjacent machine routes: `/api/author-identities` and `/api/admin/identit
 
 ## The host-health collector
 
-`pm-stack/host-health-collector.py` is a laptop user service on a 5-minute timer, `pm-host-health.{service,timer}`. It writes the JSON snapshot the packaged aggregator cannot collect itself:
+`pm-stack/host-health-collector.py` is a laptop user service on a 5-minute timer, `pm-host-health.{service,timer}` (`OnCalendar=*-*-* *:00/5:00`, `OnBootUSec=1min`, `Persistent=true`, `TimeoutStartSec=2min`; cataloged in `doc/fleet-schedule-registry.md`). It writes the JSON snapshot the packaged aggregator cannot collect itself:
 
 - The claimant mode file.
 - The backup last-run record.

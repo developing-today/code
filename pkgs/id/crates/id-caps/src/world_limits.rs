@@ -240,7 +240,7 @@ impl Default for WorldMemoryBudget {
 ///
 /// The definition lives here since the Phase 1 crate split (#3447):
 /// the `sandbox` module re-exports it at its historical path.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SandboxLimits {
     /// Maximum compiled Wasm module size, in bytes.
     pub module_bytes: usize,

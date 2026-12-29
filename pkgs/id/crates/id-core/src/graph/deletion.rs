@@ -381,7 +381,7 @@ impl DeletionStateMachine {
         action: DeletionAction,
         key: &SigningKey,
     ) -> Result<TransitionOutcome, DeletionError> {
-        self.validate_actor(actor)?;
+        Self::validate_actor(actor)?;
         let ticket_id = action_ticket(&action);
         match action {
             DeletionAction::Request { request_id } => match self.state {
@@ -701,7 +701,7 @@ impl DeletionStateMachine {
         horizon_elapsed: bool,
         key: &SigningKey,
     ) -> Result<TransitionOutcome, DeletionError> {
-        self.validate_actor(actor)?;
+        Self::validate_actor(actor)?;
         checked_label(policy_id)?;
         if matches!(self.state, DeletionState::TrueDeletedOnThisServer { .. }) {
             return Ok(TransitionOutcome::Idempotent);
@@ -744,7 +744,7 @@ impl DeletionStateMachine {
         marker_created_at: u64,
         key: &SigningKey,
     ) -> Result<TransitionOutcome, DeletionError> {
-        self.validate_actor(actor)?;
+        Self::validate_actor(actor)?;
         checked_label(policy_id)?;
         if matches!(self.state, DeletionState::TrueDeletedOnThisServer { .. }) {
             return Ok(TransitionOutcome::Idempotent);
@@ -776,7 +776,7 @@ impl DeletionStateMachine {
         rationale: &str,
         key: &SigningKey,
     ) -> Result<TransitionOutcome, DeletionError> {
-        self.validate_actor(actor)?;
+        Self::validate_actor(actor)?;
         if matches!(self.state, DeletionState::TrueDeletedOnThisServer { .. }) {
             return Ok(TransitionOutcome::Idempotent);
         }
@@ -787,7 +787,7 @@ impl DeletionStateMachine {
         Ok(TransitionOutcome::Applied)
     }
 
-    fn validate_actor(&self, actor: &str) -> Result<(), DeletionError> {
+    fn validate_actor(actor: &str) -> Result<(), DeletionError> {
         checked_label(actor)
     }
 

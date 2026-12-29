@@ -30,12 +30,12 @@ idempotency, and cacheability.
 
 ## 2. Method Semantics and Properties
 
-| Property | Value | Normative Consequence |
-| --- | --- | --- |
-| Safe | yes | Server MUST NOT perform state-changing side effects on behalf of the client. |
-| Idempotent | yes | Repeating an identical `QUERY` request has the same intended effect; safe for retry. |
-| Cacheable | yes | Responses MAY be stored and reused when cache-key rules are satisfied. |
-| Request Content | expected | Payload defines the query; interpreted according to `Content-Type`. |
+| Property        | Value    | Normative Consequence                                                                |
+| --------------- | -------- | ------------------------------------------------------------------------------------ |
+| Safe            | yes      | Server MUST NOT perform state-changing side effects on behalf of the client.         |
+| Idempotent      | yes      | Repeating an identical `QUERY` request has the same intended effect; safe for retry. |
+| Cacheable       | yes      | Responses MAY be stored and reused when cache-key rules are satisfied.               |
+| Request Content | expected | Payload defines the query; interpreted according to `Content-Type`.                  |
 
 ### 2.1 Media Types and Error Handling (Section 2.1)
 
@@ -108,9 +108,9 @@ RFC 10008 distinguishes two response URI headers in `2xx` responses:
 
 ## 5. IANA Registrations (Section 5)
 
-| Registry | Entry | Key Fields |
-| --- | --- | --- |
-| HTTP Method Registry | `QUERY` | Safe: `yes`, Idempotent: `yes`, Reference: RFC 10008 |
+| Registry                 | Entry          | Key Fields                                                         |
+| ------------------------ | -------------- | ------------------------------------------------------------------ |
+| HTTP Method Registry     | `QUERY`        | Safe: `yes`, Idempotent: `yes`, Reference: RFC 10008               |
 | HTTP Field Name Registry | `Accept-Query` | Status: `permanent`, Structured Type: `List`, Reference: RFC 10008 |
 
 ## 6. Implementation Checklist for `developing-today/code`

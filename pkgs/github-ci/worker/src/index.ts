@@ -26,8 +26,12 @@
  *     move the child issue's parent projection in the mirror
  *     (#14170 Q7; the projector also records the change in
  *     github_issue_history, fail-open).
- *   - pull_request_review: append an agent event and stamp the
- *     watermark (no mirror row for reviews).
+ *   - pull_request_review: append an agent event, stamp the watermark,
+ *     and upsert the PR review mirror row (#32402).
+ *   - pull_request_review_comment: append an agent event, stamp the
+ *     watermark, and upsert/delete the inline review comment row (#32402).
+ *   - check_run / status: append an agent event, stamp the watermark,
+ *     and upsert head-SHA-bound check summaries (#32402; no logs/artifacts).
  * - C2 (#9570, slice C2-S1 #15834): beside each raw fleet event the
  *   Worker derives its per-kind queue rows (src/derive.ts) into the
  *   same log and raises the count-leg drain signal (src/drain.ts);
@@ -38,7 +42,16 @@ import { readBodyUpTo } from "./body";
 import { Turso, configureTursoGateway, iArg, tArg, type D1Gateway } from "./turso";
 import { FLEET_REPOS, buildRunRow, skipReason } from "./policy";
 import { advanceSnapshot, appendAgentEvent, queueNow, stampDirtyWatermark, type SinkEnv } from "./sink";
-import { mirrorCommentEvent, mirrorIssueEvent, mirrorPrEvent, mirrorSubIssueEvent } from "./mirror";
+import {
+  mirrorCheckRunEvent,
+  mirrorCommentEvent,
+  mirrorIssueEvent,
+  mirrorPrEvent,
+  mirrorPrReviewCommentEvent,
+  mirrorPrReviewEvent,
+  mirrorStatusEvent,
+  mirrorSubIssueEvent,
+} from "./mirror";
 import { deriveQueueRows, type DerivedRow } from "./derive";
 import { ageSweep, signalOnAppend } from "./drain";
 import {
@@ -54,12 +67,20 @@ import {
 } from "./refs";
 import { SYNC_QUEUE_DDL, enqueueRehostSyncStmt, enqueueRepairSweep, listSyncQueue } from "./sync_queue";
 import { runSyncDispatch, type SyncDispatchEnv } from "./dispatch";
+import {
+  getEnrolledCheckRepos,
+  orchestrateCheckDispatch,
+  reconcileCheckOnWorkflowRun,
+  reportManualCheckRun,
+  runCheckReconcilerSweep,
+  type CheckOrchestratorEnv,
+} from "./checks_orchestrator";
 
-export interface Env extends SyncDispatchEnv {
+export interface Env extends SyncDispatchEnv, CheckOrchestratorEnv {
   GITHUB_WEBHOOK_SECRET: string;
   TURSO_PLATFORM_URL: string;
   TURSO_PLATFORM_TOKEN: string;
-  /** Optional bearer token for /admin/sync-queue and /admin/repair endpoints (fails closed when unset). */
+  /** Optional bearer token for /admin/sync-queue, /admin/repair, and /admin/checks/* endpoints (fails closed when unset). */
   ADMIN_TOKEN?: string;
   /** Deployed commit, stamped per deploy (`--var VERSION:$SHA`); the
    * edge worker-checks probe (#15793) reads it from GET /version. */
@@ -168,6 +189,74 @@ export default {
       } catch (e) {
         return json({ ok: false, error: e instanceof Error ? e.message : String(e) }, 500);
       }
+    }
+    if (req.method === "POST" && url.pathname === "/admin/checks/dispatch") {
+      const denied = checkAdminAuth(req, env);
+      if (denied) return denied;
+      let body: Record<string, unknown>;
+      try {
+        const raw = await readBodyUpTo(req, 64 * 1024);
+        if (raw === null) return json({ ok: false, error: "payload_too_large" }, 413);
+        const parsed: unknown = JSON.parse(raw);
+        if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+          return json({ ok: false, error: "invalid_json_object" }, 400);
+        }
+        body = parsed as Record<string, unknown>;
+      } catch {
+        return json({ ok: false, error: "bad_json" }, 400);
+      }
+      const repoName = typeof body.repo === "string" ? body.repo.trim() : "";
+      const sha = typeof body.sha === "string" ? body.sha.trim() : "";
+      if (!repoName || !sha) return json({ ok: false, error: "repo_and_sha_required" }, 400);
+      if (!getEnrolledCheckRepos(env).has(repoName)) {
+        return json({ ok: false, error: "repo_not_enrolled", repo: repoName }, 400);
+      }
+      const result = await orchestrateCheckDispatch(env, {
+        repo: repoName,
+        headSha: sha,
+        headBranch: typeof body.ref === "string" ? body.ref.trim() : null,
+        profile: typeof body.profile === "string" ? body.profile.trim() : "auto",
+        requestedRunner: typeof body.runner === "string" ? body.runner.trim() : null,
+        command: typeof body.command === "string" ? body.command : null,
+        triggerSource: "admin:dispatch",
+      });
+      return json(result, result.ok ? 200 : 502);
+    }
+    if (req.method === "POST" && url.pathname === "/admin/checks/report") {
+      const denied = checkAdminAuth(req, env);
+      if (denied) return denied;
+      let body: Record<string, unknown>;
+      try {
+        const raw = await readBodyUpTo(req, 64 * 1024);
+        if (raw === null) return json({ ok: false, error: "payload_too_large" }, 413);
+        const parsed: unknown = JSON.parse(raw);
+        if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+          return json({ ok: false, error: "invalid_json_object" }, 400);
+        }
+        body = parsed as Record<string, unknown>;
+      } catch {
+        return json({ ok: false, error: "bad_json" }, 400);
+      }
+      const repoName = typeof body.repo === "string" ? body.repo.trim() : "";
+      const sha = typeof body.sha === "string" ? body.sha.trim() : "";
+      const profile = typeof body.profile === "string" ? body.profile.trim() : "auto";
+      const statusRaw = typeof body.status === "string" ? body.status : "completed";
+      const status = statusRaw === "queued" || statusRaw === "in_progress" ? statusRaw : "completed";
+      if (!repoName || !sha) return json({ ok: false, error: "repo_and_sha_required" }, 400);
+      const result = await reportManualCheckRun(env, {
+        repo: repoName,
+        sha,
+        profile,
+        status,
+        conclusion: typeof body.conclusion === "string" ? body.conclusion : null,
+        runUrl: typeof body.run_url === "string" ? body.run_url : null,
+        summary: typeof body.summary === "string" ? body.summary : null,
+        failures: Array.isArray(body.failures)
+          ? body.failures.filter((f): f is string => typeof f === "string")
+          : undefined,
+        checkRunId: typeof body.check_run_id === "number" ? body.check_run_id : null,
+      });
+      return json(result, result.ok ? 200 : 502);
     }
     if (req.method === "GET") return new Response("github-ci worker ok", { status: 200 });
     if (req.method !== "POST") return new Response("method not allowed", { status: 405 });
@@ -301,6 +390,24 @@ export default {
         ];
         await writeRefAndSyncBatch(env, refStmts);
         await appendAgentEvent(env, "push", { repo: repoName, after, ref, deleted });
+        if (
+          env.CHECK_ORCHESTRATOR_ENABLED === "on" &&
+          !deleted &&
+          !isZeroSha(after) &&
+          getEnrolledCheckRepos(env).has(repoName)
+        ) {
+          try {
+            await orchestrateCheckDispatch(env, {
+              repo: repoName,
+              headSha: after,
+              headBranch: normalizedRef?.refName ?? ref,
+              profile: "auto",
+              triggerSource: "webhook:push",
+            });
+          } catch (e) {
+            console.error(`github-ci check dispatch (push ${repoName}): ${e instanceof Error ? e.message : String(e)}`);
+          }
+        }
         await finishDelivery("processed");
         return json({ ok: true, repo: repoName, after, ref, deleted });
       }
@@ -472,8 +579,64 @@ export default {
         if (eventType === "issues") await mirrorIssueEvent(env, payload, repoName);
         else await mirrorPrEvent(env, payload, repoName);
         await appendDerived(deriveQueueRows(eventType, payload, repoName, deliveryId));
+        if (
+          eventType === "pull_request" &&
+          env.CHECK_ORCHESTRATOR_ENABLED === "on" &&
+          (action === "opened" || action === "synchronize" || action === "reopened") &&
+          getEnrolledCheckRepos(env).has(repoName)
+        ) {
+          const head = (obj.head ?? {}) as Record<string, unknown>;
+          const headSha = typeof head.sha === "string" ? head.sha : "";
+          const headRef = typeof head.ref === "string" ? head.ref : null;
+          if (headSha) {
+            try {
+              await orchestrateCheckDispatch(env, {
+                repo: repoName,
+                headSha,
+                headBranch: headRef,
+                prNumber: Number(obj.number ?? 0) || null,
+                profile: "auto",
+                triggerSource: `webhook:pull_request:${action}`,
+              });
+            } catch (e) {
+              console.error(`github-ci check dispatch (PR ${repoName}): ${e instanceof Error ? e.message : String(e)}`);
+            }
+          }
+        }
         await finishDelivery("processed");
         return json({ ok: true, repo: repoName, event: eventType });
+      }
+
+      // ----------------------------------- check_run / check_suite rereq ---
+      if (
+        (eventType === "check_run" || eventType === "check_suite") &&
+        String(payload.action ?? "") === "rerequested" &&
+        getEnrolledCheckRepos(env).has(repoName)
+      ) {
+        const obj = (eventType === "check_run" ? payload.check_run : payload.check_suite) as
+          | Record<string, unknown>
+          | undefined;
+        const headSha = typeof obj?.head_sha === "string" ? obj.head_sha : "";
+        const headBranch = typeof obj?.head_branch === "string" ? obj.head_branch : null;
+        if (headSha) {
+          const result = await orchestrateCheckDispatch(env, {
+            repo: repoName,
+            headSha,
+            headBranch,
+            profile: "auto",
+            triggerSource: `webhook:${eventType}:rerequested`,
+          });
+          await finishDelivery("processed");
+          return json({
+            ok: true,
+            repo: repoName,
+            event: eventType,
+            dispatched: result.dispatched,
+            dispatch_id: result.dispatchId,
+          });
+        }
+        await finishDelivery("ignored");
+        return json({ ok: true, skipped: "missing_head_sha", repo: repoName, event: eventType });
       }
 
       // ------------------------------------------------ issue_comment ---
@@ -495,10 +658,8 @@ export default {
       }
 
       // ------------------------------------------ pull_request_review ---
-      // C2-S1 (#15834): reviews are a queued-kind source (pr_review,
-      // mention) but had no intake at all. Append the raw event and
-      // stamp the watermark like the other fleet kinds; there is no
-      // mirror row for reviews.
+      // C2-S1 (#15834) + M2a (#32402): append the raw event, stamp the
+      // watermark, mirror the review row, and derive queue rows.
       if (eventType === "pull_request_review" && isFleet) {
         const pr = (payload.pull_request ?? {}) as Record<string, unknown>;
         const review = (payload.review ?? {}) as Record<string, unknown>;
@@ -511,7 +672,60 @@ export default {
         };
         await appendAgentEvent(env, "pull_request_review", detail);
         await stampDirtyWatermark(env, repoName, "pull_request_review", nowIso);
+        await mirrorPrReviewEvent(env, payload, repoName);
         await appendDerived(deriveQueueRows(eventType, payload, repoName, deliveryId));
+        await finishDelivery("processed");
+        return json({ ok: true, repo: repoName, event: eventType });
+      }
+
+      // ---------------------------------- pull_request_review_comment ---
+      if (eventType === "pull_request_review_comment" && isFleet) {
+        const pr = (payload.pull_request ?? {}) as Record<string, unknown>;
+        const comment = (payload.comment ?? {}) as Record<string, unknown>;
+        const detail = {
+          repo: repoName,
+          action: String(payload.action ?? ""),
+          number: Number(pr.number ?? 0) || null,
+          comment_id: Number(comment.id ?? 0) || null,
+        };
+        await appendAgentEvent(env, "pull_request_review_comment", detail);
+        await stampDirtyWatermark(env, repoName, "pull_request_review_comment", nowIso);
+        await mirrorPrReviewCommentEvent(env, payload, repoName);
+        await finishDelivery("processed");
+        return json({ ok: true, repo: repoName, event: eventType });
+      }
+
+      // ---------------------------------------------------- check_run ---
+      // Metadata summaries only; Actions logs and artifacts are skipped.
+      if (eventType === "check_run" && isFleet) {
+        const run = (payload.check_run ?? {}) as Record<string, unknown>;
+        const detail = {
+          repo: repoName,
+          action: String(payload.action ?? ""),
+          check_run_id: Number(run.id ?? 0) || null,
+          head_sha: (run.head_sha as string) ?? null,
+          status: (run.status as string) ?? null,
+          conclusion: (run.conclusion as string) ?? null,
+        };
+        await appendAgentEvent(env, "check_run", detail);
+        await stampDirtyWatermark(env, repoName, "check_run", nowIso);
+        await mirrorCheckRunEvent(env, payload, repoName);
+        await finishDelivery("processed");
+        return json({ ok: true, repo: repoName, event: eventType });
+      }
+
+      // ------------------------------------------------------- status ---
+      // Commit status summaries bound to head SHA; no logs/artifacts.
+      if (eventType === "status" && isFleet) {
+        const detail = {
+          repo: repoName,
+          sha: (payload.sha as string) ?? null,
+          context: (payload.context as string) ?? null,
+          state: (payload.state as string) ?? null,
+        };
+        await appendAgentEvent(env, "status", detail);
+        await stampDirtyWatermark(env, repoName, "status", nowIso);
+        await mirrorStatusEvent(env, payload, repoName);
         await finishDelivery("processed");
         return json({ ok: true, repo: repoName, event: eventType });
       }
@@ -539,6 +753,11 @@ export default {
       }
 
       // -------------------------------------------------- workflow_run ---
+      try {
+        await reconcileCheckOnWorkflowRun(env, payload);
+      } catch (e) {
+        console.error(`github-ci check reconcile (${repoName}): ${e instanceof Error ? e.message : String(e)}`);
+      }
       const { row, runId, action, conclusion } = buildRunRow(payload, repoName, eventType, queueNow());
       const skipped = skipReason(action, conclusion);
       if (skipped) {
@@ -620,6 +839,18 @@ export default {
         }
       } catch (e) {
         console.error(`github-ci sync dispatcher failed: ${e instanceof Error ? e.message : String(e)}`);
+      }
+      // GitHub App check-run reconciler & Blacksmith -> GitHub-hosted fallback.
+      try {
+        const checkSummary = await runCheckReconcilerSweep(env, { now: new Date() });
+        if (
+          checkSummary.configured &&
+          checkSummary.linked + checkSummary.fallbacks + checkSummary.completed + checkSummary.errors > 0
+        ) {
+          console.log(`github-ci check reconciler: ${JSON.stringify(checkSummary)}`);
+        }
+      } catch (e) {
+        console.error(`github-ci check reconciler failed: ${e instanceof Error ? e.message : String(e)}`);
       }
     }
   },

@@ -2,7 +2,7 @@
 
 **Epic**: [#32234](https://github.com/developing-today/code/issues/32234) (near-real-time branch & PR replication onto `git.security.cab`)
 **Cross-epic consumer**: [#32235](https://github.com/developing-today/code/issues/32235) (`fleet-hosted` read-only mirror fallback & `fleet.enrollment.status` freshness)
-**Companion docs**: [`CLOUDFLARE-REHOST-EVALUATION.md`](./CLOUDFLARE-REHOST-EVALUATION.md) (Workers vs `@cloudflare/containers` evaluation addendum), [`RUNBOOK.md`](./RUNBOOK.md)
+**Companion docs**: [`CLOUDFLARE-REHOST-EVALUATION.md`](./CLOUDFLARE-REHOST-EVALUATION.md) (Workers vs `@cloudflare/containers` evaluation addendum), [`PR-METADATA-API.md`](./PR-METADATA-API.md) (PR detail, comments, reviews, and checks API), [`RUNBOOK.md`](./RUNBOOK.md)
 **Last updated**: 2026-12-26
 
 ---
@@ -29,7 +29,7 @@ github-ci [pkgs/github-ci/worker/]
         ▼ (R2 bucket: fleet-git-rehost)
 git.security.cab [infra/github-backup/rehost/worker/]
   ├── Read-only smart-HTTP v0 (heads, tags, eligible PR heads, base/delta pack select)
-  └── Freshness-tagged JSON API: /api/v1/repos, /status, /refs, /pulls, /pulls/<N>
+  └── Freshness-tagged JSON API: /api/v1/repos, /status, /refs, /pulls, /pulls/<N>, /pulls/<N>/{comments,reviews,checks}
         │
         ▼
 Consumers: fleet::rehost_census (Rust CLI) & fleet-hosted HttpRehostClient (MCP read fallback)
@@ -118,7 +118,7 @@ Future timestamps clamp `age_seconds` to `0` and remain fresh.
 
 ### 4.3 R2 Retention Budget Cap
 
-- `rehost_publish.py` uploads new packs **first** with SHA-256 read-back, then writes the immutable `generations/<gen_id>/manifest.json`, optional `pulls.json`, and finally the `refs.json` commit point.
+- `rehost_publish.py` uploads new packs **first** with SHA-256 read-back, then writes the immutable `generations/<gen_id>/manifest.json`, optional `pulls.json`, and finally the `refs.json` commit point (per-PR `pulls-meta/<number>.json` shards are exported separately by `export_pr_metadata.py` for `/pulls/<N>/{comments,reviews,checks}`; see [`PR-METADATA-API.md`](./PR-METADATA-API.md)).
 - Only packs referenced by the **current** or **previous** generation are retained; older packs are pruned after `refs.json` read-back succeeds. This guarantees no active delta pack ever loses its base pack while capping active pack storage at **≤ 2×** the repo's pack footprint.
 - Generation manifests are capped at `DEFAULT_MAX_RETAINED_GENERATIONS = 20` (pruned oldest-first by `(seq, timestamp, name)`), and tombstones are capped at `DEFAULT_MAX_TOMBSTONES = 500`.
 
@@ -191,10 +191,11 @@ Complete these steps in order after merging the M1–M3 branches to `main`:
 3. **Provision `ADMIN_TOKEN` on `github-ci`** so operators can query `GET /admin/sync-queue` and trigger `POST /admin/repair` (currently fails closed with `503` when unset).
 4. **Dispatch mode before M2+M3 incremental delta fix is verified live**:
    - Keep `.github/workflows/github-backup-rehost-sync.yml` at `incremental: false` (self-contained full `base` packs) until **all** of the following are verified:
-     1. M3 `selectPack` enforces a **conjunctive** (`every`) `base_oids` check rather than an existential (`some`) check against client `have`s, and M2's `base_oids` / `covers_oids` contract matches cumulative or single-step deltas cleanly.
-     2. A real multi-generation `git fetch` test (Gen 1 → Gen 2 → Gen 3 with stale and partial-branch clients) passes against packs selected by M3.
+     1. M3 `selectPack` enforces a **conjunctive** (`every`) `base_oids` check rather than an existential (`some`) check against client `have`s, and M2's `base_oids` / `covers_oids` contract matches cumulative or single-step deltas cleanly. _(Done; M2b `#32333` also guarantees a verified `kind: "full"` self-contained fallback pack covering `current_tip_oids` on incremental generations and preserves `parsed.wants` during missing-delta fallback in `fetchSelectedPack()`.)_
+     2. A real multi-generation `git fetch` test (Gen 1 → Gen 2 → Gen 3 with stale, Gen-2 matching-delta, missing-delta fallback, fork-ref refusal, and atomic pointer retention clients) passes against packs selected by M3. _(Done hermetically in `infra/github-backup/rehost/worker/test/rehost-refs-packs.test.mjs`.)_
      3. M3's updated multi-pack serving is deployed and verified live on `git.security.cab`.
-   - Only after those gates pass, switch dispatches to `incremental: true` and confirm `delta_chain_length` / `delta_pack_bytes` metrics in `$GITHUB_STEP_SUMMARY`.
+     4. **Live Gen-N benchmark gate**: run one manual `workflow_dispatch` of `.github/workflows/github-backup-rehost-sync.yml` with `incremental: true` on a disposable fixture / `developing-today/code`, and record the `--summary-json` metrics (`delta_pack_bytes`, `base_pack_bytes`, `full_fallback_pack_bytes`, `delta_chain_length`, `publish_elapsed_seconds`) plus verify duration and Worker response sizes against the §2.2 baseline (`85s` pack publish + `84s` live clone verify in run `51786332767`).
+   - Only after those gates pass, switch dispatches to `incremental: true` and confirm `delta_chain_length` / `delta_pack_bytes` / `full_fallback_pack_bytes` / `publish_elapsed_seconds` metrics in `$GITHUB_STEP_SUMMARY`.
 5. **Enable `verify_rehost_clones.py --check-api`** as a hard gate in `github-backup-rehost-sync.yml` after M3 deploys `/api/v1/<owner>/<repo>/status` to live `git.security.cab` (already implemented and unit-tested in M2).
 6. **Wire `github-ci` dispatcher hook** to invoke `.github/workflows/github-backup-rehost-sync.yml` via `workflow_dispatch` with `repo` from `FLEET_REPOS` when `github_rehost_sync_queue` has `pending`/`retry` rows.
    - **Done 2026-12-26 (#32397)**: `pkgs/github-ci/worker/src/dispatch.ts` runs on the existing `*/5 * * * *` cron — due `pending`/`retry` rows for the workflow's repo allowlist are dispatched with `incremental: "false"` (step 4's hold), marked `running` with a per-generation dispatch record, and reconciled against the Actions runs API (success → `synced` for the dispatched generation; failure / no-run-past-grace / timeout → the queue's bounded-backoff transition). Auth is the fleet App (5612056) via the `GITHUB_APP_*` Worker secrets; absent the config the dispatcher no-ops. Note on step 2: the `github-ci` subscription is carried by the per-repo hooks (the backup App's webhook feeds the backup Worker, a different consumer), so `create`/`delete` were added to the repo hooks for `developing-today/code`, `developing-today/fleet` (new hook), `developing-today-forks/openchamber` and `developing-today-forks/opencode` in the same fix.

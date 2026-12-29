@@ -29,25 +29,28 @@ Following Kubernetes SIG Network's **March 2026 retirement of `Ingress-NGINX`** 
 ## Mechanics, Protocols & State Models
 
 ### Blast Radius & Upgrade Coupling
+
 - **Decoupled (`Cilium` CNI + `Envoy Gateway`)**: Upgrading Envoy for an HTTP/2 or TLS CVE rolls only the `Envoy Gateway` proxy `Deployment` pods—pod-to-pod networking, eBPF service load balancing, and `NetworkPolicy` enforcement remain untouched. Separate `Gateway` resources map to separate Envoy pods, giving hard process/memory isolation between public internet routes and internal homelab/admin routes.
 - **All-in-One (`Cilium` Gateway API)**: Gateway API reconciliation lives inside `cilium-operator` and `cilium-agent`. Upgrading the L7 proxy or reconciler requires rolling the cluster CNI DaemonSet—a higher-risk operation on immutable `Talos Linux` nodes where a CNI regression disrupts all East-West and control-plane traffic simultaneously.
 
 ### Cloudflare Tunnel (`cloudflared`) + `HTTPRoute` Ergonomics
+
 Three production patterns exist for bridging Cloudflare Tunnels into a Gateway API cluster:
+
 1. **Recommended (`cloudflared` -> `Envoy Gateway` ClusterIP Service)**: Run a standard, upstream `cloudflared` `Deployment` whose single catch-all ingress rule forwards `*.domain.tld` over internal cluster networking (HTTP/2 or mTLS) to `Envoy Gateway`'s internal `ClusterIP` Service (`externalTrafficPolicy` / LoadBalancer IP unnecessary). `HTTPRoute`, `SecurityPolicy` (OIDC/JWT/rate-limit), and `ReferenceGrant` remain 100% standard and vendor-neutral; `cloudflared` stays a dumb encrypted egress pipe.
 2. **Embedded Proxy Controller (`lexfrei/cloudflare-tunnel-gateway-controller`)**: Runs a custom fork of `cloudflared` with an in-process L7 reverse proxy via `OverrideProxy` implementing `HTTPRoute`, `GRPCRoute`, `ReferenceGrant`, `BackendTLSPolicy`, weighted splits, and hot-reloading without `cloudflared` restarts. Eliminates an extra proxy hop, at the cost of tracking a third-party `cloudflared` fork and assuming exclusive ownership of tunnel rules.
 3. **Config-Sync Controller (`pl4nty/cloudflare-kubernetes-gateway`)**: Translates basic `HTTPRoute` hostname/path rules into Cloudflare Tunnel ingress configs via API, but lacks full Gateway API Core L7 features (no header routing, filters, or traffic weighting).
 
 ## Benchmarks, Performance & Sizing Trade-Offs
 
-| Dimension | `Cilium` CNI + `Envoy Gateway` (`v1.5+`) | All-in-One `Cilium` Gateway API | Operational Impact for `Fleet` & Homelab |
-| --- | --- | --- | --- |
-| L4 / East-West Forwarding | `Cilium` eBPF (`kubeProxyReplacement=true`) | `Cilium` eBPF (`kubeProxyReplacement=true`) | Identical kernel-native L4 throughput in both designs |
-| L7 Proxy Isolation | Dedicated Envoy `Deployment` per `Gateway` | Single shared Envoy instance per node | `Envoy Gateway` prevents noisy-neighbor & confused-deputy risks |
-| Upgrade Blast Radius | L7 proxy rolls independently of CNI | Coupled to `cilium-agent` / `cilium-operator` CNI upgrades | Critical win for `Envoy Gateway` on `Talos Linux` |
-| Native Open-Source L7 Policies | OIDC, JWT deferral, Redis/local rate limit, `BackendTLSPolicy` | Basic Gateway API + `CiliumEnvoyConfig` (raw Envoy JSON) | `Envoy Gateway` eliminates custom Lua/Envoy JSON boilerplate |
+| Dimension                         | `Cilium` CNI + `Envoy Gateway` (`v1.5+`)                            | All-in-One `Cilium` Gateway API                                                                   | Operational Impact for `Fleet` & Homelab                                        |
+| --------------------------------- | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| L4 / East-West Forwarding         | `Cilium` eBPF (`kubeProxyReplacement=true`)                         | `Cilium` eBPF (`kubeProxyReplacement=true`)                                                       | Identical kernel-native L4 throughput in both designs                           |
+| L7 Proxy Isolation                | Dedicated Envoy `Deployment` per `Gateway`                          | Single shared Envoy instance per node                                                             | `Envoy Gateway` prevents noisy-neighbor & confused-deputy risks                 |
+| Upgrade Blast Radius              | L7 proxy rolls independently of CNI                                 | Coupled to `cilium-agent` / `cilium-operator` CNI upgrades                                        | Critical win for `Envoy Gateway` on `Talos Linux`                               |
+| Native Open-Source L7 Policies    | OIDC, JWT deferral, Redis/local rate limit, `BackendTLSPolicy`      | Basic Gateway API + `CiliumEnvoyConfig` (raw Envoy JSON)                                          | `Envoy Gateway` eliminates custom Lua/Envoy JSON boilerplate                    |
 | Control-Plane Scaling & Footprint | Extra controller + Envoy pods (~25% lower controller RAM in `v1.5`) | Zero extra gateway pods, but etcd `1.5 MB` CEC limit & CPU spikes reported in `gateway-api-bench` | Homelab fits either; `Fleet` multi-tenant scale strongly favors `Envoy Gateway` |
-| `Talos Linux` Kernel Reqs | Standard `Cilium` CNI; Envoy runs as normal unprivileged pod | Requires TPROXY netfilter modules (or beta `bpf.tproxy=true`) | Fewer kernel-module surprises with `Envoy Gateway` |
+| `Talos Linux` Kernel Reqs         | Standard `Cilium` CNI; Envoy runs as normal unprivileged pod        | Requires TPROXY netfilter modules (or beta `bpf.tproxy=true`)                                     | Fewer kernel-module surprises with `Envoy Gateway`                              |
 
 ## Design Trade-Offs & Failure Modes
 

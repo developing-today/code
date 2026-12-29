@@ -24,6 +24,8 @@ Each command accepts up to 4,096 UTF-8 bytes. Query parameters and headers are e
 
 Each host uses the same pure Roc program and requests no permissions. From the repository root, through Fleet:
 
+From the repository root:
+
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/http-request-craft/core/main.roc
 nix develop ./pkgs/id --command bash pkgs/id/apps/http-request-craft/program/build.sh
@@ -79,15 +81,29 @@ completion both ways, as do typed commands.
 
 - **World (`program/main.roc`)**: binds
   [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
-  (`App.program` via `Panel.keep_status`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  (`App.program` via `Panel.keep_status` at `core/App.roc:11-21`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
   specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
 - **Web (`web/main.roc`)**: binds
   [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
-  (`App.program` via `Panel.keep_status`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  (`App.program` via `Panel.keep_status` at `core/App.roc:11-21`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
   [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
 - **Stdio (`stdio/main.roc`)**: binds
   [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
-  (`App.stdio_program`) targeting the native `x64musl` 3-callback stdio platform
+  (`App.stdio_program` at `core/App.roc:23-32`) targeting the native `x64musl` 3-callback stdio platform
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Capabilities (`wants`)**: [`core/App.roc`](core/App.roc) lines 109–110
+  implement `wants = |_model| "{}"` (verified by `expect wants(init(0)) == "{}"`
+  at `core/App.roc:1413`; 56 inline `expect` checks total), emitting no host
+  subscriptions or capability requests under
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and
+  [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol),
+  matching `purity = "pure"` and `permissions = []` in [`app.toml`](app.toml).
+
+## Scheduled CI & Fleet Registry
+
+- **Canonical schedule registry:** [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)
+- **Scheduled `pkgs/id` workflows:**
+  - [`id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *`)
+  - [`id-check.yml`](../../../../.github/workflows/id-check.yml) (`41 8 * * *`)
