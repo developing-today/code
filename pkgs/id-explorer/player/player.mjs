@@ -3,6 +3,7 @@
 import { drawLoom, loomGuide } from "./loomdeep.mjs";
 import { midway, gameKey, watchControllers, highlightBoard } from "./midway.mjs";
 import { formInput, toolbarForm, wireCalculator, wireEnvelope } from "./forms.mjs";
+import { readLocalPdf } from "./saves.mjs";
 import { renderChecklist, confirmTaskSave, forgetTaskDrafts } from "./checklist.mjs";
 import { loadChecklistLocalization } from "./checklist-localization.mjs";
 import { renderVault, confirmVaultSave, forgetVaultDrafts } from "./vault.mjs";
@@ -2624,6 +2625,37 @@ function paint(preserve = false, steering = false) {
       wireCalculator(surface,wireDraft);
       wireDraft=undefined;
     }
+    if (id === "docs-viewer") {
+      const preview = [...surface.querySelectorAll(".sem-alert")].find(
+        el => /^Deterministic PDF 1[.]4 ready [(]/.test(el.textContent.trim()));
+      if (preview && !preview.querySelector("[data-pdf-download]")) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.dataset.pdfDownload = "";
+        button.textContent = "Download PDF";
+        const feedback = document.createElement("span");
+        feedback.setAttribute("role", "status");
+        button.addEventListener("click", async () => {
+          button.disabled = true;
+          feedback.textContent = "";
+          try {
+            const instance = app;
+            const snapshot = instance.snapshot();
+            const copy = await stageCopy(snapshot, instantiate);
+            copy.update(player, "download_pdf_artifact");
+            const pdf = readLocalPdf(copy.records());
+            if (pdf === null || app !== instance || app.snapshot() !== snapshot)
+              throw new Error("PDF is unavailable");
+            downloadLocalText(pdf, "document.pdf", "application/pdf");
+          } catch {
+            feedback.textContent = "Could not download this PDF. Try Export PDF again.";
+          } finally {
+            button.disabled = false;
+          }
+        });
+        preview.append(button, feedback);
+      }
+    }
     if (id === "contacts") {
       const card = [...surface.querySelectorAll(".sem-card")].find(
         el => el.querySelector(":scope > .sem-card-title")?.textContent === "vCard export");
@@ -2767,7 +2799,9 @@ function paint(preserve = false, steering = false) {
       }
     }
   }
-  $("records").textContent = app.recordsRaw();
+  const raw = app.recordsRaw();
+  // The internal one-shot artifact response is never a visible record.
+  $("records").textContent = id === "docs-viewer" && app.records()?.format === "id.local-pdf/v1" ? "{}" : raw;
   try {
     const graphRecords = app.records()?.graph_records;
     if (typeof graphRecords === "string" && graphRecords.length > 0) {
