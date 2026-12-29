@@ -68,18 +68,20 @@ The view also shows a `GOAL` line (gate row, columns left, clock state/rate), a 
 - **Host capability subscription (`wants`):** `game/Game.roc` exports the 8-field `program` record (`init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore`) and calls `RocCap.beat_subscription(m.x > 0 and !over(m) and !m.paused, beat_ms(m))`, subscribing to `time.tick` only while airborne (`m.x > 0`), unpaused (`!m.paused`), and before the run ends — the clock is frozen on each pass's perch until the first move, then auto-glides (`d`) per beat. `beat_ms` tightens with progress: `max(750 - (pass - 1) × 100 - min(seed, 4) × 25, 400)` ms (seed 0: 750/650/550 across its 3 passes; seed 1's last pass: 425), replacing the old flat 650 ms. Crash relief adds 50 ms per retry (max +150 ms) on top.
 - **Living specifications:** conforms to the [`roc-world` ABI](../../examples/roc-world/ABI.md) and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md) (`time.tick` subscription matching `purity = "impure"` and `permissions = ["time.tick"]`); `program/build.sh`, `web/build.sh`, and `stdio/build.sh` delegate to `pkgs/id/scripts/build-midway.sh`.
 
-Test and build each target from `pkgs/id`:
+Test and build each target from the repository root inside the pinned `pkgs/id` Nix shell:
 
 ```sh
-# Run the 140 inline `expect` tests in game/Game.roc
-roc test apps/paper-comet/game/main.roc
-roc check apps/paper-comet/program/main.roc
-roc check apps/paper-comet/web/main.roc
-roc check apps/paper-comet/stdio/main.roc
-python3 -I scripts/roc_app_census.py --check --app paper-comet
-bash apps/paper-comet/program/build.sh
-bash apps/paper-comet/web/build.sh
-bash apps/paper-comet/stdio/build.sh
+# Type-check and run the 140 inline `expect` tests in game/Game.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/paper-comet/game/Game.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/paper-comet/game/main.roc
+nix develop ./pkgs/id --command roc test pkgs/id/apps/paper-comet/game/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/paper-comet/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/paper-comet/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/paper-comet/stdio/main.roc
+python3 -I pkgs/id/scripts/roc_app_census.py --check --app paper-comet
+nix develop ./pkgs/id --command bash pkgs/id/apps/paper-comet/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/paper-comet/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/paper-comet/stdio/build.sh
 ```
 
 ## Host ABI & Platform Contracts
@@ -98,4 +100,4 @@ bash apps/paper-comet/stdio/build.sh
 
 ## Scheduled CI coverage
 
-Scheduled validation for `pkgs/id` is tracked in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) and runs via [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`id`, daily at `08:41 UTC` via `41 8 * * *`, plus `workflow_dispatch`, with `5`–`60` minute per-job timeouts).
+Scheduled validation for `pkgs/id` is tracked in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) and runs via [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`id`, daily at `08:41 UTC` via `41 8 * * *`, plus `workflow_dispatch`, with `5`–`60` minute per-job timeouts) and [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (nightly Roc game app build and contract checks, daily at `07:17 UTC` via `17 7 * * *`, plus `workflow_dispatch`).
