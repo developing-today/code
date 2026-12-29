@@ -2981,3 +2981,13 @@ test("oracle: touch/view watch(canvas) isolates pointerId, cleans up on off-canv
   }
 });
 
+
+test("Canopy Courier names canonical swing, steer and terminal actions", () => {
+  const r={pod:0,ticks:0,score:0,app_result:{outcome:"in_progress"}};
+  const text="CANOPY COURIER\nVine A3 E2\n|. @ .|\nQueued: none\nBeats: 0/48\nPump W";
+  const live=touchScreen("canopy-courier",r,text);
+  const commands=s=>Object.fromEntries(touchItems(s).map(i=>[i.t,itemCommands(i)]));
+  assert.deepEqual(commands(live),{Pump:["w"],Brake:["s"],Release:["x"],Left:["a"],Right:["d"],Help:["help"],Reset:["reset"]});
+  assert.deepEqual(touchBoards(live)[0].rows,[".@."]);
+  assert.deepEqual(commands(touchScreen("canopy-courier",{...r,app_result:{outcome:"fell"}},text)),{Next:["next"],Help:["help"],Reset:["reset"]});
+});

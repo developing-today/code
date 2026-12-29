@@ -117,3 +117,58 @@ test("visible releases are checked first and background pins still learn authori
   const other = await (await b.install(cache)).open();
   other.release.disconnect();
 });
+
+function failNextInventory(f) {
+  const entered = Promise.withResolvers(), resume = Promise.withResolvers();
+  const read = f.objects.get.bind(f.objects);
+  let attempts = 0;
+  f.objects.get = async key=>{
+    if (key.endsWith(":inventory") && ++attempts===1) {
+      entered.resolve();
+      await resume.promise;
+      throw Error("temporary read failure");
+    }
+    return read(key);
+  };
+  return { entered:entered.promise, resume:resume.resolve, attempts:()=>attempts };
+}
+
+test("a reconnect during a failed inventory read still persists a late denial without a download",async t=>{
+  const f = await setup(t);
+  const read = failNextInventory(f);
+  const calls = [];
+  f.state.status = id=>{
+    calls.push(id);
+    return id===f.extra.id ? "revoked" : "current";
+  };
+  const first = f.monitor.revalidate();
+  await read.entered;
+  assert.equal(f.notify(),first);
+  assert.equal(f.notify(),first);
+  read.resume();
+  assert.deepEqual(await first,{ checked:1,blocked:2 });
+  assert.deepEqual(f.results,[{ error:"cache-unavailable" },{ error:"revoked" }]);
+  assert.deepEqual(calls,[f.boot.id,f.extra.id]);
+  f.state.status = "unavailable";
+  await assert.rejects((await f.reopen()).open(),{ code:"unavailable" });
+  assert.deepEqual(f.requests,[f.boot.id,f.extra.id]);
+});
+
+test("a failed inventory read cannot retry by itself or revive a retired account",async t=>{
+  for (const retire of ["none","abort","switch"]) {
+    const f = await setup(t);
+    const read = failNextInventory(f);
+    const pending = f.notify();
+    await read.entered;
+    if (retire!=="none") {
+      assert.equal(f.notify(),pending);
+      if (retire==="abort") f.lifetime.abort();
+      else f.state.account = "other";
+    }
+    read.resume();
+    assert.deepEqual(await pending,{ checked:0,blocked:retire==="none"?1:0 });
+    assert.deepEqual(f.results,retire==="none"?[{ error:"cache-unavailable" }]:[]);
+    assert.equal(read.attempts(),1);
+    assert.deepEqual(f.requests,[f.boot.id,f.extra.id]);
+  }
+});

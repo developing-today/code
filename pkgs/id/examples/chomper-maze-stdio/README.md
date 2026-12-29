@@ -67,9 +67,23 @@ previous touch holds. Keyboard and pad remain independent.
 
 Implemented in [`main.roc`](main.roc): frames start with
 `CHOMPER MAZE <stage> <playing|won|lost> score=<S> power=<P> pellets=<R>`,
-`moves` prints `MOVES n=... e=... s=... w=... wait=...`, `records` prints
+`moves` prints `MOVES n=... e=... s=... w=... wait=...` using the status tokens
+`blocked`, `safe`, `caught`, `clears`, or `unavailable`, `records` prints
 `BEST points/turns tutorial=... power=... chase=...`, and `audit` prints
 `AUDIT <stage> turn=<t>/<total> <status> score=... power=... pellets=... player=... ghost=...`.
+Startup prints `Eat the pellets; avoid the ghost. Type help.`, `quit` prints
+`BYE chomper-maze`, `boards` prints `BOARDS tutorial: ...`, moves emit `TURN`,
+`CLEARED`, `CAUGHT`, `BLOCKED: no turn used`, `Round finished. Type restart or
+pick a board.`, or `Practice turn limit reached. Undo or restart.`, and `undo`
+emits `UNDONE` or `No turn to undo.`. Checkpoint and input commands emit
+`LOADED CM1`, `RECORDED CM1 CLEAR`, `Not a cleared round.`, `PRESSED`,
+`RELEASED`, `CLEARED source`, `CLEARED held input`, `CONTACT HELD`, `CONTACT
+RELEASED`, `No tracked contacts.`, `Diagonal held: choose one direction.`,
+`No direction held.`, `Unknown command. Type help.`, or `ERROR ...` (`ERROR
+invalid CM1 checkpoint`, `ERROR too many contacts`, `ERROR invalid contact ID
+or direction`, `ERROR invalid contact ID`, `ERROR unknown input source or
+direction`, `ERROR unknown input source`, `ERROR expected a replay turn from 0
+to 512`, `ERROR turn exceeds checkpoint length`).
 
 ## Host ABI & Platform Contract
 
@@ -77,7 +91,11 @@ Implemented in [`main.roc`](main.roc): frames start with
   [`../roc-stdio/platform.roc`](../roc-stdio/platform.roc) (`roc_init`,
   `roc_update`, `roc_view`), driven by
   [`../roc-stdio/host/src/stdio_host.zig`](../roc-stdio/host/src/stdio_host.zig)
-  (see [`../roc-stdio/README.md`](../roc-stdio/README.md)).
+  (see [`../roc-stdio/README.md`](../roc-stdio/README.md)). `init : U64 -> Model`
+  ignores the host `U64` seed and always starts on `Stage.Chase`.
 - Distinct from the Wasm host contracts in
   [`../roc-world/ABI.md`](../roc-world/ABI.md) (Plaza ABI v1) and
-  [`../roc-web-wasm/ABI.md`](../roc-web-wasm/ABI.md) (Web Wasm ABI v1).
+  [`../roc-web-wasm/ABI.md`](../roc-web-wasm/ABI.md) (Web Wasm ABI v1): the
+  3-callback `roc-stdio` platform omits `layout`, `records`, `wants` (see
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)),
+  `snapshot`, and `restore`.

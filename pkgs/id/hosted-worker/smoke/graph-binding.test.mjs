@@ -110,3 +110,40 @@ test("a stale half-pair closes, and withdrawing one member spares the other", as
   await host.withdraw(1);
   assert.deepEqual((await host.counts()).active, [0, 0]);
 });
+
+test("the receiver refuses a stale roster key after a live D1 rebind even when the front admits the caller", async t => {
+  const host = await graphBinding();
+  t.after(host.close);
+  const pair = await host.issue(0);
+  const data = await channel(host.upgrade(0, pair, "data"));
+  const closed = next(data, "close");
+  const before = await host.counts();
+  await host.rebind(0);
+  await refused(host.upgrade(0, pair, "control"), 403, "graph_session_denied");
+  await closed;
+  const after = await host.counts();
+  assert.equal(after.received, before.received + 1);
+  assert.deepEqual(after.opened, [1, 0]);
+  assert.deepEqual(after.active, [0, 0]);
+  assert.equal(after.pending, 0);
+});
+
+test("a lost channel closes only its own pair and the member can join again", async t => {
+  const host = await graphBinding();
+  t.after(host.close);
+  const pair = await host.issue(0);
+  const first = await channel(host.upgrade(0, pair, "control"));
+  const second = await channel(host.upgrade(0, pair, "data"));
+  const retained = await host.issue(0);
+  const live = await channel(host.upgrade(0, retained, "data"));
+  const closed = next(second, "close");
+  first.close(1000, "Disconnected");
+  await closed;
+  await echo(live, Uint8Array.of(4, 8));
+  assert.deepEqual((await host.counts()).active, [1, 0]);
+  const reconnect = await channel(host.upgrade(0, retained, "control"));
+  await echo(reconnect, "rejoined");
+  assert.deepEqual((await host.counts()).active, [2, 0]);
+  await host.withdraw(0);
+  assert.deepEqual((await host.counts()).active, [0, 0]);
+});

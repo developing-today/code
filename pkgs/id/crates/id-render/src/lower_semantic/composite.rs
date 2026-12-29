@@ -164,12 +164,13 @@ fn lower_dialog(
     if slot_is_false(attrs.get("show")) {
         return;
     }
-    let title = title_or(attrs, "Dialog");
-    let id = format!("id-dialog-{}", slug(title));
+    let title = title_or(attrs, "Dialog").trim();
+    let title = if title.is_empty() { "Dialog" } else { title };
+    // The visible heading and accessible name have the same source. Name
+    // this element directly: a title-derived id can collide across dialogs.
     let _ = write!(
         out,
-        "<dialog open class=\"id-dialog\" aria-labelledby=\"{0}\"><h2 id=\"{0}\">{1}</h2>",
-        escape_html(&id),
+        "<dialog open class=\"id-dialog\" aria-label=\"{0}\"><h2>{0}</h2>",
         escape_html(title)
     );
     lower_body(text, children, opts, out);
@@ -707,12 +708,8 @@ mod tests {
             Some("This cannot be undone."),
             vec![],
         ));
-        assert!(shown.contains(
-            "<dialog open class=\"id-dialog\" aria-labelledby=\"id-dialog-delete-note-\">"
-        ));
-        assert!(shown.contains(
-            "<h2 id=\"id-dialog-delete-note-\">Delete note?</h2>This cannot be undone.</dialog>"
-        ));
+        assert!(shown.contains("<dialog open class=\"id-dialog\" aria-label=\"Delete note?\">"));
+        assert!(shown.contains("<h2>Delete note?</h2>This cannot be undone.</dialog>"));
         let hidden = html(el(
             "dialog",
             &[("title", "Gone"), ("show", "false")],
@@ -720,6 +717,30 @@ mod tests {
             vec![],
         ));
         assert!(!hidden.contains("<dialog"), "{hidden}");
+    }
+
+    #[test]
+    fn dialogs_have_independent_names_even_when_titles_cannot_form_distinct_ids() {
+        let out = html(el(
+            "section",
+            &[],
+            None,
+            vec![
+                el("dialog", &[("title", "設定")], None, vec![]),
+                el("dialog", &[("title", "説明")], None, vec![]),
+                el("dialog", &[("title", "設定")], None, vec![]),
+                el("dialog", &[("title", "  \t ")], None, vec![]),
+                el("dialog", &[("title", " A \"quote\" & B ")], None, vec![]),
+            ],
+        ));
+        assert_eq!(out.matches("aria-label=\"設定\"><h2>設定</h2>").count(), 2);
+        assert!(out.contains("aria-label=\"説明\"><h2>説明</h2>"));
+        assert!(out.contains("aria-label=\"Dialog\"><h2>Dialog</h2>"));
+        assert!(out.contains(
+            "aria-label=\"A &quot;quote&quot; &amp; B\"><h2>A &quot;quote&quot; &amp; B</h2>"
+        ));
+        assert!(!out.contains("aria-labelledby="));
+        assert!(!out.contains("id=\"id-dialog-"));
     }
 
     #[test]

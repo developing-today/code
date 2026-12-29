@@ -20,8 +20,7 @@ try {
   // for this native head. The private host supplies all three history rows.
   const { base, parents } = record.signed.event.data;
   const selected = [base, ...parents];
-  if (selected.length !== 3 || !Array.isArray(revisions) || revisions.length !== 3)
-    throw Error("Missing catalog pins");
+  if (selected.length !== 3 || !Array.isArray(revisions) || revisions.length !== 3) throw Error("Missing catalog pins");
   const objects = [path.base, path.left, path.right].map(
     (tip, i) => historyRevision(path.doc, tip, revisions[i], selected[i]).id,
   );

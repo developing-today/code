@@ -86,8 +86,14 @@ it("reopens an earlier merge under its catalog identity for the next two signed 
   expect(result.bytes).toEqual(savedPM(next.base.pm));
   function row(tip: typeof next.base) {
     const pin = graphDocumentRevision(next.doc, tip);
-    return { object: pin.id, checkpointObject: pin.id, parents: [next.base.head],
-      snapshot: pin.file.hash, bytes: pin.bytes.length, merge: null };
+    return {
+      object: pin.id,
+      checkpointObject: pin.id,
+      parents: [next.base.head],
+      snapshot: pin.file.hash,
+      bytes: pin.bytes.length,
+      merge: null,
+    };
   }
   const previous = {
     ...row(next.base),
@@ -101,10 +107,14 @@ it("reopens an earlier merge under its catalog identity for the next two signed 
     [next.right.head]: row(next.right),
   };
   const current = { doc: next.doc, revisions };
-  const adapter = graphDocumentBranches(() => next, "private", (reader) => {
-    if (reader !== actor) throw Error("Reader denied");
-    return current;
-  });
+  const adapter = graphDocumentBranches(
+    () => next,
+    "private",
+    (reader) => {
+      if (reader !== actor) throw Error("Reader denied");
+      return current;
+    },
+  );
   const pins = adapter.read(actor);
   expect(pins.base.id).toBe(result.id);
   expect(pins.base.file).toEqual(result.file);
@@ -113,7 +123,9 @@ it("reopens an earlier merge under its catalog identity for the next two signed 
   expect(() => historyRevision(next.doc, next.base, previous, right.id)).toThrow(/history selection/);
   const input = { base: pins.base, output: pins.left, classification: "private" };
   expect(adapter.documentRevision(input, actor)).toBe(true);
-  expect(adapter.documentRevision({ ...input, base: { ...pins.base, id: previous.checkpointObject } }, actor)).toBe(false);
+  expect(adapter.documentRevision({ ...input, base: { ...pins.base, id: previous.checkpointObject } }, actor)).toBe(
+    false,
+  );
   const plan = { ...pins, resolutions: [] };
   const joined = adapter.documentMerge(plan, actor);
   expect(joined.conflicts).toEqual([]);

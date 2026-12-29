@@ -71,7 +71,7 @@ export async function verifyReviewedCatalog(directory, {
   const slots = reviewedSlots(revision, reviews);
   const targets = new Set();
   if (!rebuild) throw Error("builtin-rebuild");
-  const { scope, active, load, entries, readModule } = await readStagedCatalog(directory,
+  const { scope, active, finish, entries, readModule } = await readStagedCatalog(directory,
     { revision, catalogSha256, authorized, signal, expectedIds: [...slots.keys()] });
   for (const { pin, current } of slots.values()) {
     const key = JSON.stringify([pin.scope, pin.namespace, pin.name]);
@@ -117,7 +117,7 @@ export async function verifyReviewedCatalog(directory, {
       if (proof.purpose !== "publish" || !proof.current()) throw Error("builtin-stale");
       proofs.push(proof);
     }
-    await load();
+    await finish(releases);
     if (!proofs.every(proof => proof.current())) throw Error("builtin-stale");
     return Object.freeze({ ...scope, verifiedSlots: proofs.length });
   } finally {
@@ -156,22 +156,20 @@ export async function publishReviewedCatalog(directory, {
           Object.hasOwn(pin, key) && candidate[key] === pin[key]) && current();
         return { release, previous, index: builtInPublications(storage), host: { ...host, approveStage } };
       },
+      // Reopen every promoted head before the final staged byte check.
+      // A historical receipt cannot stand in for an advanced name.
+      async checkHead(row) {
+        const { storage, host, current } = slots.get(row.id);
+        if (!current()) throw Error("builtin-stale");
+        const { release, proof } = await builtInPublications(storage).latest(row, host);
+        try {
+          if (!proof.current() || proof.evidence !== row.evidence ||
+            release.binding !== row.binding || release.manifest !== row.manifest) throw Error("builtin-stale");
+        } finally {
+          release.disconnect();
+        }
+      },
     });
-    // Reopen from the actual promoted heads. Don't pass a historical
-    // receipt to the release process if another publisher advanced one.
-    const scope = Object.freeze({ revision, catalogSha256 });
-    for (const row of receipt.entries) {
-      signal?.throwIfAborted();
-      const { storage, host, current } = slots.get(row.id);
-      if (authorized(scope) !== true || !current()) throw Error("builtin-stale");
-      const { release, proof } = await builtInPublications(storage).latest(row, host);
-      try {
-        if (!proof.current() || proof.evidence !== row.evidence ||
-          release.binding !== row.binding || release.manifest !== row.manifest) throw Error("builtin-stale");
-      } finally {
-        release.disconnect();
-      }
-    }
     if (!receipt.current()) throw Error("builtin-stale");
     return Object.freeze({ ...receipt, disconnect });
   } catch (error) {

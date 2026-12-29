@@ -107,6 +107,14 @@ The native sheet resolves the app, world, path, approval rule, expiry
 and original ceilings from that declaration. App explanations stay in
 the labelled quote. A balance read never offers charge controls.
 
+The private port accepts one reply for the current sheet ID. Each approval
+must include the selected action, positive whole use count and absolute
+expiry returned by the native sheet. A single use must have a count of
+one. Standing consent requires the host to have enabled that choice.
+A denial or permanent denial contains only its action. An incomplete or
+invalid choice records a normal denial for that row. Other rows retain
+their individual decisions. A missing row invalidates the entire reply.
+
 For charges, the user can lower the per-charge and cumulative limits in
 minor units. The dialog and harness both validate the canonical decimal
 strings, including the full unsigned 128-bit range. An absent or widened

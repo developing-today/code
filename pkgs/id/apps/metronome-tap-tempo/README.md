@@ -64,7 +64,7 @@ declares `primary_genre = "calculator"`,
 ## Build and test
 
 From the repository root (remote CI is the supported verification path;
-`core/App.roc` contains 91 `expect` checks):
+`core/App.roc` contains 92 `expect` checks):
 
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/metronome-tap-tempo/core/main.roc
@@ -79,11 +79,11 @@ The build scripts emit `program/metronome-tap-tempo.wasm`,
 
 ## Host ABI & Platform Contracts
 
-- **Canonical ABI specs**: [roc-world/ABI.md](../../examples/roc-world/ABI.md) (Wasm32 8-callback Plaza guest ABI v1: `plaza_*`, `plaza_abi_version() -> 1`, compiled to `program/metronome-tap-tempo.wasm`), [roc-web-wasm/ABI.md](../../examples/roc-web-wasm/ABI.md) (browser Web Wasm ABI v1: `web_*`), and [roc-stdio/README.md](../../examples/roc-stdio/README.md) (stdio host adapter).
-- **Capabilities (`wants`) protocol**: [WANTS_PROTOCOL.md](../../crates/id-caps/WANTS_PROTOCOL.md) — `wants` in [core/App.roc](core/App.roc) (`core/App.roc:127-128`, `wants = |_model| "{}"`, wrapped via `Panel.keep_status`) returns `"{}"` unconditionally, matching `purity = "pure"` and `permissions = []` in [app.toml](app.toml).
+- **Canonical ABI specs**: [roc-world/ABI.md](../../examples/roc-world/ABI.md) (Wasm32 8-callback Plaza guest ABI v1: `plaza_*`, `plaza_abi_version() -> 1`, compiled to `program/metronome-tap-tempo.wasm`), [roc-web-wasm/ABI.md](../../examples/roc-web-wasm/ABI.md) (browser Web Wasm ABI v1: `web_*`), and [roc-stdio/README.md](../../examples/roc-stdio/README.md) (stdio host adapter driven by [stdio_host.zig](../../examples/roc-stdio/host/src/stdio_host.zig)).
+- **Capabilities (`wants`) protocol**: [WANTS_PROTOCOL.md](../../crates/id-caps/WANTS_PROTOCOL.md), [roc-world/ABI.md#capability-protocol](../../examples/roc-world/ABI.md#capability-protocol), and [roc-web-wasm/ABI.md#capability-protocol](../../examples/roc-web-wasm/ABI.md#capability-protocol) — `wants` in [core/App.roc](core/App.roc) (`core/App.roc:127-128`, `wants = |_model| "{}"`, wrapped via `Panel.keep_status`) returns `"{}"` unconditionally, matching `purity = "pure"` and `permissions = []` in [app.toml](app.toml) (`app.toml:22-23`).
 - **Platform bindings**:
-  - [program/main.roc](program/main.roc) — binds `App.program` to [roc-world/platform.roc](../../examples/roc-world/platform.roc).
+  - [program/main.roc](program/main.roc) — binds `App.program` (`core/App.roc:10-20`) to [roc-world/platform.roc](../../examples/roc-world/platform.roc).
   - [web/main.roc](web/main.roc) — binds `App.program` to [roc-web-wasm/platform.roc](../../examples/roc-web-wasm/platform.roc) (`wasm_bundle = "web/metronome-tap-tempo-web.wasm"`).
-  - [stdio/main.roc](stdio/main.roc) — binds `App.stdio_program` to [roc-stdio/platform.roc](../../examples/roc-stdio/platform.roc).
+  - [stdio/main.roc](stdio/main.roc) — binds `App.stdio_program` (`core/App.roc:22-31`) to [roc-stdio/platform.roc](../../examples/roc-stdio/platform.roc).
 - **Manifest parity ([app.toml](app.toml))**:
   - `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`.

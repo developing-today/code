@@ -87,6 +87,25 @@ function documentChanges(changes) {
   return node;
 }
 
+const percentage = fraction => Number((100 * fraction).toFixed(2)) + "%";
+const neighborLimit = 6;
+
+// No recursive discovery. Only the signed edges in this one authorized
+// view may propose a candidate. Keep the receipts for a fresh scope check.
+function neighborhood({ object, parents, children, related }) {
+  const edges = new Map();
+  for (const id of parents) edges.set(id, object.proof);
+  for (const row of children) edges.set(row.signed.event.data.target, row.id);
+  for (const row of related) {
+    const { source, target } = row.signed.event.data;
+    check(source === object.id || target === object.id);
+    const id = source === object.id ? target : source;
+    if (!edges.has(id)) edges.set(id, row.id);
+  }
+  edges.delete(object.id);
+  return [...edges].slice(0, neighborLimit);
+}
+
 function diff(left, right) {
   const node = box("Revision comparison");
   node.append(line(version("From", left.id), version("To", right.id)));
@@ -95,6 +114,8 @@ function diff(left, right) {
     node.append(el("p", "Line comparison unavailable. Binary, document and incompatible revisions retain their own identities."));
     return node;
   }
+  node.append(el("p", percentage(delta.similarity) + " shared lines", "gf-similarity"),
+    el("p", "Line overlap does not establish ancestry.", "gf-meta"));
   if (!delta.edits.length) node.append(el("p", "No line changes."));
   for (const edit of delta.edits) {
     node.append(el("h4", "Before line " + (edit.start + 1) + " → After line " + (edit.next + 1)));
@@ -252,11 +273,11 @@ export function mountForkView(root, host) {
       workspace.focus();
     }
 
-    function branch(target, label, compareFirst = id) {
+    function branch(target, label, compareFirst = id, prefix = "") {
       const node = el("div", null, "gf-branch");
       node.append(version(label, target));
-      const controls = line(action("Open " + short(target), () => open(target)),
-        action("Compare " + short(target), async () => {
+      const controls = line(action("Open " + prefix + short(target), () => open(target)),
+        action("Compare " + prefix + short(target), async () => {
           const other = (await read(target)).object;
           show(compareFirst === id ? diff(object, other) : diff(other, object));
         }));
@@ -327,7 +348,7 @@ export function mountForkView(root, host) {
         action(pinned ? "Open pinned" : "Open ranked", () => open(selected.target)), info);
       }
       if (childIds.length && host.query && host.resolve && host.remember)
-        decisions.append(line(action("Follow ranked", () => choose({ query: host.query }))));
+        decisions.append(line(action("Follow ranked", event => event.isTrusted && choose({ query: host.query }))));
     };
     async function choose(options) {
       const result = await host.resolve(id, options);
@@ -377,7 +398,7 @@ export function mountForkView(root, host) {
     for (const child of children) {
       const { target, nominated } = child.signed.event.data;
       const { node, controls } = branch(target, nominated ? "Candidate" : "Personal");
-      if (host.resolve && host.remember) controls.append(action("Pin " + short(target), () => choose({ pin: target })));
+      if (host.resolve && host.remember) controls.append(action("Pin " + short(target), event => event.isTrusted && choose({ pin: target })));
       lineage.append(node);
     }
     side.append(lineage);
@@ -395,24 +416,43 @@ export function mountForkView(root, host) {
       links.append(node);
     }
     if (related.length) side.append(links);
-    if (host.similar) {
+    const nearby = host.similar === "neighbors" ? neighborhood(view) : null;
+    if (nearby ? nearby.length && !object.document && object.file.format !== "bytes" : host.similar) {
       const matches = box("Similar content"), results = el("div");
-      matches.append(el("p", "Shared lines only. No link or parent is inferred.", "gf-meta"),
+      results.setAttribute("aria-live", "polite");
+      const scope = nearby ? "Checks up to six visible parents, children and related posts here." :
+        "Checks the candidates supplied by this host.";
+      async function confirm() {
+        const current = await read(id);
+        if (!live()) return false;
+        if (current.object.proof === object.proof && current.object.classification === object.classification &&
+            current.object.document === object.document &&
+            JSON.stringify(neighborhood(current)) === JSON.stringify(nearby)) return true;
+        await open(id, false);
+        return false;
+      }
+      matches.append(el("p", scope + " Shared lines do not establish ancestry.", "gf-meta"),
         action("Find similar", async () => {
-          const ids = await host.similar(id);
+          results.replaceChildren();
+          if (nearby && !await confirm()) return;
+          const ids = nearby ? nearby.map(([target]) => target) : await host.similar(id);
           const items = [];
           for (const other of new Set(ids)) {
             if (!live()) return;
             if (other === id) continue;
             const candidate = (await read(other)).object;
+            if (!live()) return;
             if (candidate.document || object.document) continue;
             const delta = compareRevisions(object, candidate);
             if (delta.similarity !== null)
               items.push({ other, similarity: delta.similarity });
           }
+          // A missing edge, changed binding, expired login or navigation
+          // during a scan must not leave partial results on screen.
+          if (!live() || (nearby && !await confirm())) return;
           items.sort((a, b) => b.similarity - a.similarity);
           results.replaceChildren(...items.map(({ other, similarity }) =>
-            branch(other, Math.round(similarity * 100) + "% shared").node));
+            branch(other, percentage(similarity) + " shared", id, nearby ? "result " : "").node));
           if (!items.length) results.append(el("p", "No compatible matches."));
         }), results);
       side.append(matches);
@@ -426,7 +466,8 @@ export function mountForkView(root, host) {
       nominate.type = "checkbox";
       nominate.disabled = classification !== "public";
       label.append(nominate, " Nominate as a public candidate");
-      const save = action("Publish " + operation, async () => {
+      const save = action("Publish " + operation, async event => {
+        if (!event.isTrusted) return;
         check(live() && (!nominate.checked || classification === "public"));
         const data = { ...details, target, classification, nominated: nominate.checked };
         const record = await guard(() => host.commit({ operation, data, output }));

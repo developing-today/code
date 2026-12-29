@@ -257,6 +257,10 @@ update = |model, _pid, raw_ev| {
             last_msg: "LOAD ok title=${doc.doc_title} pages=${U64.to_str(total)}",
             game: model.game,
         }
+    } else if cmd == "download_pdf_artifact" and model.exported_pdf {
+        # The browser requests this on a disposable copy only. Normal
+        # rendering, snapshots and telemetry do not contain the PDF string.
+        { ..model, last_msg: "PDF_ARTIFACT_REQUEST" }
     } else if cmd == "export_pdf" or cmd == "pdf" {
         pdf_str = render_document_pdf(model.markdown)
         pdf_len = Str.count_utf8_bytes(pdf_str)
@@ -777,6 +781,26 @@ stdio_view = |model| {
 
 records : Model -> Str
 records = |model| {
+    if model.exported_pdf and model.last_msg == "PDF_ARTIFACT_REQUEST" {
+        pdf = render_document_pdf(model.markdown)
+        count = Str.count_utf8_bytes(pdf)
+        if count > 524288 {
+            "{}"
+        } else {
+            RocJson.encode_or(RocJson.Object([
+                { key: "app_id", value: RocJson.String("docs-viewer") },
+                { key: "format", value: RocJson.String("id.local-pdf/v1") },
+                { key: "pdf_bytes", value: RocJson.Number(U64.to_str(count)) },
+                { key: "pdf", value: RocJson.String(pdf) },
+            ]), "{}")
+        }
+    } else {
+        normal_records(model)
+    }
+}
+
+normal_records : Model -> Str
+normal_records = |model| {
     doc = parse_markdown(model.markdown)
     total = section_count(doc)
     cur_p = clamp_page(model.page, total)
@@ -881,6 +905,7 @@ restore = |raw| {
                 doc = parse_markdown(md)
                 total = section_count(doc)
                 p = clamp_page(RocJson.get_digits_u64_or(obj, "page", 19, 1), total)
+                last = RocJson.get_string_or(obj, "last_msg", "RESTORED")
                 {
                     markdown: md,
                     page: p,
@@ -891,7 +916,7 @@ restore = |raw| {
                     parse_kind: RocJson.get_string_or(obj, "parse_kind", ""),
                     parse_error: RocJson.get_string_or(obj, "parse_error", ""),
                     steps: RocJson.get_digits_u64_or(obj, "steps", 19, 0),
-                    last_msg: RocJson.get_string_or(obj, "last_msg", "RESTORED"),
+                    last_msg: if last == "PDF_ARTIFACT_REQUEST" { "RESTORED" } else { last },
                     game: RocJson.get_string_or(obj, "game", ""),
                 }
             }

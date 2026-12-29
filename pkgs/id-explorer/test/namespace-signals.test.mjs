@@ -187,6 +187,49 @@ test("detection alone never lapses a spelling, and succession changes the era", 
   assert.equal(items.find(row => row.operation === "activate").nextEra, facts.era);
 });
 
+test("reverts follow signed catalog order within a visible path, version rank and current era", async t => {
+  const { ns, signals, command, act, available, clock } = await fixture(t);
+  const count = async () => (await signals.read(ns, bob)).reverts;
+  assert.equal(await count(), 0);
+  // Equal timestamps, two unrelated edits and a repeated target.
+  await act(alice, { version: "1" });
+  await act(alice, { version: "2", target: id(2) });
+  await act(alice, { path: "other", version: "1", target: id(2) });
+  await act(alice, { version: "1" });
+  assert.equal(await count(), 0);
+  await act(alice, { version: "1.0", target: id(2) });
+  await act(alice, { version: "1.0.0" });
+  await act(alice, { version: "1" });
+  const facts = await signals.read(ns, bob);
+  assert.equal(facts.reverts, 1);
+  for (const secret of [id(1), id(2), "other"]) assert.ok(!JSON.stringify(facts).includes(secret));
+  available.delete(id(2));
+  assert.equal(await count(), 0);
+  available.add(id(2));
+  clock.now++;
+  const offer = await command(alice, "offer", { recipient: bob });
+  clock.now++;
+  await command(bob, "accept", { offer: offer.id });
+  await act(bob, { version: "1", target: id(2) });
+  await act(bob, { version: "1" });
+  assert.equal(await count(), 0);
+});
+
+test("a withheld publication breaks the visible sequence for its binding only", async t => {
+  const { ns, signals, act, available } = await fixture(t);
+  available.add(id(3));
+  await act(alice);
+  await act(alice, { path: "other" });
+  await act(alice, { target: id(3) });
+  for (const path of ["text", "other"]) {
+    await act(alice, { path, target: id(2) });
+    await act(alice, { path });
+  }
+  assert.equal((await signals.read(ns, alice)).reverts, 2);
+  available.delete(id(3));
+  assert.equal((await signals.read(ns, alice)).reverts, 1);
+});
+
 test("server-canonical repointings retain attribution while unavailable targets leave ranking", async t => {
   const { authority, trust, signals, act, available } = await fixture(t);
   const canonical = new CanonicalNamespaces(authority, { ...trust, operator });
