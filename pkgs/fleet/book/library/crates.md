@@ -30,22 +30,24 @@ One additional crate directory, `crates/fleet-ca-ssh` ("Native SSH key material 
 
 The bin crate: `[[bin]] name = "fleet"`, plus a `[lib]` target at
 `src/lib.rs` (added for #16333, so `cargo test -p fleet --lib`
-resolves) that exposes the `id` domain's module closure — `id_key`,
-`id_postcard`, `id_proxy` and `id_serve`, each gated on the `id`
-feature — so the `id_serve` golden tests run under `--lib`. It also
-exposes `fleet::generate` (GEN-01, #18642), a typed, in-memory
-library API defining the generation contract and its entropy/signer
-seams for later generator slices. `generate` is library-only and enabled
-by the `generate` feature in the full variant; it is absent from the
-serve and connect variants and has no CLI verb or registry capability.
-With `--no-default-features` the library is empty and still compiles.
-Its `src/main.rs` is the multicall entrypoint — argv0 routing, the
-capability surface, the stub machinery, root built-ins — and it also
-carries two domains as bin-crate modules rather than library crates:
-`secrets` (the `fleet secrets` verbs, over `fleet-secrets`) and `gh`
-(the `fleet gh` passthrough, with its `gh_cache`, `gh_closure`,
-`gh_content_ledger`, `gh_guard`, `gh_metadata` and `gh_sync`
-modules). Unconditional modules include
+resolves) that exposes ten public modules: three ungated modules
+(`deploy_host`, `iroh_identity` and `version_core`, #25900), the `id`
+domain's module closure (`id_key`, `id_postcard`, `id_proxy` and
+`id_serve`, each gated on the `id` feature so the `id_serve` golden
+tests run under `--lib`), `fleet::generate` (GEN-01, #18642, gated on
+the `generate` feature), `mcp` (gated on `mcp-serve`) and
+`rehost_census` (gated on `mcp-http`). `generate` is library-only and
+enabled by the `generate` feature in the full variant; it is absent from
+the serve and connect variants and has no CLI verb or registry
+capability. With `--no-default-features` the library still compiles with
+its three ungated modules (`deploy_host`, `iroh_identity`,
+`version_core`). Its `src/main.rs` is the multicall entrypoint — argv0
+routing, the capability surface, the stub machinery, root built-ins —
+and it also carries domains as bin-crate modules rather than library
+crates, including `secrets` (the `fleet secrets` verbs, over
+`fleet-secrets`) and `gh` (the `fleet gh` passthrough, with its
+`gh_cache`, `gh_closure`, `gh_content_ledger`, `gh_content_throttle`,
+`gh_guard`, `gh_metadata` and `gh_sync` modules). Unconditional modules include
 `invocation_ledger`, `session_state` and `derived_version` (the last
 also included by path from `build.rs`, which bakes the source revision
 and the derived version into the binary).
@@ -264,13 +266,16 @@ atlas-search's service, held byte-for-byte by a parity-guard workflow.
 
 ### `fleet-secrets`
 
-> "The one secrets-by-name path for fleet: secrets-broker protocol first, bws CLI fallback. Values are never stored, never logged, and redacted in Debug."
+> "The one secrets-by-name path for fleet: broker first, opt-in Bitwarden SDK read, then CLI fallbacks. Values are never stored, never logged, and redacted in Debug."
 
 A platform crate, not a domain: the resolver every domain uses to turn a
 secret _name_ into a value. The resolution chain is broker first (direct
 socket where the broker is local, framed through the session broker
-elsewhere), then the `bws` CLI fallback, then a 1Password source where a
-vault is named. Resolved values live in a type whose `Debug` is
+elsewhere), then the opt-in embedded Bitwarden SDK source (`bws-sdk`
+feature, when explicitly enabled in config), then the `bws` CLI
+fallback, then a 1Password `op` CLI source where a vault is named
+(`FLEET_OP_VAULT`) or auto-discovered when a local service-account token
+sees exactly one vault (#17140). Resolved values live in a type whose `Debug` is
 redacted; chain errors count failed sources without ever carrying a
 value.
 

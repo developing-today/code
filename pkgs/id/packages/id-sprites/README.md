@@ -79,12 +79,19 @@ Use Fleet with Node 24, Python 3.11+, and ID's pinned Roc, Zig, Binaryen and was
 node --test web/*.test.mjs tools/kenney/test-import-zip.mjs
 python3 -m unittest discover -s tools/kenney
 bash ensure-gallery.sh
-roc test Sprites.roc
-roc test tests/package.roc
+nix develop ../.. --command roc test package.roc
+nix develop ../.. --command roc test tests/package.roc
 ```
 
-See both app READMEs for the native and browser host checks. [`Sprites.roc`](Sprites.roc) carries 15 inline `expect` assertions and the [external consumer](tests/Consumer.roc) (wired via [`tests/package.roc`](tests/package.roc)) carries 24 `expect` assertions.
+See both app READMEs for the native and browser host checks. [`package.roc`](package.roc) exports `[Sprites, Gallery]` with 15 inline `expect` assertions in [`Sprites.roc`](Sprites.roc), and the [external consumer](tests/Consumer.roc) (wired via [`tests/package.roc`](tests/package.roc)) carries 24 `expect` assertions (`39` total).
 
 Use `localFiles(input.files)` to create a file reader for a browser FileList. It resolves a selected filename or the SHA-256 of a selected file. `packReader(manifest, read).read` resolves a pack member by canonical name or source digest and verifies bytes before delivery. The reader is meant for sprite-sized inputs. Larger, non-raster members remain available through the CLI manifest.
 
 `layoutAtlas(art)` returns a named region map with frame timing and tile masks. `paintAtlas(art, "grove")` returns both that layout and the rendered sheet in a graphical browser. The corresponding buttons under **Export → Texture atlas for a game** download PNG and JSON independently.
+
+## Scheduled CI coverage
+
+Scheduled validation for `pkgs/id` is tracked in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md):
+
+- [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) — `id`, daily at `08:41 UTC` (`41 8 * * *`), plus `workflow_dispatch` (`5`–`60` minute per-job timeouts).
+- [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) — `id roc game`, daily at `07:17 UTC` (`17 7 * * *`), plus `workflow_dispatch` (`5`–`180` minute per-job timeouts).

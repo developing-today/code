@@ -64,11 +64,11 @@ python3 -I pkgs/id/scripts/roc_app_census.py --check --app rhythm-lanes
 
 - **World (`program/main.roc`)**: binds
   [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
-  (`Game.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  (`Game.program` at `game/Game.roc:54-64`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
   specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
 - **Web (`web/main.roc`)**: binds
   [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
-  (`Game.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  (`Game.program` at `game/Game.roc:54-64`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
   [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
 - **Stdio (`stdio/main.roc`)**: binds
   [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
@@ -79,9 +79,8 @@ python3 -I pkgs/id/scripts/roc_app_census.py --check --app rhythm-lanes
 - **Wants & capability parity**: `game/Game.roc:534-535` returns `"{}"` when
   `over(model)` and `"{\"v\":1,\"subscribe\":[\"time.tick:${tempo_ms(model).to_str()}\"],\"requests\":[]}"`
   while playing (dynamic `time.tick` subscription per
-  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md),
-  [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol),
-  and [`../../examples/roc-web-wasm/ABI.md#capability-protocol`](../../examples/roc-web-wasm/ABI.md#capability-protocol)),
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
+  and [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)),
   matching `app.toml:22-23` (`purity = "impure"`, `permissions = ["time.tick"]`;
   `Game.program` at `game/Game.roc:54-64`, 113 inline `expect` checks).
 

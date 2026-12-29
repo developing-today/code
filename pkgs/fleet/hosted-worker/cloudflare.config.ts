@@ -23,9 +23,7 @@ export default defineConfig({
       // at upload time (the fleet pattern).
       VERSION: bindings.text(process.env.GITHUB_SHA ?? "unknown"),
       RP_AUDIENCE: bindings.text("fleet-hosted"),
-      DECISION_EVENTS_WEBHOOK_URL: bindings.text(
-        "https://decision-events.developing-today.workers.dev/events",
-      ),
+      DECISION_EVENTS_WEBHOOK_URL: bindings.text("https://decision-events.developing-today.workers.dev/events"),
       BRIDGE: bindings.worker({ worker: "message-bridge" }),
       DECISION_EVENTS: bindings.worker({ worker: "decision-events" }),
       QUEUE_D1: bindings.d1({

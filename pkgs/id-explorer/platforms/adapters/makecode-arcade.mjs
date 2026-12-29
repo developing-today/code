@@ -34,10 +34,10 @@ export const ARCADE_MAX_VARS = 256;
 export const ARCADE_DEFAULT_FUEL_PER_FRAME = 50_000;
 export const ARCADE_CORE_MAX_MEMORY_BYTES = 4 * 1024 * 1024; // 4 MiB (64 WASM pages)
 export const ARCADE_MAX_CORE_WASM_BYTES = 4 * 1024 * 1024;
-export const ARCADE_CORE_WASM_URL = new URL(
-  "../fixtures/makecode-arcade/core/makecode_arcade_core.wasm",
-  import.meta.url,
-);
+export const ARCADE_CORE_WASM_URL =
+  typeof import.meta.url === "string"
+    ? new URL("../fixtures/makecode-arcade/core/makecode_arcade_core.wasm", import.meta.url)
+    : null;
 
 const WASM_PAGE_BYTES = 65536;
 const AUDIO_EVENT_BYTES = 24;
@@ -494,13 +494,18 @@ function sliceWasmBytes(core, ptr, len) {
   return new NativeUint8Array(buf, ptr, len);
 }
 
-function instantiateMakeCodeCore(coreBytes, maxMemoryBytes) {
-  const check = validateMakeCodeArcadeCoreWasm(coreBytes, { maxMemoryBytes });
-  if (!check.ok) return check;
+function instantiateMakeCodeCore(coreSource, maxMemoryBytes) {
+  const isPrecomp = coreSource instanceof WebAssembly.Module;
+  let coreDigest = null;
+  if (!isPrecomp) {
+    const check = validateMakeCodeArcadeCoreWasm(coreSource, { maxMemoryBytes });
+    if (!check.ok) return check;
+    coreDigest = check.digest;
+  }
 
   let mod;
   try {
-    mod = new WebAssembly.Module(coreBytes);
+    mod = isPrecomp ? coreSource : new WebAssembly.Module(coreSource);
   } catch (err) {
     return {
       ok: false,
@@ -626,7 +631,7 @@ function instantiateMakeCodeCore(coreBytes, maxMemoryBytes) {
     return { ok: false, code: "abi_bounds_error", reason: `invalid state buffer bounds (${statePtr}+${stateLen})` };
   }
 
-  return { ok: true, instance, exports: ex, memory: ex.memory, coreDigest: check.digest };
+  return { ok: true, instance, exports: ex, memory: ex.memory, coreDigest };
 }
 
 // ---------------- Offline Bundle Security Validator ----------------
@@ -1008,12 +1013,12 @@ function encodeBinaryState(dst, st) {
 
 // ---------------- Adapter Factory ----------------
 
-const ALLOWED_ADAPTER_OPTION_KEYS = new Set(["systemDescriptor", "coreWasmBytes"]);
+const ALLOWED_ADAPTER_OPTION_KEYS = new Set(["systemDescriptor", "coreWasmBytes", "coreWasmModule"]);
 
 export function createMakeCodeArcadeAdapter(arg = MAKECODE_ARCADE_SYSTEM_DESCRIPTOR) {
   if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
     throw new Error(
-      "Invalid createMakeCodeArcadeAdapter argument: expected descriptor object or { systemDescriptor, coreWasmBytes }",
+      "Invalid createMakeCodeArcadeAdapter argument: expected descriptor object or { systemDescriptor, coreWasmBytes, coreWasmModule }",
     );
   }
   let rawDescriptor = MAKECODE_ARCADE_SYSTEM_DESCRIPTOR;
@@ -1029,9 +1034,10 @@ export function createMakeCodeArcadeAdapter(arg = MAKECODE_ARCADE_SYSTEM_DESCRIP
       }
     }
     if (arg.systemDescriptor !== undefined) rawDescriptor = arg.systemDescriptor;
-    if (arg.coreWasmBytes !== undefined) {
+    const rawCore = arg.coreWasmModule !== undefined ? arg.coreWasmModule : arg.coreWasmBytes;
+    if (rawCore !== undefined) {
       hasProvidedCoreBytes = true;
-      defaultCoreWasmBytes = arg.coreWasmBytes;
+      defaultCoreWasmBytes = rawCore;
     }
   }
 
@@ -1055,11 +1061,18 @@ export function createMakeCodeArcadeAdapter(arg = MAKECODE_ARCADE_SYSTEM_DESCRIP
   let activeErrorCode = null;
 
   if (hasProvidedCoreBytes && defaultCoreWasmBytes !== null) {
-    const b = toBytes(defaultCoreWasmBytes);
-    if (!b) throw new Error("coreWasmBytes must be a Uint8Array or ArrayBuffer");
-    const check = validateMakeCodeArcadeCoreWasm(b, { maxMemoryBytes: ARCADE_CORE_MAX_MEMORY_BYTES });
-    if (!check.ok) throw new Error(`Invalid MakeCode Arcade coreWasmBytes: ${check.reason}`);
-    pinnedCoreBytes = new NativeUint8Array(b);
+    if (defaultCoreWasmBytes instanceof WebAssembly.Module) {
+      if (WebAssembly.Module.imports(defaultCoreWasmBytes).length !== 0) {
+        throw new Error("Invalid MakeCode Arcade coreWasmModule: module must have 0 imports");
+      }
+      pinnedCoreBytes = defaultCoreWasmBytes;
+    } else {
+      const b = toBytes(defaultCoreWasmBytes);
+      if (!b) throw new Error("coreWasmBytes must be a Uint8Array, ArrayBuffer, or WebAssembly.Module");
+      const check = validateMakeCodeArcadeCoreWasm(b, { maxMemoryBytes: ARCADE_CORE_MAX_MEMORY_BYTES });
+      if (!check.ok) throw new Error(`Invalid MakeCode Arcade coreWasmBytes: ${check.reason}`);
+      pinnedCoreBytes = new NativeUint8Array(b);
+    }
   }
 
   function syncFramebufferFromCore() {
@@ -1080,15 +1093,16 @@ export function createMakeCodeArcadeAdapter(arg = MAKECODE_ARCADE_SYSTEM_DESCRIP
       return {
         ok: false,
         code: "missing_core_wasm",
-        reason: "MakeCode Arcade WASM core bytes (coreWasmBytes) must be supplied to createMakeCodeArcadeAdapter or load()",
+        reason: "MakeCode Arcade WASM core bytes (coreWasmBytes or coreWasmModule) must be supplied to createMakeCodeArcadeAdapter or load()",
       };
     }
-    const coreBytes = toBytes(coreSource);
-    if (!coreBytes) {
+    const isPrecomp = coreSource instanceof WebAssembly.Module;
+    const coreInput = isPrecomp ? coreSource : toBytes(coreSource);
+    if (!coreInput) {
       lastErrorCode = "invalid_input";
-      return { ok: false, code: "invalid_input", reason: "coreWasmBytes must be Uint8Array or ArrayBuffer" };
+      return { ok: false, code: "invalid_input", reason: "coreWasmBytes must be Uint8Array, ArrayBuffer, or WebAssembly.Module" };
     }
-    const nextCore = instantiateMakeCodeCore(coreBytes, ARCADE_CORE_MAX_MEMORY_BYTES);
+    const nextCore = instantiateMakeCodeCore(coreInput, ARCADE_CORE_MAX_MEMORY_BYTES);
     if (!nextCore.ok) {
       lastErrorCode = nextCore.code;
       return nextCore;
@@ -1116,7 +1130,7 @@ export function createMakeCodeArcadeAdapter(arg = MAKECODE_ARCADE_SYSTEM_DESCRIP
     }
 
     core = nextCore;
-    pinnedCoreBytes = new NativeUint8Array(coreBytes);
+    pinnedCoreBytes = isPrecomp ? coreInput : new NativeUint8Array(coreInput);
     pinnedBytes = clonedBytes;
     loadedTitle = parsed.title;
     loadedSha256 = parsed.digest;
@@ -1139,7 +1153,9 @@ export function createMakeCodeArcadeAdapter(arg = MAKECODE_ARCADE_SYSTEM_DESCRIP
       const bytes = toBytes(rawBytes);
       if (!bytes) return { ok: false, code: "invalid_input", reason: "bundle must be Uint8Array or ArrayBuffer" };
       const cloned = new NativeUint8Array(bytes);
-      const res = initFromBytes(cloned, meta.coreWasmBytes);
+      const coreOverride =
+        meta.coreWasmModule !== undefined ? meta.coreWasmModule : meta.coreWasmBytes;
+      const res = initFromBytes(cloned, coreOverride);
       if (!res.ok) return res;
       loadedCartId =
         typeof meta.cartId === "string" && meta.cartId.trim()
@@ -1603,12 +1619,21 @@ export function createAdapter(options, extraOpts) {
     "MakeCode Arcade",
     MAKECODE_ARCADE_SYSTEM_DESCRIPTOR,
   );
+  const coreWasmModule =
+    extraOpts && typeof extraOpts === "object" && extraOpts.coreWasmModule !== undefined
+      ? extraOpts.coreWasmModule
+      : options && typeof options === "object" && options.coreWasmModule !== undefined
+        ? options.coreWasmModule
+        : undefined;
   const coreWasmBytes =
     extraOpts && typeof extraOpts === "object" && extraOpts.coreWasmBytes !== undefined
       ? extraOpts.coreWasmBytes
       : options && typeof options === "object" && options.coreWasmBytes !== undefined
         ? options.coreWasmBytes
         : undefined;
+  if (coreWasmModule !== undefined) {
+    return createMakeCodeArcadeAdapter({ systemDescriptor: descriptor, coreWasmModule });
+  }
   if (coreWasmBytes !== undefined) {
     return createMakeCodeArcadeAdapter({ systemDescriptor: descriptor, coreWasmBytes });
   }

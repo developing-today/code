@@ -83,7 +83,13 @@ class T(unittest.TestCase):
     def test_only_explicit_flags_can_make_a_member_ready(self):
         w = WorkingSet(
             [
-                Member("unknown", None, authorized="false", present_locally=True, verified=True),
+                Member(
+                    "unknown",
+                    None,
+                    authorized="false",
+                    present_locally=True,
+                    verified=True,
+                ),
                 Member("missing", 1, present_locally="false", verified=True),
                 Member("unverified", 1, present_locally=True, verified=1),
                 Member("ready", 1, present_locally=True, verified=True),
