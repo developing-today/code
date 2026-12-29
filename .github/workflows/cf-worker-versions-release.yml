@@ -275,7 +275,7 @@ jobs:
               dir="pkgs/fleet/conductor-hosted"; build=""
               health_url="https://fleet-conductor-hosted.developing-today.workers.dev/health"
               health_marker='"service":"fleet-conductor-hosted"'
-              version_url="https://fleet-conductor-hosted.developing-today.workers.dev/version" ;;
+              version_url="https://fleet-conductor-hosted.developing-today.workers.dev/version"; driver="cf" ;;
             drive-door)
               dir="pkgs/fleet/drive-door"; build="bun test && bun run typecheck"
               health_url="https://drive-door.developing-today.workers.dev/health"
