@@ -35,8 +35,14 @@ export default defineConfig({
     exports: {
       // Migrations: v1 created LiveRoom (+ the retired
       // CrawlerContainer), v2 added CrawlerContainerV2 — all
-      // sqlite, retained as-is.
+      // sqlite, retained as-is. CrawlerContainer has no binding
+      // and no callers, but it stays declared: a candidate whose
+      // Durable Object configuration drops a class cannot be
+      // staged next to the serving version (API 100405, seen on
+      // the first cf release attempt) — retiring the class is a
+      // migration of its own, not part of this conversion.
       LiveRoom: exports.durableObject({ storage: "sqlite" }),
+      CrawlerContainer: exports.durableObject({ storage: "sqlite" }),
       CrawlerContainerV2: exports.durableObject({
         storage: "sqlite",
         container: crawlerContainer,
