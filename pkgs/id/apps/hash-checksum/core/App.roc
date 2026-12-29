@@ -1717,7 +1717,7 @@ expect {
     and legacy_json.command == "hash abc"
 }
 
-expect Str.contains(view(init(0)), "Buttons: [play] [hash abc] [help]")
+expect semantic_document_ok(view(init(0))) and !Str.contains(view(init(0)), "Buttons:")
     and List.contains(lines(update(init(0), 1, "play")), "Buttons: [1] [2] [3] [hint] [quit]")
     and List.contains(lines(update(init(0), 1, "play")), g_goal(update(init(0), 1, "play")))
 
