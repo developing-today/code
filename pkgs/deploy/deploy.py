@@ -2091,13 +2091,17 @@ def _generation_unit_files(name, defn, generation, base, state):
     return sorted(render_sandbox_units(name, defn, base))
 
 
-def _flip_back_sandbox(name, defn, *, previous, base, state, units_dir):
+def _flip_back_sandbox(
+    name, defn, *, previous, base, state, units_dir, failed_unit_files=None
+):
     """Restore the previous generation after a failed sandbox
     activation; with no previous generation, disable the target's
     units and unlink them. Never raises (same contract as _flip_back)."""
     if previous is None:
         manifest = read_sandbox_manifest(state)
-        unit_files = manifest.get(name, {}).get("units", [unit_name(name)])
+        unit_files = failed_unit_files or manifest.get(name, {}).get(
+            "units", [unit_name(name)]
+        )
         run_cmd(
             systemctl_argv("system", "disable", "--now", enable_unit_for(unit_files))
         )
@@ -2151,7 +2155,9 @@ def execute_deploy_sandbox(
         )
         return 1, [f"deploy {name}: REFUSED: {refusal}"]
     lines = []
+    unit_files = [unit_name(name)]
     try:
+        unit_files = sorted(render_sandbox_units(name, defn, base))
         link = install_generation(name, artifact, generation, base)
         lines.append(f"installed generation {generation} into the profile {link}")
         unit_files = write_sandbox_units(name, defn, generation, base)
@@ -2167,7 +2173,13 @@ def execute_deploy_sandbox(
         )
     except (ActivationError, OSError, ValueError) as exc:
         outcome = _flip_back_sandbox(
-            name, defn, previous=current, base=base, state=state, units_dir=units_dir
+            name,
+            defn,
+            previous=current,
+            base=base,
+            state=state,
+            units_dir=units_dir,
+            failed_unit_files=unit_files,
         )
         clear_pending_sandbox_target(name, state)
         record_generation(
