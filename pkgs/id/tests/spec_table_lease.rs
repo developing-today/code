@@ -3,6 +3,8 @@
 //! Covers `LeasePolicy`, `LeaseTable` grant/renew/cancel/reap/check_fence,
 //! `WireLease::anchor` / `HeldLease` liveness math, and `LeaseError` variants.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use id_core::lease::{CancelOutcome, LeaseDomain, LeaseError, LeaseId, LeasePolicy, LeaseTable};
 
 const SCOPE_A: [u8; 32] = [7u8; 32];

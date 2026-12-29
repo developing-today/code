@@ -33,16 +33,7 @@ describe("mark color preference", () => {
   });
 
   it("resolves each option to its own asset path (oracle: resolution)", () => {
-    expect(MARK_COLORS).toEqual([
-      "green",
-      "cyan",
-      "orange",
-      "purple",
-      "red",
-      "yellow",
-      "pink",
-      "white",
-    ]);
+    expect(MARK_COLORS).toEqual(["green", "cyan", "orange", "purple", "red", "yellow", "pink", "white"]);
     const urls = new Set<string>();
     for (const color of MARK_COLORS) {
       expect(isValidMarkColor(color)).toBe(true);
@@ -78,9 +69,7 @@ describe("mark color preference", () => {
       <img data-mark-img src="/assets/mark-green.png" alt="">
       <img src="/assets/other.png" alt="">`;
     setMarkColor("purple");
-    const srcs = Array.from(document.querySelectorAll("img")).map((img) =>
-      img.getAttribute("src"),
-    );
+    const srcs = Array.from(document.querySelectorAll("img")).map((img) => img.getAttribute("src"));
     expect(srcs).toEqual(["/assets/mark-purple.png", "/assets/mark-purple.png", "/assets/other.png"]);
   });
 
@@ -90,9 +79,7 @@ describe("mark color preference", () => {
     ).join("");
     setMarkColor("pink" as MarkColor);
     for (const button of document.querySelectorAll("button.mark-btn")) {
-      expect(button.getAttribute("aria-pressed")).toBe(
-        String(button.getAttribute("data-mark-color") === "pink"),
-      );
+      expect(button.getAttribute("aria-pressed")).toBe(String(button.getAttribute("data-mark-color") === "pink"));
     }
   });
 });

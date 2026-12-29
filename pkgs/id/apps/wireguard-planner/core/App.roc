@@ -1,3 +1,4 @@
+# WireGuard Peer Planner core module: App.program matches pkgs/id/examples/roc-web-wasm/platform.roc + ABI.md (web_abi_version == 1), and App.stdio_program matches pkgs/id/examples/roc-stdio/platform.roc.
 import kit.Campaign
 import kit.Commands
 import kit.Panel

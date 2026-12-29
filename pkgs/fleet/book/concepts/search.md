@@ -160,6 +160,7 @@ Its guarantees:
 
 Exit codes for the service: 2 usage/config, 1 runtime failure; a running
 service never exits 0.
+
 ## Scheduled retention and indexing
 
 The hosted `atlas-search` Worker declares a six-hourly retention cron trigger

@@ -67,4 +67,4 @@ Nightly CI checks [`HiddenView.roc`](HiddenView.roc) (`commit_checked_all :` wit
 #26103) in [`scripts-test.yml`](../../../../.github/workflows/scripts-test.yml)
 (scheduled daily at `17 7 * * *` UTC plus `workflow_dispatch`, tracked in
 [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)).
-Local package tests run via `roc test` against [`tests/package.roc`](tests/package.roc).
+Local package tests run via `roc test` against [`tests/package.roc`](tests/package.roc) (exposing `Consumer`).

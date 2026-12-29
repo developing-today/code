@@ -151,3 +151,7 @@ Age-encrypted escrow files (`<set>--<owner>--<stem>.pk8.age`; raw private keys n
 | -------------------------------- | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `FLEET_CERT_ESCROW_DRIVE_FOLDER` | unset (resolve or create `pki-escrow`) | Pin the exact Google Drive destination folder ID for age-escrow uploads, skipping name resolution and folder creation.                                  |
 | `FLEET_CERT_ESCROW_DRIVE_ROOT`   | `1oeFOcWAizNBsEo6ZDfrJKYwb7DRi57R0`    | Override the parent Google Drive root folder ID under which `pki-escrow` is resolved. Empty or whitespace-only values fall back to the default root ID. |
+
+## Related documentation
+
+- [Fleet schedule registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of recurring fleet automation, scheduled GitHub Actions workflows, and host timer cadences across the estate.

@@ -28,11 +28,13 @@ Roc and checked against the FIPS 180-2 vectors.
 
 ## Build & Verification
 
-- Pure tests (`39` inline `expect` assertions in `core/App.roc`): `roc test core/main.roc`
+From the repository root inside the pinned `pkgs/id` Nix development shell (`48` inline `expect` assertions in `core/App.roc`):
+
+- Pure tests: `nix develop ./pkgs/id --command roc test pkgs/id/apps/pastebin/core/main.roc`
 - Build targets:
-  - `bash program/build.sh` → `program/pastebin.wasm`
-  - `bash web/build.sh` → `web/pastebin-web.wasm`
-  - `bash stdio/build.sh` → `stdio/pastebin-stdio`
+  - `nix develop ./pkgs/id --command bash pkgs/id/apps/pastebin/program/build.sh` → `program/pastebin.wasm`
+  - `nix develop ./pkgs/id --command bash pkgs/id/apps/pastebin/web/build.sh` → `web/pastebin-web.wasm`
+  - `nix develop ./pkgs/id --command bash pkgs/id/apps/pastebin/stdio/build.sh` → `stdio/pastebin-stdio`
 
 ## Commands
 
@@ -61,27 +63,29 @@ A paste holds at most 400 lines and 32768 bytes; a board holds at most
 ## State and Records
 
 - **`records`**: emits JSON with `app_id` (`"pastebin"`), `pastes`, `pins`, `ttls`, `workspace_schema` (`"id.workspace/v1"`), `persistence_hint`, `workspace_export` (`schema`, `app_id`, `rev`, `pinned`, `preset_count`, `history_count`, `presets`, `history`), and `graph_proposal`.
-- **`snapshot` / `restore`**: `snapshot` writes JSON tagged `"schema": "id.workspace/v1"` containing `steps`, `selected`, `pastes`, `drafts`, `pins`, and `ttls`. `restore` hashes every paste again and keeps only those whose text still matches their name, within the same limits, so an edited snapshot cannot bring in a paste under a false id (falling back to `init(0)` on invalid JSON).
+- **`snapshot` / `restore`**: `snapshot` (`core/App.roc:823-831`) writes JSON tagged `"schema": "id.workspace/v1"` containing `steps`, `selected`, `pastes`, `drafts`, `pins`, `ttls`, and an optional additive `challenge` object (`phase`, `round`, `tries`, `lives`, `score`, `streak`, `level`, `hints`, `hint_used`) when a challenge is active or finished. `restore` hashes every paste again and keeps only those whose text still matches their name, within the same limits, so an edited snapshot cannot bring in a paste under a false id (falling back to `init(0)` on invalid JSON).
 
 ## Host ABI & Platform Contracts
 
 - **World (`program/main.roc`)**: binds
   [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
-  (`App.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
-  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+  (`App.program`, `core/App.roc:93-103`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md)
+  ([`#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)).
 - **Web (`web/main.roc`)**: binds
   [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
-  (`App.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
-  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+  (`App.program`, `core/App.roc:93-103`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md)
+  ([`#capability-protocol`](../../examples/roc-web-wasm/ABI.md#capability-protocol)).
 - **Stdio (`stdio/main.roc`)**: binds
   [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
-  (`App.stdio_program`) targeting the native `x64musl` 3-callback stdio platform
+  (`App.stdio_program`, `core/App.roc:105-114`) targeting the native `x64musl` 3-callback stdio platform
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
 - **Wants & Capabilities ([`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), [`roc-world` Capability Protocol](../../examples/roc-world/ABI.md#capability-protocol))**:
-  [`core/App.roc`](core/App.roc) (lines 820–821) implements `wants = |_model| "{}"`,
-  matching `purity = "pure"` and `permissions = []` in [`app.toml`](app.toml).
+  [`core/App.roc`](core/App.roc) (`core/App.roc:820-821`) implements `wants = |_model| "{}"`,
+  matching `purity = "pure"` and `permissions = []` in [`app.toml`](app.toml) (`app.toml:22-23`).
 
 ## Scheduled CI & Fleet Registry
 

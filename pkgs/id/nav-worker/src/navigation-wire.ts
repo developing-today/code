@@ -17,10 +17,7 @@
 // - Parsing mirrors serde with deny_unknown_fields: an unknown field,
 //   a wrong type, or an out-of-range integer refuses the whole value.
 
-import {
-  base64UrlToBytes,
-  bytesToBase64Url,
-} from "../../../hosted-primitives/src/encoding.ts";
+import { base64UrlToBytes, bytesToBase64Url } from "../../../hosted-primitives/src/encoding.ts";
 import {
   DEFAULT_BOUNDS,
   EDGE_KINDS,
@@ -52,15 +49,11 @@ export const DEFAULT_PAGE_SIZE = 20;
 export const NAV_SNAPSHOT_VERSION = 1;
 
 export function nodeKind(name: string): NodeKind | undefined {
-  return (NODE_KINDS as readonly string[]).includes(name)
-    ? (name as NodeKind)
-    : undefined;
+  return (NODE_KINDS as readonly string[]).includes(name) ? (name as NodeKind) : undefined;
 }
 
 export function edgeKind(name: string): EdgeKind | undefined {
-  return (EDGE_KINDS as readonly string[]).includes(name)
-    ? (name as EdgeKind)
-    : undefined;
+  return (EDGE_KINDS as readonly string[]).includes(name) ? (name as EdgeKind) : undefined;
 }
 
 export function direction(name: string): Direction | undefined {
@@ -182,22 +175,14 @@ export function parseWireGraph(value: unknown): WireGraph {
     if (!Array.isArray(value.edges)) throw new SnapshotError("graph.edges: expected an array");
     for (const raw of value.edges) {
       if (!isRecord(raw)) throw new SnapshotError("graph.edges[]: expected an object");
-      exactKeys(
-        raw,
-        ["kind", "from", "to", "created_at"],
-        ["part_anchor", "disputed"],
-        "graph.edges[]",
-      );
+      exactKeys(raw, ["kind", "from", "to", "created_at"], ["part_anchor", "disputed"], "graph.edges[]");
       edges.push({
         kind: asString(raw.kind, "graph.edges[].kind"),
         from: asString(raw.from, "graph.edges[].from"),
         to: asString(raw.to, "graph.edges[].to"),
         created_at: asU64(raw.created_at, "graph.edges[].created_at"),
         part_anchor: parsePartAnchor(raw.part_anchor, "graph.edges[].part_anchor"),
-        disputed:
-          raw.disputed === undefined
-            ? false
-            : asBool(raw.disputed, "graph.edges[].disputed"),
+        disputed: raw.disputed === undefined ? false : asBool(raw.disputed, "graph.edges[].disputed"),
       });
     }
   }
@@ -232,10 +217,7 @@ export function parseWireGraph(value: unknown): WireGraph {
  * pretty-printed snapshots parse too). Node ids in this system are
  * hashes and cannot contain the pattern. */
 export function parseSnapshotEnvelope(text: string): NavSnapshotEnvelope {
-  const captured = text.replace(
-    /"created_at":\s*([0-9]+)/g,
-    '"created_at":"$1"',
-  );
+  const captured = text.replace(/"created_at":\s*([0-9]+)/g, '"created_at":"$1"');
   let value: unknown;
   try {
     value = JSON.parse(captured);
@@ -317,12 +299,7 @@ export function canSee(wire: WireGraph, id: string): boolean {
 // Wire requests and responses
 
 /** The five operations of the record, by wire name. */
-export type WireOp =
-  | "neighbors"
-  | "backlinks"
-  | "threads-for-object"
-  | "history-for-object"
-  | "path";
+export type WireOp = "neighbors" | "backlinks" | "threads-for-object" | "history-for-object" | "path";
 
 /** One operation call. */
 export interface WireRequest {
@@ -336,13 +313,7 @@ export interface WireRequest {
   max_depth?: number | null;
 }
 
-const WIRE_OPS: readonly string[] = [
-  "neighbors",
-  "backlinks",
-  "threads-for-object",
-  "history-for-object",
-  "path",
-];
+const WIRE_OPS: readonly string[] = ["neighbors", "backlinks", "threads-for-object", "history-for-object", "path"];
 
 /** Validates an unknown value as a WireRequest with serde's strictness
  * (deny_unknown_fields, typed fields, usize ranges). Returns null when
@@ -351,16 +322,7 @@ const WIRE_OPS: readonly string[] = [
  * instead (see ./payload.ts). */
 export function parseWireRequest(value: unknown): WireRequest | null {
   if (!isRecord(value)) return null;
-  const allowed = [
-    "op",
-    "target",
-    "edge_kinds",
-    "direction",
-    "cursor",
-    "page_size",
-    "to",
-    "max_depth",
-  ];
+  const allowed = ["op", "target", "edge_kinds", "direction", "cursor", "page_size", "to", "max_depth"];
   for (const key of Object.keys(value)) if (!allowed.includes(key)) return null;
   if (typeof value.op !== "string" || !WIRE_OPS.includes(value.op)) return null;
   if (typeof value.target !== "string") return null;
@@ -382,19 +344,16 @@ export function parseWireRequest(value: unknown): WireRequest | null {
     return typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? v : undefined;
   };
   const kinds = stringList(value.edge_kinds);
-  if (kinds === null && value.edge_kinds !== null && value.edge_kinds !== undefined)
-    return null;
+  if (kinds === null && value.edge_kinds !== null && value.edge_kinds !== undefined) return null;
   if (value.edge_kinds !== undefined) request.edge_kinds = kinds ?? null;
   for (const field of ["direction", "cursor", "to"] as const) {
     const parsed = optString(value[field]);
-    if (parsed === undefined && value[field] !== undefined && value[field] !== null)
-      return null;
+    if (parsed === undefined && value[field] !== undefined && value[field] !== null) return null;
     if (value[field] !== undefined) request[field] = parsed ?? null;
   }
   for (const field of ["page_size", "max_depth"] as const) {
     const parsed = optUsize(value[field]);
-    if (parsed === undefined && value[field] !== undefined && value[field] !== null)
-      return null;
+    if (parsed === undefined && value[field] !== undefined && value[field] !== null) return null;
     if (value[field] !== undefined) request[field] = parsed ?? null;
   }
   return request;
@@ -420,11 +379,7 @@ export interface WireStep {
 }
 
 /** The stable refusal codes. */
-export type WireErrorCode =
-  | "not-found"
-  | "invalid-cursor"
-  | "cursor-expired"
-  | "bad-request";
+export type WireErrorCode = "not-found" | "invalid-cursor" | "cursor-expired" | "bad-request";
 
 /** One operation's answer. */
 export type WireResponse =
@@ -433,9 +388,7 @@ export type WireResponse =
   | { result: "error"; code: WireErrorCode; message: string };
 
 /** An item of a page: a step, or a bare node for threads-for-object. */
-export type WireItem =
-  | { type: "step"; step: WireStep }
-  | { type: "node"; node: WireNodeOut };
+export type WireItem = { type: "step"; step: WireStep } | { type: "node"; node: WireNodeOut };
 
 function errorResponse(code: WireErrorCode, message: string): WireResponse {
   return { result: "error", code, message };
@@ -471,10 +424,7 @@ function stepOut(step: Step): WireStep {
   };
 }
 
-function pageOf<T>(
-  page: Page<T>,
-  item: (value: T) => WireItem,
-): WireResponse {
+function pageOf<T>(page: Page<T>, item: (value: T) => WireItem): WireResponse {
   return {
     result: "page",
     items: page.items.map(item),
