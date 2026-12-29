@@ -40,11 +40,11 @@ expect {
 
 ## Testing
 
-Run with the repository-pinned Roc compiler on Fleet:
+Run both the package and consumer test suites from the repository root with the pinned Roc compiler:
 
 ```sh
-roc test pkgs/id/packages/id-qr/package.roc
-roc test pkgs/id/packages/id-qr/tests/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-qr/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-qr/tests/package.roc
 ```
 
 The [test manifest](tests/package.roc) aliases `qr: "../package.roc"` and runs

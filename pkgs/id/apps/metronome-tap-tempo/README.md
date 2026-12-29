@@ -67,11 +67,13 @@ From the repository root (remote CI is the supported verification path;
 `core/App.roc` contains 91 `expect` checks):
 
 ```sh
-nix develop ./pkgs/id --command roc test pkgs/id/apps/metronome-tap-tempo/core/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/metronome-tap-tempo/core/App.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/metronome-tap-tempo/core/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/metronome-tap-tempo/program/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/metronome-tap-tempo/web/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/metronome-tap-tempo/stdio/main.roc
-python3 pkgs/id/scripts/roc_app_census.py --check --app metronome-tap-tempo
+nix develop ./pkgs/id --command roc test pkgs/id/apps/metronome-tap-tempo/core/main.roc
+nix develop ./pkgs/id --command python3 -I pkgs/id/scripts/roc_app_census.py --check --app metronome-tap-tempo
 nix develop ./pkgs/id --command bash pkgs/id/apps/metronome-tap-tempo/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/metronome-tap-tempo/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/metronome-tap-tempo/stdio/build.sh
@@ -94,4 +96,4 @@ The build scripts emit `program/metronome-tap-tempo.wasm`,
 
 ## Scheduled CI coverage
 
-Scheduled validation for `pkgs/id` is tracked in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) and runs via [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`id`, daily at `08:41 UTC` via `41 8 * * *`, plus `workflow_dispatch`, with `5`–`60` minute per-job timeouts).
+Scheduled validation for `pkgs/id` is tracked in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md), runs via [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`id`, daily at `08:41 UTC` via `41 8 * * *`, plus `workflow_dispatch`, with `5`–`60` minute per-job timeouts), and follows [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md).
