@@ -127,7 +127,6 @@ proptest! {
             );
             prop_assert_eq!(enforcer.used, expected_next);
         }
-        prop_assert!(enforcer.used <= u64::MAX);
     }
 
     #[test]
