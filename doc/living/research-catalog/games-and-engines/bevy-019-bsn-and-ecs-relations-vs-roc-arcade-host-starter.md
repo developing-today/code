@@ -15,7 +15,7 @@ refs:
 
 ## Executive Assessment
 
-**Bevy `0.20`** (building directly on `0.19`'s foundational releases) crosses the practical threshold to serve as the **reference desktop and WebGPU shell** for ROC Arcade cartridge inspection, cabinet overlays, and tooling—*with two explicit caveats*: (1) Bevy still ships **no first-party `.bsn` runtime asset loader** in `0.19` or `0.20`, so declarative cabinet overlays must live as compiled Rust `bsn!` templates until file-based loading lands; and (2) Wasm/WebGPU builds cannot use Bevy `0.20`'s mesh shaders and must rely on **UASTC load-time transcoding** (`compressed_image_saver_universal`) rather than desktop-only BCn.
+**Bevy `0.20`** (building directly on `0.19`'s foundational releases) crosses the practical threshold to serve as the **reference desktop and WebGPU shell** for ROC Arcade cartridge inspection, cabinet overlays, and tooling—_with two explicit caveats_: (1) Bevy still ships **no first-party `.bsn` runtime asset loader** in `0.19` or `0.20`, so declarative cabinet overlays must live as compiled Rust `bsn!` templates until file-based loading lands; and (2) Wasm/WebGPU builds cannot use Bevy `0.20`'s mesh shaders and must rely on **UASTC load-time transcoding** (`compressed_image_saver_universal`) rather than desktop-only BCn.
 
 ---
 
@@ -60,10 +60,10 @@ Per the [Bevy 0.20 Release Notes](https://bevy.org/news/bevy-0-20/) and [0.19 to
 
 ### 3.1 Minimal Bevy 0.20 Shell Footprint (Compile Time & Wasm/WebGPU Size)
 
-| Target | Recommended Bevy `0.20` Feature Profile | Key Constraints |
-| --- | --- | --- |
-| Desktop Arcade Shell | `2d` collection + `bevy_ui` + `DiagnosticsOverlayPlugin` + `SettingsPlugin` + `MaterialExtension2d` | Disable 3D PBR, glTF, and mesh shaders to keep incremental builds fast |
-| WebGPU Browser Shell | Same minimal 2D profile + `web-task` + `compressed_image_saver_universal` (UASTC) | No mesh shaders on web; run `wasm-opt -Oz` and track gzipped size budget (`< 3.5 MB` gate) |
+| Target               | Recommended Bevy `0.20` Feature Profile                                                             | Key Constraints                                                                            |
+| -------------------- | --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| Desktop Arcade Shell | `2d` collection + `bevy_ui` + `DiagnosticsOverlayPlugin` + `SettingsPlugin` + `MaterialExtension2d` | Disable 3D PBR, glTF, and mesh shaders to keep incremental builds fast                     |
+| WebGPU Browser Shell | Same minimal 2D profile + `web-task` + `compressed_image_saver_universal` (UASTC)                   | No mesh shaders on web; run `wasm-opt -Oz` and track gzipped size budget (`< 3.5 MB` gate) |
 
 **Decision threshold**: If a minimal Bevy `0.20` 2D+UI shell exceeds **4 MB gzipped Wasm** or **> 6 s incremental desktop rebuilds**, keep Bevy `0.20` strictly for the **desktop inspector / cabinet tool** and retain a thin direct-Canvas/WebGPU shell for instant-load browser play.
 

@@ -29,18 +29,18 @@
 
 ## Design Trade-Offs & Failure Modes
 
-| Dimension | MoQT (`draft-18` / Cloudflare Relays) | Cloudflare HLS (LL-HLS) | WebRTC (SFU) |
-| --- | --- | --- | --- |
-| **Glass-to-Glass Latency** | Sub-second (~200–800 ms target) | ~2–8 seconds (segment/part overhead) | Sub-second (~100–400 ms) |
-| **Fan-Out Scaling** | CDN-style relay tree (50 to 50,000+ viewers) | Massive HTTP CDN caching | Expensive stateful SFU per room |
-| **Browser Support** | Via **WebTransport** (Chrome/Edge/Firefox; Safari maturing) | Universal (`<video>` / `hls.js`) | Universal (built-in) |
-| **Spec & Wire Stability** | Pre-RFC (`draft-18`; breaking wire changes between drafts) | Mature RFC 8216 | Mature W3C/IETF RFCs |
-| **Pricing (Dec 2026)** | Free during Cloudflare beta | Standard Stream/R2 egress | SFU bandwidth / Calls pricing |
+| Dimension                  | MoQT (`draft-18` / Cloudflare Relays)                       | Cloudflare HLS (LL-HLS)              | WebRTC (SFU)                    |
+| -------------------------- | ----------------------------------------------------------- | ------------------------------------ | ------------------------------- |
+| **Glass-to-Glass Latency** | Sub-second (~200–800 ms target)                             | ~2–8 seconds (segment/part overhead) | Sub-second (~100–400 ms)        |
+| **Fan-Out Scaling**        | CDN-style relay tree (50 to 50,000+ viewers)                | Massive HTTP CDN caching             | Expensive stateful SFU per room |
+| **Browser Support**        | Via **WebTransport** (Chrome/Edge/Firefox; Safari maturing) | Universal (`<video>` / `hls.js`)     | Universal (built-in)            |
+| **Spec & Wire Stability**  | Pre-RFC (`draft-18`; breaking wire changes between drafts)  | Mature RFC 8216                      | Mature W3C/IETF RFCs            |
+| **Pricing (Dec 2026)**     | Free during Cloudflare beta                                 | Standard Stream/R2 egress            | SFU bandwidth / Calls pricing   |
 
 - **Failure Modes & Operational Risks**:
-  1. *Pre-RFC Wire Churn*: Because MoQT is still iterating (`draft-14 -> 16 -> 18`), clients and relays must be upgraded in lockstep; never ship un-updatable embedded clients against a draft endpoint without a versioned fallback.
-  2. *URL Token Exposure*: Passing relay tokens in the URL path risks leaking credentials into browser history, proxy logs, or crash reports until C4M / Privacy Pass in-band auth lands — use short-TTL API-minted tokens.
-  3. *WebTransport / UDP Blocking*: Corporate firewalls blocking UDP/443 force WebTransport fallback or connection failure; keep an HLS fallback path for locked-down networks.
+  1. _Pre-RFC Wire Churn_: Because MoQT is still iterating (`draft-14 -> 16 -> 18`), clients and relays must be upgraded in lockstep; never ship un-updatable embedded clients against a draft endpoint without a versioned fallback.
+  2. _URL Token Exposure_: Passing relay tokens in the URL path risks leaking credentials into browser history, proxy logs, or crash reports until C4M / Privacy Pass in-band auth lands — use short-TTL API-minted tokens.
+  3. _WebTransport / UDP Blocking_: Corporate firewalls blocking UDP/443 force WebTransport fallback or connection failure; keep an HLS fallback path for locked-down networks.
 
 ## Cross-Platform / Wasm / Android & Relevance to `developing-today/code`
 

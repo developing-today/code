@@ -66,14 +66,15 @@ Per [Firefly Zero Debugging](https://docs.fireflyzero.com/dev/debugging/) and [F
 
 ### 3.1 `wasmi` vs. `wasmtime` Fuel Metering for 60 FPS ROC Arcade Cartridges
 
-| Dimension | `wasmi` (Interpreter + Fuel) | `wasmtime` (Cranelift JIT + Fuel) | `wasmtime` (JIT + Epoch Interruption) |
-| --- | --- | --- | --- |
-| Determinism across CPUs | Exact instruction count | Exact instruction count | Wall-clock (non-deterministic) |
-| Startup / cartridge swap latency | Near-instant (no JIT compile) | Tens of ms per module | Tens of ms per module |
-| Tight-loop throughput | 5x–20x slower than JIT | Near-native (~5%+ fuel overhead) | Near-native (~0–1% overhead) |
-| Embedded / Web host portability | Runs in `no_std` and Wasm-in-Wasm | Native x86_64/ARM64 only | Native x86_64/ARM64 only |
+| Dimension                        | `wasmi` (Interpreter + Fuel)      | `wasmtime` (Cranelift JIT + Fuel) | `wasmtime` (JIT + Epoch Interruption) |
+| -------------------------------- | --------------------------------- | --------------------------------- | ------------------------------------- |
+| Determinism across CPUs          | Exact instruction count           | Exact instruction count           | Wall-clock (non-deterministic)        |
+| Startup / cartridge swap latency | Near-instant (no JIT compile)     | Tens of ms per module             | Tens of ms per module                 |
+| Tight-loop throughput            | 5x–20x slower than JIT            | Near-native (~5%+ fuel overhead)  | Near-native (~0–1% overhead)          |
+| Embedded / Web host portability  | Runs in `no_std` and Wasm-in-Wasm | Native x86_64/ARM64 only          | Native x86_64/ARM64 only              |
 
 **Recommendation (Speculation / Architecture)**: Adopt a **two-tier host execution policy** behind a single ROC Arcade runtime trait:
+
 1. Default desktop/CI verification & deterministic replay runner to **`wasmi` with strict per-callback fuel limits** (matching Firefly Zero's guarantee that a cartridge passes deterministic fuel and replay checks identically on Linux, macOS, Windows, and Wasm-in-browser).
 2. Allow an optional **`wasmtime` JIT + fuel** backend on desktop hosts for heavier 3D/software-rasterizer cartridges that exceed `wasmi`'s 16.6 ms frame budget, keeping identical fuel accounting semantics when testing determinism.
 

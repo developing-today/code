@@ -1,5 +1,12 @@
 //! Integration tests pinning `FeedLedger::append` sequence allocation,
 //! idempotent repeat keys, multi-authority separation, and `SequenceExhausted`.
+//!
+//! # ABI Boundary Note
+//!
+//! Host-side Rust integration tests exercising `FeedLedger` and `LedgerError`
+//! strictly above the Roc host ABI defined in `pkgs/id/examples/roc-world/ABI.md`
+//! and `pkgs/id/examples/roc-world/platform.roc`. No C/Wasm FFI symbols or Roc
+//! platform bindings are declared or crossed here.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
