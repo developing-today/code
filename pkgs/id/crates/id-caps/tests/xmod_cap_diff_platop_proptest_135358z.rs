@@ -321,3 +321,29 @@ fn uncomputable_diff_and_ladder_transitivity_hold() {
         CLASS_DEVICE_MICROPHONE_CAPTURE
     ));
 }
+
+
+// ---- fix-forward r11 content-compare union (published/id-caps-cap-diff-platop-proptest-20261225-135358z-v2) ----
+// Assertions unique to this generation, composed onto the generation
+// already on main; main's items above are untouched. Provenance:
+// run-2026-12-22-aggregate/compare_cc_r11.json + analyze_cc_r11.json.
+
+
+#[test]
+fn uncomputable_diff_and_ladder_transitivity_hold_cc11() {
+    let diff = uncomputable_diff();
+    assert!(diff.triggers());
+    assert!(!diff.is_silent());
+    assert!(diff.has_unknown());
+    assert_eq!(diff.len(), 1);
+
+    // 4-tier layout ladder transitivity & asymmetry.
+    assert!(subsumes(CLASS_LAYOUT_PAGES, CLASS_LAYOUT_PAGE));
+    assert!(subsumes(CLASS_LAYOUT_BACKGROUND, CLASS_LAYOUT_PAGES));
+    assert!(subsumes(CLASS_LAYOUT_BACKGROUND, CLASS_LAYOUT_PAGE));
+    assert!(!subsumes(CLASS_LAYOUT_PAGE, CLASS_LAYOUT_BACKGROUND));
+    assert!(subsumes(CLASS_FS_READ_ARBITRARY, CLASS_FS_SANDBOX));
+    assert!(!subsumes(CLASS_FS_SANDBOX, CLASS_FS_READ_ARBITRARY));
+    assert!(subsumes(CLASS_DEVICE_MICROPHONE_CAPTURE, CLASS_DEVICE_MICROPHONE));
+    assert!(!subsumes(CLASS_DEVICE_MICROPHONE, CLASS_DEVICE_MICROPHONE_CAPTURE));
+}
