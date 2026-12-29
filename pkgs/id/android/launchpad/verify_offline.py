@@ -1,4 +1,4 @@
-"""Check the release APK against the Worker build before signing."""
+"""Check that the release APK has the Worker catalog and no bundled WASM copies."""
 
 import hashlib
 import json
@@ -87,21 +87,18 @@ def verify(apk_path, player):
             seen_ids.add(app_id)
             path = "apps/" + app_id + "-web.wasm"
             data = _read_player_file(player, path)
-            apk_data = _read_apk_member(apk, "assets/try/player/" + path)
-            if not data.startswith(WASM_HEADER) or apk_data != data:
-                raise ValueError("Missing or different offline module " + path)
+            if not data.startswith(WASM_HEADER):
+                raise ValueError("Missing or invalid Worker offline module " + path)
             # build-starter.sh adds this field after compiling each browser module.
             expected = dict(app, wasmSha256=hashlib.sha256(data).hexdigest())
             if entry != expected:
                 raise ValueError("Catalog metadata or module digest mismatch for " + app_id)
-        expected_apk_modules = {f"assets/try/player/apps/{app_id}-web.wasm" for app_id in seen_ids}
         actual_apk_modules = {
             name for name in apk.namelist()
             if name.startswith("assets/try/player/apps/") and name.endswith("-web.wasm")
         }
-        extra_modules = sorted(actual_apk_modules - expected_apk_modules)
-        if extra_modules:
-            raise ValueError("Unexpected offline module(s) in APK: " + ", ".join(extra_modules))
+        if actual_apk_modules:
+            raise ValueError("APK must not bundle offline modules: " + ", ".join(sorted(actual_apk_modules)))
         return len(apps)
 
 

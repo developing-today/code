@@ -9,7 +9,7 @@ fn node_kind_all_names_and_is_object() {
     assert_eq!(NAV_CURSOR_VERSION, 2);
     assert_eq!(NodeKind::ALL.len(), 8);
     for kind in NodeKind::ALL {
-        assert!(!kind.name().is_empty());
+        assert_ne!(kind.name(), "");
         assert_eq!(kind.is_object(), kind != NodeKind::Actor);
     }
     assert_eq!(NodeKind::ChatThread.name(), "chat-thread");

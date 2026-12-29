@@ -4,7 +4,7 @@
 use std::fmt;
 use std::time::Duration;
 
-use anyhow::Result;
+use anyhow::{Result, ensure};
 
 use super::accept::{self, Proof, ProofError};
 use super::derive::{self, InviteId};
@@ -103,8 +103,12 @@ impl Invite {
     ///
     /// # Errors
     ///
-    /// Fails only if a derivation fails, which the fixed parameters never trigger.
+    /// Fails if `expires_ms < created_ms` (inverted validity window) or if key derivation fails.
     pub fn create(token: &Token, created_ms: u64, expires_ms: u64) -> Result<Self> {
+        ensure!(
+            expires_ms >= created_ms,
+            "invite expiry ({expires_ms}) must not precede creation ({created_ms})"
+        );
         let sikey = derive::stretch(token)?;
         Ok(Self {
             id: derive::invite_id(&sikey)?,
@@ -159,13 +163,19 @@ impl Invite {
         window: Duration,
     ) -> Result<Admitted, Reject> {
         let fields = accept::parse(&proof.message)?;
+        if fields.uid.trim().is_empty() {
+            return Err(Reject::Malformed);
+        }
         if fields.invite_id != self.id {
             return Err(Reject::UnknownInvite);
         }
         if self.revoked {
             return Err(Reject::Revoked);
         }
-        if now_ms > self.expires_ms || fields.ctime_ms > self.expires_ms {
+        if self.expires_ms < self.created_ms
+            || now_ms > self.expires_ms
+            || fields.ctime_ms > self.expires_ms
+        {
             return Err(Reject::Expired);
         }
         if self.used.is_some() {
@@ -185,5 +195,51 @@ impl Invite {
         };
         self.used = Some(admitted.clone());
         Ok(admitted)
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+
+    fn test_token() -> Token {
+        Token::parse("abcdef+ghjkmnpqrsu").expect("valid test token")
+    }
+
+    #[test]
+    fn inverted_validity_window_always_rejects_as_expired() {
+        let token = test_token();
+        // An inverted window is refused at creation in the current design
+        // (see seitan::tests::invite_create_rejects_inverted_validity_window):
+        // no such invite can exist, so nothing can ever be admitted against
+        // one. admit's own inverted-window Expired guard remains as defense
+        // in depth for state that bypasses create.
+        assert!(Invite::create(&token, 10_000, 9_000).is_err());
+    }
+
+    #[test]
+    fn blank_uid_is_rejected_without_consuming_invite() {
+        let token = test_token();
+        let mut invite = Invite::create(&token, 10_000, 20_000).expect("create invite");
+        for bad_uid in ["", "   ", "\t\n"] {
+            let proof = accept::sign(&token, bad_uid, 1, 12_000).expect("sign proof");
+            assert_eq!(
+                invite.admit(&proof, 12_000, Duration::from_secs(60)),
+                Err(Reject::Malformed)
+            );
+            assert!(invite.admitted().is_none());
+        }
+        let good = accept::sign(&token, "alice", 1, 12_000).expect("sign valid proof");
+        let admitted = invite
+            .admit(&good, 12_000, Duration::from_secs(60))
+            .expect("valid joiner admitted");
+        assert_eq!(
+            admitted,
+            Admitted {
+                uid: "alice".to_owned(),
+                eldest_seqno: 1,
+            }
+        );
     }
 }

@@ -29,7 +29,7 @@ fn rung_poorer_filter_pattern_and_glyph_validation() {
 }
 
 #[test]
-fn policy_admit_enforces_user_uploads_and_denied_filters() {
+fn policy_admit_enforces_user_uploads_and_denied_filters() -> Result<(), &'static str> {
     let mut policy = PresentationPolicy::default();
     policy.validate().unwrap();
     policy.assets.user_uploads = Permit::Deny;
@@ -49,9 +49,11 @@ fn policy_admit_enforces_user_uploads_and_denied_filters() {
             assert!(because.contains(&Denial::UserUploads));
             assert!(because.contains(&Denial::FilterDenied(f)));
         }
-        Admission::Rich => panic!("expected admission to step down"),
+        Admission::Rich => return Err("expected admission to step down"),
     }
 
     let parsed = PresentationPolicy::from_json("{}").unwrap();
     parsed.validate().unwrap();
+
+    Ok(())
 }

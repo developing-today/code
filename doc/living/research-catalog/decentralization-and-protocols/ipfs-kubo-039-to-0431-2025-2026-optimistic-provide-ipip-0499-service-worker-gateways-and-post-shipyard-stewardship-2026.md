@@ -16,20 +16,21 @@ Between **`v0.39.0`** (November 27, 2025) and **`v0.43.1`** (November 14, 2026),
 
 ## Release & Ecosystem Milestones (`2025`–`2026`)
 
-| Milestone / Release | Date | Architectural Impact |
-| :--- | :--- | :--- |
-| **Kubo `v0.39.0`** | `2025-11-27` | **Optimistic Provide** enabled by default; builds on 2025 DHT Provide Sweep, AutoTLS, and HTTP retrieval |
-| **Kubo `v0.40.0` – `v0.42.0`** | `2026-02-25` – `2026-06-08` | **IPIP-0499** (Mar 9, 2026) consistent, reproducible CIDs across implementations; modular IPLD/DASL on-ramp |
-| **Kubo `v0.43.0` / `v0.43.1`** | `2026-08-03` / `2026-11-14` | Latest stable Kubo line; aligns with post-sponsored-gateway shift (Aug 25, 2026) |
-| **Post-Shipyard Stewardship** | `2026-09-30` – `2026-10-14` | Interplanetary Shipyard wind-down; dedicated public-service stewards formalized for IPNI/Compass, ProbeLab, and BadBits |
+| Milestone / Release            | Date                        | Architectural Impact                                                                                                    |
+| :----------------------------- | :-------------------------- | :---------------------------------------------------------------------------------------------------------------------- |
+| **Kubo `v0.39.0`**             | `2025-11-27`                | **Optimistic Provide** enabled by default; builds on 2025 DHT Provide Sweep, AutoTLS, and HTTP retrieval                |
+| **Kubo `v0.40.0` – `v0.42.0`** | `2026-02-25` – `2026-06-08` | **IPIP-0499** (Mar 9, 2026) consistent, reproducible CIDs across implementations; modular IPLD/DASL on-ramp             |
+| **Kubo `v0.43.0` / `v0.43.1`** | `2026-08-03` / `2026-11-14` | Latest stable Kubo line; aligns with post-sponsored-gateway shift (Aug 25, 2026)                                        |
+| **Post-Shipyard Stewardship**  | `2026-09-30` – `2026-10-14` | Interplanetary Shipyard wind-down; dedicated public-service stewards formalized for IPNI/Compass, ProbeLab, and BadBits |
 
-*Sources: [IPFS Blog & News](https://blog.ipfs.tech/), [IPFS Forums News](https://discuss.ipfs.tech/c/news/17), [New Stewards Blog](https://blog.ipfs.tech/2026-10-new-stewards-public-network-services/).*
+_Sources: [IPFS Blog & News](https://blog.ipfs.tech/), [IPFS Forums News](https://discuss.ipfs.tech/c/news/17), [New Stewards Blog](https://blog.ipfs.tech/2026-10-new-stewards-public-network-services/)._
 
 ## How Optimistic Provide Works (and Its Oct 2026 Churn Stress Test)
 
 Classic Kademlia DHT publishing required completing a full routing walk to find the exact 20 closest peers before issuing 20 synchronous `ADD_PROVIDER` PUT RPCs — resulting in ~15–20 s median latency and >2-minute worst-case tails whenever unreachable peers forced backtracking ([ProbeLab Optimistic Provide](https://probelab.io/blog/optimistic-provide/)).
 
 **Optimistic Provide** replaces rigid waiting with three statistical heuristics:
+
 1. **Persisted Network Size Estimation**: Estimates total DHT size (persisted to disk across node restarts) to predict whether a peer encountered mid-walk is already among the global 20 closest, storing provider records immediately during the walk.
 2. **Predictive Walk Termination**: Halts the walk as soon as the discovered top-20 set is statistically likely to be the global closest set.
 3. **Early Return + Reprovide Sweep Safety Net**: Returns control to the caller once ~15 of 20 PUTs succeed while the remaining 5 finish asynchronously, and relies on Kubo's background **reprovide sweep** to perform exact placement later.
@@ -38,14 +39,14 @@ Classic Kademlia DHT publishing required completing a full routing walk to find 
 
 ## Trade-Offs: IPFS Kubo / Helia vs. `iroh-blobs` vs. Willow
 
-| Dimension | IPFS Kubo `0.43.1` + Helia / SW Gateway | `iroh-blobs` `1.0` | Willow `2025` / Meadowcap |
-| :--- | :--- | :--- | :--- |
-| **Hashing & Streaming Verification** | Multihash CIDs (SHA-256 default; IPIP-0499 deterministic chunking) + CARs | **BLAKE3 Bao** verified streaming (byte-range proofs) | Protocol-agnostic hash + 3D RBSR range sync |
-| **Discovery & Routing** | Public Amino DHT (~0.7s Optimistic Provide, churn-sensitive) + IPNI + Delegated HTTP | Direct EndpointID + relays + QNT NAT hole-punching | Peer-to-peer capability-scoped sync (no global DHT required) |
-| **Browser Story** | **Service Worker Gateways** (150–250 ms cache-hit TTFB) + Helia trustless CAR verification | Wasm client via relays / WebTransport (maturing) | Local-first Drop format & LCMUX |
-| **Governance / Maintenance Risk** | Transitioning post-Shipyard (Oct 2026) to distributed stewards | Active n0 Rust team (`1.0` stability) | Active Earthstar/Willow research & Rust ecosystem |
+| Dimension                            | IPFS Kubo `0.43.1` + Helia / SW Gateway                                                    | `iroh-blobs` `1.0`                                    | Willow `2025` / Meadowcap                                    |
+| :----------------------------------- | :----------------------------------------------------------------------------------------- | :---------------------------------------------------- | :----------------------------------------------------------- |
+| **Hashing & Streaming Verification** | Multihash CIDs (SHA-256 default; IPIP-0499 deterministic chunking) + CARs                  | **BLAKE3 Bao** verified streaming (byte-range proofs) | Protocol-agnostic hash + 3D RBSR range sync                  |
+| **Discovery & Routing**              | Public Amino DHT (~0.7s Optimistic Provide, churn-sensitive) + IPNI + Delegated HTTP       | Direct EndpointID + relays + QNT NAT hole-punching    | Peer-to-peer capability-scoped sync (no global DHT required) |
+| **Browser Story**                    | **Service Worker Gateways** (150–250 ms cache-hit TTFB) + Helia trustless CAR verification | Wasm client via relays / WebTransport (maturing)      | Local-first Drop format & LCMUX                              |
+| **Governance / Maintenance Risk**    | Transitioning post-Shipyard (Oct 2026) to distributed stewards                             | Active n0 Rust team (`1.0` stability)                 | Active Earthstar/Willow research & Rust ecosystem            |
 
-*Cross-reference: See [Iroh 1.0 & `iroh-blobs`](./iroh-1-0-and-iroh-blobs-090-to-10-2025-2026-irpc-connection-pool-provider-events-and-modular-protocols-2026.md), [`rust-libp2p` 0.55–0.57](./rust-libp2p-055-to-057-2025-2026-rust-2024-modular-swarm-autonat-dcutr-gossipsub-wasm-transports-and-iroh-tradeoffs-2026.md), and [Willow Protocol Final 2026](./willow-protocol-and-meadowcap-final-2026-3d-rbsr-lcmux-drop-format-and-willow25-2026.md).*
+_Cross-reference: See [Iroh 1.0 & `iroh-blobs`](./iroh-1-0-and-iroh-blobs-090-to-10-2025-2026-irpc-connection-pool-provider-events-and-modular-protocols-2026.md), [`rust-libp2p` 0.55–0.57](./rust-libp2p-055-to-057-2025-2026-rust-2024-modular-swarm-autonat-dcutr-gossipsub-wasm-transports-and-iroh-tradeoffs-2026.md), and [Willow Protocol Final 2026](./willow-protocol-and-meadowcap-final-2026-3d-rbsr-lcmux-drop-format-and-willow25-2026.md)._
 
 ## Concrete Relevance to `id`, `fleet`, and Cloudflare
 

@@ -30,12 +30,15 @@ import { CONSUMER_SCHEMA } from "./log-consumers.ts";
 import {
   D1_RANGE_INDEX_SCHEMA,
   EVENT_COUNT_READ,
+  RANGE_TOTAL_SCHEMA,
+  RANGE_TOTAL_SEED,
   EVENT_COUNT_SCHEMA,
   RANGE_REBUILD_AUTHORS,
   DEFAULT_WAITING_LIMITS,
   RANGE_BUCKET_SHIFT,
   type HeldEvent,
   type IngestOutcome,
+  type PullWindow,
   type RangeBucket,
   type WaitingLimits,
 } from "./bridge-store.ts";
@@ -104,8 +107,13 @@ type Decision =
   | { t: "store"; chain: D1ChainHead; quiet: boolean; unforked: boolean };
 
 /** Events of one in-order run written in one batch (#29908): about
- * eight statements each, within the hundred a D1 batch here keeps to. */
-const RUN_CHUNK = 12;
+ * eight statements each, plus a guard per author, within the hundred a
+ * D1 batch here keeps to. */
+const RUN_CHUNK = 10;
+/** At most this many events are taken into one run (#29978), and at
+ * most this many authors' chains are read for it in one query. */
+const RUN_MAX = 120;
+const RUN_AUTHORS_PER_QUERY = 99;
 
 /** The append guard's CHECK refused the write (#29880). D1 names
  * the constraint in its message, possibly on the error's cause; the
@@ -290,6 +298,40 @@ export const D1_BRIDGE_SCHEMA: readonly string[] = [
      author TEXT NOT NULL, seq INTEGER NOT NULL,
      kind TEXT NOT NULL CHECK (kind IN ('event', 'fork')),
      UNIQUE (author, seq, kind))`,
+  // #29940: how many entries (stored events and fork proofs) have no
+  // offset yet, kept by triggers whatever order a batch writes the
+  // entry and its offset in, and seeded once from the rows. Readiness
+  // reads this row; counting it afresh read every stored event, and the
+  // UserDO opens a store per request, so that ran on every push and
+  // poll. An entry a writer without offsets appends still counts.
+  `CREATE TABLE IF NOT EXISTS bridge_unnumbered (k INTEGER PRIMARY KEY CHECK (k = 1), n INTEGER NOT NULL)`,
+  `CREATE TRIGGER IF NOT EXISTS bridge_unnumbered_events_ins AFTER INSERT ON bridge_events BEGIN
+     UPDATE bridge_unnumbered SET n = n + NOT EXISTS (SELECT 1 FROM bridge_log_offsets o WHERE o.author = NEW.author AND o.seq = NEW.seq AND o.kind = 'event') WHERE k = 1; END`,
+  `CREATE TRIGGER IF NOT EXISTS bridge_unnumbered_events_del AFTER DELETE ON bridge_events BEGIN
+     UPDATE bridge_unnumbered SET n = n - NOT EXISTS (SELECT 1 FROM bridge_log_offsets o WHERE o.author = OLD.author AND o.seq = OLD.seq AND o.kind = 'event') WHERE k = 1; END`,
+  // A fork proof is written with INSERT OR REPLACE, which fires no
+  // delete trigger: the replaced row's share comes off first.
+  `CREATE TRIGGER IF NOT EXISTS bridge_unnumbered_forks_pre BEFORE INSERT ON bridge_forks BEGIN
+     UPDATE bridge_unnumbered SET n = n - (EXISTS (SELECT 1 FROM bridge_forks f WHERE f.author = NEW.author AND f.seq = NEW.seq)
+                                           AND NOT EXISTS (SELECT 1 FROM bridge_log_offsets o WHERE o.author = NEW.author AND o.seq = NEW.seq AND o.kind = 'fork')) WHERE k = 1; END`,
+  `CREATE TRIGGER IF NOT EXISTS bridge_unnumbered_forks_ins AFTER INSERT ON bridge_forks BEGIN
+     UPDATE bridge_unnumbered SET n = n + NOT EXISTS (SELECT 1 FROM bridge_log_offsets o WHERE o.author = NEW.author AND o.seq = NEW.seq AND o.kind = 'fork') WHERE k = 1; END`,
+  `CREATE TRIGGER IF NOT EXISTS bridge_unnumbered_forks_del AFTER DELETE ON bridge_forks BEGIN
+     UPDATE bridge_unnumbered SET n = n - NOT EXISTS (SELECT 1 FROM bridge_log_offsets o WHERE o.author = OLD.author AND o.seq = OLD.seq AND o.kind = 'fork') WHERE k = 1; END`,
+  `CREATE TRIGGER IF NOT EXISTS bridge_unnumbered_offsets_ins AFTER INSERT ON bridge_log_offsets BEGIN
+     UPDATE bridge_unnumbered SET n = n - CASE NEW.kind
+       WHEN 'event' THEN EXISTS (SELECT 1 FROM bridge_events e WHERE e.author = NEW.author AND e.seq = NEW.seq)
+       ELSE EXISTS (SELECT 1 FROM bridge_forks f WHERE f.author = NEW.author AND f.seq = NEW.seq) END WHERE k = 1; END`,
+  `CREATE TRIGGER IF NOT EXISTS bridge_unnumbered_offsets_del AFTER DELETE ON bridge_log_offsets BEGIN
+     UPDATE bridge_unnumbered SET n = n + CASE OLD.kind
+       WHEN 'event' THEN EXISTS (SELECT 1 FROM bridge_events e WHERE e.author = OLD.author AND e.seq = OLD.seq)
+       ELSE EXISTS (SELECT 1 FROM bridge_forks f WHERE f.author = OLD.author AND f.seq = OLD.seq) END WHERE k = 1; END`,
+  // Counts the rows only when the table is new: the schema runs again
+  // on every start.
+  `INSERT INTO bridge_unnumbered (k, n)
+     SELECT 1, (SELECT COUNT(*) FROM bridge_events e WHERE NOT EXISTS (SELECT 1 FROM bridge_log_offsets o WHERE o.author = e.author AND o.seq = e.seq AND o.kind = 'event'))
+             + (SELECT COUNT(*) FROM bridge_forks f WHERE NOT EXISTS (SELECT 1 FROM bridge_log_offsets o WHERE o.author = f.author AND o.seq = f.seq AND o.kind = 'fork'))
+      WHERE NOT EXISTS (SELECT 1 FROM bridge_unnumbered)`,
   // #22870 slice 2: consumer-group cursors live beside the log.
   ...CONSUMER_SCHEMA,
   // The stored-bytes meter, kept by triggers so the storage ladder
@@ -328,6 +370,8 @@ export const D1_BRIDGE_SCHEMA: readonly string[] = [
   // has an exact (empty) index, so it is marked ready there, with any
   // stale buckets cleared in the same transaction.
   ...D1_RANGE_INDEX_SCHEMA,
+  // #31321: the whole index in one row, for an in-sync session's open.
+  ...RANGE_TOTAL_SCHEMA,
   `DELETE FROM bridge_range_buckets
     WHERE NOT EXISTS (SELECT 1 FROM bridge_range_index_state WHERE k = 'ready')
       AND NOT EXISTS (SELECT 1 FROM bridge_events) AND NOT EXISTS (SELECT 1 FROM bridge_proof_headers)
@@ -343,7 +387,9 @@ const RANGE_REBUILD_ROWS = 20_000;
 
 /** Buckets one `bucketKeysMany` query reads: twelve bound values a
  * bucket, under D1's 100. */
-const BUCKETS_PER_QUERY = 8;
+// Each (group, author, bucket) is bound once in a VALUES list the three
+// tables read through (#30012), within D1's 100 bound values.
+const BUCKETS_PER_QUERY = 33;
 
 /** One entry of the log's commit order (#22870). */
 export interface D1LogOffset {
@@ -352,6 +398,12 @@ export interface D1LogOffset {
   seq: number;
   kind: "event" | "fork";
 }
+
+/** The columns `logOffsetsReady` reads from the kept count (#29940). */
+const KEPT_READINESS = `(SELECT n FROM bridge_unnumbered WHERE k = 1) AS unnumbered,
+  (SELECT value FROM bridge_meta WHERE key = 'log_offset_backfill_end') AS reserved_end,
+  EXISTS (SELECT 1 FROM bridge_log_offsets
+           WHERE log_offset = (SELECT value FROM bridge_meta WHERE key = 'log_offset_backfill_end')) AS end_taken`;
 
 /** Entries the backfill numbers per ingest batch. */
 export const D1_LOG_OFFSET_BACKFILL_PAGE = 256;
@@ -388,25 +440,27 @@ const RAISE_HEAD = `UPDATE bridge_meta
  WHERE key = 'log_offset'`;
 
 // The sync set for one author beyond a frontier: stored events, fork
-// proof headers and waiting events, keyed once by id. Binds
-// (author, from) three times.
-const SYNC_FROM = `
-  SELECT seq, id, bytes FROM bridge_events WHERE author = ? AND seq >= ?
+// proof headers and waiting events, keyed once by id. The author and
+// frontier are the numbered parameters `?a` and `?f`, which all three
+// tables reuse (#30045).
+function syncFrom(a: number, f: number): string {
+  return `
+  SELECT seq, id, bytes FROM bridge_events WHERE author = ?${a} AND seq >= ?${f}
   UNION ALL
   SELECT seq, id, bytes FROM bridge_proof_headers
-   WHERE author = ? AND seq >= ? AND id NOT IN (SELECT id FROM bridge_events)
+   WHERE author = ?${a} AND seq >= ?${f} AND id NOT IN (SELECT id FROM bridge_events)
   UNION ALL
   SELECT seq, id, bytes FROM bridge_waiting
-   WHERE author = ? AND seq >= ?
+   WHERE author = ?${a} AND seq >= ?${f}
      AND id NOT IN (SELECT id FROM bridge_events)
      AND id NOT IN (SELECT id FROM bridge_proof_headers)
   ORDER BY seq, id`;
+}
 
-const syncBinds = (author: string, from: number) => [author, from, author, from, author, from];
-
-/** Authors one page query reads: each binds its six frontier values,
- * its group tag and its limit, under D1's 100 bound parameters. */
-const SYNC_AUTHORS_PER_QUERY = 12;
+/** Authors one page query reads: the page limit is bound once as
+ * `?1`, and each author binds only its author and frontier, under
+ * D1's 100 bound parameters (#30045; 12 when every table bound them). */
+export const SYNC_AUTHORS_PER_QUERY = 49;
 
 /** Every author the log knows, sorted. See knownAuthors. */
 const KNOWN_AUTHORS =
@@ -474,6 +528,17 @@ export class D1BridgeStore {
   async logOffsetsReady(): Promise<boolean> {
     await this.ensureSchemaOnce();
     if (this.offsetsBackfilled) return true;
+    // The kept count of entries without an offset, and whether the
+    // reservation's last offset is taken (#29940): the reserved range
+    // fills contiguously from 1, so its last offset stands for all of
+    // it. One row read each, where the check below reads every entry.
+    const kept = await this.db
+      .prepare(`SELECT ${KEPT_READINESS}`)
+      .bind()
+      .first<{ unnumbered: unknown; reserved_end: unknown; end_taken: unknown }>();
+    if (kept !== null && kept.unnumbered !== null && kept.unnumbered !== undefined) {
+      return this.keptReady(kept);
+    }
     const row = await this.db
       .prepare(
         `SELECT (SELECT value FROM bridge_meta WHERE key = 'log_offset_backfill_end') AS reserved_end,
@@ -487,6 +552,17 @@ export class D1BridgeStore {
       .first<{ reserved_end: unknown; reserved_taken: unknown; missing: unknown }>();
     if (row === null || row.reserved_end === null || row.reserved_end === undefined) return false;
     this.offsetsBackfilled = Number(row.missing) === 0 && Number(row.reserved_taken) >= Number(row.reserved_end);
+    return this.offsetsBackfilled;
+  }
+
+  /** Readiness from the kept count (#29940), recorded when it holds.
+   * False also when the count is missing; the caller then checks the
+   * full way. */
+  private keptReady(kept: { unnumbered: unknown; reserved_end: unknown; end_taken: unknown }): boolean {
+    if (kept.unnumbered === null || kept.unnumbered === undefined) return false;
+    if (kept.reserved_end === null || kept.reserved_end === undefined) return false;
+    this.offsetsBackfilled =
+      Number(kept.unnumbered) === 0 && (Number(kept.reserved_end) === 0 || Number(kept.end_taken) !== 0);
     return this.offsetsBackfilled;
   }
 
@@ -922,12 +998,19 @@ export class D1BridgeStore {
    * at most `maxEvents` of them. Frontiers are the resumption
    * mechanism: a caller that lost its state passes none and replays
    * from the start. */
-  async eventsFrom(positions: ReadonlyMap<string, number>, maxEvents: number): Promise<D1EventPage> {
+  async eventsFrom(
+    positions: ReadonlyMap<string, number>,
+    maxEvents: number,
+    window: PullWindow = {},
+  ): Promise<D1EventPage> {
     if (!Number.isSafeInteger(maxEvents) || maxEvents < 1) {
       throw new Error("maxEvents must be a positive integer");
     }
     const events: D1StoredEvent[] = [];
-    const tops = await this.syncTops();
+    // #31335: only the caller's window, and whether any author lies
+    // past it, which the caller then pulls with the next window.
+    const tops = await this.syncTops(window.from, window.until);
+    const beyond = window.until === undefined ? false : await this.anyAuthorFrom(window.until);
     // An author the caller already holds through its highest entry
     // has nothing to send: it is not read at all (#22870's sync note).
     const wanted: { author: string; from: number; estimate: number }[] = [];
@@ -957,8 +1040,11 @@ export class D1BridgeStore {
         group.push(wanted[next]);
         next += 1;
       }
-      const parts = group.map(() => `SELECT ? AS g, seq, id, bytes FROM (${SYNC_FROM} LIMIT ?)`);
-      const binds = group.flatMap((w, g) => [g, ...syncBinds(w.author, w.from), remaining + 1]);
+      // The group tag is the part's index, written in as a number.
+      const parts = group.map(
+        (_, g) => `SELECT ${g} AS g, seq, id, bytes FROM (${syncFrom(2 + 2 * g, 3 + 2 * g)} LIMIT ?1)`,
+      );
+      const binds = [remaining + 1, ...group.flatMap((w) => [w.author, w.from])];
       const { results } = await this.db
         .prepare(`${parts.join(" UNION ALL ")} ORDER BY g, seq, id`)
         .bind(...binds)
@@ -974,18 +1060,27 @@ export class D1BridgeStore {
         if (events.length === maxEvents) {
           // The page is full exactly at this author's end; anything a
           // later author holds beyond its frontier is still more.
-          return { events, more: anyBeyond(tops, positions, author) };
+          return { events, more: beyond || anyBeyond(tops, positions, author) };
         }
       }
     }
-    return { events, more: false };
+    return { events, more: beyond };
+  }
+
+  /** Whether the store knows any author at or after `from`. */
+  private async anyAuthorFrom(from: string): Promise<boolean> {
+    const row = await this.db
+      .prepare(`SELECT 1 AS x FROM (${KNOWN_AUTHORS}) a WHERE a.author >= ? LIMIT 1`)
+      .bind(from)
+      .first();
+    return row !== null;
   }
 
   /** Each author's highest sequence number across the sync set
    * (stored events, proof headers, waiting events), in author order.
    * One query, so a pull costs one read per author that has
    * something to send, not one per author it knows. */
-  private async syncTops(): Promise<Map<string, number>> {
+  private async syncTops(from?: string, until?: string): Promise<Map<string, number>> {
     // Per-author MAX on each table's (author, seq) index: a seek per
     // author, not a scan of every event. -1 marks an author with no
     // entry, which no frontier can be behind.
@@ -995,9 +1090,9 @@ export class D1BridgeStore {
            COALESCE((SELECT MAX(seq) FROM bridge_events e WHERE e.author = a.author), -1),
            COALESCE((SELECT MAX(seq) FROM bridge_proof_headers p WHERE p.author = a.author), -1),
            COALESCE((SELECT MAX(seq) FROM bridge_waiting w WHERE w.author = a.author), -1)) AS top
-         FROM (${KNOWN_AUTHORS}) a ORDER BY a.author`,
+         FROM (${KNOWN_AUTHORS}) a WHERE a.author >= ? AND (? IS NULL OR a.author < ?) ORDER BY a.author`,
       )
-      .bind()
+      .bind(from ?? "", until ?? null, until ?? null)
       .all<{ author: unknown; top: unknown }>();
     return new Map(results.map((r) => [String(r.author), Number(r.top)]));
   }
@@ -1017,11 +1112,21 @@ export class D1BridgeStore {
       }
     }
     if (first.id === second.id) throw new Error("malformed fork: the proof needs two distinct events");
-    const lowest = await this.lowestProof(author);
-    const freezeAt = lowest === null ? seq : Math.min(lowest.seq, seq);
-    const run = await this.storedRun(author);
-    const next = Math.min(run, freezeAt);
-    const head = next > 0 ? ((await this.storedEvent(author, next - 1))?.id ?? null) : null;
+    // The lowest proof, the stored run and the head the chain is cut
+    // back to, in one read (#29968). Appends are contiguous from 0, so
+    // the run is one past the highest stored sequence.
+    const state = await this.db
+      .prepare(
+        `SELECT lowest, run, (SELECT id FROM bridge_events
+                               WHERE author = ?1 AND seq = MIN(run, COALESCE(MIN(lowest, ?2), ?2)) - 1) AS head
+           FROM (SELECT (SELECT seq FROM bridge_forks WHERE author = ?1 ORDER BY seq ASC LIMIT 1) AS lowest,
+                        COALESCE((SELECT MAX(seq) + 1 FROM bridge_events WHERE author = ?1), 0) AS run)`,
+      )
+      .bind(author, seq)
+      .first<{ lowest: unknown; run: unknown; head: unknown }>();
+    const freezeAt = state === null || state.lowest === null ? seq : Math.min(Number(state.lowest), seq);
+    const next = Math.min(state === null ? 0 : Number(state.run), freezeAt);
+    const head = next > 0 && state !== null && state.head !== null ? String(state.head) : null;
     const statements = [
       this.db
         .prepare("INSERT OR REPLACE INTO bridge_forks (author, seq, first_id, second_id) VALUES (?, ?, ?, ?)")
@@ -1149,6 +1254,8 @@ export class D1BridgeStore {
     return {
       async: true,
       rangeBuckets: () => this.rangeBuckets(),
+      rangeBucketsWithin: (from, to) => this.rangeBucketsWithin(from, to),
+      rangeTotal: () => this.rangeTotal(),
       bucketKeysMany: (pairs) => this.bucketKeysMany(pairs),
     };
   }
@@ -1180,6 +1287,51 @@ export class D1BridgeStore {
     await this.db.prepare("INSERT OR IGNORE INTO bridge_range_index_state (k) VALUES ('ready')").bind().run();
   }
 
+  /** The count and fingerprint of the whole range index, from its kept
+   * row (#31321), seeded from the buckets first if it is missing. */
+  async rangeTotal(): Promise<{ count: number; fp: [number, number, number, number] }> {
+    const read = () =>
+      this.db
+        .prepare("SELECT count, fa, fb, fc, fd FROM bridge_range_total WHERE k = 1")
+        .bind()
+        .first<{ count: unknown; fa: unknown; fb: unknown; fc: unknown; fd: unknown }>();
+    let row = await read();
+    if (row === null) {
+      await this.db.prepare(RANGE_TOTAL_SEED).bind().run();
+      row = await read();
+    }
+    if (row === null) throw new Error("the range total could not be seeded");
+    return { count: Number(row.count), fp: [Number(row.fa), Number(row.fb), Number(row.fc), Number(row.fd)] };
+  }
+
+  /** The range index's buckets with entries whose author is within
+   * `from`..`to` (inclusive, null for no bound), in key order: what a
+   * flight's compared ranges reach (#31321). */
+  async rangeBucketsWithin(from: string | null, to: string | null): Promise<RangeBucket[]> {
+    const where = ["count != 0"];
+    const binds: string[] = [];
+    if (from !== null) {
+      where.push("author >= ?");
+      binds.push(from);
+    }
+    if (to !== null) {
+      where.push("author <= ?");
+      binds.push(to);
+    }
+    const { results } = await this.db
+      .prepare(
+        `SELECT author, bucket, count, fa, fb, fc, fd FROM bridge_range_buckets WHERE ${where.join(" AND ")} ORDER BY author, bucket`,
+      )
+      .bind(...binds)
+      .all<{ author: unknown; bucket: unknown; count: unknown; fa: unknown; fb: unknown; fc: unknown; fd: unknown }>();
+    return results.map((r) => ({
+      author: String(r.author),
+      bucket: Number(r.bucket),
+      count: Number(r.count),
+      fp: [Number(r.fa), Number(r.fb), Number(r.fc), Number(r.fd)],
+    }));
+  }
+
   /** The range index's buckets with entries, in key order. */
   async rangeBuckets(): Promise<RangeBucket[]> {
     const { results } = await this.db
@@ -1197,7 +1349,7 @@ export class D1BridgeStore {
   }
 
   /** The sync-set keys of each `(author, bucket)`, keyed `author/bucket`,
-   * eight buckets a query. Each id once, as `syncEntries` lists it. */
+   * 33 buckets a query. Each id once, as `syncEntries` lists it. */
   async bucketKeysMany(
     pairs: readonly { author: string; bucket: number }[],
   ): Promise<Map<string, { author: string; seq: number; id: string }[]>> {
@@ -1205,16 +1357,18 @@ export class D1BridgeStore {
     const span = 2 ** RANGE_BUCKET_SHIFT;
     for (let i = 0; i < pairs.length; i += BUCKETS_PER_QUERY) {
       const chunk = pairs.slice(i, i + BUCKETS_PER_QUERY);
-      const parts: string[] = [];
-      const binds: (string | number)[] = [];
-      chunk.forEach((p, g) => {
-        for (const table of ["bridge_events", "bridge_proof_headers", "bridge_waiting"]) {
-          parts.push(`SELECT ? AS g, seq, id FROM ${table} WHERE author = ? AND seq >= ? AND seq < ?`);
-          binds.push(g, p.author, p.bucket * span, (p.bucket + 1) * span);
-        }
-      });
+      const values = chunk.map((_, g) => `(?${3 * g + 1}, ?${3 * g + 2}, ?${3 * g + 3})`).join(", ");
+      const binds = chunk.flatMap((p, g) => [g, p.author, p.bucket * span]);
+      // The pairs drive each read (a CROSS JOIN keeps that order), so
+      // every part is a seek on its table's (author, seq) index.
+      const part = (table: string) =>
+        `SELECT p.g AS g, t.seq AS seq, t.id AS id FROM p CROSS JOIN ${table} t
+          WHERE t.author = p.author AND t.seq >= p.lo AND t.seq < p.lo + ${span}`;
       const { results } = await this.db
-        .prepare(parts.join(" UNION ALL "))
+        .prepare(
+          `WITH p(g, author, lo) AS (VALUES ${values})
+           ${["bridge_events", "bridge_proof_headers", "bridge_waiting"].map(part).join(" UNION ALL ")}`,
+        )
         .bind(...binds)
         .all<{ g: unknown; seq: unknown; id: unknown }>();
       const seen = chunk.map(() => new Map<string, { author: string; seq: number; id: string }>());
@@ -1230,17 +1384,43 @@ export class D1BridgeStore {
 
   /** Open fork reports, sorted by (author, seq). No branch is
    * selected: each report names both signed event ids. */
-  async conflictReports(): Promise<D1ConflictReport[]> {
-    const { results } = await this.db
-      .prepare("SELECT author, seq, first_id, second_id FROM bridge_forks ORDER BY author, seq")
-      .bind()
-      .all<{ author: unknown; seq: unknown; first_id: unknown; second_id: unknown }>();
+  async conflictReports(authors?: readonly string[]): Promise<D1ConflictReport[]> {
+    type Row = { author: unknown; seq: unknown; first_id: unknown; second_id: unknown };
+    let results: Row[];
+    if (authors === undefined) {
+      ({ results } = await this.db
+        .prepare("SELECT author, seq, first_id, second_id FROM bridge_forks ORDER BY author, seq")
+        .bind()
+        .all<Row>());
+    } else {
+      // Given authors, only theirs (#30230), in sorted chunks under
+      // D1's 100 bound parameters, so the chunks stay in author order.
+      const unique = [...new Set(authors)].sort();
+      results = [];
+      for (let i = 0; i < unique.length; i += 99) {
+        const chunk = unique.slice(i, i + 99);
+        const page = await this.db
+          .prepare(
+            `SELECT author, seq, first_id, second_id FROM bridge_forks WHERE author IN (${chunk.map(() => "?").join(", ")}) ORDER BY author, seq`,
+          )
+          .bind(...chunk)
+          .all<Row>();
+        results.push(...page.results);
+      }
+    }
     return results.map((row) => {
       const author = String(row.author);
       const seq = Number(row.seq);
       const event_ids = [String(row.first_id), String(row.second_id)].sort() as [string, string];
       return { id: `fork:${author}:${seq}:${event_ids[0]}:${event_ids[1]}`, author, seq, event_ids };
     });
+  }
+
+  /** Whether any author has an applied event, as one row (#30230). */
+  async hasAppliedChain(): Promise<boolean> {
+    return (
+      (await this.db.prepare("SELECT 1 AS x FROM bridge_chains WHERE next_seq > 0 LIMIT 1").bind().first()) !== null
+    );
   }
 
   /** Whether the author's chain is frozen by a recorded fork. */
@@ -1384,8 +1564,20 @@ export class D1BridgeStore {
    * events, or a decode refusal recorded in place. */
   async ingestBatch(entries: (SignedEvent | { malformed: string })[], nowMs: number): Promise<IngestOutcome[]> {
     await this.ensureSchemaOnce();
-    if (!(await this.logOffsetsReady())) await this.backfillLogOffsets();
-    await this.expireWaiting(nowMs);
+    // Log-offset readiness and the expired held events in one read
+    // (#29993), the two checks every batch makes before deciding.
+    const pre = await this.db
+      .prepare(
+        `SELECT ${KEPT_READINESS},
+                (SELECT json_group_array(id) FROM
+                   (SELECT id FROM bridge_waiting WHERE arrived_at <= ?1 - ?2 ORDER BY arrival)) AS expired`,
+      )
+      .bind(nowMs, this.limits.maxAgeMs)
+      .first<{ unnumbered: unknown; reserved_end: unknown; end_taken: unknown; expired: unknown }>();
+    const ready = this.offsetsBackfilled || (pre !== null && this.keptReady(pre));
+    if (!ready && !(await this.logOffsetsReady())) await this.backfillLogOffsets();
+    const expired = pre === null ? [] : (JSON.parse(String(pre.expired ?? "[]")) as string[]);
+    if (expired.length > 0) await this.db.batch(expired.flatMap((id) => this.leaveWaiting(id)));
     const outcomes: IngestOutcome[] = [];
     for (let i = 0; i < entries.length; ) {
       const entry = entries[i];
@@ -1402,9 +1594,9 @@ export class D1BridgeStore {
       // nothing it stores can release anything. Those are written a
       // chunk per batch, each rechecking the chain inside its write.
       if (decision.t === "store" && decision.quiet && decision.unforked) {
-        const run = this.inOrderRun(entries, i);
+        const run = await this.inOrderRun(entries, i);
         if (run.length > 1) {
-          const written = await this.storeRun(run, decision.chain);
+          const written = await this.storeRun(run);
           for (const event of run.slice(0, written)) outcomes.push({ kind: "accepted", id: event.id, released: [] });
           if (written > 0) {
             i += written;
@@ -1418,22 +1610,60 @@ export class D1BridgeStore {
     return outcomes;
   }
 
-  /** The longest run from `entries[start]` in which each event is its
-   * author's next, linked to the one before, with no checkpoint and
-   * every dependency earlier in the run (#29908). */
-  private inOrderRun(entries: readonly (SignedEvent | { malformed: string })[], start: number): SignedEvent[] {
+  /** The longest run from `entries[start]` that decides to store, event
+   * by event, without a decision read each (#29908, #29978). Each event
+   * after the first must be its author's next on an unforked chain,
+   * linked to that chain's head (or the first of a chain), with no
+   * checkpoint and every dependency earlier in the run. The first
+   * event was decided by its probe; the other authors' chains are read
+   * in one query. The run stops at the first event that does not
+   * qualify, so it is a prefix of what deciding one at a time would
+   * store. */
+  private async inOrderRun(
+    entries: readonly (SignedEvent | { malformed: string })[],
+    start: number,
+  ): Promise<SignedEvent[]> {
     const first = entries[start] as SignedEvent;
+    const candidates: SignedEvent[] = [];
+    for (let j = start + 1; j < entries.length && candidates.length < RUN_MAX - 1; j++) {
+      const next = entries[j];
+      if ("malformed" in next || next.checkpoint) break;
+      candidates.push(next);
+    }
+    if (candidates.length === 0) return [first];
+    const chains = new Map<string, { next_seq: number; head: string | null; forked: boolean }>();
+    chains.set(first.authorHex, { next_seq: first.seq + 1, head: first.id, forked: false });
+    const others = [...new Set(candidates.map((event) => event.authorHex))].filter(
+      (author) => author !== first.authorHex,
+    );
+    for (let i = 0; i < others.length; i += RUN_AUTHORS_PER_QUERY) {
+      const chunk = others.slice(i, i + RUN_AUTHORS_PER_QUERY);
+      const { results } = await this.db
+        .prepare(
+          `WITH a(author) AS (VALUES ${chunk.map((_, k) => `(?${k + 1})`).join(", ")})
+           SELECT a.author AS author, COALESCE(c.next_seq, 0) AS next_seq, c.head AS head,
+                  EXISTS (SELECT 1 FROM bridge_forks f WHERE f.author = a.author) AS forked
+             FROM a LEFT JOIN bridge_chains c ON c.author = a.author`,
+        )
+        .bind(...chunk)
+        .all<{ author: unknown; next_seq: unknown; head: unknown; forked: unknown }>();
+      for (const row of results) {
+        chains.set(String(row.author), {
+          next_seq: Number(row.next_seq),
+          head: row.head === null ? null : String(row.head),
+          forked: Number(row.forked) !== 0,
+        });
+      }
+    }
     const run: SignedEvent[] = [first];
     const ids = new Set([first.id]);
-    for (let j = start + 1; j < entries.length; j++) {
-      const next = entries[j];
-      if ("malformed" in next) break;
-      const prev = run[run.length - 1];
+    for (const next of candidates) {
+      const chain = chains.get(next.authorHex);
       if (
-        next.authorHex !== prev.authorHex ||
-        next.seq !== prev.seq + 1 ||
-        next.backlinkHex !== prev.id ||
-        next.checkpoint ||
+        chain === undefined ||
+        chain.forked ||
+        next.seq !== chain.next_seq ||
+        (next.seq > 0 && next.backlinkHex !== chain.head) ||
         ids.has(next.id) ||
         !next.afterHex.every((dep) => ids.has(dep))
       ) {
@@ -1441,41 +1671,48 @@ export class D1BridgeStore {
       }
       run.push(next);
       ids.add(next.id);
+      chain.next_seq = next.seq + 1;
+      chain.head = next.id;
     }
     return run;
   }
 
-  /** Append an in-order run a chunk per batch (#29908). Each batch
-   * first checks, inside its own transaction, that the chain still
-   * ends just below the chunk, unforked, with nothing waiting but the
-   * chunk's own events; a failed check writes nothing. Returns how
-   * many events were written, from the start. */
-  private async storeRun(run: readonly SignedEvent[], chain: D1ChainHead): Promise<number> {
-    if (run[0].seq !== chain.next_seq) return 0;
+  /** Append an in-order run a chunk per batch (#29908, #29978). Each
+   * batch first checks, inside its own transaction and for each author
+   * in the chunk, that the chain still ends just below the author's
+   * first event in it, unforked, with nothing stored there or beyond,
+   * and that nothing waits but the chunk's own events; a failed check
+   * writes nothing. Returns how many events were written, from the
+   * start. */
+  private async storeRun(run: readonly SignedEvent[]): Promise<number> {
     await this.ensureSchemaOnce();
     let written = 0;
     while (written < run.length) {
       const chunk = run.slice(written, written + RUN_CHUNK);
-      const marks = chunk.map(() => "?").join(", ");
-      const statements: D1BoundStatement[] = [
+      const firstSeq = new Map<string, number>();
+      for (const event of chunk) if (!firstSeq.has(event.authorHex)) firstSeq.set(event.authorHex, event.seq);
+      const statements: D1BoundStatement[] = [];
+      for (const [author, seq] of firstSeq) {
+        statements.push(
+          this.db
+            .prepare(
+              `INSERT INTO bridge_append_guard (ok)
+                 SELECT COALESCE((SELECT next_seq FROM bridge_chains WHERE author = ?1), 0) = ?2
+                    AND NOT EXISTS (SELECT 1 FROM bridge_forks WHERE author = ?1)
+                    AND NOT EXISTS (SELECT 1 FROM bridge_events WHERE author = ?1 AND seq >= ?2)`,
+            )
+            .bind(author, seq),
+        );
+      }
+      statements.push(
         this.db
           .prepare(
             `INSERT INTO bridge_append_guard (ok)
-               SELECT COALESCE((SELECT next_seq FROM bridge_chains WHERE author = ?), 0) = ?
-                  AND NOT EXISTS (SELECT 1 FROM bridge_forks WHERE author = ?)
-                  AND NOT EXISTS (SELECT 1 FROM bridge_events WHERE author = ? AND seq >= ?)
-                  AND NOT EXISTS (SELECT 1 FROM bridge_waiting WHERE id NOT IN (${marks}))`,
+               SELECT NOT EXISTS (SELECT 1 FROM bridge_waiting WHERE id NOT IN (${numberedMarks(chunk.length)}))`,
           )
-          .bind(
-            chunk[0].authorHex,
-            chunk[0].seq,
-            chunk[0].authorHex,
-            chunk[0].authorHex,
-            chunk[0].seq,
-            ...chunk.map((event) => event.id),
-          ),
+          .bind(...chunk.map((event) => event.id)),
         this.db.prepare("DELETE FROM bridge_append_guard").bind(),
-      ];
+      );
       for (const event of chunk) {
         statements.push(
           ...this.appendStatements(
@@ -1977,15 +2214,6 @@ export class D1BridgeStore {
       .bind(author)
       .first<{ seq: unknown }>();
     return row === null ? null : { seq: Number(row.seq) };
-  }
-
-  /** Appends are contiguous from 0, so the stored run is the count. */
-  private async storedRun(author: string): Promise<number> {
-    const row = await this.db
-      .prepare("SELECT COUNT(*) AS n FROM bridge_events WHERE author = ?")
-      .bind(author)
-      .first<{ n: unknown }>();
-    return row === null ? 0 : Number(row.n);
   }
 
   async chainHead(author: string): Promise<D1ChainHead> {

@@ -1,4 +1,11 @@
 //! Pre-execution static GraphQL guard (#21451).
+//!
+//! ABI boundary note (Refs #20792, #20785): Host-side Rust integration tests
+//! exercising `id_core::graph::graphql_guard` (`FieldPolicy`, `GqlDocument`,
+//! `GraphqlCaps`, `GuardError`, `guard`). Exposes no `extern "C"` FFI symbols
+//! or Wasm32 guest ABI shims; operates strictly above
+//! `pkgs/id/examples/roc-world/ABI.md` and
+//! `pkgs/id/examples/roc-world/platform.roc`.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -17,7 +24,7 @@ impl FieldPolicy for Allow {
     }
 }
 
-fn allow_all() -> Allow {
+const fn allow_all() -> Allow {
     Allow(Vec::new(), DisclosureProfile::DiscloseUnauthorized)
 }
 
@@ -30,7 +37,7 @@ fn field(name: &str, children: Vec<GqlField>) -> GqlField {
     }
 }
 
-fn doc(fields: Vec<GqlField>) -> GqlDocument {
+const fn doc(fields: Vec<GqlField>) -> GqlDocument {
     GqlDocument {
         kind: OperationKind::Query,
         fields,

@@ -6,7 +6,7 @@
 
 ## Overview
 
-IETF RFC 8825 (*Overview: Real-Time Protocols for Browser-Based Applications*, H. Alvestrand, January 2021, Proposed Standard, RTCWEB Working Group) is the top-level **applicability statement** for Web Real-Time Communication (WebRTC). Rather than defining a new wire protocol itself, RFC 8825 specifies the normative set of IETF RFCs and W3C specifications that WebRTC browsers and non-browser WebRTC endpoints MUST implement to achieve interoperable real-time audio, video, and data communication.
+IETF RFC 8825 (_Overview: Real-Time Protocols for Browser-Based Applications_, H. Alvestrand, January 2021, Proposed Standard, RTCWEB Working Group) is the top-level **applicability statement** for Web Real-Time Communication (WebRTC). Rather than defining a new wire protocol itself, RFC 8825 specifies the normative set of IETF RFCs and W3C specifications that WebRTC browsers and non-browser WebRTC endpoints MUST implement to achieve interoperable real-time audio, video, and data communication.
 
 ## Architecture & Functional Groups
 

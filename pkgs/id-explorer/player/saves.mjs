@@ -105,6 +105,84 @@ export async function stageCopy(snapshot, instantiate) {
   return candidate;
 }
 
+// CHIP-8 v1 predates cartridge metadata. The guest already restores v1,
+// but writes v2 afterwards. Project only the exact defaults it adds back
+// out, retaining every historic byte (including 64-bit numeric tokens).
+export async function stageChip8Activity(snapshot, instantiate) {
+  bounded(snapshot);
+  const candidate = await instantiate();
+  candidate.restore(snapshot);
+  const next = candidate.snapshot();
+  const nope = () => new SaveError("The app could not reopen this exact copy.");
+  if (!candidate.view()) throw nope();
+  if (next === snapshot) return candidate;
+  const oldPrefix = '{"v_ver":1,';
+  const newPrefix = '{"v_ver":2,';
+  if (!snapshot.startsWith(oldPrefix) || !next.startsWith(newPrefix)) throw nope();
+  const rng = /,"rng":(0|[1-9]\d{0,19}),"demo":[0-3],/.exec(next)?.[1];
+  if (rng === undefined) throw nope();
+  const extension = ',"cart_id":"","cart_digest":"","cart_profile":"chip8","cart_rom":"","cart_seed":' +
+    rng + ',"running":false,"tickrate":10';
+  const start = next.indexOf(extension);
+  if (start < 0 || !/^(?:\}|,"chal_phase":)/.test(next.slice(start + extension.length))) throw nope();
+  const without = oldPrefix + next.slice(newPrefix.length, start) + next.slice(start + extension.length);
+  if (without !== snapshot) throw nope();
+  return candidate;
+}
+
+// Old Resistor Code saves used just the canonical decode command or a
+// seven-field challenge. The current guest validates both formats but adds
+// status/tier fields on serialization. Allow only those exact additions.
+export async function stageResistorActivity(snapshot, instantiate) {
+  bounded(snapshot);
+  const candidate = await instantiate();
+  candidate.restore(snapshot);
+  const next = candidate.snapshot();
+  const nope = () => new SaveError("The app could not reopen this exact copy.");
+  if (!candidate.view()) throw nope();
+  if (next === snapshot) return { candidate, legacyCommand: "" };
+
+  const decode = "(?:bands[456]|smd|eia96) [a-zA-Z0-9. -]+";
+  const legacyDecode = new RegExp("^" + decode + "$").test(snapshot);
+  const legacyRound = new RegExp("^(challenge-state(?: (?:0|[1-9][0-9]*)){6} ([01]))( " + decode + ")?$").exec(snapshot);
+  if (/[\r\n]/.test(snapshot) || (!legacyDecode && !legacyRound)) throw nope();
+  const expected = legacyDecode ? snapshot :
+    legacyRound[1] + " 0 " + legacyRound[2] + " 0" + (legacyRound[3] ?? "");
+  const marker = expected + "\n#status 1 ";
+  const status = next.slice(marker.length);
+  if (!next.startsWith(marker) || !status || /[\r\n]/.test(status)) throw nope();
+  // Reverse encoding once stored the same text as a forward decode. Do not
+  // fabricate the original mode, value formatting or tolerance selection.
+  return { candidate, legacyCommand: legacyDecode ? snapshot : "" };
+}
+
+// Subnet Calculator's v0.1.0 workspace predates Panel.keep_status. Let
+// only that exact legacy body acquire the status emitted by the current
+// guest; a reset, different command, schema drift or lost field still fails.
+export async function stageSubnetActivity(snapshot, instantiate) {
+  const candidate = await instantiate();
+  candidate.restore(snapshot);
+  const next = candidate.snapshot();
+  if (!candidate.view()) throw new SaveError("The app could not reopen this exact copy.");
+  if (next === snapshot) return { candidate, legacyCommand: "" };
+  const marker = "\n#status ";
+  let old;
+  try { old = JSON.parse(snapshot); } catch {}
+  const keys = ["app_id", "command", "pinned", "rev", "schema", "v"];
+  if (!old || Object.keys(old).sort().join(",") !== keys.join(",") ||
+      old.schema !== "id.workspace/v1" || old.v !== 1 || old.app_id !== "subnet-cidr" ||
+      typeof old.command !== "string" || old.command.length > 16384 ||
+      typeof old.pinned !== "boolean" || !Number.isSafeInteger(old.rev) || old.rev < 0 ||
+      !next.startsWith(snapshot + marker) ||
+      !/^[01] [^\r\n]*$/.test(next.slice(snapshot.length + marker.length)))
+    throw new SaveError("The app could not reopen this exact copy.");
+  // The old guest accepted a bare address or the ipv4 alias. The
+  // Network form is written as a "cidr " template; map only these exact
+  // spellings after the restored guest has already validated the bytes.
+  const network = /^(?:(?:ipv4|cidr) )?(\d{1,3}(?:\.\d{1,3}){3}(?:\/\d{1,2})?)$/i.exec(old.command);
+  return { candidate, legacyCommand: network ? "cidr " + network[1] : old.command };
+}
+
 const moved = "The saved copy changed in another tab. Check the latest copy and try again.";
 
 // Rehearse the original as well as the new session before offering replacement.
@@ -124,6 +202,40 @@ function download(output) {
   a.download = output.name;
   a.click();
   setTimeout(()=>URL.revokeObjectURL(a.href),30000);
+}
+
+// User-initiated local file handoff. Does not upload or persist bytes.
+export function downloadLocalText(text, filename, mimeType) {
+  download(new File([text], filename, { type: mimeType }));
+}
+
+// Keep the disposable guest's PDF handoff separate from normal UI records.
+export function readLocalPdf(record) {
+  if (record?.app_id !== "docs-viewer" || record.format !== "id.local-pdf/v1" ||
+      typeof record.pdf !== "string" || record.pdf.length > maxBytes ||
+      !record.pdf.startsWith("%PDF-1.4\n")) return null;
+  const bytes = utf8.encode(record.pdf);
+  if (record.pdf_bytes !== bytes.length || bytes.length > maxBytes) return null;
+  const xref = /\nstartxref\n([0-9]+)\n%%EOF\n?$/.exec(record.pdf);
+  if (!xref) return null;
+  const offset = Number(xref[1]);
+  if (!Number.isSafeInteger(offset) || offset < 0 || offset + 5 >= bytes.length ||
+      new TextDecoder().decode(bytes.subarray(offset, offset + 5)) !== "xref\n") return null;
+  return record.pdf;
+}
+
+// The guest emits complete, already escaped vCard lines. Reject anything
+// outside the export response shape instead of guessing at status strings.
+export function contactsVCard(lines) {
+  if (!lines.length || lines.some(line => typeof line !== "string" || /[\r\n\0]/.test(line))) return null;
+  let cursor = 0;
+  while (cursor < lines.length) {
+    if (lines[cursor++] !== "BEGIN:VCARD" || lines[cursor++] !== "VERSION:4.0" ||
+        !lines[cursor++]?.startsWith("FN:")) return null;
+    while (/^(?:NICKNAME|EMAIL|TEL|NOTE|X-ID-KEY|X-ID-VERIFIED):/.test(lines[cursor] ?? "")) cursor++;
+    if (lines[cursor++] !== "END:VCARD") return null;
+  }
+  return lines.join("\r\n") + "\r\n";
 }
 
 export function installSaves(meta, {current, instantiate, replace, storage=()=>localStorage, saved}) {

@@ -61,26 +61,20 @@ fn parse_board_positionals(
     let first = args
         .next()
         .ok_or_else(|| invalid("missing board arguments"))?;
-    let mut remaining: Vec<_> = args.collect();
+    let remaining: Vec<_> = args.collect();
     if first == "--favorite" {
-        if remaining.len() != 3 {
-            return Err(invalid("expected --favorite FILE DIR YYYY-MM-DD"));
-        }
-        let day = remaining.pop().unwrap();
-        let directory = PathBuf::from(remaining.pop().unwrap());
-        let favorite = PathBuf::from(remaining.pop().unwrap());
+        let [favorite, directory, day]: [_; 3] = remaining
+            .try_into()
+            .map_err(|_| invalid("expected --favorite FILE DIR YYYY-MM-DD"))?;
         Ok(BoardPositionals::Favorite {
-            favorite,
-            directory,
+            favorite: PathBuf::from(favorite),
+            directory: PathBuf::from(directory),
             day,
         })
     } else {
-        if remaining.len() != 3 {
-            return Err(invalid("expected DIR IANA_TZ YYYY-MM-DD STOP_ID"));
-        }
-        let stop = remaining.pop().unwrap();
-        let day = remaining.pop().unwrap();
-        let zone = remaining.pop().unwrap();
+        let [zone, day, stop]: [_; 3] = remaining
+            .try_into()
+            .map_err(|_| invalid("expected DIR IANA_TZ YYYY-MM-DD STOP_ID"))?;
         Ok(BoardPositionals::Direct {
             directory: PathBuf::from(first),
             zone,

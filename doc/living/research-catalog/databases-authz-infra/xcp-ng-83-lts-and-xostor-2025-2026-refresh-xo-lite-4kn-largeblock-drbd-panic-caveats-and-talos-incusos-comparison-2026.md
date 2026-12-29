@@ -19,6 +19,7 @@ On **June 16, 2025**, **XCP-ng `8.3`** formally transitioned to a **Long-Term Su
 ## 2. XCP-ng `8.3` LTS Verified Capabilities & Operational Details
 
 From [XCP-ng 8.3 LTS Documentation](https://docs.xcp-ng.org/releases/release-8-3/):
+
 - **Storage & Hardware**:
   - **4K Native (`4Kn`) Disks**: Added the `largeblock` local SR driver, which works around legacy storage-stack limitations by transparently emulating 512B blocks (at a documented performance cost).
   - **Upgrade-Safe Multipath**: `/etc/multipath/conf.d/custom.conf` is now preserved across upgrades (while direct edits to `/etc/multipath.conf` are overwritten).

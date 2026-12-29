@@ -372,9 +372,15 @@ async function recheckScenario(store: QueueStore): Promise<void> {
   clock = T0;
   const env = hostedEnv();
   const make = async (issue: number) => {
-    const result = await executeQueueVerb(store, "enqueue", {
-      queue: "repo-health", packet: fixPacket(issue, {}, { priority: 15 }),
-    }, env);
+    const result = await executeQueueVerb(
+      store,
+      "enqueue",
+      {
+        queue: "repo-health",
+        packet: fixPacket(issue, {}, { priority: 15 }),
+      },
+      env,
+    );
     assert.equal(result["ok"], true);
     return (result["row"] as JsonObject)["id"] as number;
   };
@@ -388,10 +394,13 @@ async function recheckScenario(store: QueueStore): Promise<void> {
     await store.appendEvent(null, id, "blocked", { via: "claim_payload_quarantine" }, iso(clock));
   }
   await store.updateTask(timer, {
-    status: "blocked", ready_condition: { kind: "time", until: iso(clock - 60) },
+    status: "blocked",
+    ready_condition: { kind: "time", until: iso(clock - 60) },
   });
   if (!(store instanceof FixtureQueueStore)) {
-    store.allTasks = async () => { throw new Error("rechecks must not materialize the queue"); };
+    store.allTasks = async () => {
+      throw new Error("rechecks must not materialize the queue");
+    };
   }
   const run = async (name: string, args: JsonObject) => {
     const result = await executeQueueVerb(store, name, args, env);
@@ -407,9 +416,15 @@ async function recheckScenario(store: QueueStore): Promise<void> {
   const update = store.conditionalUpdateTask.bind(store);
   store.conditionalUpdateTask = async (...args) => {
     if (args[2].status === "queued") {
-      await store.upsertLease({
-        task_id: second, worker_id: "new-worker", lease_until: iso(clock + 60), heartbeat_at: iso(clock),
-      }, { keepWorker: false });
+      await store.upsertLease(
+        {
+          task_id: second,
+          worker_id: "new-worker",
+          lease_until: iso(clock + 60),
+          heartbeat_at: iso(clock),
+        },
+        { keepWorker: false },
+      );
     }
     return update(...args);
   };
@@ -453,7 +468,12 @@ test("session lookup chooses the latest task, breaks ties by id and ignores late
       const { store } = t;
       const ids: number[] = [];
       for (const issue of [1001, 1002, 1003]) {
-        const enq = await executeQueueVerb(store, "enqueue", { queue: "repo-health", packet: fixPacket(issue) }, hostedEnv());
+        const enq = await executeQueueVerb(
+          store,
+          "enqueue",
+          { queue: "repo-health", packet: fixPacket(issue) },
+          hostedEnv(),
+        );
         const id = (enq["row"] as JsonObject)["id"] as number;
         ids.push(id);
         await store.updateTask(id, { progress: { session_id: "s" }, claimed_at: iso(issue === 1003 ? T0 - 1 : T0) });
@@ -462,10 +482,17 @@ test("session lookup chooses the latest task, breaks ties by id and ignores late
       for (const [offset, session] of ["s", "s", "other"].entries()) {
         await store.appendEvent(null, chosen, "session_bound", { session_id: session }, iso(T0 + offset));
       }
-      store.allTasks = async () => { throw new Error("unexpected full scan"); };
-      store.eventsForTask = async () => { throw new Error("unexpected history read"); };
+      store.allTasks = async () => {
+        throw new Error("unexpected full scan");
+      };
+      store.eventsForTask = async () => {
+        throw new Error("unexpected history read");
+      };
       assert.deepEqual(await store.latestSessionTask("s"), {
-        id: chosen, claimedAt: iso(T0), notBefore: null, startedAt: iso(T0 + 1),
+        id: chosen,
+        claimedAt: iso(T0),
+        notBefore: null,
+        startedAt: iso(T0 + 1),
       });
       assert.equal(await store.latestSessionTask("missing"), null);
     } finally {

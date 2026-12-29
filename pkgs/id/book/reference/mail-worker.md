@@ -1,19 +1,19 @@
 # The mail Worker API
 
-Source: https://github.com/developing-today/code/blob/main/nixos/services/id-mail/worker/src/index.js, https://github.com/developing-today/code/blob/main/nixos/services/id-mail/worker/src/transports/email.js, https://github.com/developing-today/code/blob/main/nixos/services/id-mail/worker/src/limiter.js, https://github.com/developing-today/code/blob/main/nixos/services/id-mail/worker/config.json, https://github.com/developing-today/code/blob/main/nixos/services/id-mail/worker/cloudflare.config.ts, https://github.com/developing-today/code/blob/main/nixos/services/id-mail/worker/DEPLOYMENT.md, https://github.com/developing-today/code/blob/main/nixos/services/id-mail/default.nix, https://github.com/developing-today/code/blob/main/nixos/services/id-mail/cloudflare-mail.sh
+Source: https://github.com/developing-today/code/blob/main/nixos/services/id-mail/worker/src/index.js, https://github.com/developing-today/code/blob/main/nixos/services/id-mail/worker/src/transports/email.js, https://github.com/developing-today/code/blob/main/nixos/services/id-mail/worker/src/limiter.js, https://github.com/developing-today/code/blob/main/nixos/services/id-mail/worker/worker-config.json, https://github.com/developing-today/code/blob/main/nixos/services/id-mail/worker/cloudflare.config.ts, https://github.com/developing-today/code/blob/main/nixos/services/id-mail/worker/DEPLOYMENT.md, https://github.com/developing-today/code/blob/main/nixos/services/id-mail/default.nix, https://github.com/developing-today/code/blob/main/nixos/services/id-mail/cloudflare-mail.sh
 
 This chapter documents the ID mail Worker **as it stands**: the production mail surface for ID, in `nixos/services/id-mail/worker/`. It is a separate package, with its own bindings, routes and deployment workflows, from the hosted edition in [The hosted Worker API](hosted-worker.md) (`pkgs/id/hosted-worker`, deployed via `wrangler.deploy.toml` and `.github/workflows/id-hosted-worker-deploy.yml`, #27686): this `mail` Worker is the one the live ID node's mail wiring points at.
 
 | Item               | Value                                                                                                                                           |
 | ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| Worker name        | `mail` (the `worker` key of `config.json`; the package name in `package.json` is also `mail`)                                                   |
+| Worker name        | `mail` (the `worker` key of `worker-config.json`; the package name in `package.json` is also `mail`)                                                   |
 | Source             | `nixos/services/id-mail/worker/` — entry point `src/index.js`, one transport in `src/transports/email.js`, the rate limiter in `src/limiter.js` |
-| Compatibility date | `2026-10-01` (`compatibilityDate` in `config.json`)                                                                                             |
-| `workers.dev`      | `true` (`workersDev` in `config.json`)                                                                                                          |
-| Retires            | `id-mail` (the `retire` list in `config.json`; see "Deployment" below for which path acts on it)                                                |
+| Compatibility date | `2026-10-01` (`compatibilityDate` in `worker-config.json`)                                                                                             |
+| `workers.dev`      | `true` (`workersDev` in `worker-config.json`)                                                                                                          |
+| Retires            | `id-mail` (the `retire` list in `worker-config.json`; see "Deployment" below for which path acts on it)                                                |
 | Sender             | `id@security.cab` (the only entry in `senders`, and the only address either caller may send from)                                               |
 
-There is **no `wrangler.toml`** in this package. The configuration of record is `config.json`, consumed two ways: `cloudflare.config.ts` builds the Worker definition for the pinned `cf` CLI from it, and `deploy.mjs` generates a Wrangler configuration (`.generated/wrangler.json`) from it for the operator deploy path. A reader looking for a Wrangler file to edit will not find one; `config.json` is the file to change, and [Keeping this book current](../development/keeping-this-book-current.md) applies to it.
+There is **no `wrangler.toml`** in this package. The configuration of record is `worker-config.json`, consumed by `cloudflare.config.ts` (which builds the Worker definition for the pinned `cf` CLI) and validated by `deploy.mjs` before deploying via `cf` (#35124). A reader looking for a Wrangler file to edit will not find one; `worker-config.json` is the file to change, and [Keeping this book current](../development/keeping-this-book-current.md) applies to it.
 
 ## What it does, and for whom
 
@@ -29,14 +29,14 @@ The template check is the Worker's part of the confirmation design: the producti
 
 ## Routes
 
-`config.json` declares four routes, each attached as a custom domain by the generated configuration:
+`worker-config.json` declares four routes:
 
 | Route                  | Notes                                                                                                                                  |
 | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
 | `mail.security.cab`    | The route the live host configuration uses: `nixos/hosts/default.nix` sets `services.id-mail.workerUrl = "https://mail.security.cab"`. |
-| `mail.id.security.cab` | Also declared in `config.json`.                                                                                                        |
-| `id-mail.security.cab` | Also declared in `config.json`.                                                                                                        |
-| `mail-id.security.cab` | Also declared in `config.json`.                                                                                                        |
+| `mail.id.security.cab` | Also declared in `worker-config.json`.                                                                                                        |
+| `id-mail.security.cab` | Also declared in `worker-config.json`.                                                                                                        |
+| `mail-id.security.cab` | Also declared in `worker-config.json`.                                                                                                        |
 
 All four routes reach the same Worker and the same single handler: the handler does not branch on the host. There is exactly one HTTP route in the code — `POST` on any path — specified under "The request" below. The promotion workflow's health probe (see "Deployment") POSTs to each configured route and expects the unauthenticated `401` described there.
 
@@ -71,10 +71,10 @@ On success the Worker answers `200` with `{"messageIds": [...]}` — one Cloudfl
 Authentication is a bearer token per caller, checked against the `CALLERS` secret binding:
 
 - The Worker SHA-256-hashes the presented token and compares the hex digest against each caller's stored `sha256` in `CALLERS`, using a constant-time-style comparison over the digest text. The secret therefore holds digests, never the tokens themselves.
-- `deploy.mjs` builds `CALLERS` at deploy time: for each caller in `config.json` it reads the token from the Bitwarden secret named by that caller's `tokenKey` and stores only its SHA-256 hex.
+- `deploy.mjs` builds `CALLERS` at deploy time: for each caller in `worker-config.json` it reads the token from the Bitwarden secret named by that caller's `tokenKey` and stores only its SHA-256 hex.
 - A missing or unmatched token is `401 {"error":"unauthorized"}`. This response is also the deployment health signal: the promotion workflow probes each route with an unauthenticated POST and expects exactly this `401`, returned after the Worker has validated its `CALLERS` and `MAIL_CONFIG` bindings and before it touches the Durable Object or the email transport, so the probe can never send mail.
 
-The callers declared in `config.json`:
+The callers declared in `worker-config.json`:
 
 | Caller  | Bitwarden token name (`tokenKey`) | Mode       | `from`            | `maxRecipients` |
 | ------- | --------------------------------- | ---------- | ----------------- | --------------- |
@@ -84,20 +84,20 @@ The callers declared in `config.json`:
 - `template` mode (`amd`, the production node's caller): subject and body must match a configured template, as described above.
 - `free` mode (`admin`): any subject and body that pass the general field checks may be sent, to up to five recipients.
 
-Grants are validated twice: `deploy.mjs` validates `config.json` before deploying (modes must be `template` or `free`, grant senders must be within `senders`, recipient caps must be positive integers, template mode requires templates), and the Worker re-validates the shape of both `MAIL_CONFIG` and `CALLERS` on every request, failing closed with `500` rather than acting on a value of the wrong shape (#6970).
+Grants are validated twice: `deploy.mjs` validates `worker-config.json` before deploying (modes must be `template` or `free`, grant senders must be within `senders`, recipient caps must be positive integers, template mode requires templates), and the Worker re-validates the shape of both `MAIL_CONFIG` and `CALLERS` on every request, failing closed with `500` rather than acting on a value of the wrong shape (#6970).
 
 ## Configuration and environment reference
 
-The Worker reads four bindings, declared in `cloudflare.config.ts` and mirrored in the Wrangler configuration `deploy.mjs` generates:
+The Worker reads four bindings, declared in `cloudflare.config.ts` from `worker-config.json`:
 
 | Binding       | Type                                                   | Content                                                                                                                                                                                                                                                                                             |
 | ------------- | ------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `MAIL_CONFIG` | Text (plain-text var in the generated Wrangler config) | JSON built from `config.json` by both config paths, containing exactly `defaultTransport`, `transports`, `limits` and `templates`. Caller definitions and routes are **not** in it.                                                                                                                 |
-| `CALLERS`     | Secret                                                 | JSON object keyed by caller name: `{sha256, transports}` per caller, where `transports` maps a transport name to its grant `{mode, from, maxRecipients}`. Set by `wrangler secret put CALLERS` on the operator deploy path; inherited from the current active version on the workflow publish path. |
-| `EMAIL`       | Send-email binding                                     | `allowedSenderAddresses` is the `senders` list from `config.json`: `id@security.cab` only.                                                                                                                                                                                                          |
-| `LIMITER`     | Durable Object namespace                               | The `Limiter` class exported from `src/limiter.js`, in the same Worker. Migration tag `v1`, SQLite-backed (`new_sqlite_classes = ["Limiter"]` in the generated config).                                                                                                                             |
+| `MAIL_CONFIG` | Text (`bindings.text`)                                 | JSON built from `worker-config.json` in `cloudflare.config.ts`, containing exactly `defaultTransport`, `transports`, `limits` and `templates`. Caller definitions and routes are **not** in it.                                                                                                     |
+| `CALLERS`     | Secret (`bindings.secret()`)                           | JSON object keyed by caller name: `{sha256, transports}` per caller, where `transports` maps a transport name to its grant `{mode, from, maxRecipients}`. Passed to `cf deploy --secrets-file` via a mode-0600 temp file on the operator deploy path (#35124); inherited from the current active version on the workflow publish path. |
+| `EMAIL`       | Send-email binding                                     | `allowedSenderAddresses` is the `senders` list from `worker-config.json`: `id@security.cab` only.                                                                                                                                                                                                          |
+| `LIMITER`     | Durable Object namespace                               | The `Limiter` class exported from `src/limiter.js`, in the same Worker. SQLite-backed (`cfExports.durableObject({ state: "created", storage: "sqlite" })` in `cloudflare.config.ts`).                                                                                                             |
 
-The `MAIL_CONFIG` values as configured today, from `config.json`:
+The `MAIL_CONFIG` values as configured today, from `worker-config.json`:
 
 | Key                         | Value                                                                                                            |
 | --------------------------- | ---------------------------------------------------------------------------------------------------------------- |
@@ -170,7 +170,7 @@ Tests: the package's `npm test` runs four Node suites — `runtime.test.mjs` (th
 
 Deployment has two distinct paths, and `DEPLOYMENT.md` in the package is the operator record for the second:
 
-1. **The operator command `id-mail-deploy`** (from `deploy.nix`, running `deploy.sh` → `deploy.mjs`). It validates `config.json`, generates `.generated/wrangler.json`, dry-runs the deploy, then — on a real run — retires each Worker in the `retire` list (`id-mail`) **before** deploying, because a hostname can belong to only one Worker; deploys `mail`; and sets the `CALLERS` secret from the Bitwarden tokens. `deploy.mjs` accepts exactly one optional argument, `--dry-run`; any other or duplicated argument aborts with exit `2` before any deploy work (#3281, #7855). `deploy.sh` supplies `CLOUDFLARE_ACCOUNT_ID` from sops, and `deploy.mjs` additionally needs `BWS_ACCESS_TOKEN` for the token lookups.
+1. **The operator command `id-mail-deploy`** (from `deploy.nix`, running `deploy.sh` → `deploy.mjs`). It validates `worker-config.json`, runs `cf deploy --dry-run`, then — on a real run — retires each Worker in the `retire` list (`id-mail`) **before** deploying, because a hostname can belong to only one Worker; and runs `cf deploy --secrets-file <temp>` with a mode-0600 temp JSON file carrying `CALLERS` built from the Bitwarden tokens (deleting the temp file on return; there is no `.generated/wrangler.json` or post-deploy `wrangler secret put` step, #35124). `deploy.mjs` accepts exactly one optional argument, `--dry-run`; any other or duplicated argument aborts with exit `2` before any deploy work (#3281, #7855). `deploy.sh` supplies `CLOUDFLARE_ACCOUNT_ID` from sops, and `deploy.mjs` additionally needs `BWS_ACCESS_TOKEN` for the token lookups.
 2. **The GitHub workflows `id-mail-worker-publish` and `id-mail-worker-promote`.** Both are manual, main-only, and default-off (a confirmation input defaults to false). Publish uploads a new version with the pinned `cf` CLI and the Workers Versions API but does **not** deploy it; it records a provenance artifact (version ID, run tag, commit SHA, the active deployment observed before upload) and fails if the active deployment changes during the upload or if the latest uploaded version is not the active one — so the new version inherits `CALLERS` from the current live version, never from an unpromoted upload. Promote takes a successful publish run ID and attempt, re-verifies the artifact, the exact version and tag, the unchanged active deployment, the inherited `CALLERS` binding descriptor and the version's bindings and settings; probes every configured route with the unauthenticated POST that must answer `401`; then creates a 100% deployment of only that version and repeats the metadata checks and probes. Neither workflow calls route/trigger operations, changes script settings, writes secrets, or retires or deletes Workers — the `retire` list is acted on only by the operator path above, which is the distinction `DEPLOYMENT.md`'s scope notes are making.
 
 The workflows run in the protected GitHub environment `mail-worker-production` (main branch only, independent reviewer required) and read exactly one credential there, the environment-only secret named `ID_MAIL_WORKER_CF_TOKEN_MAIL_WORKER_PRODUCTION` — a Cloudflare API token with the Individual Workers Editor permission scoped to the account and the existing `mail` Worker. They never reference the generic `CLOUDFLARE_API_TOKEN`. `DEPLOYMENT.md` records that the environment did not yet exist in the repository's environment list at its writing and that neither workflow is to be dispatched until an administrator has created and protected it; this chapter repeats that as the package's own record, not as a live check. Publishing also assumes the `mail` Worker already exists: upload is not a bootstrap operation, and the repository variable `CLOUDFLARE_ACCOUNT_ID` must be set.

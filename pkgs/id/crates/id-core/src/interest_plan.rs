@@ -67,7 +67,7 @@ impl Pos {
     /// Squared distance to `other` (no overflow for world-scale
     /// coordinates: differences are clamped to ±2^20 first).
     #[must_use]
-    pub fn dist2(self, other: Pos) -> i64 {
+    pub fn dist2(self, other: Self) -> i64 {
         let clamp = |d: i64| d.clamp(-(1 << 20), 1 << 20);
         let dx = clamp(self.x - other.x);
         let dy = clamp(self.y - other.y);
@@ -91,7 +91,7 @@ pub enum Tier {
 impl Tier {
     /// Updates per second for this tier (0 when out of interest).
     #[must_use]
-    pub fn hz(self) -> u32 {
+    pub const fn hz(self) -> u32 {
         match self {
             Self::Hz60 => 60,
             Self::Hz10 => 10,
@@ -101,7 +101,7 @@ impl Tier {
     }
 
     /// The squared-distance bound of this tier.
-    fn bound(self) -> i64 {
+    const fn bound(self) -> i64 {
         match self {
             Self::Hz60 => NEAR_D2,
             Self::Hz10 => MID_D2,
@@ -283,7 +283,7 @@ mod tests {
         assert_eq!(plan, vec![(1, Tier::Hz10)]);
         // Forgotten once unobserved.
         let plan = p.plan(ORIGIN, &[]);
-        assert!(plan.is_empty());
+        assert_eq!(plan, [] as [(u64, crate::interest_plan::Tier); 0]);
         let plan = p.plan(ORIGIN, &[obs(1, 31, 0)]);
         assert_eq!(plan, vec![(1, Tier::Hz60)]);
     }
@@ -291,9 +291,9 @@ mod tests {
     #[test]
     fn handoffs_report_zone_changes_only() {
         let mut before = BTreeMap::new();
-        before.insert(1u64, "z0".to_string());
-        before.insert(2u64, "z0".to_string());
-        before.insert(3u64, "z9".to_string());
+        before.insert(1u64, "z0".to_owned());
+        before.insert(2u64, "z0".to_owned());
+        before.insert(3u64, "z9".to_owned());
         let mut moved = obs(2, 0, 0);
         moved.zone = "z1".into();
         let after = vec![obs(1, 0, 0), moved, obs(4, 0, 0)];

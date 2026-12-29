@@ -16,16 +16,16 @@
 
 ## Release Delta (`v144` → `v148` + Sep 2026 Nightly)
 
-| Release | Published | Verified Platform & Preservation Changes |
-| :--- | :--- | :--- |
-| **`v144`** | `2025-04-28` | **Switched host layer to SDL3**; added **CHD compressed disc support enabled by default** |
-| **`v145`** | `2025-07-09` | Incremental core accuracy & platform updates |
-| **`v146`** | `2025-08-26` | **N64 `paraLLEl-RDP` reinitialization on system reset** (addressing N64 save-state/reset regressions `#2100`); Windows ARM64 (`clang-cl`) binaries with PDBs |
-| **`v147`** | `2025-12-23` | **C++20 compiler requirement** adopted (`USES=compiler:c++20-lang`); linker fix (`#2329`) |
-| **`v148`** | `2026-05-30` | Latest stable release across Windows, macOS, Linux, and FreeBSD |
-| **`nightly 2026-09-23`** | `2026-09-23` | Active rolling development track beyond `v148` |
+| Release                  | Published    | Verified Platform & Preservation Changes                                                                                                                     |
+| :----------------------- | :----------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`v144`**               | `2025-04-28` | **Switched host layer to SDL3**; added **CHD compressed disc support enabled by default**                                                                    |
+| **`v145`**               | `2025-07-09` | Incremental core accuracy & platform updates                                                                                                                 |
+| **`v146`**               | `2025-08-26` | **N64 `paraLLEl-RDP` reinitialization on system reset** (addressing N64 save-state/reset regressions `#2100`); Windows ARM64 (`clang-cl`) binaries with PDBs |
+| **`v147`**               | `2025-12-23` | **C++20 compiler requirement** adopted (`USES=compiler:c++20-lang`); linker fix (`#2329`)                                                                    |
+| **`v148`**               | `2026-05-30` | Latest stable release across Windows, macOS, Linux, and FreeBSD                                                                                              |
+| **`nightly 2026-09-23`** | `2026-09-23` | Active rolling development track beyond `v148`                                                                                                               |
 
-*Sources: [ares GitHub Releases](https://github.com/ares-emulator/ares/releases), [FreshPorts `emulators/ares`](https://www.freshports.org/emulators/ares), [Bezel ares v148](https://retrobezel.com/retro-news/emulators/ares/), [ares Issue #2100](https://github.com/ares-emulator/ares/issues/2100).*
+_Sources: [ares GitHub Releases](https://github.com/ares-emulator/ares/releases), [FreshPorts `emulators/ares`](https://www.freshports.org/emulators/ares), [Bezel ares v148](https://retrobezel.com/retro-news/emulators/ares/), [ares Issue #2100](https://github.com/ares-emulator/ares/issues/2100)._
 
 ## Architectural Takeaways for Preservation & ROC Arcade (`#28437`)
 

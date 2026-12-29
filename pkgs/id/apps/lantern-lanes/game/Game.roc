@@ -8,7 +8,7 @@ Shot : { aim : U64, power : U64, spin : U64 }
 Model : {
     seed : U64, humans : U64, difficulty : U64, seat : U64,
     frame : U64, ball : U64, fresh : Bool, pins : List(U64), cards : List(Card),
-    shot : Shot, turns : List(U64), outcome : Str, notice : Str,
+    shot : Shot, turns : List(U64), outcome : Str, notice : Str, assists : U64,
 }
 
 Game := {}.{
@@ -54,7 +54,7 @@ init : U64 -> Model
 init = |seed| {
     seed: seed % 100, humans: 1, difficulty: 2, seat: 1,
     frame: 1, ball: 1, fresh: Bool.True, pins: rack, cards: List.repeat(empty_card, 4),
-    shot: default_shot, turns: [], outcome: "in_progress", notice: "Find the pocket beside the headpin.",
+    shot: default_shot, turns: [], outcome: "in_progress", notice: "Find the pocket beside the headpin.", assists: 0,
 }
 
 playing : Model -> Bool
@@ -78,6 +78,41 @@ winner = |m| {
         Err(_) => "draw"
     }
 }
+
+leader_total : Model -> U64
+leader_total = |m| List.fold(m.cards, 0, |n, c| if c.total > n { c.total } else { n })
+
+leader_seat : Model -> U64
+leader_seat = |m| match List.first(List.keep_if(seats, |i| card(m, i).total == leader_total(m))) {
+    Ok(i) => i
+    Err(_) => 0
+}
+
+leader_count : Model -> U64
+leader_count = |m| List.len(List.keep_if(seats, |i| card(m, i).total == leader_total(m)))
+
+# Grade is judged on the best human seat, so a CPU rout still
+# grades the human card. Marks are shown in the goal line.
+best_human : Model -> U64
+best_human = |m| List.fold(seats, 0, |n, i| if i <= m.humans and card(m, i).total > n { card(m, i).total } else { n })
+
+# Human [hint]/[auto] assists: at most 3 per match, each costs
+# 5 grade points off the best human total (raw card untouched).
+effective_human : Model -> U64
+effective_human = |m| {
+    best = best_human(m)
+    cost = 5 * m.assists
+    if cost >= best { 0 } else { best - cost }
+}
+
+grade_of : U64 -> Str
+grade_of = |total|
+    if total >= 240 { "S" }
+    else if total >= 180 { "A" }
+    else if total >= 140 { "B" }
+    else if total >= 100 { "C" }
+    else if total >= 60 { "D" }
+    else { "E" }
 
 # Every roll counts once for its own frame. An outstanding strike
 # adds a second copy of the next two rolls, a spare just the next.
@@ -181,33 +216,172 @@ roll = |m, code|
         fresh = next or clear
         note = if clear and m.fresh { "Strike!" } else if clear { "Spare!" }
             else if n == 0 { "Miss" } else { "${n.to_str()} pins" }
+        detail = if clear { "" } else { " - ${List.len(pins).to_str()} standing" }
+        finale = if last { " Match over." } else { "" }
         moved = {
             ..m, cards: cards, turns: List.append(m.turns, code),
-            shot: default_shot, fresh: fresh, pins: if fresh { rack } else { pins },
+            # Keep the thrown line as the next starting aim instead
+            # of resetting it; snapshot stores it as the pending shot.
+            shot: shot, fresh: fresh, pins: if fresh { rack } else { pins },
             seat: if next { m.seat % 4 + 1 } else { m.seat },
             frame: if next and m.seat == 4 { m.frame + 1 } else { m.frame },
             ball: if next { 1 } else if last { m.ball } else { m.ball + 1 },
-            notice: "P${m.seat.to_str()}  ${note}",
+            notice: "P${m.seat.to_str()}  ${note}${detail}${finale}",
         }
         if last { { ..moved, outcome: winner(moved) } } else { moved }
     }
 
+# Buttons, arrows, words and capitals all canonicalise to the
+# single-letter keys, so the turn tape stays canonical. Matching is
+# whole-word only: an unknown word never decomposes into key presses.
+lower : Str -> Str
+lower = |key| RocText.text_of(List.map(Str.to_utf8(key), |b| if b >= 65 and b <= 90 { b + 32 } else { b }))
+
+canon : Str -> Str
+canon = |raw| {
+    key = lower(raw)
+    if key == "<" or key == "left" or key == "arrowleft" or key == "a" { "a" }
+    else if key == ">" or key == "right" or key == "arrowright" or key == "d" { "d" }
+    else if key == "^" or key == "up" or key == "arrowup" or key == "power" or key == "w" { "w" }
+    else if key == "down" or key == "arrowdown" or key == "spin" or key == "s" { "s" }
+    else if key == "roll" or key == "bowl" or key == "throw" or key == "enter" or key == "space" or key == " " or key == "x" { "x" }
+    else if key == "auto" or key == "b" { "b" }
+    else if key == "cpu" or key == "c" { "c" }
+    else if key == "humans" or key == "players" or key == "u" { "u" }
+    else if key == "skill" or key == "difficulty" or key == "v" { "v" }
+    else if key == "reset" or key == "restart" or key == "r" { "reset" }
+    else if key == "next" or key == "rematch" or key == "again" or key == "n" { "next" }
+    else if key == "hint" or key == "help" or key == "h" or key == "?" { "hint" }
+    else { key }
+}
+
+spin_name : U64 -> Str
+spin_name = |spin| if spin == 1 { "Right" } else if spin == 2 { "Left" } else { "Straight" }
+
+# The exact line a paid hint recommends: right pocket on a full
+# rack (impact 9), otherwise a full-power sweep of the side the
+# first standing pin is on. Auto bowls the computer line instead.
+suggested : Model -> Shot
+suggested = |m|
+    if List.len(m.pins) == 10 { { aim: 5 - drift(m), power: 3, spin: 1 } }
+    else {
+        first = match List.first(m.pins) {
+            Ok(i) => column(i)
+            Err(_) => 6
+        }
+        base = if first < 6 { 2 } else { 10 }
+        { aim: base + 1 - drift(m), power: 3, spin: 0 }
+    }
+
+hint_text : Model -> Str
+hint_text = |m|
+    if !playing(m) {
+        "Hint: [next] rematch on a new lane at skill+1 (capped Hard, humans kept), [reset] same lane/setup; chase grade S at 240. (free)"
+    } else if cpu(m) {
+        "Hint: CPU seat - [cpu] or [auto] rolls it free; watch its line to read the drift. (free)"
+    } else {
+        shot = suggested(m)
+        gutter = if impact(m, m.shot) < 4 or impact(m, m.shot) > 16 { "that line gutters (!) - " } else { "" }
+        kind = if List.len(m.pins) == 10 { "strike pocket" } else { "spare sweep (a split may still leave pins)" }
+        "Hint: ${gutter}try Aim ${shot.aim.to_str()} Power 3 Spin ${spin_name(shot.spin)} for the ${kind}. (assist ${(m.assists + 1).to_str()}/3, -5 grade points)"
+    }
+
+danger_text : Model -> Str
+danger_text = |m|
+    if !playing(m) { "DANGER: none - match decided; [next] escalates skill, [reset] replays this lane" }
+    else if !cpu(m) and (impact(m, m.shot) < 4 or impact(m, m.shot) > 16) {
+        "DANGER: gutter line - move aim or change hook before [roll]"
+    } else if m.frame == 10 {
+        "DANGER: tenth-frame finale - strikes and spares earn fill balls"
+    } else if m.frame >= 8 and leader_seat(m) > m.humans and leader_total(m) > best_human(m) {
+        "DANGER: CPU leads the best human by ${(leader_total(m) - best_human(m)).to_str()} in the closing frames"
+    } else if m.frame >= 8 {
+        "DANGER: closing frames - spares and bonus balls swing the lead"
+    } else if !cpu(m) and !m.fresh and List.len(m.pins) <= 3 {
+        "DANGER: spare chance - ${List.len(m.pins).to_str()} standing, cover it for the bonus"
+    } else { "DANGER: open frames leak bonus chains - strikes/spares compound and rivals punish misses" }
+
+stage_text : Model -> Str
+stage_text = |m|
+    if !playing(m) { "Stage: match over" }
+    else if m.frame <= 3 { "Stage: settle in (frames 1-3; pressure rises 8-10)" }
+    else if m.frame <= 7 { "Stage: chase (frames 4-7; build bonus chains)" }
+    else if m.frame <= 9 { "Stage: closing (frames 8-9; protect the lead)" }
+    else { "Stage: finale (frame 10; fill balls decide it)" }
+
+# State-aware deck: only controls that can succeed right now are
+# declared (typed labels still answer with a notice when invalid).
+buttons_text : Model -> Str
+buttons_text = |m|
+    if !playing(m) { "Buttons: [next] [reset] [hint]" }
+    else if cpu(m) { "Buttons: [cpu] [auto] [hint] [reset]" }
+    else {
+        left = if m.shot.aim > 0 { "[left] " } else { "" }
+        right = if m.shot.aim < 12 { "[right] " } else { "" }
+        assist = if m.assists < 3 { "[auto] " } else { "" }
+        setup = if List.is_empty(m.turns) { "[humans] [skill] " } else { "" }
+        hint = if m.assists < 3 { "[hint] " } else { "" }
+        "Buttons: ${left}${right}[power] [spin] [roll] ${assist}${setup}${hint}[reset]"
+    }
+
+# Invalid presses answer in the notice instead of failing silently;
+# they never touch cards, pins or the turn tape.
 update : Model, U64, Str -> Model
-update = |m, pid, key| {
+update = |m, pid, raw| {
     s = m.shot
+    key = canon(raw)
     if pid == 0 { m }
-    else if key == "reset" { init(m.seed) }
-    else if !playing(m) { m }
-    else if key == "u" and List.is_empty(m.turns) { { ..m, humans: m.humans % 4 + 1 } }
-    else if key == "v" and List.is_empty(m.turns) { { ..m, difficulty: m.difficulty % 3 + 1 } }
-    else if cpu(m) { if key == "c" { roll(m, encode(computer(m))) } else { m } }
-    else if key == "b" { roll(m, encode(computer(m))) }
+    else if key == "reset" { { ..init(m.seed), humans: m.humans, difficulty: m.difficulty } }
+    else if key == "next" {
+        if playing(m) {
+            { ..m, notice: "Match in progress - finish it, or [reset] to restart this lane." }
+        } else { { ..init(m.seed + 1), humans: m.humans, difficulty: if m.difficulty < 3 { m.difficulty + 1 } else { 3 } } }
+    }
+    else if key == "hint" {
+        if playing(m) and !cpu(m) and m.assists >= 3 {
+            { ..m, notice: "Assists exhausted (3/3 used, -5 grade points each) - bowl your own line with [roll]." }
+        } else if playing(m) and !cpu(m) {
+            { ..m, assists: m.assists + 1, notice: hint_text(m) }
+        } else { { ..m, notice: hint_text(m) } }
+    }
+    else if !playing(m) {
+        { ..m, notice: "Match over - [next] rematch harder (humans kept, skill+1 capped) or [reset] same lane/setup." }
+    }
+    else if key == "u" {
+        if List.is_empty(m.turns) { { ..m, humans: m.humans % 4 + 1 } }
+        else { { ..m, notice: "Setup locked after the first roll - [reset], then [humans]/[skill]." } }
+    }
+    else if key == "v" {
+        if List.is_empty(m.turns) { { ..m, difficulty: m.difficulty % 3 + 1 } }
+        else { { ..m, notice: "Setup locked after the first roll - [reset], then [humans]/[skill]." } }
+    }
+    else if cpu(m) {
+        if key == "c" or key == "b" { roll(m, encode(computer(m))) }
+        else { { ..m, notice: "CPU turn (P${m.seat.to_str()}) - press [cpu] or [auto] to roll it." } }
+    }
+    else if key == "c" {
+        { ..m, notice: "Not a CPU turn - [roll] your line, or spend an assist on [auto] to let the computer bowl it." }
+    }
+    else if key == "b" {
+        if m.assists >= 3 {
+            { ..m, notice: "Assists exhausted (3/3 used, -5 grade points each) - bowl your own line with [roll]." }
+        } else {
+            rolled = roll(m, encode(computer(m)))
+            { ..rolled, assists: m.assists + 1 }
+        }
+    }
     else if key == "x" { roll(m, encode(s)) }
-    else if key == "a" and s.aim > 0 { { ..m, shot: { ..s, aim: s.aim - 1 } } }
-    else if key == "d" and s.aim < 12 { { ..m, shot: { ..s, aim: s.aim + 1 } } }
+    else if key == "a" {
+        if s.aim > 0 { { ..m, shot: { ..s, aim: s.aim - 1 } } }
+        else { { ..m, notice: "Aim already at the left edge." } }
+    }
+    else if key == "d" {
+        if s.aim < 12 { { ..m, shot: { ..s, aim: s.aim + 1 } } }
+        else { { ..m, notice: "Aim already at the right edge." } }
+    }
     else if key == "w" { { ..m, shot: { ..s, power: 1 + s.power % 3 } } }
     else if key == "s" { { ..m, shot: { ..s, spin: (s.spin + 1) % 3 } } }
-    else { m }
+    else { { ..m, notice: "Unknown control - use the Buttons row below, or [hint]." } }
 }
 
 # Two characters represent a throw from 00 to B6. The header carries
@@ -238,14 +412,26 @@ number = |bytes, i| digit(bytes, i) * 10 + digit(bytes, i + 1)
 snapshot : Model -> Str
 snapshot = |m| {
     head = "L1${pair(m.seed)}${pair(m.humans)}${pair(m.difficulty)}${pair(encode(m.shot))}"
-    List.fold(m.turns, head, |s, code| "${s}${pair(code)}")
+    body = List.fold(m.turns, head, |s, code| "${s}${pair(code)}")
+    # Additive assist suffix: absent at 0, so legacy snapshots are
+    # byte-identical. Turn pairs never contain H, so it is unambiguous.
+    if m.assists == 0 { body } else { "${body}H${m.assists.to_str()}" }
+}
+
+byte_at : List(U8), U64 -> U8
+byte_at = |bytes, i| match List.get(bytes, i) {
+    Ok(b) => b
+    Err(_) => 0
 }
 
 restore : Str -> Model
 restore = |text| {
     bytes = Str.to_utf8(text)
     size = List.len(bytes)
-    if size < 10 or size > 178 or size % 2 != 0 {
+    has_assists = size >= 12 and byte_at(bytes, size - 2) == 72
+    core = if has_assists { size - 2 } else { size }
+    assists = if has_assists { digit(bytes, size - 1) } else { 0 }
+    if core < 10 or core > 178 or core % 2 != 0 or !Str.starts_with(text, "L1") or assists > 3 {
         init(0)
     } else {
         humans = number(bytes, 4)
@@ -256,9 +442,14 @@ restore = |text| {
         } else {
             base = init(number(bytes, 2))
             start = { ..base, humans: humans, difficulty: difficulty }
-            codes = List.map_with_index(List.repeat("", (size - 10) / 2), |_v, i| number(bytes, 10 + 2 * i))
+            codes = List.map_with_index(List.repeat("", (core - 10) / 2), |_v, i| number(bytes, 10 + 2 * i))
             replay = List.fold(codes, start, roll)
-            candidate = if playing(replay) and !cpu(replay) { { ..replay, shot: decode(pending) } } else { replay }
+            # Always honour the stored pending shot: legacy snapshots
+            # stored the default shot on CPU/final states, new ones
+            # store the last thrown line. Both replay exactly. The
+            # snapshot equality check rejects non-canonical forgeries
+            # (H0, extra rolls, CPU codes the computer never threw).
+            candidate = { ..replay, shot: decode(pending), assists: assists }
             if snapshot(candidate) == text { candidate } else { init(0) }
         }
     }
@@ -270,14 +461,14 @@ records = |m| {
     points = List.fold(seats, "", |s, i| "${s}\"p${i.to_str()}\":${card(m, i).total.to_str()},")
     score = card(m, 1).total.to_str()
     result = "{\"app_id\":\"lantern-lanes\",\"result_kind\":\"match\",\"players\":[\"p1\",\"p2\",\"p3\",\"p4\"],\"score\":${score},\"outcome\":\"${m.outcome}\",\"summary\":\"Lantern Lanes / ${m.outcome} / P1 ${score}\"}"
-    "{${points}\"score\":${score},\"turns\":${List.len(m.turns).to_str()},\"frame\":${m.frame.to_str()},\"ball\":${m.ball.to_str()},\"humans\":${m.humans.to_str()},\"difficulty\":${m.difficulty.to_str()},\"seat\":${m.seat.to_str()},\"cpu\":${next_cpu},\"app_result\":${result}}"
+    "{${points}\"score\":${score},\"turns\":${List.len(m.turns).to_str()},\"frame\":${m.frame.to_str()},\"ball\":${m.ball.to_str()},\"humans\":${m.humans.to_str()},\"difficulty\":${m.difficulty.to_str()},\"seat\":${m.seat.to_str()},\"cpu\":${next_cpu},\"grade\":\"${grade_of(effective_human(m))}\",\"best_human\":${best_human(m).to_str()},\"effective_human\":${effective_human(m).to_str()},\"assists\":${m.assists.to_str()},\"app_result\":${result}}"
 }
 
 layout : Model, U64, U64 -> Str
 layout = |m, _w, _h| view(m)
 
 wants : Model -> Str
-wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+wants = |_m| "{}"
 
 # Rows 0..3 hold the rack. Rows 4..8 preview the full released
 # trajectory, including the drift and the selected hook.
@@ -311,17 +502,45 @@ view = |m| {
     board = Str.join_with(rows, "\n")
     level = if m.difficulty == 1 { "Easy" } else if m.difficulty == 2 { "Normal" } else { "Hard" }
     setup = "${m.humans.to_str()} human + ${(4 - m.humans).to_str()} CPU  ${level}"
-    spin = if m.shot.spin == 1 { "Right" } else if m.shot.spin == 2 { "Left" } else { "Straight" }
-    who = if playing(m) { "P${m.seat.to_str()}" } else if m.outcome == "draw" { "Draw" } else { "${m.outcome} wins" }
+    spin = spin_name(m.shot.spin)
+    grade = grade_of(effective_human(m))
+    who =
+        if playing(m) {
+            if cpu(m) { "P${m.seat.to_str()} (CPU) to roll" } else { "P${m.seat.to_str()} (human) to roll" }
+        } else if m.outcome == "draw" {
+            "DRAW at ${leader_total(m).to_str()} - best human ${best_human(m).to_str()}, Grade ${grade}"
+        } else if leader_seat(m) <= m.humans {
+            if m.humans == 1 {
+                "YOU WIN - P${leader_seat(m).to_str()} ${leader_total(m).to_str()}, Grade ${grade}"
+            } else {
+                "HUMANS WIN - P${leader_seat(m).to_str()} ${leader_total(m).to_str()}, Grade ${grade}"
+            }
+        } else {
+            "YOU LOSE - CPU P${leader_seat(m).to_str()} wins ${leader_total(m).to_str()}; best human ${best_human(m).to_str()}, Grade ${grade}"
+        }
     scores = List.fold(seats, "", |s, i| "${s}P${i.to_str()} ${card(m, i).total.to_str()}  ")
     cards = List.fold(seats, "", |s, i| "${s}\nP${i.to_str()}  ${card(m, i).marks}")
     hint =
-        if !playing(m) { "Reset to bowl again." }
-        else if cpu(m) { "C computer roll" }
-        else if List.is_empty(m.turns) { "U humans  V skill\nA/D aim  W power  S spin  X roll  B auto" }
-        else { "A/D aim  W power  S spin  X roll  B auto" }
-    controls = if playing(m) { "\nBall ${m.ball.to_str()}  Power ${m.shot.power.to_str()}  Spin ${spin}" } else { "" }
-    "LANTERN LANES  ${who}  ${m.frame.to_str()}/10\n${board}\n${scores}\n${setup}${controls}\n${m.notice}\n${hint}${cards}"
+        if !playing(m) { "Hint: [next] rematch harder (skill+1 capped Hard, humans kept), [reset] same lane/setup." }
+        else if cpu(m) { "Hint: [cpu] or [auto] rolls the computer seat free." }
+        else if List.is_empty(m.turns) { "Hint: [humans]/[skill] set the match before play; [hint]/[auto] are assists (3 max, -5 grade points each)." }
+        else { "Hint: assists left ${(3 - m.assists).to_str()} ([hint]/[auto], -5 grade points each); the + preview includes drift, ! warns gutter." }
+    leader =
+        if leader_total(m) == 0 { "  Leader: -" }
+        else if leader_count(m) > 1 { "  Leader: tied at ${leader_total(m).to_str()}" }
+        else if leader_seat(m) <= m.humans { "  Leader: p${leader_seat(m).to_str()} (human) ${leader_total(m).to_str()}" }
+        else { "  Leader: p${leader_seat(m).to_str()} (CPU) by ${(leader_total(m) - best_human(m)).to_str()} over best human" }
+    controls =
+        if !playing(m) { "Final: best human ${best_human(m).to_str()}  Grade ${grade}  (marks D60 C100 B140 A180 S240)" }
+        else if cpu(m) { "Ball ${m.ball.to_str()}  CPU line hidden - [cpu] rolls it" }
+        else {
+            "Ball ${m.ball.to_str()}  Aim ${m.shot.aim.to_str()}  Power ${m.shot.power.to_str()}  Spin ${spin}  Pins standing ${List.len(m.pins).to_str()}"
+        }
+    danger_line = "\n${danger_text(m)}"
+    grade_line = "Grade: ${grade} (best human ${best_human(m).to_str()} raw, ${effective_human(m).to_str()} effective after ${m.assists.to_str()} assists; marks D60 C100 B140 A180 S240)"
+    buttons = buttons_text(m)
+    goal = "GOAL: highest total after 10 frames. X strike = 10 + next 2 rolls, / spare = 10 + next 1. Grade marks D60 C100 B140 A180 S240."
+    "LANTERN LANES  ${who}  Frame ${m.frame.to_str()}/10\n${goal}\n${board}\n${scores}${leader}\n${setup}  ${stage_text(m)}\n${controls}\n${grade_line}\n${m.notice}${danger_line}\n${buttons}\n${hint}${cards}"
 }
 
 play : Model, Str -> Model
@@ -354,8 +573,14 @@ expect {
     strike.seat == 2 and cpu(strike) and card(strike, 1).marks == "X "
     and card(spare, 1).marks == "8/ " and card(spare, 1).total == 10
     and List.len(play(start, "x").pins) == 4 and play(start, "x").ball == 2
-    and play(strike, "buvx") == strike and List.len(play(strike, "c").turns) == 2
-    and play(start, "c?") == start and update(start, 0, "x") == start
+    and List.len(play(strike, "uvx").turns) == 1 and Str.contains(play(strike, "x").notice, "CPU turn")
+    and Str.contains(play(strike, "u").notice, "Setup locked")
+    and List.len(play(strike, "b").turns) == 2 and List.len(play(strike, "c").turns) == 2
+    and strike.shot.power == 3 and strike.shot.spin == 1
+    and List.is_empty(play(start, "c").turns) and Str.contains(play(start, "c").notice, "Not a CPU turn")
+    and Str.contains(play(start, "?").notice, "Hint:") and play(start, "?").assists == 1
+    and snapshot(play(start, "?")) == "L100010219H1" and snapshot(start) == "L100010219"
+    and update(start, 0, "x") == start
     and Str.contains(records(strike), "\"cpu\":true") and Str.contains(records(spare), "\"p1\":10")
 }
 
@@ -367,7 +592,12 @@ expect {
     and tile(start, 0, 4) == "O" and tile(start, 8, 6) == "@"
     and tile(play(start, "x"), 3, 6) == "."
     and play(start, "uuuuvvvwwwsss") == start and restore(snapshot(pending)) == pending
-    and layout(start, 50, 30) == view(start) and Str.contains(wants(start), "subscribe")
+    and Str.contains(view(side), "DANGER: gutter") and Str.contains(view(start), "GOAL:")
+    and Str.contains(view(start), "Buttons: [left] [right] [power] [spin] [roll] [auto] [humans] [skill] [hint] [reset]")
+    and Str.contains(view(start), "DANGER:") and Str.contains(view(start), "Grade: E")
+    and Str.contains(view(start), "Grade marks") and Str.contains(view(start), "Stage: settle")
+    and Str.contains(update(side, 1, "left").notice, "left edge")
+    and layout(start, 50, 30) == view(start) and Str.starts_with(wants(start), "{")
 }
 
 # Full-match oracle: four players, each throwing twelve strikes.
@@ -379,28 +609,127 @@ expect {
     })
     final.outcome == "draw" and card(final, 1).total == 300 and card(final, 4).total == 300
     and final.frame == 10 and final.ball == 3 and List.len(final.turns) == 48
-    and restore(snapshot(final)) == final and play(final, "cxb") == final
-    and update(final, 1, "reset") == init(0)
+    and restore(snapshot(final)) == final and List.len(play(final, "cxb").turns) == 48
+    and Str.contains(play(final, "x").notice, "Match over") and Str.contains(view(final), "DRAW")
+    and update(final, 1, "reset").humans == 4 and update(final, 1, "reset").seed == 0
+    and update(final, 1, "next").seed == 1 and update(final, 1, "next").humans == 4
+    and playing(update(final, 1, "next")) and List.is_empty(update(init(0), 1, "next").turns)
+    and Str.contains(update(init(0), 1, "next").notice, "in progress")
     and restore("${snapshot(final)}00") == init(0)
 }
 
-# At each difficulty the computer and auto-roll must complete a game
+# At each difficulty the computer seats plus manual human rolls
 # within 21 deliveries per seat, including fill balls in frame ten.
 expect {
     List.all([1, 2, 3], |d| {
         base = init(9)
         start = { ..base, difficulty: d }
-        final = List.fold(List.repeat("", 84), start, |m, _v| update(m, 1, if cpu(m) { "c" } else { "b" }))
+        final = List.fold(List.repeat("", 84), start, |m, _v| {
+            if playing(m) { update(m, 1, if cpu(m) { "c" } else { "x" }) } else { m }
+        })
         !playing(final) and !cpu(final) and restore(snapshot(final)) == final
         and List.all(final.cards, |c| c.total <= 300 and c.first == 0 and c.second == 0)
     })
 }
 
+# Snapshot guards, including a legacy CPU-turn snapshot whose
+# pending shot was the default (19) after a roll.
 expect {
     base = init(0)
     human = snapshot(play(base, "aawsx"))
     restore("bad") == base and restore("L101000219") == base and restore("L101010419") == base
     and restore("L1010102B7") == base and restore("L1010102190") == base
-    and restore("${human}00") == base
+    and restore("${human}00") == base and restore("X10001021969") == base
+    and restore("L20001021969") == base
+    and card(restore("L10001021969"), 1).marks == "X "
+    and restore("L10001021969").shot == default_shot and restore("L10001021969").seat == 2
+    and restore(human) == play(base, "aawsx")
     and pair(109) == "A9" and pair(116) == "B6" and encode(decode(116)) == 116
+}
+
+# Buttons/arrows/words drive the same shot as the letter keys.
+# Unknown words are whole-word rejects, never key decompositions.
+expect {
+    start = init(0)
+    update(start, 1, "left") == play(start, "a") and update(start, 1, "<") == play(start, "a")
+    and update(start, 1, "LEFT") == play(start, "a") and update(start, 1, "ArrowRight") == play(start, "d")
+    and update(start, 1, "power") == play(start, "w") and update(start, 1, "Spin") == play(start, "s")
+    and update(start, 1, "roll") == play(start, "x") and update(start, 1, "ROLL") == play(start, "x")
+    and update(start, 1, "X") == play(start, "x") and update(start, 1, "Auto").turns == play(start, "b").turns
+    and update(start, 1, "HUMANS").humans == 2 and update(start, 1, "Skill").difficulty == 3
+    and Str.contains(update(start, 1, "Hint").notice, "Hint:")
+    and Str.contains(view(start), "[roll]") and Str.contains(view(play(start, "aawsx")), "Leader: p1")
+    and update(play(start, "uu"), 1, "Reset").humans == 3
+    and List.is_empty(update(start, 1, "banana").turns)
+    and Str.contains(update(start, 1, "banana").notice, "Unknown control")
+    and List.is_empty(update(start, 1, "rollx").turns)
+    and List.len(update(play(start, "uux"), 1, "resetx").turns) == 1
+    and Str.contains(update(start, 1, "nextplease").notice, "Unknown control")
+}
+
+# Win completion: P1 throws twelve strikes against Normal CPU seats
+# (seed 0); the match must end as a graded YOU WIN and round-trip.
+expect {
+    start = init(0)
+    final = List.fold(List.repeat("", 84), start, |m, _z| {
+        if cpu(m) { update(m, 1, "c") }
+        else { roll(m, encode({ aim: 5 - drift(m), power: 3, spin: 1 })) }
+    })
+    final.outcome == "p1" and card(final, 1).total == 300 and grade_of(best_human(final)) == "S"
+    and Str.contains(view(final), "YOU WIN") and Str.contains(records(final), "\"grade\":\"S\"")
+    and restore(snapshot(final)) == final
+    and update(final, 1, "Next").humans == 1 and update(final, 1, "Next").difficulty == 3
+    and update(final, 1, "Next").seed == 1 and playing(update(final, 1, "Next"))
+}
+
+# Lose completion: P1 gutters every ball (aim 0, power 1, left hook
+# always leaves the lane) against the same CPU seats.
+expect {
+    start = init(0)
+    final = List.fold(List.repeat("", 84), start, |m, _z| {
+        if cpu(m) { update(m, 1, "cpu") } else { roll(m, 78) }
+    })
+    final.outcome == "p4" and card(final, 1).total == 0 and grade_of(best_human(final)) == "E"
+    and Str.contains(view(final), "YOU LOSE") and restore(snapshot(final)) == final
+    and update(final, 1, "reset").seed == 0 and update(final, 1, "reset").humans == 1
+    and grade_of(59) == "E" and grade_of(60) == "D" and grade_of(100) == "C"
+    and grade_of(140) == "B" and grade_of(180) == "A" and grade_of(240) == "S"
+}
+
+# Assists are capped/costed, buttons are state-aware, mixed-case
+# aliases canonicalise, and the H snapshot suffix is bounded.
+# Seed 0 frame 1: drift 1, so the paid hint line is Aim 4.
+expect {
+    start = init(0)
+    hinted = update(start, 1, "hint")
+    strike = play(start, "aawsx")
+    spent = { ..start, assists: 3 }
+    over = { ..start, outcome: "p1" }
+    rich = { ..start, assists: 1, cards: [{ ..empty_card, total: 100 }, empty_card, empty_card, empty_card] }
+    hinted.assists == 1 and Str.contains(hinted.notice, "Aim 4 Power 3 Spin Right")
+    and Str.contains(hinted.notice, "assist 1/3") and snapshot(hinted) == "L100010219H1"
+    and restore("L100010219H1").assists == 1 and restore("L100010219H2").assists == 2
+    and snapshot(restore("L100010219H2")) == "L100010219H2"
+    and restore("L100010219H0") == start and restore("L100010219H4") == start
+    and restore("L100010219H9") == start and restore("L100010219HH1") == start
+    and update(start, 1, "AUTO").assists == 1 and List.len(update(start, 1, "AUTO").turns) == 1
+    and update(strike, 1, "auto").assists == 0 and List.len(update(strike, 1, "auto").turns) == 2
+    and update(strike, 1, "hint").assists == 0 and Str.contains(update(strike, 1, "hint").notice, "free")
+    and update(over, 1, "hint").assists == 0
+    and Str.contains(update(spent, 1, "hint").notice, "Assists exhausted")
+    and Str.contains(update(spent, 1, "auto").notice, "Assists exhausted")
+    and List.is_empty(update(spent, 1, "auto").turns) and update(spent, 1, "hint").assists == 3
+    and Str.contains(view(spent), "Buttons: [left] [right] [power] [spin] [roll] [humans] [skill] [reset]")
+    and Str.contains(view(strike), "Buttons: [cpu] [auto] [hint] [reset]")
+    and Str.contains(view(over), "Buttons: [next] [reset] [hint]")
+    and Str.contains(view(over), "DANGER:") and Str.contains(view(over), "Grade:")
+    and Str.contains(view(play(start, "aaaaaa")), "Buttons: [right] [power] [spin] [roll] [auto] [humans] [skill] [hint] [reset]")
+    and update(start, 1, "LeFt") == play(start, "a") and update(start, 1, "ArrowLEFT") == play(start, "a")
+    and update(start, 1, "BoWl").turns == play(start, "x").turns
+    and update(start, 1, "PLAYERS").humans == 2 and update(start, 1, "DiFfIcUlTy").difficulty == 3
+    and update(start, 1, "ReStArT") == start
+    and update({ ..init(0), difficulty: 3, outcome: "p1" }, 1, "next").difficulty == 3
+    and update({ ..init(0), difficulty: 3, outcome: "p1" }, 1, "next").seed == 1
+    and effective_human(rich) == 95 and grade_of(effective_human(rich)) == "D"
+    and Str.contains(records(rich), "\"assists\":1") and Str.contains(records(rich), "\"grade\":\"D\"")
 }

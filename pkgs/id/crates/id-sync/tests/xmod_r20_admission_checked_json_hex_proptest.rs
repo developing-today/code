@@ -1,6 +1,8 @@
 //! Cross-module property-based tests for `admission`, `checked_json`, and `hex` contracts
 //! (Refs #2517, #4406, #8794, #10192, #17179, #17198).
 
+#![expect(clippy::expect_used)]
+
 use std::collections::BTreeMap;
 
 use id_core::json_unique::from_slice_without_duplicate_keys;

@@ -46,3 +46,14 @@ describe("input.css @source directives", () => {
     expect(markup).toContain("data-world-view");
   });
 });
+
+describe("input.css narrow viewport (#26241)", () => {
+  it("declares no fixed width or min-width wider than a 390px phone", () => {
+    const css = readFileSync(resolve(here, "input.css"), "utf8");
+    const offenders: string[] = [];
+    for (const match of css.matchAll(/(?:^|[;{])\s*(min-)?width\s*:\s*(\d+(?:\.\d+)?)px/g)) {
+      if (Number(match[2]) > 390) offenders.push(match[0].trim());
+    }
+    expect(offenders).toEqual([]);
+  });
+});

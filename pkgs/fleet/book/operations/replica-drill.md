@@ -119,3 +119,11 @@ Post on `#8583` and `#16874`: the window's start / sever / restore
 times, the participating clients and builds, each client's
 `replica_sync` JSON, and the step-6 accounting. A passing drill
 checks the final acceptance box on both issues.
+
+### Schedule registry
+
+Before booking a deployed drill window, check active backup and maintenance
+cadences (Surface 2 laptop timers, Surface 4 GitHub Actions workflows such as
+`fleet-queue-backup-d1.yml`, and Surface 6 PM-stack intervals) in
+[`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)
+so the sever window does not collide with a scheduled snapshot.

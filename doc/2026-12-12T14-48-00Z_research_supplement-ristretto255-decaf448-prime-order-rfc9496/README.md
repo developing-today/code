@@ -67,3 +67,6 @@ Core RFC 9496 guarantees:
   https://datatracker.ietf.org/doc/rfc9496/
 - IRTF CFRG RFC 9591 -- FROST Two-Round Schnorr Threshold Signatures (using `ristretto255`):
   https://datatracker.ietf.org/doc/rfc9591/
+  | Group | Underlying Curve | Encoded Element / Scalar Size | Security Property |
+  | --- | --- | --- | --- |
+  | **`decaf448`** | edwards448 (cofactor 4) | 56-byte element encoding; 56-byte little-endian scalar (same scalar field as edwards448) | Eliminates cofactor-4 torsion ambiguity with ~224-bit security margin |

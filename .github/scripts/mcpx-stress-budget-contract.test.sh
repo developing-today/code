@@ -14,9 +14,40 @@ import re
 
 workflow = Path(".github/workflows/mcpx.yml").read_text()
 docs = Path("pkgs/mcpx/docs/testing.md").read_text()
-triggers = workflow.split("on:\n", 1)[1].split("# Push-to-main runs", 1)[0]
-if "  push:\n" not in triggers or "  pull_request:\n" not in triggers:
-    raise SystemExit("mcpx workflow must run its push and PR jobs")
+triggers = workflow.split("\non:\n", 1)[1].split("\nconcurrency:", 1)[0]
+# The PR stress leg is dormant under the main-only CI policy. Keep its
+# budget checks below and guard what can consume a runner today.
+if set(re.findall(r"^  ([a-z_]+):", triggers, re.M)) != {"push", "schedule", "workflow_dispatch"}:
+    raise SystemExit("mcpx requires main pushes, nightly and manual dispatch")
+push = triggers.split("  push:\n", 1)[1].split("  schedule:", 1)[0]
+if "    branches: [main]\n" not in push or "    paths:\n" not in push:
+    raise SystemExit("mcpx push filtering missing")
+from fnmatch import fnmatchcase
+patterns = re.findall(r'^      - "([^"]+)"$', push, re.M)
+def runs(*paths):
+    return any(fnmatchcase(path, pattern) for path in paths for pattern in patterns)
+
+audit = "2026-12-24T08-00-00Z_phase_id_phase12_exit_audit_rerun"
+if not runs(f"doc/{audit}/{audit}.md"):
+    raise SystemExit("the Phase 12 release audit must trigger exact-commit MCPX evidence")
+unrelated = ("doc/other/report.md", "pkgs/id-explorer/player/player.mjs", "pkgs/id/apps/new/core/App.roc", "pkgs/id/book/index.md")
+if runs(*unrelated):
+    raise SystemExit("ID-only changes should not schedule the MCPX suite")
+for changed in ("pkgs/mcpx/go.mod", "pkgs/mcpx/internal/helper.go",
+                ".opencode/v2-profile/plugins/mcpx-session-v2/index.ts",
+                ".github/workflows/mcpx.yml", ".github/scripts/mcpx-stress-budget-contract.test.sh",
+                "go.work", "lib/default.nix", "flake.lock", "flake.nix"):
+    if not runs(*unrelated, changed):
+        raise SystemExit(f"missed shared or MCPX change: {changed}")
+group = "${{ github.workflow }}-${{ github.event_name == 'push' && 'main' || github.run_id }}"
+if "concurrency:\n  group: " + group + "\n  cancel-in-progress: false\n" not in workflow:
+    raise SystemExit("only pending main pushes may coalesce")
+budget_job = workflow.split("\n  budget:\n", 1)[1].split("    outputs:", 1)[0]
+if "    if: ${{ !cancelled() }}" not in budget_job:
+    raise SystemExit("record failed checks without scheduling budget jobs on cancellation")
+basic = workflow.split("\n  test:\n", 1)[1].split("\n      - name:", 1)[0]
+if "ref: ${{ github.event.pull_request.head.sha || github.sha }}" not in basic:
+    raise SystemExit("queued basic tests must check out the event commit")
 try:
     stress_pr = workflow.split("  stress-pr:\n", 1)[1].split("\n  stress-nightly:\n", 1)[0]
 except IndexError as exc:

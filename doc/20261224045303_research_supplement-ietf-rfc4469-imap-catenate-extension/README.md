@@ -6,7 +6,7 @@
 
 ## Overview
 
-IETF RFC 4469 (*Internet Message Access Protocol (IMAP) CATENATE Extension*, P. Resnick, April 2006, Proposed Standard, LEMONADE Working Group) updates IMAP4rev1 (RFC 3501) and MULTIAPPEND (RFC 3502) to enable **server-side message assembly**. Instead of forcing bandwidth-constrained or mobile mail clients to download large existing attachments and re-upload them in full when forwarding or replying with attachments, `CATENATE` extends the IMAP `APPEND` command to build a new message directly on the server from a sequence of client-supplied text literals and IMAP URL references (RFC 2192).
+IETF RFC 4469 (_Internet Message Access Protocol (IMAP) CATENATE Extension_, P. Resnick, April 2006, Proposed Standard, LEMONADE Working Group) updates IMAP4rev1 (RFC 3501) and MULTIAPPEND (RFC 3502) to enable **server-side message assembly**. Instead of forcing bandwidth-constrained or mobile mail clients to download large existing attachments and re-upload them in full when forwarding or replying with attachments, `CATENATE` extends the IMAP `APPEND` command to build a new message directly on the server from a sequence of client-supplied text literals and IMAP URL references (RFC 2192).
 
 ## Protocol Mechanics
 

@@ -31,11 +31,22 @@ import {
   type BlobsEnv,
   type Jurisdiction,
   type ObjectNamespaceLike,
+  tenantOpsStub,
   type R2BucketLike,
 } from "./routing.ts";
 import { BLOB_HOLDER_PATH, HDR_BLOB_HOLDER } from "./blob-holder-do.ts";
 import { HDR_METER_ROLLUP, METER_ROLLUP_PATH } from "./meter-rollup.ts";
-import { HDR_REGISTRY_DROP, HDR_REGISTRY_STAMP, REGISTRY_DROP_PATH, RegistryStampCheck } from "./registry-stamp.ts";
+import {
+  HDR_REGISTRY_CACHED,
+  HDR_REGISTRY_DROP,
+  HDR_REGISTRY_STAMP,
+  HDR_REGISTRY_VERIFIED,
+  REGISTRY_STAMP_PATH,
+  registryStamp,
+  REGISTRY_DROP_PATH,
+  REGISTRY_WRITE_VERIFY_MAX_AGE_MS,
+  RegistryStampCheck,
+} from "./registry-stamp.ts";
 import { TenancyRegistry, type TenancyDatabase } from "./tenancy-registry.ts";
 import { USAGE_METER_SCHEMA, readUsageMeter } from "./usage-meter.ts";
 import {
@@ -71,8 +82,9 @@ import {
   type FrameTransport,
   type SyncEventStore,
 } from "./bridge-session.ts";
-import type { IngestOutcome } from "./bridge-store.ts";
+import type { IngestOutcome, PullWindow } from "./bridge-store.ts";
 import { custodyReport } from "./custody.ts";
+import { HDR_TENANT_DATABASE_ID } from "./tenant-worker-binding.ts";
 import { SYNC_COORD_SCHEMA, SyncCoord, SyncCoordConflict, type SyncWatermark } from "./sync-coord.ts";
 import {
   ExportProductionError,
@@ -82,6 +94,7 @@ import {
   produceTwoSourceExport,
   produceExportSets,
   parseExportCursor,
+  citedContentHashes,
   EXPORT_PAGE_BYTES,
   EXPORT_PAGE_DEFAULT,
   EXPORT_PAGE_MAX,
@@ -245,6 +258,9 @@ interface Env extends BlobsEnv {
    * only after migration activation records a verified state digest
    * for this exact database id. */
   TENANT_DB_ID?: string;
+  /** In a tenant Worker script, the hosted worker's TenantOpsDO, bound
+   * across scripts, which reads this tenant's registry stamp (#30203). */
+  TENANT_OPS?: ObjectNamespaceLike;
   /** Slice B (#9955): per-user storage ceiling in bytes, as a
    * string var. Absent/empty = no ceiling. A malformed value
    * fails writes closed (see ceilingBytes). */
@@ -426,6 +442,8 @@ const CAP_EXEMPT_PATHS: ReadonlySet<string> = new Set([
  * about 90 bytes an author, so a store of some ten thousand authors
  * still fits. */
 const PULL_BODY_MAX = 1024 * 1024;
+/** Longest `from` or `until` a pull names (#31335): an author key. */
+const PULL_WINDOW_BOUND_MAX = 256;
 /** Largest heads list a pull answer carries in its header (#29872). */
 export const PULL_HEADS_HEADER_MAX = 64 * 1024;
 
@@ -433,16 +451,57 @@ export const PULL_HEADS_HEADER_MAX = 64 * 1024;
  * export, matched by prefix. */
 const EXPORT_BLOB_PREFIX = "/v1/bridge/export/blob/";
 
+/** TenantOpsDO could not be asked for the stamp (#30203). */
+class StampReadUnavailable extends Error {}
+
 export class UserDO {
   private state: DOState;
   private ready: Promise<void>;
   /** Bridge sessions live in this instance, by socket. Empty after
    * an eviction: a socket missing here is rebuilt from its row. */
   private liveSessions = new Map<WsSocketLike, HibernatingTransport>();
+  /** Each live session's heads version when it last wrote its sync
+   * watermark (#30258). In memory: a woken object writes once more. */
+  private settledHeads = new Map<string, string>();
 
   private env: Env;
   /** The registry stamp this object last verified (#29625). */
   private registryStamps = new RegistryStampCheck();
+  /** Requests whose registry stamp this object verified, so their
+   * answers can say so (#30203). */
+  private verifiedRequests = new WeakSet<Request>();
+
+  /** How this object reads its binding's central registry stamp: from
+   * TENANCY_DB in the hosted worker, or from TenantOpsDO in a tenant
+   * Worker script, which has no TENANCY_DB (#30203). Null when it can
+   * do neither, and then a stamp goes unverified, as before. */
+  private registryStampReader(bindingId: string, jurisdiction: string): (() => Promise<string | null>) | null {
+    if (this.env.TENANCY_DB) {
+      const registry = new TenancyRegistry(this.env.TENANCY_DB);
+      return async () => {
+        const row = await registry.binding(bindingId);
+        return row === null ? null : await registryStamp(row);
+      };
+    }
+    const ops = this.env.TENANT_OPS;
+    const databaseId = this.env.TENANT_DB_ID;
+    if (!ops || !databaseId) return null;
+    return async () => {
+      let res: Response;
+      try {
+        res = await tenantOpsStub(ops, bindingId, parseJurisdiction(jurisdiction)).fetch(
+          new Request(`https://tenant-ops${REGISTRY_STAMP_PATH}`, {
+            headers: { [HDR_TENANT_DATABASE_ID]: databaseId.toLowerCase() },
+          }),
+        );
+      } catch {
+        throw new StampReadUnavailable();
+      }
+      if (!res.ok) throw new StampReadUnavailable();
+      const body = (await res.json()) as { stamp?: unknown };
+      return typeof body.stamp === "string" ? body.stamp : null;
+    };
+  }
   /** Requests counted since the last write of `meta.requests`. A
    * write holds the response until it is replicated, so the counter is
    * written at most once per REQUEST_FLUSH_MS rather than on every
@@ -497,6 +556,25 @@ export class UserDO {
       // reads it, so later exports read only the blobs objects cite.
       // A fact about immutable bytes; not migrated, relearned after.
       sql.exec("CREATE TABLE IF NOT EXISTS blob_content (hash TEXT PRIMARY KEY, blake3 TEXT NOT NULL)");
+      // #29950: a paged export page looks up only the blobs its objects
+      // cite, by BLAKE3, and the blobs whose BLAKE3 is not known yet,
+      // whose number triggers keep so a page need not look for them
+      // once there are none.
+      sql.exec("CREATE INDEX IF NOT EXISTS blob_content_by_blake3 ON blob_content(blake3)");
+      sql.exec(
+        "CREATE TABLE IF NOT EXISTS blob_content_unknown (k INTEGER PRIMARY KEY CHECK (k = 1), n INTEGER NOT NULL)",
+      );
+      sql.exec(`CREATE TRIGGER IF NOT EXISTS blob_unknown_blobs_ins AFTER INSERT ON blobs BEGIN
+        UPDATE blob_content_unknown SET n = n + NOT EXISTS (SELECT 1 FROM blob_content c WHERE c.hash = NEW.hash) WHERE k = 1; END`);
+      sql.exec(`CREATE TRIGGER IF NOT EXISTS blob_unknown_blobs_del AFTER DELETE ON blobs BEGIN
+        UPDATE blob_content_unknown SET n = n - NOT EXISTS (SELECT 1 FROM blob_content c WHERE c.hash = OLD.hash) WHERE k = 1; END`);
+      sql.exec(`CREATE TRIGGER IF NOT EXISTS blob_unknown_content_ins AFTER INSERT ON blob_content BEGIN
+        UPDATE blob_content_unknown SET n = n - EXISTS (SELECT 1 FROM blobs b WHERE b.hash = NEW.hash) WHERE k = 1; END`);
+      sql.exec(`CREATE TRIGGER IF NOT EXISTS blob_unknown_content_del AFTER DELETE ON blob_content BEGIN
+        UPDATE blob_content_unknown SET n = n + EXISTS (SELECT 1 FROM blobs b WHERE b.hash = OLD.hash) WHERE k = 1; END`);
+      sql.exec(`INSERT INTO blob_content_unknown (k, n)
+        SELECT 1, (SELECT COUNT(*) FROM blobs b WHERE NOT EXISTS (SELECT 1 FROM blob_content c WHERE c.hash = b.hash))
+         WHERE NOT EXISTS (SELECT 1 FROM blob_content_unknown)`);
       // The signed-object bridge (#3818): the chain-store mirror
       // (events, chains, fork proofs, waiting pool) in this same
       // per-user database. IF NOT EXISTS throughout, so an object
@@ -1675,6 +1753,38 @@ export class UserDO {
 
   /** The blobs' known BLAKE3 for export (#29830). A frozen or sealed
    * migration source learns nothing new, so its export stays a read. */
+  /** The blobs a paged export page needs (#29950): those whose known
+   * BLAKE3 one of its objects cites, and those whose BLAKE3 is not
+   * known yet, since any of them might be cited. Not every blob, and
+   * not the content index of every blob, on every page. */
+  private exportPageBlobs(page: readonly { id: string; bytes: Uint8Array }[]): { hash: string }[] {
+    const sql = this.state.storage.sql;
+    const cited = [...new Set(page.flatMap((event) => citedContentHashes(event.bytes, event.id)))];
+    const hashes = new Set<string>();
+    for (let i = 0; i < cited.length; i += 90) {
+      const chunk = cited.slice(i, i + 90);
+      const rows = sql
+        .exec(
+          `SELECT c.hash AS hash FROM blob_content c JOIN blobs b ON b.hash = c.hash
+            WHERE c.blake3 IN (${chunk.map(() => "?").join(", ")})`,
+          ...chunk,
+        )
+        .toArray();
+      for (const row of rows) hashes.add(String(row.hash));
+    }
+    const unknown = sql.exec("SELECT n FROM blob_content_unknown WHERE k = 1").toArray();
+    if (unknown.length === 0 || Number(unknown[0].n) > 0) {
+      for (const row of sql
+        .exec(
+          "SELECT b.hash AS hash FROM blobs b WHERE NOT EXISTS (SELECT 1 FROM blob_content c WHERE c.hash = b.hash)",
+        )
+        .toArray()) {
+        hashes.add(String(row.hash));
+      }
+    }
+    return [...hashes].sort().map((hash) => ({ hash }));
+  }
+
   private blobContentIndex(): BlobContentIndex {
     const sql = this.state.storage.sql;
     return {
@@ -1790,19 +1900,30 @@ export class UserDO {
           if (snapshot.closed) {
             coord.end(attachment.irohHex, attachment.sid);
           } else {
-            const record = (heads: SyncWatermark[]) => {
-              if (coord.get(attachment.irohHex)?.session_id === attachment.sid) {
-                coord.advance(attachment.irohHex, attachment.sid, heads);
-              } else {
-                coord.own(attachment.irohHex, attachment.sid, heads);
-              }
-            };
-            // A D1-resident log answers asynchronously; the watermark
-            // is recorded when the heads arrive. A failed read leaves
-            // the previous watermark, which only resumes from earlier.
-            const heads = events.heads();
-            if (heads instanceof Promise) heads.then(record, () => {});
-            else record(heads);
+            const owned = coord.ownerOf(attachment.irohHex) === attachment.sid;
+            // The watermark holds every author's head, so it is
+            // rewritten only when the heads changed since this session
+            // last wrote it; otherwise the session is only kept alive
+            // (#30258). A woken object has no record and writes once.
+            const version = log.residency === "do" ? log.store.headsVersion() : null;
+            if (owned && version !== null && this.settledHeads.get(attachment.sid) === version) {
+              coord.touch(attachment.irohHex, attachment.sid);
+            } else {
+              const record = (heads: SyncWatermark[]) => {
+                if (owned) {
+                  coord.advance(attachment.irohHex, attachment.sid, heads);
+                } else {
+                  coord.own(attachment.irohHex, attachment.sid, heads);
+                }
+                if (version !== null) this.settledHeads.set(attachment.sid, version);
+              };
+              // A D1-resident log answers asynchronously; the watermark
+              // is recorded when the heads arrive. A failed read leaves
+              // the previous watermark, which only resumes from earlier.
+              const heads = events.heads();
+              if (heads instanceof Promise) heads.then(record, () => {});
+              else record(heads);
+            }
           }
         }
         this.saveBridgeSession(attachment.sid, snapshot);
@@ -1855,6 +1976,7 @@ export class UserDO {
 
   private forgetBridgeSession(socket: WsSocketLike, sid: string | null): void {
     this.liveSessions.delete(socket);
+    if (sid !== null) this.settledHeads.delete(sid);
     if (sid !== null) {
       const stateRows = this.state.storage.sql
         .exec("SELECT state FROM bridge_ws_sessions WHERE sid = ?", sid)
@@ -1994,6 +2116,13 @@ export class UserDO {
         // Ignore malformed URLs.
       }
     }
+    if (this.verifiedRequests.has(req) && res.status !== 101) {
+      try {
+        res.headers.set(HDR_REGISTRY_VERIFIED, "1");
+      } catch {
+        // An immutable answer goes without it: the door just reads fresh.
+      }
+    }
     // #5863 §2.3: every successful answer names the watermark it was
     // served at (a write: the one it committed at).
     if (res.status < 400 && res.status !== 101 && this.meta("binding_id") !== null) {
@@ -2032,9 +2161,26 @@ export class UserDO {
       // verified is checked against the central row before anything
       // else runs; a stale one is refused for the front door to retry.
       const registryStamp = req.headers.get(HDR_REGISTRY_STAMP);
-      if (registryStamp !== null && !isMigration && !internalCall && this.env.TENANCY_DB) {
-        const registry = new TenancyRegistry(this.env.TENANCY_DB);
-        await this.registryStamps.check(registryStamp, () => registry.binding(bindingId));
+      const readStamp = this.registryStampReader(bindingId, jurisdiction);
+      if (registryStamp !== null && !isMigration && !internalCall && readStamp !== null) {
+        // #30040: a write the front door routed on a cached row read
+        // nothing central on its way in, so it is trusted for a
+        // shorter time: a suspension reaches writes within it.
+        const cachedWrite =
+          req.headers.get(HDR_REGISTRY_CACHED) === "1" && req.method !== "GET" && req.method !== "HEAD";
+        const verified = await this.registryStamps
+          .checkStamp(registryStamp, readStamp, cachedWrite ? REGISTRY_WRITE_VERIFY_MAX_AGE_MS : undefined)
+          .then(
+            () => true,
+            (e: unknown) => {
+              // A tenant script that could not reach TenantOpsDO has
+              // not verified the stamp, and says nothing; a stale
+              // stamp is refused as it is for the hosted UserDO.
+              if (e instanceof StampReadUnavailable) return false;
+              throw e;
+            },
+          );
+        if (verified) this.verifiedRequests.add(req);
       }
       if (!isMigration && !internalCall && !sourceFenced && !targetStaged && targetActivated) {
         this.countRequest();
@@ -2195,7 +2341,7 @@ export class UserDO {
           {
             committed: true,
             pendingDelivery: (await store.waitingCount()) > 0,
-            acceptedBy: (await store.heads()).some((h) => h.next_seq > 0) ? bindingId : null,
+            acceptedBy: (await store.hasAppliedChain()) ? bindingId : null,
             retainedUntil: null,
           },
           new Date().toISOString(),
@@ -2259,6 +2405,8 @@ export class UserDO {
             const peer = await this.bridgeProof(req, bindingId, irohHex, "push", body);
             const store: SyncEventStore = this.eventLog().store;
             const rawEvents = decodeBatch(body, DEFAULT_BRIDGE_LIMITS);
+            const batchHeadsOnly = req.headers.get("x-bridge-heads-for") === "batch";
+            const batchAuthors = new Set<string>();
             const receipt = mintVerifiedBridgeBatch(peer, body);
             const admission = await admitHostedBridgeBatch({
               journal: this.bridgeStore(),
@@ -2273,6 +2421,7 @@ export class UserDO {
               prepareHooks: this.env.BRIDGE_PREPARE_HOOKS,
               outboxHooks: this.env.BRIDGE_OUTBOX_HOOKS,
               preflight: async (events) => {
+                for (const event of events) batchAuthors.add(event.authorHex);
                 // The storage ceiling is checked after strict whole-batch
                 // decode, still before prepare hooks or any retained write.
                 let newBytes = 0;
@@ -2299,8 +2448,15 @@ export class UserDO {
             // durable conflict reports; this path never selects a branch.
             return json({
               outcomes: outcomes.map(serializeOutcome),
-              heads: await store.heads(),
-              conflicts: await store.conflictReports(),
+              // A caller that already holds the heads asks for its
+              // batch's authors only (#29956), and is spared every
+              // author's chain on every batch.
+              heads: batchHeadsOnly ? await store.heads([...batchAuthors]) : await store.heads(),
+              // And their conflicts alone (#30230); a push without the
+              // header still gets every fork's report.
+              conflicts: batchHeadsOnly
+                ? await store.conflictReports([...batchAuthors])
+                : await store.conflictReports(),
             });
           }),
         );
@@ -2312,6 +2468,7 @@ export class UserDO {
         await this.bridgeProof(req, bindingId, irohHex, "pull", rawBytes);
         const store: SyncEventStore = this.eventLog().store;
         let positions = new Map<string, number>();
+        const window: PullWindow = {};
         let maxEvents = DEFAULT_BRIDGE_LIMITS.maxBatchEvents;
         try {
           const text = new TextDecoder("utf-8", { fatal: true }).decode(rawBytes);
@@ -2319,7 +2476,20 @@ export class UserDO {
           if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
             throw new Error("pull body must be object");
           }
-          const body = parsed as { positions?: unknown; max_events?: unknown };
+          const body = parsed as { positions?: unknown; max_events?: unknown; from?: unknown; until?: unknown };
+          // #31335: a window of authors, so a caller with many sends
+          // only that window's positions on each page.
+          for (const key of ["from", "until"] as const) {
+            const bound = body[key];
+            if (bound === undefined || bound === null) continue;
+            if (typeof bound !== "string" || bound.length > PULL_WINDOW_BOUND_MAX) {
+              throw new Error(`${key} must be an author string`);
+            }
+            window[key] = bound;
+          }
+          if (window.from !== undefined && window.until !== undefined && window.from >= window.until) {
+            throw new Error("from must sort before until");
+          }
           if (body.positions !== undefined) {
             if (!Array.isArray(body.positions)) throw new Error("positions must be array");
             for (const p of body.positions) {
@@ -2357,8 +2527,8 @@ export class UserDO {
         const log = this.eventLog();
         const page =
           log.residency === "do"
-            ? log.store.eventsFrom(positions, maxEvents)
-            : await log.store.eventsFrom(positions, maxEvents);
+            ? log.store.eventsFrom(positions, maxEvents, window)
+            : await log.store.eventsFrom(positions, maxEvents, window);
         const batch: Uint8Array[] = [];
         let batchBytes = 4; // the encoded count prefix encodeBatch writes
         let more = page.more;
@@ -2393,6 +2563,13 @@ export class UserDO {
           "content-type": "application/octet-stream",
           "x-bridge-more": more ? "1" : "0",
         };
+        // #31335: where the next page starts. Every author before the
+        // last one sent is complete, so the next page starts at that
+        // author, with its advanced position; a page that sent nothing
+        // ends at its window, and the next starts there.
+        const lastSent = batch.length > 0 ? page.events[batch.length - 1]!.author : null;
+        const nextFrom = lastSent ?? (more ? (window.until ?? null) : null);
+        if (more && nextFrom !== null) headers["x-bridge-next-from"] = nextFrom;
         const heads = headsAtEnd && more ? null : JSON.stringify(await store.heads());
         if (heads !== null && heads.length <= PULL_HEADS_HEADER_MAX) headers["x-bridge-heads"] = heads;
         else headers["x-bridge-heads-omitted"] = "1";
@@ -2430,12 +2607,9 @@ export class UserDO {
           bytes += event.bytes.length;
         }
         const more = page.length < read.length;
-        const blobRows = this.state.storage.sql
-          .exec("SELECT hash FROM blobs ORDER BY hash")
-          .toArray()
-          .map((r) => ({ hash: String(r.hash) }));
         const watermark = await log.store.appliedCount();
         try {
+          const blobRows = this.exportPageBlobs(page);
           const sets = await produceExportSets(
             page,
             blobRows,
@@ -2447,11 +2621,14 @@ export class UserDO {
             { contentIndex: this.blobContentIndex(), withBlobBytes: false },
           );
           const last = page[page.length - 1];
-          return json({
-            objects: exportSetsToWire(sets).objects,
-            next: more && last ? `${last.author}:${last.seq}` : null,
-            watermarks: { events: { residency: log.residency, watermark } },
-          });
+          return this.withNextNonce(
+            req,
+            json({
+              objects: exportSetsToWire(sets).objects,
+              next: more && last ? `${last.author}:${last.seq}` : null,
+              watermarks: { events: { residency: log.residency, watermark } },
+            }),
+          );
         } catch (e) {
           if (e instanceof ExportProductionError) {
             throw new FailClosed(502, "export_production_failed", e.message);
@@ -2477,10 +2654,13 @@ export class UserDO {
             `blob ${hash} is referenced by this store but R2 cannot produce it`,
           );
         }
-        return new Response(obj.body, {
-          status: 200,
-          headers: { "content-type": "application/octet-stream", "content-length": String(held[0].size) },
-        });
+        return this.withNextNonce(
+          req,
+          new Response(obj.body, {
+            status: 200,
+            headers: { "content-type": "application/octet-stream", "content-length": String(held[0].size) },
+          }),
+        );
       }
       if (url.pathname === "/v1/bridge/export" && req.method === "GET") {
         // §6 export production (slice 4b, #13157): the applied
@@ -2769,7 +2949,12 @@ export class UserDO {
             .toArray();
           const priorBytes = prior.length === 0 ? 0 : Number(prior[0].n);
           if (prior.length === 0) {
-            const keyCount = Number(this.state.storage.sql.exec("SELECT COUNT(*) AS n FROM kv").toArray()[0]?.n ?? 0);
+            // The trigger-kept meter's count (#29945), not a count of
+            // every key on every new one.
+            const meter = readUsageMeter(this.state.storage.sql);
+            const keyCount =
+              meter?.kvCount ??
+              Number(this.state.storage.sql.exec("SELECT COUNT(*) AS n FROM kv").toArray()[0]?.n ?? 0);
             if (keyCount >= 65536) {
               throw new FailClosed(409, "kv_key_limit", "maximum KV key count (65536) reached");
             }

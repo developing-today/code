@@ -151,7 +151,7 @@ try{
   const entries=map.locator('nav button')
   await entries.first().waitFor()
   assert.equal(await entries.count(),1)
-  assert.match(await entries.first().innerText(),/0\. 0\./)
+  assert.match(await entries.first().innerText(),/0,0/)
   await entries.first().click()
   await control('Go').click()
   await hint('Tube')
@@ -160,7 +160,8 @@ try{
   const shortcut=map.locator('nav button').filter({hasText:'101. 2.'})
   await shortcut.waitFor()
   assert.match(await shortcut.innerText(),/Go/)
-  assert.equal(await map.locator('form').isVisible(),false)
+  assert.equal(await map.locator('form').isVisible(),true)
+  assert.equal(await map.locator('canvas').count(),0)
   await capture('shortcut')
   const home={x:0,y:0},far={x:101,y:2}
   assert.deepEqual(trips.map(t=>[t.phase,t.source,t.target,t.returning]),[

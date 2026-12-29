@@ -2,8 +2,9 @@
 
 Zero-dependency pure Roc interactive-fiction chapters (`package [Episode,
 Checkpoint, Harbor, Floodgate, FloodgateCheckpoint] {}`). None of the modules
-use a clock, random state, I/O, host registration, or deploy; host wiring and
-save persistence are separate work.
+use a clock, random state, I/O, host registration, or deploy; the companion
+`roc-stdio` terminal host lives in
+[`../../examples/brass-lantern-stdio/README.md`](../../examples/brass-lantern-stdio/README.md).
 
 ## Chapters and commands
 
@@ -58,8 +59,20 @@ goal states (`UnreachableState`):
 
 ## Testing
 
-From `pkgs/id` with the pinned Roc toolchain:
+Run both the package and consumer test suites from the repository root with the pinned Roc compiler:
 
 ```sh
-roc test packages/id-brass-lantern/tests/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-brass-lantern/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-brass-lantern/tests/package.roc
 ```
+
+The [package manifest](package.roc) has 0 inline `expect` checks, and the [consumer test manifest](tests/package.roc) (`brass: "../package.roc"`) exposes three test modules totaling 28 `expect`s: [`tests/Consumer.roc`](tests/Consumer.roc) (15 `expect`s), [`tests/FloodgateConsumer.roc`](tests/FloodgateConsumer.roc) (7 `expect`s), and [`tests/FloodgateCheckpointConsumer.roc`](tests/FloodgateCheckpointConsumer.roc) (6 `expect`s).
+
+This package exports three pure chapters (`Episode`, `Harbor`, and `Floodgate`) plus their local checkpoints (`Checkpoint` for `BL1`, `Harbor.snapshot`/`Harbor.restore` for `BL2`, and `FloodgateCheckpoint` for `BL3`); see [`../../examples/brass-lantern-stdio/README.md`](../../examples/brass-lantern-stdio/README.md) for the companion `roc-stdio` host.
+
+## Scheduled CI & Fleet Registry
+
+Automated schedules covering `pkgs/id` packages are tracked in the canonical [fleet schedule registry](../../../../doc/fleet-schedule-registry.md):
+
+- [`id roc game`](../../../../.github/workflows/id-roc-game.yml) — runs daily at `07:17 UTC` (`17 7 * * *`) and on `workflow_dispatch` (per-job timeouts `5`–`180` min).
+- [`id`](../../../../.github/workflows/id-check.yml) — runs daily at `08:41 UTC` (`41 8 * * *`) and on `workflow_dispatch` (per-job timeouts `5`–`60` min).

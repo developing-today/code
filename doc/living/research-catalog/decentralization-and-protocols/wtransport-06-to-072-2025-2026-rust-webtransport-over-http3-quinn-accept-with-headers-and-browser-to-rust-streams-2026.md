@@ -16,14 +16,14 @@
 
 ## Release Progression (`0.6.1` → `0.7.2`)
 
-| Version | Date | Key Engineering Changes |
-| :--- | :--- | :--- |
-| **`0.6.1`** | `2025-03-21` | Session termination handling (`#239`), `with_bind_socket` builder fix (`#249`), non-blocking `connect_stream` finish fix (`#253`) |
+| Version     | Date         | Key Engineering Changes                                                                                                                                                                                                                                                                                                                   |
+| :---------- | :----------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`0.6.1`** | `2025-03-21` | Session termination handling (`#239`), `with_bind_socket` builder fix (`#249`), non-blocking `connect_stream` finish fix (`#253`)                                                                                                                                                                                                         |
 | **`0.7.0`** | `2026-02-08` | **`accept_from_connection`** (`#292`) to accept WebTransport sessions from an existing QUIC connection; `rcgen` `0.14.5` & TLS backend feature forwarding (`#279`/`#282`); `rustls-pemfile` migration; datagram receive logs moved from `debug` to `trace` (`#296`); `cargo-check-external-types` & lifetime lint cleanup (`#283`–`#286`) |
-| **`0.7.1`** | `2026-04-26` | **`accept_with_headers` on `SessionRequest`** (`#304`) for custom auth/protocol HTTP/3 response headers; **upstream fix for `close_reason()` race panic** (`#297`, preventing `"QUIC connection is still alive on close-cast"` panics); `x509-parser` `0.18.1` & `sha2` `0.11.0` |
-| **`0.7.2`** | `2026-08-11` | Fixed reachable assertion bug (`#317` / `#318`) |
+| **`0.7.1`** | `2026-04-26` | **`accept_with_headers` on `SessionRequest`** (`#304`) for custom auth/protocol HTTP/3 response headers; **upstream fix for `close_reason()` race panic** (`#297`, preventing `"QUIC connection is still alive on close-cast"` panics); `x509-parser` `0.18.1` & `sha2` `0.11.0`                                                          |
+| **`0.7.2`** | `2026-08-11` | Fixed reachable assertion bug (`#317` / `#318`)                                                                                                                                                                                                                                                                                           |
 
-*Sources: [BiagioFesta/wtransport Releases](https://github.com/BiagioFesta/wtransport/releases), [PQCrypta/wtransport-patched](https://github.com/PQCrypta/wtransport-patched).*
+_Sources: [BiagioFesta/wtransport Releases](https://github.com/BiagioFesta/wtransport/releases), [PQCrypta/wtransport-patched](https://github.com/PQCrypta/wtransport-patched)._
 
 ## Architecture, Trade-Offs & Spec Maturity
 

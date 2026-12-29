@@ -960,4 +960,121 @@ mod tests {
             "creation sync failure must propagate, got {error:?}"
         );
     }
+
+    mod safety_review_queue_proptests {
+        use super::*;
+        use proptest::prelude::*;
+
+        fn arb_decision() -> impl Strategy<Value = ClosureDecision> {
+            prop_oneof![
+                Just(ClosureDecision::Actioned),
+                Just(ClosureDecision::NoAction),
+                Just(ClosureDecision::Duplicate),
+            ]
+        }
+
+        fn arb_hex32() -> impl Strategy<Value = String> {
+            proptest::array::uniform32(any::<u8>()).prop_map(|bytes| encode_hex(&bytes))
+        }
+
+        fn arb_safe_note() -> impl Strategy<Value = String> {
+            "[a-zA-Z0-9 .,:;!?\n\t_-]{0,128}"
+        }
+
+        proptest! {
+            #[test]
+            fn signed_closure_sign_verify_and_json_roundtrip(
+                key_bytes in proptest::array::uniform32(any::<u8>()),
+                report_id in arb_hex32(),
+                decision in arb_decision(),
+                note in arb_safe_note(),
+                decided_at_ms in any::<u64>(),
+            ) {
+                let key = SigningKey::from_bytes(&key_bytes);
+                let signed =
+                    SignedClosure::sign(&report_id, decision, &note, decided_at_ms, &key).unwrap();
+                let verified = signed.verify().unwrap();
+                prop_assert_eq!(&verified.report_id, &report_id);
+                prop_assert_eq!(verified.decision, decision);
+                prop_assert_eq!(&verified.note, &note);
+                prop_assert_eq!(verified.decided_at_ms, decided_at_ms);
+
+                // JSON round-trip preserves signature verification.
+                let wire = serde_json::to_string(&signed).unwrap();
+                let decoded: SignedClosure = serde_json::from_str(&wire).unwrap();
+                prop_assert_eq!(&decoded, &signed);
+                prop_assert_eq!(decoded.verify().unwrap(), verified);
+            }
+
+            #[test]
+            fn signed_closure_rejects_oversized_notes_and_disallowed_control_chars(
+                key_bytes in proptest::array::uniform32(any::<u8>()),
+                report_id in arb_hex32(),
+                extra_len in 1usize..=64,
+                ctrl_byte in prop_oneof![0u8..=8u8, 11u8..=31u8],
+            ) {
+                let key = SigningKey::from_bytes(&key_bytes);
+
+                let oversized = "a".repeat(MAX_CLOSURE_NOTE_BYTES + extra_len);
+                let err = SignedClosure::sign(
+                    &report_id,
+                    ClosureDecision::NoAction,
+                    &oversized,
+                    1,
+                    &key,
+                );
+                prop_assert!(matches!(err, Err(QueueError::Malformed(_))));
+
+                let with_ctrl = format!("note{}", char::from(ctrl_byte));
+                let ctrl_err = SignedClosure::sign(
+                    &report_id,
+                    ClosureDecision::Actioned,
+                    &with_ctrl,
+                    1,
+                    &key,
+                );
+                prop_assert!(matches!(ctrl_err, Err(QueueError::Malformed(_))));
+            }
+
+            #[test]
+            fn signed_closure_rejects_tampered_signature_or_payload(
+                key_bytes in proptest::array::uniform32(any::<u8>()),
+                report_id in arb_hex32(),
+                decision in arb_decision(),
+                note in arb_safe_note(),
+                decided_at_ms in any::<u64>(),
+            ) {
+                let key = SigningKey::from_bytes(&key_bytes);
+                let signed =
+                    SignedClosure::sign(&report_id, decision, &note, decided_at_ms, &key).unwrap();
+
+                // Flipping the first hex nibble of the signature must fail verification.
+                let mut bad_sig = signed.clone();
+                let flipped = if bad_sig.signature.starts_with('0') { '1' } else { '0' };
+                bad_sig.signature.replace_range(0..1, &flipped.to_string());
+                prop_assert_eq!(bad_sig.verify(), Err(QueueError::Signature));
+
+                // Mutating the signed JSON text (trailing whitespace) breaks the hash binding.
+                let mut bad_json = signed;
+                bad_json.closure.push(' ');
+                prop_assert_eq!(bad_json.verify(), Err(QueueError::Signature));
+            }
+
+            #[test]
+            fn signed_closure_rejects_non_hex_or_wrong_length_report_ids(
+                key_bytes in proptest::array::uniform32(any::<u8>()),
+                bad_id in "[A-Z0-9]{0,63}",
+            ) {
+                let key = SigningKey::from_bytes(&key_bytes);
+                let res = SignedClosure::sign(
+                    &bad_id,
+                    ClosureDecision::Duplicate,
+                    "",
+                    42,
+                    &key,
+                );
+                prop_assert!(matches!(res, Err(QueueError::Malformed(_))));
+            }
+        }
+    }
 }

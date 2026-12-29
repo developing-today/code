@@ -7,6 +7,8 @@
 - **Dedupe evidence**: Checked checked-in `pkgs/id/crates/` workspace layout, `pkgs/id/hosted-worker/src/storage-contract.ts`, and open issues (`#20627`, `#19977`, `#15538`, `#5955`).
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`).
 
+> **Status update (`2026-12-27`, commit `cbb038a860`)**: Packet I4-A (`IDEA-0010`, `#5955`) has landed on `main`: `pkgs/id/crates/id-worlds/src/program_bundle.rs` pins the guest/library profile and channel identity (`PLAZA_ABI_FAMILY`, `PLAZA_ABI_VERSION`, `PLAZA_COMPILER_DIALECT`, `PLAZA_COMPILER_DIALECT_VERSION`, `PLAZA_STATE_CODEC`, `PLAZA_STATE_CODEC_VERSION`, `Viewer`, `ProgramIdentity`, `same_channel`, `BUNDLE_MAGIC`, `MAX_MANIFEST_BYTES`, `MAX_LINEAGE_DEPTH`), and `pkgs/id/crates/id-worlds/src/sandbox.rs` enforces profile compatibility and refusal semantics (`AbiRefusal`, `GuestProfileRefusal`, `GuestCall`, `CallStats`, `CallMetrics`, `RuntimeProfile`, `StrictPins`, `Sandbox`, `compile`, `compile_with_profile`, `runtime_profile`, `instantiate`, `WorldInstance`, `HibernationRefusalReason`, `HibernationRefusal`). Packets I4-B (`IDEA-0148`), I4-C (`IDEA-0127`, `IDEA-0145`), and I4-D (`IDEA-0118`) remain open.
+
 ## 1. Entry Accounting Table (9 Entries)
 
 | Entry ID    | Tier | Disposition                                              | Target Packet / Existing Issue / Reason                                                                                                                                                                              |

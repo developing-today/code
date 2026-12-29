@@ -12,6 +12,13 @@ from unittest import mock
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent.parent.parent
 
+_DOCS_CHECK_DIR = _REPO_ROOT / "scripts/docs-check"
+if str(_DOCS_CHECK_DIR) not in sys.path:
+    sys.path.insert(0, str(_DOCS_CHECK_DIR))
+
+from docs_check.books import BOOKS  # noqa: E402
+
+
 WORKFLOW_SPECS: dict[str, dict[str, object]] = {
     "atlas-docs.yml": {
         "check_cmd": "scripts/docs-check/check_books.py --book atlas",
@@ -209,6 +216,80 @@ class DocsWorkflowTests(unittest.TestCase):
                         all_runs,
                         msg="mcpx-docs.yml must preserve upstream offline lychee link check",
                     )
+
+    @requires_yq
+    def test_main_pushes_follow_book_inputs_and_pages_publishes_the_union(self) -> None:
+        # Oracle: each mdBook's source, config and renderer must reach its own
+        # build and the only publisher. Validation-only changes stay local.
+        books = {}
+        for book in BOOKS:
+            name = "pm" if book.slug == "pm-stack" else book.slug
+            books[name] = {
+                f"{book.root_rel}/{book.default_src}/**",
+                f"{book.root_rel}/book.toml",
+                f"{book.root_rel}/docs.nix",
+            }
+        books["atlas"].update(
+            {
+                "pkgs/atlas-search/docs/check_book_coverage.py",
+                "pkgs/atlas-search/crates/atlas-core/src/lib.rs",
+                "pkgs/atlas-search/crates/atlas-proto/query-parameters-v1.json",
+            }
+        )
+        books["mcpx"].update(
+            {
+                "pkgs/mcpx/agents-docs/**",
+                "pkgs/mcpx/go.mod",
+                "pkgs/mcpx/go.sum",
+                "pkgs/mcpx/go-toolchain.nix",
+                "pkgs/mcpx/tools/docs-history/**",
+                "pkgs/mcpx/tools/docs-twins/**",
+            }
+        )
+        shared = {"flake.nix", "flake.lock", "lib/default.nix", "scripts/docs-check/**"}
+        self.assertEqual({f"{name}-docs.yml" for name in books}, set(WORKFLOW_SPECS))
+        for name, inputs in books.items():
+            filename = f".github/workflows/{name}-docs.yml"
+            with self.subTest(workflow=filename):
+                doc = _load_workflow_via_yq(_REPO_ROOT / filename)
+                triggers = doc.get("on", doc.get("true"))
+                push = triggers["push"]
+                expected = shared | {filename} | inputs
+                if name == "mcpx":
+                    expected.update(*books.values())
+                if name == "id":
+                    # The generated roster itself is covered by book/**.
+                    expected.update(
+                        set(triggers["pull_request"]["paths"])
+                        - {
+                            "pkgs/id/book/reference/app-roster.md",
+                        }
+                    )
+                    expected.update(
+                        {
+                            "pkgs/id-explorer/src/app-metadata.json",
+                            "pkgs/id-explorer/store/cabinet-icons/**/*.svg",
+                            "pkgs/id/contract/shell-contract.v1.json",
+                            "pkgs/id/examples/roc-gemini/platform.roc",
+                            "pkgs/id/examples/roc-gemini/demo.roc",
+                            "pkgs/id/examples/roc-world/platform.roc",
+                            "pkgs/id/crates/id-core/src/world_presentation.rs",
+                            "pkgs/id/web/src/world.ts",
+                        }
+                    )
+                if name == "code-book":
+                    expected.update(
+                        {
+                            "pkgs/bedside-and-away/WORK-GRAPH.md",
+                            "pkgs/mcpx/README.md",
+                            "doc/agents/atlas-search.md",
+                            "doc/agents/priority-playbook.md",
+                            "doc/agents/p0-p3-priority-playbook.md",
+                            ".agents/skills/fleet-operations/SKILL.md",
+                        }
+                    )
+                self.assertEqual(set(push), {"branches", "paths"})
+                self.assertCountEqual(push["paths"], expected)
 
     @requires_yq
     def test_mcpx_deploy_and_publish_remain_main_only(self) -> None:

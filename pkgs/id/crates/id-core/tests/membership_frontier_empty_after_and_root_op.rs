@@ -14,12 +14,21 @@ fn h(n: u8) -> Hash {
 fn empty_after_and_non_auth_root_return_empty_frontier() {
     let g = h(1);
     let mut index = CausalIndex::new();
-    assert!(index.frontier(&[], g).unwrap().is_empty());
+    assert_eq!(
+        index.frontier(&[], g).unwrap(),
+        [] as [p2panda_core::Hash; 0]
+    );
 
     index.insert(h(10), vec![], None).unwrap();
     index.insert(h(11), vec![h(10)], None).unwrap();
-    assert!(index.frontier(&[h(10)], g).unwrap().is_empty());
-    assert!(index.frontier(&[h(11)], g).unwrap().is_empty());
+    assert_eq!(
+        index.frontier(&[h(10)], g).unwrap(),
+        [] as [p2panda_core::Hash; 0]
+    );
+    assert_eq!(
+        index.frontier(&[h(11)], g).unwrap(),
+        [] as [p2panda_core::Hash; 0]
+    );
 }
 
 #[test]

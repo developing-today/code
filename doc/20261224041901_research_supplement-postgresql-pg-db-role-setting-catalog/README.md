@@ -10,11 +10,11 @@ The PostgreSQL system catalog `pg_db_role_setting` (Section 52.16 of the Postgre
 
 ## Schema & Column Semantics
 
-| Column | Type | Reference / Meaning |
-| --- | --- | --- |
-| `setdatabase` | `oid` | References `pg_database.oid`; `0` if the setting applies across all databases (not database-specific). |
-| `setrole` | `oid` | References `pg_authid.oid`; `0` if the setting applies to all roles (not role-specific). |
-| `setconfig` | `text[]` | Array of `"name=value"` run-time configuration variable defaults applied at session startup. |
+| Column        | Type     | Reference / Meaning                                                                                    |
+| ------------- | -------- | ------------------------------------------------------------------------------------------------------ |
+| `setdatabase` | `oid`    | References `pg_database.oid`; `0` if the setting applies across all databases (not database-specific). |
+| `setrole`     | `oid`    | References `pg_authid.oid`; `0` if the setting applies to all roles (not role-specific).               |
+| `setconfig`   | `text[]` | Array of `"name=value"` run-time configuration variable defaults applied at session startup.           |
 
 ## Precedence & Session Startup Behavior
 

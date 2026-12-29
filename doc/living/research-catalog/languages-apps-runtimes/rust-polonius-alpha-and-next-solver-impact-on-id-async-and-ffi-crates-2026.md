@@ -13,8 +13,10 @@
   - [Miri, Tree Borrows & BorrowSanitizer](./miri-tree-borrows-and-borrowsanitizer-2025-2026-rust-aliasing-provenance-and-cross-language-ffi-ub-detection-2026.md)
 
 ## Key Takeaways
+
 - **Polonius Alpha** and **`-Znext-solver`** are two flagship 2026 Rust Project Goals (`RFC 3935`), backed by formal `a-mir-formality` modeling and CI testing.
 - Adding a non-blocking nightly CI check with `-Znext-solver` against `developing-today/code` catches any accidental reliance on legacy trait-solver unsoundness early, while tracking Polonius Alpha prepares us to simplify `HashMap`/cache borrow workarounds once stabilized.
 
 ## Open Gaps
+
 - Run a one-off `RUSTFLAGS="-Znext-solver"` workspace check on `developing-today/code` to verify zero breakage.

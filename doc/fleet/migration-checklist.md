@@ -11,110 +11,112 @@
 
 ## Evidence Status Summary
 
-| Evidence Status | Count | Meaning |
-| --- | ---: | --- |
-| `verified` | 0 | Backed by concrete `fleet.delivery-evidence/v1` record (`released`, 40-hex SHA, `sha256` digest, green checks, agreeing live verification, zero disagreements) |
-| `in-progress` | 11 | Legacy wrapper workflow exists, or partial/failed/carried-forward evidence present |
-| `blocked-hands` | 0 | External source outside this repo or blocked on a human/hands item |
-| `pending` | 51 | Not yet migrated or verified on the unified `fleet-delivery.yml` path |
+| Evidence Status | Count | Meaning                                                                                                                                                        |
+| --------------- | ----: | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `verified`      |     0 | Backed by concrete `fleet.delivery-evidence/v1` record (`released`, 40-hex SHA, `sha256` digest, green checks, agreeing live verification, zero disagreements) |
+| `in-progress`   |    11 | Legacy wrapper workflow exists, or partial/failed/carried-forward evidence present                                                                             |
+| `blocked-hands` |     0 | External source outside this repo or blocked on a human/hands item                                                                                             |
+| `pending`       |    51 | Not yet migrated or verified on the unified `fleet-delivery.yml` path                                                                                          |
 
 ## Unit Kind Breakdown
 
-| Kind | Count |
-| --- | ---: |
-| `android` | 2 |
-| `binary` | 3 |
-| `container` | 1 |
-| `iac` | 3 |
-| `laptop-service` | 14 |
-| `pages` | 1 |
-| `pkg` | 4 |
-| `systemd-set` | 3 |
-| `worker` | 31 |
+| Kind             | Count |
+| ---------------- | ----: |
+| `android`        |     2 |
+| `binary`         |     3 |
+| `container`      |     1 |
+| `iac`            |     3 |
+| `laptop-service` |    14 |
+| `pages`          |     1 |
+| `pkg`            |     4 |
+| `systemd-set`    |     3 |
+| `worker`         |    31 |
 
 ## Deployable Units
 
 <!-- BEGIN:unit-checklist -->
-| Unit ID | Kind | Destination | Owner | Dependencies | Migration Status | Issue | Evidence Status | Evidence Ref |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `agent-inbox` | `worker` | `cloudflare-worker` / `production` | `pm-stack` | — | `source-preserved` | [#28196](https://github.com/developing-today/code/issues/28196) | `pending` | — |
-| `atlas-search-pkg` | `pkg` | `nix` / `local` | `data` | — | `not-started` | — | `pending` | — |
-| `atlas-search-worker` | `worker` | `cloudflare-worker` / `production` | `data` | — | `not-started` | [#28194](https://github.com/developing-today/code/issues/28194) | `pending` | — |
-| `bedside-and-away-backend` | `worker` | `cloudflare-worker` / `production` | `apps` | — | `not-started` | [#28195](https://github.com/developing-today/code/issues/28195) | `pending` | — |
-| `cf-container-hello` | `worker` | `cloudflare-worker` / `production` | `lab` | — | `wrapper` | [#28193](https://github.com/developing-today/code/issues/28193) | `in-progress` | legacy wrapper |
-| `cloudflare-dns` | `iac` | `iac` / `production` | `infra` | — | `in-progress` | [#28198](https://github.com/developing-today/code/issues/28198) | `pending` | — |
-| `cold-store-rehydrator` | `worker` | `cloudflare-worker` / `production` | `data` | — | `wrapper` | [#28193](https://github.com/developing-today/code/issues/28193) | `in-progress` | legacy wrapper |
-| `d1-gateway` | `worker` | `cloudflare-worker` / `production` | `data` | — | `not-started` | [#28194](https://github.com/developing-today/code/issues/28194) | `pending` | — |
-| `decision-events` | `worker` | `cloudflare-worker` / `production` | `pm-stack` | `d1-gateway` | `not-started` | [#28194](https://github.com/developing-today/code/issues/28194) | `pending` | — |
-| `deploy-py` | `pkg` | `nix` / `local` | `infra` | — | `not-started` | — | `pending` | — |
-| `desktop-commander` | `worker` | `cloudflare-worker` / `production` | `fleet` | — | `not-started` | [#28194](https://github.com/developing-today/code/issues/28194) | `pending` | — |
-| `developing-today-backup` | `worker` | `cloudflare-worker` / `production` | `data` | — | `wrapper` | [#28193](https://github.com/developing-today/code/issues/28193) | `in-progress` | legacy wrapper |
-| `drive-door` | `worker` | `cloudflare-worker` / `production` | `fleet` | — | `wrapper` | [#28193](https://github.com/developing-today/code/issues/28193) | `in-progress` | legacy wrapper |
-| `fleet` | `binary` | `github-release` / `prerelease` | `fleet` | — | `not-started` | [#28192](https://github.com/developing-today/code/issues/28192) | `pending` | — |
-| `fleet-conductor-hosted` | `worker` | `cloudflare-worker` / `production` | `fleet` | — | `wrapper` | [#28193](https://github.com/developing-today/code/issues/28193) | `in-progress` | legacy wrapper |
-| `fleet-git-rehost` | `worker` | `cloudflare-worker` / `production` | `data` | — | `wrapper` | [#28193](https://github.com/developing-today/code/issues/28193) | `in-progress` | legacy wrapper |
-| `fleet-hosted` | `worker` | `cloudflare-worker` / `production` | `fleet` | `fleet` | `wrapper` | [#28193](https://github.com/developing-today/code/issues/28193) | `in-progress` | legacy wrapper |
-| `generic-containers` | `container` | `ghcr` / `ghcr` | `infra` | — | `not-started` | [#28192](https://github.com/developing-today/code/issues/28192) | `pending` | — |
-| `github-ci` | `worker` | `cloudflare-worker` / `production` | `fleet` | `d1-gateway` | `wrapper` | [#28193](https://github.com/developing-today/code/issues/28193) | `in-progress` | legacy wrapper |
-| `id-explorer` | `worker` | `cloudflare-worker` / `production` | `id` | `id-shells` | `not-started` | [#28194](https://github.com/developing-today/code/issues/28194) | `pending` | — |
-| `id-hosted-worker` | `worker` | `cloudflare-worker` / `production` | `id` | — | `not-started` | [#28196](https://github.com/developing-today/code/issues/28196) | `pending` | — |
-| `id-launchpad` | `android` | `github-release` / `production` | `id` | — | `not-started` | [#28192](https://github.com/developing-today/code/issues/28192) | `pending` | — |
-| `id-launchpad-worker` | `worker` | `cloudflare-worker` / `production` | `id` | `id-explorer` | `not-started` | [#28194](https://github.com/developing-today/code/issues/28194) | `pending` | — |
-| `id-mail` | `worker` | `cloudflare-worker` / `production` | `id` | — | `not-started` | [#28195](https://github.com/developing-today/code/issues/28195) | `pending` | — |
-| `id-shells` | `binary` | `github-release` / `artifact` | `id` | — | `not-started` | [#28192](https://github.com/developing-today/code/issues/28192) | `pending` | — |
-| `infra-systemd-sets` | `systemd-set` | `systemd` / `laptop` | `infra` | — | `not-started` | [#28199](https://github.com/developing-today/code/issues/28199) | `pending` | — |
-| `iroh-dns-server` | `laptop-service` | `systemd` / `laptop` | `fleet` | `deploy-py` | `not-started` | [#28199](https://github.com/developing-today/code/issues/28199) | `pending` | — |
-| `iroh-relay` | `laptop-service` | `systemd` / `laptop` | `fleet` | `deploy-py` | `not-started` | [#28199](https://github.com/developing-today/code/issues/28199) | `pending` | — |
-| `lab-ops-hub` | `worker` | `cloudflare-worker` / `production` | `lab` | — | `wrapper` | [#28193](https://github.com/developing-today/code/issues/28193) | `in-progress` | legacy wrapper |
-| `laptop-agent` | `laptop-service` | `systemd` / `laptop` | `fleet` | — | `not-started` | [#28199](https://github.com/developing-today/code/issues/28199) | `pending` | — |
-| `ledger-svc` | `worker` | `cloudflare-worker` / `production` | `pm-stack` | — | `source-preserved` | [#28196](https://github.com/developing-today/code/issues/28196) | `pending` | — |
-| `mcpx` | `binary` | `github-release` / `production` | `mcpx` | — | `not-started` | [#28192](https://github.com/developing-today/code/issues/28192) | `pending` | — |
-| `mcpx-docs` | `pages` | `cloudflare-pages` / `github-pages` | `mcpx` | — | `not-started` | — | `pending` | — |
-| `mcpx-laptop` | `laptop-service` | `systemd` / `laptop` | `mcpx` | `mcpx` | `not-started` | [#28199](https://github.com/developing-today/code/issues/28199) | `pending` | — |
-| `mcpx-worker` | `worker` | `cloudflare-worker` / `production` | `mcpx` | — | `not-started` | [#28194](https://github.com/developing-today/code/issues/28194) | `pending` | — |
-| `message-bridge` | `worker` | `cloudflare-worker` / `production` | `fleet` | — | `not-started` | [#28194](https://github.com/developing-today/code/issues/28194) | `pending` | — |
-| `muse-agent-handoff` | `worker` | `cloudflare-worker` / `production` | `fleet` | — | `not-started` | [#28194](https://github.com/developing-today/code/issues/28194) | `pending` | — |
-| `nixos-amd` | `systemd-set` | `systemd` / `laptop` | `infra` | — | `not-started` | [#28199](https://github.com/developing-today/code/issues/28199) | `pending` | — |
-| `pkarr` | `worker` | `cloudflare-worker` / `production` | `id` | — | `not-started` | [#28194](https://github.com/developing-today/code/issues/28194) | `pending` | — |
-| `pm-aggregator` | `laptop-service` | `systemd` / `laptop` | `pm-stack` | — | `not-started` | [#28199](https://github.com/developing-today/code/issues/28199) | `pending` | — |
-| `pm-cloudflare` | `iac` | `iac` / `production` | `pm-stack` | — | `not-started` | [#28198](https://github.com/developing-today/code/issues/28198) | `pending` | — |
-| `pm-console-android` | `android` | `github-release` / `pm-console-android` | `pm-stack` | — | `not-started` | [#28192](https://github.com/developing-today/code/issues/28192) | `pending` | — |
-| `pm-console-edge` | `worker` | `cloudflare-worker` / `production` | `pm-stack` | `message-bridge`, `pm-cloudflare`, `pm-service` | `not-started` | [#28194](https://github.com/developing-today/code/issues/28194) | `pending` | — |
-| `pm-dispatch-hosted` | `worker` | `cloudflare-worker` / `production` | `pm-stack` | — | `wrapper` | [#28193](https://github.com/developing-today/code/issues/28193) | `in-progress` | legacy wrapper |
-| `pm-notify` | `worker` | `cloudflare-worker` / `production` | `pm-stack` | — | `wrapper` | [#28193](https://github.com/developing-today/code/issues/28193) | `in-progress` | legacy wrapper |
-| `pm-projector` | `laptop-service` | `systemd` / `laptop` | `pm-stack` | — | `not-started` | [#28199](https://github.com/developing-today/code/issues/28199) | `pending` | — |
-| `pm-service` | `worker` | `cloudflare-worker` / `production` | `pm-stack` | — | `not-started` | [#28194](https://github.com/developing-today/code/issues/28194) | `pending` | — |
-| `pm-stack-systemd-sets` | `systemd-set` | `systemd` / `laptop` | `pm-stack` | — | `not-started` | [#28199](https://github.com/developing-today/code/issues/28199) | `pending` | — |
-| `pm-tunnel` | `laptop-service` | `systemd` / `laptop` | `pm-stack` | — | `not-started` | [#28199](https://github.com/developing-today/code/issues/28199) | `pending` | — |
-| `porkbun-dns` | `iac` | `iac` / `production` | `infra` | — | `not-started` | [#28198](https://github.com/developing-today/code/issues/28198) | `pending` | — |
-| `queue-broker` | `laptop-service` | `systemd` / `laptop` | `fleet` | `fleet` | `not-started` | [#28199](https://github.com/developing-today/code/issues/28199) | `pending` | — |
-| `quota-recorder` | `laptop-service` | `sandbox` / `sandbox` | `fleet` | — | `not-started` | [#28199](https://github.com/developing-today/code/issues/28199) | `pending` | — |
-| `ready-for-agent` | `laptop-service` | `systemd` / `laptop` | `pm-stack` | — | `not-started` | [#28199](https://github.com/developing-today/code/issues/28199) | `pending` | — |
-| `repo-apps` | `pkg` | `nix` / `local` | `apps` | — | `not-started` | — | `pending` | — |
-| `repo-pkgs-misc` | `pkg` | `nix` / `local` | `infra` | — | `not-started` | — | `pending` | — |
-| `route-proxy` | `laptop-service` | `systemd` / `laptop` | `fleet` | `deploy-py` | `not-started` | [#28199](https://github.com/developing-today/code/issues/28199) | `pending` | — |
-| `sandbox-drift-census` | `laptop-service` | `sandbox` / `sandbox` | `fleet` | — | `not-started` | [#28199](https://github.com/developing-today/code/issues/28199) | `pending` | — |
-| `secrets-broker` | `laptop-service` | `systemd` / `laptop` | `fleet` | `fleet` | `not-started` | [#28199](https://github.com/developing-today/code/issues/28199) | `pending` | — |
-| `session-proxy` | `laptop-service` | `sandbox` / `sandbox` | `fleet` | `fleet` | `not-started` | [#28199](https://github.com/developing-today/code/issues/28199) | `pending` | — |
-| `voice-line` | `worker` | `cloudflare-worker` / `production` | `pm-stack` | — | `not-started` | [#28194](https://github.com/developing-today/code/issues/28194) | `pending` | — |
-| `webhook-gateway` | `worker` | `cloudflare-worker` / `production` | `pm-stack` | `ledger-svc`, `webhook-gateway-sink` | `source-preserved` | [#28196](https://github.com/developing-today/code/issues/28196) | `pending` | — |
-| `webhook-gateway-sink` | `worker` | `cloudflare-worker` / `production` | `pm-stack` | — | `source-preserved` | [#28196](https://github.com/developing-today/code/issues/28196) | `pending` | — |
+
+| Unit ID                    | Kind             | Destination                             | Owner      | Dependencies                                    | Migration Status   | Issue                                                           | Evidence Status | Evidence Ref   |
+| -------------------------- | ---------------- | --------------------------------------- | ---------- | ----------------------------------------------- | ------------------ | --------------------------------------------------------------- | --------------- | -------------- |
+| `agent-inbox`              | `worker`         | `cloudflare-worker` / `production`      | `pm-stack` | —                                               | `source-preserved` | [#28196](https://github.com/developing-today/code/issues/28196) | `pending`       | —              |
+| `atlas-search-pkg`         | `pkg`            | `nix` / `local`                         | `data`     | —                                               | `not-started`      | —                                                               | `pending`       | —              |
+| `atlas-search-worker`      | `worker`         | `cloudflare-worker` / `production`      | `data`     | —                                               | `not-started`      | [#28194](https://github.com/developing-today/code/issues/28194) | `pending`       | —              |
+| `bedside-and-away-backend` | `worker`         | `cloudflare-worker` / `production`      | `apps`     | —                                               | `not-started`      | [#28195](https://github.com/developing-today/code/issues/28195) | `pending`       | —              |
+| `cf-container-hello`       | `worker`         | `cloudflare-worker` / `production`      | `lab`      | —                                               | `wrapper`          | [#28193](https://github.com/developing-today/code/issues/28193) | `in-progress`   | legacy wrapper |
+| `cloudflare-dns`           | `iac`            | `iac` / `production`                    | `infra`    | —                                               | `in-progress`      | [#28198](https://github.com/developing-today/code/issues/28198) | `pending`       | —              |
+| `cold-store-rehydrator`    | `worker`         | `cloudflare-worker` / `production`      | `data`     | —                                               | `wrapper`          | [#28193](https://github.com/developing-today/code/issues/28193) | `in-progress`   | legacy wrapper |
+| `d1-gateway`               | `worker`         | `cloudflare-worker` / `production`      | `data`     | —                                               | `not-started`      | [#28194](https://github.com/developing-today/code/issues/28194) | `pending`       | —              |
+| `decision-events`          | `worker`         | `cloudflare-worker` / `production`      | `pm-stack` | `d1-gateway`                                    | `not-started`      | [#28194](https://github.com/developing-today/code/issues/28194) | `pending`       | —              |
+| `deploy-py`                | `pkg`            | `nix` / `local`                         | `infra`    | —                                               | `not-started`      | —                                                               | `pending`       | —              |
+| `desktop-commander`        | `worker`         | `cloudflare-worker` / `production`      | `fleet`    | —                                               | `not-started`      | [#28194](https://github.com/developing-today/code/issues/28194) | `pending`       | —              |
+| `developing-today-backup`  | `worker`         | `cloudflare-worker` / `production`      | `data`     | —                                               | `wrapper`          | [#28193](https://github.com/developing-today/code/issues/28193) | `in-progress`   | legacy wrapper |
+| `drive-door`               | `worker`         | `cloudflare-worker` / `production`      | `fleet`    | —                                               | `wrapper`          | [#28193](https://github.com/developing-today/code/issues/28193) | `in-progress`   | legacy wrapper |
+| `fleet`                    | `binary`         | `github-release` / `prerelease`         | `fleet`    | —                                               | `not-started`      | [#28192](https://github.com/developing-today/code/issues/28192) | `pending`       | —              |
+| `fleet-conductor-hosted`   | `worker`         | `cloudflare-worker` / `production`      | `fleet`    | —                                               | `wrapper`          | [#28193](https://github.com/developing-today/code/issues/28193) | `in-progress`   | legacy wrapper |
+| `fleet-git-rehost`         | `worker`         | `cloudflare-worker` / `production`      | `data`     | —                                               | `wrapper`          | [#28193](https://github.com/developing-today/code/issues/28193) | `in-progress`   | legacy wrapper |
+| `fleet-hosted`             | `worker`         | `cloudflare-worker` / `production`      | `fleet`    | `fleet`                                         | `wrapper`          | [#28193](https://github.com/developing-today/code/issues/28193) | `in-progress`   | legacy wrapper |
+| `generic-containers`       | `container`      | `ghcr` / `ghcr`                         | `infra`    | —                                               | `not-started`      | [#28192](https://github.com/developing-today/code/issues/28192) | `pending`       | —              |
+| `github-ci`                | `worker`         | `cloudflare-worker` / `production`      | `fleet`    | `d1-gateway`                                    | `wrapper`          | [#28193](https://github.com/developing-today/code/issues/28193) | `in-progress`   | legacy wrapper |
+| `id-explorer`              | `worker`         | `cloudflare-worker` / `production`      | `id`       | `id-shells`                                     | `not-started`      | [#28194](https://github.com/developing-today/code/issues/28194) | `pending`       | —              |
+| `id-hosted-worker`         | `worker`         | `cloudflare-worker` / `production`      | `id`       | —                                               | `not-started`      | [#28196](https://github.com/developing-today/code/issues/28196) | `pending`       | —              |
+| `id-launchpad`             | `android`        | `github-release` / `production`         | `id`       | —                                               | `not-started`      | [#28192](https://github.com/developing-today/code/issues/28192) | `pending`       | —              |
+| `id-launchpad-worker`      | `worker`         | `cloudflare-worker` / `production`      | `id`       | `id-explorer`                                   | `not-started`      | [#28194](https://github.com/developing-today/code/issues/28194) | `pending`       | —              |
+| `id-mail`                  | `worker`         | `cloudflare-worker` / `production`      | `id`       | —                                               | `not-started`      | [#28195](https://github.com/developing-today/code/issues/28195) | `pending`       | —              |
+| `id-shells`                | `binary`         | `github-release` / `artifact`           | `id`       | —                                               | `not-started`      | [#28192](https://github.com/developing-today/code/issues/28192) | `pending`       | —              |
+| `infra-systemd-sets`       | `systemd-set`    | `systemd` / `laptop`                    | `infra`    | —                                               | `not-started`      | [#28199](https://github.com/developing-today/code/issues/28199) | `pending`       | —              |
+| `iroh-dns-server`          | `laptop-service` | `systemd` / `laptop`                    | `fleet`    | `deploy-py`                                     | `not-started`      | [#28199](https://github.com/developing-today/code/issues/28199) | `pending`       | —              |
+| `iroh-relay`               | `laptop-service` | `systemd` / `laptop`                    | `fleet`    | `deploy-py`                                     | `not-started`      | [#28199](https://github.com/developing-today/code/issues/28199) | `pending`       | —              |
+| `lab-ops-hub`              | `worker`         | `cloudflare-worker` / `production`      | `lab`      | —                                               | `wrapper`          | [#28193](https://github.com/developing-today/code/issues/28193) | `in-progress`   | legacy wrapper |
+| `laptop-agent`             | `laptop-service` | `systemd` / `laptop`                    | `fleet`    | —                                               | `not-started`      | [#28199](https://github.com/developing-today/code/issues/28199) | `pending`       | —              |
+| `ledger-svc`               | `worker`         | `cloudflare-worker` / `production`      | `pm-stack` | —                                               | `source-preserved` | [#28196](https://github.com/developing-today/code/issues/28196) | `pending`       | —              |
+| `mcpx`                     | `binary`         | `github-release` / `production`         | `mcpx`     | —                                               | `not-started`      | [#28192](https://github.com/developing-today/code/issues/28192) | `pending`       | —              |
+| `mcpx-docs`                | `pages`          | `cloudflare-pages` / `github-pages`     | `mcpx`     | —                                               | `not-started`      | —                                                               | `pending`       | —              |
+| `mcpx-laptop`              | `laptop-service` | `systemd` / `laptop`                    | `mcpx`     | `mcpx`                                          | `not-started`      | [#28199](https://github.com/developing-today/code/issues/28199) | `pending`       | —              |
+| `mcpx-worker`              | `worker`         | `cloudflare-worker` / `production`      | `mcpx`     | —                                               | `not-started`      | [#28194](https://github.com/developing-today/code/issues/28194) | `pending`       | —              |
+| `message-bridge`           | `worker`         | `cloudflare-worker` / `production`      | `fleet`    | —                                               | `not-started`      | [#28194](https://github.com/developing-today/code/issues/28194) | `pending`       | —              |
+| `muse-agent-handoff`       | `worker`         | `cloudflare-worker` / `production`      | `fleet`    | —                                               | `not-started`      | [#28194](https://github.com/developing-today/code/issues/28194) | `pending`       | —              |
+| `nixos-amd`                | `systemd-set`    | `systemd` / `laptop`                    | `infra`    | —                                               | `not-started`      | [#28199](https://github.com/developing-today/code/issues/28199) | `pending`       | —              |
+| `pkarr`                    | `worker`         | `cloudflare-worker` / `production`      | `id`       | —                                               | `not-started`      | [#28194](https://github.com/developing-today/code/issues/28194) | `pending`       | —              |
+| `pm-aggregator`            | `laptop-service` | `systemd` / `laptop`                    | `pm-stack` | —                                               | `not-started`      | [#28199](https://github.com/developing-today/code/issues/28199) | `pending`       | —              |
+| `pm-cloudflare`            | `iac`            | `iac` / `production`                    | `pm-stack` | —                                               | `not-started`      | [#28198](https://github.com/developing-today/code/issues/28198) | `pending`       | —              |
+| `pm-console-android`       | `android`        | `github-release` / `pm-console-android` | `pm-stack` | —                                               | `not-started`      | [#28192](https://github.com/developing-today/code/issues/28192) | `pending`       | —              |
+| `pm-console-edge`          | `worker`         | `cloudflare-worker` / `production`      | `pm-stack` | `message-bridge`, `pm-cloudflare`, `pm-service` | `not-started`      | [#28194](https://github.com/developing-today/code/issues/28194) | `pending`       | —              |
+| `pm-dispatch-hosted`       | `worker`         | `cloudflare-worker` / `production`      | `pm-stack` | —                                               | `wrapper`          | [#28193](https://github.com/developing-today/code/issues/28193) | `in-progress`   | legacy wrapper |
+| `pm-notify`                | `worker`         | `cloudflare-worker` / `production`      | `pm-stack` | —                                               | `wrapper`          | [#28193](https://github.com/developing-today/code/issues/28193) | `in-progress`   | legacy wrapper |
+| `pm-projector`             | `laptop-service` | `systemd` / `laptop`                    | `pm-stack` | —                                               | `not-started`      | [#28199](https://github.com/developing-today/code/issues/28199) | `pending`       | —              |
+| `pm-service`               | `worker`         | `cloudflare-worker` / `production`      | `pm-stack` | —                                               | `not-started`      | [#28194](https://github.com/developing-today/code/issues/28194) | `pending`       | —              |
+| `pm-stack-systemd-sets`    | `systemd-set`    | `systemd` / `laptop`                    | `pm-stack` | —                                               | `not-started`      | [#28199](https://github.com/developing-today/code/issues/28199) | `pending`       | —              |
+| `pm-tunnel`                | `laptop-service` | `systemd` / `laptop`                    | `pm-stack` | —                                               | `not-started`      | [#28199](https://github.com/developing-today/code/issues/28199) | `pending`       | —              |
+| `porkbun-dns`              | `iac`            | `iac` / `production`                    | `infra`    | —                                               | `not-started`      | [#28198](https://github.com/developing-today/code/issues/28198) | `pending`       | —              |
+| `queue-broker`             | `laptop-service` | `systemd` / `laptop`                    | `fleet`    | `fleet`                                         | `not-started`      | [#28199](https://github.com/developing-today/code/issues/28199) | `pending`       | —              |
+| `quota-recorder`           | `laptop-service` | `sandbox` / `sandbox`                   | `fleet`    | —                                               | `not-started`      | [#28199](https://github.com/developing-today/code/issues/28199) | `pending`       | —              |
+| `ready-for-agent`          | `laptop-service` | `systemd` / `laptop`                    | `pm-stack` | —                                               | `not-started`      | [#28199](https://github.com/developing-today/code/issues/28199) | `pending`       | —              |
+| `repo-apps`                | `pkg`            | `nix` / `local`                         | `apps`     | —                                               | `not-started`      | —                                                               | `pending`       | —              |
+| `repo-pkgs-misc`           | `pkg`            | `nix` / `local`                         | `infra`    | —                                               | `not-started`      | —                                                               | `pending`       | —              |
+| `route-proxy`              | `laptop-service` | `systemd` / `laptop`                    | `fleet`    | `deploy-py`                                     | `not-started`      | [#28199](https://github.com/developing-today/code/issues/28199) | `pending`       | —              |
+| `sandbox-drift-census`     | `laptop-service` | `sandbox` / `sandbox`                   | `fleet`    | —                                               | `not-started`      | [#28199](https://github.com/developing-today/code/issues/28199) | `pending`       | —              |
+| `secrets-broker`           | `laptop-service` | `systemd` / `laptop`                    | `fleet`    | `fleet`                                         | `not-started`      | [#28199](https://github.com/developing-today/code/issues/28199) | `pending`       | —              |
+| `session-proxy`            | `laptop-service` | `sandbox` / `sandbox`                   | `fleet`    | `fleet`                                         | `not-started`      | [#28199](https://github.com/developing-today/code/issues/28199) | `pending`       | —              |
+| `voice-line`               | `worker`         | `cloudflare-worker` / `production`      | `pm-stack` | —                                               | `not-started`      | [#28194](https://github.com/developing-today/code/issues/28194) | `pending`       | —              |
+| `webhook-gateway`          | `worker`         | `cloudflare-worker` / `production`      | `pm-stack` | `ledger-svc`, `webhook-gateway-sink`            | `source-preserved` | [#28196](https://github.com/developing-today/code/issues/28196) | `pending`       | —              |
+| `webhook-gateway-sink`     | `worker`         | `cloudflare-worker` / `production`      | `pm-stack` | —                                               | `source-preserved` | [#28196](https://github.com/developing-today/code/issues/28196) | `pending`       | —              |
+
 <!-- END:unit-checklist -->
 
 ## Declared Exclusions (Non-Deployable)
 
-| Exclusion ID | Review By | Reason |
-| --- | --- | --- |
-| `cold-store-reaper` | `2027-03-01` | Legacy live Cloudflare Worker (last modified 2026-10-25, no matching wrangler source; active replacement is cold-store-rehydrator). Review for retirement (#28196). |
-| `fleet-gh-cache` | `2027-03-01` | Legacy/external live Cloudflare Worker (last modified 2026-11-29, no in-repo wrangler source). Tracked in workers-migration-matrix.json for import or retirement (#28196). |
-| `id-roc-kit-room-poc` | `2027-03-01` | Example wrangler project; not deployed. |
-| `id-worker-poc` | `2027-03-01` | Proof of concept worker; not deployed. |
-| `message-bridge-cf11-drill-20261125-a1` | `2027-03-01` | CF-11 drill fixture snapshot preserved under doc/2026-12-15T13-23-21Z_record_worker-source-preservation-25907/; not a production service. |
-| `nix-cache` | `2027-03-01` | Legacy/external live Cloudflare Worker (last modified 2026-10-07, no in-repo wrangler source). Review for import or retirement (#28196). |
-| `pm-console-edge-init` | `2027-03-01` | Initialization helper wrangler config; not a standalone deployed Worker. |
-| `private-laptop-bridge-smoke` | `2027-03-01` | Smoke test fixture worker (uses cloudflare-smoke-bootstrap and cloudflare-smoke-upload environments); not a production service. |
-| `queue-transport-alert` | `2027-03-01` | Retired live Cloudflare Worker leftover (last modified 2026-11-19, no in-repo source). Tracked in workers-migration-matrix.json for retirement (#28196). |
-| `talos-basement-cluster` | `2027-03-01` | Manual Talos/basement cluster configs; outside Fleet release pipeline. |
+| Exclusion ID                            | Review By    | Reason                                                                                                                                                                     |
+| --------------------------------------- | ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `cold-store-reaper`                     | `2027-03-01` | Legacy live Cloudflare Worker (last modified 2026-10-25, no matching wrangler source; active replacement is cold-store-rehydrator). Review for retirement (#28196).        |
+| `fleet-gh-cache`                        | `2027-03-01` | Legacy/external live Cloudflare Worker (last modified 2026-11-29, no in-repo wrangler source). Tracked in workers-migration-matrix.json for import or retirement (#28196). |
+| `id-roc-kit-room-poc`                   | `2027-03-01` | Example wrangler project; not deployed.                                                                                                                                    |
+| `id-worker-poc`                         | `2027-03-01` | Proof of concept worker; not deployed.                                                                                                                                     |
+| `message-bridge-cf11-drill-20261125-a1` | `2027-03-01` | CF-11 drill fixture snapshot preserved under doc/2026-12-15T13-23-21Z_record_worker-source-preservation-25907/; not a production service.                                  |
+| `nix-cache`                             | `2027-03-01` | Legacy/external live Cloudflare Worker (last modified 2026-10-07, no in-repo wrangler source). Review for import or retirement (#28196).                                   |
+| `pm-console-edge-init`                  | `2027-03-01` | Initialization helper wrangler config; not a standalone deployed Worker.                                                                                                   |
+| `private-laptop-bridge-smoke`           | `2027-03-01` | Smoke test fixture worker (uses cloudflare-smoke-bootstrap and cloudflare-smoke-upload environments); not a production service.                                            |
+| `queue-transport-alert`                 | `2027-03-01` | Retired live Cloudflare Worker leftover (last modified 2026-11-19, no in-repo source). Tracked in workers-migration-matrix.json for retirement (#28196).                   |
+| `talos-basement-cluster`                | `2027-03-01` | Manual Talos/basement cluster configs; outside Fleet release pipeline.                                                                                                     |
 
 ## Regeneration
 

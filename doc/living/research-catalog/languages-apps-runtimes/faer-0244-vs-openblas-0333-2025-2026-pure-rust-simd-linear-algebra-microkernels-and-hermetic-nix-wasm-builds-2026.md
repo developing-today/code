@@ -25,15 +25,15 @@
 
 ## Comparison: `faer 0.24.4` vs. OpenBLAS `0.3.33` (`openblas-src 0.10.16`)
 
-| Dimension | `faer 0.24.4` (Pure Rust) | OpenBLAS `0.3.30`–`0.3.33` (C/Assembly/Fortran) |
-| :--- | :--- | :--- |
-| **Build & Cross-Compilation** | Pure `cargo build` (trivial for Nix, `musl`, Android NDK, Wasm) | Requires C/Fortran toolchain (`openblas-src 0.10.16`) or system `libopenblas.so` |
-| **Hardware Acceleration** | Runtime SIMD dispatch on x86-64 & AArch64 (`pulp` microkernels) | Hand-tuned assembly including Apple M4 SME, ARM SVE, `bfloat16`/`fp16`, `wasm128` |
-| **Fork & Threading Safety** | Standard Rust threadpool (`rayon`), no hidden C global fork-GEMM locks | Historically prone to `fork()` GEMM hangs (mitigated in `0.3.30`–`0.3.33`) |
-| **Compile Time & Crate Size** | ~96K SLoC / 2.5 MB crate; heavy generic monomorphization if many scalar types used | Fast Rust wrapper compile (`blas 0.23.0`), heavier C/Fortran native build |
-| **Best Fit** | Default choice for Rust apps (`id`, `fleet`, Wasm/Android/Nix hermetic builds) | Peak HPC throughput on Apple M4 SME / SVE / `bf16` or C/Python/Fortran stacks |
+| Dimension                     | `faer 0.24.4` (Pure Rust)                                                          | OpenBLAS `0.3.30`–`0.3.33` (C/Assembly/Fortran)                                   |
+| :---------------------------- | :--------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------- |
+| **Build & Cross-Compilation** | Pure `cargo build` (trivial for Nix, `musl`, Android NDK, Wasm)                    | Requires C/Fortran toolchain (`openblas-src 0.10.16`) or system `libopenblas.so`  |
+| **Hardware Acceleration**     | Runtime SIMD dispatch on x86-64 & AArch64 (`pulp` microkernels)                    | Hand-tuned assembly including Apple M4 SME, ARM SVE, `bfloat16`/`fp16`, `wasm128` |
+| **Fork & Threading Safety**   | Standard Rust threadpool (`rayon`), no hidden C global fork-GEMM locks             | Historically prone to `fork()` GEMM hangs (mitigated in `0.3.30`–`0.3.33`)        |
+| **Compile Time & Crate Size** | ~96K SLoC / 2.5 MB crate; heavy generic monomorphization if many scalar types used | Fast Rust wrapper compile (`blas 0.23.0`), heavier C/Fortran native build         |
+| **Best Fit**                  | Default choice for Rust apps (`id`, `fleet`, Wasm/Android/Nix hermetic builds)     | Peak HPC throughput on Apple M4 SME / SVE / `bf16` or C/Python/Fortran stacks     |
 
-*Cross-reference: See [OpenBLAS 0.3.30–0.3.33](./openblas-0330-to-0333-2025-2026-wasm128-generic-apple-m4-sme-bfloat16-fp16-dynamic-arch-sve-and-fork-gemm-race-fixes-2026.md) and [Google Highway vs. `pulp` & OpenBLAS](./google-highway-140-vs-rust-pulp-and-openblas-for-simd-kernels-starter.md).*
+_Cross-reference: See [OpenBLAS 0.3.30–0.3.33](./openblas-0330-to-0333-2025-2026-wasm128-generic-apple-m4-sme-bfloat16-fp16-dynamic-arch-sve-and-fork-gemm-race-fixes-2026.md) and [Google Highway vs. `pulp` & OpenBLAS](./google-highway-140-vs-rust-pulp-and-openblas-for-simd-kernels-starter.md)._
 
 ## Concrete Relevance to `developing-today/code`
 

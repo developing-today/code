@@ -55,3 +55,8 @@ Antithesis generalizes this paradigm to unmodified multi-service Linux workloads
 3. [tokio-rs/turmoil Repository](https://github.com/tokio-rs/turmoil)
 4. [FoundationDB Testing](https://apple.github.io/foundationdb/testing.html)
 5. [Antithesis Documentation](https://antithesis.com/docs/)
+   Jepsen subjects real clusters to concurrent client workloads while a _nemesis_ injects asymmetric network partitions, process pauses (`SIGSTOP`/`SIGCONT`), abrupt kills (`SIGKILL`), and clock skew, then checks the recorded operation history against formal consistency models (see [Jepsen Analyses](https://jepsen.io/analyses)).
+   | Framework | Target Layer | Determinism | Fault Surface | Best Fit in ID |
+   | --- | --- | --- | --- | --- |
+   | Jepsen + Elle | Real multi-node processes | Non-deterministic (real OS) | Partitions, `SIGKILL`, clock skew | Release-gate validation of live relays |
+   | `turmoil` | Rust `tokio` services | Exact (seeded event loop) | Virtual network partitions, latency, drops | Fast CI tests for ID sync and relay protocols |

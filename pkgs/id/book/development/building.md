@@ -33,17 +33,17 @@ cargo build --release --features web
 
 The justfile wraps the same builds and tracks which variant was built last, in `target/.build-variant` (debug) and `target/.build-variant-release` (release):
 
-| Recipe                   | What it runs                                                                                       |
-| ------------------------ | -------------------------------------------------------------------------------------------------- |
-| `just build`             | `./scripts/build.sh web debug` — the web variant, debug profile. Alias: `build-web`.               |
-| `just build-lib`         | `./scripts/build.sh lib debug` — the library variant: a plain `cargo build` with default features. |
-| `just release`           | `./scripts/build.sh web release`. Aliases: `build-release`, `build-web-release`.                   |
-| `just release-lib`       | `./scripts/build.sh lib release`.                                                                  |
-| `just build-web-cargo`   | `cargo build --features web`. Alias: `build-cargo`.                                                |
-| `just build-lib-cargo`   | `cargo build`.                                                                                     |
-| `just release-web-cargo` | `cargo build --release --features web`.                                                            |
-| `just release-lib-cargo` | `cargo build --release`.                                                                           |
-| `just clean`             | `cargo clean`.                                                                                     |
+| Recipe                   | What it runs                                                                                                                                                  |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `just build`             | `./scripts/build.sh web debug` — the web variant, debug profile. Alias: `build-web`.                                                                          |
+| `just build-lib`         | `./scripts/build.sh lib debug` — the library variant: a plain `cargo build` with default features.                                                            |
+| `just release`           | `./scripts/build.sh web release`. Aliases: `build-release`, `build-web-release`.                                                                              |
+| `just release-lib`       | `./scripts/build.sh lib release`. Alias: `build-lib-release`.                                                                                                 |
+| `just build-web-cargo`   | `cargo build --features "$(./scripts/variant-features.sh web --minus-defaults)"` (resolves `web,ssh` from `composition/variants.toml`). Alias: `build-cargo`. |
+| `just build-lib-cargo`   | `cargo build`.                                                                                                                                                |
+| `just release-web-cargo` | `cargo build --release --features "$(./scripts/variant-features.sh web --minus-defaults)"` (resolves `web,ssh` from `composition/variants.toml`).             |
+| `just release-lib-cargo` | `cargo build --release`.                                                                                                                                      |
+| `just clean`             | `cargo clean`.                                                                                                                                                |
 
 The `-force` recipes (`build-web-force`, `build-lib-force`, `release-web-force`, `release-lib-force`) bypass the build script's freshness checks and rebuild the web assets or the binary directly.
 
@@ -62,6 +62,7 @@ The root crate's `[features]` table in `pkgs/id/Cargo.toml` is the whole feature
 | `dht`                        | Forwards to `id-sync/dht` and `id-cli/dht`: mainline DHT address lookup and publishing. The `serve --dht` flag parses in every build; the feature controls the lookup code behind it.                                                                                                                          | Off.                   |
 | `currency-poc-tb`            | Links the optional TigerBeetle Rust client for the currency proof of concept. No command-line surface.                                                                                                                                                                                                         | Off.                   |
 | `currency-registry-postgres` | Forwards to `id-currency-registry/postgres`, enabling the Postgres-backed `PostgresStore` for the currency control-plane registry (#10070). No command-line surface.                                                                                                                                           | Off.                   |
+| `postgres-profile`           | Links the optional `dep:id-store-postgres` dependency, explicitly opting in to the V4 Postgres record-store capability profile (#10175). Deployment config selects this feature; ordinary builds omit the profile.                                                                                             | Off.                   |
 | `default`                    | `["world-state", "sandbox-exec"]`.                                                                                                                                                                                                                                                                             | —                      |
 
 ### The CLI-2 split: `--no-default-features` is not the lib build
@@ -82,14 +83,15 @@ The web variant embeds the frontend at compile time, so the frontend is built fi
 cd web && bun install && bun run build
 ```
 
-The `web/package.json` build script is four steps:
+The `web/package.json` build script is five steps:
 
-| Script           | Command                                                                                                                              |
-| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `build:js`       | `bun build src/main.ts --outdir=dist --minify --sourcemap=external --entry-naming=[name].[hash].js`                                  |
-| `build:sw`       | `bun build src/sw.ts --outdir=dist --minify --entry-naming=[name].js`                                                                |
-| `build:css`      | `node_modules/.bin/tailwindcss -i src/input.css -o dist/styles.css --minify`                                                         |
-| `build:manifest` | `bun run scripts/build-manifest.ts` — renames the stylesheet to its hashed name and writes the asset manifest the templates consume. |
+| Script           | Command                                                                                                                                      |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `build:js`       | `bun build src/main.ts --outdir=dist --minify --sourcemap=external --entry-naming=[name].[hash].js`                                          |
+| `build:sw`       | `bun build src/sw.ts --outdir=dist --minify --entry-naming=[name].js`                                                                        |
+| `build:css`      | `node_modules/.bin/tailwindcss -i src/input.css -o dist/styles.css --minify`                                                                 |
+| `build:manifest` | `bun run scripts/build-manifest.ts` — renames the stylesheet to its hashed name and writes the asset manifest the templates consume.         |
+| `build:assets`   | `bun run scripts/build-assets.mjs` — copies `src/assets/mark-<color>.png` colorway images into `dist/` for `/assets/mark-<color>.png`.       |
 
 Output lands in `web/dist`. The root package's `build.rs` enforces the ordering: with the `web` feature on, a release-profile build fails when `web/dist` is missing or holds nothing but its `.gitkeep` placeholder, and the failure message names the `bun install && bun run build` command above. A non-release build creates the directory when it is absent, so `cargo check` and `cargo test` compile on a clean checkout.
 
@@ -173,7 +175,7 @@ The flake's `checks` set in `pkgs/id/flake.nix` exposes the CI set as individual
 
 Two counts once circulated for this check set and disagreed — disagreement DES-4 in the book's research: `ARCHITECTURE.md` stated 11 CI checks in its build-system section and 27 checks in its testing section, and the justfile's `test-nix` comments also stated 27. All three were wrong. Measured on 2026-11-23 at `06450991e33`, `checks.x86_64-linux` has 50 attributes, from `nix eval '.#checks.x86_64-linux' --apply 'x: builtins.length (builtins.attrNames x)'` in `pkgs/id`; `ARCHITECTURE.md` now records that measurement and its method, and the justfile no longer states a fixed total.
 
-At the repository level, `.github/workflows/id-check.yml` (workflow name `id`) runs nightly and on manual dispatch only; the repository's CI policy has no push or pull-request triggers. Each run checks the fast-check list in `.github/scripts/id-pr-checks.txt` against the flake and then runs the full `nix flake check`, which covers every check on that list. The end-to-end browser and NixOS VM checks run in `.github/workflows/id-e2e-nightly.yml`.
+At the repository level, `.github/workflows/id-check.yml` (workflow name `id`; scheduled `41 8 * * *` UTC + `workflow_dispatch`) runs nightly and on manual dispatch only; the repository's CI policy has no push or pull-request triggers. Each run checks the fast-check list in `.github/scripts/id-pr-checks.txt` against the flake and then runs the full `nix flake check`, which covers every check on that list. The end-to-end browser and NixOS VM checks run in `.github/workflows/id-e2e-nightly.yml` (scheduled `23 7 * * *` UTC + `workflow_dispatch`). Both workflows are cataloged in `doc/fleet-schedule-registry.md`.
 
 ### Test counts are dated measurements
 
@@ -193,4 +195,4 @@ The serve recipes in the justfile:
 
 `id serve` itself defaults to web port `3000` on bind address `127.0.0.1`; the full flag set is in [serve and publications](../reference/cli-serve.md).
 
-Two port numbers are working conventions for shared nodes, not constants in the `pkgs/id` source — a search of the source tree for this chapter did not establish either number in code, so both are unverified as code facts and are recorded here as operator convention only: a live demo node is run on loopback port `3210`, kept separate from any real data, and the operator's production node is run on port `3005`. Neither number is a default; a stock `id serve --web` with no `--port` flag listens on `3000`.
+On the NixOS host configuration, `nixos/services/id-mail/default.nix` configures the primary `id` instance on port `3005` (`services.id.instances.primary.port = 3005`). A second demo node on loopback port `3210` appears only in operator standing notes and is not configured in the repository. Neither number is a binary default; a stock `id serve --web` with no `--port` flag listens on `3000`.

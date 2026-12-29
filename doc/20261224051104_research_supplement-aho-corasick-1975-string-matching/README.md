@@ -7,8 +7,8 @@
 ## Citation
 
 - **Authors**: Alfred V. Aho and Margaret J. Corasick (Bell Laboratories)
-- **Title**: *Efficient String Matching: An Aid to Bibliographic Search*
-- **Venue**: *Communications of the ACM* (CACM), Vol. 18, No. 6, June 1975, pp. 333-340
+- **Title**: _Efficient String Matching: An Aid to Bibliographic Search_
+- **Venue**: _Communications of the ACM_ (CACM), Vol. 18, No. 6, June 1975, pp. 333-340
 
 ## Core Automaton Construction
 

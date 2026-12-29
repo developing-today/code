@@ -8,6 +8,14 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { WebWasmApp } from "../../examples/roc-web-wasm/web/runtime.mjs";
 
+// A refused command may explain itself in the saved notice, and changes
+// nothing else.
+const withoutNotice = (text) => {
+  const doc = JSON.parse(text);
+  delete doc.notice;
+  return JSON.stringify(doc);
+};
+
 if (process.argv.length !== 2) throw new Error("Unexpected argument");
 const bytes = await readFile(new URL("./web/shogi-web.wasm", import.meta.url));
 
@@ -260,10 +268,10 @@ function check(game, mine, ply) {
   const rec = game.records();
   assert.equal(rec.sfen, toSfen(mine, ply), `ply ${ply}: positions differ`);
   assert.deepEqual(parseSfen(rec.sfen).cells, mine.cells);
-  assert.equal(
-    rec.legal_moves,
-    legal(mine).length,
-    `ply ${ply}: legal move counts differ`,
+  assert.deepEqual(
+    rec.legal_moves.toSorted(),
+    legal(mine).map(usi).toSorted(),
+    `ply ${ply}: legal moves differ`,
   );
   assert.equal(rec.check, inCheck(mine, mine.turn));
   return rec;
@@ -286,10 +294,10 @@ let compared = 0;
     const pool = lively.length && rng % 2 === 0 ? lively : moves;
     const m = pool[rng % pool.length];
     for (const bad of ["5i5a", "P*5", "nonsense"]) {
-      const before = game.snapshot();
+      const before = withoutNotice(game.snapshot());
       game.update(1, bad);
       assert.equal(
-        game.snapshot(),
+        withoutNotice(game.snapshot()),
         before,
         `illegal move changed state: ${bad}`,
       );
@@ -358,11 +366,11 @@ const at = (sq) => [FILES.indexOf(sq[0]), RANKS.indexOf(sq[1])];
   const done = game.records();
   assert.equal(done.status, "checkmate");
   assert.equal(done.check, true);
-  assert.equal(done.legal_moves, 0);
+  assert.deepEqual(done.legal_moves, []);
   assert.equal(done.app_result.outcome, "sente_wins");
-  const after = game.snapshot();
+  const after = withoutNotice(game.snapshot());
   game.update(1, "4b3a");
-  assert.equal(game.snapshot(), after, "moves after checkmate are rejected");
+  assert.equal(withoutNotice(game.snapshot()), after, "moves after checkmate are rejected");
 }
 
 console.log(

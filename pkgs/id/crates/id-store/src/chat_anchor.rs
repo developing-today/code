@@ -248,7 +248,8 @@ impl PartSelector {
     ///
     /// # Errors
     ///
-    /// Returns [`AnchorError::Field`] for an empty, oversize, or non-NFC identifier, an
+    /// Returns [`AnchorError::Field`] for an empty, oversize, non-NFC, or edge-tilde
+    /// identifier (the v1 grammar cannot represent a leading/trailing `~`), an
     /// empty or oversize region value that is not base64url, or a text range whose
     /// `end` is not greater than its `start`.
     pub fn check(&self) -> Result<(), AnchorError> {
@@ -847,7 +848,10 @@ fn fold_talk(records: &[AnchorRecord], parents: &HashMap<Hash, Vec<Hash>>) -> Ve
 
     let mut talk = Vec::with_capacity(candidates.len());
     for group in candidates.values() {
-        let target = match &group[0].anchor {
+        let Some(first) = group.first() else {
+            continue;
+        };
+        let target = match &first.anchor {
             AnchorOp::Bind { target, .. } => *target,
             _ => continue,
         };
@@ -944,6 +948,16 @@ fn check_identifier(value: &str, label: &str) -> Result<(), AnchorError> {
     if !is_nfc(value) {
         return Err(AnchorError::Field(format!("a {label} is not NFC")));
     }
+    // The v1 fragment grammar separates fields with a lone `~` and escapes a
+    // literal tilde as `~~`, which is ambiguous at a field boundary: a field
+    // beginning or ending with `~` cannot round-trip (the escape merges with
+    // the neighbouring separator). Reject edge tildes so the accepted set
+    // matches the representable set (#30164); interior tildes stay legal.
+    if value.starts_with('~') || value.ends_with('~') {
+        return Err(AnchorError::Field(format!(
+            "a {label} begins or ends with ~, which the v1 fragment grammar cannot represent"
+        )));
+    }
     Ok(())
 }
 
@@ -966,10 +980,13 @@ fn parse_revision(value: &str) -> Result<Hash, AnchorError> {
         )));
     }
     let mut bytes = [0_u8; 32];
-    for (index, pair) in value.as_bytes().as_chunks::<2>().0.iter().enumerate() {
+    for (slot, pair) in bytes
+        .iter_mut()
+        .zip(value.as_bytes().as_chunks::<2>().0.iter())
+    {
         let pair = std::str::from_utf8(pair)
             .map_err(|_| AnchorError::Selector("a revision is not UTF-8".to_owned()))?;
-        bytes[index] = u8::from_str_radix(pair, 16).map_err(|_| {
+        *slot = u8::from_str_radix(pair, 16).map_err(|_| {
             AnchorError::Selector(format!("a revision {value:?} is not hexadecimal"))
         })?;
     }
@@ -978,7 +995,7 @@ fn parse_revision(value: &str) -> Result<Hash, AnchorError> {
 
 fn hex(bytes: &[u8]) -> String {
     const LOWER: &[u8; 16] = b"0123456789abcdef";
-    let mut text = String::with_capacity(bytes.len() * 2);
+    let mut text = String::with_capacity(bytes.len().saturating_mul(2));
     for byte in bytes {
         text.push(char::from(LOWER[usize::from(byte >> 4)]));
         text.push(char::from(LOWER[usize::from(byte & 0x0f)]));
@@ -1034,11 +1051,14 @@ fn percent_decode(field: &str) -> Result<String, AnchorError> {
     let bytes = field.as_bytes();
     let mut decoded = Vec::with_capacity(bytes.len());
     let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index] == b'%' {
-            let escape = bytes.get(index + 1..index + 3).ok_or_else(|| {
-                AnchorError::Selector("a selector field ends in a bare percent".to_owned())
-            })?;
+    while let Some(&byte) = bytes.get(index) {
+        if byte == b'%' {
+            let escape = index
+                .checked_add(1)
+                .and_then(|start| index.checked_add(3).and_then(|end| bytes.get(start..end)))
+                .ok_or_else(|| {
+                    AnchorError::Selector("a selector field ends in a bare percent".to_owned())
+                })?;
             let escape = std::str::from_utf8(escape)
                 .map_err(|_| AnchorError::Selector("a percent escape is not ASCII".to_owned()))?;
             if escape.eq_ignore_ascii_case("7e") {
@@ -1046,14 +1066,14 @@ fn percent_decode(field: &str) -> Result<String, AnchorError> {
                     "a selector field uses %7E, which a canonical encoder never emits".to_owned(),
                 ));
             }
-            let byte = u8::from_str_radix(escape, 16).map_err(|_| {
+            let parsed = u8::from_str_radix(escape, 16).map_err(|_| {
                 AnchorError::Selector(format!("a percent escape %{escape} is not hexadecimal"))
             })?;
-            decoded.push(byte);
-            index += 3;
+            decoded.push(parsed);
+            index = index.saturating_add(3);
         } else {
-            decoded.push(bytes[index]);
-            index += 1;
+            decoded.push(byte);
+            index = index.saturating_add(1);
         }
     }
     String::from_utf8(decoded)
@@ -1194,6 +1214,46 @@ mod tests {
         }
         .encode_v1(&revision);
         assert!(encoded.ends_with("~a%20b~~c%25~3~7"), "{encoded}");
+    }
+
+    #[test]
+    fn test_selector_check_refuses_edge_tildes() {
+        // #30164: `~~` escaping is ambiguous beside the lone-`~` field
+        // separator, so identifiers beginning or ending with `~` are refused
+        // by check() instead of encoding into an unparseable fragment.
+        for selector in [
+            PartSelector::Block {
+                part_id: "x".to_owned(),
+                block_id: "~".to_owned(),
+            },
+            PartSelector::Block {
+                part_id: "~x".to_owned(),
+                block_id: "y".to_owned(),
+            },
+            PartSelector::TextRange {
+                part_id: "x~".to_owned(),
+                start: 0,
+                end: 1,
+            },
+            PartSelector::Region {
+                part_id: None,
+                selector_type: "~type".to_owned(),
+                value: "abc".to_owned(),
+            },
+        ] {
+            assert!(selector.check().is_err(), "{selector:?}");
+        }
+        // Interior tildes remain representable and round-trip.
+        let interior = PartSelector::Block {
+            part_id: "a~b".to_owned(),
+            block_id: "c~~d".to_owned(),
+        };
+        assert!(interior.check().is_ok());
+        let revision = hash(9);
+        assert_eq!(
+            PartSelector::parse_v1(&interior.encode_v1(&revision)).unwrap(),
+            (revision, interior)
+        );
     }
 
     #[test]

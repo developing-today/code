@@ -193,3 +193,109 @@ export async function attachmentPage(
   if (!result.ok) return result;
   return { ok: true, value: result.value.page };
 }
+
+export const DEFAULT_AUDIT_MAX_PAGES = 10;
+export const MAX_AUDIT_MAX_PAGES = 100;
+export const DEFAULT_AUDIT_MAX_COLLECTED_IDS = 100;
+
+export interface AttachmentAuditSummary {
+  pages: number;
+  totalChecked: number;
+  counts: Record<State, number>;
+  missingIds: string[];
+  unknownIds: string[];
+  totalListMs: number;
+  totalHeadMs: number;
+  totalMs: number;
+  truncated: boolean;
+  next: string | null;
+}
+
+/** True when an attachment availability page reports zero missing and zero unknown objects. */
+export function isAttachmentPageHealthy(page: Pick<AttachmentPage, "counts">): boolean {
+  return page.counts.missing === 0 && page.counts.unknown === 0;
+}
+
+/** Walk up to `maxPages` pages of live references and aggregate availability counts,
+ *  bounded missing/unknown ID samples, and timing metrics for operator health checks. */
+export async function summarizeAttachmentAvailability(
+  source: AttachmentSource,
+  plane: Pick<ObjectPlaneAdapter, "partition" | "head">,
+  opts: {
+    after?: string;
+    limit?: number;
+    concurrency?: number;
+    maxPages?: number;
+    maxCollectedIds?: number;
+    now?: () => number;
+  } = {},
+): Promise<Checked<AttachmentAuditSummary>> {
+  const maxPages = opts.maxPages ?? DEFAULT_AUDIT_MAX_PAGES;
+  if (!Number.isInteger(maxPages) || maxPages < 1 || maxPages > MAX_AUDIT_MAX_PAGES) {
+    return {
+      ok: false,
+      refusal: verificationRefusal("malformed", `maxPages must be an integer from 1 to ${MAX_AUDIT_MAX_PAGES}`),
+    };
+  }
+  const maxCollectedIds = opts.maxCollectedIds ?? DEFAULT_AUDIT_MAX_COLLECTED_IDS;
+  if (!Number.isInteger(maxCollectedIds) || maxCollectedIds < 0) {
+    return {
+      ok: false,
+      refusal: verificationRefusal("malformed", "maxCollectedIds must be a non-negative integer"),
+    };
+  }
+
+  const counts: Record<State, number> = { primary: 0, replica: 0, missing: 0, unknown: 0 };
+  const missingIds: string[] = [];
+  const unknownIds: string[] = [];
+  let pages = 0;
+  let totalChecked = 0;
+  let totalListMs = 0;
+  let totalHeadMs = 0;
+  let totalMs = 0;
+  let cursor = opts.after;
+  let next: string | null = null;
+
+  for (let p = 0; p < maxPages; p++) {
+    const res = await attachmentPageWithMetrics(source, plane, {
+      ...(cursor === undefined ? {} : { after: cursor }),
+      ...(opts.limit === undefined ? {} : { limit: opts.limit }),
+      ...(opts.concurrency === undefined ? {} : { concurrency: opts.concurrency }),
+      ...(opts.now === undefined ? {} : { now: opts.now }),
+    });
+    if (!res.ok) return res;
+    pages += 1;
+    const { page, metrics } = res.value;
+    totalChecked += page.items.length;
+    counts.primary += page.counts.primary;
+    counts.replica += page.counts.replica;
+    counts.missing += page.counts.missing;
+    counts.unknown += page.counts.unknown;
+    totalListMs += metrics.listMs;
+    totalHeadMs += metrics.headMs;
+    totalMs += metrics.totalMs;
+    for (const item of page.items) {
+      if (item.state === "missing" && missingIds.length < maxCollectedIds) missingIds.push(item.contentId);
+      else if (item.state === "unknown" && unknownIds.length < maxCollectedIds) unknownIds.push(item.contentId);
+    }
+    next = page.next;
+    if (next === null) break;
+    cursor = next;
+  }
+
+  return {
+    ok: true,
+    value: {
+      pages,
+      totalChecked,
+      counts,
+      missingIds,
+      unknownIds,
+      totalListMs,
+      totalHeadMs,
+      totalMs,
+      truncated: next !== null,
+      next,
+    },
+  };
+}

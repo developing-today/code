@@ -33,6 +33,14 @@ pub struct AdvertisedStoreAdapter {
     pub durabilities: &'static [&'static str],
 }
 
+impl AdvertisedStoreAdapter {
+    /// Whether this advertised adapter supports the requested durability level.
+    #[must_use]
+    pub fn supports_durability(&self, durability: &str) -> bool {
+        self.durabilities.contains(&durability)
+    }
+}
+
 /// The local-store and event-log adapters this build advertises (record
 /// §6.5 step 4).
 pub const ADVERTISED_STORE_ADAPTERS: &[AdvertisedStoreAdapter] = &[AdvertisedStoreAdapter {
@@ -73,6 +81,12 @@ impl SyncParticipation {
             Self::Full => "full",
             Self::None => "none",
         }
+    }
+
+    /// Whether records in this store participate in sync.
+    #[must_use]
+    pub const fn is_synced(self) -> bool {
+        matches!(self, Self::Full)
     }
 }
 
@@ -168,6 +182,12 @@ impl ResolvedStorage {
     pub fn is_default(&self) -> bool {
         *self == Self::default()
     }
+
+    /// Whether an object-store binding is configured.
+    #[must_use]
+    pub const fn has_object_store(&self) -> bool {
+        self.object_store.is_some()
+    }
 }
 
 impl StoreBinding {
@@ -186,6 +206,12 @@ impl StoreBinding {
 }
 
 impl Storage {
+    /// Whether any section-level storage binding override was explicitly set.
+    #[must_use]
+    pub const fn has_overrides(&self) -> bool {
+        self.local_store.is_some() || self.event_log.is_some() || self.object_store.is_some()
+    }
+
     /// The effective bindings: every absent key takes its default.
     #[must_use]
     pub fn resolved(&self) -> ResolvedStorage {
@@ -221,10 +247,7 @@ impl Storage {
                     adapter: binding.adapter.clone(),
                 });
             };
-            if !advertised
-                .durabilities
-                .contains(&binding.durability.as_str())
-            {
+            if !advertised.supports_durability(binding.durability.as_str()) {
                 return Err(ConfigError::UnadvertisedDurability {
                     store,
                     adapter: binding.adapter.clone(),
@@ -244,5 +267,57 @@ impl Storage {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn storage_defaults_and_introspection_helpers() {
+        let storage = Storage::default();
+        assert!(!storage.has_overrides());
+        assert!(storage.validate().is_ok());
+
+        let resolved = storage.resolved();
+        assert!(resolved.is_default());
+        assert!(!resolved.has_object_store());
+        assert!(resolved.local_store.sync_participation.is_synced());
+        assert!(!resolved.event_log.sync_participation.is_synced());
+        assert!(ADVERTISED_STORE_ADAPTERS[0].supports_durability(DEFAULT_DURABILITY));
+        assert!(!ADVERTISED_STORE_ADAPTERS[0].supports_durability("none"));
+    }
+
+    #[test]
+    fn storage_validate_rejects_unadvertised_durability_and_object_store() {
+        let bad_durability = Storage {
+            local_store: Some(StoreBinding {
+                durability: Some("relaxed".to_owned()),
+                ..StoreBinding::default()
+            }),
+            ..Storage::default()
+        };
+        assert!(bad_durability.has_overrides());
+        assert!(matches!(
+            bad_durability.validate(),
+            Err(ConfigError::UnadvertisedDurability {
+                store: "local_store",
+                ..
+            })
+        ));
+
+        let bad_object_store = Storage {
+            object_store: Some(ObjectStoreBinding {
+                adapter: "s3".to_owned(),
+                retention_class: Some("   ".to_owned()),
+            }),
+            ..Storage::default()
+        };
+        assert!(matches!(
+            bad_object_store.validate(),
+            Err(ConfigError::EmptyRetentionClass)
+        ));
     }
 }

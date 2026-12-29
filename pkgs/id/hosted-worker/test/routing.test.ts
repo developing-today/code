@@ -315,6 +315,12 @@ test("a tenant D1 id selects its own Workers for Platforms script and binding", 
       class_name: "BlobHolderDO",
       script_name: "id-hosted-worker",
     },
+    {
+      type: "durable_object_namespace",
+      name: "TENANT_OPS",
+      class_name: "TenantOpsDO",
+      script_name: "id-hosted-worker",
+    },
   ]);
   assert.deepEqual(tenantWorkerBindings(dbB, "eu", "tenant-eu"), [
     { type: "d1", name: "TENANT_DB", database_id: dbB },
@@ -325,6 +331,12 @@ test("a tenant D1 id selects its own Workers for Platforms script and binding", 
       type: "durable_object_namespace",
       name: "BLOB_HOLDERS",
       class_name: "BlobHolderDO",
+      script_name: "id-hosted-worker",
+    },
+    {
+      type: "durable_object_namespace",
+      name: "TENANT_OPS",
+      class_name: "TenantOpsDO",
       script_name: "id-hosted-worker",
     },
   ]);
@@ -691,6 +703,10 @@ test("buildCapabilitiesReport distinguishes ready, degraded, unentitled, transie
         },
       },
       WORLD_SESSION_SERVICE: { fetch: async () => new Response("ok") },
+      GRAPH_SESSION_SERVICE: { fetch: async () => new Response("ok") },
+      GRAPH_CALLER_CONTEXT_SECRET: "g".repeat(32),
+      GRAPH_CALLER_CONTEXT_ISSUER: "hosted",
+      GRAPH_CALLER_CONTEXT_AUDIENCE: "graph",
       QUEUES: { send: async () => {} },
       FRONT_DOOR_CALLERS: callers,
       MIGRATION_OPERATOR_TOKEN: "op-token",
@@ -708,6 +724,8 @@ test("buildCapabilitiesReport distinguishes ready, degraded, unentitled, transie
   );
   assert.equal(ready.schema, CAPABILITIES_SCHEMA);
   assert.equal(ready.overall, "ready");
+  assert.equal(ready.bindings.graph_session_service.status, "available");
+  assert.equal(ready.auth.graph_caller_context.status, "available");
   assert.equal(ready.fail_closed, false);
   assert.deepEqual(ready.available_jurisdictions, ["us", "eu", "fedramp"]);
   assert.deepEqual(ready.unavailable_jurisdictions, []);
@@ -749,6 +767,8 @@ test("buildCapabilitiesReport distinguishes ready, degraded, unentitled, transie
   assert.equal(degraded.secrets_and_urls.r2_signed_url_secret.status, "misconfigured");
   assert.equal(degraded.auth.rebind_service_key.status, "misconfigured");
   assert.equal(degraded.auth.world_caller_context.status, "misconfigured");
+  assert.equal(degraded.bindings.graph_session_service.status, "unconfigured");
+  assert.equal(degraded.auth.graph_caller_context.status, "unconfigured");
 
   // Malformed FRONT_DOOR_CALLERS fails closed as misconfigured without leaking input.
   const badAuth = buildCapabilitiesReport(

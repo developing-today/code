@@ -45,3 +45,8 @@ This supplement synthesizes the structural invariants, mutable-peek RAII behavio
 ## 5. Sources
 
 - [`std::collections::binary_heap::BinaryHeap` -- Rust Standard Library Documentation](https://doc.rust-lang.org/std/collections/binary_heap/struct.BinaryHeap.html)
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Unsorted iteration surprises callers | Iterating `&BinaryHeap` (`iter()`) yields elements in backing-array heap order, not sorted order | Use `into_sorted_vec()` or repeated `pop()` when descending sorted order is required |
+  | Priority-update churn (`pop` + `push`) | Performing two `O(log n)` heap operations to replace or decrement the top priority item | Use `peek_mut()` to mutate the root element in place with a single drop-time sift-down |
+  | Interior mutability breaks `Ord` | Mutating a key field via `Cell`/`RefCell` while inside the heap violates the parent-child invariant | Ensure `Ord` depends only on immutable priority keys; treat interior-mutable fields as non-ordering payload |

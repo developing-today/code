@@ -342,6 +342,7 @@ pub struct TaskItem {
 
 /// A board and its items, as a reader sees it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct BoardView {
     /// The configuration in force.
     pub definition: BoardDefinition,
@@ -463,6 +464,7 @@ pub struct DocumentEdit {
 
 /// A document as a reader sees it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct DocumentView {
     /// The configuration in force.
     pub definition: DocumentDefinition,
@@ -548,6 +550,7 @@ pub enum SemanticDiff {
 
 /// One accepted change, under the world-wide surface revision.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SurfaceChange {
     /// The world-wide surface revision, from 1.
     pub rev: u64,
@@ -679,6 +682,7 @@ pub struct StaleDecision {
 
 /// One audited act on a surface: every mutation, and every refusal.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SurfaceEvent {
     /// One of the `EVENT_*` kinds.
     pub kind: String,
@@ -2316,5 +2320,97 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn views_changes_and_events_reject_unknown_serde_fields() {
+        let board_view = BoardView {
+            definition: BoardDefinition::starter("work"),
+            version: 1,
+            items: Vec::new(),
+        };
+        let mut board_val = serde_json::to_value(&board_view).unwrap();
+        assert_eq!(
+            serde_json::from_value::<BoardView>(board_val.clone()).unwrap(),
+            board_view
+        );
+        board_val
+            .as_object_mut()
+            .unwrap()
+            .insert("extra_field".to_owned(), serde_json::json!(1));
+        assert!(serde_json::from_value::<BoardView>(board_val).is_err());
+
+        let doc_view = DocumentView {
+            definition: DocumentDefinition {
+                name: "notes".to_owned(),
+                conflict_model: ConflictModel::AppendOnly,
+                roles: BTreeMap::new(),
+            },
+            version: 1,
+            content: "hello".to_owned(),
+            revision: 1,
+            review: ReviewState::Draft,
+            history: Vec::new(),
+        };
+        let mut doc_val = serde_json::to_value(&doc_view).unwrap();
+        assert_eq!(
+            serde_json::from_value::<DocumentView>(doc_val.clone()).unwrap(),
+            doc_view
+        );
+        doc_val
+            .as_object_mut()
+            .unwrap()
+            .insert("extra_field".to_owned(), serde_json::json!(1));
+        assert!(serde_json::from_value::<DocumentView>(doc_val).is_err());
+
+        let surface_view = SurfaceView::Board(board_view);
+        let mut sv_val = serde_json::to_value(&surface_view).unwrap();
+        assert_eq!(
+            serde_json::from_value::<SurfaceView>(sv_val.clone()).unwrap(),
+            surface_view
+        );
+        sv_val
+            .as_object_mut()
+            .unwrap()
+            .insert("extra_field".to_owned(), serde_json::json!(1));
+        assert!(serde_json::from_value::<SurfaceView>(sv_val).is_err());
+
+        let change = SurfaceChange {
+            rev: 1,
+            surface: SurfaceId::Board("work".to_owned()),
+            diff: SemanticDiff::Configured { version: 1 },
+            actor: SurfaceActor::Host,
+            at: T0,
+        };
+        let mut change_val = serde_json::to_value(&change).unwrap();
+        assert_eq!(
+            serde_json::from_value::<SurfaceChange>(change_val.clone()).unwrap(),
+            change
+        );
+        change_val
+            .as_object_mut()
+            .unwrap()
+            .insert("extra_field".to_owned(), serde_json::json!(1));
+        assert!(serde_json::from_value::<SurfaceChange>(change_val).is_err());
+
+        let event = SurfaceEvent {
+            kind: "board.defined".to_owned(),
+            world: WORLD.to_owned(),
+            surface: SurfaceId::Board("work".to_owned()),
+            item: None,
+            actor: "host".to_owned(),
+            outcome: "executed".to_owned(),
+            at: T0,
+        };
+        let mut event_val = serde_json::to_value(&event).unwrap();
+        assert_eq!(
+            serde_json::from_value::<SurfaceEvent>(event_val.clone()).unwrap(),
+            event
+        );
+        event_val
+            .as_object_mut()
+            .unwrap()
+            .insert("extra_field".to_owned(), serde_json::json!(1));
+        assert!(serde_json::from_value::<SurfaceEvent>(event_val).is_err());
     }
 }

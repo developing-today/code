@@ -1245,10 +1245,10 @@ defineSuperCase(
         conflictError: staleErr.error,
       });
 
-      // Walk all 4 in parallel from Reception east around the closed y=2640 wall (x>840) and through the open Den shutter.
+      // Walk all 4 in parallel from Reception east and north into the open full-width Den shutter.
       await Promise.all([
-        walkTo(op, [{ x: -550, y: 3200 }, { x: 920, y: 3200 }, { x: 920, y: 2600 }, { x: 1990, y: 1380 }]),
-        walkTo(blocker, [{ x: -550, y: 3200 }, { x: 920, y: 3200 }, { x: 920, y: 2600 }, { x: 2040, y: 1380 }, { x: 2040, y: 1318 }]),
+        walkTo(op, [{ x: -550, y: 3200 }, { x: 960, y: 3200 }, { x: 960, y: 1400 }, { x: 884, y: 1380 }]),
+        walkTo(blocker, [{ x: -550, y: 3200 }, { x: 960, y: 3200 }, { x: 1000, y: 1380 }, { x: 1000, y: 1318 }]),
         walkTo(v1, [{ x: -550, y: 3200 }, { x: 920, y: 3200 }, { x: 920, y: 2600 }, { x: 2150, y: 1400 }, { x: 2150, y: 1200 }]),
         walkTo(v2, [{ x: -550, y: 3200 }, { x: 920, y: 3200 }, { x: 920, y: 2600 }, { x: 2250, y: 1400 }, { x: 2250, y: 1200 }]),
       ]);

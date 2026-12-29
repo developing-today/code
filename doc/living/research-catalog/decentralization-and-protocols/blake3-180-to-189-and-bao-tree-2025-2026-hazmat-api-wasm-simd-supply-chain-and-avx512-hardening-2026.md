@@ -22,17 +22,17 @@ Between March 2025 (`1.8.0`) and December 2026 (`1.8.9`), the official [BLAKE3](
 
 ## 3. Release Timeline & Security Hardening (`1.8.0` → `1.8.9`)
 
-| Version | Date | Key Changes (Verified from [GitHub Releases](https://github.com/BLAKE3-team/BLAKE3/releases/)) |
-| :--- | :--- | :--- |
-| **`1.8.0`** | Mar 30, 2025 | Added `blake3::hazmat` (replacing deprecated `blake3::guts`) for Bao/Iroh subtree chaining values. |
-| **`1.8.1`–`1.8.2`** | Apr 2025 | CMake `BLAKE3_USE_TBB=1` transitive dependency fixes (`#460`, `#461`). |
-| **`1.8.3`** | Apr 20, 2025 | Added `serde` Cargo feature for `Hash`; disabled NEON by default on big-endian AArch64. |
-| **`1.8.4`** | Jan 8, 2026 | Rust 2024 Edition & MSRV `1.85`; ~20% faster `wasm32_simd` (`@lamb356`); `no_std` x86/x86-64 runtime CPU feature detection; Miri `wrapping_add` UB fixes (`#507`); `digest` `0.10`→`0.11` under `traits-preview`; `Hash::as_slice`. |
-| **`1.8.5`** | 2026 | Forcibly disabled LTO when compiling C intrinsics from Rust build (`#550`, fixing Arch Linux ARM builds). |
-| **`1.8.6`** | Apr 24, 2026 | `update_mmap` / `update_mmap_rayon` / `b3sum` use `seek` instead of metadata length and tolerate mmap failure (enables hashing Linux block devices and Windows `NUL`). |
-| **`1.8.7`** | 2026 | **Supply-chain fix**: Removed the `arrayref` dependency after its crates.io owner account was compromised. |
-| **`1.8.8`** | Aug 20, 2026 | Short-input alignment optimizations (`#582`), soundness fix in hidden `blake3_xof_many_avx512`, more likely constant-time `Hash::to_hex` / `Hash::from_hex`. |
-| **`1.8.9`** | Dec 2026 | **Memory-safety fix**: Fixed out-of-bounds overreads in AVX2 and AVX-512 assembly implementations (discarded bytes could crash if the adjacent memory page was unreadable). |
+| Version             | Date         | Key Changes (Verified from [GitHub Releases](https://github.com/BLAKE3-team/BLAKE3/releases/))                                                                                                                                      |
+| :------------------ | :----------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`1.8.0`**         | Mar 30, 2025 | Added `blake3::hazmat` (replacing deprecated `blake3::guts`) for Bao/Iroh subtree chaining values.                                                                                                                                  |
+| **`1.8.1`–`1.8.2`** | Apr 2025     | CMake `BLAKE3_USE_TBB=1` transitive dependency fixes (`#460`, `#461`).                                                                                                                                                              |
+| **`1.8.3`**         | Apr 20, 2025 | Added `serde` Cargo feature for `Hash`; disabled NEON by default on big-endian AArch64.                                                                                                                                             |
+| **`1.8.4`**         | Jan 8, 2026  | Rust 2024 Edition & MSRV `1.85`; ~20% faster `wasm32_simd` (`@lamb356`); `no_std` x86/x86-64 runtime CPU feature detection; Miri `wrapping_add` UB fixes (`#507`); `digest` `0.10`→`0.11` under `traits-preview`; `Hash::as_slice`. |
+| **`1.8.5`**         | 2026         | Forcibly disabled LTO when compiling C intrinsics from Rust build (`#550`, fixing Arch Linux ARM builds).                                                                                                                           |
+| **`1.8.6`**         | Apr 24, 2026 | `update_mmap` / `update_mmap_rayon` / `b3sum` use `seek` instead of metadata length and tolerate mmap failure (enables hashing Linux block devices and Windows `NUL`).                                                              |
+| **`1.8.7`**         | 2026         | **Supply-chain fix**: Removed the `arrayref` dependency after its crates.io owner account was compromised.                                                                                                                          |
+| **`1.8.8`**         | Aug 20, 2026 | Short-input alignment optimizations (`#582`), soundness fix in hidden `blake3_xof_many_avx512`, more likely constant-time `Hash::to_hex` / `Hash::from_hex`.                                                                        |
+| **`1.8.9`**         | Dec 2026     | **Memory-safety fix**: Fixed out-of-bounds overreads in AVX2 and AVX-512 assembly implementations (discarded bytes could crash if the adjacent memory page was unreadable).                                                         |
 
 ## 4. Failure Modes & Design Trade-Offs
 
