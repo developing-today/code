@@ -160,7 +160,7 @@ fn budgeted_session_invalid_pages_and_elapsed_exhaustion_chain() {
     let snap = sample_snapshot();
     let q = sample_query(Some(2));
     let policy = ReadAll;
-    let profile = Profile::default();
+    let profile = Profile::INITIAL;
     let mut journal = ExhaustionJournal::new();
     assert_eq!(journal.appended(), 0);
     assert_eq!(journal.head(), [0; 32]);
