@@ -84,5 +84,7 @@ fn file_link_property_inventory_and_reference_pack_roundtrip() {
     assert!(!hdr.is_empty());
 
     let pack = reference_pack(&objects).expect("reference pack");
-    assert!(pack.starts_with(MAGIC));
+    // The set contains a property and an undirected link, so main's
+    // header() emits the V2 magic (portable_graph.rs:228-231).
+    assert!(pack.starts_with(MAGIC_V2));
 }
