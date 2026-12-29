@@ -46,5 +46,15 @@ Run with the repository-pinned Roc compiler on Fleet:
 roc test pkgs/id/packages/id-directional-input/tests/package.roc
 ```
 
-The test manifest runs `Consumer`, `ContactsConsumer` and `DirectionInput0014z`.
-The direction checks cover independent sources, axis cancellation and reset.
+[`package.roc`](package.roc) exposes `[DirectionInput, Contacts]` with zero dependencies. The [test manifest](tests/package.roc) mounts `input: "../package.roc"` and runs 19 `expect` assertions across three modules:
+
+- [`tests/Consumer.roc`](tests/Consumer.roc) (8 `expect`s)
+- [`tests/ContactsConsumer.roc`](tests/ContactsConsumer.roc) (8 `expect`s)
+- [`tests/DirectionInput0014z.roc`](tests/DirectionInput0014z.roc) (3 `expect`s covering independent sources, axis cancellation, and reset)
+
+## Scheduled CI & Fleet Registry
+
+Recurring `pkgs/id` verification schedules are tracked in [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md):
+
+- [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml): scheduled daily at `17 7 * * *` (UTC).
+- [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml): scheduled daily at `41 8 * * *` (UTC).
