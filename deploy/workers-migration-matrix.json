@@ -470,7 +470,7 @@
       "protected_environments": [],
       "health_url": "https://github-ci.developing-today.workers.dev/version",
       "version_expect_field": "version",
-      "last_deployed_commit": "5da4482983f8f3881f3cf412af84a256004a9af1",
+      "last_deployed_commit": "05a1ccc01a7b15c521f9d04713e5f5b467e8dff3",
       "baseline_missing": false,
       "secrets_referenced": ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN"],
       "target_adapter": "fleet-deploy-cf-versions",
