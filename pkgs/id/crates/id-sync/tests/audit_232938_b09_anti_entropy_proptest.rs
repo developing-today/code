@@ -188,7 +188,7 @@ proptest! {
         prop_assert!(ex_domain.is_quiet());
         prop_assert_eq!(
             ex_domain.forward.offer.withheld,
-            vec![(e1, Exclusion::CrossTrustDomain)]
+            vec![(e1, Exclusion::TenantBoundary)]
         );
 
         // Expired retention -> ExpiredRetention

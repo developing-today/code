@@ -83,7 +83,7 @@ proptest! {
                 let parsed = PkarrItem::from_relay_payload(&relay);
                 prop_assert!(parsed.is_ok());
                 if let Ok(roundtripped) = parsed {
-                    prop_assert_eq!(roundtripped, item);
+                    prop_assert_eq!(&roundtripped, &item);
                 }
 
                 if pub_a != pub_b {

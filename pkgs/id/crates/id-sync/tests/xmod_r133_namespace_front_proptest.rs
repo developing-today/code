@@ -44,7 +44,7 @@ proptest! {
         prop_assert_eq!(front.in_flight(), 1);
 
         let completion = front.complete(&key, Fetched::Found { value, ttl_ms }, t0);
-        prop_assert_eq!(completion.answer, Answer::Found(value));
+        prop_assert_eq!(&completion.answer, &Answer::Found(value));
         prop_assert!(is_current(&completion.answer));
         prop_assert_eq!(completion.waiters, expected_waiters);
         prop_assert_eq!(front.in_flight(), 0);
@@ -96,7 +96,7 @@ proptest! {
         // Unavailable on an unseen key yields Answer::Unknown (not current).
         let _ = front.lookup(&key, t0);
         let unknown = front.complete(&key, Fetched::Unavailable, t0);
-        prop_assert_eq!(unknown.answer, Answer::Unknown);
+        prop_assert_eq!(&unknown.answer, &Answer::Unknown);
         prop_assert!(!is_current(&unknown.answer));
 
         // Seed a verified binding.
@@ -124,7 +124,7 @@ proptest! {
             },
             neg_t,
         );
-        prop_assert_eq!(nf.answer, Answer::NotFound);
+        prop_assert_eq!(&nf.answer, &Answer::NotFound);
         prop_assert!(is_current(&nf.answer));
         prop_assert_eq!(front.bindings(), 0);
         prop_assert_eq!(front.lookup(&key, neg_t + 500), Lookup::Absent);

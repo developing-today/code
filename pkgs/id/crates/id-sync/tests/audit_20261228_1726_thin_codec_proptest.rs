@@ -122,6 +122,37 @@ proptest! {
         sync_state in arb_sync_state(),
         msg in arb_thin_message(),
     ) {
+        // Decode rejects a frame whose message-level sync_state byte
+        // disagrees with the frame SyncState TLV: keep them in agreement.
+        let msg = match msg {
+            ThinMessage::PresenceDelta {
+                room_id,
+                epoch,
+                seq,
+                joined,
+                left,
+                ..
+            } => ThinMessage::PresenceDelta {
+                room_id,
+                epoch,
+                seq,
+                joined,
+                left,
+                sync_state: sync_state.wire(),
+            },
+            ThinMessage::JournalHead {
+                room_id,
+                epoch,
+                head_seq,
+                ..
+            } => ThinMessage::JournalHead {
+                room_id,
+                epoch,
+                head_seq,
+                sync_state: sync_state.wire(),
+            },
+            other => other,
+        };
         let Ok(wire) = encode_thin_frame(sender, stream_id, sequence, timestamp_ms, qos, sync_state, &msg) else {
             return Err(TestCaseError::fail("valid ThinMessage must encode"));
         };

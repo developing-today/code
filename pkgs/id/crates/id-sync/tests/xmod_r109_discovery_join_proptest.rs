@@ -67,7 +67,7 @@ proptest! {
         relay_required in any::<bool>(),
         relay in proptest::option::of("https://[a-z0-9-]{1,16}\\.example"),
     ) {
-        let config = ClientDiscoveryConfig::self_host().with_relay_required(relay_required);
+        let config = ClientDiscoveryConfig::fresh_self_host().with_relay_required(relay_required);
         let result = route_for(&config, relay.as_deref());
 
         if !relay_required {
@@ -105,12 +105,12 @@ proptest! {
 
         let ann_bound = make_announcement(Some(digest));
         let absent = facts_state(&ann_bound, None);
-        prop_assert_eq!(absent, FactsState::Absent);
+        prop_assert_eq!(&absent, &FactsState::Absent);
         prop_assert!(!absent.is_verified());
         prop_assert_eq!(absent.disclosure(), FACTS_ABSENT_DISCLOSURE);
 
         let verified = facts_state(&ann_bound, Some(&record));
-        prop_assert_eq!(verified, FactsState::Verified(record.clone()));
+        prop_assert_eq!(&verified, &FactsState::Verified(record.clone()));
         prop_assert!(verified.is_verified());
         prop_assert_eq!(verified.disclosure(), FACTS_VERIFIED_DISCLOSURE);
 
@@ -118,13 +118,13 @@ proptest! {
         bad_digest[flip_idx] ^= flip_mask;
         let ann_wrong = make_announcement(Some(bad_digest));
         let mismatched_hash = facts_state(&ann_wrong, Some(&record));
-        prop_assert_eq!(mismatched_hash, FactsState::Mismatched(record.clone()));
+        prop_assert_eq!(&mismatched_hash, &FactsState::Mismatched(record.clone()));
         prop_assert!(!mismatched_hash.is_verified());
         prop_assert_eq!(mismatched_hash.disclosure(), FACTS_MISMATCH_DISCLOSURE);
 
         let ann_unbound = make_announcement(None);
         let mismatched_unbound = facts_state(&ann_unbound, Some(&record));
-        prop_assert_eq!(mismatched_unbound, FactsState::Mismatched(record));
+        prop_assert_eq!(&mismatched_unbound, &FactsState::Mismatched(record));
         prop_assert!(!mismatched_unbound.is_verified());
     }
 
@@ -141,7 +141,7 @@ proptest! {
         record.signature[flip_idx] ^= flip_mask;
 
         let outcome = facts_state(&ann, Some(&record));
-        prop_assert_eq!(outcome, FactsState::Mismatched(record));
+        prop_assert_eq!(&outcome, &FactsState::Mismatched(record));
         prop_assert!(!outcome.is_verified());
         prop_assert_eq!(outcome.disclosure(), FACTS_MISMATCH_DISCLOSURE);
     }

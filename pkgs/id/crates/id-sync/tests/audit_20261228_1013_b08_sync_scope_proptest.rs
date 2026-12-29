@@ -159,7 +159,9 @@ proptest! {
 
         if let Some(ex) = actual {
             prop_assert!(!ex.as_str().is_empty());
-            prop_assert!(ex.divergence_kind().is_tolerated());
+            // DeletedByPolicy is the one exclusion reported as actionable
+            // divergence; every other exclusion kind is tolerated.
+            prop_assert_eq!(ex.divergence_kind().is_tolerated(), ex != Exclusion::DeletedByPolicy);
             prop_assert!(!ex.divergence_kind().as_str().is_empty());
         }
     }

@@ -141,7 +141,7 @@ proptest! {
     ) {
         let lists: Vec<_> = (0_u8..5)
             .map(|i| {
-                let reg = Registry::new(
+                let mut reg = Registry::new(
                     SigningKey::from_bytes(&[i + 1; 32]),
                     format!("reg-{i}"),
                 )

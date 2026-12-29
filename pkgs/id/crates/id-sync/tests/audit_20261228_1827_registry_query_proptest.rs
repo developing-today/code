@@ -19,9 +19,8 @@ const BASE_NOW: u64 = 1_763_500_000;
 
 fn arb_occupancy() -> impl Strategy<Value = Occupancy> {
     prop_oneof![
-        Just(Occupancy::Empty),
         Just(Occupancy::HasRoom),
-        Just(Occupancy::Busy),
+        Just(Occupancy::NearFull),
         Just(Occupancy::Full),
     ]
 }
@@ -111,7 +110,7 @@ proptest! {
 
         // First registry is Silent on beta.
         prop_assert_eq!(rows[1].attribution[0].0, reg_key(1));
-        prop_assert_eq!(rows[1].attribution[0].1, Standing::Silent);
+        prop_assert_eq!(&rows[1].attribution[0].1, &Standing::Silent);
 
         // Freshness age saturates cleanly without underflow even for timestamps before issued_at.
         let f_before = rows[0].freshness(0);
@@ -184,7 +183,7 @@ proptest! {
 fn empty_registry_list_uses_max_lifetime_staleness_bound() {
     let reg = Registry::new(SigningKey::from_bytes(&[9_u8; 32]), "empty");
     assert!(reg.is_ok());
-    if let Ok(r) = reg {
+    if let Ok(mut r) = reg {
         let published = r.publish(BASE_NOW);
         assert!(published.is_ok());
         if let Ok(list) = published {

@@ -86,7 +86,7 @@ proptest! {
         let mut with_trailing = bytes.clone();
         with_trailing.extend_from_slice(&extra);
         let err = FrameV1::decode(&with_trailing).unwrap_err();
-        prop_assert_eq!(err, FrameError::Trailing(extra.len()));
+        prop_assert_eq!(&err, &FrameError::Trailing(extra.len()));
         prop_assert_eq!(err.code(), ErrorCode::TruncatedFrame);
 
         let cut = cut_frac % bytes.len();
@@ -107,13 +107,13 @@ proptest! {
         frame.major = bad_major;
         let bytes = frame.encode().unwrap();
         let err = FrameV1::decode(&bytes).unwrap_err();
-        prop_assert_eq!(err, FrameError::UnsupportedMajor(bad_major));
+        prop_assert_eq!(&err, &FrameError::UnsupportedMajor(bad_major));
         prop_assert_eq!(err.code(), ErrorCode::UnsupportedVersion);
 
         frame.major = SCHEMA_MAJOR;
         frame.extensions.push((0, ext_val));
         let ext_err = frame.encode().unwrap_err();
-        prop_assert_eq!(ext_err, FrameError::ReservedExtension);
+        prop_assert_eq!(&ext_err, &FrameError::ReservedExtension);
         prop_assert_eq!(ext_err.code(), ErrorCode::TruncatedFrame);
     }
 
@@ -139,7 +139,7 @@ proptest! {
             }
             None => {
                 let err = frame.endpoint_kind().unwrap_err();
-                prop_assert_eq!(err, FrameError::UnknownKind(kind));
+                prop_assert_eq!(&err, &FrameError::UnknownKind(kind));
                 prop_assert_eq!(err.code(), ErrorCode::UnknownType);
             }
         }

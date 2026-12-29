@@ -86,11 +86,11 @@ proptest! {
         let mut count = RankedFind::new("alpha", prefer_name, Some(FindWindow::Count), &exclude).unwrap();
 
         for &(idx, hash_byte) in &items {
-            let t = make_tag(vocab[idx], hash_byte);
-            unbounded.push(t.clone()).unwrap();
-            first.push(t.clone()).unwrap();
-            last.push(t.clone()).unwrap();
-            count.push(t).unwrap();
+            // TagInfo is not Clone; rebuild the identical tag per finder.
+            unbounded.push(make_tag(vocab[idx], hash_byte)).unwrap();
+            first.push(make_tag(vocab[idx], hash_byte)).unwrap();
+            last.push(make_tag(vocab[idx], hash_byte)).unwrap();
+            count.push(make_tag(vocab[idx], hash_byte)).unwrap();
         }
 
         let (total_u, rows_u) = unbounded.finish();
@@ -105,7 +105,7 @@ proptest! {
         prop_assert!(rows_c.is_empty());
 
         let n = limit as usize;
-        prop_assert_eq!(rows_f.as_slice(), &rows_u[..rows_u.len().min(n)]);
+        prop_assert_eq!(format!("{rows_f:?}"), format!("{:?}", &rows_u[..rows_u.len().min(n)]));
         prop_assert_eq!(
             rows_l.as_slice(),
             &rows_u[rows_u.len().saturating_sub(n)..]

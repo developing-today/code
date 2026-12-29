@@ -161,13 +161,14 @@ proptest! {
         let env_long = sign_envelope(&sk, "peer-a", scope, &too_long.encode(), [2_u8; 32], now);
         prop_assert_eq!(state.ingest(IngressPath::Internal, &env_long, now), Err(Refusal::TtlTooLong));
 
-        // ObserverMismatch
+        // ObserverMismatch (links name peer-a, not the observer: a
+        // self-link would fail decode as Malformed before this check)
         let wrong_obs = RouteObservation {
             observer: "peer-b".to_owned(),
             scope: scope.to_owned(),
             observed_at: now,
             expires_at: now + max_ttl,
-            links: links1.clone(),
+            links: BTreeMap::from([("peer-a".to_owned(), LinkStatus::Reachable)]),
         };
         let env_obs = sign_envelope(&sk, "peer-a", scope, &wrong_obs.encode(), [3_u8; 32], now);
         prop_assert_eq!(state.ingest(IngressPath::Internal, &env_obs, now), Err(Refusal::ObserverMismatch));
@@ -253,7 +254,7 @@ proptest! {
             mode: RoutingMode::Dynamic,
             max_ttl: ttl,
             revalidate_after,
-            configured_peers: BTreeSet::from(["peer-a".to_owned(), "peer-b".to_owned()]),
+            configured_peers: BTreeSet::from(["peer-a".to_owned(), "peer-b".to_owned(), "peer-c".to_owned()]),
             static_links: BTreeSet::from([static_link.clone()]),
         };
         let mut state = RoutingState::new(scope.to_owned(), gate, policy);
@@ -270,10 +271,13 @@ proptest! {
         let env = sign_envelope(&sk, "peer-a", scope, &obs.encode(), [9_u8; 32], now);
         prop_assert_eq!(state.ingest(IngressPath::Internal, &env, now), Ok(()));
 
-        // Fresh dynamic topology: peer-a current, peer-b unobserved -> has_gaps == true.
+        // Fresh dynamic topology: peer-a current; peer-b is mentioned by
+        // peer-a's statement (not unobserved); peer-c is configured but
+        // mentioned nowhere -> unobserved, so has_gaps == true.
         let topo = state.topology(now);
         prop_assert!(topo.current_observers.contains("peer-a"));
-        prop_assert!(topo.unobserved.contains("peer-b"));
+        prop_assert!(!topo.unobserved.contains("peer-b"));
+        prop_assert!(topo.unobserved.contains("peer-c"));
         prop_assert!(topo.has_gaps());
         prop_assert!(topo.reachable().contains("peer-b"));
         prop_assert_eq!(state.stale_observation_count(now), 0);
@@ -306,7 +310,11 @@ proptest! {
         let ba = changes(&b, &a);
         prop_assert_eq!(&ab.links_added, &ba.links_lost);
         prop_assert_eq!(&ab.links_lost, &ba.links_added);
-        prop_assert_eq!(&ab.appeared, &ba.vanished);
-        prop_assert_eq!(&ab.vanished, &ba.appeared);
+        // vanished split into reported-down (vanished) and simply
+        // unspoken-for (lost_sight); antisymmetry holds over the union.
+        let ab_gone: BTreeSet<&PeerId> = ab.vanished.iter().chain(&ab.lost_sight).collect();
+        let ba_gone: BTreeSet<&PeerId> = ba.vanished.iter().chain(&ba.lost_sight).collect();
+        prop_assert_eq!(ab.appeared.iter().collect::<BTreeSet<_>>(), ba_gone);
+        prop_assert_eq!(ab_gone, ba.appeared.iter().collect::<BTreeSet<_>>());
     }
 }

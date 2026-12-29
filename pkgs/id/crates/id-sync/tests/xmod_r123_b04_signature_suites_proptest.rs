@@ -181,7 +181,7 @@ proptest! {
 
         let empty = SuiteRegistry::with_allowlist(&[]);
         let err = empty.verify(&env_bytes, &pk);
-        prop_assert_eq!(err, Err(SuiteError::DisallowedSuite(SUITE_ED25519_DET_CBOR_V1)));
+        prop_assert_eq!(&err, &Err(SuiteError::DisallowedSuite(SUITE_ED25519_DET_CBOR_V1)));
         if let Err(ref e) = err {
             prop_assert!(e.is_policy_rejection());
             prop_assert_eq!(e.label(), "disallowed_suite");
@@ -206,7 +206,7 @@ proptest! {
             return Err(TestCaseError::fail("encode unknown suite failed"));
         };
         let unk_err = v1.verify(&unk_bytes, &pk);
-        prop_assert_eq!(unk_err, Err(SuiteError::UnknownSuite(u64::from(unknown_suite))));
+        prop_assert_eq!(&unk_err, &Err(SuiteError::UnknownSuite(u64::from(unknown_suite))));
         if let Err(ref e) = unk_err {
             prop_assert!(e.is_policy_rejection());
             prop_assert_eq!(e.label(), "unknown_suite");
@@ -249,7 +249,7 @@ proptest! {
             return Err(TestCaseError::fail("encode bad len failed"));
         };
         let err = v1.verify(&bad_len_bytes, &pk);
-        prop_assert_eq!(err, Err(SuiteError::BadSignatureLength(sig_len)));
+        prop_assert_eq!(&err, &Err(SuiteError::BadSignatureLength(sig_len)));
         if let Err(ref e) = err {
             prop_assert!(!e.is_policy_rejection());
             prop_assert_eq!(e.label(), "bad_signature_length");

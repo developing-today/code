@@ -54,16 +54,18 @@ proptest! {
                 model.entry(group.clone()).or_default().insert(origin.clone());
             } else {
                 let got = frontier.revoke(&group, &origin);
-                let expected = model
-                    .get_mut(&group)
-                    .map(|set| {
+                // Split the borrow: mutate the set, drop the borrow,
+                // then remove the group if it emptied.
+                let (expected, emptied) = match model.get_mut(&group) {
+                    Some(set) => {
                         let removed = set.remove(&origin);
-                        if set.is_empty() {
-                            model.remove(&group);
-                        }
-                        removed
-                    })
-                    .unwrap_or(false);
+                        (removed, set.is_empty())
+                    }
+                    None => (false, false),
+                };
+                if emptied {
+                    model.remove(&group);
+                }
                 prop_assert_eq!(got, expected);
             }
             prop_assert_eq!(frontier.group_count(), model.len());
@@ -102,7 +104,7 @@ proptest! {
             unreachable!();
         };
         prop_assert_eq!(forwarded.message_id().unwrap(), orig_id);
-        prop_assert_eq!(forwarded.envelope, inbound.envelope);
+        prop_assert_eq!(&forwarded.envelope, &inbound.envelope);
         prop_assert_eq!(forwarded.hops.len(), 1);
         prop_assert_eq!(&forwarded.hops[0].relay, &gate.relay_id());
         prop_assert_eq!(gate.forwarded(), 1);

@@ -293,7 +293,7 @@ proptest! {
         let child_grant = alloc.allocate("peer-a", ok_vec.clone(), now).unwrap();
         prop_assert_eq!(child_grant.request_id, grant.request_id);
         prop_assert_eq!(child_grant.deadline, grant.deadline);
-        prop_assert_eq!(child_grant.vector, ok_vec);
+        prop_assert_eq!(&child_grant.vector, &ok_vec);
 
         let rem = alloc.remaining();
         prop_assert_eq!(rem[&Dimension::PeerSlots], grant_slots - child_slots - 1);

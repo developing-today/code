@@ -230,7 +230,7 @@ proptest! {
         prop_assert_eq!(store.open_report(&object_id), Some(report_id));
         let stored = store.report(&report_id).unwrap();
         prop_assert_eq!(stored.status, ReportStatus::Open);
-        prop_assert_eq!(stored.report.base, vec![e0]);
+        prop_assert_eq!(&stored.report.base, &vec![e0]);
         let expected_key = stored.report.conflict_key();
         prop_assert_eq!(expected_key, conflict_key(&[e1, e2]));
 

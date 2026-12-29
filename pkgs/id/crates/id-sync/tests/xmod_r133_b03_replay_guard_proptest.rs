@@ -152,13 +152,10 @@ proptest! {
         );
         match regressed {
             Err(err) => {
-                prop_assert_eq!(
-                    err,
-                    ReplayError::ClockRegressed {
+                prop_assert_eq!(&err, &ReplayError::ClockRegressed {
                         highest_now: now,
                         now: earlier,
-                    }
-                );
+                    });
                 prop_assert!(err.is_capacity_or_clock_fault());
             }
             Ok(acc) => {
@@ -204,7 +201,7 @@ proptest! {
         };
         match guard.admit(overflow, t0) {
             Err(err) => {
-                prop_assert_eq!(err, ReplayError::LedgerSaturated { capacity: cap });
+                prop_assert_eq!(&err, &ReplayError::LedgerSaturated { capacity: cap });
                 prop_assert!(err.is_capacity_or_clock_fault());
             }
             Ok(acc) => {

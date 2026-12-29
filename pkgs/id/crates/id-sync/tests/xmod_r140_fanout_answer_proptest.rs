@@ -149,7 +149,7 @@ proptest! {
         prop_assert_eq!(answer.provenance[1].status, HopStatus::Answered);
         prop_assert_eq!(answer.provenance[2].status, HopStatus::Timeout);
         prop_assert_eq!(answer.provenance[2].generated_at, deadline);
-        prop_assert_eq!(answer.provenance[2].responder_signature, None);
+        prop_assert!(answer.provenance[2].responder_signature.is_none());
     }
 
     #[test]

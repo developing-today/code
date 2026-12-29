@@ -6,6 +6,7 @@
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use ed25519_dalek::{Signer as _, SigningKey};
+use id_core::graph::term::ObjectRef;
 use id_sync::replay::{
     ALPN, DEFAULT_MAX_CONCURRENT_SLOTS, Progress, Replica, ReplayGraph, Trust, check_id,
 };
@@ -85,7 +86,24 @@ proptest! {
         let child_wire = sign_public_replay(&pin_key, Some(&first.id), &payload_b);
         let child = graph.put(child_wire.as_bytes(), None).unwrap();
         prop_assert_eq!(child.trust, Trust::Pinned);
-        prop_assert_eq!(graph.predecessor(&child.id).unwrap().as_deref(), Some(first.id.as_str()));
+        let pred_edge = graph
+            .predecessor(&child.id)
+            .unwrap()
+            .expect("child carries a predecessor edge");
+        match pred_edge.predecessor {
+            ObjectRef::Content(cid) => {
+                let mut expected = [0u8; 32];
+                for (i, byte) in expected.iter_mut().enumerate() {
+                    *byte = u8::from_str_radix(&first.id[2 * i..2 * i + 2], 16).unwrap();
+                }
+                prop_assert_eq!(cid.digest(), &expected);
+            }
+            other => {
+                return Err(TestCaseError::fail(format!(
+                    "expected content predecessor ref, got {other:?}"
+                )));
+            }
+        }
 
         // Different unpinned signer is quarantined unless include_untrusted is true.
         if other_seed != pin_seed {

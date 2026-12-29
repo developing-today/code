@@ -10,7 +10,7 @@ use id_sync::federation::slices::b18_query_privacy::{
     Decision, Disclose, Field, Gate, GateError, MAX_RETENTION_SECS, PolicyError, PrivacyPolicy,
     Query, ReleaseError, ScopePolicy, Withheld, release,
 };
-use id_sync::federation::slices::b20_request_identity::PeerKey;
+use id_sync::federation::slices::b20_request_identity::{PeerKey, RequestId};
 use proptest::prelude::*;
 
 fn peer_key(byte: u8) -> PeerKey {
@@ -203,7 +203,7 @@ proptest! {
         };
 
         let query = Query {
-            request_id: [0x11; 32],
+            request_id: RequestId([0x11; 32]),
             origin: [0x22; 32],
             scope: scope.clone(),
             terms: b"search-terms".to_vec(),
@@ -308,7 +308,7 @@ proptest! {
             }
         };
         let query = Query {
-            request_id: [0x33; 32],
+            request_id: RequestId([0x33; 32]),
             origin: [0x44; 32],
             scope,
             terms: b"q".to_vec(),

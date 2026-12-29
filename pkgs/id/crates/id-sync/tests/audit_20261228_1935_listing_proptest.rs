@@ -116,7 +116,7 @@ proptest! {
         prop_assert_eq!(listing.world_id(), world_key.verifying_key().to_bytes());
         prop_assert_eq!(listing.content_address, *blake3::hash(&packet).as_bytes());
         prop_assert_eq!(listing.subject, ListingSubject::World { node_id });
-        prop_assert_eq!(listing.facts, ListingFacts::Verified(record));
+        prop_assert_eq!(&listing.facts, &ListingFacts::Verified(record));
         prop_assert_eq!(
             listing.operator(),
             Some(&ProviderIdentity::from_verifying_key(
@@ -148,11 +148,11 @@ proptest! {
 
         let registry_err = verify_listing(&signed, None, ListingSource::Registry, BASE_TIME + 60)
             .unwrap_err();
-        prop_assert_eq!(registry_err, ListingRefusal::UnlistedInRegistry);
+        prop_assert_eq!(&registry_err, &ListingRefusal::UnlistedInRegistry);
         prop_assert_eq!(registry_err.code(), "listing.unlisted_in_registry");
 
         let direct = verify_listing(&signed, None, ListingSource::Direct, BASE_TIME + 60).unwrap();
-        prop_assert_eq!(direct.facts, ListingFacts::Unbound);
+        prop_assert_eq!(&direct.facts, &ListingFacts::Unbound);
         prop_assert_eq!(direct.operator(), None);
     }
 
@@ -202,14 +202,14 @@ proptest! {
         // Bound hash with missing facts record.
         let missing = verify_listing(&bound_ann, None, ListingSource::Registry, BASE_TIME + 10)
             .unwrap_err();
-        prop_assert_eq!(missing, ListingRefusal::FactsMissing);
+        prop_assert_eq!(&missing, &ListingRefusal::FactsMissing);
         prop_assert_eq!(missing.code(), "listing.facts_missing");
 
         // Unbound announcement with unexpected facts record.
         let unexpected =
             verify_listing(&unbound_ann, Some(&record), ListingSource::Registry, BASE_TIME + 10)
                 .unwrap_err();
-        prop_assert_eq!(unexpected, ListingRefusal::FactsMismatch);
+        prop_assert_eq!(&unexpected, &ListingRefusal::FactsMismatch);
         prop_assert_eq!(unexpected.code(), "listing.facts_mismatch");
 
         // Bound hash with mismatched facts record digest.
@@ -228,7 +228,7 @@ proptest! {
         let bad_sig =
             verify_listing(&bound_ann, Some(&forged), ListingSource::Registry, BASE_TIME + 10)
                 .unwrap_err();
-        prop_assert_eq!(bad_sig, ListingRefusal::FactsSignature);
+        prop_assert_eq!(&bad_sig, &ListingRefusal::FactsSignature);
         prop_assert_eq!(bad_sig.code(), "listing.facts_signature");
     }
 
@@ -255,7 +255,7 @@ proptest! {
         );
         let listing = verify_listing(&app_unbound, None, source, BASE_TIME + 10).unwrap();
         prop_assert_eq!(listing.subject, ListingSubject::App { content_hash });
-        prop_assert_eq!(listing.facts, ListingFacts::Unbound);
+        prop_assert_eq!(&listing.facts, &ListingFacts::Unbound);
         prop_assert_eq!(listing.operator(), None);
 
         let app_bound = build_signed_announcement(
@@ -269,7 +269,7 @@ proptest! {
             Some(record.facts.digest_bytes()),
         );
         let err_some = verify_listing(&app_bound, Some(&record), source, BASE_TIME + 10).unwrap_err();
-        prop_assert_eq!(err_some, ListingRefusal::FactsOnApp);
+        prop_assert_eq!(&err_some, &ListingRefusal::FactsOnApp);
         prop_assert_eq!(err_some.code(), "listing.facts_on_app");
 
         let err_none = verify_listing(&app_bound, None, source, BASE_TIME + 10).unwrap_err();

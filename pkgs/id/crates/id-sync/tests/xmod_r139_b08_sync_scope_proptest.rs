@@ -181,12 +181,17 @@ proptest! {
         prop_assert_eq!(plan.push_content.len(), local_only_count);
         prop_assert_eq!(plan.pull_content.len(), remote_only_count);
         prop_assert_eq!(plan.retire_local.len(), remote_tombstone_count);
-        prop_assert_eq!(plan.pull_tombstones.len(), remote_tombstone_count);
+        // Remote tombstones over locally-held records retire them; nothing
+        // is pulled (pull_tombstones is for tombstones over unheld ids).
+        prop_assert_eq!(plan.pull_tombstones.len(), 0);
         prop_assert_eq!(
             plan.pending_transfer_count(),
             local_only_count + remote_only_count + remote_tombstone_count
         );
-        prop_assert_eq!(plan.actionable_divergence_count(), shared_mismatch_count);
+        prop_assert_eq!(
+            plan.actionable_divergence_count(),
+            shared_mismatch_count + remote_tombstone_count
+        );
         prop_assert_eq!(plan.tolerated_divergence_count(), unauth_local_count);
 
         for div in &plan.divergence {

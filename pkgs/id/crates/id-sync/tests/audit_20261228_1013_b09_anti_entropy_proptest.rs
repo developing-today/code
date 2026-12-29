@@ -167,7 +167,7 @@ proptest! {
                 !ab.missing_local.is_empty() && !ab.missing_remote.is_empty()
             );
             // Missing sets for the same object are strictly disjoint.
-            prop_assert!(ab.missing_local.is_disjoint(&ab.missing_remote));
+            prop_assert!(ab.missing_local.iter().all(|v| !ab.missing_remote.contains(v)));
         }
     }
 
@@ -300,7 +300,7 @@ proptest! {
         prop_assert!(!rep_b.inventory().contains(&ev_priv));
 
         // Rogue version was sent once and refused by replica B's ingest gate.
-        prop_assert_eq!(ex1.forward.offer.send, vec![ev_rogue]);
+        prop_assert_eq!(&ex1.forward.offer.send, &vec![ev_rogue]);
         prop_assert_eq!(ex1.forward.rejected_count(), 1);
         prop_assert_eq!(rep_b.refused_count(), 1);
         prop_assert!(rep_b.refused().contains_key(&ev_rogue));

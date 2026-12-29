@@ -110,7 +110,7 @@ proptest! {
 
         // 4. Tampered canonical bytes (even with recomputed BLAKE3 event_id) never pass.
         if let Some(last) = bytes.last() {
-            let mut tampered = bytes;
+            let mut tampered = bytes.clone();
             let last_idx = tampered.len() - 1;
             tampered[last_idx] = last ^ 0xFF;
             let tampered_event = *blake3::hash(&tampered).as_bytes();

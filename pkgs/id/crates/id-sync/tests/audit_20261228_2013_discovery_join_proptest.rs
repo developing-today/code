@@ -162,12 +162,12 @@ proptest! {
         );
 
         let verified = facts_state(&bound.announcement, Some(&record));
-        prop_assert_eq!(verified, FactsState::Verified(record.clone()));
+        prop_assert_eq!(&verified, &FactsState::Verified(record.clone()));
         prop_assert!(verified.is_verified());
         prop_assert_eq!(verified.disclosure(), FACTS_VERIFIED_DISCLOSURE);
 
         let absent_bound = facts_state(&bound.announcement, None);
-        prop_assert_eq!(absent_bound, FactsState::Absent);
+        prop_assert_eq!(&absent_bound, &FactsState::Absent);
         prop_assert!(!absent_bound.is_verified());
         prop_assert_eq!(absent_bound.disclosure(), FACTS_ABSENT_DISCLOSURE);
 
@@ -175,7 +175,7 @@ proptest! {
         prop_assert_eq!(absent_unbound, FactsState::Absent);
 
         let mismatch_digest = facts_state(&bound.announcement, Some(&other));
-        prop_assert_eq!(mismatch_digest, FactsState::Mismatched(other));
+        prop_assert_eq!(&mismatch_digest, &FactsState::Mismatched(other));
         prop_assert!(!mismatch_digest.is_verified());
         prop_assert_eq!(mismatch_digest.disclosure(), FACTS_MISMATCH_DISCLOSURE);
 
