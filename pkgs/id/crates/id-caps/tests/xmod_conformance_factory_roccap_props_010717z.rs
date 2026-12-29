@@ -7,6 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use id_caps::cap_expr::{CAP_EXPR_SCHEMA_VERSION, CapExpr, CapRequirementsDoc};
+use id_caps::cap_profile::CapName;
 use id_caps::conformance_kit::{ConformanceSuite, run_core_conformance_kit};
 use id_caps::factory_discreetness::{
     DiscreetnessRefusal, sense_key_projection, verify_factory_discreetness,
@@ -17,7 +18,6 @@ use id_caps::roc_cap_req::{
 };
 use id_caps::session_synth::platforms::{BuiltinSurface, default_surface_identity};
 use id_caps::used_caps::{PurityPartition, UsedCaps};
-use id_caps::cap_profile::CapName;
 use id_caps::world_caps::{ImpurityKind, PROVIDER_REGISTRY, PurityLevel};
 use proptest::prelude::*;
 

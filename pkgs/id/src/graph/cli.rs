@@ -107,9 +107,22 @@ pub fn run_eval(args: &GraphArgs) -> Result<()> {
 /// keep the synchronous host interface and pure evaluation stays I/O free.
 pub async fn dispatch(args: GraphArgs) -> Result<()> {
     use GraphCommand as Cmd;
+    if let Cmd::DocumentMerge(opts) = args.command {
+        let root = args
+            .store
+            .context("choose a private collection with id graph --store PATH")?;
+        let report = super::document::merge::run(&root, &opts).await?;
+        println!("{report}");
+        return Ok(());
+    }
     if !matches!(
         args.command,
-        Cmd::Bind { .. } | Cmd::Offer(_) | Cmd::Fetch(_) | Cmd::Federate(_) | Cmd::QueryHost(_)
+        Cmd::Bind { .. }
+            | Cmd::Fork(_)
+            | Cmd::Offer(_)
+            | Cmd::Fetch(_)
+            | Cmd::Federate(_)
+            | Cmd::QueryHost(_)
     ) {
         return run(args);
     }
@@ -118,6 +131,7 @@ pub async fn dispatch(args: GraphArgs) -> Result<()> {
         .context("choose a private collection with id graph --store PATH")?;
     let mut store = GraphStore::open(&root, args.inline)?;
     let report = match args.command {
+        Cmd::Fork(opts) => super::fork::run(&mut store, opts).await?,
         Cmd::Federate(opts) => {
             let query = match &opts.pattern {
                 Some(pattern) => syntax::parse(pattern)?,
@@ -189,9 +203,44 @@ pub fn run(args: GraphArgs) -> Result<()> {
     let root = args
         .store
         .context("choose a private collection with id graph --store PATH")?;
+    if let Cmd::DocumentHistory {
+        doc,
+        note_owner,
+        editor_build,
+        authority,
+    } = args.command
+    {
+        let report = super::document::history(&root, &doc, &note_owner, &editor_build, &authority)?;
+        println!("{report}");
+        return Ok(());
+    }
+    if let Cmd::DocumentFork {
+        doc,
+        left,
+        right,
+        note_owner,
+        editor_build,
+        authority,
+    } = args.command
+    {
+        let path = super::document::fork(
+            &root,
+            &doc,
+            [&left, &right],
+            &note_owner,
+            &editor_build,
+            &authority,
+        )?;
+        let mut out = io::stdout().lock();
+        serde_json::to_writer(&mut out, &path)?;
+        return Ok(());
+    }
     let mut store = GraphStore::open(&root, args.inline)?;
     match args.command {
         Cmd::Eval => anyhow::bail!("eval cannot use storage"),
+        Cmd::DocumentHistory { .. } | Cmd::DocumentFork { .. } | Cmd::DocumentMerge(_) => {
+            anyhow::bail!("document review uses the private log")
+        }
         Cmd::QueryIr(_) => anyhow::bail!("query-ir is dispatched before opening GraphStore"),
         Cmd::Journal { .. } => anyhow::bail!("journal is dispatched before opening GraphStore"),
         Cmd::Apply => {
@@ -222,7 +271,12 @@ pub fn run(args: GraphArgs) -> Result<()> {
                 )?)?
             }
         ),
-        Cmd::Bind { .. } | Cmd::Offer(_) | Cmd::Fetch(_) | Cmd::Federate(_) | Cmd::QueryHost(_) => {
+        Cmd::Bind { .. }
+        | Cmd::Fork(_)
+        | Cmd::Offer(_)
+        | Cmd::Fetch(_)
+        | Cmd::Federate(_)
+        | Cmd::QueryHost(_) => {
             anyhow::bail!("use graph::dispatch for identity and peer commands")
         }
         Cmd::Snapshot => println!("{}", json!({"objects":store.snapshot()?})),

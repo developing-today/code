@@ -66,7 +66,8 @@ fn allowlist_helpers_and_validation_enforce_identifier_and_key_invariants() {
 }
 
 #[test]
-fn translator_builds_get_request_and_appends_unique_key_tiebreak() -> Result<(), Box<dyn std::error::Error>> {
+fn translator_builds_get_request_and_appends_unique_key_tiebreak()
+-> Result<(), Box<dyn std::error::Error>> {
     let allowlist = items_allowlist(Some(25));
     let ordering = effective_ordering(
         &allowlist,
@@ -106,13 +107,16 @@ fn translator_builds_get_request_and_appends_unique_key_tiebreak() -> Result<(),
 }
 
 #[test]
-fn translator_refuses_writes_counts_embeds_not_and_over_limit() -> Result<(), Box<dyn std::error::Error>> {
+fn translator_refuses_writes_counts_embeds_not_and_over_limit()
+-> Result<(), Box<dyn std::error::Error>> {
     let translator = Translator::try_new(vec![items_allowlist(Some(20))])?;
 
     let mut write_query = Query::read("items");
     write_query.method = Method::Post;
     let write_err = translator.translate(&write_query);
-    assert!(matches!(write_err, Err(ref r) if r.code == RefusalCode::QueryShapeRefused && r.feature == Some(Feature::WriteUnsupported)));
+    assert!(
+        matches!(write_err, Err(ref r) if r.code == RefusalCode::QueryShapeRefused && r.feature == Some(Feature::WriteUnsupported))
+    );
 
     let mut rpc_query = Query::read("items");
     rpc_query.target = Target::Rpc("do_work".to_owned());

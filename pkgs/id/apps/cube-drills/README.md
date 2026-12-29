@@ -61,11 +61,11 @@ at the start, `[undo]` and `[restart]` joining once they apply, and
 `Buttons: [next] [restart]` when the drill is over. The same row works on
 the default controls, in the text box and in the Quake terminal.
 
-| Surface     | Action                                                                                               |
-| ----------- | ---------------------------------------------------------------------------------------------------- |
-| stdio, text | Buttons verbatim: `nd`, `dt`, `dp`, `hint`, `undo`, `restart`, `quit`, `next` (case-insensitive)    |
-| stdio, text | Also `1`/`2`/`3`, `no double`, `double, take`, `double, pass`, `z` for undo, `reset`, `new <seed>`  |
-| web, world  | A primary click on row `y` 0 presses the Buttons row left to right (`x` 0 is the first button)       |
+| Surface     | Action                                                                                             |
+| ----------- | -------------------------------------------------------------------------------------------------- |
+| stdio, text | Buttons verbatim: `nd`, `dt`, `dp`, `hint`, `undo`, `restart`, `quit`, `next` (case-insensitive)   |
+| stdio, text | Also `1`/`2`/`3`, `no double`, `double, take`, `double, pass`, `z` for undo, `reset`, `new <seed>` |
+| web, world  | A primary click on row `y` 0 presses the Buttons row left to right (`x` 0 is the first button)     |
 
 Button clicks alone can win, lose, quit, and move on to the next drill.
 The board lists points 6 to 1 from left to right with the number of
@@ -105,14 +105,14 @@ Declared in `app.toml` (`id = "cube-drills"`, `version = "0.1.0"`, `primary_genr
 
 - **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & bundle:** `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/cube-drills-web.wasm"`
-- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`game/Game.roc` defines `wants = |_model| "{}"`)
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`game/Game.roc:535-536` defines `wants = |_model| "{}"`; see [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md))
 - **Tests:** 35 inline `expect` tests in `game/Game.roc` (`roc test game/main.roc`)
 
 Second arcade pass: verbatim state-aware Buttons row in every phase (typed and clickable), refusal notices, paid capped-debt hints, debt-charged undo/re-deal with an S/A grade cap, final `quit`, escalating `next` levels, S–F grades, seed-variant mixing with the seed-0 legacy drill preserved, and reachable-bounds snapshot validation with legacy snapshots preserved.
 
 ## Host ABI & Platform Contracts
 
-- **`roc-world` ABI ([`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md)):** `program/main.roc` exposes `Game.program` (`[program] kind = "roc-world"`, `source = "program/"`).
-- **`roc-web-wasm` ABI ([`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md)):** `web/main.roc` exposes `Game.program` (`wasm_bundle = "web/cube-drills-web.wasm"`, web adapter route `/cube-drills`).
-- **`roc-stdio` target:** `stdio/main.roc` exposes `Game.stdio_program` (`default_surface = "text"`, `line_mode = true`).
-- **Capability & purity contract:** `app.toml` declares `purity = "pure"` and `permissions = []`, matching `wants = |_model| "{}"` in `game/Game.roc` (zero runtime ABI drift).
+- **`roc-world` ABI ([`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md)):** `program/main.roc` exposes `Game.program` (`game/Game.roc:65`; `[program] kind = "roc-world"`, `source = "program/"`).
+- **`roc-web-wasm` ABI ([`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md)):** `web/main.roc` exposes `Game.program` (`game/Game.roc:65`; `wasm_bundle = "web/cube-drills-web.wasm"`, web adapter route `/cube-drills`).
+- **`roc-stdio` target:** `stdio/main.roc` exposes `Game.stdio_program` (`game/Game.roc:71`; `default_surface = "text"`, `line_mode = true`), driven by [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig) (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Capability & purity contract:** `app.toml` declares `purity = "pure"` and `permissions = []`, matching `wants = |_model| "{}"` at `game/Game.roc:535-536` (see [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md); zero runtime ABI drift).

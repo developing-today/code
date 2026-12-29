@@ -994,11 +994,15 @@ function nowMs() {
 }
 
 function compileCoreModule(coreWasmBytes, maxMemoryBytes) {
-  const precheck = validateGbCoreWasm(coreWasmBytes, { maxMemoryBytes });
-  if (!precheck.ok) return precheck;
+  const isPrecomp = coreWasmBytes instanceof WebAssembly.Module;
+  let precheck = null;
+  if (!isPrecomp) {
+    precheck = validateGbCoreWasm(coreWasmBytes, { maxMemoryBytes });
+    if (!precheck.ok) return precheck;
+  }
   let mod;
   try {
-    mod = new WebAssembly.Module(coreWasmBytes);
+    mod = isPrecomp ? coreWasmBytes : new WebAssembly.Module(coreWasmBytes);
   } catch (err) {
     return { ok: false, code: "wasm_compile_error", reason: safeErrorMessage(err) };
   }
@@ -1047,10 +1051,17 @@ function callCoreU32(fn, ...args) {
 
 function makeProfiledAdapter(descriptor, hardwareMode, rawOptions) {
   const options = rawOptions && typeof rawOptions === "object" ? rawOptions : null;
-  const pinnedCoreWasmOpt = options ? options.coreWasm : undefined; // single read
+  const pinnedCoreWasmOpt = options
+    ? options.coreWasmModule !== undefined
+      ? options.coreWasmModule
+      : options.coreWasmBytes !== undefined
+        ? options.coreWasmBytes
+        : options.coreWasm
+    : undefined;
   const hasPinnedCore = pinnedCoreWasmOpt !== undefined && pinnedCoreWasmOpt !== null;
   const pinnedCoreWasm = (() => {
     if (!hasPinnedCore) return null;
+    if (pinnedCoreWasmOpt instanceof WebAssembly.Module) return pinnedCoreWasmOpt;
     const b = toBytes(pinnedCoreWasmOpt);
     if (!b) return null;
     try {
@@ -1088,18 +1099,22 @@ function makeProfiledAdapter(descriptor, hardwareMode, rawOptions) {
     const hasOverride = overrideBytes !== undefined && overrideBytes !== null;
     let src;
     if (hasOverride) {
-      const raw = toBytes(overrideBytes);
-      if (!raw) {
-        return { ok: false, code: "invalid_input", reason: "coreWasm must be Uint8Array or ArrayBuffer" };
-      }
-      try {
-        src = UINT8_SLICE.call(raw);
-      } catch {
-        return { ok: false, code: "invalid_input", reason: "coreWasm bytes could not be copied" };
+      if (overrideBytes instanceof WebAssembly.Module) {
+        src = overrideBytes;
+      } else {
+        const raw = toBytes(overrideBytes);
+        if (!raw) {
+          return { ok: false, code: "invalid_input", reason: "coreWasm must be Uint8Array, ArrayBuffer, or WebAssembly.Module" };
+        }
+        try {
+          src = UINT8_SLICE.call(raw);
+        } catch {
+          return { ok: false, code: "invalid_input", reason: "coreWasm bytes could not be copied" };
+        }
       }
     } else if (hasPinnedCore) {
       if (!pinnedCoreWasm) {
-        return { ok: false, code: "invalid_input", reason: "coreWasm must be Uint8Array or ArrayBuffer" };
+        return { ok: false, code: "invalid_input", reason: "coreWasm must be Uint8Array, ArrayBuffer, or WebAssembly.Module" };
       }
       src = pinnedCoreWasm;
     } else {
@@ -1165,7 +1180,13 @@ function makeProfiledAdapter(descriptor, hardwareMode, rawOptions) {
       let rawCartId;
       try {
         const opts = rawOpts && typeof rawOpts === "object" ? rawOpts : null;
-        rawCoreWasm = opts ? opts.coreWasm : undefined; // single read
+        rawCoreWasm = opts
+          ? opts.coreWasmModule !== undefined
+            ? opts.coreWasmModule
+            : opts.coreWasmBytes !== undefined
+              ? opts.coreWasmBytes
+              : opts.coreWasm
+          : undefined;
         rawCartId = opts ? opts.cartId : undefined; // single read
       } catch (err) {
         lastErrorCode = "invalid_options";
@@ -1728,6 +1749,156 @@ function makeProfiledAdapter(descriptor, hardwareMode, rawOptions) {
         lastErrorCode,
       };
     },
+
+    getDebugState() {
+      if (!loaded || !exports) {
+        return {
+          pc: 0,
+          sp: 0,
+          registers: {},
+          flags: {},
+          cycleCount: 0,
+          frameCount: 0,
+          memorySize: 0,
+          vramSize: GB_FB_BYTES,
+          regions: [],
+        };
+      }
+      try {
+        const pc = exports.gb_get_pc() >>> 0;
+        const sp = typeof exports.gb_get_sp === "function" ? exports.gb_get_sp() >>> 0 : 0;
+        const af = typeof exports.gb_get_af === "function" ? exports.gb_get_af() >>> 0 : 0;
+        const bc = typeof exports.gb_get_bc === "function" ? exports.gb_get_bc() >>> 0 : 0;
+        const de = typeof exports.gb_get_de === "function" ? exports.gb_get_de() >>> 0 : 0;
+        const hl = typeof exports.gb_get_hl === "function" ? exports.gb_get_hl() >>> 0 : 0;
+        const ly = typeof exports.gb_get_ly === "function" ? exports.gb_get_ly() >>> 0 : 0;
+        const f = af & 0xff;
+        const modeVal = exports.gb_get_mode() >>> 0;
+        const mapperVal =
+          loadedMapper !== null && loadedMapper !== undefined
+            ? loadedMapper
+            : typeof exports.gb_get_mapper === "function"
+              ? exports.gb_get_mapper() >>> 0
+              : 0;
+        const hasBusReader = typeof exports.gb_read_byte === "function";
+        const linearSize =
+          exports.memory && exports.memory.buffer && !exports.memory.buffer.detached
+            ? exports.memory.buffer.byteLength
+            : 0;
+        const memorySize = hasBusReader ? 0x10000 : linearSize;
+        const regions = hasBusReader
+          ? [
+              { name: "ROM0", offset: 0x0000, size: 0x4000 },
+              { name: "ROMX", offset: 0x4000, size: 0x4000 },
+              { name: "VRAM", offset: 0x8000, size: 0x2000 },
+              { name: "SRAM", offset: 0xa000, size: 0x2000 },
+              { name: "WRAM", offset: 0xc000, size: 0x2000 },
+              { name: "OAM", offset: 0xfe00, size: 0x00a0 },
+              { name: "IO", offset: 0xff00, size: 0x0080 },
+              { name: "HRAM", offset: 0xff80, size: 0x007f },
+            ]
+          : [
+              { name: "rom", offset: exports.gb_get_rom_ptr() >>> 0, size: exports.gb_get_rom_cap() >>> 0 },
+              { name: "sram", offset: exports.gb_get_sram_ptr() >>> 0, size: exports.gb_get_sram_len() >>> 0 },
+              { name: "framebuffer", offset: exports.gb_get_fb_ptr() >>> 0, size: exports.gb_get_fb_len() >>> 0 },
+              { name: "state_buf", offset: exports.gb_get_state_ptr() >>> 0, size: exports.gb_get_state_len() >>> 0 },
+            ];
+        return {
+          pc,
+          sp,
+          registers: {
+            AF: af,
+            BC: bc,
+            DE: de,
+            HL: hl,
+            SP: sp,
+            LY: ly,
+            mode: modeVal === MODE_CGB ? "CGB" : "DMG",
+            mapper: mapperVal,
+          },
+          flags: {
+            Z: (f >> 7) & 1,
+            N: (f >> 6) & 1,
+            H: (f >> 5) & 1,
+            C: (f >> 4) & 1,
+            halted: (exports.gb_get_halted() >>> 0) !== 0,
+            paused,
+          },
+          cycleCount: exports.gb_get_cycles() >>> 0,
+          frameCount,
+          memorySize,
+          vramSize: GB_FB_BYTES,
+          regions,
+        };
+      } catch {
+        return {
+          pc: 0,
+          sp: 0,
+          registers: {},
+          flags: { halted: true },
+          cycleCount: 0,
+          frameCount,
+          memorySize: 0,
+          vramSize: GB_FB_BYTES,
+          regions: [],
+        };
+      }
+    },
+
+    readMemory(offset, length) {
+      if (!loaded || !exports) return new Uint8Array(0);
+      if (!Number.isFinite(offset) || !Number.isFinite(length)) {
+        return new Uint8Array(0);
+      }
+      const start = Math.trunc(offset);
+      const len = Math.trunc(length);
+      if (start < 0 || len <= 0) return new Uint8Array(0);
+      if (typeof exports.gb_read_byte === "function") {
+        const totalSize = 0x10000;
+        if (start >= totalSize) return new Uint8Array(0);
+        const end = Math.min(totalSize, start + len);
+        const out = new Uint8Array(end - start);
+        try {
+          for (let i = 0; i < out.length; i++) {
+            out[i] = exports.gb_read_byte(start + i) & 0xff;
+          }
+          return out;
+        } catch {
+          return new Uint8Array(0);
+        }
+      }
+      if (!exports.memory || !exports.memory.buffer || exports.memory.buffer.detached) {
+        return new Uint8Array(0);
+      }
+      const totalSize = exports.memory.buffer.byteLength;
+      if (start >= totalSize) return new Uint8Array(0);
+      const end = Math.min(totalSize, start + len);
+      try {
+        return new Uint8Array(exports.memory.buffer).slice(start, end);
+      } catch {
+        return new Uint8Array(0);
+      }
+    },
+
+    getVramSnapshot() {
+      if (!loaded || !exports || !exports.memory || !exports.memory.buffer || exports.memory.buffer.detached) {
+        return { width: GB_WIDTH, height: GB_HEIGHT, pixels: new Uint8Array(0) };
+      }
+      try {
+        const ptr = exports.gb_get_fb_ptr() >>> 0;
+        const len = exports.gb_get_fb_len() >>> 0;
+        if (len !== GB_FB_BYTES || !checkMemBounds(exports.memory, ptr, len)) {
+          return { width: GB_WIDTH, height: GB_HEIGHT, pixels: new Uint8Array(0) };
+        }
+        return {
+          width: GB_WIDTH,
+          height: GB_HEIGHT,
+          pixels: new Uint8Array(exports.memory.buffer).slice(ptr, ptr + len),
+        };
+      } catch {
+        return { width: GB_WIDTH, height: GB_HEIGHT, pixels: new Uint8Array(0) };
+      }
+    },
   });
 }
 
@@ -1750,6 +1921,8 @@ export function createAdapter(rawOptions) {
     !("descriptor" in rawOptions) &&
     !("systemDescriptor" in rawOptions) &&
     !("coreWasm" in rawOptions) &&
+    !("coreWasmBytes" in rawOptions) &&
+    !("coreWasmModule" in rawOptions) &&
     ("limits" in rawOptions ||
       "capabilities" in rawOptions ||
       "license" in rawOptions ||

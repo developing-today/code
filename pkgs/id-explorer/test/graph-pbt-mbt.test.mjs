@@ -283,6 +283,36 @@ test("putLargeGraphBlob + super/segments.mjs id.file-tree/v1 & native multipart 
   assert.deepEqual(rangeMp, Uint8Array.of(1, 2, 3, 4));
 });
 
+test("empty inline blobs remain distinct from missing storage and unsatisfiable byte ranges", async t => {
+  const sqlite = new DatabaseSync(":memory:");
+  t.after(() => sqlite.close());
+  const db = makeD1Adapter(sqlite), bucket = makeR2Mock();
+  const bytes = new Uint8Array(), hash = digest(bytes);
+  const file = { kind: "file", label: "empty", format: "bytes", size: 0, hash, sources: [] };
+  const object = descriptor(file);
+  const read = (ref, headers) => graphResponse(new Request(
+    "https://id.test/try/graph/api?blob=" + encodeURIComponent(ref), { headers }),
+    { GRAPH: db, GRAPH_BLOBS: bucket });
+  await putChunkedPack(db, bucket, [file]);
+  assert.equal((await read(object)).status, 404, "metadata alone cannot establish availability");
+  await putChunkedPack(db, bucket, [file], { blobs: new Map([[hash, bytes]]) });
+  assert.equal(sqlite.prepare("SELECT typeof(data) AS storage FROM blobs WHERE hash=?").get(hash).storage, "blob");
+  for (const legacy of [false, true]) {
+    if (legacy) sqlite.prepare("UPDATE blobs SET data=NULL WHERE hash=?").run(hash);
+    for (const ref of [hash, object]) {
+      const response = await read(ref);
+      assert.equal(response.status, 200);
+      assert.equal(response.headers.get("content-length"), "0");
+      assert.equal((await response.arrayBuffer()).byteLength, 0);
+      const range = await read(ref, { Range: "bytes=0-0" });
+      assert.equal(range.status, 416);
+      assert.equal(range.headers.get("content-range"), "bytes */0");
+    }
+  }
+  sqlite.prepare("UPDATE blobs SET data=? WHERE hash=?").run(Uint8Array.of(1), hash);
+  assert.equal((await read(object)).status, 503, "a corrupt body cannot stand in for empty content");
+});
+
 test("PBT-M2C-01: chunked streaming & HTTP Range 206/416 vs contiguous byte-slice + BLAKE3 oracle (300 trials)", async (t) => {
   // Oracle: Reference Contiguous Byte-Slice + BLAKE3 Digest Oracle.
   const sqlite = new DatabaseSync(":memory:");

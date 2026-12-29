@@ -25,24 +25,24 @@ RFC 10088 defines a structured, JSON-based mechanism for communicating proxy con
 
 The `proxies` key holds a JSON array of proxy configuration dictionaries. Each dictionary supports:
 
-| Key | Required | Value Format / Rules |
-| --- | --- | --- |
-| `protocol` | yes | Registered protocol token from `Proxy Protocol PvD Values` |
-| `proxy` | yes | `host:port` or URI Template depending on `protocol` |
-| `mandatory` | no | Array of optional/proprietary key names the client MUST understand; if any named key is unknown, the client MUST ignore the entire proxy dictionary. MUST NOT list absent keys. |
-| `alpn` | no | Array of supported ALPN protocol identifiers |
-| `identifier` | no | Non-empty UTF-8 string naming this proxy entry |
+| Key          | Required | Value Format / Rules                                                                                                                                                            |
+| ------------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `protocol`   | yes      | Registered protocol token from `Proxy Protocol PvD Values`                                                                                                                      |
+| `proxy`      | yes      | `host:port` or URI Template depending on `protocol`                                                                                                                             |
+| `mandatory`  | no       | Array of optional/proprietary key names the client MUST understand; if any named key is unknown, the client MUST ignore the entire proxy dictionary. MUST NOT list absent keys. |
+| `alpn`       | no       | Array of supported ALPN protocol identifiers                                                                                                                                    |
+| `identifier` | no       | Non-empty UTF-8 string naming this proxy entry                                                                                                                                  |
 
 ### 3.1 Initial `Proxy Protocol PvD Values` Registry
 
-| Protocol Token | `proxy` Value Syntax | Notes |
-| --- | --- | --- |
-| `socks5` | `host:port` | SOCKS5 proxy |
-| `http-connect` | `host:port` | HTTP CONNECT over cleartext/upgraded hop |
-| `https-connect` | `host:port` | HTTP CONNECT over TLS |
-| `connect-udp` | URI Template | MASQUE UDP proxying (RFC 9298) |
-| `connect-ip` | URI Template | MASQUE IP proxying (RFC 9484) |
-| `connect-tcp` | URI Template | HTTP CONNECT-TCP URI template |
+| Protocol Token  | `proxy` Value Syntax | Notes                                    |
+| --------------- | -------------------- | ---------------------------------------- |
+| `socks5`        | `host:port`          | SOCKS5 proxy                             |
+| `http-connect`  | `host:port`          | HTTP CONNECT over cleartext/upgraded hop |
+| `https-connect` | `host:port`          | HTTP CONNECT over TLS                    |
+| `connect-udp`   | URI Template         | MASQUE UDP proxying (RFC 9298)           |
+| `connect-ip`    | URI Template         | MASQUE IP proxying (RFC 9484)            |
+| `connect-tcp`   | URI Template         | HTTP CONNECT-TCP URI template            |
 
 ### 3.2 Scoped vs. Default Proxies and Proprietary Extensions
 
@@ -75,6 +75,7 @@ The `proxy-match` key holds a priority-ordered JSON array of destination rule di
 ## 6. IANA Considerations (Section 7)
 
 RFC 10088 performs five IANA actions:
+
 1. Registers `proxies` and `proxy-match` in the `Additional Information PvD Keys` registry.
 2. Creates the `Proxy Information PvD Keys` registry (Expert Review).
 3. Creates the `Proxy Protocol PvD Values` registry (Expert Review) seeded with `socks5`, `http-connect`, `https-connect`, `connect-udp`, `connect-ip`, and `connect-tcp`.

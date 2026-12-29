@@ -6,7 +6,7 @@ import { chromium } from "playwright-core";
 
 const origin = "https://preferences.test";
 const scripts = new Map();
-for (const file of ["notification-policy.mjs", "notification-view.mjs"]) {
+for (const file of ["notification-policy.mjs", "notification-view.mjs", "preference-store.mjs"]) {
   scripts.set(origin + "/" + file, await readFile(new URL("../player/isolation/" + file, import.meta.url), "utf8"));
 }
 const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN || undefined });

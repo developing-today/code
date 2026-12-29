@@ -125,14 +125,18 @@ proptest! {
             };
             prop_assert!(bytes.len() <= req.len());
             let decoded = Proto::decode(&bytes);
-            prop_assert!(matches!(
+            let prepared_ok = matches!(
                 decoded,
                 Some(Proto::Response(Response::V1(ResponseV1::Prepared {
                     tx: r_tx,
                     addr,
                     ..
                 }))) if r_tx == tx && addr == client_v4
-            ));
+            );
+            prop_assert!(
+                prepared_ok,
+                "expected Prepared response for tx from client, got unexpected Prepared reply: {decoded:?}"
+            );
             Ok::<(), TestCaseError>(())
         })?;
     }
@@ -230,11 +234,16 @@ proptest! {
                 return Err(TestCaseError::fail("missing Stored reply"));
             };
             prop_assert!(stored_bytes.len() <= good_put.len());
-            prop_assert!(matches!(
-                Proto::decode(&stored_bytes),
+            let decoded_stored = Proto::decode(&stored_bytes);
+            let stored_ok = matches!(
+                decoded_stored,
                 Some(Proto::Response(Response::V1(ResponseV1::Stored { tx, addr })))
                     if tx == tx_put && addr == client_v4
-            ));
+            );
+            prop_assert!(
+                stored_ok,
+                "expected Stored response for tx_put from client, got unexpected Stored reply: {decoded_stored:?}"
+            );
 
             // 4. Replaying the exact same Put after challenge consumption must be dropped.
             let _ = client_sock.send_to(&good_put, server_addr).await;
@@ -290,11 +299,16 @@ proptest! {
 
             prop_assert!(reply.is_some());
             if let Some(bytes) = reply {
-                prop_assert!(matches!(
-                    Proto::decode(&bytes),
+                let decoded = Proto::decode(&bytes);
+                let prepared_ok = matches!(
+                    decoded,
                     Some(Proto::Response(Response::V1(ResponseV1::Prepared { tx: r_tx, .. })))
                         if r_tx == tx
-                ));
+                );
+                prop_assert!(
+                    prepared_ok,
+                    "expected Prepared response for tx, got unexpected Prepared probe reply: {decoded:?}"
+                );
             }
             Ok::<(), TestCaseError>(())
         })?;

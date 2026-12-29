@@ -15,12 +15,14 @@ expect {
         ) {
             (Ok(applied), Ok(rev), Ok(inv)) =>
                 applied == next
-                    and rev == inv
+                    and List.map(rev, |edit| (edit.index, edit.byte)) == List.map(inv, |edit| (edit.index, edit.byte))
                     and FrameDelta.changed_count(edits) == 3
                     and !FrameDelta.is_noop(edits)
                     and FrameDelta.encoded_len(edits) == 14
-                    and FrameDelta.apply(applied, rev, 16) == Ok(base)
-                    and FrameDelta.apply(applied, inv, 16) == Ok(base)
+                    and match (FrameDelta.apply(applied, rev, 16), FrameDelta.apply(applied, inv, 16)) {
+                        (Ok(rewound), Ok(restored)) => rewound == base and restored == base
+                        _ => Bool.False
+                    }
             _ => Bool.False
         }
         Err(_) => Bool.False
@@ -31,7 +33,7 @@ expect {
 expect {
     same = [1.U8, 2, 3, 4]
     wide_a = List.repeat(0.U8, 32)
-    wide_b = List.set(wide_a, 7, 99)
+    wide_b = List.map_with_index(wide_a, |byte, index| if index == 7 { 99 } else { byte })
     match (
         FrameDelta.between(same, same, 8),
         FrameDelta.measure_between(same, [9.U8, 8, 7, 6], 8),
@@ -42,10 +44,12 @@ expect {
                 and FrameDelta.changed_count(empty_edits) == 0
                 and FrameDelta.encoded_len(empty_edits) == 5
                 and small_m.changed == 4
-                and small_m.smaller == FrameDelta.Storage.Raw
                 and sparse_m.changed == 1
                 and sparse_m.sparse_bytes == 8
-                and sparse_m.smaller == FrameDelta.Storage.Sparse
+                and match (small_m.smaller, sparse_m.smaller) {
+                    (FrameDelta.Storage.Raw, FrameDelta.Storage.Sparse) => Bool.True
+                    _ => Bool.False
+                }
         _ => Bool.False
     }
 }
@@ -69,8 +73,10 @@ expect {
     Varint.max_bytes == 10
         and List.len(enc) == Varint.encoded_list_len(nums)
         and List.len(senc) == Varint.encoded_signed_list_len(signed)
-        and Varint.decode_list(enc) == Ok(nums)
-        and Varint.decode_signed_list(senc) == Ok(signed)
+        and match (Varint.decode_list(enc), Varint.decode_signed_list(senc)) {
+            (Ok(unsigned_values), Ok(signed_values)) => unsigned_values == nums and signed_values == signed
+            _ => Bool.False
+        }
 }
 
 # Varint: offset decoding and length-delimited byte framing handle sequential frames and truncation.
@@ -85,8 +91,13 @@ expect {
                     and first.consumed == 4
                     and second.bytes == []
                     and second.consumed == 1
-                    and Varint.decode_bytes_framed_at(stream, first.consumed + second.consumed) == Err(Varint.Failure.Truncated)
-                    and Varint.decode_bytes_framed_at([5.U8, 1, 2], 0) == Err(Varint.Failure.Truncated)
+                    and match (
+                        Varint.decode_bytes_framed_at(stream, first.consumed + second.consumed),
+                        Varint.decode_bytes_framed_at([5.U8, 1, 2], 0),
+                    ) {
+                        (Err(Varint.Failure.Truncated), Err(Varint.Failure.Truncated)) => Bool.True
+                        _ => Bool.False
+                    }
             Err(_) => Bool.False
         }
         Err(_) => Bool.False
@@ -101,8 +112,10 @@ expect {
             Ok(b) =>
                 a.value == -42
                     and b.value == 300
-                    and Varint.decode_signed_exact(buf) == Err(Varint.ExactFailure.TrailingBytes)
-                    and Varint.decode_prefix_at(buf, List.len(buf)) == Err(Varint.Failure.Truncated)
+                    and match (Varint.decode_signed_exact(buf), Varint.decode_prefix_at(buf, List.len(buf))) {
+                        (Err(Varint.ExactFailure.TrailingBytes), Err(Varint.Failure.Truncated)) => Bool.True
+                        _ => Bool.False
+                    }
             Err(_) => Bool.False
         }
         Err(_) => Bool.False

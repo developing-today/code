@@ -95,9 +95,12 @@ test("bounded multi-page GC with deleteConcurrency drains orphans cleanly and re
   }
   assert.equal(store.liveBlobCount(), 10);
 
-  // Pass 1 marks all 20 orphans as GC candidates (grace not yet elapsed).
+  // Removing the last reference records the candidate immediately.
+  assert.equal(store.pendingCandidateCount(), 20);
   const markReport = await store.collectWithReport({ now: T0, graceMs: 60_000 });
-  assert.equal(markReport.marked, 20);
+  assert.equal(markReport.marked, 0);
+  assert.equal(markReport.pendingGrace, 20);
+  assert.equal(markReport.pagesListed, 4);
   assert.equal(markReport.deleted, 0);
   assert.equal(store.pendingCandidateCount(), 20);
 

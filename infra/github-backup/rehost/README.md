@@ -40,7 +40,16 @@ git clone https://git.security.cab/…  ──▶ Worker fleet-git-rehost
   is missing). Also serves `GET /version` (`#15793`, unauthenticated
   `{ok, service, version}` from `VERSION`) and the freshness-tagged
   `/api/v1/*` JSON query API (`worker/src/api.js`, `#32234`). Read-only
-  by construction: `git-receive-pack` returns `403`.
+  by construction: `git-receive-pack` and `?service=git-receive-pack`
+  return `403`. Plain-text landing summaries are also served at `/`
+  (published repo list) and `/<owner>/<repo>` (`HEAD`, `head_ref`,
+  eligible ref count, `generated_at`, and clone command, or `404` when
+  absent). Non-GET `/version` or `/<owner>/<repo>/info/refs` and
+  non-POST `/<owner>/<repo>/git-upload-pack` return `405`; unsafe path
+  characters, missing or non-`git-upload-pack` `?service=` parameters,
+  and empty or malformed `git-upload-pack` bodies return `400`; missing
+  R2 pack objects return `500`; and all non-API responses carry
+  `Cache-Control: no-store` and `Referrer-Policy: no-referrer`.
 - **Schedule**: `github-backup-rehost.timer`, daily 03:20 + 30m
   randomized delay (`Persistent=true`) on the laptop (after the 00:00
   fetch, 02:15 mirror sync, and 02:30 Drive bundles via
@@ -83,7 +92,7 @@ git clone https://git.security.cab/…  ──▶ Worker fleet-git-rehost
 
 ## JSON query API (`/api/v1/*`, `worker/src/api.js`)
 
-Read-only `GET` endpoints (`#32234`, `#32332`) returning freshness-tagged
+Read-only `GET` endpoints (`#32234`, `#32332`, `#32402`) returning freshness-tagged
 JSON (`stale_after_seconds` defaults to `3600` for `github-hosted-sync`,
 else `93600`; `Cache-Control: public, max-age=15` on `200`, `no-store` on
 errors):
@@ -105,6 +114,21 @@ errors):
   `pulls` when absent).
 - `GET /api/v1/<owner>/<repo>/pulls/<number>` — single PR entry from
   `pulls.json`, or `404` `pull_not_found`.
+- `GET /api/v1/<owner>/<repo>/pulls/<number>/comments` — paginated issue
+  and inline review comments from `<owner>/<repo>/pulls-meta/<number>.json`
+  (`kind=all|issue|review`, `cursor`, `limit` default `50`, max `100`;
+  returns `completeness: "unavailable"` and `source: "unavailable"` with
+  empty `comments` when absent).
+- `GET /api/v1/<owner>/<repo>/pulls/<number>/reviews` — paginated PR
+  reviews from `<owner>/<repo>/pulls-meta/<number>.json` (`cursor`,
+  `limit` default `50`, max `100`).
+- `GET /api/v1/<owner>/<repo>/pulls/<number>/checks` — paginated
+  head-SHA-bound check summaries from `<owner>/<repo>/pulls-meta/<number>.json`
+  (optional `head_sha` 7–40 hex prefix or full SHA, `cursor`, `limit`
+  default `50`, max `100`; reports `head_sha_mismatch: true` with empty
+  `checks` when `head_sha` does not match the mirrored `head_sha`). Exported
+  by `../bin/export_pr_metadata.py`; full contract in
+  [`../docs/PR-METADATA-API.md`](../docs/PR-METADATA-API.md).
 
 ## Operations
 
@@ -117,7 +141,7 @@ errors):
 - `worker/deploy.sh --dry-run` is available for local configuration
   validation; direct production deploys from that script are disabled.
 - Publish once by hand (laptop, credentials via the wrapper):
-  `systemd/run-rehost.sh`, or one repo:
+  `../systemd/run-rehost.sh`, or one repo:
   `python3 ../bin/rehost_publish.py --repo developing-today/fleet`.
 - Clone drill (the #8584 acceptance shape):
   `git clone https://git.security.cab/developing-today/fleet` and

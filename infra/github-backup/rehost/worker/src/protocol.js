@@ -138,6 +138,23 @@ export function computePackBytes(doc) {
  *   2. The delta explicitly lists `covers_oids` covering every requested `want` OID.
  * Otherwise we cleanly fall back to a base/full pack or legacy `doc.pack`.
  */
+function hasCoversConstraint(pack) {
+  return Array.isArray(pack?.covers_oids) && pack.covers_oids.length > 0;
+}
+
+function coversWants(pack, wants) {
+  if (!hasCoversConstraint(pack)) return false;
+  const covers = new Set(pack.covers_oids.filter((o) => typeof o === "string" && o));
+  return wants.every((w) => covers.has(w));
+}
+
+function findNewestPack(packs, predicate) {
+  for (let i = packs.length - 1; i >= 0; i -= 1) {
+    if (predicate(packs[i])) return packs[i];
+  }
+  return null;
+}
+
 export function selectPack(doc, parsed) {
   const packs = Array.isArray(doc?.packs)
     ? doc.packs.filter((p) => p && typeof p === "object" && isSafePackKey(p.key))
@@ -148,9 +165,8 @@ export function selectPack(doc, parsed) {
   if (haves.length > 0 && wants.length > 0 && packs.length > 0) {
     const haveSet = new Set(haves);
     // Prefer newest covering delta first.
-    for (let i = packs.length - 1; i >= 0; i -= 1) {
-      const pack = packs[i];
-      if (pack.kind !== "delta") continue;
+    const delta = findNewestPack(packs, (pack) => {
+      if (pack.kind !== "delta") return false;
       const baseOids = new Set();
       if (Array.isArray(pack.base_oids)) {
         for (const oid of pack.base_oids) {
@@ -159,19 +175,29 @@ export function selectPack(doc, parsed) {
       }
       if (typeof pack.base_oid === "string" && pack.base_oid) baseOids.add(pack.base_oid);
       if (typeof pack.parent_oid === "string" && pack.parent_oid) baseOids.add(pack.parent_oid);
-      if (baseOids.size === 0 || ![...baseOids].every((oid) => haveSet.has(oid))) continue;
-
-      if (!Array.isArray(pack.covers_oids) || pack.covers_oids.length === 0) continue;
-      const covers = new Set(pack.covers_oids.filter((o) => typeof o === "string" && o));
-      if (wants.every((w) => covers.has(w))) {
-        return { key: pack.key, kind: "delta", pack };
-      }
+      if (baseOids.size === 0 || ![...baseOids].every((oid) => haveSet.has(oid))) return false;
+      return coversWants(pack, wants);
+    });
+    if (delta) {
+      return { key: delta.key, kind: "delta", pack: delta };
     }
   }
 
-  const base = packs.find((p) => p.kind === "base" || p.kind === "full");
-  if (base) {
-    return { key: base.key, kind: base.kind, pack: base };
+  let fallback = null;
+  if (wants.length > 0) {
+    fallback =
+      findNewestPack(packs, (p) => p.kind === "full" && coversWants(p, wants)) ||
+      findNewestPack(packs, (p) => p.kind === "base" && coversWants(p, wants)) ||
+      findNewestPack(packs, (p) => p.kind === "full" && !hasCoversConstraint(p)) ||
+      findNewestPack(packs, (p) => p.kind === "base" && !hasCoversConstraint(p));
+  }
+  if (!fallback) {
+    fallback =
+      findNewestPack(packs, (p) => p.kind === "full") ||
+      findNewestPack(packs, (p) => p.kind === "base");
+  }
+  if (fallback) {
+    return { key: fallback.key, kind: fallback.kind, pack: fallback };
   }
   if (isSafePackKey(doc?.pack)) {
     return { key: doc.pack, kind: "base", pack: { key: doc.pack, kind: "base" } };

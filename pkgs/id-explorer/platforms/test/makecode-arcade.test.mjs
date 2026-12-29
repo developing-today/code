@@ -8,11 +8,13 @@ import { assertAdapterContract, validateDiagnostics } from "../adapter-contract.
 import {
   createMakeCodeArcadeAdapter,
   parseArcadeBundle,
+  validateMakeCodeArcadeCoreWasm,
   ARCADE_WIDTH,
   ARCADE_HEIGHT,
   ARCADE_BUTTON,
   ARCADE_MAX_BYTES,
   ARCADE_DEFAULT_FUEL_PER_FRAME,
+  ARCADE_CORE_MAX_MEMORY_BYTES,
   MAKECODE_ARCADE_SYSTEM_DESCRIPTOR,
 } from "../adapters/makecode-arcade.mjs";
 import { validateCartridgeManifest } from "../cartridge-manifest.mjs";
@@ -23,6 +25,11 @@ const adapterPath = path.resolve(here, "../adapters/makecode-arcade.mjs");
 const fixturesDir = path.resolve(here, "../fixtures/makecode-arcade");
 const readFx = (name) => new Uint8Array(fs.readFileSync(path.join(fixturesDir, name)));
 
+const coreWasmBytes = readFx("core/makecode_arcade_core.wasm");
+const badImportWasm = readFx("bad-import.wasm");
+const oversizedMemWasm = readFx("oversized-mem.wasm");
+const startSectionWasm = readFx("start-section.wasm");
+
 const spriteDash = readFx("sprite_dash.mkcd");
 const protoPollution = readFx("proto-pollution.mkcd");
 const networkUrl = readFx("network-url.mkcd");
@@ -32,8 +39,36 @@ const infLoop = readFx("infinite-loop.mkcd");
 const badSchema = readFx("bad-schema.mkcd");
 const manifest = JSON.parse(fs.readFileSync(path.join(fixturesDir, "manifest.json"), "utf8"));
 
-test("Arcade Block Simulator adapter satisfies Contract #3 with neutral non-affiliated naming (oracle: adapter-contract.mjs)", () => {
-  const adapter = createMakeCodeArcadeAdapter();
+const makeAdapter = () => createMakeCodeArcadeAdapter({ coreWasmBytes });
+
+test("Arcade Block Simulator WASM core exports plaza_abi_version() === 1, zero imports, and rejects negative WASM fixtures (oracle: Plaza ABI v1)", () => {
+  const check = validateMakeCodeArcadeCoreWasm(coreWasmBytes);
+  assert.equal(check.ok, true, check.ok ? "" : check.reason);
+  assert.equal(check.declaredPages * 65536 <= ARCADE_CORE_MAX_MEMORY_BYTES, true);
+
+  const mod = new WebAssembly.Module(coreWasmBytes);
+  assert.equal(WebAssembly.Module.imports(mod).length, 0);
+  const inst = new WebAssembly.Instance(mod, {});
+  assert.equal(inst.exports.plaza_abi_version(), 1);
+
+  // Negative WASM fixtures rejected by validator and adapter factory/load.
+  assert.equal(validateMakeCodeArcadeCoreWasm(badImportWasm).code, "imports_forbidden");
+  assert.equal(validateMakeCodeArcadeCoreWasm(oversizedMemWasm).code, "memory_too_large");
+  assert.equal(validateMakeCodeArcadeCoreWasm(startSectionWasm).code, "start_section_forbidden");
+
+  assert.throws(() => createMakeCodeArcadeAdapter({ coreWasmBytes: badImportWasm }), /Invalid MakeCode Arcade coreWasmBytes/);
+  assert.throws(() => createMakeCodeArcadeAdapter({ coreWasmBytes: oversizedMemWasm }), /Invalid MakeCode Arcade coreWasmBytes/);
+  assert.throws(() => createMakeCodeArcadeAdapter({ coreWasmBytes: startSectionWasm }), /Invalid MakeCode Arcade coreWasmBytes/);
+
+  // Fail closed when coreWasmBytes is omitted.
+  const noCore = createMakeCodeArcadeAdapter();
+  const res = noCore.load(spriteDash);
+  assert.equal(res.ok, false);
+  assert.equal(res.code, "missing_core_wasm");
+});
+
+test("Arcade Block Simulator adapter satisfies Contract #3 with neutral non-affiliated naming and browser-wasm-sync tier (oracle: adapter-contract.mjs)", () => {
+  const adapter = makeAdapter();
   const desc = assertAdapterContract(adapter);
   assert.equal(desc.systemId, "makecode-arcade");
   assert.equal(desc.profileId, "pxt-arcade-subset-v1");
@@ -45,6 +80,7 @@ test("Arcade Block Simulator adapter satisfies Contract #3 with neutral non-affi
 
   const diag = adapter.getDiagnostics();
   assert.equal(validateDiagnostics(diag).ok, true);
+  assert.equal(diag.executionTier, "browser-wasm-sync");
   assert.equal(diag.instructionStep, false);
   assert.equal(Object.isFrozen(MAKECODE_ARCADE_SYSTEM_DESCRIPTOR), true);
 });
@@ -82,8 +118,8 @@ test("parseArcadeBundle rejects proto pollution, embedded URLs, nesting bombs, o
   assert.equal(parseArcadeBundle(new Uint8Array(0)).code, "empty_bundle");
 });
 
-test("sprite_dash.mkcd renders 160x120 sprites, handles controller movement, scores on collision, emits muted tone, and snapshots cleanly (oracle: sprite_dash.mkcd)", () => {
-  const adapter = createMakeCodeArcadeAdapter();
+test("sprite_dash.mkcd renders 160x120 sprites, handles controller movement, scores on collision, emits muted tone, exposes Contract #4 debug state, and snapshots cleanly (oracle: sprite_dash.mkcd)", () => {
+  const adapter = makeAdapter();
   const mutableCopy = new Uint8Array(spriteDash);
   assert.equal(adapter.load(mutableCopy, { cartId: "makecode-arcade/sprite-dash" }).ok, true);
   mutableCopy.fill(0);
@@ -103,6 +139,20 @@ test("sprite_dash.mkcd renders 160x120 sprites, handles controller movement, sco
   // Blue background color 8 = [0x00, 0x3f, 0xad, 0xff] at interior empty cell (10, 10).
   const idx = (10 * ARCADE_WIDTH + 10) * 4;
   assert.deepEqual([frame.rgba[idx], frame.rgba[idx + 1], frame.rgba[idx + 2], frame.rgba[idx + 3]], [0x00, 0x3f, 0xad, 0xff]);
+
+  // Contract #4 debugger inspection
+  const dbg = adapter.getDebugState();
+  assert.equal(dbg.pc, 0);
+  assert.equal(dbg.registers.bgColor, 8);
+  assert.equal(dbg.registers.entityCount, 2);
+  assert.equal(dbg.registers.varCount, 1);
+  assert.equal(dbg.flags.started, true);
+  assert.equal(dbg.memorySize, ARCADE_WIDTH * ARCADE_HEIGHT);
+  assert.equal(adapter.readMemory(10 * ARCADE_WIDTH + 10, 1)[0], 8);
+  const vram = adapter.getVramSnapshot();
+  assert.equal(vram.width, ARCADE_WIDTH);
+  assert.equal(vram.height, ARCADE_HEIGHT);
+  assert.equal(vram.pixels.length, ARCADE_WIDTH * ARCADE_HEIGHT * 4);
 
   // Pause guard.
   adapter.pause();
@@ -139,7 +189,7 @@ test("sprite_dash.mkcd renders 160x120 sprites, handles controller movement, sco
 });
 
 test("Arcade adapter halts cleanly on infinite while(true) loop (oracle: fuel_exhausted guard)", () => {
-  const adapter = createMakeCodeArcadeAdapter();
+  const adapter = makeAdapter();
   assert.equal(adapter.load(infLoop, { cartId: "makecode-arcade/infinite-loop" }).ok, true);
   const res = adapter.runFrame();
   assert.equal(res.ok, false);
@@ -177,7 +227,7 @@ test("Arcade clips huge scene.drawRect without CPU freeze (oracle: viewport clip
     onStart: [{ op: "scene.drawRect", x: -100_000, y: -100_000, w: 50_000_000, h: 50_000_000, color: 2 }],
     onUpdate: [],
   });
-  const adapter = createMakeCodeArcadeAdapter();
+  const adapter = makeAdapter();
   assert.equal(adapter.load(bundle).ok, true);
   const t0 = performance.now();
   const res = adapter.runFrame();
@@ -222,7 +272,7 @@ test("Arcade inc enforces ARCADE_MAX_VARS cap (oracle: variable bound guard)", (
     onStart: cmds,
     onUpdate: [],
   });
-  const adapter = createMakeCodeArcadeAdapter();
+  const adapter = makeAdapter();
   assert.equal(adapter.load(bundle).ok, true);
   const res = adapter.runFrame();
   assert.equal(res.ok, false);
@@ -230,7 +280,7 @@ test("Arcade inc enforces ARCADE_MAX_VARS cap (oracle: variable bound guard)", (
 });
 
 test("Arcade restore validates inner varsJson/entitiesJson/fbBase64/errorCode/TOCTOU and isolates getFrame().rgba and halted/paused (oracle: security hardening)", () => {
-  const adapter = createMakeCodeArcadeAdapter();
+  const adapter = makeAdapter();
   assert.equal(adapter.getDiagnostics().halted, false);
   assert.equal(adapter.load(spriteDash).ok, true);
   assert.equal(adapter.runFrame().ok, true);
@@ -324,7 +374,7 @@ test("Arcade scene.text spam halts on fuel bound (<250ms), drawLine/bg charge pr
       },
     ],
   });
-  const aText = createMakeCodeArcadeAdapter();
+  const aText = makeAdapter();
   assert.equal(aText.load(textDos).ok, true);
   const t0 = performance.now();
   const rText = aText.runFrame();
@@ -346,7 +396,7 @@ test("Arcade scene.text spam halts on fuel bound (<250ms), drawLine/bg charge pr
       { op: "scene.drawLine", x0: 0, y0: 0, x1: 159, y1: 119, color: 2 },
     ],
   });
-  const aDraw = createMakeCodeArcadeAdapter();
+  const aDraw = makeAdapter();
   assert.equal(aDraw.load(drawBundle).ok, true);
   const rDraw = aDraw.runFrame();
   assert.equal(rDraw.ok, true);
@@ -354,7 +404,7 @@ test("Arcade scene.text spam halts on fuel bound (<250ms), drawLine/bg charge pr
   assert.equal(rDraw.fuelUsed >= 1240, true, `expected >=1240 fuel, got ${rDraw.fuelUsed}`);
 
   // sprite_dash.mkcd stays comfortably under fuel budget.
-  const aDash = createMakeCodeArcadeAdapter();
+  const aDash = makeAdapter();
   assert.equal(aDash.load(spriteDash).ok, true);
   const rDash = aDash.runFrame();
   assert.equal(rDash.ok, true);
@@ -407,3 +457,28 @@ test("Arcade offline filter rejects zero-width URLs, protocol-relative URLs, com
     );
   }
 });
+
+test("Arcade rand over full i32 range [-2147483648, 2147483647] and near-i32::MAX scene.text x never trap (oracle: u64 span arithmetic)", () => {
+  const bundle = encJson({
+    schema: "id.arcade-bundle/v1",
+    title: "rand-full-i32",
+    sprites: {},
+    onStart: [
+      { op: "set", name: "x", value: { rand: [-2147483648, 2147483647] } },
+      { op: "scene.text", text: "HI", x: 2147483647, y: 0, color: 1 },
+    ],
+    onUpdate: [
+      { op: "set", name: "y", value: { rand: [-2147483648, 2147483647] } },
+    ],
+  });
+  const adapter = makeAdapter();
+  assert.equal(adapter.load(bundle).ok, true);
+  const res = adapter.runFrame();
+  assert.equal(res.ok, true, `expected ok without wasm_trap, got ${JSON.stringify(res)}`);
+  const gs = adapter.getGameState();
+  assert.equal(Number.isInteger(gs.vars.x), true);
+  assert.equal(gs.vars.x >= -2147483648 && gs.vars.x <= 2147483647, true);
+  assert.equal(Number.isInteger(gs.vars.y), true);
+  assert.equal(gs.vars.y >= -2147483648 && gs.vars.y <= 2147483647, true);
+});
+

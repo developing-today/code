@@ -7,13 +7,20 @@ treat the feed as a complete empty result. Bytes and IDs here grant nothing.
 Host query admission, subscription transport, revocation and schema codegen
 are out of scope.
 
-Run with the repository-pinned Roc compiler on Fleet:
+Run inline module `expect` checks (16 inline: 11 in [`Graph.roc`](Graph.roc), 5 in [`RunGraph.roc`](RunGraph.roc), and 0 in [`Backup.roc`](Backup.roc)) and external consumer tests (81 across the 4 modules in [`tests/package.roc`](tests/package.roc); 97 total) from the repository root with the repository-pinned Roc compiler on Fleet:
 
-    roc test pkgs/id/packages/id-graph/tests/package.roc
+```sh
+roc test pkgs/id/packages/id-graph/package.roc
+roc test pkgs/id/packages/id-graph/tests/package.roc
+```
 
-The fixture imports the package and checks typed decoded rows, invalid row
-inputs, and the deliberate distinction between removal and reset. It sends
-no requests and does not test a live graph.
+The [consumer suite](tests/package.roc) checks typed decoded rows, invalid row
+inputs and the distinction between removal and reset. It runs
+[`Consumer`](tests/Consumer.roc) (66 `expect` assertions),
+[`BackupManifest0400z`](tests/BackupManifest0400z.roc) (3 `expect` assertions),
+[`GraphBoundary1629z`](tests/GraphBoundary1629z.roc) (7 `expect` assertions), and
+[`RunGraph0808z`](tests/RunGraph0808z.roc) (5 `expect` assertions). These tests
+use local fixtures and send no requests to a live graph.
 
 Build a typed query with `Graph.query(descriptor, decode_row)` and decode
 frames with `Graph.decode_delta`, `Graph.decode_batch`, or
@@ -109,22 +116,22 @@ of public parent relationships.
 
 ## Exported functions and nominal types
 
-- `Graph`
+- [`Graph`](Graph.roc) (exported via [`package.roc`](package.roc))
   - Types: `GraphQuery(row)`, `GraphFrame := [RowAdded(List(U8)), RowRemoved(Str), Reset]`, `GraphDelta(row) := [Added(row), Removed(Str), ResetRequired]`, `GraphBatch(row) := [BatchDeltas(List(GraphDelta(row))), BatchResetRequired]`, `GraphPage := { prior : U64, through : U64, frames : List(GraphFrame) }`, `Operation`.
   - Query and feed decoding: `query`, `decode_delta`, `decode_batch`, `decode_batch_with_limits`, `decode_page`, `decode_pages`, `decode_pages_with_budget`, `decode_pages_with_limits`, `decode_pages_with_page_limit`, `decode_to_expected_cursor`, `remaining_payload_budget`, `remaining_frame_budget`.
   - Feed inspection helpers: `batch_has_reset` (whether any frame is `Reset`), `frame_payload_bytes` (raw added bytes or UTF-8 removal ID; `Reset` costs `0`), `batch_payload_bytes` (total payload bytes across frames without decoding rows), `pages_frame_count` (total frame count across pages without decoding rows), `pages_payload_bytes` (sums `batch_payload_bytes` across pages without decoding rows), `pages_has_reset` (whether any page contains a `Reset` frame), `is_empty_page` (whether a page carries no frames).
   - Proposal planning and encoding: `is_descriptor_id`, `plan`, `plan_with_budget`, `plan_with_limits`, `raw_fields_fit`, `encode_operation`, `workspace_proposal`.
-- `RunGraph`
+- [`RunGraph`](RunGraph.roc)
   - Types & constants: `RunHeader`, `RunFrame`, `LeaderboardClaim`, `max_run_frames`.
   - Eligibility & label helpers: `is_leaderboard_excluded`, `is_valid_provenance`, `check_leaderboard_eligibility` (`[Eligible, LeaderboardExcluded, AssistedRun, InvalidProvenance]`), `can_claim_leaderboard`, `run_doc_label`, `frame_doc_label`, `leaderboard_doc_label`.
   - Planning: `plan_run_header`, `plan_run_frames`, `plan_leaderboard_entry`.
-- `Backup`
+- [`Backup`](Backup.roc)
   - `Entry`, `artifact`, `manifest_json`, `digest`.
 
 ## Backup
 
 `Backup` writes the `id.backup/v2` node backup manifest for one app instance,
-the format that `crates/id-core/src/idbundle_v2.rs` verifies.
+the format that [`crates/id-core/src/idbundle_v2.rs`](../../crates/id-core/src/idbundle_v2.rs) verifies.
 
 - `Backup.artifact(name, media_type, text)` is an `instance_artifact` entry
   with the text's UTF-8 length and BLAKE3 hash.
@@ -135,4 +142,4 @@ the format that `crates/id-core/src/idbundle_v2.rs` verifies.
 
 ## Scheduled CI coverage
 
-Scheduled validation for `id-graph` and the `pkgs/id` workspace is tracked in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) and runs via [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`id`, daily at `08:41 UTC` via `41 8 * * *`, plus `workflow_dispatch`, with `10`–`360` minute per-job timeouts).
+Scheduled validation for `id-graph` and the `pkgs/id` workspace is tracked in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) and runs via [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`id`, daily at `08:41 UTC` via `41 8 * * *`, plus `workflow_dispatch`, with `5`–`60` minute per-job timeouts).

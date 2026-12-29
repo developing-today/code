@@ -20,7 +20,8 @@ and recorded on the issue.
 
 The aggregator on the laptop POSTs a heartbeat every ~60s and
 mirrors its push-subscription set here. A single Durable Object
-(`PmNotify`, singleton) holds that mirror and one alarm:
+(`PmNotify`, bound as `PM_NOTIFY` in `wrangler.toml`, singleton `"pm-notify"`)
+holds that mirror and one alarm:
 
 - Every heartbeat re-arms the alarm at last-beat + 150s.
 - An alarm fire with no intervening beat opens a **silent
@@ -39,16 +40,17 @@ read surfaces are `GET /status` and `GET /version` (`#15793`).
 
 ## Routes (closed list)
 
-| Route                                                                        | Auth               | Lands in                                                                                 |
-| ---------------------------------------------------------------------------- | ------------------ | ---------------------------------------------------------------------------------------- |
-| `POST /mirror/subscriptions`                                                 | shared secret      | step 1 (this package)                                                                    |
-| `POST /heartbeat`                                                            | shared secret      | step 1 (this package)                                                                    |
-| `POST /notify`                                                               | shared secret      | #14950 producer intake (2026-12-01): deliver a producer-raised event to the mirrored set |
-| `GET /status`                                                                | none (minimal)     | step 1 (this package)                                                                    |
-| `GET /version`                                                               | none (minimal)     | `#15793`; `{ok, service, version}` from `VERSION` var (answered by fetch, never the DO)  |
-| `POST /mirror/event`                                                         | shared secret      | step 2; append-only, deduped by `mirrorId`, pruned after 30 days, never sent at the edge |
-| `GET /answer/:ledgerId`, `POST /api/needs-drew\|needs-user/:ledgerId/answer` | per-question token | step 3                                                                                   |
-| `GET /answers`, `POST /answers/ack`                                          | shared secret      | step 3; the aggregator's drain of answers taken at the edge, acked by answer id          |
+| Route                                                                        | Auth               | Lands in                                                                                    |
+| ---------------------------------------------------------------------------- | ------------------ | ------------------------------------------------------------------------------------------- |
+| `POST /mirror/subscriptions`                                                 | shared secret      | step 1 (this package)                                                                       |
+| `POST /heartbeat`                                                            | shared secret      | step 1 (this package)                                                                       |
+| `POST /notify`                                                               | shared secret      | #14950 producer intake (2026-12-01): deliver a producer-raised event to the mirrored set    |
+| `GET /status`                                                                | none (minimal)     | step 1 (this package)                                                                       |
+| `GET /version`                                                               | none (minimal)     | `#15793`; `{ok, service, version}` from `VERSION` var (answered by fetch, never the DO)     |
+| `POST /mirror/event`                                                         | shared secret      | step 2; append-only, deduped by `mirrorId`, pruned after 30 days, never sent at the edge    |
+| `GET /answer/:ledgerId`, `POST /api/needs-drew\|needs-user/:ledgerId/answer` | per-question token | step 3                                                                                      |
+| `OPTIONS /api/needs-drew\|needs-user/:ledgerId/answer`                       | none (CORS)        | step 3; answers `204` with `Access-Control-Allow-Methods: POST` for answer-button preflight |
+| `GET /answers`, `POST /answers/ack`                                          | shared secret      | step 3; the aggregator's drain of answers taken at the edge, acked by answer id             |
 
 Everything else 404s. The heartbeat response carries
 `pendingAnswers`, the count of answers taken at the edge and not yet
@@ -154,7 +156,7 @@ No secret value lives in this repo. Custody (design §4):
 
 ## Scheduling, CI & production release
 
-- **Scheduling (`wrangler.toml`):** No Cloudflare `[triggers]` cron is declared. The sole edge scheduler is the singleton `PmNotify` Durable Object alarm re-armed at `last-beat + 150s` by the laptop aggregator's 60s heartbeat ([`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md) Surface 6 for the laptop heartbeat; Surface 7 for the edge DO alarm; update the registry in the same pass whenever the heartbeat cadence or alarm window changes).
+- **Scheduling (`wrangler.toml`):** No Cloudflare `[triggers]` cron is declared. The sole edge scheduler is the singleton `PmNotify` Durable Object (`PM_NOTIFY`, SQLite migration `v1`) alarm re-armed at `last-beat + 150s` by the laptop aggregator's 60s heartbeat ([`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md) Surface 6 for the laptop heartbeat; Surface 7 for the edge DO alarm; update the registry in the same pass whenever the heartbeat cadence or alarm window changes).
 - **Production release ([`.github/workflows/pm-notify-deploy.yml`](../../.github/workflows/pm-notify-deploy.yml)):** Triggers on pushes to `main` touching `pm-stack/notify-relay/**` or `.github/workflows/pm-notify-deploy.yml` (and `workflow_dispatch`), delegating to [`.github/workflows/cf-worker-versions-release.yml`](../../.github/workflows/cf-worker-versions-release.yml) (`worker: pm-notify`). The gate verifies `/version` and `/status` before recording the promoted commit in `pm-stack/platform/workers.json`.
 - **Secrets (one-time / rotation via wrangler):**
 

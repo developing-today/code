@@ -45,19 +45,21 @@ The first participant to configure the poll owns it. Only the owner can change t
 
 ## Host ABI & Platform Contracts
 
-- **Host & capability specs:** Conforms to the [`roc-world` ABI](../../examples/roc-world/ABI.md), the [`roc-web-wasm` ABI](../../examples/roc-web-wasm/ABI.md), and the [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) capability contract.
-- **Adapter entrypoints:** `program/main.roc` (`../../../examples/roc-world/platform.roc`) and `web/main.roc` (`../../../examples/roc-web-wasm/platform.roc`) expose `App.program`; `stdio/main.roc` (`../../../examples/roc-stdio/platform.roc`) exposes `App.stdio_program`.
-- **Capability declarations:** `app.toml` declares `purity = "pure"` and `permissions = []`, matching `core/App.roc:863-864` (`wants = |_model| "{}"`).
+- **Host & capability specs:** Conforms to the [`roc-world` ABI](../../examples/roc-world/ABI.md) ([`#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)), the [`roc-web-wasm` ABI](../../examples/roc-web-wasm/ABI.md), [`roc-stdio/README.md`](../../examples/roc-stdio/README.md) (host [`stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)), and the [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) capability contract.
+- **Adapter entrypoints:** `program/main.roc` ([`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)) and `web/main.roc` ([`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)) expose `App.program` (`core/App.roc:93-103`); `stdio/main.roc` ([`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)) exposes `App.stdio_program` (`core/App.roc:105-114`).
+- **Capability declarations:** `app.toml:22-23` declares `purity = "pure"` and `permissions = []`, matching `core/App.roc:863-864` (`wants = |_model| "{}"`).
 - **Build outputs:** `program/build.sh` emits `program/poll.wasm`, `web/build.sh` emits `web/poll-web.wasm` (checked via `wasm_size_budget poll poll-web.wasm`), and `stdio/build.sh` emits `stdio/poll-stdio`.
 
 ## Build and test
 
+From the repository root inside the pinned `pkgs/id` Nix development shell:
+
 ```sh
-roc test core/main.roc  # 54 inline expects in core/App.roc
-bash program/build.sh   # roc-world module for id serve
-bash web/build.sh       # standalone roc-web-wasm module
-bash stdio/build.sh     # native roc-stdio binary
-printf 'ask Lunch?\noption Tacos\noption Soup\nvote 1\n' | ./stdio/poll-stdio
+nix develop ./pkgs/id --command roc test pkgs/id/apps/poll/core/main.roc  # 54 inline expects in core/App.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/poll/program/build.sh   # roc-world module for id serve
+nix develop ./pkgs/id --command bash pkgs/id/apps/poll/web/build.sh       # standalone roc-web-wasm module
+nix develop ./pkgs/id --command bash pkgs/id/apps/poll/stdio/build.sh     # native roc-stdio binary
+printf 'ask Lunch?\noption Tacos\noption Soup\nvote 1\n' | ./pkgs/id/apps/poll/stdio/poll-stdio
 ```
 
 Build outputs are gitignored.

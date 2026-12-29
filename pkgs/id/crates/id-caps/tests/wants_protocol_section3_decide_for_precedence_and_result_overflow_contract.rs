@@ -39,7 +39,10 @@ fn decide_for_precedence_ceiling_beats_actor_wildcard_and_grant_on_use() {
     let decision = ledger.decide_for("chat.say", false);
     assert_eq!(decision, Decision::Deny(CapError::outside_ceiling()));
     assert_eq!(
-        ledger.usage().get("chat.say").map(|u| (u.allowed, u.denied)),
+        ledger
+            .usage()
+            .get("chat.say")
+            .map(|u| (u.allowed, u.denied)),
         Some((0, 1))
     );
 }
@@ -72,7 +75,10 @@ fn decide_for_precedence_sensor_consent_and_grant_on_use_split() {
     assert_eq!(ledger.decide_for("chat.say", true), Decision::Allow);
 
     let sensor_decision = ledger.decide_for("loc.position", true);
-    assert_eq!(sensor_decision, Decision::Deny(CapError::consent_required()));
+    assert_eq!(
+        sensor_decision,
+        Decision::Deny(CapError::consent_required())
+    );
     assert!(!ledger.granted().contains("loc.position"));
 
     let mut empty_grant_on_use = CapLedger::new(BTreeSet::new(), true);

@@ -9,7 +9,6 @@ async function open(id) {
   const url = new URL(`../../../apps/${id}/web/${id}-web.wasm`, import.meta.url);
   const app = await WebWasmApp.instantiate(await readFile(url));
   assert.equal(app.records().app_id, id);
-  assert.deepEqual(app.records().lines, []);
   assert.doesNotThrow(() => JSON.parse(app.view()));
   return app;
 }
@@ -17,6 +16,16 @@ async function open(id) {
 // Oracle: parsing the human-facing shares must recover both the party
 // size and the independently rounded total, with at most one cent spread.
 const bill = await open("bill-split");
+function billValues(lines) {
+  const [goal, score, grade, danger, ...values] = lines;
+  assert.match(goal, /^GOAL:/);
+  assert.match(score, /^SCORE:/);
+  assert.match(grade, /^GRADE:/);
+  assert.match(danger, /^DANGER:/);
+  return values;
+}
+assert.deepEqual(billValues(bill.records().lines), []);
+const money = cents => "$" + (cents / 100).toFixed(2);
 for (const cents of [0, 1, 5, 99, 4250, 99999999]) {
   for (const count of [1, 2, 3, 19, 100]) {
     for (const tip of [0, 10, 18, 100]) {
@@ -24,12 +33,17 @@ for (const cents of [0, 1, 5, 99, 4250, 99999999]) {
       bill.update(1, ["split", amount, count, tip].join(" "));
       const { ok, lines } = bill.records();
       assert.equal(ok, true);
-      const shares = lines.slice(2).flatMap((line) => {
+      const roundedTip = Math.round(cents * tip / 100);
+      const [total, billTip, ...payLines] = billValues(lines);
+      assert.equal(total, "Total: " + money(cents + roundedTip));
+      assert.equal(billTip, "Tip: " + money(roundedTip));
+      assert.ok(payLines.length > 0);
+      const shares = payLines.flatMap((line) => {
         const [, n, dollars, coins] = /^(\d+) (?:person pays|people pay) \$(\d+)\.(\d{2})$/.exec(line);
         return Array(Number(n)).fill(Number(dollars) * 100 + Number(coins));
       });
       assert.equal(shares.length, count);
-      assert.equal(shares.reduce((a, b) => a + b), cents + Math.round(cents * tip / 100));
+      assert.equal(shares.reduce((a, b) => a + b), cents + roundedTip);
       assert.ok(Math.max(...shares) - Math.min(...shares) <= 1);
     }
   }
@@ -53,6 +67,7 @@ assert.equal(bill.snapshot(), snapshot);
 // Oracle: scaling back must recover the original quantities after
 // rounding, a duplicate label replaces its amount, and restore is stable.
 const recipe = await open("recipe-scaler");
+assert.deepEqual(recipe.records().lines, []);
 recipe.update(1, "scale 3 1 1 cup milk");
 recipe.update(1, "scale 3 1 2 eggs");
 recipe.update(1, "scale 3 1 6 eggs");

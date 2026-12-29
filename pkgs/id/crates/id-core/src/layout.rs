@@ -1719,6 +1719,11 @@ pub enum SessionStatus {
     Foreground,
     /// Running live in the background (page switched or minimized).
     Background,
+    /// The part's world faulted (design #21484): the slot, rect and
+    /// lease are kept, the host draws a placeholder, and the session
+    /// stays `Faulted` until an explicit restart. Introspection
+    /// reports it at the same tier it would have if live.
+    Faulted,
     /// Detached from any layout slot while kept alive in `SessionPool`.
     Detached,
     /// Permanently terminated; never exposed in foreground or background lists.
@@ -1865,7 +1870,10 @@ pub fn filter_sessions_for_tier(
             let requester_page = self_raw.map_or("default", |s| s.page_id.as_str());
             let slots = sessions
                 .iter()
-                .filter(|s| s.status == SessionStatus::Foreground && s.page_id == requester_page)
+                .filter(|s| {
+                    matches!(s.status, SessionStatus::Foreground | SessionStatus::Faulted)
+                        && s.page_id == requester_page
+                })
                 .map(|s| s.to_redacted(false))
                 .collect();
             IntrospectionView {
@@ -1882,7 +1890,7 @@ pub fn filter_sessions_for_tier(
             let mut pages: BTreeMap<String, Vec<RedactedSessionInfo>> = BTreeMap::new();
             for s in sessions
                 .iter()
-                .filter(|s| s.status == SessionStatus::Foreground)
+                .filter(|s| matches!(s.status, SessionStatus::Foreground | SessionStatus::Faulted))
             {
                 pages
                     .entry(s.page_id.clone())
@@ -1909,7 +1917,7 @@ pub fn filter_sessions_for_tier(
                 }
                 let info = s.to_redacted(true);
                 match s.status {
-                    SessionStatus::Foreground => {
+                    SessionStatus::Foreground | SessionStatus::Faulted => {
                         pages
                             .entry(s.page_id.clone())
                             .or_default()

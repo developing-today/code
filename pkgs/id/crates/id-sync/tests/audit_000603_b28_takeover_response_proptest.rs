@@ -28,7 +28,9 @@ use ed25519_dalek::SigningKey;
 use proptest::prelude::*;
 
 fn pubkey(seed: u8) -> KeyBytes {
-    SigningKey::from_bytes(&[seed; 32]).verifying_key().to_bytes()
+    SigningKey::from_bytes(&[seed; 32])
+        .verifying_key()
+        .to_bytes()
 }
 
 const fn obj(n: u8) -> ObjectId {

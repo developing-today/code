@@ -1,0 +1,73 @@
+# DOS 8086 Real-Mode homebrew cartridge machine declaration.
+#
+# Written in the provider declaration format family (format_version = 1).
+# Clean-room MIT 16-bit Intel 8086 Real-Mode emulator compiled from Zig 0.16.0
+# to import-free wasm32-freestanding WebAssembly. Uses firmware-free HLE for
+# INT 10h (VGA Mode 13h), INT 16h (keyboard), and INT 21h (DOS) with zero
+# LGPL SeaBIOS and zero GPL FreeDOS. Not an ID/Roc app execution platform
+# (roc_app_platform = false).
+
+format_version = 1
+kind = "cartridge-machine"
+roc_app_platform = false
+name = "dos"
+display_name = "DOS 8086 (Homebrew .COM)"
+version = 1
+epoch = 1
+provenance = "host-attested-catalogue"
+
+companions = []
+
+[compatibility]
+upstream_name = "DOS (8086 Real-Mode)"
+tier = "homebrew-subset"
+guest_format = "DOS 8086 flat .COM executable (.com)"
+scope = "Clean-room Zig WASM Intel 8086 Real-Mode .COM homebrew subset (320x200 VGA Mode 13h 256-color DAC, INT 10h/16h/21h HLE, zero SeaBIOS/FreeDOS, audio omitted). Not an ID/Roc app platform."
+
+[components.cpu]
+kind = "intel-8086-real-mode"
+word_bits = 16
+clock_hz = 4772727
+ram_bytes = 1048576
+instruction_step = true
+bios = "hle-firmware-free"
+
+[components.display]
+kind = "framebuffer"
+width = 320
+height = 200
+color_format = "indexed8-vga-dac"
+vram_bytes = 64000
+palette_bytes = 768
+frame_rate_hz = 60
+
+[components.cartridge]
+kind = "program"
+format = "com"
+load_address = 65792
+max_bytes = 65280
+
+[components.input]
+kind = "gamepad-and-keyboard"
+buttons = 8
+button_names = ["up", "down", "left", "right", "a", "b", "start", "select"]
+
+[components.audio]
+kind = "none"
+mode = "none"
+
+[capabilities]
+required = [
+  "display.framebuffer",
+  "input.gamepad",
+  "input.keyboard",
+  "program.com",
+  "step.instruction",
+]
+optional = []
+
+[performance]
+class = "ecs-frame-locked"
+frame_rate_hz = 60
+cycles_per_frame = 79545
+iteration = "bounded-cycle-budget-per-frame"

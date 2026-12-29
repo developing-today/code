@@ -39,13 +39,13 @@ VictoriaMetrics (Go, built on Go `1.27.4` in late 2026) ships both a single bina
 
 ## 4. Comparison: Prometheus `3.16` vs. VictoriaMetrics `v1.158` vs. Grafana Mimir
 
-| Dimension | Prometheus `3.16.0` (Nov 2026) | VictoriaMetrics `v1.158.0` (Dec 2026) | Grafana Mimir |
-| :--- | :--- | :--- | :--- |
-| **Deployment Model** | Single-node TSDB (HA via duplicate pairs); Agent mode for edge scraping | Single binary (`vmsingle`, up to `~1M` dps) or 3-tier cluster (`vminsert`/`vmselect`/`vmstorage`) | Distributed microservices backed by object storage (S3/R2/GCS) |
-| **Retention & Storage** | Default 15 days (~1–2 bytes/sample); WAL replay lengthens restarts on huge local disks | Months/years on local NVMe/block storage without requiring object storage | Long-term object storage + multi-tenancy at very large scale |
-| **Query Semantics** | Reference **PromQL** (extrapolates `increase()` to window edges) | **MetricsQL** (backwards-compatible with intentional `rate()`/`increase()`/`NaN` differences; whole-integer `increase()` on slow counters) | Reference **PromQL** |
-| **Native Histograms & RW 2.0** | Native Histograms GA (`v3.8+`); Remote Write 2.0 supported; direct OTLP receiver | Accepts RW 1.0 & Prometheus scrape/OTLP; **does not accept Remote Write 2.0 yet** (Oct 2026) | Remote Write + object-storage blocks |
-| **License / FOSS Boundary** | **Apache 2.0** (100% OSS) | **Apache 2.0** core; **Enterprise-only** downsampling, multiple retention periods, `merge_latest_label`, and select TLS/security features | **AGPLv3** |
+| Dimension                      | Prometheus `3.16.0` (Nov 2026)                                                         | VictoriaMetrics `v1.158.0` (Dec 2026)                                                                                                      | Grafana Mimir                                                  |
+| :----------------------------- | :------------------------------------------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------- |
+| **Deployment Model**           | Single-node TSDB (HA via duplicate pairs); Agent mode for edge scraping                | Single binary (`vmsingle`, up to `~1M` dps) or 3-tier cluster (`vminsert`/`vmselect`/`vmstorage`)                                          | Distributed microservices backed by object storage (S3/R2/GCS) |
+| **Retention & Storage**        | Default 15 days (~1–2 bytes/sample); WAL replay lengthens restarts on huge local disks | Months/years on local NVMe/block storage without requiring object storage                                                                  | Long-term object storage + multi-tenancy at very large scale   |
+| **Query Semantics**            | Reference **PromQL** (extrapolates `increase()` to window edges)                       | **MetricsQL** (backwards-compatible with intentional `rate()`/`increase()`/`NaN` differences; whole-integer `increase()` on slow counters) | Reference **PromQL**                                           |
+| **Native Histograms & RW 2.0** | Native Histograms GA (`v3.8+`); Remote Write 2.0 supported; direct OTLP receiver       | Accepts RW 1.0 & Prometheus scrape/OTLP; **does not accept Remote Write 2.0 yet** (Oct 2026)                                               | Remote Write + object-storage blocks                           |
+| **License / FOSS Boundary**    | **Apache 2.0** (100% OSS)                                                              | **Apache 2.0** core; **Enterprise-only** downsampling, multiple retention periods, `merge_latest_label`, and select TLS/security features  | **AGPLv3**                                                     |
 
 ## 5. Benchmarks & Vendor-Claim Hygiene
 

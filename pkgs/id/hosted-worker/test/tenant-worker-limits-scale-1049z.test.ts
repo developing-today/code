@@ -22,19 +22,17 @@ test("parseTenantWorkerLimits returns null for unset, empty, or empty-object inp
 
 test("parseTenantWorkerLimits accepts exact inclusive lower and upper bounds", () => {
   assert.deepEqual(parseTenantWorkerLimits(JSON.stringify({ cpuMs: 1 })), { cpuMs: 1 });
-  assert.deepEqual(
-    parseTenantWorkerLimits(JSON.stringify({ cpuMs: TENANT_WORKER_CPU_MS_MAX })),
-    { cpuMs: TENANT_WORKER_CPU_MS_MAX },
-  );
+  assert.deepEqual(parseTenantWorkerLimits(JSON.stringify({ cpuMs: TENANT_WORKER_CPU_MS_MAX })), {
+    cpuMs: TENANT_WORKER_CPU_MS_MAX,
+  });
   assert.deepEqual(parseTenantWorkerLimits(JSON.stringify({ subRequests: 1 })), { subRequests: 1 });
-  assert.deepEqual(
-    parseTenantWorkerLimits(JSON.stringify({ subRequests: TENANT_WORKER_SUBREQUESTS_MAX })),
-    { subRequests: TENANT_WORKER_SUBREQUESTS_MAX },
-  );
-  assert.deepEqual(
-    parseTenantWorkerLimits(JSON.stringify({ cpuMs: 50, subRequests: 25 })),
-    { cpuMs: 50, subRequests: 25 },
-  );
+  assert.deepEqual(parseTenantWorkerLimits(JSON.stringify({ subRequests: TENANT_WORKER_SUBREQUESTS_MAX })), {
+    subRequests: TENANT_WORKER_SUBREQUESTS_MAX,
+  });
+  assert.deepEqual(parseTenantWorkerLimits(JSON.stringify({ cpuMs: 50, subRequests: 25 })), {
+    cpuMs: 50,
+    subRequests: 25,
+  });
 });
 
 test("parseTenantWorkerLimits fails closed on malformed JSON, non-objects, unknown keys, and out-of-range values", () => {
@@ -59,10 +57,7 @@ test("parseTenantWorkerLimits fails closed on malformed JSON, non-objects, unkno
   for (const raw of invalidInputs) {
     assert.throws(
       () => parseTenantWorkerLimits(raw),
-      (err: unknown) =>
-        err instanceof FailClosed &&
-        err.status === 503 &&
-        err.code === "tenant_worker_limits_invalid",
+      (err: unknown) => err instanceof FailClosed && err.status === 503 && err.code === "tenant_worker_limits_invalid",
       `Expected fail-closed 503 for input: ${raw}`,
     );
   }

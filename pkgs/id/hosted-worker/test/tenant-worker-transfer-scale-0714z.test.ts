@@ -26,12 +26,14 @@ function baseInput(overrides: Partial<TenantWorkerTransferInput> = {}): TenantWo
   };
 }
 
-function makePorts(opts: {
-  fence?: Record<string, unknown> | null;
-  epochFloor?: number;
-  preActivated?: Record<string, unknown> | null;
-  failAt?: "import" | "verify_stage" | "activate";
-} = {}) {
+function makePorts(
+  opts: {
+    fence?: Record<string, unknown> | null;
+    epochFloor?: number;
+    preActivated?: Record<string, unknown> | null;
+    failAt?: "import" | "verify_stage" | "activate";
+  } = {},
+) {
   const calls: string[] = [];
   let targetCheckCount = 0;
   const epochFloor = opts.epochFloor ?? 4;
@@ -179,16 +181,7 @@ test("resumed transfer with already-activated target skips freeze/import/activat
 test("transferTenantWorkerState fails closed on malformed tenantId, moduleDigest, or activatedAt", async () => {
   const { ports } = makePorts();
 
-  await assert.rejects(
-    () => transferTenantWorkerState(baseInput({ tenantId: " padded " }), ports),
-    FailClosed,
-  );
-  await assert.rejects(
-    () => transferTenantWorkerState(baseInput({ moduleDigest: "not-hex" }), ports),
-    FailClosed,
-  );
-  await assert.rejects(
-    () => transferTenantWorkerState(baseInput({ activatedAt: "" }), ports),
-    FailClosed,
-  );
+  await assert.rejects(() => transferTenantWorkerState(baseInput({ tenantId: " padded " }), ports), FailClosed);
+  await assert.rejects(() => transferTenantWorkerState(baseInput({ moduleDigest: "not-hex" }), ports), FailClosed);
+  await assert.rejects(() => transferTenantWorkerState(baseInput({ activatedAt: "" }), ports), FailClosed);
 });

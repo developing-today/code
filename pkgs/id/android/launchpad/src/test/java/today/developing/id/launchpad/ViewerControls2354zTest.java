@@ -54,7 +54,9 @@ public final class ViewerControls2354zTest {
     @Test
     public void textZoomRespectsFloorAndScalesAcrossBaselines() {
         assertEquals(1, ViewerControls.textZoom(0, 85));
-        assertEquals(1, ViewerControls.textZoom(-50, 150));
+        // Floor the baseline at 1, then round the scaled result.
+        assertEquals(1, ViewerControls.textZoom(-50, 100));
+        assertEquals(2, ViewerControls.textZoom(-50, 150));
         assertEquals(85, ViewerControls.textZoom(100, 10));
         assertEquals(150, ViewerControls.textZoom(100, 500));
         assertEquals(106, ViewerControls.textZoom(125, 85));

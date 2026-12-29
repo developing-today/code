@@ -1,7 +1,7 @@
 ---
 created: 2026-12-20
-last-modified: 2026-12-23
-revision: 3
+last-modified: 2026-12-28
+revision: 4
 ---
 
 # Research Catalog
@@ -14,7 +14,7 @@ Living, cross-domain research section covering every game/platform, software/too
 
 ## Synchronized Status Tracker & Queue
 
-- Multi-lane tracker & queue (Lanes 1–4): [`STATUS.md`](STATUS.md)
+- Multi-lane trackers & per-batch logs (Lanes 1–4): per-lane/batch `STATUS-lane{1..4}-b*.md` files in this directory (for example, [`STATUS-lane4.md`](STATUS-lane4.md))
 
 ## Template & Badge Convention
 
@@ -36,10 +36,8 @@ Living, cross-domain research section covering every game/platform, software/too
 
 ## Change log
 
-- r2 (2026-12-20): Added synchronized multi-lane [`STATUS.md`](STATUS.md); Lane 3 Batch 001 added deep entries (`zig`, `dynamic-linking-abi-boundaries`), refreshed `roc` to `Deep Research Complete`, and added cross-linked starter drafts (`rust`, `android-ndk-jni`, `openblas`).
+- r2 (2026-12-20): Added synchronized multi-lane `STATUS.md` (later split into per-lane `STATUS-lane*.md` trackers); Lane 3 Batch 001 added deep entries (`zig`, `dynamic-linking-abi-boundaries`), refreshed `roc` to `Deep Research Complete`, and added cross-linked starter drafts (`rust`, `android-ndk-jni`, `openblas`).
 - r1 (2026-12-20): Created living Research Catalog structure with template, five category indexes, and 26 initial entries grounded in verified repo state.
 - r2 (2026-12-20): Wave 5 recursive exploration Passes 1 & 2 under Root Epic `#28659` — **34 total entries** (+8 starter drafts, 5 next-wave discoveries queued in `program-status-tracker/README.md`).
 - r3 (2026-12-23): Pass 3 recursive exploration under `#29321` / `#28659` — **39 total entries** (+5 starter drafts: `gopher-gemini-spartan`, `quic-masque-relays`, `ecs-archetype-rollback`, `content-addressed-bao-merkle`, `wfp-dynamic-dispatch-isolation`).
-  revision: 2
-  | **Software / Tools / Libraries** | [`software-tools/README.md`](software-tools/README.md) | `roc` (deep), `zig` (deep), `iroh`, `cloudflare-workerd`, `turso-libsql`, `prosemirror`, `mcpx`, `rust` (draft), `android-ndk-jni` (draft), `openblas` (draft), `agent-fs` (draft), `llm-wiki` (draft), `openfeature-otel` (draft) |
-  | **Topics / Concepts** | [`topics-concepts/README.md`](topics-concepts/README.md) | `dynamic-linking-abi-boundaries` (deep), `deterministic-replay-overlays`, `multi-transport-carriers`, `signed-validators-offline-audit`, `graph-sharding-100m-to-1b`, `version-algebra-git-tags` |
+- r4 (2026-12-28): Replaced broken `STATUS.md` links with the live per-lane `STATUS-lane*.md` tracker layout (linking `STATUS-lane4.md`) and removed malformed merge-conflict remnant lines from the `## Change log`.

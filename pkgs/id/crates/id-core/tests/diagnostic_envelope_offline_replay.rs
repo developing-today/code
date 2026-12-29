@@ -35,7 +35,10 @@ fn sample_counts() -> DiagnosticCounts {
 #[test]
 fn offline_replay_strips_non_allowlisted_fields_and_reports_names_only() {
     let mut rec = valid_record();
-    rec.insert("bearer_grant".to_owned(), "secret-value-not-exported".to_owned());
+    rec.insert(
+        "bearer_grant".to_owned(),
+        "secret-value-not-exported".to_owned(),
+    );
     rec.insert("resource_name".to_owned(), "/private/doc.md".to_owned());
 
     let built = DiagnosticEnvelope::from_record(&rec, sample_counts());
@@ -149,7 +152,10 @@ fn offline_replay_aggregate_enforces_small_cell_floor_deterministically() {
     }
 
     let agg = aggregate(&batch, SMALL_CELL_FLOOR);
-    assert_eq!(agg.get(&(Category::Sync, Outcome::Ok)), Some(&SMALL_CELL_FLOOR));
+    assert_eq!(
+        agg.get(&(Category::Sync, Outcome::Ok)),
+        Some(&SMALL_CELL_FLOOR)
+    );
     assert_eq!(agg.get(&(Category::Auth, Outcome::Refused)), None);
     assert_eq!(agg.len(), 1);
 }

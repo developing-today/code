@@ -5,6 +5,8 @@
 //! uncertainty (`RecoveryAction::Uncertain`), and TUF-style `ChannelState`
 //! anti-rollback version monotonicity and signature/channel binding.
 
+#![allow(clippy::expect_used)]
+
 use ed25519_dalek::SigningKey;
 use id_core::effect_recovery::{
     ChannelDecision, ChannelError, ChannelState, CurrentGrant, EffectError, EffectLedger,

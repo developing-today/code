@@ -2,11 +2,13 @@
 //! Additive integration tests for `id-config` fanout boundary acceptance,
 //! canonical JSON determinism, and per-peer timeout clamping.
 
-use id_config::{
-    ConfigDocument, DEADLINE_MS_LIMIT, PEER_BREADTH_LIMIT, PER_PEER_TIMEOUT_MS_LIMIT,
-};
+use id_config::{ConfigDocument, DEADLINE_MS_LIMIT, PEER_BREADTH_LIMIT, PER_PEER_TIMEOUT_MS_LIMIT};
 
-fn doc_with_fanout(deadline_ms: u64, per_peer_timeout_ms: u64, peer_breadth: u32) -> ConfigDocument {
+fn doc_with_fanout(
+    deadline_ms: u64,
+    per_peer_timeout_ms: u64,
+    peer_breadth: u32,
+) -> ConfigDocument {
     let mut doc = ConfigDocument::parse(
         r#"{
             "schema_version": 1,

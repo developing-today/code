@@ -211,3 +211,55 @@ test("Oracle: re-enabling sync cannot upload local-only history or another playe
     assert.deepEqual(await client.uploadBundle({ header: saved, frames }), { skipped: true });
   }
 });
+
+test("A retry budget never acknowledges a score and stale responses never update a new session", async () => {
+  const source = readFileSync(new URL("../player/player.mjs", import.meta.url), "utf8");
+  const queue = source.slice(source.indexOf("function trackLocalWrite("), source.indexOf("function startFreshRunSession("));
+  for (const outcome of ["lost", "issuer", "rank", "invalid", "refused", "locked", "off", "success"]) {
+    const row = { runId: header.runId, appId: header.appId, header, frames, summary: { lifecycle: "ended" },
+      synced: true, verified: false, verifyDone: true, verifyAttempts: 3 };
+    let viewer = owner, enabled = true, checks = 0, writes = 0;
+    const events = [];
+    const context = {
+      runStore: {
+        listRuns: async () => [structuredClone(row)], getRun: async () => structuredClone(row),
+        putRun: async next => { writes++; delete row.verifyDone; Object.assign(row, next); },
+        stats: async () => ({ unsyncedCount: 0 }),
+      },
+      runSync: { verifyRun: async () => {
+        checks++;
+        if (outcome === "locked") viewer = other;
+        if (outcome === "off") enabled = false;
+        if (outcome === "lost") throw Error("Disconnected");
+        if (outcome === "issuer") return { ok: true, data: { verified: false, status: "issuer_unavailable" } };
+        if (outcome === "rank") return { ok: true, data: { verified: true, syncState: "pending", rank: 1, totalPlayers: 2 } };
+        if (outcome === "invalid") return { ok: true, data: { verified: true, runId: "other-run" } };
+        if (outcome === "refused") return { ok: false, status: 422, data: { verified: false, status: "diverged" } };
+        return { ok: true, data: { verified: true, status: "verified" } };
+      } },
+      isRunHosted: () => true, verifiedRunSyncOwner: () => viewer, navigator: { onLine: true },
+      runSyncPromise: Promise.resolve(), emitSyncState: (state, detail) => events.push([state, detail.label]),
+      isPoolApp: () => false, activeSyncRunId: null, runSession: null,
+      activeRunConsent: () => ({ privateArchive: enabled, publicGraph: true }),
+      syncedRunIds: new Set(), verifiedRunIds: new Set(), verifyDoneRunIds: new Set(),
+      verifyBackoff: new Map(), pendingLocalWrites: new Map(), replayPanel: null,
+    };
+    const flush = runInNewContext(queue + "\nflushQueuedRuns", context);
+    await flush();
+    await flush();
+    assert.equal(checks, 1, outcome);
+    if (outcome === "locked" || outcome === "off") {
+      assert.equal(writes, 0);
+      assert.equal(events.length, 1);
+    } else if (outcome === "refused" || outcome === "success") {
+      assert.equal(row.verifyDone, true);
+      assert.equal(row.verified, outcome === "success");
+      if (outcome === "refused") assert.match(events.at(-1)[1], /rejected/);
+    } else {
+      assert.equal(row.verifyDone, undefined, outcome);
+      assert.equal(row.verifyAttempts, 4);
+      assert.ok(row.verifyAfter > Date.now());
+      assert.deepEqual(events.at(-1), ["queued", "Uploaded · rank check retrying"]);
+    }
+  }
+});

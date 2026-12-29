@@ -13,12 +13,16 @@ use id_caps::cap_class::{
     CLASS_FS_SANDBOX, CLASS_LAYOUT_BACKGROUND, CLASS_LAYOUT_PAGE, CLASS_LAYOUT_PAGES,
     CLASS_NET_OUT, CLASS_NONE, CLASS_UNKNOWN,
 };
-use id_caps::cap_diff::{compare, covered_by, maximal_classes, message_set, subsumes, uncomputable_diff};
+use id_caps::cap_diff::{
+    compare, covered_by, maximal_classes, message_set, subsumes, uncomputable_diff,
+};
 use id_caps::library_gate::{
     GateInputs, GateOutcome, GateSubreason, IMPORT_REQUIREMENT_UNMET, check_import,
 };
 use id_caps::library_manifest::PlatformRequirement;
-use id_caps::library_resolution::{CheckedSurface, ImportSource, ResolutionOutcome, ResolutionRecord};
+use id_caps::library_resolution::{
+    CheckedSurface, ImportSource, ResolutionOutcome, ResolutionRecord,
+};
 use id_caps::world_caps::{PROVIDER_REGISTRY, is_sensor_cap};
 use proptest::prelude::*;
 
@@ -31,10 +35,7 @@ fn known_non_sensor_caps() -> Vec<&'static str> {
         .collect()
 }
 
-fn make_record(
-    reqs: Vec<PlatformRequirement>,
-    declared_only: bool,
-) -> ResolutionRecord {
+fn make_record(reqs: Vec<PlatformRequirement>, declared_only: bool) -> ResolutionRecord {
     ResolutionRecord {
         importing_world: "audit-world".to_owned(),
         library_name: "audit-lib".to_owned(),

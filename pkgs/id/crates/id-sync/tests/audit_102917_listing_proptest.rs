@@ -13,7 +13,9 @@ use id_caps::world_facts::{
     WorldFacts,
 };
 use id_sync::announcement::{Announcement, Occupancy, SignedAnnouncement, Subject, Visibility};
-use id_sync::listing::{ListingFacts, ListingRefusal, ListingSource, ListingSubject, verify_listing};
+use id_sync::listing::{
+    ListingFacts, ListingRefusal, ListingSource, ListingSubject, verify_listing,
+};
 use proptest::prelude::*;
 
 fn make_facts(op_seed: [u8; 32], world_name: &str, now: u64) -> SignedWorldFacts {

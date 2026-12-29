@@ -176,3 +176,11 @@ Observed directly on the live rehost and GitHub Actions publisher
    work requires low-latency, on-demand server-side `git diff`, merge-base,
    or arbitrary repack computation that precomputed manifests + Actions
    dispatch cannot meet within latency SLOs.
+
+### Schedule registry
+
+The active GitHub Actions rehost/backup schedules
+(`github-backup-hosted-publisher.yml`, `github-backup-hosted-freshness.yml`,
+and `github-backup-hosted-watchdog.yml`) are tracked on Surface 4 — and the
+disabled local `github-backup-rehost.timer` on Surface 2 — of
+[`doc/fleet-schedule-registry.md`](../../../doc/fleet-schedule-registry.md).

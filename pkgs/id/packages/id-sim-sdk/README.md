@@ -95,3 +95,25 @@ A successful budget report is not a guarantee that replay succeeds.
 - **`Kinematics`** (types: `Vec2`, `Body`): `zero`, `vec2`, `body`, `stationary`, `is_zero`, `speed` (`Overflow`), `distance` (`Overflow`), `box_is_valid`, `add`, `sub`, `negate`, `scale`, `magnitude`, `dot`, `cross`, `lerp` (`InvalidFraction`/`Overflow`), `within_radius`, `within_manhattan_radius`, `within_chebyshev_radius` (`NegativeRadius`), `boxes_overlap`, `box_intersection`, `box_enclosure`, `nearest_box_point`, `box_contains_point` (`InvalidBounds`), `circle_intersects_box` (`InvalidBounds`/`NegativeRadius`), `step` (`NegativeDuration`/`Overflow`), `clamp_raw`, `advance_axis`.
 - **`MotionBatch`** (types: `Control`, `Failure`, `Frame`, `FrameError`, `ReplayFailure`, `ReplayBudget`): `max_step_controls`, `max_replay_frames`, `max_replay_controls`, `zero_vec`, `idle_control`, `step_budget`, `step`, `step_idle`, `advance`, `replay_budget`, `replay`, `is_empty_frame`, `max_frame_controls`, `has_non_negative_durations`, `total_controls`, `total_duration` (`NegativeDuration`/`Overflow`).
 - **`SimSnapshot`** (type: `Snapshot`): `format_version`, `max_envelope_bytes`, `max_values`, `fnv_offset`, `fnv_step`, `fnv1a64`, `checksum_str`, `checksum_u64s`, `checksum_fixed`, `checksum_hex`, `hex_u64`, `mix_seed`, `derive_seeds`, `encode_envelope`, `decode_envelope`, `verify_envelope`, `is_valid_envelope`, `same_state`, `value_count`, `is_empty_state`, `reencode`.
+
+## Testing
+
+```sh
+cd pkgs/id/packages/id-sim-sdk
+roc test tests/package.roc
+```
+
+The [consumer suite](tests/package.roc) exposes 20 test modules (`Consumer`,
+`ComponentConsumer`, `DenseConsumer`, `EntitiesConsumer`, `FixedConsumer`,
+`KinematicsConsumer`, `MotionConsumer`, `SimSnapshotConsumer`, `SparseConsumer`,
+`DistanceConsumer`, `FixedSqrtConsumer`, `MagnitudeConsumer`, `DotConsumer`,
+`CrossConsumer`, `LerpConsumer`, `RadiusConsumer`, `CircleBoxConsumer`,
+`FirstMovesConsumer`, `KinematicsVecOpsConsumer`, and `Fixed0014z`, covering
+fixed-point bounds, rounding, checked arithmetic, and invalid input handling).
+
+## Scheduled CI & Fleet Registry
+
+- **Canonical schedule registry:** [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)
+- **Scheduled `pkgs/id` workflows:**
+  - [`id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *`)
+  - [`id-check.yml`](../../../../.github/workflows/id-check.yml) (`41 8 * * *`)

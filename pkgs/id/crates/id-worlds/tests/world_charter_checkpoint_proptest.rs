@@ -19,14 +19,14 @@ use proptest::prelude::*;
 const DAY_MS: u64 = 24 * 60 * 60 * 1000;
 
 fn valid_charter_strategy() -> impl Strategy<Value = Charter> {
-    (1u64..=7u64, 1u64..=14u64, 1u8..=4u8).prop_map(
-        |(notice_days, delay_days, appeal_levels)| Charter {
+    (1u64..=7u64, 1u64..=14u64, 1u8..=4u8).prop_map(|(notice_days, delay_days, appeal_levels)| {
+        Charter {
             notice_ms: notice_days.saturating_mul(DAY_MS),
             amendment_delay_ms: delay_days.saturating_mul(DAY_MS),
             appeal_levels,
             ..Charter::default()
-        },
-    )
+        }
+    })
 }
 
 proptest! {
