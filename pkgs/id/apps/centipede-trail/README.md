@@ -41,8 +41,8 @@ The view ends with a state-aware `Buttons: [...]` row; every label works exactly
 
 Declared in `app.toml` (`id = "centipede-trail"`, `name = "Centipede Trail"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/centipede-trail"`, `wasm_bundle = "web/centipede-trail-web.wasm"`, `default_surface = "text"`, `line_mode = true`, `purity = "impure"`, `permissions = ["time.tick"]`).
 
-| Platform       | Entrypoint         | Build command (from repo root)                                           | Output                         |
-| -------------- | ------------------ | ------------------------------------------------------------------------ | ------------------------------ |
+| Platform       | Entrypoint         | Build command (from repo root)                                                       | Output                         |
+| -------------- | ------------------ | ------------------------------------------------------------------------------------ | ------------------------------ |
 | `roc-world`    | `program/main.roc` | `nix develop ./pkgs/id --command bash pkgs/id/apps/centipede-trail/program/build.sh` | `program/centipede-trail.wasm` |
 | `roc-web-wasm` | `web/main.roc`     | `nix develop ./pkgs/id --command bash pkgs/id/apps/centipede-trail/web/build.sh`     | `web/centipede-trail-web.wasm` |
 | `roc-stdio`    | `stdio/main.roc`   | `nix develop ./pkgs/id --command bash pkgs/id/apps/centipede-trail/stdio/build.sh`   | `stdio/centipede-trail-stdio`  |

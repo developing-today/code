@@ -63,6 +63,7 @@ terminal host lives in
   1-based `ordinal` (`Rejected`), with no partial result on refusal. Both a
   completed evacuation and an accepted run ending at the deadline are
   replayable. This does not write a saved game or publish a score.
+
 ## Testing
 
 Run with the repository-pinned Roc compiler:
