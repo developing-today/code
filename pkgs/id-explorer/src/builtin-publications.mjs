@@ -108,6 +108,22 @@ export function builtInPublications(storage) {
         return Object.freeze({ binding, manifest, evidence: proof.id });
       });
     },
+    // Bind only the promoted build to the storage transport. Keep its
+    // verified descriptor separate from the payload held by the archive.
+    async storageResolver(release, host, allow) {
+      check(typeof allow === "function", "builtin-authority");
+      const proof = await index.open(release, host);
+      const { namespace, binding, artifact: object } = release;
+      const { file } = await proof.read(object);
+      check(proof.current(), "builtin-stale");
+      return (actor, publication, action) => {
+        if (publication !== binding || !["store", "serve", "pin", "replica"].includes(action)) return null;
+        const scope = Object.freeze({ actor, action, namespace, binding, object });
+        const current = () => allow(scope) === true && proof.current();
+        if (!current()) return null;
+        return Object.freeze({ namespace, object, file: structuredClone(file), current });
+      };
+    },
     async open(release, host, { pinned = false } = {}) {
       const key = subject(release, host);
       check(typeof pinned === "boolean", "builtin-pin");
