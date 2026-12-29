@@ -14,6 +14,7 @@ import { graphRecord, NamespaceAuthority } from "../src/namespace-registry.mjs";
 import { rankNamespaces, RANK_SIGNALS } from "../src/namespace-ranking.mjs";
 import { NamespaceSignals } from "../src/namespace-signals.mjs";
 import { signNamespaceAction } from "../src/namespace-signatures.mjs";
+import { exerciseOwner } from "./owner-browser-proof.mjs";
 import { catalogDb } from "./catalog-db.mjs";
 
 const [alice, bob] = ["a", "b"].map(c => "u-" + c.repeat(64));
@@ -145,11 +146,14 @@ async function fixture(storage) {
       return result;
     }
     if (operation === "resolve") return journal.resolve(value.parent, value.options);
+    if (operation === "choices") return journal.choices(value);
+    if (operation === "replayChoice") return journal.replayChoice(value.parent, value.ledger);
     if (operation === "currentChoices") return journal.currentChoices(value);
     if (operation === "remember") return journal.remember(value);
     throw Error("Unknown host call");
   }
-  return { host, state, documents, base, left, right, similar, binary, hidden, selection, commits, forks, bindings };
+  const sign = event => signControl(keys.get(alice).secret, event);
+  return { host, state, bind, trust, documents, base, left, right, similar, binary, hidden, selection, commits, forks, bindings, sign };
 }
 
 const storage = catalogDb(process.env.ID_GRAPH_DOCUMENT_CATALOG);
@@ -160,7 +164,7 @@ try {
   page.setDefaultTimeout(6000);
   const errors = [];
   page.on("pageerror", e => errors.push(String(e)));
-  const modules = ["src/graph-fork-view", "src/graph-compare", "src/namespace-registry",
+  const modules = ["src/graph-browser", "src/graph-fork-view", "src/graph-compare", "src/namespace-registry",
     "src/namespace-state", "src/linked-ids", "graph/pack", "graph/blake3"];
   const files = new Map(await Promise.all(modules.map(async module => ["/" + module + ".mjs",
     await readFile(new URL("../" + module + ".mjs", import.meta.url), "utf8")])));
@@ -179,11 +183,17 @@ try {
     const decode = json => JSON.parse(json, (key, data) => key === "bytes" ? Uint8Array.from(data) : data);
     window.session = new AbortController();
     window.ui = mountForkView(document.querySelector("main"), {
-      signal: session.signal, query, view: async id => decode(await catalog("view", id)),
+      signal: session.signal, query, view: async id => {
+        const view = decode(await catalog("view", id));
+        if (window.hold === id) await new Promise(resolve => { window.resume = resolve; });
+        return view;
+      },
       preview: async input => decode(await catalog("preview", input)),
       commit: ({ operation, data, output }) => catalog("commit", { operation, data, output: { ...output, bytes: [...output.bytes] } }),
       resolve: (parent, options) => catalog("resolve", { parent, options }),
       remember: record => catalog("remember", record), currentChoices: parent => catalog("currentChoices", parent),
+      choices: parent => catalog("choices", parent),
+      replayChoice: (parent, ledger) => catalog("replayChoice", { parent, ledger }),
       prepareDocument: (target, expected) => catalog("decision", { target, expected }),
       similar: parent => catalog("similar", parent),
     });
@@ -203,8 +213,10 @@ try {
   await heading("Related posts").waitFor();
   await click("Compare " + short(binary.id));
   await page.getByText(/^Line comparison unavailable/).waitFor();
+  assert.equal(await page.locator(".gf-similarity").count(), 0);
   assert.equal(await page.locator("pre.gf-add").count(), 0);
   await click("Compare " + short(left.id));
+  await wait("60% shared lines");
   await page.locator("pre.gf-add").first().waitFor();
   assert.ok((await page.locator("pre.gf-remove").allTextContents()).join("").includes("Before"));
   await click("Open " + short(left.id));
@@ -235,6 +247,18 @@ try {
   assert.equal(saved[2].trace.policy, id(6));
   assert.notEqual(saved[1].trace.winner, saved[2].trace.winner);
   assert.deepEqual(await reopened.replay(saved[1].ledger), saved[1]);
+  await click("Review decisions");
+  const receipts = page.getByRole("region", { name: "Decision history" });
+  await receipts.getByLabel("Recent decision").selectOption(saved[1].ledger);
+  await click("Replay decision");
+  await heading("Recorded ranked choice").waitFor();
+  for (const expected of [saved[1].ledger, left.id, saved[1].trace.winner, id(6), id(7), "live"])
+    await receipts.getByText(expected, { exact: true }).waitFor();
+  await click("Open recorded child");
+  await wait(left.id);
+  await click("Back");
+  await button("Open ranked").waitFor();
+  assert.deepEqual(await reopened.choices(base.id), saved);
   assert.equal(f.state.rankings, rankings);
   f.state.active = false;
   await assert.rejects(reopened.replay(saved[1].ledger), /Fork selection unavailable/);
@@ -261,6 +285,19 @@ try {
     await reopened.remember({ parent: base.id, target, rule, trace });
   }
   const afterFollows = f.state.rankings;
+  await click("Review decisions");
+  await receipts.getByLabel("Decision ledger ID").waitFor();
+  assert.equal(await receipts.locator("option").count(), 32);
+  await receipts.getByLabel("Decision ledger ID").fill(saved[0].ledger);
+  await click("Replay decision");
+  await heading("Recorded pin").waitFor();
+  // Visibility can be withdrawn between inspecting the receipt and opening the child.
+  f.state.hidden = left.id;
+  await click("Open recorded child");
+  await wait("Decision unavailable. Reopen the history to try again.");
+  assert.equal(await receipts.locator("code").count(), 0);
+  assert.equal(await button("Open recorded child").count(), 0);
+  f.state.hidden = null;
   await click("Refresh");
   await click("Open pinned");
   await wait(left.id);
@@ -356,6 +393,90 @@ try {
   assert.deepEqual(ancestor.object.bytes, base.bytes);
   assert.equal(f.bindings.length, 4);
   console.log("PASS reverts and convergent edits keep their own signed parents and leave the ancestor untouched");
+
+  // An update on each fork should be selectable without turning
+  // the sibling, earlier merge or a related post into a new base.
+  async function advance(parent, text) {
+    const child = revision(text);
+    await f.host("commit", { operation: "update", data: {
+      target: child.id, base: parent, parents: [parent], classification: "public", nominated: false,
+    }, output: { file: child.file, bytes: [...child.bytes] } });
+    return child.id;
+  }
+  const original = new TextDecoder().decode(base.bytes);
+  const a = await advance(left.id, original.replace("Before", "Edited left"));
+  const b = await advance(right.id, original.replace("Original", "Edited right"));
+  const choose = async (side, target) => {
+    await click("Advance " + side.toLowerCase());
+    await page.getByLabel(side + " revision").selectOption(target);
+  };
+  const review = async () => {
+    await choose("Left", a);
+    await choose("Right", b);
+    assert.equal(await button("Pin " + short(a)).count(), 0);
+    await click("Review merge");
+    await heading("Resolved preview").waitFor();
+    for (const expected of ["Base · " + short(base.id), "Left · " + short(a), "Right · " + short(b)])
+      await wait(expected);
+  };
+  await open(base.id);
+  await review();
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await click("Undo left");
+  await button("Undo left").waitFor({ state: "detached" });
+  assert.equal(await button("Publish merge").count(), 0);
+  assert.equal(await page.getByLabel("Left revision").inputValue(), left.id);
+  assert.equal(await page.getByLabel("Right revision").inputValue(), b);
+  await click("Undo right");
+  await button("Undo right").waitFor({ state: "detached" });
+  assert.equal(await page.getByLabel("Right revision").inputValue(), right.id);
+  await review();
+  const count = f.commits.length;
+  f.state.hidden = left.id;
+  await click("Publish merge");
+  await button("Reload branches").waitFor();
+  assert.equal(f.commits.length, count);
+  assert.equal(await page.locator("pre, select").count(), 0);
+  assert.equal(await button("Publish merge").count(), 0);
+  f.state.hidden = null;
+  await click("Reload branches");
+  await review();
+  await click("Publish merge");
+  await wait("text · public · Personal edit");
+  const joined = f.commits.at(-1).signed.event.data;
+  assert.equal(joined.base, base.id);
+  assert.deepEqual(joined.parents, [a, b]);
+  assert.equal(new TextDecoder().decode((await f.forks.view(joined.target, alice)).object.bytes),
+    original.replace("Before", "Edited left").replace("Original", "Edited right"));
+
+  const chain = [a];
+  for (let depth = 3; depth <= 8; depth++)
+    chain.push(await advance(chain.at(-1), "Depth " + depth + "\n"));
+  await open(base.id);
+  for (const tip of chain) await choose("Left", tip);
+  await wait("Depth limit reached");
+  assert.equal(await button("Advance left").count(), 0);
+  assert.equal(await button("Undo left").count(), 1);
+  await click("Undo left");
+  await button("Advance left").waitFor();
+  assert.equal(await page.getByLabel("Left revision").inputValue(), chain.at(-2));
+
+  // A delayed selection must not repaint the newer revision or clear
+  // its controls after a navigation.
+  await open(base.id);
+  await page.evaluate(id => { window.hold = id; }, left.id);
+  await click("Advance left");
+  await page.waitForFunction(() => typeof window.resume === "function");
+  assert.ok(await open(similar.id));
+  await page.evaluate(() => {
+    delete window.hold;
+    window.resume();
+    return new Promise(requestAnimationFrame);
+  });
+  await wait(similar.id);
+  assert.equal(await button("Undo left").count(), 0);
+  assert.equal(await button("Reload branches").count(), 0);
+  console.log("PASS scoped descendant merge, independent undo, depth bound, stale navigation and access withdrawal");
 
   await open(binary.id);
   assert.equal(await button("Create update").count(), 0);
@@ -458,6 +579,12 @@ try {
   }
   await page.evaluate(() => session.abort());
   assert.equal(await page.getByRole("region", { name: "Revision explorer" }).count(), 0);
+  if (!f.documents) {
+    const privateStore = catalogDb();
+    try {
+      await exerciseOwner(browser, files, privateStore, await fixture(privateStore), { alice, bob, query });
+    } finally { privateStore.close(); }
+  }
   assert.deepEqual(errors, []);
   console.log("PASS signed siblings, provenance, binding history, similarity vs links, binary diff refusal, pin vs changing rank, signed journal replay, two conflicts, private fork and nominated update");
 } finally {

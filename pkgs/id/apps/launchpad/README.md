@@ -46,7 +46,7 @@ Alongside catalog navigation, `core/App.roc` (39 inline `expect` tests) supports
 | `undo` / `redo`                                                 | Step backward or forward through workspace state                                                                                                         |
 | `export csv\|md\|json\|graph`                                   | Export workspace history in CSV, Markdown, JSON, or graph format                                                                                         |
 
-`wants` (`core/App.roc:128`, `wants = |_m| "{}"`) returns `"{}"`, and `records()` emits JSON `{ "app_id", "selected", "launch" }`.
+`wants` (`core/App.roc:171-172`, `wants = |_m| "{}"`) returns `"{}"`, and `records()` emits JSON `{ "app_id", "selected", "launch" }`.
 
 ### Challenge: Launch Sequence
 
@@ -151,7 +151,7 @@ JS
 
 - **World (`program/main.roc`)**: binds
   [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
-  (`App.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  (`App.program`, `core/App.roc:9-19`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
   specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
 - **Web (`web/main.roc`)**: binds
   [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
@@ -159,8 +159,11 @@ JS
   [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
 - **Stdio (`stdio/main.roc`)**: binds
   [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
-  (`App.stdio_program`) targeting the native `x64musl` 3-callback stdio platform
+  (`App.stdio_program`, `core/App.roc:21-30`) targeting the native `x64musl` 3-callback stdio platform
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
-- **Capabilities (`wants`)**: `core/App.roc:127-128` unconditionally returns `wants = |_m| "{}"` (zero host subscriptions or outbound requests under [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)), matching `purity = "pure"` and `permissions = []` in `app.toml` (36 inline `expect` checks).
+- **HTML (`html/main.roc`)**: binds
+  [`../../examples/roc-html/platform.roc`](../../examples/roc-html/platform.roc)
+  (`App.program`, `core/App.roc:9-19`) for the `roc-html` semantic document adapter.
+- **Capabilities (`wants`)**: `core/App.roc:171-172` unconditionally returns `wants = |_m| "{}"` (zero host subscriptions or outbound requests under [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol), and [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md)), matching `purity = "pure"` and `permissions = []` in `app.toml:22-23` (39 inline `expect` checks).

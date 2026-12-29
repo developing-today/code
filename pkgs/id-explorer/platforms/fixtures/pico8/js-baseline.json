@@ -60,14 +60,7 @@
         "halted": false,
         "paused": false
       },
-      "registersKeys": [
-        "buttons",
-        "camX",
-        "camY",
-        "drawColor",
-        "fuelUsed",
-        "targetHz"
-      ],
+      "registersKeys": ["buttons", "camX", "camY", "drawColor", "fuelUsed", "targetHz"],
       "registers": {
         "drawColor": 10,
         "camX": 0,
@@ -78,9 +71,7 @@
       },
       "memorySize": 32768,
       "vramSize": 16384,
-      "memoryRegions": [
-        "ram"
-      ]
+      "memoryRegions": ["ram"]
     },
     "audioEvents": [
       {
@@ -129,16 +120,7 @@
         "muted": true
       }
     ],
-    "storageHead": [
-      5,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0
-    ],
+    "storageHead": [5, 0, 0, 0, 0, 0, 0, 0],
     "traceEntries": [
       "pico8:beacon:init",
       "pico8:beacon:ping",

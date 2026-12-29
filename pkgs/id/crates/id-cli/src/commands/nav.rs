@@ -14,10 +14,10 @@ use anyhow::{Context, bail};
 
 use id_caps::mcp_gateway::McpNavSource;
 use id_core::graph::navigation::{Bounds, NavGraph};
-use id_core::graph::navigation_wire::{self, WireGraph, WireResponse};
+use id_core::graph::navigation_wire::{self, NavSnapshotEnvelope, WireGraph, WireResponse};
 use id_events::local_events::LocalEvents;
 
-use crate::cli::NavArgs;
+use crate::cli::{NavArgs, NavExportArgs};
 use crate::commands::doc::open_events;
 
 /// Reads a graph snapshot file.
@@ -68,6 +68,51 @@ pub fn graph_answer(graph: &NavGraph, args: &NavArgs) -> WireResponse {
 /// What a host adds to the note graph before a navigation request runs:
 /// the `id` binary's board adapter adds a board's composed view.
 pub type NavExtend = Box<dyn Fn(NavGraph) -> anyhow::Result<NavGraph>>;
+
+/// The snapshot envelope (#32882) over the note graph of `events`:
+/// the projection [`LocalEvents::note_navigation`] makes, in the wire
+/// form another surface rebuilds with [`WireGraph::build`], stamped
+/// with the current time. The projection is the visibility filter, so
+/// the envelope's hidden set is empty, exactly as [`store_answer`]
+/// admits every node the projection holds.
+///
+/// # Errors
+///
+/// When the store's note graph cannot be projected.
+pub fn snapshot_of(events: &LocalEvents) -> anyhow::Result<NavSnapshotEnvelope> {
+    let exported_at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs())
+        .unwrap_or(0);
+    Ok(NavSnapshotEnvelope::new(
+        WireGraph::from_graph(&events.note_navigation()?),
+        exported_at,
+    ))
+}
+
+/// Runs `id nav-export`: writes this node's nav snapshot envelope as
+/// JSON to `--out`, or to stdout without one.
+///
+/// # Errors
+///
+/// When the store cannot be read, its note graph cannot be projected,
+/// or the output cannot be written.
+pub async fn cmd_nav_export(
+    event_store: Option<PathBuf>,
+    args: &NavExportArgs,
+) -> anyhow::Result<()> {
+    let events = open_events(event_store).await?;
+    let envelope = snapshot_of(&events)?;
+    let text = serde_json::to_string(&envelope).context("serializing the snapshot envelope")?;
+    match &args.out {
+        Some(path) => {
+            std::fs::write(path, format!("{text}\n"))
+                .with_context(|| format!("writing the snapshot to {}", path.display()))?;
+        }
+        None => println!("{text}"),
+    }
+    Ok(())
+}
 
 /// The agent surface's graph (#7612): this node's note graph, projected
 /// fresh for every tool call, so an agent walks exactly what `id nav`
@@ -317,6 +362,47 @@ mod tests {
         ))
         .unwrap();
         assert_eq!(via_cli, via_api);
+    }
+
+    /// Oracle: the #5831 record, Decision 3, over the #32882 snapshot
+    /// path — the exported envelope, rebuilt, answers exactly as the
+    /// live store projection does, so the hosted executor walking the
+    /// synced snapshot walks the same graph as this node.
+    #[test]
+    fn the_exported_snapshot_answers_as_the_store_does() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut events =
+            LocalEvents::open(dir.path(), p2panda_core::SigningKey::from_bytes(&[7; 32])).unwrap();
+        let source = events.create_note("text/markdown", b"source").unwrap();
+        let target = events.create_note("text/markdown", b"target").unwrap();
+        events
+            .link_note(source, source, target, "[[target]]", None)
+            .unwrap();
+        let (source, target) = (source.to_hex(), target.to_hex());
+
+        let envelope = snapshot_of(&events).unwrap();
+        assert_eq!(
+            envelope.snapshot_version,
+            id_core::graph::navigation_wire::NAV_SNAPSHOT_VERSION
+        );
+        // The envelope survives its own JSON form, as the sync carries it.
+        let carried: NavSnapshotEnvelope =
+            serde_json::from_str(&serde_json::to_string(&envelope).unwrap()).unwrap();
+        assert_eq!(carried, envelope);
+        assert!(carried.graph.hidden.is_empty());
+
+        let suite: [Vec<&str>; 4] = [
+            vec!["backlinks", &target],
+            vec!["neighbors", &source],
+            vec!["history", &source],
+            vec!["neighbors", "nowhere"],
+        ];
+        for argv in suite {
+            let args = parse_store(&argv);
+            let via_store = store_answer(&events, &args).unwrap();
+            let via_snapshot = nav_answer(&carried.graph, &args).unwrap();
+            assert_eq!(via_store, via_snapshot, "{argv:?}");
+        }
     }
 
     /// Oracle: the #5831 record, Decision 3. Over one event store, the

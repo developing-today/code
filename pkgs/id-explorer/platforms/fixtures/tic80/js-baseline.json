@@ -60,14 +60,7 @@
         "halted": false,
         "paused": false
       },
-      "registersKeys": [
-        "buttons",
-        "clipH",
-        "clipW",
-        "clipX",
-        "clipY",
-        "fuelUsed"
-      ],
+      "registersKeys": ["buttons", "clipH", "clipW", "clipX", "clipY", "fuelUsed"],
       "registers": {
         "buttons": 24,
         "clipX": 0,
@@ -78,9 +71,7 @@
       },
       "memorySize": 98304,
       "vramSize": 32640,
-      "memoryRegions": [
-        "ram"
-      ]
+      "memoryRegions": ["ram"]
     },
     "audioEvents": [
       {
@@ -139,16 +130,7 @@
         "muted": true
       }
     ],
-    "storageHead": [
-      5,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0
-    ],
+    "storageHead": [5, 0, 0, 0, 0, 0, 0, 0],
     "traceEntries": [
       "tic80:beacon:init",
       "tic80:beacon:ping",

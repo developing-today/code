@@ -181,21 +181,18 @@ mod tests {
 
     #[cfg(unix)]
     fn stub_binary(version_output: &str, exit_code: i32) -> (tempfile::TempDir, PathBuf) {
-        use std::os::unix::fs::PermissionsExt;
+        use std::os::unix::fs::symlink;
 
         let dir = tempfile::tempdir().expect("temporary directory");
         fs::write(dir.path().join("version-output"), version_output).expect("write output");
+        fs::write(dir.path().join("exit-status"), format!("{exit_code}\n")).expect("write status");
+        let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/tigerbeetle-version-stub.sh");
         let binary = dir.path().join("tigerbeetle");
-        fs::write(
-            &binary,
-            format!(
-                "#!/bin/sh\n[ \"$1\" = version ] || exit 2\ncat \"$(dirname \"$0\")/version-output\"\nexit {exit_code}\n"
-            ),
-        )
-        .expect("write stub executable");
-        let mut permissions = fs::metadata(&binary).expect("stub metadata").permissions();
-        permissions.set_mode(0o755);
-        fs::set_permissions(&binary, permissions).expect("make stub executable");
+        // A static script avoids executing a file just opened with write
+        // access in this parallel test process. The per-test inputs stay
+        // isolated, and the verifier still executes a real version command.
+        symlink(fixture, &binary).expect("link read-only fixture executable");
         (dir, binary)
     }
 

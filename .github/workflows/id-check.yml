@@ -289,7 +289,9 @@ jobs:
     name: "basic: source snapshot, bun2nix & cargo manifest"
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    # 20m was cancelled in run 52402217540 after real steps finished in 2m53s
+    # because Post Run magic-nix-cache-action spent 17m05s uploading Nix paths.
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Source-snapshot integrity guard (#1569): manifest the pkgs/id tree at

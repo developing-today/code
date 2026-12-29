@@ -41,7 +41,7 @@ The web adapter plays no sound. A beat-clock audio cue in `id-live` that follows
   using `wasm_bundle = "web/rhythm-lanes-web.wasm"`.
 - **Platforms:** `supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`,
   with `default_surface = "text"` and `line_mode = false`.
-- **Capabilities:** `purity = "impure"`, `permissions = ["time.tick"]` (`wants` at `game/Game.roc:535` subscribes to `time.tick:<tempo_ms>` while active and returns `"{}"` once finished).
+- **Capabilities:** `purity = "impure"`, `permissions = ["time.tick"]` (`app.toml:22-23`; `wants` at `game/Game.roc:534-535` subscribes to `time.tick:<tempo_ms>` while active and returns `"{}"` once finished).
 - **Build scripts:** `program/build.sh` (`roc-world`), `web/build.sh` (`roc-web-wasm`),
   and `stdio/build.sh` (`roc-stdio`).
 
@@ -50,10 +50,14 @@ From the repository root, through Fleet:
 ```sh
 # Run the 113 inline `expect` tests in game/Game.roc
 nix develop ./pkgs/id --command roc test pkgs/id/apps/rhythm-lanes/game/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/rhythm-lanes/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/rhythm-lanes/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/rhythm-lanes/stdio/main.roc
 nix develop ./pkgs/id --command bash pkgs/id/apps/rhythm-lanes/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/rhythm-lanes/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/rhythm-lanes/stdio/build.sh
 nix develop ./pkgs/id --command node pkgs/id/apps/rhythm-lanes/test-web.mjs
+python3 -I pkgs/id/scripts/roc_app_census.py --check --app rhythm-lanes
 ```
 
 ## Host ABI & Platform Contracts
@@ -75,6 +79,14 @@ nix develop ./pkgs/id --command node pkgs/id/apps/rhythm-lanes/test-web.mjs
 - **Wants & capability parity**: `game/Game.roc:534-535` returns `"{}"` when
   `over(model)` and `"{\"v\":1,\"subscribe\":[\"time.tick:${tempo_ms(model).to_str()}\"],\"requests\":[]}"`
   while playing (dynamic `time.tick` subscription per
-  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)),
-  matching `app.toml` (`purity = "impure"`, `permissions = ["time.tick"]`;
-  `Game.program` at `game/Game.roc:54`, 113 inline `expect` checks).
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md),
+  [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol),
+  and [`../../examples/roc-web-wasm/ABI.md#capability-protocol`](../../examples/roc-web-wasm/ABI.md#capability-protocol)),
+  matching `app.toml:22-23` (`purity = "impure"`, `permissions = ["time.tick"]`;
+  `Game.program` at `game/Game.roc:54-64`, 113 inline `expect` checks).
+
+## Fleet Schedule & CI Governance
+
+- **Fleet schedule registry**: [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and recurring fleet cadences.
+- **ID CI check workflow**: [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) — repository CI workflow covering `pkgs/id` checks.
+- **Patch-series exchange contract**: [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md) — flat `r3` handoff rules for producer patch series.

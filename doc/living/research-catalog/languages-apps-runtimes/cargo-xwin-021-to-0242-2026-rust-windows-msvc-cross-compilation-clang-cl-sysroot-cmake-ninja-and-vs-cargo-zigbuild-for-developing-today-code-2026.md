@@ -16,6 +16,7 @@ With Rust `1.100` dropping 32-bit Windows (`i686`) hosts and Windows CI runners 
 ### Toolchain, Sysroot & Backend Model
 
 `cargo-xwin` orchestrates three pieces to replace Visual Studio's `cl.exe` and `link.exe` on non-Windows hosts:
+
 1. **Compiler Frontend (`clang-cl` or `clang`):** Defaults to `clang-cl` (MSVC flag-compatible) paired with LLVM's `lld-link` and `llvm-lib` (requiring `clang` and, for assembly crates, `rustup component add llvm-tools` or full LLVM). Setting the backend to `clang` enables the pre-existing `windows-msvc-sysroot` path.
 2. **CRT & Windows SDK Provisioning (`xwin` vs. `XWIN_MSVC_SYSROOT`):**
    - **Managed `xwin` cache:** Downloads Microsoft Visual Studio CRT and Windows SDK packages (controlled via `XWIN_VERSION` [default `17`], `XWIN_ARCH` [default `x86_64,aarch64`; supports `x86,x86_64,aarch,aarch64`], `XWIN_VARIANT` [default `desktop`; supports `onecore`, `spectre`], `XWIN_SDK_VERSION`, `XWIN_CRT_VERSION`, `XWIN_INCLUDE_DEBUG_LIBS`, and `XWIN_MANIFEST`).
@@ -37,13 +38,13 @@ With Rust `1.100` dropping 32-bit Windows (`i686`) hosts and Windows CI runners 
 
 ## Comparison: `cargo-xwin` vs. `cargo-zigbuild` vs. Native Windows CI
 
-| Dimension | `cargo-xwin` (`v0.24.2`) | `cargo-zigbuild` (`0.20`–`0.25`) | Native Windows GitHub Runner |
-| --- | --- | --- | --- |
-| Target ABI | **Windows MSVC** (`*-pc-windows-msvc`) | Windows GNU/MinGW (`*-pc-windows-gnu`), Linux glibc-pinned, macOS | Windows MSVC (`*-pc-windows-msvc`) |
-| MSVC C++ / WinSDK / DLL Interop | **Full** (links real Microsoft CRT/WinSDK `.lib`s via `lld-link`) | Limited (MinGW headers/libs; C++ ABI mismatch with MSVC DLLs) | Full (native `cl.exe` / `link.exe`) |
-| Offline / Hermetic Nix Fit | Strong with `XWIN_MSVC_SYSROOT` (`clang` backend) + private cache | Excellent (pure MIT Zig toolchain; public cache safe) | Poor (hosted Windows VM) |
-| SDK Redistribution License | Restricted (Microsoft SDK license; keep sysroot cache private) | Permissive (MIT/BSD) | Covered by hosted runner |
-| Runtime Test Fidelity | Wine or WSL (`env` runner); native Windows still needed for GPU/ARM64 | Wine only | 100% native Windows |
+| Dimension                       | `cargo-xwin` (`v0.24.2`)                                              | `cargo-zigbuild` (`0.20`–`0.25`)                                  | Native Windows GitHub Runner        |
+| ------------------------------- | --------------------------------------------------------------------- | ----------------------------------------------------------------- | ----------------------------------- |
+| Target ABI                      | **Windows MSVC** (`*-pc-windows-msvc`)                                | Windows GNU/MinGW (`*-pc-windows-gnu`), Linux glibc-pinned, macOS | Windows MSVC (`*-pc-windows-msvc`)  |
+| MSVC C++ / WinSDK / DLL Interop | **Full** (links real Microsoft CRT/WinSDK `.lib`s via `lld-link`)     | Limited (MinGW headers/libs; C++ ABI mismatch with MSVC DLLs)     | Full (native `cl.exe` / `link.exe`) |
+| Offline / Hermetic Nix Fit      | Strong with `XWIN_MSVC_SYSROOT` (`clang` backend) + private cache     | Excellent (pure MIT Zig toolchain; public cache safe)             | Poor (hosted Windows VM)            |
+| SDK Redistribution License      | Restricted (Microsoft SDK license; keep sysroot cache private)        | Permissive (MIT/BSD)                                              | Covered by hosted runner            |
+| Runtime Test Fidelity           | Wine or WSL (`env` runner); native Windows still needed for GPU/ARM64 | Wine only                                                         | 100% native Windows                 |
 
 ## Concrete Relevance to `developing-today/code`
 
