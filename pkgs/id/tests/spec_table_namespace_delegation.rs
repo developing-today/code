@@ -47,7 +47,7 @@ fn delegation_cbor_sign_open_and_wrong_domain_table() {
     let del = NamespaceDelegation::new(
         ns,
         vec!["docs".to_owned(), "guides".to_owned()],
-        BindingComparison::CaseInsensitive,
+        BindingComparison::NfkcCaseFold,
         delegate.verifying_key().to_bytes(),
         1_000,
         None,
