@@ -108,13 +108,15 @@ proptest! {
         match (relay_required, relay) {
             (false, relay_opt) => {
                 let route = res.unwrap();
-                prop_assert_eq!(route, JoinRoute::DirectAllowed { relay: relay_opt });
+                // By reference: `route` is used below (opens_direct) and
+                // prop_assert_eq! would move it (E0382).
+                prop_assert_eq!(&route, &JoinRoute::DirectAllowed { relay: relay_opt });
                 prop_assert!(route.opens_direct());
                 prop_assert_eq!(route.disclosure(), DIRECT_DISCLOSURE);
             }
             (true, Some(relay_url)) => {
                 let route = res.unwrap();
-                prop_assert_eq!(route, JoinRoute::RelayOnly { relay: relay_url });
+                prop_assert_eq!(&route, &JoinRoute::RelayOnly { relay: relay_url });
                 prop_assert!(!route.opens_direct());
                 prop_assert_eq!(route.disclosure(), RELAY_REQUIRED_DISCLOSURE);
             }

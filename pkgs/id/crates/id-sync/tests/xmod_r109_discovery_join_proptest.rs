@@ -75,14 +75,16 @@ proptest! {
                 return Err(TestCaseError::fail("route_for failed when relay_required is false"));
             };
             prop_assert!(route.opens_direct());
-            prop_assert_eq!(route, JoinRoute::DirectAllowed { relay });
+            // By reference: `route` is used below (disclosure) and
+            // prop_assert_eq! would move it (E0382).
+            prop_assert_eq!(&route, &JoinRoute::DirectAllowed { relay });
             prop_assert_eq!(route.disclosure(), DIRECT_DISCLOSURE);
         } else if let Some(relay_url) = relay {
             let Ok(route) = result else {
                 return Err(TestCaseError::fail("route_for failed when relay_required has relay"));
             };
             prop_assert!(!route.opens_direct());
-            prop_assert_eq!(route, JoinRoute::RelayOnly { relay: relay_url });
+            prop_assert_eq!(&route, &JoinRoute::RelayOnly { relay: relay_url });
             prop_assert_eq!(route.disclosure(), RELAY_REQUIRED_DISCLOSURE);
         } else {
             prop_assert!(result.is_err());
