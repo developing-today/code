@@ -105,7 +105,7 @@
       "workflow": "mcpx-auto-release.yml",
       "address": "https://mcpx.security.cab",
       "next": "Main pushes under pkgs/mcpx/worker/ run typecheck/tests, upload the merge SHA with the existing per-version secrets, verify candidate bindings and OAUTH_KV at 0%, promote only after /version matches, and record the deployed commit. Manual deploy/rollback is through mcpx-auto-release.yml with explicit confirmation.",
-      "lastDeployedCommit": "154e889ea0a59406a14d7eda18608e57565d9bb6"
+      "lastDeployedCommit": "8de09e7aae52ec5ec48623d223a7eec02435567c"
     },
     {
       "name": "github-ci",
@@ -157,7 +157,7 @@
       "workflow": "desktop-commander-auto-release.yml",
       "address": "https://commander.security.cab",
       "next": "Main pushes under pkgs/desktop-commander/worker/ run typecheck/tests, upload the merge SHA with the existing per-version secrets, verify candidate bindings and OAUTH_KV at 0%, promote only after /version matches, and record the deployed commit. Manual deploy/rollback uses desktop-commander-auto-release.yml with explicit confirmation.",
-      "lastDeployedCommit": "a3943561e5020f375c530bdddd621d242c6ee79d"
+      "lastDeployedCommit": "520f712191591ab093c7827b281d3272195e12db"
     },
     {
       "name": "fleet-hosted",
@@ -170,7 +170,7 @@
       "workflow": "fleet-hosted-deploy.yml",
       "address": "https://fleet-hosted.developing-today.workers.dev",
       "next": "Main pushes under pkgs/fleet/hosted-worker/ run typecheck/tests and the shared 0%-candidate exact-/version-SHA gate; successful releases record the deployed commit. Manual version-id rollback remains available. The queue door uses fleet-queue D1; other doors' production wiring (RP issuer, tenancy DB, GitHub App material) remains owned elsewhere and those doors fail closed until it lands.",
-      "lastDeployedCommit": "1d1d2d0e53db7c0f2059944eb83658c6f5e38611"
+      "lastDeployedCommit": "f5191e9bdc4e1a58f03d0746033fe43c4b4f46bc"
     },
     {
       "name": "fleet-conductor-hosted",
@@ -261,7 +261,7 @@
       "workflow": "atlas-search-worker-deploy.yml",
       "address": "https://atlas-search.developing-today.workers.dev",
       "next": "Atlas programme-owned automatic releases use an Atlas-specific 0% version stage, exact /version commit gate, and promotion; the shared generic Worker workflow is not used.",
-      "lastDeployedCommit": "4dde9dd217795018e2ce8992e50f605fb32d89ef"
+      "lastDeployedCommit": "520f712191591ab093c7827b281d3272195e12db"
     },
     {
       "name": "d1-gateway",

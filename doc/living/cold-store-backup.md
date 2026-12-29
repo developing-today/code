@@ -43,7 +43,7 @@ shared development checkout happens to sit on (#6581).
    Drive `db-backups/d1/`.
 2. `pkgs/cold-store-reaper/scripts/export-d1-gateway.sh` — exports the active
    `fleet-platform` D1 Gateway snapshot (a paginated `cf d1 query` dump via
-   `scripts/d1-cf-dump.py`; cf has no `d1 export` — #35124 cluster G),
+   `pkgs/cold-store-reaper/scripts/d1-cf-dump.py`; cf has no `d1 export` — #35124 cluster G),
    rebuilds and verifies it with `sqlite3` (`PRAGMA integrity_check = ok`,
    at least one user table), compresses with deterministic `gzip -6 -n`, and
    files it via `cold-store put-backup d1`.

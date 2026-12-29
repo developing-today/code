@@ -79,7 +79,7 @@ From `id-cli`, in one block: `aliases`, `app_manifest`, `chat_presence`, `cli`, 
 
 From `id-web`: the whole crate as `id::web`, under the `web` feature only.
 
-ARCHITECTURE.md lists the root's `id-core` re-exports as 12 modules and concludes that modules not re-exported by `id` are internal to the workspace. The code disagrees: the facade also re-exports `id-core`'s `admission_gate`, `migration_control`, `petname`, `world_presentation`, and `qr`, and 94 sub-crate modules across nine sub-crates in `src/lib.rs` (plus `id-groups` via `src/groups/mod.rs`) (disagreement LIB-6). The re-export list in `src/lib.rs` is the public/internal line.
+An earlier documentation disagreement (LIB-6) is resolved: `ARCHITECTURE.md` once listed the root's `id-core` re-exports as 12 modules and concluded that modules not re-exported by `id` were internal to the workspace, whereas the facade also re-exports `id-core`'s `admission_gate`, `migration_control`, `petname`, `world_presentation`, and feature-gated `qr`, and 94 sub-crate modules across nine sub-crates in `src/lib.rs` (plus `id-groups` via `src/groups/mod.rs`). `ARCHITECTURE.md` now lists those modules and points to `src/lib.rs` as the authoritative public/internal line.
 
 ## Item-level re-exports
 

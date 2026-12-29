@@ -8,9 +8,7 @@ use id_caps::conformance_kit::{
     ConformanceCaseResult, ConformanceReport, ConformanceSuite, run_core_conformance_kit,
 };
 use id_caps::declaration::ProviderIdentity;
-use id_caps::platform_declaration::{
-    gemini_platform_declaration, roc_world_platform_declaration,
-};
+use id_caps::platform_declaration::{gemini_platform_declaration, roc_world_platform_declaration};
 use id_caps::world_caps::PROVIDER_REGISTRY;
 
 #[test]
@@ -56,11 +54,8 @@ fn core_conformance_kit_passes_for_roc_world_and_gemini_across_all_four_suites()
 
 #[test]
 fn conformance_kit_flags_invalid_declaration_and_rejects_inconsistent_reports() {
-    let mut bad_decl = roc_world_platform_declaration(
-        ProviderIdentity([9_u8; 32]),
-        1,
-        1_700_000_000,
-    );
+    let mut bad_decl =
+        roc_world_platform_declaration(ProviderIdentity([9_u8; 32]), 1, 1_700_000_000);
     bad_decl
         .offered_capabilities
         .push(String::from("nonexistent.cap.0402z"));
@@ -94,5 +89,7 @@ fn conformance_kit_flags_invalid_declaration_and_rejects_inconsistent_reports() 
     assert!(single.all_passed());
     assert!(single.passes_exact_cases(&[(ConformanceSuite::DeclarationMatrix, "decl.valid_v1")]));
     assert!(!single.passes_exact_cases(&[(ConformanceSuite::DeclarationMatrix, "")]));
-    assert!(!single.passes_exact_cases(&[(ConformanceSuite::C1CapabilityHonesty, "decl.valid_v1")]));
+    assert!(
+        !single.passes_exact_cases(&[(ConformanceSuite::C1CapabilityHonesty, "decl.valid_v1")])
+    );
 }
