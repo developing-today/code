@@ -59,7 +59,7 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/tidal-abbey/stdio/build.sh
 - **World (`program/main.roc`)**: binds
   [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
   (`Game.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
-  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md) ([`#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)).
 - **Web (`web/main.roc`)**: binds
   [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
   (`Game.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
@@ -70,8 +70,10 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/tidal-abbey/stdio/build.sh
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+
 ## Fleet Schedule & CI References
 
 - [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — authoritative inventory of scheduled CI workflows and cron cadences (`94/94` workflows verified across `187` workflow files).
 - [ID CI Check Workflow](../../../../.github/workflows/id-check.yml) — repository CI workflow covering `pkgs/id` checks.
+- [ID Roc Game CI Workflow](../../../../.github/workflows/id-roc-game.yml) — repository CI workflow covering `pkgs/id/apps/*` Roc game checks.
 - [Patch Series Exchange Contract](../../../../doc/living/patch-series-exchange.md) — flat `r3` Drive patch-series publication and verification protocol.
