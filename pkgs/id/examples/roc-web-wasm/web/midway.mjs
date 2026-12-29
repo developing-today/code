@@ -222,7 +222,7 @@ export const midway = new Map([
      ["j","B Left"],["l","B Right"],["k","B Brake"],["m","B Hook"],["i","B Coil"]], ["time.tick"])],
   ["glimmer-otter", clubGame("console","Solo","Glimmer Otter",
     "Bring three pearls to H in each of three rivers. Brace against currents. Press Z to dive under logs and Z again to surface. Rest on land to refill air.",
-    [["w","North"],["a","West"],["s","South"],["d","East"],["x","Brace"],["z","Dive"],["wait","Wait"],["h","Hint −25"],["u","Undo"],["n","Next"]])],
+    [["w","North"],["a","West"],["s","South"],["d","East"],["x","Brace"],["z","Dive"],["wait","Wait"],["h","Hint up to 25 pts"],["u","Undo"],["n","Next"]])],
   ["night-ferryman", game("Night Ferryman",
     "Board one passenger per beat at P. Row against the current, then press X to land everyone at H. Rescue five before the river floods.",
     [...arrows,["x","Ferry"],["z","Anchor"]], ["time.tick"])],
