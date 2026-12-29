@@ -7,8 +7,11 @@ if (($# == 0)); then
 fi
 for browser in "$@"; do
   case "$browser" in
-    chromium|webkit) ;;
-    *) printf 'Unknown browser: %s\n' "$browser" >&2; exit 2 ;;
+  chromium | webkit) ;;
+  *)
+    printf 'Unknown browser: %s\n' "$browser" >&2
+    exit 2
+    ;;
   esac
 done
 
@@ -16,13 +19,16 @@ id_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 out="$(mktemp -d)"
 trap 'rm -rf -- "$out"' EXIT
 for runtime in /__e/node24/bin /__e/node22/bin /__e/node20/bin; do
-  if [[ -x "$runtime/node" ]]; then export PATH="$runtime:$PATH"; break; fi
+  if [[ -x "$runtime/node" ]]; then
+    export PATH="$runtime:$PATH"
+    break
+  fi
 done
 node --version
 bun build "$id_root/web/src/world-form.ts" --target browser --outfile "$out/presenter.mjs"
 
 cd "$id_root"
-if ! cargo test --locked -p id-worlds --lib --no-run --message-format=json > "$out/cargo.json"; then
+if ! cargo test --locked -p id-worlds --lib --no-run --message-format=json >"$out/cargo.json"; then
   jq -r 'select(.reason == "compiler-message" and .message.level == "error") | .message.rendered // .message.message' \
     "$out/cargo.json" >&2
   exit 1

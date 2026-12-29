@@ -5,7 +5,10 @@ use id_core::presentation_asset::PresentationRef;
 #[test]
 fn presentation_ref_json_omits_empty_collections_and_roundtrips_full_payload() {
     let bare: PresentationRef = serde_json::from_str(r#"{"asset":"hero@1"}"#).unwrap();
-    assert!(bare.filters.is_empty());
+    assert_eq!(
+        bare.filters,
+        [] as [id_core::presentation_asset::FilterRef; 0]
+    );
     assert!(bare.parts.is_empty());
     assert_eq!(
         serde_json::to_string(&bare).unwrap(),

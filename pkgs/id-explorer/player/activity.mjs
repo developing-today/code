@@ -34,8 +34,13 @@ export function deviceSlot(id, storage=()=>localStorage, body=bodies) {
     if (head===undefined) throw offline();
     if (storage().getItem(key)!==head) throw conflict();
   }
+  // An unscoped slot is also a prefix of other players’ scoped slots.
+  // Only accept the single UUID issued by this slot's large-body writer.
+  const prefixForBody=large+id+"/";
+  const owned=value=>value?.startsWith(prefixForBody) &&
+    /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(value.slice(prefixForBody.length));
   function prune(value) {
-    if (external(value)) body(value,null).catch(()=>{});
+    if (owned(value)) body(value,null).catch(()=>{});
   }
   function commit(value) {
     check();
@@ -51,7 +56,7 @@ export function deviceSlot(id, storage=()=>localStorage, body=bodies) {
     async read() {
       head=storage().getItem(key);
       if (!external(head)) return head;
-      if (!head.startsWith(large+id+"/")) throw invalid();
+      if (!owned(head)) throw invalid();
       const value=await body(head);
       check();
       if (typeof value!=="string") throw invalid();
@@ -106,6 +111,7 @@ export function decodeActivity(text,meta,seatLimit) {
       !Array.isArray(d.alarms) || d.alarms.length>256 || !d.alarms.every(alarm) ||
       (d.alarms.length && !meta.permissions?.includes("schedule.at")) ||
       (d.seed!=null && !/^\d{1,16}$/.test(d.seed)) ||
+      (d.toolCommand!=null && (typeof d.toolCommand!=="string" || d.toolCommand.length>16384)) ||
       typeof d.state!=="string" || !d.state || d.state==="{}" || d.state==="null") throw invalid();
   return d;
 }
@@ -118,7 +124,7 @@ export function downloadActivity(id, data) {
   setTimeout(()=>URL.revokeObjectURL(link.href),30000);
 }
 
-export async function connectActivity({id,key,capture,install,committed,active,forgetDrafts}) {
+export async function connectActivity({id,key,capture,install,committed,active,forgetDrafts,openSeparate,isolated=false}) {
   const slot=deviceSlot(key);
   const el=document.getElementById("activity");
   const retry=document.getElementById("activity-retry");
@@ -137,7 +143,7 @@ export async function connectActivity({id,key,capture,install,committed,active,f
         await slot.write(data);
         if (!stopped) {
           committed(source);
-          status("Saved on this device");
+          status("Cached locally");
         }
       } catch (error) {
         status(error.name==="Error"?error.message:offline().message,true);
@@ -159,7 +165,7 @@ export async function connectActivity({id,key,capture,install,committed,active,f
   function flush() { if (dirty) save(); }
   function reset() {
     if (!active() || stopped || clearing) return false;
-    if (!confirm("Start over on this device? This removes the automatic save and local app drafts. Separate checkpoints, account backups and public posts stay available.")) return false;
+    if (!confirm("Start over in this browser? This clears the local cache and drafts. Cloud backups and public posts stay available.")) return false;
     try {
       if (slot.available()) slot.remove();
       if (!forgetDrafts()) throw offline();
@@ -205,7 +211,7 @@ export async function connectActivity({id,key,capture,install,committed,active,f
       try { slot.current(); } catch { status(conflict().message,true); }
     }
   });
-  status("Autosave on this device");
+  status(isolated ? "Separate session · this browser only" : "Caching locally · syncs when signed in");
   try {
     const data=await slot.read();
     if (data!==null) {
@@ -213,7 +219,7 @@ export async function connectActivity({id,key,capture,install,committed,active,f
       await install(data,()=>slot.current(),true);
       damaged=null;
       el.dataset.recovered="";
-      status("Restored on this device");
+      status("Restored from local cache");
     }
   } catch {
     slot.protect();
@@ -223,6 +229,11 @@ export async function connectActivity({id,key,capture,install,committed,active,f
       const get=document.getElementById("activity-original");
       get.hidden=false;
       get.onclick=()=>downloadActivity(id,damaged);
+      const separate=document.getElementById("activity-separate");
+      if (separate && openSeparate) {
+        separate.hidden=false;
+        separate.onclick=()=>{if (active()) openSeparate();};
+      }
     }
   }
   async function forget() {

@@ -5,7 +5,7 @@
 
 use ed25519_dalek::SigningKey;
 use id_sync::canonical_envelope::{
-    AudienceV1, BodyKindV1, CapabilityChainV1, CanonicalEnvelopeV1, ENV_VERSION, EnvelopeError,
+    AudienceV1, BodyKindV1, CanonicalEnvelopeV1, CapabilityChainV1, ENV_VERSION, EnvelopeError,
     EnvelopeFieldsV1, PayloadV1, ReplyRouteV1,
 };
 use id_sync::chained_message::{

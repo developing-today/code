@@ -216,11 +216,24 @@ impl MemoryPlane {
     pub fn publish(&mut self, receipt: &Receipt, now_ms: i64) -> Result<KvBlobRefV1, PlaneError> {
         let key = (receipt.partition.clone(), receipt.digest.clone());
         let object = self.objects.get_mut(&key).ok_or(PlaneError::NotStaged)?;
-        if let State::Verified { pinned_until_ms } = object.state {
-            if now_ms >= pinned_until_ms {
-                return Err(PlaneError::NotStaged);
+        let actual = object.bytes.len() as u64;
+        if actual != receipt.bytes_len {
+            return Err(PlaneError::Blob(BlobError::LengthMismatch {
+                expected: receipt.bytes_len,
+                actual,
+            }));
+        }
+        match object.state {
+            State::Verified { pinned_until_ms } => {
+                if now_ms >= pinned_until_ms {
+                    return Err(PlaneError::NotStaged);
+                }
+                object.state = State::Published;
             }
-            object.state = State::Published;
+            State::Candidate { .. } => {
+                object.state = State::Published;
+            }
+            State::Published => {}
         }
         Ok(KvBlobRefV1 {
             digest: receipt.digest.clone(),
@@ -264,8 +277,17 @@ impl MemoryPlane {
         if !roots.is_referenced(&reference.partition, &reference.digest) {
             return Err(PlaneError::NoLiveReference);
         }
-        if !self.is_live(reference) {
-            return Err(PlaneError::NotStaged);
+        let object = self
+            .objects
+            .get(&(reference.partition.clone(), reference.digest.clone()))
+            .filter(|object| matches!(object.state, State::Published | State::Candidate { .. }))
+            .ok_or(PlaneError::NotStaged)?;
+        let actual = object.bytes.len() as u64;
+        if actual != reference.bytes_len {
+            return Err(PlaneError::Blob(BlobError::LengthMismatch {
+                expected: reference.bytes_len,
+                actual,
+            }));
         }
         let mut capability = Capability {
             digest: reference.digest.clone(),
@@ -369,15 +391,19 @@ impl MemoryPlane {
     }
 
     fn mac(&self, capability: &Capability) -> [u8; 32] {
-        let binding = format!(
-            "fleet-kv-capability-v1\n{}\n{}\n{}\n{}\n{}",
+        let mut hasher = blake3::Hasher::new_keyed(&self.key);
+        hasher.update(b"fleet-kv-capability-v1\0");
+        for field in [
             capability.operation.as_str(),
-            capability.partition.jurisdiction,
-            capability.partition.tier,
-            capability.digest,
-            capability.expires_at_ms
-        );
-        *blake3::keyed_hash(&self.key, binding.as_bytes()).as_bytes()
+            capability.partition.jurisdiction.as_str(),
+            capability.partition.tier.as_str(),
+            capability.digest.as_str(),
+        ] {
+            hasher.update(&(field.len() as u64).to_le_bytes());
+            hasher.update(field.as_bytes());
+        }
+        hasher.update(&capability.expires_at_ms.to_le_bytes());
+        *hasher.finalize().as_bytes()
     }
 
     #[cfg(test)]
@@ -652,6 +678,64 @@ mod tests {
                 "capability_invalid"
             );
         }
+    }
+
+    #[test]
+    fn blob_capability_mac_prevents_newline_field_boundary_collision() {
+        let mut plane = MemoryPlane::new([7; 32]);
+        let mut refs = Refs::default();
+        let p_a = Partition::new("eu\nstandard", "x");
+        let p_b = Partition::new("eu", "standard\nx");
+        let ref_a = published(&mut plane, &p_a, b"same", 0);
+        let ref_b = published(&mut plane, &p_b, b"same", 0);
+        assert!(refs.publish_cas(&plane, &ref_a) && refs.publish_cas(&plane, &ref_b));
+        let cap_a = plane
+            .mint(&ref_a, Operation::Read, &refs, 0)
+            .expect("mint a");
+        let mut moved = cap_a.clone();
+        moved.partition = p_b;
+        assert_eq!(
+            read_all(&plane, &moved, 0)
+                .expect_err("newline boundary collision must fail MAC")
+                .code(),
+            "capability_invalid"
+        );
+    }
+
+    #[test]
+    fn blob_publish_and_mint_refuse_length_mismatch_and_publish_clears_gc_candidacy() {
+        let mut plane = MemoryPlane::new([7; 32]);
+        let receipt = staged(&mut plane, &eu(), b"payload", 0);
+        let mut bad_receipt = receipt.clone();
+        bad_receipt.bytes_len += 1;
+        assert_eq!(
+            plane
+                .publish(&bad_receipt, 0)
+                .expect_err("mismatched receipt length")
+                .code(),
+            "blob_length_mismatch"
+        );
+        let reference = plane.publish(&receipt, 0).expect("publish");
+        let mut refs = Refs::default();
+        // Enter GC candidacy at t=100, then re-publish before grace expires.
+        assert_eq!(plane.sweep(&eu(), &refs, 100).marked, 1);
+        let republished = plane
+            .publish(&receipt, 100 + GRACE_MS - 1)
+            .expect("republish");
+        // Re-publishing cleared GC candidacy, so the next sweep only marks fresh candidacy.
+        let sweep = plane.sweep(&eu(), &refs, 100 + GRACE_MS);
+        assert!(sweep.deleted.is_empty());
+        assert_eq!(sweep.marked, 1);
+        assert!(refs.publish_cas(&plane, &republished));
+        let mut bad_ref = reference.clone();
+        bad_ref.bytes_len += 1;
+        assert_eq!(
+            plane
+                .mint(&bad_ref, Operation::Read, &refs, 100 + GRACE_MS)
+                .expect_err("mismatched ref length")
+                .code(),
+            "blob_length_mismatch"
+        );
     }
 
     fn plane_with_other_key_mint(reference: &KvBlobRefV1) -> Capability {

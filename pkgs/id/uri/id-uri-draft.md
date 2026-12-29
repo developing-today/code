@@ -8,14 +8,14 @@ This draft specifies two contracts, **what to write** and **what to recognize**.
 
 ## 1. Select the grammar before resolving
 
-| Input | Interpretation |
-| --- | --- |
-| `id://home/notes/v1/array/b.intro` | Existing native authority form. Deliver the original spelling to the caller's selected codec. |
-| `id:app/checkers` | Compact typed request. Resolve through the chosen registry. |
-| `id:checkers` | Local search. The installed catalog can prefer the exact app slug. A general resolver can present both the app and a contact named Checkers. |
-| `id:u/Check`, `id:user/checkers`, `id:app:checkers` | Reader spellings. Restrict candidate kind before doing any name or prefix search. |
-| `id:checkers?prefix=asd` | Intersect a local lookup with an ID prefix. The example assumes a registry with IDs starting with `asd`. |
-| `id:checkers#asd`, `id:checkers@qwer` | Inert in this profile. Neither form selects a revision. |
+| Input                                               | Interpretation                                                                                                                               |
+| --------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id://home/notes/v1/array/b.intro`                  | Existing native authority form. Deliver the original spelling to the caller's selected codec.                                                |
+| `id:app/checkers`                                   | Compact typed request. Resolve through the chosen registry.                                                                                  |
+| `id:checkers`                                       | Local search. The installed catalog can prefer the exact app slug. A general resolver can present both the app and a contact named Checkers. |
+| `id:u/Check`, `id:user/checkers`, `id:app:checkers` | Reader spellings. Restrict candidate kind before doing any name or prefix search.                                                            |
+| `id:checkers?prefix=asd`                            | Intersect a local lookup with an ID prefix. The example assumes a registry with IDs starting with `asd`.                                     |
+| `id:checkers#asd`, `id:checkers@qwer`               | Inert in this profile. Neither form selects a revision.                                                                                      |
 
 Detect a double slash immediately after the scheme **before** compact tokenization, decoding, or the compact size limit. An authority form stays in its original protocol. If its codec is unknown, keep it inert. Never fall through from a failed parse to a more permissive codec. In particular, distinguish the following native contracts.
 
@@ -29,26 +29,26 @@ Preserve existing [discussion target strings](../../id-explorer/community/discus
 
 Write `id:<kind>/<target>` with a lower-case scheme, one kind, one target and optional named constraints. Canonical encoding gives one spelling of the **request**, not a universal key for every result it could yield. Use a resolved stable ID when copying a reference. Never export a private nickname, partial match, user-selected resolver list or access credential in its place.
 
-| Kind | Writer's target | Meaning |
-| --- | --- | --- |
-| `app` | Slug matching `[a-z0-9][a-z0-9_-]{0,63}` | App in the selected catalog. The app and its current build differ. |
-| `user` | `u-` and 64 lower-case hex digits, except all zeroes | Exact public ID. Display names, portraits and colors are labels. |
-| `page` | 32 lower-case hex digits | Page in the selected service. Recheck access as the current viewer. |
-| `content` | `raw-blake3-256.` and 64 lower-case hex digits | Exact digest under the named hash profile. |
-| `graph` | Graph token matching `[A-Za-z0-9][A-Za-z0-9._~-]{0,127}` | Exact object in that graph. For a Launchpad content key, use the token after `content/`. |
+| Kind      | Writer's target                                          | Meaning                                                                                  |
+| --------- | -------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `app`     | Slug matching `[a-z0-9][a-z0-9_-]{0,63}`                 | App in the selected catalog. The app and its current build differ.                       |
+| `user`    | `u-` and 64 lower-case hex digits, except all zeroes     | Exact public ID. Display names, portraits and colors are labels.                         |
+| `page`    | 32 lower-case hex digits                                 | Page in the selected service. Recheck access as the current viewer.                      |
+| `content` | `raw-blake3-256.` and 64 lower-case hex digits           | Exact digest under the named hash profile.                                               |
+| `graph`   | Graph token matching `[A-Za-z0-9][A-Za-z0-9._~-]{0,127}` | Exact object in that graph. For a Launchpad content key, use the token after `content/`. |
 
 Encode normalized NFC target text as UTF-8. Leave ASCII letters, digits and `-._~` literal. Encode other bytes as uppercase `%HH`. A space becomes `%20`. Reject invalid or lossy Unicode. Do not shorten a pasted name or hash to meet a limit. The generated compact request must fit in 1,024 ASCII bytes including its scheme and query. All target kinds defined for this writer currently use ASCII tokens. Percent-encoded names are most useful for local reader input.
 
 Emit each supported constraint at most once, in the following order. Separate the first with `?`, subsequent ones with `&`, keys from values with `=`. Omit absent fields. Do not emit empty fields, unknown keys, or constraints the writer lacks semantics for.
 
-| Key | Value | Required effect |
-| --- | --- | --- |
-| `ns` | Kind-shaped registry name | Restrict lookup to this configured namespace. No fallback to another namespace. |
+| Key      | Value                                   | Required effect                                                                                                                                                          |
+| -------- | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `ns`     | Kind-shaped registry name               | Restrict lookup to this configured namespace. No fallback to another namespace.                                                                                          |
 | `prefix` | 3–128 characters from `[A-Za-z0-9._~-]` | Exact case-sensitive prefix of the candidate's public ID token. Useful for interactive disambiguation. Replace a confirmed short selection with its full ID for sharing. |
-| `rev` | Full `raw-blake3-256.` token | Require this verified revision of this entity. Never substitute the latest version, the first matching digest prefix, or an unrelated object with those bytes. |
-| `app` | App slug | Require the selected application as context for the target. |
-| `view` | Kind-shaped label | Request a registered presentation or collection within that context. |
-| `rel` | Kind-shaped label | Request a registered graph relation for that view. |
+| `rev`    | Full `raw-blake3-256.` token            | Require this verified revision of this entity. Never substitute the latest version, the first matching digest prefix, or an unrelated object with those bytes.           |
+| `app`    | App slug                                | Require the selected application as context for the target.                                                                                                              |
+| `view`   | Kind-shaped label                       | Request a registered presentation or collection within that context.                                                                                                     |
+| `rel`    | Kind-shaped label                       | Request a registered graph relation for that view.                                                                                                                       |
 
 Launchpad's `formatIdLink` emits only `ns`, `prefix`, `rev`, `app` and `view` in that order (serializing validated full ASCII targets and values verbatim without percent-encoding, and rejecting `rel` or unknown keys as `unsupported`). A typed user link can pair `app` (a slug of up to 48 characters) with `view=profile`; this view accepts neither `rev` nor `rel`, and other combinations involving `app`, `view` or `rel` throw `SyntaxError` with `code: "unsupported"`. A constraint is mandatory if present. There is no “ignore unknown query keys” mode. If a client cannot enforce the complete request, preserve it for a capable reader and decline to open it. A UI may offer **Open the base object separately** as a new, explicit action, never to bypass an ID, scope or revision constraint.
 

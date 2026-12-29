@@ -48,3 +48,11 @@ This supplement summarizes **RFC 8707: Resource Indicators for OAuth 2.0** (Camp
 
 - [Resource Indicators for OAuth 2.0 (IETF Datatracker)](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-resource-indicators-02)
 - [MCP Authorization Security Considerations (RFC 8707 & RFC 9728)](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization/security-considerations)
+  - _Authorization Endpoint (and PAR)_: Signals the set of target resource(s) for the entire authorization grant (e.g., authorization code). Multiple `resource` parameters may be supplied as repeated form parameters (or a JSON array in JWT-secured authorization requests).
+  - _Token Endpoint_: Requests an access token scoped specifically to a requested `resource` (which MUST be a subset of the resources authorized by the grant, refresh token, or client policy).
+    | Requirement | Actor | Failure Prevented |
+    | --- | --- | --- |
+    | Send canonical absolute URI in `resource` on both `/authorize` and `/token` | OAuth Client | Over-broad wildcard tokens accepted across multiple APIs |
+    | Validate `resource` against registered resource servers; return `invalid_target` on mismatch | Authorization Server | Minting tokens for arbitrary attacker-controlled URIs |
+    | Enforce single-resource `aud` per access token; require separate token requests per API | Authorization Server | Compromised Resource Server A replaying token at Resource Server B |
+    | Strictly validate `aud == self_resource_uri` on every incoming request | Resource Server | Cross-service token replay and confused-deputy token passthrough |

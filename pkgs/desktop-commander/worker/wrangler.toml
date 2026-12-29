@@ -40,3 +40,8 @@ VERSION = "unknown"
 [[kv_namespaces]]
 binding = "OAUTH_KV"
 id = "ea675d3c7d5b4f3b9f1cecae82e57d1b"
+
+[[ratelimits]]
+name = "REGISTRATION_LIMITER"
+namespace_id = "33013"
+simple = { limit = 5, period = 60 }

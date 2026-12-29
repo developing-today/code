@@ -58,3 +58,47 @@ A session's memory is then the buckets and edge rows the flights touch, not the 
 - The bucket check finds every bucket equal to a recomputation after randomized ingest, release, expiry and fork sequences on both stores.
 - A session over a 200,000-event store runs without calling `syncEntries()`, and a session where both sides agree reads one aggregate.
 - On the D1 store, a flight is answered with a bounded query count independent of its entry count, asserted with the counting fake the D1 tests already use.
+
+---
+
+## 2026-12-24T04-55-00Z Update: slice 1, the index in the DO store
+
+The DO store now keeps `bridge_range_buckets` (count and the fingerprint as four 32-bit words, `fa` to `fd`, rather than two 64-bit halves, so the triggers can parse an id's hex without overflowing a signed integer) and `bridge_range_index_state` (its `ready` row). Stored and waiting events move the index by trigger, the waiting table's `INSERT OR REPLACE` included (a `BEFORE INSERT` trigger takes the replaced row out first). A proof header has no position column in the DO table, so `recordFork` moves the index for a header that is new to the sync set. Neither table is migrated, so a migrated or pre-index store has no `ready` row and is rebuilt by `rebuildRangeIndex()` before slice 2 uses it. `checkRangeIndex()` compares every bucket with a recomputation; `test/range-index.test.ts` drives appends across a bucket boundary, waiting and release, a fork with a superseded header, and expiry. Nothing reads the index yet.
+
+---
+
+## 2026-12-24T05-30-00Z Update: slice 2, DO sessions answer from the index
+
+`IndexedRangeParty` (`src/range-index.ts`) answers range flights from a store's bucket index: per flight it reads the bucket list once, takes the buckets wholly inside a range from their counts and fingerprints, and reads only the keys of buckets a bound cuts. A mismatched range of more than 4,096 keys spanning two or more buckets is split at bucket boundaries into at most K children of about equal count, with the bucket's 40-byte `(author, seq)` prefix as each separator; anything smaller, and every `ids` entry, is answered by a `RangeParty` over that range's keys alone. The session uses it whenever its event store offers `rangeIndex()`, which the DO store does (building the index first if it has none, once); a D1-resident log still answers from `syncEntries` until slice 3.
+
+Deviation: the first session on a store that predates the index builds it from `syncEntries`, so that one session still reads the whole set. Every later session does not. Streaming the rebuild author by author is left for when a store large enough to need it exists.
+
+Verified: `test/range-index.test.ts` reconciles an indexed party against an in-memory one over sets of about 6,000 keys, each side missing a different scatter and holding its own extras, at load limits of 64, 512 and 4,096 and with either side opening, to the exact symmetric difference on both sides; equal sets finish within two flights; a DO store of 700 events answers a whole exchange without calling `syncEntries`. The existing session suites (`bridge-session`, `d1-bridge-session`, `bridge-do`) now run DO sessions through the index and pass.
+
+---
+
+## 2026-12-24T06-05-00Z Update: slice 3, D1 sessions answer from the index
+
+The D1 store keeps the same `bridge_range_buckets` by trigger on all three tables (its proof header table has `author` and `seq`, so headers need no code path). `AsyncIndexedRangeParty` answers a flight by replay: the synchronous party runs over what has been read, every bucket it asked for and lacked is read in one `bucketKeysMany` batch (eight buckets a query), and it runs again until nothing is missing. In the test a flight never took more than three batches.
+
+Deviation: a D1 store is ready only if its schema was set up while it was empty, which covers every new tenant database and every rehome target, and the schema batch clears any stale buckets in the same transaction as it marks one ready. A D1 store that held a sync set before the index existed keeps answering from `syncEntries`. Rebuilding one here is not safe: D1 calls from different requests interleave, so a write landing between the rebuild's read and its write would be missing from an index marked ready. That rebuild needs to run inside the UserDO's serialized write path, and is left as slice 3b. The DO store's rebuild is synchronous, so it has no such gap; its empty-store shortcut now also clears stale buckets.
+
+Verified: a parity test ingests a chain across a bucket boundary, out-of-order arrivals, a fork with a superseded header and an expiring waiting event into both stores, and the D1 index equals both a recomputation and the DO's index; the asynchronous party reconciles to the exact symmetric difference against an in-memory party; a pre-index D1 store returns no index; the D1 session suite now runs through the index and passes.
+
+---
+
+## 2026-12-24T06-40-00Z Update: slice 3b, pre-index D1 stores are rebuilt
+
+A D1 store that held a sync set before the index existed is now rebuilt the first time a session asks for its index. The rebuild runs a run of authors at a time (about 20,000 rows a run, by the sequence tops): one transaction deletes the run's buckets and recomputes them with a single `INSERT … SELECT … GROUP BY author, seq >> 8` over the union of the three tables. SQL has no XOR aggregate, so each 32-bit word's XOR is written bit by bit as `(SUM((w >> b) & 1) % 2) << b`, and an id's words come from its hex with the same expression the triggers use. Because the recomputation is one statement, a write from another request lands either before it (and is counted) or after it (and the triggers apply it), so the gap that made slice 3 defer this does not exist. Two rebuilds at once compute the same buckets. The ready row is written after the last run.
+
+Verified: a parity test corrupts a three-author D1 store's buckets, then rebuilds it through `rangeIndex()` and again one author per run, and both equal a recomputation.
+
+What remains on #29782: slice 4 (migration and rehome carry or rebuild the index; today both rebuild, because neither table is migrated and a rehome target starts empty), and the DO rebuild still lists the sync set once in memory, because the DO's proof header table has no position columns for the SQL form.
+
+---
+
+## 2026-12-24T06-55-00Z Update: slice 4 needs no code
+
+Neither index table is migrated, and both moves already end with an exact index. A D1 rehome target is a fresh database: its schema batch marks the empty store ready, and the import's inserts fill the index by trigger. The rehome test now checks that the target's buckets equal both a recomputation and the source's. A DO migration target receives the sync-set tables without a `ready` row, so its first session rebuilds the index (synchronously, so no write can interleave), as `test/range-index.test.ts` covers for a store filled before its index. The snapshot digest is unchanged because the index is not part of it.
+
+#29782 is done with this. Left for later, only if a store large enough to need it appears: the DO rebuild lists the sync set in memory once, because the DO's proof header table has no position columns for the SQL form slice 3b uses on D1.

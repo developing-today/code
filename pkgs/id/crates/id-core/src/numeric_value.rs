@@ -188,6 +188,31 @@ impl BigInt {
         self.negative
     }
 
+    /// True when the value is strictly greater than zero.
+    #[must_use]
+    pub const fn is_positive(&self) -> bool {
+        !self.negative && !self.limbs.is_empty()
+    }
+
+    /// Returns the arithmetic negation (`-self`), preserving canonical `+0`.
+    #[must_use]
+    pub fn negate(&self) -> Self {
+        if self.is_zero() {
+            Self::zero()
+        } else {
+            Self {
+                negative: !self.negative,
+                limbs: self.limbs.clone(),
+            }
+        }
+    }
+
+    /// Number of base-`2^32` magnitude limbs (`0` for zero).
+    #[must_use]
+    pub const fn limb_count(&self) -> usize {
+        self.limbs.len()
+    }
+
     /// The absolute value.
     #[must_use]
     pub fn abs(&self) -> Self {
@@ -459,6 +484,18 @@ impl Decimal {
     pub const fn exponent10(&self) -> &BigInt {
         &self.exponent10
     }
+
+    /// Returns `true` when this decimal is zero.
+    #[must_use]
+    pub const fn is_zero(&self) -> bool {
+        self.coefficient.is_zero()
+    }
+
+    /// Returns `true` when this decimal is strictly negative.
+    #[must_use]
+    pub const fn is_negative(&self) -> bool {
+        self.coefficient.is_negative()
+    }
 }
 
 /// A canonical binary float: `(-1)^negative * significand * 2^exponent2`.
@@ -486,6 +523,12 @@ impl BinaryFloat {
     #[must_use]
     pub const fn exponent2(&self) -> &BigInt {
         &self.exponent2
+    }
+
+    /// Returns `true` when this binary float is zero.
+    #[must_use]
+    pub const fn is_zero(&self) -> bool {
+        self.significand.is_zero()
     }
 }
 
@@ -602,6 +645,34 @@ impl NumericValue {
             Self::Decimal(decimal) => decimal.coefficient.is_zero(),
             Self::BinaryFloat(float) => float.significand.is_zero(),
         }
+    }
+
+    /// Returns `true` when the value is strictly negative.
+    #[must_use]
+    pub const fn is_negative(&self) -> bool {
+        match self {
+            Self::Integer(value) => value.is_negative(),
+            Self::Decimal(decimal) => decimal.is_negative(),
+            Self::BinaryFloat(float) => float.is_negative(),
+        }
+    }
+
+    /// Returns `true` when this value is an [`NumericValue::Integer`].
+    #[must_use]
+    pub const fn is_integer(&self) -> bool {
+        matches!(self, Self::Integer(_))
+    }
+
+    /// Returns `true` when this value is a [`NumericValue::Decimal`].
+    #[must_use]
+    pub const fn is_decimal(&self) -> bool {
+        matches!(self, Self::Decimal(_))
+    }
+
+    /// Returns `true` when this value is a [`NumericValue::BinaryFloat`].
+    #[must_use]
+    pub const fn is_binary_float(&self) -> bool {
+        matches!(self, Self::BinaryFloat(_))
     }
 
     /// The canonical payload bytes.
@@ -864,3 +935,70 @@ impl fmt::Display for NumericError {
 }
 
 impl std::error::Error for NumericError {}
+
+#[cfg(test)]
+mod helper_tests {
+    use super::{BigInt, NumericError, NumericValue};
+
+    #[test]
+    fn bigint_sign_negate_and_limb_count_helpers() {
+        let zero = BigInt::zero();
+        assert!(!zero.is_positive());
+        assert!(!zero.is_negative());
+        assert_eq!(zero.limb_count(), 0);
+        assert_eq!(zero.negate(), BigInt::zero());
+        assert!(!zero.negate().is_negative());
+
+        let pos = BigInt::from_i64(42);
+        assert!(pos.is_positive());
+        assert!(!pos.is_negative());
+        assert_eq!(pos.limb_count(), 1);
+
+        let neg = pos.negate();
+        assert!(neg.is_negative());
+        assert!(!neg.is_positive());
+        assert_eq!(neg.negate(), pos);
+
+        let wide = BigInt::from_u64(u64::MAX);
+        assert!(wide.is_positive());
+        assert_eq!(wide.limb_count(), 2);
+    }
+
+    #[test]
+    fn numeric_value_kind_and_sign_helpers() -> Result<(), NumericError> {
+        let int_neg = NumericValue::integer(BigInt::from_i64(-7));
+        assert!(int_neg.is_integer());
+        assert!(!int_neg.is_decimal());
+        assert!(!int_neg.is_binary_float());
+        assert!(int_neg.is_negative());
+        assert!(!int_neg.is_zero());
+
+        let dec_zero = NumericValue::decimal(&BigInt::zero(), &BigInt::from_i64(5));
+        assert!(dec_zero.is_decimal());
+        assert!(dec_zero.is_zero());
+        assert!(!dec_zero.is_negative());
+        if let NumericValue::Decimal(d) = &dec_zero {
+            assert!(d.is_zero());
+            assert!(!d.is_negative());
+        }
+
+        let dec_neg = NumericValue::decimal(&BigInt::from_i64(-150), &BigInt::from_i64(-2));
+        assert!(dec_neg.is_decimal());
+        assert!(dec_neg.is_negative());
+        assert!(!dec_neg.is_zero());
+
+        let flt_zero = NumericValue::from_f64(-0.0)?;
+        assert!(flt_zero.is_binary_float());
+        assert!(flt_zero.is_zero());
+        assert!(!flt_zero.is_negative());
+        if let NumericValue::BinaryFloat(f) = &flt_zero {
+            assert!(f.is_zero());
+        }
+
+        let flt_neg = NumericValue::from_f64(-1.5)?;
+        assert!(flt_neg.is_binary_float());
+        assert!(flt_neg.is_negative());
+        assert!(!flt_neg.is_zero());
+        Ok(())
+    }
+}

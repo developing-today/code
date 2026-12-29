@@ -5,6 +5,8 @@
 - **Tracking**: Refs #20792, Refs #18437, Refs #20785
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`)
 
+> **Status update (`74fbded991`, 2026-12-28 UTC):** Re-audited statically against `74fbded991d9f227185cb30f2213c80dd912d461` (`compiled_by_producer: false`). Both prior drifts (`WRK-02`, `WRK-07`) have been resolved in the book docs: `pkgs/id/book/reference/hosted-worker.md:185` now lists `SCHEMA_VERSION = 3`, core tables, the 17-table bridge schema (including `bridge_ws_sessions`), and sync coordination tables (with `user-do.ts` now placing `SCHEMA_VERSION = 3` at line `161` and `CREATE TABLE` statements at lines `545`–`594`); `pkgs/id/book/reference/d1-journal-poc.md:12,40,49-53` now documents all **3** D1 bindings (`DB`, `TENANT_A_DB`, `TENANT_B_DB`) and all **7** routes (`/health`, `/append`, `/snapshot`, `/tail`, `/tenant-append`, `/tenant-event`, `/tenant-head`), matching `wrangler.toml:10-23` and `worker.mjs:196-290`. `WRK-01` (`pkgs/id/hosted-worker/wrangler.toml:7-9`), `WRK-04`, `WRK-05`, and `WRK-06` still hold; `WRK-03` (`mail-worker`) remains external to this repository.
+
 ## Coverage Statement
 
 - **Audited docs**: `pkgs/id/book/reference/hosted-worker.md`, `pkgs/id/book/reference/mail-worker.md`, `pkgs/id/book/reference/worker-poc.md`, `pkgs/id/book/reference/d1-journal-poc.md`

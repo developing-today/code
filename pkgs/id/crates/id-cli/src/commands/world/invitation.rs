@@ -54,6 +54,7 @@ impl TicketTarget {
     ///
     /// Returns a fixed message when a field or the encoding is invalid.
     pub fn decode(text: &str, addrs: &[SocketAddr]) -> Result<Self, &'static str> {
+        validate_endpoint_hints(addrs)?;
         let invite = WorldInvitation::decode(text)?;
         let addrs = invite.connection_hints(addrs).to_vec();
         Ok(Self {
@@ -175,7 +176,7 @@ impl WorldInvitation {
         if id_worlds::world_hub::validate_world_name(&self.world).is_err() {
             return Err("invitation must name one valid world");
         }
-        if self.capability.is_empty()
+        if self.capability.trim().is_empty()
             || self.capability.len() > MAX_CAPABILITY_BYTES
             || self.capability.chars().any(char::is_control)
         {
@@ -458,5 +459,26 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn whitespace_capability_and_excess_override_hints_are_refused() {
+        assert!(
+            WorldInvitation::new(
+                "11".repeat(32),
+                "arena".to_owned(),
+                "   ".to_owned(),
+                "22".repeat(32),
+                "33".repeat(32),
+                "44".repeat(32),
+            )
+            .is_err()
+        );
+
+        let encoded = invitation().encode().unwrap();
+        let too_many: Vec<SocketAddr> = (0..17)
+            .map(|i| SocketAddr::from(([127, 0, 0, 1], 4000 + i)))
+            .collect();
+        assert!(super::TicketTarget::decode(&encoded, &too_many).is_err());
     }
 }

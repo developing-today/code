@@ -1,3 +1,9 @@
+//! ABI.md drift audit (2026-12-26): pure safe Rust integration tests for
+//! `WorldJournalAdmission` and `OutboxHook` ordering invariants; defines no
+//! `extern "C"`, `#[no_mangle]`, or `unsafe` FFI symbols and does not drift
+//! from `pkgs/id/examples/roc-world/ABI.md`, `pkgs/id/examples/roc-web-wasm/ABI.md`,
+//! or `pkgs/id/examples/roc-stdio/platform.roc`.
+//!
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::sync::Arc;

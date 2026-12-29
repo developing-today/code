@@ -38,3 +38,5 @@ Each DPoP proof is a short-lived, single-request JWS signed with an asymmetric a
 
 - IETF RFC 9449, _OAuth 2.0 Demonstrating Proof of Possession (DPoP)_: https://datatracker.ietf.org/doc/html/rfc9449
 - IETF RFC 7638, _JSON Web Key (JWK) Thumbprint_: https://datatracker.ietf.org/doc/html/rfc7638
+- IETF RFC 9449, _OAuth 2.0 Demonstrating Proof of Possession (DPoP)_: https://datatracker.ietf.org/doc/html/rfc9449
+- IETF RFC 7638, _JSON Web Key (JWK) Thumbprint_: https://datatracker.ietf.org/doc/html/rfc7638

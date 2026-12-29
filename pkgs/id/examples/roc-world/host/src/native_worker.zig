@@ -8,7 +8,7 @@
 //!
 //! Frame: big-endian `u32` length (excluding itself, capped at `MAX_PAYLOAD` =
 //! 1 MiB), then one opcode byte (`1=init`, `2=update`, `3=view`, `4=records`,
-//! `5=wants`, `6=snapshot`, `7=restore`, `8=layout`; semantics match
+//! `5=wants`, `6=snapshot`, `7=restore`, `8=layout`, `9=private graph result`; semantics match
 //! `../../ABI.md`) and the payload. Reply: big-endian `u32` length, then `0`
 //! (failure) or `1` followed by the payload. A crash exits with code 2; the
 //! parent treats any exit, short read or oversize frame as a poisoned program.
@@ -30,6 +30,7 @@ const OP_WANTS: u8 = 5;
 const OP_SNAPSHOT: u8 = 6;
 const OP_RESTORE: u8 = 7;
 const OP_LAYOUT: u8 = 8;
+const OP_GRAPH_RESULT: u8 = 9;
 
 var env: abi.RocEnv = undefined;
 var roc_host: abi.RocHost = undefined;
@@ -224,6 +225,25 @@ pub fn main() u8 {
                 model = @intFromPtr(abi.roc_update(@ptrFromInt(model), participant, s));
                 save_model();
                 if (!reply(true, "")) return 1;
+            },
+            OP_GRAPH_RESULT => {
+                if (!initialized or body.len == 0 or body.len > 64 * 1024) {
+                    if (!reply(false, "")) return 1;
+                    continue;
+                }
+                // An app may intentionally leave its one-turn preview out
+                // of durable saves. Both view and snapshot consume a model,
+                // so derive each from the same pending state and host event.
+                // Only the second projection advances the stored model.
+                load_model();
+                const preview = abi.RocStr.fromSlice(body, &roc_host);
+                const projected = abi.roc_update(@ptrFromInt(model), 0, preview);
+                const view = abi.roc_view(projected);
+                load_model();
+                const event = abi.RocStr.fromSlice(body, &roc_host);
+                model = @intFromPtr(abi.roc_update(@ptrFromInt(model), 0, event));
+                save_model();
+                if (!project(view)) return 1;
             },
             OP_VIEW => {
                 if (!initialized) {

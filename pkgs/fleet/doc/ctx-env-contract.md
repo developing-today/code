@@ -30,7 +30,10 @@ through every carrier below. The code of record is
 
 Every variable is optional. **Absence** is representable everywhere: an
 empty record renders no header, no export, no frame field and no log line,
-and no carrier treats it as an error.
+and no carrier treats it as an error. Originating scheduled jobs for
+`FLEET_CTX_SCHEDULED_JOB` (OpenChamber/OpenCode schedules, Surface 2), Muse
+crons (Surface 1), and timed Linux systemd units (Surface 2) are inventoried
+in [`../../../doc/fleet-schedule-registry.md`](../../../doc/fleet-schedule-registry.md).
 
 ## Value grammar
 

@@ -4,7 +4,7 @@
 //!
 //! A bundle holds the payload (the program), a manifest stating the D1
 //! identity (author key, name, version, content hash), the F12.7 ABI
-//! descriptor, fork lineage, and two Ed25519 signatures by the author:
+//! descriptor, fork lineage, and Ed25519 signatures by the author (two required, one optional):
 //!
 //! - the **bundle signature** over the exact manifest bytes and the payload,
 //!   so neither can change without breaking provenance (D2, D3: lineage is
@@ -61,8 +61,8 @@ const RELEASE_PROOF_SIGNING_DOMAIN: &[u8] = b"developing-today/id-program-releas
 /// Largest manifest segment accepted, in bytes.
 pub const MAX_MANIFEST_BYTES: usize = 64 * 1024;
 
-/// Largest seal segment accepted, in bytes. Two hex signatures and their
-/// field names fit in far less.
+/// Largest seal segment accepted, in bytes. Two required hex signatures,
+/// an optional release proof signature, and their field names fit in far less.
 const MAX_SEAL_BYTES: usize = 1024;
 
 /// Most ancestors a lineage may name. A fork of a fork carries the whole
@@ -108,7 +108,10 @@ pub const PLAZA_COMPILER_DIALECT_VERSION: u32 = 1;
 /// `examples/roc-world/ABI.md`.
 pub const PLAZA_STATE_CODEC: &str = "utf8-text-v1";
 
-/// Viewer identity carried by the negotiated Plaza projection entrypoints.
+/// Pre-v2 tagged JSON viewer identity reserved for future viewer-scoped
+/// Plaza projection entrypoints (`examples/roc-world/ABI.md`). Plaza ABI v1
+/// has no viewer-scoped projection exports; defining this wire value does
+/// not enable or negotiate ABI v2.
 ///
 /// This is a projection selector, not an authentication witness: callers must
 /// derive it from the authenticated world session before calling a guest.
@@ -627,6 +630,9 @@ pub enum BundleInstallError {
     /// The bundle itself failed verification; the error names the check.
     #[error(transparent)]
     Bundle(BundleError),
+    /// The bundle matches an active tombstone and cannot be installed.
+    #[error(transparent)]
+    Tombstoned(crate::program_gallery_admission::TombstoneError),
     /// The bundle verified, but the world refused the install exactly as it
     /// would refuse the same signed upload.
     #[error("the verified bundle was not installed: {0:?}")]
@@ -729,7 +735,11 @@ impl ProgramBundle {
     #[must_use]
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(
-            BUNDLE_MAGIC.len() + self.manifest_bytes.len() + self.payload.len() + 256,
+            BUNDLE_MAGIC
+                .len()
+                .saturating_add(self.manifest_bytes.len())
+                .saturating_add(self.payload.len())
+                .saturating_add(256),
         );
         out.extend_from_slice(BUNDLE_MAGIC);
         push_segment(&mut out, &self.manifest_bytes);
@@ -1095,7 +1105,8 @@ fn check_capability_release(
 
 fn release_proof_signing_message(manifest_bytes: &[u8], payload_sha256: &[u8; 32]) -> Vec<u8> {
     let mut message = RELEASE_PROOF_SIGNING_DOMAIN.to_vec();
-    message.extend_from_slice(&(manifest_bytes.len() as u64).to_le_bytes());
+    let manifest_len = u64::try_from(manifest_bytes.len()).unwrap_or(u64::MAX);
+    message.extend_from_slice(&manifest_len.to_le_bytes());
     message.extend_from_slice(manifest_bytes);
     message.extend_from_slice(payload_sha256);
     message
@@ -2376,5 +2387,106 @@ mod tests {
             .check(),
             "manifest"
         );
+    }
+}
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod proptests {
+    use proptest::prelude::*;
+
+    use super::*;
+
+    fn viewer_strategy() -> impl Strategy<Value = Viewer> {
+        prop_oneof![
+            any::<u64>().prop_map(|pid| Viewer::Seat { pid }),
+            (any::<u64>(), "[a-zA-Z0-9_-]{0,24}")
+                .prop_map(|(pid, role)| Viewer::Role { pid, role }),
+            Just(Viewer::Spectator),
+            Just(Viewer::PublicArchive),
+        ]
+    }
+
+    proptest! {
+        #[test]
+        fn is_portable_category_matches_exact_grammar(candidate in ".{0,80}") {
+            let expected = !candidate.is_empty()
+                && candidate.len() <= MAX_CATEGORY_BYTES
+                && candidate
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+            prop_assert_eq!(is_portable_category(&candidate), expected);
+        }
+
+        #[test]
+        fn parse_hex_32_roundtrips_lowercase_and_rejects_uppercase_or_wrong_len(
+            bytes in any::<[u8; 32]>(),
+            extra in "[0-9a-f]{1,4}",
+        ) {
+            let encoded = encode_hex(&bytes);
+            prop_assert_eq!(parse_hex::<32>(&encoded), Some(bytes));
+
+            let upper = encoded.to_ascii_uppercase();
+            if upper != encoded {
+                prop_assert_eq!(parse_hex::<32>(&upper), None);
+            }
+
+            let shorter = &encoded[..encoded.len() - 2];
+            prop_assert_eq!(parse_hex::<32>(shorter), None);
+
+            let longer = format!("{encoded}{extra}");
+            prop_assert_eq!(parse_hex::<32>(&longer), None);
+        }
+
+        #[test]
+        fn viewer_json_roundtrips_for_all_variants(viewer in viewer_strategy()) {
+            let wire = serde_json::to_string(&viewer).unwrap();
+            let decoded: Viewer = serde_json::from_str(&wire).unwrap();
+            prop_assert_eq!(decoded, viewer);
+        }
+
+        #[test]
+        fn decode_never_panics_on_arbitrary_bytes(bytes in prop::collection::vec(any::<u8>(), 0..512)) {
+            let _ = ProgramBundle::decode(&bytes);
+        }
+
+        #[test]
+        fn export_decode_roundtrip_and_single_byte_tamper_rejected(
+            payload in prop::collection::vec(any::<u8>(), 1..128),
+            name in "[a-z][a-z0-9_-]{0,15}",
+            version in any::<u64>(),
+            key_seed in any::<[u8; 32]>(),
+            tamper_selector in any::<usize>(),
+        ) {
+            let key = SigningKey::from_bytes(&key_seed);
+            let spec = ProgramSpec {
+                name: &name,
+                version,
+                licence: Some("MIT"),
+                description: None,
+                categories: &[],
+                http_fetch_sources: &[],
+                level: None,
+            };
+            let bundle = export(payload.clone(), spec, &key).unwrap();
+            let encoded = bundle.to_bytes();
+            let decoded = ProgramBundle::decode(&encoded).unwrap();
+
+            prop_assert_eq!(decoded.identity(), bundle.identity());
+            prop_assert_eq!(decoded.payload(), payload.as_slice());
+
+            let record = decoded.record();
+            let verified = record.verify().unwrap();
+            prop_assert_eq!(verified.identity(), bundle.identity());
+            prop_assert!(record.describes(&decoded));
+
+            let manifest_id = release_manifest_identity(&record.manifest);
+            prop_assert_eq!(manifest_id.len(), 64);
+            prop_assert!(parse_hex::<32>(&manifest_id).is_some());
+
+            let idx = tamper_selector % encoded.len();
+            let mut tampered = encoded;
+            tampered[idx] ^= 0x01;
+            prop_assert!(ProgramBundle::decode(&tampered).is_err());
+        }
     }
 }

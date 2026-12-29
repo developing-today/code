@@ -7,6 +7,7 @@ Serves pure Roc apps over SSH (`id-worlds::world_ssh`) with per-app user routing
 ```bash
 roc test pkgs/id/examples/roc-ssh/demo.roc
 ```
+
 ## ABI contract
 
 [`platform.roc`](platform.roc) shares `inputs_dir: "../roc-world/targets/"` (native `libhost.a` and Wasm32 `host.wasm`) and the eight `roc_*` host callbacks (`roc_init`, `roc_update`, `roc_view`, `roc_layout`, `roc_records`, `roc_wants`, `roc_snapshot`, `roc_restore`) with the Plaza guest ABI v1 host, while apps import shared modules (`Ui`, `Screen`, `Key`, `Line`, `RocJson`, `Term`, etc.) from [`../roc-world/package.roc`](../roc-world/package.roc).

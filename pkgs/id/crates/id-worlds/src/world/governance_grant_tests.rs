@@ -447,6 +447,19 @@ fn legacy_journals_default_empty_and_malformed_grants_are_refused() {
     );
 }
 
+#[test]
+fn cyclic_governance_grants_fail_closed_and_terminate_during_serialization() {
+    let mut core = core();
+    let (a, _) = participant(&mut core, "a");
+    let (b, _) = participant(&mut core, "b");
+    core.apply_governance_assignment(a.id, G::DELEGATE.union(G::FLAG), Some(b.id));
+    core.apply_governance_assignment(b.id, G::DELEGATE.union(G::FLAG), Some(a.id));
+
+    assert!(core.effective_governance_scopes(a.id).is_err());
+    let entries = core.governance_grant_entries();
+    assert_eq!(entries.len(), 2);
+}
+
 proptest! {
     #[test]
     fn model_oracle_assignment_is_delegate_and_bit_subset(holder in 0u16..512, requested in 0u16..512) {

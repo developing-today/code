@@ -315,7 +315,7 @@ function isAiTurn(id,r) {
   return side(r)==="O";
 }
 
-export function createTable({id,surface,current,instantiate,send,selectPlayer,player,repaint}) {
+export function createTable({id,surface,current,instantiate,send,selectPlayer,player,repaint,restart}) {
   const pairedGame=paired(id);
   let mode="shared", previous, job, message="";
   let shogiSelection=null, shogiPromo=null;
@@ -460,8 +460,9 @@ export function createTable({id,surface,current,instantiate,send,selectPlayer,pl
       "Black "+(r.board.split("X").length-1)+"  ·  White "+(r.board.split("O").length-1);
     if(!message && pairedGame && !over) {
       const other=id==="chess"?"White":"Red";
+      const blackSeat=r.black_player && r.black_player!=="AI" ? r.black_player : "Open";
       note.textContent=mode==="shared"
-        ? other+" · "+(r.white_player??r.red_player)+"     Black · "+r.black_player
+        ? other+" · "+(r.white_player??r.red_player)+"     Black · "+blackSeat
         : "You · "+other+"     Computer · Black";
     }
     body.append(note);
@@ -473,7 +474,7 @@ export function createTable({id,surface,current,instantiate,send,selectPlayer,pl
       actions.append(b);
       return b;
     }
-    if(over) add("Play again",()=>id==="shogi" ? play("restart") : location.reload()).classList.add("primary");
+    if(over) add("Play again",()=>id==="shogi" ? play("restart") : (restart ? restart() : location.reload())).classList.add("primary");
     else if(shogiPromo) {
       const base = shogiPromo.base;
       add("Promote (+)",()=>{ shogiSelection=null; shogiPromo=null; play(base+"+"); }).classList.add("primary");
@@ -486,7 +487,7 @@ export function createTable({id,surface,current,instantiate,send,selectPlayer,pl
     } else if(pairedGame && mode==="shared") {
       const first=model.white_pid??model.red_pid;
       if(first===1 && !model.black_pid && !r.plies) {
-        add("Two players",()=>{selectPlayer(2);selectPlayer(1);});
+        add("Play both sides (2P)",()=>{selectPlayer(2);selectPlayer(1);});
       } else if (model[r.turn+"_pid"] && model[r.turn+"_pid"]!==player()) {
         add("Play as "+r[r.turn+"_player"],()=>selectPlayer(model[r.turn+"_pid"]));
       }

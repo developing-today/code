@@ -52,3 +52,8 @@ structure itself:
 3. **Bound Fractional-Index Key Growth**: When using Fractional Indexing for sibling
    order, monitor key length under heavy drag-and-drop churn and apply deterministic
    jitter/tie-breaking by peer ID.
+   | Mechanism | Role in Replicated Trees | Strengths | Trade-Offs |
+   | --- | --- | --- | --- |
+   | **Kleppmann et al. Move Operation** | Resolves concurrent cross-level re-parenting without cycles | Guarantees acyclic tree invariant across arbitrary concurrent moves | Requires deterministic total ordering of move ops and undo/redo log replay on out-of-order delivery |
+   | **Fractional Indexing** | Orders sibling nodes under the same parent (`moveBefore()` / `moveAfter()`) | Simple representation; avoids complex cross-tree position metadata | Can exhibit interleaving under concurrent sibling insertions at identical boundaries |
+   | **Movable List CRDT** | Alternative ordered sibling sequence (Kleppmann's _Moving Elements in List CRDTs_) | Eliminates fractional-index interleaving for flat lists | Higher structural complexity when combined with cross-parent tree moves |

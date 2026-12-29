@@ -24,13 +24,13 @@ demo or put real account data into it.
 
 ## Run the task without a pointer
 
-| Step | Tester action | Expected result to verify |
-| --- | --- | --- |
-| 1 | Reach the search field and submit `orchard`. | The intended control is identifiable by name, role and focus, and one activation submits one search. |
-| 2 | Navigate results and inspect the match and its provenance. | Reader B sees `note-a@r2`. Unshared `note-b@r1` does not appear visually, in the accessibility tree, in announcements, or on braille cells. |
-| 3 | Open the permitted result once. | Exactly one activation opens `note-a@r2`; compare the source and revision with the baseline. Record where focus moves. |
-| 4 | Run the search again and keep that result selected. In the controller window revoke the grant, then return to Reader B and attempt to open the saved selection. | Open is refused. The old excerpt or content is not retained as an accessible result after refusal. Record focus and the refusal message. |
-| 5 | Search again as Reader B. | Neither revision appears. All controls used for recovery are reachable without precision pointing. |
+| Step | Tester action                                                                                                                                                   | Expected result to verify                                                                                                                   |
+| ---- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1    | Reach the search field and submit `orchard`.                                                                                                                    | The intended control is identifiable by name, role and focus, and one activation submits one search.                                        |
+| 2    | Navigate results and inspect the match and its provenance.                                                                                                      | Reader B sees `note-a@r2`. Unshared `note-b@r1` does not appear visually, in the accessibility tree, in announcements, or on braille cells. |
+| 3    | Open the permitted result once.                                                                                                                                 | Exactly one activation opens `note-a@r2`; compare the source and revision with the baseline. Record where focus moves.                      |
+| 4    | Run the search again and keep that result selected. In the controller window revoke the grant, then return to Reader B and attempt to open the saved selection. | Open is refused. The old excerpt or content is not retained as an accessible result after refusal. Record focus and the refusal message.    |
+| 5    | Search again as Reader B.                                                                                                                                       | Neither revision appears. All controls used for recovery are reachable without precision pointing.                                          |
 
 ## Record separate runs
 

@@ -1751,4 +1751,105 @@ mod tests {
         let error = receiver.accept_frame(&sign(envelope, &key)).unwrap_err();
         assert!(matches!(error, ReceiverError::NoSession));
     }
+
+    mod property_tests {
+        use super::*;
+        use proptest::prelude::*;
+
+        proptest! {
+            #[test]
+            fn validate_committed_journal_computes_exact_cursor_and_version(
+                version in 1u32..=MAX_JOURNAL_VERSION,
+                caps in proptest::collection::vec("[a-z._]{1,16}", 0..=8),
+                seed in any::<u8>(),
+            ) {
+                let source = source_of(&signing_key(seed));
+                let mut entries = vec![JournalEntry::Created {
+                    world_id: WORLD.to_string(),
+                    version,
+                }];
+                for cap in &caps {
+                    entries.push(JournalEntry::CapsGranted {
+                        granted: vec![cap.clone()],
+                    });
+                }
+                let bytes: Vec<u8> = entries.iter().flat_map(journal_entry_line).collect();
+                let (cursor, parsed_version) =
+                    validate_committed_journal(&bytes, WORLD, &source).unwrap();
+                prop_assert_eq!(parsed_version, version);
+                prop_assert_eq!(cursor.ordinal, entries.len() as u64);
+                let mut expected_cursor = chain_base_cursor(WORLD, &source, version);
+                for line in bytes.split_inclusive(|byte| *byte == b'\n') {
+                    expected_cursor = advance_cursor(expected_cursor, line);
+                }
+                prop_assert_eq!(cursor, expected_cursor);
+            }
+
+            #[test]
+            fn validate_committed_journal_rejects_wrong_world_or_truncated_newline(
+                version in 1u32..=MAX_JOURNAL_VERSION,
+                other_suffix in "[a-z0-9]{1,8}",
+            ) {
+                let source = source_of(&signing_key(1));
+                let bytes = journal_payload(version);
+                let wrong_world = format!("{WORLD}-{other_suffix}");
+                prop_assert!(matches!(
+                    validate_committed_journal(&bytes, &wrong_world, &source),
+                    Err(ReceiverError::CorruptReplica(_))
+                ));
+                prop_assert!(matches!(
+                    validate_committed_journal(&bytes[..bytes.len() - 1], WORLD, &source),
+                    Err(ReceiverError::CorruptReplica(_))
+                ));
+            }
+
+            #[test]
+            fn validate_committed_journal_rejects_out_of_range_versions(
+                bad_offset in 0u32..=100,
+                use_zero in any::<bool>(),
+            ) {
+                let source = source_of(&signing_key(2));
+                let bad_version = if use_zero {
+                    0
+                } else {
+                    MAX_JOURNAL_VERSION.saturating_add(1).saturating_add(bad_offset)
+                };
+                let bytes = journal_payload(bad_version);
+                prop_assert!(matches!(
+                    validate_committed_journal(&bytes, WORLD, &source),
+                    Err(ReceiverError::CorruptReplica(_))
+                ));
+            }
+        }
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(32))]
+
+            #[test]
+            fn open_rolls_back_interrupted_append_to_exact_prior_bytes(
+                version in 1u32..=MAX_JOURNAL_VERSION,
+                garbage in proptest::collection::vec(any::<u8>(), 1..=128),
+            ) {
+                let dir = TempDir::new().unwrap();
+                let source = source_of(&signing_key(3));
+                let base = journal_payload(version);
+                let (expected_cursor, _) =
+                    validate_committed_journal(&base, WORLD, &source).unwrap();
+
+                let mut torn = base.clone();
+                torn.extend_from_slice(&garbage);
+                fs::write(dir.path().join(REPLICA_JOURNAL_FILE), &torn).unwrap();
+                fs::write(
+                    dir.path().join(APPEND_PENDING_FILE),
+                    format!("{}\n", base.len()),
+                )
+                .unwrap();
+
+                let receiver = DurableReceiver::open(dir.path(), WORLD, source).unwrap();
+                prop_assert_eq!(receiver.committed_cursor(), Some(expected_cursor));
+                prop_assert!(!dir.path().join(APPEND_PENDING_FILE).exists());
+                prop_assert_eq!(fs::read(dir.path().join(REPLICA_JOURNAL_FILE)).unwrap(), base);
+            }
+        }
+    }
 }

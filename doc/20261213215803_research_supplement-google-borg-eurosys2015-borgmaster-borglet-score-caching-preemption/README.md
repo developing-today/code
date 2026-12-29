@@ -39,3 +39,8 @@ This supplement synthesizes the cluster-management architecture, polling control
 
 - [Large-scale cluster management at Google with Borg (Verma et al., EuroSys 2015) -- Google Research](https://research.google/pubs/large-scale-cluster-management-at-google-with-borg/)
 - [Large-scale cluster management at Google with Borg (Full Paper PDF)](https://daiwk.github.io/assets/Borg.pdf)
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Control-plane thundering herd after master failover | Thousands of node agents pushing simultaneous reconnect/state-sync RPCs to a newly elected master | Use master-paced polling or jittered pull-based reconciliation so the control plane dictates ingest rate |
+  | Scheduler latency collapse at high cluster scale | Re-scoring every machine for every identical replica in a large job on every scheduling pass | Group identical pending workloads into equivalence classes, cache machine scores with delta thresholds, and sample feasible candidates |
+  | Unintended regressions from scheduler policy changes | Deploying new packing/preemption heuristics directly to production clusters | Replay captured cluster checkpoints through a high-fidelity simulator (Fauxmaster pattern) prior to rollout |

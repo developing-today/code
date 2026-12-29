@@ -143,20 +143,28 @@ there is no task available on this pass; it is not an enrollment failure.
 
 ## Scheduled tests and platform registry posture
 
-- **Scheduled test workflow**: `.github/workflows/muse-handoff-worker-tests.yml`
+- **Scheduled test workflow**:
+  [.github/workflows/muse-handoff-worker-tests.yml](../../../.github/workflows/muse-handoff-worker-tests.yml)
   runs the hermetic `node:test` suites (`release-contract.test.mjs`,
   `version.test.mjs`, and `workflow-guards.test.mjs`) on a daily schedule at
-  `06:13 UTC` (`cron: "13 6 * * *"`) and via `workflow_dispatch`, with no
-  `push` or `pull_request` triggers.
-- **Release workflows**: `.github/workflows/muse-handoff-upload.yml` and
-  `.github/workflows/muse-handoff-promote.yml` are manual (`workflow_dispatch`)
-  only and declare no schedule triggers.
+  `06:13 UTC` (`cron: "13 6 * * *"`) and via `workflow_dispatch` (`10 min`
+  timeout), with no `push` or `pull_request` triggers.
+- **Release workflows**:
+  [.github/workflows/muse-handoff-upload.yml](../../../.github/workflows/muse-handoff-upload.yml)
+  and
+  [.github/workflows/muse-handoff-promote.yml](../../../.github/workflows/muse-handoff-promote.yml)
+  are manual (`workflow_dispatch`) only and declare no schedule triggers.
 - **Worker Cron Triggers**: neither `worker/wrangler.jsonc` nor
   `worker/cloudflare.config.ts` declares any Cloudflare Cron Triggers; the
   Worker handles on-demand HTTP requests only.
-- **Platform inventory**: `pm-stack/platform/workers.json` tracks
-  `muse-agent-handoff` as `state: "in service"`, `deploy: "actions"`,
+- **Platform inventory**:
+  [pm-stack/platform/workers.json](../../../pm-stack/platform/workers.json)
+  tracks `muse-agent-handoff` as `state: "in service"`, `deploy: "actions"`,
   `workflow: "muse-handoff-upload.yml"`, and `lastDeployedCommit: null`.
+- **Schedule registry**:
+  [doc/fleet-schedule-registry.md](../../../doc/fleet-schedule-registry.md)
+  catalogs `muse-handoff-worker-tests.yml` under Surface 4 (daily `06:13 UTC` +
+  `workflow_dispatch`, `10 min` timeout, `#17896`).
 
 ## Source files
 

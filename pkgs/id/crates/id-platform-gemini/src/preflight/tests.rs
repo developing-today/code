@@ -624,24 +624,23 @@ async fn m_gem_12_m_gem_13_positive_query_and_scoped_preflight_routes_over_live_
 }
 
 #[test]
-fn m_bgem1_sanitize_gemini_text_strips_unicode_line_separators_on_input_and_root_links() {
+fn m_bgem1_reject_raw_separators_in_urls_and_strip_them_from_gemtext() {
     let reg = GeminiRegistry::new();
-    let resp = reg.dispatch_request("gemini://localhost/input?hello\u{2028}=> evil\u{2029}end");
+    // Test each separator without a space that would independently reject the URL.
+    for separator in ['\u{2028}', '\u{2029}'] {
+        let url = format!("gemini://localhost/input?hello{separator}end");
+        let resp = reg.dispatch_request(&url);
+        assert_eq!(resp.status, 59, "raw {separator:?} must be rejected");
+        assert!(resp.body.is_empty());
+    }
+    let resp = reg.dispatch_request("gemini://localhost/input?hello");
     assert_eq!(resp.status, 20);
-    assert!(
-        !resp.body.contains('\u{2028}'),
-        "U+2028 leaked in /input response: {:?}",
-        resp.body
-    );
-    assert!(
-        !resp.body.contains('\u{2029}'),
-        "U+2029 leaked in /input response: {:?}",
-        resp.body
-    );
-    assert!(
-        !resp.body.lines().any(|l| l.starts_with("=> evil")),
-        "injected Gemtext link leaked in /input response: {:?}",
-        resp.body
+    assert!(resp.body.contains("Query: hello"));
+
+    // Rendering also accepts text from sources other than the URL parser.
+    assert_eq!(
+        crate::sanitize_gemini_text("hello\u{2028}=> evil\u{2029}end"),
+        "hello=> evilend"
     );
 
     reg.register("app\u{2028}bad\u{2029}x", Arc::new(DummyDriver));

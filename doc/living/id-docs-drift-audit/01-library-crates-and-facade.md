@@ -5,6 +5,14 @@
 - **Tracking**: Refs #20792, Refs #18437, Refs #20785
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`)
 
+> **Status update (2026-12-27, verified at `15e7e38d8e`)**: Live workspace counts have moved substantially beyond the 2026-12-10 (`82cb70e4a5`) snapshot:
+>
+> - `pkgs/id/Cargo.toml` now declares **37** `[workspace].members` (`32` directories under `pkgs/id/crates/`, `firmware`, and `4` `examples/flock-*` crates; **38** total including root `.`) and **25** `default-members` (`LIB-01`, `LIB-05`).
+> - Sub-member `pub mod` declarations across `pkgs/id/crates/*/src/lib.rs` + `pkgs/id/firmware/src/lib.rs` grew from `475` to **634** (`631` in `crates/` + `3` in `firmware`), and root `pkgs/id/src/lib.rs` grew from `40` to **42** (`LIB-02`, `LIB-06`).
+> - Per-crate `pub mod` counts at `15e7e38d8e`: `id-core` **122** (was 84), `id-caps` **81** (was 53), `id-store` **100** (was 74), `id-sync` **55** (was 38), `id-worlds` **84** (was 67), `id-render` **14** (was 12), `id-native-shell` **11** (was 10); `id-config` holds at **11**.
+> - `pkgs/id/apps/` now holds **379** app directories (was 66) and `pkgs/id/examples/` holds **73** entries (was 31, `LIB-25`).
+> - Removed a corrupted 2-space-indented duplicate copy of the Claim Verification Matrix that had been appended under `## Notes`.
+
 ## Coverage Statement
 
 - **Audited docs**: `pkgs/id/book/library/crates.md`, `pkgs/id/book/library/data-crates.md`, `pkgs/id/book/library/facade.md`, `pkgs/id/book/library/guests-and-shells.md`, `pkgs/id/book/library/worlds-and-caps.md`

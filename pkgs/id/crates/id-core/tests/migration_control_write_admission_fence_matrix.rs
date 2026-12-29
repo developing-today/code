@@ -1,3 +1,9 @@
+//! ABI.md drift-audit note (2026-12-27, Refs #20792, Refs #20785):
+//! Pure safe Rust integration test covering `MigrationRecord::admit_write`
+//! epoch/phase fencing (`WriteSide`, `WriteDecision`, `WriteDeny`) with zero
+//! `unsafe`, FFI exports, or Roc host ABI shims. Verified zero drift against
+//! `pkgs/id/examples/roc-world/ABI.md` and `pkgs/id/examples/roc-web-wasm/ABI.md`.
+
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use id_core::migration_control::{

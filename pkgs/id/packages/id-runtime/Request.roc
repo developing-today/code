@@ -26,40 +26,88 @@ Request := {}.{
     cancel : State -> State
     cancel = |state| { ..state, active: Bool.False }
 
-    ## Whether a request is currently in flight.
+    ## True when a request is currently in flight.
     is_active : State -> Bool
     is_active = |state| state.active
 
-    ## Whether no request is currently in flight.
+    ## True when `ticket` matches the currently active in-flight request.
+    is_current : State, U64 -> Bool
+    is_current = |state, ticket| state.active and state.ticket == ticket
+
+    ## Most recently issued ticket number (0 before the first begin).
+    current_ticket : State -> U64
+    current_ticket = |state| state.ticket
+}
+
+expect !Request.is_active(Request.initial) and Request.current_ticket(Request.initial) == 0
+
+expect match Request.begin(Request.initial) {
+    Ok(s1) => {
+        reply = Request.complete(s1, 1)
+        stale = Request.complete(reply.state, 1)
+        Request.is_active(s1) and
+        Request.is_current(s1, 1) and
+        !Request.is_current(s1, 2) and
+        reply.accepted and
+        !Request.is_active(reply.state) and
+        !stale.accepted
+    }
+    Err(_) => Bool.False
+}
+
+expect match Request.begin(Request.initial) {
+    Ok(s1) => {
+        cancelled = Request.cancel(s1)
+        !Request.is_active(cancelled) and !Request.is_current(cancelled, 1)
+    }
+    Err(_) => Bool.False
+    ## True when a request ticket is currently in flight.
+    is_active : State -> Bool
+    is_active = |state| state.active
+
+    ## True when no request is currently in flight.
     is_idle : State -> Bool
     is_idle = |state| !state.active
 
-    ## Most recently issued ticket (`0` before the first `begin`).
+    ## Most recently issued ticket number (0 before the first `begin`).
     current_ticket : State -> U64
     current_ticket = |state| state.ticket
 
-    ## Whether a reply carrying `ticket` would currently be accepted without consuming it.
-    matches : State, U64 -> Bool
-    matches = |state, ticket| state.active and state.ticket == ticket
+    ## True if `ticket` would currently be accepted by `complete`.
+    matches_ticket : State, U64 -> Bool
+    matches_ticket = |state, ticket| state.active and state.ticket == ticket
 
-    ## Whether `begin` can issue another ticket without exhausting the `U64` counter.
+    ## True if `begin` can issue another non-recycled ticket without exhausting U64.
     can_begin : State -> Bool
     can_begin = |state| state.ticket < 18446744073709551615
 }
 
-expect Request.is_idle(Request.initial) and !Request.is_active(Request.initial)
-expect Request.current_ticket(Request.initial) == 0
-expect Request.can_begin(Request.initial)
-expect !Request.matches(Request.initial, 0)
-expect match Request.begin(Request.initial) {
-    Ok(started) =>
-        Request.is_active(started)
-            and !Request.is_idle(started)
-            and Request.current_ticket(started) == 1
-            and Request.matches(started, 1)
-            and !Request.matches(started, 2)
-            and Request.is_idle(Request.cancel(started))
-            and !Request.matches(Request.cancel(started), 1)
-    Err(_) => Bool.False
+expect {
+    Request.is_idle(Request.initial)
+        and !Request.is_active(Request.initial)
+        and Request.current_ticket(Request.initial) == 0
+        and !Request.matches_ticket(Request.initial, 0)
+        and Request.can_begin(Request.initial)
 }
-expect !Request.can_begin({ ticket: 18446744073709551615, active: Bool.False })
+
+expect match Request.begin(Request.initial) {
+    Err(_) => Bool.False
+    Ok(s1) => {
+        done = Request.complete(s1, 1)
+        Request.is_active(s1)
+            and Request.current_ticket(s1) == 1
+            and Request.matches_ticket(s1, 1)
+            and !Request.matches_ticket(s1, 2)
+            and done.accepted
+            and Request.is_idle(done.state)
+            and !Request.matches_ticket(done.state, 1)
+    }
+}
+
+expect {
+    exhausted = { ticket: 18446744073709551615, active: Bool.False }
+    !Request.can_begin(exhausted)
+}
+expect Request.is_exhausted({ ticket: 18446744073709551615, active: Bool.False })
+expect Request.remaining_tickets({ ticket: 18446744073709551615, active: Bool.False }) == 0
+expect Request.next_ticket({ ticket: 18446744073709551615, active: Bool.False }) == Err(Request.Failure.Exhausted)

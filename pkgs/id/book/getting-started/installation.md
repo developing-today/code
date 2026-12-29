@@ -39,10 +39,10 @@ serve recipes are `just serve-lib` (which runs
 The two Nix packages in `pkgs/id/flake.nix` install the same single `id`
 binary under two feature sets:
 
-| Nix package                    | Features (from `composition/variants.toml`)                           | Web UI | World SSH serving |
-| ------------------------------ | --------------------------------------------------------------------- | ------ | ----------------- |
-| `id-web` (the default package) | `web`, `sandbox-exec`, `ssh`, `world-state`                           | yes    | yes               |
-| `id-lib`                       | `sandbox-exec`, `world-state` (built with `--no-default-features`)    | no     | no                |
+| Nix package                    | Features (from `composition/variants.toml`)                        | Web UI | World SSH serving |
+| ------------------------------ | ------------------------------------------------------------------ | ------ | ----------------- |
+| `id-web` (the default package) | `web`, `sandbox-exec`, `ssh`, `world-state`                        | yes    | yes               |
+| `id-lib`                       | `sandbox-exec`, `world-state` (built with `--no-default-features`) | no     | no                |
 
 Build them with `just build-nix` (the web variant) and
 `just build-nix-lib` (which runs `nix build .#id-lib`).
@@ -73,6 +73,9 @@ The root package's feature table is the authority:
   the durable Postgres adapter for `id-currency-registry`. It is off by
   default so ordinary `id` builds keep Postgres out of their dependency
   graph, and it adds no CLI surface.
+- `postgres-profile` (`dep:id-store-postgres`) opts in to the V4 Postgres
+  record-store capability profile (#10175). Deployment config selects this
+  feature; ordinary builds omit the profile.
 
 ### The `--no-default-features` trap (disagreement CLI-2, resolved)
 

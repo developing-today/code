@@ -53,6 +53,51 @@ pub struct FanoutRemote {
 }
 
 impl FanoutRemote {
+    /// Whether this remote is permitted to relay fan-out queries onward.
+    #[must_use]
+    pub const fn can_relay(&self) -> bool {
+        self.relay
+    }
+
+    /// Whether this remote declares an explicit per-remote timeout.
+    #[must_use]
+    pub const fn has_explicit_timeout(&self) -> bool {
+        self.timeout_ms.is_some()
+    }
+
+    /// Whether this remote declares an explicit query scope override.
+    #[must_use]
+    pub const fn has_explicit_scope(&self) -> bool {
+        self.scope.is_some()
+    }
+
+    /// Effective timeout in milliseconds for this remote, applying the §7.2
+    /// fallback order (`self.timeout_ms`, then `peer_timeout_ms`, then
+    /// `per_peer_timeout_ms`) and clamping to `deadline_ms`.
+    #[must_use]
+    pub const fn effective_timeout_ms(
+        &self,
+        peer_timeout_ms: Option<u64>,
+        per_peer_timeout_ms: u64,
+        deadline_ms: u64,
+    ) -> u64 {
+        let raw = match self.timeout_ms {
+            Some(ms) => ms,
+            None => match peer_timeout_ms {
+                Some(ms) => ms,
+                None => per_peer_timeout_ms,
+            },
+        };
+        if raw < deadline_ms { raw } else { deadline_ms }
+    }
+
+    /// Effective query scope for this remote, falling back to `fallback` when
+    /// no remote-specific scope is configured.
+    #[must_use]
+    pub fn scope_or<'a>(&'a self, fallback: Option<&'a str>) -> Option<&'a str> {
+        self.scope.as_deref().or(fallback)
+    }
+
     /// Why this remote can never be asked through `peer`, if it can't.
     fn unaskable(peer: &PeerEntry) -> Option<&'static str> {
         match peer.class {
@@ -128,11 +173,11 @@ pub(crate) fn resolved(
         .iter()
         .map(|remote| {
             let entry = peer(peers, &remote.peer_id);
-            let timeout = remote
-                .timeout_ms
-                .or_else(|| entry.and_then(|e| e.timeout_ms))
-                .unwrap_or(per_peer_timeout_ms)
-                .min(deadline_ms);
+            let timeout = remote.effective_timeout_ms(
+                entry.and_then(|e| e.timeout_ms),
+                per_peer_timeout_ms,
+                deadline_ms,
+            );
             FanoutRemote {
                 timeout_ms: Some(timeout),
                 scope: remote
@@ -145,4 +190,66 @@ pub(crate) fn resolved(
         .collect();
     out.sort_by_key(|remote| remote.priority);
     out
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+
+    fn sample_remote(timeout_ms: Option<u64>, scope: Option<&str>, relay: bool) -> FanoutRemote {
+        FanoutRemote {
+            peer_id: "peer-a".to_owned(),
+            priority: 10,
+            relay,
+            timeout_ms,
+            scope: scope.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn fanout_remote_predicate_helpers_reflect_fields() {
+        let bare = sample_remote(None, None, false);
+        assert!(!bare.can_relay());
+        assert!(!bare.has_explicit_timeout());
+        assert!(!bare.has_explicit_scope());
+
+        let configured = sample_remote(Some(1_500), Some("tenant:alpha"), true);
+        assert!(configured.can_relay());
+        assert!(configured.has_explicit_timeout());
+        assert!(configured.has_explicit_scope());
+    }
+
+    #[test]
+    fn effective_timeout_follows_precedence_and_clamps_to_deadline() {
+        let explicit = sample_remote(Some(2_000), None, false);
+        assert_eq!(
+            explicit.effective_timeout_ms(Some(500), 1_000, 5_000),
+            2_000
+        );
+        assert_eq!(
+            explicit.effective_timeout_ms(Some(500), 1_000, 1_200),
+            1_200
+        );
+
+        let inherited = sample_remote(None, None, false);
+        assert_eq!(inherited.effective_timeout_ms(Some(800), 1_500, 5_000), 800);
+        assert_eq!(inherited.effective_timeout_ms(Some(800), 1_500, 400), 400);
+        assert_eq!(inherited.effective_timeout_ms(None, 1_500, 5_000), 1_500);
+        assert_eq!(inherited.effective_timeout_ms(None, 1_500, 900), 900);
+    }
+
+    #[test]
+    fn scope_or_prefers_remote_scope_over_fallback() {
+        let explicit = sample_remote(None, Some("docs:read"), false);
+        assert_eq!(explicit.scope_or(Some("peer:default")), Some("docs:read"));
+        assert_eq!(explicit.scope_or(None), Some("docs:read"));
+
+        let inherited = sample_remote(None, None, false);
+        assert_eq!(
+            inherited.scope_or(Some("peer:default")),
+            Some("peer:default")
+        );
+        assert_eq!(inherited.scope_or(None), None);
+    }
 }

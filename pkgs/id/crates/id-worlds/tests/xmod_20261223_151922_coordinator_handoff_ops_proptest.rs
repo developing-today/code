@@ -4,6 +4,12 @@
 //! reconciliation, and deterministic journal recovery equivalence).
 //!
 //! Refs #20785
+//!
+//! ABI scope: Rust host-side property test exercising `world::coordinator`
+//! and `world::handoff_operations` in `id-worlds` only; invokes no Wasm32
+//! guest exports from `../../../examples/roc-world/ABI.md` (`plaza_*`),
+//! `../../../examples/roc-web-wasm/ABI.md` (`web_*`), or
+//! `../../../examples/roc-stdio/platform.roc`.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 

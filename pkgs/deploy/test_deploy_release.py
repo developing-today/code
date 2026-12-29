@@ -382,7 +382,10 @@ class TestIdPhase12(ReleaseFixture):
         code, lines = self.release("id")
         self.assertEqual(code, 1)
         self.assertEqual(git(self.work, "rev-parse", "id/v0.12.0"), self.parent)
-        self.assertIn("mcpx: no push run", "\n".join(lines))
+        self.assertIn(
+            f"mcpx: no push run on the release commit {self.head} ",
+            "\n".join(lines),
+        )
         self.assertEqual(self.remote_tag_names(), [])
 
     def test_id_preview_preserves_local_tags_and_detects_moved_remote(self):

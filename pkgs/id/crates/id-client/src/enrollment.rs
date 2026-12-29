@@ -46,6 +46,24 @@ pub enum WrappingKeyLevel {
     Software,
 }
 
+impl WrappingKeyLevel {
+    /// True when the wrapping key is backed by hardware (StrongBox or TEE).
+    #[must_use]
+    pub const fn is_hardware_backed(&self) -> bool {
+        matches!(self, Self::StrongBox | Self::Tee)
+    }
+
+    /// Stable lowercase identifier for diagnostics and telemetry.
+    #[must_use]
+    pub const fn label(&self) -> &'static str {
+        match self {
+            Self::StrongBox => "strongbox",
+            Self::Tee => "tee",
+            Self::Software => "software",
+        }
+    }
+}
+
 /// Where the ID identity key lives on this device, per the §2.1
 /// decision ladder.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,6 +78,38 @@ pub enum StoragePosture {
     /// Envelope fallback with a software-backed wrap key, chosen
     /// explicitly at setup with the posture disclosed.
     EnvelopedSoftwareWrap,
+}
+
+impl StoragePosture {
+    /// True when this storage posture relies on hardware-backed key material.
+    #[must_use]
+    pub const fn is_hardware_backed(&self) -> bool {
+        match self {
+            Self::DirectHardwareEd25519 => true,
+            Self::EnvelopedHardwareWrap(level) => level.is_hardware_backed(),
+            Self::EnvelopedSoftwareWrap => false,
+        }
+    }
+
+    /// True when the Ed25519 key is stored inside an encrypted key envelope.
+    #[must_use]
+    pub const fn is_enveloped(&self) -> bool {
+        matches!(
+            self,
+            Self::EnvelopedHardwareWrap(_) | Self::EnvelopedSoftwareWrap
+        )
+    }
+
+    /// Wrapping key hardware level for enveloped postures, or `None` for
+    /// direct hardware Ed25519 signing keys.
+    #[must_use]
+    pub const fn wrapping_level(&self) -> Option<WrappingKeyLevel> {
+        match self {
+            Self::DirectHardwareEd25519 => None,
+            Self::EnvelopedHardwareWrap(level) => Some(*level),
+            Self::EnvelopedSoftwareWrap => Some(WrappingKeyLevel::Software),
+        }
+    }
 }
 
 /// Spike decision ladder (§2.1, rules 1–3) in executable form.
@@ -122,6 +172,18 @@ impl SecretBuffer {
         &self.bytes
     }
 
+    /// Number of secret bytes held in this buffer.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.bytes.len()
+    }
+
+    /// True when this buffer holds zero bytes.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.bytes.is_empty()
+    }
+
     /// Zeroize in place; the buffer stays usable afterwards.
     pub fn zeroize(&mut self) {
         for byte in self.bytes.iter_mut() {
@@ -140,5 +202,84 @@ impl SecretBuffer {
 impl Drop for SecretBuffer {
     fn drop(&mut self) {
         self.zeroize();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wrapping_key_level_hardware_backing_and_labels() {
+        assert!(WrappingKeyLevel::StrongBox.is_hardware_backed());
+        assert!(WrappingKeyLevel::Tee.is_hardware_backed());
+        assert!(!WrappingKeyLevel::Software.is_hardware_backed());
+
+        assert_eq!(WrappingKeyLevel::StrongBox.label(), "strongbox");
+        assert_eq!(WrappingKeyLevel::Tee.label(), "tee");
+        assert_eq!(WrappingKeyLevel::Software.label(), "software");
+    }
+
+    #[test]
+    fn storage_posture_predicates_and_wrapping_levels() {
+        let direct = StoragePosture::DirectHardwareEd25519;
+        assert!(direct.is_hardware_backed());
+        assert!(!direct.is_enveloped());
+        assert_eq!(direct.wrapping_level(), None);
+
+        let strongbox = StoragePosture::EnvelopedHardwareWrap(WrappingKeyLevel::StrongBox);
+        assert!(strongbox.is_hardware_backed());
+        assert!(strongbox.is_enveloped());
+        assert_eq!(
+            strongbox.wrapping_level(),
+            Some(WrappingKeyLevel::StrongBox)
+        );
+
+        let tee = StoragePosture::EnvelopedHardwareWrap(WrappingKeyLevel::Tee);
+        assert!(tee.is_hardware_backed());
+        assert!(tee.is_enveloped());
+        assert_eq!(tee.wrapping_level(), Some(WrappingKeyLevel::Tee));
+
+        let software = StoragePosture::EnvelopedSoftwareWrap;
+        assert!(!software.is_hardware_backed());
+        assert!(software.is_enveloped());
+        assert_eq!(software.wrapping_level(), Some(WrappingKeyLevel::Software));
+    }
+
+    #[test]
+    fn recommended_posture_and_backup_exclusion() {
+        assert!(!direct_keystore_ed25519_supported(32));
+        assert!(direct_keystore_ed25519_supported(33));
+
+        assert_eq!(
+            recommended_posture(34, true),
+            StoragePosture::EnvelopedHardwareWrap(WrappingKeyLevel::StrongBox)
+        );
+        assert_eq!(
+            recommended_posture(34, false),
+            StoragePosture::EnvelopedHardwareWrap(WrappingKeyLevel::Tee)
+        );
+
+        assert!(is_backup_excluded("identity.keyenvelope"));
+        assert!(is_backup_excluded("device.idkey"));
+        assert!(!is_backup_excluded("journal.sqlite"));
+    }
+
+    #[test]
+    fn secret_buffer_len_empty_and_zeroize() {
+        let empty = SecretBuffer::new(&[]);
+        assert_eq!(empty.len(), 0);
+        assert!(empty.is_empty());
+        assert!(empty.is_zeroed());
+
+        let mut buf = SecretBuffer::new(b"test-seed");
+        assert_eq!(buf.len(), 9);
+        assert!(!buf.is_empty());
+        assert!(!buf.is_zeroed());
+        assert_eq!(buf.expose(), b"test-seed");
+
+        buf.zeroize();
+        assert_eq!(buf.len(), 9);
+        assert!(buf.is_zeroed());
     }
 }

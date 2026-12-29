@@ -297,8 +297,18 @@ pub fn check_rotation(check: &RotationCheck<'_>) -> Result<Successor> {
         "head fold is not the one the request pins"
     );
     ensure!(
-        !check.head.admin_keys.contains_key(successor_admin_key),
+        successor_admin_key != successor_device_key,
+        "successor admin and device keys must be distinct"
+    );
+    ensure!(
+        !check.head.admin_keys.contains_key(successor_admin_key)
+            && !check.head.devices.contains_key(successor_admin_key),
         "successor admin key was already present in the pinned head"
+    );
+    ensure!(
+        !check.head.admin_keys.contains_key(successor_device_key)
+            && !check.head.devices.contains_key(successor_device_key),
+        "successor device key was already present in the pinned head"
     );
     ensure!(
         rotation.prev_hash == *keyset_head_hash,
@@ -422,6 +432,7 @@ pub(crate) fn cancels(record: &AnnexRecord, head: &KeysetState, request_id: &str
         return false;
     };
     record.verify().is_ok()
+        && record.prev_hash == head.head_hash
         && *identity_id == head.identity_id
         && cancelled == request_id
         && basis == CANCELLED_BY_SURVIVING_KEY

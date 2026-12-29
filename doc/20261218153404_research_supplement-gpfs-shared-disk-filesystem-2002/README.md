@@ -35,3 +35,4 @@ To preserve full POSIX cache coherence when hundreds of nodes write concurrently
   2. Verify fine-grained concurrent writes to different offsets inside the same block trigger data-shipping coordination without corrupting adjacent bytes.
   3. Verify local lock acquisition on a node already holding the covering token completes without contacting the token manager.
   4. Verify simulated crash of a node holding a write token triggers disk fencing, log replay by a surviving node, and clean token recovery.
+- **Primary Source**: F. Schmuck and R. Haskin, _GPFS: A Shared-Disk File System for Large Computing Clusters_, Proceedings of the 1st USENIX Conference on File and Storage Technologies (FAST '02), January 2002 -- https://www.usenix.org/conference/fast-02/gpfs-shared-disk-file-system-large-computing-clusters

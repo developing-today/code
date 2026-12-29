@@ -688,6 +688,7 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::panic)]
     fn live_adapter_roundtrip_smoke() {
         fn assert_send_sync<T: Send + Sync>() {}
         assert_send_sync::<GraphIndexLiveAdapter>();
@@ -961,6 +962,7 @@ mod tests {
     /// delivers GapReset on epoch bump, failed re-registrations preserve existing policy/profile,
     /// and auth.max_rows == 0 fails closed.
     #[test]
+    #[expect(clippy::panic)]
     fn selective_pumping_register_gap_reset_rollback_and_zero_max_rows() {
         let (g1, g2) = ([1u8; 32], [2u8; 32]);
         let path = std::env::temp_dir().join(format!(
@@ -1825,6 +1827,7 @@ mod tests {
     /// or retracted rows across epochs or same-epoch reseeds, and pre-revocation resume
     /// cursors never silently resume across a revocation boundary.
     #[test]
+    #[expect(clippy::panic)]
     fn revoke_vis_key_clears_host_view_and_prevents_cross_epoch_leak() {
         use id_core::graph::live_query::decode_row_key;
         use id_core::graph::live_sub::{CausalWatermark, CursorTracker};
