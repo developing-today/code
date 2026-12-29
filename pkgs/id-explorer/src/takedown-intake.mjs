@@ -13,7 +13,7 @@ import { activeAccount, catalogRoot, initializeControl } from "./namespace-state
 import { AccountNotifications, notifyIntake } from "./account-notifications.mjs";
 import { assessCopyright, initializeCopyright, readContact, saveContact, validateCopyright } from "./takedown-copyright.mjs";
 import { appendModeration, assessModeration, holdFiling, initializeTransparency, logDecision, moderationSource,
-  pendingFilings, screenFiling, transparency, usernameHidden, validateModeration } from "./takedown-transparency.mjs";
+  pendingFilings, publicTransparency, screenFiling, transparency, usernameHidden, validateModeration } from "./takedown-transparency.mjs";
 import { appendReview, assessReview, initializeCounters, notices, reviewSource, validateReview } from "./takedown-counters.mjs";
 import { appendDecision, assessDecision, decisionCase, indexFiling,
   initializeDecisions, validateDecision } from "./takedown-decisions.mjs";
@@ -338,7 +338,32 @@ export class TakedownIntake {
   // This host projection never accepts a caller-provided classification.
   publicLog(page) {
     const { sql, atomic } = this.#authority;
-    return atomic(() => transparency(sql, this.#trust, page));
+    return atomic(() => publicTransparency(sql, this.#trust, page));
+  }
+
+  // The trusted host mounts this read separately from all operator APIs.
+  // Never use a session, browser-controlled ceiling or cached projection.
+  publicLogResponse(request) {
+    const headers = { "cache-control": "no-store", "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff" };
+    const refuse = status => Response.json({ refused: true }, { status, headers });
+    const url = new URL(request.url);
+    if (url.protocol !== "https:" || url.pathname !== "/takedowns/log") return refuse(404);
+    if (request.method !== "GET") {
+      headers.allow = "GET";
+      return refuse(405);
+    }
+    if (url.search.length > 512) return refuse(400);
+    const page = {};
+    for (const [name, value] of url.searchParams) {
+      if (Object.hasOwn(page, name)) return refuse(400);
+      if (name === "limit" && /^[1-9][0-9]?$/.test(value) && Number(value) <= 64)
+        page.limit = Number(value);
+      else if ((name === "after" || name === "caseId") && graph(value)) page[name] = value;
+      else return refuse(400);
+    }
+    try { return Response.json(this.publicLog(page), { headers }); }
+    catch { return refuse(503); }
   }
 
   async peerNotice(request, provenance) {
