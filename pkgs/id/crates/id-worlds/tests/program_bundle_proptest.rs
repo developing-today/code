@@ -15,20 +15,22 @@ fn test_signing_key(seed: u8) -> SigningKey {
 fn arb_viewer() -> impl Strategy<Value = Viewer> {
     prop_oneof![
         any::<u64>().prop_map(|pid| Viewer::Seat { pid }),
-        (any::<u64>(), "[a-zA-Z0-9_-]{0,24}")
-            .prop_map(|(pid, role)| Viewer::Role { pid, role }),
+        (any::<u64>(), "[a-zA-Z0-9_-]{0,24}").prop_map(|(pid, role)| Viewer::Role { pid, role }),
         Just(Viewer::Spectator),
         Just(Viewer::PublicArchive),
     ]
 }
 
 fn arb_valid_name() -> impl Strategy<Value = String> {
-    "[a-zA-Z][a-zA-Z0-9_-]{0,31}"
-        .prop_filter("within MAX_NAME_BYTES", |s| !s.is_empty() && s.len() <= MAX_NAME_BYTES)
+    "[a-zA-Z][a-zA-Z0-9_-]{0,31}".prop_filter("within MAX_NAME_BYTES", |s| {
+        !s.is_empty() && s.len() <= MAX_NAME_BYTES
+    })
 }
 
 fn arb_portable_category() -> impl Strategy<Value = String> {
-    "[a-z0-9-]{1,24}".prop_filter("within MAX_CATEGORY_BYTES", |s| s.len() <= MAX_CATEGORY_BYTES)
+    "[a-z0-9-]{1,24}".prop_filter("within MAX_CATEGORY_BYTES", |s| {
+        s.len() <= MAX_CATEGORY_BYTES
+    })
 }
 
 proptest! {

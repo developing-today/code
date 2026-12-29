@@ -6841,6 +6841,17 @@ fn test_graph_fork_cli() {
         json!([{"start":1,"end":2,"before":"left\n","after":"right\n"}])
     );
     assert_eq!(diff["leftProof"], a["proof"]);
+    assert_eq!(diff["rightProof"], b["proof"]);
+    // The first of two lines is shared. Identical verified text scores 1.
+    assert_eq!(diff["similarity"], json!(0.5));
+    assert_eq!(fork(&["compare", left, left])["similarity"], json!(1.0));
+    // Identical bytes in an independent descriptor confer no signed lineage.
+    let copy = graph(&["add", "left", "--format", "text"]);
+    assert_ne!(copy.trim(), left);
+    let unknown = fork(&["compare", left, copy.trim()]);
+    assert_eq!(unknown["comparison"], "unknown");
+    assert_eq!(unknown.get("similarity"), Some(&Value::Null));
+    assert_eq!(unknown.get("edits"), Some(&Value::Null));
     assert_eq!(
         fork(&["compare", left, &cid(b"unknown")])["comparison"],
         "unknown"

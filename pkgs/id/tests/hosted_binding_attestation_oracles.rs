@@ -1,5 +1,14 @@
 //! `HostedBindingService` key-signature and service-attestation integrity
 //! oracles (supporting P-ING-05 binding chain verification, issue #10192).
+//!
+//! ABI drift audit note (`Refs #20792`, `Refs #20785`): this oracle suite
+//! exercises host-side `id::hosted_binding::HostedBindingService`
+//! (`signup_account`, `complete_browser_ceremony`, `verify_key_signature`,
+//! `verify_service_attestation`). It runs strictly on the Rust host layer
+//! above the Wasm32 guest ABI defined in `pkgs/id/examples/roc-world/ABI.md`,
+//! `pkgs/id/examples/roc-world/platform.roc`, and
+//! `pkgs/id/crates/id-worlds/src/sandbox.rs`, with no guest FFI or Roc
+//! platform binding drift.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 

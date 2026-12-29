@@ -75,10 +75,7 @@ fn rel_frontier(name: &str, checkpoint: u64) -> Frontier {
 }
 
 fn list_frontier(name: &str, head: u64, tomb: u64) -> Frontier {
-    Frontier::from_inputs(vec![(
-        InputId::new(name),
-        InputFrontier::list(head, tomb),
-    )])
+    Frontier::from_inputs(vec![(InputId::new(name), InputFrontier::list(head, tomb))])
 }
 
 proptest! {

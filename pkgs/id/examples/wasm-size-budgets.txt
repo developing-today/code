@@ -75,7 +75,7 @@ horde-vanguard 3080192 # measured 2759178 bytes, 2026-12-25
 html-viewer 655360 # measured 541558 bytes, 2026-12-25
 http-request-craft 720896 # measured 624120 bytes, 2026-12-25
 image-viewer 524288 # measured 437144 bytes, 2026-12-25
-jira 655360 # measured 583627 bytes, 2026-12-25
+jira 851968 # measured 719200 bytes, 2026-12-28
 jwt-inspect 786432 # measured 637266 bytes, 2026-12-25
 kakuro 524288 # measured 432846 bytes, 2026-12-25
 killer-sudoku 524288 # measured 460389 bytes, 2026-12-25

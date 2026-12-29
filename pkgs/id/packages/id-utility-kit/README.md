@@ -97,7 +97,7 @@ cd pkgs/id/packages/id-utility-kit
 roc test tests/package.roc
 ```
 
-The [consumer suite](tests/package.roc) includes `WorkspaceUndoSlots0225z` for
+The [consumer suite](tests/package.roc) runs `Consumer` and `WorkspaceUndoSlots0225z` for
 undo and redo tracking, empty stack rejection and clearing redo on a new commit.
 
 ## WorkspaceLine

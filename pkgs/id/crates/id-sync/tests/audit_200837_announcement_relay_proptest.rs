@@ -8,9 +8,7 @@
 
 use std::collections::BTreeSet;
 
-use id_sync::announcement_relay::{
-    DEVELOPING_TODAY_RELAY, PublishReport, RelaySinks, SinkOutcome,
-};
+use id_sync::announcement_relay::{DEVELOPING_TODAY_RELAY, PublishReport, RelaySinks, SinkOutcome};
 use proptest::prelude::*;
 
 fn arb_scheme() -> impl Strategy<Value = &'static str> {

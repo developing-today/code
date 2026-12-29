@@ -87,6 +87,10 @@ export function hostedWorld({ storage, pool, instance, now = Date.now, authority
       }
       return false;
     });
+    // Reopening the actor with a shorter retry policy can restrict a
+    // pending input. A longer policy must never extend its original lease.
+    if (state.waiting)
+      state.waiting.expires = Math.min(state.waiting.expires, state.waiting.target + retryLeaseMs);
     return { text, state, at, expired: count !== state.clients.length, expiredInput };
   }
   function deadline(entry) {
@@ -233,6 +237,16 @@ export function hostedWorld({ storage, pool, instance, now = Date.now, authority
     return site;
   }
 
+  // Resolve the same player and deployment as a join, without allocating
+  // a lease, running catch-up, or returning any operator or publisher data.
+  function reviewJoin() {
+    const { state } = load();
+    check(state.status === "ready");
+    const m = resolve(state.version);
+    principal(m, "join", state, {});
+    return { backend, version: m.version, effects: m.effects, intervalMs: m.schedule?.intervalMs ?? null };
+  }
+
   // A turn can run asynchronously. Every result is conditional on the
   // same exact actor, version, authority and unchanged durable predecessor.
   async function turn(action, input = {}) {
@@ -253,7 +267,9 @@ export function hostedWorld({ storage, pool, instance, now = Date.now, authority
       state.waiting = null;
       append(state, "input-expired", at);
     }
-    if (action === "join" && m.effects.length && input.ack !== m.version)
+    // Even a replacement without privileges cannot inherit an explicit
+    // acknowledgment of the previous version.
+    if (action === "join" && (m.effects.length || Object.hasOwn(input, "ack")) && input.ack !== m.version)
       return { status: "disclose", version: m.version, effects: m.effects };
     if (action === "leave") {
       check(online);
@@ -295,6 +311,9 @@ export function hostedWorld({ storage, pool, instance, now = Date.now, authority
     const steps = Math.min(backlog, m.maxSteps);
     const through = frozen ? target : state.through + steps * m.stepMs;
     const catching = backlog > steps;
+    // Keep the original deadline even on the last chunk, which clears
+    // state.waiting before the transaction writes the caller sequence.
+    const retryUntil = state.waiting?.expires ?? (action === "call" && catching ? at + retryLeaseMs : null);
     const event = catching || action === "join" ? null : action === "wake" ?
       { op: "interval", due: state.due } : action === "view" ? { op: "view" } : { op: "input", payload: input.payload };
     let scope, site, trace, observation;
@@ -338,7 +357,7 @@ export function hostedWorld({ storage, pool, instance, now = Date.now, authority
     }
     state.through = through;
     if (action === "call") {
-      if (catching) state.waiting ??= { owner, sequence: input.sequence, payload, target, expires: at + retryLeaseMs };
+      if (catching) state.waiting ??= { owner, sequence: input.sequence, payload, target, expires: retryUntil };
       else state.waiting = null;
     }
     if (action === "wake") {
@@ -357,12 +376,12 @@ export function hostedWorld({ storage, pool, instance, now = Date.now, authority
       check(JSON.stringify(m) === JSON.stringify(resolve(state.version)));
       if (actor === null) permit(action, state.version);
       else check(JSON.stringify(principal(m, action, state, input)) === JSON.stringify(actor));
-      // An operator reply can arrive after a client has timed out. Charge
-      // completed work but retain the prior checkpoint and retry position.
-      if (actor?.kind === "app") {
-        const finished = clock();
-        check(finished >= at && finished < (action === "join" ? at + clientLeaseMs : deadline(online)));
-      }
+      // Charge completed work, but commit neither the checkpoint nor the
+      // input if the reply outlived the ordering lease or the client.
+      const finished = clock();
+      check(finished >= at && (retryUntil === null || finished < retryUntil));
+      if (actor?.kind === "app")
+        check(finished < (action === "join" ? at + clientLeaseMs : deadline(online)));
       if (!catching && action === "call") sql(`INSERT OR REPLACE INTO backend_world_callers
         VALUES(?,?,?,?,?,?)`, backend, shard, who, input.sequence, payload, state.turns);
       append(state, operation, at, actor?.artifact ?? m.schedule.review, actor?.link);
@@ -392,5 +411,5 @@ export function hostedWorld({ storage, pool, instance, now = Date.now, authority
     const { clients, waiting, ...snapshot } = state;
     return { ...snapshot, online: clients.length, timer: timer(state), waiting: !!waiting && waiting.expires > at };
   }
-  return Object.freeze({ install, control, turn, inspect, ...(metering && { activeSite }) });
+  return Object.freeze({ install, control, turn, reviewJoin, inspect, ...(metering && { activeSite }) });
 }

@@ -11,10 +11,10 @@ game is won when every cell holds a number and every region has its size.
 
 ## Deals
 
-The seed picks a puzzle from the bank (5×5, 6×6 and 7×7) and one of its
+The seed picks a puzzle from the row-major clue bank (5×5, 6×6 and 7×7) and one of its
 eight rotations and reflections. Every bank puzzle has exactly one solution
 with numbers 1 to 9: an exhaustive search checked this when the bank was
-built, and the browser test checks it again for every deal it plays. The
+built. The solutions are test fixtures only, and the browser test checks it again for every deal it plays. The
 same seed and size always give the same deal. `init(seed)` deals from every
 size (`size_pref = 0`).
 
@@ -84,7 +84,7 @@ Declared in `app.toml`:
   `/fillomino` (`mode = "adapter"`), `wasm_bundle = "web/fillomino-web.wasm"`).
 - **Platforms**: `["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
   (`default_surface = "text"`, `line_mode = true`).
-- **Purity & Permissions**: `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` at `game/Game.roc:557`).
+- **Purity & Permissions**: `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` at `game/Game.roc`).
 
 From the repository root (remote CI is the supported verification path):
 
@@ -96,11 +96,12 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/fillomino/stdio/build.sh
 node pkgs/id/apps/fillomino/test-web.mjs
 ```
 
-- `roc test pkgs/id/apps/fillomino/game/main.roc` runs the 42 inline `expect`
+- `roc test pkgs/id/apps/fillomino/game/main.roc` runs the inline `expect`
   tests in `game/Game.roc`.
 - `program/build.sh` outputs `program/fillomino.wasm` and `web/build.sh`
   outputs `web/fillomino-web.wasm` (`--target=wasm32 --wasm-memory=8454144`,
-  `wasm-opt -Os --all-features`, `wasm-tools strip`, `wasm-tools validate`);
+  `wasm-tools strip`, `wasm-tools validate`). The web build uses Roc
+  `--opt=size` and `wasm-opt -Os -Oz` with the metered player feature set;
   `web/build.sh` also checks `wasm_size_budget fillomino fillomino-web.wasm`.
 - `stdio/build.sh` outputs `stdio/fillomino-stdio` (`--target=x64musl`).
 - All three `build.sh` scripts reject any CLI arguments (`exit 2`), and
@@ -119,8 +120,8 @@ expose `Game.program`, while `stdio/main.roc` exposes `Game.stdio_program`.
 
 Follows the [`roc-world` Host ABI](../../examples/roc-world/ABI.md):
 
-- **`program/main.roc` (`roc-world`):** Binds `../../../examples/roc-world/platform.roc` with `program = Game.program` (`init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore`; `game/Game.roc:63`).
+- **`program/main.roc` (`roc-world`):** Binds `../../../examples/roc-world/platform.roc` with `program = Game.program` (`init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore`; `game/Game.roc`).
 - **`web/main.roc` (`roc-web-wasm`):** Binds `../../../examples/roc-web-wasm/platform.roc` with `program = Game.program`; built by `web/build.sh` to `web/fillomino-web.wasm`, matching `app.toml` `wasm_bundle`.
-- **`stdio/main.roc` (`roc-stdio`):** Binds `../../../examples/roc-stdio/platform.roc` with `program = Game.stdio_program` (`game/Game.roc:69`), wrapping `update(m, 0, line)`.
-- **ABI Callbacks & Purity:** `layout` (`game/Game.roc:554`) delegates to `view(model)`; `wants = |_model| "{}"` (`game/Game.roc:557`) matches `app.toml` `purity = "pure"` and `permissions = []`; `records` (`game/Game.roc:565`), `snapshot` (`game/Game.roc:601`), and `restore` (`game/Game.roc:616`) implement the canonical JSON state and snapshot hooks.
+- **`stdio/main.roc` (`roc-stdio`):** Binds `../../../examples/roc-stdio/platform.roc` with `program = Game.stdio_program` (`game/Game.roc`), wrapping `update(m, 0, line)`.
+- **ABI Callbacks & Purity:** `layout` (`game/Game.roc`) delegates to `view(model)`; `wants = |_model| "{}"` (`game/Game.roc`) matches `app.toml` `purity = "pure"` and `permissions = []`; `records` (`game/Game.roc`), `snapshot` (`game/Game.roc`), and `restore` (`game/Game.roc`) implement the canonical JSON state and snapshot hooks.
 - **Text-Surface Adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`):** Hosted through `program/main.roc` with `default_surface = "text"` and `line_mode = true`.

@@ -61,13 +61,13 @@ After the Stage 3 clear, `next` begins lap 2 at seed 1 with the victory score ca
 
 `app.toml` (`id = "glimmer-otter"`, `name = "Glimmer Otter"`, `version = "0.1.0"`, `primary_genre = "adventure"`, `genres = ["adventure", "puzzle"]`, `[program]` `kind = "roc-world"` with `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/glimmer-otter"`) declares `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/glimmer-otter-web.wasm"`, `purity = "pure"`, and `permissions = []` (`game/Game.roc` returns `wants = |_m| "{}"` and contains 112 `expect` checks).
 
-From this app's directory inside the pinned `pkgs/id` Nix development shell:
+From the repository root (remote CI is the supported verification path):
 
 ```sh
-roc test game/main.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/glimmer-otter/game/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/glimmer-otter/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/glimmer-otter/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/glimmer-otter/stdio/build.sh
 ```
 
 ## Host ABI & Platform Contracts
@@ -76,7 +76,7 @@ bash stdio/build.sh
 
 - **`roc-world`** (`program/main.roc` -> `Game.program`): Implements the [`roc-world` Host ABI](../../examples/roc-world/ABI.md) for `wasm32` host execution (`program/glimmer-otter.wasm` via `program/build.sh` / `build-midway.sh`) and text protocol adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`).
 - **`roc-web-wasm`** (`web/main.roc` -> `Game.program`): Implements the [`roc-web-wasm` Host ABI](../../examples/roc-web-wasm/ABI.md) for browser WASM adapter delivery at `/glimmer-otter`.
-- **`roc-stdio`** (`stdio/main.roc` -> `Inspect.stdio(Game.program)` via `id-midway-kit`): Builds the native `x64musl` CLI (`stdio/glimmer-otter-stdio` via `stdio/build.sh` / `build-midway.sh`) bridging the shared `Game.program` contract to line-mode stdio inspection and CLI play.
+- [**`roc-stdio`**](../../examples/roc-stdio/README.md) (`stdio/main.roc` -> `Inspect.stdio(Game.program)` via `id-midway-kit`): Builds the native `x64musl` CLI (`stdio/glimmer-otter-stdio` via `stdio/build.sh` / `build-midway.sh`) bridging the shared `Game.program` contract (`game/Game.roc:61`) to line-mode stdio inspection and CLI play.
 
 ### Capabilities & Wants Contract
 

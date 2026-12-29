@@ -21,7 +21,8 @@ fn arb_read_mode() -> impl Strategy<Value = ReadMode> {
 fn arb_freshness_contract() -> impl Strategy<Value = FreshnessContract> {
     prop_oneof![
         Just(FreshnessContract::ServeAndName),
-        (0u64..100_000u64).prop_map(|max_age_ms| FreshnessContract::RequireFreshProof { max_age_ms }),
+        (0u64..100_000u64)
+            .prop_map(|max_age_ms| FreshnessContract::RequireFreshProof { max_age_ms }),
     ]
 }
 

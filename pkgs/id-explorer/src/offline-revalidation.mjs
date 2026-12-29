@@ -40,7 +40,9 @@ export function monitorOfflineAccess(runtime) {
             publish(id,{ error:error?.code??"cache-unavailable" });
             blocked++;
           }
-          break;
+          // Only a new wake received during this pass can set requested.
+          // Honor it even if the first read failed. Never retry on our own.
+          continue;
         }
         // Visible releases come first. Each other installed copy must also
         // learn a denial even when no detail panel for it is open.

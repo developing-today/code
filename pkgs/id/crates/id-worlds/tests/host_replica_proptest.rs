@@ -2,8 +2,8 @@
 
 use id_worlds::host_replica::{
     HostReplicaRegistry, HostedReplicaStatus, REPLICA_DIR_NAME, REPLICA_REGISTRY_FILE,
-    REPLICA_REGISTRY_VERSION, RemovedReplica, ReplicaError, ReplicaPlacement,
-    parse_source_key_hex, validate_replica_name,
+    REPLICA_REGISTRY_VERSION, RemovedReplica, ReplicaError, ReplicaPlacement, parse_source_key_hex,
+    validate_replica_name,
 };
 use id_worlds::world::{PromotionPolicy, ReplicaCursor, ReplicaStatus, WriterHead};
 use proptest::prelude::*;
@@ -34,13 +34,13 @@ fn arb_valid_replica_name() -> impl Strategy<Value = String> {
 }
 
 fn arb_cursor() -> impl Strategy<Value = ReplicaCursor> {
-    (1u64..=1_000_000, 0u64..=1_000_000, 1u32..=16).prop_map(|(entries, sequence, header_version)| {
-        ReplicaCursor {
+    (1u64..=1_000_000, 0u64..=1_000_000, 1u32..=16).prop_map(
+        |(entries, sequence, header_version)| ReplicaCursor {
             entries,
             sequence,
             header_version,
-        }
-    })
+        },
+    )
 }
 
 proptest! {

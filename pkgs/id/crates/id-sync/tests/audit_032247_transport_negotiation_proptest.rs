@@ -28,7 +28,15 @@ fn policy_strategy() -> impl Strategy<Value = FallbackPolicy> {
         1_u64..60_000,
     )
         .prop_map(
-            |(order, probe_deadline_ms, total_budget_ms, max_probes, memory_ttl_ms, backoff_base_ms, backoff_cap_ms)| {
+            |(
+                order,
+                probe_deadline_ms,
+                total_budget_ms,
+                max_probes,
+                memory_ttl_ms,
+                backoff_base_ms,
+                backoff_cap_ms,
+            )| {
                 FallbackPolicy {
                     order,
                     probe_deadline_ms,

@@ -12,11 +12,11 @@
 
 use std::collections::BTreeMap;
 
+use id_caps::agent_majority::starter_visitor_role;
 use id_caps::population_budget::{
     Charge, EventBudget, EventMeter, MAX_WINDOW_SECS, PolicyError, PopulationPolicy,
     PopulationRefusal, StandingPopulation,
 };
-use id_caps::agent_majority::starter_visitor_role;
 use id_caps::role_config::{ROLE_CONFIG_SCHEMA_VERSION, RoleRegistry};
 use id_caps::world_manifest::{
     RoleConfigSection, WorldManifest, WorldState, apply, fold_reported_ceiling, parse, plan,

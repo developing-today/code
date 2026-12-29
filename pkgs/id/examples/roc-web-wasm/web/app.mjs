@@ -9,12 +9,11 @@
 import { midway, gameKey } from "./midway.mjs";
 import {
   encodeKeyEvent,
-  parseTickIntervals,
   parseView,
   wantsPlayers,
 } from "./runtime.mjs";
 import { renderPlainText, renderScreen, renderSurface } from "./renderer.mjs";
-import { WasmSessionPool, registerRocWasmApp } from "./embed.mjs";
+import { WasmSessionPool, hostTickIntervals, registerRocWasmApp } from "./embed.mjs";
 import { createHostingPersistenceClient } from "./hosting-persistence-client.mjs";
 
 registerRocWasmApp();
@@ -384,11 +383,14 @@ function renderSecondarySlots() {
   }
 }
 
-function syncTickTimers() {
+function syncTickTimers(requested) {
   clearTimers();
-  if (!activeSessionId || !sessionPool.has(activeSessionId)) return;
-  const intervals = parseTickIntervals(sessionPool.getWants(activeSessionId));
-  clockSignature = intervals.join(",");
+  const sid = activeSessionId;
+  if (!sid || !sessionPool.has(sid)) return;
+  const subscriptions = requested ?? hostTickIntervals(sessionPool.getWants(sid));
+  clockSignature = subscriptions.join(",");
+  const bridge = sessionPool.getCapBridge(sid);
+  const intervals = subscriptions.filter(ms => bridge.canSubscribe(`time.tick:${ms}`).ok);
   if (intervals.length === 0) {
     tickControlsEl.hidden = true;
     return;
@@ -399,11 +401,12 @@ function syncTickTimers() {
   btnTickSpeed.textContent = `Speed: ${tickSpeed}×`;
   if (ticksPaused) return;
 
+  const timers = tickTimers;
   for (const baseMs of intervals) {
     const period = Math.max(50, Math.round(baseMs / tickSpeed));
     const id = setInterval(() => {
-      if (!activeSessionId || !sessionPool.has(activeSessionId)) return;
-      sessionPool.sendHostEvent(activeSessionId, {
+      if (timers !== tickTimers || sid !== activeSessionId || !sessionPool.has(sid)) return;
+      sessionPool.sendHostEvent(sid, {
         cap: "time.tick",
         interval: baseMs,
         now: Date.now(),
@@ -458,9 +461,8 @@ function render() {
   wantsEl.textContent = JSON.stringify(wants, null, 2);
   // Some games subscribe only once the player presses start. Never
   // restart the clock on every steering input.
-  if (midway.has(activeAppMeta.id) && parseTickIntervals(wants).join(",") !== clockSignature) {
-    syncTickTimers();
-  }
+  const subscriptions = hostTickIntervals(wants);
+  if (subscriptions.join(",") !== clockSignature) syncTickTimers(subscriptions);
   renderSessionPoolBar();
   renderSecondarySlots();
 }
@@ -697,7 +699,7 @@ btnTickSpeed.addEventListener("click", () => {
 });
 
 btnTickStep.addEventListener("click", () => {
-  if (!activeSessionId || !sessionPool.has(activeSessionId)) return;
+  if (tickControlsEl.hidden || !activeSessionId || !sessionPool.has(activeSessionId)) return;
   sessionPool.sendHostEvent(activeSessionId, {
     cap: "time.tick",
     interval: tickIntervalMs,
