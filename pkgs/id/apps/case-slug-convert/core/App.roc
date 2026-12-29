@@ -2,6 +2,7 @@ import kit.Commands
 import kit.Panel
 import textkit.AsciiWords
 import util.Workspace
+import util.WorkspaceLine
 import lib.RocText
 
 App := {}.{
@@ -1143,31 +1144,11 @@ handle_history = |model, words| {
 handle_pin : Model, List(Str) -> Model
 handle_pin = |model, words| {
     slot = lower_ascii(Commands.arg(words, 1))
-    if List.len(words) == 2 and slot == "clear" {
-        { ..model, workspace: Workspace.clear_slots(model.workspace), ok: Bool.True, message: "Cleared comparison slots." }
-    } else if List.len(words) > 2 or (List.len(words) == 2 and slot != "a" and slot != "b") {
-        { ..model, ok: Bool.False, message: "ERROR: use pin, pin a, pin b, or pin clear - nothing changed." }
-    } else {
-        match active_entry(model) {
-            Err(NoActive) => { ..model, ok: Bool.False, message: "Convert some text before pinning a slot." }
-            Ok(entry) => {
-                target = if List.len(words) == 1 {
-                    match model.workspace.slot_a {
-                        Empty => "a"
-                        Pinned(_) => "b"
-                    }
-                } else {
-                    slot
-                }
-                if target == "a" {
-                    next_ws = Workspace.pin_slot_a(model.workspace, entry)
-                    { ..model, workspace: next_ws, ok: Bool.True, message: "Pinned slot A: ${entry.label} (${entry.summary})." }
-                } else {
-                    next_ws = Workspace.pin_slot_b(model.workspace, entry)
-                    { ..model, workspace: next_ws, ok: Bool.True, message: "Pinned slot B: ${entry.label} (${entry.summary})." }
-                }
-            }
-        }
+    match WorkspaceLine.pin_auto(model.workspace, List.len(words), slot, active_entry(model)) {
+        Cleared(workspace) => { ..model, workspace, ok: Bool.True, message: "Cleared comparison slots." }
+        BadArguments => { ..model, ok: Bool.False, message: "ERROR: use pin, pin a, pin b, or pin clear - nothing changed." }
+        MissingActive => { ..model, ok: Bool.False, message: "Convert some text before pinning a slot." }
+        Placed(workspace, label, entry) => { ..model, workspace, ok: Bool.True, message: "Pinned slot ${label}: ${entry.label} (${entry.summary})." }
     }
 }
 
@@ -2505,4 +2486,17 @@ expect {
     restore("ws1\nstate\t\ncaps\t1\t10\t3\nactive\t\t\nhistory\t1\ta\tconvert a\ts\nhistory\t2\tb\tconvert b\ts") == init(0) and
         restore("ws1\nstate\t\ncaps\t10\t1\t1\nactive\t\t\nundo\tconvert a\ts\nundo\tconvert b\ts") == init(0) and
         restore("ws1\nstate\t\ncaps\t10\t1\t1\nactive\t\t\nundo\tconvert a\ts").game_status == 0
+}
+
+
+## Automatic pin fills A then B; bad input leaves both slots unchanged.
+expect {
+    ready = update(init(0), 1, "convert Hello World")
+    first = update(ready, 1, "pin")
+    second = update(first, 1, "pin")
+    bad = update(second, 1, "pin invalid")
+    Str.starts_with(first.message, "Pinned slot A:") and
+        Str.starts_with(second.message, "Pinned slot B:") and
+        Workspace.has_comparison(second.workspace) and
+        !bad.ok and bad.workspace == second.workspace
 }
