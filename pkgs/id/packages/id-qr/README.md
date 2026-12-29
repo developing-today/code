@@ -37,3 +37,25 @@ expect {
     }
 }
 ```
+
+## Testing
+
+Run with the repository-pinned Roc compiler on Fleet:
+
+```sh
+roc test pkgs/id/packages/id-qr/tests/package.roc
+```
+
+The [test manifest](tests/package.roc) aliases `qr: "../package.roc"` and runs
+[Consumer](tests/Consumer.roc) (5 `expect` assertions covering encoding,
+rendering, and matrix decoding round-trips). Reference vector generation and
+cross-checking helpers live in [tests/reference_vectors.py](tests/reference_vectors.py).
+
+## Scheduled CI & Fleet Registry
+
+Automated checks and scheduled runs covering `pkgs/id` packages are tracked in
+the repository's central schedule registry and GitHub Actions workflows:
+
+- [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
+- [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC).
+- [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC).

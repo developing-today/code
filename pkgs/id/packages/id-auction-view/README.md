@@ -13,17 +13,35 @@ This package does not place, price, authorize, or settle any bids.
 
 ## Exposed module (`BidTable`)
 
-`package.roc` exposes a single module, `BidTable` (`BidTable.roc`), with types
-`Bid`, `Row`, `Page`, and `Failure`:
+[`package.roc`](package.roc) exposes a single module, `BidTable` ([`BidTable.roc`](BidTable.roc)):
 
-- `BidTable.project(bids, offset, limit) -> Try(Page, Failure)`: validates and
+- `Bid`: `{ id : Str, label : Str, amount : U64, sequence : U64 }`
+- `Row`: `{ bid : Bid, rank : U64, leading : Bool }`
+- `Page`: `{ rows : List(Row), total : U64, more : Bool }`
+- `Failure`: `TooManyBids` | `BadBid` | `DuplicateId` | `DuplicateSequence` | `BadLimit`
+- `BidTable.project : List(Bid), U64, U64 -> Try(Page, Failure)`: validates and
   ranks `bids` into `{ rows, total, more }` where each `Row` carries
   `{ bid, rank, leading }`.
-- Validation and bounds: `limit` must be `1..=32` (`BadLimit`), `bids` may
+- Validation order and bounds: `limit` must be `1..=32` (`BadLimit`), `bids` may
   contain at most 64 entries (`TooManyBids`), every bid must have `amount > 0`,
   a non-blank `id` of at most 48 UTF-8 bytes, and a non-blank `label` of at
   most 120 UTF-8 bytes (`BadBid`), and all `id` and `sequence` values must be
-  unique across the full snapshot (`DuplicateId`, `DuplicateSequence`).
+  unique across the full snapshot (`DuplicateId`, then `DuplicateSequence`).
+  If validation succeeds and `offset >= List.len(bids)`, `project` returns
+  `Ok({ rows: [], total: List.len(bids), more: Bool.False })`.
+
+## Testing
+
+The package test harness lives in [`tests/package.roc`](tests/package.roc)
+(`package [Consumer] { auction: "../package.roc" }`) with 8 `expect` cases in
+[`tests/Consumer.roc`](tests/Consumer.roc) covering empty snapshots, ranking
+and tie-break ordering, paginated `offset`/`limit` slicing, out-of-range
+offsets, and all five `Failure` variants (`BadLimit`, `TooManyBids`, `BadBid`,
+`DuplicateId`, `DuplicateSequence`).
+
+```sh
+roc test pkgs/id/packages/id-auction-view/tests/Consumer.roc
+```
 
 ## Scheduled CI & Fleet Registry
 

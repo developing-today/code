@@ -1992,6 +1992,9 @@ export function createRocWasmAppElementClass(
     #sessionId = null;
     #capBridge = null;
     #resizeObserver = null;
+    #composing = false;
+    #resizeRenderPending = false;
+    #resizeRenderTimer = null;
     #tickTimers = [];
     #clockSignature = "";
     #state = "idle";
@@ -2133,6 +2136,21 @@ export function createRocWasmAppElementClass(
 
       this.#boundKeydown = (event) => this.#onKeydown(event);
       stage.addEventListener("keydown", this.#boundKeydown);
+      stage.addEventListener("compositionstart", () => {
+        this.#composing = true;
+      });
+      stage.addEventListener("compositionend", () => {
+        this.#composing = false;
+        if (!this.#resizeRenderPending || this.#resizeRenderTimer !== null) return;
+        // Let the browser commit the composition's final input before a
+        // resize render snapshots form values and replaces the fields.
+        this.#resizeRenderTimer = globalThis.setTimeout(() => {
+          this.#resizeRenderTimer = null;
+          if (!this.#resizeRenderPending || this.#composing || this.#state !== "ready") return;
+          this.#resizeRenderPending = false;
+          this.render({ preserveFormState: true });
+        }, 0);
+      });
 
       this.#shadow.replaceChildren(styleEl, stage, fallback, errorBox);
       this.#stage = stage;
@@ -2307,7 +2325,14 @@ export function createRocWasmAppElementClass(
             height: box.height ?? 0,
           });
           if (this.#state === "ready") {
-            this.render({ preserveFormState: true });
+            // Replacing even a matching field destroys its native IME
+            // composition range. Keep the mounted field until input commits.
+            if (this.#composing || this.#resizeRenderTimer !== null) {
+              this.#resizeRenderPending = true;
+            } else {
+              this.#resizeRenderPending = false;
+              this.render({ preserveFormState: true });
+            }
           }
         }
       });
@@ -2315,6 +2340,12 @@ export function createRocWasmAppElementClass(
     }
 
     #disconnectResizeObserver() {
+      this.#composing = false;
+      this.#resizeRenderPending = false;
+      if (this.#resizeRenderTimer !== null) {
+        globalThis.clearTimeout(this.#resizeRenderTimer);
+        this.#resizeRenderTimer = null;
+      }
       if (this.#resizeObserver) {
         this.#resizeObserver.disconnect();
         this.#resizeObserver = null;
@@ -2497,6 +2528,11 @@ export function createRocWasmAppElementClass(
       this.#syncTickTimers();
       const rawView = this.#pool.getView(sid, this.#configuredDims());
       const safeOptions = options !== null && typeof options === "object" ? options : {};
+      if (safeOptions.preserveFormState !== true) {
+        // A deliberate non-resize render may replace the composing field.
+        this.#composing = false;
+        this.#resizeRenderPending = false;
+      }
       return renderSurface(this.#stage, rawView, {
         preserveFormState: safeOptions.preserveFormState === true,
         onInput: (input) => this.sendInput(input, 1),

@@ -9,6 +9,7 @@ test("the checked-in player can be packaged entirely offline before compiling ga
     const shell = offlinePlayer(source);
     assert.doesNotMatch(shell,/Public replay library/);
     assert.match(shell,/<span id="offline" hidden>/);
+    assert.match(shell,/<a id="activity-return-original"\s*>Return to the original session<\/a\s*>/);
     assert.doesNotMatch(shell,/data-public-room|\bhref=|\bsrc=/);
   }
   assert.throws(()=>offlinePlayer(html+'<a href="/try/player/replays/private">extra</a>'),/External Midway/);

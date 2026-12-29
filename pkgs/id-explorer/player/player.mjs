@@ -1,8 +1,10 @@
+import { stageResistorActivity } from "./saves.mjs";
 // Only entries in the build-time catalog can be loaded. The module path, host
 // services, navigation targets and player IDs are all chosen by this host.
 import { drawLoom, loomGuide } from "./loomdeep.mjs";
 import { midway, gameKey, watchControllers, highlightBoard } from "./midway.mjs";
 import { formInput, toolbarForm, wireCalculator, wireEnvelope } from "./forms.mjs";
+import { readLocalPdf } from "./saves.mjs";
 import { renderChecklist, confirmTaskSave, forgetTaskDrafts } from "./checklist.mjs";
 import { loadChecklistLocalization } from "./checklist-localization.mjs";
 import { renderVault, confirmVaultSave, forgetVaultDrafts } from "./vault.mjs";
@@ -29,7 +31,7 @@ import { installPacifism, pacifismReplay } from "./club/pacifism.mjs";
 import { checkpoints, slots } from "./checkpoints.mjs";
 import { makeTiles } from "./tiles.mjs";
 import { connectActivity, decodeActivity } from "./activity.mjs";
-import { installSaves, portable, stageCopy, stageChip8Activity, stageSubnetActivity } from "./saves.mjs";
+import { installSaves, portable, stageCopy, stageChip8Activity, stageSubnetActivity, contactsVCard, downloadLocalText } from "./saves.mjs";
 import { installProgress, progressOwner, deviceOwner, gameBackupEnabled, signedInDevice } from "./progress.mjs";
 import * as runtimeApi from "./runtime.mjs";
 import * as rendererApi from "./renderer.mjs";
@@ -384,9 +386,12 @@ function syncRetryEmphasis() {
 // A cabinet is a presentation choice, separate from the offline edition.
 // Keep normal links, invitations and explicit peer destinations untouched.
 const presentation = new URL(location.href).searchParams;
-const chip8Local = id==="chip8" && presentation.getAll("local").length===1 ? presentation.get("local") : "";
-const separateChip8 = /^chip8-recovery-[a-f0-9]{32}$/.test(chip8Local ?? "") ? chip8Local : "";
-const originalChip8Url = ()=>new URL(location.pathname+"?app=chip8",location.origin);
+const recoveryApps = new Set(["chip8","resistor-code","ohms-led-divider"]);
+const recoveryPrefix = recoveryApps.has(id) ? id+"-recovery-" : "";
+const localToken = presentation.getAll("local").length===1 ? presentation.get("local") ?? "" : "";
+const separateRecovery = recoveryPrefix && localToken.startsWith(recoveryPrefix) &&
+  /^[a-f0-9]{32}$/.test(localToken.slice(recoveryPrefix.length)) ? localToken : "";
+const originalRecoveryUrl = ()=>new URL(location.pathname+"?app="+encodeURIComponent(id), location.origin);
 function storePlayer() {
   try {
     return window.frameElement?.id==="session" && !!parent.document.querySelector("#player.immersive");
@@ -2624,6 +2629,63 @@ function paint(preserve = false, steering = false) {
       wireCalculator(surface,wireDraft);
       wireDraft=undefined;
     }
+    if (id === "docs-viewer") {
+      const preview = [...surface.querySelectorAll(".sem-alert")].find(
+        el => /^Deterministic PDF 1[.]4 ready [(]/.test(el.textContent.trim()));
+      if (preview && !preview.querySelector("[data-pdf-download]")) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.dataset.pdfDownload = "";
+        button.textContent = "Download PDF";
+        const feedback = document.createElement("span");
+        feedback.setAttribute("role", "status");
+        button.addEventListener("click", async () => {
+          button.disabled = true;
+          feedback.textContent = "";
+          let failure = "The current document could not be copied exactly.";
+          try {
+            const instance = app;
+            const snapshot = instance.snapshot();
+            const bytes = currentWasmBytes, seed = currentSeed, seat = player;
+            const copy = await stageCopy(snapshot, () => WebWasmApp.instantiate(bytes, seed));
+            copy.update(seat, "download_pdf_artifact");
+            const artifact = copy.records();
+            failure = "The app did not provide a valid PDF.";
+            const pdf = readLocalPdf(artifact);
+            if (pdf === null) throw new Error("Invalid PDF");
+            failure = "The document changed. Export it again before downloading.";
+            if (app !== instance || app.snapshot() !== snapshot) throw new Error("Document changed");
+            failure = "This browser could not save the PDF file.";
+            downloadLocalText(pdf, "document.pdf", "application/pdf");
+          } catch {
+            feedback.textContent = failure;
+          } finally {
+            button.disabled = false;
+          }
+        });
+        preview.append(button, feedback);
+      }
+    }
+    if (id === "contacts") {
+      const card = [...surface.querySelectorAll(".sem-card")].find(
+        el => el.querySelector(":scope > .sem-card-title")?.textContent === "vCard export");
+      if (card && !card.querySelector("[data-vcard-download]")) {
+        const paragraphs = [...card.querySelectorAll(":scope > .sem-text")];
+        const bytes = contactsVCard(paragraphs.map(el => el.textContent));
+        if (bytes !== null) {
+          const copy = document.createElement("pre");
+          copy.className = "plain-pre";
+          copy.textContent = bytes;
+          const save = document.createElement("button");
+          save.type = "button";
+          save.dataset.vcardDownload = "";
+          save.textContent = "Download .vcf";
+          save.addEventListener("click", () => downloadLocalText(bytes, "contacts.vcf", "text/vcard;charset=utf-8"));
+          for (const paragraph of paragraphs) paragraph.remove();
+          card.append(save, copy);
+        }
+      }
+    }
     if (id === "pastebin" && pasteFormOpen) mountPastebinComposer(false);
   }
   if (id === "chip8") {
@@ -2747,7 +2809,9 @@ function paint(preserve = false, steering = false) {
       }
     }
   }
-  $("records").textContent = app.recordsRaw();
+  const raw = app.recordsRaw();
+  // The internal one-shot artifact response is never a visible record.
+  $("records").textContent = id === "docs-viewer" && app.records()?.format === "id.local-pdf/v1" ? "{}" : raw;
   try {
     const graphRecords = app.records()?.graph_records;
     if (typeof graphRecords === "string" && graphRecords.length > 0) {
@@ -3140,16 +3204,16 @@ function manualStorage() {
     getItem(key) { return localStorage.getItem(manualPrefix+key); },
     setItem(key,value) {
       localStorage.setItem(manualPrefix+key,value);
-      if (!separateChip8) globalThis.idSaveChanged?.("app",key);
+      if (!separateRecovery) globalThis.idSaveChanged?.("app",key);
     },
     removeItem(key) {
       localStorage.removeItem(manualPrefix+key);
-      if (!separateChip8) globalThis.idSaveChanged?.("app",key);
+      if (!separateRecovery) globalThis.idSaveChanged?.("app",key);
     },
   };
 }
 async function chooseStorage() {
-  if (separateChip8) manualPrefix="id-owner/v1/"+separateChip8+"/";
+  if (separateRecovery) manualPrefix="id-owner/v1/"+separateRecovery+"/";
   if (edition || hasOverride(new URL(location.href).searchParams) ||
       !document.body.hasAttribute("data-launchpad") || id==="launchpad") return;
   recoveryOwner=await progressOwner();
@@ -3256,6 +3320,8 @@ async function enableRecovery(instantiate,challenge) {
       command=commands[0];
       next=await instantiate();
       if (command) next.update(value.player,command);
+    } else if (id==="resistor-code" && value.version==="0.1.0") {
+      ({candidate:next,legacyCommand:legacyToolCommand}=await stageResistorActivity(value.state,instantiate));
     } else if (id==="subnet-cidr" && value.version==="0.1.0") {
       ({candidate:next,legacyCommand:legacyToolCommand}=await stageSubnetActivity(value.state,instantiate));
     } else if (id==="chip8" && value.version==="0.1.0") {
@@ -3324,17 +3390,17 @@ async function enableRecovery(instantiate,challenge) {
       throw error;
     }
   }
-  if (separateChip8) {
+  if (separateRecovery) {
     const banner=$("activity-separate-note"), back=$("activity-return-original");
     banner.hidden=false;
-    back.href=originalChip8Url().href;
+    back.href=originalRecoveryUrl().href;
   }
   activity=await connectActivity({
     id,key:id+(scope==="local"?"":"/"+scope),capture,install,active,forgetDrafts,
-    isolated:Boolean(separateChip8),
-    openSeparate:id==="chip8" && !edition && !directed ? ()=>{
-      const url=originalChip8Url();
-      url.searchParams.set("local","chip8-recovery-"+crypto.randomUUID().replaceAll("-",""));
+    isolated:Boolean(separateRecovery),
+    openSeparate:recoveryPrefix && !separateRecovery && !edition && !directed ? ()=>{
+      const url=originalRecoveryUrl();
+      url.searchParams.set("local",recoveryPrefix+crypto.randomUUID().replaceAll("-",""));
       location.assign(url.href);
     } : undefined,
     committed(source) {

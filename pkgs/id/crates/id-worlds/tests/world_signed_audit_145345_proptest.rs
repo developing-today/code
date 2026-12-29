@@ -2,9 +2,7 @@
 //!
 //! Audited module: `pkgs/id/crates/id-worlds/src/world/signed.rs` (Refs #20785).
 
-use id_worlds::world::signed::{
-    MOVE_KIND, MoveChain, SignedMoveRecord, sign_move, world_group,
-};
+use id_worlds::world::signed::{MOVE_KIND, MoveChain, SignedMoveRecord, sign_move, world_group};
 use p2panda_core::SigningKey;
 use proptest::prelude::*;
 
@@ -13,10 +11,7 @@ fn non_blank_world_id() -> impl Strategy<Value = String> {
 }
 
 fn blank_world_id() -> impl Strategy<Value = String> {
-    prop_oneof![
-        Just(String::new()),
-        "[ \t\n\r]{1,8}",
-    ]
+    prop_oneof![Just(String::new()), "[ \t\n\r]{1,8}",]
 }
 
 fn non_empty_input() -> impl Strategy<Value = Vec<u8>> {

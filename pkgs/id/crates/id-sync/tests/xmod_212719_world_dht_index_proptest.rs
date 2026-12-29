@@ -67,9 +67,7 @@ async fn prepare_token(
         return Err(TestCaseError::fail("missing Prepared reply"));
     };
     let Some(Proto::Response(Response::V1(ResponseV1::Prepared {
-        tx: r_tx,
-        token,
-        ..
+        tx: r_tx, token, ..
     }))) = Proto::decode(&bytes)
     else {
         return Err(TestCaseError::fail("unexpected Prepared decode"));

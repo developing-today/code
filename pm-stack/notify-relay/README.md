@@ -49,6 +49,7 @@ read surfaces are `GET /status` and `GET /version` (`#15793`).
 | `GET /version`                                                               | none (minimal)     | `#15793`; `{ok, service, version}` from `VERSION` var (answered by fetch, never the DO)  |
 | `POST /mirror/event`                                                         | shared secret      | step 2; append-only, deduped by `mirrorId`, pruned after 30 days, never sent at the edge |
 | `GET /answer/:ledgerId`, `POST /api/needs-drew\|needs-user/:ledgerId/answer` | per-question token | step 3                                                                                   |
+| `OPTIONS /api/needs-drew\|needs-user/:ledgerId/answer`                      | none (CORS)        | step 3; answers `204` with `Access-Control-Allow-Methods: POST` for answer-button preflight |
 | `GET /answers`, `POST /answers/ack`                                          | shared secret      | step 3; the aggregator's drain of answers taken at the edge, acked by answer id          |
 
 Everything else 404s. The heartbeat response carries

@@ -113,6 +113,8 @@ test("home and mirror count the same Unicode scalars in a normalized namespace",
   assert.equal(mirror.normalized, home.normalized);
   assert.equal(home.nameLength, 3);
   assert.equal(mirror.length, home.nameLength);
+  assert.equal(home.reverts, 0);
+  assert.equal(mirror.reverts, null);
 });
 
 test("explicit resolution bypasses ranking and colliding claims remain distinct after restart", async t => {

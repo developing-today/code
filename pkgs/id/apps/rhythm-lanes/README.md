@@ -50,10 +50,14 @@ From the repository root, through Fleet:
 ```sh
 # Run the 113 inline `expect` tests in game/Game.roc
 nix develop ./pkgs/id --command roc test pkgs/id/apps/rhythm-lanes/game/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/rhythm-lanes/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/rhythm-lanes/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/rhythm-lanes/stdio/main.roc
 nix develop ./pkgs/id --command bash pkgs/id/apps/rhythm-lanes/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/rhythm-lanes/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/rhythm-lanes/stdio/build.sh
 nix develop ./pkgs/id --command node pkgs/id/apps/rhythm-lanes/test-web.mjs
+python3 -I pkgs/id/scripts/roc_app_census.py --check --app rhythm-lanes
 ```
 
 ## Host ABI & Platform Contracts
@@ -80,3 +84,9 @@ nix develop ./pkgs/id --command node pkgs/id/apps/rhythm-lanes/test-web.mjs
   and [`../../examples/roc-web-wasm/ABI.md#capability-protocol`](../../examples/roc-web-wasm/ABI.md#capability-protocol)),
   matching `app.toml:22-23` (`purity = "impure"`, `permissions = ["time.tick"]`;
   `Game.program` at `game/Game.roc:54-64`, 113 inline `expect` checks).
+
+## Fleet Schedule & CI Governance
+
+- **Fleet schedule registry**: [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and recurring fleet cadences.
+- **ID CI check workflow**: [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) — repository CI workflow covering `pkgs/id` checks.
+- **Patch-series exchange contract**: [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md) — flat `r3` handoff rules for producer patch series.

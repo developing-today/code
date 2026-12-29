@@ -19,14 +19,14 @@ For **`developing-today/code`** (`id`, `Launchpad`, `Super`, and `Fleet`), LWS 1
 
 ## 1. History, Charter Timeline & Specification Suite (2024–2028)
 
-| Milestone / Spec | Status & Date | Scope & Significance | Primary Source |
-| :--- | :--- | :--- | :--- |
-| **Initial LWS WG Charter** | Sep 9, 2024 – Sep 8, 2026 (extended to Jan 8, 2027) | Adopted Solid Protocol `0.11.0` and compared against Fedora API `1.0` to bring user-controlled personal storage to W3C Recommendation track | [2024 LWS Charter](https://www.w3.org/2024/09/linked-web-storage-wg-charter) |
-| **LWS WG Recharter** | Approved **Dec 14, 2026** (runs through **Dec 13, 2028**) | Extends standardization through Q2 2028 completion across core storage, threat model (RFC 3552), and three modular authn suites | [LWS WG Charter](https://w3c.github.io/lws-wg-charter/) |
-| **`lws10-core` (Linked Web Storage Protocol 1.0)** | W3C Working Draft (**Dec 18, 2026**) | Core HTTP REST protocol for permissioned, interoperable access to externally stored user pods | [W3C TR `lws10-core`](https://www.w3.org/TR/lws10-core/) |
-| **`lws10-authn-openid`** | W3C Working Draft (Jun 9, 2026; target Q2 2028) | OpenID Connect authentication suite for LWS servers and clients | [LWS WG Charter](https://w3c.github.io/lws-wg-charter/) |
-| **`lws10-authn-saml`** | W3C Working Draft (Jun 9, 2026; target Q2 2028) | SAML 2.0 enterprise identity provider integration suite | [LWS WG Charter](https://w3c.github.io/lws-wg-charter/) |
-| **`lws10-authn-ssi-cid`** | W3C Working Draft (Jun 9, 2026; target Q2 2028) | Self-sovereign / client-signed identity token suite (relevant for DID / cryptographic-key clients) | [LWS WG Charter](https://w3c.github.io/lws-wg-charter/) |
+| Milestone / Spec                                   | Status & Date                                             | Scope & Significance                                                                                                                        | Primary Source                                                               |
+| :------------------------------------------------- | :-------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------ | :--------------------------------------------------------------------------- |
+| **Initial LWS WG Charter**                         | Sep 9, 2024 – Sep 8, 2026 (extended to Jan 8, 2027)       | Adopted Solid Protocol `0.11.0` and compared against Fedora API `1.0` to bring user-controlled personal storage to W3C Recommendation track | [2024 LWS Charter](https://www.w3.org/2024/09/linked-web-storage-wg-charter) |
+| **LWS WG Recharter**                               | Approved **Dec 14, 2026** (runs through **Dec 13, 2028**) | Extends standardization through Q2 2028 completion across core storage, threat model (RFC 3552), and three modular authn suites             | [LWS WG Charter](https://w3c.github.io/lws-wg-charter/)                      |
+| **`lws10-core` (Linked Web Storage Protocol 1.0)** | W3C Working Draft (**Dec 18, 2026**)                      | Core HTTP REST protocol for permissioned, interoperable access to externally stored user pods                                               | [W3C TR `lws10-core`](https://www.w3.org/TR/lws10-core/)                     |
+| **`lws10-authn-openid`**                           | W3C Working Draft (Jun 9, 2026; target Q2 2028)           | OpenID Connect authentication suite for LWS servers and clients                                                                             | [LWS WG Charter](https://w3c.github.io/lws-wg-charter/)                      |
+| **`lws10-authn-saml`**                             | W3C Working Draft (Jun 9, 2026; target Q2 2028)           | SAML 2.0 enterprise identity provider integration suite                                                                                     | [LWS WG Charter](https://w3c.github.io/lws-wg-charter/)                      |
+| **`lws10-authn-ssi-cid`**                          | W3C Working Draft (Jun 9, 2026; target Q2 2028)           | Self-sovereign / client-signed identity token suite (relevant for DID / cryptographic-key clients)                                          | [LWS WG Charter](https://w3c.github.io/lws-wg-charter/)                      |
 
 ## 2. Implementations & Conformance Testing (Late 2026)
 
@@ -38,20 +38,20 @@ Unlike earlier Solid specs that suffered from fragmented server behavior, LWS 1.
 
 ## 3. Design Trade-Offs & Failure Modes
 
-| Trade-Off / Risk | Operational Consequence | Architectural Implication |
-| :--- | :--- | :--- |
-| **Working Draft churn through Q2 2028** | Normative wire details can still move prior to Candidate Recommendation (`CR`). | Treat LWS 1.0 as an optional interop adapter, not a frozen internal storage contract. |
-| **Server-centric HTTP REST model** | Offline edits, concurrent multi-device writes, and partition tolerance are pushed onto application code (unlike CRDTs or Willow range reconciliation). | Poor primary fit for `id`'s offline-first mobile/desktop sync; better suited for online user-owned export/import pods. |
-| **RDF / Linked Data ecosystem overhead** | Interop with WAC/ACP and Turtle test suites carries RDF/JSON-LD tooling complexity compared to plain binary/CBOR/JSON APIs. | Isolate any LWS compatibility layer behind a dedicated `Launchpad` / `id` bridge rather than leaking RDF into core Rust crates. |
+| Trade-Off / Risk                         | Operational Consequence                                                                                                                                | Architectural Implication                                                                                                       |
+| :--------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------ |
+| **Working Draft churn through Q2 2028**  | Normative wire details can still move prior to Candidate Recommendation (`CR`).                                                                        | Treat LWS 1.0 as an optional interop adapter, not a frozen internal storage contract.                                           |
+| **Server-centric HTTP REST model**       | Offline edits, concurrent multi-device writes, and partition tolerance are pushed onto application code (unlike CRDTs or Willow range reconciliation). | Poor primary fit for `id`'s offline-first mobile/desktop sync; better suited for online user-owned export/import pods.          |
+| **RDF / Linked Data ecosystem overhead** | Interop with WAC/ACP and Turtle test suites carries RDF/JSON-LD tooling complexity compared to plain binary/CBOR/JSON APIs.                            | Isolate any LWS compatibility layer behind a dedicated `Launchpad` / `id` bridge rather than leaking RDF into core Rust crates. |
 
 ## 4. Comparison: W3C LWS 1.0 vs. Willow, Pubky, ATProto, and ActivityPub
 
-| Dimension | W3C LWS 1.0 (Solid) | Willow / Iroh | Pubky Homeserver `0.20` | ATProto (PDS / Spaces) | ActivityPub (FEP-8b32/ef61) |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **Primary Model** | User-owned HTTP/REST data pods | P2P capability-scoped 3D namespace + range sync | Sovereign HTTP homeserver keyed by Pkarr/Ed25519 | Federated personal data servers (MST + DID:PLC) | Federated actor inbox/outbox + object integrity proofs |
-| **Offline-First & P2P** | No (online HTTP server required) | Native (QUIC/Iroh, offline range sync) | Server-hosted with local key signing | Server-hosted PDS + firehose | Server-hosted federation |
-| **Auth / Access Control** | Pluggable OIDC / SAML / SSI-CID + WAC/ACP | Meadowcap cryptographic capabilities | Key-based Grant PoP auth | DID:PLC + OAuth + Spaces alpha | HTTP Signatures / FEP-8b32 EdDSA/ML-DSA-44 |
-| **Standards Maturity** | W3C Working Draft (Rec target Q2 2028) | Independent open spec (`willow25`) | Independent open spec | IETF/open ecosystem | W3C Rec (2018) + active FEPs |
+| Dimension                 | W3C LWS 1.0 (Solid)                       | Willow / Iroh                                   | Pubky Homeserver `0.20`                          | ATProto (PDS / Spaces)                          | ActivityPub (FEP-8b32/ef61)                            |
+| :------------------------ | :---------------------------------------- | :---------------------------------------------- | :----------------------------------------------- | :---------------------------------------------- | :----------------------------------------------------- |
+| **Primary Model**         | User-owned HTTP/REST data pods            | P2P capability-scoped 3D namespace + range sync | Sovereign HTTP homeserver keyed by Pkarr/Ed25519 | Federated personal data servers (MST + DID:PLC) | Federated actor inbox/outbox + object integrity proofs |
+| **Offline-First & P2P**   | No (online HTTP server required)          | Native (QUIC/Iroh, offline range sync)          | Server-hosted with local key signing             | Server-hosted PDS + firehose                    | Server-hosted federation                               |
+| **Auth / Access Control** | Pluggable OIDC / SAML / SSI-CID + WAC/ACP | Meadowcap cryptographic capabilities            | Key-based Grant PoP auth                         | DID:PLC + OAuth + Spaces alpha                  | HTTP Signatures / FEP-8b32 EdDSA/ML-DSA-44             |
+| **Standards Maturity**    | W3C Working Draft (Rec target Q2 2028)    | Independent open spec (`willow25`)              | Independent open spec                            | IETF/open ecosystem                             | W3C Rec (2018) + active FEPs                           |
 
 ## 5. Cross-Platform, Wasm & Android Implications
 

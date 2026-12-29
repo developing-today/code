@@ -131,7 +131,7 @@ const metrics = Object.freeze({
     }
     return scale(recent, 10);
   },
-  reverts: ({ social }) => scale(social.reverts, 5),
+  reverts: ({ facts, social }) => scale(Object.hasOwn(social, "reverts") ? social.reverts : facts.reverts, 5),
   comments: ({ social }) => scale(social.comments, 20),
   links: ({ social }) => scale(social.links, 20),
   version: ({ version }) => version,
@@ -204,6 +204,8 @@ function score(row, version, query, at, rules) {
     const points = (value ?? 0) * weight || 0;
     score += points;
     check(Number.isSafeInteger(score));
+    if (row.social?.publicInteractions && ["uniqueUsers", "comments", "links"].includes(signal))
+      return Object.freeze({ signal, weight, value, points, source: "public-interactions" });
     return Object.freeze({ signal, weight, value, points });
   });
   return Object.freeze({ ...row.item, score, contributions: Object.freeze(contributions) });
