@@ -63,31 +63,31 @@ to state:
 
 ## Catalogue (23 declarations covering all 25 registered cartridge systems)
 
-| File                   | Epic #31813 system ID(s)       | Upstream name                       | Compatibility tier  | Guest format                                                                                   |
-| ---------------------- | ------------------------------ | ----------------------------------- | ------------------- | ---------------------------------------------------------------------------------------------- |
-| `chip8.toml`           | `chip8`, `superchip`, `xochip` | CHIP-8                              | `cartridge-runtime` | CHIP-8 bytecode ROM (`.ch8`, `.c8`)                                                            |
-| `wasm4.toml`           | `wasm4`                        | WASM-4                              | `cartridge-runtime` | WASM-4 WebAssembly cartridge (`.wasm`)                                                         |
-| `microw8.toml`         | `microw8`                      | MicroW8                             | `cartridge-runtime` | MicroW8 WebAssembly / compressed cartridge (`.wasm`, `.uw8`)                                   |
-| `tic80.toml`           | `tic80`                        | TIC-80                              | `clean-room-subset` | TIC-80 binary cartridge (`.tic`, Lua script chunks only)                                       |
-| `uxn.toml`             | `uxn`                          | Uxn / Varvara                       | `clean-room-subset` | Uxn bytecode ROM (`.rom`, default-deny Varvara subset)                                         |
-| `zmachine.toml`        | `zmachine`                     | Z-Machine                           | `clean-room-subset` | Z-code interactive fiction story (`.z3`, `.z5`, `.z8`)                                         |
-| `glulx.toml`           | `glulx`                        | Glulx                               | `clean-room-subset` | Glulx story / Blorb archive (`.ulx`, `.gblorb`, `.blb`, mediated Glk subset)                   |
-| `pico8.toml`           | `pico8`                        | PICO-8                              | `clean-room-subset` | PICO-8 text cartridge (`.p8`, Lua subset; no `.p8.png` / `#include`)                           |
-| `pyxel.toml`           | `pyxel`                        | Pyxel                               | `clean-room-subset` | Pyxel application archive / script (`.pyxapp`, `.py`, AST subset; `fixed_bytecode_vm = false`) |
-| `vircon32.toml`        | `vircon32`                     | Vircon32                            | `clean-room-subset` | Clean-room V32-CART subset binary (`.v32`; **not** binary-compatible with upstream `.v32`)     |
-| `liko12.toml`          | `liko12`                       | LIKO-12                             | `clean-room-subset` | LIKO-12 virtual disk (`.lk12`, DiskOS Lua subset; `fixed_bytecode_vm = false`)                 |
-| `zzt.toml`             | `zzt`                          | ZZT                                 | `clean-room-subset` | Classic ZZT world file (`.zzt`, clean-room ZZT-OOP subset)                                     |
-| `makecode-arcade.toml` | `makecode-arcade`              | MakeCode Arcade                     | `clean-room-subset` | Offline Arcade Block Simulator bundle (`.mkcd`, `id.arcade-bundle/v1`)                         |
-| `lowres-nx.toml`       | `lowres-nx`                    | LowRes NX                           | `clean-room-subset` | LowRes NX structured BASIC program (`.nx`, BASIC subset; `fixed_bytecode_vm = false`)          |
-| `nes.toml`             | `nes`                          | Nintendo Entertainment System (NES) | `homebrew-subset`   | iNES 1.0 / NES 2.0 homebrew ROM (`.nes`, mappers 0/2/3, no APU)                                |
-| `gb.toml`              | `gb`                           | Game Boy (DMG)                      | `homebrew-subset`   | Game Boy DMG homebrew ROM (`.gb`, firmware-free, no audio)                                     |
-| `gbc.toml`             | `gbc`                          | Game Boy Color (CGB)                | `homebrew-subset`   | Game Boy Color / DMG-compat homebrew ROM (`.gbc`, `.gb`, firmware-free, no audio)              |
-| `gba.toml`             | `gba`                          | Game Boy Advance                    | `homebrew-subset`   | Game Boy Advance homebrew ROM (`.gba`, firmware-free HLE, modes 0/3/4, no audio)               |
-| `dos.toml`             | `dos`                          | DOS (8086 Real-Mode)                | `homebrew-subset`   | DOS 8086 flat `.COM` executable (`.com`, VGA Mode 13h, INT 10h/16h/21h HLE, no audio)          |
-| `snes.toml`            | `snes`                         | Super Nintendo Entertainment System (SNES) | `homebrew-subset` | SNES LoROM homebrew cartridge (`.sfc`, `.smc`, 256×224 BG1 PPU, no audio)                      |
-| `genesis.toml`         | `genesis`                      | Sega Genesis / Mega Drive           | `homebrew-subset`   | Sega Genesis / Mega Drive homebrew ROM (`.md`, `.bin`, `.gen`, TMSS-free VDP, no audio)        |
-| `psx.toml`             | `psx`                          | Sony PlayStation (PSX)              | `homebrew-subset`   | PlayStation PS-X EXE homebrew executable (`.exe`, `.psx`, OpenBIOS HLE, no audio)              |
-| `n64.toml`             | `n64`                          | Nintendo 64                         | `homebrew-subset`   | Nintendo 64 big-endian homebrew ROM (`.z64`, firmware-free HLE, RSP/RDP/audio omitted)         |
+| File                   | Epic #31813 system ID(s)       | Upstream name                              | Compatibility tier  | Guest format                                                                                   |
+| ---------------------- | ------------------------------ | ------------------------------------------ | ------------------- | ---------------------------------------------------------------------------------------------- |
+| `chip8.toml`           | `chip8`, `superchip`, `xochip` | CHIP-8                                     | `cartridge-runtime` | CHIP-8 bytecode ROM (`.ch8`, `.c8`)                                                            |
+| `wasm4.toml`           | `wasm4`                        | WASM-4                                     | `cartridge-runtime` | WASM-4 WebAssembly cartridge (`.wasm`)                                                         |
+| `microw8.toml`         | `microw8`                      | MicroW8                                    | `cartridge-runtime` | MicroW8 WebAssembly / compressed cartridge (`.wasm`, `.uw8`)                                   |
+| `tic80.toml`           | `tic80`                        | TIC-80                                     | `clean-room-subset` | TIC-80 binary cartridge (`.tic`, Lua script chunks only)                                       |
+| `uxn.toml`             | `uxn`                          | Uxn / Varvara                              | `clean-room-subset` | Uxn bytecode ROM (`.rom`, default-deny Varvara subset)                                         |
+| `zmachine.toml`        | `zmachine`                     | Z-Machine                                  | `clean-room-subset` | Z-code interactive fiction story (`.z3`, `.z5`, `.z8`)                                         |
+| `glulx.toml`           | `glulx`                        | Glulx                                      | `clean-room-subset` | Glulx story / Blorb archive (`.ulx`, `.gblorb`, `.blb`, mediated Glk subset)                   |
+| `pico8.toml`           | `pico8`                        | PICO-8                                     | `clean-room-subset` | PICO-8 text cartridge (`.p8`, Lua subset; no `.p8.png` / `#include`)                           |
+| `pyxel.toml`           | `pyxel`                        | Pyxel                                      | `clean-room-subset` | Pyxel application archive / script (`.pyxapp`, `.py`, AST subset; `fixed_bytecode_vm = false`) |
+| `vircon32.toml`        | `vircon32`                     | Vircon32                                   | `clean-room-subset` | Clean-room V32-CART subset binary (`.v32`; **not** binary-compatible with upstream `.v32`)     |
+| `liko12.toml`          | `liko12`                       | LIKO-12                                    | `clean-room-subset` | LIKO-12 virtual disk (`.lk12`, DiskOS Lua subset; `fixed_bytecode_vm = false`)                 |
+| `zzt.toml`             | `zzt`                          | ZZT                                        | `clean-room-subset` | Classic ZZT world file (`.zzt`, clean-room ZZT-OOP subset)                                     |
+| `makecode-arcade.toml` | `makecode-arcade`              | MakeCode Arcade                            | `clean-room-subset` | Offline Arcade Block Simulator bundle (`.mkcd`, `id.arcade-bundle/v1`)                         |
+| `lowres-nx.toml`       | `lowres-nx`                    | LowRes NX                                  | `clean-room-subset` | LowRes NX structured BASIC program (`.nx`, BASIC subset; `fixed_bytecode_vm = false`)          |
+| `nes.toml`             | `nes`                          | Nintendo Entertainment System (NES)        | `homebrew-subset`   | iNES 1.0 / NES 2.0 homebrew ROM (`.nes`, mappers 0/2/3, no APU)                                |
+| `gb.toml`              | `gb`                           | Game Boy (DMG)                             | `homebrew-subset`   | Game Boy DMG homebrew ROM (`.gb`, firmware-free, no audio)                                     |
+| `gbc.toml`             | `gbc`                          | Game Boy Color (CGB)                       | `homebrew-subset`   | Game Boy Color / DMG-compat homebrew ROM (`.gbc`, `.gb`, firmware-free, no audio)              |
+| `gba.toml`             | `gba`                          | Game Boy Advance                           | `homebrew-subset`   | Game Boy Advance homebrew ROM (`.gba`, firmware-free HLE, modes 0/3/4, no audio)               |
+| `dos.toml`             | `dos`                          | DOS (8086 Real-Mode)                       | `homebrew-subset`   | DOS 8086 flat `.COM` executable (`.com`, VGA Mode 13h, INT 10h/16h/21h HLE, no audio)          |
+| `snes.toml`            | `snes`                         | Super Nintendo Entertainment System (SNES) | `homebrew-subset`   | SNES LoROM homebrew cartridge (`.sfc`, `.smc`, 256×224 BG1 PPU, no audio)                      |
+| `genesis.toml`         | `genesis`                      | Sega Genesis / Mega Drive                  | `homebrew-subset`   | Sega Genesis / Mega Drive homebrew ROM (`.md`, `.bin`, `.gen`, TMSS-free VDP, no audio)        |
+| `psx.toml`             | `psx`                          | Sony PlayStation (PSX)                     | `homebrew-subset`   | PlayStation PS-X EXE homebrew executable (`.exe`, `.psx`, OpenBIOS HLE, no audio)              |
+| `n64.toml`             | `n64`                          | Nintendo 64                                | `homebrew-subset`   | Nintendo 64 big-endian homebrew ROM (`.z64`, firmware-free HLE, RSP/RDP/audio omitted)         |
 
 ## The minimal profile
 

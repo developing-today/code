@@ -300,9 +300,12 @@ order of `entries`. Both rankings contain unique plan IDs from that list.
 The service signs the scope, titles, ordered selections and individual
 permits together. A selection missing a required approval is unavailable.
 Other eligible selections can still be reviewed. A shared inventory needs
-matching cache preferences across members. A policy mismatch or a catalog
-larger than the existing 2 MiB reply budget fails setup. Use separate
-scopes for incompatible policies.
+matching cache preferences across members. If they differ, the service
+rechecks the session and each approval before returning an empty private
+409 catalog response with `x-id-offline-conflict: cache-policy`. Store and
+Super explain the conflict without listing members or their settings.
+Configure separate scopes for incompatible policies, then reload.
+A catalog larger than the existing 2 MiB reply budget still fails setup.
 
 Status checks and transfers include the exact installation ID and its own
 approval, even for versions sharing the same pack. The device seals the

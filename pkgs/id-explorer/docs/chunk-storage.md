@@ -84,3 +84,24 @@ authenticated account cookie. Do not send an owner or descriptor.
 Successful writes and requests return 204. There is no removal route,
 byte range selection, public upload or default host grant. Use the
 bound server API above for partial reads.
+
+### Promoted built-in builds
+
+Use the publication index to prepare a resolver for a verified first-party
+release. Keep the account and publication catalog in its own transaction
+domain. Use separate storage for the metered files and counters because
+the live release check opens a catalog transaction during admission.
+
+```js
+const resolveFile = await index.storageResolver(release, publicationHost, allow);
+const files = privateStorage(fileStorage, { ...settings, resolveFile });
+```
+
+The synchronous host policy `allow({ actor, action, namespace, binding, object })`
+must return true for this operation. Send the promoted **binding** as
+`x-id-publication`. Neither a manifest nor a file ID selects the program.
+The resolver verifies the closure before use and keeps only the build
+descriptor for storage. It checks permission, closure validity and the
+current promotion during transfer. Prepare a fresh resolver on promotion.
+Retained historical releases keep their existing replay path. The host
+still owns the release connection and disconnects it on retirement.
