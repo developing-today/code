@@ -19,7 +19,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
 use id_core::graph::datalog::{
     Arg, DatalogError, DatalogLimits, Literal, MAX_BODY_LITERALS, MAX_RULES, Program, Rule,
@@ -206,12 +206,13 @@ fn recursive_fixpoint_respects_graph_read_policy() {
 
     let eval = evaluate(&program, &snap, &policy, &DatalogLimits::INITIAL).unwrap();
     assert_eq!(eval.strata, 1);
-    let pairs: BTreeSet<(Term, Term)> = eval
+    // Term is Eq + Hash but not Ord on main; compare as HashSets.
+    let pairs: HashSet<(Term, Term)> = eval
         .derived
         .iter()
         .map(|d| (d.subject.clone(), d.object.clone()))
         .collect();
-    let expected = BTreeSet::from([
+    let expected = HashSet::from([
         (term("a"), term("b")),
         (term("b"), term("c")),
         (term("a"), term("c")),
