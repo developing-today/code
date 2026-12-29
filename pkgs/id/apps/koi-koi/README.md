@@ -74,7 +74,14 @@ Every view is a projection for one viewer, picked with `as p1`, `as p2` or `as s
 - **Program & web adapter:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/koi-koi"`
 - **Platforms & surface:** `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/koi-koi-web.wasm"`
 - **Capabilities & purity:** `purity = "pure"`, `permissions = []` (matches `wants = |_model| "{}"` in `core/App.roc`, covered by 35 inline `expect` tests)
-- **Build & test:** `roc test apps/koi-koi/core/main.roc`, `program/build.sh` (`program/koi-koi.wasm`), `web/build.sh` (`web/koi-koi-web.wasm`), and `stdio/build.sh` (`stdio/koi-koi-stdio`)
+- **Build & test:** From the repository root:
+
+```sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/koi-koi/core/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/koi-koi/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/koi-koi/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/koi-koi/stdio/build.sh
+```
 
 ## Solo play (2026-12-24)
 
@@ -84,18 +91,18 @@ Every view is a projection for one viewer, picked with `as p1`, `as p2` or `as s
 
 - **World (`program/main.roc`)**: binds
   [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
-  (`App.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  (`App.program`, `core/App.roc:78-88`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
   specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
 - **Web (`web/main.roc`)**: binds
   [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
-  (`App.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  (`App.program`, `core/App.roc:78-88`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
   [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
 - **Stdio (`stdio/main.roc`)**: binds
   [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
-  (`App.stdio_program`) targeting the native `x64musl` 3-callback stdio platform
+  (`App.stdio_program`, `core/App.roc:90-99`) targeting the native `x64musl` 3-callback stdio platform
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
-- **Wants & Capabilities ([`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), [`roc-world` Capability Protocol](../../examples/roc-world/ABI.md#capability-protocol))**:
+- **Wants & Capabilities ([`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), [`roc-world` Capability Protocol](../../examples/roc-world/ABI.md#capability-protocol), [`roc-web-wasm` Capability Protocol](../../examples/roc-web-wasm/ABI.md#capability-protocol))**:
   [`core/App.roc`](core/App.roc) (lines 150–151) implements `wants = |_model| "{}"`,
-  matching `purity = "pure"` and `permissions = []` in [`app.toml`](app.toml).
+  matching `purity = "pure"` and `permissions = []` in [`app.toml`](app.toml) (`app.toml:22-23`; 35 inline `expect` checks in `core/App.roc`).

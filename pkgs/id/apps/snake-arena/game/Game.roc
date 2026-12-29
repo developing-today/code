@@ -927,6 +927,8 @@ records = |model| {
 ## Host clock subscription; the interval tightens as rounds escalate.
 wants : Model -> Str
 wants = |model| {
+    # The host accepts only an integer suffix, never a decimal like 400.0.
+    interval : U64
     interval = if model.round <= 1 { 400 }
         else if model.round == 2 { 360 }
         else if model.round == 3 { 320 }
@@ -960,9 +962,12 @@ collision = {
 }
 expect resolve_moves(collision, 1, 3).outcome == "draw"
 
-## Host tick subscription starts at 400ms and tightens in later rounds.
-expect Str.contains(wants(init(0)), "time.tick:400")
-expect Str.contains(wants({ ..init(0), round: 4 }), "time.tick:280")
+## Match the complete clock request at each speed, including the round cap.
+expect wants(init(0)) == "{\"v\":1,\"subscribe\":[\"time.tick:400\"],\"requests\":[]}"
+expect wants({ ..init(0), round: 2 }) == "{\"v\":1,\"subscribe\":[\"time.tick:360\"],\"requests\":[]}"
+expect wants({ ..init(0), round: 3 }) == "{\"v\":1,\"subscribe\":[\"time.tick:320\"],\"requests\":[]}"
+expect wants({ ..init(0), round: 4 }) == "{\"v\":1,\"subscribe\":[\"time.tick:280\"],\"requests\":[]}"
+expect wants({ ..init(0), round: max_round }) == "{\"v\":1,\"subscribe\":[\"time.tick:280\"],\"requests\":[]}"
 
 ## 2-ply AI avoids stepping into a dead-end corner even if it is the pellet
 trapped = {

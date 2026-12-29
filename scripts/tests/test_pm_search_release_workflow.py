@@ -48,7 +48,11 @@ class PmSearchReleaseWorkflowTest(unittest.TestCase):
         self.assertIn("- pm-search-door", SHARED)
         self.assertIn("pm-search-door)", SHARED)
         self.assertIn('dir="pkgs/pm-search/worker"', SHARED)
-        self.assertIn('build="bun test && npm run deploy -- --dry-run"', SHARED)
+        self.assertIn('build="bun test && ./node_modules/.bin/cf build"', SHARED)
+        self.assertIn(
+            'version_url="https://pm-search-door.developing-today.workers.dev/version"; driver="cf"',
+            SHARED,
+        )
         self.assertIn(
             "https://pm-search-door.developing-today.workers.dev/health", SHARED
         )

@@ -67,6 +67,7 @@ bash stdio/build.sh
 
 ## Host ABI & Platform Contracts
 
+`app.toml` declares `id = "bulls-and-cows"` (`version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/bulls-and-cows"`) and supports `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/bulls-and-cows-web.wasm"`. `game/Game.roc` emits `wants = |_m| "{}"` and contains 48 inline `expect` tests.
 - **World (`program/main.roc`)**: binds
   [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
   (`Game.program`, 8-field record at `game/Game.roc:72`) targeting the Wasm32

@@ -133,6 +133,7 @@ async function setup(t, route = "reviewed", backing = false, owned) {
   const host = {
     ...releaseNames(delegates, { home: primary.claim.event.home, ceiling: () => "public", eligible: () => status.eligible }),
     catalog, releaseSignal: channel.signal, authority: admission.publicKey,
+    ...(owned?.recordedDemoClock && { grants: new Set(["time.tick"]), recordedDemoClock: true }),
     read(id) { reads.push(id); return graph.get(id); },
     buildEvidence: service?.evidence,
     sourceAllowed: id => id === source.id && status.allowed,
@@ -149,7 +150,8 @@ async function setup(t, route = "reviewed", backing = false, owned) {
     },
   };
   const { object: demo } = await captureDemo({ bytes: wasm.bytes, ...status.packet }, host, {
-    seed: "13", actions: owned?.actions ?? [{ op: "touch", participant: 2, text: "left" }],
+    clock: owned?.clock,
+    seed: owned?.seed ?? "13", actions: owned?.actions ?? [{ op: "touch", participant: 2, text: "left" }],
   });
   graph.set(demo.id, demo);
   const payload = { record: status.packet.record, artifact: wasm.id, demos: [demo.id],

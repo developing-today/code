@@ -1,7 +1,8 @@
 # Wireworld Lab
 
 A deterministic circuit lab on the Wireworld rules for Plaza on `roc-world`,
-`roc-web-wasm`, and line-oriented `roc-stdio`. The board is 24 by 12 cells.
+`roc-web-wasm`, line-oriented `roc-stdio`, and the gateway targets `roc-html`,
+`roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`. The board is 24 by 12 cells.
 Each cell is empty (`.`), a conductor (`#`), an electron head (`H`) or an
 electron tail (`t`). On every tick a head becomes a tail, a tail becomes a
 conductor, and a conductor becomes a head when one or two of its eight
@@ -123,10 +124,14 @@ From the repository root (remote CI is the supported verification path):
 
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/wireworld-lab/game/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/wireworld-lab/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/wireworld-lab/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/wireworld-lab/stdio/main.roc
 nix develop ./pkgs/id --command bash pkgs/id/apps/wireworld-lab/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/wireworld-lab/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/wireworld-lab/stdio/build.sh
 node pkgs/id/apps/wireworld-lab/test-web.mjs
+python3 -I pkgs/id/scripts/roc_app_census.py --check --app wireworld-lab
 ```
 
 - `program/build.sh` outputs `program/wireworld-lab.wasm`.
@@ -165,7 +170,7 @@ build scripts (`program/build.sh`, `web/build.sh`, `stdio/build.sh`) are standal
 - **World (`program/main.roc`)**: binds
   [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
   (`Game.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
-  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md) ([`#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)).
 - **Web (`web/main.roc`)**: binds
   [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
   (`Game.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
@@ -179,3 +184,10 @@ build scripts (`program/build.sh`, `web/build.sh`, `stdio/build.sh`) are standal
 - **Wants & Capabilities ([`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md))**:
   [`game/Game.roc`](game/Game.roc) (lines 626–627) implements `wants = |_model| "{}"`,
   matching `purity = "pure"` and `permissions = []` in [`app.toml`](app.toml).
+
+## Fleet Schedule & CI Governance
+
+- **Fleet schedule registry**: [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and recurring fleet cadences.
+- **ID CI check workflow**: [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) — repository CI workflow covering `pkgs/id` checks.
+- **ID Roc game CI workflow**: [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) — repository CI workflow covering `pkgs/id/apps/*` Roc game checks.
+- **Patch-series exchange contract**: [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md) — flat `r3` handoff rules for producer patch series.

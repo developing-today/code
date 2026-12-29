@@ -9,8 +9,11 @@ use serde_json::{Value, json};
 fn test_stdio_reopen() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("host.redb");
+    let executable = std::env::var_os("CARGO_BIN_EXE_id-ordered-cache")
+        .or_else(|| option_env!("CARGO_BIN_EXE_id-ordered-cache").map(Into::into))
+        .context("Cargo or the test runner must provide CARGO_BIN_EXE_id-ordered-cache")?;
     let run = |input: Value| -> Result<Value> {
-        let mut helper = Command::new(env!("CARGO_BIN_EXE_id-ordered-cache"))
+        let mut helper = Command::new(&executable)
             .arg(&path)
             .arg("64")
             .stdin(Stdio::piped())

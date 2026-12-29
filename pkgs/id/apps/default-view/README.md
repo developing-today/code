@@ -57,13 +57,13 @@ All adapters wrap the shared pure package in `core/App.roc` (`core/main.roc`, 14
 - `web/main.roc` — `roc-web-wasm` entrypoint (`App.program`, builds `web/default-view-web.wasm`)
 - `stdio/main.roc` — line-oriented `roc-stdio` entrypoint (`App.stdio_program`, zero `0x1B` ESC bytes)
 
-From `pkgs/id`, inside `nix develop`:
+From the repository root (remote CI is the supported verification path):
 
 ```sh
-roc test apps/default-view/core/main.roc
-bash apps/default-view/program/build.sh
-bash apps/default-view/web/build.sh
-bash apps/default-view/stdio/build.sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/default-view/core/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/default-view/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/default-view/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/default-view/stdio/build.sh
 ```
 
 ## Host ABI & Platform Contracts

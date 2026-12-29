@@ -54,6 +54,7 @@ ChallengeQ : {
 }
 
 Model : {
+    local_only : Bool,
     issues : List(Issue),
     dag_edges : List(Edge),
     soft_links : List(Edge),
@@ -102,6 +103,8 @@ App := {}.{
 
 init : U64 -> Model
 init = |seed| {
+    # A replay cannot request a host stream even before the first input.
+    local_only: seed == 18446744073709551615,
     issues: [],
     dag_edges: [],
     soft_links: [],
@@ -917,7 +920,12 @@ layout = |model, width, _height| {
 # --- Records, Wants, Snapshot / Restore ------------------------------------
 
 wants : Model -> Str
-wants = |_model| "{\"v\":1,\"subscribe\":[\"issues\"],\"requests\":[]}"
+wants = |model|
+    if model.local_only {
+        "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+    } else {
+        "{\"v\":1,\"subscribe\":[\"issues\"],\"requests\":[]}"
+    }
 
 records : Model -> Str
 records = |model| {
@@ -938,17 +946,18 @@ encode_edge = |e| "[${U64.to_str(e.from)},${U64.to_str(e.to)}]"
 
 snapshot : Model -> Str
 snapshot = |model| {
+    local_j = if model.local_only { ",\"local_only\":1" } else { "" }
     issues_j = Str.join_with(List.map(model.issues, encode_issue), ",")
     hard_j = Str.join_with(List.map(model.dag_edges, encode_edge), ",")
     soft_j = Str.join_with(List.map(model.soft_links, encode_edge), ",")
     # Additive only: an idle challenge adds nothing, so the idle snapshot is
-    # byte-identical to the legacy JIR1 format and old snapshots restore idle.
+    # byte-identical to legacy JIR1 for ordinary launches.
     challenge_j = if model.ch_state == "idle" {
         ""
     } else {
         ",\"challenge\":{\"state\":${Line.json_quote(model.ch_state)},\"level\":${U64.to_str(model.ch_level)},\"round\":${U64.to_str(model.ch_round)},\"score\":${I64.to_str(model.ch_score)},\"lives\":${U64.to_str(model.ch_lives)},\"streak\":${U64.to_str(model.ch_streak)},\"best\":${U64.to_str(model.ch_best)},\"hints\":${U64.to_str(model.ch_hints)},\"hint_used\":${if model.ch_hint_used { "1" } else { "0" }},\"seed\":${U64.to_str(model.ch_seed)}}"
     }
-    "{\"v\":\"JIR1\",\"issues\":[${issues_j}],\"dag_edges\":[${hard_j}],\"soft_links\":[${soft_j}],\"audit_count\":${U64.to_str(model.audit_count)},\"outcome\":${Line.json_quote(model.outcome)},\"sprint_filter\":${Line.json_quote(model.sprint_filter)}${challenge_j}}"
+    "{\"v\":\"JIR1\",\"issues\":[${issues_j}],\"dag_edges\":[${hard_j}],\"soft_links\":[${soft_j}],\"audit_count\":${U64.to_str(model.audit_count)},\"outcome\":${Line.json_quote(model.outcome)},\"sprint_filter\":${Line.json_quote(model.sprint_filter)}${challenge_j}${local_j}}"
 }
 
 restore : Str -> Model
@@ -993,6 +1002,7 @@ restore = |text| match RocJson.decode(text) {
                 else if i64_field(ch, "score") < score_floor { score_floor }
                 else { i64_field(ch, "score") }
             base = {
+                local_only: u64_field(doc, "local_only") == 1,
                 issues: issues,
                 dag_edges: hard,
                 soft_links: soft,
@@ -1380,4 +1390,25 @@ expect {
     and Str.contains(stdio_view(board_junk), "ERR: too many words for board")
     and Str.contains(stdio_view(create_junk), "ERR: too many words for create")
     and List.len(create_junk.stdio_issues) == 1
+}
+
+# Oracle: the preset suppresses only the stream. Save and restore preserve
+# that choice and the actual participant edit. Ordinary saves stay unmarked.
+expect {
+    normal = init(13)
+    offline = init(18446744073709551615)
+    edited = update(offline, 1, "{\"kind\":\"Create\",\"id\":1,\"title\":\"Plan a trip\"}")
+    saved = snapshot(edited)
+    loaded = restore(saved)
+    wants(normal) == "{\"v\":1,\"subscribe\":[\"issues\"],\"requests\":[]}"
+    and wants(init(18446744073709551614)) == wants(normal)
+    and !(Str.contains(snapshot(normal), "local_only"))
+    and wants(restore(snapshot(normal))) == wants(normal)
+    and wants(offline) == "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+    and wants(edited) == wants(offline)
+    and wants(loaded) == wants(offline)
+    and List.len(loaded.issues) == 1
+    and Str.contains(saved, "Plan a trip")
+    and snapshot(loaded) == saved
+    and snapshot(update(loaded, 0, "{\"cap\":\"issues\"}")) == saved
 }

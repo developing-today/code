@@ -1,6 +1,7 @@
 //! High-fanout consumer ack-floor isolation, idempotency dedup window
 //! boundaries, retention eviction under burst load, and restart durability
 //! contract tests for `id-transport-nats` (Refs #10215).
+//! Host-side Rust transport contract test suite operating above the Wasm32 guest ABI (`pkgs/id/examples/roc-world/ABI.md`, `pkgs/id/examples/roc-world/platform.roc`).
 
 use std::error::Error;
 

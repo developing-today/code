@@ -79,15 +79,15 @@ Use `Panel.editable_records(data, entry)` to add a single input field.
 `Panel.with_status(body, message, ok)` appends an escaped plain-text status
 line to a snapshot body, and `Panel.split_status(snapshot_text)` extracts
 `{ body, has_status, message, ok }` (returning `has_status: Bool.False` for
-older snapshots without a status line).
+older snapshots without a status line). `Panel.keep_status(program)` wraps a program's `snapshot`/`restore` pair with `with_status` and `split_status`, preserving existing restore behavior on older or malformed snapshots.
 For example, pass `{ label: "Draft", verb: "set", submit: "Save", limit: 120,
 value: draft }` as the entry. A host can display the label, current value
 and submit button from the `input` object and send `set` followed by a
 space and the new text. The numeric limit counts UTF-8 bytes of the value.
 Still validate the command and the value in the update loop.
 
-Run `roc test tests/package.roc` with the pinned compiler. The consumer suite
-includes `CampaignSave0110z`, which checks save, undo and score text across all
+Run `roc test pkgs/id/packages/id-app-kit/package.roc` and `roc test pkgs/id/packages/id-app-kit/tests/package.roc` from the repository root (or `roc test package.roc` and `roc test tests/package.roc` from `pkgs/id/packages/id-app-kit`) with the pinned compiler. The
+[consumer suite](tests/package.roc) runs `Consumer` and `CampaignSave0110z`, which checks save, undo and score text across all
 four campaign statuses.
 
 ## Settings and RunEnvelope
@@ -141,6 +141,25 @@ once on a fresh finish with explicit user consent. Do not submit on render,
 replay or restore. A local session identifier must distinguish repeated runs
 even when seed and tick match. The host can attach discussion by trusted app
 ID without sharing results, player names, inputs or snapshots.
+
+## Exported types and test suites
+
+Each module in [`package.roc`](package.roc) (`[Campaign, Commands, Panel, Settings, RunEnvelope]`) exposes the following public type aliases:
+
+- **`Commands`**: `HostControl : [Pause, Resume, NextTick, Restart(U64), SettingsDelta(Str), Tick(U64), FrameStep({ one : U64, two : U64, steps : U64 }), Unknown]`.
+- **`Panel`**: `Data : { app_id : Str, title : Str, lines : List(Str), message : Str, ok : Bool }`, `Action : { id : Str, action : Str, label : Str }`, `Entry : { label : Str, verb : Str, submit : Str, limit : U64, value : Str }`.
+- **`Settings`**: `FieldKind : [BoolField(Bool), IntRangeField({ default : I64, min : I64, max : I64 }), EnumField({ default : Str, options : List(Str) }), TextField({ default : Str, max_bytes : U64 })]`, `Field : { key : Str, label : Str, kind : FieldKind, affects_cohort : Bool }`, `SettingValue : [BoolVal(Bool), IntVal(I64), StrVal(Str)]`, `Entry : { key : Str, value : SettingValue }`.
+- **`RunEnvelope`**:
+  - `Provenance : [Audited, Verified, SelfReported, Offline]`
+  - `ResultKind : [Score(U64), Match, Completion, None(Str)]`
+  - `RunMeta : { app_id : Str, run_schema : Str, seed : U64, tick : U64, seq : U64, round : U64, paused : Bool, last_step_mode : Str, next_tick_assisted : Bool, adjusted : Bool, offline : Bool, settings : List(Settings.Entry), settings_rev : U64, cohort : Str }`
+  - `AppResult : { app_id : Str, result_kind : ResultKind, metric : Str, cohort : Str, provenance : Provenance, leaderboard_eligible : Bool, excluded_reason : Str, players : List(Str), outcome : Str, summary : Str }`
+  - `WantsSpec : { time_tick_ms : U64, players : Bool, time_now : Bool, schedule : Bool }`
+  - `SnapshotEnvelope : { format : Str, app_id : Str, seed : U64, tick : U64, seq : U64, round : U64, paused : Bool, next_tick_assisted : Bool, adjusted : Bool, offline : Bool, rev : U64, settings_json : Str, payload : Str }`
+  - `ScoreOffer : { app_id : Str, metric : Str, cohort : Str, score : U64 }`
+  - `ScorePlan : [Pending, PrivateOnly, Offer(ScoreOffer)]`
+
+[`package.roc`](package.roc) depends on [`../id-foundation/package.roc`](../id-foundation/package.roc) and [`../../examples/roc-world/package.roc`](../../examples/roc-world/package.roc), and carries 43 inline `expect` assertions across [`Commands.roc`](Commands.roc) (30), [`RunEnvelope.roc`](RunEnvelope.roc) (9), [`Panel.roc`](Panel.roc) (2), [`Settings.roc`](Settings.roc) (2), and [`Campaign.roc`](Campaign.roc) (0). The consumer package [`tests/package.roc`](tests/package.roc) mounts `kit: "../package.roc"` and `lib: "../../../examples/roc-world/package.roc"` and runs 93 `expect` assertions across [`tests/Consumer.roc`](tests/Consumer.roc) (90) and [`tests/CampaignSave0110z.roc`](tests/CampaignSave0110z.roc) (3) (136 total across package and consumer suites).
 
 ## Scheduled CI & Fleet Registry
 

@@ -37,30 +37,44 @@ Declared in `app.toml`:
 
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/ice-crown/game/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/ice-crown/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/ice-crown/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/ice-crown/stdio/main.roc
 nix develop ./pkgs/id --command bash pkgs/id/apps/ice-crown/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/ice-crown/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/ice-crown/stdio/build.sh
+python3 -I pkgs/id/scripts/roc_app_census.py --check --app ice-crown
 ```
 
 ## Host ABI & Platform Contracts
 
 - **World (`program/main.roc`)**: binds
   [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
-  (`Game.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
-  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+  (`Game.program`, `game/Game.roc:21-31`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md)
+  ([`#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)).
 - **Web (`web/main.roc`)**: binds
   [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
-  (`Game.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  (`Game.program`, `game/Game.roc:21-31`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
   [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
 - **Stdio (`stdio/main.roc`)**: binds
   [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
-  (`Inspect.stdio(Game.program)` via `id-midway-kit`) targeting the native `x64musl` 3-callback stdio platform
+  (`Inspect.stdio(Game.program)` via [`id-midway-kit`](../../packages/id-midway-kit/package.roc)) targeting the native `x64musl` 3-callback stdio platform
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
 - **Wants & capability parity**: `game/Game.roc:564-565` returns
   `wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"` (zero runtime host
   subscriptions or capability requests per
-  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)),
-  matching `app.toml` (`purity = "pure"`, `permissions = []`; `Game.program` at
-  `game/Game.roc:21`, 14 inline `expect` checks).
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
+  and [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)),
+  matching [`app.toml`](app.toml) (`app.toml:22-23`, `purity = "pure"`, `permissions = []`; `Game.program` at
+  `game/Game.roc:21-31`, 14 inline `expect` checks).
+
+## Fleet Schedule & CI References
+
+Automated checks and scheduled runs covering `pkgs/id` components are tracked in the repository's central schedule registry and GitHub Actions workflows:
+
+- [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
+- [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC).
+- [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC).

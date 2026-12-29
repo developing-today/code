@@ -15,13 +15,15 @@ fn binding_strategy() -> impl Strategy<Value = QueryBinding> {
         1u64..1_000,
         1u32..32,
     )
-        .prop_map(|(query_digest, scope, issued_at, ttl, initial_max_hops)| QueryBinding {
-            query_digest,
-            scope,
-            issued_at,
-            expires_at: issued_at + ttl,
-            initial_max_hops,
-        })
+        .prop_map(
+            |(query_digest, scope, issued_at, ttl, initial_max_hops)| QueryBinding {
+                query_digest,
+                scope,
+                issued_at,
+                expires_at: issued_at + ttl,
+                initial_max_hops,
+            },
+        )
 }
 
 proptest! {

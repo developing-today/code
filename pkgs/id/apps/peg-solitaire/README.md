@@ -69,15 +69,24 @@ From the repository root (remote CI is the supported verification path; `game/Ga
 
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/peg-solitaire/game/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/peg-solitaire/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/peg-solitaire/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/peg-solitaire/stdio/main.roc
 nix develop ./pkgs/id --command bash pkgs/id/apps/peg-solitaire/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/peg-solitaire/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/peg-solitaire/stdio/build.sh
+python3 -I pkgs/id/scripts/roc_app_census.py --check --app peg-solitaire
 ```
 
 The build scripts emit `program/peg-solitaire.wasm`, `web/peg-solitaire-web.wasm`, and `stdio/peg-solitaire-stdio`.
 
 ## Host ABI & Platform Contracts
 
-- **Core entrypoint & purity:** `game/Game.roc` exports `Game.program` and `Game.stdio_program` with `wants = |_model| "{}"` (`game/Game.roc:651-652`), matching `app.toml` (`purity = "pure"`, `permissions = []`) under [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md).
-- **Host adapters:** `program/main.roc` binds `Game.program` to `roc-world` ([`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md), `plaza_*` v1); `web/main.roc` binds `Game.program` to `roc-web-wasm` ([`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md), `web_*` v1, bundle `web/peg-solitaire-web.wasm`); `stdio/main.roc` binds `Game.stdio_program` to `roc-stdio` ([`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md), `roc_init`/`roc_update`/`roc_view`).
+- **World (`program/main.roc`)**: binds [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc) (`Game.program`, `game/Game.roc:43-53`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1) specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md) ([`#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)).
+- **Web (`web/main.roc`)**: binds [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) (`Game.program`, `game/Game.roc:43-53`) targeting the Web Wasm ABI v1 (`web_*`, v1, bundle `web/peg-solitaire-web.wasm`) specified in [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **Stdio (`stdio/main.roc`)**: binds [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) (`Game.stdio_program`, `game/Game.roc:54-59`) targeting the native `x64musl` 3-callback stdio platform (`roc_init`, `roc_update`, `roc_view`), driven by [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig) (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Capabilities (`wants`)**: [`game/Game.roc`](game/Game.roc) lines 651–652 implement `wants = |_model| "{}"` (no host subscriptions or requests under [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)), matching `purity = "pure"` and `permissions = []` in [`app.toml`](app.toml) (`app.toml:22-23`).
 - **Web & text-protocol routing:** `[interfaces.web]` declares `mode = "adapter"` at `route = "/peg-solitaire"`, and the remaining declared adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) share the same deterministic `text` surface (`line_mode = true`).
+## Scheduled CI coverage
+
+Automated CI verification and scheduled checks for `pkgs/id/` apps are cataloged in [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md) and enforced by [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) and [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml).
