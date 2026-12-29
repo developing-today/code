@@ -161,8 +161,7 @@ test("workerd: two domains and two folders each produce four durable notices acr
 test("offline: private deployment schema resolves the real entrypoint with no public trigger or inbox credentials in source", async () => {
   // Oracle: the parser from the pinned cf package validates locally. No
   // version creation, authentication, network access or provider needed.
-  const cli = createRequire(createRequire(import.meta.url).resolve("cf/package.json"));
-  const { loadAndParseConfig } = await import(cli.resolve("@cloudflare/config"));
+  const { loadAndParseConfig } = await import("@cloudflare/config");
   const path = fileURLToPath(new URL("../mail-private/cloudflare.config.ts",import.meta.url));
   const { config: { worker } } = await loadAndParseConfig(path,{});
   assert.equal(worker.entrypoint,fileURLToPath(new URL("../src/mail/worker.mjs",import.meta.url)));
