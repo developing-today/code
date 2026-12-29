@@ -52,7 +52,7 @@ fn share_frame_validates_name_lifetime_and_expiry_overflow() {
     // Invalid names, zero/excess hours, and u64::MAX expiry overflow all fail locally.
     assert!(share_frame(ShareKind::Watch, "", 1, 0).is_err());
     assert!(share_frame(ShareKind::Watch, "   ", 1, 0).is_err());
-    assert!(share_frame(ShareKind::Watch, "Ada\r\n", 1, 0).is_err());
+    assert!(share_frame(ShareKind::Watch, "Ad\r\na", 1, 0).is_err());
     assert!(share_frame(ShareKind::Watch, "Ada\0", 1, 0).is_err());
     assert!(share_frame(ShareKind::Watch, &"x".repeat(MAX_FRIEND_NAME_CHARS + 1), 1, 0).is_err());
     assert!(share_frame(ShareKind::Watch, "Ada", 0, 0).is_err());

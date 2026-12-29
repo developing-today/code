@@ -30,9 +30,9 @@ fn blob_put_frame_accepts_non_empty_up_to_max_and_encodes_base64() -> Result<(),
 
     assert_eq!(frame.get("type").and_then(|v| v.as_str()), Some("blob_put"));
     let encoded = frame
-        .get("body")
+        .get("data_base64")
         .and_then(|v| v.as_str())
-        .ok_or_else(|| "missing base64 body field".to_owned())?;
+        .ok_or_else(|| "missing base64 data_base64 field".to_owned())?;
     let decoded = STANDARD
         .decode(encoded)
         .map_err(|err| format!("invalid base64 body: {err}"))?;

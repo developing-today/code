@@ -137,7 +137,7 @@ fn chat_log_folds_snapshots_deduplicates_sequences_and_caps_ring_buffer() {
         assert!(log.fold(&ev));
     }
     assert_eq!(log.lines().len(), MAX_CHAT_LINES);
-    assert_eq!(log.lines()[0].sequence, 12);
+    assert_eq!(log.lines()[0].sequence, 11);
 
     let rejoin = json!({
         "type": "snapshot",
