@@ -4,6 +4,7 @@ This page says where each kind of document lives in this repository and how it c
 
 ## Recent design records
 
+- [mcpx OAuth standards audit, hosted-approval (RFC 8628) & programmatic enrollment (#35075, #35123)](2026-12-29T07-45-00Z_audit_mcpx-oauth-standards/README.md) — 10-item MCP authorization standards audit with live probe evidence, plus designs for CIMD, RFC 8628 device-flow hosted approval, and Secrets-Door-delivered admin-programmatic enrollment.
 - [A private native host for graph.get (#32432)](2026-12-28T14-41-39Z_design_native_graph_dispatch/2026-12-28T14-41-39Z_design_native_graph_dispatch.md)
 - [Merging divergent graph document edits (#32509)](2026-12-27T22-06-37Z_feature_graph_transform_merge/2026-12-27T22-06-37Z_feature_graph_transform_merge.md)
 - [A signed session close for a private graph document (#32508)](2026-12-27T21-52-00Z_design_graph_session_close/2026-12-27T21-52-00Z_design_graph_session_close.md)

@@ -66,16 +66,22 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/telnet-viewer/stdio/build.sh
 
 - **World (`program/main.roc`)**: binds
   [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
-  (`App.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
-  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+  (`App.program`, 8-field record at `core/App.roc:84-94`) targeting the Wasm32
+  8-callback Plaza guest ABI v1 (`plaza_*`, `plaza_abi_version() -> 1`)
+  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md)
+  (capability protocol: [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)).
 - **Web (`web/main.roc`)**: binds
   [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
-  (`App.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
-  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+  (`App.program`, `route = "/telnet-viewer"`, `mode = "adapter"`, bundle
+  `web/telnet-viewer-web.wasm`) targeting the 8-callback Web Wasm ABI v1
+  (`web_*`) specified in [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
 - **Stdio (`stdio/main.roc`)**: binds
   [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
-  (`App.stdio_program`) targeting the native `x64musl` 3-callback stdio platform
-  (`roc_init`, `roc_update`, `roc_view`), driven by
-  [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
+  (`App.stdio_program`, defined at `core/App.roc:96-105`) targeting the native
+  `x64musl` 3-callback stdio host (`roc_init`, `roc_update`, `roc_view`),
+  driven by [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
-- **Wants & capabilities ([`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md))**: `core/App.roc:144-145` defines `wants = |_model| "{}"`, emitting no capability requests even though `app.toml:22-23` declares `purity = "impure"` and `permissions = ["net.connect"]`.
+- **Wants & capabilities ([`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md))**:
+  `core/App.roc:144-145` defines `wants = |_model| "{}"`, emitting no capability
+  requests even though [`app.toml`](app.toml) (`app.toml:22-23`) declares
+  `purity = "impure"` and `permissions = ["net.connect"]`.

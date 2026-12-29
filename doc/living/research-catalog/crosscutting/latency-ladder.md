@@ -3,8 +3,8 @@
 - **Status:** `Deep Research Complete`
 - **Category:** `crosscutting`
 - **Tracking Issue(s):** `#27692`, `#28444`, `#27667`, `#20785`
-- **Related Entries:** [`performance-engineering-cpu-profiling.md`](performance-engineering-cpu-profiling.md), [`llvm-lld-mold-linkers.md`](../software-tools/llvm-lld-mold-linkers.md), [`graph-sharding-100m-to-1b.md`](../topics-concepts/graph-sharding-100m-to-1b.md), [`cloudflare-workerd.md`](../software-tools/cloudflare-workerd.md), [`ux-mobile-accessibility.md`](ux-mobile-accessibility.md)
-- **Last Updated:** `2026-12-20`
+- **Related Entries:** [`samply-and-bytehound-rust-cpu-memory-profiling-vs-perf-2026.md`](../languages-apps-runtimes/samply-and-bytehound-rust-cpu-memory-profiling-vs-perf-2026.md), [`mold-30-rust-rewrite-vs-lld-and-wild-high-speed-linkers-2026.md`](../languages-and-runtimes/mold-30-rust-rewrite-vs-lld-and-wild-high-speed-linkers-2026.md), [`graph-sharding-100m-to-1b.md`](../topics-concepts/graph-sharding-100m-to-1b.md), [`cloudflare-workerd.md`](../software-tools/cloudflare-workerd.md), [`ux-mobile-accessibility.md`](ux-mobile-accessibility.md)
+- **Last Updated:** `2026-12-29`
 
 ## 1. Overview
 
@@ -65,8 +65,8 @@ At $N = 10$ shards, ~9.6% of user requests hit the tail; at $N = 100$ peers/shar
 
 ## 4. Related Entities for Recursive Discovery
 
-- [`performance-engineering-cpu-profiling.md`](performance-engineering-cpu-profiling.md) — Hardware PMU counters, TMA, Roofline, and `samply`/`perf` attribution.
-- [`llvm-lld-mold-linkers.md`](../software-tools/llvm-lld-mold-linkers.md) — Developer-loop build latency ladder.
+- [`samply-and-bytehound-rust-cpu-memory-profiling-vs-perf-2026.md`](../languages-apps-runtimes/samply-and-bytehound-rust-cpu-memory-profiling-vs-perf-2026.md) — Hardware PMU counters, TMA, Roofline, and `samply`/`perf` attribution.
+- [`mold-30-rust-rewrite-vs-lld-and-wild-high-speed-linkers-2026.md`](../languages-and-runtimes/mold-30-rust-rewrite-vs-lld-and-wild-high-speed-linkers-2026.md) — Developer-loop build latency ladder.
 - `hdrhistogram-ddsketch` (queued) — Deep comparison of HdrHistogram vs DDSketch vs t-digest for distributed telemetry and OpenTelemetry histograms.
 - `client-side-prediction-rollback` (queued) — GGPO/lockstep rollback netcode for masking physical RTT in multiplayer arcade games.
 

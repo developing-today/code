@@ -32,6 +32,8 @@ cd pkgs/id/packages/id-pig
 roc test tests/package.roc
 ```
 
+The [consumer suite](tests/package.roc) exposes 2 test modules (`Consumer` and `TextConsumer`).
+
 ## Fleet Schedule & CI References
 
 Automated checks and scheduled runs covering `pkgs/id` components are tracked in the repository's central schedule registry and GitHub Actions workflows:

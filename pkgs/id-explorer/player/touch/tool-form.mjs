@@ -151,6 +151,17 @@ function escapeRegExp(text) {
  * The round-trip through jobCommands is the oracle; ambiguous or unsupported
  * command shapes leave the form at its documented starting values.
  */
+// OHMS1 stores the committed calculator input even when older activity
+// envelopes have no form metadata. LED count was optional in that guest
+// command and defaults to one. Only hydrate the representable milliamp form;
+// never replay the command or reinterpret an input in different units.
+export function legacyLedFormCommand(snapshot) {
+  if (snapshot?.v !== "OHMS1" || snapshot.game_on !== 0 || typeof snapshot.input !== "string" ||
+      snapshot.input.length > 1024) return "";
+  const led = /^led supply=([^\s=]+) vf=([^\s=]+) i=([^\s=]+)mA(?: count=([0-9]+))?$/.exec(snapshot.input);
+  return led ? `led supply=${led[1]} vf=${led[2]} i=${led[3]}mA count=${led[4] ?? "1"}` : "";
+}
+
 function restoredJob(jobs, command) {
   if (!Array.isArray(jobs) || typeof command !== "string" || !command) return null;
   for (let jobIndex = 0; jobIndex < jobs.length; jobIndex++) {

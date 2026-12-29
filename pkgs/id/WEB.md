@@ -307,8 +307,8 @@ The core router in `crates/id-web/src/routes.rs` (`create_router_inner`) registe
 46 direct paths (52 method bindings) and merges the world bridge (`world_routes_at`,
 18 paths / 22 method bindings), program gallery (8 paths), program registry (4 paths),
 and runs/sessions/presentation surface (9 paths) — 85 paths and 95 method bindings
-across the tables below, plus `default_home_routes()` (backup API, hosting console,
-viewers, and app surfaces). The separate program-only router (`create_program_router`,
+across the tables below, plus `default_home_routes()` (instance persistence/replay and backup API,
+hosting console, viewers, and app surfaces). The separate program-only router (`create_program_router`,
 one listener pinned to one world) registers 21 paths with 25 method bindings
 (`/`, `/sw.js`, `/assets/{*path}`, plus the 18-path `world_routes_at` surface).
 
@@ -368,18 +368,28 @@ one listener pinned to one world) registers 21 paths with 25 method bindings
 | `/sw.js`                   | GET       | Offline-shell service worker (#13918), root scope               |
 | `/assets/{*path}`          | GET       | Static assets                                                   |
 
-### Backup API (`IDBUNDLE/2`)
+### Instance Persistence, Replay & Backup API (`IDBUNDLE/2`)
 
-Mounted by `crates/id-web/src/default_home_routes/persistence_backup/` (`verify` and `restore` cap raw `IDBUNDLE/2` HTTP uploads at 16 MiB):
+Mounted by `crates/id-web/src/default_home_routes/persistence_backup/` (16 paths / 17 method bindings; `autosave` and `replay/frame` cap payloads at `MAX_AUTOSAVE_PAYLOAD_BYTES + 256 KiB`, and `/api/backup/{verify,restore}` cap raw `IDBUNDLE/2` uploads at 16 MiB):
 
-| Route                              | Method | Description                                                                             |
-| ---------------------------------- | ------ | --------------------------------------------------------------------------------------- |
-| `/api/backup/create`               | POST   | Create a verified `IDBUNDLE/2` backup archive                                           |
-| `/api/backup/list`                 | GET    | List stored backup archives                                                             |
-| `/api/backup/{backup_id}/download` | GET    | Download a stored `IDBUNDLE/2` backup archive                                           |
-| `/api/backup/{backup_id}`          | DELETE | Delete a stored backup archive                                                          |
-| `/api/backup/verify`               | POST   | Verify an uploaded `IDBUNDLE/2` archive (optional `?store=1` to persist in catalog)     |
-| `/api/backup/restore`              | POST   | Atomically restore an `IDBUNDLE/2` archive (optional `?no_auto_pin=1` host sovereignty) |
+| Route                                 | Method    | Description                                                                             |
+| ------------------------------------- | --------- | --------------------------------------------------------------------------------------- |
+| `/api/instances`                      | GET, POST | List registered game/utility instances (`?summary=1`) or register a new instance        |
+| `/api/instances/{id}`                 | GET       | Fetch one instance's metadata and active persistence policy                             |
+| `/api/instances/{id}/policy`          | POST      | Transition an instance's persistence policy (requires `reason`)                         |
+| `/api/instances/{id}/autosave`        | POST      | Store an epoch-fenced auto-save checkpoint                                              |
+| `/api/instances/{id}/autosave/latest` | GET       | Fetch the latest verified auto-save checkpoint                                          |
+| `/api/instances/{id}/autosaves`       | GET       | List retained auto-save checkpoints for the instance                                    |
+| `/api/instances/{id}/replay/frame`    | POST      | Append a deterministic replay frame (with optional keyframe/segment seal)               |
+| `/api/instances/{id}/replay`          | GET       | Fetch the instance's replay tape metadata and frames                                    |
+| `/api/instances/{id}/replay/verify`   | GET       | Verify the full replay tape (header, frames, keyframes, and segment roots)              |
+| `/api/instances/{id}/replay/seek`     | GET       | Plan a deterministic seek using `?seq=N` or `?tick=T`                                   |
+| `/api/backup/create`                  | POST      | Create a verified `IDBUNDLE/2` backup archive                                           |
+| `/api/backup/list`                    | GET       | List stored backup archives                                                             |
+| `/api/backup/{backup_id}/download`    | GET       | Download a stored `IDBUNDLE/2` backup archive                                           |
+| `/api/backup/{backup_id}`             | DELETE    | Delete a stored backup archive                                                          |
+| `/api/backup/verify`                  | POST      | Verify an uploaded `IDBUNDLE/2` archive (optional `?store=1` to persist in catalog)     |
+| `/api/backup/restore`                 | POST      | Atomically restore an `IDBUNDLE/2` archive (optional `?no_auto_pin=1` host sovereignty) |
 
 ### World bridge
 

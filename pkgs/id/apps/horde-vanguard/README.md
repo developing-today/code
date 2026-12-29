@@ -168,9 +168,9 @@ python3 -I pkgs/id/scripts/roc_app_census.py --check --app horde-vanguard
 
 - **Canonical ABI & capability specs**: [roc-world/ABI.md](../../examples/roc-world/ABI.md) (Wasm32 8-callback Plaza ABI v1), [roc-web-wasm/ABI.md](../../examples/roc-web-wasm/ABI.md) (browser WASM host ABI), [roc-stdio/README.md](../../examples/roc-stdio/README.md) (line-oriented `roc-stdio` host), [WANTS_PROTOCOL.md](../../crates/id-caps/WANTS_PROTOCOL.md), and [`roc-world` Capability Protocol](../../examples/roc-world/ABI.md#capability-protocol) (`wants` capability envelope protocol).
 - **Platform bindings**:
-  - `program/main.roc` — binds `Game.program` (`game/Game.roc:21-31`) to the `roc-world` platform.
-  - `web/main.roc` — binds `Game.program` (`game/Game.roc:21-31`) to the `roc-web-wasm` platform (`wasm_bundle = "web/horde-vanguard-web.wasm"`).
-  - `stdio/main.roc` — binds `Inspect.stdio(Game.program)` (via `id-midway-kit`) to the `roc-stdio` platform.
+  - `program/main.roc` (`line 10`: `program = Game.program`, `game/Game.roc:21-31`) — binds to [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc).
+  - `web/main.roc` (`line 10`: `program = Game.program`, `game/Game.roc:21-31`) — binds to [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) (`wasm_bundle = "web/horde-vanguard-web.wasm"`).
+  - `stdio/main.roc` (`line 12`: `program = Inspect.stdio(Game.program)`) — binds via [`id-midway-kit/package.roc`](../../packages/id-midway-kit/package.roc) to [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) and the native 3-callback host ([`stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)).
 - **Manifest & capability parity (`app.toml` vs `game/Game.roc`)**:
   - `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`.
   - `app.toml` declares `purity = "pure"` alongside `permissions = ["graph", "graph.read"]`, while `game/Game.roc:2406-2407` returns the empty v1 `wants` envelope `{"v":1,"subscribe":[],"requests":[]}` unconditionally (graph records are emitted passively in `records()` JSON as `graph_records`; manifest-vs-`wants` reconciliation is tracked under `#20792`).

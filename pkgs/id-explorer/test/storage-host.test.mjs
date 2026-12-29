@@ -369,3 +369,31 @@ test("#32543 stale generation cannot commit or delete a replacement, even after 
   assert.equal(host.allowances.namespace(a, first).usage.egressBytes, sent);
   assert.equal(host.allowances.namespace(a, first).usage.storedBytes, file.size);
 });
+
+test("#32543 a flat upload reclaims an expired stream's capacity without a host restart", async t => {
+  const { host, first, second, a, user, configure, db, advance } = await fixture(t);
+  const { id, file, parts } = await chunkFixture(370000);
+  await configure(user, { ...limits, storedBytes: file.size });
+  const ready = Promise.withResolvers(), resume = Promise.withResolvers();
+  const stalled = host.storeChunks(a, first, id, file, (async function* () {
+    yield* parts();
+    ready.resolve();
+    await resume.promise;
+  })());
+  await ready.promise;
+  const item = fileOf(file.size);
+  try {
+    advance(899_999);
+    assert.throws(() => host.store(a, second, item), { code: "storage-denied" });
+    assert.ok(db.sql.exec("SELECT 1 FROM graph_holding_chunks LIMIT 1").toArray().length);
+    advance(1);
+    host.store(a, second, item);
+    assert.equal(db.sql.exec("SELECT 1 FROM graph_holding_chunks LIMIT 1").toArray().length, 0);
+    assert.equal(db.sql.exec("SELECT 1 FROM storage_uploads LIMIT 1").toArray().length, 0);
+  } finally {
+    resume.resolve();
+    await assert.rejects(stalled, { code: "storage-unavailable" });
+  }
+  assert.equal(host.allowances.namespace(a, second).usage.storedBytes, item.bytes.length);
+  assert.deepEqual((await host.serve(a, second, item.object)).bytes, item.bytes);
+});

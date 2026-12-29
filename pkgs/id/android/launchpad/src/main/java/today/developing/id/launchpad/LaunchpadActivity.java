@@ -106,6 +106,8 @@ public final class LaunchpadActivity extends Activity {
         titleView = title;
         title.setTypeface(Typeface.DEFAULT_BOLD);
         applyTitleMark();
+        // Heal any drift between the stored mark color and the launcher icon.
+        LauncherIcon.applyStored(this);
         title.setCompoundDrawablePadding(dp(8));
         bar.addView(title, flex());
         Button sound = button("♪", () -> {
@@ -994,6 +996,7 @@ public final class LaunchpadActivity extends Activity {
                 markDraft[0] = chosen;
                 MarkColor.save(LaunchpadActivity.this, chosen);
                 applyTitleMark();
+                LauncherIcon.apply(LaunchpadActivity.this, chosen);
                 updateMarkSelection.run();
             });
             markList.addView(item, margin(4));
@@ -1008,6 +1011,7 @@ public final class LaunchpadActivity extends Activity {
                     NativeAppearance.save(this, AppearanceChoice.DEFAULT);
                     MarkColor.save(this, MarkColor.DEFAULT);
                     applyTitleMark();
+                    LauncherIcon.apply(this, MarkColor.DEFAULT);
                     notice("Appearance reset to default.");
                 })
                 .setNegativeButton("Web editor…", (d, w) -> hosted(HostedLinks.APPEARANCE))

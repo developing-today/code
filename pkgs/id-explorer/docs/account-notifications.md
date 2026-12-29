@@ -52,6 +52,44 @@ The #32560 coexistence proposal remains under review. This integration
 does not consume mail, send notifications outside the catalog or mount a
 public route. The shared admin interface is tracked in #32553.
 
+## Authenticated account host
+
+The [account handler](account-takedown-host.md) connects the existing
+signed forms and account reports to the same inbox as the review panel.
+Use `takedownTransport` for the account commands. The active session
+and current grants determine whose inbox, priority list and read state
+the caller can see.
+
+For existing private delivery receipts, supply
+`trust.notificationSource(ref)` and `trust.canReadReview(actor, ref)`.
+Only the owning server calls `host.recordSource(ref)` after retention.
+The resolver must return the exact opaque reference, source, class, kind
+and timestamp. A retry of the identical receipt yields the same card.
+The browser has no command for inserting receipts or posts.
+
+Private ID and PM panels can use `readCircle` from
+`takedownTransport(principal)` alongside its `call` method. Both requests
+must reach the same authenticated catalog. The panel checks the current
+notice route before and after loading the selected post. The reader
+sends only a same-origin object read. The panel shows the post as plain
+text in a dismissible dialog and discards it on sign-out. Hosts without
+the reader retain their own authorized `open` handler.
+
+Set `circleFollows: true` on the catalog host and in the panel to use
+Circles for community activity. Supply `trust.canFollow` and
+`trust.canReadActivity` alongside the current ceiling. Pass
+`host.indexCirclePost` as the sixth argument to the existing
+`circleResponse` on the same SQLite catalog. This makes post creation
+and inbox indexing atomic. The account handler provides `circle-choices`,
+`circle-topics` and `circle-open`. For an activity link, call
+`circle-open` with the current `owner` and notification `id` and pass the
+returned object command to the authorized Circles reader. The reader
+rechecks membership before returning content.
+
+Run `test/account-host-notifications.test.mjs` in Fleet for the combined
+account path. It exercises actual posts, signed filings and a synthetic
+retained receipt, without accepting or delivering mail.
+
 ## Private web harness
 
 Run `CHROME_BIN=/path/to/chrome node --experimental-transform-types test/account-review-browser.mjs`

@@ -63,3 +63,12 @@ This package is not a registered app or host protocol. The [starter design](../.
 - **`Archive`** (`Archive.roc`): `Failure` (`TooLarge`, `BadFrame`, `BadVersion`, `BadDeal`, `BadCommand(U64)`), `encode : Checkpoint.Record -> Try(Str, Failure)`, and `decode : Str -> Try(Checkpoint.Record, Failure)`.
 - **`Text`** (`Text.roc`): `render` to format a `View.Player` board as text.
 - **`Hints`** (`Hints.roc`): `commands : Session.State -> List(Str)` to enumerate legal command strings for the current session state.
+
+## Testing
+
+```sh
+cd pkgs/id/packages/id-solitaire
+roc test tests/package.roc
+```
+
+The [consumer suite](tests/package.roc) exposes 2 test modules (`Consumer` and `Replay`).

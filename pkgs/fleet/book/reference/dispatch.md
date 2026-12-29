@@ -127,3 +127,7 @@ $ fleet dispatch enqueue --repo developing-today/code --title "Triage the red ni
 ```
 
 Enqueues a CI-investigation task without launching a session.
+
+## Related documentation
+
+- [Fleet schedule registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of recurring fleet automation, scheduled GitHub Actions workflows, and host timer cadences across the estate.

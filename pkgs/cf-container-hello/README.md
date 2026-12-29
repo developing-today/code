@@ -19,9 +19,11 @@ Routes:
   "their platform" from "the wedged Oct-20 application")
 - `/worker-marker` — plain Worker response, to tell Worker-served from
   container-served apart (public; touches no container)
-- `/version` — unauthenticated `{ok, service, version}` deployed commit
-  stamp (`#15793`, verified by `cf-worker-versions-release.yml` and
-  polled by `pm-console-edge`; touches no container)
+- `GET /version` — unauthenticated `{ok, service, version}` deployed commit
+  stamp read from the deploy-stamped `VERSION` var (falls back to
+  `"unknown"` when unset; `405` on non-GET; `#15793`, verified by
+  `cf-worker-versions-release.yml` and polled by `pm-console-edge`;
+  touches no container)
 
 ## Auth — required before any deploy (#955)
 
