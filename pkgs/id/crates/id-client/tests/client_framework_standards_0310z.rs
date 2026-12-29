@@ -37,7 +37,9 @@ fn enrollment_hardware_posture_backup_exclusions_and_secret_zeroization() {
         let sample = format!("/data/user/0/org.example.id/files/key{suffix}");
         assert!(is_backup_excluded(&sample));
     }
-    assert!(!is_backup_excluded("/data/user/0/org.example.id/files/cache.json"));
+    assert!(!is_backup_excluded(
+        "/data/user/0/org.example.id/files/cache.json"
+    ));
 
     let mut secret = SecretBuffer::new(b"device-enrollment-seed-0310z");
     assert_eq!(secret.expose(), b"device-enrollment-seed-0310z");

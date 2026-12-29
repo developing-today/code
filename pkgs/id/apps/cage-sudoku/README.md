@@ -95,14 +95,15 @@ Single JSON object containing `app_id` (`"cage-sudoku"`), `seed`, `puzzle`, `puz
 ## Verification
 
 ```bash
-export PATH="/home/antigravity/.local/bin:$PATH"
-roc test pkgs/id/apps/cage-sudoku/game/main.roc
-roc check pkgs/id/apps/cage-sudoku/program/main.roc
-roc check pkgs/id/apps/cage-sudoku/web/main.roc
-roc check pkgs/id/apps/cage-sudoku/stdio/main.roc
-bash pkgs/id/apps/cage-sudoku/program/build.sh
-bash pkgs/id/apps/cage-sudoku/web/build.sh
-bash pkgs/id/apps/cage-sudoku/stdio/build.sh
+nix develop ./pkgs/id --command bash -c '
+  roc test pkgs/id/apps/cage-sudoku/game/main.roc &&
+  roc check pkgs/id/apps/cage-sudoku/program/main.roc &&
+  roc check pkgs/id/apps/cage-sudoku/web/main.roc &&
+  roc check pkgs/id/apps/cage-sudoku/stdio/main.roc &&
+  bash pkgs/id/apps/cage-sudoku/program/build.sh &&
+  bash pkgs/id/apps/cage-sudoku/web/build.sh &&
+  bash pkgs/id/apps/cage-sudoku/stdio/build.sh
+'
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app cage-sudoku
 ```
 

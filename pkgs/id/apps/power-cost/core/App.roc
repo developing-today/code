@@ -1,6 +1,7 @@
 import kit.Campaign
 import kit.Commands
 import kit.Panel
+import lib.RocJson
 import shared.Portions
 import util.Workspace
 import util.WorkspaceModes
@@ -94,8 +95,8 @@ panel = |model| { app_id, title, lines: display_lines(model), message: model.mes
 
 layout : Model, U64, U64 -> Str
 layout = |model, _w, _h| {
-    body = Panel.with_actions(panel(model), "Buttons send the exact commands shown below; the text box and terminal accept the same commands.", panel_actions(model))
-    "${body}\n${goal_line(model)}\n${buttons_row(model)}"
+    data = Panel.append_line(panel(model), goal_line(model))
+    Panel.with_actions(data, "Try an example", panel_actions(model))
 }
 
 ## State-aware deck: every token in the Buttons row (and every Panel
@@ -607,9 +608,22 @@ job_params = |level, set_no, seed| {
     { ..base, watts: base.watts + w_steps * 500, rate: base.rate + r_steps * 1000 }
 }
 
+job_baseline_prompts : List(Str)
+job_baseline_prompts = [
+    "",
+    "Job 1: 100 W, 10 h/day, 1 day, 10 cents/kWh. Cost in cents?",
+    "Job 2: 500 W, 2 h/day, 7 days, 20 cents/kWh. Cost in cents?",
+    "Job 3: 1500 W, 4 h/day, 28 days, 16.5 cents/kWh. Cost in cents?",
+    "Job 4: 100 W, 24 h/day, 30 days, 20 cents/kWh. Cost in cents?",
+    "Job 5: 750 W, 8 h/day, 30 days, 16.5 cents/kWh. Cost in cents?",
+    "Job 6: 60 W, 5 h/day, 365 days, 15 cents/kWh. Cost in cents?",
+    "Job 7: 2000 W, 3 h/day, 14 days, 25 cents/kWh. Cost in cents?",
+    "Job 8: 1200 W, 6.5 h/day, 31 days, 18.5 cents/kWh. Cost in cents?",
+]
+
 job_prompt : U64, U64, U64 -> Str
 job_prompt = |level, set_no, seed| if set_no == 0 and seed % 7 == 0 {
-    if level == 1 { "Job 1: 100 W, 10 h/day, 1 day, 10 cents/kWh. Cost in cents?" } else if level == 2 { "Job 2: 500 W, 2 h/day, 7 days, 20 cents/kWh. Cost in cents?" } else if level == 3 { "Job 3: 1500 W, 4 h/day, 28 days, 16.5 cents/kWh. Cost in cents?" } else if level == 4 { "Job 4: 100 W, 24 h/day, 30 days, 20 cents/kWh. Cost in cents?" } else if level == 5 { "Job 5: 750 W, 8 h/day, 30 days, 16.5 cents/kWh. Cost in cents?" } else if level == 6 { "Job 6: 60 W, 5 h/day, 365 days, 15 cents/kWh. Cost in cents?" } else if level == 7 { "Job 7: 2000 W, 3 h/day, 14 days, 25 cents/kWh. Cost in cents?" } else if level == 8 { "Job 8: 1200 W, 6.5 h/day, 31 days, 18.5 cents/kWh. Cost in cents?" } else { "" }
+    List.get(job_baseline_prompts, level) ?? ""
 } else {
     p = job_params(level, set_no, seed)
     set_part = if set_no == 0 { "" } else { " (set ${(set_no + 1).to_str()})" }
@@ -689,9 +703,24 @@ grade_for = |score, banked, status| {
     }
 }
 
+## Format changing campaign counters through one loop. Repeating separate
+## decimal conversion at each interpolation creates large Wasm bodies.
+number_text : List(U64) -> List(Str)
+number_text = |numbers| List.map(numbers, |number| number.to_str())
+
+hud_numbers : Model -> List(Str)
+hud_numbers = |m| number_text([
+    m.game_level, m.game_score, m.game_lives, m.game_tries, m.game_streak,
+    m.game_hints, m.game_pick, miss_penalty(m.game_level), hint_cost(m.game_level),
+])
+
+text_at : List(Str), U64 -> Str
+text_at = |texts, index| List.get(texts, index) ?? ""
+
 score_text : Model -> Str
 score_text = |m| if m.game_status == 1 {
-    "Score: ${m.game_score.to_str()}  Job: ${m.game_level.to_str()}/8  Lives: ${m.game_lives.to_str()}  Tries: ${m.game_tries.to_str()}  Streak: ${m.game_streak.to_str()}"
+    hud = hud_numbers(m)
+    "Score: ${text_at(hud, 1)}  Job: ${text_at(hud, 0)}/8  Lives: ${text_at(hud, 2)}  Tries: ${text_at(hud, 3)}  Streak: ${text_at(hud, 4)}"
 } else if m.game_status == 2 {
     "YOU WIN! Final score: ${m.game_score.to_str()} (grade ${grade_for(m.game_score, m.game_banked, m.game_status)}). Type next for a harder set with the score banked, or challenge to restart."
 } else if m.game_status == 3 {
@@ -867,9 +896,12 @@ settle_answer : Model, U64 -> Model
 settle_answer = |model, pick| {
     level = model.game_level
     exact = job_answer(level, model.game_set, model.game_seed)
+    unit = job_unit(level)
     if pick == exact {
         award = 50 + 25 * level + 25 * (model.game_tries - 1) + 10 * model.game_streak - hint_cost(level) * model.game_hints
         score = model.game_score + award
+        text = number_text([exact, award, score, level + 1, miss_penalty(level + 1), hint_cost(level + 1)])
+        prefix = "Exact - ${text_at(text, 0)} ${unit}! +${text_at(text, 1)} points."
         if level >= 8 {
             { ..model,
                 game_pick: pick,
@@ -877,7 +909,7 @@ settle_answer = |model, pick| {
                 game_streak: model.game_streak + 1,
                 game_status: 2,
                 ok: Bool.True,
-                message: "Exact - ${exact.to_str()} ${job_unit(level)}! +${award.to_str()} points. YOU WIN with ${score.to_str()} points (grade ${grade_for(score, model.game_banked, 2)})! Type next for a harder set (score banked), challenge to restart, or reset to clear.",
+                message: "${prefix} YOU WIN with ${text_at(text, 2)} points (grade ${grade_for(score, model.game_banked, 2)})! Type next for a harder set (score banked), challenge to restart, or reset to clear.",
             }
         } else {
             { ..model,
@@ -888,7 +920,7 @@ settle_answer = |model, pick| {
                 game_hints: 0,
                 game_streak: model.game_streak + 1,
                 ok: Bool.True,
-                message: "Exact - ${exact.to_str()} ${job_unit(level)}! +${award.to_str()} points. Job ${(level + 1).to_str()}/8 is harder: misses cost ${miss_penalty(level + 1).to_str()} and hints ${hint_cost(level + 1).to_str()}.",
+                message: "${prefix} Job ${text_at(text, 3)}/8 is harder: misses cost ${text_at(text, 4)} and hints ${text_at(text, 5)}.",
             }
         }
     } else {
@@ -906,10 +938,11 @@ settle_answer = |model, pick| {
         } else {
             ""
         }
+        text = number_text([pick, exact, deducted, tries, level, if model.game_lives > 1 { model.game_lives - 1 } else { 0 }, score])
         miss = if pick < exact {
-            "Too low: ${pick.to_str()} ${job_unit(level)} falls short.${band}"
+            "Too low: ${text_at(text, 0)} ${unit} falls short.${band}"
         } else {
-            "Too high: ${pick.to_str()} ${job_unit(level)} overshoots.${band}"
+            "Too high: ${text_at(text, 0)} ${unit} overshoots.${band}"
         }
         tries_word = if tries == 1 { "try" } else { "tries" }
         life_danger = if model.game_lives == 2 { " DANGER: last life." } else { "" }
@@ -928,7 +961,7 @@ settle_answer = |model, pick| {
                 game_score: score,
                 game_tries: tries,
                 ok: Bool.False,
-                message: "${miss} -${deducted.to_str()} points, ${tries.to_str()} ${tries_word} left on job ${level.to_str()}/8. Dial with +/+10/+100/-/-10/-100 or answer a new count; answers cannot be undone.${danger}",
+                message: "${miss} -${text_at(text, 2)} points, ${text_at(text, 3)} ${tries_word} left on job ${text_at(text, 4)}/8. Dial with +/+10/+100/-/-10/-100 or answer a new count; answers cannot be undone.${danger}",
             }
         } else if model.game_lives > 1 {
             lives = model.game_lives - 1
@@ -940,7 +973,7 @@ settle_answer = |model, pick| {
                 game_streak: 0,
                 game_lives: lives,
                 ok: Bool.False,
-                message: "${miss} Out of tries - the exact answer was ${exact.to_str()} ${job_unit(level)}. That costs a life; ${lives.to_str()} left.${life_danger} Retry job ${level.to_str()}/8.",
+                message: "${miss} Out of tries - the exact answer was ${text_at(text, 1)} ${unit}. That costs a life; ${text_at(text, 5)} left.${life_danger} Retry job ${text_at(text, 4)}/8.",
             }
         } else {
             { ..model,
@@ -951,7 +984,7 @@ settle_answer = |model, pick| {
                 game_lives: 0,
                 game_status: 3,
                 ok: Bool.False,
-                message: "${miss} Out of tries and out of lives - the exact answer was ${exact.to_str()} ${job_unit(level)}. GAME OVER with ${score.to_str()} points (grade ${grade_for(score, model.game_banked, 3)}). Type next to retry this set, challenge to restart, or reset to clear.",
+                message: "${miss} Out of tries and out of lives - the exact answer was ${text_at(text, 1)} ${unit}. GAME OVER with ${text_at(text, 6)} points (grade ${grade_for(score, model.game_banked, 3)}). Type next to retry this set, challenge to restart, or reset to clear.",
             }
         }
     }
@@ -961,10 +994,11 @@ game_lines : Model -> List(Str)
 game_lines = |m| {
     if m.game_status == 1 {
         set_part = if m.game_set == 0 { "" } else { " (set ${(m.game_set + 1).to_str()})" }
+        hud = hud_numbers(m)
         head = [
-            "Job ${m.game_level.to_str()}/8${set_part}  Score: ${m.game_score.to_str()}  Lives: ${m.game_lives.to_str()}  Tries: ${m.game_tries.to_str()}  Streak: ${m.game_streak.to_str()}  Hints: ${m.game_hints.to_str()}/3",
+            "Job ${text_at(hud, 0)}/8${set_part}  Score: ${text_at(hud, 1)}  Lives: ${text_at(hud, 2)}  Tries: ${text_at(hud, 3)}  Streak: ${text_at(hud, 4)}  Hints: ${text_at(hud, 5)}/3",
             job_prompt(m.game_level, m.game_set, m.game_seed),
-            "Pick: ${m.game_pick.to_str()} ${job_unit(m.game_level)}. Answer the exact count! Misses cost ${miss_penalty(m.game_level).to_str()}, hints ${hint_cost(m.game_level).to_str()} each.",
+            "Pick: ${text_at(hud, 6)} ${job_unit(m.game_level)}. Answer the exact count! Misses cost ${text_at(hud, 7)}, hints ${text_at(hud, 8)} each.",
         ]
         if m.game_tries == 1 and m.game_lives == 1 {
             List.append(head, "DANGER: last life and last try - a miss ends the campaign.")
@@ -1017,33 +1051,41 @@ display_lines = |m| if m.game_status == 0 {
 ## is simply dropped, preserving the campaign itself.
 game_text : Model -> Str
 game_text = |m| {
-    prev_flag = if m.has_prev { "1" } else { "0" }
-    seed_part = if m.game_seed == 0 { "" } else { " ${m.game_seed.to_str()}" }
-    "game ${m.game_level.to_str()} ${m.game_score.to_str()} ${m.game_lives.to_str()} ${m.game_tries.to_str()} ${m.game_pick.to_str()} ${m.game_hints.to_str()} ${m.game_streak.to_str()} ${m.game_status.to_str()} ${m.prev_level.to_str()} ${m.prev_score.to_str()} ${m.prev_lives.to_str()} ${m.prev_tries.to_str()} ${m.prev_pick.to_str()} ${m.prev_hints.to_str()} ${m.prev_streak.to_str()} ${m.prev_status.to_str()} ${prev_flag} ${m.game_set.to_str()} ${m.game_banked.to_str()}${seed_part}"
+    prev_flag = if m.has_prev { 1 } else { 0 }
+    fields = [
+        m.game_level, m.game_score, m.game_lives, m.game_tries,
+        m.game_pick, m.game_hints, m.game_streak, m.game_status,
+        m.prev_level, m.prev_score, m.prev_lives, m.prev_tries,
+        m.prev_pick, m.prev_hints, m.prev_streak, m.prev_status,
+        prev_flag, m.game_set, m.game_banked,
+    ]
+    with_seed = if m.game_seed == 0 { fields } else { List.append(fields, m.game_seed) }
+    Str.concat("game ", Str.join_with(List.map(with_seed, |field| field.to_str()), " "))
 }
 
 word_is : List(Str), U64, U64 -> Bool
 word_is = |words, idx, value| Commands.arg(words, idx) == value.to_str()
 
-game_valid : List(Str) -> Bool
-game_valid = |words| {
-    level = Portions.amount(Commands.arg(words, 1), 0)
-    score = Portions.amount(Commands.arg(words, 2), 0)
-    lives = Portions.amount(Commands.arg(words, 3), 0)
-    tries = Portions.amount(Commands.arg(words, 4), 0)
-    pick = Portions.amount(Commands.arg(words, 5), 0)
-    hints = Portions.amount(Commands.arg(words, 6), 0)
-    streak = Portions.amount(Commands.arg(words, 7), 0)
-    status = Portions.amount(Commands.arg(words, 8), 0)
-    set_no = if List.len(words) >= 20 { Portions.amount(Commands.arg(words, 18), 0) } else { 0 }
-    banked = if List.len(words) >= 20 { Portions.amount(Commands.arg(words, 19), 0) } else { 0 }
-    seed = if List.len(words) == 21 { Portions.amount(Commands.arg(words, 20), 0) } else { 0 }
-    canonical = word_is(words, 1, level) and word_is(words, 2, score)
-        and word_is(words, 3, lives) and word_is(words, 4, tries)
-        and word_is(words, 5, pick) and word_is(words, 6, hints)
-        and word_is(words, 7, streak) and word_is(words, 8, status)
-        and (List.len(words) == 18 or (word_is(words, 18, set_no) and word_is(words, 19, banked)))
-        and (List.len(words) != 21 or word_is(words, 20, seed))
+game_number : List(U64), U64 -> U64
+game_number = |numbers, index| List.get(numbers, index) ?? 0
+
+game_valid : List(Str), List(U64) -> Bool
+game_valid = |words, numbers| {
+    level = game_number(numbers, 1)
+    score = game_number(numbers, 2)
+    lives = game_number(numbers, 3)
+    tries = game_number(numbers, 4)
+    pick = game_number(numbers, 5)
+    hints = game_number(numbers, 6)
+    streak = game_number(numbers, 7)
+    status = game_number(numbers, 8)
+    set_no = if List.len(words) >= 20 { game_number(numbers, 18) } else { 0 }
+    banked = if List.len(words) >= 20 { game_number(numbers, 19) } else { 0 }
+    seed = if List.len(words) == 21 { game_number(numbers, 20) } else { 0 }
+    base_fields = [1, 2, 3, 4, 5, 6, 7, 8]
+    set_fields = if List.len(words) >= 20 { List.concat(base_fields, [18, 19]) } else { base_fields }
+    canonical_fields = if List.len(words) == 21 { List.append(set_fields, 20) } else { set_fields }
+    canonical = List.all(canonical_fields, |idx| word_is(words, idx, game_number(numbers, idx)))
     status_ok = (status == 1 and lives >= 1 and lives <= 3 and tries >= 1 and tries <= 3 and streak < level)
         or (status == 2 and level == 8 and lives >= 1 and lives <= 3 and tries >= 1 and tries <= 3 and streak >= 1 and streak <= 8)
         or (status == 3 and lives == 0 and tries == 0 and streak == 0)
@@ -1057,50 +1099,62 @@ game_valid = |words| {
         and banked <= set_no * 1980
         and score >= banked
         and score <= banked + max_earned(level, status)
-        and Portions.amount(Commands.arg(words, 9), 0) <= 8
-        and Portions.amount(Commands.arg(words, 10), 0) <= 9999999
-        and Portions.amount(Commands.arg(words, 11), 0) <= 3
-        and Portions.amount(Commands.arg(words, 12), 0) <= 3
-        and Portions.amount(Commands.arg(words, 13), 0) >= 1
-        and Portions.amount(Commands.arg(words, 13), 0) <= 99999
-        and Portions.amount(Commands.arg(words, 14), 0) <= 3
-        and Portions.amount(Commands.arg(words, 15), 0) <= 8
-        and Portions.amount(Commands.arg(words, 16), 0) <= 3
-        and Portions.amount(Commands.arg(words, 17), 0) <= 1
+        and game_number(numbers, 9) <= 8
+        and game_number(numbers, 10) <= 9999999
+        and game_number(numbers, 11) <= 3
+        and game_number(numbers, 12) <= 3
+        and game_number(numbers, 13) >= 1
+        and game_number(numbers, 13) <= 99999
+        and game_number(numbers, 14) <= 3
+        and game_number(numbers, 15) <= 8
+        and game_number(numbers, 16) <= 3
+        and game_number(numbers, 17) <= 1
 }
 
-with_game : Model, List(Str) -> Model
-with_game = |m, words| {
-    set_no = if List.len(words) >= 20 { Portions.amount(Commands.arg(words, 18), 0) } else { 0 }
-    banked = if List.len(words) >= 20 { Portions.amount(Commands.arg(words, 19), 0) } else { 0 }
-    seed = if List.len(words) == 21 { Portions.amount(Commands.arg(words, 20), 0) } else { 0 }
-    prev_ok = Portions.amount(Commands.arg(words, 17), 0) == 1
-        and Portions.amount(Commands.arg(words, 8), 0) == 1
-        and Portions.amount(Commands.arg(words, 9), 0) == Portions.amount(Commands.arg(words, 1), 0)
-        and Portions.amount(Commands.arg(words, 10), 0) == Portions.amount(Commands.arg(words, 2), 0)
-        and Portions.amount(Commands.arg(words, 11), 0) == Portions.amount(Commands.arg(words, 3), 0)
-        and Portions.amount(Commands.arg(words, 12), 0) == Portions.amount(Commands.arg(words, 4), 0)
-        and Portions.amount(Commands.arg(words, 13), 0) != Portions.amount(Commands.arg(words, 5), 0)
-        and Portions.amount(Commands.arg(words, 14), 0) == Portions.amount(Commands.arg(words, 6), 0)
-        and Portions.amount(Commands.arg(words, 15), 0) == Portions.amount(Commands.arg(words, 7), 0)
-        and Portions.amount(Commands.arg(words, 16), 0) == 1
+with_game : Model, List(Str), List(U64) -> Model
+with_game = |m, words, numbers| {
+    level = game_number(numbers, 1)
+    score = game_number(numbers, 2)
+    lives = game_number(numbers, 3)
+    tries = game_number(numbers, 4)
+    pick = game_number(numbers, 5)
+    hints = game_number(numbers, 6)
+    streak = game_number(numbers, 7)
+    status = game_number(numbers, 8)
+    old_level = game_number(numbers, 9)
+    old_score = game_number(numbers, 10)
+    old_lives = game_number(numbers, 11)
+    old_tries = game_number(numbers, 12)
+    old_pick = game_number(numbers, 13)
+    old_hints = game_number(numbers, 14)
+    old_streak = game_number(numbers, 15)
+    old_status = game_number(numbers, 16)
+    flag = game_number(numbers, 17)
+    set_no = if List.len(words) >= 20 { game_number(numbers, 18) } else { 0 }
+    banked = if List.len(words) >= 20 { game_number(numbers, 19) } else { 0 }
+    seed = if List.len(words) == 21 { game_number(numbers, 20) } else { 0 }
+    prev_ok = flag == 1
+        and status == 1
+        and old_pick != pick
+        and old_status == 1
+        and List.all([1, 2, 3, 4, 6, 7], |index| game_number(numbers, index + 8) == game_number(numbers, index))
     restored = { ..m,
-        game_level: Portions.amount(Commands.arg(words, 1), 0),
-        game_score: Portions.amount(Commands.arg(words, 2), 0),
-        game_lives: Portions.amount(Commands.arg(words, 3), 0),
-        game_tries: Portions.amount(Commands.arg(words, 4), 0),
-        game_pick: Portions.amount(Commands.arg(words, 5), 0),
-        game_hints: Portions.amount(Commands.arg(words, 6), 0),
-        game_streak: Portions.amount(Commands.arg(words, 7), 0),
-        game_status: Portions.amount(Commands.arg(words, 8), 0),
-        prev_level: Portions.amount(Commands.arg(words, 9), 0),
-        prev_score: Portions.amount(Commands.arg(words, 10), 0),
-        prev_lives: Portions.amount(Commands.arg(words, 11), 0),
-        prev_tries: Portions.amount(Commands.arg(words, 12), 0),
-        prev_pick: Portions.amount(Commands.arg(words, 13), 0),
-        prev_hints: Portions.amount(Commands.arg(words, 14), 0),
-        prev_streak: Portions.amount(Commands.arg(words, 15), 0),
-        prev_status: Portions.amount(Commands.arg(words, 16), 0),
+        game_level: level,
+        game_score: score,
+        game_lives: lives,
+        game_tries: tries,
+        game_pick: pick,
+        game_hints: hints,
+        game_streak: streak,
+        game_status: status,
+        prev_level: old_level,
+        prev_score: old_score,
+        prev_lives: old_lives,
+        prev_tries: old_tries,
+        prev_pick: old_pick,
+        prev_hints: old_hints,
+        prev_streak: old_streak,
+        prev_status: old_status,
         has_prev: prev_ok,
         game_set: set_no,
         game_banked: banked,
@@ -1128,10 +1182,17 @@ restore = |text| {
     parts = Campaign.split(text)
     if List.is_empty(parts.game_words) {
         restore_base(parts.base)
-    } else if game_valid(parts.game_words) {
-        with_game(restore_base(parts.base), parts.game_words)
-    } else {
+    } else if List.len(parts.game_words) > 21 {
         init(0)
+    } else {
+        # Parse once. Both the validation checks and the restored model
+        # read the same numbers, retaining canonical text checks and v1/v2.
+        numbers = List.map(parts.game_words, |word| Portions.amount(word, 0))
+        if game_valid(parts.game_words, numbers) {
+            with_game(restore_base(parts.base), parts.game_words, numbers)
+        } else {
+            init(0)
+        }
     }
 }
 
@@ -1158,6 +1219,20 @@ expect lines(update(example(init(0)), 1, "power bad")) == []
 expect restore(snapshot(example(init(0)))) == example(init(0))
 expect restore("drive 12:00 1 1 1") == init(0)
 expect snapshot(update(example(init(0)), 1, "reset")) == ""
+semantic_view_ok : Model, Str -> Bool
+semantic_view_ok = |m, expected| {
+    rendered = view(m)
+    match RocJson.decode(rendered) {
+        Ok(doc) => RocJson.get_string_or(doc, "kind", "") == "semantic" and Str.contains(rendered, expected) and !Str.contains(rendered, "Buttons:")
+        Err(_) => Bool.False
+    }
+}
+
+expect semantic_view_ok(init(0), "Goal: clear 8 power jobs")
+expect semantic_view_ok(example(init(0)), "kWh")
+expect semantic_view_ok(update(init(0), 1, "challenge"), "GOAL: exact cost")
+expect Str.contains(stdio_view(update(init(0), 1, "challenge")), "Buttons:")
+
 expect Str.contains(view(example(init(0))), "Power Cost")
 expect Str.contains(records(example(init(0))), "$29.70")
 expect Str.contains(stdio_view(example(init(0))), "6.000 kWh")
@@ -1265,7 +1340,7 @@ expect {
     m1.game_status == 1 and m2.game_tries == 2 and m3.game_hints == 1
         and !m4.ok and m4.game_hints == 1 and m4.game_tries == 2
         and snapshot(m4) == snapshot(m3)
-        and Str.contains(view(m1), "Buttons: + | +10 | +100 | - | -10 | -100 | answer | hint | score | quit")
+        and Str.contains(stdio_view(m1), "Buttons: + | +10 | +100 | - | -10 | -100 | answer | hint | score | quit")
         and snapshot(restore(snapshot(m2))) == snapshot(m2)
         and update(m1, 1, "quit").game_status == 0
         and !update(m1, 1, "power 1500 4 30 16.5").ok
@@ -1288,7 +1363,7 @@ expect {
     m1.game_status == 1 and m1.game_level == 1
         and bare.game_level == 2 and bare.game_score == 125 and bare.game_streak == 1
         and hinted.game_level == 2 and hinted.game_score == 110
-        and Str.contains(view(init(0)), "Buttons: challenge | example | presets | history | help")
+        and Str.contains(stdio_view(init(0)), "Buttons: challenge | example | presets | history | help")
         and Str.contains(view(init(0)), "Goal: clear 8 power jobs")
         and snapshot(init(0)) == ""
         and legacy.game_status == 0 and legacy.game_set == 0
@@ -1376,7 +1451,7 @@ expect {
     dialed.game_pick == 131 and nudged.game_pick == 140
         and committed.game_level == 3 and committed.game_score == 285
         and stepped.game_pick == 101 and stepped.has_prev
-        and Str.contains(view(stepped), "| undo |")
+        and Str.contains(stdio_view(stepped), "| undo |")
         and undone.game_pick == 1 and !undone.has_prev
         and !spent.ok and snapshot(spent) == snapshot(undone)
         and update(m2, 1, "-100").game_pick == 1
@@ -1438,7 +1513,7 @@ expect {
         and snapshot(update(won, 1, "answer 4473")) == snapshot(won)
         and !update(won, 1, "hint").ok
         and update(won, 1, "next").game_banked == 1980
-        and Str.contains(view(won), "Buttons: next | challenge | score | quit | example | help")
+        and Str.contains(stdio_view(won), "Buttons: next | challenge | score | quit | example | help")
         and Str.contains(stdio_view(won), "Buttons: next | challenge")
 }
 
@@ -1509,4 +1584,11 @@ expect {
         and grade_for(100, 0, 2) == "F" and grade_for(1500, 0, 3) == "D"
         and grade_for(500, 0, 3) == "E" and grade_for(0, 0, 3) == "F"
         and grade_for(3960, 1980, 2) == "S"
+}
+
+
+expect {
+    m = update(init(0), 1, "challenge")
+    score_text(m) == "Score: 0  Job: 1/8  Lives: 3  Tries: 3  Streak: 0"
+    and Commands.arg(game_lines(m), 0) == "Job 1/8  Score: 0  Lives: 3  Tries: 3  Streak: 0  Hints: 0/3"
 }

@@ -187,14 +187,18 @@ export async function createEscalation(input, host) {
     signal.addEventListener("abort", release, { once: true });
     try {
       signal.throwIfAborted();
-      const remaining = admission.expires - now();
-      if (remaining <= 0) return;
-      const decision = AbortSignal.any([signal, AbortSignal.timeout(Math.min(remaining, timeoutMs))]);
+      // The fixed sheet expires as a unit, including when a later row expires first.
+      const started = now();
+      const deadline = Math.min(admission.expires, started + timeoutMs, ...model.requests.map(ask => ask.expires));
+      if (deadline <= started) return;
+      const decision = AbortSignal.any([signal, AbortSignal.timeout(deadline - started)]);
       const cancelled = new Promise(resolve => decision.addEventListener("abort", () => resolve(null), { once: true }));
       let choices;
       try { choices = await Promise.race([host.prompt(model, decision), cancelled]); }
       catch { choices = null; }
-      const valid = !decision.aborted && Array.isArray(choices) && choices.length === batch.length;
+      // A suspended host may deliver the response before the timeout callback.
+      const valid = !decision.aborted && now() < deadline &&
+        Array.isArray(choices) && choices.length === batch.length;
       for (const [index, item] of batch.entries()) {
         try { item.result = await decide(item, valid ? choices[index] : null); }
         catch { item.result = denied; }

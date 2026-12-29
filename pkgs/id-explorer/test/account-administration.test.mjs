@@ -18,6 +18,46 @@ async function policy(user, previous = null, settings = defaults, context = "pla
     { admin: user.actor.slice(2), context, previous, settings, reason: "Review version strategy" }) };
 }
 
+test("workerd: two direct account origins share signed catalog edits and enforce independent roles", async t => {
+  // Oracle: a release is featured only after a successful signed change.
+  // Stale, wrong-owner, cross-origin and withdrawn commands leave one audit row.
+  const { a, operator, login, client, send, accountRequest, restart } = await fixture(t, { sharedReview: true });
+  const site = "https://pm.test";
+  const reviewer = await login(operator.keys, site);
+  assert.equal(reviewer.actor, operator.actor);
+  assert.notEqual(reviewer.cookie, operator.cookie);
+  const id = client(operator), pm = client(reviewer, site);
+  const manage = (surface, value = overview(operator)) => surface.call("administration", value);
+  const app = await send(a, "admin:publish", { name: "Atlas", kind: "app" });
+  const row = (await manage(pm)).releases[0];
+  assert.equal(row.id, app.id);
+  assert.deepEqual((await manage(id)).releases, [row]);
+  const feature = await change(reviewer, row, "featured", true);
+  const stale = await change(operator, row, "hidden", true);
+  await assert.rejects(manage(client(a), overview(a)));
+  await assert.rejects(manage(pm, { ...feature, owner: a.actor }));
+  await assert.rejects(manage(id, { ...feature, admin: true }));
+  const cross = await accountRequest(reviewer, site + "/private/takedowns", {
+    method: "POST", headers: { origin: "https://id.test", "content-type": "application/json" },
+    body: JSON.stringify({ actor: reviewer.actor, op: "administration", value: feature }),
+  });
+  assert.equal(cross.status, 403);
+  assert.match(cross.headers.get("cache-control"), /no-store/);
+  await send(operator, "admin:access", { role: "resolution" });
+  await assert.rejects(manage(pm, feature));
+  assert.deepEqual((await manage(id)).releases, []);
+  await send(operator, "admin:access", { role: "catalog" });
+  assert.ok((await manage(pm, feature)).id);
+  await assert.rejects(manage(id, stale));
+  await restart();
+  assert.deepEqual(await manage(id), await manage(pm));
+  const current = (await manage(id)).releases[0];
+  assert.equal(current.featured, true);
+  assert.equal(current.hidden, false);
+  assert.equal((await send(a, "admin:read")).find(item => item.id === app.id).featured, true);
+  assert.deepEqual(await send(operator, "admin:counts"), { curations: 1, policies: 0 });
+});
+
 test("workerd: signed curation changes actual catalog visibility and cannot lift a package hold", async t => {
   const { send, operator, a, restart } = await fixture(t);
   const manage = value => send(operator, "administration", value);
@@ -114,4 +154,45 @@ test("workerd: signed float choices drive real pre-1.0 resolution and preserve o
   await restart();
   assert.equal((await read()).settings.pre1, newest);
   assert.deepEqual(await send(operator, "admin:counts"), { curations: 0, policies: 2 });
+});
+
+test("oracle: fixed aggregate only for a direct metrics operator with private clearance at delivery", async t => {
+  const { send, operator, a, login } = await fixture(t);
+  const command = { op: "stages", owner: operator.actor };
+  const read = (extra = {}, interrupt) => send(operator, "administration", { ...command, ...extra }, interrupt);
+  const access = (role, ceiling = "private") => send(operator, "admin:access", { role, ceiling });
+  for (const role of ["none", "catalog", "runtime", "resolution", "accounts", "network", "recordings"]) {
+    await access(role);
+    assert.deepEqual(await read(), denied);
+  }
+  await access("metrics", "internal");
+  assert.deepEqual(await read(), denied);
+  await access("metrics");
+  assert.deepEqual(await send(null, "administration", command), denied);
+  assert.deepEqual(await send(a, "administration", { ...command, owner: a.actor }), denied);
+  assert.deepEqual(await send(operator, "administration", command, null, "https://other.test"), denied);
+  assert.deepEqual(await read({ owner: a.actor }), denied);
+  for (const key of ["filter", "scopes", "windowMs", "deployment", "query", "through", "tags", "signed"])
+    assert.deepEqual(await read({ [key]: null }), denied);
+  assert.deepEqual(await send(operator, "administration", overview(operator)), denied);
+  const report = await read();
+  assert.deepEqual(report.selection, { site: "instance", query: "pull" });
+  assert.deepEqual([report.tags.appId, report.n, report.through - report.since, report.incomplete],
+    ["checklist", 3, 1000, true]);
+  assert.deepEqual(report.series[0].metrics.elapsedMs, { n: 3, p50: 5, p90: null, p99: null });
+  const pin = n => n.toString(16).padStart(64, "0");
+  assert.deepEqual([report.tags.buildSha256, report.tags.variantHash], [pin(211), pin(212)]);
+  for (const secret of [operator.actor, a.actor, pin(213), pin(214), pin(215), pin(216),
+    "scopes", "spans", "traceId", "push"]) assert.equal(JSON.stringify(report).includes(secret), false);
+  assert.deepEqual(await read({}, "metrics-withdraw"), denied);
+  assert.deepEqual(await read({}, "metrics-revoke"), denied);
+  assert.deepEqual(await read(), denied);
+  await access("metrics");
+  for (const interruption of ["metrics-expire", "metrics-sign-out"]) {
+    const device = await login(operator.keys);
+    const current = interrupt => send(device, "administration", command, interrupt);
+    assert.deepEqual(await current(), report);
+    assert.deepEqual(await current(interruption), denied);
+    assert.deepEqual(await current(), denied);
+  }
 });

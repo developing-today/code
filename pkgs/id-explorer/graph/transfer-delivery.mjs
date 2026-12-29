@@ -17,7 +17,7 @@ const pin = ({ object, file }) => ({ object, file: structuredClone(file) });
 const valid = (bytes, size, hash) => bytes instanceof Uint8Array && bytes.length === size && digest(bytes) === hash;
 
 function context(host) {
-  const { signal, authorize, store, meter } = host;
+  const { signal, authorize, authorizeBytes, store, meter } = host;
   check(typeof meter?.observe === "function" && typeof authorize === "function" &&
     typeof store?.get === "function" && typeof store.set === "function", "bad_args");
   const budget = { ...ceilings, ...host.budget };
@@ -46,6 +46,10 @@ function context(host) {
   ctx.charge = bytes => {
     check(bytes instanceof Uint8Array && bytes.length <= budget.bandwidthBytes - ctx.actualBytes,
       "bandwidthBytes");
+    // Batch headers and end markers can follow an awaited read without
+    // another object check. Enforce any live reservation synchronously
+    // before each handoff, independently of the best-effort observer.
+    if (authorizeBytes !== undefined) check(authorizeBytes() === true, "forbidden");
     ctx.actualBytes += bytes.length;
     try { host.onBytes?.(bytes.length); } catch { ctx.counterFailed = true; }
   };

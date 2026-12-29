@@ -27,10 +27,11 @@ function graphDb(sqlite) {
   } };
 }
 
-export async function purchaseFixture(t, { amount = "30", trusted = [], windows = {}, commerce = () => false } = {}) {
+export async function purchaseFixture(t, { amount = "30", trusted = [], windows = {}, commerce = () => false,
+  journalFile } = {}) {
   const now = Date.now();
   const [owner, authority, buyer] = await Promise.all(Array.from({ length: 3 }, signer));
-  const sqlite = new DatabaseSync(":memory:"), catalog = catalogDb(), journal = catalogDb();
+  const sqlite = new DatabaseSync(":memory:"), catalog = catalogDb(), journal = catalogDb(journalFile);
   t.after(() => { sqlite.close(); catalog.close(); journal.close(); });
   const names = new NamespaceAuthority(catalog), actors = new Map();
   const { genesis, proof } = await names.primary("u-" + owner.id);

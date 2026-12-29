@@ -13,6 +13,7 @@ function inbox(send, user) {
     priority: (page = {}) => command({ op: "priority", ...page }),
     resolve: id => command({ op: "resolve", id }),
     follow: (kind, subject, enabled = true) => command({ op: "follow", kind, subject, enabled }),
+    state: topics => command({ op: "follow-state", topics }),
     mark: (id, read = true) => command({ op: "mark", id, read }),
   };
 }
@@ -56,6 +57,33 @@ test("workerd: overlapping follows deliver one item and per-account state surviv
   assert.deepEqual(await self.list(), []);
   await send(operator, "source", activity(b, 6));
   assert.deepEqual((await self.list()).map(row => row.ref), [proof(6)]);
+});
+
+test("workerd: follow state is scoped to the current reader and requested, visible topics", async t => {
+  const { a, b, operator, send, restart } = await fixture(t);
+  const self = inbox(send, a);
+  const topics = [{ kind: "user", subject: b.actor }, { kind: "thread", subject: proof(20) },
+    { kind: "chatroom", subject: proof(20) }, { kind: "thread", subject: proof(98) }];
+  const read = { op: "follow-state", owner: a.actor, topics };
+  assert.deepEqual(await self.state(topics), [false, false, false, null]);
+  await self.follow("user", b.actor);
+  await self.follow("thread", proof(20));
+  await self.follow("chatroom", proof(21));
+  await restart();
+  assert.deepEqual(await self.state(topics), [true, true, false, null]);
+  assert.deepEqual(await self.state([]), []);
+  assert.deepEqual(await inbox(send, operator).state(topics), [false, false, false, null]);
+  for (const user of [null, b]) assert.deepEqual(await send(user, "notifications", read), denied);
+  assert.deepEqual(await send(a, "notifications", read, null, "https://other.test"), denied);
+  assert.deepEqual(await send(a, "notifications", { ...read, enabled: true }), denied);
+  for (const invalid of [null, {}, [null], [{ ...topics[0], enabled: false }], [{ kind: "user", subject: proof(1) }],
+    [{ kind: "other", subject: proof(1) }], Array(65).fill(topics[0])])
+    assert.deepEqual(await self.state(invalid), denied);
+  await send(operator, "unfollowable", b.actor);
+  assert.deepEqual(await self.state(topics), [null, true, false, null]);
+  await send(operator, "unfollowable", null);
+  await self.follow("thread", proof(20), false);
+  assert.deepEqual(await self.state(topics), [true, false, false, null]);
 });
 
 test("workerd: account binding, current ceiling and withdrawn access gate reads and writes", async t => {
@@ -244,6 +272,8 @@ test("workerd: generated follow changes agree with a per-topic delivery model", 
       await send(operator, "source", row);
       events.unshift({ ref: row.ref, topics: new Set([...active].filter(index => match[index])) });
     }
+    const states = await self.state(topics.map(([kind, subject]) => ({ kind, subject })));
+    assert.deepEqual(states, topics.map((_, index) => active.has(index)));
     const expected = events.filter(event => event.topics.size > 0).map(event => event.ref);
     assert.deepEqual((await self.list({ limit: 64 })).map(row => row.ref), expected);
   }

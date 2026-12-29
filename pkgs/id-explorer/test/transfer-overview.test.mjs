@@ -9,7 +9,7 @@ const tags = { appId: "owned", buildSha256: "a".repeat(64), variantHash: "b".rep
 const bundle = "c".repeat(64);
 const read = ["aggregate", "assigned", "visible"];
 const options = { retentionMs: 3000, capacity: 128 };
-const write = { options, roles: ["write", "visible"] };
+const write = { options, roles: ["write", "assigned", "visible"] };
 const view = { options, roles: read };
 
 test("overview uses the whole private window and weights ratios by actual byte and probe counts", async t => {
@@ -68,4 +68,55 @@ test("overview checks scope and access at both ends and distinguishes dropped, o
   assert.deepEqual(summary.lifetimeLoss, { dropped: 1, overwritten: 1 });
   assert.deepEqual(summary.rates.bloom, { n: 2, overflow: true, numerator: null, denominator: null, ratio: null });
   assert.deepEqual(summary.metrics.latencyMs, { n: 0, p50: null, p90: null, p99: null });
+});
+
+test("assembly time and input size stay paired with the observed load range across report pages", async t => {
+  const call = await sqliteMeter(t, tags);
+  const rows = Array.from({ length: 100 }, (_, i) => ({
+    load: i % 2 ? 0.9 : 1, assemblyMs: 100 - i, assembledBytes: 1000 + i,
+  }));
+  rows.push({ load: 0, assemblyMs: 0, assembledBytes: 50 },
+    { load: 0.099, assemblyMs: 1, assembledBytes: 10 },
+    { load: 0.1, assemblyMs: 8976, assembledBytes: 9999 });
+  assert.deepEqual(await call("append", rows, write), Array(rows.length).fill(true));
+  const summary = await call("summary", [1000], view);
+  assert.deepEqual(summary.assemblyByLoad, [
+    { band: 0, assemblyMs: { n: 2, p50: 0, p90: null, p99: null },
+      assembledBytes: { n: 2, p50: 10, p90: null, p99: null } },
+    { band: 1, assemblyMs: { n: 1, p50: null, p90: null, p99: null },
+      assembledBytes: { n: 1, p50: null, p90: null, p99: null } },
+    { band: 9, assemblyMs: { n: 100, p50: 50, p90: 90, p99: 99 },
+      assembledBytes: { n: 100, p50: 1049, p90: 1089, p99: 1098 } },
+  ]);
+  const later = await call("summary", [1000], { ...view, at: 5000 });
+  assert.deepEqual(later.assemblyByLoad, []);
+});
+
+test("an assignment is pinned by the first authorized writer and cannot change between requests", async t => {
+  const call = await sqliteMeter(t, tags);
+  const row = { latencyMs: 9, tags: { ...tags, appId: "guest-label" } };
+  for (const role of ["withdraw", "reassigned"])
+    assert.equal(await call("append", [row], { options, roles: [...write.roles, role] }), "refused");
+  const different = { ...tags, appId: "new-app" };
+  assert.deepEqual(await call("append", [row], { ...write, tags: different }), [true]);
+  for (const change of [{ appId: "owned" }, { buildSha256: "f".repeat(64) },
+    { variantHash: "e".repeat(64) }, { cache: "warm" }, { source: "other" }]) {
+    const shifted = { ...different, ...change };
+    assert.deepEqual(await call("append", [row], { ...write, tags: shifted }), [false]);
+    assert.equal(await call("summary", [1000], { ...view, tags: shifted }), "refused");
+  }
+  assert.deepEqual(await call("append", [row], { options, roles: ["write"] }), [false]);
+  const report = await call("summary", [1000], { ...view, tags: different });
+  assert.deepEqual(report.tags, different);
+  assert.deepEqual(report.lifetimeLoss, { dropped: 0, overwritten: 0 });
+  assert.equal(report.metrics.latencyMs.n, 1);
+});
+
+test("a later assignment cannot claim an untagged transfer history", async t => {
+  const call = await sqliteMeter(t, tags);
+  const untagged = { options, roles: ["write"] };
+  assert.deepEqual(await call("append", [{ latencyMs: 1 }], untagged), [true]);
+  assert.equal(await call("summary", [1000], view), "refused");
+  assert.deepEqual(await call("append", [{ latencyMs: 2 }], write), [false]);
+  assert.deepEqual(await call("append", [{ latencyMs: 3 }], untagged), [true]);
 });

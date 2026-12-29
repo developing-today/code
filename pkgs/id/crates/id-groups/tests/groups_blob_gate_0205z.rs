@@ -44,7 +44,13 @@ fn observe_enabled_policy_permits_member_observe_while_denying_non_members() {
     let policy = BlobPolicy::default().with_observe();
     assert!(policy.observe_allowed("world-a"));
 
-    assert!(decide(&access, &policy, &peer(1), &blob(11), Request::Fetch));
+    assert!(decide(
+        &access,
+        &policy,
+        &peer(1),
+        &blob(11),
+        Request::Fetch
+    ));
     assert!(decide(
         &access,
         &policy,
@@ -85,7 +91,13 @@ fn disjoint_worlds_isolate_blob_fetch_and_observe_access_strictly() {
     let policy = BlobPolicy::default().with_observe();
 
     // peer(1) can access world-a's blob(21) but not world-b's blob(22).
-    assert!(decide(&access, &policy, &peer(1), &blob(21), Request::Fetch));
+    assert!(decide(
+        &access,
+        &policy,
+        &peer(1),
+        &blob(21),
+        Request::Fetch
+    ));
     assert!(decide(
         &access,
         &policy,
@@ -109,7 +121,13 @@ fn disjoint_worlds_isolate_blob_fetch_and_observe_access_strictly() {
     ));
 
     // peer(2) can access world-b's blob(22) but not world-a's blob(21).
-    assert!(decide(&access, &policy, &peer(2), &blob(22), Request::Fetch));
+    assert!(decide(
+        &access,
+        &policy,
+        &peer(2),
+        &blob(22),
+        Request::Fetch
+    ));
     assert!(!decide(
         &access,
         &policy,

@@ -6,7 +6,7 @@ and `C`. Disks are stored smallest-first (`1` is smallest; the first element
 on a peg is on top). Use only states returned by `Tower.start`, `Tower.play`,
 or `Tower.replay`. A move yields either a new board or a typed `Failure`. The
 puzzle ends when all disks reach peg `C` or after `256` accepted moves. The
-terminal example is one host, not a rules dependency.
+[terminal example](../../examples/tower-shift-stdio/README.md) is one host, not a rules dependency.
 
 ## Public API (`Tower`)
 
@@ -40,3 +40,24 @@ terminal example is one host, not a rules dependency.
   reconstructs a board from `size` and up to `256` ordered moves, returning
   `TooLong` above 256 moves or `Rejected` with the 1-based `ordinal` of the
   first refusal and no partial board.
+
+## Testing
+
+Run both the package and consumer test suites from the repository root with the pinned Roc compiler:
+
+```sh
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-tower-shift/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-tower-shift/tests/package.roc
+```
+
+- [package.roc](package.roc) exports `[Tower]` with zero package dependencies (`0` inline `expect` assertions in [Tower.roc](Tower.roc)).
+- The [test manifest](tests/package.roc) aliases `tower: "../package.roc"` and runs [Consumer](tests/Consumer.roc) (`14` `expect` assertions covering legal moves, hints, replay, and refusal paths).
+
+## Scheduled CI & Fleet Registry
+
+Automated checks and scheduled runs covering `pkgs/id` packages are tracked in
+the repository's central schedule registry and GitHub Actions workflows:
+
+- [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
+- [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC).
+- [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC).

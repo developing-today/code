@@ -55,12 +55,14 @@ def plan_readiness(ws: WorkingSet, now: int) -> dict:
     Denied members consume no budget and leak nothing but their
     already-known id."""
     ws.validate_budgets()
+    if type(now) is not int or type(ws.expires_at) is not int:
+        raise WorkingSetError("readiness timestamps must be integer epoch seconds")
     expired = now >= ws.expires_at
     rows = []
     used_bytes = 0
     used_items = 0
     for m in ws.members:
-        if not m.authorized:
+        if m.authorized is not True:
             rows.append({"id": m.object_id, "state": "denied"})
             continue
         if type(m.size_bytes) is not int or m.size_bytes < 0:
@@ -76,7 +78,7 @@ def plan_readiness(ws: WorkingSet, now: int) -> dict:
         used_bytes += m.size_bytes
         if expired:
             state = "missing"  # grant expired: local copy no longer usable
-        elif m.present_locally and m.verified:
+        elif m.present_locally is True and m.verified is True:
             state = "ready"
         else:
             state = "missing"
@@ -102,8 +104,8 @@ def apply_eviction(ws: WorkingSet, evicted_ids) -> WorkingSet:
             m.size_bytes,
             m.title,
             m.authorized,
-            m.present_locally and m.object_id not in evicted,
-            m.verified and m.object_id not in evicted,
+            m.present_locally is True and m.object_id not in evicted,
+            m.verified is True and m.object_id not in evicted,
         )
         for m in ws.members
     ]

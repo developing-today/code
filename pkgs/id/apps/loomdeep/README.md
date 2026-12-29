@@ -191,6 +191,12 @@ Hotseat play uses the browser's player selector. Choose the mode first. Select P
 
 A complete new plan changes undamaged slots in place. Each damaged slot keeps its previous plan and live instruction until a patch. Other slots remain editable. In the inspector the large letters are live code, the small letters are workers about to execute it, and lowercase letters mark visiting workers. A red slot differs from the plan. If you lose every patch instruction, change a healthy cell to P and keep two ore on hand.
 
+## Local replay
+
+Start the game with the unsigned seed `18446744073709551615` (`18446744073709551615n` in JavaScript) for the seed-zero opening driven by participant commands. This preset requests no subscriptions and ignores host events. The game keeps this preset across resets, rematches and save restores. Seed zero itself retains the ordinary subscriptions.
+
+Use `day` or `season` to advance manually. In this preset, `run` advances to the next year boundary or the end of play in at most 48 steps, without a clock. Local saves begin with `LL|`. Ordinary saves keep `L1|`.
+
 ## Hosts and persistence
 
 From `pkgs/id` with the toolchain in `../id-explorer/starter-tools.nix`, run `bash apps/loomdeep/web/build.sh` (`roc-web-wasm`, `web/loomdeep-web.wasm`), `bash apps/loomdeep/program/build.sh` (`roc-world`), and `bash apps/loomdeep/stdio/build.sh` (`roc-stdio`) to produce the three platforms declared in `app.toml` (`default_surface = "text"`, `line_mode = true`, `purity = "impure"`, `permissions = ["players", "time.tick"]`). Use `roc test apps/loomdeep/game/main.roc` and `node examples/roc-web-wasm/test/loomdeep.mjs` for the rules and replay tests.
@@ -205,7 +211,7 @@ Declared in `pkgs/id/apps/loomdeep/app.toml` and verified against `game/Game.roc
 
 - **Manifest & Routing:** `id = "loomdeep"`, `name = "Loomdeep"`, `version = "0.1.0"`, `primary_genre = "roguelike"`, `genres = ["roguelike", "adventure"]`, `[program]` `kind = "roc-world"` (`source = "program/"`), `[interfaces.web]` `mode = "adapter"` (`route = "/loomdeep"`), `wasm_bundle = "web/loomdeep-web.wasm"`.
 - **Supported Platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio` (`default_surface = "text"`, `line_mode = true`).
-- **Purity & Permissions:** `purity = "impure"`, `permissions = ["players", "time.tick"]`, matching `wants` at `game/Game.roc:533` (subscribes to `["players"]` and adds `"time.tick:1000"` while `m.auto` is enabled; 26 inline `expect` tests in `game/Game.roc`, plus companion modules `hollow/main.roc` (8), `realm/main.roc` (14), and `trail/main.roc` (9) — 57 `expect` checks total).
+- **Purity and permissions** — `purity = "impure"` and `permissions = ["players", "time.tick"]` cover the default session. It subscribes to `players` and adds `time.tick:1000` during automatic play.
 - **Adapter Bindings:** `program/main.roc` and `web/main.roc` export `program = Game.program`; `stdio/main.roc` wraps `Game.program` in a custom line-oriented `program = { init, update, view }`.
 
 Build and test commands (from repository root):

@@ -56,9 +56,17 @@ export async function probe(cache, phase) {
   }
   if (phase === "retain") {
     const objects = orderedCache(cache, scope, policy);
-    const parsed = unpack(pack({ objects: new Map([[object, file]]), blobs: new Map([[file.hash, data]]) }, true));
-    for (const [hash, bytes] of parsed.blobs) await objects.set(hash, bytes);
-    for (const [id, file] of parsed.objects) await objects.set(id, { file });
+    const bundle = pack({ objects: new Map([[object, file]]), blobs: new Map([[file.hash, data]]) }, true);
+    if (cache.importPack) {
+      await cache.importPack(bundle, { refs: [file.hash, object],
+        authorize: row => row.scope === scope && row.policy === policy &&
+          (row.ref === object || row.ref === file.hash) });
+    } else {
+      // The native helper accepts individual verified rows via its serial queue.
+      const parsed = unpack(bundle);
+      for (const [hash, bytes] of parsed.blobs) await objects.set(hash, bytes);
+      for (const [id, file] of parsed.objects) await objects.set(id, { file });
+    }
     const local = connect([upstream("unused", "ok")]);
     const missing = await refused(() => cache.keep([object]));
     await cache.keep([file.hash, object]);

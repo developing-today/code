@@ -48,14 +48,20 @@ Declared in `app.toml`:
 - **Identity:** `id = "coral-casino"`, `name = "Coral Casino"`, `version = "0.1.0"`, `primary_genre = "dice"`, `genres = ["dice", "push-your-luck"]`
 - **Program & web adapter:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/coral-casino"`
 - **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (`default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/coral-casino-web.wasm"`)
-- **Purity & wants:** `purity = "pure"`, `permissions = []` (`game/Game.roc:418` declares `wants = |_m| "{}"`; 43 inline `expect` checks in `game/Game.roc`)
-- **Build & test:** `program/build.sh`, `web/build.sh`, and `stdio/build.sh` delegate to `pkgs/id/scripts/build-midway.sh` (and `stdio/main.roc` binds `Inspect.stdio(Game.program)` via `../../../packages/id-midway-kit/package.roc`). From the repository root:
+- **Purity & wants:** `purity = "pure"`, `permissions = []` (`game/Game.roc:417-418` declares `wants = |_m| "{}"`; 43 inline `expect` checks in `game/Game.roc`)
+- **Build & test:** `program/build.sh`, `web/build.sh`, and `stdio/build.sh` delegate to [`pkgs/id/scripts/build-midway.sh`](../../scripts/build-midway.sh) (and `stdio/main.roc` binds `Inspect.stdio(Game.program)` via [`../../packages/id-midway-kit/package.roc`](../../packages/id-midway-kit/package.roc)). From the repository root inside the pinned `pkgs/id` Nix shell:
 
 ```sh
+nix develop ./pkgs/id --command roc check pkgs/id/apps/coral-casino/game/Game.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/coral-casino/game/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/coral-casino/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/coral-casino/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/coral-casino/stdio/main.roc
 nix develop ./pkgs/id --command roc test pkgs/id/apps/coral-casino/game/main.roc
 nix develop ./pkgs/id --command bash pkgs/id/apps/coral-casino/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/coral-casino/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/coral-casino/stdio/build.sh
+nix develop ./pkgs/id --command python3 -I pkgs/id/scripts/roc_app_census.py --check --app coral-casino
 ```
 
 Buttons words (`deal humans level auto reset`, then `hit stand double auto reset`, `cpu advance reset` on bot turns, `next reset` after six hands) canonicalise to the tape keys; soft totals, bust/21, the leader, DANGER and the final grade show live.
@@ -78,6 +84,13 @@ Buttons words (`deal humans level auto reset`, then `hit stand double auto reset
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
 - **Wants & capability parity**: `game/Game.roc:417-418` returns `wants = |_m| "{}"`
   (zero runtime host subscriptions or capability requests per
-  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)),
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and
+  [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)),
   matching `app.toml` (`purity = "pure"`, `permissions = []`; `Game.program` at
-  `game/Game.roc:16`, 43 inline `expect` checks).
+  `game/Game.roc:16-26`, 43 inline `expect` checks).
+
+## Fleet Schedule & CI Governance
+
+- [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — authoritative inventory of scheduled CI workflows and cron cadences.
+- [ID CI Check Workflow](../../../../.github/workflows/id-check.yml) — repository CI workflow covering `pkgs/id` checks.
+- [Patch Series Exchange Contract](../../../../doc/living/patch-series-exchange.md) — flat `r3` Drive patch-series publication and verification protocol.

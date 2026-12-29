@@ -10,8 +10,9 @@ if (process.argv.length!==2) throw Error("Usage: node test/pacifism-browser.mjs"
 const bytes=await readFile("built/try/player/apps/pacifism-web.wasm");
 const instantiate=seed=>WebWasmApp.instantiate(bytes,BigInt(seed));
 
-// For every seed the same five-cell crossing clears the original four
-// chasers. Each approach to an end post is safe only in the opted-in run.
+// Every seed starts with the same four chasers at the gate, and both
+// post approaches are safe only in Safe Walls. A chaser encountered after
+// crossing depends on the seed; pin that separate route to a known seed.
 for (const seed of [0n,1234n,0xffffffffffffffffn]) {
   const app=await instantiate(seed);
   const fresh=app.snapshot();
@@ -24,13 +25,15 @@ for (const seed of [0n,1234n,0xffffffffffffffffn]) {
     assert.deepEqual(opening.initial, {action:"pacifism.start",walls});
     app.update(1,JSON.stringify(opening.initial));
     assert.deepEqual(app.records(),opening);
-    for (const [route,outcome] of [["wwddddd","post"],["ssddddd","post"],["ddddd","gate"],["wddddddd","chaser"]]) {
+    const routes=[["wwddddd","post"],["ssddddd","post"],["ddddd","gate"]];
+    if (seed===1234n && walls==="classic") routes.push(["wddddddd","seeded-chaser"]);
+    for (const [route,outcome] of routes) {
       app.update(1,"restart");
       for (const ch of route) app.update(1,ch);
       app.update(0,JSON.stringify({cap:"time.tick",interval:100,now:100}));
       const current=app.records();
       assert.equal(current.phase,outcome==="gate" || outcome==="post" && walls==="safe" ? "playing" : "lost");
-      assert.equal(current.score,outcome==="gate" ? 2250 : 0);
+      assert.equal(current.score,outcome==="gate" || outcome==="seeded-chaser" ? 2250 : 0);
       const snap=app.snapshot();
       app.restore(snap);
       assert.equal(app.snapshot(),snap);
@@ -156,6 +159,29 @@ try {
   await page.tap("#pacifism-options");
   assert.equal(await settings.locator('[name="feel"]').inputValue(),"fine");
   await settings.getByText("Cancel",{exact:true}).tap();
+  // Exercise the browser's actual fullscreen path before simulating denial.
+  await page.tap("#focus-game");
+  await page.waitForFunction(()=>document.fullscreenElement===document.documentElement);
+  for (const size of [{width:360,height:756},{width:760,height:360}]) {
+    await page.setViewportSize(size);
+    await page.waitForFunction(({width,height})=>innerWidth===width && innerHeight===height,size);
+    assert(await page.evaluate(()=>document.fullscreenElement===document.documentElement));
+    for (const selector of ["#focus-game","#restart","#pause","#pacifism-options","#surface canvas",".thumbstick",".direction-pad button"]) {
+      const controls=await page.locator(selector).all();
+      assert(controls.length>0,selector+" exists");
+      for (const control of controls) {
+        const box=await control.boundingBox();
+        assert(box && box.height>=43.9 && box.x>=0 && box.y>=0 &&
+          box.x+box.width<=size.width+1 && box.y+box.height<=size.height+1,selector+" "+JSON.stringify(box));
+      }
+    }
+  }
+  await page.tap("#focus-game");
+  await page.waitForFunction(()=>document.fullscreenElement===null &&
+    !document.body.hasAttribute("data-pacifism-full"));
+  assert.equal(await page.getAttribute("#focus-game","aria-pressed"),"false");
+  console.log("PACIFISM_BROWSER_FULLSCREEN_OK");
+
   // Android can deny the browser API. This must still yield a complete
   // usable layout with an accessible exit, including after rotation.
   await page.evaluate(()=>{document.documentElement.requestFullscreen=()=>Promise.reject(Error("Rejected"));});

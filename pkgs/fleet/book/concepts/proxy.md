@@ -234,3 +234,7 @@ standalone binaries expose the surface for deliberate opt-in hosts:
 `fleet-udp-forward` wraps local UDP sockets into lazy per-peer
 CONNECT-UDP sessions (`PEER_IDLE_TIMEOUT = 120s`, with a per-socket
 concurrent peer session cap per #6152).
+
+## Related: fleet schedule registry
+
+Scheduled fleet automations, host timers, and process intervals that depend on the session proxy and recovery path are catalogued in the [fleet schedule registry](../../../../doc/fleet-schedule-registry.md). Keep that registry synchronized whenever adding or retiring recurring jobs that traverse the proxy.

@@ -56,3 +56,13 @@ roc test tests/package.roc
 
 - **Exposed package modules (`package.roc`)**: `package [RunHistory, Progression] { foundation: "../id-foundation/package.roc" }` (`RunHistory.roc` and `Progression.roc` import `foundation.Sat` and `foundation.JsonString`).
 - **Test entry list (`tests/package.roc`)**: `package [Consumer] { roguelike: "../package.roc" }`.
+- **Static `expect` inventory (22 total)**: `Progression.roc` (`0`), `RunHistory.roc` (`0`), and `tests/Consumer.roc` (`22`).
+
+## Scheduled CI & Fleet Registry
+
+Automated checks and scheduled runs covering `pkgs/id` packages are tracked in
+the repository's central schedule registry and GitHub Actions workflows:
+
+- [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
+- [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC).
+- [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC).

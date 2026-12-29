@@ -1,5 +1,5 @@
 // Profile-scoped unlock for a trusted private origin. There is one active
-// sealed permit. User keys never enter the graph store, shell or guest.
+// sealed permit or signed collection. User keys never enter the graph store, shell or guest.
 import { digest } from "../../graph/pack.mjs";
 
 const epochKey = "id.launchpad.auth-changed";
@@ -96,9 +96,13 @@ export function devicePermit(session,fresh,withdraw) {
         if (name(permit.grant.owner)!==slot) throw Error("Wrong device");
         // An authenticated withdrawal supersedes the saved decision even
         // if cached inventory or the currently open panel is unavailable.
-        if (withdraw && (!withdraw.approval || withdraw.approval===permit.grant.approval)) {
+        const approval = withdraw?.approval;
+        const member = approval && permit.grant.items?.some(row=>row.grant.approval===approval);
+        if (withdraw && (!approval || approval===permit.grant.approval || member)) {
+          const update = member ? { withdrawnApprovals:[...new Set([...(permit.withdrawnApprovals??[]),approval])] }
+            : { withdrawn:true };
           const iv = crypto.getRandomValues(new Uint8Array(12));
-          const data = await crypto.subtle.encrypt({ ...params,iv },key,encode({ ...permit,withdrawn:true }));
+          const data = await crypto.subtle.encrypt({ ...params,iv },key,encode({ ...permit,...update }));
           check();
           await access(db,"active",{ slot,iv,data });
         }

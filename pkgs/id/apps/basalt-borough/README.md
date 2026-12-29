@@ -106,24 +106,33 @@ Buttons: [right] [build] [stair01] [stair12] [help]
 
 ## Build and test
 
-From this app's directory inside the `pkgs/id` Nix development shell:
+From the repository root (remote CI is the supported verification path; `game/Game.roc` contains 113 inline `expect` tests):
 
 ```sh
-# Run the 113 inline `expect` tests in game/Game.roc
-roc test game/main.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/basalt-borough/game/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/basalt-borough/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/basalt-borough/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/basalt-borough/stdio/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/basalt-borough/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/basalt-borough/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/basalt-borough/stdio/build.sh
+python3 -I pkgs/id/scripts/roc_app_census.py --check --app basalt-borough
 ```
 
 ## Host ABI & Platform Contracts
 
-- **Canonical ABI specs**: [roc-world/ABI.md](../../examples/roc-world/ABI.md) (native `roc-world` host ABI) and [roc-web-wasm/ABI.md](../../examples/roc-web-wasm/ABI.md) (browser WASM host ABI).
+- **Canonical ABI specs**: [`roc-world/ABI.md`](../../examples/roc-world/ABI.md) ([capability protocol](../../examples/roc-world/ABI.md#capability-protocol)), [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md) (browser WASM host ABI), [`roc-stdio/README.md`](../../examples/roc-stdio/README.md) ([`stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)), and [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md).
 - **Platform bindings**:
-  - `program/main.roc` — binds `Game.program` to the `roc-world` platform.
-  - `web/main.roc` — binds `Game.program` to the `roc-web-wasm` platform (`wasm_bundle = "web/basalt-borough-web.wasm"`).
-  - `stdio/main.roc` — binds a line-oriented `{ init, update, view }` wrapper delegating to `Game.program` (with `lib.RocText`) to the `roc-stdio` platform.
-- **Manifest & capability parity (`app.toml` vs `game/Game.roc`)**:
+  - [`program/main.roc`](program/main.roc) — binds `Game.program` ([`game/Game.roc`](game/Game.roc) lines 72–82) to [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc).
+  - [`web/main.roc`](web/main.roc) — binds `Game.program` to [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) (`wasm_bundle = "web/basalt-borough-web.wasm"`).
+  - [`stdio/main.roc`](stdio/main.roc) — binds a line-oriented `{ init, update, view }` wrapper (`stdio/main.roc:12`) delegating to `Game.program` (using `lib.RocText` from [`../../examples/roc-world/package.roc`](../../examples/roc-world/package.roc)) to [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc).
+- **Manifest & capability parity ([`app.toml`](app.toml) vs [`game/Game.roc`](game/Game.roc))**:
   - `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`.
-  - `purity = "pure"`, `permissions = []`.
+  - `purity = "pure"`, `permissions = []` (`app.toml:22-23`).
   - `wants` (`game/Game.roc:1085-1086`) returns `"{}"` unconditionally (`wants = |_model| "{}"`), matching `purity = "pure"` and `permissions = []` with zero runtime ABI drift.
+
+## Fleet Schedule & CI Governance
+
+- **Fleet schedule registry**: [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and recurring fleet cadences.
+- **ID CI check workflow**: [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) — repository CI workflow covering `pkgs/id` checks.
+- **Patch-series exchange contract**: [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md) — flat `r3` handoff rules for producer patch series.

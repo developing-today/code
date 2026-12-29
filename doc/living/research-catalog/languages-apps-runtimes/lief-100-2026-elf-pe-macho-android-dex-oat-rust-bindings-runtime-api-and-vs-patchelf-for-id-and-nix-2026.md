@@ -17,7 +17,7 @@
 
 ## 1. Executive Summary
 
-Released **July 12–13, 2026** after ten years of continuous development (`1,000,000+` monthly installs, Apache-2.0 open-source core sponsored by Quansight and Holepunch), **LIEF `1.0.0`** (*Library to Instrument Executable Formats*) marks a major stability, security, and Rust-ergonomics milestone for cross-platform binary inspection and rewriting across **ELF, PE, Mach-O, COFF, and Android OAT/DEX/VDEX/ART** ([LIEF Homepage](https://lief.re/), [LIEF v1.0.0 Announcement](https://lief.re/blog/2026-07-13-lief-1-0-0/), [LIEF Changelog](https://lief.re/doc/latest/changelog.html)).
+Released **July 12–13, 2026** after ten years of continuous development (`1,000,000+` monthly installs, Apache-2.0 open-source core sponsored by Quansight and Holepunch), **LIEF `1.0.0`** (_Library to Instrument Executable Formats_) marks a major stability, security, and Rust-ergonomics milestone for cross-platform binary inspection and rewriting across **ELF, PE, Mach-O, COFF, and Android OAT/DEX/VDEX/ART** ([LIEF Homepage](https://lief.re/), [LIEF v1.0.0 Announcement](https://lief.re/blog/2026-07-13-lief-1-0-0/), [LIEF Changelog](https://lief.re/doc/latest/changelog.html)).
 
 For `developing-today/code` (`id`, `roc-arcade`, `launchpad`, `fleet`, and Nix/Cloudflare CI), four changes in the `0.17` -> `1.0.0` arc stand out:
 
@@ -30,9 +30,9 @@ For `developing-today/code` (`id`, `roc-arcade`, `launchpad`, `fleet`, and Nix/C
 
 ### 2.1 Core vs. Extended Licensing & C++ Boundary (Verified)
 
-| Layer | License / Availability | C++ Baseline | Capabilities |
-| :--- | :--- | :--- | :--- |
-| **LIEF Core** | Apache-2.0 (open source, [GitHub](https://github.com/lief-project/LIEF)) | C++11 compatible public API (requires C++17 compiler to build) | Parse, abstract, modify, and rebuild ELF, PE, Mach-O, COFF, and Android OAT/DEX/VDEX/ART; C++, Python (stable-ABI & free-threaded 3.14/3.15+), and Rust (`cxx`, MSRV `1.85.0`) bindings; `lief-patchelf` Rust CLI |
+| Layer             | License / Availability                                                     | C++ Baseline                                                                         | Capabilities                                                                                                                                                                                                                                                                                                                         |
+| :---------------- | :------------------------------------------------------------------------- | :----------------------------------------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **LIEF Core**     | Apache-2.0 (open source, [GitHub](https://github.com/lief-project/LIEF))   | C++11 compatible public API (requires C++17 compiler to build)                       | Parse, abstract, modify, and rebuild ELF, PE, Mach-O, COFF, and Android OAT/DEX/VDEX/ART; C++, Python (stable-ABI & free-threaded 3.14/3.15+), and Rust (`cxx`, MSRV `1.85.0`) bindings; `lief-patchelf` Rust CLI                                                                                                                    |
 | **LIEF Extended** | Commercial / Extended build (Runtime API can also be compiled from source) | C++23 (`Ubuntu 24.04`, `Debian 13`, `macOS 15.0+`, `Windows 11+`, `Android API 30+`) | Cross-platform Runtime API (`parse_from_memory`, `memory_layout`, JIT `assemble`), DWARF editor & PDB support (`to_decl()`), Objective-C metadata, Dyld Shared Cache dylib extraction, multi-arch Disassembler (`AArch64`, `x86/x86-64`, `ARM`, `RISC-V`, `MIPS`, `PowerPC`, `eBPF`) & Assembler (`AArch64`, `x86/x86-64`, `RISC-V`) |
 
 ### 2.2 Executable Format Upgrades in `1.0.0` (Verified)
@@ -49,13 +49,13 @@ For `developing-today/code` (`id`, `roc-arcade`, `launchpad`, `fleet`, and Nix/C
 
 ## 3. `lief-patchelf` vs. NixOS `patchelf`: Segment vs. Section Rewriting
 
-| Dimension | NixOS `patchelf` (`0.18`–`0.19.3`) | `lief-patchelf` (LIEF Core + Rust `clap`) |
-| :--- | :--- | :--- |
-| **Implementation** | Standalone C++ CLI (~3,000 LOC); CLI-only | Rust CLI (`tools/lief-patchelf`) over LIEF `cxx` bindings; same library usable programmatically in Rust/Python/C++ |
-| **ELF Mutation Model** | **Section-layout driven** — can break on stripped ELFs or non-standard section headers | **Segment-driven (`PT_LOAD`)** — matches kernel/dynamic-loader mapping semantics ([LIEF patchelf Blog](https://lief.re/blog/2025-07-13-patchelf/)) |
-| **CLI & Packaging Parity** | Canonical NixOS tool; `0.19.3` adds `ldcache`/note/`DT_VERDEF` fixes | Drop-in CLI flags (`--set-interpreter`, `--add-needed`, `--set-rpath`, `--page-size`, `--print-interpreter`, `--print-os-abi`) + `clap_mangen` man pages & shell completions |
-| **Upstream Test Compatibility** | 100% baseline (`patchelf` test suite) | **55 / 58** pass on `patchelf 0.18.0` suite (2 skipped, 1 failure on `no-rpath-ia64.sh`; minor error-message diffs) |
-| **Cross-Platform Prebuilt Binaries** | Primarily Linux/Nix | Prebuilt archives for Linux (`gnu`/`musl` x86-64, aarch64, i686), macOS (`x86_64`, `arm64`), and Windows (`x86_64`, `arm64`) |
+| Dimension                            | NixOS `patchelf` (`0.18`–`0.19.3`)                                                     | `lief-patchelf` (LIEF Core + Rust `clap`)                                                                                                                                    |
+| :----------------------------------- | :------------------------------------------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Implementation**                   | Standalone C++ CLI (~3,000 LOC); CLI-only                                              | Rust CLI (`tools/lief-patchelf`) over LIEF `cxx` bindings; same library usable programmatically in Rust/Python/C++                                                           |
+| **ELF Mutation Model**               | **Section-layout driven** — can break on stripped ELFs or non-standard section headers | **Segment-driven (`PT_LOAD`)** — matches kernel/dynamic-loader mapping semantics ([LIEF patchelf Blog](https://lief.re/blog/2025-07-13-patchelf/))                           |
+| **CLI & Packaging Parity**           | Canonical NixOS tool; `0.19.3` adds `ldcache`/note/`DT_VERDEF` fixes                   | Drop-in CLI flags (`--set-interpreter`, `--add-needed`, `--set-rpath`, `--page-size`, `--print-interpreter`, `--print-os-abi`) + `clap_mangen` man pages & shell completions |
+| **Upstream Test Compatibility**      | 100% baseline (`patchelf` test suite)                                                  | **55 / 58** pass on `patchelf 0.18.0` suite (2 skipped, 1 failure on `no-rpath-ia64.sh`; minor error-message diffs)                                                          |
+| **Cross-Platform Prebuilt Binaries** | Primarily Linux/Nix                                                                    | Prebuilt archives for Linux (`gnu`/`musl` x86-64, aarch64, i686), macOS (`x86_64`, `arm64`), and Windows (`x86_64`, `arm64`)                                                 |
 
 ## 4. Design Trade-Offs & Failure Modes
 

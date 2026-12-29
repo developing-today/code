@@ -1,6 +1,6 @@
 // Optional private host only. Catalog fields, guest messages and room
 // state cannot select a trust root, authorize a pin or grant execution.
-import { installedBootIds } from "../../graph/boot-cache.mjs";
+import { installedBootIds,reviewPartialInstall } from "../../graph/boot-cache.mjs";
 import { acquireOfflineSet, previewOfflineSet, lastInstallation, offlineInstallation, offlinePlan, removeInstallation } from "../../src/offline-install.mjs";
 import { monitorOfflineAccess } from "../../src/offline-revalidation.mjs";
 import { appendReleasePlayer } from "./release-player.mjs";
@@ -50,6 +50,8 @@ export function createOfflineLibrary(runtime) {
     for (const panel of panels) panel.textContent = notice;
   }
 
+  runtime.watchSync?.(syncState);
+
   function mount(root,listing) {
     const doc = requireListingRegion(root);
     const stop = new AbortController();
@@ -84,6 +86,7 @@ export function createOfflineLibrary(runtime) {
     async function catalog(id) {
       const row = await lookup(id,lifetime);
       if (!present()) throw Error("closed");
+      if (row==null) throw Object.assign(Error("Missing catalog"),{ code:"offline-incomplete" });
       const record = offlinePlan(row);
       if (record.id!==id) throw Error("offline-plan");
       return { record, title:typeof row.title==="string" ? row.title.slice(0,160) : record.variant.appId };
@@ -102,25 +105,88 @@ export function createOfflineLibrary(runtime) {
       return control;
     }
 
-    async function refresh() {
+    async function showListing(turn,showStore) {
+      const current = ()=>present() && generation===turn;
+      const item = Object.freeze({ ...listing });
+      const id = await forListing(item,lifetime);
+      if (!current()) return;
+      const listed = id ? await catalog(id) : null;
+      if (!current()) return;
+      if (listed) {
+        const { variant,query } = listed.record;
+        if (variant.appId!==item.id || variant.buildSha256!==item.sha256 ||
+            (item.version && query.version!==item.version)) throw Error("wrong-release");
+      }
+      // The advertised build is a separate acquisition. Only a trusted
+      // name and the owner's existing attachment can select another copy.
+      const slot = listed?.record.query ?? await runtime.bookmarkQuery?.(item,lifetime);
+      if (!current()) return;
+      const last = slot && await lastInstallation(cache,slot);
+      if (!current()) return;
+      const previous = last && last!==id && (await installedBootIds(cache)).includes(last);
+      if (!current()) return;
+      if (!previous) {
+        if (!listed) { root.replaceChildren(); return; }
+        status.textContent = "";
+        card(listed);
+        return;
+      }
+      if (listed && showStore) {
+        status.textContent = "Showing the Store version.";
+        button(view,"View last-used copy",()=>refresh());
+        card(listed);
+        return;
+      }
+      if (listed) button(view,"View Store version",()=>refresh(true));
+      try {
+        const pinned = await catalog(last);
+        if (!current()) return;
+        const { variant,query } = pinned.record;
+        if (variant.appId!==item.id || query.namespace!==slot.namespace || query.name!==slot.name)
+          throw Error("wrong-release");
+        status.textContent = "Showing the last-used copy on this device.";
+        card(pinned);
+      } catch {
+        if (current()) status.textContent = "The last-used copy is unavailable. Recheck the offline library.";
+      }
+    }
+
+    async function offerPartial(id,turn) {
+      const review = await reviewPartialInstall(cache,id,lifetime);
+      if (!review || !present() || generation!==turn) return;
+      button(view,"Remove incomplete download",()=>{
+        if (!present() || generation!==turn) return;
+        const confirm = ++generation;
+        view.replaceChildren();
+        status.textContent = "Remove this incomplete download? Your saves and other copies will stay.";
+        button(view,"Cancel",refresh);
+        button(view,"Remove this download",async()=>{
+          if (!present() || generation!==confirm) return;
+          view.replaceChildren();
+          try {
+            // A reconnected catalog may now offer inspection or resume.
+            let absent = false;
+            try { absent = (await lookup(id,lifetime))==null; }
+            catch (error) { absent = runtime.history && error?.code==="offline-incomplete"; }
+            if (!absent) return refresh();
+            const result = await review.remove();
+            if (!result.cleanupPending) return refresh();
+            status.textContent = "Download removed. Some encrypted files still need cleanup.";
+          } catch {
+            status.textContent = "Storage changed or is unavailable. Check your downloads again.";
+          }
+          if (present()) button(view,"All offline apps",refresh);
+        });
+      });
+    }
+
+    async function refresh(showStore=false) {
       const turn = ++generation;
       clearCard?.();
       view.replaceChildren();
       status.textContent = "Checking offline storage…";
       try {
-        if (listing) {
-          const id = await forListing(Object.freeze({ ...listing }),lifetime);
-          if (!present() || generation!==turn) return;
-          if (!id) { root.replaceChildren(); return; }
-          const row = await catalog(id);
-          if (!present() || generation!==turn) return;
-          const { variant,query } = row.record;
-          if (variant.appId!==listing.id || variant.buildSha256!==listing.sha256 ||
-              (listing.version && query.version!==listing.version)) throw Error("wrong-release");
-          status.textContent = "";
-          card(row);
-          return;
-        }
+        if (listing) return await showListing(turn,showStore);
         const ids = await installedBootIds(cache);
         if (!present() || generation!==turn) return;
         if (typeof runtime.selection==="function") {
@@ -136,7 +202,11 @@ export function createOfflineLibrary(runtime) {
           try {
             row = await catalog(id);
             last = await lastInstallation(cache,row.record.query);
-          } catch { unavailable++; continue; }
+          } catch (error) {
+            unavailable++;
+            if (error?.code==="offline-incomplete") await offerPartial(id,turn);
+            continue;
+          }
           if (!present() || generation!==turn) return;
           const line = make("div");
           const label = runtime.authorized(row.record)===true ?
@@ -370,7 +440,8 @@ export function createOfflineLibrary(runtime) {
               "This release is no longer available.";
             action("Inspect storage",inspect);
           },{ once:true,signal:alive });
-          appendReleasePlayer(player,release,interactive??{},()=>current() && release.current(),release.signal);
+          const progress = runtime.progressFor?.(record.id);
+          appendReleasePlayer(player,release,{ ...interactive,progress },()=>current() && release.current(),release.signal);
         });
       }
       monitor.watch(record.id,result=>{

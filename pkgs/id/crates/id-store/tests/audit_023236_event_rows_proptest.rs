@@ -13,9 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Bound;
 use std::rc::Rc;
 
-use id_store::event_rows::{
-    EventWriteTransaction, RowRead, RowWrite, with_write_transaction,
-};
+use id_store::event_rows::{EventWriteTransaction, RowRead, RowWrite, with_write_transaction};
 use id_store::event_types::{StoreError, corrupt};
 use proptest::prelude::*;
 

@@ -135,7 +135,10 @@ fn recovery_seed_masking_bijection_and_commitment_isolation_table() {
     assert_eq!(format!("{max_seed:?}"), "RecoverySeed(<redacted>)");
     let max_code = max_seed.to_code();
     assert_eq!(max_code.canonical(), "ZZZZZZZZZZZZZZZZZZZZ");
-    assert_eq!(RecoverySeed::from_code(&max_code).as_bytes(), max_seed.as_bytes());
+    assert_eq!(
+        RecoverySeed::from_code(&max_code).as_bytes(),
+        max_seed.as_bytes()
+    );
 
     let zero_seed = RecoverySeed::from_entropy([0x00; RECOVERY_SEED_LEN]);
     assert_eq!(zero_seed.to_code().canonical(), "00000000000000000000");
@@ -156,8 +159,20 @@ fn recovery_seed_masking_bijection_and_commitment_isolation_table() {
     let commit0 = &set.commitments()[0];
     let commit1 = &set.commitments()[1];
 
-    assert!(c0.matches(&id_a, slot0, commit0), "exact identity and slot must match");
-    assert!(!c0.matches(&id_a, slot1, commit0), "wrong slot must not match");
-    assert!(!c0.matches(&id_a, slot0, commit1), "wrong commitment must not match");
-    assert!(!c0.matches(&id_b, slot0, commit0), "wrong identity must not match");
+    assert!(
+        c0.matches(&id_a, slot0, commit0),
+        "exact identity and slot must match"
+    );
+    assert!(
+        !c0.matches(&id_a, slot1, commit0),
+        "wrong slot must not match"
+    );
+    assert!(
+        !c0.matches(&id_a, slot0, commit1),
+        "wrong commitment must not match"
+    );
+    assert!(
+        !c0.matches(&id_b, slot0, commit0),
+        "wrong identity must not match"
+    );
 }

@@ -42,3 +42,7 @@ nix build .#fleet-docs  # the exact CI build, from the repo root
 
 Deployment is combined with the mcpx book's (one repository, one Pages
 site, whole-site deploys): see the book's "Deploying this book" chapter.
+
+## Related documentation
+
+- [Fleet schedule registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of recurring fleet automation, scheduled GitHub Actions workflows, and host timer cadences across the estate.

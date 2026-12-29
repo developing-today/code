@@ -65,8 +65,11 @@ fn registered_names() -> Vec<&'static str> {
 fn name_subset_strategy() -> impl Strategy<Value = Vec<&'static str>> {
     let all = registered_names();
     let len = all.len().max(1);
-    prop::collection::btree_set(0usize..len, 1..=6)
-        .prop_map(move |idxs| idxs.into_iter().filter_map(|i| all.get(i).copied()).collect())
+    prop::collection::btree_set(0usize..len, 1..=6).prop_map(move |idxs| {
+        idxs.into_iter()
+            .filter_map(|i| all.get(i).copied())
+            .collect()
+    })
 }
 
 proptest! {

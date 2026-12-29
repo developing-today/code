@@ -165,6 +165,15 @@ function attachment(installation) {
 }
 const attachments = row => row?.pins ?? (row?.pinned ? ["manual"] : []);
 
+function detach(row,pin) {
+  const next = { ...row,pins:attachments(row).filter(item=>item!==pin) };
+  if (row.starts?.[pin]) {
+    next.starts = { ...row.starts };
+    delete next.starts[pin];
+  }
+  return next;
+}
+
 export async function removeBootCache(cache, options) {
   const ctx = contexts.get(cache);
   check(ctx,"cache-host");
@@ -175,7 +184,7 @@ export async function removeBootCache(cache, options) {
     const pins = attachments(prior);
     if ((prior.pinned || options.installation !== undefined) && !pins.includes(pin)) return false;
     const next = rows.filter(row => row.id !== id);
-    if (pins.length > 1) next.push({ ...prior,pins:pins.filter(item=>item!==pin) });
+    if (pins.length > 1) next.push(detach(prior,pin));
     await ctx.replace(next);
     check(await ctx.discard(removed(rows,next)) === 0,"cache-cleanup");
     return true;
@@ -237,15 +246,19 @@ export async function manageBoot(options, plan, load) {
     const freshnessRequired = requiresFresh();
     const usable = before && !before.denied && before.version === version &&
       !expired(before,now,settings) && now >= before.checkedAt && !freshnessRequired;
-    if (!revalidate && usable && now - before.checkedAt < settings.revalidateMs) status = "fresh";
+    // An installation-specific decision cannot be reused by another
+    // attachment to the same public pack. Its host retains the negative.
+    const individual = host.statusByInstallation===true;
+    if (!individual && !revalidate && usable && now - before.checkedAt < settings.revalidateMs) status = "fresh";
     else {
       // Only the trusted authority supplies a definitive result. Neither
       // a transport exception nor a peer miss can clear an earlier denial.
-      const answer = await host.status(options.id, options.signal);
+      const answer = await host.status(options.id, options.signal, options.installation);
       current();
       check(["current","absent","revoked","unavailable","not-held"].includes(answer),"cache-status");
       status = answer;
       if (status === "absent" || status === "revoked") {
+        if (individual) check(false,status);
         await ctx.run(async () => {
           const rows = await ctx.inventory();
           current();
@@ -275,6 +288,13 @@ export async function manageBoot(options, plan, load) {
     const entry = { id, app, items, pins, pinned:pins.length>0,
       at:now, retainMs:settings.retainMs, checkedAt:status === "current" ? now : before.checkedAt,
       version, denied:false };
+    // Only the boot attachment needs an expected count and attempt ID.
+    // Neither can be reconstructed from a missing catalog or a pack hash.
+    if (before?.starts) entry.starts = before.starts;
+    if ((intent==="install" || inspect) && options.bootCount>1 && !entry.starts?.[pin]) {
+      check(graphId(pin) && natural(options.bootCount) && options.bootCount<=64,"cache-scope");
+      entry.starts = { ...entry.starts,[pin]:{ count:options.bootCount,attempt:crypto.randomUUID() } };
+    }
     const keep = entry.pinned || settings.retainMs > 0;
     const staging = new Map();
     let missing = 0;
@@ -400,7 +420,9 @@ export async function previewBootSet(cache, groups) {
       for (const { entry,pin } of entries) {
         const prior = rows.find(row=>row.id===entry.id);
         const pins = [...new Set([...attachments(prior),pin])];
-        rows = reserve(rows,{ ...entry,pinned:true,pins },settings,ctx.deviceBytes);
+        const candidate = { ...entry,pinned:true,pins };
+        if (prior?.starts) candidate.starts = { ...prior.starts,...entry.starts };
+        rows = reserve(rows,candidate,settings,ctx.deviceBytes);
       }
     } catch (error) {
       if (error.code!=="cache-quota") throw error;
@@ -441,7 +463,7 @@ export async function forgetBootInstall(cache, slot, installation) {
     for (const row of rows) {
       const pins = attachments(row);
       if (!pins.includes(installation)) next.push(row);
-      else if (pins.length>1) next.push({ ...row,pins:pins.filter(pin=>pin!==installation) });
+      else if (pins.length>1) next.push(detach(row,installation));
     }
     await ctx.replace(next);
     const last = "last:" + keyOf(slot);
@@ -460,6 +482,39 @@ export async function forgetBootInstall(cache, slot, installation) {
     ctx.active();
     return { removed:rows.length-next.length, cleanupPending };
   });
+}
+
+// Review only a provably incomplete attempt. A missing history alone
+// cannot distinguish a paused download from a complete legacy copy.
+export async function reviewPartialInstall(cache,installation,signal) {
+  const ctx = contexts.get(cache);
+  check(ctx && graphId(installation),"cache-scope");
+  async function inspect() {
+    assertBootCacheAccess(cache);
+    signal?.throwIfAborted();
+    const rows = await ctx.inventory();
+    const attached = rows.filter(row=>attachments(row).includes(installation));
+    const start = attached.find(row=>row.starts?.[installation])?.starts[installation];
+    if (!natural(start?.count) || start.count>64 || attached.length>=start.count ||
+        typeof start.attempt!=="string" || Object.hasOwn(await history(ctx),installation)) return null;
+    return { rows,attempt:start.attempt,packs:keyOf(attached.map(row=>row.id).sort()) };
+  }
+  const review = await ctx.run(inspect);
+  if (!review) return null;
+  return Object.freeze({ async remove() {
+    return ctx.run(async()=>{
+      const current = await inspect();
+      check(current && current.attempt===review.attempt && current.packs===review.packs,"conflict");
+      const next = current.rows.flatMap(row=>{
+        const pins = attachments(row);
+        if (!pins.includes(installation)) return [row];
+        return pins.length>1 ? [detach(row,installation)] : [];
+      });
+      signal?.throwIfAborted();
+      await ctx.replace(next);
+      return { cleanupPending:await ctx.discard(removed(current.rows,next)) };
+    });
+  } });
 }
 
 // Discover only opaque offline attachment IDs. The host separately

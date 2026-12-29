@@ -1,6 +1,7 @@
 // Live wiring for an operator-selected migration window. No public request
 // selects a principal, a phase, a cursor, a limit, or a database.
-import { backfillLegacyPrimary, backfillPrimaryNamespaces } from "./namespace-backfill.mjs";
+import { backfillLegacyPrimary, backfillPrimaryNamespaces, checkPrimaryPage } from "./namespace-backfill.mjs";
+import { readPrimaryHome } from "./namespace-registry.mjs";
 
 export const primaryMaintenancePath = "/internal/namespace/primary-backfill";
 const origin = "https://catalog.internal";
@@ -41,13 +42,26 @@ export function primaryMaintenance(state, env, accounts) {
       if (row?.phase === "done") return empty(204);
       if (row && at <= row.at) return empty(202);
       if (!sql("SELECT 1 FROM namespace_signer WHERE slot=1").length) return empty(503);
-      let phase;
+      let phase, checkpoint;
       if (!row || row.phase === "accounts") {
         phase = (await backfillPrimaryNamespaces(accounts)).done ? "names" : "accounts";
       } else if (row.phase === "names") {
-        phase = (await backfillLegacyPrimary(accounts, env)).done ? "done" : "names";
+        phase = (await backfillLegacyPrimary(accounts, env)).done ? "verify" : "names";
+        if (phase === "verify") {
+          sql("CREATE TABLE IF NOT EXISTS primary_verification(slot INTEGER PRIMARY KEY, data TEXT NOT NULL)");
+          checkpoint = await checkPrimaryPage(accounts);
+        }
+      } else if (row.phase === "verify") {
+        const previous = JSON.parse(sql("SELECT data FROM primary_verification WHERE slot=1")[0].data);
+        checkpoint = await checkPrimaryPage(accounts, previous);
+        phase = "verify";
       } else return empty(503);
-      sql("INSERT OR REPLACE INTO primary_migration VALUES(1,?,?)", phase, at);
+      if (checkpoint && !checkpoint.pages.length) phase = "done";
+      state.storage.transactionSync(() => {
+        if (checkpoint && checkpoint.home !== readPrimaryHome(sql)) throw Error("Namespace home changed");
+        if (checkpoint) sql("INSERT OR REPLACE INTO primary_verification VALUES(1,?)", JSON.stringify(checkpoint));
+        sql("INSERT OR REPLACE INTO primary_migration VALUES(1,?,?)", phase, at);
+      });
       return empty(phase === "done" ? 204 : 202);
     } catch {
       // No private actor, spelling or database diagnostic in a cron log.

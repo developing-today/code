@@ -184,22 +184,32 @@ with par danger warnings, and grades a full clear S/A/B/C/D.
 - **World (`program/main.roc`)**: binds
   [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
   (`Game.program`, 8-field record at `game/Game.roc:63-73`) targeting the
-  Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1) specified in
-  [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+  Wasm32 8-callback Plaza guest ABI v1 (`plaza_*`, `plaza_abi_version() -> 1`)
+  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md)
+  (capability protocol: [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)).
 - **Web (`web/main.roc`)**: binds
   [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
-  (`Game.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
-  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+  (`Game.program`, `route = "/axiom-blocks"`, `mode = "adapter"`, bundle
+  `web/axiom-blocks-web.wasm`) targeting the 8-callback Web Wasm ABI v1
+  (`web_*`) specified in [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
 - **Stdio (`stdio/main.roc`)**: binds
   [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
-  (`Game.stdio_program`) targeting the native `x64musl` 3-callback stdio
-  platform (`roc_init`, `roc_update`, `roc_view`), driven by
-  [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
+  (`Game.stdio_program`, defined at `game/Game.roc:75-90`) targeting the native
+  `x64musl` 3-callback stdio host (`roc_init`, `roc_update`, `roc_view`),
+  driven by [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
 - **Capabilities (`wants`)**: `game/Game.roc:1248-1249` unconditionally returns
   `"{}"` (zero live subscriptions or capability requests under
   [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md));
-  note the manifest-vs-code discrepancy that `app.toml` declares
-  `purity = "pure"` alongside `permissions = ["graph", "graph.read"]` even
-  though the guest emits no runtime `graph` requests (37 inline `expect`
+  note the manifest-vs-code discrepancy in [`app.toml`](app.toml) (`app.toml:22-23`),
+  which declares `purity = "pure"` alongside `permissions = ["graph", "graph.read"]`
+  even though the guest emits no runtime `graph` requests (37 inline `expect`
   checks in `game/Game.roc`).
+
+## Fleet Schedule & CI References
+
+Automated checks and scheduled runs covering `pkgs/id` components are tracked in the repository's central schedule registry and GitHub Actions workflows:
+
+- [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
+- [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC).
+- [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC).

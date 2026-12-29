@@ -41,13 +41,13 @@ A snapshot holds the seed, the puzzle and view, the cells, the pencil marks, the
 
 ## Build and test
 
-From `pkgs/id`, inside `nix develop`:
+From the repository root via `nix develop ./pkgs/id --command`:
 
 ```sh
-roc test apps/futoshiki/core/main.roc
-bash apps/futoshiki/program/build.sh
-bash apps/futoshiki/web/build.sh
-bash apps/futoshiki/stdio/build.sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/futoshiki/core/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/futoshiki/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/futoshiki/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/futoshiki/stdio/build.sh
 ```
 
 - `program/build.sh` outputs `program/futoshiki.wasm` and `web/build.sh` outputs `web/futoshiki-web.wasm` (`--target=wasm32 --wasm-memory=8454144`, `wasm-opt -Os --all-features`, `wasm-tools strip`, `wasm-tools validate`); `web/build.sh` also checks `wasm_size_budget futoshiki futoshiki-web.wasm`.
@@ -67,13 +67,13 @@ The layout follows the other games here: the game lives in `core/App.roc`; `prog
 Automated schedules covering `pkgs/id` apps are tracked in the canonical [fleet schedule registry](../../../../doc/fleet-schedule-registry.md):
 
 - [`id roc game`](../../../../.github/workflows/id-roc-game.yml) — runs daily at `07:17 UTC` (`17 7 * * *`) and on `workflow_dispatch` (per-job timeouts `5`–`180` min).
-- [`id`](../../../../.github/workflows/id-check.yml) — runs daily at `08:41 UTC` (`41 8 * * *`) and on `workflow_dispatch` (per-job timeouts `10`–`360` min).
+- [`id`](../../../../.github/workflows/id-check.yml) — runs daily at `08:41 UTC` (`41 8 * * *`) and on `workflow_dispatch` (per-job timeouts `5`–`60` min).
 
 ## Host ABI & Platform Contract
 
 `futoshiki` targets all 8 `id` host platforms declared in `app.toml` (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) with `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `[interfaces.web]` `mode = "adapter"` on route `/futoshiki` (`wasm_bundle = "web/futoshiki-web.wasm"`).
 
-- **`roc-world` host (`program/main.roc` -> `App.program`):** targets the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1) specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
-- **`roc-web-wasm` browser host (`web/main.roc` -> `App.program`):** exports the WASM32 linear-memory ABI specified in [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
-- **`roc-stdio` line host (`stdio/main.roc` -> `App.stdio_program`):** binds to the newline-delimited stdin/stdout host in [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig) (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
-- **`wants` capability contract (`core/App.roc:289-290`):** returns `"{}"` (no host subscriptions or capability requests per [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)), matching `purity = "pure"` and `permissions = []` in `app.toml`.
+- **`roc-world` host (`program/main.roc` -> `App.program` at `core/App.roc:61-71`):** binds [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1) specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **`roc-web-wasm` browser host (`web/main.roc` -> `App.program` at `core/App.roc:61-71`):** binds [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) exporting the WASM32 linear-memory ABI specified in [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **`roc-stdio` line host (`stdio/main.roc` -> `App.stdio_program` at `core/App.roc:73-78`):** binds [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) to the newline-delimited stdin/stdout host in [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig) (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **`wants` capability contract (`core/App.roc:289-290`):** returns `"{}"` (no host subscriptions or capability requests per [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)), matching `purity = "pure"` and `permissions = []` in `app.toml:22-23` (22 inline `expect` checks in `core/App.roc`).

@@ -1143,7 +1143,8 @@ pub(crate) const SCHEMA: [&str; 50] = [
         resolution_reason TEXT, resolution_ref TEXT, resolved_by TEXT, resolved_at TEXT)",
     // NOT unique: the PG data itself carries duplicate (queue, dedupe_key)
     // pairs from before dedupe was enforced, and the backup load must
-    // accept them as-is; enqueue dedupe is a read-then-insert check.
+    // accept them as-is. Enqueue admission serializes its read and insert
+    // with BEGIN IMMEDIATE (#35326), preserving those historical rows.
     "CREATE INDEX IF NOT EXISTS tasks_queue_dedupe \
         ON tasks(queue, dedupe_key) WHERE dedupe_key IS NOT NULL",
     "CREATE INDEX IF NOT EXISTS tasks_claim_scan \

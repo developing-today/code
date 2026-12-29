@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { loadBootPack } from "../graph/boot.mjs";
-import { removeBootCache } from "../graph/boot-cache.mjs";
-import { offlinePlan, lastInstallation, removeInstallation } from "../src/offline-install.mjs";
+import { bootHistory, installedBootIds, removeBootCache, reviewPartialInstall } from "../graph/boot-cache.mjs";
+import { offlineInstallation, offlinePlan, lastInstallation, removeInstallation } from "../src/offline-install.mjs";
 import { fixture } from "./offline-install-fixture.mjs";
 
 test("preview the entire minimum set before transfer and resume after a late-pack interruption", async t => {
@@ -126,4 +126,48 @@ test("removing a retracted installation clears its bookmark and preserves an ind
     installation:record.id,offline:true }),{ code:"offline-incomplete" });
   assert.ok(await removeBootCache(cache(),{ id:boot.id }));
   assert.equal(requests.length,2);
+});
+
+test("orphan removal requires the same account, incomplete attempt and absent history", async t => {
+  const f = await fixture(t);
+  const cache = f.cache(), install = await f.install(cache), id = f.record.id;
+  await install.advance();
+  const stale = await reviewPartialInstall(cache,id);
+  f.state.account = "different";
+  await assert.rejects(stale.remove(),{ code:"forbidden" });
+  f.state.account = "user";
+  await install.advance();
+  await assert.rejects(stale.remove(),{ code:"conflict" });
+  assert.equal(await reviewPartialInstall(cache,id),null,"complete without a history record");
+  assert.equal((await install.inspect()).state,"pinned");
+  await removeInstallation(cache,f.record);
+  await install.advance();
+  await assert.rejects(stale.remove(),{ code:"conflict" },"restarted with the same pack");
+  const paused = await reviewPartialInstall(cache,id);
+  await bootHistory(cache,id,{ schema:"preserve-this-record" });
+  await assert.rejects(paused.remove(),{ code:"conflict" });
+  assert.deepEqual(await installedBootIds(cache),[id]);
+});
+
+test("removing an interrupted pin preserves a shared release, bookmark and manual attachment",async t=>{
+  const f = await fixture(t);
+  const cache = f.cache(), install = await f.install(cache);
+  await install.advance();
+  const other = offlinePlan({ ...f.record,late:[] });
+  const shared = await offlineInstallation(other.id,{ cache,host:f.host,pack:f.pack,
+    lookup:()=>other,authorized:plan=>plan.id===other.id,keepHistory:true });
+  await shared.advance();
+  (await shared.open({ remember:true })).release.disconnect();
+  const manual = { ...f.pack(f.boot.id),store:new Map(),cache,cacheIntent:"install" };
+  await loadBootPack(manual);
+  const review = await reviewPartialInstall(cache,f.record.id);
+  assert.deepEqual(await review.remove(),{ cleanupPending:0 });
+  await assert.rejects(review.remove(),{ code:"conflict" });
+  assert.deepEqual(await installedBootIds(cache),[other.id]);
+  assert.equal(await lastInstallation(cache,other.query),other.id);
+  assert.equal((await bootHistory(cache,other.id)).plan.id,other.id);
+  (await shared.open()).release.disconnect();
+  await removeInstallation(cache,other);
+  assert.equal((await loadBootPack({ ...manual,cacheIntent:"inspect" })).pinned,true);
+  assert.deepEqual(f.requests,[f.boot.id]);
 });

@@ -181,3 +181,7 @@ item. Every record's `binding.run_id` is non-null (#19493): the inherited
 `FLEET_RUN_ID` when a Fleet execution supplies one, otherwise an ID minted
 for that closure operation. Source behaviour: the verb produces **no help output at all** — its
 behaviour is documented only in source, and here.
+
+## See also
+
+- [Fleet schedule registry](../../../../doc/fleet-schedule-registry.md) — canonical cross-surface inventory of scheduled fleet jobs, host timers, and GitHub Actions workflows that invoke `fleet gh` or log closure records.

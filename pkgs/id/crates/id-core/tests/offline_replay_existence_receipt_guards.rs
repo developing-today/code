@@ -36,13 +36,13 @@ fn build_signed_ack(key: &SigningKey, content: &[u8]) -> SignedAck {
 }
 
 #[test]
-fn signed_ack_round_trips_and_verifies_presence_and_window_bounds() {
+fn signed_ack_round_trips_and_verifies_presence_and_window_bounds() -> Result<(), AckError> {
     let key = SigningKey::from_bytes(&[0x33; 32]);
     let content = b"offline-replay-verified-payload";
     let ack = build_signed_ack(&key, content);
 
     let wire = ack.encode();
-    let decoded = SignedAck::decode(&wire).expect("canonical wire decodes");
+    let decoded = SignedAck::decode(&wire)?;
     assert_eq!(decoded, ack);
 
     assert!(check_presence(&decoded.body, content).is_ok());
@@ -60,6 +60,7 @@ fn signed_ack_round_trips_and_verifies_presence_and_window_bounds() {
     // at `valid_until + 1`.
     assert!(verify(&decoded, 2_000).is_ok());
     assert_eq!(verify(&decoded, 2_001), Err(AckError::Expired));
+    Ok(())
 }
 
 #[test]

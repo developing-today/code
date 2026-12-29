@@ -98,7 +98,7 @@ public class AtlasSearch0054zTest {
     }
 
     @Test
-    public void parseResponseHandlesMissingResultsArrayAsEmptyOk() throws Exception {
+    public void parseResponseRefusesMissingOrMalformedResults() throws Exception {
         JSONObject body = new JSONObject()
                 .put("launchpadUser", USER)
                 .put("groups", new JSONArray().put(new JSONObject()
@@ -106,9 +106,16 @@ public class AtlasSearch0054zTest {
                         .put("status", "ok")));
 
         AtlasSearch.Outcome out = AtlasSearch.parseResponse(body.toString(), USER);
-        assertTrue(out.isOk());
-        assertNotNull(out.results);
-        assertTrue(out.results.isEmpty());
+        assertFalse(out.isOk());
+        assertNull(out.results);
+        assertEquals(AtlasSearchScreen.State.FAILED, AtlasSearchScreen.afterSearch(out));
+        JSONObject group = body.getJSONArray("groups").getJSONObject(0);
+        for (Object invalid : new Object[]{JSONObject.NULL, "[]", new JSONObject()}) {
+            group.put("results", invalid);
+            AtlasSearch.Outcome bad = AtlasSearch.parseResponse(body.toString(), USER);
+            assertFalse(bad.isOk());
+            assertNull(bad.results);
+        }
     }
 
     @Test

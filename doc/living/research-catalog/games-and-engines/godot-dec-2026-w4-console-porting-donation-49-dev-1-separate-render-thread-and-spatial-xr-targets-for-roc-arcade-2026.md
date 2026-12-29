@@ -53,26 +53,29 @@ Released December 23, 2026 from commit `1d0a6fe97` (`144` contributors, `329` fi
 
 Late 2026 marked Godot's expansion from VR headsets into both high-end spatial computing and lightweight optical see-through glasses:
 
-| Target Platform | Release Milestone | Rendering Modes | Spatial Container / Windowing | Input Surface | Primary Source |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **Apple Vision Pro (M2 & M5)** | Godot `4.8` (Dec 1, 2026) | Godot Mobile renderer (built-in, no addon) **or** `GodotRealityKit` (`apple/plugins-for-godot`) | Full, mixed, and progressive `ImmersiveSpace`, or shared-space volumetric windows via `GodotRealityKit` | Spatial look/pinch/drag, PlayStation VR2 Sense controllers, hand tracking (`ImmersiveSpace`), Bluetooth gamepads | [Godot for Apple Vision Pro](https://godotengine.org/article/godot-apple-vision-pro/) |
-| **XREAL AURA (Android XR)** | Launch lineup (Oct 28, 2026) | Godot Android XR / OpenXR Mobile pipeline | **OpenXR Spatial Containers** (system-managed spatial volumes anchored in physical space) | Hand tracking + low-latency optical see-through display; full multi-window Godot Editor natively on glasses (`org.godotengine.editor.v4`) | [Ready for XREAL AURA](https://godotengine.org/article/godot-xreal-aura-launch/) |
+| Target Platform                | Release Milestone            | Rendering Modes                                                                                 | Spatial Container / Windowing                                                                           | Input Surface                                                                                                                             | Primary Source                                                                        |
+| :----------------------------- | :--------------------------- | :---------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------ | :---------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------ |
+| **Apple Vision Pro (M2 & M5)** | Godot `4.8` (Dec 1, 2026)    | Godot Mobile renderer (built-in, no addon) **or** `GodotRealityKit` (`apple/plugins-for-godot`) | Full, mixed, and progressive `ImmersiveSpace`, or shared-space volumetric windows via `GodotRealityKit` | Spatial look/pinch/drag, PlayStation VR2 Sense controllers, hand tracking (`ImmersiveSpace`), Bluetooth gamepads                          | [Godot for Apple Vision Pro](https://godotengine.org/article/godot-apple-vision-pro/) |
+| **XREAL AURA (Android XR)**    | Launch lineup (Oct 28, 2026) | Godot Android XR / OpenXR Mobile pipeline                                                       | **OpenXR Spatial Containers** (system-managed spatial volumes anchored in physical space)               | Hand tracking + low-latency optical see-through display; full multi-window Godot Editor natively on glasses (`org.godotengine.editor.v4`) | [Ready for XREAL AURA](https://godotengine.org/article/godot-xreal-aura-launch/)      |
 
 Both platforms use Blender Studio's `DOGWALK` as their flagship volumetric/spatial port reference (using `GodotRealityKit` on visionOS, and OpenXR Spatial Containers on XREAL AURA via a Godot Foundation + Blender Studio + W4 Games collaboration). On visionOS, Apple's `PHASE` plugin also provides native spatial audio.
 
 ## Design Trade-Offs & Failure Modes
 
 ### 1. Free Console Templates != Free Console Certification (Verified + Practical Trade-Off)
+
 - **What is eliminated**: Recurring middleware license fees to access console-ready Godot export templates once the 2027 Foundation rollout begins.
 - **What remains**: Console manufacturer developer registration, NDA compliance, devkit hardware procurement, TRC/XR/Lotcheck certification, platform-specific saves/trophies/storefront integration, and cross-compiling every native `GDExtension` binary (Rust/Zig/Roc C-ABI libraries) for each console SDK toolchain.
 - **Unconfirmed details (Speculation / Open Questions)**: As of Dec 2026, the Foundation has not yet published which specific Godot `4.x` versions, renderers, or scripting backends (GDScript, C#/.NET 10, GDExtension) will be supported in the initial 2027 template wave.
 
 ### 2. Separate Rendering Thread: Throughput vs. Arcade Latency & Determinism
+
 - **Upside**: Overlapping frame `N` rendering with frame `N+1` simulation yields significant CPU-bound frame-rate gains on multi-core desktop, mobile, and XR SoCs (`GH-126034`).
 - **Arcade Failure Mode**: Pipelining simulation and rendering adds up to **1 frame of presentation latency** and introduces cross-thread synchronization edge cases (tracked in `GH-126031`). For twitch arcade games or deterministic rollback netcode (GGRS/GGPO), a 1-frame pipeline delay plus non-deterministic thread-scheduling stalls can degrade input feel compared to a tightly paced single-thread or custom `wgpu`/`SDL3` loop.
 - **Mitigation**: Arcade shells embedding Godot `4.9+` should explicitly benchmark single-threaded vs. separate-render-thread motion-to-photon latency and pin the project setting per cartridge profile rather than blindly inheriting the new default.
 
 ### 3. Spatial Portability: Dual-Backend Fragmentation
+
 - **visionOS vs. Android XR**: While both platforms now support shared-space volumetric apps, their integration layers diverge—`GodotRealityKit` + `PHASE` on Apple Vision Pro vs. **OpenXR Spatial Containers** on Android XR / XREAL AURA. Projects targeting both must isolate spatial anchor, volume-sizing, and spatial-audio calls behind a thin engine-agnostic adapter.
 
 ## Epistemic Status Breakdown
@@ -101,7 +104,7 @@ Both platforms use Blender Studio's `DOGWALK` as their flagship volumetric/spati
 2. **Arcade Frame-Pacing Audit (`4.9` Separate Render Thread)**:
    - Any Godot-based prototype or tool in `doc/roc-arcade-program/` should explicitly configure `rendering/driver/threads/thread_model` rather than assuming `4.9`'s new default is optimal for 60 Hz deterministic arcade input latency.
 3. **XR Smart Glasses & Spatial Shell (`id` / Launchpad)**:
-   - XREAL AURA's **OpenXR Spatial Containers** and visionOS's **volumetric windows** (`GodotRealityKit`) demonstrate a converging OS primitive: *system-managed 3D volumes coexisting with 2D desktop/workspace apps*. This directly informs how `id` or Launchpad could surface lightweight spatial dashboards or playable arcade cabinets on optical see-through Android XR glasses without owning the full immersive display.
+   - XREAL AURA's **OpenXR Spatial Containers** and visionOS's **volumetric windows** (`GodotRealityKit`) demonstrate a converging OS primitive: _system-managed 3D volumes coexisting with 2D desktop/workspace apps_. This directly informs how `id` or Launchpad could surface lightweight spatial dashboards or playable arcade cabinets on optical see-through Android XR glasses without owning the full immersive display.
 4. **Nix / Cloudflare CI Hygiene**:
    - Because console SDKs are NDA-gated, any future Godot console export pipeline must stay strictly outside public Nix flakes and public Cloudflare R2 caches, using private, credential-gated builder runners only.
 

@@ -20,7 +20,10 @@ fn effective_limits_clamp_all_fields_independently_and_honor_strict_downward_tun
         max_bytes_per_fetch: u64::MAX,
         max_requests_per_minute: u32::MAX,
     };
-    assert_eq!(ShareServingLimits::effective(Some(&excessive), &ceilings), ceilings);
+    assert_eq!(
+        ShareServingLimits::effective(Some(&excessive), &ceilings),
+        ceilings
+    );
 
     // Owner tuning strictly below ceilings on all axes is preserved verbatim (including 0 floor).
     let paused = ShareServingLimits {
@@ -28,7 +31,10 @@ fn effective_limits_clamp_all_fields_independently_and_honor_strict_downward_tun
         max_bytes_per_fetch: 0,
         max_requests_per_minute: 0,
     };
-    assert_eq!(ShareServingLimits::effective(Some(&paused), &ceilings), paused);
+    assert_eq!(
+        ShareServingLimits::effective(Some(&paused), &ceilings),
+        paused
+    );
 
     // Generous ceilings above v1 defaults leave untuned owners at v1 defaults.
     let high_ceilings = ShareServingLimits {

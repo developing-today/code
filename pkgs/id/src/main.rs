@@ -571,6 +571,9 @@ async fn main() -> Result<()> {
             }
             id::commands::cmd_nav_with(cli.event_store, &args, |notes, _args| Ok(notes)).await
         }
+        Some(Command::NavExport(args)) => {
+            id::commands::cmd_nav_export(cli.event_store, &args).await
+        }
         Some(Command::Talk { json, command }) => {
             id::commands::cmd_talk(cli.event_store, json, command).await
         }

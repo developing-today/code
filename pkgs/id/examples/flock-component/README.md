@@ -66,8 +66,11 @@ telemetry here. Extend the WIT with explicit counts before live use.
   binds 8 imports from [roc-web-wasm ABI v1](../roc-web-wasm/ABI.md)
   (`web_abi_version`, `web_init`, `web_alloc`, `web_free`, `web_restore`,
   `web_update`, `web_view`, and `web_out_len`), leaving `web_layout`,
-  `web_records`, `web_wants`, `web_snapshot`, `web_error_ptr`, and
-  `web_error_len` unused; a small internal bridge (`put`/`get`) copies command
+  `web_records`, `web_wants` — governed by
+  [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and
+  [`ABI.md#capability-protocol`](../roc-world/ABI.md#capability-protocol) —
+  `web_snapshot`, `web_error_ptr`, and `web_error_len` unused; a small internal
+  bridge (`put`/`get`) copies command
   and view bytes across separate linear memories. No WASI or host I/O is
   exposed. The Rust store caps each memory at 16 MiB and replenishes one
   billion fuel units per call. A trap ends the session.
@@ -88,3 +91,7 @@ telemetry here. Extend the WIT with explicit counts before live use.
 
 [#22774](https://github.com/developing-today/code/issues/22774) tracks further
 qualification, including another independent component consumer.
+
+## Scheduled CI coverage
+
+Scheduled validation for `pkgs/id` workspace crates is tracked in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) and runs via [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`id`, daily at `08:41 UTC` via `41 8 * * *`, plus `workflow_dispatch`, with `5`–`60` minute per-job timeouts).

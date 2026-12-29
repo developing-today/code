@@ -340,8 +340,9 @@ fn closing_and_accepting_the_next_batch_cannot_both_win() -> Result<()> {
         });
         start.wait();
         let sealed = log.close_session(&session, &key(1), close(&participants, None), admitted);
-        (sealed, writer.join().expect("writer"))
+        (sealed, writer.join())
     });
+    let accepted = accepted.map_err(|_| anyhow::anyhow!("writer panicked"))?;
     assert_ne!(sealed.is_ok(), accepted.is_ok());
     if let Ok(batch) = accepted {
         log.close_session(

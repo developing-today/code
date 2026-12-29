@@ -58,14 +58,14 @@ Declared in `app.toml` (`id = "crank-castle"`, `name = "Crank Castle"`, `version
 - **Supported platforms:** `roc-world` (`program/main.roc`), `roc-web-wasm` (`web/main.roc`, bundle `web/crank-castle-web.wasm`), and `roc-stdio` (`stdio/main.roc`).
 - **Surface & capabilities:** `default_surface = "text"`, `line_mode = true`, `purity = "impure"`, `permissions = ["time.tick"]` (`wants` subscribes to `time.tick:1200` while active and returns `{}` when idle, paused, or over).
 
-From this app's directory inside the `pkgs/id` Nix development shell:
+From the repository root (remote CI is the supported verification path):
 
 ```sh
 # Run the 98 inline `expect` tests in game/Game.roc
-roc test game/main.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/crank-castle/game/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/crank-castle/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/crank-castle/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/crank-castle/stdio/build.sh
 ```
 
 ## Solo Play
@@ -130,4 +130,5 @@ Lane SF: `next` climbs to the harder tower after a win (retries after timeout, s
   active and `"{}"` when idle, over, or paused, matching `purity = "impure"`
   and `permissions = ["time.tick"]` in `app.toml` per
   [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
-  (verified by 98 inline `expect` tests in `game/Game.roc`).
+  (verified by 98 inline `expect` tests in `game/Game.roc`, including `wants`
+  assertions at lines 1389, 1405, 1522, and 1566–1567).

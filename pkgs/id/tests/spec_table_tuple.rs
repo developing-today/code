@@ -40,7 +40,10 @@ fn spec_table_tuple_all_variants_round_trip_and_nan_rejection() {
     let decoded = decode(&encoded).unwrap();
     assert_eq!(decoded.len(), 10);
     assert!(decoded[0].is_null());
-    assert_eq!(decoded[1].as_bytes(), Some([0x00, 0x01, 0x00, 0xff].as_slice()));
+    assert_eq!(
+        decoded[1].as_bytes(),
+        Some([0x00, 0x01, 0x00, 0xff].as_slice())
+    );
     assert_eq!(decoded[2].as_str(), Some("hello-world"));
     assert_eq!(decoded[3].as_bool(), Some(false));
     assert_eq!(decoded[4].as_bool(), Some(true));
@@ -50,13 +53,7 @@ fn spec_table_tuple_all_variants_round_trip_and_nan_rejection() {
     assert_eq!(decoded[8].as_float(), Some(-3.5));
     assert_eq!(
         decoded[9].as_tuple(),
-        Some(
-            [
-                TupleValue::String("inner".to_owned()),
-                TupleValue::Int(42),
-            ]
-            .as_slice()
-        )
+        Some([TupleValue::String("inner".to_owned()), TupleValue::Int(42),].as_slice())
     );
 
     // NaN is excluded from ordered tuple floats.

@@ -88,7 +88,13 @@ fn monotonic_view_sequences_and_malformed_session_or_endpoint_inputs_fail_closed
         }
     }
 
-    for invalid_addr in ["", "   ", "localhost", "127.0.0.1:0:extra", "999.999.999.999:80"] {
+    for invalid_addr in [
+        "",
+        "   ",
+        "localhost",
+        "127.0.0.1:0:extra",
+        "999.999.999.999:80",
+    ] {
         if parse_endpoint_addr(invalid_addr).is_ok() {
             return Err(format!(
                 "expected parse_endpoint_addr error for {invalid_addr:?}"

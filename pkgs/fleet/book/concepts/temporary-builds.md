@@ -241,3 +241,7 @@ completion record); `pkgs/fleet/crates/fleet/src/actions.rs`;
 `pkgs/fleet/crates/fleet-queue/src/client/actions_exec.rs`;
 [the fleet actions reference](../reference/actions.md); WORKER-EVIDENCE
 survey, programme #13900 (the exec door verdict).
+
+## See also
+
+- [Fleet schedule registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled GitHub Actions workflows and host timers across the fleet, including recurring automation tied to borrowed build capacity.

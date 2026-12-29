@@ -58,7 +58,8 @@ export class CircleActivity {
         WHERE self.actor=? AND other.actor=? LIMIT 1`, actor, ref).length === 1;
     const row = this.#sql("SELECT circle,post FROM account_circle_topics WHERE ref=?", ref)[0];
     return !!row && kind === (row.post ? "thread" : "chatroom") &&
-      topicId(row.circle, row.post) === ref && this.#member(actor, row.circle);
+      topicId(row.circle, row.post) === ref && this.#member(actor, row.circle) &&
+      (!row.post || this.#policy.canReadActivity(actor, eventId(row.circle, row.post)) === true);
   }
 
   #visible(actor, ref) {
@@ -106,10 +107,45 @@ export class CircleActivity {
     check(request.method === "POST" && request.headers.get("origin") === new URL(request.url).origin);
     const session = await this.#accounts.sessionInfo(request);
     return this.#accounts.namespaces.atomic(() => {
-      check(session && session.expires > Date.now() && actor === session.id && this.#available(actor));
+      check(!request.signal.aborted && session && session.expires > Date.now() && actor === session.id && this.#available(actor));
       const live = this.#accounts.links.identity(session.sessionHash);
       check(live?.id === actor && live.root === session.root);
       return read();
+    });
+  }
+
+  // Discover only the reader's rooms and authorized post references.
+  // The host still resolves topics for the specific post the reader picks.
+  choices(request, { owner, circle = null, before = null }) {
+    return this.#access(request, owner, () => {
+      const roomAllowed = id => this.#policy.canFollow(owner, "chatroom", topicId(id, null)) === true;
+      if (circle === null) {
+        check(before === null);
+        const rooms = this.#sql(`SELECT c.id,c.name FROM circle_members m JOIN circles c ON c.id=m.circle
+          WHERE m.actor=? ORDER BY c.name,c.id`, owner).filter(row => roomAllowed(row.id));
+        return { rooms };
+      }
+      check(uuid(circle) && this.#member(owner, circle) && roomAllowed(circle));
+      const readable = id => this.#policy.canReadActivity(owner, eventId(circle, id)) === true;
+      let cursor = Number.MAX_SAFE_INTEGER;
+      if (before !== null) {
+        check(uuid(before) && readable(before));
+        const [row] = this.#sql("SELECT seq FROM circle_posts WHERE circle=? AND id=?", circle, before);
+        check(row);
+        cursor = row.seq;
+      }
+      const posts = [];
+      while (posts.length <= 16) {
+        const rows = this.#sql(`SELECT seq,id,created FROM circle_posts WHERE circle=? AND seq<?
+          ORDER BY seq DESC LIMIT 17`, circle, cursor);
+        for (const row of rows) {
+          cursor = row.seq;
+          if (readable(row.id)) posts.push({ id: row.id, created: row.created });
+          if (posts.length > 16) break;
+        }
+        if (rows.length < 17) break;
+      }
+      return { posts: posts.slice(0, 16), next: posts.length > 16 ? posts[15].id : null };
     });
   }
 
@@ -124,7 +160,7 @@ export class CircleActivity {
       };
       add("chatroom", this.#topic(circle, null), this.#sql("SELECT name FROM circles WHERE id=?", circle)[0].name);
       if (post !== null) {
-        check(uuid(post));
+        check(uuid(post) && this.#policy.canReadActivity(owner, eventId(circle, post)) === true);
         const row = this.#sql("SELECT actor,seq FROM circle_posts WHERE circle=? AND id=?", circle, post)[0];
         check(row);
         add("thread", this.#topic(circle, post), "Replies to post " + row.seq);

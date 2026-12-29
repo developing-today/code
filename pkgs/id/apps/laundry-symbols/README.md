@@ -30,4 +30,4 @@ Declared in `app.toml` (`id = "laundry-symbols"`, `version = "0.1.0"`, `primary_
 - **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & bundle:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/laundry-symbols-web.wasm"`
 - **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc` defines `wants = |_model| "{}"`)
-- **Tests:** 43 inline `expect` tests in `core/App.roc` (`roc test core/main.roc`)
+- **Tests:** 54 inline `expect` tests in `core/App.roc` (`roc test core/main.roc`)

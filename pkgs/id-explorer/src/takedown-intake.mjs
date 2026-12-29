@@ -12,8 +12,8 @@ import { graphRecord, stableId, verifyActionReceipt } from "./namespace-registry
 import { activeAccount, catalogRoot, initializeControl } from "./namespace-state.mjs";
 import { AccountNotifications, notifyIntake } from "./account-notifications.mjs";
 import { assessCopyright, initializeCopyright, readContact, saveContact, validateCopyright } from "./takedown-copyright.mjs";
-import { appendModeration, assessModeration, holdFiling, initializeTransparency, logDecision, moderationSource,
-  pendingFilings, screenFiling, transparency, usernameHidden, validateModeration } from "./takedown-transparency.mjs";
+import { appendModeration, assessModeration, holdFiling, initializeTransparency, logAccountDisposition, logDecision, moderationSource,
+  pendingFilings, publicTransparency, screenFiling, transparency, usernameHidden, validateModeration } from "./takedown-transparency.mjs";
 import { appendReview, assessReview, initializeCounters, notices, reviewSource, validateReview } from "./takedown-counters.mjs";
 import { appendDecision, assessDecision, decisionCase, indexFiling,
   initializeDecisions, validateDecision } from "./takedown-decisions.mjs";
@@ -43,7 +43,7 @@ export class TakedownIntake {
   #authority;
   #trust;
 
-  constructor(accounts, trust) {
+  constructor(accounts, trust, activity = trust) {
     this.#accounts = accounts;
     this.#authority = accounts.namespaces;
     this.#trust = trust;
@@ -65,7 +65,7 @@ export class TakedownIntake {
     initializeTransparency(sql);
     initializePeerNotices(sql);
     initializeCopyright(sql);
-    this.notifications = new AccountNotifications(accounts, trust);
+    this.notifications = new AccountNotifications(accounts, trust, activity);
   }
 
   #session(session) {
@@ -170,8 +170,13 @@ export class TakedownIntake {
   // revealing identities. Recheck the current review grant after every read.
   async accountReport(request, id, after = null) {
     const session = await this.#authenticated(request);
+    const { result } = await this.#verifiedReport(session, id, after);
+    return result;
+  }
+
+  async #verifiedReport(session, id, after) {
     const { sql, atomic } = this.#authority;
-    const read = () => atomic(() => {
+    const read = () => {
       this.#session(session);
       const rows = accountReportRows(sql, this.#trust, session, id);
       const related = relatedAccountReports(sql, this.#trust, session, rows[0], after);
@@ -180,8 +185,8 @@ export class TakedownIntake {
         related.graphCase = !!graphCase && canReadNamespace(graphCase.classification, this.#operator(session));
       }
       return { rows, related, home: sql("SELECT home FROM namespace_signer WHERE slot=1")[0].home };
-    });
-    const state = read();
+    };
+    const state = atomic(read);
     async function verify(row, filing) {
       const signed = snapshotControl(JSON.parse(row.signed));
       const review = JSON.parse(row.review), receipt = JSON.parse(row.receipt), stamp = receipt.event;
@@ -213,8 +218,46 @@ export class TakedownIntake {
       }
       result.related = { caseId, reports, next, graphCase: state.related.graphCase };
     }
-    check(same(read(), state));
-    return result;
+    const current = () => check(same(read(), state));
+    atomic(current);
+    return { result, current };
+  }
+
+  // Private host binding for AccountAdministration. The independent
+  // account/network decision and this case event share one transaction.
+  async prepareAccountDisposition(authority, session, signed) {
+    const { actor, data, at, operation } = signed.event;
+    const link = data.disposition;
+    check(this.#authority === authority && actor === session.id &&
+      ["set-login-access", "set-profile-visibility", "set-response-access"].includes(operation) &&
+      link && Object.keys(link).join() === "caseId,rationale,report,ruling" &&
+      [link.caseId, link.report, link.ruling].every(graph) &&
+      ["impersonation", "fraud-deception", "abusive-content", "misattribution", "other-with-note"].includes(link.rationale));
+    const { result, current } = await this.#verifiedReport(session, link.report, null);
+    const { report, ruling, related } = result;
+    const account = report.signed.event.data.target;
+    check(related?.graphCase && related.caseId === link.caseId && ruling?.id === link.ruling &&
+      ruling.signed.event.data.decision === "refer" && at >= ruling.receipt.event.timestamp &&
+      actor !== account && actor !== report.signed.event.actor);
+    const connection = () => {
+      check(activeAccount(authority.sql, account));
+      if (data.kind === "user") {
+        check(data.id === account);
+        return null;
+      }
+      check(data.kind === "ip" && operation === "set-login-access" && graph(data.id));
+      const proof = this.#trust.reportConnection?.({ actor, account, caseId: link.caseId,
+        report: link.report, connection: data.id });
+      check(graph(proof));
+      return proof;
+    };
+    const proof = connection();
+    return receipt => {
+      current();
+      check(connection() === proof);
+      logAccountDisposition(authority.sql, this.#trust, receipt, signed);
+      return true;
+    };
   }
 
   async #record(request, input, mode, contact = null) {
@@ -338,7 +381,32 @@ export class TakedownIntake {
   // This host projection never accepts a caller-provided classification.
   publicLog(page) {
     const { sql, atomic } = this.#authority;
-    return atomic(() => transparency(sql, this.#trust, page));
+    return atomic(() => publicTransparency(sql, this.#trust, page));
+  }
+
+  // The trusted host mounts this read separately from all operator APIs.
+  // Never use a session, browser-controlled ceiling or cached projection.
+  publicLogResponse(request) {
+    const headers = { "cache-control": "no-store", "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff" };
+    const refuse = status => Response.json({ refused: true }, { status, headers });
+    const url = new URL(request.url);
+    if (url.protocol !== "https:" || url.pathname !== "/takedowns/log") return refuse(404);
+    if (request.method !== "GET") {
+      headers.allow = "GET";
+      return refuse(405);
+    }
+    if (url.search.length > 512) return refuse(400);
+    const page = {};
+    for (const [name, value] of url.searchParams) {
+      if (Object.hasOwn(page, name)) return refuse(400);
+      if (name === "limit" && /^[1-9][0-9]?$/.test(value) && Number(value) <= 64)
+        page.limit = Number(value);
+      else if ((name === "after" || name === "caseId") && graph(value)) page[name] = value;
+      else return refuse(400);
+    }
+    try { return Response.json(this.publicLog(page), { headers }); }
+    catch { return refuse(503); }
   }
 
   async peerNotice(request, provenance) {

@@ -16,13 +16,13 @@ A solve inside the budget scores 500, plus 25 for every shutter press under twic
 
 `app.toml` declares `id = "window-tax"`, `name = "Window Tax"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, web adapter route `/window-tax` (`mode = "adapter"`), and all 8 platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) with `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/window-tax-web.wasm"`, `purity = "pure"`, `permissions = []`, `wants = |_m| "{}"`, and 48 inline `expect` tests in `game/Game.roc`.
 
-Run these commands in the pinned ID build environment, starting in this app's directory:
+From the repository root using the pinned `pkgs/id` Nix development shell:
 
 ```sh
-roc test game/main.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/window-tax/game/main.roc  # 48 inline expect checks in game/Game.roc
+nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/window-tax && bash program/build.sh'
+nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/window-tax && bash web/build.sh'
+nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/window-tax && bash stdio/build.sh'
 ```
 
 The state-aware `Buttons:` row lists only lowercase commands that act in the current state. Live score is 25 per satisfied row/column with a grade at the end; `h` helps at a cost of three presses, capped at three a facade; the press budget is three times the shutter count with a `DANGER` warning past par; reset refunds nothing, `next` banks and escalates after a win, eases after a loss, and keeps the banked points either way.

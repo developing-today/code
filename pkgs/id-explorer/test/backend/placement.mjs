@@ -4,7 +4,7 @@ import { backendOperator } from "../../src/backend/placement.mjs";
 import { catalogDb } from "../catalog-db.mjs";
 import { fixture, tag } from "./fixture.mjs";
 
-export async function placement(t, { config, manifest, initial, executor, admitted, instance, metered = false }) {
+export async function placement(t, { config, manifest, initial, executor, admitted, instance, metered = false, players = false }) {
   const storage = catalogDb();
   t.after(() => storage.close());
   const grant = tag(321);
@@ -44,6 +44,7 @@ export async function placement(t, { config, manifest, initial, executor, admitt
     return reply;
   };
   const driver = await fixture(t, config, `
+    ${players ? 'import { playerService } from "./test/backend/player-service.mjs";' : ""}
     import { hostedWorld } from "./src/backend/world.mjs";
     import { counterService } from "./src/backend/counter.mjs";
     import { runMeterStore } from "./src/run-meter-store.mjs";
@@ -101,13 +102,20 @@ export async function placement(t, { config, manifest, initial, executor, admitt
       }
       return Response.json(await open(instance)[method](...params));
     }
-  `, "", { REMOTE: channel });
+  `, players ? `
+    player(request) {
+      this.service ??= playerService({ storage: this.ctx.storage, binding: this.env.REMOTE,
+        policy: ${JSON.stringify(config)}, instance: ${JSON.stringify(instance)}, manifest, decision });
+      return this.service(request);
+    }
+  ` : "", { REMOTE: channel });
   let at = 0;
   const call = (method, params = [], { who = 1, target = instance, ...faults } = {}) =>
     driver.send("placement", [target, method, params,
       { kind: "app", id: tag(who), artifact: manifest.clients[0] }], at, faults);
   return {
-    control, advance: ms => { at += ms; }, restart: async () => { receive = receiver(); await driver.restart(); },
+    fetch: driver.fetch, control, advance: ms => { at += ms; },
+    restart: async () => { receive = receiver(); await driver.restart(); },
     send: (method, ...params) => driver.send(method, params, at),
     install: options => call("install", [manifest.version, null], options),
     views: options => call("views", [], options), spans: options => call("spans", [], options),

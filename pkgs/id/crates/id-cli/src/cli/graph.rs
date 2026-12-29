@@ -577,7 +577,8 @@ pub enum ForkAction {
         /// Exact revision descriptor ID.
         target: String,
     },
-    /// Compare revisions by ID, retaining line endings and positions.
+    /// Compare verified revisions by ID, retaining exact line endings and positions.
+    /// Similarity measures shared lines only and never establishes ancestry.
     Compare {
         /// Left revision.
         left: String,

@@ -29,9 +29,7 @@ fn zero_limit_budget_refuses_nonzero_charges_and_tracks_cumulative_refusals() ->
         match budget.try_charge(req) {
             Err(refusal) if refusal.deficit_bytes() == req => {}
             other => {
-                return Err(format!(
-                    "expected deficit_bytes={req}, got {other:?}"
-                ));
+                return Err(format!("expected deficit_bytes={req}, got {other:?}"));
             }
         }
         if budget.refusal_count() != expected_count || !budget.has_refusals() {
@@ -75,7 +73,9 @@ fn dynamic_limit_tightening_below_charged_bytes_blocks_growth_until_released() -
     // Tightening the ceiling below current usage puts the budget at limit immediately.
     budget.set_limit_bytes(500);
     if !budget.is_at_limit() || budget.remaining_bytes() != 0 || budget.charged_bytes() != 800 {
-        return Err("tightened budget did not report at-limit with preserved charged_bytes".to_owned());
+        return Err(
+            "tightened budget did not report at-limit with preserved charged_bytes".to_owned(),
+        );
     }
 
     match budget.try_charge(1) {

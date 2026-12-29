@@ -10,6 +10,7 @@ import { rocBackendArchive } from "../../src/backend/roc-archive.mjs";
 import { catalogDb } from "../catalog-db.mjs";
 import { all, cost, tag } from "./fixture.mjs";
 import { placement } from "./placement.mjs";
+import { playerSession } from "./player-session.mjs";
 import { worker } from "./publisher-fixture.mjs";
 import { request } from "./world-fixture.mjs";
 
@@ -153,22 +154,28 @@ export async function verifyChecklistBackend({ source, service, hit, authority }
     const cleanup = [];
     try {
       const remote = await placement({ after: fn => cleanup.push(fn) }, { config, initial, instance: "west",
-        manifest: server.admitted(backend, version), admitted: server.admitted, executor: server.executor });
+        manifest: server.admitted(backend, version), admitted: server.admitted, executor: server.executor,
+        players: true });
       await remote.install();
-      const peer = { who: 2 };
-      await remote.turn("join");
-      await remote.turn("join", {}, peer);
-      assert.equal((await remote.turn("call", request(1, add))).status, "call");
-      assert.match((await remote.turn("view", {}, peer)).view, /Bread/);
+      // Two independent device challenges. Neither client supplies a
+      // principal, operator command, deployment, target or participant.
+      const alice = await playerSession(remote.fetch), bob = await playerSession(remote.fetch);
+      const a = await alice.join(version), b = await bob.join(version);
+      assert.equal((await a("call", [1, add])).status, "call");
+      assert.match((await b("view")).view, /Bread/);
       remote.control.drop = "after";
-      assert.equal(await remote.turn("call", request(1, mark), peer), "refused");
+      await assert.rejects(b("call", [1, mark]), /backend-player-unavailable/);
       delete remote.control.drop;
       await remote.restart();
-      assert.equal((await remote.turn("call", request(1, mark), peer)).status, "backpressure");
+      await assert.rejects(b("view"), /backend-player-unavailable/);
+      const rejoined = await bob.join(version);
+      assert.deepEqual(await rejoined("call", [1, mark]), { status: "backpressure" });
       assert.equal(await remote.drain(), true);
-      assert.equal((await remote.turn("call", request(1, mark), peer)).status, "call");
-      assert.equal((await remote.turn("call", request(1, mark), peer)).status, "duplicate");
-      assert.equal((await remote.turn("view")).view, shown.view);
+      const committed = await rejoined("call", [1, mark]);
+      assert.equal(committed.status, "call");
+      assert.deepEqual(await rejoined("call", [1, mark]), { status: "duplicate", turn: committed.turn });
+      const again = await alice.join(version);
+      assert.deepEqual(await again("view"), { status: "view", view: shown.view });
       assert.equal((await remote.inspect()).checkpoint, checkpoint);
       const measured = (await remote.send("report")).backends[0];
       assert.equal(measured.recent.distinct, 2);

@@ -5,6 +5,15 @@
 //! against the #5850 assertion vocabulary (the discharge of
 //! #5855 assumption A2). Each test names the decision-record
 //! behaviour it verifies.
+//!
+//! ABI drift-audit note: pure-Rust behaviour test exercising
+//! `pkgs/id/crates/id-render/src/assertion_vocabulary.rs`,
+//! `pkgs/id/crates/id-render/src/compose.rs`, and
+//! `pkgs/id/crates/id-render/src/lower_gui.rs` with zero FFI exports or host shims.
+//! Canonical Roc/WASM host ABI contracts live in `pkgs/id/examples/roc-world/ABI.md`,
+//! `pkgs/id/examples/roc-world/platform.roc`, `pkgs/id/examples/roc-web-wasm/ABI.md`,
+//! `pkgs/id/examples/roc-web-wasm/platform.roc`, and `pkgs/id/examples/roc-stdio/platform.roc`
+//! (Refs #20792, Refs #20785).
 
 use std::collections::BTreeSet;
 

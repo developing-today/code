@@ -129,8 +129,9 @@ export class NamespaceWeights {
 
   // Prepare once before the host's resolution. Re-read synchronously
   // inside its final eligibility check, including key and policy changes.
-  async prepare(reader, kind = null) {
+  async prepare(reader, kind = null, guard = () => {}) {
     check((reader === null || validPersonID(reader)) && objectKind(kind));
+    guard();
     const scopes = ["operator", ...(reader ? [reader] : [])]
       .flatMap(who => (kind === null ? [null] : [null, kind]).map(k => [who, k]));
     const capture = () => scopes.map(([who, k]) => ({ row: this.#latest(who, k), issuer: this.#issuer(who) }));
@@ -146,10 +147,13 @@ export class NamespaceWeights {
     const values = vector(selected), { document, version } = publicRecord(kind, values);
     const weights = Object.freeze({ version, values });
     const current = (who, k) => {
+      guard();
       check(who === reader && k === kind && equal(capture(), before) && this.published(version));
       return weights;
     };
     return this.#authority.atomic(() => {
+      // Permission can change while a signed overlay is being verified.
+      guard();
       this.#authority.sql("INSERT OR IGNORE INTO ranking_public_weights VALUES(?,?)", version, JSON.stringify(document));
       current(reader, kind);
       return current;
@@ -184,15 +188,22 @@ export function checkWeightRequest(request) {
   return weightVersion(new URL(request.url)) ? null : miss();
 }
 
+// Both the catalog and independent readers check the complete published
+// vector, including the exact canonical bytes of the graph record.
+export function verifyPublishedWeights(text, version, expectedKind) {
+  const { kind, values } = JSON.parse(text);
+  check(objectKind(kind) && (expectedKind === undefined || kind === expectedKind));
+  const result = publicRecord(kind, vector(values));
+  check(Object.keys(result.document.values).length === RANK_SIGNALS.length &&
+    result.version === version && JSON.stringify(result.document) === text);
+  return Object.freeze(result.document);
+}
+
 function published(authority, version) {
   if (!graphId(version)) return null;
   const row = authority.sql("SELECT document FROM ranking_public_weights WHERE id=?", version)[0];
   if (!row) return null;
-  const { kind, values } = JSON.parse(row.document);
-  check(objectKind(kind));
-  const result = publicRecord(kind, vector(values));
-  check(result.version === version && JSON.stringify(result.document) === row.document);
-  return Object.freeze(result.document);
+  return verifyPublishedWeights(row.document, version);
 }
 
 function publicResponse(doc, head = false) {

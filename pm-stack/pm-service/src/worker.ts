@@ -84,7 +84,11 @@ import {
 
 import { handleMcpxClientAdmin, isMcpxClientAdminPath } from "./mcpx-client-admin.ts";
 import { handleMcpxBootstrapMint, MCPX_BOOTSTRAP_MINT_PATH, type McpxBootstrapBinding } from "./mcpx-bootstrap-mint.ts";
-import { configuredMcpxRegistry, PM_MCPX_ORIGIN, type McpxPmConfiguration } from "./mcpx-client-configuration.ts";
+import {
+  configuredMcpxRegistryForPrincipal,
+  PM_MCPX_ORIGIN,
+  type McpxPmConfiguration,
+} from "./mcpx-client-configuration.ts";
 import { MCPX_CLIENT_PAGE, renderMcpxClientPage } from "./mcpx-client-ui.ts";
 import { authenticateCloudflareAccess, type CloudflareAccessEnvironment } from "./cloudflare-access.ts";
 
@@ -329,7 +333,7 @@ export async function handlePmServiceFetch(
     });
   };
   if (path === MCPX_CLIENT_PAGE || isMcpxClientAdminPath(path) || path === MCPX_BOOTSTRAP_MINT_PATH) {
-    const registry = configuredMcpxRegistry(env);
+    const registry = configuredMcpxRegistryForPrincipal(env, principal);
     if (!registry) {
       return withSessionCookie(
         new Response('{"error":"not_found"}', {

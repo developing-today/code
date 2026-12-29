@@ -11,6 +11,7 @@ Colony : {
 }
 
 Model : {
+    local_only : Bool,
     moss : Colony, iris : Colony,
     seed : U64, day : U64, arena : Bool, auto : Bool, wins : U64,
     # Campaign state: difficulty level (rises after a win), paid hints
@@ -72,11 +73,12 @@ opponent = |seed| if seed % 3 == 0 { keeper } else if seed % 3 == 1 { builder } 
 rotated : Str, U64 -> Str
 rotated = |code, by| Str.join_with(List.map(slots, |i| letter(code, (i + by) % 12)), "")
 
-fresh : U64, Bool, U64, U64 -> Model
-fresh = |seed, arena, level, hints| {
+fresh : U64, Bool, U64, U64, Bool -> Model
+fresh = |seed, arena, level, hints, local_only| {
     s = seed % 12
     rival = start(rotated(opponent(s), s / 3))
     {
+        local_only: local_only,
         moss: start(builder),
         iris: { ..rival, hp: cap(rival.hp + level, 20), food: rival.food + 2 * level, ore: rival.ore + 2 * level },
         seed: s, day: 0, arena: arena, auto: Bool.False, wins: 0,
@@ -85,7 +87,9 @@ fresh = |seed, arena, level, hints| {
 }
 
 init : U64 -> Model
-init = |seed| fresh(seed, Bool.False, 0, 0)
+init = |seed|
+    if seed == 18446744073709551615 { fresh(0, Bool.False, 0, 0, Bool.True) }
+    else { fresh(seed, Bool.False, 0, 0, Bool.False) }
 
 letter : Str, U64 -> Str
 letter = |s, i| match List.get(Str.to_utf8(s), i) {
@@ -339,7 +343,10 @@ order = |m, left, n| {
         seat(m, left, { ..self, ready: n })
     } else {
         span = if versus(m) { cap(n, rival.ready) } else { n }
-        if span == 48 {
+        if span == 48 and m.local_only {
+            # Reach the same year boundary as the live clock, at most 48 steps.
+            List.fold(List.repeat(Bool.False, 48 - m.day % 48), m, |state, _| step(state))
+        } else if span == 48 {
             { ..m, auto: Bool.True, moss: clear(m.moss), iris: clear(m.iris) }
         } else { advance(m, span) }
     }
@@ -470,7 +477,8 @@ update = |m, pid, raw_key| {
     key = canonical(raw_key)
     if List.len(Str.to_utf8(raw_key)) > 512 {
         if pid == 0 { m } else { refuse(m, 15) }
-    } else if pid == 0 { clock(m, trimmed(raw_key)) }
+    } else if pid == 0 and m.local_only { m }
+    else if pid == 0 { clock(m, trimmed(raw_key)) }
     else if key == "tick" { m }
     else if key == "" { refuse(m, 1) }
     else if key == "p" {
@@ -489,10 +497,10 @@ update = |m, pid, raw_key| {
         # after a loss or draw it retries at the same level.
         else if key == "reset" or key == "next" {
             if versus(m) and outcome(m) == "in_progress" { refuse(m, 6) }
-            else if key == "reset" { fresh(m.seed, m.arena, m.level, m.hints) }
+            else if key == "reset" { fresh(m.seed, m.arena, m.level, m.hints, m.local_only) }
             else {
                 raised = if outcome(m) == "Moss" { cap(m.level + 1, 5) } else { m.level }
-                fresh(m.seed + 1, m.arena, raised, m.hints)
+                fresh(m.seed + 1, m.arena, raised, m.hints, m.local_only)
             }
         }
         else if outcome(m) != "in_progress" { refuse(m, 8) }
@@ -530,7 +538,9 @@ update = |m, pid, raw_key| {
 }
 
 wants : Model -> Str
-wants = |m| if m.auto {
+wants = |m| if m.local_only {
+    "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+} else if m.auto {
     "{\"v\":1,\"subscribe\":[\"players\",\"time.tick:1000\"],\"requests\":[]}"
 } else {
     "{\"v\":1,\"subscribe\":[\"players\"],\"requests\":[]}"
@@ -553,7 +563,7 @@ bit = |yes| if yes { "1" } else { "0" }
 snapshot : Model -> Str
 snapshot = |m| {
     base = Str.join_with([
-        "L1", m.seed.to_str(), m.day.to_str(), bit(m.arena), bit(m.auto),
+        if m.local_only { "LL" } else { "L1" }, m.seed.to_str(), m.day.to_str(), bit(m.arena), bit(m.auto),
         m.wins.to_str(), pack(m.moss), pack(m.iris),
     ], "|")
     if m.level == 0 and m.hints == 0 and m.notice == 0 { base }
@@ -599,7 +609,7 @@ legal = |m| {
     # Reachable-state bounds, tighter than sane (which realm shares):
     # a floor a day is already generous, works take seasons to carve,
     # three rival downs end the expedition, campaign fields are capped.
-    m.seed < 12 and m.day <= 480 and (!m.arena or m.day <= 48)
+    !(m.local_only and m.auto) and m.seed < 12 and m.day <= 480 and (!m.arena or m.day <= 48)
     and m.level <= 5 and m.hints <= 2 and m.notice <= 16
     and a.depth <= m.day + 2 and b.depth <= m.day + 2
     and a.works * 12 <= m.day and b.works * 12 <= m.day
@@ -619,6 +629,7 @@ restore = |s|
         fields = Str.split_on(s, "|")
         campaign = Str.split_on(at(fields, 8), ",")
         m = {
+            local_only: at(fields, 0) == "LL",
             seed: num(fields, 1), day: num(fields, 2), arena: at(fields, 3) == "1",
             auto: at(fields, 4) == "1", wins: num(fields, 5),
             moss: unpack(at(fields, 6)), iris: unpack(at(fields, 7)),
@@ -932,4 +943,30 @@ expect {
     and restore(snapshot({ ..init(0), level: 6 })).notice == 9
     and restore(snapshot({ ..camp, moss: { ..camp.moss, depth: 40 } })).notice == 9
     and restore(snapshot({ ..camp, wins: 3 })).notice == 9
+}
+
+# Oracle: the reserved launch starts at seed zero with no live inputs.
+# Ordinary saves stay compatible and participant commands survive restore.
+expect {
+    live_start = init(0)
+    local_start = init(18446744073709551615)
+    join_event = "{\"cap\":\"players\",\"event\":\"joined\",\"participant\":{\"id\":7,\"name\":\"Ann\"}}"
+    played = update(local_start, 1, "day")
+    ran = update(played, 1, "run")
+    ticking = update(update(live_start, 1, "day"), 1, "run")
+    clocked = List.fold(List.repeat(Bool.False, 47), ticking, |state, _| update(state, 0, "tick"))
+    local_start == { ..live_start, local_only: Bool.True }
+    and wants(live_start) == "{\"v\":1,\"subscribe\":[\"players\"],\"requests\":[]}"
+    and wants(restore(snapshot(live_start))) == wants(live_start)
+    and wants(local_start) == "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+    and update(local_start, 0, join_event) == local_start
+    and restore(snapshot(played)) == played
+    and wants(played) == wants(local_start)
+    and wants(update(played, 1, "reset")) == wants(local_start)
+    and Str.starts_with(snapshot(live_start), "L1|")
+    and played.day == 1 and update(played, 0, "tick") == played
+    and ran == { ..clocked, local_only: Bool.True }
+    and !ran.auto and wants(ran) == wants(local_start)
+    and restore(snapshot(ran)) == ran
+    and update(played, 1, "next").local_only
 }

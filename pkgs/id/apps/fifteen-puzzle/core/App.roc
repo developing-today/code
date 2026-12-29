@@ -158,7 +158,7 @@ slid = |tiles, cell| {
 }
 
 gap_of : List(U64) -> U64
-gap_of = |tiles| List.fold(RocList.indices(cell_count), 99, |found, i| if at(tiles, i) == 0 { i } else { found })
+gap_of = |tiles| cell_of(tiles, 0)
 
 cell_of : List(U64), U64 -> U64
 cell_of = |tiles, tile| List.fold(RocList.indices(cell_count), 99, |found, i| if at(tiles, i) == tile { i } else { found })
@@ -190,31 +190,19 @@ update = |model, _pid, raw| {
     cmd = Line.parse_line(raw)
     result = match cmd.command {
         "" => model
-        "move" => handle_move(model, cmd.args)
-        "m" => handle_move(model, cmd.args)
-        "up" => handle_direction(model, "up")
-        "u" => handle_direction(model, "up")
-        "down" => handle_direction(model, "down")
-        "d" => handle_direction(model, "down")
-        "left" => handle_direction(model, "left")
-        "l" => handle_direction(model, "left")
-        "right" => handle_direction(model, "right")
-        "r" => handle_direction(model, "right")
+        "move" | "m" => handle_move(model, cmd.args)
+        "up" | "u" => handle_direction(model, "up")
+        "down" | "d" => handle_direction(model, "down")
+        "left" | "l" => handle_direction(model, "left")
+        "right" | "r" => handle_direction(model, "right")
         "new" => handle_new(model, cmd.args)
-        "hint" => handle_hint(model)
-        "tip" => handle_hint(model)
-        "undo" => handle_undo(model)
-        "back" => handle_undo(model)
+        "hint" | "tip" => handle_hint(model)
+        "undo" | "back" => handle_undo(model)
         "next" => handle_next(model)
-        "restart" => restarted(model)
-        "reset" => restarted(model)
-        "retry" => restarted(model)
-        "status" => { ..model, last_msg: status_text(model) }
-        "score" => { ..model, last_msg: status_text(model) }
-        "help" => { ..model, last_msg: help_text }
-        "?" => { ..model, last_msg: help_text }
-        "quit" => { ..model, last_msg: "BYE fifteen-puzzle" }
-        "q" => { ..model, last_msg: "BYE fifteen-puzzle" }
+        "restart" | "reset" | "retry" => restarted(model)
+        "status" | "score" => { ..model, last_msg: status_text(model) }
+        "help" | "?" => { ..model, last_msg: help_text }
+        "quit" | "q" => { ..model, last_msg: "BYE fifteen-puzzle" }
         _ => { ..model, last_msg: "ERROR: unknown_command ${Line.format_line(cmd.command)}" }
     }
     if cmd.command == "" { result } else { { ..result, steps: result.steps + 1 } }
@@ -466,50 +454,67 @@ status_line = |model| {
 view : Model -> Str
 view = |model| layout(model, 80, 24)
 
+## The browser needs a fixed semantic/1 tree. Emit just this shape without
+## linking recursive support for the entire UI vocabulary. The reference
+## renderer below checks the exact wire bytes, including empty lists.
+quoted_text : Str -> Str
+quoted_text = |text| Line.json_quote(Line.sanitize(text))
+
+panel_json : Str, Str, List(Str) -> Str
+panel_json = |title, kind, items| {
+    children = if List.is_empty(items) {
+        ""
+    } else {
+        entries = List.map(items, |text| "{\"kind\":\"item\",\"text\":${quoted_text(text)}}")
+        ",\"children\":[${Str.join_with(entries, ",")}]"
+    }
+    list_json = "{\"kind\":\"list\",\"attrs\":{\"kind\":${quoted_text(kind)}}${children}}"
+    "{\"kind\":\"panel\",\"attrs\":{\"title\":${quoted_text(title)}},\"children\":[${list_json}]}"
+}
+
 layout : Model, U64, U64 -> Str
 layout = |model, width_px, height| {
     w = if width_px == 0 { 80 } else { width_px }
     h = if height == 0 { 24 } else { height }
-    n = List.len(model.journal)
-    journal = List.map(List.drop_first(model.journal, if n > 12 { n - 12 } else { 0 }), Ui.item_text)
     level = if Str.starts_with(model.last_msg, "ERROR") { "error" } else { "info" }
-    root = Ui.document([
-        Ui.page("Fifteen Puzzle", [
-            Ui.heading(1, "Fifteen Puzzle deal ${U64.to_str(model.seed)}"),
-            Ui.alert(level, model.last_msg),
-            Ui.panel("Frame", [Ui.list("unordered", List.map(rows_text(model.tiles), Ui.item_text))]),
-            Ui.panel("Goal", [Ui.list("unordered", [
-                Ui.item_text("Solve within par ${U64.to_str(par(model))} for grade A (S at ${U64.to_str(par(model) * 3 / 4)}); budget ${U64.to_str(move_budget(model))} moves, ${U64.to_str(moves_left(model))} left"),
-                Ui.item_text(if warning_text(model) == "" { "distance ${U64.to_str(manhattan(model.tiles))}, ${U64.to_str(in_place(model))}/15 home" } else { warning_text(model) }),
-            ])]),
-            Ui.panel("Journal", [Ui.list("ordered", journal)]),
-            Ui.status_bar_text("fifteen-puzzle", "${status_line(model)} vp=${U64.to_str(w)}x${U64.to_str(h)}"),
+    goal = par(model)
+    warning = warning_text(model)
+    status = "${status_line(model)} vp=${U64.to_str(w)}x${U64.to_str(h)}"
+    nodes = [
+        "{\"kind\":\"heading\",\"attrs\":{\"level\":1},\"text\":\"Fifteen Puzzle deal ${U64.to_str(model.seed)}\"}",
+        "{\"kind\":\"alert\",\"attrs\":{\"kind\":\"${level}\"},\"text\":${quoted_text(model.last_msg)}}",
+        panel_json("Frame", "unordered", rows_text(model.tiles)),
+        panel_json("Goal", "unordered", [
+            "Solve within par ${U64.to_str(goal)} for grade A (S at ${U64.to_str(goal * 3 / 4)}); budget ${U64.to_str(move_budget(model))} moves, ${U64.to_str(moves_left(model))} left",
+            if warning == "" { "distance ${U64.to_str(manhattan(model.tiles))}, ${U64.to_str(in_place(model))}/15 home" } else { warning },
         ]),
-    ])
-    # One button per tile that can slide right now, plus the standing row
-    # (restart and status were missing from it). No slide buttons once the
-    # deal is solved or failed, when sliding is refused anyway.
+        panel_json("Journal", "ordered", List.take_last(model.journal, 12)),
+        "{\"kind\":\"status-bar\",\"attrs\":{\"title\":\"fifteen-puzzle\"},\"text\":${quoted_text(status)}}",
+    ]
+    page = "{\"kind\":\"page\",\"attrs\":{\"title\":\"Fifteen Puzzle\"},\"children\":[${Str.join_with(nodes, ",")}]}"
+    root = "{\"kind\":\"document\",\"attrs\":{\"version\":\"1\"},\"children\":[${page}]}"
     slides = if solved(model) or failed(model) {
         []
     } else {
         List.map(neighbours(gap_of(model.tiles)), |cell| {
-            tile = at(model.tiles, cell)
-            Ui.action("move-${U64.to_str(tile)}", "move ${U64.to_str(tile)}", "Slide ${U64.to_str(tile)}")
+            tile = U64.to_str(at(model.tiles, cell))
+            "{\"id\":\"move-${tile}\",\"action\":\"move ${tile}\",\"label\":\"Slide ${tile}\"}"
         })
     }
-    Ui.render_json(Ui.doc("Fifteen Puzzle", root, List.concat(slides, [
-        Ui.action("up", "up", "Up"),
-        Ui.action("down", "down", "Down"),
-        Ui.action("left", "left", "Left"),
-        Ui.action("right", "right", "Right"),
-        Ui.action("hint", "hint", "Hint"),
-        Ui.action("undo", "undo", "Undo"),
-        Ui.action("status", "status", "Status"),
-        Ui.action("next", "next", "Next deal"),
-        Ui.action("new", "new", "New deal"),
-        Ui.action("restart", "restart", "Restart"),
-        Ui.action("help", "help", "Help"),
-    ])))
+    actions = Str.join_with(List.concat(slides, [
+        "{\"id\":\"up\",\"action\":\"up\",\"label\":\"Up\"}",
+        "{\"id\":\"down\",\"action\":\"down\",\"label\":\"Down\"}",
+        "{\"id\":\"left\",\"action\":\"left\",\"label\":\"Left\"}",
+        "{\"id\":\"right\",\"action\":\"right\",\"label\":\"Right\"}",
+        "{\"id\":\"hint\",\"action\":\"hint\",\"label\":\"Hint\"}",
+        "{\"id\":\"undo\",\"action\":\"undo\",\"label\":\"Undo\"}",
+        "{\"id\":\"status\",\"action\":\"status\",\"label\":\"Status\"}",
+        "{\"id\":\"next\",\"action\":\"next\",\"label\":\"Next deal\"}",
+        "{\"id\":\"new\",\"action\":\"new\",\"label\":\"New deal\"}",
+        "{\"id\":\"restart\",\"action\":\"restart\",\"label\":\"Restart\"}",
+        "{\"id\":\"help\",\"action\":\"help\",\"label\":\"Help\"}",
+    ]), ",")
+    "{\"kind\":\"semantic\",\"version\":1,\"title\":\"Fifteen Puzzle\",\"root\":${root},\"actions\":[${actions}]}"
 }
 
 stdio_view : Model -> Str
@@ -520,58 +525,70 @@ stdio_view = |model| {
 
 # --- Records, snapshot, restore -------------------------------------------------
 
+## Both wire formats have fixed nesting (at most three containers).
+## Keep the generic JSON byte limit and quote strings without applying
+## the screen's sanitation, which would change the saved journal.
+bounded_json : List(Str) -> Str
+bounded_json = |fields| {
+    text = "{${Str.join_with(fields, ",")}}"
+    if Str.count_utf8_bytes(text) <= RocJson.max_output_bytes { text } else { "{}" }
+}
+
+frame_json : List(U64) -> Str
+frame_json = |tiles| "[${Str.join_with(List.map(tiles, |tile| U64.to_str(tile)), ",")}]"
+
+strings_json : List(Str) -> Str
+strings_json = |lines| "[${Str.join_with(List.map(lines, Line.json_quote), ",")}]"
+
+counts_json : Model -> Str
+counts_json = |m| "\"moves\":${U64.to_str(m.moves)},\"hints\":${U64.to_str(m.hints)},\"undos\":${U64.to_str(m.undos)}"
+
+journal_json : Model -> Str
+journal_json = |m| "\"journal\":${strings_json(m.journal)},\"steps\":${U64.to_str(m.steps)},\"last_msg\":${Line.json_quote(m.last_msg)}"
+
 ## The puzzle has no hidden information: records show the whole frame.
 records : Model -> Str
-records = |model| RocJson.encode_or(RocJson.Object([
-    { key: "app_id", value: RocJson.String("fifteen-puzzle") },
-    { key: "deal", value: num(model.seed) },
-    { key: "tiles", value: RocJson.Array(List.map(model.tiles, num)) },
-    { key: "rows", value: RocJson.from_strings(rows_text(model.tiles)) },
-    { key: "moves", value: num(model.moves) },
-    { key: "hints", value: num(model.hints) },
-    { key: "undos", value: num(model.undos) },
-    { key: "in_place", value: num(in_place(model)) },
-    { key: "distance", value: num(manhattan(model.tiles)) },
-    { key: "par", value: num(par(model)) },
-    { key: "budget", value: num(move_budget(model)) },
-    { key: "moves_left", value: num(moves_left(model)) },
-    { key: "grade", value: RocJson.String(grade(model)) },
-    { key: "score", value: num(score(model)) },
-    { key: "level", value: num(model.level + 1) },
-    { key: "solved", value: RocJson.Bool(solved(model)) },
-    { key: "failed", value: RocJson.Bool(failed(model)) },
-    { key: "journal", value: RocJson.from_strings(model.journal) },
-    { key: "steps", value: num(model.steps) },
-    { key: "last_msg", value: RocJson.String(model.last_msg) },
-    {
-        key: "app_result",
-        value: RocJson.Object([
-            { key: "app_id", value: RocJson.String("fifteen-puzzle") },
-            { key: "result_kind", value: RocJson.String("score") },
-            { key: "players", value: RocJson.Array([RocJson.String("p1")]) },
-            { key: "outcome", value: RocJson.String(if solved(model) { "solved" } else if failed(model) { "failed" } else { "in_progress" }) },
-            { key: "summary", value: RocJson.String("${U64.to_str(in_place(model))} of 15 tiles in place after ${U64.to_str(model.moves)} moves (par ${U64.to_str(par(model))}, grade ${grade(model)})") },
-        ]),
-    },
-]), "{}")
-
-num : U64 -> RocJson
-num = |n| RocJson.Number(U64.to_str(n))
+records = |model| {
+    home = U64.to_str(in_place(model))
+    goal = U64.to_str(par(model))
+    rank = grade(model)
+    won = solved(model)
+    lost = failed(model)
+    outcome = if won { "solved" } else if lost { "failed" } else { "in_progress" }
+    summary = "${home} of 15 tiles in place after ${U64.to_str(model.moves)} moves (par ${goal}, grade ${rank})"
+    bounded_json([
+        "\"app_id\":\"fifteen-puzzle\"",
+        "\"deal\":${U64.to_str(model.seed)}",
+        "\"tiles\":${frame_json(model.tiles)}",
+        "\"rows\":${strings_json(rows_text(model.tiles))}",
+        counts_json(model),
+        "\"in_place\":${home}",
+        "\"distance\":${U64.to_str(manhattan(model.tiles))}",
+        "\"par\":${goal}",
+        "\"budget\":${U64.to_str(move_budget(model))}",
+        "\"moves_left\":${U64.to_str(moves_left(model))}",
+        "\"grade\":${Line.json_quote(rank)}",
+        "\"score\":${U64.to_str(score(model))}",
+        "\"level\":${U64.to_str(model.level + 1)}",
+        "\"solved\":${if won { "true" } else { "false" }}",
+        "\"failed\":${if lost { "true" } else { "false" }}",
+        journal_json(model),
+        "\"app_result\":{\"app_id\":\"fifteen-puzzle\",\"result_kind\":\"score\",\"players\":[\"p1\"]",
+        "\"outcome\":${Line.json_quote(outcome)}",
+        "\"summary\":${Line.json_quote(summary)}}",
+    ])
+}
 
 snapshot : Model -> Str
-snapshot = |model| RocJson.encode_or(RocJson.Object([
-    { key: "v", value: RocJson.String("FIFTEEN1") },
-    { key: "seed", value: num(model.seed) },
-    { key: "tiles", value: RocJson.Array(List.map(model.tiles, num)) },
-    { key: "moves", value: num(model.moves) },
-    { key: "hints", value: num(model.hints) },
-    { key: "undos", value: num(model.undos) },
-    { key: "level", value: num(model.level) },
-    { key: "past", value: RocJson.Array(List.map(model.past, |tiles| RocJson.Array(List.map(tiles, num)))) },
-    { key: "journal", value: RocJson.from_strings(model.journal) },
-    { key: "steps", value: num(model.steps) },
-    { key: "last_msg", value: RocJson.String(model.last_msg) },
-]), "{}")
+snapshot = |model| bounded_json([
+    "\"v\":\"FIFTEEN1\"",
+    "\"seed\":${U64.to_str(model.seed)}",
+    "\"tiles\":${frame_json(model.tiles)}",
+    counts_json(model),
+    "\"level\":${U64.to_str(model.level)}",
+    "\"past\":[${Str.join_with(List.map(model.past, frame_json), ",")}]",
+    journal_json(model),
+])
 
 ## A restore refuses a frame that does not hold 0 to 15 once each, or that
 ## cannot be solved, and deals 1 instead.
@@ -856,4 +873,159 @@ expect {
     r.moves == 7 and r.hints == 2 and r.undos == 1 and r.level == 2
     and List.len(r.past) == 1 and par(r) == 96 and move_budget(r) == 288
     and !failed(r) and restore(snapshot(r)) == r
+}
+
+# Test-only oracle: the general semantic renderer for this screen.
+reference_layout : Model, U64, U64 -> Str
+reference_layout = |model, width_px, height| {
+    w = if width_px == 0 { 80 } else { width_px }
+    h = if height == 0 { 24 } else { height }
+    n = List.len(model.journal)
+    journal = List.map(List.drop_first(model.journal, if n > 12 { n - 12 } else { 0 }), Ui.item_text)
+    level = if Str.starts_with(model.last_msg, "ERROR") { "error" } else { "info" }
+    root = Ui.document([
+        Ui.page("Fifteen Puzzle", [
+            Ui.heading(1, "Fifteen Puzzle deal ${U64.to_str(model.seed)}"),
+            Ui.alert(level, model.last_msg),
+            Ui.panel("Frame", [Ui.list("unordered", List.map(rows_text(model.tiles), Ui.item_text))]),
+            Ui.panel("Goal", [Ui.list("unordered", [
+                Ui.item_text("Solve within par ${U64.to_str(par(model))} for grade A (S at ${U64.to_str(par(model) * 3 / 4)}); budget ${U64.to_str(move_budget(model))} moves, ${U64.to_str(moves_left(model))} left"),
+                Ui.item_text(if warning_text(model) == "" { "distance ${U64.to_str(manhattan(model.tiles))}, ${U64.to_str(in_place(model))}/15 home" } else { warning_text(model) }),
+            ])]),
+            Ui.panel("Journal", [Ui.list("ordered", journal)]),
+            Ui.status_bar_text("fifteen-puzzle", "${status_line(model)} vp=${U64.to_str(w)}x${U64.to_str(h)}"),
+        ]),
+    ])
+    # One button per tile that can slide right now, plus the standing row
+    # (restart and status were missing from it). No slide buttons once the
+    # deal is solved or failed, when sliding is refused anyway.
+    slides = if solved(model) or failed(model) {
+        []
+    } else {
+        List.map(neighbours(gap_of(model.tiles)), |cell| {
+            tile = at(model.tiles, cell)
+            Ui.action("move-${U64.to_str(tile)}", "move ${U64.to_str(tile)}", "Slide ${U64.to_str(tile)}")
+        })
+    }
+    Ui.render_json(Ui.doc("Fifteen Puzzle", root, List.concat(slides, [
+        Ui.action("up", "up", "Up"),
+        Ui.action("down", "down", "Down"),
+        Ui.action("left", "left", "Left"),
+        Ui.action("right", "right", "Right"),
+        Ui.action("hint", "hint", "Hint"),
+        Ui.action("undo", "undo", "Undo"),
+        Ui.action("status", "status", "Status"),
+        Ui.action("next", "next", "Next deal"),
+        Ui.action("new", "new", "New deal"),
+        Ui.action("restart", "restart", "Restart"),
+        Ui.action("help", "help", "Help"),
+    ])))
+}
+
+expect {
+    m = init(1)
+    escaped = restore(snapshot({ ..m, journal: ["say \"hi\"", "left\\right"], last_msg: "ERROR: \"bad\" \\ ✓" }))
+    states = [
+        m,
+        play(m, ["move 9", "hint", "undo", "status"]),
+        { ..m, journal: [] },
+        { ..m, journal: List.append(List.repeat("old", 12), "recent") },
+        escaped,
+        { ..m, moves: 182 },
+        { ..m, moves: 192 },
+        { ..m, tiles: solved_tiles },
+    ]
+    List.all(states, |state| {
+        view(state) == reference_layout(state, 80, 24)
+        and layout(state, 0, 0) == view(state)
+        and layout(state, 41, 17) == reference_layout(state, 41, 17)
+    })
+}
+
+# Test-only oracles: the original recursive encoders, including member order.
+reference_records : Model -> Str
+reference_records = |model| RocJson.encode_or(RocJson.Object([
+    { key: "app_id", value: RocJson.String("fifteen-puzzle") },
+    { key: "deal", value: num(model.seed) },
+    { key: "tiles", value: RocJson.Array(List.map(model.tiles, num)) },
+    { key: "rows", value: RocJson.from_strings(rows_text(model.tiles)) },
+    { key: "moves", value: num(model.moves) },
+    { key: "hints", value: num(model.hints) },
+    { key: "undos", value: num(model.undos) },
+    { key: "in_place", value: num(in_place(model)) },
+    { key: "distance", value: num(manhattan(model.tiles)) },
+    { key: "par", value: num(par(model)) },
+    { key: "budget", value: num(move_budget(model)) },
+    { key: "moves_left", value: num(moves_left(model)) },
+    { key: "grade", value: RocJson.String(grade(model)) },
+    { key: "score", value: num(score(model)) },
+    { key: "level", value: num(model.level + 1) },
+    { key: "solved", value: RocJson.Bool(solved(model)) },
+    { key: "failed", value: RocJson.Bool(failed(model)) },
+    { key: "journal", value: RocJson.from_strings(model.journal) },
+    { key: "steps", value: num(model.steps) },
+    { key: "last_msg", value: RocJson.String(model.last_msg) },
+    {
+        key: "app_result",
+        value: RocJson.Object([
+            { key: "app_id", value: RocJson.String("fifteen-puzzle") },
+            { key: "result_kind", value: RocJson.String("score") },
+            { key: "players", value: RocJson.Array([RocJson.String("p1")]) },
+            { key: "outcome", value: RocJson.String(if solved(model) { "solved" } else if failed(model) { "failed" } else { "in_progress" }) },
+            { key: "summary", value: RocJson.String("${U64.to_str(in_place(model))} of 15 tiles in place after ${U64.to_str(model.moves)} moves (par ${U64.to_str(par(model))}, grade ${grade(model)})") },
+        ]),
+    },
+]), "{}")
+
+num : U64 -> RocJson
+num = |n| RocJson.Number(U64.to_str(n))
+
+reference_snapshot : Model -> Str
+reference_snapshot = |model| RocJson.encode_or(RocJson.Object([
+    { key: "v", value: RocJson.String("FIFTEEN1") },
+    { key: "seed", value: num(model.seed) },
+    { key: "tiles", value: RocJson.Array(List.map(model.tiles, num)) },
+    { key: "moves", value: num(model.moves) },
+    { key: "hints", value: num(model.hints) },
+    { key: "undos", value: num(model.undos) },
+    { key: "level", value: num(model.level) },
+    { key: "past", value: RocJson.Array(List.map(model.past, |tiles| RocJson.Array(List.map(tiles, num)))) },
+    { key: "journal", value: RocJson.from_strings(model.journal) },
+    { key: "steps", value: num(model.steps) },
+    { key: "last_msg", value: RocJson.String(model.last_msg) },
+]), "{}")
+
+expect {
+    start = init(1)
+    moved = play(start, ["move 9", "hint", "left"])
+    states = [
+        start,
+        moved,
+        play(moved, ["undo", "status"]),
+        deal_at(7, 2),
+        { ..start, tiles: solved_tiles },
+        { ..start, moves: 192 },
+        { ..start, past: [[], [12, 99], solved_tiles], journal: [] },
+        { ..start, journal: List.repeat("a\"b\\c\n\t\u(1b) ✓", max_journal), last_msg: "ERROR: \r\u(8)\u(c)" },
+    ]
+    List.all(states, |m| records(m) == reference_records(m) and snapshot(m) == reference_snapshot(m))
+}
+
+# The byte limit is inclusive, measured after quoting. A multibyte suffix
+# crosses it even though the number of characters still fits.
+expect {
+    initial = init(1)
+    base = { ..initial, last_msg: "" }
+    save_room = RocJson.max_output_bytes - Str.count_utf8_bytes(reference_snapshot(base))
+    record_room = RocJson.max_output_bytes - Str.count_utf8_bytes(reference_records(base))
+    full_save = { ..base, last_msg: Str.repeat("x", save_room) }
+    full_record = { ..base, last_msg: Str.repeat("x", record_room) }
+    big_save = { ..base, last_msg: Str.concat(Str.repeat("x", save_room - 1), "é") }
+    big_record = { ..base, last_msg: Str.concat(Str.repeat("x", record_room - 1), "\"") }
+    Str.count_utf8_bytes(snapshot(full_save)) == RocJson.max_output_bytes
+    and snapshot(full_save) == reference_snapshot(full_save)
+    and Str.count_utf8_bytes(records(full_record)) == RocJson.max_output_bytes
+    and records(full_record) == reference_records(full_record)
+    and snapshot(big_save) == "{}" and snapshot(big_save) == reference_snapshot(big_save)
+    and records(big_record) == "{}" and records(big_record) == reference_records(big_record)
 }

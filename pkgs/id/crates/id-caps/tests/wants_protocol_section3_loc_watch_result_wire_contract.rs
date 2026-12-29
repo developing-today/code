@@ -40,10 +40,7 @@ fn parse_loc_watch_interval_ms_and_subscription_refused_wire_diagnostics() -> Re
         parse_loc_watch_interval_ms("loc.watch:5000"),
         Ok(MIN_LOC_WATCH_INTERVAL_MS)
     );
-    assert_eq!(
-        parse_loc_watch_interval_ms("loc.watch:60000"),
-        Ok(60_000)
-    );
+    assert_eq!(parse_loc_watch_interval_ms("loc.watch:60000"), Ok(60_000));
     assert_eq!(
         parse_loc_watch_interval_ms("loc.watch:18446744073709551615"),
         Ok(u64::MAX)
@@ -68,9 +65,7 @@ fn parse_loc_watch_interval_ms_and_subscription_refused_wire_diagnostics() -> Re
     for (spec, expected_reason) in bad_specs {
         let err = match parse_loc_watch_interval_ms(spec) {
             Ok(ms) => {
-                return Err(format!(
-                    "expected error for spec {spec:?}, got Ok({ms})"
-                ));
+                return Err(format!("expected error for spec {spec:?}, got Ok({ms})"));
             }
             Err(err) => err,
         };
@@ -124,7 +119,8 @@ fn result_event_key_sets_and_json_escaping_across_ok_err_and_oversized() -> Resu
     assert!(!plain_err.contains_key("value"));
     assert!(!plain_err.contains_key("reason"));
 
-    let reasoned_err_raw = result_event("err-reason", Err(CapError::actor_denied_with("restarted")));
+    let reasoned_err_raw =
+        result_event("err-reason", Err(CapError::actor_denied_with("restarted")));
     let reasoned_err = parse_object(&reasoned_err_raw, "err-reason")?;
     assert_eq!(reasoned_err.len(), 5);
     assert_eq!(reasoned_err.get("cap"), Some(&json!("result")));
@@ -148,7 +144,10 @@ fn result_event_key_sets_and_json_escaping_across_ok_err_and_oversized() -> Resu
     assert!(!huge_ok.contains_key("value"));
     assert!(!huge_ok.contains_key("reason"));
 
-    let huge_err_raw = result_event(special_id, Err(CapError::failed_with("r".repeat(MAX_EVENT_BYTES))));
+    let huge_err_raw = result_event(
+        special_id,
+        Err(CapError::failed_with("r".repeat(MAX_EVENT_BYTES))),
+    );
     assert!(huge_err_raw.len() <= MAX_EVENT_BYTES);
     let huge_err = parse_object(&huge_err_raw, "huge-err")?;
     assert_eq!(huge_err.len(), 4);
@@ -168,7 +167,10 @@ fn cap_ledger_decide_delegation_and_location_precision_ceiling_wire_contract() -
     let mut ledger = CapLedger::new(string_set(&["*"]), true);
     ledger.set_allowed(string_set(&["players", "loc.position"]));
 
-    assert_eq!(ledger.decide("no.such.cap"), Decision::Deny(CapError::unknown()));
+    assert_eq!(
+        ledger.decide("no.such.cap"),
+        Decision::Deny(CapError::unknown())
+    );
     assert_eq!(
         ledger.decide("time.tick"),
         Decision::Deny(CapError::outside_ceiling())

@@ -78,7 +78,9 @@ fn cose_key_five_key_types_and_optional_param_invariance_table() {
         n: vec![0x01, 0x02, 0x03],
         e: vec![0x01, 0x00, 0x01],
     };
-    let sym = CoseKey::Symmetric { k: vec![0xde, 0xad] };
+    let sym = CoseKey::Symmetric {
+        k: vec![0xde, 0xad],
+    };
     let hss = CoseKey::HssLms {
         public: vec![0xbe, 0xef],
     };
@@ -104,8 +106,16 @@ fn cose_key_five_key_types_and_optional_param_invariance_table() {
 #[test]
 fn cose_key_fail_closed_error_table() {
     let key_cases: &[(&str, Value, ThumbprintError)] = &[
-        ("non-map COSE_Key", Value::Array(vec![]), ThumbprintError::NotAMap),
-        ("missing kty", Value::Map(vec![]), ThumbprintError::MissingKeyType),
+        (
+            "non-map COSE_Key",
+            Value::Array(vec![]),
+            ThumbprintError::NotAMap,
+        ),
+        (
+            "missing kty",
+            Value::Map(vec![]),
+            ThumbprintError::MissingKeyType,
+        ),
         (
             "non-integer kty",
             Value::Map(vec![(Value::UInt(1), Value::Text("OKP".to_string()))]),
@@ -146,7 +156,11 @@ fn cose_key_fail_closed_error_table() {
     }
 
     let uri_cases: &[(&str, &str, ThumbprintError)] = &[
-        ("wrong prefix", "urn:example:sha-256:AAAA", ThumbprintError::NotACktUri),
+        (
+            "wrong prefix",
+            "urn:example:sha-256:AAAA",
+            ThumbprintError::NotACktUri,
+        ),
         (
             "missing hash separator",
             "urn:ietf:params:oauth:ckt:sha-256",

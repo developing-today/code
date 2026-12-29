@@ -136,8 +136,11 @@ A caller leaving the world releases its position. Pause, revocation and
 replacement also clear a pending position. To prevent an abandoned input
 from indefinitely delaying other users, the private host defaults to a
 30-second retry lease, configurable up to five minutes. A retry never
-extends it. Expiry releases the position without executing the abandoned
-input. Its caller can submit the still-unused sequence as a new request.
+extends it. A stricter policy after restart may shorten the deadline,
+measured from the original input time. Both player and backend replies must
+arrive before expiry, including the final catch-up chunk. Late work is
+metered but cannot advance the checkpoint or consume the input sequence.
+The caller can submit the still-unused sequence as a new request.
 
 ## Private execution regions
 

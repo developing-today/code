@@ -30,11 +30,11 @@ export async function worlds(t, manifests = [version(1)], config = worldPolicy()
     `import { hostedWorld } from "./src/backend/world.mjs";
      import { counterService } from "./src/backend/counter.mjs";`,
     `if (action === "world") {
-       const [instance, actor, method, params, rows, link] = args;
-       let active = true, relocated = false;
+       const [instance, actor, method, params, rows, link, { retryLeaseMs, replyMs }] = args;
+       let active = true, relocated = false, time = at;
        const region = id => policy.slots.find(slot => slot.instance === id)?.region;
        const service = counterService();
-       const world = hostedWorld({ storage, pool, instance, now: () => at,
+       const world = hostedWorld({ storage, pool, instance, retryLeaseMs, now: () => time,
          authority: {
            caller: () => actor,
            link: () => link,
@@ -49,14 +49,16 @@ export async function worlds(t, manifests = [version(1)], config = worldPolicy()
            if (fault === "move-source") relocated = true;
            if (fault === "crash") throw Error("guest-refused");
            const result = service.run(m, input);
+           time += replyMs;
            if (fault === "overspend") result.receipt.fuel = 1000;
            return result;
          } },
        });
        return Response.json(await world[method](...params));
      }`);
-  const call = (method, params, at, { instance = "a1", actor = player(1), link, ...options } = {}) =>
-    send("world", [instance, actor, method, params, manifests, link], at, options);
+  const call = (method, params, at,
+    { instance = "a1", actor = player(1), link, retryLeaseMs, replyMs = 0, ...options } = {}) =>
+    send("world", [instance, actor, method, params, manifests, link, { retryLeaseMs, replyMs }], at, options);
   return { send, restart, call,
     install: (n = 1, expected = null, at = 0, options) => call("install", [tag(n), expected], at, options),
     turn: (action, input = {}, at = 0, options) => call("turn", [action, input], at, options),

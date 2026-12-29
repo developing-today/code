@@ -5,7 +5,7 @@
 - **Tracking**: Refs #20792, Refs #18437, Refs #20785
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`)
 
-> **Status update (`9bd08007`, 2026-12-28 UTC):** Re-verified against `origin/main` (`9bd08007`). All cited playbook, purity, and Phase 4 reflection-memo paths (`RS8-01`, `RS8-03`, `RS8-04`) still hold; `participants: 256` (`RS8-05`) shifted from `pkgs/id/crates/id-worlds/src/world/mod.rs:261` to `:261`. Removed the duplicate indented table appended under `## Notes`.
+> **Status update (`b95b55063df0`, 2026-12-28 UTC):** Re-audited statically against `b95b55063df04365f8bce6e63951b0858601cec1` (`compiled_by_producer: false`). All cited playbook, purity, and Phase 4 reflection-memo paths (`RS8-01`, `RS8-03`, `RS8-04`) still hold; `participants: 256` in `WorldLimits::default` (`RS8-05`) holds at `pkgs/id/crates/id-worlds/src/world/mod.rs:259,261`. `RS8-02` remains an unverifiable research proposal.
 
 ## Coverage Statement
 

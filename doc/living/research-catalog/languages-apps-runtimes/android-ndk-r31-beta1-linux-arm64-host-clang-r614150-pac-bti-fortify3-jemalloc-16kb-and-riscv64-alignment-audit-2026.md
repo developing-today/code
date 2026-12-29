@@ -21,6 +21,7 @@
 On **December 1, 2026**, Google published **Android NDK `r31 Beta 1`** (`Pkg.Revision = 31.0.16996043-beta1`), marking the first official NDK pre-release to ship a native **Linux ARM64 (`aarch64`) host package** (`android-ndk-r31-beta1-linux-arm64.zip`, `687,475,634` bytes) alongside `linux-x86_64`, `darwin`, and `windows` ([NDK Downloads](https://developer.android.com/ndk/downloads), [CommandLinux](https://commandlinux.com/news/android-ndk-r31-to-add-support-for-arm64-linux-hosts/)). Beyond ARM64 hosting (still labeled alpha inside Beta 1), `r31` advances the toolchain to **`clang-r614150`**, raises the minimum supported Android OS to **Marshmallow (API 23)**, removes deprecated **`cpufeatures`** and **`ndk_helper`** libraries, enables **`_FORTIFY_SOURCE=3`** and **ARM64 PAC/BTI** by default in `ndk-build` and the CMake toolchain file, renames the Linux `x86_64` download archive with an explicit architecture suffix (`android-ndk-r31-beta1-linux-x86_64.zip`), and announces that **`r32` will require `glibc 2.27`** on all Linux hosts (`x86_64` and `arm64`).
 
 Early real-world audits in December 2026 uncovered three sharp **ARM64 Linux host failure modes** that make `r31 Beta 1` a **test-only** build rather than a drop-in CI replacement for **`NDK r30` LTS (`30.0.16248370`)**:
+
 1. **Hard crash on 16 KB page-size ARM64 Linux hosts** ([Issue #2272](https://github.com/android/ndk/issues/2272)): `clang`, `ld.lld`, `llvm-*`, and `lldb.sh` immediately abort with exit status `134` (`<jemalloc>: Unsupported system page size`) because the bundled host `jemalloc 5.1.0` hard-codes `LG_PAGE=12` (4 KB).
 2. **Miswired top-level `libc++` symlinks** ([Issue #2271](https://github.com/android/ndk/issues/2271)): `toolchains/llvm/prebuilt/linux-arm64/lib/libc++.so.1` and `libc++abi.so.1` point to `x86_64-unknown-linux-musl/` x86-64 ELFs.
 3. **`simpleperf` startup failure on ARM64 Linux** (`android/ndk#2270`): `simpleperf` fails to locate `libc_musl.so` at startup ([NDK Issues](https://github.com/android/ndk/issues)).
@@ -29,17 +30,18 @@ Separately on the **target side**, [Issue #2265](https://github.com/android/ndk/
 
 ## 2. Package Matrix & Breaking Changes (`r30` LTS vs. `r31 Beta 1`)
 
-| Dimension | `NDK r30` (2026 LTS) | `NDK r31 Beta 1` (Dec 1, 2026) | Impact on Nix / CI & `id` Android |
-| :--- | :--- | :--- | :--- |
-| **Package Revision** | `30.0.16248370` | `31.0.16996043-beta1` | Pin `r30` for production; evaluate `r31` in an opt-in CI lane |
-| **Linux Host Archives** | `android-ndk-r30-linux.zip` (`738,633,529` B, `x86_64` only) | `android-ndk-r31-beta1-linux-x86_64.zip` (`790,644,945` B) + `android-ndk-r31-beta1-linux-arm64.zip` (`687,475,634` B) | **CI URL break**: scripts constructing `android-ndk-<ver>-linux.zip` must add `-x86_64` / `-arm64` |
-| **LLVM / Clang** | `clang-r574158c` | `clang-r614150` | Re-validate Rust/C++ FFI, ThinLTO, and CMake LTO (`#2268`) |
-| **Minimum Target API** | API 21 (Lollipop) | **API 23 (Marshmallow)** | Align `minSdk` and `cargo-ndk` target triples (`aarch64-linux-android23+`) |
-| **Default Hardening** | Standard defaults | **`_FORTIFY_SOURCE=3`** + **PAC/BTI enabled by default** | Audit C/C++ FFI shims and assembly routines for strict bounds and BTI landing pads |
-| **Removed Bundled Bits** | Included legacy helpers | Removed deprecated **`cpufeatures`** & **`ndk_helper`**; projects compiling Vulkan shaders or x86 assembly with NDK-bundled copies must supply their own | Use Rust/Zig runtime CPU feature detection and Nix-pinned `shaderc`/`nasm` |
-| **Future Host Baseline** | — | **`r32` notice**: will require **`glibc 2.27`** on all Linux hosts (`x86_64` and `arm64`) | Verify Nix/container builder glibc floors before `r32` |
+| Dimension                | `NDK r30` (2026 LTS)                                         | `NDK r31 Beta 1` (Dec 1, 2026)                                                                                                                           | Impact on Nix / CI & `id` Android                                                                  |
+| :----------------------- | :----------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------- |
+| **Package Revision**     | `30.0.16248370`                                              | `31.0.16996043-beta1`                                                                                                                                    | Pin `r30` for production; evaluate `r31` in an opt-in CI lane                                      |
+| **Linux Host Archives**  | `android-ndk-r30-linux.zip` (`738,633,529` B, `x86_64` only) | `android-ndk-r31-beta1-linux-x86_64.zip` (`790,644,945` B) + `android-ndk-r31-beta1-linux-arm64.zip` (`687,475,634` B)                                   | **CI URL break**: scripts constructing `android-ndk-<ver>-linux.zip` must add `-x86_64` / `-arm64` |
+| **LLVM / Clang**         | `clang-r574158c`                                             | `clang-r614150`                                                                                                                                          | Re-validate Rust/C++ FFI, ThinLTO, and CMake LTO (`#2268`)                                         |
+| **Minimum Target API**   | API 21 (Lollipop)                                            | **API 23 (Marshmallow)**                                                                                                                                 | Align `minSdk` and `cargo-ndk` target triples (`aarch64-linux-android23+`)                         |
+| **Default Hardening**    | Standard defaults                                            | **`_FORTIFY_SOURCE=3`** + **PAC/BTI enabled by default**                                                                                                 | Audit C/C++ FFI shims and assembly routines for strict bounds and BTI landing pads                 |
+| **Removed Bundled Bits** | Included legacy helpers                                      | Removed deprecated **`cpufeatures`** & **`ndk_helper`**; projects compiling Vulkan shaders or x86 assembly with NDK-bundled copies must supply their own | Use Rust/Zig runtime CPU feature detection and Nix-pinned `shaderc`/`nasm`                         |
+| **Future Host Baseline** | —                                                            | **`r32` notice**: will require **`glibc 2.27`** on all Linux hosts (`x86_64` and `arm64`)                                                                | Verify Nix/container builder glibc floors before `r32`                                             |
 
-*Exact published SHA-1 checksums from [Android NDK Downloads](https://developer.android.com/ndk/downloads)*:
+_Exact published SHA-1 checksums from [Android NDK Downloads](https://developer.android.com/ndk/downloads)_:
+
 - `android-ndk-r31-beta1-linux-x86_64.zip`: `2447e89ff0cba8cfd78a8d9cc5030a8fb9c20c40` (`790,644,945` bytes)
 - `android-ndk-r31-beta1-linux-arm64.zip`: `be1d2d5505fcee614bb81e43b77abf06b8751be3` (`687,475,634` bytes)
 - `android-ndk-r31-beta1-darwin.dmg`: `f9a75f717fca887488b23cf1345300e4a07d05d3` (`1,134,531,017` bytes)
@@ -48,16 +50,19 @@ Separately on the **target side**, [Issue #2265](https://github.com/android/ndk/
 ## 3. Deep Dive: Linux ARM64 Host Failure Modes (Dec 2026)
 
 ### 3.1 Host `jemalloc` 16 KB Page-Size Abort (`Issue #2272`)
+
 - **Symptom**: On an ARM64 Linux host running a **16 KB page-size kernel** (reported on Arch Linux ARM, kernel `7.1.13-3-2-ARCH`, `uname -m: aarch64`, `getconf PAGE_SIZE: 16384`), every bundled LLVM host binary (`clang`, `clang++`, `ld.lld`, `clangd`, `clang-tidy`, `llvm-*`, `lldb.sh`) aborts immediately with **exit status `134`** and repeated `<jemalloc>: Unsupported system page size` errors ([Issue #2272](https://github.com/android/ndk/issues/2272)).
 - **Scope**: Bundled Python (all 69 packaged native extension modules) and bundled Make start normally on 16 KB pages; the crash is isolated to LLVM host tools linked against AOSP's bundled `libjemalloc5` (`5.1.0-0-g61efbda7098de6fe64c362d309824864308c36d4`).
 - **Root Cause**: AOSP's `platform/external/jemalloc_new/include/jemalloc/internal/jemalloc_internal_defs_host.h` hard-codes `LG_PAGE=12` (4 KB), and the checked-in `size_classes.h` only contains generated tables for `LG_PAGE == 12`. Because the binary rejects any runtime page size `> 4096`, any 16 KB (e.g., Apple Silicon Linux VMs, Asahi Linux, newer ARM64 kernels) or 64 KB ARM64 host fails before emitting a single object file.
 - **Upstream Fix Status**: Proposed in **AOSP Gerrit change `4483635`** (pending review as of December 2026): either upgrade host `jemalloc` to `5.3.1+` (which defaults to 64 KB allocator pages on AArch64 Linux, covering 4 KB, 16 KB, and 64 KB hosts) or regenerate `size_classes.h` with `LG_PAGE=16`. In reporter benchmarks on a 16 KB host, rebuilding `jemalloc` with 16 KB pages ran ~`0.8%` faster with `1.2%` less memory than 4 KB, while 64 KB pages ran `2.8%` faster at `+8.6%` memory ([CommandLinux](https://commandlinux.com/news/android-ndk-r31-to-add-support-for-arm64-linux-hosts/)).
 
 ### 3.2 Stray `x86_64` `libc++` Symlinks in `linux-arm64` (`Issue #2271`)
+
 - **Symptom**: Inside `toolchains/llvm/prebuilt/linux-arm64/lib/`, the top-level symlinks `libc++.so.1` and `libc++abi.so.1` resolve to `x86_64-unknown-linux-musl/libc++.so.1` and `x86_64-unknown-linux-musl/libc++abi.so.1` (`ELF64`, `Machine: Advanced Micro Devices X86-64`), even though genuine AArch64 libraries exist under `lib/aarch64-unknown-linux-musl/` ([Issue #2271](https://github.com/android/ndk/issues/2271)).
 - **Impact**: Static ELF inspection shows ARM64 host binaries do not list those top-level aliases in direct `DT_NEEDED` entries, so normal builds do not load them—but Nix `autoPatchelfHook`, `patchelf` / LIEF binary audits, or third-party wrappers scanning `prebuilt/linux-arm64/lib/` can trip on the cross-architecture symlinks.
 
 ### 3.3 `simpleperf` Missing `libc_musl.so` (`Issue #2270`)
+
 - Filed alongside `#2271` and `#2272` on the `r31 Beta 1` Linux ARM64 host package: `simpleperf` fails at startup because it cannot locate `libc_musl.so` ([NDK Issues](https://github.com/android/ndk/issues)).
 
 ## 4. Target-Side ABI & Alignment Note: `riscv64` `libc++_shared.so` (`Issue #2265`)

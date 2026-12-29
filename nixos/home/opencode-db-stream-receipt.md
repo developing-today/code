@@ -4,7 +4,9 @@ The daily OpenCode producer uses SQLite `VACUUM INTO` to capture consistent
 images under its staging lock, then checks each staged image with SQLite
 `integrity_check`. This change adds a producer feature gated by
 `OPENCODE_DB_STREAM_RECEIPT=1`. It is **off by default**; no current
-timer, retention, restore, or wire transfer is activated by this change.
+timer, retention, restore, or wire transfer is activated by this change
+(the daily `opencode-db-backup.timer` schedule is tracked on Surface 2 of
+[`../../doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md)).
 
 When explicitly enabled after coordinating the reader, the same locked
 producer requires both `opencode.db` and `opencode-local.db`. It makes

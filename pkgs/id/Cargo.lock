@@ -5443,6 +5443,7 @@ dependencies = [
  "id-grants",
  "id-groups",
  "id-store",
+ "id-store-postgres",
  "id-sync",
  "id-transport-nats",
  "id-web",
@@ -6034,6 +6035,13 @@ dependencies = [
  "tokio",
  "tracing",
  "unicode-normalization",
+]
+
+[[package]]
+name = "id-store-postgres"
+version = "0.1.0"
+dependencies = [
+ "id-core",
 ]
 
 [[package]]

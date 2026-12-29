@@ -17,6 +17,7 @@
 On **December 10, 2026**, Cloudflare promoted **Cloudflare Artifacts**—its Git hosting primitive built for AI agents and multi-tenant developer platforms—to **General Availability (GA)**, including a **Workers Free tier**, after scaling past **40 million Git repositories in three months** since its October 1, 2026 open beta ([Cloudflare Blog](https://blog.cloudflare.com/scaling-artifacts-to-40-million-repos/), [Author Archive](https://blog.cloudflare.com/author/zeb/)).
 
 Architecturally, Artifacts is a flagship production validation of **one-SQLite-Durable-Object-per-tenant** design at tens-of-millions scale:
+
 - **Compute-attached SQLite per repo**: Every Artifacts repository is its own **Durable Object** backed by embedded SQLite attached directly to compute.
 - **Zero-copy atomic push visibility**: Incoming pack/object rows are written as hidden during an in-flight push so concurrent readers never observe partial state; after integrity verification, rows flip to visible in batches without copying file data again.
 - **Zero-migration engine swap (Zig → TypeScript `gitty-js`)**: Cloudflare rewrote its Git engine from Zig to TypeScript (`gitty-js`), ran both engines side by side behind a per-operation feature flag, and cut over tens of millions of repositories with **zero data migration**, unifying the service into a single language.
@@ -25,31 +26,35 @@ Architecturally, Artifacts is a flagship production validation of **one-SQLite-D
 ## 2. Architecture & Engineering Trade-Offs
 
 ### 2.1 One Durable Object per Git Repository
+
 - **Isolation & Locality**: Mapping each repository to a dedicated Durable Object with embedded SQLite isolates write contention per repository (no shared multi-tenant database lock bottleneck) and inherits Durable Object jurisdictional placement: pinning an Artifacts namespace to the **EU** or **U.S.** ensures every repository Durable Object in that namespace lives and processes data within that jurisdiction ([Cloudflare Blog](https://blog.cloudflare.com/scaling-artifacts-to-40-million-repos/)).
 - **Atomic Push Protocol via Row-Visibility Flags**: Rather than staging incoming pushes to a separate blob store and copying them into place on commit, Artifacts writes incoming rows directly into the repo's SQLite store marked **hidden**. Readers ignore hidden rows during the push; once all data arrives and passes verification for missing or corrupted objects, rows are flipped to **visible** in batches without recopying payload bytes.
 - **Trade-Off**: This single-writer-per-repo model scales horizontally across tens of millions of small/ephemeral agent repos, but—like all Durable Object SQLite workloads—is bounded by per-object storage limits (Free tier explicitly caps repos at `32 MB` per repo) and single-actor throughput for ultra-hot monorepos.
 
 ### 2.2 Rewriting the Git Engine from Zig to TypeScript (`gitty-js`)
+
 - **Rollout Pattern**: Cloudflare shipped the original Zig Git engine and the new TypeScript engine (**`gitty-js`**) side by side behind a feature flag evaluated on every Git operation, cutting over tens of millions of live repositories without a data migration.
 - **Operational Takeaway**: Keeping the on-disk SQLite schema stable across both engines decoupled storage layout from compute language, allowing a single-language TypeScript operational surface across Workers + Durable Objects without breaking active repositories.
 
 ### 2.3 Least-Privilege AuthZ at Scale: Repo-Scoped Tokens
+
 - **Threat Model**: When ephemeral AI sandboxes clone and push code, handing a sandbox an account-wide or namespace-wide credential creates a severe blast radius.
 - **Design**: Artifacts mints **short-lived, repo-scoped tokens** locked to a single repository and nothing else. Cloudflare reports minting **hundreds of millions** of these tokens per month, making auth the **second busiest operation behind reads** ([Cloudflare Blog](https://blog.cloudflare.com/scaling-artifacts-to-40-million-repos/)).
 
 ### 2.4 Local Dev Workflows & Shallow Fork API
+
 - **Local Event-Driven Workflows**: Developers can test event-driven **Cloudflare Workflows** (e.g., build or code-review agents triggered on `git push`) locally using the exact trigger-event configuration deployed to production.
 - **Shallow Fork (`shallow-fork`)**: Standard Git forks clone full commit history, branches, and tags. Artifacts adds `POST /client/v4/accounts/$ACCOUNT_ID/artifacts/namespaces/$NAMESPACE/repos/<repo>/shallow-fork` (passing `source.namespace`, `source.name`, and `commit`) to instantiate a fresh repository from a starter template commit without inheriting template history.
 
 ## 3. GA Pricing & Quotas (Dec 10, 2026)
 
-| Dimension | Workers Free | Workers Paid |
-| :--- | :--- | :--- |
-| **Operations** | `1,000` / day | First `10,000` / mo included + `\$0.15` per additional `1,000` operations |
-| **Storage** | `100 MB` total (up to `32 MB` per repo) | First `1 GB` / mo included + `\$0.50` per additional `GB-mo` |
-| **Repositories** *(coming soon)* | Up to `1,000` repositories | First `100,000` / mo included + `\$0.01` per additional repository |
+| Dimension                        | Workers Free                            | Workers Paid                                                              |
+| :------------------------------- | :-------------------------------------- | :------------------------------------------------------------------------ |
+| **Operations**                   | `1,000` / day                           | First `10,000` / mo included + `\$0.15` per additional `1,000` operations |
+| **Storage**                      | `100 MB` total (up to `32 MB` per repo) | First `1 GB` / mo included + `\$0.50` per additional `GB-mo`              |
+| **Repositories** _(coming soon)_ | Up to `1,000` repositories              | First `100,000` / mo included + `\$0.01` per additional repository        |
 
-*Source*: [Cloudflare Blog — Scaling Artifacts to 40 million repos](https://blog.cloudflare.com/scaling-artifacts-to-40-million-repos/) (Dec 10, 2026).
+_Source_: [Cloudflare Blog — Scaling Artifacts to 40 million repos](https://blog.cloudflare.com/scaling-artifacts-to-40-million-repos/) (Dec 10, 2026).
 
 **Cost & Failure-Mode Caution**: On Workers Paid, `\$0.15` per `1,000` operations (`\$150` per million operations) and `\$0.50/GB-mo` storage are far pricier per-GB than raw Cloudflare R2 (`\$0.015/GB-mo`), and repo-scoped token minting + polling loops can rapidly rack up operation counts if agents poll Git endpoints aggressively instead of subscribing to push-triggered Workflows. Pair any multi-tenant Artifacts deployment with Cloudflare's **Spend Management** opt-in spending caps for Workers and Durable Objects (announced Nov 13, 2026) ([Cloudflare Durable Objects Tag](https://blog.cloudflare.com/tag/durable-objects/)).
 

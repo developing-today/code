@@ -7,8 +7,7 @@ use std::error::Error;
 use anyhow::{Context, anyhow};
 use id_android_remote::resume::{RESUME_BACKOFF, SessionDropped, is_session_drop};
 use id_android_remote::text_input::{
-    MAX_GRID_COLUMNS, MAX_GRID_ROWS, MAX_TEXT_BYTES, RemoteKey, key_frame, resize_frame,
-    text_frame,
+    MAX_GRID_COLUMNS, MAX_GRID_ROWS, MAX_TEXT_BYTES, RemoteKey, key_frame, resize_frame, text_frame,
 };
 use id_android_remote::{
     TAP_CLICK_THRESHOLD_MS, check_client_frame, device_input_manifest, tap_pointer_frames,

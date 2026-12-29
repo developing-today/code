@@ -14,9 +14,26 @@ from __future__ import annotations
 import csv
 import io
 import json
+from copy import deepcopy
 
 SKIP = {"__skip__": True}
 MAX_DRAFT_BYTES = 256 * 1024
+
+
+def _attachment_answer_allowed(answer):
+    """A note replaces the attachment; it does not consent to its data."""
+    if not isinstance(answer, dict):
+        return False
+    opt_in = answer.get("opt_in", False)
+    if opt_in is True:
+        return True
+    note = answer.get("note")
+    return (
+        opt_in is False
+        and answer.keys() <= {"note", "opt_in"}
+        and isinstance(note, str)
+        and bool(note.strip())
+    )
 
 
 class Form:
@@ -41,9 +58,7 @@ class Form:
                 if f.get("required") and (val is None or val == "" or val == SKIP):
                     errors.append(f"required:{name}")
                 if f.get("kind") in ("camera", "location") and val not in (None, SKIP):
-                    if not (
-                        isinstance(val, dict) and (val.get("opt_in") or val.get("note"))
-                    ):
+                    if not _attachment_answer_allowed(val):
                         errors.append(f"opt-in-or-note:{name}")
             elif val not in (None, SKIP):
                 errors.append(f"hidden-answered:{name}")
@@ -58,7 +73,9 @@ class Reconciler:
 
     def submit(self, draft_id, form_version, answers, idempotency_key, migrations=None):
         if idempotency_key in self.responses:
-            return {**self.responses[idempotency_key], "duplicate": True}
+            receipt = deepcopy(self.responses[idempotency_key])
+            receipt["duplicate"] = True
+            return receipt
         if form_version != self.form.version:
             mig = (migrations or {}).get(form_version)
             if mig is None:
@@ -75,10 +92,12 @@ class Reconciler:
             "duplicate": False,
             "draft_id": draft_id,
             "response_id": f"resp-{len(self.responses) + 1}",
-            "answers": answers,
+            "answers": deepcopy(answers),
         }
+        # The working draft and acknowledgments belong to the caller, not
+        # the accepted snapshot retained for retry and export.
         self.responses[idempotency_key] = receipt
-        return receipt
+        return deepcopy(receipt)
 
     def export_json(self):
         return json.dumps(

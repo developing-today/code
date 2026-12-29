@@ -56,6 +56,7 @@ fn editor(args: &DocumentMergeArgs) -> Result<tempfile::TempDir> {
 #[derive(serde::Serialize)]
 struct EditorInput<'a> {
     projection: &'a Divergence,
+    revisions: [&'a Value; 3],
     catalog: &'a str,
     authority: &'a Value,
     decision: &'a str,
@@ -66,6 +67,7 @@ fn replay(
     directory: &Path,
     authority: &Value,
     decision: &str,
+    history: &Value,
     projection: &Divergence,
     catalog: &str,
 ) -> Result<ReviewedMerge> {
@@ -76,6 +78,18 @@ fn replay(
             && projection.right.tip.head == args.right,
         "wrong catalog or parent pins"
     );
+    // Send only the three records selected by the verified paths. Do not
+    // disclose unrelated branches to the pinned editor.
+    let row = |head: &str| {
+        history["revisions"]
+            .get(head)
+            .context("missing signed document revision")
+    };
+    let revisions = [
+        row(&projection.base.head)?,
+        row(&projection.left.tip.head)?,
+        row(&projection.right.tip.head)?,
+    ];
     let script = directory.join("review.mjs");
     let mut child = Command::new(&args.node)
         .env_clear()
@@ -91,6 +105,7 @@ fn replay(
         BufWriter::new(child.stdin.take().context("missing editor input")?),
         &EditorInput {
             projection,
+            revisions,
             catalog,
             authority,
             decision,
@@ -107,6 +122,12 @@ fn replay(
         result.receipt.catalog == catalog && result.receipt.base == projection.base.head,
         "editor returned different pins"
     );
+    for (row, id) in revisions.iter().zip(&result.receipt.objects) {
+        ensure!(
+            row["object"] == *id || row["checkpointObject"] == *id,
+            "editor returned an unrelated catalog revision"
+        );
+    }
     Ok(result)
 }
 
@@ -138,8 +159,23 @@ pub(crate) async fn run(root: &Path, args: &DocumentMergeArgs) -> Result<Value> 
     };
     let signed = decision(stdin().lock())?;
     let bundle = editor(args)?;
+    let history = super::history::verified(
+        &log,
+        &args.doc,
+        &args.note_owner,
+        &args.editor_build,
+        &args.authority,
+    )?;
     let check = |path: &Divergence, catalog: &str| {
-        replay(args, bundle.path(), &authority, &signed, path, catalog)
+        replay(
+            args,
+            bundle.path(),
+            &authority,
+            &signed,
+            &history,
+            path,
+            catalog,
+        )
     };
     if let Some(head) = &args.verify {
         let result = log.verified_merge(&args.doc, head, &auth, allowed, check)?;

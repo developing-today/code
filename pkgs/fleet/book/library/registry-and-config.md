@@ -299,3 +299,10 @@ is the accessor for the stable string ids used above, and
 by-name lookup. `fleet_config` also offers
 `Config::load_from(path: &Path) -> Result<Config, ConfigError>` for an
 explicit manifest path.
+
+## Schedule registry
+
+`fleet-registry` and `fleet-config` govern compiled capabilities and host
+role enablement, not recurring job schedules. Active host `systemd` timers,
+cron entries, and scheduled GitHub Actions workflows are tracked in
+[`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md).

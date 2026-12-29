@@ -66,7 +66,10 @@ try {
           schema: "id.roc.admission/v1", app, publisher: "peer", buildSha256,
           abi: "id.roc-web-wasm/v1", route: "reviewed", approval: buildSha256, expires: Date.now() + 120_000,
           explanation: secret, libraries: [], priv: {
-            askedFor: reading ? [{ op: "graph.get", ref }] : [{ op: "time.tick" }],
+            askedFor: app === "staggered" ? [
+              { op: "time.tick", expires: clock + day },
+              { op: "graph.get", ref, expires: clock + 2 * day },
+            ] : reading ? [{ op: "graph.get", ref }] : [{ op: "time.tick" }],
             canAskFor: [], noAdditional: reading,
           },
         });
@@ -146,6 +149,18 @@ try {
   await page.evaluate(() => window.fixture.advanceToExpiry());
   await row("brief").waitFor({ state: "detached" });
   await region.getByRole("button", { name: "Refresh permissions" }).tap();
+  assert.equal(await rows.count(), 1);
+
+  // A grant with no outer expiry can still lose individual scopes.
+  assert.equal(await open("staggered"), "standing");
+  const staggered = row("staggered");
+  assert.equal(await staggered.locator("li").count(), 2);
+  assert.equal(await staggered.locator("dd").first().locator("time").count(), 1);
+  await page.evaluate(() => window.fixture.advanceToExpiry());
+  await staggered.getByText(/Receive clock ticks/).waitFor({ state: "detached" });
+  assert.equal(await staggered.locator("code").textContent(), ref);
+  await page.evaluate(() => window.fixture.advanceToExpiry());
+  await staggered.waitFor({ state: "detached" });
   assert.equal(await rows.count(), 1);
 
   await page.evaluate(() => { window.result = window.fixture.open("reading"); });

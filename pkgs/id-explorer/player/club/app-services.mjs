@@ -4,6 +4,16 @@ import { matchesRunIssuer, readRunKeys, publicLiveHeader, publicLiveFrame, previ
   verifyScoreReceipt, verifyCompetitionPage, verifyCompetitionReceipt } from "./score-proof.mjs";
 import { hasOverride } from "../../community/target.mjs";
 
+export function pacifismLevel(records) {
+  const {walls,curve}=records?.initial ?? {}, mode=records?.mode;
+  if (!["pacifism","shepard"].includes(mode) || !["classic","safe"].includes(walls) ||
+      (curve!==undefined && curve!=="ramp-v1")) return null;
+  return 21+(walls==="safe"?1:0)+(curve===undefined?2:0)+(mode==="shepard"?4:0);
+}
+export function isPacifismRuleset(value) {
+  return Number.isInteger(value) && value>=21 && value<=28;
+}
+
 function yachtComplete(record) {
   const fields=["ones","twos","threes","fours","fives","sixes","three_kind","four_kind",
     "full_house","small_straight","large_straight","yacht","chance"];
@@ -204,10 +214,123 @@ function verificationError(status) {
 
 // Inject a transport only in the online host. Discussion links open a
 // dedicated composer. Viewing a game never writes a score or chat message.
+const VALID_RECEIPT_METRICS = new Set([
+  "points", "score", "timeMs", "ms", "frames", "level", "pct",
+  "elo", "kda", "wins", "moves", "count", "speed", "ratio",
+  "presses", "pings", "loops", "gems", "writes", "tests",
+  "laps", "coins", "deaths", "kills", "assists", "health",
+  "bestLapMs", "completionPct", "levelReached", "levelsCompleted",
+]);
+const VALID_VM_ABIS = new Set(["id.vm-replay/v1", "id.vm-watch/v1", "id.vm-telemetry/v1"]);
+const VALID_VERIFIED_TIERS = new Set(["verified_roc", "verified_replay", "verified_ram_watch", "verified_host_abi"]);
+const NORMALIZED_VERIFIED_PROVENANCE = new Set([
+  "verified", "audited", "verified_tier",
+  "verified_roc", "verified_replay", "verified_ram_watch", "verified_host_abi",
+]);
+const BOARD_SLUG_RE = /^[a-z0-9][a-z0-9_-]{0,31}(?::[a-z0-9][a-z0-9_.-]{0,31}){0,3}$/;
+const DANGEROUS_BOARD_KEYS = new Set([
+  "__proto__", "prototype", "constructor", "tostring", "valueof",
+  "hasownproperty", "isprototypeof", "propertyisenumerable", "tolocalestring",
+]);
+const HEX64_RE = /^[a-f0-9]{64}$/;
+
+const POOL_LOCAL_IDS = new Set([
+  "pool", "super-backroom-pool", "backroom-pool", "super-pool",
+  "pool-table", "backroom-pool-table", "super-pool-table", "super-backroom-pool-table",
+]);
+const POOL_LOCAL_FLAT = new Set([...POOL_LOCAL_IDS].map(s => s.replace(/-/g, "")));
+const POOL_LOCAL_FAST_STRIP_RE = /[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u200b-\u200f\u202a-\u202e\u2060-\u2069\u2800\u3164\ufeff\uffa0]+/g;
+const POOL_LOCAL_STRIP_RE = /[\p{M}\p{Cc}\p{Cf}\u00ad\u061c\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0]+/gu;
+const POOL_LOCAL_SEP_RE = /[\s_./\\:\-+\p{Pd}\u2043\u2212\u3002\uff61]+/gu;
+
+function stripPoolLocal(text) {
+  return text.replace(POOL_LOCAL_FAST_STRIP_RE, "").replace(POOL_LOCAL_STRIP_RE, "");
+}
+
+function normPoolLocalToken(text) {
+  return stripPoolLocal(stripPoolLocal(text.normalize("NFD")).normalize("NFKC"))
+    .trim().toLowerCase().replace(POOL_LOCAL_SEP_RE, "-").replace(/^-+|-+$/g, "");
+}
+
+function isPoolExcludedScopeLocal(value) {
+  if (typeof value !== "string") return false;
+  if (typeof value.isWellFormed === "function" && !value.isWellFormed()) return true;
+  let text = stripPoolLocal(value);
+  for (let i = 0; i < 16 && text.includes("%"); i++) {
+    try {
+      const decoded = decodeURIComponent(text);
+      if (decoded === text) break;
+      text = stripPoolLocal(decoded);
+    } catch {
+      break;
+    }
+  }
+  if (text.includes("%")) return true;
+  const full = normPoolLocalToken(text.replace(POOL_LOCAL_SEP_RE, "-").replace(/^-+|-+$/g, ""));
+  if (POOL_LOCAL_IDS.has(full) || POOL_LOCAL_FLAT.has(full.replace(/-/g, ""))) return true;
+  const canonical = stripPoolLocal(stripPoolLocal(text.normalize("NFD")).normalize("NFKC"));
+  if (/[/:\\]/.test(canonical)) {
+    const parts = canonical.split(/[/:\\]+/).filter(Boolean);
+    for (const seg of parts) {
+      const n = normPoolLocalToken(seg);
+      if (POOL_LOCAL_IDS.has(n) || POOL_LOCAL_FLAT.has(n.replace(/-/g, ""))) return true;
+    }
+    if (parts.length >= 2) {
+      const joined = normPoolLocalToken(parts.slice(1).join("-"));
+      if (POOL_LOCAL_IDS.has(joined) || POOL_LOCAL_FLAT.has(joined.replace(/-/g, ""))) return true;
+    }
+  }
+  return false;
+}
+
+function isValidBoardSlug(value) {
+  if (typeof value !== "string" || !value || value.length > 64 || value.includes("..")) return false;
+  if (!BOARD_SLUG_RE.test(value)) return false;
+  for (const seg of value.split(":")) {
+    if (DANGEROUS_BOARD_KEYS.has(seg.toLowerCase())) return false;
+  }
+  return true;
+}
+
+function normProvenanceToken(value) {
+  if (typeof value !== "string") return null;
+  const norm = value.trim().toLowerCase().replace(/[\s-]+/g, "_");
+  return norm || null;
+}
+
+function hasStrictVerifiedProvenance(obj) {
+  if (!obj || typeof obj !== "object") return false;
+  let sawProvenance = false;
+  for (const raw of [obj.trust, obj.verificationTier, obj.tier]) {
+    if (raw !== undefined && raw !== null) {
+      sawProvenance = true;
+      const tok = normProvenanceToken(raw);
+      if (!tok || !NORMALIZED_VERIFIED_PROVENANCE.has(tok)) return false;
+    }
+  }
+  if (obj.row !== undefined && obj.row !== null) {
+    if (typeof obj.row !== "object" || !hasStrictVerifiedProvenance(obj.row)) return false;
+    sawProvenance = true;
+  }
+  return sawProvenance;
+}
+
+function sanitizeAppScopeForRunHeader(scope) {
+  if (typeof scope !== "string") return "";
+  return scope
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 80);
+}
+
 export function createAppServices({ id, hosted = false, params = new URLSearchParams(),
   request, canonicalRunJson, active = () => true }) {
   const online = hosted === true && typeof request === "function" &&
-    /^[a-z0-9][a-z0-9_-]{0,47}$/.test(id) && !hasOverride(params);
+    typeof id === "string" && id.length <= 80 &&
+    /^[a-z0-9][a-z0-9_-]{0,47}(?:\/[a-z0-9][a-z0-9_-]{0,63})?$/.test(id) &&
+    !isPoolExcludedScopeLocal(id) && !hasOverride(params);
   const available = () => online && active();
   async function send(url,body,viewer,challenge) {
     if (!available()) throw Error("Online scorebook unavailable.");
@@ -225,10 +348,36 @@ export function createAppServices({ id, hosted = false, params = new URLSearchPa
     return response.json();
   }
   async function matches(receipt,runId,viewer,keys,verify=verifyScoreReceipt) {
-    return !!receipt && receipt.appId===id && receipt.playerId===viewer && typeof viewer==="string" &&
-      typeof runId==="string" && /^[a-zA-Z0-9_-]{8,128}$/.test(runId) && runId===receipt.runId &&
-      receipt.metric==="points" && ["replay","live"].includes(receipt.mode) && validPoints(id,receipt.score,receipt.scoringPolicy) &&
-      ![receipt.buildSha256,receipt.validatorSha256].some(x=>typeof x!=="string" || !/^[a-f0-9]{64}$/.test(x)) &&
+    if (!receipt || receipt.playerId!==viewer || typeof viewer!=="string") return false;
+    if (typeof receipt.sourceAppId==="string" && isPoolExcludedScopeLocal(receipt.sourceAppId)) return false;
+    const isVmAbi = VALID_VM_ABIS.has(receipt.abi);
+    const appIdMatches =
+      receipt.appId === id ||
+      (isVmAbi &&
+        id.includes("/") &&
+        receipt.appId === sanitizeAppScopeForRunHeader(id) &&
+        receipt.systemId === id.slice(0, id.indexOf("/")) &&
+        receipt.sourceAppId === id);
+    if (!appIdMatches) return false;
+    if (typeof runId!=="string" || !/^[a-zA-Z0-9_-]{8,128}$/.test(runId) || runId!==receipt.runId) return false;
+    if (typeof receipt.metric!=="string" || !VALID_RECEIPT_METRICS.has(receipt.metric)) return false;
+    if (!["replay","live"].includes(receipt.mode)) return false;
+    if (receipt.abi!==undefined && receipt.abi!=="id.roc-web-wasm/v1" && !isVmAbi) return false;
+    if (receipt.verificationTier!==undefined && !VALID_VERIFIED_TIERS.has(receipt.verificationTier)) return false;
+    if (receipt.boardId!==undefined && !isValidBoardSlug(receipt.boardId)) return false;
+    const isStandardPoints = receipt.metric==="points" && !isVmAbi && (!receipt.boardId || receipt.boardId==="main");
+    const scoreOk = isStandardPoints
+      ? validPoints(id,receipt.score,receipt.scoringPolicy)
+      : (typeof receipt.score==="number" && Number.isFinite(receipt.score) && receipt.score>=0 && receipt.score<=1e9);
+    if (!scoreOk) return false;
+    const isHex64 = x => typeof x==="string" && HEX64_RE.test(x);
+    const digestsOk = isVmAbi
+      ? isHex64(receipt.buildSha256) &&
+        isHex64(receipt.cartridgeSha256) &&
+        (receipt.validatorSha256===undefined || isHex64(receipt.validatorSha256)) &&
+        (receipt.coreWasmSha256===undefined || isHex64(receipt.coreWasmSha256))
+      : isHex64(receipt.buildSha256) && isHex64(receipt.validatorSha256);
+    return digestsOk &&
       Number.isSafeInteger(receipt.receivedAt) && receipt.receivedAt>0 && receipt.receivedAt<=8640000000000000 &&
       Number.isSafeInteger(receipt.elapsedMs) && receipt.elapsedMs>=0 &&
       await verify(receipt,keys,canonicalRunJson);
@@ -256,23 +405,37 @@ export function createAppServices({ id, hosted = false, params = new URLSearchPa
       }));
     },
     async verifiedStandings(friends=false,filters={}) {
-      const {build,revision,since,until,trust:requested="all",aroundViewer=false,limit,offset=0}=filters;
+      const {
+        build,revision,since,until,
+        trust:requested="verified_tier",
+        boardId,
+        includeSelfReported=false,
+        aroundViewer=false,limit,offset=0,
+      }=filters;
       // Only signed receipts bind builds, revisions and server timestamps.
       const filtered=Boolean(build || revision || since!==undefined || until!==undefined);
       const trust=filtered && requested==="all" ? "verified_tier" : requested;
-      if (!["all","verified_tier","verified","audited"].includes(trust) ||
+      if (!["all","verified_tier","verified","audited","self_reported"].includes(trust) ||
           build && !/^[0-9a-f]{64}$/.test(build) || revision && !/^[0-9a-f]{40}$/.test(revision) ||
           [since,until].some(n=>n!==undefined && (!Number.isSafeInteger(n) || n<0 || n>8640000000000000)) ||
           since>until) throw Error("Invalid release or date filter.");
+      if (boardId!==undefined && !isValidBoardSlug(boardId))
+        throw Error("Invalid board slug.");
+      const ruleset=filters.ruleset;
+      if (ruleset!==undefined && (id!=="pacifism" || !isPacifismRuleset(ruleset)))
+        throw Error("Invalid Pacifism ruleset.");
       const selection=filters.board;
       if (selection!==undefined && (typeof selection!=="string" || !/^[a-f0-9]{64}$/.test(selection)))
         throw Error("Invalid board ID.");
       const safeOffset=Number.isSafeInteger(offset) && offset>=0 ? offset : 0;
       const safeLimit=Number.isSafeInteger(limit) && limit>0 ? Math.min(250,limit) : undefined;
       const query=new URLSearchParams({scope:id,cohort:"all",filter:friends?"friends":"global",trust});
+      if (boardId!==undefined) query.set("boardId",boardId);
+      if (ruleset!==undefined) query.set("ruleset",String(ruleset));
       if (aroundViewer) query.set("aroundViewer","1");
       if (safeLimit!==undefined) query.set("limit",String(safeLimit));
       if (safeOffset>0) query.set("offset",String(safeOffset));
+      if (includeSelfReported===true || trust==="self_reported") query.set("includeSelfReported","1");
       if (trust==="all") query.set("includeOffline","1");
       if (build) query.set("build",build);
       if (revision) query.set("revision",revision);
@@ -282,12 +445,13 @@ export function createAppServices({ id, hosted = false, params = new URLSearchPa
       const path="/try/league/api?"+query;
       const challenge=globalThis.crypto?.randomUUID?.().replaceAll("-","");
       const board=await send(path,undefined,undefined,challenge);
-      if (board.format!=="id.leaderboard/v1" || board.scope!==id || board.disabled || !Array.isArray(board.rows))
+      if (board.format!=="id.leaderboard/v1" || board.scope!==id || board.disabled || !Array.isArray(board.rows) ||
+          (ruleset!==undefined && board.ruleset!==ruleset))
         throw Error("Verified standings unavailable on this host.");
       const keys=await readRunKeys(send).catch(()=>null);
       const supported=matchesRunIssuer(keys?.issuer,globalThis.location?.origin) &&
         Array.isArray(keys.keys) && keys.keys.length>0 && typeof canonicalRunJson==="function" && !!globalThis.crypto?.subtle;
-      if (selection || board.sources?.competition || board.pageProof || board.board ||
+      if (selection || board.sources?.competition || board.pageProof || typeof board.board==="string" ||
           board.rows.some(r=>r?.source==="competition")) {
         if (!supported || (selection && board.board!==selection) ||
             !await verifyCompetitionPage(board,keys,canonicalRunJson,challenge,path) || !available())
@@ -297,20 +461,29 @@ export function createAppServices({ id, hosted = false, params = new URLSearchPa
       const claimedVerified=board.rows.filter(r=>r?.trust==="verified" || r?.trust==="audited");
       const rawCount=board.rows.length;
       const rows=[];
-      if (supported) {
+      if (supported && trust!=="self_reported") {
         const checked=await Promise.all(claimedVerified.map(async row=>
+          hasStrictVerifiedProvenance(row) &&
           row?.trust===(row?.receipt?.mode==="live"?"audited":"verified") && !row.adjusted && !row.nextTickAssisted &&
           (trust==="all" || trust==="verified_tier" || row.trust===trust) && (!build || row.receipt?.buildSha256===build) &&
           (!revision || row.receipt?.revision===revision) && !(row.receipt?.receivedAt<since || row.receipt?.receivedAt>until) &&
           row.score===row.receipt?.score && await matches(row.receipt,row.runId,row.playerId,keys)));
         checked.forEach((ok,i)=>{ if (ok) rows.push(claimedVerified[i]); });
       }
-      const selfReportedRows=Array.isArray(board.selfReportedRows) ? board.selfReportedRows : [];
-      const stepAssistedRows=Array.isArray(board.stepAssistedRows) ? board.stepAssistedRows : [];
-      const offlineRows=Array.isArray(board.offlineRows) ? board.offlineRows : [];
+      const allowSelfReported=includeSelfReported===true || trust==="self_reported" || trust==="all";
+      const rawSelf=Array.isArray(board.selfReportedRows) ? board.selfReportedRows : [];
+      const selfReportedRows=allowSelfReported
+        ? (rawSelf.length ? rawSelf : board.rows.filter(r=>
+            normProvenanceToken(r?.trust)==="self_reported" || normProvenanceToken(r?.verificationTier)==="self_reported"))
+        : [];
+      const stepAssistedRows=trust==="all" && Array.isArray(board.stepAssistedRows) ? board.stepAssistedRows : [];
+      const offlineRows=trust==="all" && Array.isArray(board.offlineRows) ? board.offlineRows : [];
       const totalPlayers=Number.isSafeInteger(board.totalPlayers) && board.totalPlayers>0 ? board.totalPlayers : null;
-      const viewerRank=board.viewerRank && Number.isSafeInteger(board.viewerRank.rank) ? board.viewerRank : null;
-      const viewerWindow=Array.isArray(board.viewerWindow) ? board.viewerWindow : [];
+      const viewerRankRaw=board.viewerRank && Number.isSafeInteger(board.viewerRank.rank) ? board.viewerRank : null;
+      const viewerRank=viewerRankRaw && (allowSelfReported || hasStrictVerifiedProvenance(viewerRankRaw))
+        ? viewerRankRaw : null;
+      const viewerWindow=(Array.isArray(board.viewerWindow) ? board.viewerWindow : [])
+        .filter(r=>allowSelfReported || hasStrictVerifiedProvenance(r));
       const hasMore=Boolean(board.hasMore);
       const nextCursor=board.nextCursor ?? null;
       return {
@@ -318,6 +491,10 @@ export function createAppServices({ id, hosted = false, params = new URLSearchPa
         selfReportedRows,
         stepAssistedRows,
         offlineRows,
+        boardId:board.boardId ?? board.boardSpec?.boardId ?? boardId ?? "main",
+        boardSpec:board.boardSpec ?? null,
+        boards:Array.isArray(board.boards) ? board.boards : [],
+        selfReportedAvailable:board.selfReportedAvailable !== false,
         totalPlayers,
         offset:Number.isSafeInteger(board.offset) ? board.offset : safeOffset,
         rawCount,

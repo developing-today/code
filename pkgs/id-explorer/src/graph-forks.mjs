@@ -2,7 +2,7 @@
 // similarity or inferred ancestry. Each revision has its own exact bytes.
 import { descriptor, digest, MAX_PACK } from "../graph/pack.mjs";
 import { splitName, versionRank } from "./graph-names.mjs";
-import { snapshotControl, verifyControl } from "./namespace-control-signatures.mjs";
+import { prepareControl, snapshotControl, verifyControl } from "./namespace-control-signatures.mjs";
 import { canReadNamespace } from "./namespace-policy.mjs";
 import { TakedownPolicy } from "./takedown-policy.mjs";
 import { graphRecord, stableId, verifyActionReceipt } from "./namespace-registry.mjs";
@@ -53,6 +53,20 @@ function content(id, value) {
   const file = structuredClone(value.file), bytes = Uint8Array.from(value.bytes);
   check(descriptor(file) === id && file.size === bytes.length && digest(bytes) === file.hash, "bytes");
   return { id, file, bytes };
+}
+
+// Validate an Explorer publication before handing its exact command to
+// the owner's signer. The ordinary commit still verifies it independently.
+export function prepareForkPublication({ actor, namespace, era }, input) {
+  exact(input, "operation", "data", "output");
+  const { operation, data, output } = input;
+  check(["fork", "update", "merge"].includes(operation));
+  const ids = inputs(input);
+  exact(output, "id", "file", "bytes");
+  check(output.id === data.target);
+  const event = prepareControl({ schema: "id.namespace.control/v1", actor, namespace, era,
+    operation, data, at: Date.now(), nonce: crypto.randomUUID() });
+  return { ids, event, output: content(data.target, output) };
 }
 
 async function actorProof(signed, key) {
@@ -268,7 +282,17 @@ export class GraphForks {
     return { evidence, proofs, at, home: this.#home(), disputed: root.freeze === "control" };
   }
 
-  async commit(input, value) {
+  // Check the same authorization, parent proofs, visibility and merge plan
+  // before asking for a signature. No receipt is issued by this read.
+  reviewPublication(event, output) {
+    const key = this.#trust.key(event.actor);
+    return this.#verified(proofs => {
+      const review = this.#review(event, output, key);
+      for (const [id, record] of review.proofs) proofs.set(id, record);
+    });
+  }
+
+  async commit(input, value, guard = null) {
     const signed = snapshotControl(input), { event } = signed, { operation, data } = event;
     inputs(event);
     const output = operation === "related" ? null : content(data.target, value);
@@ -287,6 +311,7 @@ export class GraphForks {
       const final = this.#review(event, output, key);
       check(final.home === home && final.at >= at && final.disputed === disputed && same(final.evidence, evidence) &&
         same([...final.proofs.keys()], [...before.proofs.keys()]));
+      guard?.();
       sql("INSERT INTO graph_forks(id,actor,nonce,target,operation,record,file) VALUES(?,?,?,?,?,?,?)",
         id, event.actor, event.nonce, data.target, operation, JSON.stringify(record), output ? JSON.stringify(output.file) : null);
       const edges = operation === "related" ? [data.source, data.target] : data.parents;
@@ -308,6 +333,13 @@ export class GraphForks {
         .filter(mark => mark.scope !== "object");
       return { namespace, path, binding, version, current, target, ...(takedowns.length ? { takedowns } : {}) };
     });
+  }
+
+  // Synchronous for use inside a transaction after approval or signing.
+  currentBinding({ target, namespace, binding, query, actor }) {
+    return Boolean(this.#object(target, actor, new Map())) &&
+      this.#bindings(target, actor).some(row => row.current && !suspended(row.takedowns) &&
+        row.namespace === namespace && row.binding === binding && row.path === query.name);
   }
 
   async view(id, reader) {

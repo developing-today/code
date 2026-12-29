@@ -1,5 +1,6 @@
 import kit.Commands
 import kit.Panel
+import lib.RocJson
 import shared.Portions
 import util.Workspace
 import util.WorkspaceView
@@ -40,22 +41,26 @@ view = |model| layout(model, 80, 24)
 panel : Model -> Panel.Data
 panel = |model| { app_id, title, lines: lines(model), message: model.message, ok: model.ok }
 
-## Declared controls are state-aware: every advertised button is live
-## in the state that shows it (no locked or no-op buttons). Typed
-## commands keep working in every state, with notices when locked.
+action_tokens : Model -> List(Str)
+action_tokens = |m| if m.challenge_state == 1 {
+    if m.challenge_hints < 2 { ["hint", "help"] } else { ["help"] }
+} else if m.challenge_state == 2 {
+    ["next", "help"]
+} else {
+    ["challenge", "example", "help", "reset"]
+}
+
+semantic_actions : Model -> List(Panel.Action)
+semantic_actions = |m| List.map(action_tokens(m), |command| { id: command, action: command, label: command })
+
 button_row : Model -> Str
-button_row = |model| {
-    if model.challenge_state == 1 {
-        if model.challenge_hints < 2 { "Buttons: [hint] [help]" } else { "Buttons: [help]" }
-    } else if model.challenge_state == 2 {
-        "Buttons: [next] [help]"
-    } else {
-        "Buttons: [challenge] [example] [help] [reset]"
-    }
+button_row = |m| {
+    labels = List.map(action_tokens(m), |token| "[${token}]")
+    "Buttons: ${Str.join_with(labels, " ")}"
 }
 
 layout : Model, U64, U64 -> Str
-layout = |model, _w, _h| "${Panel.with_help(panel(model), "Try a two-week reading plan")}\n${button_row(model)}"
+layout = |model, _w, _h| Panel.render(panel(model), semantic_actions(model))
 
 stdio_view : Model -> Str
 stdio_view = |model| "${Panel.text(panel(model))}\n${button_row(model)}"
@@ -481,6 +486,20 @@ restore : Str -> Model
 restore = |text| if Str.starts_with(text, "read ") { update(init(0), 1, text) } else { init(0) }
 
 ## Oracle: 248 = 10 * 18 + 4 * 17. The first interval ends after page 252.
+
+semantic_document_ok : Model -> Bool
+semantic_document_ok = |m| {
+    rendered = view(m)
+    match RocJson.decode(rendered) {
+        Ok(doc) => RocJson.get_string_or(doc, "kind", "") == "semantic" and !Str.contains(rendered, "Buttons:")
+        Err(_) => Bool.False
+    }
+}
+
+expect semantic_document_ok(init(0))
+expect semantic_document_ok(example(init(0)))
+expect semantic_document_ok(update(init(0), 1, "challenge"))
+
 expect lines(example(init(0))) == [
     "248 pages left", "Today, read pages 73 to 90", "Estimated time remaining is 8 h 16 min",
     "Days 1 to 10 at 18 pages per day (36 min). Finish page 252.",
@@ -645,7 +664,7 @@ expect {
 ## Challenge: button row in view/stdio, legacy snapshot still restores.
 expect {
     legacy = restore("read 320 72 14 30")
-    Str.contains(view(init(0)), "Buttons: [challenge] [example] [help] [reset]")
+    Str.contains(stdio_view(init(0)), "Buttons: [challenge] [example] [help] [reset]")
     and Str.contains(stdio_view(init(0)), "Buttons: [challenge] [example] [help] [reset]")
     and legacy.challenge_round == 0
     and Commands.arg(lines(legacy), 0) == "248 pages left"
@@ -792,10 +811,10 @@ expect {
     missed = update(h2, 1, "read 50 0 10 30")
     cleared = update(missed, 1, "read 120 0 10 30")
     round2 = update(cleared, 1, "next")
-    Str.contains(view(planned), "Buttons: [challenge] [example] [help] [reset]")
-    and Str.contains(view(s0), "Buttons: [hint] [help]")
+    Str.contains(stdio_view(planned), "Buttons: [challenge] [example] [help] [reset]")
+    and Str.contains(stdio_view(s0), "Buttons: [hint] [help]")
     and Str.contains(stdio_view(h2), "Buttons: [help]")
-    and Str.contains(view(cleared), "Buttons: [next] [help]")
+    and Str.contains(stdio_view(cleared), "Buttons: [next] [help]")
     and !Str.contains(Str.join_with(lines(s0), "\n"), "248 pages left")
     and List.len(lines(s0)) == 3
     and Str.contains(Str.join_with(lines(missed), "\n"), "50 pages left")

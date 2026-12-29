@@ -1,3 +1,5 @@
+//! Host-side Rust lifecycle tests for `id_directory::recovery_flow` (`request`, `approve`, `cancel`, `progress`).
+//! Operates above the Wasm32 guest ABI (`pkgs/id/examples/roc-world/ABI.md`, `pkgs/id/examples/roc-world/platform.roc`).
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::collections::BTreeMap;

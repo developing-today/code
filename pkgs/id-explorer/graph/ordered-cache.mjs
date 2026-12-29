@@ -1,7 +1,8 @@
 // Trusted hosts only. Backing transactions must roll back on rejection.
 // The native helper uses the same logical key, value and keep limits.
 import { orderedKey } from "./ordered-reads.mjs";
-import { descriptor, digest } from "./pack.mjs";
+import { descriptor, digest, unpack } from "./pack.mjs";
+import { MAX_ANSWER } from "../player/graph-read.mjs";
 
 const exact = id => typeof id === "string" && /^content\/raw-blake3-256\.[a-f0-9]{64}$/.test(id);
 function check(ok, reason = "invalid public cache request") {
@@ -81,6 +82,43 @@ export function publicOrderedCache({ store, scope, bytes, current = () => true }
       return result;
     });
   }
+  // Reserve the whole selection before evicting anything. Members of a
+  // single import must never evict each other, even when left unpinned.
+  function replace(values, keep, allowed = () => {}) {
+    const sizes = new Map();
+    for (const [key, value] of values) sizes.set(key, cost(key, value));
+    return write(async (tx, rows) => {
+      allowed();
+      const entries = new Map(values);
+      const others = [];
+      for (const row of rows) {
+        const [key, , kept] = row;
+        if (entries.has(key)) {
+          if (!kept) continue;
+          check(same(await tx.get(key), entries.get(key)), "kept");
+          entries.delete(key);
+        }
+        others.push(row);
+      }
+      if (!entries.size) { allowed(); return 0; }
+      const added = [...entries.keys()].map(key => [key, sizes.get(key), keep]);
+      let total = others.concat(added).reduce((n, row) => n + row[1], 0);
+      const victims = new Set();
+      const fits = () => total <= bytes && others.length + added.length - victims.size <= 2048;
+      for (const [id, amount, kept] of others) {
+        if (fits()) break;
+        if (kept) continue;
+        victims.add(id);
+        total -= amount;
+      }
+      check(fits(), "quota");
+      for (const id of victims) await tx.delete(id);
+      for (const [key, value] of entries) await tx.put(key, value);
+      await tx.put(inventory, others.filter(row => !victims.has(row[0])).concat(added));
+      allowed();
+      return victims.size;
+    });
+  }
   function erase(key, explicit) {
     return write(async (tx, rows) => {
       check(explicit || !rows.some(([id, , kept]) => id === key && kept), "kept");
@@ -98,30 +136,36 @@ export function publicOrderedCache({ store, scope, bytes, current = () => true }
       check(admitted(key));
       if (input === null) return erase(key, false);
       check(input && typeof input === "object");
-      const value = structuredClone(input);
-      const size = cost(key, value);
-      return write(async (tx, rows) => {
-        if (rows.some(([id, , kept]) => id === key && kept)) {
-          check(same(await tx.get(key), value), "kept");
-          return 0;
-        }
-        const others = rows.filter(row => row[0] !== key);
-        let total = others.reduce((n, row) => n + row[1], size);
-        const victims = new Set();
-        for (const [id, amount, kept] of others) {
-          if (total <= bytes && others.length - victims.size < 2048) break;
-          if (kept) continue;
-          victims.add(id);
-          total -= amount;
-        }
-        check(total <= bytes && others.length - victims.size < 2048, "quota");
-        const next = others.filter(row => !victims.has(row[0]));
-        next.push([key, size, false]);
-        for (const id of victims) await tx.delete(id);
-        await tx.put(key, value);
-        await tx.put(inventory, next);
-        return victims.size;
+      return replace(new Map([[key, structuredClone(input)]]), false);
+    },
+    // Trusted hosts select both the descriptor and the bytes explicitly.
+    // A valid graph pack proves integrity only. It grants no visibility.
+    async importPack(input, { refs, authorize, keep = false } = {}) {
+      check(scope === "anonymous-v1" && current() === true && typeof authorize === "function" &&
+        typeof keep === "boolean" && Array.isArray(refs) && refs.length > 0 && refs.length <= 256);
+      const selection = [...refs];
+      check(selection.every(exact));
+      const { objects, blobs } = unpack(input);
+      const entries = new Map();
+      const ids = await verifiedSelection(selection, ref => {
+        check(!objects.has(ref) || !blobs.has(ref), "ambiguous reference");
+        const value = objects.has(ref) ? { file: objects.get(ref) } : blobs.get(ref);
+        entries.set(keyOf(ref), value);
+        return value;
       });
+      const members = ids.map(ref => {
+        const file = objects.get(ref);
+        const size = file ? file.size : blobs.get(ref).length;
+        check(size <= MAX_ANSWER, "result_too_large");
+        return { ref, kind: file ? "file" : "bytes", hash: file?.hash ?? ref, size };
+      });
+      function allowed() {
+        check(current() === true);
+        for (const member of members)
+          check(authorize({ ...member, scope, policy: "public", keep }) === true, "not authorized");
+      }
+      allowed();
+      return replace(entries, keep, allowed);
     },
     keep(ids) {
       check(Array.isArray(ids) && ids.length <= 256);

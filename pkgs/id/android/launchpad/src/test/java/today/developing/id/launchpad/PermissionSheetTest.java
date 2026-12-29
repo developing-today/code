@@ -58,6 +58,52 @@ public class PermissionSheetTest {
         assertEquals(3, allowed.asks.get(0).answer("standing", "3", "", NOW).getLong("maxUses"));
     }
 
+    @Test public void expiryBelongsToTheExactSheetAndTheEarliestSharedDeadline() throws Exception {
+        JSONObject shared = packet();
+        JSONObject second = packet().getJSONArray("requests").getJSONObject(0)
+                .put("key", "time.tick").put("expires", NOW + 25);
+        shared.getJSONArray("requests").put(second);
+        PermissionSheet sheet = read(shared);
+        assertEquals(NOW + 25, sheet.expires);
+        assertFalse(sheet.expired(NOW + 24));
+        assertTrue(sheet.expired(NOW + 25));
+        PermissionSheet.Expired stale = assertThrows(PermissionSheet.Expired.class, () ->
+                new PermissionSheet(shared.toString(), "counter", "example", BUILD, NOW + 25));
+        assertEquals(ID, stale.id);
+
+        JSONObject next = packet().put("id", "e01a2e90-02a2-472e-8be4-e2c848ebe744");
+        PermissionSheet fresh = new PermissionSheet(next.toString(), "counter", "example", BUILD, NOW + 25);
+        assertNotEquals(stale.id, fresh.id);
+        assertFalse(fresh.expired(NOW + 25));
+        assertEquals(2, fresh.asks.get(0).answer("session", "2", "10", NOW + 25).getLong("maxUses"));
+    }
+
+    @Test public void anExpiredRowCannotMaskMalformedDataOrWrongIdentity() throws Exception {
+        JSONObject shared = packet();
+        shared.getJSONArray("requests").getJSONObject(0).put("expires", NOW);
+        shared.getJSONArray("requests").put(new JSONObject().put("key", "graph.any"));
+        assertFalse(assertThrows(JSONException.class, () -> read(shared)) instanceof PermissionSheet.Expired);
+        JSONObject other = packet().put("publisher", "other");
+        other.getJSONArray("requests").getJSONObject(0).put("expires", NOW);
+        assertFalse(assertThrows(JSONException.class, () -> read(other)) instanceof PermissionSheet.Expired);
+    }
+
+    @Test public void malformedPastesNeedCorrectionBeforeApprovalButNeverBlockDenial() throws Exception {
+        PermissionSheet.Ask ask = read(packet().put("allowStanding", true)).asks.get(0);
+        for (String value : new String[]{"1e", "1.5", "-", "-2", "1".repeat(17)}) {
+            assertThrows(JSONException.class, () -> ask.answer("standing", "1", value, NOW));
+            assertThrows(JSONException.class, () -> ask.answer("session", value, "", NOW));
+            assertEquals("never", ask.answer("never", value, value, NOW).getString("action"));
+        }
+        assertEquals(NOW + 5000, ask.answer("standing", "1", "5", NOW).getLong("expires"));
+
+        JSONObject raw = currency("currency.charge", "coins");
+        terms(raw).put("per_tx", "50").put("total", "50");
+        PermissionSheet.Ask charge = read(raw).asks.get(0);
+        assertThrows(JSONException.class, () -> charge.answer("once", "1", "", NOW, "1.5", "50"));
+        assertEquals("deny", charge.answer("deny", "", "", NOW, "1.5", "").getString("action"));
+    }
+
     @Test public void invalidInputsDoNotBecomePrompts() throws Exception {
         for (Object[] entry : new Object[][]{{"key", "graph.any"}, {"reason", "a\nb"},
                 {"context", "a\u202eb"}, {"maxUses", "1"}, {"expires", NOW}, {"warning", "false"}}) {

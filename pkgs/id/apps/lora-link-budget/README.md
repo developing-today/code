@@ -23,14 +23,14 @@ Declared in `app.toml` (`id = "lora-link-budget"`, `version = "0.1.0"`, `primary
 - **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc` defines `wants = |_model| "{}"`)
 - **Tests:** 34 inline `expect` tests in `core/App.roc` (`roc test core/main.roc`)
 
-From this app's directory inside the `pkgs/id` Nix development shell:
+From the repository root using the pinned `pkgs/id` Nix development shell:
 
 ```sh
-roc test core/main.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
-node test-web.mjs
+nix develop ./pkgs/id --command roc test pkgs/id/apps/lora-link-budget/core/main.roc  # 34 inline expect checks in core/App.roc
+nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/lora-link-budget && bash program/build.sh'
+nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/lora-link-budget && bash web/build.sh'
+nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/lora-link-budget && bash stdio/build.sh'
+nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/lora-link-budget && node test-web.mjs'
 ```
 
 ## Challenge campaign

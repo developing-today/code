@@ -44,11 +44,19 @@ fn factory_ensure_account_is_idempotent_and_separates_subaccounts() -> TestResul
     };
 
     let ledger = CURRENCY_RANGE_START + 7;
-    let holder_main = Factory::ensure_account(&mut cluster, ledger, "acct-1", AccountKind::Holder, "")?;
-    let holder_dup = Factory::ensure_account(&mut cluster, ledger, "acct-1", AccountKind::Holder, "")?;
-    let holder_sub =
-        Factory::ensure_account(&mut cluster, ledger, "acct-1", AccountKind::Holder, "escrow")?;
-    let issuer_main = Factory::ensure_account(&mut cluster, ledger, "acct-1", AccountKind::Issuer, "")?;
+    let holder_main =
+        Factory::ensure_account(&mut cluster, ledger, "acct-1", AccountKind::Holder, "")?;
+    let holder_dup =
+        Factory::ensure_account(&mut cluster, ledger, "acct-1", AccountKind::Holder, "")?;
+    let holder_sub = Factory::ensure_account(
+        &mut cluster,
+        ledger,
+        "acct-1",
+        AccountKind::Holder,
+        "escrow",
+    )?;
+    let issuer_main =
+        Factory::ensure_account(&mut cluster, ledger, "acct-1", AccountKind::Issuer, "")?;
 
     assert_eq!(holder_main, holder_dup);
     assert_ne!(holder_main, holder_sub);
@@ -57,7 +65,10 @@ fn factory_ensure_account_is_idempotent_and_separates_subaccounts() -> TestResul
     assert_eq!(cluster.create_calls, 4);
 
     let spec = account_spec(ledger, AccountKind::Holder, "acct-1", "escrow");
-    assert_eq!(spec.id, derive_account_id(ledger, AccountKind::Holder, "acct-1", "escrow"));
+    assert_eq!(
+        spec.id,
+        derive_account_id(ledger, AccountKind::Holder, "acct-1", "escrow")
+    );
     assert_eq!(spec.id, holder_sub);
 
     assert_eq!(
@@ -93,10 +104,17 @@ fn grant_store_and_allocator_scale_cleanly_without_collisions() -> TestResult {
 
     let mut store = InMemoryGrantStore::new();
     for idx in 1_u64..=5 {
-        let user = if idx % 2 == 0 { "user-even" } else { "user-odd" };
+        let user = if idx % 2 == 0 {
+            "user-even"
+        } else {
+            "user-odd"
+        };
         let key_str = format!("CLOUD-GRANT-KEY-{idx}");
         let hash = steam_key_hash(&key_str);
-        assert_eq!(steam_key_hash_u64(&hash), steam_key_hash_u64(&steam_key_hash(&key_str)));
+        assert_eq!(
+            steam_key_hash_u64(&hash),
+            steam_key_hash_u64(&steam_key_hash(&key_str))
+        );
         let grant = Grant {
             id: u128::from(idx),
             steam_key_hash: hash,
@@ -120,10 +138,7 @@ fn grant_store_and_allocator_scale_cleanly_without_collisions() -> TestResult {
     assert_eq!(store.grants_for_user("user-odd").len(), 3);
     assert_eq!(store.grants_for_user("user-even").len(), 2);
 
-    let dup_grant = store
-        .grant(1)
-        .ok_or("missing inserted grant 1")?
-        .clone();
+    let dup_grant = store.grant(1).ok_or("missing inserted grant 1")?.clone();
     assert!(matches!(
         store.insert_grant(&dup_grant),
         Err(GrantStoreError::DuplicateGrantId(1))

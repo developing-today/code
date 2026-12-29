@@ -141,3 +141,7 @@ exact session has no attached client. `--dry-run` prints eligible
 sessions without removing them. The `fleet-` prefix is reserved for
 callers that use this cleanup; callers that start unnamed tmux
 sessions own their cleanup.
+
+## Related: fleet schedule registry
+
+Recurring laptop health monitors, backup timers, and cross-surface fleet jobs that invoke these laptop route forms are catalogued in the [fleet schedule registry](../../../../doc/fleet-schedule-registry.md). Keep that registry synchronized in the same pass whenever adding, retiming, or retiring scheduled laptop automations.

@@ -20,13 +20,13 @@ For `developing-today/code`, adopting `roc-overlay` in Nix devShells and Cloudfl
 
 `roc-overlay` does **not** build Roc from source; it records release metadata and SHA-256 digests in `sources.json` and fetches official prebuilt archives from `roc-lang/roc` (stable) and `roc-lang/nightlies` (nightly).
 
-| System | Support Status | Packaging / Sysroot Detail |
-| --- | --- | --- |
-| `x86_64-linux` | Supported | Binary wrapped with Nix C toolchain and core utilities so `roc` locates `libc` on NixOS and Nix-managed Linux environments. |
-| `aarch64-linux` | Supported | Same Linux C-toolchain/coreutils wrapper as `x86_64-linux` (matches `roc-linux_arm64-0.1.0.tar.gz`). |
-| `aarch64-darwin` | Supported | Installs Roc's bundled minimal Darwin sysroot next to the `roc` executable. |
-| `x86_64-darwin` | Supported (pinned branch) | Uses the last compatible Nixpkgs Darwin release branch (**Nixpkgs `26.05`**) because unstable Nixpkgs dropped `x86_64-darwin`. |
-| Windows (`x86_64-windows` / `aarch64-windows`) | Not supported by Nix flake | Use `roc-lang/setup-roc` in GitHub Actions or native release archives. |
+| System                                         | Support Status             | Packaging / Sysroot Detail                                                                                                     |
+| ---------------------------------------------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `x86_64-linux`                                 | Supported                  | Binary wrapped with Nix C toolchain and core utilities so `roc` locates `libc` on NixOS and Nix-managed Linux environments.    |
+| `aarch64-linux`                                | Supported                  | Same Linux C-toolchain/coreutils wrapper as `x86_64-linux` (matches `roc-linux_arm64-0.1.0.tar.gz`).                           |
+| `aarch64-darwin`                               | Supported                  | Installs Roc's bundled minimal Darwin sysroot next to the `roc` executable.                                                    |
+| `x86_64-darwin`                                | Supported (pinned branch)  | Uses the last compatible Nixpkgs Darwin release branch (**Nixpkgs `26.05`**) because unstable Nixpkgs dropped `x86_64-darwin`. |
+| Windows (`x86_64-windows` / `aarch64-windows`) | Not supported by Nix flake | Use `roc-lang/setup-roc` in GitHub Actions or native release archives.                                                         |
 
 **Why the Linux Wrapper Matters:** Ordinary platform apps and `roc version` alone do not surface missing `libc` lookup paths on NixOS; only full linking and native compilation paths fail without Nix's C toolchain and core utilities wrapped around `roc`. Relying on `roc-overlay` avoids subtle "works for `roc version`, fails on `roc build`" bugs in Nix devShells.
 
@@ -43,12 +43,14 @@ For `developing-today/code`, adopting `roc-overlay` in Nix devShells and Cloudfl
 ### Maintainer Verification Workflow (`update.sh`)
 
 `roc-overlay`'s `update.sh` supports targeted refreshes (`./update.sh`, `./update.sh stable`, `./update.sh roc_0_1_0`, or an explicit nightly tag) and enforces four integrity gates before updating `sources.json`:
+
 1. Immutable release status verification.
 2. Presence of all four expected platform assets (`x86_64-linux`, `aarch64-linux`, `x86_64-darwin`, `aarch64-darwin`).
 3. Tag/commit consistency and asset URL validation.
 4. API-provided SHA-256 digest recording.
 
 Standard flake validation commands documented for maintainers:
+
 - `nix fmt -- --check`
 - `nix flake check --all-systems --no-build`
 - `nix flake check`
@@ -59,12 +61,14 @@ Standard flake validation commands documented for maintainers:
 ### Cross-Platform Version & Nightly Pinning
 
 `roc-lang/setup-roc` (`UPL-1.0` license) installs the Roc compiler on **Linux, macOS, and Windows** runners:
+
 - `version`: accepts `nightly` or a release tag from `roc-lang/roc` (for example, `0.1.0` or `0.1.0_RC1`).
 - `nightly-tag`: pins a specific nightly release; applies **only** when `version: nightly`.
 
 ### Glue Generation Environment Variables
 
 When pinned to a commit that includes glue support, `setup-roc` exports three environment variables for host/platform FFI integration:
+
 - `ROC_GLUE_DIR` — directory containing generated glue specs for the installed Roc version.
 - `ROC_RUST_GLUE` — path to the Rust glue spec for that compiler build.
 - `ROC_GLUE_PLATFORM_URL` — URL of the matching glue platform package.
@@ -80,6 +84,7 @@ For `developing-today/code` Rust hosts and ROC Arcade platforms, pairing `ROC_RU
 ### Compiler-Content-Keyed Caching & Failure Persistence
 
 `setup-roc` manages Roc's build and `roc test` cache (`cache: false` disables it) and exposes `cache-hit`, `cache-path`, and `cache-key` outputs:
+
 - **Safe Cross-Nightly Fallback:** On restore, `setup-roc` prefers the newest cache from the same Roc nightly and falls back to any other nightly. Because Roc keys internal cache entries by the **compiler's content**, stale entries from a different compiler binary are safely ignored while unchanged-compiler nightlies reuse cached artifacts.
 - **Preserving Cache on Failed Jobs:** By default, GitHub Action post-steps may skip saving partial progress on failure. The recommended pattern adds an explicit save step using `actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9` (`v6.1.0`) guarded by `if: always() && steps.roc.outputs.cache-key != ''` so already-passing test artifacts stay warm even when a downstream test fails.
 - **Cache Hygiene & Limits:** Matrix workflows must pass a distinct `cache-key-suffix` (e.g., `${{ matrix.os }}`) to prevent OS cache collisions. A daily cron (`0 18 * * *`) keeps the `main` branch cache warm against GitHub's 7-day unused-entry eviction and 10 GB per-repository cache cap.
@@ -87,20 +92,21 @@ For `developing-today/code` Rust hosts and ROC Arcade platforms, pairing `ROC_RU
 ### Supply-Chain Security Requirements
 
 `setup-roc` explicitly warns that moving `nightly` downloads are **not checksum-verified** because nightly artifacts roll continuously. Production and monorepo CI workflows should enforce two rules:
+
 1. Pin either a stable release tag (`version: '0.1.0'`) or an immutable `nightly-tag` (never floating `nightly` on release/merge gates).
 2. Pin the action itself by full commit SHA (`uses: roc-lang/setup-roc@<commit-sha>`) rather than a mutable tag (`@v1` / `@main`) so compromised maintainer credentials cannot silently alter action execution.
 
 ## Comparison: `roc-overlay` vs. `setup-roc`
 
-| Dimension | `roc-lang/roc-overlay` (Nix Flake) | `roc-lang/setup-roc` (GitHub Action) |
-| --- | --- | --- |
-| Primary Environment | Local Nix devShells, NixOS, Nix-based CI, R2 binary caches | GitHub Actions runners (Linux, macOS, Windows) |
-| Windows Support | No | Yes |
-| Intel macOS (`x86_64-darwin`) | Yes (via Nixpkgs `26.05` branch) | Yes |
-| Checksum / Digest Verification | API SHA-256 digests recorded in `sources.json` via `update.sh` | Stable/pinned tags immutable; moving `nightly` is **not** checksum-verified |
-| Native Toolchain / Sysroot Handling | Wraps Linux `libc`/C toolchain + bundles minimal Darwin sysroot | Relies on GitHub runner toolchain + Roc release archive |
-| Host Glue Helpers | Standard `roc glue` CLI | Exports `ROC_GLUE_DIR`, `ROC_RUST_GLUE`, `ROC_GLUE_PLATFORM_URL` |
-| Build/Test Cache Strategy | Nix store + Cloudflare R2 binary cache | GitHub Actions cache (`cache-key-suffix`, `actions/cache/save` on `always()`) |
+| Dimension                           | `roc-lang/roc-overlay` (Nix Flake)                              | `roc-lang/setup-roc` (GitHub Action)                                          |
+| ----------------------------------- | --------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| Primary Environment                 | Local Nix devShells, NixOS, Nix-based CI, R2 binary caches      | GitHub Actions runners (Linux, macOS, Windows)                                |
+| Windows Support                     | No                                                              | Yes                                                                           |
+| Intel macOS (`x86_64-darwin`)       | Yes (via Nixpkgs `26.05` branch)                                | Yes                                                                           |
+| Checksum / Digest Verification      | API SHA-256 digests recorded in `sources.json` via `update.sh`  | Stable/pinned tags immutable; moving `nightly` is **not** checksum-verified   |
+| Native Toolchain / Sysroot Handling | Wraps Linux `libc`/C toolchain + bundles minimal Darwin sysroot | Relies on GitHub runner toolchain + Roc release archive                       |
+| Host Glue Helpers                   | Standard `roc glue` CLI                                         | Exports `ROC_GLUE_DIR`, `ROC_RUST_GLUE`, `ROC_GLUE_PLATFORM_URL`              |
+| Build/Test Cache Strategy           | Nix store + Cloudflare R2 binary cache                          | GitHub Actions cache (`cache-key-suffix`, `actions/cache/save` on `always()`) |
 
 ## Recommendations for `developing-today/code`
 

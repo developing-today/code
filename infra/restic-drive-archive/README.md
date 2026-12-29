@@ -69,7 +69,10 @@ GET metadata with `check_profile_gate.py`, and inspect bypass and grants
 separately. Do not enable the job using repo-level or long-lived R2 secrets.
 
 After those checks, wire a reviewed workflow on protected main with manual
-dispatch only, contents read only, an ordinary GitHub-hosted Linux runner,
+dispatch only (remaining outside Surface 4 of
+[`../../doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md)
+unless a `schedule:` trigger is later added under its same-pass maintenance
+rule), contents read only, an ordinary GitHub-hosted Linux runner,
 a single non-canceling archive writer group, short deadline, and no artifacts,
 cache uploads, or paid fallback. The copy child receives only the temporary
 prefix-scoped R2 read session (including session token), the private

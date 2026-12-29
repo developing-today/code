@@ -26,13 +26,19 @@ Buttons, the auto text box and the terminal share one command path. Case, spacin
 
 The world stores both seat IDs, the cursor and at most 25 placement codes, plus additive arcade fields (hint debt, hints, undos, level, series tally, attempt, solo/forfeit flags and the note) emitted only when non-default, so a fresh snapshot is byte-identical to the legacy form and older checkpoints restore unchanged. Restoring replays the legal placements and bounds-checks every arcade value before use. Records additionally report `score_x`, `score_o`, `anchor_x`, `anchor_o`, the cursor cell, level, attempt, hint debt, series tally, grade and score.
 
+## Local replay
+
+Start the game with the unsigned seed `18446744073709551615` (`18446744073709551615n` in JavaScript) for the seed-zero opening driven by participant commands. This preset requests no subscriptions and ignores host events. The game keeps this preset across resets, rematches and save restores. Seed zero itself retains the ordinary subscriptions.
+
+Try `x`, `s`, `x` for a two-move opening. Undo and cancelling a pairing keep the preset. Only local saves include `"local_only":1`.
+
 ## Platforms and manifest
 
 Declared in `app.toml` (`id = "tide-lines"`, `version = "0.1.0"`, `primary_genre = "board"`, `genres = ["board", "strategy"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, web adapter route `/tide-lines`):
 
 - **Supported platforms:** `roc-world` (`program/main.roc`), `roc-web-wasm` (`web/main.roc`, `wasm_bundle = "web/tide-lines-web.wasm"`), `roc-stdio` (`stdio/main.roc`)
 - **Surface & execution:** `default_surface = "text"`, `line_mode = true`, `purity = "impure"`, `permissions = ["players"]`
-- **Host capability subscription (`wants`) & tests:** `game/Game.roc` unconditionally emits `{"v":1,"subscribe":["players"],"requests":[]}` and defines 51 inline `expect` checks, including solo win and loss played to completion, junk-input ERRORs with zero state change, hint debt surviving reset/quit/next/restore, verbatim state-aware buttons, and legacy snapshot restore.
+- The default `wants` response subscribes to `players`. Inline `expect` tests in `game/Game.roc` cover ordinary play and local replay.
 
 ## Build and test
 
@@ -50,4 +56,4 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/tide-lines/stdio/build.sh
 - **`roc-world` ABI ([`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md)):** `program/main.roc` exposes `Game.program` (`[program] kind = "roc-world"`, `source = "program/"`).
 - **`roc-web-wasm` ABI ([`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md)):** `web/main.roc` exposes `Game.program` (`wasm_bundle = "web/tide-lines-web.wasm"`, web adapter route `/tide-lines`).
 - **`roc-stdio` target:** `stdio/main.roc` exposes `Inspect.stdio(Game.program)` (`default_surface = "text"`, `line_mode = true`).
-- **Capability & purity contract:** `app.toml` declares `purity = "impure"` and `permissions = ["players"]`, matching `wants = |_m| "{\"v\":1,\"subscribe\":[\"players\"],\"requests\":[]}"` in `game/Game.roc` (zero runtime ABI drift).
+- The manifest grants `players` for ordinary sessions. Local replay requests no capabilities.

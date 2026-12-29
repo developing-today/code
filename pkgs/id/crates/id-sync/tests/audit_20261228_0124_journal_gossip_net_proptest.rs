@@ -55,17 +55,13 @@ fn build_filtered_state(
 ) -> Result<Mutex<GossipState>, String> {
     let mut log = GossipLog::new(GossipLimits::default());
     publish_fences(&mut log, entries, seed)?;
-    Ok(Mutex::new(GossipState::new(
-        log,
-        journals,
-        move |record| {
-            if let GossipRecord::Fence(fence) = record {
-                fence.fenced_after_seq >= min_seq
-            } else {
-                true
-            }
-        },
-    )))
+    Ok(Mutex::new(GossipState::new(log, journals, move |record| {
+        if let GossipRecord::Fence(fence) = record {
+            fence.fenced_after_seq >= min_seq
+        } else {
+            true
+        }
+    })))
 }
 
 fn run_duplex(

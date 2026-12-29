@@ -1287,38 +1287,8 @@ handle_preset = |model, words|
 handle_history : Model, List(Str) -> Model
 handle_history = |model, words| WorkspaceModes.history(model, words)
 
-active_entry_for_pin : Workspace.State -> Try(Workspace.Entry, [NoActive])
-active_entry_for_pin = |ws| WorkspaceModes.active_entry(ws)
-
 handle_pin : Model, List(Str) -> Model
-handle_pin = |model, words| {
-    slot = Commands.arg(words, 1)
-    count = List.len(words)
-    if (count != 2 and count != 3) or (slot != "a" and slot != "b") {
-        { ..model, ok: Bool.False, message: "Usage: pin a [seq] | pin b [seq]" }
-    } else if count == 3 {
-        seq = Portions.amount(Commands.arg(words, 2), 0)
-        if seq == Portions.invalid or seq == 0 {
-            { ..model, ok: Bool.False, message: "Enter a positive history sequence number." }
-        } else {
-            side = if slot == "a" { SlotA } else { SlotB }
-            match Workspace.pin_recent(model.workspace, side, seq) {
-                Err(_) => { ..model, ok: Bool.False, message: "History entry #${seq.to_str()} not found." }
-                Ok(ws) => { ..model, workspace: ws, ok: Bool.True, message: "Pinned #${seq.to_str()} to slot ${if slot == "a" { "A" } else { "B" }}." }
-            }
-        }
-    } else {
-        match active_entry_for_pin(model.workspace) {
-            Err(_) => { ..model, ok: Bool.False, message: "Run a charge calculation before pinning slot ${slot}." }
-            Ok(entry) =>
-                if slot == "a" {
-                    { ..model, workspace: Workspace.pin_slot_a(model.workspace, entry), ok: Bool.True, message: "Pinned slot A: ${entry.input}" }
-                } else {
-                    { ..model, workspace: Workspace.pin_slot_b(model.workspace, entry), ok: Bool.True, message: "Pinned slot B: ${entry.input}" }
-                }
-        }
-    }
-}
+handle_pin = |model, words| WorkspaceModes.pin_sequenced(model, words, "Run a charge calculation", |text| Portions.amount(text, 0), Portions.invalid)
 
 handle_export : Model, List(Str) -> Model
 handle_export = |model, words| WorkspaceModes.export(model, words)

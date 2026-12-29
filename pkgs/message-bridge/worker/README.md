@@ -7,7 +7,7 @@ standalone page was retired, #14378). It lives at
 `https://bridge.security.cab` (a Workers custom domain; the
 `workers.dev` address answers too). Every message is stored, with its
 channel, direction, source, sender and time, in one SQLite-backed
-Durable Object.
+Durable Object (`MessageStore`, bound as `MESSAGES`, migration `v1`).
 
 - **Channels:** `claude` or `chatgpt`. Both connectors run the same
   tools over the same store, each on its own channel with its own token,
@@ -68,7 +68,7 @@ instead: see "Adding it to Claude".
 | `GET /api/<token>/backup-latest`       | Owner read of the latest backup export's summary (`latest.json` in the backup Drive)                                                                                                                                                                                                               |
 | `POST /api/<token>/backup-import`      | Owner restore of a backup export from the backup Drive into the bound `MessageStore` namespace (used for scratch-namespace restore drills, `#14951`)                                                                                                                                               |
 | `GET /version`                         | Unauthenticated `{ok, service, version}` deployed commit stamp (`#15793`, verified by `message-bridge-deploy.yml` and `pm-console-edge` worker checks)                                                                                                                                             |
-| `GET /healthz`                         | `ok`, `configured`, `chatgpt_configured`, `version`, `token_fingerprint`; no data                                                                                                                                                                                                                  |
+| `GET /healthz`                         | `ok`, `configured`, `chatgpt_configured`, `version` (`CF_VERSION_METADATA.id` or `null`), `token_fingerprint`; no data                                                                                                                                                                             |
 | `POST /`, `POST /mcp`                  | The MCP server with an OAuth bearer token (channel from the approval); 401 with `resource_metadata` without one                                                                                                                                                                                    |
 | `/.well-known/oauth-*`                 | Protected-resource and authorization-server metadata (also under `/mcp` and as `openid-configuration`)                                                                                                                                                                                             |
 | `POST /register`                       | Dynamic client registration: https (or localhost) redirect URIs, public or secret clients                                                                                                                                                                                                          |

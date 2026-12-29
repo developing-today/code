@@ -38,10 +38,11 @@ test("pin a published app in Store, reopen offline from Super, inspect and remov
     const newer = offlinePlan({ ...record,query:{ ...record.query,version:"2",
       pin:{ binding:second.id,target:boot.manifest.id } } });
     const actor = { id:owner };
-    db.transactionSync(()=>host.catalog.write(actor,{ op:"publish",
-      listing:{ namespace:owner,name:"test",version:"1",title:"Checklist",description:"Published test release",
+    const advertise = version=>db.transactionSync(()=>host.catalog.write(actor,{ op:"publish",
+      listing:{ namespace:owner,name:"test",version,title:"Checklist",description:"Published test release",
         shards:1,kind:"app",category:"tool",platforms:["Web"],tags:[] },
       filename:"checklist.wasm",sha256:record.variant.buildSha256,bytes:wasm.bytes.slice().buffer }));
+    advertise("1");
     const catalog = host.catalog.read(actor);
     assert.ok(catalog.listings.some(row=>row.id===app && row.sha256===record.variant.buildSha256));
     const decoder = await readFile("graph/brotli/target/wasm32-unknown-unknown/release/id_brotli_decoder.wasm");
@@ -77,7 +78,7 @@ test("pin a published app in Store, reopen offline from Super, inspect and remov
       const url = new URL(route.request().url());
       if (url.origin!==origin) return route.abort();
       const path = url.pathname;
-      if (path==="/try/store/api") return route.fulfill({ json:catalog,headers:{"cache-control":"private, no-store"} });
+      if (path==="/try/store/api") return route.fulfill({ json:host.catalog.read(actor),headers:{"cache-control":"private, no-store"} });
       if (path==="/try/player/profile") return route.fulfill({ json:actor });
       if (files.has(path)) return route.fulfill({ contentType:"text/javascript",body:files.get(path) });
       if (path==="/decoder") return route.fulfill({ contentType:"application/wasm",body:decoder });
@@ -117,7 +118,7 @@ test("pin a published app in Store, reopen offline from Super, inspect and remov
       return route.fulfill({ status:404,body:"unavailable" });
     });
 
-    async function attach(page,surface) {
+    async function attach(page,surface,missing=false) {
       await page.goto(origin+"/try/"+surface+"/"+(surface==="store"?"?id="+app:""));
       await page.evaluate(async ({ data,surface })=>{
         const { createBootCache,resolveCachePolicy,createOfflineLibrary,browserObjects,createBrotliDecoder } =
@@ -136,7 +137,8 @@ test("pin a published app in Store, reopen offline from Super, inspect and remov
         const account = ()=>state.account;
         const policy = resolveCachePolicy({ user:{ label:"explicit",settings:{ pin:true,allowStale:true } } });
         const cache = createBootCache({ owner,account,policy,key,objects:browserObjects(),deviceBytes:4<<20,
-          upstream:"catalog",signal:active.signal,allowPin:()=>true,status:()=>state.answer,
+          upstream:"catalog",signal:active.signal,allowPin:()=>true,
+          status:id=>id===record.late[0] ? state.lateAnswer ?? state.answer : state.answer,
           expectedVersion:()=>policy.version });
         const host = {
           authority,home:data.home,releaseSignal:active.signal,ceiling:()=>"public",status:()=>"active",
@@ -153,8 +155,9 @@ test("pin a published app in Store, reopen offline from Super, inspect and remov
             const ids = kind==="complete"?[record.id,newer.id]:[kind==="recommended"?newer.id:record.id];
             return { kind,scope:"Checklist versions",count:ids.length,ids };
           },
-          forListing:item=>item.id===data.app ? record.id : null,
+          forListing:item=>item.id===data.app ? (item.version==="2" ? newer.id : record.id) : null,
           lookup:id=>{
+            if (data.missing) return null;
             const row = records.has(id) ? { ...records.get(id),title:"Checklist" } : null;
             if (id!==newer.id || !state.hold) return row;
             return new Promise(resolve=>{ state.release=()=>{ state.hold=false; resolve(row); }; });
@@ -180,7 +183,7 @@ test("pin a published app in Store, reopen offline from Super, inspect and remov
         if (!refused) throw Error("accepted unmarked host");
         document.body.setAttribute("data-private-offline","");
         connect(library);
-      },{ data,surface });
+      },{ data:{ ...data,missing },surface });
     }
     const store = await context.newPage();
     const superPage = await context.newPage();
@@ -207,8 +210,20 @@ test("pin a published app in Store, reopen offline from Super, inspect and remov
     await tap(store,"Inspect storage");
     await card.getByText(/Additional required files are missing/).waitFor();
     assert.equal(await card.getByRole("button",{ name:"Open offline" }).count(),0);
+    // A second signed-in shell has lost the catalog while Store can
+    // still resume this download. No app details belong on the fallback.
+    const orphan = await context.newPage();
+    await attach(orphan,"super",true);
+    await orphan.locator("#menu").tap();
+    await tap(orphan,"Offline apps");
+    await tap(orphan,"Remove incomplete download");
+    await tap(orphan,"Cancel");
+    await tap(orphan,"Remove incomplete download");
     await tap(store,"Resume download");
     await card.getByText("Ready offline.",{ exact:true }).waitFor();
+    await tap(orphan,"Remove this download");
+    await orphan.getByText(/Storage changed or is unavailable/).waitFor();
+    await orphan.close();
     assert.deepEqual(downloads,[boot.id,extra.id,extra.id]);
     await tap(store,"Inspect storage");
     await card.getByText("Ready offline.",{ exact:true }).waitFor();
@@ -292,12 +307,48 @@ test("pin a published app in Store, reopen offline from Super, inspect and remov
     await tap(superPage,"Checklist · 1");
     await superPage.evaluate(()=>testAccount.release());
     await superPage.getByText("Ready offline.",{ exact:true }).waitFor();
+    await tap(superPage,"Open offline");
+    await superPage.getByText(/Offline play/).waitFor();
     assert.equal(await superPage.getByRole("button",{ name:"Checklist · 2" }).count(),0);
     await tap(superPage,"All offline apps");
     await tap(superPage,"Checklist · 2");
     await superPage.getByText("Ready offline.",{ exact:true }).waitFor();
     await superPage.evaluate(()=>{ testAccount.account=null;testAccount.active.abort(); });
     assert.equal(await superPage.getByRole("region",{ name:"Offline copy" }).count(),0);
+
+    // These two signed releases have identical bytes. Only a deliberate
+    // open may move the bookmark. A readiness check must leave it alone.
+    advertise("2");
+    const returned = await context.newPage();
+    await attach(returned,"store");
+    const copy = returned.getByRole("region",{ name:"Offline copy" });
+    await copy.getByText("Ready offline.",{ exact:true }).waitFor();
+    assert.match(await copy.innerText(),/Version 1 · Build/);
+    await tap(returned,"View Store version");
+    await copy.getByText("Ready offline.",{ exact:true }).waitFor();
+    assert.match(await copy.innerText(),/Version 2 · Build/);
+    await tap(returned,"View last-used copy");
+    await copy.getByText("Ready offline.",{ exact:true }).waitFor();
+    assert.match(await copy.innerText(),/Version 1 · Build/);
+    await returned.evaluate(()=>{ testAccount.lateAnswer="not-held"; });
+    await tap(returned,"Open offline");
+    await copy.getByText(/source does not have the required files/).waitFor();
+    assert.equal(await copy.getByRole("button",{ name:"Start app" }).count(),0);
+    await returned.evaluate(()=>{ testAccount.lateAnswer="current"; });
+    await tap(returned,"Inspect storage");
+    await tap(returned,"Open offline");
+    await tap(returned,"Start app");
+    await copy.getByText("Ready",{ exact:true }).waitFor();
+    await copy.getByLabel("App command").fill("add b Eggs");
+    await tap(returned,"Send command");
+    const activeView = await copy.getByLabel("App view").filter({ hasText:"Eggs" }).elementHandle();
+    await context.setOffline(true);
+    await returned.evaluate(()=>{ testAccount.answer="not-held";testAccount.lateAnswer="revoked"; });
+    await context.setOffline(false);
+    await copy.getByText(/withdrawn. Opening is blocked/).waitFor();
+    assert.equal(await activeView.textContent(),"");
+    assert.equal(await copy.getByLabel("App command").count(),0);
+    assert.equal(await copy.getByRole("button",{ name:"Open offline" }).count(),0);
     assert.deepEqual(downloads,[boot.id,extra.id,extra.id,boot.id,extra.id,extra.id]);
     assert.deepEqual(errors,[]);
     t.diagnostic("Store pin and resume, Super offline open and command, exact bookmark, withdrawal, removal and scoped sets");

@@ -19,3 +19,11 @@ D1 or Turso, start a recurring backup, or delete the source.
    uses a distinct table. Cloudflare-owned and SQLite system objects are excluded.
    Verify the archive SHA-256 and restore to private scratch SQLite before any
    separately authorized retirement; never run the dump against the live queue.
+
+## Schedule registry
+
+`fleet-queue-backup-retired-d1.yml` is intentionally `workflow_dispatch`-only
+(non-scheduled). Active recurring Drive snapshots and freshness checks are
+tracked under `fleet-queue-backup-d1.yml` on Surface 4 — and the retired
+legacy laptop timers are recorded on Surface 2 — of
+[`doc/fleet-schedule-registry.md`](../../../doc/fleet-schedule-registry.md).

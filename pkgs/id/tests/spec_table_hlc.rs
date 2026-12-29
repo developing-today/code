@@ -32,7 +32,12 @@ use id_core::hlc::{Admitted, Drift, Held, Hlc, HlcClock, HlcError, Quarantine, a
 fn hlc_bytes_roundtrip_and_lexicographic_order() {
     let rows: &[(u64, u32, [u8; 12], &str)] = &[
         (0, 0, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "zero"),
-        (0, 1, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1], "logical 1 at ms 0"),
+        (
+            0,
+            1,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1],
+            "logical 1 at ms 0",
+        ),
         (1, 0, [0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0], "ms 1 logical 0"),
         (
             1,
@@ -52,18 +57,20 @@ fn hlc_bytes_roundtrip_and_lexicographic_order() {
             [0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0],
             "max physical logical 0",
         ),
-        (
-            u64::MAX,
-            u32::MAX,
-            [0xff; 12],
-            "max physical and logical",
-        ),
+        (u64::MAX, u32::MAX, [0xff; 12], "max physical and logical"),
     ];
 
     for (idx, &(physical_ms, logical, expected, note)) in rows.iter().enumerate() {
-        let ts = Hlc { physical_ms, logical };
+        let ts = Hlc {
+            physical_ms,
+            logical,
+        };
         assert_eq!(ts.to_bytes(), expected, "row {idx} ({note}) to_bytes");
-        assert_eq!(Hlc::from_bytes(expected), ts, "row {idx} ({note}) from_bytes");
+        assert_eq!(
+            Hlc::from_bytes(expected),
+            ts,
+            "row {idx} ({note}) from_bytes"
+        );
     }
 
     for pair in rows.windows(2) {
@@ -76,7 +83,10 @@ fn hlc_bytes_roundtrip_and_lexicographic_order() {
             logical: pair[1].1,
         };
         assert!(a < b, "expected {a:?} < {b:?}");
-        assert!(a.to_bytes() < b.to_bytes(), "expected bytes({a:?}) < bytes({b:?})");
+        assert!(
+            a.to_bytes() < b.to_bytes(),
+            "expected bytes({a:?}) < bytes({b:?})"
+        );
     }
 }
 
@@ -84,14 +94,35 @@ fn hlc_bytes_roundtrip_and_lexicographic_order() {
 fn hlc_clock_local_tick_table() {
     let mut clock = HlcClock::new(500);
     assert_eq!(clock.max_offset_ms(), 500);
-    assert_eq!(clock.last(), Hlc { physical_ms: 0, logical: 0 });
+    assert_eq!(
+        clock.last(),
+        Hlc {
+            physical_ms: 0,
+            logical: 0
+        }
+    );
 
     let rows: &[(u64, u64, u32, &str)] = &[
         (100, 100, 0, "wall clock advances past initial 0"),
         (100, 100, 1, "same millisecond bumps logical counter"),
-        (50, 100, 2, "backward wall clock preserves physical_ms and bumps logical"),
-        (100, 100, 3, "returning to last physical_ms still bumps logical"),
-        (250, 250, 0, "strictly greater wall clock resets logical to 0"),
+        (
+            50,
+            100,
+            2,
+            "backward wall clock preserves physical_ms and bumps logical",
+        ),
+        (
+            100,
+            100,
+            3,
+            "returning to last physical_ms still bumps logical",
+        ),
+        (
+            250,
+            250,
+            0,
+            "strictly greater wall clock resets logical to 0",
+        ),
     ];
 
     for &(now_ms, exp_ms, exp_logical, note) in rows {
@@ -139,7 +170,10 @@ fn hlc_clock_observe_and_drift_boundary_table() {
         max_offset_ms: 500,
     };
     assert_eq!(clock.check(past_bound, 1000), Err(expected_drift));
-    assert_eq!(clock.observe(past_bound, 1000), Err(HlcError::Drift(expected_drift)));
+    assert_eq!(
+        clock.observe(past_bound, 1000),
+        Err(HlcError::Drift(expected_drift))
+    );
     assert_eq!(
         clock.last(),
         Hlc {
@@ -234,7 +268,10 @@ fn hlc_quarantine_and_admit_release_order_table() {
             "dropped"
         )
     );
-    assert_eq!(quarantine.hold(third, "still-full"), Held::Full("still-full"));
+    assert_eq!(
+        quarantine.hold(third, "still-full"),
+        Held::Full("still-full")
+    );
 
     // At now_ms = 1300, only earlier (1800 - 1300 = 500 <= 500) releases; later stays held.
     let first_release = quarantine.release(&mut clock, 1300);

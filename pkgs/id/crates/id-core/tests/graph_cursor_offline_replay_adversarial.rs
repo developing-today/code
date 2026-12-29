@@ -38,7 +38,10 @@ fn format_v1_and_unknown_versions_are_refused_as_mismatch() {
     ]))
     .unwrap();
     let v1_cursor = Cursor::from_bytes(v1_bytes);
-    assert_eq!(v1_cursor.resume(frontier, query, 0), Err(CursorError::Mismatch));
+    assert_eq!(
+        v1_cursor.resume(frontier, query, 0),
+        Err(CursorError::Mismatch)
+    );
     assert_eq!(
         v1_cursor.resume_keyset(frontier, query, 0, scope),
         Err(CursorError::Mismatch)
@@ -54,7 +57,10 @@ fn format_v1_and_unknown_versions_are_refused_as_mismatch() {
     ]))
     .unwrap();
     let v4_cursor = Cursor::from_bytes(v4_bytes);
-    assert_eq!(v4_cursor.resume(frontier, query, 7), Err(CursorError::Mismatch));
+    assert_eq!(
+        v4_cursor.resume(frontier, query, 7),
+        Err(CursorError::Mismatch)
+    );
     assert_eq!(
         v4_cursor.resume_keyset(frontier, query, 7, scope),
         Err(CursorError::Mismatch)
@@ -103,7 +109,10 @@ fn keyset_cardinality_and_assertion_ref_width_bounds_are_enforced() {
 
     // Empty keyset is rejected.
     let empty_ks = Cursor::keyset(f, q, 1, s, &[]);
-    assert_eq!(empty_ks.resume_keyset(f, q, 1, s), Err(CursorError::Mismatch));
+    assert_eq!(
+        empty_ks.resume_keyset(f, q, 1, s),
+        Err(CursorError::Mismatch)
+    );
 
     // Exactly MAX_KEYSET_ENTRIES succeeds; MAX_KEYSET_ENTRIES + 1 is rejected.
     let max_refs: Vec<AssertionRef> = (0..MAX_KEYSET_ENTRIES)
@@ -115,7 +124,10 @@ fn keyset_cardinality_and_assertion_ref_width_bounds_are_enforced() {
     let mut over_refs = max_refs;
     over_refs.push(sample_ref(99));
     let over_ks = Cursor::keyset(f, q, 1, s, &over_refs);
-    assert_eq!(over_ks.resume_keyset(f, q, 1, s), Err(CursorError::Mismatch));
+    assert_eq!(
+        over_ks.resume_keyset(f, q, 1, s),
+        Err(CursorError::Mismatch)
+    );
 
     // Out-of-range u8 tag (256), out-of-range u32 index, or short graph/digest fail closed.
     let bad_entries = [

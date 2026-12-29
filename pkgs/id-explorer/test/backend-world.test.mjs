@@ -88,7 +88,7 @@ test("workerd: interruption charges the turn, preserves the checkpoint and permi
 });
 
 test("workerd: exact caller scopes, host placement, disclosure, compatible rollout and rollback", async t => {
-  const { install, turn, inspect, control, send } = await worlds(t, [
+  const { install, turn, inspect, control, send, call } = await worlds(t, [
     version(1, { effects: ["clock"] }), version(2), version(3, { codec: "other" }),
     version(8, { backend: "grove", artifact: tag(93) }),
   ]);
@@ -97,6 +97,13 @@ test("workerd: exact caller scopes, host placement, disclosure, compatible rollo
   assert.equal(await install(1, null, 0, { instance: "b1" }), "refused");
   await install();
   await install(1, null, 0, west);
+  const beforeReview = await inspect();
+  assert.deepEqual(await call("reviewJoin", [], 0, {}), {
+    backend: "garden", version: tag(1), effects: ["clock"], intervalMs: null,
+  });
+  for (const options of [{ deny: "join" }, { actor: player(1, 19) }, backendCaller()])
+    assert.equal(await call("reviewJoin", [], 0, options), "refused");
+  assert.deepEqual(await inspect(), beforeReview);
   assert.equal((await turn("join")).status, "disclose");
   assert.equal(await turn("join", { ack: tag(1) }, 0, { actor: player(1, 19) }), "refused");
   await turn("join", { ack: tag(1) });
@@ -111,6 +118,8 @@ test("workerd: exact caller scopes, host placement, disclosure, compatible rollo
   assert.equal(await install(3, 1), "refused");
   assert.equal(await install(2, 0), "refused");
   assert.equal((await install(2, 1)).generation, 2);
+  assert.deepEqual(await turn("join", { ack: tag(1) }), { status: "disclose", version: tag(2), effects: [] });
+  assert.equal((await inspect()).online, 0);
   assert.equal((await inspect()).checkpoint, checkpoint);
   assert.equal(await turn("call", request(1)), "refused");
   assert.equal((await install(1, 2)).generation, 3);

@@ -10,9 +10,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use id_caps::cap_agreement::{
-    InspectionError, SessionCapInspection, SessionCapabilityAgreement,
-};
+use id_caps::cap_agreement::{InspectionError, SessionCapInspection, SessionCapabilityAgreement};
 use id_caps::cap_expr::{
     CapExpr, CapOfferSet, CapRequirementsDoc, EvalContext, OptionalClause, ParamVal,
     evaluate_requirements,

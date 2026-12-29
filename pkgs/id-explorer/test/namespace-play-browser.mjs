@@ -184,13 +184,29 @@ test("private Chromium player confirms an altered play, replays exact held data 
 
   withdraw(a, "restore");
   state.rank = true;
-  state.records = state.records.slice(0, 1);
+  select(fixture.same);
+  await fixture.configure({ strategies: ["ranking-led"] });
+  await fresh.click();
+  await button("Use changed target").click();
+  await finish(2);
+  await status(/^Altered run saved/);
+  await fixture.configure({ strategies: ["ladder"] });
+  select();
+  state.rank = false;
+  await exact.click();
+  await status(/^Replayed exact/);
+  assert.ok((await page.locator("dl").innerText()).includes(a.target));
+  await score.click();
+  await status(/^Score ineligible/);
+  assert.deepEqual((await board.league()).rows.map(row => row.runId), [original]);
+
+  state.rank = true;
   await fresh.click();
   await dialog.waitFor();
   await page.evaluate(() => document.querySelector("#close").click());
   await page.locator("section").waitFor({ state: "detached" });
   await page.waitForFunction(() => !("reviewFixture" in window));
-  assert.deepEqual(counts(), [2, 2]);
+  assert.deepEqual(counts(), [3, 3]);
   assert.deepEqual(external, []);
   assert.deepEqual(failures, []);
 });

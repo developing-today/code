@@ -93,6 +93,7 @@ First asked 2026-10-07:
 - Tracking epic: developing-today/code#8805
 - Design artifact: Bitwarden project "developing today" items listed above;
   script `~/tools/bws-backup-secrets.sh`
+
 ## Schedule-registry cross-reference
 
 Recurring credential-freshness, secrets-reconciliation, and Cloudflare quota jobs that depend on these scoped tokens and Bitwarden Secrets Manager items are tracked in [doc/fleet-schedule-registry.md](../fleet-schedule-registry.md):

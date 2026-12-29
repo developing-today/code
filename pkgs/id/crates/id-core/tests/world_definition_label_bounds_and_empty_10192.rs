@@ -1,3 +1,15 @@
+//! Integration tests for `id_core::world_definition` label bounds and empty
+//! field rejection (`Refs #20792`, `Refs #20785`).
+//!
+//! ABI drift audit note: this suite exercises host-side world-definition
+//! signing and validation in `pkgs/id/crates/id-core/src/world_definition.rs`
+//! (`WorldDefinition`, `SignedWorldDefinition`, `WorldDefinitionError`). It
+//! runs strictly on the Rust host layer above the Wasm32 guest ABI defined in
+//! `pkgs/id/examples/roc-world/ABI.md`,
+//! `pkgs/id/examples/roc-world/platform.roc`, and
+//! `pkgs/id/crates/id-worlds/src/sandbox.rs`, with no guest FFI or Roc
+//! platform binding drift.
+
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use ed25519_dalek::SigningKey;

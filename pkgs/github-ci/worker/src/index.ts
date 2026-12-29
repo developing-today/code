@@ -627,7 +627,13 @@ export default {
             triggerSource: `webhook:${eventType}:rerequested`,
           });
           await finishDelivery("processed");
-          return json({ ok: true, repo: repoName, event: eventType, dispatched: result.dispatched, dispatch_id: result.dispatchId });
+          return json({
+            ok: true,
+            repo: repoName,
+            event: eventType,
+            dispatched: result.dispatched,
+            dispatch_id: result.dispatchId,
+          });
         }
         await finishDelivery("ignored");
         return json({ ok: true, skipped: "missing_head_sha", repo: repoName, event: eventType });

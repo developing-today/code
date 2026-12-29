@@ -14,7 +14,7 @@ if [ ! -f ../../../roc-web-wasm/targets/wasm32/host.wasm ]; then
   (cd ../../../roc-web-wasm && bash ./build-host.sh >/dev/null)
 fi
 
-"$ROC" build main.roc --target=wasm32 --wasm-memory=8454144 --output=notes-wall-web.wasm
+"$ROC" build --no-cache main.roc --target=wasm32 --wasm-memory=8454144 --output=notes-wall-web.wasm
 "$WASM_OPT" -Os --all-features notes-wall-web.wasm -o notes-wall-web.wasm.opt
 mv notes-wall-web.wasm.opt notes-wall-web.wasm
 "$WASM_TOOLS" strip notes-wall-web.wasm -o notes-wall-web.wasm.s

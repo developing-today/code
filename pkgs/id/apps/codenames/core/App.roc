@@ -786,7 +786,7 @@ restore = |raw| match RocJson.decode(raw) {
             base = if version == "CODENAMES1" {
                 { ..fresh, words: board_words(fresh.seed, 1), board_version: 1, origin_version: 1 }
             } else { fresh }
-            List.fold(json_array(obj, "history"), base, |m, item| update(m, 1, json_string(item)))
+            List.fold(RocJson.get_array_or(obj, "history", []), base, |m, item| update(m, 1, json_string(item)))
         }
     }
 }
@@ -940,8 +940,6 @@ json_string = |v| match RocJson.as_string(v) { Ok(s) => s Err(_) => "" }
 json_num : RocJson, Str -> U64
 json_num = |obj, key| match RocJson.get(obj, key) { Ok(v) => match RocJson.as_number(v) { Ok(s) => parse_num(s) Err(_) => 1 } Err(_) => 1 }
 
-json_array : RocJson, Str -> List(RocJson)
-json_array = |obj, key| match RocJson.get(obj, key) { Ok(v) => match RocJson.as_array(v) { Ok(xs) => xs Err(_) => [] } Err(_) => [] }
 
 # Oracle: the Codenames setup rules require 25 unique positions split 9/8/7/1.
 # Sweep seeds to exercise the deterministic shuffle invariant over many boards.

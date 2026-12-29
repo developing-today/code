@@ -194,6 +194,8 @@ try {
     for (const fact of [listing_id, quote_id, "Seller" + bob.id, "Buyer" + alice.id, "You pay6",
       "Currency" + unit, release.id, release.world, "/city/board", mode])
       assert.ok(text.includes(fact), fact);
+    if (item.order_id) for (const fact of ["Order" + item.order_id, "Fee2", "Seller gets4"])
+      assert.ok(text.includes(fact), fact);
     const button = dialog.getByRole("button", { name: "Approve purchase" });
     await button.evaluate(node => node.click());
     assert.ok(await dialog.isVisible());
@@ -230,6 +232,16 @@ try {
     assert.equal(await sender.evaluate(v => window.wallet(...v), [alice.id, swapped, receipt.context]), null);
   }
   assert.equal(orders.length, 2);
+  // The approved order includes its fee and net proceeds. A bare adapter
+  // acknowledgment cannot stand in for a verified ledger result.
+  Object.assign(item, { order_id: quote_id, fee: "2" });
+  host.marketplace.purchase = () => ({ order_id: quote_id });
+  const unpaid = buy("unpaid-order", "delegated");
+  await review("Delegated with confirmation", true);
+  assert.equal(await unpaid, "Currency request denied");
+  const reviewed = reviews.at(-1);
+  assert.ok(await verifies(alice.id, reviewed.proof, "intent", reviewed.intent));
+  assert.equal(reviewed.intent.ops[0].order_id, quote_id);
   assert.equal(ledger.account(alice.id).available, "8");
   console.log("PASS direct and hybrid purchase proposals, trusted payer tap, cancellation and changed quote");
   const abandoned = transfer("closed");

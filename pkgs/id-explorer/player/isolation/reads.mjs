@@ -27,7 +27,10 @@ export const workerPolicy = (admission, policy) => digest(new TextEncoder().enco
 ]))).slice(-64);
 
 export function workerReads({ graph, admission, budget, replay, spend, debit, refund, progress }) {
-  if (replay?.some(e => e.binding || e.scalar)) check(journalRef(replay) === graph.replayRef, "replay");
+  // A truncated journal can lose every bound entry. The host's pin
+  // still applies even if the supplied replay is empty or scalar-only.
+  if (replay && (graph.replayRef != null || replay.some(e => e.binding || e.scalar)))
+    check(journalRef(replay) === graph.replayRef, "replay");
   const { port } = graph;
   const handles = new Map();
   const policy = workerPolicy(admission, graph.policy);

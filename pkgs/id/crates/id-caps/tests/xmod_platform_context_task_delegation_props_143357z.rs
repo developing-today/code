@@ -17,9 +17,7 @@ use id_caps::platform_context::{
     check_library,
 };
 use id_caps::role_config::RoleRegistry;
-use id_caps::task_delegation::{
-    Assignee, DELEGATION_STATES, TaskDelegation, delegation_board,
-};
+use id_caps::task_delegation::{Assignee, DELEGATION_STATES, TaskDelegation, delegation_board};
 use id_caps::work_surfaces::{ItemDraft, SurfaceActor, WorkSurfaces};
 use proptest::prelude::*;
 

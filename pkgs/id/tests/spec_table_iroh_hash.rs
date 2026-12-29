@@ -27,11 +27,7 @@ fn iroh_hash_constants_and_valid_hex_table() {
         "not a hash: expected 64 hex or 52 base32 characters"
     );
 
-    let valid_hex = [
-        "0".repeat(64),
-        "f".repeat(64),
-        "0123456789abcdef".repeat(4),
-    ];
+    let valid_hex = ["0".repeat(64), "f".repeat(64), "0123456789abcdef".repeat(4)];
 
     for hex in &valid_hex {
         let hash = parse_hash(hex).expect("valid 64-char lowercase hex");

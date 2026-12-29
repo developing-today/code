@@ -25,11 +25,12 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/pyramid-sun/stdio/build.sh
 
 ## Host ABI & Platform Contracts
 
-This app targets the canonical Roc host ABI and capability contracts documented in [`roc-world/ABI.md`](../../examples/roc-world/ABI.md), [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md), and [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md):
+Audited line-by-line against [`app.toml`](app.toml), [`game/Game.roc`](game/Game.roc), and the living host specifications:
 
-- **World host (`program/main.roc`):** binds `Game.program` against `examples/roc-world/platform.roc`; `program/build.sh` delegates to `pkgs/id/scripts/build-midway.sh` to produce `program/pyramid-sun.wasm`.
-- **Web WASM adapter (`web/main.roc`):** binds `Game.program` against `examples/roc-web-wasm/platform.roc` (`route = "/pyramid-sun"`, `mode = "adapter"`); `web/build.sh` delegates to `pkgs/id/scripts/build-midway.sh` to produce `web/pyramid-sun-web.wasm`.
-- **Stdio host (`stdio/main.roc`):** wraps `Game.program` with `Inspect.stdio(Game.program)` via `packages/id-midway-kit/package.roc`; `stdio/build.sh` delegates to `pkgs/id/scripts/build-midway.sh` to produce `stdio/pyramid-sun-stdio`.
+- **Core entrypoint & wants:** [`game/Game.roc`](game/Game.roc) exports the 8-field `Game.program` record (lines 10–20: `init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore`) with `wants = |_m| "{}"` (line 460) per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), matching [`app.toml`](app.toml) (`purity = "pure"`, `permissions = []`).
+- **World host ([`program/main.roc`](program/main.roc)):** binds `Game.program` against [`roc-world/platform.roc`](../../examples/roc-world/platform.roc) ([`roc-world/ABI.md`](../../examples/roc-world/ABI.md)); `program/build.sh` delegates to [`build-midway.sh`](../../scripts/build-midway.sh) to produce `program/pyramid-sun.wasm`.
+- **Web WASM adapter ([`web/main.roc`](web/main.roc)):** binds `Game.program` against [`roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) ([`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md), `route = "/pyramid-sun"`, `mode = "adapter"`); `web/build.sh` delegates to [`build-midway.sh`](../../scripts/build-midway.sh) to produce `web/pyramid-sun-web.wasm`.
+- **Stdio host ([`stdio/main.roc`](stdio/main.roc)):** wraps `Game.program` with `Inspect.stdio(Game.program)` via [`id-midway-kit/package.roc`](../../packages/id-midway-kit/package.roc) against [`roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) ([`roc-stdio/README.md`](../../examples/roc-stdio/README.md), [`stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)); `stdio/build.sh` delegates to [`build-midway.sh`](../../scripts/build-midway.sh) to produce `stdio/pyramid-sun-stdio`.
 
 The view declares a state-aware `Buttons: [...]` row (for example
 `Buttons: [Left] [Right] [Pin] [Rotate] [Hint] [Reset]` at the start,

@@ -27,7 +27,7 @@ and newlines in display titles with spaces. An event can be up to 4096 bytes.
 | `home` or `g`, `end` or `G`  | Jump to the first or last visible listing.              |
 | `launch`                     | Request the selected listing on this event.             |
 
-Read `snapshot()` for the selected ID or an empty string when no rows exist.
+Read `records().selected` for the selected ID or an empty string when no rows exist.
 Restoring the ID before replaying the catalog reselects it when it arrives.
 Read `records().launch` once after a launch event. The next event clears it.
 Hosts must resolve the ID against their current authorized catalog and check
@@ -36,7 +36,7 @@ process permissions. Standalone stdio prints the request for a host to handle.
 
 ### Workspace commands and host outputs
 
-Alongside catalog navigation, `core/App.roc` (36 inline `expect` tests) supports `help`, `catalog` / `back` (return to the catalog view), and the shared `Workspace` commands:
+Alongside catalog navigation, `core/App.roc` (39 inline `expect` tests) supports `help`, `catalog` / `back` (return to the catalog view), and the shared `Workspace` commands:
 
 | Command                                                         | Effect                                                                                                                                                   |
 | --------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -46,7 +46,7 @@ Alongside catalog navigation, `core/App.roc` (36 inline `expect` tests) supports
 | `undo` / `redo`                                                 | Step backward or forward through workspace state                                                                                                         |
 | `export csv\|md\|json\|graph`                                   | Export workspace history in CSV, Markdown, JSON, or graph format                                                                                         |
 
-`wants` (`core/App.roc:128`, `wants = |_m| "{}"`) returns `"{}"`, and `records()` emits JSON `{ "app_id", "selected", "launch" }`.
+`wants` (`core/App.roc:171-172`, `wants = |_m| "{}"`) returns `"{}"`, and `records()` emits JSON `{ "app_id", "selected", "launch" }`.
 
 ### Challenge: Launch Sequence
 
@@ -84,9 +84,16 @@ refuse with a `NOTICE:` until you `quit` (the host `add` catalog feed still
 lands, unseen, so a catalog arriving mid-game is not lost). `help` shows
 the challenge commands without leaving the round.
 
-Challenge state is excluded from `snapshot()`/`restore()`: a snapshot is
-still just the selected catalog key, legacy snapshots restore exactly as
-before, and a restored app starts with no challenge running.
+When a challenge runs without a catalog, `snapshot()` saves a short `LP1`
+move history. `restore()` replays the accepted moves to recover the round,
+score, hints, lives and replay penalty. Wrong guesses are recorded as misses
+without their text. Transient notices such as help are discarded. A malformed
+save returns to the empty launcher and cannot request a launch.
+
+With a populated catalog, the Store still receives the bare selected ID, even
+during a challenge. Restoring a bare ID starts idle and waits for the host to
+supply its current authorized rows. An idle, empty catalog still saves as an
+empty string.
 
 ## Verification
 
@@ -144,7 +151,7 @@ JS
 
 - **World (`program/main.roc`)**: binds
   [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
-  (`App.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  (`App.program`, `core/App.roc:9-19`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
   specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
 - **Web (`web/main.roc`)**: binds
   [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
@@ -152,8 +159,11 @@ JS
   [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
 - **Stdio (`stdio/main.roc`)**: binds
   [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
-  (`App.stdio_program`) targeting the native `x64musl` 3-callback stdio platform
+  (`App.stdio_program`, `core/App.roc:21-30`) targeting the native `x64musl` 3-callback stdio platform
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
-- **Capabilities (`wants`)**: `core/App.roc:127-128` unconditionally returns `wants = |_m| "{}"` (zero host subscriptions or outbound requests under [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)), matching `purity = "pure"` and `permissions = []` in `app.toml` (36 inline `expect` checks).
+- **HTML (`html/main.roc`)**: binds
+  [`../../examples/roc-html/platform.roc`](../../examples/roc-html/platform.roc)
+  (`App.program`, `core/App.roc:9-19`) for the `roc-html` semantic document adapter.
+- **Capabilities (`wants`)**: `core/App.roc:171-172` unconditionally returns `wants = |_m| "{}"` (zero host subscriptions or outbound requests under [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol), and [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md)), matching `purity = "pure"` and `permissions = []` in `app.toml:22-23` (39 inline `expect` checks).

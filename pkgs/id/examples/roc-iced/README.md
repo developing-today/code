@@ -7,8 +7,11 @@ exports from [roc-web-wasm ABI v1](../roc-web-wasm/ABI.md) (`memory`,
 `web_abi_version`, `web_init`, `web_alloc`, `web_free`, `web_update`,
 `web_records`, `web_view`, and `web_out_len`) with 64 MiB memory, 500 million
 fuel per call group, 256 KiB input, and 1 MiB output caps (leaving
-`web_layout`, `web_wants`, `web_snapshot`, `web_restore`, `web_error_ptr`,
-and `web_error_len` unused). The Iced build selects Tiny Skia, leaving the
+`web_layout`, `web_wants` (governed by
+[`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and
+[`ABI.md#capability-protocol`](../roc-world/ABI.md#capability-protocol)),
+`web_snapshot`, `web_restore`, `web_error_ptr`, and `web_error_len`
+unused). The Iced build selects Tiny Skia, leaving the
 egui, eframe and wgpu renderers disabled.
 No browser, server or terminal process is used by the window.
 

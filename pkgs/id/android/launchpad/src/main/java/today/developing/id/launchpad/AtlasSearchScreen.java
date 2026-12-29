@@ -18,6 +18,7 @@ final class AtlasSearchScreen {
         NOT_CONFIGURED,
         CHECKING,
         SIGNED_OUT,
+        UNVERIFIED,
         READY,
         SEARCHING,
         RESULTS,
@@ -35,12 +36,22 @@ final class AtlasSearchScreen {
     static State initial(boolean configured, AppSession session) {
         if (!configured) return State.NOT_CONFIGURED;
         if (session == null || !session.isSettled()) return State.CHECKING;
+        if (session.isUnverified()) return State.UNVERIFIED;
         return session.signedIn ? State.READY : State.SIGNED_OUT;
+    }
+
+    /** A result can outlive its session while waiting on the main thread. */
+    static AtlasSearch.Outcome forDisplay(AtlasSearch.Outcome answer, String submitted, String current) {
+        return AppSession.isValidSessionToken(submitted) && submitted.equals(current)
+                ? answer : AtlasSearch.Outcome.signedOut();
     }
 
     /** The state after a search outcome lands. */
     static State afterSearch(AtlasSearch.Outcome outcome) {
-        if (outcome == null || !outcome.isOk()) return State.FAILED;
+        if (outcome == null) return State.FAILED;
+        if (outcome.failure == AtlasSearch.Outcome.Failure.SIGNED_OUT) return State.SIGNED_OUT;
+        if (outcome.failure == AtlasSearch.Outcome.Failure.UNVERIFIED) return State.UNVERIFIED;
+        if (!outcome.isOk()) return State.FAILED;
         return outcome.results.isEmpty() ? State.EMPTY : State.RESULTS;
     }
 
@@ -62,6 +73,8 @@ final class AtlasSearchScreen {
                 return "Checking your sign-in…";
             case SIGNED_OUT:
                 return "Sign in to search Atlas.";
+            case UNVERIFIED:
+                return "Couldn’t verify your sign-in. Tap Search Atlas to retry.";
             case READY:
                 return "Search Atlas across the graph.";
             case SEARCHING:

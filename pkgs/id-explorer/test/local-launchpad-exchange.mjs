@@ -12,7 +12,8 @@ import { publishPack, loadPack } from "../graph/remote.mjs";
 import { verifyPrimaryClaim } from "../src/namespace-registry.mjs";
 import { signIn, ok } from "./launchpad-fixture.mjs";
 
-import { replicaReceipts, replicaReceiptService, receiptPath } from "../src/replica-receipts.mjs";
+import { replicaSender, replicaPackPath, replicaPackReader } from "../src/replica-sender.mjs";
+import { replicaReceipts, receiptPath } from "../src/replica-receipts.mjs";
 import { copyPublicFile } from "../src/public-replica.mjs";
 import { observationStore, observeGraphFile, reviewObservations } from "../src/graph-provenance.mjs";
 
@@ -26,10 +27,11 @@ const file = { kind: "file", label: mode ? "Reversi" : "Bricks", format: "bytes"
 const target = descriptor(file);
 const pack = { objects: new Map([[target, file]]), blobs: new Map([[file.hash, binary]]) };
 // Ephemeral private channel for this pair of local test instances only.
-let receive;
+let receive, serve;
 const channel = crypto.randomUUID();
 async function peer(id) {
   const { runtime, origin } = await launchLocal({
+    servePack: id === 1 ? request => serve(request) : undefined,
     receipts: id === 1 ? request => receive(request) : undefined, state: join(dir, String(id)), port: 18970 + id });
   const endpoint = origin + "/try/graph/api";
   const { cookie, actor } = await signIn(runtime, keys, origin);
@@ -51,8 +53,8 @@ async function peer(id) {
     });
   }
   return {
-    async receipts(req, authenticated = true) {
-      assert.equal(req.url, origin + receiptPath);
+    async privatePost(req, authenticated = true) {
+      assert.ok([origin + receiptPath, origin + replicaPackPath].includes(req.url));
       const reply = await client.post(req.url, { data: await req.text(), maxRedirects: 0, timeout: 4000,
         headers: { "content-type": "application/json", ...(authenticated && { "x-test-channel": channel }) } });
       return new Response(await reply.body(), { status: reply.status(), headers: reply.headers() });
@@ -125,26 +127,25 @@ try {
   const right = observationStore(b.bucket, scope);
   const upload = await observeGraphFile(item, "upload", [], owner, policy);
   await left.retain(upload, subject, policy);
-  let servedId, writes = 0, allowed = true, delivered = 0;
+  let writes = 0, allowed = true, delivered = 0;
   const reader = { current: () => allowed };
-  receive = replicaReceiptService({ store: left, policy, actor: sender.actor,
+  ({ receipts: receive, serve } = replicaSender({ store: left, policy, signer: sender, read: a.get,
+    select: (who, selected) => who === reader && selected === root && { ...subject, previous: [upload.id] },
+    permit: (who, pick) => who === reader && pick.object === target && visible,
     session: request => request.headers.get("x-test-channel") === channel ? reader : null,
     allow: (who, pick) => who === reader && pick.scope === scope && pick.object === target && pick.hash === file.hash,
-    tip: () => servedId });
+  }));
   const getTrail = (peer, authenticated = true) => replicaReceipts({ origin: peer.origin, actor: sender.actor,
-    policy, current: () => visible, dispatch: request => peer.receipts(request, authenticated) });
+    policy, current: () => visible, dispatch: request => peer.privatePost(request, authenticated) });
   await assert.rejects(getTrail(a)(subject), /replica-receipts-unavailable/);
   await assert.rejects(getTrail(b)(subject), /replica-receipts-unavailable/);
+  for (const [peer, authenticated] of [[a, false], [b, true]]) {
+    const read = replicaPackReader({ origin: peer.origin, dispatch: req => peer.privatePost(req, authenticated) });
+    await assert.rejects(loadPack(root, true, read), /replica-pack-unavailable/);
+  }
   const source = {
     actor: sender.actor,
-    async read(path) {
-      const reply = await a.get(path);
-      if (reply.ok) {
-        const served = await observeGraphFile(item, "serve", [upload.id], sender, policy);
-        servedId = await left.retain(served, subject, policy);
-      }
-      return reply;
-    },
+    read: replicaPackReader({ origin: a.origin, dispatch: request => a.privatePost(request) }),
     async receipts(pick) {
       const trail = await getTrail(a)(pick);
       delivered++;
@@ -165,7 +166,8 @@ try {
   assert.equal(delivered, 1);
   await assert.rejects(getTrail(a, false)(subject), /replica-receipts-unavailable/);
   allowed = false;
-  await assert.rejects(copyPublicFile(selection, host), /replica-receipts-unavailable/);
+  await assert.rejects(copyPublicFile(selection, host), /replica-pack-unavailable/);
+  await assert.rejects(getTrail(a)(subject), /replica-receipts-unavailable/);
   allowed = true;
   writable = true;
   await assert.rejects(copyPublicFile(selection, { ...host, source: { ...source, actor: "other" } }),

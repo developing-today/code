@@ -180,6 +180,57 @@ test("Actions grants: deploy workflows read their granted names, nothing else", 
   );
   assert.equal(mixed.status, 403);
   assert.equal(((await mixed.json()) as { error: string }).error, "secret_name_denied");
+
+  // The id-nav release workflow (#34996) reads the id-nav service
+  // token, on push and workflow_dispatch — the same name the mcpx
+  // grant above hands to the mcpx release, for its own caller.
+  await store.put("mcpx.id-nav-service-token", "nav-value");
+  const navDeploy = await asWorkflow("id-nav-auto-release.yml", "push");
+  const navRead = await lookup(navDeploy, "name=mcpx.id-nav-service-token");
+  assert.equal(navRead.status, 200);
+  assert.equal(((await navRead.json()) as { value: string }).value, "nav-value");
+  const navDispatch = await asWorkflow("id-nav-auto-release.yml", "workflow_dispatch");
+  assert.equal((await lookup(navDispatch, "name=mcpx.id-nav-service-token")).status, 200);
+  const navWrongEvent = await lookup(
+    await asWorkflow("id-nav-auto-release.yml", "schedule"),
+    "name=mcpx.id-nav-service-token",
+  );
+  assert.equal(navWrongEvent.status, 403);
+  const navWrongName = await lookup(navDeploy, "name=fleet.hosted-mcp-service-token");
+  assert.equal(navWrongName.status, 403);
+  assert.equal(((await navWrongName.json()) as { error: string }).error, "secret_name_denied");
+
+  // The same grant also hands the workflow the Cloudflare deploy
+  // token, which its release uses only for the R2 bucket-ensure step
+  // (the GitHub-staged token is Workers-scoped and cannot see R2,
+  // #34996) — same events; the schedule event is denied for it too.
+  const navCf = await lookup(navDeploy, "name=cloudflare.api-token-account-wide");
+  assert.equal(navCf.status, 200);
+  assert.equal(((await navCf.json()) as { value: string }).value, "cf-value");
+  assert.equal((await lookup(navDispatch, "name=cloudflare.api-token-account-wide")).status, 200);
+  const navCfWrongEvent = await lookup(
+    await asWorkflow("id-nav-auto-release.yml", "schedule"),
+    "name=cloudflare.api-token-account-wide",
+  );
+  assert.equal(navCfWrongEvent.status, 403);
+
+  // mcpx-auto-release.yml (#35123) reads fleet.hosted-secrets-token so
+  // POST /admin/enroll can deliver enrolled credentials via POST /v1/secrets/sync.
+  await store.put("fleet.hosted-secrets-token", "secrets-door-value");
+  const mcpxDeploy = await asWorkflow("mcpx-auto-release.yml", "push");
+  const mcpxRead = await lookup(mcpxDeploy, "name=fleet.hosted-secrets-token");
+  assert.equal(mcpxRead.status, 200);
+  assert.equal(((await mcpxRead.json()) as { value: string }).value, "secrets-door-value");
+  const mcpxDispatch = await asWorkflow("mcpx-auto-release.yml", "workflow_dispatch");
+  assert.equal((await lookup(mcpxDispatch, "name=fleet.hosted-secrets-token")).status, 200);
+  const mcpxWrongEvent = await lookup(
+    await asWorkflow("mcpx-auto-release.yml", "schedule"),
+    "name=fleet.hosted-secrets-token",
+  );
+  assert.equal(mcpxWrongEvent.status, 403);
+  const mcpxWrongName = await lookup(mcpxDeploy, "name=cloudflare.api-token-account-wide");
+  assert.equal(mcpxWrongName.status, 403);
+  assert.equal(((await mcpxWrongName.json()) as { error: string }).error, "secret_name_denied");
 });
 
 test("Actions grants: vendor-sync.yml reads github-cli.hosts-yml on workflow_dispatch and schedule only", async () => {

@@ -2,7 +2,7 @@
 
 **Epic**: [#32234](https://github.com/developing-today/code/issues/32234) (near-real-time branch & PR replication onto `git.security.cab`)
 **Cross-epic consumer**: [#32235](https://github.com/developing-today/code/issues/32235) (`fleet-hosted` read-only mirror fallback & `fleet.enrollment.status` freshness)
-**Companion docs**: [`CLOUDFLARE-REHOST-EVALUATION.md`](./CLOUDFLARE-REHOST-EVALUATION.md) (Workers vs `@cloudflare/containers` evaluation addendum), [`RUNBOOK.md`](./RUNBOOK.md)
+**Companion docs**: [`CLOUDFLARE-REHOST-EVALUATION.md`](./CLOUDFLARE-REHOST-EVALUATION.md) (Workers vs `@cloudflare/containers` evaluation addendum), [`PR-METADATA-API.md`](./PR-METADATA-API.md) (PR detail, comments, reviews, and checks API), [`RUNBOOK.md`](./RUNBOOK.md)
 **Last updated**: 2026-12-26
 
 ---
@@ -29,7 +29,7 @@ github-ci [pkgs/github-ci/worker/]
         ▼ (R2 bucket: fleet-git-rehost)
 git.security.cab [infra/github-backup/rehost/worker/]
   ├── Read-only smart-HTTP v0 (heads, tags, eligible PR heads, base/delta pack select)
-  └── Freshness-tagged JSON API: /api/v1/repos, /status, /refs, /pulls, /pulls/<N>
+  └── Freshness-tagged JSON API: /api/v1/repos, /status, /refs, /pulls, /pulls/<N>, /pulls/<N>/{comments,reviews,checks}
         │
         ▼
 Consumers: fleet::rehost_census (Rust CLI) & fleet-hosted HttpRehostClient (MCP read fallback)
@@ -118,7 +118,7 @@ Future timestamps clamp `age_seconds` to `0` and remain fresh.
 
 ### 4.3 R2 Retention Budget Cap
 
-- `rehost_publish.py` uploads new packs **first** with SHA-256 read-back, then writes the immutable `generations/<gen_id>/manifest.json`, optional `pulls.json`, and finally the `refs.json` commit point.
+- `rehost_publish.py` uploads new packs **first** with SHA-256 read-back, then writes the immutable `generations/<gen_id>/manifest.json`, optional `pulls.json`, and finally the `refs.json` commit point (per-PR `pulls-meta/<number>.json` shards are exported separately by `export_pr_metadata.py` for `/pulls/<N>/{comments,reviews,checks}`; see [`PR-METADATA-API.md`](./PR-METADATA-API.md)).
 - Only packs referenced by the **current** or **previous** generation are retained; older packs are pruned after `refs.json` read-back succeeds. This guarantees no active delta pack ever loses its base pack while capping active pack storage at **≤ 2×** the repo's pack footprint.
 - Generation manifests are capped at `DEFAULT_MAX_RETAINED_GENERATIONS = 20` (pruned oldest-first by `(seq, timestamp, name)`), and tombstones are capped at `DEFAULT_MAX_TOMBSTONES = 500`.
 

@@ -42,6 +42,7 @@ DbRow : {
 }
 
 Model : {
+    local_only : Bool,
     pages : List(Page),
     active_page : Str,
     rows : List(DbRow),
@@ -97,7 +98,8 @@ App := {}.{
 }
 
 init : U64 -> Model
-init = |_seed| {
+init = |seed| {
+    local_only: seed == 18446744073709551615,
     pages: [],
     active_page: "",
     rows: [],
@@ -127,7 +129,12 @@ stdio_init = |seed| init(seed)
 # --- WASM / World update ---------------------------------------------------
 
 update : Model, U64, Str -> Model
-update = |model, pid, ev| Commands.route_event(model, pid, ev, { json: apply_json_cmd, line: apply_line_cmd })
+update = |model, pid, ev|
+    if model.local_only and pid == 0 {
+        model
+    } else {
+        Commands.route_event(model, pid, ev, { json: apply_json_cmd, line: apply_line_cmd })
+    }
 
 apply_json_cmd : Model, RocJson -> Model
 apply_json_cmd = |model, doc| {
@@ -799,7 +806,12 @@ layout = |model, width, _height| {
 # --- Records, Wants, Snapshot / Restore ------------------------------------
 
 wants : Model -> Str
-wants = |_model| "{\"v\":1,\"subscribe\":[\"notes\"],\"requests\":[]}"
+wants = |model|
+    if model.local_only {
+        "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+    } else {
+        "{\"v\":1,\"subscribe\":[\"notes\"],\"requests\":[]}"
+    }
 
 records : Model -> Str
 records = |model| {
@@ -827,10 +839,11 @@ encode_row = |r| {
 
 snapshot : Model -> Str
 snapshot = |model| {
+    mode_field = if model.local_only { ",\"local_only\":true" } else { "" }
     pages_j = Str.join_with(List.map(model.pages, encode_page), ",")
     rows_j = Str.join_with(List.map(model.rows, encode_row), ",")
     suffix = chal_suffix(model)
-    "{\"v\":\"NOT1\",\"events\":${U64.to_str(model.events)},\"lp\":${U64.to_str(model.last_participant)},\"pl\":${Line.json_quote(model.last_payload)},\"active\":${Line.json_quote(model.active_page)},\"filter\":${Line.json_quote(model.filter_status)},\"outcome\":${Line.json_quote(model.outcome)},\"pages\":[${pages_j}],\"rows\":[${rows_j}]${suffix}}"
+    "{\"v\":\"NOT1\"${mode_field},\"events\":${U64.to_str(model.events)},\"lp\":${U64.to_str(model.last_participant)},\"pl\":${Line.json_quote(model.last_payload)},\"active\":${Line.json_quote(model.active_page)},\"filter\":${Line.json_quote(model.filter_status)},\"outcome\":${Line.json_quote(model.outcome)},\"pages\":[${pages_j}],\"rows\":[${rows_j}]${suffix}}"
 }
 
 restore : Str -> Model
@@ -861,6 +874,7 @@ restore = |text| match RocJson.decode(text) {
                 active_page: RocJson.get_string_or(doc, "active", ""),
                 rows: rows,
                 filter_status: RocJson.get_string_or(doc, "filter", ""),
+                local_only: RocJson.get_bool_or(doc, "local_only", Bool.False),
                 events: RocJson.get_number_u64_or(doc, "events", 0),
                 last_participant: RocJson.get_number_u64_or(doc, "lp", 0),
                 last_payload: RocJson.get_string_or(doc, "pl", ""),
@@ -1054,4 +1068,25 @@ expect {
     started = update(init(1), 1, "challenge")
     answered = update(started, 1, "2")
     answered.ch_correct == 1
+}
+
+# The reserved launch uses the normal seed-zero rules without live inputs.
+expect {
+    live_start = init(0)
+    local_start = init(18446744073709551615)
+    join_event = "{\"cap\":\"players\",\"event\":\"joined\",\"participant\":{\"id\":7,\"name\":\"Ann\"}}"
+    played = update(local_start, 1, "page Spec")
+    saved = snapshot(played)
+    loaded = restore(saved)
+    local_start == { ..live_start, local_only: Bool.True }
+    and wants(live_start) == "{\"v\":1,\"subscribe\":[\"notes\"],\"requests\":[]}"
+    and wants(restore(snapshot(live_start))) == wants(live_start)
+    and !(Str.contains(snapshot(live_start), "local_only"))
+    and wants(local_start) == "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+    and update(local_start, 0, join_event) == local_start
+    and wants(played) == wants(local_start)
+    and wants(loaded) == wants(local_start)
+    and snapshot(loaded) == saved
+    and records(loaded) == records(played)
+    and List.len(loaded.pages) == 1
 }

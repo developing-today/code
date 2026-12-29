@@ -16,15 +16,26 @@ fn arb_space_pad() -> impl Strategy<Value = String> {
 }
 
 fn arb_hex_pairs() -> impl Strategy<Value = String> {
-    prop::collection::vec(prop_oneof![Just('0'), Just('1'), Just('9'), Just('a'), Just('f'), Just('A'), Just('F')], 1..32)
-        .prop_map(|chars| {
-            let mut out = String::with_capacity(chars.len() * 2);
-            for ch in chars {
-                out.push(ch);
-                out.push(ch);
-            }
-            out
-        })
+    prop::collection::vec(
+        prop_oneof![
+            Just('0'),
+            Just('1'),
+            Just('9'),
+            Just('a'),
+            Just('f'),
+            Just('A'),
+            Just('F')
+        ],
+        1..32,
+    )
+    .prop_map(|chars| {
+        let mut out = String::with_capacity(chars.len() * 2);
+        for ch in chars {
+            out.push(ch);
+            out.push(ch);
+        }
+        out
+    })
 }
 
 proptest! {

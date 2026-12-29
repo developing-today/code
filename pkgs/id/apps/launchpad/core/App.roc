@@ -34,10 +34,11 @@ App := {}.{
 Entry : { key : Str, name : Str, slot : U64 }
 ViewMode : [Catalog, Lines(List(Str))]
 
-## Arcade challenge state. Excluded from snapshot/restore: a snapshot is
-## still just the selected catalog key, and restore starts idle.
+## Keep only accepted moves, never guess text. The six rounds, six hints
+## and three lives bound the trail. Restart replaces it.
 Challenge : {
     active : Bool,
+    moves : Str,
     seed : U64,
     round : U64,
     score : U64,
@@ -80,12 +81,12 @@ ws_help = "Workspace: catalog, preset save|load|del <name>, preset defaults, pre
 init : U64 -> Model
 init = |_seed| restore("")
 
-## Remember a preference only. The host must repopulate the catalog before
-## the restored selection can be launched. Malformed keys fall back to init.
+## A space cannot occur in a legacy catalog preference. A challenge save
+## never supplies catalog rows, a launch intent or an authoritative score.
 restore : Str -> Model
 restore = |key| {
     safe_pending = if is_valid_restore_key(key) { key } else { "" }
-    {
+    base = {
         rows: [],
         cursor: 0,
         pending: safe_pending,
@@ -95,6 +96,39 @@ restore = |key| {
         message: "",
         ok: Bool.True,
         challenge: challenge_idle,
+    }
+    if Str.count_utf8_bytes(key) <= 256 and Str.starts_with(key, "LP1 ") {
+        restore_challenge(base, key)
+    } else {
+        base
+    }
+}
+
+restore_challenge : Model, Str -> Model
+restore_challenge = |base, text| {
+    fields = Str.split_on(text, " ")
+    match (U64.from_str(arg(fields, 1)), U64.from_str(arg(fields, 2))) {
+        (Ok(seed), Ok(restarts)) if List.len(fields) <= 24 => {
+            prior = if restarts == 0 {
+                base
+            } else {
+                { ..base, challenge: { ..challenge_idle, round: 1, seed, restarts: restarts - 1 } }
+            }
+            first = if arg(fields, 3) == "restart" {
+                restart_challenge(prior)
+            } else {
+                start_challenge(prior, ["challenge", seed.to_str()])
+            }
+            restored = List.fold(List.drop_first(fields, 4), first, |m, move| match move {
+                "hint" => hint_challenge(m)
+                "miss" => answer_challenge(m, "-")
+                "next" => next_challenge(m)
+                _ => answer_challenge(m, move)
+            })
+            ## Reject unknown or illegal moves and non-canonical fields.
+            if snapshot(restored) == text { restored } else { base }
+        }
+        _ => base
     }
 }
 
@@ -113,7 +147,17 @@ is_valid_restore_key = |key| {
 }
 
 snapshot : Model -> Str
-snapshot = |m| match List.get(m.rows, m.cursor) {
+snapshot = |m| {
+    c = m.challenge
+    if c.active and List.is_empty(m.rows) {
+        "LP1 ${c.seed.to_str()} ${c.restarts.to_str()} ${c.moves}"
+    } else {
+        selected_key(m)
+    }
+}
+
+selected_key : Model -> Str
+selected_key = |m| match List.get(m.rows, m.cursor) {
     Ok(row) => row.key
     Err(_) => ""
 }
@@ -130,8 +174,8 @@ wants = |_m| "{}"
 records : Model -> Str
 records = |m| match RocJson.encode(RocJson.Object([
     { key: "app_id", value: RocJson.String(app_id) },
-    { key: "selected", value: RocJson.String(snapshot(m)) },
-    { key: "launch", value: RocJson.String(if m.launching { snapshot(m) } else { "" }) },
+    { key: "selected", value: RocJson.String(selected_key(m)) },
+    { key: "launch", value: RocJson.String(if m.launching { selected_key(m) } else { "" }) },
 ])) {
     Ok(text) => text
     Err(_) => "{}"
@@ -549,6 +593,7 @@ export_workspace = |model, format| match format {
 challenge_idle : Challenge
 challenge_idle = {
     active: Bool.False,
+    moves: "",
     seed: 0,
     round: 0,
     score: 0,
@@ -594,8 +639,8 @@ challenge_target = |c| {
 challenge_error : Model, Str -> Model
 challenge_error = |m, msg| { ..m, ok: Bool.False, message: msg }
 
-begin_challenge : Model, U64, Str -> Model
-begin_challenge = |m, seed, msg| {
+begin_challenge : Model, U64, Str, Str -> Model
+begin_challenge = |m, seed, moves, msg| {
     c = m.challenge
     replay = c.seed == seed and c.round > 0
     debt = if replay { 150 } else { 0 }
@@ -604,6 +649,7 @@ begin_challenge = |m, seed, msg| {
         ..m,
         challenge: {
             active: Bool.True,
+            moves,
             seed,
             round: 1,
             score: 0,
@@ -613,7 +659,7 @@ begin_challenge = |m, seed, msg| {
             hints_total: 0,
             debt,
             wrong: 0,
-            restarts: if replay { c.restarts + 1 } else { 0 },
+            restarts: if !replay { 0 } else if c.restarts == 18446744073709551615 { c.restarts } else { c.restarts + 1 },
             solved: Bool.False,
             won: Bool.False,
             over: Bool.False,
@@ -650,10 +696,10 @@ start_challenge = |m, words| {
     if c.active and !c.won and !c.over {
         challenge_error(m, "Challenge already running. Use restart to reset or quit to leave.")
     } else if List.len(words) == 1 {
-        begin_challenge(m, challenge_default_seed, "Challenge started (seed ${challenge_default_seed.to_str()}). Identify each listing; clear ${challenge_total_rounds.to_str()} rounds to WIN.")
+        begin_challenge(m, challenge_default_seed, "start", "Challenge started (seed ${challenge_default_seed.to_str()}). Identify each listing; clear ${challenge_total_rounds.to_str()} rounds to WIN.")
     } else if List.len(words) == 2 {
         match U64.from_str(arg(words, 1)) {
-            Ok(seed) => begin_challenge(m, seed, "Challenge started (seed ${seed.to_str()}). Identify each listing; clear ${challenge_total_rounds.to_str()} rounds to WIN.")
+            Ok(seed) => begin_challenge(m, seed, "start", "Challenge started (seed ${seed.to_str()}). Identify each listing; clear ${challenge_total_rounds.to_str()} rounds to WIN.")
             Err(_) => challenge_error(m, "Use: challenge [seed] with a numeric seed, like challenge 42.")
         }
     } else {
@@ -665,7 +711,7 @@ restart_challenge : Model -> Model
 restart_challenge = |m| {
     ## Setup-preserving: same seed as the current/last challenge.
     seed = if m.challenge.round > 0 { m.challenge.seed } else { challenge_default_seed }
-    begin_challenge(m, seed, "Challenge restarted (seed ${seed.to_str()}). Round 1 of ${challenge_total_rounds.to_str()}.")
+    begin_challenge(m, seed, "restart", "Challenge restarted (seed ${seed.to_str()}). Round 1 of ${challenge_total_rounds.to_str()}.")
 }
 
 quit_challenge : Model -> Model
@@ -690,7 +736,7 @@ next_challenge = |m| {
         next_round = c.round + 1
         {
             ..m,
-            challenge: { ..c, round: next_round, solved: Bool.False, hints: 0 },
+            challenge: { ..c, moves: "${c.moves} next", round: next_round, solved: Bool.False, hints: 0 },
             workspace_view: Catalog,
             ok: Bool.True,
             message: "Round ${next_round.to_str()} of ${challenge_total_rounds.to_str()}. Identify the listing.",
@@ -727,7 +773,7 @@ hint_challenge = |m| {
         debt_note = if debt > c.debt { " Debt: ${debt.to_str()} pts." } else { "" }
         {
             ..m,
-            challenge: { ..c, hints: level, hints_total: c.hints_total + 1, score: score, debt: debt },
+            challenge: { ..c, moves: "${c.moves} hint", hints: level, hints_total: c.hints_total + 1, score: score, debt: debt },
             ok: Bool.True,
             message: "Hint ${level.to_str()} (-${cost.to_str()} pts): ${text}.${debt_note}",
         }
@@ -763,6 +809,7 @@ answer_challenge = |m, guess| {
             need = if c.round == 2 { "its title (the ID was the clue)" } else { "the exact ID (id/...)" }
             challenge_error(m, "Right listing, wrong form: round ${c.round.to_str()} needs ${need}. No life lost.")
         } else if form_ok {
+            accepted = if c.round == 2 { target.slug } else { target.key }
             gross = 100 * c.round + 25 * c.streak
             paid = if c.debt >= gross { gross } else { c.debt }
             points = gross - paid
@@ -776,7 +823,7 @@ answer_challenge = |m, guess| {
             }
             {
                 ..m,
-                challenge: { ..c, score: new_score, debt: c.debt - paid, streak: c.streak + 1, solved: Bool.True, won: finished },
+                challenge: { ..c, moves: "${c.moves} ${accepted}", score: new_score, debt: c.debt - paid, streak: c.streak + 1, solved: Bool.True, won: finished },
                 ok: Bool.True,
                 message: msg,
             }
@@ -791,7 +838,7 @@ answer_challenge = |m, guess| {
             }
             {
                 ..m,
-                challenge: { ..c, lives: lives_left, streak: 0, wrong: c.wrong + 1, over: lives_left == 0 },
+                challenge: { ..c, moves: "${c.moves} miss", lives: lives_left, streak: 0, wrong: c.wrong + 1, over: lives_left == 0 },
                 ok: Bool.False,
                 message: msg,
             }
@@ -880,7 +927,7 @@ catalog_lines = |m| {
             marker = if r.slot == m.cursor { "> " } else { "  " }
             "${marker}${r.name}  [${r.key}]"
         })
-        prompt = if m.launching { "Launch requested: ${snapshot(m)}" } else { "prev / next / launch" }
+        prompt = if m.launching { "Launch requested: ${selected_key(m)}" } else { "prev / next / launch" }
         List.append(rows, prompt)
     }
     with_goal = List.append(base, "GOAL: type Challenge to identify hidden listings and WIN; quit returns here untouched.")
@@ -1297,8 +1344,8 @@ expect {
     and Str.contains(Str.join_with(lines(helped), "\n"), "answer|guess <id or title>")
 }
 
-## Challenge state is excluded from the snapshot: a legacy snapshot
-## restores idle and still reselects its catalog key.
+## The Store uses a populated catalog's bare key as a preference, even
+## while a challenge masks the list. It must reauthorize that key.
 expect {
     e0 = pair(init(0))
     e1 = update(e0, 1, "challenge")
@@ -1308,6 +1355,36 @@ expect {
     and e2.challenge.round == 0
     and snapshot(pair(e2)) == "a"
     and !restore("b").challenge.active
+}
+
+## Signed demo saves resume round two without inventing an app selection.
+expect {
+    m = List.fold(["challenge", "answer id/photo-vault", "next"], init(0), |state, line| update(state, 1, line))
+    text = snapshot(m)
+    resumed = restore(text)
+    text == "LP1 7 0 start id/photo-vault next"
+    and resumed == m
+    and snapshot(resumed) == text
+    and records(resumed) == records(init(0))
+    and update(resumed, 1, "guess Sketch").challenge.score == 325
+}
+
+## Recompute the penalty, wrong answers and hints without storing a guess.
+expect {
+    m = List.fold(["challenge 42", "restart", "hint", "answer private-guess"], init(0), |state, line| update(state, 1, line))
+    text = snapshot(m)
+    lost = update(update(m, 1, "answer -"), 1, "answer -")
+    text == "LP1 42 1 restart hint miss"
+    and m.challenge.debt == 165
+    and restore(text) == m
+    and lost.challenge.over
+    and restore(snapshot(lost)) == lost
+}
+
+## Corrupt saves cannot set a score, skip a round, or inject a host event.
+expect {
+    bad = ["LP1 7 0 start next", "LP1 7 0 start id/photo-vault id/photo-vault", "LP1 7 0 start launch", "LP1 7 0 start 99999", "LP1 7 0 start miss miss miss next", "LP1 09 0 start", "LP1 8 0 restart", "LP1 7 0 start "]
+    List.all(bad, |text| restore(text) == init(0))
 }
 
 ## Challenge: quit leaves the game with the catalog intact, and the

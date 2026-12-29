@@ -230,7 +230,9 @@ update = |model, _player, raw| {
     command = parse_command(raw)
     attempt = apply_command(model, command)
     next = attempt.model
-    if !attempt.accepted or next == model {
+    # Only help can succeed without changing simulation state. Avoid
+    # comparing the whole flock and journal after each accepted tick.
+    if !attempt.accepted or (is_help(command) and next.notice == model.notice) {
         next
     } else {
         match command {
@@ -246,6 +248,9 @@ update = |model, _player, raw| {
         }
     }
 }
+
+is_help : Command -> Bool
+is_help = |command| match command { Help => Bool.True _ => Bool.False }
 
 ## An accepted command enters the replay history; a rejected one only sets
 ## the notice, and a silent host event (a paused clock tick, a non-click
@@ -992,69 +997,76 @@ wants = |model|
         "{}"
     }
 
+# Both projections have fixed, shallow JSON shapes. Only strings require
+# escaping. Preserve the v1 field order, encoder ceiling and optional notice.
+json_object : List(Str) -> Str
+json_object = |fields| {
+    text = "{${Str.join_with(fields, ",")}}"
+    if Str.count_utf8_bytes(text) <= RocJson.max_output_bytes { text } else { "{}" }
+}
+
+json_strings : List(Str) -> Str
+json_strings = |items| "[${Str.join_with(List.map(items, RocJson.quote), ",")}]"
+
+json_bool : Bool -> Str
+json_bool = |flag| if flag { "true" } else { "false" }
+
 records : Model -> Str
 records = |model| {
-    goal = if model.goal_on {
-        RocJson.Object([
-            { key: "x", value: RocJson.Number(model.gx.to_str()) },
-            { key: "y", value: RocJson.Number(model.gy.to_str()) },
-        ])
-    } else {
-        RocJson.Null
-    }
-    RocJson.encode_or(RocJson.Object([
-        { key: "app_id", value: RocJson.String("boids-flock") },
-        { key: "seed", value: RocJson.Number(model.seed.to_str()) },
-        { key: "tick", value: RocJson.Number(model.tick.to_str()) },
-        { key: "running", value: RocJson.Bool(model.running) },
-        { key: "boids", value: RocJson.Number(List.len(model.boids).to_str()) },
-        { key: "separation", value: RocJson.Number(model.sep.to_str()) },
-        { key: "alignment", value: RocJson.Number(model.ali.to_str()) },
-        { key: "cohesion", value: RocJson.Number(model.coh.to_str()) },
-        { key: "predator", value: RocJson.Bool(model.predator) },
-        { key: "predator_x", value: RocJson.Number(model.px.to_str()) },
-        { key: "predator_y", value: RocJson.Number(model.py.to_str()) },
-        { key: "obstacles", value: RocJson.Array(List.map(model.obstacles, |o| RocJson.String("${o.x.to_str()} ${o.y.to_str()} ${o.r.to_str()}"))) },
-        { key: "goal", value: goal },
-        { key: "neighbours_x100", value: RocJson.Number(cohesion_score(model).to_str()) },
-        { key: "level", value: RocJson.Number(model.level.to_str()) },
-        { key: "score", value: RocJson.Number(score(model).to_str()) },
-        { key: "score_target", value: RocJson.Number(score_target(model).to_str()) },
-        { key: "won", value: RocJson.Bool(won(model)) },
-        { key: "lost", value: RocJson.Bool(lost(model)) },
-        { key: "outcome", value: RocJson.String(outcome_word(model)) },
-        { key: "best_cohesion_x100", value: RocJson.Number(model.best.to_str()) },
-        { key: "hold", value: RocJson.Number(model.hold.to_str()) },
-        { key: "deadline", value: RocJson.Number(deadline(model).to_str()) },
-        { key: "ticks_left", value: RocJson.Number(ticks_left(model).to_str()) },
-        { key: "strikes", value: RocJson.Number(model.strikes.to_str()) },
-        { key: "hints", value: RocJson.Number(model.hints.to_str()) },
-        { key: "penalty_ticks", value: RocJson.Number(model.penalty.to_str()) },
-        { key: "banked", value: RocJson.Number(model.banked.to_str()) },
-        { key: "debt", value: RocJson.Number(model.debt.to_str()) },
-        { key: "final_score", value: RocJson.Number(final_score(model).to_str()) },
-        { key: "grade", value: RocJson.String(grade_letter(model)) },
-        { key: "grade_points", value: RocJson.Number(model.grade_points.to_str()) },
-        { key: "last_points", value: RocJson.Number(model.last_points.to_str()) },
-        { key: "attempt", value: RocJson.Number(model.attempt.to_str()) },
-        { key: "resets", value: RocJson.Number(model.resets.to_str()) },
-        { key: "hints_total", value: RocJson.Number(model.hints_total.to_str()) },
-        { key: "mercy", value: RocJson.Number(model.mercy.to_str()) },
-        { key: "cleared", value: RocJson.Number(model.cleared.to_str()) },
-        { key: "notice", value: RocJson.String(model.notice) },
-        { key: "mean_speed", value: RocJson.Number(mean_speed(model).to_str()) },
-        { key: "flock", value: RocJson.Array(List.map(model.boids, |b| RocJson.String("${b.x.to_str()} ${b.y.to_str()} ${b.vx.to_str()} ${b.vy.to_str()}"))) },
-        { key: "board", value: RocJson.String(Str.join_with(board_rows(model), "")) },
-        { key: "hash", value: RocJson.String(hash(model).to_str()) },
-        { key: "moves", value: RocJson.Number(List.len(model.history).to_str()) },
-        { key: "app_result", value: RocJson.Object([
-            { key: "app_id", value: RocJson.String("boids-flock") },
-            { key: "result_kind", value: RocJson.String("scored") },
-            { key: "players", value: RocJson.Array([RocJson.String("player")]) },
-            { key: "outcome", value: RocJson.String(outcome_word(model)) },
-            { key: "summary", value: RocJson.String("level ${(model.level + 1).to_str()}, tick ${model.tick.to_str()}, ${List.len(model.boids).to_str()} boids, ${outcome_word(model)}") },
-        ]) },
-    ]), "{}")
+    goal = if model.goal_on { "{\"x\":${model.gx.to_str()},\"y\":${model.gy.to_str()}}" } else { "null" }
+    obstacles = List.map(model.obstacles, |o| "${o.x.to_str()} ${o.y.to_str()} ${o.r.to_str()}")
+    flock = List.map(model.boids, |b| "${b.x.to_str()} ${b.y.to_str()} ${b.vx.to_str()} ${b.vy.to_str()}")
+    summary = "level ${(model.level + 1).to_str()}, tick ${model.tick.to_str()}, ${List.len(model.boids).to_str()} boids, ${outcome_word(model)}"
+    outcome = RocJson.quote(outcome_word(model))
+    json_object([
+        "\"app_id\":\"boids-flock\"",
+        "\"seed\":${model.seed.to_str()}",
+        "\"tick\":${model.tick.to_str()}",
+        "\"running\":${json_bool(model.running)}",
+        "\"boids\":${List.len(model.boids).to_str()}",
+        "\"separation\":${model.sep.to_str()}",
+        "\"alignment\":${model.ali.to_str()}",
+        "\"cohesion\":${model.coh.to_str()}",
+        "\"predator\":${json_bool(model.predator)}",
+        "\"predator_x\":${model.px.to_str()}",
+        "\"predator_y\":${model.py.to_str()}",
+        "\"obstacles\":${json_strings(obstacles)}",
+        "\"goal\":${goal}",
+        "\"neighbours_x100\":${cohesion_score(model).to_str()}",
+        "\"level\":${model.level.to_str()}",
+        "\"score\":${score(model).to_str()}",
+        "\"score_target\":${score_target(model).to_str()}",
+        "\"won\":${json_bool(won(model))}",
+        "\"lost\":${json_bool(lost(model))}",
+        "\"outcome\":${outcome}",
+        "\"best_cohesion_x100\":${model.best.to_str()}",
+        "\"hold\":${model.hold.to_str()}",
+        "\"deadline\":${deadline(model).to_str()}",
+        "\"ticks_left\":${ticks_left(model).to_str()}",
+        "\"strikes\":${model.strikes.to_str()}",
+        "\"hints\":${model.hints.to_str()}",
+        "\"penalty_ticks\":${model.penalty.to_str()}",
+        "\"banked\":${model.banked.to_str()}",
+        "\"debt\":${model.debt.to_str()}",
+        "\"final_score\":${final_score(model).to_str()}",
+        "\"grade\":${RocJson.quote(grade_letter(model))}",
+        "\"grade_points\":${model.grade_points.to_str()}",
+        "\"last_points\":${model.last_points.to_str()}",
+        "\"attempt\":${model.attempt.to_str()}",
+        "\"resets\":${model.resets.to_str()}",
+        "\"hints_total\":${model.hints_total.to_str()}",
+        "\"mercy\":${model.mercy.to_str()}",
+        "\"cleared\":${model.cleared.to_str()}",
+        "\"notice\":${RocJson.quote(model.notice)}",
+        "\"mean_speed\":${mean_speed(model).to_str()}",
+        "\"flock\":${json_strings(flock)}",
+        "\"board\":${RocJson.quote(Str.join_with(board_rows(model), ""))}",
+        "\"hash\":${RocJson.quote(hash(model).to_str())}",
+        "\"moves\":${List.len(model.history).to_str()}",
+        "\"app_result\":{\"app_id\":\"boids-flock\",\"result_kind\":\"scored\",\"players\":[\"player\"]",
+        "\"outcome\":${outcome}",
+        "\"summary\":${RocJson.quote(summary)}}",
+    ])
 }
 
 ## Canonical complete state: the seed and every accepted command. The tick and
@@ -1063,16 +1075,31 @@ records = |model| {
 ## history), so an idle or legacy snapshot is byte-identical to before.
 snapshot : Model -> Str
 snapshot = |model| {
-    base = [
-        { key: "version", value: RocJson.Number("1") },
-        { key: "seed", value: RocJson.Number(model.seed.to_str()) },
-        { key: "history", value: RocJson.from_strings(model.history) },
-        { key: "tick", value: RocJson.Number(model.tick.to_str()) },
-        { key: "hash", value: RocJson.String(hash(model).to_str()) },
+    fields = [
+        "\"version\":1",
+        "\"seed\":${model.seed.to_str()}",
+        "\"history\":${json_strings(model.history)}",
+        "\"tick\":${model.tick.to_str()}",
+        "\"hash\":\"${hash(model).to_str()}\"",
     ]
-    fields = if model.notice == "" { base } else { List.append(base, { key: "notice", value: RocJson.String(model.notice) }) }
-    RocJson.encode_or(RocJson.Object(fields), "{}")
+    json_object(if model.notice == "" { fields } else { List.append(fields, "\"notice\":${RocJson.quote(model.notice)}") })
 }
+
+## Count actual parsed steps before running any of them. Individual
+## steps are bounded by max_step. Include bracketed and typed aliases
+## so an invalid, non-canonical journal cannot evade the work limit.
+history_fits : List(Str) -> Bool
+history_fits = |history| {
+    List.len(history) <= 5000 and List.fold(history, 0.U64, |total, step| match parse_command(step) {
+        Step(n) => total + n
+        Tick => total + 1
+        TypedTick => total + 1
+        _ => total
+    }) <= 200000
+}
+
+play : U64, List(Str) -> Model
+play = |seed, commands| List.fold(commands, init(seed), |m, cmd| update(m, 0, cmd))
 
 restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
@@ -1080,16 +1107,21 @@ restore = |text| match RocJson.decode(text) {
         fields_valid = List.all(["version", "seed", "history", "tick", "hash"], |key| has_field(doc, key))
         numbers_valid = RocJson.has_number_u64(doc, "version") and RocJson.has_number_u64(doc, "seed") and RocJson.has_number_u64(doc, "tick")
         history = RocJson.get_strings_or(doc, "history", [])
-        replay = List.fold(history, { model: init(RocJson.get_number_u64_or(doc, "seed", 0)), ok: Bool.True }, |acc, step| {
-            next = update(acc.model, 0, step)
-            { model: next, ok: acc.ok and next != acc.model }
-        })
-        rebuilt = replay.model
         notice = RocJson.get_string_or(doc, "notice", "")
         notice_valid = Str.count_utf8_bytes(notice) <= 400 and (notice == "" or Str.starts_with(notice, "Rejected:") or Str.starts_with(notice, "ERROR:") or Str.starts_with(notice, "Hint ") or Str.starts_with(notice, "Commands:"))
-        step_total = List.fold(history, 0, |total, step| if Str.starts_with(step, "step ") { total + parse_u64(bytes_to_str(List.drop_first(Str.to_utf8(step), 5), "")) } else { total })
-        valid = fields_valid and numbers_valid and has_array_field(doc, "history") and RocJson.get_number_u64_or(doc, "version", 0) == 1 and List.len(history) <= 5000 and step_total <= 200000 and notice_valid and replay.ok and rebuilt.history == history and rebuilt.tick == RocJson.get_number_u64_or(doc, "tick", 0) and hash(rebuilt).to_str() == RocJson.get_string_or(doc, "hash", "")
-        if valid { { ..rebuilt, notice: RocJson.get_string_or(doc, "notice", rebuilt.notice) } } else { init(0) }
+        if fields_valid and numbers_valid and has_array_field(doc, "history") and RocJson.get_number_u64_or(doc, "version", 0) == 1 and notice_valid and history_fits(history) {
+            # Each input appends at most one entry. Equality of the
+            # reconstructed history therefore proves every step made
+            # progress and none was rejected, merged, or rewritten.
+            rebuilt = play(RocJson.get_number_u64_or(doc, "seed", 0), history)
+            if rebuilt.history == history and rebuilt.tick == RocJson.get_number_u64_or(doc, "tick", 0) and hash(rebuilt).to_str() == RocJson.get_string_or(doc, "hash", "") {
+                { ..rebuilt, notice: RocJson.get_string_or(doc, "notice", rebuilt.notice) }
+            } else {
+                init(0)
+            }
+        } else {
+            init(0)
+        }
     }
     Err(_) => init(0)
 }
@@ -1138,9 +1170,6 @@ has_field = |json, key| match RocJson.get(json, key) { Ok(_) => Bool.True Err(_)
 has_array_field = |json, key| match RocJson.as_array(RocJson.get_or_null(json, key)) { Ok(_) => Bool.True Err(_) => Bool.False }
 
 # --- deterministic test oracle ---------------------------------------------------
-
-play : U64, List(Str) -> Model
-play = |seed, commands| List.fold(commands, init(seed), |m, cmd| update(m, 0, cmd))
 
 expect init(7) == init(7) and init(7) != init(8)
 expect List.len(init(3).boids) == 24 and List.all(init(3).boids, |b| b.x >= 0 and b.x < world_w and b.y >= 0 and b.y < world_h and abs_i64(b.vx) <= 120 and abs_i64(b.vy) <= 120)
@@ -1597,4 +1626,107 @@ expect {
         init(0).boids != init(1).boids,
         init(1).boids != init(2).boids,
     ], |ok| ok)
+}
+
+# Test oracle: the original generic encoders define every v1 wire byte.
+reference_records : Model -> Str
+reference_records = |model| {
+    goal = if model.goal_on {
+        RocJson.Object([
+            { key: "x", value: RocJson.Number(model.gx.to_str()) },
+            { key: "y", value: RocJson.Number(model.gy.to_str()) },
+        ])
+    } else {
+        RocJson.Null
+    }
+    RocJson.encode_or(RocJson.Object([
+        { key: "app_id", value: RocJson.String("boids-flock") },
+        { key: "seed", value: RocJson.Number(model.seed.to_str()) },
+        { key: "tick", value: RocJson.Number(model.tick.to_str()) },
+        { key: "running", value: RocJson.Bool(model.running) },
+        { key: "boids", value: RocJson.Number(List.len(model.boids).to_str()) },
+        { key: "separation", value: RocJson.Number(model.sep.to_str()) },
+        { key: "alignment", value: RocJson.Number(model.ali.to_str()) },
+        { key: "cohesion", value: RocJson.Number(model.coh.to_str()) },
+        { key: "predator", value: RocJson.Bool(model.predator) },
+        { key: "predator_x", value: RocJson.Number(model.px.to_str()) },
+        { key: "predator_y", value: RocJson.Number(model.py.to_str()) },
+        { key: "obstacles", value: RocJson.Array(List.map(model.obstacles, |o| RocJson.String("${o.x.to_str()} ${o.y.to_str()} ${o.r.to_str()}"))) },
+        { key: "goal", value: goal },
+        { key: "neighbours_x100", value: RocJson.Number(cohesion_score(model).to_str()) },
+        { key: "level", value: RocJson.Number(model.level.to_str()) },
+        { key: "score", value: RocJson.Number(score(model).to_str()) },
+        { key: "score_target", value: RocJson.Number(score_target(model).to_str()) },
+        { key: "won", value: RocJson.Bool(won(model)) },
+        { key: "lost", value: RocJson.Bool(lost(model)) },
+        { key: "outcome", value: RocJson.String(outcome_word(model)) },
+        { key: "best_cohesion_x100", value: RocJson.Number(model.best.to_str()) },
+        { key: "hold", value: RocJson.Number(model.hold.to_str()) },
+        { key: "deadline", value: RocJson.Number(deadline(model).to_str()) },
+        { key: "ticks_left", value: RocJson.Number(ticks_left(model).to_str()) },
+        { key: "strikes", value: RocJson.Number(model.strikes.to_str()) },
+        { key: "hints", value: RocJson.Number(model.hints.to_str()) },
+        { key: "penalty_ticks", value: RocJson.Number(model.penalty.to_str()) },
+        { key: "banked", value: RocJson.Number(model.banked.to_str()) },
+        { key: "debt", value: RocJson.Number(model.debt.to_str()) },
+        { key: "final_score", value: RocJson.Number(final_score(model).to_str()) },
+        { key: "grade", value: RocJson.String(grade_letter(model)) },
+        { key: "grade_points", value: RocJson.Number(model.grade_points.to_str()) },
+        { key: "last_points", value: RocJson.Number(model.last_points.to_str()) },
+        { key: "attempt", value: RocJson.Number(model.attempt.to_str()) },
+        { key: "resets", value: RocJson.Number(model.resets.to_str()) },
+        { key: "hints_total", value: RocJson.Number(model.hints_total.to_str()) },
+        { key: "mercy", value: RocJson.Number(model.mercy.to_str()) },
+        { key: "cleared", value: RocJson.Number(model.cleared.to_str()) },
+        { key: "notice", value: RocJson.String(model.notice) },
+        { key: "mean_speed", value: RocJson.Number(mean_speed(model).to_str()) },
+        { key: "flock", value: RocJson.Array(List.map(model.boids, |b| RocJson.String("${b.x.to_str()} ${b.y.to_str()} ${b.vx.to_str()} ${b.vy.to_str()}"))) },
+        { key: "board", value: RocJson.String(Str.join_with(board_rows(model), "")) },
+        { key: "hash", value: RocJson.String(hash(model).to_str()) },
+        { key: "moves", value: RocJson.Number(List.len(model.history).to_str()) },
+        { key: "app_result", value: RocJson.Object([
+            { key: "app_id", value: RocJson.String("boids-flock") },
+            { key: "result_kind", value: RocJson.String("scored") },
+            { key: "players", value: RocJson.Array([RocJson.String("player")]) },
+            { key: "outcome", value: RocJson.String(outcome_word(model)) },
+            { key: "summary", value: RocJson.String("level ${(model.level + 1).to_str()}, tick ${model.tick.to_str()}, ${List.len(model.boids).to_str()} boids, ${outcome_word(model)}") },
+        ]) },
+    ]), "{}")
+}
+
+## Canonical complete state: the seed and every accepted command. The tick and
+## hash are stored too and must agree with a replay of the commands. The
+## notice rides along only when non-empty (a rejection is not in the
+## history), so an idle or legacy snapshot is byte-identical to before.
+reference_snapshot : Model -> Str
+reference_snapshot = |model| {
+    base = [
+        { key: "version", value: RocJson.Number("1") },
+        { key: "seed", value: RocJson.Number(model.seed.to_str()) },
+        { key: "history", value: RocJson.from_strings(model.history) },
+        { key: "tick", value: RocJson.Number(model.tick.to_str()) },
+        { key: "hash", value: RocJson.String(hash(model).to_str()) },
+    ]
+    fields = if model.notice == "" { base } else { List.append(base, { key: "notice", value: RocJson.String(model.notice) }) }
+    RocJson.encode_or(RocJson.Object(fields), "{}")
+}
+
+expect {
+    start = init(0)
+    active = play(7, ["boids 2", "obstacle 0 1 2", "goal 24 12", "run", "tick"])
+    messages = { ..active, notice: "ERROR: \"flock\"\\\n\t" }
+    List.all([start, active, messages, { ..active, outcome: 1 }, { ..active, outcome: 2 }], |state| {
+        records(state) == reference_records(state) and snapshot(state) == reference_snapshot(state)
+    })
+}
+
+expect {
+    steps = List.repeat("step 10000", 20)
+    history_fits(steps) and !history_fits(List.append(steps, "[Step]")) and !history_fits(List.append(steps, "tick")) and !history_fits(List.repeat("help", 5001))
+}
+
+expect {
+    first = update(init(2), 0, "help")
+    twice = update(first, 0, "[help]")
+    twice == first and restore(snapshot(twice)) == first and restore(snapshot({ ..twice, history: ["help", "help"] })) == init(0)
 }

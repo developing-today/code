@@ -32,12 +32,12 @@ Four architectural patterns in `RetroRecomp` are directly applicable to the **RO
 
 Every supported machine except ScummVM adventures supports LAN or Internet multiplayer where **each player supplies their own dump and only controller inputs cross the wire** ([retro-recomp.com](https://retro-recomp.com/), [`RetroRecomp` README](https://github.com/ArthurReboulSalze/RetroRecomp)):
 
-| Machine Class | Netplay Mode | Seats / Special Topology | Lobby Integrity Check |
-| --- | --- | --- | --- |
-| 8-bit / 16-bit consoles & arcade boards | **Rollback ("Smooth" / Advanced)** | 2–4 players | Verifies identical dump + `RetroRecomp` version before start |
-| PS1, N64, GBA, Mega-CD, 32X | **1–2 Frame Delay ("Standard")** | 2–4 players | Same dump + version gate; avoids heavy state-snapshot rollback cost |
-| GB, GBC, Game Gear, GBA | **Virtual Link Cable** | 2 linked consoles | Deterministic lockstep/cable link |
-| ScummVM adventures | Single-player only | 1 player | N/A |
+| Machine Class                           | Netplay Mode                       | Seats / Special Topology | Lobby Integrity Check                                               |
+| --------------------------------------- | ---------------------------------- | ------------------------ | ------------------------------------------------------------------- |
+| 8-bit / 16-bit consoles & arcade boards | **Rollback ("Smooth" / Advanced)** | 2–4 players              | Verifies identical dump + `RetroRecomp` version before start        |
+| PS1, N64, GBA, Mega-CD, 32X             | **1–2 Frame Delay ("Standard")**   | 2–4 players              | Same dump + version gate; avoids heavy state-snapshot rollback cost |
+| GB, GBC, Game Gear, GBA                 | **Virtual Link Cable**             | 2 linked consoles        | Deterministic lockstep/cable link                                   |
+| ScummVM adventures                      | Single-player only                 | 1 player                 | N/A                                                                 |
 
 ### 2.3 Unified `HOST_KIT` Cabinet & Gamepad Contract
 

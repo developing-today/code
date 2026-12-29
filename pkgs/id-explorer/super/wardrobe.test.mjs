@@ -197,12 +197,19 @@ test('oracle: cabinet.mjs & curation.mjs • gui/form/cli preview classification
   assert.equal(formMeta.pattern.label,'FORM')
   assert.equal(cliMeta.pattern.label,'CLI')
 
-  // Offline score fallback never throws.
+  // Offline score fallback never throws and still enforces Option 4 default-hidden filtering.
   const offline=await fetchCabinetScores(guiGame,{
     fetchImpl:async()=>{throw Error('offline')},
-    local:()=>({scores:[{player:'Cached',score:42}],replays:[{id:'r1',player:'Cached'}]}),
+    local:()=>({
+      scores:[
+        {player:'Cached',score:42,tier:'Verified'},
+        {player:'HiddenUnverified',score:99,tier:'Self-reported'},
+      ],
+      replays:[{id:'r1',player:'Cached'}],
+    }),
   })
   assert.equal(offline.online,false)
+  assert.equal(offline.scores.length,1)
   assert.equal(offline.scores[0].player,'Cached')
   assert.equal(offline.replays[0].id,'r1')
 
@@ -212,7 +219,11 @@ test('oracle: cabinet.mjs & curation.mjs • gui/form/cli preview classification
       const request=new URL(url,'https://id.test')
       if(request.pathname==='/try/league/api'){
         assert.equal(request.searchParams.get('scope'),guiGame.id)
-        return {ok:true,json:async()=>({rows:[{name:'Alice',score:99},{name:'Bob',score:75}]})}
+        return {ok:true,json:async()=>({rows:[
+          {name:'Alice',score:99,trust:'verified'},
+          {name:'Bob',score:75,trust:'verified'},
+          {name:'HiddenSelf',score:120,trust:'self_reported'},
+        ]})}
       }
       assert.equal(request.pathname,'/try/runs')
       assert.equal(request.searchParams.get('appId'),guiGame.id)

@@ -19,16 +19,19 @@
 In late 2026, Khronos ratified and published the first **OpenXR Spatial Containers** extensions—**`XR_EXT_spatial_container`** and **`XR_EXT_spatial_container_self_rendering`**—introducing a cross-platform spatial windowing API that lets XR applications render 3D stereo content inside a system-clipped bounded 3D volume or transition seamlessly into an unbounded full-screen immersive view without restarting the OpenXR session ([Khronos Blog](https://www.khronos.org/blog/openxr-spatial-containers), [Android Developers](https://developer.android.com/develop/xr/openxr/spatial-containers)).
 
 On **Android XR** (including **XREAL AURA**, the first optical see-through glasses on Android XR), Spatial Containers are now buildable across **C++ OpenXR**, **Godot `4.8-dev+`** (with **Godot OpenXR Vendors Plugin `5.2.0`**, stable Nov 10, 2026), and **Unity 6 (`6000.0.58f2+`** with **Android XR Extensions `1.5.0+`**). Crucially, however, Android XR's late-2026 implementation has a major architectural catch compared to Apple visionOS **`GodotRealityKit`** volumetric windows:
+
 - **Android XR Spatial Containers currently require Full Space Managed mode** (`XR_ACTIVITY_START_MODE_FULL_SPACE_MANAGED`)—where one app runs at a time and all other apps are hidden—rather than Home Space side-by-side multitasking ([VR.org](https://vr.org/articles/android-xr-spatial-containers-api-level-4-full-space-unity-godot-2026)).
 - Conversely, because `XR_EXT_spatial_container_self_rendering` uses standard **OpenXR composition layers**, Godot and custom Rust/C++ engines keep their native **Vulkan/GLSL shaders intact**, avoiding `GodotRealityKit`'s restriction against Godot GLSL text shaders.
 
 ## 2. Standard & API Architecture (`XR_EXT_spatial_container`)
 
 ### 2.1 Ratified Khronos Extensions (Oct 19, 2026)
+
 - **`XR_EXT_spatial_container`**: Core lifecycle and windowing extension allowing apps to create and manage one or more spatial containers, toggle visibility/input focus, and dynamically switch between **bounded 3D display mode** and **full-screen immersive mode** ([Khronos Blog](https://www.khronos.org/blog/openxr-spatial-containers)).
 - **`XR_EXT_spatial_container_self_rendering`**: Enables applications to render directly into spatial containers using OpenXR composition layers. Khronos's OpenXR Working Group is also developing follow-on extensions for system-provided renderers tailored to lower-power devices.
 
 ### 2.2 Runtime Transitions, Coordinate Spaces & System Controls (Android XR)
+
 - **Zero-restart mode switching**: Apps or users can switch between bounded and immersive modes at runtime via `xrRequestSpatialContainerBoundsModeEXT` (Godot: `OpenXRSpatialContainerExtension.request_main_spatial_container_bounds_mode`; Unity: `XRSpatialContainerFeature.TryRequestBoundsMode`). The runtime may decline the request, so apps must react to state/bounds change callbacks rather than assuming immediate transition ([Android Developers](https://developer.android.com/develop/xr/openxr/spatial-containers), [VR.org](https://vr.org/articles/android-xr-spatial-containers-api-level-4-full-space-unity-godot-2026)).
 - **System-managed pose & Follow Mode**: Each container exposes a system-controlled coordinate space (`xrCreateSpatialContainerSpaceEXT`). Users can toggle **Follow Mode** from system window controls so a bounded 3D cabinet follows them as they walk, and minimize or close containers via system chrome (triggering app cleanup notifications).
 - **Rendering & Permissions Contract**:
@@ -37,14 +40,14 @@ On **Android XR** (including **XREAL AURA**, the first optical see-through glass
 
 ## 3. Engine & Platform Comparison: OpenXR Spatial Containers vs. Apple `GodotRealityKit`
 
-| Dimension | Android XR OpenXR Spatial Containers (Late 2026) | Apple visionOS `GodotRealityKit` `1.1.0` |
-| :--- | :--- | :--- |
-| **Underlying Standard / API** | Khronos `XR_EXT_spatial_container` + `XR_EXT_spatial_container_self_rendering` | Apple proprietary RealityKit GDExtension (`RealitySceneTree`) |
-| **Multi-App Shared Space** | **Full Space Managed only** (`XR_ACTIVITY_START_MODE_FULL_SPACE_MANAGED` hides other apps; Home Space multi-app not yet supported on Android XR) | **True shared-space volumetric windows** alongside other visionOS apps |
-| **Renderer & Shader Pipeline** | Engine-native OpenXR composition layers (Vulkan / GLSL / custom shaders preserved) | Replaces Godot renderer with RealityKit; **GLSL text shaders incompatible** (requires Visual Shaders or sibling `.visualshader.tres` fallback) |
-| **Godot Toolchain Floor** | **Godot `4.8-dev+`** + **OpenXR Vendors Plugin `5.2.0+`** (PR `#536` export, PR `#529` spatial API version) + `Use Experimental Features` | Godot `4.5+` + `apple/plugins-for-godot` `1.1.0` (macOS/Xcode) |
-| **Native App Embedding** | Google ADS (Nov 6, 2026) highlighted embedding Godot/Unity as libraries inside **Jetpack Compose** apps via Spatial Containers | Standalone visionOS Xcode export via GDExtension |
-| **Launch Optical Glasses** | **XREAL AURA** (Oct 28, 2026 — native multi-window Godot editor on Google Play `org.godotengine.editor.v4`, Blender Studio `DOGWALK` port) | Apple Vision Pro (M2 & M5) |
+| Dimension                      | Android XR OpenXR Spatial Containers (Late 2026)                                                                                                 | Apple visionOS `GodotRealityKit` `1.1.0`                                                                                                       |
+| :----------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Underlying Standard / API**  | Khronos `XR_EXT_spatial_container` + `XR_EXT_spatial_container_self_rendering`                                                                   | Apple proprietary RealityKit GDExtension (`RealitySceneTree`)                                                                                  |
+| **Multi-App Shared Space**     | **Full Space Managed only** (`XR_ACTIVITY_START_MODE_FULL_SPACE_MANAGED` hides other apps; Home Space multi-app not yet supported on Android XR) | **True shared-space volumetric windows** alongside other visionOS apps                                                                         |
+| **Renderer & Shader Pipeline** | Engine-native OpenXR composition layers (Vulkan / GLSL / custom shaders preserved)                                                               | Replaces Godot renderer with RealityKit; **GLSL text shaders incompatible** (requires Visual Shaders or sibling `.visualshader.tres` fallback) |
+| **Godot Toolchain Floor**      | **Godot `4.8-dev+`** + **OpenXR Vendors Plugin `5.2.0+`** (PR `#536` export, PR `#529` spatial API version) + `Use Experimental Features`        | Godot `4.5+` + `apple/plugins-for-godot` `1.1.0` (macOS/Xcode)                                                                                 |
+| **Native App Embedding**       | Google ADS (Nov 6, 2026) highlighted embedding Godot/Unity as libraries inside **Jetpack Compose** apps via Spatial Containers                   | Standalone visionOS Xcode export via GDExtension                                                                                               |
+| **Launch Optical Glasses**     | **XREAL AURA** (Oct 28, 2026 — native multi-window Godot editor on Google Play `org.godotengine.editor.v4`, Blender Studio `DOGWALK` port)       | Apple Vision Pro (M2 & M5)                                                                                                                     |
 
 ## 4. Failure Modes & Practical Constraints
 

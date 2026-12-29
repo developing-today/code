@@ -264,7 +264,7 @@ for the synthetic round-trip, boundary, malformed-input and current-access oracl
 
 ### Find a private shelf collection
 
-Run `python3 shelf.py PATH --collections` from this directory to see local
+Run `python3 pkgs/id/apps/atlas-notes/shelf.py PATH --collections` from the repo root to see local
 collection names and IDs without reading any source. If the page includes
 `next_after`, pass that ID to `--after` for the next page. Use a returned ID
 with `--collection ID` (without `--collections`) to list that collection's

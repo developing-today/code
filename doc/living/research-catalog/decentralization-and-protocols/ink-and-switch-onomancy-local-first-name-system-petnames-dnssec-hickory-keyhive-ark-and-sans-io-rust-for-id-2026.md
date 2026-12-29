@@ -25,11 +25,11 @@ For `developing-today/code` (especially **`id`**'s local-first identity, delegat
 
 Every Onomancy name resolves to an Automerge document whose ID is an **Ed25519 verifying key** (a self-certifying Keyhive document ID) ([`inkandswitch/onomancy`](https://github.com/inkandswitch/onomancy), [`onomancy_core::anchor::doc`](https://docs.rs/onomancy_core/latest/onomancy_core/anchor/doc/index.html)):
 
-| Name Form | Syntax Example | Trust Root | Key Property |
-| :--- | :--- | :--- | :--- |
-| **Doc Anchor** | `automerge:<bs58check-doc-id>` | Self-certifying Ed25519 verifying key | Adopts `automerge-repo`'s `bs58check` 4-byte checksum so transcription typos fail loudly instead of silently naming a different valid key |
-| **Local Petname** | `~/bob/pics` | User's own root Automerge document | Walks namestore edges (`path -> automerge:<id>`) starting from the local user's private root doc |
-| **DNSSEC-Rooted Name** | `TXT _onomancy.<host>` (`n=serial g=generation p=doc-id`) | IANA root KSK via DNSSEC chain | Verifies DNS-to-document binding in-browser without trusting a centralized API server |
+| Name Form              | Syntax Example                                            | Trust Root                            | Key Property                                                                                                                              |
+| :--------------------- | :-------------------------------------------------------- | :------------------------------------ | :---------------------------------------------------------------------------------------------------------------------------------------- |
+| **Doc Anchor**         | `automerge:<bs58check-doc-id>`                            | Self-certifying Ed25519 verifying key | Adopts `automerge-repo`'s `bs58check` 4-byte checksum so transcription typos fail loudly instead of silently naming a different valid key |
+| **Local Petname**      | `~/bob/pics`                                              | User's own root Automerge document    | Walks namestore edges (`path -> automerge:<id>`) starting from the local user's private root doc                                          |
+| **DNSSEC-Rooted Name** | `TXT _onomancy.<host>` (`n=serial g=generation p=doc-id`) | IANA root KSK via DNSSEC chain        | Verifies DNS-to-document binding in-browser without trusting a centralized API server                                                     |
 
 ## 3. Crate Architecture & Sans-IO Separation
 
@@ -56,7 +56,7 @@ Onomancy splits pure protocol state machines from substrate/transport adapters (
 
 ## 4. Security Rules, Failure Modes & Open Gates
 
-1. **Honest UI Trust Badges (Anti-Spoofing)**: A verified badge must always be computed strictly from the binding cache, never inferred from a label's spelling. As the [Onomancy API Guide](https://automerge.org/docs/keyhive/onomancy-guide/) warns: *"One QR scan can plant `~/wellsfargo.com`, and the only honest thing an interface can say about that label is what the cache knows."*
+1. **Honest UI Trust Badges (Anti-Spoofing)**: A verified badge must always be computed strictly from the binding cache, never inferred from a label's spelling. As the [Onomancy API Guide](https://automerge.org/docs/keyhive/onomancy-guide/) warns: _"One QR scan can plant `~/wellsfargo.com`, and the only honest thing an interface can say about that label is what the cache knows."_
 2. **ARK `repo.create` vs. `repo.create2` Footgun**: Under `@automerge/automerge-repo-keyhive` (ARK), calling `repo.create` silently produces an unprotected document whose ID is **not** an Ed25519 verifying key and therefore cannot act as an Onomancy doc anchor; callers must use `repo.create2` so ARK's `idFactory` mints a Keyhive document ID.
 3. **Current Verification & Integration Gates (`design/keyhive-coordination.md`)**:
    - **Public, world-readable documents under ARK**: Still open; blocks strangers from resolving through a namestore.

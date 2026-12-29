@@ -42,7 +42,12 @@ class AtlasAutoReleaseContract(unittest.TestCase):
             "--health-url https://atlas-search.developing-today.workers.dev/version",
             workflow,
         )
-        self.assertIn("d1 migrations apply atlas-hot-cache --remote", workflow)
+        self.assertIn(
+            "cf d1 migrations apply 38a3e95d-163b-49f9-abf4-eeea4cf77cbb", workflow
+        )
+        self.assertIn('--cf-bin "$PWD/node_modules/.bin/cf"', workflow)
+        self.assertNotIn("--wrangler-bin", workflow)
+        self.assertNotIn("node_modules/.bin/wrangler", workflow)
         self.assertIn("record-deploy.mjs", workflow)
         self.assertIn("atlas_versions", deploy_recorder)
         self.assertIn("scripts/record-deploy.check.mjs", workflow)

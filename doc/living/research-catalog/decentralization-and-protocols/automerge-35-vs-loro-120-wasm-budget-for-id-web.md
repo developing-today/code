@@ -30,7 +30,7 @@ Both **Automerge (`3.5` / Repo `3.0`)** and **Loro (`1.20`)** ship full-history,
 
 Between the two Rust+Wasm engines, their runtime memory and compaction strategies diverge sharply:
 
-- **Automerge `3.x` + Repo `3.0` (Subduction / Sedimentrees)** eliminates historical RAM bloat by keeping documents in a **compressed columnar representation at runtime**—cutting a *Moby Dick* paste from **700 MB** in Automerge 2 to **1.3 MB** in Automerge 3 and collapsing pathological multi-hour loads to **9 seconds** ([Automerge 3.0 Blog](https://automerge.org/blog/automerge-3/)). On disk and over the wire, `automerge-repo 3.0` compacts loose commits into **Sedimentree fragments** so sync servers can reconcile opaque/encrypted chunks without loading full documents into RAM ([Automerge Storage Docs](https://automerge.org/docs/reference/under-the-hood/storage/), [Automerge Concepts](https://automerge.org/docs/reference/concepts/)).
+- **Automerge `3.x` + Repo `3.0` (Subduction / Sedimentrees)** eliminates historical RAM bloat by keeping documents in a **compressed columnar representation at runtime**—cutting a _Moby Dick_ paste from **700 MB** in Automerge 2 to **1.3 MB** in Automerge 3 and collapsing pathological multi-hour loads to **9 seconds** ([Automerge 3.0 Blog](https://automerge.org/blog/automerge-3/)). On disk and over the wire, `automerge-repo 3.0` compacts loose commits into **Sedimentree fragments** so sync servers can reconcile opaque/encrypted chunks without loading full documents into RAM ([Automerge Storage Docs](https://automerge.org/docs/reference/under-the-hood/storage/), [Automerge Concepts](https://automerge.org/docs/reference/concepts/)).
 - **Loro `1.20`** separates a block-compressed `OpLog` from `DocState` using **Eg-walker** replay (lazy-loading history blocks on demand) and provides first-class **Shallow Snapshots** (`export({ mode: "shallow-snapshot", frontiers })`) that physically discard pre-frontier history for **70–90%** typical size reduction and permanent privacy redaction ([Loro 1.0 Blog](https://loro.dev/blog/v1.0), [Loro Shallow Snapshots](https://loro.dev/docs/concepts/shallow_snapshots)).
 
 ## 2. Architecture & Storage Mechanics
@@ -52,14 +52,14 @@ Loro approaches the same full-history problem from the **Eg-walker** direction:
 
 ## 3. Wasm Budget & Performance Comparison
 
-| Metric / Property | `Automerge 3.5.0` (Rust + Wasm) | `Loro 1.20.0` (Rust + Wasm) | `Yjs 13.6.33` (Baseline, Pure JS) |
-| :--- | :--- | :--- | :--- |
-| **Web Bundle (min+gz, PkgPulse Apr 2026)** | `~1.15 MB` Wasm | `~1.54 MB` Wasm | `~29 KB` JS (no Wasm) |
-| **Runtime Memory Strategy** | Compressed columnar runtime (`700 MB` -> `1.3 MB` on *Moby Dick* vs. 2.x) | Eg-walker ephemeral merge state + lazy-loaded compressed `OpLog` blocks | Tombstone GC by default (drops history) |
-| **Compaction / Pruning Model** | Sedimentree commit-to-fragment compaction (retains full DAG) | `shallow-snapshot` frontier truncation (`70–90%` typical reduction) | Automatic GC (no full history) |
-| **Sync & Persistence Stack** | Turnkey `@automerge/automerge-repo 3.0` + Subduction + optional Keyhive E2EE | Bring-your-own storage/transport (`loro-websocket`, `loro-protocol`, or Iroh) | `y-websocket`, `y-indexeddb`, `y-webrtc` |
-| **Text Merge Semantics** | RGA-derived sequence CRDT (`string` default in 3.0; `ImmutableString` for atomic) | **Fugue** maximal non-interleaving text + Rich Text + Moveable Tree | `YATA` |
-| **Editor Bindings Maturity** | `@automerge/prosemirror` v0.3.0, `@automerge/automerge-codemirror` v0.4.0 | Pre-1.0 `loro-prosemirror`, `loro-codemirror` | Production-mature (Tiptap, ProseMirror, CodeMirror, Monaco) |
+| Metric / Property                          | `Automerge 3.5.0` (Rust + Wasm)                                                   | `Loro 1.20.0` (Rust + Wasm)                                                   | `Yjs 13.6.33` (Baseline, Pure JS)                           |
+| :----------------------------------------- | :-------------------------------------------------------------------------------- | :---------------------------------------------------------------------------- | :---------------------------------------------------------- |
+| **Web Bundle (min+gz, PkgPulse Apr 2026)** | `~1.15 MB` Wasm                                                                   | `~1.54 MB` Wasm                                                               | `~29 KB` JS (no Wasm)                                       |
+| **Runtime Memory Strategy**                | Compressed columnar runtime (`700 MB` -> `1.3 MB` on _Moby Dick_ vs. 2.x)         | Eg-walker ephemeral merge state + lazy-loaded compressed `OpLog` blocks       | Tombstone GC by default (drops history)                     |
+| **Compaction / Pruning Model**             | Sedimentree commit-to-fragment compaction (retains full DAG)                      | `shallow-snapshot` frontier truncation (`70–90%` typical reduction)           | Automatic GC (no full history)                              |
+| **Sync & Persistence Stack**               | Turnkey `@automerge/automerge-repo 3.0` + Subduction + optional Keyhive E2EE      | Bring-your-own storage/transport (`loro-websocket`, `loro-protocol`, or Iroh) | `y-websocket`, `y-indexeddb`, `y-webrtc`                    |
+| **Text Merge Semantics**                   | RGA-derived sequence CRDT (`string` default in 3.0; `ImmutableString` for atomic) | **Fugue** maximal non-interleaving text + Rich Text + Moveable Tree           | `YATA`                                                      |
+| **Editor Bindings Maturity**               | `@automerge/prosemirror` v0.3.0, `@automerge/automerge-codemirror` v0.4.0         | Pre-1.0 `loro-prosemirror`, `loro-codemirror`                                 | Production-mature (Tiptap, ProseMirror, CodeMirror, Monaco) |
 
 ## 4. Failure Modes & Compaction Governance Rules for `id`
 
@@ -100,7 +100,7 @@ Loro approaches the same full-history problem from the **Eg-walker** direction:
   - `automerge-repo 3.0` (Dec 2026) runs on Subduction with Sedimentree commit/fragment storage, pluggable IndexedDB/SQLite adapters, and optional Keyhive E2EE ([This Month in Automerge Dec '26](https://automerge.org/blog/2026-december/), [Automerge Storage Docs](https://automerge.org/docs/reference/under-the-hood/storage/)).
   - Loro's `shallow-snapshot` mode trims history prior to specified `frontiers`, preventing incremental sync with peers behind that frontier ([Loro Shallow Snapshots](https://loro.dev/docs/concepts/shallow_snapshots)).
 - **Vendor / Author Claims**:
-  - Automerge's 3.0 announcement reports *Moby Dick* memory dropping from **700 MB -> 1.3 MB** and an extreme load dropping from **17 hours -> 9 seconds** (summarized in later ecosystem guides as "up to 100x lower memory") ([Automerge 3.0 Blog](https://automerge.org/blog/automerge-3/)).
+  - Automerge's 3.0 announcement reports _Moby Dick_ memory dropping from **700 MB -> 1.3 MB** and an extreme load dropping from **17 hours -> 9 seconds** (summarized in later ecosystem guides as "up to 100x lower memory") ([Automerge 3.0 Blog](https://automerge.org/blog/automerge-3/)).
   - Loro reports **70–90%** typical snapshot size reduction with `shallow-snapshot` and **30x–37x** parse speedups on its 1.66M-op v1.0 benchmark ([Loro Shallow Snapshots](https://loro.dev/docs/concepts/shallow_snapshots), [Loro 1.0 Blog](https://loro.dev/blog/v1.0)).
 - **Speculation / Open Engineering Work**:
   - Exact `id`-specific RAM, IndexedDB quota consumption, and Brotli-compressed Wasm sizes (with `wasm-opt -Oz` and stripped debug info) remain to be benchmarked in `developing-today/code` CI against real `id` workspace fixtures.

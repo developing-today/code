@@ -90,8 +90,12 @@ export function launchDialog(surface) {
     }
     if (model.retained.length) {
       const retained = add(dialog, "details");
-      add(retained, "summary", "Previously allowed (" + model.retained.length + ")");
-      toggles(retained, model.retained, true);
+      // A prior one-run choice is history. Never preselect it under
+      // the new default period or hide that choice in a folded group.
+      retained.open = !!model.previousOnce;
+      const label = model.previousOnce ? "Allowed for one run" : "Previously allowed";
+      add(retained, "summary", label + " (" + model.retained.length + ")");
+      toggles(retained, model.retained, !model.previousOnce);
     }
     const changes = model.laterChanges;
     if (changes && (changes.added.length || changes.removed.length || changes.restrictionChanged)) {

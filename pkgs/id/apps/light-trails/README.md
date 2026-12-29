@@ -75,9 +75,11 @@ Declared in `app.toml` (`id = "light-trails"`, `name = "Light Trails"`, `version
 Build and test commands (all 75 inline `expect` tests live in `game/Game.roc` and run via `roc test game/main.roc`):
 
 ```sh
-roc test game/main.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
-roc check stdio/main.roc
+nix develop ./pkgs/id --command bash -c '
+  roc test pkgs/id/apps/light-trails/game/main.roc &&
+  bash pkgs/id/apps/light-trails/program/build.sh &&
+  bash pkgs/id/apps/light-trails/web/build.sh &&
+  bash pkgs/id/apps/light-trails/stdio/build.sh &&
+  roc check pkgs/id/apps/light-trails/stdio/main.roc
+'
 ```

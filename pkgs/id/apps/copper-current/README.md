@@ -60,9 +60,9 @@ Declared in `app.toml` (`id = "copper-current"`, `version = "0.1.0"`, `primary_g
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & input:** `default_surface = "screen"`, `line_mode = true`
 - **Web WASM bundle:** `web/copper-current-web.wasm`
-- **Capabilities:** `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` in `game/Game.roc`)
+- **Capabilities:** `purity = "pure"`, `permissions = []` (`app.toml:22-23`; `wants = |_model| "{}"` in `game/Game.roc:510-511`)
 - **Accessibility:** `input_modalities = ["keypad", "pointer"]`, `timing_pressure = "none"`, `colour_dependence = "none"`, `text_alternatives = "full"`
-- **Build & test:** `roc test game/main.roc` (65 inline `expect` checks in `game/Game.roc`, including full win and derail-lose playthroughs and a button-label-only win), `program/build.sh`, `web/build.sh`, `stdio/build.sh`
+- **Build & test:** `roc test game/main.roc` (66 inline `expect` checks in `game/Game.roc`, including full win and derail-lose playthroughs and a button-label-only win), `program/build.sh`, `web/build.sh`, `stdio/build.sh`
 
 ## Host ABI & Platform Contracts
 
@@ -83,6 +83,8 @@ Declared in `app.toml` (`id = "copper-current"`, `version = "0.1.0"`, `primary_g
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
 - **Capabilities (`wants`)**: `game/Game.roc:510-511` returns `"{}"` (no live
   subscriptions or requests), matching `purity = "pure"` and `permissions = []`
-  in `app.toml` under the host capability contract in
-  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
-  (65 inline `expect` checks in `game/Game.roc`).
+  in `app.toml:22-23` under the host capability contract in
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md),
+  [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol),
+  and [`../../examples/roc-web-wasm/ABI.md#capability-protocol`](../../examples/roc-web-wasm/ABI.md#capability-protocol)
+  (66 inline `expect` checks in `game/Game.roc`).

@@ -40,7 +40,11 @@ fn spec_table_seed_phrase_valid_lengths_and_normalization() {
         assert_eq!(words.len(), expected_words, "{label}: word count");
 
         let decoded = decode(&phrase).unwrap();
-        assert_eq!(decoded.as_slice(), entropy.as_slice(), "{label}: round trip");
+        assert_eq!(
+            decoded.as_slice(),
+            entropy.as_slice(),
+            "{label}: round trip"
+        );
 
         // Mixed case and arbitrary whitespace runs normalize cleanly on decode.
         let messy = format!("  {}\n\t ", words.join("   \t ").to_uppercase());

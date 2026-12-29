@@ -417,7 +417,8 @@ export const CABINET_REGISTRY = Object.freeze([
   "zzt",
   "canopy-courier",
   "echo-bats",
-  "sundial-sprint"
+  "sundial-sprint",
+  "warehouse-sim"
 ]);
 export const CABINET_INDEX = Object.freeze(
   Object.fromEntries(CABINET_REGISTRY.map((id, index) => [id, index]))

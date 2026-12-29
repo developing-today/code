@@ -94,6 +94,33 @@ test("sensitive requests require explanation and an exact version disclosure on 
   assert.equal((await world.turn("join", { ack: a.version })).status, "join");
 });
 
+test("publisher acknowledgment covers exact client, caller and simulation scope", async t => {
+  const { server, form, identity } = await publisher(t, { clock: true });
+  const first = { ...form, clients: [tag(91), tag(92)], callers: [tag(41), tag(42)],
+    intervalMs: 1000, justification: "Clock updates for approved clients" };
+  const { id } = await server.describe(first);
+  const request = { ...first, acknowledged: id };
+  const row = await server.submit(request);
+  assert.equal(row.status, "pending");
+  const reordered = { ...request, clients: [...first.clients].reverse(), callers: [...first.callers].reverse() };
+  assert.equal((await server.describe(reordered)).id, id);
+  assert.deepEqual(await server.submit(reordered), row);
+  for (const change of [{ clients: [tag(91)] }, { clients: [tag(91), tag(93)] }, { callers: [tag(42)] },
+    { idle: "freeze" }, { stepMs: 101 }, { maxSteps: 4 }, { intervalMs: 2000 }]) {
+    const changed = { ...request, ...change };
+    const fresh = await server.describe(changed);
+    assert.notEqual(fresh.id, id);
+    await assert.rejects(server.submit(changed), /backend-admission-refused/);
+    const next = await server.submit({ ...changed, acknowledged: fresh.id });
+    assert.equal(next.status, "pending");
+    assert.notEqual(next.version, row.version);
+  }
+  for (const change of [{ clients: [] }, { clients: Array(1) }, { clients: [tag(91), tag(91)] },
+    { abi: "unknown" }, { idle: "always" }, { stepMs: 0 }, { maxSteps: 129 }])
+    await assert.rejects(server.describe({ ...request, ...change }), /backend-admission-refused/);
+  assert.equal(identity.started, 0);
+});
+
 test("unknown licensing and doubtful ownership trigger additional questions for Roc too", async t => {
   const { server, form } = await publisher(t, { roc: true });
   for (const changes of [{ license: "custom" }, { sourceLicense: "unrecognized" }, { ownership: "doubtful" }]) {

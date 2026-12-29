@@ -39,8 +39,10 @@ export class AccountNotifications {
   #accounts;
   #authority;
   #trust;
+  #activity;
 
-  constructor(accounts, trust) {
+  constructor(accounts, trust, activity = trust) {
+    this.#activity = activity;
     this.#accounts = accounts;
     this.#authority = accounts.namespaces;
     this.#trust = trust;
@@ -70,7 +72,7 @@ export class AccountNotifications {
     check(graph(ref));
     const { sql, atomic } = this.#authority;
     return atomic(() => {
-      const row = this.#trust.notificationSource(ref);
+      const row = this.#activity.notificationSource(ref);
       check(row?.ref === ref && typeof row.kind === "string" && !sql("SELECT 1 FROM notification_events WHERE ref=? AND kind<>?", ref, row.kind).length);
       const { kind, classification, at } = row;
       if (community.has(kind)) {
@@ -86,12 +88,27 @@ export class AccountNotifications {
     });
   }
 
+  #followState(actor, command) {
+    exact(command, ["owner", "op", "topics"]);
+    check(Array.isArray(command.topics) && command.topics.length <= 64);
+    // Return only positional states. Never enumerate stored follows or
+    // distinguish a withdrawn subscription from any other hidden topic.
+    return Array.from(command.topics, topic => {
+      exact(topic, ["kind", "subject"]);
+      const { kind, subject: id } = topic;
+      check(subject(kind, id));
+      if (this.#activity.canFollow?.(actor, kind, id) !== true) return null;
+      return this.#authority.sql("SELECT 1 FROM notification_follows WHERE owner=? AND kind=? AND subject=?",
+        actor, kind, id).length === 1;
+    });
+  }
+
   #follow(actor, command) {
     exact(command, ["owner", "op", "kind", "subject", "enabled"]);
     const { kind, subject: id, enabled } = command, { sql } = this.#authority;
     check(subject(kind, id) && typeof enabled === "boolean");
     if (enabled) {
-      check(this.#trust.canFollow?.(actor, kind, id) === true);
+      check(this.#activity.canFollow?.(actor, kind, id) === true);
       sql(`INSERT OR IGNORE INTO notification_follows(owner,kind,subject,start_seq,started)
         SELECT ?,?,?,coalesce(max(seq),0),? FROM notification_events`, actor, kind, id, Date.now());
     } else sql("DELETE FROM notification_follows WHERE owner=? AND kind=? AND subject=?", actor, kind, id);
@@ -115,12 +132,12 @@ export class AccountNotifications {
     if (community.has(row.kind)) {
       // One comment can match a followed person, thread and room. Suppress
       // it if every match has expired or access has since been withdrawn.
-      if (trust.canReadActivity?.(actor, row.ref) !== true) return null;
+      if (this.#activity.canReadActivity?.(actor, row.ref) !== true) return null;
       const matches = sql(`SELECT kind,subject FROM notification_follows
         WHERE owner=? AND start_seq<? AND started<=? AND
         ((kind='user' AND subject=?) OR (kind='thread' AND subject=?) OR (kind='chatroom' AND subject=?))`,
       actor, row.seq, row.at, row.actor, row.thread, row.chatroom);
-      if (!matches.some(match => trust.canFollow?.(actor, match.kind, match.subject) === true)) return null;
+      if (!matches.some(match => this.#activity.canFollow?.(actor, match.kind, match.subject) === true)) return null;
       return { ...result, destination: "activity" };
     }
     if (trust.operator(actor) !== true || !canReadNamespace("internal", ceiling)) return null;
@@ -232,6 +249,7 @@ export class AccountNotifications {
     return atomic(() => {
       live();
       if (transactions?.enabled) transactions = savedFilter(sql, actor, transactions);
+      if (command.op === "follow-state") return this.#followState(actor, command);
       if (command.op === "follow") return this.#follow(actor, command);
       if (command.op === "resolve") {
         exact(command, ["op", "owner", "id"]);

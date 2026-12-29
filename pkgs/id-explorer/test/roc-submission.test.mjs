@@ -101,6 +101,26 @@ test("charge authorized attempts before bounded UTF-8 intake and preserve the pr
   await assert.rejects(disabled.submit(), { status: 403 });
 });
 
+function assertFirstReceipt(catalog, draft, receipt) {
+  const { id } = draft;
+  const placement = catalog.getPlacement(id);
+  assert.deepEqual(receipt, { id, placement });
+  assert.equal(placement.id, id);
+  assert.equal(placement.title, draft.name);
+  assert.equal(placement.kind, "roc");
+  assert.equal(placement.origin, "web");
+  const { history } = catalog.cabinetHistory(id);
+  assert.equal(history.length, 1);
+  assert.equal(history[0].reason, "auto");
+  assert.deepEqual(history[0].nextSlot, placement.slot);
+  assert.deepEqual(history[0].nextWorldPos, placement.worldPos);
+}
+
+function assertNoCabinet(catalog, id) {
+  assert.equal(catalog.getPlacement(id), null);
+  assert.deepEqual(catalog.cabinetHistory(id).history, []);
+}
+
 test("first release keeps the assigned UUID private until the exact verified package wins publication", async t => {
   for (const group of [false, true]) {
     const { catalog, draft, warm, submit, profile, publisher, usage, wasm } = await setup(t,
@@ -118,11 +138,12 @@ test("first release keeps the assigned UUID private until the exact verified pac
     assert.equal(profile.app, draft.id);
     assert.deepEqual(releases(), []);
     assert.deepEqual(history(), []);
+    assertNoCabinet(catalog, draft.id);
     await assert.rejects(result.openArchive({}), /publication-unavailable/);
     // The caller's copy is not an input to publication.
     result.packet.bytes.fill(0);
     result.packet.artifact = "forged";
-    assert.deepEqual(await result.publishFirst(), { id: draft.id });
+    assertFirstReceipt(catalog, draft, await result.publishFirst());
     assert.equal(usage().apps, 1);
     assert.equal(usage().storageBytes, wasm.length);
     assert.equal(usage().uploadsPerMinute, 3);
@@ -216,6 +237,7 @@ test("first release uses real R2 reservation and cleanup, reauthorizing after th
         path = key;
         assert.match(key, /^launchpad\/v1\//);
         assert.equal(usage().reservedApps, 1);
+        assertNoCabinet(catalog, draft.id);
         assert.equal(usage().reservedBytes, bytes.length);
         assert.equal(Buffer.from(sha256).toString("hex"), sha(bytes));
         assert.deepEqual(new Uint8Array(await new Response(stream).arrayBuffer()), bytes);
@@ -228,7 +250,7 @@ test("first release uses real R2 reservation and cleanup, reauthorizing after th
     };
     const { publishFirst } = await submit();
     if (change === "none") {
-      assert.deepEqual(await publishFirst(), { id: draft.id });
+      assertFirstReceipt(catalog, draft, await publishFirst());
       assert.equal(removed, undefined);
       assert.equal(usage().storageBytes, bytes.length);
       assert.ok(catalog.published(draft.id, draft.namespace, sha(bytes)));
@@ -238,6 +260,7 @@ test("first release uses real R2 reservation and cleanup, reauthorizing after th
       assert.deepEqual(catalog.rows("SELECT * FROM package_objects"), []);
       assert.deepEqual(catalog.rows("SELECT * FROM releases"), []);
       assert.deepEqual(catalog.rows("SELECT * FROM release_history"), []);
+      assertNoCabinet(catalog, draft.id);
     }
     assert.equal(usage().reservedApps, 0);
     assert.equal(usage().uploadsPerMinute, 3);

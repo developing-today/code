@@ -37,13 +37,13 @@ The E2 save journals accepted plays, draws and passes, with the deal, cursor and
 
 `app.toml` declares `id = "orchard-eights"`, `name = "Orchard Eights"`, `version = "0.1.0"`, `primary_genre = "card"`, `genres = ["card", "tabletop"]`, `[program] kind = "roc-world"` (`source = "program/"`), `[interfaces.web] mode = "adapter"` (`route = "/orchard-eights"`), all 8 platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`), `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/orchard-eights-web.wasm"`, `purity = "pure"`, and `permissions = []` (`game/Game.roc:442` returns `wants = |_m| "{}"` and includes 54 inline `expect` tests).
 
-From this app's directory inside the `pkgs/id` Nix development shell:
+From the repository root:
 
 ```sh
-roc test game/main.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/orchard-eights/game/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/orchard-eights/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/orchard-eights/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/orchard-eights/stdio/build.sh
 ```
 
 ## Host ABI & Platform Contracts

@@ -26,11 +26,11 @@ For the **ROC Arcade Catalog** (`#28437`) and `doc/roc-arcade-program/`, this re
 
 ### Comparing the Three visionOS Presentation Modes
 
-| visionOS Presentation Mode | Rendering Backend | Spatial Footprint | Input Capabilities | RealityKit-Only Features |
-| :--- | :--- | :--- | :--- | :--- |
-| **Monoscopic Metal view** | Godot Metal rendering driver on a 2D texture | Standard 2D visionOS window | Keyboard & classic game controller (no hand tracking or spatial controllers) | None |
-| **CompositorServices** | Godot Metal rendering driver | Full XR (`ImmersiveSpace`) | Keyboard/controller + hand tracking & spatial controllers | None |
-| **`GodotRealityKit`** | Apple RealityKit (`RealitySceneTree`) | Shared-space **volumetric windows** (volumetric camera mode) or immersive experiences | visionOS spatial interaction + standard inputs | visionOS hover effects, custom nodes (e.g., `RealityPortalMeshInstance3D`) |
+| visionOS Presentation Mode | Rendering Backend                            | Spatial Footprint                                                                     | Input Capabilities                                                           | RealityKit-Only Features                                                   |
+| :------------------------- | :------------------------------------------- | :------------------------------------------------------------------------------------ | :--------------------------------------------------------------------------- | :------------------------------------------------------------------------- |
+| **Monoscopic Metal view**  | Godot Metal rendering driver on a 2D texture | Standard 2D visionOS window                                                           | Keyboard & classic game controller (no hand tracking or spatial controllers) | None                                                                       |
+| **CompositorServices**     | Godot Metal rendering driver                 | Full XR (`ImmersiveSpace`)                                                            | Keyboard/controller + hand tracking & spatial controllers                    | None                                                                       |
+| **`GodotRealityKit`**      | Apple RealityKit (`RealitySceneTree`)        | Shared-space **volumetric windows** (volumetric camera mode) or immersive experiences | visionOS spatial interaction + standard inputs                               | visionOS hover effects, custom nodes (e.g., `RealityPortalMeshInstance3D`) |
 
 **Takeaway for ROC Arcade**: If a Godot-hosted ROC Arcade cabinet only needs a 2D flat-window viewport or a traditional full-takeover VR space, Godot's native Metal driver (monoscopic window or `CompositorServices`) avoids shader translation overhead. `GodotRealityKit` is specifically justified when a tabletop/shared-space **volumetric arcade cabinet** or native visionOS hover/portal integration is required.
 

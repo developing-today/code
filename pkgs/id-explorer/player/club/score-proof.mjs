@@ -149,6 +149,20 @@ async function digest(data) {
   const sum=await crypto.subtle.digest("SHA-256",data);
   return Array.from(new Uint8Array(sum),byte=>byte.toString(16).padStart(2,"0")).join("");
 }
+export const SUPPORTED_RECEIPT_ABIS = Object.freeze([
+  "id.roc-web-wasm/v1",
+  "id.vm-replay/v1",
+  "id.vm-watch/v1",
+  "id.vm-telemetry/v1",
+]);
+export const VALID_RECEIPT_METRICS = Object.freeze([
+  "points", "score", "timeMs", "ms", "frames", "level", "pct",
+  "elo", "kda", "wins", "moves", "count", "speed", "ratio",
+  "presses", "pings", "loops", "gems", "writes", "tests",
+  "laps", "coins", "deaths", "kills", "assists", "health",
+  "bestLapMs", "completionPct", "levelReached", "levelsCompleted",
+]);
+
 export async function verifyScoreReceipt(receipt, keyset, canonicalRunJson) {
   if (!matchesRunIssuer(receipt?.issuer,globalThis.location?.origin)) return false;
   return verifyWithRegistry(receipt, keyset, canonicalRunJson);

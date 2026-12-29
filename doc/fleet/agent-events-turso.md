@@ -215,6 +215,7 @@ what remains unverified about the successor.
   task's limits: no drops, no default flips; both hold.
 - Nothing else: the sink, the primitives, the writer flips, and
   the health fields are built and default-safe today.
+
 ## Schedule-registry cross-reference
 
 For current schedule definitions and retirement states of the writers, readers, and cutover timers referenced above, see [doc/fleet-schedule-registry.md](../fleet-schedule-registry.md):

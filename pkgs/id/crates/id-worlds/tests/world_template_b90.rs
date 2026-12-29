@@ -1,3 +1,16 @@
+//! Integration tests for `id_worlds::world_template` export and secret
+//! stripping (`Refs #20792`, `Refs #20785`).
+//!
+//! ABI drift audit note: this suite exercises host-side template export in
+//! `pkgs/id/crates/id-worlds/src/world_template.rs`
+//! (`TEMPLATE_FORMAT_VERSION = 1`, `UNRESOLVED_REFERENCE`, `export_template`,
+//! `retained_entries`, `stripped_entries`). It operates strictly on the Rust
+//! host layer above the Wasm32 guest ABI defined in
+//! `pkgs/id/examples/roc-world/ABI.md`,
+//! `pkgs/id/examples/roc-world/platform.roc`, and
+//! `pkgs/id/crates/id-worlds/src/sandbox.rs`, with no guest FFI or Roc
+//! platform binding drift.
+
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::collections::BTreeMap;

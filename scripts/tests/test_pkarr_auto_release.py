@@ -41,7 +41,16 @@ class PkarrAutoReleaseContract(unittest.TestCase):
             "--health-url https://pkarr.developing-today.workers.dev/version", workflow
         )
         self.assertIn("node --test gha-publish.test.mjs", workflow)
-        self.assertIn("wrangler@4.169.1", workflow)
+        # #35124 cluster A: the shared driver runs through the cf
+        # already installed in the release copy, never a wrangler
+        # wrapper. The workflow's own cf upload stays: it passes the
+        # exact prebuilt candidate to the driver via --version-id.
+        self.assertIn('cf_bin="$release/node_modules/.bin/cf"', workflow)
+        self.assertIn('--cf-bin "$cf_bin"', workflow)
+        self.assertNotIn("--wrangler-bin", workflow)
+        self.assertNotIn("wrangler@", workflow)
+        self.assertNotIn("node_modules/wrangler", workflow)
+        self.assertNotIn("node_modules/wrangler", manual)
         toolchain = json.loads(
             (ROOT / "pkgs/pkarr-worker/gha-toolchain/package.json").read_text()
         )
@@ -50,8 +59,8 @@ class PkarrAutoReleaseContract(unittest.TestCase):
             workflow,
         )
         self.assertIn(
-            f"require('./node_modules/wrangler/package.json').version\")\" = {toolchain['devDependencies']['wrangler']}",
-            workflow,
+            f'test "$(./node_modules/.bin/cf --version)" = {toolchain["devDependencies"]["cf"]}',
+            manual,
         )
         self.assertIn("working-directory: .", workflow)
         self.assertIn("record-worker-deploy.sh", workflow)

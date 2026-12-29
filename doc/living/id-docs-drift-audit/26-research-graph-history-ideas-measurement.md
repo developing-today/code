@@ -5,7 +5,7 @@
 - **Tracking**: Refs #20792, Refs #18437, Refs #20785
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`)
 
-> **Status update (`1e98939b`, 2026-12-28 UTC):** Re-verified against `origin/main` (`1e98939b`). `namespace_definition.rs` (`RS6-02`), `research-transports.md` (`RS6-04`), and the 25-vector `pkgs/id/tests/fixtures/port-v1.json` fixture (`RS6-05`) still hold; `participants: 256` (`RS6-05`) shifted from `pkgs/id/crates/id-worlds/src/world/mod.rs:261` to `:261`. Removed the duplicate indented table appended under `## Notes`.
+> **Status update (`b95b55063df0`, 2026-12-28 UTC):** Re-audited statically against `b95b55063df04365f8bce6e63951b0858601cec1` (`compiled_by_producer: false`). `namespace_definition.rs` (`RS6-02`), `research-transports.md` (`RS6-04`), and the 25-vector `pkgs/id/tests/fixtures/port-v1.json` fixture plus `participants: 256` in `WorldLimits::default` (`RS6-05`, `pkgs/id/crates/id-worlds/src/world/mod.rs:259,261`) still hold. `RS6-01` and `RS6-03` remain unverifiable.
 
 ## Coverage Statement
 

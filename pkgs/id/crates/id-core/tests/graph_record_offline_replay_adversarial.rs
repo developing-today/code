@@ -41,8 +41,8 @@ fn signed_record_opens_cleanly_and_assertions_preserve_signed_order_and_provenan
         .map_err(|err| format!("sign failed: {err}"))?;
 
     let dispatch = ProfileDispatch::default();
-    let opened = open(signed.envelope.clone(), &dispatch)
-        .map_err(|err| format!("open failed: {err}"))?;
+    let opened =
+        open(signed.envelope.clone(), &dispatch).map_err(|err| format!("open failed: {err}"))?;
     assert_eq!(opened.id, signed.id);
     assert_eq!(opened.record, record);
 
@@ -166,7 +166,10 @@ fn from_payload_rejects_unknown_critical_field_unsupported_schema_and_over_limit
     let future_bytes = encode_canonical(&future_schema_val)
         .map_err(|err| format!("encode future failed: {err}"))?;
     let schema_err = GraphRecord::from_payload(&future_bytes);
-    assert_eq!(schema_err, Err(RecordError::UnsupportedSchema(SCHEMA_VERSION + 1)));
+    assert_eq!(
+        schema_err,
+        Err(RecordError::UnsupportedSchema(SCHEMA_VERSION + 1))
+    );
     if let Err(err) = schema_err {
         assert_eq!(err.class(), "unsupported");
     }

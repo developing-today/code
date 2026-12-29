@@ -124,6 +124,10 @@ export async function showAccountReport(host, id, after = null, source = null) {
     if (data.report !== id) throw Error("Wrong review");
     detail.append(element("h3", data.decision === "refer" ? "Referred for account action" : "Dismissed"),
       element("p", data.reason), element("p", "Reviewed by " + reviewer, "hash"));
+    if (host.manage && data.decision === "refer" && related?.graphCase && actor !== reporter && actor !== target)
+      detail.append(button("Review access for this case", () => host.manage({
+        caseId: related.caseId, report: id, ruling: ruling.id, target,
+      })));
     return;
   }
   if (actor === reporter || actor === target) {

@@ -59,6 +59,7 @@ Challenge : {
 }
 
 Model : {
+    local_only : Bool,
     notes : List(Note),
     active_note : Str,
     events : U64,
@@ -107,8 +108,12 @@ App := {}.{
     stdio_program = { init: stdio_init, update: stdio_update, view: stdio_view }
 }
 
+offline_seed : U64
+offline_seed = 18446744073709551615
+
 init : U64 -> Model
 init = |seed| {
+    local_only: seed == offline_seed,
     notes: [],
     active_note: "",
     events: 0,
@@ -117,7 +122,7 @@ init = |seed| {
     stdio_reply: "READY Vault",
     # Normalised so restart increments can never overflow; the seed
     # rotates choice order per run (see challenge_question display).
-    seed: seed % 1000003,
+    seed: if seed == offline_seed { 0 } else { seed % 1000003 },
     challenge: idle_challenge,
 }
 
@@ -134,7 +139,9 @@ update = |model, pid, ev| {
         last_participant: pid,
         last_payload: ev,
     }
-    if pid != 0 and Line.parse_line(ev).command == "graphquiz" {
+    if model.local_only and pid == 0 {
+        model
+    } else if pid != 0 and Line.parse_line(ev).command == "graphquiz" {
         { ..base, stdio_reply: practice_reply(ev) }
     } else if pid == 0 {
         base
@@ -1037,7 +1044,12 @@ layout = |model, width, _height| {
 # --- Records, Wants, Snapshot / Restore (100% wasm32-safe JSON) ------------
 
 wants : Model -> Str
-wants = |_model| "{\"v\":1,\"subscribe\":[\"notes\"],\"requests\":[]}"
+wants = |model|
+    if model.local_only {
+        "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+    } else {
+        "{\"v\":1,\"subscribe\":[\"notes\"],\"requests\":[]}"
+    }
 
 records : Model -> Str
 records = |model| {
@@ -1116,6 +1128,7 @@ collect_edge_json = |notes| {
 
 snapshot : Model -> Str
 snapshot = |model| {
+    mode_field = if model.local_only { ",\"local_only\":true" } else { "" }
     notes_j = Str.join_with(List.map(model.notes, encode_note_snap), ",")
     # Additive flat ch_* fields only while non-idle, so an idle snapshot
     # is byte-identical to the legacy form and legacy snapshots (no ch_*
@@ -1129,7 +1142,7 @@ snapshot = |model| {
     } else {
         ",\"ch_phase\":${Line.json_quote(ch.phase)},\"ch_round\":${U64.to_str(ch.round)},\"ch_score\":${U64.to_str(ch.score)},\"ch_lives\":${U64.to_str(ch.lives)},\"ch_streak\":${U64.to_str(ch.streak)},\"ch_best\":${U64.to_str(ch.best_streak)},\"ch_cleared\":${U64.to_str(ch.cleared)},\"ch_hint\":${U64.to_str(hint_flag)},\"ch_penalty\":${U64.to_str(ch.hint_penalty)},\"ch_variant\":${U64.to_str(ch.variant)},\"ch_seed\":${U64.to_str(model.seed)},\"ch_message\":${Line.json_quote("")}"
     }
-    "{\"v\":\"OBS1\",\"events\":${U64.to_str(model.events)},\"lp\":${U64.to_str(model.last_participant)},\"pl\":${Line.json_quote(model.last_payload)},\"active\":${Line.json_quote(model.active_note)},\"notes\":[${notes_j}]${challenge_json}}"
+    "{\"v\":\"OBS1\"${mode_field},\"events\":${U64.to_str(model.events)},\"lp\":${U64.to_str(model.last_participant)},\"pl\":${Line.json_quote(model.last_payload)},\"active\":${Line.json_quote(model.active_note)},\"notes\":[${notes_j}]${challenge_json}}"
 }
 
 ## Score bounds for a run that has cleared rounds 1..cleared in order:
@@ -1263,6 +1276,7 @@ restore = |text| match RocJson.decode(text) {
             {
                 notes: restored_notes,
                 active_note: if has_note(restored_notes, active_raw) { active_raw } else { "" },
+                local_only: RocJson.get_bool_or(doc, "local_only", Bool.False),
                 events: RocJson.get_number_u64_or(doc, "events", 0),
                 last_participant: RocJson.get_number_u64_or(doc, "lp", 0),
                 last_payload: RocJson.get_string_or(doc, "pl", ""),
@@ -1818,4 +1832,25 @@ expect {
     saved = snapshot(answered)
     answered.challenge.message != "" and snapshot(restore(saved)) == saved
     and restore(saved).challenge.variant == started.challenge.variant
+}
+
+# The reserved launch uses the normal seed-zero rules without live inputs.
+expect {
+    live_start = init(0)
+    local_start = init(18446744073709551615)
+    join_event = "{\"cap\":\"players\",\"event\":\"joined\",\"participant\":{\"id\":7,\"name\":\"Ann\"}}"
+    played = update(local_start, 1, "hello vault")
+    saved = snapshot(played)
+    loaded = restore(saved)
+    local_start == { ..live_start, local_only: Bool.True }
+    and wants(live_start) == "{\"v\":1,\"subscribe\":[\"notes\"],\"requests\":[]}"
+    and wants(restore(snapshot(live_start))) == wants(live_start)
+    and !(Str.contains(snapshot(live_start), "local_only"))
+    and wants(local_start) == "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+    and update(local_start, 0, join_event) == local_start
+    and wants(played) == wants(local_start)
+    and wants(loaded) == wants(local_start)
+    and snapshot(loaded) == saved
+    and records(loaded) == records(played)
+    and List.len(loaded.notes) == 1
 }

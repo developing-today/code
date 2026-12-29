@@ -85,9 +85,24 @@ fn presented_position_prefers_prediction_and_falls_back_to_applied_world_positio
 fn intent_outbox_and_journal_tail_catch_up_respect_lag_budget() {
     let mut outbox = IntentOutbox::default();
     assert!(outbox.is_empty());
-    let id1 = outbox.propose(None, Proposal::Retract { id: "e1".to_owned() });
-    let id2 = outbox.propose(Some(1), Proposal::Retract { id: "e2".to_owned() });
-    let id3 = outbox.propose(Some(2), Proposal::Retract { id: "e3".to_owned() });
+    let id1 = outbox.propose(
+        None,
+        Proposal::Retract {
+            id: "e1".to_owned(),
+        },
+    );
+    let id2 = outbox.propose(
+        Some(1),
+        Proposal::Retract {
+            id: "e2".to_owned(),
+        },
+    );
+    let id3 = outbox.propose(
+        Some(2),
+        Proposal::Retract {
+            id: "e3".to_owned(),
+        },
+    );
     assert_eq!(outbox.len(), 3);
     assert!(id1 < id2 && id2 < id3);
 

@@ -68,20 +68,29 @@ stream state are untouched by the game.
 - **Program & web adapter:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/media-viewer"`
 - **Platforms & surface:** `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/media-viewer-web.wasm"`
 - **Capabilities & purity:** `purity = "pure"`, `permissions = []` (matches `wants = |_model| "{}"` in `core/App.roc`, covered by 22 inline `expect` tests)
-- **Build & test:** `roc test apps/media-viewer/core/main.roc`, `program/build.sh` (`program/media-viewer.wasm`), `web/build.sh` (`web/media-viewer-web.wasm`), and `stdio/build.sh` (`stdio/media-viewer-stdio`)
+- **Build & test:** From the repository root (remote CI is the supported verification path):
+
+```sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/media-viewer/core/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/media-viewer/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/media-viewer/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/media-viewer/stdio/build.sh
+```
+
+(`program/build.sh` emits `program/media-viewer.wasm`, `web/build.sh` emits `web/media-viewer-web.wasm`, and `stdio/build.sh` emits `stdio/media-viewer-stdio`.)
 
 ## Host ABI & Platform Contracts
 
 `media-viewer` targets three Roc platform bindings (`program/main.roc`, `web/main.roc`, `stdio/main.roc`) alongside multi-protocol adapter delivery declared in `app.toml` (`supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `[interfaces.web] mode = "adapter"`, `route = "/media-viewer"`, `wasm_bundle = "web/media-viewer-web.wasm"`):
 
-- **`roc-world`** (`program/main.roc` -> `App.program`): Implements the [`roc-world` Host ABI](../../examples/roc-world/ABI.md) for native/host execution and semantic/text protocol adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`).
+- **`roc-world`** (`program/main.roc` -> `App.program`): Implements the [`roc-world` Host ABI](../../examples/roc-world/ABI.md) (Wasm32 8-callback Plaza ABI v1 `plaza_*` guest compiled to `program/media-viewer.wasm`) for host execution and semantic/text protocol adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`).
 - **`roc-web-wasm`** (`web/main.roc` -> `App.program`): Implements the [`roc-web-wasm` Host ABI](../../examples/roc-web-wasm/ABI.md) for browser WASM adapter delivery at `/media-viewer`.
-- **`roc-stdio`** (`stdio/main.roc` -> `App.stdio_program`): Exposes the line-mode stdio entrypoint directly from `App.stdio_program` (zero `0x1B` escape bytes).
+- [**`roc-stdio`**](../../examples/roc-stdio/README.md) (`stdio/main.roc` -> `App.stdio_program`): Exposes the native `x64musl` 3-callback line-mode stdio entrypoint directly from `App.stdio_program` (zero `0x1B` escape bytes).
 
 ### Capabilities & Wants Contract
 
 - **Manifest declaration (`app.toml`)**: `purity = "pure"`, `permissions = []`.
-- **Runtime `wants` (`core/App.roc:154-155`)**: `wants = |_model| "{}"` emits an empty capability request object on every state.
+- **Runtime `wants` (`core/App.roc:154-155`)**: `wants = |_model| "{}"` (checked at `core/App.roc:2200` and wired into `App.program` at `core/App.roc:96`) emits an empty capability request object on every state per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and [`roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol).
 - **Audit status**: Pure manifest declaration and empty `wants` contract match across `app.toml` and Roc bindings with zero runtime ABI drift observed.
 
 ## Scheduled CI & Fleet Registry

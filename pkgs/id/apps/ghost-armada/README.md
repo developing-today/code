@@ -107,9 +107,9 @@ nix develop ./pkgs/id --command roc test pkgs/id/apps/ghost-armada/game/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/ghost-armada/program/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/ghost-armada/web/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/ghost-armada/stdio/main.roc
-bash pkgs/id/apps/ghost-armada/program/build.sh
-bash pkgs/id/apps/ghost-armada/web/build.sh
-bash pkgs/id/apps/ghost-armada/stdio/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/ghost-armada/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/ghost-armada/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/ghost-armada/stdio/build.sh
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app ghost-armada
 ```
 
@@ -130,10 +130,13 @@ python3 -I pkgs/id/scripts/roc_app_census.py --check --app ghost-armada
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
-- **Wants & capability parity**: `game/Game.roc:1678-1679` returns
-  `wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"` (zero runtime host
+- **Wants & capability parity**: [`game/Game.roc`](game/Game.roc) lines 1678–1679
+  return `wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"` (checked by
+  inline `expect`s at `game/Game.roc:2468` and `2579`; zero runtime host
   subscriptions or capability requests per
   [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)),
-  while `app.toml` declares `purity = "pure"` alongside
-  `permissions = ["graph", "graph.read"]` (`Game.program` at `game/Game.roc:143`,
+  while [`app.toml`](app.toml) lines 22–23 declare `purity = "pure"` alongside
+  `permissions = ["graph", "graph.read"]` even though `id.ghost-armada/v1:*`
+  triples are emitted passively in `records` JSON (`game/Game.roc:2052`, checked
+  at `game/Game.roc:2422`; `Game.program` at `game/Game.roc:143`,
   `Game.stdio_program` at `game/Game.roc:150`, 48 inline `expect` checks).

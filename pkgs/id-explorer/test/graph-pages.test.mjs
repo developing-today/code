@@ -73,6 +73,32 @@ test("oracle: a real RunSession records page IDs in order and replays without tr
   assert.equal(checked.ok, true, JSON.stringify(checked));
 });
 
+test("oracle: a page replay pin requires a complete private journal, independent of caller storage", async t => {
+  const { events, journalRef: replayRef } = await play();
+  t.mock.method(globalThis, "fetch", assert.fail);
+  for (const replay of [undefined, null, [], events.slice(1), events.toReversed(), [null]])
+    assert.throws(() => launch({ replay, replayRef, resolve: assert.fail }), bad("replay"));
+  assert.throws(() => launch({ replay: events }), bad("replay"));
+  for (const [key, limit] of [["effects", events.length - 1], ["outputBytes", events[0].bytes.length]])
+    assert.throws(() => launch({ replay: events, replayRef, budget: { ...budget, [key]: limit } }), bad(key));
+
+  // Stored JSON keys may be sorted independently of the original wire order.
+  const replay = structuredClone(events);
+  for (const e of replay) e.binding = Object.fromEntries(Object.entries(e.binding).reverse());
+  const { next, session, guest } = launch({ replay, replayRef, budget: { ...budget, bandwidthBytes: 0 } });
+  replay[0].bytes.fill(0);
+  replay[1].binding.position = "999";
+  replay.length = 0;
+  assert.throws(() => session.finish(), bad("incomplete"));
+  for (let i = 0; i < events.length; ++i) assert.equal(await next(), 1);
+  assert.deepEqual(JSON.parse(guest.snapshot()).items, snap.items);
+  const result = session.finish();
+  assert.deepEqual(result.events, events);
+  assert.equal(result.journalRef, replayRef);
+  assert.equal(result.metering.pulls, 0);
+  assert.equal(result.metering.bandwidthBytes, 0);
+});
+
 test("oracle: replay still needs the same policy, grant, result order and visibility", async () => {
   const { events: replay, journalRef: replayRef } = await play();
   const mode = { replay, replayRef };

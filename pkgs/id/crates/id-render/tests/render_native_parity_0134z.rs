@@ -20,8 +20,8 @@ const SUPER_APP_DOC: &str = r#"<document version="1">
 </document>"#;
 
 #[test]
-fn lower_native_is_deterministic_for_structured_forms_and_emits_platform_json()
--> Result<(), String> {
+fn lower_native_is_deterministic_for_structured_forms_and_emits_platform_json() -> Result<(), String>
+{
     let doc = parse(SUPER_APP_DOC).map_err(|err| format!("parse failed: {err:?}"))?;
     validate(&doc).map_err(|err| format!("validate failed: {err:?}"))?;
 
@@ -51,7 +51,9 @@ fn lower_native_is_deterministic_for_structured_forms_and_emits_platform_json()
     let json_a = emit_native_json(&artefact_a, &report_a);
     let json_b = emit_native_json(&artefact_b, &report_b);
     if json_a != json_b {
-        return Err("emit_native_json output was non-deterministic across identical runs".to_owned());
+        return Err(
+            "emit_native_json output was non-deterministic across identical runs".to_owned(),
+        );
     }
     if !json_a.contains("mac") {
         return Err("emit_native_json output omitted target platform name".to_owned());

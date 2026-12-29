@@ -88,6 +88,13 @@ export function mountPrivateMarket(region, { buyer, operator, home, currency, cu
     const result = status ?? await call("receipt", id);
     check(result.order === id);
     panel.replaceChildren();
+    if (result.state === "cancelled") {
+      check(result.tx_id === null);
+      add("h2", "Order cancelled");
+      add("p", "No payment was taken for this order.");
+      button("Back to catalog", () => catalog());
+      return;
+    }
     if (result.state === "open" && result.tx_id === null) {
       add("h2", "Payment not confirmed");
       button("Check purchase status", () => receipt(id), id);

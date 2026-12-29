@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { digest } from "../graph/pack.mjs";
 import { NamespaceAuthority } from "../src/namespace-registry.mjs";
-import { NamespaceOverrides, OVERRIDE_RANK_VERSION, overrideConfig, signOverride } from "../src/namespace-overrides.mjs";
+import { rankNamespaces } from "../src/namespace-ranking.mjs";
+import { defaultWeights } from "../src/namespace-weights.mjs";
+import { alteredResolution, NamespaceOverrides, OVERRIDE_RANK_VERSION, overrideConfig,
+  signOverride } from "../src/namespace-overrides.mjs";
 import { catalogDb } from "./catalog-db.mjs";
 
 const id = n => digest(Uint8Array.of(n));
@@ -244,6 +247,90 @@ test("ranking-led intersects hard pins and applies soft weights at most once per
   const adjusted = await resolve([user]);
   assert.equal(adjusted.target, a.target);
   assert.notEqual(adjusted.trace.proposals[0].weighted.version, OVERRIDE_RANK_VERSION);
+});
+
+test("ranking-led preserves the canonical and explicit heads until a signed intervention wins", async t => {
+  const { rows: [official, ordinary, prior], state, trust, sign, resolve, open } = await fixture(t);
+  const rows = [ordinary, official].map((row, i) => {
+    const era = id(70 + i), canonical = row === official;
+    return { ...row, era, social: { own: !canonical }, signals: { namespace: row.namespace, era,
+      home: String(i + 1).repeat(64), classification: "public", asOf: eventTime, canonical,
+      claimClass: canonical ? "reserved" : "standard" } };
+  });
+  const options = { mode: "deterministic", asOf: eventTime, state: id(90),
+    weights: { version: id(91), values: defaultWeights(query.kind) },
+    admit: () => true, canonical: row => row.binding === official.binding };
+  trust.ranking = req => rankNamespaces(req.query, rows, options);
+  state.policy.strategies = ["ranking-led"];
+  state.policy.preferences = { app: 0, user: 0, server: 0 };
+  const ranked = await sign("app", { mode: "float-ranked" });
+  const global = await resolve([ranked]);
+  const scores = global.trace.proposals[0].weighted.scores;
+  assert.ok(scores[0].total < scores[1].total);
+  assert.equal(scores[0].binding, official.binding);
+  assert.equal(global.binding, official.binding);
+  assert.equal(global.rule, "ranked");
+  assert.equal(global.trace.via, "server-canonical");
+  assert.equal(global.receipt.event.ranked.event.binding, global.binding);
+  assert.equal(global.altered, false);
+  state.policy.preferences.app = 100;
+  assert.equal((await resolve([ranked])).binding, official.binding);
+  const preferred = await sign("app", { mode: "replace", target: ordinary.target });
+  const moved = await resolve([preferred]);
+  assert.equal(moved.binding, ordinary.binding);
+  assert.equal(moved.rule, "app");
+  assert.equal(moved.altered, true);
+  assert.equal(moved.receipt.event.ranked.event.binding, official.binding);
+
+  const explicit = { query: { ...query, namespace: ordinary.namespace } };
+  trust.alternatives = () => [{ ...prior, namespace: ordinary.namespace, score: 500 }];
+  const replace = await sign("user", { mode: "replace", target: prior.target });
+  const current = await resolve([replace], explicit);
+  assert.equal(current.binding, ordinary.binding);
+  assert.equal(current.trace.ranking.via, "explicit");
+  assert.equal(current.receipt.event.ranked.event.binding, current.binding);
+  assert.equal(current.trace.proposals[0].weighted.scores[0].binding, current.binding);
+  assert.equal(current.altered, false);
+
+  state.policy.preferences.user = 100;
+  const changed = await resolve([replace], explicit);
+  assert.equal(changed.binding, prior.binding);
+  assert.equal(changed.rule, "user");
+  assert.equal(changed.altered, true);
+  state.policy.preferences.user = 0;
+  const pin = await sign("server", { mode: "pin-exact", target: prior.target });
+  assert.equal((await resolve([pin], explicit)).binding, prior.binding);
+  trust.ranking = req => rankNamespaces(req.query, [], options);
+  await refused(resolve([replace], explicit), "unavailable");
+  assert.equal((await open().replay(current.ledger)).binding, ordinary.binding);
+});
+
+test("only applied overrides mark a composed choice, including every binding filter", async t => {
+  const { sign, resolve, state, rows: [a, b] } = await fixture(t);
+  const app = await sign("app", { mode: "pin-exact", target: a.target }, { context: "play", kind: query.kind });
+  const server = await sign("server", { mode: "replace", target: a.target });
+  state.policy.strategies = ["specificity", "ladder"];
+  assert.equal((await resolve([app, server])).altered, false);
+  state.policy.combine = "consensus";
+  const joint = await resolve([app, server]);
+  assert.equal(joint.rule, "app");
+  assert.equal(joint.altered, true);
+  state.policy.combine = "first";
+  state.policy.strategies = ["specificity", "ranking-led"];
+  assert.equal((await resolve([app, server])).altered, false);
+  const filter = await sign("server", { mode: "pin-version", version: a.version });
+  assert.equal((await resolve([app, filter])).altered, true);
+
+  state.policy.strategies = ["ranking-led"];
+  const weighted = await resolve([app, server]);
+  assert.equal(weighted.rule, "app");
+  assert.equal(weighted.altered, true);
+  // Older signed ledgers could record false despite an applied override.
+  assert.equal(alteredResolution({ ...weighted.receipt.event, altered: false }), true);
+  const losing = await sign("server", { mode: "replace", target: b.target });
+  assert.equal((await resolve([app, losing])).altered, false);
+  state.policy.preferences = { app: 0, server: 0, user: 0 };
+  assert.equal((await resolve([app, server])).altered, false);
 });
 
 test("host confirmation cannot be disabled, raced or bypassed with an older observed ledger", async t => {

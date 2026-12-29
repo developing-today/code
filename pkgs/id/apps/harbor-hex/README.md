@@ -17,9 +17,18 @@ Each tile is a fork channel: a `q` tile joins its `q` and `r` faces, an `r` tile
 ## Layout
 
 - `game/Game.roc` / `game/main.roc`: Pure connection-game model implementing `init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, and `restore` (29 inline `expect` tests in `game/Game.roc`).
-- `program/main.roc`: Thin `roc-world` entry point exporting `Game.program` (no standalone `program/build.sh` is checked in yet).
-- `stdio/main.roc`: Thin `roc-stdio` entry point supporting `records` / `state` inspection and `reset` (no standalone `stdio/build.sh` is checked in yet).
+- `program/main.roc` (`program/build.sh`, delegating to `pkgs/id/scripts/build-midway.sh`): Thin `roc-world` wasm32 entry point exporting `Game.program` (`program/harbor-hex.wasm`).
+- `stdio/main.roc` (`stdio/build.sh`, delegating to `pkgs/id/scripts/build-midway.sh`): Thin `roc-stdio` native `x64musl` CLI entry point supporting `records` / `state` inspection and `reset` (`stdio/harbor-hex-stdio`).
 - `web/main.roc` (`web/build.sh`, delegating to `pkgs/id/scripts/build-midway.sh`): Thin `roc-web-wasm` entry point.
+
+From the repository root, run the inline `expect` suite (29 checks in `game/Game.roc`) and build each platform target via:
+
+```sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/harbor-hex/game/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/harbor-hex/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/harbor-hex/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/harbor-hex/stdio/build.sh
+```
 
 ## Commands & Persistence
 
@@ -40,11 +49,11 @@ Each tile is a fork channel: a `q` tile joins its `q` and `r` faces, an `r` tile
 This app targets the `id` host ABI contracts and exposes three thin platform wrappers over `game/Game.roc`:
 
 - **Platform ABI Specs**:
-  - [`roc-world` ABI](../../examples/roc-world/ABI.md) — native host entry point in `program/main.roc` exporting `Game.program` (`[program] kind = "roc-world"`, `source = "program/"`).
-  - [`roc-web-wasm` ABI](../../examples/roc-web-wasm/ABI.md) — browser WebAssembly entry point in `web/main.roc` exporting `Game.program`, built to `web/harbor-hex-web.wasm` and served via web adapter route `/harbor-hex`.
-  - **`roc-stdio`** — CLI inspection/REPL entry point in `stdio/main.roc` exporting `Inspect.stdio_resettable(Game.program)`.
+  - [`roc-world` ABI](../../examples/roc-world/ABI.md) — `program/main.roc` binds [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc) exporting `Game.program` (`game/Game.roc:69-79`; `[program] kind = "roc-world"`, `source = "program/"`, built to `program/harbor-hex.wasm`).
+  - [`roc-web-wasm` ABI](../../examples/roc-web-wasm/ABI.md) — `web/main.roc` binds [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) exporting `Game.program` (`game/Game.roc:69-79`), built to `web/harbor-hex-web.wasm` and served via web adapter route `/harbor-hex`.
+  - [**`roc-stdio`**](../../examples/roc-stdio/README.md) — `stdio/main.roc` binds [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) exporting `Inspect.stdio_resettable(Game.program)` (built to `stdio/harbor-hex-stdio`, driven by [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)).
 - **Manifest & Surface Contract (`app.toml`)**:
   - `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
   - `default_surface = "text"`, `line_mode = true`
-  - `purity = "pure"`, `permissions = []`
-- **Host Effect Subscriptions (`wants`)**: `game/Game.roc` defines `wants = |_model| "{}"`, declaring no host subscriptions or outbound requests and matching `purity = "pure"` / `permissions = []` with zero runtime ABI drift.
+  - `purity = "pure"`, `permissions = []` (`app.toml:22-23`)
+- **Host Effect Subscriptions (`wants`)**: `game/Game.roc:639-640` defines `wants = |_model| "{}"` (wired into `Game.program` at `game/Game.roc:69-79`), declaring no host subscriptions or outbound requests per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), [`roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol), and [`roc-web-wasm/ABI.md#capability-protocol`](../../examples/roc-web-wasm/ABI.md#capability-protocol), matching `app.toml:22-23` (`purity = "pure"`, `permissions = []`) with zero runtime ABI drift.

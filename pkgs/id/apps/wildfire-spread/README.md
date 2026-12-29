@@ -94,12 +94,18 @@ Declared in `app.toml` (`id = "wildfire-spread"`,
 - **Surface & input:** `default_surface = "text"`,
   `line_mode = true`, `wasm_bundle = "web/wildfire-spread-web.wasm"`
 - **Purity & permissions:** `purity = "pure"`, `permissions = []`
-  (`wants = |_m| "{}"` at `game/Game.roc:461`; 41 inline `expect` checks)
+  (`wants = |_m| "{}"` at `game/Game.roc:460-461`; 41 inline `expect` checks; see [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md))
+- **Host ABI & platform contracts:**
+  - `program/main.roc`: binds `Game.program` against [`roc-world/ABI.md`](../../examples/roc-world/ABI.md)
+  - `web/main.roc`: binds `Game.program` against [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md)
+  - `stdio/main.roc`: binds `Inspect.stdio(Game.program)` via `id-midway-kit` against [`roc-stdio/README.md`](../../examples/roc-stdio/README.md)
 
 ## Test
 
 ```sh
+nix develop ./pkgs/id --command roc check pkgs/id/apps/wildfire-spread/game/main.roc
 nix develop ./pkgs/id --command roc test pkgs/id/apps/wildfire-spread/game/main.roc
+python3 pkgs/id/scripts/roc_app_census.py --check --app wildfire-spread
 nix develop ./pkgs/id --command bash pkgs/id/apps/wildfire-spread/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/wildfire-spread/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/wildfire-spread/stdio/build.sh

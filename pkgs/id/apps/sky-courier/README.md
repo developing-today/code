@@ -18,12 +18,14 @@ The seed picks your starting companion. Your companion expands the hold every tw
 
 ## Verify on Fleet
 
-In the ID starter toolchain, run the following from `pkgs/id/apps/sky-courier`.
+Run the test suite, platform builds, and host parity checks from the repository root:
 
 ```sh
-roc test game/main.roc
-for target in web program stdio; do bash "$target/build.sh"; done
-node test-hosts.mjs
+nix develop ./pkgs/id --command roc test pkgs/id/apps/sky-courier/game/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/sky-courier/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/sky-courier/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/sky-courier/stdio/build.sh
+nix develop ./pkgs/id --command node pkgs/id/apps/sky-courier/test-hosts.mjs
 ```
 
 ## Host ABI & Platform Contracts
@@ -31,9 +33,9 @@ node test-hosts.mjs
 This app targets the `id` host ABI contracts and exposes three thin platform wrappers over `game/Game.roc`:
 
 - **Platform ABI Specs**:
-  - [`roc-world` ABI](../../examples/roc-world/ABI.md) — native host entry point in `program/main.roc` exporting `Game.program` (`[program] kind = "roc-world"`, `source = "program/"`).
+  - [`roc-world` ABI](../../examples/roc-world/ABI.md) — wasm32 host entry point in `program/main.roc` exporting `Game.program` (`[program] kind = "roc-world"`, `source = "program/"`, built to `program/sky-courier.wasm`).
   - [`roc-web-wasm` ABI](../../examples/roc-web-wasm/ABI.md) — browser WebAssembly entry point in `web/main.roc` exporting `Game.program`, built to `web/sky-courier-web.wasm` and served via web adapter route `/sky-courier`.
-  - **`roc-stdio`** — CLI inspection/REPL entry point in `stdio/main.roc` exporting `Game.stdio_program`.
+  - **`roc-stdio`** — native `x64musl` CLI inspection/REPL entry point in `stdio/main.roc` exporting `Game.stdio_program` (built to `stdio/sky-courier-stdio`).
 - **Manifest & Surface Contract (`app.toml`)**:
   - `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
   - `default_surface = "semantic"`, `line_mode = true`

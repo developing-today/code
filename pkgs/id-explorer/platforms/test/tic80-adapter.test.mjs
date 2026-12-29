@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 import { assertAdapterContract, validateDiagnostics } from "../adapter-contract.mjs";
@@ -11,8 +12,9 @@ import { validateSystemDescriptor } from "../system-registry.mjs";
 import {
   TIC80_SYSTEM_DESCRIPTOR,
   TIC_CHUNK,
-  createTic80Adapter,
+  createTic80Adapter as rawCreateTic80Adapter,
   parseTicCartridge,
+  validateTic80CoreWasm,
 } from "../adapters/tic80.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -20,6 +22,14 @@ const fixturesDir = path.resolve(here, "../fixtures/tic80");
 const adapterPath = path.resolve(here, "../adapters/tic80.mjs");
 
 const readFixture = (name) => new Uint8Array(fs.readFileSync(path.join(fixturesDir, name)));
+const coreWasmBytes = readFixture("core/tic80_core.wasm");
+const createTic80Adapter = (arg1, arg2) => {
+  if (arg1 === undefined) return rawCreateTic80Adapter({ coreWasmBytes });
+  if (arg1 && typeof arg1 === "object" && "systemId" in arg1) {
+    return rawCreateTic80Adapter(arg1, { coreWasmBytes, ...(arg2 || {}) });
+  }
+  return rawCreateTic80Adapter({ coreWasmBytes, ...(arg1 || {}) });
+};
 const beaconBytes = readFixture("beacon.tic");
 const badScriptLangBytes = readFixture("bad-script-lang.tic");
 const truncatedBytes = readFixture("truncated.tic");
@@ -585,3 +595,42 @@ test("TIC-80 Round 3: clip() round-trips, spr/map fuel & clipping, script direct
   chainWire.payload.vmState.envs[2999].parent = 0;
   assert.equal(aTbl.restore(chainWire).code, "invalid_payload");
 });
+
+test("TIC-80 WASM core satisfies canonical Plaza ABI v1, zero imports, and rejects negative .wasm fixtures (oracle: M5 WASM ABI)", () => {
+  const valid = validateTic80CoreWasm(coreWasmBytes);
+  assert.equal(valid.ok, true, valid.ok ? "" : valid.reason);
+  const mod = new WebAssembly.Module(coreWasmBytes);
+  assert.equal(WebAssembly.Module.imports(mod).length, 0);
+  const inst = new WebAssembly.Instance(mod, {});
+  assert.equal(inst.exports.plaza_abi_version(), 1);
+
+  // Missing coreWasmBytes fails closed (no JS VM fallback)
+  const noCore = rawCreateTic80Adapter();
+  const miss = noCore.load(beaconBytes);
+  assert.equal(miss.ok, false);
+  assert.equal(miss.code, "missing_core_wasm");
+
+  // Execution tier is browser-wasm-sync
+  const adapter = createTic80Adapter();
+  assert.equal(adapter.load(beaconBytes).ok, true);
+  assert.equal(adapter.getDiagnostics().executionTier, "browser-wasm-sync");
+
+  // Negative .wasm fixtures
+  const badImport = readFixture("bad-import.wasm");
+  assert.equal(validateTic80CoreWasm(badImport).code, "imports_forbidden");
+  assert.equal(rawCreateTic80Adapter({ coreWasmBytes: badImport }).load(beaconBytes).code, "imports_forbidden");
+
+  const oversizedMem = readFixture("oversized-mem.wasm");
+  assert.equal(validateTic80CoreWasm(oversizedMem).code, "memory_too_large");
+  assert.equal(rawCreateTic80Adapter({ coreWasmBytes: oversizedMem }).load(beaconBytes).code, "memory_too_large");
+
+  const startSec = readFixture("start-section.wasm");
+  assert.equal(validateTic80CoreWasm(startSec).code, "start_section_forbidden");
+  assert.equal(rawCreateTic80Adapter({ coreWasmBytes: startSec }).load(beaconBytes).code, "start_section_forbidden");
+
+  // #3352 build.sh strict argument contract
+  const buildSh = path.join(fixturesDir, "build.sh");
+  const badArg = spawnSync("bash", [buildSh, "--unexpected"], { encoding: "utf8" });
+  assert.equal(badArg.status, 2);
+});
+

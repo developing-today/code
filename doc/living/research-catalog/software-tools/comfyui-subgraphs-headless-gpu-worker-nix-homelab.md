@@ -27,19 +27,19 @@ Standard `ComfyUI` installations suffer from mutable Python virtualenvs, conflic
 
 ### 2.2 Reproducible Nix + OCI Worker Packaging
 
-| Layer | Responsibility | Immutability / Pinning Strategy |
-| :--- | :--- | :--- |
-| **Base Runtime & CUDA/PyTorch** | Python interpreter, PyTorch, CUDA toolkit, cuDNN, FFmpeg, system libs | Pinned Nix flake (`nixpkgs` + CUDA overlay) or locked OCI digest built via `nix2container` for fast layer caching. |
-| **ComfyUI Core + Custom Nodes** | ComfyUI release tag (`v0.46.3`+) and vetted custom-node repos | Lock every custom-node Git commit SHA and Python dependency wheel in Nix/lockfile; disable runtime `ComfyUI-Manager` auto-installs in headless worker mode (`--disable-auto-launch` + read-only `/app`). |
-| **Model Weights & Checkpoints** | Multi-GB safetensors, LoRAs, VAEs, ControlNets | Decoupled from container image: mounted **read-only (`ReadOnlyMany`)** via LINSTOR/NFS/local NVMe cache into `/models` with content-hashed manifest paths. |
-| **Ephemeral Outputs & Scratch** | Generated images/videos/meshes | Written to per-job scratch volume and uploaded to object storage / `id` blob store before worker completion. |
+| Layer                           | Responsibility                                                        | Immutability / Pinning Strategy                                                                                                                                                                          |
+| :------------------------------ | :-------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Base Runtime & CUDA/PyTorch** | Python interpreter, PyTorch, CUDA toolkit, cuDNN, FFmpeg, system libs | Pinned Nix flake (`nixpkgs` + CUDA overlay) or locked OCI digest built via `nix2container` for fast layer caching.                                                                                       |
+| **ComfyUI Core + Custom Nodes** | ComfyUI release tag (`v0.46.3`+) and vetted custom-node repos         | Lock every custom-node Git commit SHA and Python dependency wheel in Nix/lockfile; disable runtime `ComfyUI-Manager` auto-installs in headless worker mode (`--disable-auto-launch` + read-only `/app`). |
+| **Model Weights & Checkpoints** | Multi-GB safetensors, LoRAs, VAEs, ControlNets                        | Decoupled from container image: mounted **read-only (`ReadOnlyMany`)** via LINSTOR/NFS/local NVMe cache into `/models` with content-hashed manifest paths.                                               |
+| **Ephemeral Outputs & Scratch** | Generated images/videos/meshes                                        | Written to per-job scratch volume and uploaded to object storage / `id` blob store before worker completion.                                                                                             |
 
 ### 2.3 Kubernetes `DRA` (`v1.34+`) & `Kueue` GPU Scheduling
 
 Kubernetes `DRA` replaces opaque integer counters (`nvidia.com/gpu: 1`) with structured hardware queries (`resource.k8s.io/v1`):
 
 1. **`ResourceSlice`:** Published by the node's DRA driver (NVIDIA's DRA GPU driver moved under `kubernetes-sigs` community governance in 2026), advertising per-GPU attributes such as driver name, VRAM capacity, architecture, and NUMA topology.
-2. **`DeviceClass`:** Defined by cluster admins by *workload intent* (e.g., `inference-gpu`, `shared-gpu`, `gpu-high-memory`) using CEL selectors—for example: `device.driver == "gpu.nvidia.com" && device.attributes["gpu.nvidia.com"].memory.compareTo(quantity("40Gi")) >= 0`.
+2. **`DeviceClass`:** Defined by cluster admins by _workload intent_ (e.g., `inference-gpu`, `shared-gpu`, `gpu-high-memory`) using CEL selectors—for example: `device.driver == "gpu.nvidia.com" && device.attributes["gpu.nvidia.com"].memory.compareTo(quantity("40Gi")) >= 0`.
 3. **`ResourceClaimTemplate`:** Referenced by ComfyUI worker Pods/Jobs so Kubernetes auto-generates a per-Pod `ResourceClaim` matching the required VRAM floor without hardcoding node labels or taints.
 4. **Extended Resource Mapping & `Kueue` Quotas:** `DeviceClass` extended resource mapping (KEP-5004, GA in Kubernetes `v1.37`) bridges legacy manifests during migration, while **Kueue** enforces `ClusterQueue` quotas over `ResourceClaimTemplate` references (supporting device-count, counter-based, and Kubernetes `v1.36+` `DRAConsumableCapacity` capacity-based quotas).
 

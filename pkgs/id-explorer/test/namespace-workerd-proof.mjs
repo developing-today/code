@@ -14,6 +14,7 @@ import { signNamespaceAction, verifyNamespaceAction } from "../src/namespace-sig
 import { approveHome } from "../src/namespace-global.mjs";
 import { signControl } from "../src/namespace-control-signatures.mjs";
 import { graphRecord, primaryGenesis, verifyActionReceipt } from "../src/namespace-registry.mjs";
+import { verifyRanking } from "../src/namespace-ranking-reader.mjs";
 import { origin, signIn } from "./launchpad-fixture.mjs";
 
 const require = createRequire(import.meta.url);
@@ -27,7 +28,7 @@ function textFile(text) {
   return { file, bytes: [...bytes], id: descriptor(file) };
 }
 const quotes = [1, 2].map(i => textFile("Today " + i));
-const edits = ["Edited local line", "Another local line"].map(textFile);
+const edits = ["Edited local line", "Another local line\nToday 2"].map(textFile);
 
 async function fixture(t, federationConfig = null) {
   const contents = await readFile(wasm);
@@ -44,7 +45,7 @@ async function fixture(t, federationConfig = null) {
       import launchpad from "./src/public.ts";
       import { NamespaceOverrides } from "./src/namespace-overrides.mjs";
       import { OverridePolicies, signOverridePolicy } from "./src/namespace-override-policy.mjs";
-      import { NamespaceSearch } from "./src/namespace-search.mjs";
+      import { NamespaceSearch, localNameIndex } from "./src/namespace-search.mjs";
       import { privateGraphBrowser } from "./src/private-graph-browser.mjs";
       import { GraphForks } from "./src/graph-forks.mjs";
       import { rankClaims } from "./src/namespace-collisions.mjs";
@@ -132,6 +133,13 @@ async function fixture(t, federationConfig = null) {
                   policy: () => digest(Uint8Array.of(20)),
                   index(query, reader, pin) {
                     const { namespace, name } = query;
+                    if (namespace == null) {
+                      const local = localNameIndex(authority, () => authority.sql(
+                        "SELECT DISTINCT namespace FROM namespace_actions WHERE classification='public' AND path=?",
+                        name).map(row => row.namespace));
+                      const remote = config.publication.signed.event.namespace;
+                      return [...local(query, reader, pin), ...trust.index({ ...query, namespace: remote }, reader, null)];
+                    }
                     const row = authority.sql("SELECT id FROM namespace_actions WHERE namespace=? AND path=? AND (? IS NULL OR id=?) ORDER BY rank DESC,seq DESC LIMIT 1",
                       namespace, name, pin?.binding ?? null, pin?.binding ?? null)[0];
                     if (row) return [{ namespace, path: name, binding: row.id }];
@@ -152,7 +160,10 @@ async function fixture(t, federationConfig = null) {
                   },
                 };
                 if (browsing) {
-                  this.browser ??= privateGraphBrowser({ accounts: this.accounts, origin: "${origin}", trust });
+                  this.browser ??= privateGraphBrowser({ accounts: this.accounts, origin: "${origin}",
+                    trust: { ...trust, socialOrigin: "${origin}", personalize: () => true },
+                    ranking: { operator: config.operators[0], userKey: actor => actor.slice(2),
+                      allow: (reader, query) => query.name === "today" && query.kind === "text" } });
                   return this.browser.fetch(request);
                 }
                 if (op === "fed-fork") {
@@ -506,6 +517,19 @@ test("two workerd homes keep collisions distinct and never make a withdrawn mirr
     body: JSON.stringify(input),
   });
   const open = reference => ({ method: "open", reference, query: { name: "today", kind: "text" }, pin: null });
+  const query = open("delta").query;
+  const search = await sendRead(owner, { method: "search", query });
+  assert.equal(search.status, 200);
+  assert.match(search.headers.get("cache-control"), /private, no-store/);
+  const decision = await search.json();
+  const verified = await verifyRanking(origin, query, decision, {
+    fetcher: request => runtime.dispatchFetch(request.url),
+  });
+  assert.equal(verified.trace.via, "ranked");
+  assert.equal(verified.winner.target, quotes[1].id);
+  assert.deepEqual(verified.ranked.map(row => row.binding), [localWrite.id, publication.id]);
+  assert.ok(verified.winner.contributions.find(row => row.signal === "own").points > 0);
+  assert.equal(verified.ranked[1].contributions.find(row => row.signal === "own").value, null);
   const opened = await sendRead(owner, open("delta"));
   assert.equal(opened.status, 200);
   assert.match(opened.headers.get("cache-control"), /private, no-store/);
@@ -518,6 +542,8 @@ test("two workerd homes keep collisions distinct and never make a withdrawn mirr
     assert.deepEqual(await denied.json(), { error: "revision-unavailable" });
   };
   await refused(sendRead(visitor, read(handle.target)));
+  await refused(sendRead(owner, { method: "search", query: { ...query, namespace: native.id } }));
+  await refused(sendRead(owner, { method: "search", query }, "https://other.test"));
   await refused(sendRead(owner, open("delta"), "https://other.test"));
   await refused(sendRead(owner, { ...open("delta"), reader: owner.actor }));
   await refused(sendRead(owner, read(edits[0].id)));
@@ -572,7 +598,7 @@ test("two workerd homes keep collisions distinct and never make a withdrawn mirr
   const pin = await (await sendRead(owner, historical)).json();
   const advance = async () => local.send(owner, await write(actor, owner, native, quotes[0]), "fed-publish");
   const moved = process.env.ID_GRAPH_BROWSER === "1" ?
-    await browserProof(runtime, owner, remote, advance, handle) : await advance();
+    await browserProof(runtime, owner, remote, advance, handle, visitor) : await advance();
   assert.notEqual(moved.id, localWrite.id);
   await refused(sendRead(owner, read(edits[0].id)));
   assert.equal((await sendRead(owner, read(pin.target, pin.view))).status, 200);
@@ -585,6 +611,8 @@ test("two workerd homes keep collisions distinct and never make a withdrawn mirr
   assert.equal((await sendRead(owner, read(changed.target, changed.view))).status, 200);
   assert.equal((await sendRead(owner, read(pin.target, pin.view))).status, 200);
   const cold = await local.restart();
+  const replay = await verifyRanking(origin, query, decision, { fetcher: request => cold.dispatchFetch(request.url) });
+  assert.deepEqual(replay.document, verified.document);
   await refused(cold.dispatchFetch(origin + "/private/graph-browser", {
     method: "POST", headers: { cookie: owner.cookie, origin, "content-type": "application/json" },
     body: JSON.stringify(read(pin.target, pin.view)),
@@ -600,7 +628,7 @@ test("two workerd homes keep collisions distinct and never make a withdrawn mirr
     typedBindings: 2, signedChildren: 2, refusedGroupWrites: 2, afterWithdrawal: 1 }));
 });
 
-async function browserProof(runtime, owner, remote, advance, handle) {
+async function browserProof(runtime, owner, remote, advance, handle, visitor) {
   const { chromium } = await import("playwright-core");
   const { outputFiles } = await build({ entryPoints: ["src/graph-browser.mjs"],
     format: "iife", globalName: "GraphBrowser", bundle: true, write: false });
@@ -611,35 +639,79 @@ async function browserProof(runtime, owner, remote, advance, handle) {
     const split = owner.cookie.indexOf("=");
     await page.context().addCookies([{ name: owner.cookie.slice(0, split),
       value: owner.cookie.slice(split + 1), url: origin, secure: true, httpOnly: true }]);
+    const calls = [];
+    let switchReader = false, interruptSearch = false, deniedStatus;
     await page.route("**/*", async route => {
       const request = route.request();
       if (request.url() === origin + "/")
         return route.fulfill({ contentType: "text/html", body:
           '<!doctype html><meta charset=utf-8><main></main><script src="/browser.js"></script>' +
-          '<script>GraphBrowser.mountGraphBrowser(document.querySelector("main"))</script>' });
+          '<script>GraphBrowser.mountGraphBrowser(document.querySelector("main"),' +
+          '{ weightsOrigin: location.origin, signal: new AbortController().signal })</script>' });
       if (request.url() === origin + "/browser.js")
         return route.fulfill({ contentType: "text/javascript", body: outputFiles[0].text });
+      if (request.url().startsWith(origin + "/try/graph/weights/")) {
+        const headers = await request.allHeaders();
+        for (const name of ["cookie", "authorization", "referer"]) assert.equal(headers[name], undefined);
+        const vector = await runtime.dispatchFetch(request.url());
+        return route.fulfill({ status: vector.status, body: await vector.text(), contentType: "application/json" });
+      }
       if (request.url() !== origin + "/private/graph-browser") return route.abort();
       const headers = await request.allHeaders();
+      const input = request.postDataJSON();
+      calls.push(input);
+      // A new session cannot read a view opened by the previous reader.
+      const switched = (switchReader || (interruptSearch && calls.at(-2)?.id === edits[1].id)) &&
+        input.method === "read" && input.id === handle.target;
       const response = await runtime.dispatchFetch(request.url(), {
         method: request.method(), body: request.postData(), headers: {
-          cookie: headers.cookie, origin: headers.origin, "content-type": headers["content-type"],
+          cookie: switched ? visitor.cookie : headers.cookie, origin: headers.origin, "content-type": headers["content-type"],
         },
       });
+      if (switched) deniedStatus = response.status;
       return route.fulfill({ status: response.status, body: await response.text(),
         headers: { "content-type": "application/json", "cache-control": "private, no-store" } });
     });
     await page.goto(origin);
     const button = name => page.getByRole("button", { name, exact: true });
     const text = value => page.getByText(value, { exact: true }).first().waitFor();
-    await page.getByLabel("Namespace", { exact: true }).fill("delta");
     await page.getByLabel("Name", { exact: true }).fill("today");
     await page.getByLabel("Kind (optional)").fill("text");
+    await button("Find ranked matches").click();
+    await text("Published weights and scores verified.");
+    assert.equal(await button("Open exact revision").count(), 2);
+    await button("Open exact revision").first().click();
+    await text("Today 2");
+    assert.deepEqual(calls.find(row => row.method === "open").pin,
+      { binding: handle.binding, target: handle.target });
+    await page.getByLabel("Namespace", { exact: true }).fill("delta");
+    await button("Open revision").click();
+    await text("Today 2");
+    const similarId = edits[1].id.split(".")[1].slice(0, 10);
+    const scan = [handle.target, ...edits.map(row => row.id), handle.target];
+    calls.length = 0;
+    await button("Find similar").click();
+    await text("66.67% shared · " + similarId);
+    assert.deepEqual(calls.map(row => row.id), scan);
+    assert.ok(calls.every(row => row.method === "read" && row.view === calls[0].view));
+    await button("Compare result " + similarId).click();
+    await text("66.67% shared lines");
+    assert.equal(await button("Publish merge").count(), 0);
+    // Change the authenticated reader only on the final source read.
+    calls.length = 0;
+    interruptSearch = true;
+    await button("Find similar").click();
+    await text("Revision unavailable. Check the name and your access, then reopen it.");
+    assert.deepEqual(calls.map(row => row.id), scan);
+    assert.equal(deniedStatus, 403);
+    assert.equal(await page.locator(".gf").count(), 0);
+    interruptSearch = false;
+    deniedStatus = undefined;
     await button("Open revision").click();
     await text("Today 2");
     await button("Compare siblings").click();
     await text("Edited local line");
-    await text("Another local line");
+    await text("Another local line Today 2");
     assert.equal(await button("Publish merge").count(), 0);
     const short = edits[0].id.split(".")[1].slice(0, 10);
     await button("Open " + short).click();
@@ -650,6 +722,7 @@ async function browserProof(runtime, owner, remote, advance, handle) {
     await button("Pin this binding").click();
     await button("Open current binding").click();
     await text("The current binding matches your pin.");
+    assert.equal(await button("Compare pin with current").count(), 0);
     await button("Reopen pinned binding").click();
     await button("Open current binding").waitFor();
     const moved = await advance();
@@ -663,10 +736,36 @@ async function browserProof(runtime, owner, remote, advance, handle) {
     await text("Binding · " + moved.id);
     await text("Pinned binding · " + handle.binding);
     await text("Pinned target · " + handle.target);
+    // Oracle: the two signed local quotes in pinned → current order.
+    // The edited form points at a different home and must not redirect either open.
+    calls.length = 0;
+    await button("Compare pin with current").click();
+    await text("Revision comparison");
+    await text("0% shared lines");
+    assert.equal(await page.locator(".gf-remove").textContent(), "− 1  Today 2 · EOF");
+    assert.equal(await page.locator(".gf-add").textContent(), "+ 1  Today 1 · EOF");
+    const lookup = { method: "open", reference: "delta", query: { name: "today", kind: "text" } };
+    assert.deepEqual(calls.slice(0, 2), [{ ...lookup, pin: null },
+      { ...lookup, pin: { binding: handle.binding, target: handle.target } }]);
+    const pair = calls.slice(2);
+    assert.deepEqual(pair.map(call => call.id).sort(), [handle.target, quotes[0].id].sort());
+    assert.ok(pair.every(call => call.method === "read" && call.view));
+    assert.notEqual(pair[0].view, pair[1].view);
+    assert.equal(await button("Publish merge").count(), 0);
     await button("Reopen pinned binding").click();
     await text("Today 2");
     await page.getByText("Pinned binding", { exact: true }).click();
     await text("Binding · " + handle.binding);
+    assert.equal(await page.locator(".gf-add, .gf-remove").count(), 0);
+    await button("Open current binding").click();
+    await button("Compare pin with current").waitFor();
+    switchReader = true;
+    await button("Compare pin with current").click();
+    await text("Revision unavailable. Check the name and your access, then reopen it.");
+    assert.equal(deniedStatus, 403);
+    assert.equal(await page.locator(".gf, details").count(), 0);
+    assert.equal(await button("Reopen pinned binding").count(), 0);
+    switchReader = false;
     await button("Open revision").click();
     await text("Today 1");
     await button("Pin this binding").click();
@@ -677,7 +776,7 @@ async function browserProof(runtime, owner, remote, advance, handle) {
     assert.equal(await page.getByText("Today 1", { exact: true }).count(), 0);
     assert.equal(await button("Open current binding").count(), 0);
     assert.equal(await page.getByText("Pinned binding", { exact: true }).count(), 0);
-    console.log("PASS Chromium revision lookup, siblings, pin, live rebind, qualified home and logout");
+    console.log("PASS Chromium revision lookup, scoped similarity, siblings, pin comparison, changed reader, live rebind, qualified home and logout");
     return moved;
   } finally { await browser.close(); }
 }

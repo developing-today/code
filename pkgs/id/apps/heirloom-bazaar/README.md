@@ -21,7 +21,7 @@ Pure, zero-I/O, escape-free line-mode design supporting all 8 platforms:
 
 `app.toml` declares app ID `heirloom-bazaar` (`name = "Heirloom Bazaar"`, `version = "0.1.0"`, `primary_genre = "economy"`, `genres = ["economy", "auction", "rpg", "social"]`), program `kind = "roc-world"` (`source = "program/"`), web adapter route `/heirloom-bazaar` (`mode = "adapter"`, `wasm_bundle = "web/heirloom-bazaar-web.wasm"`), `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, and `permissions = ["graph", "graph.read"]` across all 8 declared platforms.
 
-`game/Game.roc:1919` returns `"{}"` from `wants` (`wants = |_m| "{}"` — no host subscriptions or capability requests), `layout` delegates directly to `view`, and the module carries 42 inline `expect` checks.
+`game/Game.roc:1918-1919` returns `"{}"` from `wants` (`wants = |_m| "{}"` — no host subscriptions or capability requests; see [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)), `layout` delegates directly to `view`, and the module carries 42 inline `expect` checks.
 
 ## Economy & Accounts
 
@@ -118,4 +118,4 @@ python3 -I pkgs/id/scripts/roc_app_census.py --check --app heirloom-bazaar
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
-- **Wants & capability parity (`app.toml` vs `game/Game.roc`)**: conforms to [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md); `app.toml` declares `purity = "pure"` alongside `permissions = ["graph", "graph.read"]`, whereas `wants` (`game/Game.roc:1918-1919`) returns `wants = |_m| "{}"` unconditionally with zero runtime host subscriptions or capability requests (`Game.program` at `game/Game.roc:110`, `Game.stdio_program` at `game/Game.roc:117`, 42 inline `expect` checks).
+- **Wants & capability parity (`app.toml` vs `game/Game.roc`)**: conforms to [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md); `app.toml` declares `purity = "pure"` alongside `permissions = ["graph", "graph.read"]`, whereas `wants` (`game/Game.roc:1918-1919`, checked by the inline `expect` at `game/Game.roc:2677`) returns `wants = |_m| "{}"` unconditionally with zero runtime host subscriptions or capability requests (`Game.program` at `game/Game.roc:110`, `Game.stdio_program` at `game/Game.roc:117`, 42 inline `expect` checks).

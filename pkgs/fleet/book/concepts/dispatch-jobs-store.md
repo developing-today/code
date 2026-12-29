@@ -164,3 +164,7 @@ config `pkgs/fleet/crates/fleet-config/src/lib.rs`
 (`DispatchTestConfig`); design #6580; issues #6589, #6595, #6598,
 #6603, #6605, #6622, #6623, #13844. Survey: programme #13900, lane
 FLEET-GAPS-SURVEY, 2026-11-23 (disagreements D30, D33, D34).
+
+## Related documentation
+
+- [Fleet schedule registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of recurring fleet automation, scheduled GitHub Actions workflows, and host timer cadences across the estate.

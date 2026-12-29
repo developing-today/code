@@ -72,12 +72,20 @@ fn array_address_binary_and_uri_roundtrip_table() {
         let encoded = addr.encode();
         assert_eq!(encoded.len(), addr.encoded_len(), "{note}: encoded_len");
         assert_eq!(encoded[0], FORMAT_VERSION, "{note}: version byte");
-        assert_eq!(ArrayAddress::decode(&encoded), Ok(addr.clone()), "{note}: binary roundtrip");
+        assert_eq!(
+            ArrayAddress::decode(&encoded),
+            Ok(addr.clone()),
+            "{note}: binary roundtrip"
+        );
 
         let uri = addr.to_uri_tokens();
         assert_eq!(uri, *exp_uri, "{note}: to_uri_tokens");
         assert_eq!(addr.to_string(), *exp_uri, "{note}: Display");
-        assert_eq!(ArrayAddress::from_uri_tokens(&uri), Ok(addr.clone()), "{note}: from_uri_tokens");
+        assert_eq!(
+            ArrayAddress::from_uri_tokens(&uri),
+            Ok(addr.clone()),
+            "{note}: from_uri_tokens"
+        );
         assert_eq!(uri.parse::<ArrayAddress>(), Ok(addr), "{note}: FromStr");
     }
 
@@ -101,9 +109,21 @@ fn array_address_fail_closed_decode_error_table() {
 
     let binary_cases: &[(&str, Vec<u8>, DecodeError)] = &[
         ("empty bytes", vec![], DecodeError::Truncated),
-        ("bad version 0x02", vec![0x02, 0, 0, 0, 0, 0, 0, 0, 0], DecodeError::BadVersion(0x02)),
-        ("count exceeds remaining", truncated_count, DecodeError::Truncated),
-        ("unknown slot tag 0x02", bad_tag, DecodeError::UnknownTag(0x02)),
+        (
+            "bad version 0x02",
+            vec![0x02, 0, 0, 0, 0, 0, 0, 0, 0],
+            DecodeError::BadVersion(0x02),
+        ),
+        (
+            "count exceeds remaining",
+            truncated_count,
+            DecodeError::Truncated,
+        ),
+        (
+            "unknown slot tag 0x02",
+            bad_tag,
+            DecodeError::UnknownTag(0x02),
+        ),
         ("trailing byte", trailing, DecodeError::TrailingBytes),
     ];
 
@@ -114,11 +134,23 @@ fn array_address_fail_closed_decode_error_table() {
     let uri_cases: &[(&str, &str, DecodeError)] = &[
         ("missing b. prefix", "abc", DecodeError::BadToken),
         ("empty token between slashes", "~/", DecodeError::BadToken),
-        ("truncated percent escape", "b.%2", DecodeError::BadPercentEscape),
-        ("non-hex percent escape", "b.%ZZ", DecodeError::BadPercentEscape),
+        (
+            "truncated percent escape",
+            "b.%2",
+            DecodeError::BadPercentEscape,
+        ),
+        (
+            "non-hex percent escape",
+            "b.%ZZ",
+            DecodeError::BadPercentEscape,
+        ),
     ];
 
     for (note, text, expected) in uri_cases {
-        assert_eq!(ArrayAddress::from_uri_tokens(text), Err(expected.clone()), "{note}");
+        assert_eq!(
+            ArrayAddress::from_uri_tokens(text),
+            Err(expected.clone()),
+            "{note}"
+        );
     }
 }

@@ -227,7 +227,7 @@ blueprints, tool, brush and cursor.
 - **Platform bindings:**
   - `program/main.roc` binds `Game.program` (`game/Game.roc:153`) to `../../../examples/roc-world/platform.roc`.
   - `web/main.roc` binds `Game.program` (`game/Game.roc:153`) to `../../../examples/roc-web-wasm/platform.roc` (`wasm_bundle = "web/sand-factory-web.wasm"`).
-  - `stdio/main.roc` binds `Inspect.stdio(Game.program)` via `id-midway-kit` to `../../../examples/roc-stdio/platform.roc`.
+  - `stdio/main.roc` binds `Inspect.stdio(Game.program)` via `id-midway-kit` to `../../../examples/roc-stdio/platform.roc`, driven by [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig).
 - **Manifest & capability parity (`app.toml` vs `game/Game.roc`):**
   - `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`.
-  - `app.toml` declares `purity = "pure"` alongside `permissions = ["graph", "graph.read"]`, whereas `wants` (`game/Game.roc:2327-2328`) returns `wants = |_m| "{}"` unconditionally with zero runtime host subscriptions or capability requests (graph blueprint metadata is emitted passively via `records`; 69 inline `expect` checks in `game/Game.roc`).
+  - `app.toml` declares `purity = "pure"` alongside `permissions = ["graph", "graph.read"]`, whereas `wants` (`game/Game.roc:2327-2328`, checked by the inline `expect` at `game/Game.roc:2726-2733`) returns `wants = |_m| "{}"` unconditionally with zero runtime host subscriptions or capability requests (graph blueprint metadata is emitted passively via `records`; 69 inline `expect` checks in `game/Game.roc`).

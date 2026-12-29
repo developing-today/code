@@ -50,4 +50,10 @@ final="$tree/rain-final.wasm"
 "$WASM_TOOLS" validate "$final"
 source ../../../examples/wasm-size-budget.sh
 wasm_size_budget rain-harvest-calc "$final"
+# A private source review needs the object actually linked above. Keep
+# it outside the player stage and key it by the exact validated module.
+if [[ ${ID_BUILTIN_SOURCES:-} == 1 ]]; then
+  checksum="$(sha256sum "$final")"
+  mv -- "$web/targets/wasm32/host.wasm" "$PWD/.review-host-${checksum%% *}.wasm"
+fi
 mv -- "$final" "$output"

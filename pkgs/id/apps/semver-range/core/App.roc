@@ -5,6 +5,7 @@ import semver.VersionRange
 import json.JsonText
 import graph.Graph
 import lib.Line
+import lib.RocJson
 
 App := {}.{
     State : Model
@@ -709,9 +710,8 @@ game_lines = |model| {
     }
 }
 
-buttons_line : Model -> Str
-buttons_line = |model| {
-    labels = if model.phase == "playing" {
+action_tokens : Model -> List(Str)
+action_tokens = |model| if model.phase == "playing" {
         answers = List.map(model.candidates, |c| "answer ${c}")
         with_none = List.append(answers, "answer none")
         with_hint = if model.hints_used < 2 { List.append(with_none, "hint") } else { with_none }
@@ -726,8 +726,9 @@ buttons_line = |model| {
         with_load = if !List.is_empty(model.saved) { List.append(with_save, "load 1") } else { with_save }
         if !List.is_empty(model.presets) { List.append(with_load, "presets") } else { with_load }
     }
-    "Buttons: ${Str.join_with(labels, " | ")}"
-}
+
+buttons_line : Model -> Str
+buttons_line = |m| "Buttons: ${Str.join_with(action_tokens(m), " | ")}"
 
 goal_line : Str
 goal_line = "GOAL: play, then answer the highest candidate matching the range (or answer none) before attempts run out; next escalates after a win."
@@ -871,7 +872,14 @@ view : Model -> Str
 view = |model| layout(model, 80, 24)
 
 layout : Model, U64, U64 -> Str
-layout = |model, _width, _height| "${Panel.with_help(panel(model), "Compare versions against a range, or play the challenge")}\n${goal_line}\n${danger_line}\n${status_line(model)}\n${buttons_line(model)}"
+layout = |m, _width, _height| {
+    data = panel(m)
+    shown = Panel.with_lines(data, List.concat(data.lines, [goal_line, danger_line, status_line(m)]))
+    actions = List.map_with_index(action_tokens(m), |command, index| {
+        { id: "command-${index.to_str()}", action: command, label: command }
+    })
+    Panel.render(shown, actions)
+}
 
 stdio_view : Model -> Str
 stdio_view = |model| "${Panel.text(panel(model))}\n${goal_line}\n${danger_line}\n${status_line(model)}\n${buttons_line(model)}"
@@ -1188,6 +1196,20 @@ restore = |text| {
 
 ## ---- Existing Oracles (All Preserved 100%) ----------------------------------
 
+
+semantic_document_ok : Model -> Bool
+semantic_document_ok = |m| {
+    rendered = view(m)
+    match RocJson.decode(rendered) {
+        Ok(doc) => RocJson.get_string_or(doc, "kind", "") == "semantic" and Str.contains(rendered, "GOAL:") and !Str.contains(rendered, "Buttons:")
+        Err(_) => Bool.False
+    }
+}
+
+expect semantic_document_ok(init(0))
+expect semantic_document_ok(update(init(0), 1, example_query))
+expect semantic_document_ok(update(init(0), 1, "play"))
+
 expect {
     model = update(init(0), 1, "example")
     model.highest == "1.9.0" and model.results == ["1.2.3: match", "1.9.0: match", "2.0.0: outside range"]
@@ -1328,13 +1350,13 @@ expect {
     m0 = update(init(0), 1, "play")
     won = update(m0, 1, "answer 1.9.9")
     m2 = update(won, 1, "next")
-    Str.contains(view(init(0)), "Buttons: play | example")
-    and Str.contains(view(m0), "Buttons: answer 1.3.9 | answer 1.4.0 | answer 1.9.9 | answer 2.0.0 | answer none | hint | give-up")
+    Str.contains(stdio_view(init(0)), "Buttons: play | example")
+    and Str.contains(stdio_view(m0), "Buttons: answer 1.3.9 | answer 1.4.0 | answer 1.9.9 | answer 2.0.0 | answer none | hint | give-up")
     and Str.contains(view(m0), "GOAL:")
     and Str.contains(view(m0), "DANGER:")
     and m0.challenge_range == "^1.4.0" and m0.attempts == 3
     and won.phase == "won" and won.score == 100 and won.wins == 1 and grade(won) == "S"
-    and Str.contains(view(won), "Buttons: next | example")
+    and Str.contains(stdio_view(won), "Buttons: next | example")
     and m2.phase == "playing" and m2.round == 2 and m2.challenge_range == "~1.2.3"
 }
 
@@ -1348,7 +1370,7 @@ expect {
     won = update(retry, 1, "answer none")
     m1.attempts == 2 and m1.debt == 25
     and lost.phase == "lost" and lost.losses == 1 and lost.debt == 75
-    and Str.contains(view(lost), "Buttons: retry | example")
+    and Str.contains(stdio_view(lost), "Buttons: retry | example")
     and retry.phase == "playing" and retry.round == 1 and retry.challenge_range == "~5.2.0" and retry.attempts == 3
     and won.phase == "won" and won.score == 25 and won.debt == 0
 }

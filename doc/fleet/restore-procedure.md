@@ -150,6 +150,7 @@ have recorded up front.
   If a selective restore is ever run from those snapshots, it
   follows this procedure; a pointer belongs in those scripts'
   headers when they are next touched.
+
 ## Schedule-registry cross-reference
 
 Scheduled backup and restore-verification timers that produce or test the snapshots referenced by this procedure are inventoried in [doc/fleet-schedule-registry.md](../fleet-schedule-registry.md) (Surface 2 — laptop systemd timers):

@@ -48,3 +48,9 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/stair-stringer/stdio/build.sh
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Capabilities & Callbacks (`core/App.roc`)**: declares `wants = |_model| "{}"`
+  (`core/App.roc:96-97`), matching `purity = "pure"` and `permissions = []`
+  in `app.toml` per [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
+  and [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol);
+  exports `program` (`L20`), `stdio_program` (`L27`), `layout` (`L112-113`),
+  `records` (`L118-119`), `snapshot` (`L543-544`), and `restore` (`L562-563`).

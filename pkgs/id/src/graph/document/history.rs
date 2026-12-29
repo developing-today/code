@@ -59,9 +59,21 @@ pub fn history(
     editor_build: &str,
     authority: &str,
 ) -> Result<Value> {
+    let log = DocumentLog::open_existing(root.join(LOG_FILE))?;
+    verified(&log, doc, note_owner, editor_build, authority)
+}
+
+// Use the already open log during private admission. Never take a
+// checkpoint-to-catalog mapping from the imported decision.
+pub(super) fn verified(
+    log: &DocumentLog,
+    doc: &str,
+    note_owner: &str,
+    editor_build: &str,
+    authority: &str,
+) -> Result<Value> {
     let owner = note_public_key(note_owner)?;
     digest(authority)?;
-    let log = DocumentLog::open_existing(root.join(LOG_FILE))?;
     let history = log.verified_history(doc, owner, "private", editor_build, |batch| {
         batch.doc == doc && batch.author == note_owner && batch.authority == authority
     })?;

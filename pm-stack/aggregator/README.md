@@ -1378,6 +1378,10 @@ of [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md):
   (`#17379`); job `provenance` (5 min timeout) runs `bun run provenance:check`,
   and job `test` (20 min timeout) runs `bun test` and `bash test/install-rehearsal.sh`
   (`#18121`) in `working-directory: pm-stack/aggregator`.
+- [`.github/workflows/pm-aggregator-tests.yml`](../../.github/workflows/pm-aggregator-tests.yml) —
+  manual `workflow_dispatch`-only (unscheduled, `#1579`, `#2936`, `#6126`);
+  runs the aggregator and projector `bun test` suites, contract pre-publish
+  check, and typecheck.
 
 Update the registry whenever any interval, timer cadence, or gating condition changes.
 

@@ -19,11 +19,11 @@ RFC 7432 deferred detailed EVPN Broadcast, Unknown Unicast, and Multicast (BUM) 
 
 RFC 9572 defines three new EVPN route types (extending types 1-8 from RFC 7432, RFC 9136, and RFC 9251):
 
-| Route Type | Name | Key NLRI Fields |
-| :--- | :--- | :--- |
-| `9` | Per-Region I-PMSI A-D route | `RD` (8B, Type 1), `Ethernet Tag ID` (4B), `Region ID` (8B, EC-encoded) |
-| `10` | S-PMSI A-D route | `RD` (8B, Type 1), `Ethernet Tag ID` (4B), `Multicast Source` (len+val), `Multicast Group` (len+val), `Originator's Addr` (len + 4B/16B) |
-| `11` | Leaf A-D route | `Route Key` (embedded triggering PMSI NLRI), `Originator's Addr` (len + 4B/16B) |
+| Route Type | Name                        | Key NLRI Fields                                                                                                                          |
+| :--------- | :-------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------- |
+| `9`        | Per-Region I-PMSI A-D route | `RD` (8B, Type 1), `Ethernet Tag ID` (4B), `Region ID` (8B, EC-encoded)                                                                  |
+| `10`       | S-PMSI A-D route            | `RD` (8B, Type 1), `Ethernet Tag ID` (4B), `Multicast Source` (len+val), `Multicast Group` (len+val), `Originator's Addr` (len + 4B/16B) |
+| `11`       | Leaf A-D route              | `Route Key` (embedded triggering PMSI NLRI), `Originator's Addr` (len + 4B/16B)                                                          |
 
 For Type 9 and Type 10 NLRIs, the Type 1 RD Administrator sub-field MUST match that of all non-Leaf A-D EVPN routes originated by the same router for the EVI.
 

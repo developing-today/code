@@ -17,23 +17,23 @@ Late 2026 brought two complementary advances across the HTTP synchronization and
 
 ### 2.1 Protocol Mechanics (`RFC 10008` `QUERY` + `multipart/mixed`)
 
-Published on **December 6, 2026** (expiring June 9, 2027), [`draft-chauhan-http-sync`](https://datatracker.ietf.org/doc/draft-chauhan-http-sync/) (*"SYNC: Consistent, Cacheable Synchronization of Many HTTP Resources"*) addresses a classic weakness of REST and per-URL state sync: fetching or validating dozens of interrelated resources typically requires either N parallel conditional `GET` requests (destroying cross-resource snapshot consistency) or uncacheable `POST` RPC endpoints (bypassing HTTP intermediaries).
+Published on **December 6, 2026** (expiring June 9, 2027), [`draft-chauhan-http-sync`](https://datatracker.ietf.org/doc/draft-chauhan-http-sync/) (_"SYNC: Consistent, Cacheable Synchronization of Many HTTP Resources"_) addresses a classic weakness of REST and per-URL state sync: fetching or validating dozens of interrelated resources typically requires either N parallel conditional `GET` requests (destroying cross-resource snapshot consistency) or uncacheable `POST` RPC endpoints (bypassing HTTP intermediaries).
 
 Key protocol properties verified from the December 2026 draft:
 
-- **HTTP `QUERY` Method (`RFC 10008`)**: Clients issue a safe, idempotent, cacheable `QUERY` request to a designated *sync resource* carrying a request body that enumerates the target resources and the client's last-known version for each. Because `QUERY` is safe and cacheable by specification, HTTP caches and CDNs can normalize and reuse responses for identical sync requests.
+- **HTTP `QUERY` Method (`RFC 10008`)**: Clients issue a safe, idempotent, cacheable `QUERY` request to a designated _sync resource_ carrying a request body that enumerates the target resources and the client's last-known version for each. Because `QUERY` is safe and cacheable by specification, HTTP caches and CDNs can normalize and reuse responses for identical sync requests.
 - **Opaque Version Equality & `BRAID-VERSIONS` Alignment**: Clients treat version identifiers as opaque strings tested for equality only. Crucially, the draft specifies that these version tokens are **directly compatible with the Version and Parents model of `BRAID-VERSIONS`**, enabling a clean handoff between `draft-chauhan-http-sync` batch catch-up and live streaming updates via [`draft-toomim-httpbis-braid-http-05`](https://datatracker.ietf.org/doc/active/) (Sep 15, 2026).
 - **Delta-Only `multipart/mixed` (`RFC 2046`) Responses**: The sync server evaluates the requested resource set against a consistent snapshot, **omits unchanged resources** from the response payload, and returns changed resources as individual body parts inside a **`multipart/mixed`** (`RFC 2046`) container.
 
 ### 2.2 Complementary Fit with Braid-HTTP & Local-First `id` Sync
 
-| Capability | Single-Resource Braid-HTTP (`draft-05`) | Multi-Resource HTTP `SYNC` (`draft-chauhan-http-sync`) | Combined Pattern for `id` |
-| --- | --- | --- | --- |
-| Primary HTTP Verb | `GET` / `PUT` with `Subscribe` & `209 Subscription` | `QUERY` (`RFC 10008`) against a sync resource | `QUERY` for cold-start/reconnect batch catch-up; Braid `Subscribe` for live tail |
-| Multi-Resource Consistency | Per-URL DAG (`Version` / `Parents`) | Single-round-trip consistent multi-resource snapshot | Shared `BRAID-VERSIONS` opaque IDs avoid translation layers |
-| Unchanged Payload Overhead | Conditional `GET` / ETag per URL | Unchanged resources omitted automatically | Minimizes mobile/edge wake-up bytes after offline sleep |
-| Response Framing | Single stream / `209` multiresponse | `multipart/mixed` (`RFC 2046`), one part per changed resource | Standard MIME parsing without custom binary framing |
-| Intermediary / CDN Cacheability | Stream-oriented; proxy-sensitive | Safe, idempotent `QUERY` designed for HTTP caches | Enables Cloudflare/edge caching of popular read-heavy snapshots |
+| Capability                      | Single-Resource Braid-HTTP (`draft-05`)             | Multi-Resource HTTP `SYNC` (`draft-chauhan-http-sync`)        | Combined Pattern for `id`                                                        |
+| ------------------------------- | --------------------------------------------------- | ------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| Primary HTTP Verb               | `GET` / `PUT` with `Subscribe` & `209 Subscription` | `QUERY` (`RFC 10008`) against a sync resource                 | `QUERY` for cold-start/reconnect batch catch-up; Braid `Subscribe` for live tail |
+| Multi-Resource Consistency      | Per-URL DAG (`Version` / `Parents`)                 | Single-round-trip consistent multi-resource snapshot          | Shared `BRAID-VERSIONS` opaque IDs avoid translation layers                      |
+| Unchanged Payload Overhead      | Conditional `GET` / ETag per URL                    | Unchanged resources omitted automatically                     | Minimizes mobile/edge wake-up bytes after offline sleep                          |
+| Response Framing                | Single stream / `209` multiresponse                 | `multipart/mixed` (`RFC 2046`), one part per changed resource | Standard MIME parsing without custom binary framing                              |
+| Intermediary / CDN Cacheability | Stream-oriented; proxy-sensitive                    | Safe, idempotent `QUERY` designed for HTTP caches             | Enables Cloudflare/edge caching of popular read-heavy snapshots                  |
 
 ## 3. Media over QUIC (`MoQT` `draft-23`), Relay Economics, & Production Boundaries
 
@@ -50,12 +50,12 @@ Key protocol properties verified from the December 2026 draft:
 
 Production MoQ evaluations from December 2026 highlight several non-obvious constraints that must govern protocol selection in `id` and `fleet`:
 
-| Workload / Audience Profile | Target Latency | Recommended Transport | Key Constraint / Rationale |
-| --- | --- | --- | --- |
-| `< 1,000` concurrent, two-way interactive | `< 250 ms` | **WebRTC** | Mature NACK/RTCP, ICE/TURN traversal, built-in browser congestion control |
-| `1,000`–`10,000` concurrent live | `200`–`500 ms` | **Benchmark MoQ vs. SFU** | Relay cost vs. WebRTC SFU fan-out cost crossover zone |
-| `> 10,000` one-to-many broadcast | `200`–`500 ms` | **MoQ Relay** | Relays fan out a single ingest stream to thousands without SFU state explosion |
-| Any scale requiring strict DRM | `>= 2 s` | **HLS / DASH** | `draft-ietf-moq-secure-objects` provides per-object E2EE, **not** Widevine/PlayReady/FairPlay DRM |
+| Workload / Audience Profile               | Target Latency | Recommended Transport     | Key Constraint / Rationale                                                                        |
+| ----------------------------------------- | -------------- | ------------------------- | ------------------------------------------------------------------------------------------------- |
+| `< 1,000` concurrent, two-way interactive | `< 250 ms`     | **WebRTC**                | Mature NACK/RTCP, ICE/TURN traversal, built-in browser congestion control                         |
+| `1,000`–`10,000` concurrent live          | `200`–`500 ms` | **Benchmark MoQ vs. SFU** | Relay cost vs. WebRTC SFU fan-out cost crossover zone                                             |
+| `> 10,000` one-to-many broadcast          | `200`–`500 ms` | **MoQ Relay**             | Relays fan out a single ingest stream to thousands without SFU state explosion                    |
+| Any scale requiring strict DRM            | `>= 2 s`       | **HLS / DASH**            | `draft-ietf-moq-secure-objects` provides per-object E2EE, **not** Widevine/PlayReady/FairPlay DRM |
 
 Critical MoQ implementation gotchas to enforce in code:
 

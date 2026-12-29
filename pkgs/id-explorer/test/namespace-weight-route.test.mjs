@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { build } from "esbuild";
 import { graphRecord, NamespaceAuthority } from "../src/namespace-registry.mjs";
 import { defaultWeights, NamespaceWeights, readPublishedWeights, weightsPath } from "../src/namespace-weights.mjs";
+import { fetchPublishedWeights } from "../src/namespace-ranking-reader.mjs";
 import { catalogDb } from "./catalog-db.mjs";
 import { origin, worker } from "./launchpad-fixture.mjs";
 
@@ -105,9 +106,30 @@ test("GET and HEAD expose only the exact published vector across reader and oper
       assert.deepEqual(result,doc);
       assert.equal(graphRecord(result).id,version);
     }
+    const recovered = await fetchPublishedWeights(origin, version, doc.kind, {
+      fetcher: request => site.dispatchFetch(request.url, { method: request.method, headers: request.headers }),
+    });
+    assert.deepEqual(recovered, doc);
     const head = await site.dispatchFetch(path+version,{ method:"HEAD" });
     assert.equal(head.status,200);
     assert.equal(await head.text(),"");
   }
   assert.equal((await site.dispatchFetch(path+missing)).status,404);
+});
+
+test("a public vector must match the complete canonical schema, content ID and requested kind", async () => {
+  const read = (doc, kind = "text", version = graphRecord(doc).id, body = JSON.stringify(doc)) =>
+    fetchPublishedWeights(origin, version, kind, {
+      fetcher: () => new Response(body, { headers: { "content-type": "application/json" } }),
+    });
+  const { age, ...incomplete } = base.values;
+  await assert.rejects(read(vector(incomplete)));
+  await assert.rejects(read({ ...base, actor: "private" }));
+  await assert.rejects(read(base, "data"));
+  await assert.rejects(read(base, "text", graphRecord(current).id));
+  await assert.rejects(read(base, "text", graphRecord(base).id, JSON.stringify(base) + " "));
+  await assert.rejects(read(base, "text", graphRecord(base).id, " ".repeat(4097)));
+  for (const ref of ["latest", missing + "?reader=reader", missing + "/extra"])
+    await assert.rejects(fetchPublishedWeights(origin, ref, "text", { fetcher: () => assert.fail() }),
+      /Unable to verify ranking/);
 });

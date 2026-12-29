@@ -121,6 +121,17 @@ export class StorageUsage {
     return this.#usage("namespace", namespace, this.#clock(), reserved, account);
   }
 
+  // Internal policy projection. Use the same trusted cutoff as the
+  // effective allowance and rate counters, including at a window edge.
+  reportAt(account, namespace, at, { includePrevious = false } = {}) {
+    check(principal(account) && (namespace === null || graph(namespace)) &&
+      natural(at) && typeof includePrevious === "boolean");
+    const accountUsage = this.#usage("account", account, at);
+    const usage = namespace === null ? accountUsage :
+      this.#usage("namespace", namespace, at, false, includePrevious ? undefined : account);
+    return Object.freeze({ accountUsage, usage });
+  }
+
   // Retain the maximum supported observation window so an administrator
   // can lengthen an active short window without losing its earlier events.
   prune() {

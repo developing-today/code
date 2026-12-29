@@ -38,11 +38,11 @@ A core architectural pitfall in archetype ECS rollback is that engine `Entity` I
 
 ### 2.3 Snapshot Strategy & Storage Comparison
 
-| Strategy | Mechanism | Speed & Memory Profile | Best Fit |
-| :--- | :--- | :--- | :--- |
-| **`Copy` Strategy** (`rollback_component_with_copy`) | Flat bitwise copy of `Copy` component columns / resources | Fastest; minimal allocation overhead | Positions, velocities, timers, fixed-point physics state, `FrameCount` |
-| **`Clone` Strategy** (`rollback_component_with_clone`) | Typed `.clone()` per registered component | Moderate; supports heap-backed fields | `Transform`, small bounded inventories/structs |
-| **Reflect + `FromWorld`** | Dynamic reflection-based snapshot/restore | Slowest; highest CPU overhead | Rapid prototyping or dynamic editor-driven components |
+| Strategy                                                | Mechanism                                                            | Speed & Memory Profile                              | Best Fit                                                                 |
+| :------------------------------------------------------ | :------------------------------------------------------------------- | :-------------------------------------------------- | :----------------------------------------------------------------------- |
+| **`Copy` Strategy** (`rollback_component_with_copy`)    | Flat bitwise copy of `Copy` component columns / resources            | Fastest; minimal allocation overhead                | Positions, velocities, timers, fixed-point physics state, `FrameCount`   |
+| **`Clone` Strategy** (`rollback_component_with_clone`)  | Typed `.clone()` per registered component                            | Moderate; supports heap-backed fields               | `Transform`, small bounded inventories/structs                           |
+| **Reflect + `FromWorld`**                               | Dynamic reflection-based snapshot/restore                            | Slowest; highest CPU overhead                       | Rapid prototyping or dynamic editor-driven components                    |
 | **Pure Value / Arena Snapshot** (Roc / SoA flat buffer) | Contiguous immutable value or `memcpy` over fixed-capacity SoA arena | Predictable O(live bytes); zero pointer-graph fixup | Pure-functional `ROC Arcade` simulations & deterministic Wasm cartridges |
 
 ### 2.4 Desync Detection & Time Isolation

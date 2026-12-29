@@ -155,13 +155,12 @@ export class StorageAllowances {
     const asOf = this.#now();
     check(natural(asOf));
     const policy = this.#effective(account, asOf);
-    const accountUsage = this.#usage.account(account);
-    // After a transfer the operator can still inspect the namespace's
-    // full attribution. Publishers see only their own account's portion.
-    const usage = namespace === null ? accountUsage :
-      this.#usage.namespace(namespace, role === "operator" ? {} : { account });
+    // After a transfer only the operator can inspect the prior attribution.
+    const { accountUsage, usage } = this.#usage.reportAt(account, namespace, asOf,
+      { includePrevious: role === "operator" });
     const rate = this.#rate(account, asOf);
-    check((namespace === null || this.#publisher(namespace) === account) &&
+    check((namespace === null || (this.#publisher(namespace) === account &&
+      this.#access(session, account, null) === role)) &&
       this.#access(session, account, namespace) === role);
     return Object.freeze({ account, namespace, usage, accountUsage, rate, asOf, windowMs: this.#usage.windowMs,
       ...policy });

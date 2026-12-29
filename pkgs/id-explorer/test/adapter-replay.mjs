@@ -1,13 +1,17 @@
 // #32446. Never choose an executable from the remote catalog. The trusted
-// fixture is the exact first-party build in docs/browser-census-6100d311.
+// fixture is selected locally before reading any bytes. Older replays
+// still exercise the exact build in docs/browser-census-6100d311.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { captureDemo, verifyDemo } from "../player/isolation/release-demo.mjs";
 import { runIsolated } from "../player/isolation/sandbox.mjs";
 import { createWorker, encode } from "./owned-checklist-fixture.mjs";
 
-const buildSha256 = "600b7d9f9840543d0fddea5b19135ce78ed33fa95635257ccfceeddc70ae8442";
-const size = 184139;
+const historical = "600b7d9f9840543d0fddea5b19135ce78ed33fa95635257ccfceeddc70ae8442";
+const isolated = "70040c3eb6339248501986413d9ed0bab31d0a3e8458c4d758b9b5d9b2f6fbab";
+const buildSha256 = process.env.ID_EXCHANGE_REPLAY_SHA256 ?? historical;
+const size = new Map([[historical, 184139], [isolated, 185295]]).get(buildSha256);
+assert.ok(size, "unknown local Reversi replay fixture");
 const moves = [{ op: "touch", participant: 1, text: "23" }, { op: "input", participant: 2, text: "22" }];
 const script = { seed: "0", actions: moves };
 const origin = "https://id-launchpad.developing-today.workers.dev";

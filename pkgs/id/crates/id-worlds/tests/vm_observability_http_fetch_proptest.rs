@@ -17,11 +17,14 @@ proptest! {
         let raw = format!("{prefix}.{suffix}");
         prop_assert!(raw.len() <= MAX_METRIC_SLUG_LEN);
 
-        let slug = MetricSlug::new(&raw).expect("valid MetricSlug");
+        let slug = MetricSlug::new(&raw)
+            .map_err(|err| TestCaseError::fail(format!("valid MetricSlug: {err}")))?;
         prop_assert_eq!(slug.as_str(), raw.as_str());
 
-        let encoded = serde_json::to_string(&slug).expect("serialize MetricSlug");
-        let decoded: MetricSlug = serde_json::from_str(&encoded).expect("deserialize MetricSlug");
+        let encoded = serde_json::to_string(&slug)
+            .map_err(|err| TestCaseError::fail(format!("serialize MetricSlug: {err}")))?;
+        let decoded: MetricSlug = serde_json::from_str(&encoded)
+            .map_err(|err| TestCaseError::fail(format!("deserialize MetricSlug: {err}")))?;
         prop_assert_eq!(decoded, slug);
     }
 
@@ -74,8 +77,10 @@ proptest! {
         prop_assert!(class.max_guest_p95_ms() > 0.0);
         prop_assert!(class.max_guest_p95_ms() < class.target_frame_ms());
 
-        let encoded = serde_json::to_string(&class).expect("serialize BudgetClass");
-        let decoded: BudgetClass = serde_json::from_str(&encoded).expect("deserialize BudgetClass");
+        let encoded = serde_json::to_string(&class)
+            .map_err(|err| TestCaseError::fail(format!("serialize BudgetClass: {err}")))?;
+        let decoded: BudgetClass = serde_json::from_str(&encoded)
+            .map_err(|err| TestCaseError::fail(format!("deserialize BudgetClass: {err}")))?;
         prop_assert_eq!(decoded, class);
     }
 }

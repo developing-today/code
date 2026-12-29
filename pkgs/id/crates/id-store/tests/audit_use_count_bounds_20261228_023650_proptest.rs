@@ -5,9 +5,7 @@
 //! conservation, `u64::MAX` saturation under unlimited policies, dynamic
 //! policy transitions preserving monotonic counts, and host-local isolation.
 
-use id_store::use_count_bounds::{
-    CapabilityGrant, HostUseEnforcer, LocalUsePolicy, UseDecision,
-};
+use id_store::use_count_bounds::{CapabilityGrant, HostUseEnforcer, LocalUsePolicy, UseDecision};
 use proptest::prelude::*;
 
 #[derive(Clone, Copy, Debug)]

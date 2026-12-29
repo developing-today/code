@@ -41,7 +41,11 @@ fn make_shared_review_env() -> (RoleRegistry, WorkSurfaces) {
     }
     let mut surfaces = WorkSurfaces::new(WORLD);
     surfaces
-        .define_board(&SurfaceActor::owner("owner"), BoardDefinition::starter(BOARD), T0)
+        .define_board(
+            &SurfaceActor::owner("owner"),
+            BoardDefinition::starter(BOARD),
+            T0,
+        )
         .unwrap();
     surfaces
         .define_document(

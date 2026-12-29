@@ -25,6 +25,8 @@
 //!   empty payload.
 //! - `7` (`OP_RESTORE`): UTF-8 snapshot bytes.
 //! - `8` (`OP_LAYOUT`): 8-byte `u64` width + 8-byte `u64` height (big-endian).
+//! - `9` (`OP_GRAPH_RESULT`): one private participant-zero result event.
+//!   Returns its transient view while committing the usual snapshot.
 //!
 //! Reply payloads are capped at [`crate::world_session::MAX_FRAME_BYTES`]
 //! (1 MiB, excluding the `ok` byte). Because native workers are compiled
@@ -51,6 +53,7 @@ use anyhow::{Context, Result, bail, ensure};
 
 use crate::world::WorldEvent;
 
+pub mod graph_dispatch;
 pub mod graph_pages;
 pub mod graph_reads;
 
@@ -68,6 +71,7 @@ const OP_WANTS: u8 = 5;
 const OP_SNAPSHOT: u8 = 6;
 const OP_RESTORE: u8 = 7;
 const OP_LAYOUT: u8 = 8;
+const OP_GRAPH_RESULT: u8 = 9;
 
 /// Whether `bytes` is a native module (a statically linked ELF) rather than
 /// a Wasm module.

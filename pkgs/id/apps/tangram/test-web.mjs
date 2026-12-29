@@ -451,6 +451,14 @@ async function drive(app, ref, commands, label) {
   return ref;
 }
 
+// Compare both view and records to the full polygon scan after each
+// preview input, complete overlap, irrational displacement and hint.
+const preview = await WebWasmApp.instantiate(bytes, 0n);
+const after = await drive(preview, init(0), ["L1 w 3", "L1 turn", "P flip", "S2 w 2"], "preview");
+assert.ok(preview.records().view_board.includes("S"));
+assert.ok(!preview.records().view_board.includes("s"));
+await drive(preview, after, ["M sw 2", "hint"], "rotated preview");
+
 const VERBS = ["e", "ne", "n", "nw", "w", "sw", "s", "se", "up", "down", "left", "right", "turn", "turn cw", "turn ccw", "flip"];
 const NOISE = ["", "fly", "L3 e", "L1 e 0", "L1 e 13", "hint now", "q turn left", "P s 3 4", "L1 constructor", "undo"];
 let byHand = 0;

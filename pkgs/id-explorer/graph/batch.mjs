@@ -5,7 +5,7 @@ import { takeBloomObservation } from "./cache-summary.mjs";
 import { descriptor, digest } from "./pack.mjs";
 import { CDC, storeChunkedObject } from "./chunks.mjs";
 import { graphId, natural, requireRead as check } from "./read-pull.mjs";
-import { createGraphReader, MAX_ANSWER, validGraphRequest } from "../player/graph-read.mjs";
+import { createGraphReader, graphBinding, MAX_ANSWER, validGraphRequest } from "../player/graph-read.mjs";
 import { createGraphStreamHost } from "../player/graph-stream.mjs";
 
 const priorities = ["boot", "soon", "prefetch"];
@@ -72,20 +72,9 @@ function resolved(item, result, budget) {
   if (item.args.ref) {
     check(item.args.ref === object || item.args.ref === file.hash, "bad_content");
   } else {
-    check(binding && (binding.target === object || binding.target === file.hash) &&
-      ["newest", "version", "kept"].includes(binding.via), "binding");
-    const { target, version = null, via, seq, created, namespaceId, claimId } = binding;
-    check((version === null || typeof version === "string" && /^\d{1,9}(\.\d{1,9}){0,2}$/.test(version)) &&
-      [seq, created].every(n => n === undefined || natural(n)) &&
-      [namespaceId, claimId].every(id => id === undefined || graphId(id)), "binding");
-    if (item.args.version !== undefined) {
-      const rank = s => (s + ".0.0").split(".").slice(0, 3).map(Number).join(".");
-      check(via !== "newest" && version !== null && rank(version) === rank(item.args.version), "binding");
-    } else check(via !== "version", "binding");
-    evidence = { target, version, via };
-    for (const [k, v] of Object.entries({ seq, created, namespaceId, claimId })) {
-      if (v !== undefined) evidence[k] = v;
-    }
+    check(binding && (binding.target === object || binding.target === file.hash), "binding");
+    evidence = graphBinding(binding, item.args.version);
+    check(evidence, "binding");
   }
   const determinism = result.determinism ?? (evidence ? "live" : "deterministic");
   check(["deterministic", "snapshot-bounded", "live"].includes(determinism), "binding");

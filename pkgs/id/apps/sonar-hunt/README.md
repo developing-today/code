@@ -28,16 +28,22 @@ Commands are case-insensitive, surrounding/inner whitespace is collapsed, and ev
 - `next` / `[next]` / `continue`: After game over, start the next seed — harder after a win, easier after a loss — preserving mode/seats/viewer (explains itself mid-game).
 - `reset` / `restart` / `[reset]`: Restart preserving mode/difficulty/seats/viewer; fresh seed once play has happened.
 
+## Local replay
+
+Start the game with the unsigned seed `18446744073709551615` (`18446744073709551615n` in JavaScript) for the seed-zero opening driven by participant commands. This preset requests no subscriptions and ignores host events. The game keeps this preset across resets, rematches and save restores. Seed zero itself retains the ordinary subscriptions.
+
+Try `x` then `d` to ping and move. Changing difficulty, choosing duel mode and undoing a command keep the preset. Local saves use `SHL|` and include the preset in the checksum. Ordinary saves keep `SH2|`.
+
 ## Host ABI & Platform Contracts
 
 Declared in `pkgs/id/apps/sonar-hunt/app.toml` and verified against `game/Game.roc` and the host adapters (conforms to the [`roc-world` ABI](../../examples/roc-world/ABI.md) and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md)):
 
 - **Manifest & Routing:** `id = "sonar-hunt"`, `name = "Sonar Hunt"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "strategy"]`, `[program]` `kind = "roc-world"` (`source = "program/"`), `[interfaces.web]` `mode = "adapter"` (`route = "/sonar-hunt"`), `wasm_bundle = "web/sonar-hunt-web.wasm"`.
 - **Supported Platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio` (`default_surface = "text"`, `line_mode = true`).
-- **Purity & Permissions:** `purity = "impure"`, `permissions = ["players"]`, matching `wants = |_m| "{"v":1,"subscribe":["players"],"requests":[]}"` at `game/Game.roc:1441` (49 inline `expect` tests; exports the 8-field `program` record `init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore`).
+- **Purity and permissions** — `purity = "impure"` and `permissions = ["players"]` match the default subscription in `game/Game.roc`.
 - **Adapter Bindings & Build Scripts:** `program/main.roc` and `web/main.roc` export `program = Game.program`; `stdio/main.roc` wraps `Game.program` with `Inspect.stdio_full(Game.program, "sonar-hunt")`, and `program/build.sh`, `web/build.sh`, and `stdio/build.sh` all delegate to `pkgs/id/scripts/build-midway.sh`.
 
-`game/Game.roc` includes 49 inline `expect` tests, and `test-web.mjs` provides the browser adapter smoke test. Note: if `test-web.mjs` contains a JS port of game logic (rather than only driving the wasm adapter), it will diverge from the behavior above and needs a follow-up sync — it was not edited in this pass. Build and test commands (from repository root):
+`game/Game.roc` includes inline `expect` tests, and `test-web.mjs` provides the browser adapter smoke test. Note: if `test-web.mjs` contains a JS port of game logic (rather than only driving the wasm adapter), it will diverge from the behavior above and needs a follow-up sync — it was not edited in this pass. Build and test commands (from repository root):
 
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/sonar-hunt/game/main.roc

@@ -5,7 +5,10 @@ is not a publisher, does not create a Restic lock or public/local HTTP
 endpoint, and never uploads an artifact. The workflow is limited to
 `developing-today/code` at `main` and must be inactive until an authorized
 operator creates the protected `opencode-drive-recovery` Actions environment
-with a main-only deployment policy and required reviewer.
+with a main-only deployment policy and required reviewer. Because it is
+manual-only, it is not listed as a cron entry in
+[`../../doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md)
+(the upstream `opencode-db-backup.timer` is inventoried there on Surface 2).
 
 Set the environment variables `OPENCODE_RECOVERY_ENABLED=true`,
 `OPENCODE_RECOVERY_DRIVE_FOLDER_ID` (the dedicated Restic directory),

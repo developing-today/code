@@ -30,3 +30,11 @@ with no object-storage credentials or automatic repository initialization.
 
 If activation is unsuccessful, unset `driveRepo` and use the previous
 service path. Do not recreate a missing remote to make the job appear green.
+
+## Schedule registry
+
+The daily `repo-archive-backup.timer` cadence (`OnCalendar=*-*-* 05:15:00`,
+`Persistent=true`, `RandomizedDelaySec=15m`, declared in
+`nixos/home/laptop-backups.nix`) is tracked on Surface 2 of
+[`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md).
+Update that registry in the same pass if the timer cadence or unit changes.

@@ -42,7 +42,11 @@ fn pre_authorization_and_authorized_tiers_isolate_burst_and_counters() -> Result
         .map_err(|err| format!("valid 64B pre-auth frame refused: {err:?}"))?;
     match eval.check_frame_and_bytes(guest_peer, false, 1, 1_000) {
         Err(refusal) if refusal.reason == RefusalReason::RateLimited => {}
-        other => return Err(format!("expected RateLimited on 2nd guest frame, got {other:?}")),
+        other => {
+            return Err(format!(
+                "expected RateLimited on 2nd guest frame, got {other:?}"
+            ));
+        }
     }
 
     // Authorized peer uses the higher tier independently at the same timestamp.
@@ -88,7 +92,11 @@ fn repeated_oversize_refusals_preserve_frame_tokens_across_independent_peers() -
     for _ in 0..3 {
         match eval.check_frame_and_bytes(peer_a, true, 300, 2_000) {
             Err(refusal) if refusal.reason == RefusalReason::RequestTooLarge => {}
-            other => return Err(format!("expected RequestTooLarge for peer_a, got {other:?}")),
+            other => {
+                return Err(format!(
+                    "expected RequestTooLarge for peer_a, got {other:?}"
+                ));
+            }
         }
     }
     if eval.counters().get(&local, &peer_a).is_some() {

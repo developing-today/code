@@ -3,6 +3,7 @@ import kit.Panel
 import shared.Portions
 import util.Workspace
 import lib.RocText
+import lib.RocJson
 import util.WorkspaceLine
 
 App := {}.{
@@ -41,28 +42,36 @@ view = |model| layout(model, 80, 24)
 panel : Model -> Panel.Data
 panel = |model| { app_id, title, lines: lines(model), message: model.message, ok: model.ok }
 
-## Only buttons that work in the current state are declared, as the
-## exact lowercase command tokens verbatim, pipe-separated (e.g.
-## "save 150.00" is typed exactly so); no bracketed/capitalised dead
-## labels. Idle workspace undo is not declared: with no history it
-## is a no-op.
-button_row : Model -> Str
-button_row = |model| {
-    if model.game_status == 1 {
-        undo = if model.game_has_prev { "undo | " } else { "" }
-        hint = if hint_available(model) { "hint | " } else { "" }
-        "Buttons: save ${decimal(model.game_income)} | ${hint}${undo}status | restart | help"
-    } else if model.game_status == 2 {
-        "Buttons: next | status | help"
-    } else if model.game_status == 3 {
-        "Buttons: restart | status | help"
+## Both hosts use the same exact state-aware commands.
+semantic_actions : Model -> List(Panel.Action)
+semantic_actions = |m| {
+    action = |id, label| { id, action: id, label }
+    status = action("status", "Status")
+    restart = action("restart", "Restart")
+    help_action = action("help", "Help")
+    if m.game_status == 1 {
+        amount = decimal(m.game_income)
+        save_action = { id: "save", action: "save ${amount}", label: "Save ${amount}" }
+        hint = if hint_available(m) { [action("hint", "Hint")] } else { [] }
+        undo = if m.game_has_prev { [action("undo", "Undo")] } else { [] }
+        List.concat([save_action], List.concat(hint, List.concat(undo, [status, restart, help_action])))
+    } else if m.game_status == 2 {
+        [action("next", "Next"), status, help_action]
+    } else if m.game_status == 3 {
+        [restart, status, help_action]
     } else {
-        "Buttons: challenge | example | help"
+        [action("challenge", "Challenge"), action("example", "Example"), help_action]
     }
 }
 
+button_row : Model -> Str
+button_row = |m| {
+    commands = Str.join_with(List.map(semantic_actions(m), |button| button.action), " | ")
+    "Buttons: ${commands}"
+}
+
 layout : Model, U64, U64 -> Str
-layout = |model, _w, _h| "${Panel.with_help(panel(model), "Try an example")}\n${button_row(model)}"
+layout = |m, _w, _h| Panel.render(panel(m), semantic_actions(m))
 
 stdio_view : Model -> Str
 stdio_view = |model| {
@@ -1146,6 +1155,19 @@ expect !update(init(0), 1, "plan 0 0 5").ok
 expect !update(init(0), 1, "plan 100 0 0").ok
 expect !update(init(0), 1, "plan 100 -1 8").ok
 expect restore(snapshot(example(init(0)))) == example(init(0))
+semantic_view_ok : Model, Str -> Bool
+semantic_view_ok = |m, token| {
+    rendered = view(m)
+    match RocJson.decode(rendered) {
+        Ok(doc) => RocJson.get_string_or(doc, "kind", "") == "semantic" and Str.contains(rendered, token) and !Str.contains(rendered, "Buttons:")
+        Err(_) => Bool.False
+    }
+}
+
+expect semantic_view_ok(init(0), "Challenge")
+expect semantic_view_ok(example(init(0)), "Savings Goal")
+expect semantic_view_ok(update(init(0), 1, "challenge"), "save 150.00")
+
 expect Str.contains(view(example(init(0))), "Savings Goal")
 
 ## Workspace oracles: legacy snapshot, presets, history, A/B compare, undo/redo, exports.
@@ -1228,7 +1250,7 @@ expect {
     m1.game_target == 60000 and m1.game_deadline == 6 and m1.game_income == 15000 and
         m4.game_balance == 42905 and m6.game_status == 2 and m6.game_month == 5 and
         m6.game_balance == 74218 and m6.game_score == 850 and Str.contains(m6.message, "WIN! Grade S") and
-        Str.contains(view(m6), "Buttons: next | status | help") and !update(m6, 1, "restart").ok and
+        Str.contains(stdio_view(m6), "Buttons: next | status | help") and !update(m6, 1, "restart").ok and
         !update(m6, 1, "challenge").ok and update(m6, 1, "challenge").game_score == 850
 }
 expect {
@@ -1266,7 +1288,7 @@ expect {
         m7.game_score == 253 and Str.contains(m7.message, "LOSE. Grade F") and
         !doomed_hint.ok and doomed_hint.game_score == 505 and doomed_hint.game_hints == 0 and
         Str.contains(doomed_hint.message, "Hint not sold") and !Str.contains(doomed_hint.message, "$") and
-        !update(m7, 1, "next").ok and Str.contains(view(m7), "Buttons: restart | status | help") and
+        !update(m7, 1, "next").ok and Str.contains(stdio_view(m7), "Buttons: restart | status | help") and
         m8.game_status == 1 and m8.game_month == 0 and m8.game_balance == 0 and m8.game_score == 253 and m8.game_ease == 1 and m8.game_deadline == 7
 }
 expect {
@@ -1306,9 +1328,9 @@ expect {
     m4 = update(m3, 1, "Undo")
     m5 = update(m4, 1, "Restart")
     help_reply = update(m5, 1, "Help")
-    Str.contains(view(init(0)), "Buttons: challenge | example | help") and
-        Str.contains(view(m1), "Buttons: save 150.00 | hint | status | restart | help") and
-        Str.contains(view(m2), "Buttons: save 150.00 | hint | undo | status | restart | help") and
+    Str.contains(stdio_view(init(0)), "Buttons: challenge | example | help") and
+        Str.contains(stdio_view(m1), "Buttons: save 150.00 | hint | status | restart | help") and
+        Str.contains(stdio_view(m2), "Buttons: save 150.00 | hint | undo | status | restart | help") and
         Str.contains(view(m1), "Score 500") and Str.contains(view(m1), "Challenge L1") and
         m2.game_balance == 15150 and m3.game_score == 465 and
         m4.game_balance == 0 and m4.game_score == 450 and
@@ -1413,7 +1435,7 @@ expect {
         m7.game_month == 3 and m7.game_score == 395 and
         !capped.ok and capped.game_score == 395 and capped.game_hints == 3 and
         Str.contains(capped.message, "Hint limit reached") and
-        Str.contains(view(m7), "Buttons: save 150.00 | undo | status | restart | help")
+        Str.contains(stdio_view(m7), "Buttons: save 150.00 | undo | status | restart | help")
 }
 expect {
     m1 = update(init(1), 1, "challenge")
@@ -1426,13 +1448,13 @@ expect {
     m7 = update(m6, 1, "next")
     m1.game_target == 61000 and m1.game_income == 15300 and
         Str.contains(m1.message, "$610.00") and Str.contains(m1.message, "$31.00") and
-        Str.contains(view(m1), "Buttons: save 153.00 | hint | status | restart | help") and
+        Str.contains(stdio_view(m1), "Buttons: save 153.00 | hint | status | restart | help") and
         restored.ok and restored.game_seed == 1 and restored.game_target == 61000 and
         m4.game_balance == 43723 and m6.game_status == 2 and m6.game_balance == 75662 and
         m6.game_score == 850 and Str.contains(m6.message, "WIN! Grade S") and
         m7.game_level == 2 and m7.game_target == 72000 and m7.game_income == 17700 and
         m7.game_banked == 850 and Str.contains(m7.message, "$42.00") and
-        Str.contains(view(m7), "Buttons: save 177.00 | hint | status | restart | help")
+        Str.contains(stdio_view(m7), "Buttons: save 177.00 | hint | status | restart | help")
 }
 expect {
     m1 = update(init(0), 1, "Challenge")
@@ -1442,7 +1464,7 @@ expect {
     m5 = update(m4, 1, "Restart")
     m6 = update(m5, 1, "SAVE 150")
     help_reply = update(m6, 1, "Help")
-    Str.contains(view(init(0)), "Buttons: challenge | example | help") and
+    Str.contains(stdio_view(init(0)), "Buttons: challenge | example | help") and
         m2.game_balance == 15150 and m2.game_score == 515 and
         m3.game_score == 465 and m3.game_hints == 1 and
         m4.game_balance == 0 and m4.game_month == 0 and m4.game_score == 450 and
@@ -1515,7 +1537,7 @@ expect {
     m7 = update(m6, 1, "restart")
     m6.game_month == 5 and m6.game_balance == 2090 and m6.game_score == 505 and
         Str.contains(view(m6), "DANGER - LAST CHANCE") and
-        Str.contains(view(m6), "Buttons: save 150.00 | undo | status | restart | help") and
+        Str.contains(stdio_view(m6), "Buttons: save 150.00 | undo | status | restart | help") and
         !hint_reply.ok and hint_reply.game_score == 505 and
         m7.game_status == 1 and m7.game_month == 0 and m7.game_score == 252 and m7.game_ease == 0 and m7.game_deadline == 6 and Str.contains(m7.message, "Forfeit")
 }
@@ -1644,7 +1666,7 @@ expect {
         j4.game_balance == 15150 and j4.game_score == 515 and
         j6.game_balance == 15150 and j6.game_score == 515 and
         j6.game_status == 1 and j6.game_hints == 0 and
-        Str.contains(view(m2), "Buttons: save 150.00 | hint | undo | status | restart | help")
+        Str.contains(stdio_view(m2), "Buttons: save 150.00 | hint | undo | status | restart | help")
 }
 expect {
     overflow_income = restore("sg1 1 60000 0 0 6 99999999999999999999 500 0 1 0 0 0 500 1 0 999 0 0 0 0\n")

@@ -694,6 +694,8 @@ test.describe("Multi-User Collab", () => {
   });
 
   test("bidirectional editing works", async ({ browser, baseURL }) => {
+    // setupCollabPair + multi-step 20s sync waits can exceed the 30s global timeout.
+    test.setTimeout(60_000);
     const { context1, context2, page1, page2 } = await setupCollabPair(browser, baseURL!);
 
     try {
@@ -719,14 +721,18 @@ test.describe("Multi-User Collab", () => {
       await page2.waitForTimeout(200);
       await page2.keyboard.type(" BBB", { delay: 100 });
 
+      // Verify User 2's own editor received the full input before asserting
+      // remote sync, so a dropped keystroke is distinguishable from a WS drop.
+      await expect(editor2).toContainText("BBB", { timeout: 10_000 });
+
       // Both should see content from both users
       await expect(editor1).toContainText("AAA", { timeout: 20_000 });
       await expect(editor1).toContainText("BBB", { timeout: 20_000 });
       await expect(editor2).toContainText("AAA", { timeout: 20_000 });
       await expect(editor2).toContainText("BBB", { timeout: 20_000 });
     } finally {
-      await context1.close();
-      await context2.close();
+      await context1.close().catch(() => {});
+      await context2.close().catch(() => {});
     }
   });
 

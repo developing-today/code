@@ -1,102 +1,69 @@
-// Private acceptance only. A browser receives two single-use loopback
-// paths. Its replica keeps the bearer and pair, and workerd handles both
-// real service upgrades before connecting to the Rust authority.
+// Private acceptance only. Use the same native client and hosted receiver
+// as a provisioned session, with temporary callers and a local TLS gateway.
 import assert from "node:assert/strict";
-import { randomBytes } from "node:crypto";
-import { once } from "node:events";
-import { createServer } from "node:http";
-import { createRequire } from "node:module";
-import { graphBinding } from "./graph-binding.mjs";
+import { hostedGraphReplica } from "../scripts/graph-replica.mjs";
+import { graphGateway } from "./graph-gateway.mjs";
 
-const require = createRequire(new URL("../../../id-explorer/package.json", import.meta.url));
-const { WebSocket, WebSocketServer } = require("ws");
-const maxPayload = 17 << 20;
-
-export async function hostedReplica(origin) {
-  const service = await graphBinding(origin);
-  const proxy = createServer((_, response) => response.writeHead(404).end());
-  const server = new WebSocketServer({ noServer: true, maxPayload, perMessageDeflate: false });
-  const local = new Map(), active = new Set();
-  const failures = [];
-
-  async function upgrade(req, transport, head) {
-    const request = local.get(req.url);
-    if (!request || req.headers.origin !== origin) return transport.destroy();
-    local.delete(req.url);
-    const { sender, channel, key } = request;
-    const result = await service.upgrade(sender, key, channel);
-    const upstream = result.webSocket;
-    if (result.status !== 101 || !upstream) {
-      failures.push(result.status);
-      return transport.destroy();
-    }
-    if (transport.destroyed) {
-      upstream.accept();
-      return upstream.close();
-    }
-    server.handleUpgrade(req, transport, head, browser => {
-      const close = () => {
-        if (!active.delete(close)) return;
-        try { upstream.close(); } catch { /* Already closed. */ }
-        browser.terminate();
-      };
-      active.add(close);
-      browser.on("error", close);
-      browser.on("close", close);
-      browser.on("message", (data, binary) => {
-        try { upstream.send(binary ? data : data.toString("utf8")); }
-        catch { close(); }
-      });
-      upstream.addEventListener("close", close);
-      upstream.addEventListener("error", close);
-      upstream.addEventListener("message", ({ data }) => {
-        const bytes = typeof data === "string" ? Buffer.byteLength(data) : data.byteLength;
-        if (browser.readyState !== WebSocket.OPEN || browser.bufferedAmount + bytes > maxPayload) return close();
-        browser.send(data, { binary: typeof data !== "string" }, error => { if (error) close(); });
-      });
-      upstream.accept();
-    });
-  }
-  proxy.on("upgrade", (req, socket, head) => {
-    socket.on("error", () => socket.destroy());
-    void upgrade(req, socket, head).catch(() => { failures.push("upgrade"); socket.destroy(); });
-  });
-  proxy.listen(0, "127.0.0.1");
-  await once(proxy, "listening");
+export async function hostedReplica(editorOrigin, memberKeys) {
+  const site = await graphGateway(editorOrigin, memberKeys);
+  const { host, origin, ca, callers, paths } = site;
+  const lifetime = new AbortController();
+  const members = callers.map(() => new AbortController());
   return {
     async issue(sender, pair) {
-      const key = await service.issue(sender, pair);
-      const grants = { target: pair.target, presence: pair.presence === true };
-      for (const channel of ["data", "control"]) {
-        const path = "/" + randomBytes(32).toString("hex");
-        local.set(path, { sender, key, channel });
-        grants[channel] = "ws://127.0.0.1:" + proxy.address().port + path;
-      }
-      return grants;
+      const connect = hostedGraphReplica({ origin, editorOrigin, ca, issue: async () => ({
+        bearer: callers[sender], pair: await host.issue(sender, pair),
+        target: pair.target, presence: pair.presence,
+        signal: members[sender].signal, current: () => !members[sender].signal.aborted,
+      }) });
+      return connect(lifetime.signal);
+    },
+    async suspend(sender) {
+      // Only the authoritative registry changes. Neither the browser nor
+      // the replica gets a local disconnect or cancellation instruction.
+      assert.equal((await host.counts()).active[sender], 2);
+      await host.setAccount(sender, "suspended");
+      assert.equal(await host.revalidate(sender), 1);
+      assert.equal((await host.counts()).active[sender], 0);
+    },
+    async resume(sender) {
+      await host.setAccount(sender, "active");
+      assert.equal(await host.revalidate(sender), 0);
+    },
+    async checkNode(sender, joins) {
+      const counts = await host.counts();
+      assert.equal(counts.opened[sender], joins * 2);
+      assert.equal(counts.opened[1 - sender], 0);
+      assert.equal(counts.active[sender], 2);
+      assert.equal(counts.pending, 0);
+      assert.equal(counts.received, joins * 2);
+      assert.equal(paths.length, joins * 2);
+      for (const channel of ["control", "data"])
+        assert.equal(paths.filter(path => path === "/ws/graph/" + channel).length, joins);
+      return counts.received;
     },
     async withdraw(sender) {
-      await service.withdraw(sender);
-      const { active } = await service.counts();
+      // Require the receiver to close its own sockets before client cleanup.
+      await host.withdraw(sender);
+      const { active } = await host.counts();
       assert.equal(active[sender], 0);
       assert.equal(active[1 - sender], 2);
     },
     async check() {
-      const counts = await service.counts();
-      assert.deepEqual(failures, []);
+      const counts = await host.counts();
       assert.deepEqual(counts.opened, [4, 6]);
       assert.equal(counts.received, 10);
       assert.equal(counts.pending, 0);
       assert.deepEqual(counts.active, [0, 0]);
-      assert.equal(local.size, 0);
-      console.log("Hosted workerd accepted paired upgrades", counts.opened);
+      assert.equal(paths.length, 10);
+      for (const channel of ["control", "data"])
+        assert.equal(paths.filter(path => path === "/ws/graph/" + channel).length, 5);
+      console.log("Hosted workerd accepted paired native TLS upgrades", counts.opened);
     },
     async close() {
-      for (const close of active) close();
-      for (const socket of server.clients) socket.terminate();
-      server.close();
-      proxy.closeAllConnections();
-      proxy.close();
-      await service.close();
+      lifetime.abort();
+      for (const member of members) member.abort();
+      await site.close();
     },
   };
 }

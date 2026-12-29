@@ -2,7 +2,7 @@
 // worker, the admission key, the grants, the budget or the status provider.
 import { paymentOp } from "./currency-scope.mjs";
 import { descriptor } from "../../graph/pack.mjs";
-import { pageArgs, pageReaders } from "../graph-pages.mjs";
+import { pageReaders, retainedPageBinding } from "../graph-pages.mjs";
 import { workerPolicy } from "./reads.mjs";
 import { MAX_ANSWER } from "../graph-read.mjs";
 import { check, Refusal } from "./instrument.mjs";
@@ -22,9 +22,10 @@ export const defaultBudget = Object.freeze({
   moduleBytes: 24 << 20, inputBytes: 256 << 10, outputBytes: 1 << 20,
   bandwidthBytes: 1 << 20, effects: 16, maxObjectBytes: 64 << 20, maxOpen: 2, inFlightBytes: 2 << 20,
 });
-export { limits as executionBudget };
-function limits(policy) {
-  const budget = { ...defaultBudget, ...policy };
+export function executionBudget(policy) {
+  return limits({ ...defaultBudget, ...policy });
+}
+function limits(budget) {
   check(token(budget.source), "budget");
   for (const [key, ceiling] of Object.entries(max)) {
     check(Number.isSafeInteger(budget[key]) && budget[key] >= 0 && budget[key] <= ceiling, "budget");
@@ -130,11 +131,8 @@ function boundedInput(input, budget) {
         entry.error = error;
       }
       if (binding?.schema === "id.graph.page/v1") {
-        const { schema, query, limit, snapshot, policy, position } = binding;
-        check(Object.keys(binding).length === 6 && token(policy) && offset === 0 && data.length <= MAX_ANSWER &&
-          pageArgs({ query, limit, ref: snapshot, cursor: position === null ? null :
-            { context: snapshot, position } }), "replay");
-        entry.binding = { schema, query, limit, snapshot, policy, position };
+        entry.binding = retainedPageBinding(binding);
+        check(entry.binding && offset === 0 && data.length <= MAX_ANSWER, "replay");
         entry.offset = 0;
       } else if (binding !== undefined) {
         const { schema, object, content, start, end, policy } = binding ?? {};
@@ -247,14 +245,14 @@ function publicReads(host, admission, signal, replay, permissions, budget) {
         error?.code === "interrupted" ? "interrupted" : "unavailable" });
     }
   };
-  return { port1, port2, policy, replayRef: replay && ref(replayRef) ? replayRef : null };
+  return { port1, port2, policy, replayRef };
 }
 
 /** One bounded run. No guest callback or synchronous guest work on the UI thread. */
 export async function runIsolated(input, host) {
   const start = performance.now(), controller = new AbortController();
   let budget, worker, timer, finish, cancelled, reason, releaseBytes, reads, permissions, counters = {};
-  let authorized;
+  let authorized, source;
   const done = new Promise(resolve => { finish = resolve; });
   const stop = code => {
     if (reason) return;
@@ -265,7 +263,11 @@ export async function runIsolated(input, host) {
   };
   const withdrawn = () => stop(host.releaseSignal.reason === "disconnected" ? "disconnected" : "revoked");
   try {
-    budget = limits(host.budget);
+    // Snapshot once. A refused limit can still be attributed to a valid
+    // budget source. Never copy an invalid source into the receipt.
+    const requested = { ...defaultBudget, ...host.budget };
+    if (token(requested.source)) source = requested.source;
+    budget = limits(requested);
     timer = setTimeout(() => stop("time"), budget.timeMs);
     cancelled = () => stop("cancelled");
     if (host.releaseSignal?.aborted) withdrawn();
@@ -302,6 +304,10 @@ export async function runIsolated(input, host) {
           // Otherwise transfer ownership and avoid a second copy.
           if (host.acceptRelease) releaseBytes = payload.bytes;
           const transfer = releaseBytes ? [] : [payload.bytes.buffer];
+          // Never downgrade a pinned run to live access if its journal was
+          // lost. Reject before opening either the permission or graph port.
+          const pin = host.publicGraph?.replayRef;
+          if (pin !== undefined) check(payload.replay !== undefined && ref(pin), "replay");
           // Replay never opens a live decision channel. One channel and
           // one use table live only for the existing, timed worker run.
           if (host.openPermissions && payload.replay === undefined) {
@@ -366,7 +372,7 @@ export async function runIsolated(input, host) {
   permissions?.close();
   worker?.terminate();
   const metering = {
-    ...counters, elapsedMs: performance.now() - start, source: budget?.source,
+    ...counters, elapsedMs: performance.now() - start, source,
     // A terminated worker can report only its last delivered counters.
     partial: ["worker", "time", "cancelled", "revoked", "disconnected"].includes(result.reason),
     outcome: result.ok ? "complete" : result.reason,

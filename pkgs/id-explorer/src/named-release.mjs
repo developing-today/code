@@ -4,7 +4,7 @@
 import { descriptor, digest } from "../graph/pack.mjs";
 import { demoMeterScope } from "../player/isolation/release-demo.mjs";
 import { admit, defaultBudget } from "../player/isolation/sandbox.mjs";
-import { reportReleaseSession } from "./release-session.mjs";
+import { reportReleaseSession, startDemoFrames } from "./release-session.mjs";
 import { connectedRelease } from "./connected-release.mjs";
 import { splitName, versionRank } from "./graph-names.mjs";
 import { actionId, chainId, recordId, verifyActor } from "./namespace-delegates.mjs";
@@ -418,7 +418,12 @@ async function open(input, host, trusted) {
       try {
         requireRelease(demos.includes(id) && current());
         const raw = demo(await media(id), id, manifest.variantHash);
-        const checked = await connection.checkDemo(await fresh(), id, raw);
+        const admitted = await fresh();
+        const stop = packed && startDemoFrames({ host, packed, demo: id, current,
+          boot: manifest.boot, record: first.record });
+        let checked;
+        try { checked = await connection.checkDemo(admitted, id, raw); }
+        finally { try { stop?.(); } catch { /* optional measurement */ } }
         requireRelease(current());
         if (packed) {
           // Keep measurements best-effort and independent of admission.

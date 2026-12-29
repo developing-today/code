@@ -31,9 +31,10 @@ pkgs/id/apps/<game>/
 ```
 
 `build-apps.sh` automatically discovers every packaged app under
-`pkgs/id/apps/*/web/build.sh` (currently **377** apps with `web/main.roc` out of
-379 packaged apps under `pkgs/id/apps/*/app.toml`; override the per-app build
-timeout via `ID_WEB_BUILD_SECONDS`, default `3600` seconds; builds run
+`pkgs/id/apps/*/web/build.sh` (currently **380** apps with `web/main.roc` out of
+382 packaged apps under `pkgs/id/apps/*/app.toml`; pass `--shard K/N` to build
+every `N`th app from index `K`, or pass explicit app IDs; override the per-app
+build timeout via `ID_WEB_BUILD_SECONDS`, default `3600` seconds; builds run
 `ID_WEB_BUILD_JOBS` at a time, default the number of CPUs).
 Representative starter apps wired to both platforms include:
 
@@ -93,6 +94,8 @@ Run the selected command from `pkgs/id` in a Linux Fleet checkout.
 ```sh
 bash examples/roc-web-wasm/rebuild-owned.sh core-graph
 bash examples/roc-web-wasm/rebuild-owned.sh checklist
+bash examples/roc-web-wasm/rebuild-owned.sh connect-four
+bash examples/roc-web-wasm/rebuild-owned.sh notes-wall
 bash examples/roc-web-wasm/rebuild-owned.sh asteroids
 bash examples/roc-web-wasm/rebuild-owned.sh space-invaders
 ```
@@ -106,8 +109,9 @@ source revision and printed SHA-256 values with the result.
 The command uses separate source roots and Zig caches. It compiles the
 host with `zig build --release=small` so an absolute checkout path does
 not enter the input object. It warms the second Roc cache deliberately.
-Each app uses `--no-cache` for the final compiler invocation. Both builds
-run the normal optimizer, validation and strict app size budget. The command
+Each app uses `--no-cache` for the final compiler invocation. Connect Four
+uses `-Oz` to stay within its existing size limit. Both builds run the
+app's optimizer, validation and any declared size checks. The command
 compares the full host objects and final modules before copying either file.
 
 This comparison is specific to the release host and toolchain above. The

@@ -16,6 +16,7 @@ Compared against the November 2026 beta, the GA release adds `arm64` host suppor
 ### Declarative Host-Scoped VMs Without KubeVirt
 
 Talos Hypervisor is delivered as a Talos system extension (via Image Factory) wrapping **KVM, libvirt, and QEMU**:
+
 - **Configuration as Code:** Each VM is declared as a `VirtualMachineConfig` document in the host's `MachineConfig`, alongside the host's storage pool and image content library. Documents can live in Git and apply via `talosctl patch mc` with state inspected via `talosctl get virtualmachinestatus`.
 - **Zero-Shell Surface:** Operators start, stop, reboot, and access serial/VNC consoles exclusively over the mutual-TLS Talos API (`talosctl`), preserving Talos's immutable, drift-free host posture.
 - **Workload Partitioning:** Talos Linux 1.15 lets operators assign separate memory limits to Kubernetes pods, standalone Talos containers, and VMs (isolated from Talos system services) and reserve dedicated host CPUs for VMs.
@@ -23,26 +24,26 @@ Talos Hypervisor is delivered as a Talos system extension (via Image Factory) wr
 
 ### What Landed at GA (Dec 23, 2026 vs. Nov 19, 2026 Beta)
 
-| Capability | GA Behavior in Talos Linux 1.15 | Operational Significance |
-| --- | --- | --- |
-| `arm64` Hosts | Arm servers host KVM VMs alongside `x86-64` with UEFI guest boot. | Enables low-power edge and Arm server VM workloads under one immutable OS. |
-| Cloud Images & `cloud-init` | Boot disks copy `qcow2` or `raw` images from a content library; optional image checksum is verified before boot. | Eliminates interactive ISO installs and blocks boot if an image mismatches its tested digest. |
-| Linux Bridge Networking | Guests can attach to a Linux bridge instead of default `macvtap`. | Restores direct host-to-guest reachability (`macvtap` isolates host from guest). |
-| IPv6 on `macvtap` | Opt-in `trustGuestRxFilters` allows ND, RA, and DHCPv6 on `macvtap` guests. | Disabled by default because it permits guest MAC spoofing and host-link promiscuous mode. |
-| Safer Stateful Shutdowns | Sends ACPI power-button signal every 30s for up to 10 minutes before forced power-off on host reboot/upgrade. | Protects database and stateful VMs from dirty power-offs during atomic OS upgrades. |
-| Firmware & Hardware Profiles | BIOS or UEFI + optional UEFI Secure Boot; `host`, `passthrough`, `legacy`, and custom versioned machine-type/CPU profiles. | Prevents guest OS/license churn when QEMU updates machine types; validates CPU pinning and NUMA placement against actual host topology before VM start. |
-| Diagnostics & Media | `talosctl hypervisor screenshot` (PNG without VNC), `talosctl logs --kind=vm` (persisted serial logs), ISO or empty CD-ROM drives. | Scriptable debugging for hung/crashed guests before network or console init. |
+| Capability                   | GA Behavior in Talos Linux 1.15                                                                                                    | Operational Significance                                                                                                                                |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `arm64` Hosts                | Arm servers host KVM VMs alongside `x86-64` with UEFI guest boot.                                                                  | Enables low-power edge and Arm server VM workloads under one immutable OS.                                                                              |
+| Cloud Images & `cloud-init`  | Boot disks copy `qcow2` or `raw` images from a content library; optional image checksum is verified before boot.                   | Eliminates interactive ISO installs and blocks boot if an image mismatches its tested digest.                                                           |
+| Linux Bridge Networking      | Guests can attach to a Linux bridge instead of default `macvtap`.                                                                  | Restores direct host-to-guest reachability (`macvtap` isolates host from guest).                                                                        |
+| IPv6 on `macvtap`            | Opt-in `trustGuestRxFilters` allows ND, RA, and DHCPv6 on `macvtap` guests.                                                        | Disabled by default because it permits guest MAC spoofing and host-link promiscuous mode.                                                               |
+| Safer Stateful Shutdowns     | Sends ACPI power-button signal every 30s for up to 10 minutes before forced power-off on host reboot/upgrade.                      | Protects database and stateful VMs from dirty power-offs during atomic OS upgrades.                                                                     |
+| Firmware & Hardware Profiles | BIOS or UEFI + optional UEFI Secure Boot; `host`, `passthrough`, `legacy`, and custom versioned machine-type/CPU profiles.         | Prevents guest OS/license churn when QEMU updates machine types; validates CPU pinning and NUMA placement against actual host topology before VM start. |
+| Diagnostics & Media          | `talosctl hypervisor screenshot` (PNG without VNC), `talosctl logs --kind=vm` (persisted serial logs), ISO or empty CD-ROM drives. | Scriptable debugging for hung/crashed guests before network or console init.                                                                            |
 
 ## Explicit GA Limitations vs. Talos 1.16 Roadmap & Commercial Boundary
 
 Sidero Labs explicitly separates **open-source Talos Hypervisor (MPL 2.0)** from **commercial Talos Director** (following Yardi's September 14, 2026 acquisition of Sidero Labs):
 
-| Feature | Talos Hypervisor 1.15 GA (OSS, MPL 2.0) | Planned for Talos 1.16 (OSS) | Talos Director (Commercial, GA Jan 1, 2027) |
-| --- | --- | --- | --- |
-| Storage Backends | Per-host local volumes or NFS export only | CephFS, SMB, and NVMe over Fabrics (NVMe-oF) | Existing enterprise NFS, iSCSI, and Fibre Channel arrays (SDS/overlay networks on roadmap) |
-| VM Disk Snapshots | Not supported | Planned | Supported |
-| PCI / GPU / USB / SR-IOV Passthrough | Not supported | PCI & SR-IOV passthrough planned | Enterprise hardware integration |
-| Cluster-Wide View & Live Migration | Single-host scope only; Omni 1.15 adds basic VM tab (expanded Jan 2027) | Cluster-wide VM view planned for a later release | Full live migration, cross-host HA, templates, and VMware conversion tooling |
+| Feature                              | Talos Hypervisor 1.15 GA (OSS, MPL 2.0)                                 | Planned for Talos 1.16 (OSS)                     | Talos Director (Commercial, GA Jan 1, 2027)                                                |
+| ------------------------------------ | ----------------------------------------------------------------------- | ------------------------------------------------ | ------------------------------------------------------------------------------------------ |
+| Storage Backends                     | Per-host local volumes or NFS export only                               | CephFS, SMB, and NVMe over Fabrics (NVMe-oF)     | Existing enterprise NFS, iSCSI, and Fibre Channel arrays (SDS/overlay networks on roadmap) |
+| VM Disk Snapshots                    | Not supported                                                           | Planned                                          | Supported                                                                                  |
+| PCI / GPU / USB / SR-IOV Passthrough | Not supported                                                           | PCI & SR-IOV passthrough planned                 | Enterprise hardware integration                                                            |
+| Cluster-Wide View & Live Migration   | Single-host scope only; Omni 1.15 adds basic VM tab (expanded Jan 2027) | Cluster-wide VM view planned for a later release | Full live migration, cross-host HA, templates, and VMware conversion tooling               |
 
 ### Production Evidence & Vendor Claims (`Talos Director` / Yardi)
 
@@ -51,13 +52,13 @@ Sidero Labs explicitly separates **open-source Talos Hypervisor (MPL 2.0)** from
 
 ## Comparison for Threadripper Homelab & `Fleet`
 
-| Dimension | Talos Hypervisor 1.15 GA (OSS) | Talos + KubeVirt + LINSTOR/DRBD | IncusOS + LINSTOR | XCP-ng 8.3 LTS + XOSTOR |
-| --- | --- | --- | --- | --- |
-| License / Open Source | MPL 2.0 (single-host OSS; Director commercial) | Apache 2.0 / GPLv2 (full cluster HA OSS) | Apache 2.0 (full cluster HA OSS) | GPLv2 / Apache 2.0 (full pool HA OSS) |
-| GPU / PCI / SR-IOV Passthrough | **No** (1.16 roadmap) | Yes (CDI / DRA / VFIO) | Yes | Yes |
-| VM Disk Snapshots & Live Migration | **No** (snapshots 1.16; live migration Director) | Yes (LINSTOR/DRBD RWX + CBT) | Yes (LINSTOR / ZFS) | Yes (QCOW2 / live leaf coalesce) |
-| Operational Complexity | Lowest (single `MachineConfig`, no K8s needed) | High (K8s + KubeVirt + CSI) | Medium (immutable OS + Incus cluster) | Medium (XAPI + Xen Orchestra) |
-| Best Fit Today | Immutable single-host utility/edge VMs, `arm64` VMs, or K8s+VM co-location without KubeVirt | Multi-node K8s + GPU + HA VM clusters (`Fleet`) | Threadripper homelab VMs + containers with LINSTOR | Traditional Xen VM pools & Windows guests |
+| Dimension                          | Talos Hypervisor 1.15 GA (OSS)                                                              | Talos + KubeVirt + LINSTOR/DRBD                 | IncusOS + LINSTOR                                  | XCP-ng 8.3 LTS + XOSTOR                   |
+| ---------------------------------- | ------------------------------------------------------------------------------------------- | ----------------------------------------------- | -------------------------------------------------- | ----------------------------------------- |
+| License / Open Source              | MPL 2.0 (single-host OSS; Director commercial)                                              | Apache 2.0 / GPLv2 (full cluster HA OSS)        | Apache 2.0 (full cluster HA OSS)                   | GPLv2 / Apache 2.0 (full pool HA OSS)     |
+| GPU / PCI / SR-IOV Passthrough     | **No** (1.16 roadmap)                                                                       | Yes (CDI / DRA / VFIO)                          | Yes                                                | Yes                                       |
+| VM Disk Snapshots & Live Migration | **No** (snapshots 1.16; live migration Director)                                            | Yes (LINSTOR/DRBD RWX + CBT)                    | Yes (LINSTOR / ZFS)                                | Yes (QCOW2 / live leaf coalesce)          |
+| Operational Complexity             | Lowest (single `MachineConfig`, no K8s needed)                                              | High (K8s + KubeVirt + CSI)                     | Medium (immutable OS + Incus cluster)              | Medium (XAPI + Xen Orchestra)             |
+| Best Fit Today                     | Immutable single-host utility/edge VMs, `arm64` VMs, or K8s+VM co-location without KubeVirt | Multi-node K8s + GPU + HA VM clusters (`Fleet`) | Threadripper homelab VMs + containers with LINSTOR | Traditional Xen VM pools & Windows guests |
 
 ## Concrete Relevance to `developing-today/code`
 

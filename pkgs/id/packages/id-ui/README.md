@@ -2,11 +2,11 @@
 
 Typed semantic UI value contracts.
 
-`package.roc` exports `EmbedSlot`, `FocusRing`, `Viewport`, `SplitPane` and `FocusTrap`, depending on `layout` (`../id-layout/package.roc`).
+[package.roc](package.roc) exports `EmbedSlot`, `FocusRing`, `Viewport`, `SplitPane` and `FocusTrap`, depending on `layout` ([../id-layout/package.roc](../id-layout/package.roc)).
 
 ## Modules
 
-### `EmbedSlot` (`EmbedSlot.roc`)
+### `EmbedSlot` ([EmbedSlot.roc](EmbedSlot.roc))
 
 Closed embed kind plus layout-aligned slot mode for semantic UI, lowering typed embed descriptions into the `Ui.EmbedSlotSpec` semantic wire shape.
 
@@ -30,34 +30,67 @@ Closed embed kind plus layout-aligned slot mode for semantic UI, lowering typed 
   - `without_cap : Spec, Str -> Spec` — Removes any matching capability string from `spec.caps`.
   - `is_valid : Spec -> Bool` — Returns `Bool.True` when `spec.app_id` and `spec.slot` are non-empty, and `spec.src` is also non-empty for `Kind.Wasm`.
 
-### `FocusRing` (`FocusRing.roc`)
+### `FocusRing` ([FocusRing.roc](FocusRing.roc))
 
 Pure keyboard, gamepad, and accessibility focus-traversal ring portable across desktop, web, Android, and TUI.
 
 - **Types**: `Item`, `State`.
 - **Functions**: `init`, `len`, `enabled_count`, `current`, `clear_focus`, `is_enabled`, `focus_id`, `next`, `prev`, `set_enabled`.
 
-### `Viewport` (`Viewport.roc`)
+### `Viewport` ([Viewport.roc](Viewport.roc))
 
 Pure cross-platform responsive viewport breakpoints (`600`, `840`, `1200` dp/px) and saturating scroll-window geometry.
 
 - **Types**: `ScrollWindow`, `VisibleRange`.
 - **Functions**: `classify_width`, `columns_for_width`, `gutter_for_width`, `max_scroll`, `clamp_scroll`, `scroll_progress_bps`, `visible_range`, `is_item_visible`.
 
-### `SplitPane` (`SplitPane.roc`)
+### `SplitPane` ([SplitPane.roc](SplitPane.roc))
 
 Pure cross-platform adaptive split-pane and master-detail divider geometry with divider thickness accounting and single-pane collapse on narrow viewports.
 
 - **Types**: `Config`.
 - **Functions**: `layout_mode`, `clamp_primary`, `primary_size`, `secondary_size`, `resize`, `snap_ratio_bps`, `toggle_collapse`.
 
-### `FocusTrap`
+### `FocusTrap` ([FocusTrap.roc](FocusTrap.roc))
 
-The modal focus trap remembers the return slot on activation, cycles through
-the dialog slots and restores the saved slot on release.
+Pure modal and dialog focus-trap state machine with return-focus restoration across platforms.
+
+- **Types**:
+  - `TrapState : { active : Bool, slot_count : U64, current_slot : U64, return_slot : U64 }`
+  - `Release : { state : TrapState, restore_slot : U64 }`
+- **Functions**:
+  - `create : U64 -> Try(TrapState, [ZeroSlots])` — Creates an inactive focus trap over `slot_count` modal slots, returning `Err(ZeroSlots)` when `slot_count == 0`.
+  - `activate : TrapState, U64 -> TrapState` — Activates the trap, records `return_slot`, and focuses modal slot `0`.
+  - `deactivate : TrapState -> Release` — Deactivates the trap, resets `current_slot` to `0`, and returns `{ state, restore_slot }` with the saved `return_slot`.
+  - `step_next : TrapState -> TrapState` — Advances focus to the next modal slot, wrapping from `slot_count - 1` to `0` (no-op when inactive or `slot_count == 0`).
+  - `step_prev : TrapState -> TrapState` — Moves focus to the previous modal slot, wrapping from `0` to `slot_count - 1` (no-op when inactive or `slot_count == 0`).
+  - `focus_slot : TrapState, U64 -> Try(TrapState, [Inactive, OutOfBounds])` — Focuses a specific modal slot index while active, returning `Err(Inactive)` when inactive or `Err(OutOfBounds)` when `slot >= slot_count`.
+  - `is_active : TrapState -> Bool` — Returns whether the focus trap is currently active.
+  - `active_slot : TrapState -> Try(U64, [Inactive])` — Returns `Ok(current_slot)` when active, or `Err(Inactive)` otherwise.
 
 ## Verification
 
-`tests/Consumer.roc` exercises the exported contracts through the package
-manifest, including zero-slot refusal and focus restoration.
-`FocusRing0014z` adds public focus-ring navigation checks.
+Run with the repository-pinned Roc compiler on Fleet:
+
+```sh
+roc test pkgs/id/packages/id-ui/package.roc
+roc test pkgs/id/packages/id-ui/tests/package.roc
+```
+
+The [test manifest](tests/package.roc) aliases `ui: "../package.roc"` and
+`layout: "../../id-layout/package.roc"` and runs [Consumer](tests/Consumer.roc)
+(15 `expect` assertions exercising the exported contracts including zero-slot
+refusal and focus restoration) and [FocusRing0014z](tests/FocusRing0014z.roc)
+(3 `expect` assertions for public focus-ring navigation checks) — 18 consumer
+assertions alongside 40 inline `expect` assertions across [EmbedSlot.roc](EmbedSlot.roc) (5),
+[FocusRing.roc](FocusRing.roc) (3), [Viewport.roc](Viewport.roc) (18),
+[SplitPane.roc](SplitPane.roc) (11), and [FocusTrap.roc](FocusTrap.roc) (3), for 58 total.
+
+## Scheduled CI & Fleet Registry
+
+Automated checks and scheduled runs covering `pkgs/id` packages are tracked in
+the repository's central schedule registry and GitHub Actions workflows:
+
+- [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
+- [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC).
+- [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC).

@@ -44,14 +44,35 @@ export class TakedownPolicy {
     return Object.freeze(marks.map(Object.freeze));
   }
 
+  // A proposed publication has no binding ID until its receipt is signed.
+  // Its path is the signed path, which may differ from a search alias.
+  // Check verified dependency IDs and byte hashes together without adding
+  // per-object database round trips or identifying any of them in a trace.
+  bindingMarks({ target, path, namespace, binding }, members = []) {
+    if (!this.#active()) return [];
+    check(graph(target) && graph(namespace) && typeof path === "string" && members.every(graph));
+    const ids = [...new Set([target, ...members])];
+    const name = digest(new TextEncoder().encode(path));
+    return Object.freeze([
+      ...this.#effects("object", "i.namespace='' AND i.subject IN (SELECT value FROM json_each(?))", JSON.stringify(ids)),
+      ...(binding === undefined ? [] : this.#marks("binding", binding, namespace)),
+      ...this.#marks("name", name, namespace),
+      ...this.#marks("namespace-resolution", namespace, namespace),
+    ].map(Object.freeze));
+  }
+
   #marks(scope, id, namespace = "") {
     check(graph(id));
+    return this.#effects(scope, "i.subject=? AND i.namespace=?", id, namespace);
+  }
+
+  #effects(scope, condition, ...values) {
     // One lift never cancels an independent suspension on the same target.
     // Return the bounded public vocabulary only. No case, operator, reporter,
     // reason text, receipt, counts or evidence escape into the resolver.
     const rows = this.#sql(`SELECT DISTINCT coalesce(n.effect,d.state,i.initial) AS state,
       coalesce(d.rationale,i.rationale) AS rationale ${decisionJoin}
-      WHERE i.scope=? AND i.subject=? AND i.namespace=? ORDER BY state,rationale`, scope, id, namespace);
+      WHERE i.scope=? AND ${condition} ORDER BY state,rationale`, scope, ...values);
     return rows.filter(row => row.state !== "clear").map(({ state, rationale }) => ({
       scope, state, rationale, ...(state === "annotated" ? { label: "under takedown review" } : {}),
     }));

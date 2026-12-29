@@ -6,6 +6,7 @@ import { canReadNamespace } from "./namespace-policy.mjs";
 import { graphRecord, stableId, verifyActionReceipt } from "./namespace-registry.mjs";
 import { snapshotNamespaceAction, verifyNamespaceAction } from "./namespace-signatures.mjs";
 import { attenuates, permits, MAX_DELEGATION_DEPTH } from "./meadowcap.mjs";
+import { TakedownPolicy } from "./takedown-policy.mjs";
 import { versionRank, splitName } from "./graph-names.mjs";
 
 const hexKey = key => typeof key === "string" && /^[0-9a-f]{64}$/.test(key);
@@ -54,8 +55,11 @@ export function initializeNamespaceActions(sql) {
 }
 
 export class NamespaceDelegates {
+  #takedowns;
+
   constructor(authority, trust) {
     this.authority = authority;
+    this.#takedowns = new TakedownPolicy(authority);
     this.trust = trust;
     initializeNamespaceActions(authority.sql);
   }
@@ -86,7 +90,7 @@ export class NamespaceDelegates {
 
   // Re-evaluate the whole path, including revocation and classification,
   // again in the insertion transaction after every asynchronous check.
-  #review(event, draft = false) {
+  #review(event, draft = false, binding) {
     const { namespace, owner, era, actor, grant, operation } = event;
     const { sql } = this.authority;
     const current = this.#principal(namespace);
@@ -97,7 +101,12 @@ export class NamespaceDelegates {
     check(activeAccount(sql, actor) && hexKey(home) && hexKey(key) && current.owner === owner && current.era === era &&
       canReadNamespace(current.classification, ceiling) && event.at <= at);
     check(!sql("SELECT 1 FROM namespace_actions WHERE actor=? AND nonce=?", actor, event.nonce).length);
-    if (operation === "publish" && !draft) check(this.trust.exists(event.target, current.classification) === true);
+    // Control operations and unpublished drafts do not resolve a name.
+    // A prior binding's restriction does not govern a replacement binding.
+    if (operation === "publish" && !draft) {
+      check(this.trust.exists(event.target, current.classification) === true);
+      check(!this.#takedowns.bindingMarks({ ...event, binding }).some(mark => mark.state === "suspended"));
+    }
     if (operation === "grant") check(event.area.end > at && event.area.start >= event.at);
     const target = operation === "revoke" ? this.#grant(event.target, event).event.area : null;
     const lineage = [];
@@ -187,7 +196,7 @@ export class NamespaceDelegates {
     const record = { signed, receipt, chain: ids };
     const id = recordId(record);
     return atomic(() => {
-      const final = this.#review(event);
+      const final = this.#review(event, false, id);
       check(final.disputed === disputed && final.at >= at && final.home === home && final.key === key && final.member === member &&
         final.classification === classification && chainId(final.ids) === receipt.event.chain);
       const row = sql(`INSERT INTO namespace_actions(id,namespace,classification,actor,nonce,record,path,rank,revoked)

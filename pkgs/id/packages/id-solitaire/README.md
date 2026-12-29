@@ -32,21 +32,6 @@ A trusted local caller supplies a valid ordered 52-card deal to `Session.start`,
 
 Columns are numbered 1–7. `Command.parse` requires canonical lowercase command words and decimal labels separated by spaces (at most 64 UTF-8 bytes). The move engine decides legality. Call `Session.saved` and `Session.resume` for in-memory checkpoints, or `Archive.encode` and `Archive.decode` for local replay text; both contain the original concealed deal and are not player-facing display data.
 
-## Exposed modules
-
-`package.roc` exposes ten modules:
-
-- `Deal` — `Deal.open` validates a 52-card ordered deal (suit + rank IDs such as `CA`, `D10`, `SQ`; failures `BadSize`, `UnknownCard`, `DuplicateCard`) and deals the 7 tableau columns plus 24-card stock.
-- `Stock` — `Stock.from_deal`, `Stock.draw`, and `Stock.recycle` manage the draw-one stock/waste supply and single-recycle limit (`EmptyStock`, `StockNotEmpty`, `EmptyWaste`, `RecycleUsed`).
-- `Game` — `Game.start` and `Game.play` run the pure Klondike state transitions (`Won`, `InvalidMove`, `Supply(Stock.Failure)`).
-- `View` — `View.player` projects `Game.State` into the redacted `View.Player` display structure (hidden counts, visible cards, waste face, foundations, sequence, win/recycle flags).
-- `Checkpoint` — `Checkpoint.restore` replays a `Checkpoint.Record` (`rules_version = 1`, ordered deal, accepted moves) against an expected deal (`UnsupportedVersion`, `DealMismatch`, `InvalidDeal`, `Rejected`).
-- `Command` — `Command.parse` (capped at 64 UTF-8 bytes; `TooLong`, `Syntax`, `BadColumn`, `BadCount`), `Command.format`, and `Command.turn` translate between player text and `Game.Move`.
-- `Session` — `Session.start`, `Session.shown`, `Session.submit`, `Session.saved`, and `Session.resume` pair `Game.State` with its `Checkpoint.Record` journal.
-- `Archive` — `Archive.encode` and `Archive.decode` serialize a trusted local `Checkpoint.Record` using the `ID-SOLITAIRE-REPLAY 1` line format (bounded to 2048 commands and 65536 UTF-8 bytes; failures `TooLarge`, `BadFrame`, `BadVersion`, `BadDeal`, `BadCommand`).
-- `Text` — `Text.render` formats `View.Player` as plain text.
-- `Hints` — `Hints.commands` lists immediate legal command strings for a `Session.State` by filtering candidate moves through `Game.play` and `Command.format` (no lookahead or solver).
-
 This package is not a registered app or host protocol. The [starter design](../../../../doc/2026-12-04_design_id-solitaire-witness.md) records the separate catalogue gate.
 
 ## Exported modules and API
@@ -63,3 +48,25 @@ This package is not a registered app or host protocol. The [starter design](../.
 - **`Archive`** (`Archive.roc`): `Failure` (`TooLarge`, `BadFrame`, `BadVersion`, `BadDeal`, `BadCommand(U64)`), `encode : Checkpoint.Record -> Try(Str, Failure)`, and `decode : Str -> Try(Checkpoint.Record, Failure)`.
 - **`Text`** (`Text.roc`): `render` to format a `View.Player` board as text.
 - **`Hints`** (`Hints.roc`): `commands : Session.State -> List(Str)` to enumerate legal command strings for the current session state.
+
+## Testing
+
+Run both the package and consumer test suites from the repository root with the pinned Roc compiler:
+
+```sh
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-solitaire/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-solitaire/tests/package.roc
+```
+
+- [package.roc](package.roc) exports 10 pure modules with zero package dependencies and `54` inline `expect` assertions (`8` in [Archive.roc](Archive.roc), `5` in [Checkpoint.roc](Checkpoint.roc), `13` in [Command.roc](Command.roc), `4` in [Deal.roc](Deal.roc), `6` in [Game.roc](Game.roc), `3` in [Hints.roc](Hints.roc), `2` in [Session.roc](Session.roc), `8` in [Stock.roc](Stock.roc), `2` in [Text.roc](Text.roc), and `3` in [View.roc](View.roc)).
+- [tests/package.roc](tests/package.roc) imports this package via the `sol` alias (`package [Consumer, Replay] { sol: "../package.roc" }`).
+- Consumer test modules (`12` `expect` assertions; `66` total across package and consumer tests):
+  - [tests/Consumer.roc](tests/Consumer.roc) — `10` `expect` assertions.
+  - [tests/Replay.roc](tests/Replay.roc) — `2` `expect` assertions.
+
+## Scheduled CI & Fleet Registry
+
+Package checks and game-suite schedules are tracked in [doc/fleet-schedule-registry.md](../../../../doc/fleet-schedule-registry.md):
+
+- [.github/workflows/id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` UTC.
+- [.github/workflows/id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` UTC.

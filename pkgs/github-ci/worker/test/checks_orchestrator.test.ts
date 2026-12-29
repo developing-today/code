@@ -110,12 +110,12 @@ function toRow(r: CheckRunRecord): TursoArg[] {
 
 let testKeyB64 = "";
 beforeAll(async () => {
-  const pair = await crypto.subtle.generateKey(
+  const pair = (await crypto.subtle.generateKey(
     { name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" },
     true,
     ["sign", "verify"],
-  );
-  const pkcs8 = new Uint8Array(await crypto.subtle.exportKey("pkcs8", pair.privateKey));
+  )) as CryptoKeyPair;
+  const pkcs8 = new Uint8Array((await crypto.subtle.exportKey("pkcs8", pair.privateKey)) as ArrayBuffer);
   let bin = "";
   for (const b of pkcs8) bin += String.fromCharCode(b);
   testKeyB64 = btoa(bin);
@@ -163,44 +163,56 @@ function baseGitHubMock(
 }
 
 describe("selectRunner", () => {
-  it("routes org and fork repos to blacksmith, personal repos to github, and honors overrides", () => {
-    expect(selectRunner("developing-today/code")).toBe("blacksmith");
-    expect(selectRunner("developing-today-forks/opencode")).toBe("blacksmith");
-    expect(selectRunner("dezren39/darwin-nix")).toBe("github");
-    expect(selectRunner("developing-today/code", "github")).toBe("github");
-    expect(selectRunner("dezren39/darwin-nix", "blacksmith")).toBe("blacksmith");
+  it("always selects GitHub for new org, fork and personal checks, including old overrides", () => {
+    for (const repo of ["developing-today/code", "developing-today-forks/opencode", "dezren39/darwin-nix"]) {
+      for (const requested of [undefined, "auto", "github", "blacksmith", " Blacksmith "]) {
+        expect(selectRunner(repo, requested)).toBe("github");
+      }
+    }
   });
 });
 
 describe("orchestrateCheckDispatch", () => {
-  it("creates a Check Run, dispatches fleet-check-orchestrator.yml, and persists state", async () => {
-    const db = new FakeCheckDb();
-    const env = makeEnv(db);
-    let dispatchedBody: Record<string, unknown> | null = null;
-    const fetchFn = baseGitHubMock((url, init) => {
-      if (url.endsWith("/repos/developing-today/code/check-runs") && init?.method === "POST") {
-        return jsonResp({ id: 777 }, 201);
-      }
-      if (url.includes(`/actions/workflows/${CHECK_ORCHESTRATOR_WORKFLOW_FILE}/dispatches`)) {
-        dispatchedBody = JSON.parse(String(init?.body));
-        return new Response(null, { status: 204 });
-      }
-      return null;
-    });
+  it.each([undefined, "blacksmith"])(
+    "creates a Check Run and dispatches GitHub-only input (%s)",
+    async (requestedRunner) => {
+      const db = new FakeCheckDb();
+      const env = makeEnv(db);
+      let dispatchedBody: { inputs: Record<string, string> } | undefined;
+      const fetchFn = baseGitHubMock((url, init) => {
+        if (url.endsWith("/repos/developing-today/code/check-runs") && init?.method === "POST") {
+          return jsonResp({ id: 777 }, 201);
+        }
+        if (url.includes(`/actions/workflows/${CHECK_ORCHESTRATOR_WORKFLOW_FILE}/dispatches`)) {
+          dispatchedBody = JSON.parse(String(init?.body)) as { inputs: Record<string, string> };
+          if (!["auto", "github"].includes(dispatchedBody.inputs.runner))
+            return jsonResp({ message: "Invalid runner choice" }, 422);
+          return new Response(null, { status: 204 });
+        }
+        return null;
+      });
 
-    const res = await orchestrateCheckDispatch(
-      env,
-      { repo: "developing-today/code", headSha: "abcdef1234567", headBranch: "feat/x", triggerSource: "webhook:push" },
-      { now: NOW, fetchFn },
-    );
-    expect(res.ok).toBe(true);
-    expect(res.runner).toBe("blacksmith");
-    expect(res.checkRunId).toBe(777);
-    expect(res.dispatched).toBe(true);
-    expect(dispatchedBody).not.toBeNull();
-    expect((dispatchedBody as { inputs: Record<string, string> }).inputs.runner).toBe("blacksmith");
-    expect(db.rows.size).toBe(1);
-  });
+      const res = await orchestrateCheckDispatch(
+        env,
+        {
+          repo: "developing-today/code",
+          headSha: "abcdef1234567",
+          headBranch: "feat/x",
+          requestedRunner,
+          triggerSource: "webhook:push",
+        },
+        { now: NOW, fetchFn },
+      );
+      expect(res.ok).toBe(true);
+      expect(res.runner).toBe("github");
+      expect(res.checkRunId).toBe(777);
+      expect(res.dispatched).toBe(true);
+      expect(dispatchedBody).toBeDefined();
+      expect(dispatchedBody!.inputs.runner).toBe("github");
+      expect(db.rows.size).toBe(1);
+      expect([...db.rows.values()][0].runner).toBe("github");
+    },
+  );
 
   it("handles 403 checks_write_missing gracefully and still dispatches", async () => {
     const db = new FakeCheckDb();
@@ -249,7 +261,7 @@ describe("reconcileCheckOnWorkflowRun", () => {
       updated_at: NOW.toISOString(),
     });
 
-    let patched: Record<string, unknown> | null = null;
+    let patched: { conclusion: string; output: { summary: string } } | undefined;
     const fetchFn = baseGitHubMock((url, init) => {
       if (url.endsWith("/actions/runs/9001/jobs")) {
         return jsonResp({
@@ -263,7 +275,7 @@ describe("reconcileCheckOnWorkflowRun", () => {
         });
       }
       if (url.endsWith("/repos/developing-today/code/check-runs/555") && init?.method === "PATCH") {
-        patched = JSON.parse(String(init.body));
+        patched = JSON.parse(String(init.body)) as { conclusion: string; output: { summary: string } };
         return jsonResp({ id: 555 });
       }
       return null;
@@ -285,8 +297,9 @@ describe("reconcileCheckOnWorkflowRun", () => {
     );
     expect(out.handled).toBe(true);
     expect(out.action).toBe("completed");
-    expect((patched as { conclusion: string }).conclusion).toBe("failure");
-    expect((patched as { output: { summary: string } }).output.summary).toContain("Run check profile");
+    expect(patched).toBeDefined();
+    expect(patched!.conclusion).toBe("failure");
+    expect(patched!.output.summary).toContain("Run check profile");
     expect(db.rows.get(dispatchId)?.status).toBe("completed");
   });
 
@@ -405,10 +418,10 @@ describe("reportManualCheckRun", () => {
   it("creates a completed Check Run via GitHub App for manual dispatches", async () => {
     const db = new FakeCheckDb();
     const env = makeEnv(db);
-    let posted: Record<string, unknown> | null = null;
+    let posted: { conclusion: string } | undefined;
     const fetchFn = baseGitHubMock((url, init) => {
       if (url.endsWith("/repos/dezren39/darwin-nix/check-runs") && init?.method === "POST") {
-        posted = JSON.parse(String(init.body));
+        posted = JSON.parse(String(init.body)) as { conclusion: string };
         return jsonResp({ id: 888 }, 201);
       }
       return null;
@@ -427,6 +440,7 @@ describe("reportManualCheckRun", () => {
     );
     expect(res.ok).toBe(true);
     expect(res.checkRunId).toBe(888);
-    expect((posted as { conclusion: string }).conclusion).toBe("success");
+    expect(posted).toBeDefined();
+    expect(posted!.conclusion).toBe("success");
   });
 });

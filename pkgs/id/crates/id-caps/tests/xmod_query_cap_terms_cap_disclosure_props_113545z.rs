@@ -19,10 +19,10 @@ use id_caps::query_cap_terms::{
     Narrowing, QueryCapTerms, ReadMode, TermsAttenuateError, freshness_narrows,
 };
 use id_caps::used_caps::UsedCaps;
-use id_caps::world_caps::WANTS_VERSION;
 use id_caps::world_caps::PROVIDER_REGISTRY;
-use id_core::graph::read_freshness::FreshnessContract;
+use id_caps::world_caps::WANTS_VERSION;
 use id_core::graph::cursor::Frontier;
+use id_core::graph::read_freshness::FreshnessContract;
 use id_core::signed_envelope::LogicalGraphId;
 use proptest::prelude::*;
 use serde_json::json;
@@ -34,7 +34,8 @@ fn read_mode_strategy() -> impl Strategy<Value = ReadMode> {
 fn freshness_strategy() -> impl Strategy<Value = FreshnessContract> {
     prop_oneof![
         Just(FreshnessContract::ServeAndName),
-        (0u64..=10_000u64).prop_map(|max_age_ms| FreshnessContract::RequireFreshProof { max_age_ms }),
+        (0u64..=10_000u64)
+            .prop_map(|max_age_ms| FreshnessContract::RequireFreshProof { max_age_ms }),
     ]
 }
 

@@ -168,3 +168,32 @@ if (process.env.ID_LARGE_PLAYER) for (const [id, steps] of [
   t.diagnostic(JSON.stringify({ id, build: sha(bytes), bytes: bytes.length, boot: f.first.bootBytes,
     retained: f.transfers.length, replay: summary.replayed }));
 });
+
+// Explicitly compiled in-tree game only. No real clock, server or wallet.
+if (process.env.ID_RECORDED_CLOCK === "bricks") test("a first-party recorded clock survives private promotion and withdrawal", async t => {
+  const { plays, seeds } = await import("../legacy-plays.mjs");
+  const { readFile } = await import("node:fs/promises");
+  const root = "../id/apps/bricks/web/";
+  const bytes = new Uint8Array(await readFile(root + "bricks-web.wasm"));
+  const source = new Uint8Array(await readFile(root + "main.roc"));
+  const actions = plays.bricks.map(text => {
+    if (!text.startsWith("{")) return { op: "input", text, participant: 1 };
+    const { cap, interval, now } = JSON.parse(text);
+    assert.equal(cap, "time.tick");
+    return { op: "tick", interval, now };
+  });
+  const f = await builtIn(t, { storeName: "bricks", seed: String(seeds.bricks), actions,
+    bytes, source, maxBytes: 24 << 20, clock: "recorded", recordedDemoClock: true,
+    privileges: () => ({ priv: { askedFor: [{ op: "time.tick" }], canAskFor: [], noAdditional: true } }),
+  });
+  const receipt = await f.index.promote(f.first, f.host, null);
+  f.host.obtain = () => assert.fail("source offline");
+  const retained = await f.index.open(f.first, f.host);
+  assert.equal(retained.evidence, receipt.evidence);
+  assert.deepEqual((await retained.read(f.demo.id)).bytes, f.demo.bytes);
+  const { summary } = await f.first.checkDemo(f.demo.id);
+  assert.equal(summary.steps, 18);
+  assert.ok(summary.replayed && summary.restored);
+  f.namesHost.grants.clear();
+  await assert.rejects(f.first.checkDemo(f.demo.id));
+});

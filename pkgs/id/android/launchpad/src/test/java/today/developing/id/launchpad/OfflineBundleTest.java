@@ -44,7 +44,14 @@ public final class OfflineBundleTest {
             assertNull(OfflineAssets.resolve(url + "?extra", false, Set.of()));
             visit(assets, name, new HashSet<>());
         }
-        if (!Files.isDirectory(assets.resolve("try/player"))) return; // Directory-only APK.
+        // The input determines whether we expect a shell. A missing output
+        // must not let a broken full handoff skip the dependency walk.
+        Path source = Path.of(System.getProperty("launchpad.playerSource"));
+        if (!Files.isRegularFile(source.resolve("index.html"))) {
+            assertFalse("Catalog-only builds must not install a partial player",
+                    Files.exists(assets.resolve("try/player")));
+            return;
+        }
         Set<String> visited = new HashSet<>();
         visit(assets, "try/player/index.html", visited);
         // The graph host and replay stylesheet are loaded on demand.

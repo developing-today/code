@@ -60,6 +60,34 @@ try {
   await apply.tap();
   assert.deepEqual(await answer(), [{ action: "session", maxUses: 2, expires }]);
   assert.deepEqual(await state(), [false, "0.8"]);
+  // The browser reports an incomplete exponent with an empty value.
+  // Applying it must never silently keep the app's full requested expiry.
+  assert.equal(await show(), "prompt-pending");
+  await dialog.locator("select").selectOption("standing");
+  const seconds = dialog.getByLabel(/Shorten to seconds/);
+  const uses = dialog.getByLabel(/Maximum uses/);
+  await seconds.focus();
+  await page.keyboard.type("1e");
+  assert.deepEqual(await seconds.evaluate(node => [node.value, node.validity.badInput]), ["", true]);
+  await apply.tap();
+  assert.equal(await dialog.count(), 1);
+  assert.deepEqual(await state(), [true, "0.35"]);
+  await seconds.fill("15");
+  for (const invalid of ["", "0", "6", "1.5"]) {
+    await uses.fill(invalid);
+    await apply.tap();
+    assert.equal(await dialog.count(), 1);
+  }
+  await uses.fill("2");
+  const earliest = await page.evaluate(() => Date.now() + 15_000);
+  await apply.tap();
+  const [narrowed] = await answer();
+  assert.equal(narrowed.action, "standing");
+  assert.equal(narrowed.maxUses, 2);
+  assert.ok(narrowed.expires >= earliest && narrowed.expires < expires);
+  assert.ok(narrowed.expires <= await page.evaluate(() => Date.now() + 15_000));
+  assert.deepEqual(await state(), [false, "0.8"]);
+
   for (const method of ["escape", "withdraw"]) {
     assert.equal(await show(), "prompt-pending");
     if (method === "escape") await page.keyboard.press("Escape");

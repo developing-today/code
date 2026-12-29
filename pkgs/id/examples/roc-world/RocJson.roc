@@ -255,6 +255,14 @@ RocJson := [Null, Bool(Bool), Number(Str), String(Str), Array(List(RocJson)), Ob
 		Err(_) => fallback
 	}
 
+	## Read string entries in order, skipping all non-strings. A missing or
+	## non-array member gives an empty list; empty strings are retained.
+	get_strings : RocJson, Str -> List(Str)
+	get_strings = |value, key| List.fold(get_array_or(value, key, []), [], |acc, item| match as_string(item) {
+		Ok(text) => List.append(acc, text)
+		Err(_) => acc
+	})
+
 	## Look up `key` and read its number as a U64: one to twelve ASCII digits
 	## and nothing else. A missing key, another type, a sign, a fraction, an
 	## exponent or a longer number returns `fallback`.
@@ -967,3 +975,14 @@ expect RocJson.with_field("[1]", "note", RocJson.String("hi")) == "[1]"
 expect RocJson.string_field_or("{\"note\":\"hi\"}", "note", "") == "hi"
 expect RocJson.string_field_or("{\"note\":3}", "note", "none") == "none"
 expect RocJson.string_field_or("not json", "note", "none") == "none"
+
+expect {
+	doc = RocJson.Object([
+		{ key: "mixed", value: RocJson.Array([RocJson.String("b"), RocJson.Number("2"), RocJson.String(""), RocJson.Null, RocJson.String("b")]) },
+		{ key: "scalar", value: RocJson.String("not an array") },
+	])
+	RocJson.get_strings(doc, "mixed") == ["b", "", "b"]
+	and RocJson.get_strings(doc, "scalar") == []
+	and RocJson.get_strings(doc, "missing") == []
+	and RocJson.get_strings(RocJson.Null, "mixed") == []
+}

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { hash, scenario } from "./closure-fixture.mjs";
 import { closureArchive, stageClosure, verifyClosure } from "../src/public-closure.mjs";
-import { encode, file, key, owner } from "./release-fixture.mjs";
+import { encode, file, key, owner, sha } from "./release-fixture.mjs";
 import { prepareBootRelease } from "../src/release-boot.mjs";
 import { CDC, storeChunkedObject } from "../graph/chunks.mjs";
 import { publishedAppSearch } from "../src/release-search.mjs";
@@ -319,4 +319,30 @@ test("#32442 interrupted or damaged build storage cannot commit a large root or 
   assert.equal(reads, 1);
   f.bucket.data.delete(touched());
   await assert.rejects(archive.read(item.id, { buildLimit: size }), /closure-tree/);
+});
+
+test("a separately pinned validator over one pack reopens by its exact ID after peer loss", async t => {
+  const f = await scenario(t);
+  // Valid import-free Wasm padded by one 16 MiB custom section with an empty name.
+  const bytes = new Uint8Array((16 << 20) + 13);
+  bytes.set([0,97,115,109, 1,0,0,0, 0, 128,128,128,8]);
+  assert.ok(WebAssembly.validate(bytes));
+  const item = file("id.roc.validator/v1", bytes);
+  f.host.policy.maxBytes = bytes.length;
+  await f.add(item, ["validator"]);
+  f.plan.validator = item.id;
+  await assert.rejects(f.stage(), /closure-validator/);
+  assert.equal(await f.host.archive.read(item.id), null);
+  f.plan.validatorSha256 = sha(bytes);
+  const claim = await f.stage();
+  f.host.obtain = () => assert.fail("peer offline");
+  await assert.rejects(f.host.archive.read(item.id), /closure-budget/);
+  const proof = await verifyClosure(f.release, claim.id, f.host);
+  assert.equal(proof.rank.validatorSha256, sha(bytes));
+  const retained = await proof.read(item.id);
+  assert.equal(retained.id, item.id);
+  assert.equal(sha(retained.bytes), sha(bytes));
+  const chunk = [...f.bucket.data.keys()].find(k => k.includes("/body/"));
+  f.bucket.data.delete(chunk);
+  await assert.rejects(proof.read(item.id), /closure-tree/);
 });

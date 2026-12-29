@@ -85,9 +85,9 @@ nix develop ./pkgs/id --command roc test pkgs/id/apps/chain-blobs/game/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/chain-blobs/program/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/chain-blobs/web/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/chain-blobs/stdio/main.roc
-bash pkgs/id/apps/chain-blobs/program/build.sh
-bash pkgs/id/apps/chain-blobs/web/build.sh
-bash pkgs/id/apps/chain-blobs/stdio/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/chain-blobs/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/chain-blobs/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/chain-blobs/stdio/build.sh
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app chain-blobs
 ```
 
@@ -107,21 +107,21 @@ and snapshot round-trips of the whole run.
 
 - **World (`program/main.roc`)**: binds
   [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
-  (`Game.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
-  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+  (`Game.program`, `game/Game.roc:103-113`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  specified in [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol).
 - **Web (`web/main.roc`)**: binds
   [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
-  (`Game.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  (`Game.program`, `game/Game.roc:103-113`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
   [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
 - **Stdio (`stdio/main.roc`)**: binds
   [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
-  (`Game.stdio_program`) targeting the native `x64musl` 3-callback stdio platform
+  (`Game.stdio_program`, `game/Game.roc:115-120`) targeting the native `x64musl` 3-callback stdio platform
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
 - **Wants & capability parity**: `game/Game.roc:1832-1833` returns `wants = |_m| "{}"`
   (zero runtime host subscriptions or capability requests per
   [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)),
-  matching `app.toml` (`purity = "pure"`, `permissions = []`; `Game.program` at
-  `game/Game.roc:103`, `Game.stdio_program` at `game/Game.roc:115`, 52 inline
+  matching `app.toml:22-23` (`purity = "pure"`, `permissions = []`; `Game.program` at
+  `game/Game.roc:103-113`, `Game.stdio_program` at `game/Game.roc:115-120`, 52 inline
   `expect` checks).

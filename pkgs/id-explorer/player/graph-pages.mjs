@@ -21,6 +21,17 @@ export function pageArgs(args) {
       position(args.cursor.position) && Object.keys(args.cursor).length === 2));
 }
 
+// Copy the six committed fields in the same order as the stream host.
+// A persisted JSON object can arrive with its keys in a different order.
+export function retainedPageBinding(binding) {
+  const { schema, query, limit, snapshot, policy, position } = binding ?? {};
+  if (schema !== "id.graph.page/v1" || Object.keys(binding).length !== 6 ||
+      typeof policy !== "string" || !/^[a-zA-Z0-9._-]{1,128}$/.test(policy) ||
+      !pageArgs({ query, limit, ref: snapshot, cursor: position === null ? null :
+        { context: snapshot, position } })) return null;
+  return { schema, query, limit, snapshot, policy, position };
+}
+
 // Input is already ordered by the trusted index. Pin a private copy once,
 // outside the guest's per-frame budget. Host row limits apply before copying.
 export function graphPageSnapshot(query, items, maxRows) {

@@ -1,7 +1,7 @@
 // Only the trusted host may mount this view, after admitting an exact
 // release. No app command, account ID or session token crosses the observer.
 import { demoMeterScope } from "./isolation/release-demo.mjs";
-import { createRunMeter, runObservation, runScope } from "./run-metering.mjs";
+import { createRunMeter, runObservation, runScope, trackVisibleFrames } from "./run-metering.mjs";
 import { showRunDashboard } from "./run-dashboard.mjs";
 
 const active = new WeakMap();
@@ -64,46 +64,13 @@ export function listingMeter({ region, signal, allowed, record, budget, cache = 
   let stopFrames;
   function trackFrames() {
     if (!current() || stopFrames) return;
-    const doc = region.ownerDocument, screen = doc.defaultView;
-    const queue = [];
-    let previous, scheduled, stopped = false;
-    function publishBatch() {
-      if (!queue.length || !current()) return;
-      const batch = queue.splice(0);
-      try { Promise.resolve(publishFrames(tags, batch, lifetime.signal)).catch(() => {}); }
-      catch { /* A collector failure cannot interrupt the interaction. */ }
-    }
-    function reset() { previous = undefined; }
-    function cancel() {
-      if (stopped) return;
-      stopped = true;
-      stopFrames = undefined;
-      lifetime.signal.removeEventListener("abort", cancel);
-      doc.removeEventListener("visibilitychange", reset);
-      screen.cancelAnimationFrame(scheduled);
-    }
-    function tick(at) {
-      if (stopped || !current()) return;
-      if (doc.visibilityState !== "visible") reset();
-      else {
-        const interval = at - previous;
-        previous = at;
-        if (interval > 0 && meter.frame(interval) && publishFrames) {
-          queue.push(interval);
-          if (queue.length === 256) publishBatch();
-        }
-      }
-      if (!stopped) scheduled = screen.requestAnimationFrame(tick);
-    }
-    scheduled = screen.requestAnimationFrame(tick);
-    stopFrames = cancel;
-    doc.addEventListener("visibilitychange", reset);
-    lifetime.signal.addEventListener("abort", cancel, { once: true });
-    return () => {
-      if (stopped) return;
-      cancel();
-      publishBatch();
-    };
+    stopFrames = trackVisibleFrames({
+      document: region.ownerDocument, signal: lifetime.signal, current,
+      observe: ms => meter.frame(ms),
+      publish: publishFrames && (batch => publishFrames(tags, batch, lifetime.signal)),
+      done: () => { stopFrames = undefined; },
+    });
+    return stopFrames;
   }
   active.set(region, close);
   if (!current()) throw Error("listing meter unavailable");

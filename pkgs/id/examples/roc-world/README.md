@@ -17,7 +17,18 @@ apps/tic-tac-toe/         packaged app: a two-player game
 ## The module ABI
 
 The host/guest boundary is specified in [ABI v1](ABI.md), including the
-`plaza_*` exports, buffer ownership, and capability protocol.
+`plaza_*` exports, buffer ownership, and capability protocol. On `wasm32`,
+`platform.roc` emits an import-free shared module exporting linear `memory`
+plus all 16 `plaza_*` symbols — including the three v1 startup getters
+(`plaza_abi_version() -> 1`, `plaza_compiler_dialect_version() -> 1` for
+`roc-v1`, and `plaza_state_codec_version() -> 1` for `utf8-text-v1`). The
+capability-free sibling `platform-pure.roc` (`wasm32`-only, no `x64musl`
+target) requires 7 functions (omitting `wants`), exposes 8 modules (omitting
+`RocCap`), and exports 15 `plaza_*` symbols (omitting `plaza_wants` while
+retaining all three v1 startup getters, reusing `targets/wasm32/host.wasm`
+via `wasm-ld` dead-stripping). By comparison, the Rust reference guest
+(`examples/rust-world/src/lib.rs`) exports 14 `plaza_*` symbols (omitting
+`plaza_compiler_dialect_version` and `plaza_state_codec_version`).
 
 A world program provides these functions:
 
@@ -127,7 +138,7 @@ index arithmetic per app. `examples/roc-grid` is the checked-in example.
 protocol. `issue` reserves `r0`, `r1`, … ids and records each one's capability;
 `attach` stores the request document so `requests` can re-announce it in
 `wants` after replay; `chat_request`, `now_request`, `players_request`,
-`world_request`, `history_request`, `records_request`, `schedule_at_request`, and `schedule_cancel_request` build the documents; `answered` routes a
+`world_request`, `history_request`, `records_request`, `schedule_at_request`, `schedule_cancel_request`, and `graph_request` build the documents; `beat_subscription`, `is_beat`, `wants_document`, and `wants_json` handle tick subscriptions and wants serialization; `parse_result`, `route`, and `answered` route a
 result back to the capability that asked; `done` retires it; and `from_pending`
 rebuilds a session from a snapshot. `history_lines` reads the rows of a
 `chat.history` result. Apps stop re-deriving id counters and pending lists.
@@ -234,7 +245,8 @@ mis-signing `roc_dbg` and `roc_init` in a copy of the host.
 ## Native `x64musl` worker (`host/src/native_worker.zig`)
 
 In addition to the `wasm32` host (`host/src/host.zig`), `platform.roc` supports
-the `x64musl` target using `host/src/native_worker.zig`. The worker speaks a
+the `x64musl` target using `host/src/native_worker.zig` (`platform-pure.roc` is
+`wasm32`-only and defines no `x64musl` target). The worker speaks a
 length-prefixed binary frame protocol over stdin/stdout (big-endian `u32`
 length up to `MAX_PAYLOAD` = 1 MiB, 1-byte opcode `1..8` covering `init`,
 `update`, `view`, `records`, `wants`, `snapshot`, `restore`, `layout`; replies
@@ -249,6 +261,13 @@ and `world.info`. `platform.roc` exposes 9 platform modules (`Screen`, `Key`,
 `RocJson`, `RocGrid`, `RocCap`, `RocText`, `Term`, `Ui`, `Line`), and
 `package.roc` exposes all 14 shared modules (adding `RocList`, `RocNum`,
 `RocApart`, `Viewer`, and `Pointer`).
+
+The private scalar graph launcher also uses opcode `9` for a participant-zero
+result event (up to 64 KiB). It returns the immediate view and commits one
+update. The view and save are pure projections of the same pending state and
+event under one call deadline. This keeps the transient preview out of public
+records and saved state. Rebuild the worker and the native app for this path.
+Older workers reject the extension. Ordinary world sessions use opcodes 1–8.
 
 ### Repeating an exact native build
 
