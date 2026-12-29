@@ -801,6 +801,7 @@ mod tests {
             dup_loaded.skipped[0].reason,
             SkipReason::Malformed(_)
         ));
+    }
 
     #[test]
     fn log_record_rejects_unknown_fields() {
