@@ -15,6 +15,7 @@ occurrences for misplaced letters (`Mark`: `Exact`, `Present`, `Absent`).
 rejecting extra turns after the result (`Failure`: `BadAnswer`, `BadGuess`,
 `Finished`). The core allows any five lowercase ASCII letters; dictionary
 membership, trivia, and public ranking are not included; the companion `roc-stdio` terminal host lives in [`../../examples/daily-lexicon-stdio/README.md`](../../examples/daily-lexicon-stdio/README.md).
+
 ## Public API (`Daily`)
 
 - **Types**:

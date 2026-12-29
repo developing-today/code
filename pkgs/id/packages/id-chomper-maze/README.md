@@ -34,6 +34,7 @@ would put the player in danger can still be legal.
 - `Maze.legal_moves(state) -> Try(List(Direction), Failure)` validates the state (returning `Err(Failure.BadState)` if malformed) and returns accepted directions without advancing a turn.
 - `Maze.play(state, direction)` validates state/openness and evaluates one turn,
   returning `Err(Finished)`, `Err(BadState)`, or `Err(Blocked)` on refusal.
+
 ## Testing
 
 Run with the repository-pinned Roc compiler:

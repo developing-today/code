@@ -255,9 +255,13 @@ test("Checklist continues an in-flight text composition across viewport changes"
     await ime.send("Input.imeSetComposition", { text: "に", selectionStart: 1, selectionEnd: 1 });
     await expect(edit).toHaveValue("Draft に");
 
-    const painted = () => page.evaluate(() => new Promise<void>((done) => {
-      requestAnimationFrame(() => requestAnimationFrame(() => done()));
-    }));
+    const painted = () =>
+      page.evaluate(
+        () =>
+          new Promise<void>((done) => {
+            requestAnimationFrame(() => requestAnimationFrame(() => done()));
+          }),
+      );
     const status = page.getByRole("status", { name: "checklist" });
     for (const width of [1180, 390, 1180]) {
       await page.setViewportSize({ width, height: 844 });
@@ -279,9 +283,11 @@ test("Checklist continues an in-flight text composition across viewport changes"
   await expect.poll(async () => records(page, "checklist-primary")).toMatchObject({ ops: 1, items: 1 });
   await page.getByRole("button", { name: "Save edit" }).press("Enter");
   await expect(page.getByRole("table")).toContainText("Draft 日本");
-  await expect.poll(async () => records(page, "checklist-primary")).toMatchObject({
-    ops: 2,
-    items: 1,
-    last_msg: "EDITED ime-1 superseded=1",
-  });
+  await expect
+    .poll(async () => records(page, "checklist-primary"))
+    .toMatchObject({
+      ops: 2,
+      items: 1,
+      last_msg: "EDITED ime-1 superseded=1",
+    });
 });

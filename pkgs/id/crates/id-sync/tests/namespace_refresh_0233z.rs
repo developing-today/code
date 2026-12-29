@@ -104,8 +104,8 @@ fn offline_answer_badges_fresh_boundary_and_stale_readings() {
 }
 
 #[test]
-fn snapshot_holder_admits_monotonic_signed_snapshots_and_rejects_tampering(
-) -> Result<(), Box<dyn std::error::Error>> {
+fn snapshot_holder_admits_monotonic_signed_snapshots_and_rejects_tampering()
+-> Result<(), Box<dyn std::error::Error>> {
     let key = SigningKey::from_bytes(&[11_u8; 32]);
     let other_key = SigningKey::from_bytes(&[22_u8; 32]);
     let mut holder = SnapshotHolder::new("main-registry".to_owned(), key.verifying_key());
