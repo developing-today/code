@@ -4354,8 +4354,9 @@ $("leave").onclick = () => {
 };
 // Send one typed command, whether from the command box or a tool's form.
 function typed(text) {
-  if (id === "hex-tactics") {
-    // The form accepts the guest's coordinate commands, not Midway key aliases.
+  if (id === "hex-tactics" || id === "cart-runner") {
+    // These forms accept guest commands, not just Midway key aliases.
+    // Keep coordinates and the Cart Runner's bracketed labels intact.
     if (text.trim()) sendCommands([text]);
   } else if (id === "jira" && /^create\s+\S/i.test(text)) {
     const issues = app.records().issues;
