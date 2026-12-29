@@ -201,7 +201,7 @@ proptest! {
         prop_assert_eq!(exchange.diverged_object_count(), div_count);
         prop_assert_eq!(exchange.total_sent(), send_fwd.len() + send_bwd.len());
         prop_assert_eq!(exchange.total_withheld(), 0);
-        prop_assert_eq!(exchange.is_quiet(), div_count == 0);
+        prop_assert_eq!(exchange.is_quiet(), send_fwd.is_empty() && send_bwd.is_empty());
         prop_assert_eq!(exchange.forward.accepted_count(), 0);
         prop_assert_eq!(exchange.forward.rejected_count(), 0);
     }

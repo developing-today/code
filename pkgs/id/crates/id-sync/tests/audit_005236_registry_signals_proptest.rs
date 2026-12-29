@@ -257,23 +257,29 @@ proptest! {
         let mut reg = make_registry(reg_seed, "continuity-policy");
 
         let mut snaps = Vec::new();
+        // Anchor the issued_at offsets at BASE_NOW: Registry::include runs
+        // SignedAnnouncement::verify_at(now), which refuses an announcement
+        // once now >= expires_at (announcement.rs validate_at), so the
+        // include/publish clock must sit inside each announcement's lifetime
+        // [issued_at, issued_at + 10_000). Span/regression assertions below
+        // are on differences and ordering, which the anchor preserves.
         let seqs_and_times = [(10u64, t1), (20u64, t2), (30u64, t3)];
-        for (idx, (seq, issued_at)) in seqs_and_times.iter().enumerate() {
-            let step = u64::try_from(idx).unwrap() * 10;
+        for (seq, t) in &seqs_and_times {
+            let issued_at = BASE_NOW + *t;
             reg.include(
                 make_announcement(
                     world_seed,
                     *seq,
-                    *issued_at,
-                    *issued_at + 10_000,
+                    issued_at,
+                    issued_at + 10_000,
                     "W",
                     "d",
                     vec![],
                 ),
-                BASE_NOW + step,
+                issued_at + 5,
             )
             .unwrap();
-            snaps.push(reg.publish(BASE_NOW + step + 5).unwrap());
+            snaps.push(reg.publish(issued_at + 10).unwrap());
         }
 
         let verified = SignalLists::verified(&snaps).unwrap();

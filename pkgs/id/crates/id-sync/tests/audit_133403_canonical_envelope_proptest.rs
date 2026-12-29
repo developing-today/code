@@ -28,7 +28,7 @@ fn arb_audience() -> impl Strategy<Value = AudienceV1> {
     prop_oneof![
         arb_bytes32().prop_map(AudienceV1::World),
         arb_bytes32().prop_map(AudienceV1::Node),
-        "[a-z0-9_\-]{1,24}".prop_map(AudienceV1::GraphNamespace),
+        "[a-z0-9_-]{1,24}".prop_map(AudienceV1::GraphNamespace),
     ]
 }
 
@@ -52,7 +52,7 @@ fn arb_body_kind() -> impl Strategy<Value = BodyKindV1> {
 
 fn arb_reply_route() -> impl Strategy<Value = ReplyRouteV1> {
     (
-        "[a-z0-9\-]{1,20}",
+        "[a-z0-9-]{1,20}",
         prop::collection::vec(any::<u8>(), 0..=48),
         0u8..=4u8,
         proptest::option::of(prop::collection::vec(any::<u8>(), 0..=32)),

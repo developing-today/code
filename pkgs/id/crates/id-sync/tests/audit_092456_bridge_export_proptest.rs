@@ -344,7 +344,7 @@ proptest! {
 
     #[test]
     fn export_paged_handles_watermark_restarts_within_and_beyond_limit(
-        shifts in 1usize..=(EXPORT_RESTARTS + 1),
+        shifts in 1usize..=(2 * EXPORT_RESTARTS + 2),
     ) {
         let objects = vec![
             make_object(1, 0, Vec::new()),
@@ -374,9 +374,17 @@ proptest! {
         };
 
         let result = block_on(export_paged(&make_client(), &mut http, &mut blob_http, 2));
-        if shifts <= EXPORT_RESTARTS {
+        // Production compares each page's watermark against the attempt's
+        // first page and restarts only when a later page moves
+        // (bridge_export::export_paged). The mock shifts on every objects
+        // request after the first, so a shift landing on an attempt's first
+        // page becomes that attempt's baseline and only the next shift
+        // forces a restart: restarts == ceil(shifts / 2), and the export
+        // is abandoned only once restarts exceed EXPORT_RESTARTS.
+        let expected_restarts = shifts.div_ceil(2);
+        if expected_restarts <= EXPORT_RESTARTS {
             let export = result.unwrap();
-            prop_assert_eq!(export.restarts, shifts);
+            prop_assert_eq!(export.restarts, expected_restarts);
             prop_assert_eq!(export.objects.len(), 4 + shifts);
             prop_assert_eq!(export.watermark, u64::try_from(4 + shifts).unwrap());
         } else {

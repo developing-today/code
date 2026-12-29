@@ -31,7 +31,7 @@ fn arb_status() -> impl Strategy<Value = LinkStatus> {
 fn arb_observation() -> impl Strategy<Value = RouteObservation> {
     (
         arb_peer_id(),
-        "[a-z0-9\-]{1,12}",
+        "[a-z0-9-]{1,12}",
         0u64..=10_000u64,
         1u64..=5_000u64,
         prop::collection::btree_map(arb_peer_id(), arb_status(), 0..=8),

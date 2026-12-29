@@ -86,7 +86,7 @@ fn open_store_with_members(
     let (create_event, create_body) = build_group_op(creator, 0, None, Vec::new(), None, &create)?;
     let group = create_event.id;
     store
-        .ingest(&create_event.bytes, Some(&create_body), 0)
+        .ingest_with_body(&create_event.bytes, Some(&create_body), 0)
         .map_err(|err| format!("ingest create failed: {err}"))?;
     Ok((dir, SharedEventStore::new(store), group))
 }
@@ -166,8 +166,8 @@ proptest! {
         let group_b = ev_b.id;
         prop_assume!(group_a != group_b);
 
-        if store.ingest(&ev_a.bytes, Some(&body_a), 0).is_err()
-            || store.ingest(&ev_b.bytes, Some(&body_b), 0).is_err()
+        if store.ingest_with_body(&ev_a.bytes, Some(&body_a), 0).is_err()
+            || store.ingest_with_body(&ev_b.bytes, Some(&body_b), 0).is_err()
         {
             return Err(TestCaseError::fail("ingest group A/B failed"));
         }

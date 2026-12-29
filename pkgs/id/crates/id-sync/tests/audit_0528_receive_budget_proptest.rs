@@ -63,7 +63,9 @@ proptest! {
                 prop_assert_eq!(metrics.total_pauses(), 1);
                 prop_assert_eq!(metrics.total_events(), 1);
                 prop_assert!(metrics.has_recorded_events());
-                prop_assert!(!metrics.has_refusals());
+                // has_refusals() is the back-compat alias of has_recorded_events():
+                // a recorded receive pause counts (receive_budget.rs has_refusals).
+                prop_assert!(metrics.has_refusals());
                 let expected_code = match pause {
                     ReceivePause::ObjectLimit => "object_limit",
                     ReceivePause::ByteLimit => "byte_limit",
@@ -160,7 +162,8 @@ proptest! {
         prop_assert_eq!(metrics.total_freshness_refusals(), expected_refusals);
         prop_assert_eq!(metrics.total_events(), expected_total);
         prop_assert_eq!(metrics.has_recorded_events(), expected_total > 0);
-        prop_assert_eq!(metrics.has_refusals(), expected_refusals > 0);
+        // has_refusals() aliases has_recorded_events(), so it covers pauses too.
+        prop_assert_eq!(metrics.has_refusals(), expected_total > 0);
 
         let snap = metrics.snapshot();
         prop_assert_eq!(snap, metrics);

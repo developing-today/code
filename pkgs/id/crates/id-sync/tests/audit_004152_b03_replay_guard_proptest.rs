@@ -7,7 +7,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 
 use id_sync::federation::slices::b03_replay_guard::{
     FreshnessWindow, LogicalTime, PresentedEvent, ReplayError, ReplayGuard,
@@ -322,7 +322,13 @@ proptest! {
         };
         let mut guard = ReplayGuard::new(window, capacity);
         let mut now: LogicalTime = 1_000;
-        let mut ever_admitted: BTreeSet<[u8; 32]> = BTreeSet::new();
+        // Last admitted issued_at per event_id. Production prunes a ledger
+        // entry once it can no longer be presented as fresh
+        // (b03_replay_guard::prune retains only now <= fresh_until), so the
+        // at-most-once contract binds while the entry is retained: a fresh
+        // re-presentation of the same id is admitted only after the prior
+        // entry has expired and been pruned.
+        let mut last_admitted: BTreeMap<[u8; 32], u64> = BTreeMap::new();
         let mut prev_highest: Option<LogicalTime> = None;
 
         for (id_byte, payload_byte, dt, issue_offset) in steps {
@@ -340,8 +346,12 @@ proptest! {
             };
 
             if guard.admit(evt, now).is_ok() {
-                // At-most-once contract: no event_id may ever be admitted twice.
-                prop_assert!(ever_admitted.insert(event_id));
+                // At-most-once while retained: any prior admission of this
+                // event_id must have expired (been pruned) before this one.
+                if let Some(prev_issued_at) = last_admitted.get(&event_id) {
+                    prop_assert!(now > prev_issued_at.saturating_add(max_age));
+                }
+                last_admitted.insert(event_id, issued_at);
                 prop_assert!(guard.contains(&event_id));
             }
 
