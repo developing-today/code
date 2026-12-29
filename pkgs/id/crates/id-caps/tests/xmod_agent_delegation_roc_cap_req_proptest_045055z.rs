@@ -15,7 +15,7 @@ use id_caps::agent_delegation::{
     MAX_LIFETIME_SECS, MIN_LIFETIME_SECS, Role, RoleBinding, authorize_edge, verify_join,
     verify_join_audited,
 };
-use id_caps::cap_expr::{CapExpr, CapRequirementsDoc};
+use id_caps::cap_expr::{CapExpr, CapRequirementsDoc, ParamVal};
 use id_caps::cap_profile::CapName;
 use id_caps::roc_cap_req::{
     compose_capability_declarations, generate_cap_req, generate_cap_result, request_tag_name,
@@ -247,7 +247,7 @@ proptest! {
             schema_version: 1,
             required: CapExpr::Atom {
                 cap: "time.now".to_owned(),
-                params: BTreeMap::from([("scope".to_owned(), serde_json::json!("local"))]),
+                params: BTreeMap::from([("scope".to_owned(), ParamVal::Str("local".to_owned()))]),
             },
             optional: vec![],
         };
