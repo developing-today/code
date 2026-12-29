@@ -1,3 +1,5 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 //! Defensive offline-replay verification suite for `id_core::schema_version_reader` (Refs #31992).
 //!
 //! Validates the unknown-schema-version reader contract (IDEA-0507): inclusive
