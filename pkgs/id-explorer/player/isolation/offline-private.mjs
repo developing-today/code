@@ -8,12 +8,14 @@ import { digest } from "../../graph/pack.mjs";
 import { graphId } from "../../graph/read-pull.mjs";
 import { offlinePlan } from "../../src/offline-install.mjs";
 import { devicePermit,deviceSession } from "./offline-device.mjs";
+import { startOfflineProgress,syncNotices } from "./offline-progress.mjs";
 import { prepareOfflineShell } from "./offline-home.mjs";
 import { createOfflineLibrary } from "./offline-library.mjs";
 
 const encode = value=>new TextEncoder().encode(JSON.stringify(value));
 const hash = value=>digest(encode(value));
 const verifyKey = bytes=>crypto.subtle.importKey("raw",new Uint8Array(bytes),"Ed25519",false,["verify"]);
+class CachePolicyConflict extends Error {}
 const requireAccess = ok=>{ if (!ok) throw Error("Offline permission unavailable"); };
 
 async function post(device,body,signal) {
@@ -96,6 +98,17 @@ function releaseAccess({ grant,data },context) {
   }
   return {
     status,
+    async progress(key,account,observe) {
+      if (!grant.progress || !permitted()) return;
+      return startOfflineProgress({ owner,account,key,plan,signal:releaseSignal,observe,
+        async submit(edit,abort,enabled) {
+          if (await status(plan.boot,abort)!=="current" || !permitted() || !enabled())
+            throw Error("Permission unavailable");
+          const result = await post(device,{ op:"progress",...auth,...edit },abort);
+          if (result.status===410) await withdraw();
+          return result;
+        } });
+    },
     pack(id) {
       requireAccess(keys.includes(id));
       if (!permitted()) throw Object.assign(Error("Offline permission expired"),{ code:"revoked" });
@@ -133,6 +146,8 @@ async function runtime({ signal:parent,decodeBrotli,createWorker,roots },reader)
     let live,stored;
     if (reader) {
       const response = await post(device,{ op:"catalog" },signal);
+      if (response.status===409 && response.headers.get("x-id-offline-conflict")==="cache-policy")
+        throw new CachePolicyConflict("Offline cache policies conflict");
       if (response.status===410) await devicePermit(device,null,{ owner:reader });
       requireAccess(response.ok);
       live = await response.json();
@@ -147,12 +162,15 @@ async function runtime({ signal:parent,decodeBrotli,createWorker,roots },reader)
     const account = ()=>device.active() ? owner : null;
     const policy = resolveCachePolicy(rows.values().next().value.grant.policy);
     const members = new Map(), keys = new Set();
+    const notices = syncNotices();
     for (const [id,row] of rows) {
       const access = releaseAccess(row,{ device,grouped,permit,authority,issuer,decodeBrotli,createWorker });
       members.set(id,access);
       const { boot,late } = row.grant.plan;
       for (const key of [boot,...late]) keys.add(key);
       if (!live) requireAccess(await access.status(boot)!=="not-held");
+      try { access.session = await access.progress(stored.key,account,result=>notices.observe(id,result)); }
+      catch { notices.observe(id,{ state:"blocked" }); }
     }
     check();
     const cache = createBootCache({ owner,account,policy,key:stored.key,objects:browserObjects(),
@@ -168,6 +186,8 @@ async function runtime({ signal:parent,decodeBrotli,createWorker,roots },reader)
       owner,signal,account,cache,keepHistory:!!live,
       authorized:row=>device.active() && rows.has(row.id),
       forInstallation:id=>members.get(id),
+      progressFor:id=>members.get(id)?.session?.(),
+      watchSync:notices.attach,
       forListing(row) {
         const found = matching(row).filter(plan=>!row.version || row.version===plan.query.version);
         return found.length===1 ? found[0].id : null;
@@ -237,9 +257,18 @@ export async function mountPrivateOffline(options) {
       notice.replaceChildren(link);
       library.signal.addEventListener("abort",()=>notice.replaceChildren(),{ once:true });
     }
-  } catch {
+  } catch (error) {
     controller.abort();
-    const notice = document.querySelector("[data-offline-status]");
-    if (notice) notice.textContent = "Offline setup unavailable. Check this account or reconnect.";
+    const conflict = error instanceof CachePolicyConflict;
+    let notice = document.querySelector("[data-offline-status]");
+    if (conflict && !notice) {
+      notice = document.createElement("aside");
+      notice.setAttribute("data-offline-status","");
+      notice.setAttribute("role","status");
+      document.body.prepend(notice);
+    }
+    if (notice) notice.textContent = conflict ?
+      "Offline setup paused. Apps in this catalog have conflicting cache policies. Ask the host to separate the affected apps into different catalogs, then reload." :
+      "Offline setup unavailable. Check this account or reconnect.";
   }
 }

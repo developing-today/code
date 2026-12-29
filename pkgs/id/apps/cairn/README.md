@@ -22,13 +22,13 @@ Snapshots replay at most 12 moves and preserve the shared cursor and all debt. L
 
 `app.toml` declares app ID `cairn` (`name = "Cairn"`, `version = "0.1.0"`, `primary_genre = "board"`, `genres = ["board", "strategy"]`), program `kind = "roc-world"` (`source = "program/"`), web adapter route `/cairn` (`mode = "adapter"`, `wasm_bundle = "web/cairn-web.wasm"`), `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, and `permissions = []` across all 8 declared platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`). `game/Game.roc:988` emits `wants = |_m| "{}"` and carries 51 inline `expect` checks, including solo win and loss played to completion (also button-label-only), button/alias/case/bracket input, invalid and extra-word input, hint/undo/reset/quit refund and scouting loops, seed handling, CPU escalation and loss easing, the DANGER warning, and forged-snapshot rejection.
 
-From this app's directory inside the `pkgs/id` Nix development shell:
+From the repository root inside the `pkgs/id` Nix development shell:
 
 ```sh
-roc test game/main.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/cairn/game/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/cairn/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/cairn/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/cairn/stdio/build.sh
 ```
 
 Adapter bindings and build scripts:
@@ -38,14 +38,14 @@ Adapter bindings and build scripts:
 
 ## Host ABI & Platform Contracts
 
-- **Canonical specs:** [`roc-world/ABI.md`](../../examples/roc-world/ABI.md), [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md), [`roc-stdio/README.md`](../../examples/roc-stdio/README.md), and [`id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md).
+- **Canonical specs:** [`roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol), [`roc-web-wasm/ABI.md#capability-protocol`](../../examples/roc-web-wasm/ABI.md#capability-protocol), [`roc-stdio/README.md`](../../examples/roc-stdio/README.md), [`roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig), and [`id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md).
 - **Platform bindings:**
-  - `program/main.roc` binds `Game.program` (`game/Game.roc:41`) to `../../../examples/roc-world/platform.roc`.
-  - `web/main.roc` binds `Game.program` (`game/Game.roc:41`) to `../../../examples/roc-web-wasm/platform.roc` (`wasm_bundle = "web/cairn-web.wasm"`).
-  - `stdio/main.roc` binds `Inspect.stdio(Game.program)` via `id-midway-kit` to `../../../examples/roc-stdio/platform.roc`.
+  - `program/main.roc` binds `Game.program` (`game/Game.roc:31-41`) to [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc).
+  - `web/main.roc` binds `Game.program` (`game/Game.roc:31-41`) to [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) (`wasm_bundle = "web/cairn-web.wasm"`).
+  - `stdio/main.roc` binds `Inspect.stdio(Game.program)` via `id-midway-kit` to [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc), driven by [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig).
 - **Manifest & capability parity (`app.toml` vs `game/Game.roc`):**
   - `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`.
-  - `purity = "pure"` and `permissions = []` match `wants` (`game/Game.roc:987-988`, `wants = |_m| "{}"`), with zero runtime capability requests and 51 inline `expect` checks in `game/Game.roc`.
+  - `app.toml:22-23` (`purity = "pure"`, `permissions = []`) matches `wants` (`game/Game.roc:987-988`, `wants = |_m| "{}"`), with zero runtime capability requests and 51 inline `expect` checks in `game/Game.roc`.
 
 ## Scheduled Checks & Fleet Registry
 

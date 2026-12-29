@@ -12,6 +12,7 @@ Host wiring stays on #22589.
 from __future__ import annotations
 
 import csv
+from copy import deepcopy
 import io
 import json
 
@@ -58,7 +59,9 @@ class Reconciler:
 
     def submit(self, draft_id, form_version, answers, idempotency_key, migrations=None):
         if idempotency_key in self.responses:
-            return {**self.responses[idempotency_key], "duplicate": True}
+            receipt = deepcopy(self.responses[idempotency_key])
+            receipt["duplicate"] = True
+            return receipt
         if form_version != self.form.version:
             mig = (migrations or {}).get(form_version)
             if mig is None:
@@ -75,10 +78,12 @@ class Reconciler:
             "duplicate": False,
             "draft_id": draft_id,
             "response_id": f"resp-{len(self.responses) + 1}",
-            "answers": answers,
+            "answers": deepcopy(answers),
         }
+        # The working draft and acknowledgments belong to the caller, not
+        # the accepted snapshot retained for retry and export.
         self.responses[idempotency_key] = receipt
-        return receipt
+        return deepcopy(receipt)
 
     def export_json(self):
         return json.dumps(

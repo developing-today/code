@@ -125,10 +125,14 @@ path available.
   copy opened for that name. **Open offline** repeats the signed checks,
   reports stale permission and offers the isolated command player.
   **Remove offline copy** requires confirmation and leaves saves intact.
-- A private sync controller can pass aggregate events to
-  `library.syncState`. The review notice changes no local position or
-  score. Offline play here is a new session, with no verified outcome.
-  The host still owns the protected journal and any later verification.
+  If catalog access disappears during a download, **Remove incomplete
+  download** offers a separate confirmation without displaying app details.
+  The device rechecks the account, download attempt, missing packs and
+  absence of signed history before releasing that pin. A completed copy
+  or an older pin without an expected pack count needs its catalog back.
+- The private sync controller passes aggregate events to
+  `library.syncState`. A review notice preserves local progress. Offline
+  play here is a new session with no verified score.
 
 The [Chromium test](../test/offline-library.test.mjs) uses the actual Store
 and Super modules, a signed test publication of the owned Checklist build,
@@ -296,9 +300,12 @@ order of `entries`. Both rankings contain unique plan IDs from that list.
 The service signs the scope, titles, ordered selections and individual
 permits together. A selection missing a required approval is unavailable.
 Other eligible selections can still be reviewed. A shared inventory needs
-matching cache preferences across members. A policy mismatch or a catalog
-larger than the existing 2 MiB reply budget fails setup. Use separate
-scopes for incompatible policies.
+matching cache preferences across members. If they differ, the service
+rechecks the session and each approval before returning an empty private
+409 catalog response with `x-id-offline-conflict: cache-policy`. Store and
+Super explain the conflict without listing members or their settings.
+Configure separate scopes for incompatible policies, then reload.
+A catalog larger than the existing 2 MiB reply budget still fails setup.
 
 Status checks and transfers include the exact installation ID and its own
 approval, even for versions sharing the same pack. The device seals the
@@ -360,3 +367,34 @@ The collection case checks two versions sharing both packs. It withdraws
 one approval, locks the library and opens the other version disconnected.
 No production endpoint, service worker registration or deployment policy
 is changed by building this profile.
+
+### Private progress for approved releases
+
+For a release with a restorable snapshot, return `progress: true` in the
+trusted `policy.access(reader, planId)` decision. Give the service
+`commitProgress: privateProgressCommit(privateStorage)` with a dedicated
+durable SQLite store supporting `sql.exec` and `transactionSync`. The signed
+permit then enables this exact installation. Other releases retain their
+session-only behavior. Keep this authority independent of public archives,
+scores and replay eligibility.
+
+Before changing the local save or queueing an edit, the player asks a
+fresh instance of the signed build to restore, render and reproduce the
+snapshot under its normal limits. If that fails, the previous state and
+pending command stay on screen. A successful edit goes to encrypted
+browser storage. Start checks the saved state again before resuming.
+The existing backup preference defaults to enabled. Pausing stops uploads
+and leaves local saves and queued work intact. A session never receives
+another installation's save. Removing a pin leaves progress intact.
+
+The [reconnect client](graph-reconnect.md) drains on authenticated startup,
+new edits and foreground return. It checks the session and permission before
+sending a private state payload. The server repeats those checks and stores
+the revision against the expected previous head. A lost reply retries the
+same revision. A competing head shows a review warning and preserves the
+local edit. This adapter neither fetches another device's save nor resolves
+conflicts automatically. No closed-browser wake is required.
+
+The Chromium progress case in `test/offline-private.test.mjs` restarts
+the browser offline, retries through a lost reply and SQLite restart,
+checks a conflicting head, and pauses sync with the shared preference.

@@ -30,7 +30,7 @@ class IdNavAutoReleaseContractTest(unittest.TestCase):
         self.assertIn("environment: mcpx-production", workflow)
         self.assertIn("npm run typecheck", workflow)
         self.assertIn("npm test", workflow)
-        self.assertIn('--worker id-nav', workflow)
+        self.assertIn("--worker id-nav", workflow)
         self.assertIn('--commit "$GITHUB_SHA"', workflow)
         self.assertIn('--secrets-file "$secrets_file"', workflow)
         self.assertIn("--version-checker", workflow)
@@ -62,8 +62,14 @@ class IdNavAutoReleaseContractTest(unittest.TestCase):
         # commands under it — never under the staged token directly.
         self.assertIn("name=cloudflare.api-token-account-wide", workflow)
         self.assertIn('bucket_token="$CLOUDFLARE_API_TOKEN"', workflow)
-        self.assertIn('CLOUDFLARE_API_TOKEN="$bucket_token" "$WRANGLER_BIN" r2 bucket list', workflow)
-        self.assertIn('CLOUDFLARE_API_TOKEN="$bucket_token" "$WRANGLER_BIN" r2 bucket create id-nav-snapshots', workflow)
+        self.assertIn(
+            'CLOUDFLARE_API_TOKEN="$bucket_token" "$WRANGLER_BIN" r2 bucket list',
+            workflow,
+        )
+        self.assertIn(
+            'CLOUDFLARE_API_TOKEN="$bucket_token" "$WRANGLER_BIN" r2 bucket create id-nav-snapshots',
+            workflow,
+        )
 
     def test_bootstrap_is_explicit_and_first_deploy_only(self):
         workflow = WORKFLOW.read_text()

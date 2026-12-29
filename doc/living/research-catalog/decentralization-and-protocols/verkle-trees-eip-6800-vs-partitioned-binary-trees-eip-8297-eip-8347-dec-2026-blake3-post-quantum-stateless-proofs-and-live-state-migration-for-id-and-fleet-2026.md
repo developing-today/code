@@ -24,15 +24,15 @@ For `developing-today/code` (`id`, `Fleet`, `Launchpad`, and local-first/P2P syn
 
 ## Architecture Evolution: Hexary MPT -> Verkle (`EIP-6800`) -> Partitioned Binary Tree (`EIP-8297`)
 
-| Dimension | Hexary MPT (Current Baseline) | Verkle Tree (`EIP-6800`, Stagnant) | Partitioned Binary Tree (`EIP-8297`, Draft Jun 2026) |
-| :--- | :--- | :--- | :--- |
-| **Branching Factor** | 16 children/node (~7 levels) | 256 children/node (~4 levels; 31-byte stem + 1-byte suffix) | 2 children/node; leaves grouped in 256-entry locality buckets |
-| **Commitment Primitive** | Keccak-256 + RLP encoding | Elliptic-curve Pedersen commitments + multiproofs | Hash-only (**BLAKE3** reference; final hash open), no RLP |
-| **Post-Quantum Posture** | Hash-based (quantum-resistant) | **Quantum-vulnerable** (discrete log on elliptic curves) | **Post-quantum resilient** (hash-only) |
-| **Witness / Proof Overhead** | ~3 kB/account; ~3.5 MB for 1,000 leaves (15 siblings/level) | ~200 B/account; ~150 kB for 1,000 leaves (~23x smaller) | Compact binary sibling paths + 256-leaf locality; ZK-friendly |
-| **State Organization** | Separate account, storage, and code tries | Unified tree; 32-byte values split into two 16-byte halves (252-bit field limit) | Single binary tree partitioned by **high 4-bit zone ID** (upper half = storage at depth 1; low zones = headers & chunked code) |
-| **Gas / Execution Impact** | Baseline | Required witness gas overhaul (`EIP-4762`, now removed from Geth) | **No gas schedule changes** (`EIP-8297`) |
-| **Implementation Status (Dec 2026)** | Mainnet production | Stagnant; Verkle & `EIP-4762` removed from Geth | Geth merged `go-ethereum#36091` (Nov 10, 2026); Besu/Nethermind/Erigon devnet tested; **unscheduled** (not in Hegotá) |
+| Dimension                            | Hexary MPT (Current Baseline)                               | Verkle Tree (`EIP-6800`, Stagnant)                                               | Partitioned Binary Tree (`EIP-8297`, Draft Jun 2026)                                                                           |
+| :----------------------------------- | :---------------------------------------------------------- | :------------------------------------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------- |
+| **Branching Factor**                 | 16 children/node (~7 levels)                                | 256 children/node (~4 levels; 31-byte stem + 1-byte suffix)                      | 2 children/node; leaves grouped in 256-entry locality buckets                                                                  |
+| **Commitment Primitive**             | Keccak-256 + RLP encoding                                   | Elliptic-curve Pedersen commitments + multiproofs                                | Hash-only (**BLAKE3** reference; final hash open), no RLP                                                                      |
+| **Post-Quantum Posture**             | Hash-based (quantum-resistant)                              | **Quantum-vulnerable** (discrete log on elliptic curves)                         | **Post-quantum resilient** (hash-only)                                                                                         |
+| **Witness / Proof Overhead**         | ~3 kB/account; ~3.5 MB for 1,000 leaves (15 siblings/level) | ~200 B/account; ~150 kB for 1,000 leaves (~23x smaller)                          | Compact binary sibling paths + 256-leaf locality; ZK-friendly                                                                  |
+| **State Organization**               | Separate account, storage, and code tries                   | Unified tree; 32-byte values split into two 16-byte halves (252-bit field limit) | Single binary tree partitioned by **high 4-bit zone ID** (upper half = storage at depth 1; low zones = headers & chunked code) |
+| **Gas / Execution Impact**           | Baseline                                                    | Required witness gas overhaul (`EIP-4762`, now removed from Geth)                | **No gas schedule changes** (`EIP-8297`)                                                                                       |
+| **Implementation Status (Dec 2026)** | Mainnet production                                          | Stagnant; Verkle & `EIP-4762` removed from Geth                                  | Geth merged `go-ethereum#36091` (Nov 10, 2026); Besu/Nethermind/Erigon devnet tested; **unscheduled** (not in Hegotá)          |
 
 ### 1. Why Verkle Trees (`EIP-6800`) Were Retired
 
@@ -41,6 +41,7 @@ In `EIP-6800`, every 32-byte key split into a 31-byte **stem** and a 1-byte **su
 ### 2. How Partitioned Binary Trees (`EIP-8297`) Work
 
 Created on June 11, 2026, `EIP-8297` evolves `EIP-7864`'s unified binary tree by introducing **explicit 4-bit zone partitioning** in the most-significant bits of every 32-byte key ([EIP-8297 Discussion](https://ethereum-magicians.org/t/eip-8297-partitioned-binary-tree/28776)):
+
 - **Upper half of key space (high bit = `1`)**: Dedicated to contract storage, rooted cleanly at depth 1 (~50% of the tree).
 - **Fixed low zones**: Dedicated to account headers and chunked contract code, with remaining low zones reserved for future state categories.
 - **256-leaf locality**: Account data is grouped into 256-leaf subtrees so co-accessed fields share upper-tree paths, preserving cache locality and keeping witness size low without elliptic-curve field arithmetic.
@@ -57,6 +58,7 @@ Replacing an active authenticated state tree without halting a decentralized net
 5. **Fork Activation & Reorg Safety**: Switch canonical validation to PBT at the fork block while retaining MPT until finalization to survive cross-fork reorgs.
 
 **Verified Dec 2026 devnet telemetry (`glamsterdam-pbt-1`, 9 nodes: 3 Geth, 2 Besu, 2 Nethermind, 2 Erigon; 2,304 Lighthouse validators):**
+
 - **Build + catch-up duration**: **3–6 hours** across clients (Besu mainnet shadowfork rebuild ~2h 41m).
 - **Pre-fork live latency**: Median `engine_newPayload` stayed **`34–180 ms`** (`VALID`) while building and maintaining both trees.
 - **Cross-client agreement**: **1,478 samples across 1,128 distinct block heights** matched with zero divergence; all 9 nodes crossed PBT activation cleanly at 09:00 UTC Oct 29, 2026.
@@ -70,13 +72,13 @@ Replacing an active authenticated state tree without halting a decentralized net
 
 ## Comparison with Lane 2 Authenticated Structures (`Bao`, `Prolly Trees`, `Willow`, `BEP 52`, `MTC`)
 
-| Structure | Tree Shape & Hash | Primary Use Case | Incremental Sync / Inclusion Proof Strength |
-| :--- | :--- | :--- | :--- |
-| **Partitioned Binary Tree (`EIP-8297`)** | Key-partitioned binary tree (`BLAKE3` ref, 4-bit zones, 256-leaf locality) | Global mutable KV state with stateless block witnesses | Post-quantum, small key-path witnesses, no RLP |
-| **`BLAKE3` + `Bao` (`bao-tree`)** | Complete binary Merkle tree over `16 KiB` chunks (`BLAKE3`) | Verified streaming & random-access slice proofs for immutable blobs (`iroh-blobs`) | Zero-trust byte-range streaming; not a mutable KV trie |
-| **Prolly Tree (Fireproof)** | Content-defined B-tree over hash chunks | Local-first encrypted KV/document DB with structural sharing | History-independent diffs & cheap range sync; variable fanout |
-| **Willow 3D RBSR (`Meadowcap`)** | 3D namespace/subspace/path/time range fingerprints | Decentralized P2P set reconciliation & capability-scoped sync | Sub-linear diffing over arbitrary 3D ranges; not a flat KV witness |
-| **BitTorrent v2 (`BEP 52`) & IETF MTC** | SHA-256 binary Merkle trees (`16 KiB` blocks / certificate logs) | Deterministic file infohashes & compact PQ TLS cert proofs | Standardized binary Merkle inclusion proofs |
+| Structure                                | Tree Shape & Hash                                                          | Primary Use Case                                                                   | Incremental Sync / Inclusion Proof Strength                        |
+| :--------------------------------------- | :------------------------------------------------------------------------- | :--------------------------------------------------------------------------------- | :----------------------------------------------------------------- |
+| **Partitioned Binary Tree (`EIP-8297`)** | Key-partitioned binary tree (`BLAKE3` ref, 4-bit zones, 256-leaf locality) | Global mutable KV state with stateless block witnesses                             | Post-quantum, small key-path witnesses, no RLP                     |
+| **`BLAKE3` + `Bao` (`bao-tree`)**        | Complete binary Merkle tree over `16 KiB` chunks (`BLAKE3`)                | Verified streaming & random-access slice proofs for immutable blobs (`iroh-blobs`) | Zero-trust byte-range streaming; not a mutable KV trie             |
+| **Prolly Tree (Fireproof)**              | Content-defined B-tree over hash chunks                                    | Local-first encrypted KV/document DB with structural sharing                       | History-independent diffs & cheap range sync; variable fanout      |
+| **Willow 3D RBSR (`Meadowcap`)**         | 3D namespace/subspace/path/time range fingerprints                         | Decentralized P2P set reconciliation & capability-scoped sync                      | Sub-linear diffing over arbitrary 3D ranges; not a flat KV witness |
+| **BitTorrent v2 (`BEP 52`) & IETF MTC**  | SHA-256 binary Merkle trees (`16 KiB` blocks / certificate logs)           | Deterministic file infohashes & compact PQ TLS cert proofs                         | Standardized binary Merkle inclusion proofs                        |
 
 ## Relevance & Actionable Takeaways for `developing-today/code`
 

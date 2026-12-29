@@ -106,6 +106,7 @@ nix develop ./pkgs/id --command roc check pkgs/id/apps/dragon-inn-door/stdio/mai
 nix develop ./pkgs/id --command bash pkgs/id/apps/dragon-inn-door/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/dragon-inn-door/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/dragon-inn-door/stdio/build.sh
+nix develop ./pkgs/id --command node pkgs/id/apps/dragon-inn-door/test-web.mjs
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app dragon-inn-door
 ```
 
@@ -138,4 +139,4 @@ Declared in `app.toml`:
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
-- **Wants & capability parity (`app.toml` vs `game/Game.roc`, manifest-vs-code discrepancy noted)**: conforms to [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md); `app.toml` declares `purity = "pure"` alongside non-empty `permissions = ["graph", "graph.read"]`, whereas `wants` (`game/Game.roc`) returns `wants = |_m| "{}"` unconditionally with zero runtime host subscriptions or capability requests (graph triples are emitted inline in `records`; `Game.program` at `game/Game.roc:88`, `Game.stdio_program` at `game/Game.roc:95`, 58 inline `expect` checks).
+- **Wants & capability parity (`app.toml` vs `game/Game.roc`, manifest-vs-code discrepancy noted)**: conforms to [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md); `app.toml` declares `purity = "pure"` alongside non-empty `permissions = ["graph", "graph.read"]`, whereas `wants` (`game/Game.roc:2254-2255`) returns `wants = |_m| "{}"` unconditionally with zero runtime host subscriptions or capability requests (graph triples are emitted inline in `records`; `Game.program` at `game/Game.roc:90`, `Game.stdio_program` at `game/Game.roc:97`, 58 inline `expect` checks).

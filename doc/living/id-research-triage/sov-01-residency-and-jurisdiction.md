@@ -7,7 +7,6 @@
 - **Dedupe evidence**: Checked GitHub issues (`identity OR residency OR sovereignty id`, open `#20627`, `#15538`, `#3898`), `pkgs/id/src/hosted_migration.rs`, `hosted_transfer.rs`, `hosted_freeze.rs`, `hosted_world_partition.rs`, `pkgs/id/crates/id-events/src/residency_routes.rs`, `residency_sync.rs`, and `pkgs/id/hosted-worker/src/migration-*.ts`.
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`).
 
-
 > **Status update (`2026-12-27`, commit `c5f63cb7f5`)**: Native-sync residency enforcement for Packet S1-A (`IDEA-0020`, `IDEA-0421`) has started landing on `main`: `pkgs/id/crates/id-events/src/event_sync.rs` now wires `SyncResidency` via `with_residency` and enforces `residency.admit_session(now)` on both inbound and outbound sync sessions before transfer, building on `pkgs/id/crates/id-events/src/residency_sync.rs` (`SyncResidency`, `admit_send`, `admit_receive`, `admit_session`) and `pkgs/id/crates/id-events/src/residency_routes.rs` (`FederationGate`, `RelayGate`, `CrossBoundaryConsent`). Remaining live mutation/routing boundaries (`persist`, `queue`, `execute`, `retry`), Packet S1-B (`IDEA-0415`, `IDEA-0416`), and Packet S1-C (`IDEA-0420` launch gates) remain open.
 
 ## 1. Entry Accounting Table (9 Entries)

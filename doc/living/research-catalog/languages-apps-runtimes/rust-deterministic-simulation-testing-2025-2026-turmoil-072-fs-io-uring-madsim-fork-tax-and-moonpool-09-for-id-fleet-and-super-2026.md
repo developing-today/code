@@ -17,13 +17,13 @@ Across 2025–2026, Rust DST matured along three distinct architectural paths:
 
 ## Comparative Matrix: `turmoil 0.7.2` vs. `madsim` vs. `Moonpool 0.9`
 
-| Dimension | `tokio-rs/turmoil 0.7.2` | `madsim-rs/madsim` | `Moonpool 0.9` (Dec 2026) |
-| :--- | :--- | :--- | :--- |
-| **Integration Strategy** | Thin `cfg`-swapped shims (`turmoil-net`, `turmoil-fs`, `turmoil-io-uring`) on standard Tokio | `[patch.crates-io]` forks of `tokio`, `getrandom`, `quanta`, `sqlx`, `rust-postgres` | Explicit simulation traits (FoundationDB-style DI, no hidden Tokio patching) |
-| **Simulated Fault Surface** | TCP flow control & `RST`, UDP multicast/broadcast, one-way partitions, in-flight faults, crash-consistent FS (`O_DIRECT`, torn writes), `io_uring`, barriers | Deterministic async RPC/network, partitions, node restarts, deterministic `getrandom` | Explicit network/time/storage simulation traits |
-| **Tokio Version Compatibility** | Tracks upstream Tokio directly (`world rng` seeds Tokio in `0.7.0+`) | **High fork lag** (`madsim-rs/tokio` last updated Jul 2024; `time::advance` signature drift `#262`) | Independent of Tokio internal patches |
-| **Transitive Non-Determinism Risk** | Moderate — third-party crates calling `getrandom`, `HashMap::new()`, or `clock_gettime` leak entropy unless intercepted ([S2.dev](https://s2.dev/blog/dst)) | Lower for patched crates, but `std::collections::HashSet` still non-deterministic (`#240`) | Low inside trait-bounded code; still requires seeded map hashers |
-| **License & Activity** | **MIT**; active 2025–2026 cadence (`v0.7.2` Apr 2026 + `turmoil-io-uring` workspace) | **Apache-2.0**; slowed maintenance (Feb 2026 last core update; open `#262`, `#259`, `#28`) | Open-source; active Dec 2026 (`0.9` milestone) |
+| Dimension                           | `tokio-rs/turmoil 0.7.2`                                                                                                                                     | `madsim-rs/madsim`                                                                                  | `Moonpool 0.9` (Dec 2026)                                                    |
+| :---------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------- | :--------------------------------------------------------------------------- |
+| **Integration Strategy**            | Thin `cfg`-swapped shims (`turmoil-net`, `turmoil-fs`, `turmoil-io-uring`) on standard Tokio                                                                 | `[patch.crates-io]` forks of `tokio`, `getrandom`, `quanta`, `sqlx`, `rust-postgres`                | Explicit simulation traits (FoundationDB-style DI, no hidden Tokio patching) |
+| **Simulated Fault Surface**         | TCP flow control & `RST`, UDP multicast/broadcast, one-way partitions, in-flight faults, crash-consistent FS (`O_DIRECT`, torn writes), `io_uring`, barriers | Deterministic async RPC/network, partitions, node restarts, deterministic `getrandom`               | Explicit network/time/storage simulation traits                              |
+| **Tokio Version Compatibility**     | Tracks upstream Tokio directly (`world rng` seeds Tokio in `0.7.0+`)                                                                                         | **High fork lag** (`madsim-rs/tokio` last updated Jul 2024; `time::advance` signature drift `#262`) | Independent of Tokio internal patches                                        |
+| **Transitive Non-Determinism Risk** | Moderate — third-party crates calling `getrandom`, `HashMap::new()`, or `clock_gettime` leak entropy unless intercepted ([S2.dev](https://s2.dev/blog/dst))  | Lower for patched crates, but `std::collections::HashSet` still non-deterministic (`#240`)          | Low inside trait-bounded code; still requires seeded map hashers             |
+| **License & Activity**              | **MIT**; active 2025–2026 cadence (`v0.7.2` Apr 2026 + `turmoil-io-uring` workspace)                                                                         | **Apache-2.0**; slowed maintenance (Feb 2026 last core update; open `#262`, `#259`, `#28`)          | Open-source; active Dec 2026 (`0.9` milestone)                               |
 
 ## Deep Dive 1: `tokio-rs/turmoil` (`v0.6.5` → `v0.7.2` & Late-2026 Workspace)
 
@@ -38,6 +38,7 @@ Per [tokio-rs/turmoil Releases](https://github.com/tokio-rs/turmoil/releases) an
 ## Deep Dive 2: Production Determinism Pitfalls & the S2.dev Meta-Test Pattern
 
 In April 2025, [S2.dev](https://s2.dev/blog/dst) published a candid production report on running Turmoil over a Tokio-based distributed storage engine—revealing why **Turmoil alone does not guarantee cross-machine determinism**:
+
 - **Hidden Entropy in Transitive Crates**: Even when application code uses Turmoil's RNG and logical clock, HTTP/TLS/logging dependencies still invoke OS `clock_gettime` (for timestamps) and `std::collections::HashMap`'s randomized `RandomState`.
 - **The Fix**: S2 statically overrode `getrandom` (via `set_rng()`) and intercepted `clock_gettime` under a scoped `SimClocksGuard`, achieving byte-identical wire conformity between Linux CI and developer Macs.
 - **The Determinism Meta-Test**: S2 added a CI meta-test that runs the **exact same seed twice** and diffs `TRACE`-level logs—immediately catching any new dependency or `HashMap` that leaks non-determinism. Their DST suite uncovered **17 notable bugs** across external APIs, internal protocols, and deadlocks.
@@ -45,6 +46,7 @@ In April 2025, [S2.dev](https://s2.dev/blog/dst) published a candid production r
 ## Deep Dive 3: `madsim` Fork Tax vs. `Turmoil`
 
 [`madsim-rs/madsim`](https://github.com/madsim-rs) pioneered transparent Tokio simulation via `[patch.crates-io]` forks (`madsim-tokio`, `madsim-getrandom`, `madsim-sqlx`). However, its [2025–2026 issue tracker](https://github.com/madsim-rs/madsim/issues) exposes the structural cost of maintaining a forked async runtime:
+
 - `madsim-rs/tokio` lagged behind upstream Tokio `1.48–1.55`, leading to API drift such as `madsim-tokio`'s `time::advance` remaining synchronous while upstream Tokio's is `async` (`#262`, Nov 2026).
 - `std::collections::HashSet` remained non-deterministic across repeated simulation runs (`#240`), `reset_node` exhibited bugs (`#234`), and simulated filesystem support (`#28`) stayed unimplemented—whereas `turmoil 0.7.2` now ships `turmoil-fs` and `turmoil-io-uring` on top of unmodified upstream Tokio.
 

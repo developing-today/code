@@ -97,6 +97,14 @@ export async function fixture(t, { circles = false, accountHost = false, outlet,
             publicText: text => text === "reviewed",
             publicTarget: target => ({ ...target, username: this.renamed ? "later-account" : "target-account",
               classification: this.sealed === target.id ? "internal" : "public" }),
+            publicAccountDecision: item => ({ ...item, username: this.renamed ? "later-user" : "target-user",
+              classification: this.sealed === item.account ? "private" : "public" }),
+            reportConnection: ({ report, account, connection }) => {
+              const pair = this.connection;
+              if (pair?.report !== report || pair.account !== account || connection !== proof(201)) return null;
+              if (pair.once) this.connection = null;
+              return proof(207);
+            },
             publicSpelling: () => "public-label",
             newTakedownEvidence: (actor, target, decision, refs) =>
               refs.find(ref => ref.id === proof(55))?.id,
@@ -139,14 +147,14 @@ export async function fixture(t, { circles = false, accountHost = false, outlet,
             });
           }
           if (path === "/fixture/people") {
-            this.administration ??= new AdministrationFixture(this.storage, this.accounts, "${operator}");
+            this.administration ??= new AdministrationFixture(this.storage, this.accounts, "${operator}", this.host ?? this.intake);
             return peopleResponse(request, this.storage, this.accounts, () => true, null, null,
               id => this.administration.admin.profileVisible(id));
           }
           // Test-only paths represent two distinct trusted network sources.
           // No address or client-provided header participates in a real gate.
           if (path.startsWith("/fixture/sign-in/")) {
-            this.administration ??= new AdministrationFixture(this.storage, this.accounts, "${operator}");
+            this.administration ??= new AdministrationFixture(this.storage, this.accounts, "${operator}", this.host ?? this.intake);
             const source = path.endsWith("/one") ? proof(201) : path.endsWith("/two") ? proof(202) : null;
             return this.accounts.handle(request, null, "", actor => this.administration.admin.loginAllowed(source, actor));
           }
@@ -165,7 +173,7 @@ export async function fixture(t, { circles = false, accountHost = false, outlet,
           const { op, value, interrupt } = await request.json();
           const authority = this.accounts.namespaces;
           if (op === "administration" || op.startsWith("admin:")) {
-            this.administration ??= new AdministrationFixture(this.storage, this.accounts, "${operator}");
+            this.administration ??= new AdministrationFixture(this.storage, this.accounts, "${operator}", this.host ?? this.intake);
             return Response.json(await this.administration.handle(request, session, op, value, interrupt));
           }
           if (op === "id") {
@@ -224,6 +232,7 @@ export async function fixture(t, { circles = false, accountHost = false, outlet,
             else if (op === "owner") this.owner = value;
             else if (op === "represent") this.represent = value;
             else if (op === "seal") this.sealed = value;
+            else if (op === "connection") this.connection = value;
             else if (op === "rename") this.renamed = value;
             else if (op === "no-rights") this.noRights = value;
             else if (op === "collision") this.collision = value;

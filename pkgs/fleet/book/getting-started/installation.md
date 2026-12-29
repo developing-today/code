@@ -170,6 +170,7 @@ with). Their difference is exactly the narrowing applied by the invocation
 name and the host config. On a full build both lists are the same 28
 capabilities and every domain is `available`. The Quickstart chapter,
 [Quickstart](quickstart.md), walks through what to do with this output.
+
 ## Scheduled jobs on installed hosts
 
 Once `fleet` is installed on a Nix host or bootstrapped into a sandbox seat,

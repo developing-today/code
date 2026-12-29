@@ -186,6 +186,8 @@ export function mountAccountReview(root, { app, host, signal }) {
     if (wallet && item.destination === "transaction" && item.outcome === "settled" &&
         typeof item.tx_id === "string" && receipts?.unit === item.unit) return receipts;
   }
+  const manage = host.administration === true && host.caseDispositions === true ?
+    link => display("admin", link) : null;
   async function review(item, receipts) {
     clearDetail();
     const held = item.destination === "screening";
@@ -213,7 +215,7 @@ export function mountAccountReview(root, { app, host, signal }) {
         return;
       }
       if (active.destination === "account-review") {
-        await showAccountReport({ detail, element, labelled, select, button, call, commit, actor, review }, active.ref);
+        await showAccountReport({ detail, element, labelled, select, button, call, commit, actor, review, manage }, active.ref);
         return "Showing the verified private report.";
       }
       if (active.destination === "takedown-owner") {
@@ -284,7 +286,7 @@ export function mountAccountReview(root, { app, host, signal }) {
     if (!held && row.accountReview) {
       detail.append(button("View account reports in this case", async () => {
         const source = { caseId: item.caseId, id: row.id, seq: row.seq };
-        await showAccountReport({ detail, element, labelled, select, button, call, commit, actor, review },
+        await showAccountReport({ detail, element, labelled, select, button, call, commit, actor, review, manage },
           row.accountReview, null, source);
         return "Showing the verified private report.";
       }));
@@ -479,11 +481,16 @@ export function mountAccountReview(root, { app, host, signal }) {
   }
 
   let releaseId, context, subjectId, runtimeId, recordingId;
-  async function administration() {
+  async function administration(link = null) {
     list.replaceChildren();
     detail.replaceChildren();
     const send = data => call("administration", { owner: actor, ...data });
-    const { releases, policies, subjects = [], runs = [], recordings = [] } = await send({ op: "overview" });
+    const { releases, policies, subjects: allowed = [], runs = [], recordings = [] } = await send({ op: "overview" });
+    const subjects = link ? allowed.filter(row => row.kind === "ip" || row.id === link.target) : allowed;
+    if (link) {
+      if (!subjects.length) throw Error("No eligible access controls");
+      subjectId = link.target;
+    }
     const reason = () => {
       const input = element("input");
       input.maxLength = 512;
@@ -521,23 +528,34 @@ export function mountAccountReview(root, { app, host, signal }) {
       editRelease();
     } else list.append(element("p", "No releases available to manage."));
     if (subjects.length) {
-      const choices = select(subjects.map(row => [row.id, (row.kind === "ip" ? "IP" : "User") + " · " + row.label]));
+      const choices = select([...(link ? [["", "Choose a subject"]] : []),
+        ...subjects.map(row => [row.id, (row.kind === "ip" ? "IP" : "User") + " · " + row.label])]);
       if (subjects.some(row => row.id === subjectId)) choices.value = subjectId;
       const area = element("div");
       function editAccess() {
         const row = subjects.find(entry => entry.id === choices.value);
+        if (!row) return area.replaceChildren();
         subjectId = row.id;
         const state = row.blocked ? (row.until ? "Blocked until " + new Date(row.until).toLocaleString() :
           "Blocked until restored") : "Sign-in permitted";
         const why = reason();
         area.replaceChildren(element("p", state), element("p", row.id, "hash"));
+        const rationale = select([["", "Choose a public reason"], ...reasons.filter(([key]) => key !== "not-substantiated")]);
+        const context = () => link ? { disposition: { caseId: link.caseId, report: link.report,
+          ruling: link.ruling, rationale: rationale.value } } : {};
+        if (link) area.append(element("p", "Linked case · " + link.caseId, "hash"),
+          element("p", "Reported account · " + link.target, "hash"),
+          element("p", "The selected reason may appear in the public log. Written notes stay private."),
+          labelled("Case rationale", rationale));
         if (row.profile) {
           const note = reason(), { hidden, prior } = row.profile;
           area.append(element("p", hidden ? "Profile hidden from others" : "Profile visible to others"),
             labelled("Profile visibility reason", note),
             button(hidden ? "Sign profile restoration" : "Sign profile hide", async () => {
               if (!note.value.trim()) return "Give a reason for changing profile visibility.";
+              if (link && !rationale.value) return "Choose a case rationale.";
               await commit("administration", "set-profile-visibility", {
+                ...context(),
                 id: row.id, kind: "user", hidden: !hidden, prior, reason: note.value.trim(),
               });
               await administration();
@@ -550,7 +568,9 @@ export function mountAccountReview(root, { app, host, signal }) {
             labelled("Response restriction reason", note),
             button(blocked ? "Sign response restoration" : "Sign response restriction", async () => {
               if (!note.value.trim()) return "Give a reason for changing response access.";
+              if (link && !rationale.value) return "Choose a case rationale.";
               await commit("administration", "set-response-access", {
+                ...context(),
                 id: row.id, kind: "user", blocked: !blocked, prior, reason: note.value.trim(),
               });
               await administration();
@@ -581,7 +601,8 @@ export function mountAccountReview(root, { app, host, signal }) {
               if (count < 1 || !Number.isSafeInteger(count) || !Number.isSafeInteger(until) ||
                 !Number.isFinite(new Date(until).valueOf())) return "Enter a valid number of minutes.";
             }
-            await commit("administration", "set-login-access", { id: row.id, kind: row.kind,
+            if (link && !rationale.value) return "Choose a case rationale.";
+            await commit("administration", "set-login-access", { ...context(), id: row.id, kind: row.kind,
               prior: row.prior, blocked: !row.blocked, until, reason: why.value.trim() });
             await administration();
             return row.blocked ? "Sign-in restored." : "Sign-in blocked.";
@@ -789,7 +810,7 @@ export function mountAccountReview(root, { app, host, signal }) {
         },
       });
       await settingsPanel.ready;
-    } else if (admin) await administration();
+    } else if (admin) await administration(decision);
     else if (name === "inbox" || name === "priority") await refresh();
     else if (name === "circles") await showCircles();
     else if (name === "peers") await showPeerNotices();

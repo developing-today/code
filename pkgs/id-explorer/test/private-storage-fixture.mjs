@@ -17,10 +17,10 @@ export function item(size) {
   return { file, bytes, object: descriptor(file) };
 }
 
-export async function storageFixture(t) {
+export async function storageFixture(t, catalog) {
   const db = catalogDb();
   t.after(() => db.close());
-  const signerKey = await signer(), accounts = new PublisherAccounts(db);
+  const signerKey = await signer(), accounts = new PublisherAccounts(catalog ?? db);
   const adminEmails = "storage-operator@example.invalid";
   function elevate(id, verified = true) {
     accounts.sql("INSERT OR REPLACE INTO google_emails VALUES(?,?,?,?)", id, adminEmails, +verified, Date.now());

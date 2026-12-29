@@ -1,0 +1,10 @@
+[Unit]
+Description=Hourly id nav snapshot publish (#34996)
+
+[Timer]
+OnCalendar=*-*-* *:07:00
+Persistent=true
+RandomizedDelaySec=5min
+
+[Install]
+WantedBy=timers.target

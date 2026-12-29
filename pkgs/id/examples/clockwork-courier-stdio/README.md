@@ -11,7 +11,7 @@ Choose causeway, sluice, or viaduct. Plans may take up to 200 turns
 before restart is required. This is a standalone line-mode game with
 nothing hosted, no wall-clock timing, and no online score. Use `help`, `look` (or blank line), `restart`, and `quit` (`BYE clockwork-courier`).
 Build and verify it in Fleet with `bash build.sh` and
-`python3 -B smoke.py ./clockwork-courier` (prints `ID_CLOCKWORK_COURIER_MOVES_OK`).
+`python3 -B smoke.py ./clockwork-courier` (prints `ID_CLOCKWORK_COURIER_UNDO_OK`, `ID_CLOCKWORK_COURIER_NATIVE_OK`, `ID_CLOCKWORK_COURIER_CHECKPOINT_OK`, `ID_CLOCKWORK_COURIER_SCORES_OK`, and `ID_CLOCKWORK_COURIER_MOVES_OK`).
 
 Use `undo` to reverse the last successful turn, even after delivery.
 Rejected commands do not enter history. Restarting or switching routes
@@ -58,6 +58,12 @@ Type help.`.
 - Distinct from the Wasm host contracts in
   [`../roc-world/ABI.md`](../roc-world/ABI.md) (Plaza ABI v1) and
   [`../roc-web-wasm/ABI.md`](../roc-web-wasm/ABI.md) (Web Wasm ABI v1): the
-  3-callback `roc-stdio` platform omits `layout`, `records`, `wants` (see
-  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)),
+  3-callback `roc-stdio` platform ships no `app.toml` manifest and omits
+  `layout`, `records`, `wants` (see
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
+  and [`ABI.md#capability-protocol`](../roc-world/ABI.md#capability-protocol)),
   `snapshot`, and `restore`.
+
+## Scheduled CI coverage
+
+Scheduled validation for `pkgs/id` is tracked in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) and runs via [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`id`, daily at `08:41 UTC` via `41 8 * * *`, plus `workflow_dispatch`, with `5`–`60` minute per-job timeouts).

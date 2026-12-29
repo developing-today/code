@@ -7,6 +7,8 @@
 //! swap rejection, `GenesisIndex` idempotency and second-genesis equivocation
 //! rejection, and advisory day-granularity / ceremony / custody-variant validation.
 
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
 use ed25519_dalek::{Signer as _, SigningKey};
 use id_core::canonical_cbor::{Value, encode_canonical};
 use id_core::recovery_codes::GeneratedRecoveryCodes;
