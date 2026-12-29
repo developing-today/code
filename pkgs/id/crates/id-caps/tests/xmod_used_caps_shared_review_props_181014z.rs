@@ -232,7 +232,13 @@ proptest! {
             }
         };
 
-        // Valid certified whole-world persisted record restores and re-serializes identically.
+        // Valid certified whole-world persisted record restores and
+        // re-serializes to exactly the same fields and values. The
+        // comparison is semantic (parsed `serde_json::Value`), not a raw
+        // string comparison: key order is serializer-owned --
+        // `to_record_string` builds a `serde_json::Map`, which emits
+        // keys in sorted order, while `certified_json` above is written
+        // in insertion order.
         let certified_json = format!(
             r#"{{"v":{WANTS_VERSION},"subject":"{subject}","used":{used_json},"certified":true,"entry_points":["main.init"],"scope":"whole-world"}}"#
         );
@@ -246,7 +252,22 @@ proptest! {
         prop_assert_eq!(&parsed_subject, &subject);
         prop_assert!(parsed_record.certified());
         prop_assert!(!parsed_record.partial());
-        prop_assert_eq!(parsed_record.to_record_string(&subject), certified_json);
+        let reserialized_value: serde_json::Value =
+            match serde_json::from_str(&parsed_record.to_record_string(&subject)) {
+                Ok(value) => value,
+                Err(err) => {
+                    prop_assert!(false, "re-serialized record is not valid JSON: {err}");
+                    return Ok(());
+                }
+            };
+        let certified_value: serde_json::Value = match serde_json::from_str(&certified_json) {
+            Ok(value) => value,
+            Err(err) => {
+                prop_assert!(false, "certified record fixture is not valid JSON: {err}");
+                return Ok(());
+            }
+        };
+        prop_assert_eq!(reserialized_value, certified_value);
 
         // Duplicate JSON keys are rejected fail-closed.
         let dup_key_json = format!(

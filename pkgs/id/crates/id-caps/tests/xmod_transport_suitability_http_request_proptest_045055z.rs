@@ -47,7 +47,26 @@ fn arb_valid_suitability() -> impl Strategy<Value = TransportSuitability> {
         prop::option::of(1u32..=MAX_COMFORTABLE_RTT_MS),
         prop::option::of(0u8..=MAX_CARRIER_TIER),
         any::<bool>(),
-        prop::option::of("[a-zA-Z0-9 .,:;-]{1,64}"),
+        // Production contract (`TransportSuitability::validate`): a
+        // `degraded_warning` must be 1..=MAX_WARNING_CHARS chars, contain
+        // no control characters, and be non-empty after trimming --
+        // a whitespace-only warning is rejected (see
+        // `transport_suitability_props_004802z`: `" ".repeat(n)` fails,
+        // and `wants_protocol_transport_suitability_contract`: `"   "`
+        // fails). The previous pattern `[a-zA-Z0-9 .,:;-]{1,64}` could
+        // generate an all-spaces warning, which `validate` correctly
+        // rejects. That is the only rule the rest of this generator can
+        // break: tick/rtt/tier are generated inside their valid ranges,
+        // `Async` ticks are forced to `None`, and the fixed carrier
+        // lists are distinct and disjoint -- so the reported minimal
+        // input (Realtime / all-`None` bounds / preferred
+        // [Quic, WebSocket] / degraded [Poll, ..]) must carry an
+        // all-spaces `degraded_warning` in its truncated tail.
+        // Requiring an alphanumeric first character
+        // (the canonical pattern in `transport_suitability_proptest`)
+        // encodes the trim-non-empty rule exactly while keeping the
+        // rest of the alphabet and the 1..=64 length bound.
+        prop::option::of("[a-zA-Z0-9][a-zA-Z0-9 .,:;-]{0,63}"),
     )
         .prop_map(
             |(latency_class, tick, rtt, min_tier, supports_asymmetric, degraded_warning)| {
