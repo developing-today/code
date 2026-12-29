@@ -11,6 +11,13 @@ use id_sync::federation::slices::b02_key_revocation::{
     RevocationReason, RevocationRecord, RevocationSubject,
 };
 use proptest::prelude::*;
+use id_sync::bridge_http::BridgeHttpClient;
+use id_sync::bridge::BridgeLimits;
+use id_sync::bridge_http::MAX_LOG_POLL;
+use p2panda_core::SigningKey;
+use std::fmt::Write as _;
+use id_sync::bridge_http::log_poll_max;
+
 
 fn arb_reason() -> impl Strategy<Value = RevocationReason> {
     prop_oneof![
@@ -195,4 +202,151 @@ proptest! {
         prop_assert!(default_pub.refresh_due(now_ms));
         prop_assert!(B02_SNAPSHOT_DEFAULT_TTL_MS <= B02_SNAPSHOT_MAX_TTL_MS);
     }
+}
+
+fn hex_lower(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len().saturating_mul(2));
+    for byte in bytes {
+        use std::fmt::Write as _;
+        let _ = write!(&mut out, "{byte:02x}");
+    }
+    out
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(64))]
+
+    #[test]
+    fn log_poll_max_stays_clamped_and_overflow_free(
+        max_event_bytes in prop_oneof![
+            Just(0_usize),
+            Just(1_usize),
+            Just(usize::MAX / 4),
+            Just(usize::MAX),
+            any::<usize>(),
+        ],
+        max_response_bytes in prop_oneof![
+            Just(0_usize),
+            Just(4096_usize),
+            Just(usize::MAX),
+            any::<usize>(),
+        ],
+    ) {
+        let limits = BridgeLimits {
+            max_event_bytes,
+            ..BridgeLimits::default()
+        };
+        let poll_max = log_poll_max(&limits, max_response_bytes);
+        prop_assert!(poll_max >= 1);
+        prop_assert!(poll_max <= MAX_LOG_POLL);
+    }
+
+    #[test]
+    fn log_poll_max_is_monotonic_in_response_and_anti_monotonic_in_event_size(
+        event_a in 0_usize..=1_000_000,
+        event_b in 0_usize..=1_000_000,
+        resp_a in 0_usize..=16_000_000,
+        resp_b in 0_usize..=16_000_000,
+    ) {
+        let (ev_lo, ev_hi) = if event_a <= event_b { (event_a, event_b) } else { (event_b, event_a) };
+        let (rs_lo, rs_hi) = if resp_a <= resp_b { (resp_a, resp_b) } else { (resp_b, resp_a) };
+
+        let lim_lo = BridgeLimits {
+            max_event_bytes: ev_lo,
+            ..BridgeLimits::default()
+        };
+        let lim_hi = BridgeLimits {
+            max_event_bytes: ev_hi,
+            ..BridgeLimits::default()
+        };
+
+        prop_assert!(log_poll_max(&lim_lo, rs_lo) <= log_poll_max(&lim_lo, rs_hi));
+        prop_assert!(log_poll_max(&lim_lo, rs_hi) >= log_poll_max(&lim_hi, rs_hi));
+    }
+
+    #[test]
+    fn http_response_header_lookup_is_case_insensitive(
+        val in "[a-zA-Z0-9._-]{1,24}",
+    ) {
+        let resp = HttpResponse {
+            status: 200,
+            headers: vec![("X-Id-Bridge-Nonce".to_owned(), val.clone())],
+            body: Vec::new(),
+        };
+        prop_assert_eq!(resp.header("x-id-bridge-nonce"), Some(val.as_str()));
+        prop_assert_eq!(resp.header("X-ID-BRIDGE-NONCE"), Some(val.as_str()));
+        prop_assert_eq!(resp.header("x-missing"), None);
+    }
+
+    #[test]
+    fn bridge_http_client_debug_redacts_secret_key(
+        binding in "binding-[a-z0-9]{1,10}",
+        seed in 1_u8..=254,
+        slashes in "/{0,4}",
+    ) {
+        let secret = [seed; 32];
+        let secret_hex = hex_lower(&secret);
+        let url = format!("https://bridge.example{slashes}");
+        let client = BridgeHttpClient::new(binding.clone(), SigningKey::from_bytes(&secret), url);
+        let dbg = format!("{client:?}");
+        prop_assert!(dbg.contains("BridgeHttpClient"));
+        prop_assert!(dbg.contains(&binding));
+        prop_assert!(!dbg.contains(&secret_hex));
+    }
+
+    #[test]
+    fn b02_snapshot_wire_is_canonical_and_enforces_bounds(
+        binding in "binding-[a-z0-9]{1,8}",
+        mut records in prop::collection::vec(revocation_record_strategy(), 0..=6),
+        sequence in 1_u64..1000,
+        issued_at in 0_u64..1_000_000,
+        ttl in 1_u64..=B02_SNAPSHOT_MAX_TTL_MS,
+    ) {
+        let expires_at = issued_at.saturating_add(ttl);
+        let wire_a = b02_snapshot_wire(&binding, &records, sequence, issued_at, expires_at)
+            .map_err(|err| TestCaseError::fail(format!("valid snapshot failed: {err}")))?;
+        records.reverse();
+        let wire_b = b02_snapshot_wire(&binding, &records, sequence, issued_at, expires_at)
+            .map_err(|err| TestCaseError::fail(format!("reversed snapshot failed: {err}")))?;
+        prop_assert_eq!(wire_a, wire_b);
+
+        // sequence == 0 is refused.
+        prop_assert!(b02_snapshot_wire(&binding, &records, 0, issued_at, expires_at).is_err());
+
+        // expires_at <= issued_at is refused.
+        prop_assert!(b02_snapshot_wire(&binding, &records, sequence, issued_at, issued_at).is_err());
+
+        // TTL exceeding B02_SNAPSHOT_MAX_TTL_MS is refused.
+        let over_ttl = issued_at.saturating_add(B02_SNAPSHOT_MAX_TTL_MS).saturating_add(1);
+        prop_assert!(b02_snapshot_wire(&binding, &records, sequence, issued_at, over_ttl).is_err());
+    }
+}
+
+fn revocation_record_strategy() -> impl Strategy<Value = RevocationRecord> {
+    (
+        "rec-[a-z0-9]{1,10}",
+        prop_oneof![
+            any::<[u8; 32]>().prop_map(RevocationSubject::Key),
+            "peer-[a-z0-9]{1,8}".prop_map(RevocationSubject::Peer),
+        ],
+        0_u64..10_000,
+        prop::option::of(0_u64..10_000),
+        prop_oneof![
+            Just(RevocationReason::KeyCompromise),
+            Just(RevocationReason::PeerCompromise),
+            Just(RevocationReason::AdministrativeDisable),
+        ],
+        0_u64..10_000,
+    )
+        .prop_map(|(record_id, subject, from, delta, reason, recorded_at)| {
+            let effective_until = delta.map(|d| from.saturating_add(d));
+            RevocationRecord {
+                record_id,
+                subject,
+                effective_from: from,
+                effective_until,
+                reason,
+                recorded_at,
+            }
+        })
 }

@@ -33,6 +33,9 @@ use id_core::admission_gate::{
 use id_core::hash_profile::DEFAULT_MAX_CONTENT_BYTES;
 use id_core::id_shape::HashProfile;
 use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
+use id_core::admission_gate::AdmissionRejection;
+use id_core::admission_gate::MAX_CONTEXT_BYTES;
+
 
 const RAW: HashProfile = HashProfile::RawBlake3_256;
 const TENANT: &str = "tenant-a";
@@ -276,6 +279,131 @@ fn gate_policy_stage5_table() {
                 );
                 assert_eq!(err.class(), "policy", "row {name}: {note}");
             }
+        }
+    }
+}
+
+#[test]
+fn spec_table_admission_context_validation_boundaries() {
+    assert_eq!(MAX_CONTEXT_BYTES, 255);
+    let max_ok = "a".repeat(MAX_CONTEXT_BYTES);
+    let too_long = "a".repeat(MAX_CONTEXT_BYTES + 1);
+
+    // Contract (admission_gate.rs:74-111): 1..=255 visible ASCII (0x21..=0x7e).
+    let valid_rows: [(&str, &str, &str, &str); 4] = [
+        ("single_char_fields", "a", "b", "c"),
+        ("exact_max_255_bytes", max_ok.as_str(), "tenant-a", "admission:write"),
+        ("all_visible_ascii_punctuation", "!~#$%", "tenant_1-2.3", "scope:read+write"),
+        ("boundary_ascii_0x21_and_0x7e", "!", "~", "!~"),
+    ];
+    for (row_id, p, t, a) in valid_rows {
+        let c = AdmissionContext::new(p, t, a).expect(row_id);
+        assert_eq!(c.principal(), p);
+        assert_eq!(c.tenant_scope(), t);
+        assert_eq!(c.authorization_scope(), a);
+    }
+
+    let invalid_rows: [(&str, &str, &str, &str, &str); 9] = [
+        ("empty_principal", "", "tenant-a", "admission:write", "principal"),
+        ("empty_tenant_scope", "alice", "", "admission:write", "tenant_scope"),
+        ("empty_auth_scope", "alice", "tenant-a", "", "authorization_scope"),
+        ("over_255_principal", too_long.as_str(), "tenant-a", "admission:write", "principal"),
+        ("space_0x20_in_principal", "alice bob", "tenant-a", "admission:write", "principal"),
+        ("tab_in_tenant", "alice", "tenant\ta", "admission:write", "tenant_scope"),
+        ("newline_in_auth_scope", "alice", "tenant-a", "write\n", "authorization_scope"),
+        ("del_0x7f_in_principal", "alice\x7f", "tenant-a", "admission:write", "principal"),
+        ("non_ascii_utf8_in_tenant", "alice", "tenánt", "admission:write", "tenant_scope"),
+    ];
+    for (row_id, p, t, a, expected_field) in invalid_rows {
+        let err = AdmissionContext::new(p, t, a).expect_err(row_id);
+        assert_eq!(err.class(), "malformed", "{row_id} (admission_gate.rs:311)");
+        assert!(
+            matches!(err, AdmissionRejection::InvalidContext { field, .. } if field == expected_field),
+            "{row_id} expected InvalidContext {{ field: {expected_field} }}, got {err:?}"
+        );
+    }
+}
+
+#[test]
+fn spec_table_gate_policy_empty_and_allowlist_domain_matching() {
+    // Contract (admission_gate.rs:144-178): empty admitted_domains admits EVERY domain;
+    // non-empty set admits exact string matches only.
+    let default_policy = GatePolicy::default();
+    assert_eq!(default_policy.max_payload_bytes(), DEFAULT_MAX_CONTENT_BYTES);
+
+    let empty_admitting = GatePolicy::admitting(Vec::<String>::new());
+    let single = GatePolicy::admitting(["id/atlas".to_string()]);
+    let multi = GatePolicy::admitting(["id/atlas".to_string(), "id/events".to_string()]);
+
+    let rows: [(&str, &GatePolicy, &str, bool, &str); 13] = [
+        ("default_admits_atlas", &default_policy, "id/atlas", true, "admission_gate.rs:145, 177"),
+        ("default_admits_arbitrary", &default_policy, "custom/domain", true, "admission_gate.rs:145, 177"),
+        ("default_admits_empty_str", &default_policy, "", true, "admission_gate.rs:177"),
+        ("empty_set_admits_any", &empty_admitting, "id/other", true, "admission_gate.rs:156-157, 177"),
+        ("single_exact_match", &single, "id/atlas", true, "admission_gate.rs:177"),
+        ("single_rejects_uppercase", &single, "ID/ATLAS", false, "admission_gate.rs:177"),
+        ("single_rejects_subpath", &single, "id/atlas/sub", false, "admission_gate.rs:177"),
+        ("single_rejects_prefix", &single, "id/atla", false, "admission_gate.rs:177"),
+        ("single_rejects_leading_space", &single, " id/atlas", false, "admission_gate.rs:177"),
+        ("single_rejects_trailing_space", &single, "id/atlas ", false, "admission_gate.rs:177"),
+        ("multi_admits_first", &multi, "id/atlas", true, "admission_gate.rs:177"),
+        ("multi_admits_second", &multi, "id/events", true, "admission_gate.rs:177"),
+        ("multi_rejects_unlisted", &multi, "id/sync", false, "admission_gate.rs:177"),
+    ];
+
+    for (row_id, policy, domain, expected, contract_ref) in rows {
+        assert_eq!(
+            policy.admits_domain(domain),
+            expected,
+            "{row_id} ({contract_ref})"
+        );
+    }
+}
+
+#[test]
+fn spec_table_gate_policy_payload_budget_exact_boundaries() {
+    let alice = SigningKey::from_bytes(&[111; 32]);
+    let ctx = AdmissionContext::new("alice", "tenant-a", "admission:write").unwrap();
+
+    // Table: (row_id, max_payload_bytes, actual_payload_len, should_admit)
+    let rows: [(&str, u64, usize, bool); 6] = [
+        ("zero_budget_empty_payload_admits", 0, 0, true),
+        ("zero_budget_one_byte_refuses", 0, 1, false),
+        ("exact_budget_16_admits", 16, 16, true),
+        ("one_over_budget_17_refuses", 16, 17, false),
+        ("one_under_budget_15_admits", 16, 15, true),
+        ("large_over_budget_refuses", 8, 64, false),
+    ];
+
+    for (row_id, budget, payload_len, should_admit) in rows {
+        let mut dir = StaticSignerDirectory::new();
+        dir.register("alice", alice.verifying_key().to_bytes());
+        let gate = AdmissionGate::new(
+            GatePolicy::admitting(["id/atlas".to_string()]).with_max_payload_bytes(budget),
+            dir,
+            ScopeBindingAuthorizer,
+        );
+        let payload = vec![0x5a; payload_len];
+        let body = Body {
+            domain: "id/atlas".to_string(),
+            context: "tenant-a".to_string(),
+            subject: None,
+            graph: None,
+            predecessor: None,
+            signer_id: "alice".to_string(),
+            key: alice.verifying_key().to_bytes(),
+            suite: SUITE_ED25519.to_string(),
+            payload_id: PayloadId::of(RAW, &payload).unwrap(),
+            payload_length: payload.len() as u64,
+        };
+        let env = Envelope::sign(body, payload, &alice).unwrap();
+        let res = gate.admit(&env, &ctx);
+        if should_admit {
+            assert!(res.is_ok(), "{row_id} (admission_gate.rs:586-594) expected Ok, got {res:?}");
+        } else {
+            let err = res.expect_err(row_id);
+            assert_eq!(err.class(), "policy", "{row_id} (admission_gate.rs:586-594)");
+            assert!(matches!(err, AdmissionRejection::Policy { .. }), "{row_id}");
         }
     }
 }
