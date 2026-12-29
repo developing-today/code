@@ -116,7 +116,7 @@ test("sender rejects an uncertain acknowledgment and never forwards message data
       calls++;
       assert.equal(name, "catalog");
       assert.equal(request.url, internal);
-      assert.equal(request.redirect, "error");
+      assert.equal(request.redirect, "manual");
       assert.deepEqual(await request.json(), receipt);
       if (!response) throw Error("Untrusted transport detail");
       return response;

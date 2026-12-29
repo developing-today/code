@@ -60,7 +60,7 @@ export async function deliverReceipt(env, receipt) {
       const catalog = env.CATALOG.get(env.CATALOG.idFromName("catalog"));
       const { ref, kind, at, classification, source } = receipt;
       const reply = await catalog.fetch(new Request(address, {
-        method: "POST", redirect: "error",
+        method: "POST", redirect: "manual",
         headers: { "content-type": "application/json", [credential]: env.MAIL_RECEIPT_TOKEN },
         body: JSON.stringify({ ref, kind, at, classification, source }),
       }));
