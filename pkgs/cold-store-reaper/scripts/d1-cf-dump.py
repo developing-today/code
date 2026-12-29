@@ -211,9 +211,7 @@ def read_schema(client):
         "SELECT type, name, tbl_name, sql FROM sqlite_master "
         "WHERE sql IS NOT NULL ORDER BY rowid"
     )
-    schema = [
-        (row["type"], row["name"], row["tbl_name"], row["sql"]) for row in rows
-    ]
+    schema = [(row["type"], row["name"], row["tbl_name"], row["sql"]) for row in rows]
     for kind, name, _tbl, sql in schema:
         text = (sql or "").lstrip().upper()
         if kind == "table" and text.startswith("CREATE VIRTUAL TABLE"):
@@ -239,9 +237,7 @@ def table_rows(client, name, page_rows):
     """Yield each row of `name` as a tuple of quote() literals."""
     table = quote_ident(name)
     cols = client.columns(name)
-    quoted = ", ".join(
-        f"quote({quote_ident(c)}) AS {quote_ident(c)}" for c in cols
-    )
+    quoted = ", ".join(f"quote({quote_ident(c)}) AS {quote_ident(c)}" for c in cols)
 
     def fetch_page(build_sql):
         """Run one page query, halving this table's page size on an

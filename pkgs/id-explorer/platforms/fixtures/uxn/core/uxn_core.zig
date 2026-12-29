@@ -117,6 +117,21 @@ var audio_count: u32 = 0;
 var denials_total: u32 = 0;
 var last_error: u32 = ERR_NONE;
 
+const MAX_TELEMETRY_EVENTS: u32 = 64;
+const TelemetryEvent = extern struct {
+    frame_count: u32,
+    kind: u8,
+    flags: u8,
+    board_id: u16,
+    value_lo: u32,
+    value_hi: i32,
+    aux1: i32,
+    aux2: i32,
+};
+var telemetry_enabled: bool = false;
+var telemetry_ring: [MAX_TELEMETRY_EVENTS]TelemetryEvent = undefined;
+var telemetry_count: u32 = 0;
+
 inline fn devPeek16(addr: u8) u16 {
     const hi: u16 = dev[addr];
     const lo: u16 = dev[addr +% 1];
@@ -165,7 +180,7 @@ inline fn deniedSlot(port: u8) ?usize {
         0xc0 => 5, // datetime
         0xd0 => 6, // reserved-0xd0
         0xe0 => 7, // reserved-0xe0
-        0xf0 => 8, // reserved-0xf0
+        0xf0 => if (telemetry_enabled) null else 8, // reserved-0xf0 (default-denied unless opted in)
         else => null,
     };
 }
@@ -374,6 +389,29 @@ fn handleDeo(port: u8, val: u8) void {
         } else {
             audio_ring[audio_count] = ev;
             audio_count += 1;
+        }
+    } else if (telemetry_enabled and port == 0xff and val != 0) {
+        const raw_lo: u32 = (@as(u32, dev[0xf4]) << 24) |
+            (@as(u32, dev[0xf5]) << 16) |
+            (@as(u32, dev[0xf6]) << 8) |
+            @as(u32, dev[0xf7]);
+        const raw_hi: u32 = (@as(u32, dev[0xf8]) << 24) |
+            (@as(u32, dev[0xf9]) << 16) |
+            (@as(u32, dev[0xfa]) << 8) |
+            @as(u32, dev[0xfb]);
+        const ev = TelemetryEvent{
+            .frame_count = frame_count,
+            .kind = dev[0xf0],
+            .flags = dev[0xf1],
+            .board_id = devPeek16(0xf2),
+            .value_lo = raw_lo,
+            .value_hi = @bitCast(raw_hi),
+            .aux1 = @as(i16, @bitCast(devPeek16(0xfc))),
+            .aux2 = @as(i8, @bitCast(dev[0xfe])),
+        };
+        if (telemetry_count < MAX_TELEMETRY_EVENTS) {
+            telemetry_ring[telemetry_count] = ev;
+            telemetry_count += 1;
         }
     }
 }
@@ -840,6 +878,7 @@ export fn uxn_reset() callconv(.c) void {
     pending_mouse_vector = false;
     audio_count = 0;
     denials_total = 0;
+    telemetry_count = 0;
     last_error = ERR_NONE;
 }
 
@@ -1088,7 +1127,7 @@ export fn uxn_load_state(len: u32) callconv(.c) i32 {
     halted = (flags & 8) != 0;
     pending_ctrl_vector = (flags & 16) != 0;
     pending_mouse_vector = (flags & 32) != 0;
-    frame_dirty = true;
+    frame_dirty = (flags & 64) != 0;
     fb_stale = true;
     vector_kind = @truncate(next_vkind);
     exit_code = @truncate(next_exit_code);
@@ -1236,3 +1275,14 @@ export fn uxn_read_byte(addr: u32) callconv(.c) u32 {
     if (addr >= RAM_LEN) return 0;
     return ram[addr];
 }
+export fn uxn_set_telemetry_enabled(enabled: u32) callconv(.c) void {
+    telemetry_enabled = enabled != 0;
+    telemetry_count = 0;
+}
+export fn uxn_get_telemetry_ptr() callconv(.c) u32 {
+    return @intFromPtr(&telemetry_ring);
+}
+export fn uxn_get_telemetry_count() callconv(.c) u32 {
+    return telemetry_count;
+}
+

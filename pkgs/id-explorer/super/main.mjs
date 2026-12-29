@@ -1772,9 +1772,9 @@ if (HAS_DOM) {
       boards(api)
       const activeId=api.currentGame?.id
       if(!api.boardSource&&!isPoolGame(activeId)){
-        const validScope=typeof activeId==='string'&&/^[a-z0-9][a-z0-9_-]{0,79}$/.test(activeId)
+        const validScope=typeof activeId==='string'&&!activeId.includes('..')&&/^[a-z0-9][a-z0-9_/-]{0,79}$/.test(activeId)
         const note=add($('content'),'p','Official signed standings are unavailable for this session. ')
-        const a=link(note,'Launchpad league feed (unsigned JSON) ↗',validScope?'/try/league/api?scope='+encodeURIComponent(activeId)+'&trust=all':'/try/league/api?scope=all')
+        const a=link(note,'Launchpad league feed (unsigned JSON) ↗',validScope?'/try/league/api?scope='+encodeURIComponent(activeId)+'&trust=verified_tier':'/try/league/api?scope=all&trust=verified_tier')
         a.rel='noopener noreferrer'
       }
     }))

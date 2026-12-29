@@ -35,7 +35,10 @@ export const V32_ROM_BASE_ADDR = 0x2000_0000;
 export const V32_DEFAULT_FUEL_PER_FRAME = 200_000;
 export const V32_CORE_MAX_MEMORY_BYTES = 16 * 1024 * 1024; // 16 MiB (256 WASM pages)
 export const V32_MAX_CORE_WASM_BYTES = 4 * 1024 * 1024;
-export const V32_CORE_WASM_URL = new URL("../fixtures/vircon32/core/vircon32_core.wasm", import.meta.url);
+export const V32_CORE_WASM_URL =
+  typeof import.meta.url === "string"
+    ? new URL("../fixtures/vircon32/core/vircon32_core.wasm", import.meta.url)
+    : null;
 
 const WASM_PAGE_BYTES = 65536;
 const AUDIO_EVENT_BYTES = 16;
@@ -701,13 +704,18 @@ function sliceWasmBytes(core, ptr, len) {
   return new NativeUint8Array(buf, ptr, len);
 }
 
-function instantiateVircon32Core(coreBytes, maxMemoryBytes) {
-  const check = validateVircon32CoreWasm(coreBytes, { maxMemoryBytes });
-  if (!check.ok) return check;
+function instantiateVircon32Core(coreSource, maxMemoryBytes) {
+  const isPrecomp = coreSource instanceof WebAssembly.Module;
+  let coreDigest = null;
+  if (!isPrecomp) {
+    const check = validateVircon32CoreWasm(coreSource, { maxMemoryBytes });
+    if (!check.ok) return check;
+    coreDigest = check.digest;
+  }
 
   let mod;
   try {
-    mod = new WebAssembly.Module(coreBytes);
+    mod = isPrecomp ? coreSource : new WebAssembly.Module(coreSource);
   } catch (err) {
     return {
       ok: false,
@@ -855,15 +863,15 @@ function instantiateVircon32Core(coreBytes, maxMemoryBytes) {
     return { ok: false, code: "abi_bounds_error", reason: "invalid state buffer bounds" };
   }
 
-  return { ok: true, instance, exports: ex, memory: ex.memory, coreDigest: check.digest };
+  return { ok: true, instance, exports: ex, memory: ex.memory, coreDigest };
 }
 
-const ALLOWED_ADAPTER_OPTION_KEYS = new Set(["systemDescriptor", "coreWasmBytes"]);
+const ALLOWED_ADAPTER_OPTION_KEYS = new Set(["systemDescriptor", "coreWasmBytes", "coreWasmModule"]);
 
 export function createVircon32Adapter(arg = VIRCON32_SYSTEM_DESCRIPTOR) {
   if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
     throw new Error(
-      "Invalid createVircon32Adapter argument: expected descriptor object or { systemDescriptor, coreWasmBytes }"
+      "Invalid createVircon32Adapter argument: expected descriptor object or { systemDescriptor, coreWasmBytes, coreWasmModule }"
     );
   }
   let rawDescriptor = VIRCON32_SYSTEM_DESCRIPTOR;
@@ -879,9 +887,10 @@ export function createVircon32Adapter(arg = VIRCON32_SYSTEM_DESCRIPTOR) {
       }
     }
     if (arg.systemDescriptor !== undefined) rawDescriptor = arg.systemDescriptor;
-    if (arg.coreWasmBytes !== undefined) {
+    const rawCore = arg.coreWasmModule !== undefined ? arg.coreWasmModule : arg.coreWasmBytes;
+    if (rawCore !== undefined) {
       hasProvidedCoreBytes = true;
-      defaultCoreWasmBytes = arg.coreWasmBytes;
+      defaultCoreWasmBytes = rawCore;
     }
   }
 
@@ -900,11 +909,18 @@ export function createVircon32Adapter(arg = VIRCON32_SYSTEM_DESCRIPTOR) {
   let lastErrorCode = null;
 
   if (hasProvidedCoreBytes && defaultCoreWasmBytes !== null) {
-    const b = toBytes(defaultCoreWasmBytes);
-    if (!b) throw new Error("coreWasmBytes must be a Uint8Array or ArrayBuffer");
-    const check = validateVircon32CoreWasm(b, { maxMemoryBytes: V32_CORE_MAX_MEMORY_BYTES });
-    if (!check.ok) throw new Error(`Invalid Vircon32 coreWasmBytes: ${check.reason}`);
-    pinnedCoreBytes = new NativeUint8Array(b);
+    if (defaultCoreWasmBytes instanceof WebAssembly.Module) {
+      if (WebAssembly.Module.imports(defaultCoreWasmBytes).length !== 0) {
+        throw new Error("Invalid Vircon32 coreWasmModule: module must have 0 imports");
+      }
+      pinnedCoreBytes = defaultCoreWasmBytes;
+    } else {
+      const b = toBytes(defaultCoreWasmBytes);
+      if (!b) throw new Error("coreWasmBytes must be a Uint8Array, ArrayBuffer, or WebAssembly.Module");
+      const check = validateVircon32CoreWasm(b, { maxMemoryBytes: V32_CORE_MAX_MEMORY_BYTES });
+      if (!check.ok) throw new Error(`Invalid Vircon32 coreWasmBytes: ${check.reason}`);
+      pinnedCoreBytes = new NativeUint8Array(b);
+    }
   }
 
   function getCycles64() {
@@ -925,14 +941,15 @@ export function createVircon32Adapter(arg = VIRCON32_SYSTEM_DESCRIPTOR) {
       return {
         ok: false,
         code: "missing_core_wasm",
-        reason: "Vircon32 WASM core bytes (coreWasmBytes) must be supplied to createVircon32Adapter or load()",
+        reason: "Vircon32 WASM core bytes (coreWasmBytes or coreWasmModule) must be supplied to createVircon32Adapter or load()",
       };
     }
-    const coreBytes = toBytes(coreSource);
-    if (!coreBytes) {
-      return { ok: false, code: "invalid_input", reason: "coreWasmBytes must be Uint8Array or ArrayBuffer" };
+    const isPrecomp = coreSource instanceof WebAssembly.Module;
+    const coreInput = isPrecomp ? coreSource : toBytes(coreSource);
+    if (!coreInput) {
+      return { ok: false, code: "invalid_input", reason: "coreWasmBytes must be Uint8Array, ArrayBuffer, or WebAssembly.Module" };
     }
-    const nextCore = instantiateVircon32Core(coreBytes, V32_CORE_MAX_MEMORY_BYTES);
+    const nextCore = instantiateVircon32Core(coreInput, V32_CORE_MAX_MEMORY_BYTES);
     if (!nextCore.ok) {
       return nextCore;
     }
@@ -981,7 +998,7 @@ export function createVircon32Adapter(arg = VIRCON32_SYSTEM_DESCRIPTOR) {
     }
 
     core = nextCore;
-    pinnedCoreBytes = new NativeUint8Array(coreBytes);
+    pinnedCoreBytes = isPrecomp ? coreInput : new NativeUint8Array(coreInput);
     pinnedRomBytes = clonedBytes;
     loadedRomBytes = parsed.programWords.byteLength;
     loadedSha256 = parsed.digest;
@@ -1012,7 +1029,9 @@ export function createVircon32Adapter(arg = VIRCON32_SYSTEM_DESCRIPTOR) {
         return { ok: false, code: "invalid_input", reason: "ROM must be Uint8Array or ArrayBuffer" };
       }
       const cloned = new NativeUint8Array(bytes);
-      const res = initFromBytes(cloned, meta.coreWasmBytes);
+      const coreOverride =
+        meta.coreWasmModule !== undefined ? meta.coreWasmModule : meta.coreWasmBytes;
+      const res = initFromBytes(cloned, coreOverride);
       if (!res.ok) {
         // Atomic: do not corrupt prior loaded cart state on failure.
         return res;
@@ -1491,12 +1510,21 @@ export function createAdapter(options, extraOpts) {
     "Vircon32",
     VIRCON32_SYSTEM_DESCRIPTOR
   );
+  const coreWasmModule =
+    extraOpts && typeof extraOpts === "object" && extraOpts.coreWasmModule !== undefined
+      ? extraOpts.coreWasmModule
+      : options && typeof options === "object" && options.coreWasmModule !== undefined
+        ? options.coreWasmModule
+        : undefined;
   const coreWasmBytes =
     extraOpts && typeof extraOpts === "object" && extraOpts.coreWasmBytes !== undefined
       ? extraOpts.coreWasmBytes
       : options && typeof options === "object" && options.coreWasmBytes !== undefined
         ? options.coreWasmBytes
         : undefined;
+  if (coreWasmModule !== undefined) {
+    return createVircon32Adapter({ systemDescriptor: descriptor, coreWasmModule });
+  }
   if (coreWasmBytes !== undefined) {
     return createVircon32Adapter({ systemDescriptor: descriptor, coreWasmBytes });
   }

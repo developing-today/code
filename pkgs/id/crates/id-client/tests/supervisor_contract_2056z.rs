@@ -1,5 +1,13 @@
 //! Contract tests for `id-client` foreground journal supervisor modes,
 //! update predicates, and routed sync report accounting (Refs #13403).
+//!
+//! # ABI Boundary Note
+//!
+//! Host-side Rust contract tests exercising `JournalMode`, `JournalUpdate`,
+//! `RoutedSyncReport`, and `SyncReport` strictly above the Roc host ABI
+//! defined in `pkgs/id/examples/roc-world/ABI.md` and
+//! `pkgs/id/examples/roc-world/platform.roc`. No C/Wasm FFI symbols or Roc
+//! platform bindings are declared or crossed here.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 

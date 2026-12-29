@@ -111,3 +111,15 @@ proptest! {
         }
     }
 }
+
+fn candidate_name_strategy() -> impl Strategy<Value = String> {
+    prop_oneof![
+        Just(String::from("alpha")),
+        Just(String::from("ALPHA")),
+        Just(String::from("alpha-1")),
+        Just(String::from("beta-alpha")),
+        Just(String::from("gamma")),
+        Just(String::from("skip-alpha")),
+        "[a-z0-9\\-]{1,12}".prop_map(String::from),
+    ]
+}

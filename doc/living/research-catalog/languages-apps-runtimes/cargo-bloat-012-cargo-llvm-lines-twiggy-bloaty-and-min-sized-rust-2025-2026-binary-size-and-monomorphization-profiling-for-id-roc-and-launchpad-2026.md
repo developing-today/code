@@ -17,13 +17,13 @@ Binary-size regressions in Rust, Wasm, and polyglot native workspaces rarely com
 
 ## 2. Tool Comparison Matrix
 
-| Tool | Supported Formats | Primary Signal | Multi-Language / Mixed ABI | Key Blind Spot | Best Fit in `developing-today/code` |
-| --- | --- | --- | --- | --- | --- |
-| `cargo-bloat` (`0.12.1`) | ELF, Mach-O, PE | `.text` bytes per symbol & crate | Rust-focused | No `.wasm`, no `.rodata`/data sections; crate attribution is heuristic | Fast per-PR `.text` budgets on `id` native CLIs and Linux/macOS services |
-| `cargo-llvm-lines` (`0.4.48`) | LLVM IR (`.ll`) | Pre-opt IR lines & generic copies | Rust (`rustc` IR) | Root crate only by default unless `-p` or `LTO=fat` is used | Diagnosing slow compile times + monomorphization in `id` crates |
-| `twiggy` | WebAssembly (`.wasm`) | Call-graph shallow & retained size | Rust/C/Zig/Roc `.wasm` | `.wasm` only; requires `debug = true` or name section for best symbols | Browser & Cloudflare Workers `.wasm` modules before `wasm-opt` |
-| `bloaty` | ELF, Mach-O, PE/COFF, Wasm | File size & VM size across all sections | Full (Rust, C, C++, Zig, Roc) | Heavier C++ build/install; needs unstripped debug info for CU/inlines | Android `.so` (`arm64-v8a`), `.rodata` audits, Roc+Rust+Zig linked hosts |
-| `min-sized-rust` | Cargo / `rustc` config | Link-time, codegen, and `std` reduction | Rust targets | Size-first flags can hurt hot-loop throughput vs. `opt-level = 3` + PGO | Release profile templates for `id` mobile, Wasm, and edge binaries |
+| Tool                          | Supported Formats          | Primary Signal                          | Multi-Language / Mixed ABI    | Key Blind Spot                                                          | Best Fit in `developing-today/code`                                      |
+| ----------------------------- | -------------------------- | --------------------------------------- | ----------------------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| `cargo-bloat` (`0.12.1`)      | ELF, Mach-O, PE            | `.text` bytes per symbol & crate        | Rust-focused                  | No `.wasm`, no `.rodata`/data sections; crate attribution is heuristic  | Fast per-PR `.text` budgets on `id` native CLIs and Linux/macOS services |
+| `cargo-llvm-lines` (`0.4.48`) | LLVM IR (`.ll`)            | Pre-opt IR lines & generic copies       | Rust (`rustc` IR)             | Root crate only by default unless `-p` or `LTO=fat` is used             | Diagnosing slow compile times + monomorphization in `id` crates          |
+| `twiggy`                      | WebAssembly (`.wasm`)      | Call-graph shallow & retained size      | Rust/C/Zig/Roc `.wasm`        | `.wasm` only; requires `debug = true` or name section for best symbols  | Browser & Cloudflare Workers `.wasm` modules before `wasm-opt`           |
+| `bloaty`                      | ELF, Mach-O, PE/COFF, Wasm | File size & VM size across all sections | Full (Rust, C, C++, Zig, Roc) | Heavier C++ build/install; needs unstripped debug info for CU/inlines   | Android `.so` (`arm64-v8a`), `.rodata` audits, Roc+Rust+Zig linked hosts |
+| `min-sized-rust`              | Cargo / `rustc` config     | Link-time, codegen, and `std` reduction | Rust targets                  | Size-first flags can hurt hot-loop throughput vs. `opt-level = 3` + PGO | Release profile templates for `id` mobile, Wasm, and edge binaries       |
 
 ## 3. Deep Dive: Each Tool and Its 2025–2026 Operational Nuances
 
@@ -59,7 +59,7 @@ For `.wasm` artifacts targeting browsers, Cloudflare Workers, or embedded Wasm r
 - **High-signal subcommands**:
   - `twiggy top -n 20 app.wasm`: shallow byte size of the largest items (functions, data segments, custom sections).
   - `twiggy dominators app.wasm`: **retained size**—how many bytes disappear if a single root function or dependency is removed. This is the single most actionable view when deciding whether a crate (e.g., `chrono` vs. `jiff`, or `serde_json` vs. a custom parser) is worth its Wasm weight.
-  - `twiggy paths app.wasm <item>`: explains *why* an unexpected symbol (such as `core::fmt::float` or `regex`) survived dead-code elimination.
+  - `twiggy paths app.wasm <item>`: explains _why_ an unexpected symbol (such as `core::fmt::float` or `regex`) survived dead-code elimination.
   - `twiggy monos app.wasm`: lists generic function instantiations in `.wasm`, mirroring `cargo-llvm-lines` at the Wasm bytecode level.
   - `twiggy garbage app.wasm`: identifies unreferenced bytes before running `wasm-opt`.
 - **Pipeline order**: Run `twiggy` on the **unstripped, pre-`wasm-opt`** `.wasm` (with `debug = true` in a profiling profile so DWARF/name sections are intact), fix the root cause in Rust/Roc, and only then run Binaryen `wasm-opt -Oz` and `wasm-split` as detailed in [Binaryen `wasm-opt` (125–134a) and `wasm-split`](./binaryen-wasm-opt-version-125-to-134a-wasm-30-stack-switching-wide-arithmetic-fp16-simd-and-wasm-split-2026.md).

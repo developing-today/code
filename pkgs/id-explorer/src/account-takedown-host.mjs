@@ -4,6 +4,8 @@ import { AccountAdministration } from "./account-administration.mjs";
 import { BoundedBodyError, readBoundedJson } from "./bounded-body.mjs";
 import { CircleActivity } from "./circle-activity.mjs";
 import { PublisherAccounts } from "./identity.mjs";
+import { mailSource } from "./mail/account.mjs";
+import { readMail } from "./mail/review.mjs";
 import { formPaths, submitTakedownForm } from "./takedown-form.mjs";
 import { TakedownIntake } from "./takedown-intake.mjs";
 import { TakedownPolicy } from "./takedown-policy.mjs";
@@ -50,7 +52,7 @@ function dispatch(intake, circles, administration, request, { actor, op, value }
 }
 
 export function createTakedownHost(accounts, { origin, trust, admit, admitPublicLog = null,
-  circleFollows = false, bindAdministration = null }) {
+  circleFollows = false, bindAdministration = null, mailboxes = null }) {
   if (!(accounts instanceof PublisherAccounts) || typeof admit !== "function" ||
     (bindAdministration !== null && typeof bindAdministration !== "function") ||
     typeof circleFollows !== "boolean" || (circleFollows &&
@@ -77,6 +79,7 @@ export function createTakedownHost(accounts, { origin, trust, admit, admitPublic
   }) : null;
   const intake = new TakedownIntake(bound, trust, circles?.bindings());
   const policy = new TakedownPolicy(accounts.namespaces);
+  const source = mailboxes ? mailSource(accounts) : null;
   // One long-lived writer for both private surfaces and connected leases.
   // The optional server binding never comes from a request or a UI flag.
   const cases = Object.freeze({ prepareAccountDisposition: intake.prepareAccountDisposition.bind(intake) });
@@ -115,6 +118,21 @@ export function createTakedownHost(accounts, { origin, trust, admit, admitPublic
           active?.id === session.id && active.root === session.root;
       };
       if (!current()) return refuse(403);
+      if (!form && (packet.op === "mail-summary" || packet.op === "mail-file")) {
+        // Streaming can outlive handle(). Bind only the original direct
+        // session for each resolve and release it before awaiting mailbox I/O.
+        const resolve = async id => {
+          if (!current()) throw Error("Account changed");
+          sessions.set(request, session);
+          try {
+            return await intake.notifications.handle(request, { op: "resolve", owner: session.id, id });
+          } finally {
+            sessions.delete(request);
+          }
+        };
+        return await readMail({ mailboxes, source, trust, actor: session.id, resolve, current,
+          op: packet.op, value: packet.value, headers });
+      }
       sessions.set(request, session);
       const result = await (form ? submitTakedownForm(intake, request, packet) :
         dispatch(intake, circles, administration, request, packet));

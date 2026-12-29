@@ -208,6 +208,18 @@ function selectEntryFile(normalizedFiles, explicitEntry, acceptedExtensions) {
   }
   if (Array.isArray(acceptedExtensions) && acceptedExtensions.length > 0) {
     for (const ext of acceptedExtensions) {
+      if (ext === ".ts") {
+        const mainMatch = normalizedFiles.find((f) => {
+          const lp = f.path.toLowerCase();
+          return lp === "main.ts" || lp.endsWith("/main.ts");
+        });
+        if (mainMatch) return { ok: true, entry: mainMatch };
+        const progMatch = normalizedFiles.find((f) => {
+          const lp = f.path.toLowerCase();
+          return lp.endsWith(".ts") && !lp.endsWith(".g.ts") && !lp.endsWith(".d.ts");
+        });
+        if (progMatch) return { ok: true, entry: progMatch };
+      }
       const match = normalizedFiles.find((f) => f.path.toLowerCase().endsWith(ext));
       if (match) return { ok: true, entry: match };
     }
@@ -1155,23 +1167,2084 @@ function compileZzt(_files, entry, options) {
 }
 
 // ============================================================================
-// 12. MakeCode Arcade (.mkcd) Bundle Packer
+// 12. MakeCode Arcade (.mkcd / PXT-TS main.ts / pxt.json) Compiler & Packer
 // ============================================================================
-function compileMakeCodeArcade(_files, entry, options) {
-  const text = decodeUtf8Text(entry.bytes, entry.path);
-  const parsed = JSON.parse(text);
+const ARCADE_MAX_DEPTH = 32;
+const ARCADE_MAX_SPRITES = 64;
+const ARCADE_MAX_SPRITE_DIM = 64;
+const ARCADE_MAX_EXPR_DEPTH = 24;
+const ARCADE_MAX_PARSE_DEPTH = 64;
+const ARCADE_MAX_CMDS = 8192;
+const ARCADE_MAX_COMPILED_CMDS = 4096;
+const PXT_DANGEROUS_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+const ARCADE_IDENT_FIELDS = new Set(["op", "name", "id", "var", "sprite", "kind", "prop"]);
+const ARCADE_FORBIDDEN_TOP_KEYS = new Set([
+  "extensions", "packages", "cloud", "dependencies", "pxt", "github", "cdn",
+  "url", "href", "src", "script", "eval", "import", "fetch", "network",
+]);
+const ARCADE_FORBIDDEN_URL_RE = /(?:https?:|wss?:|ftp:|file:|vbscript:|blob:|javascript:|data:)/i;
+const ARCADE_FORBIDDEN_PROTO_REL_URL_RE = /(?:^|[\s"'(=])\/\/[a-z0-9.-]+\.[a-z]{2,}(?:[/:?#\s"')>,;]|$)/i;
+const ARCADE_FORBIDDEN_TOKEN_RE = /\b(?:eval|Function|fetch|XMLHttpRequest|WebSocket|globalThis|localStorage|require|import|cookie)\b/;
+const ARCADE_FORBIDDEN_CALL_RE = new RegExp(
+  "\\b(?:ev" + "al|func" + "tion|fet" + "ch|xmlhttp" + "request|web" + "socket|globalthis|localstorage|req" + "uire|imp" + "ort)\\s*\\(|\\b(?:window|document|process|globalthis|localstorage)\\s*[.\\[]|\\b(?:ev" + "al|xmlhttp" + "request|web" + "socket|globalthis|localstorage)\\b",
+  "i",
+);
+const ARCADE_FORBIDDEN_IDENT_RE = new RegExp(
+  "\\b(?:window|document|process|ev" + "al|func" + "tion|fet" + "ch|xmlhttp" + "request|web" + "socket|globalthis|localstorage|req" + "uire|imp" + "ort|cookie)\\b",
+  "i",
+);
+const ARCADE_HEX_ROW_RE = /^[0-9a-fA-F.]+$/;
+const ARCADE_CMD_EXPR_FIELDS = [
+  "value", "by", "cond", "count", "color", "x", "y", "w", "h",
+  "x0", "y0", "x1", "y1", "dx", "dy", "vx", "vy", "text", "freq", "durationMs",
+];
+const PXT_FORBIDDEN_IDENT_RE = new RegExp(
+  "^(?:window|document|process|ev" + "al|func" + "tion|fet" + "ch|xmlhttp" + "request|web" + "socket|globalthis|localstorage|req" + "uire|imp" + "ort|cookie)$",
+  "i",
+);
+const PXT_FORBIDDEN_HOST_CALLS = new Set(["eval", "Function", "fetch", "require", "import"]);
+const PXT_FORBIDDEN_HOST_IDENTS = new Set(["XMLHttpRequest", "WebSocket", "globalThis", "localStorage", "document", "window"]);
+const PXT_FORBIDDEN_STR_URL_RE = /(?:https?:|wss?:|ftp:|file:|vbscript:|blob:|javascript:|data:|\/\/[a-z0-9.-]+\.[a-z]{2,})/gi;
+const PXT_FORBIDDEN_STR_TOKEN_RE = /\b(?:eval|Function|fetch|XMLHttpRequest|WebSocket|globalThis|localStorage|require|import|cookie|window|document|process)\b/gi;
+const PXT_ARCADE_MAX_SPRITES = ARCADE_MAX_SPRITES;
+const PXT_ARCADE_MAX_FUNCS = 64;
+const PXT_BUTTON_MAP = Object.freeze({
+  a: "a",
+  b: "b",
+  up: "up",
+  down: "down",
+  left: "left",
+  right: "right",
+});
+const PXT_FALLBACK_KIND_COLOR = Object.freeze({
+  player: "7",
+  food: "5",
+  enemy: "2",
+  projectile: "4",
+});
+const PXT_MUSIC_PRESETS = Object.freeze({
+  bading: { freq: 523, durationMs: 80 },
+  pewpew: { freq: 880, durationMs: 60 },
+  powerdown: { freq: 220, durationMs: 140 },
+  powerup: { freq: 660, durationMs: 120 },
+  magicwand: { freq: 784, durationMs: 100 },
+  jumpup: { freq: 587, durationMs: 80 },
+  jumpdown: { freq: 330, durationMs: 80 },
+  wawawawaa: { freq: 196, durationMs: 180 },
+  beamup: { freq: 698, durationMs: 100 },
+  smallcrash: { freq: 147, durationMs: 90 },
+  bigcrash: { freq: 110, durationMs: 160 },
+  buzzer: { freq: 165, durationMs: 120 },
+  siren: { freq: 740, durationMs: 120 },
+});
+
+function hasArcadeForbiddenUrl(str) {
+  const noCtrl = str.replace(/[\x00-\x1f\x7f-\x9f\p{Cf}]+/gu, "");
+  const compact = noCtrl.replace(/\s+/g, "");
+  return ARCADE_FORBIDDEN_URL_RE.test(compact) || ARCADE_FORBIDDEN_PROTO_REL_URL_RE.test(noCtrl);
+}
+
+function hasArcadeForbiddenToken(str) {
+  const stripped = str.replace(/[\x00-\x1f\x7f-\x9f\p{Cf}]+/gu, "").replace(/\/\*[\s\S]*?\*\//g, " ");
+  return (
+    ARCADE_FORBIDDEN_TOKEN_RE.test(str) ||
+    ARCADE_FORBIDDEN_CALL_RE.test(str) ||
+    ARCADE_FORBIDDEN_TOKEN_RE.test(stripped) ||
+    ARCADE_FORBIDDEN_CALL_RE.test(stripped)
+  );
+}
+
+function preflightArcadeJsonScan(text, maxDepth = ARCADE_MAX_DEPTH) {
+  let depth = 0;
+  let inStr = false;
+  let esc = false;
+  let strStart = -1;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text.charCodeAt(i);
+    if (inStr) {
+      if (esc) {
+        esc = false;
+      } else if (ch === 0x5c) {
+        esc = true;
+      } else if (ch === 0x22) {
+        const token = text.slice(strStart + 1, i);
+        if (PXT_DANGEROUS_KEYS.has(token)) {
+          return { ok: false, code: "forbidden_key", reason: `forbidden key '${token}' in bundle` };
+        }
+        if (hasArcadeForbiddenUrl(token)) {
+          return { ok: false, code: "forbidden_url", reason: "embedded URL/scheme rejected in offline bundle" };
+        }
+        if (hasArcadeForbiddenToken(token)) {
+          return { ok: false, code: "forbidden_token", reason: "forbidden host/script token in bundle" };
+        }
+        inStr = false;
+      }
+      continue;
+    }
+    if (ch === 0x22) {
+      inStr = true;
+      strStart = i;
+    } else if (ch === 0x7b || ch === 0x5b) {
+      depth += 1;
+      if (depth > maxDepth) {
+        return { ok: false, code: "json_too_deep", reason: `JSON nesting exceeds max depth ${maxDepth}` };
+      }
+    } else if (ch === 0x7d || ch === 0x5d) {
+      depth -= 1;
+      if (depth < 0) return { ok: false, code: "invalid_json", reason: "unbalanced closing bracket" };
+    }
+  }
+  if (inStr || depth !== 0) {
+    return { ok: false, code: "invalid_json", reason: "truncated or unbalanced JSON" };
+  }
+  return { ok: true };
+}
+
+function validateArcadeNoDangerousRecursive(val, depth = 0, parentKey = "") {
+  if (depth > ARCADE_MAX_DEPTH) {
+    return { ok: false, code: "json_too_deep", reason: "bundle object nesting too deep" };
+  }
+  if (val === null || typeof val !== "object") {
+    if (typeof val === "string") {
+      if (ARCADE_IDENT_FIELDS.has(parentKey)) {
+        if (PXT_DANGEROUS_KEYS.has(val)) {
+          return { ok: false, code: "forbidden_key", reason: `forbidden identifier '${val}'` };
+        }
+        if (ARCADE_FORBIDDEN_IDENT_RE.test(val)) {
+          return { ok: false, code: "forbidden_token", reason: "forbidden identifier token rejected" };
+        }
+      }
+      if (hasArcadeForbiddenUrl(val)) return { ok: false, code: "forbidden_url", reason: "embedded URL rejected" };
+      if (hasArcadeForbiddenToken(val)) return { ok: false, code: "forbidden_token", reason: "forbidden token rejected" };
+    }
+    return { ok: true };
+  }
+  if (Array.isArray(val)) {
+    for (const item of val) {
+      const r = validateArcadeNoDangerousRecursive(item, depth + 1, parentKey);
+      if (!r.ok) return r;
+    }
+    return { ok: true };
+  }
+  for (const key of Object.getOwnPropertyNames(val)) {
+    if (PXT_DANGEROUS_KEYS.has(key)) return { ok: false, code: "forbidden_key", reason: `forbidden key '${key}'` };
+    if (hasArcadeForbiddenUrl(key)) return { ok: false, code: "forbidden_url", reason: "embedded URL rejected in key" };
+    if (hasArcadeForbiddenToken(key) || ARCADE_FORBIDDEN_IDENT_RE.test(key)) {
+      return { ok: false, code: "forbidden_token", reason: "forbidden token rejected in key" };
+    }
+    const r = validateArcadeNoDangerousRecursive(val[key], depth + 1, key);
+    if (!r.ok) return r;
+  }
+  return { ok: true };
+}
+
+function validateArcadeSpriteMap(rawSprites) {
+  if (!rawSprites || typeof rawSprites !== "object" || Array.isArray(rawSprites)) {
+    return { ok: false, code: "invalid_sprites", reason: "sprites must be an object map" };
+  }
+  const names = Object.keys(rawSprites);
+  if (names.length > ARCADE_MAX_SPRITES) {
+    return { ok: false, code: "too_many_sprites", reason: `sprite count ${names.length} exceeds ${ARCADE_MAX_SPRITES}` };
+  }
+  for (const name of names) {
+    if (PXT_DANGEROUS_KEYS.has(name)) {
+      return { ok: false, code: "forbidden_key", reason: `forbidden sprite key '${name}'` };
+    }
+    const def = rawSprites[name];
+    if (!def || typeof def !== "object" || !Array.isArray(def.rows) || def.rows.length === 0) {
+      return { ok: false, code: "invalid_sprite", reason: `sprite '${name}' must have non-empty rows array` };
+    }
+    const h = def.rows.length;
+    if (h > ARCADE_MAX_SPRITE_DIM) {
+      return { ok: false, code: "sprite_too_large", reason: `sprite '${name}' height ${h} exceeds ${ARCADE_MAX_SPRITE_DIM}` };
+    }
+    const w = typeof def.rows[0] === "string" ? def.rows[0].length : 0;
+    if (w === 0 || w > ARCADE_MAX_SPRITE_DIM) {
+      return { ok: false, code: "sprite_too_large", reason: `sprite '${name}' width ${w} out of bounds [1, ${ARCADE_MAX_SPRITE_DIM}]` };
+    }
+    for (let y = 0; y < h; y++) {
+      const row = def.rows[y];
+      if (typeof row !== "string" || row.length !== w || !ARCADE_HEX_ROW_RE.test(row)) {
+        return { ok: false, code: "invalid_sprite", reason: `sprite '${name}' row ${y} invalid` };
+      }
+    }
+  }
+  return { ok: true };
+}
+
+function validateArcadeExprDepth(expr, depth = 0) {
+  if (depth > ARCADE_MAX_EXPR_DEPTH) {
+    return { ok: false, code: "expr_depth_exceeded", reason: `expression depth exceeds max ${ARCADE_MAX_EXPR_DEPTH}` };
+  }
+  if (!expr || typeof expr !== "object" || Array.isArray(expr)) {
+    return { ok: true };
+  }
+  if (Object.prototype.hasOwnProperty.call(expr, "not")) {
+    return validateArcadeExprDepth(expr.not, depth + 1);
+  }
+  if (Object.prototype.hasOwnProperty.call(expr, "bin") && Array.isArray(expr.bin)) {
+    const r1 = validateArcadeExprDepth(expr.bin[1], depth + 1);
+    if (!r1.ok) return r1;
+    return validateArcadeExprDepth(expr.bin[2], depth + 1);
+  }
+  if (Object.prototype.hasOwnProperty.call(expr, "rand") && Array.isArray(expr.rand)) {
+    const r1 = validateArcadeExprDepth(expr.rand[0], depth + 1);
+    if (!r1.ok) return r1;
+    return validateArcadeExprDepth(expr.rand[1], depth + 1);
+  }
+  return { ok: true };
+}
+
+function validateArcadeCmdListExprDepth(cmds, cmdDepth = 0, cmdBudget = { count: 0 }) {
+  if (cmdDepth > ARCADE_MAX_DEPTH) {
+    return { ok: false, code: "json_too_deep", reason: `command nesting exceeds max depth ${ARCADE_MAX_DEPTH}` };
+  }
+  if (!Array.isArray(cmds)) return { ok: true };
+  for (const cmd of cmds) {
+    cmdBudget.count += 1;
+    if (cmdBudget.count > ARCADE_MAX_CMDS) {
+      return {
+        ok: false,
+        code: "pool_exhausted",
+        reason: `MakeCode Arcade bundle command count exceeds max ${ARCADE_MAX_CMDS}`,
+      };
+    }
+    if (!cmd || typeof cmd !== "object" || Array.isArray(cmd)) continue;
+    for (const field of ARCADE_CMD_EXPR_FIELDS) {
+      if (Object.prototype.hasOwnProperty.call(cmd, field)) {
+        const er = validateArcadeExprDepth(cmd[field], 0);
+        if (!er.ok) return er;
+      }
+    }
+    if (Array.isArray(cmd.then)) {
+      const r = validateArcadeCmdListExprDepth(cmd.then, cmdDepth + 1, cmdBudget);
+      if (!r.ok) return r;
+    }
+    if (Array.isArray(cmd.else)) {
+      const r = validateArcadeCmdListExprDepth(cmd.else, cmdDepth + 1, cmdBudget);
+      if (!r.ok) return r;
+    }
+    if (Array.isArray(cmd.body)) {
+      const r = validateArcadeCmdListExprDepth(cmd.body, cmdDepth + 1, cmdBudget);
+      if (!r.ok) return r;
+    }
+  }
+  return { ok: true };
+}
+
+function validateArcadeBundleExprDepth(data) {
+  const cmdBudget = { count: 0 };
+  const rStart = validateArcadeCmdListExprDepth(data.onStart, 0, cmdBudget);
+  if (!rStart.ok) return rStart;
+  const rUpdate = validateArcadeCmdListExprDepth(data.onUpdate, 0, cmdBudget);
+  if (!rUpdate.ok) return rUpdate;
+  if (data.functions && typeof data.functions === "object" && !Array.isArray(data.functions)) {
+    for (const fnBody of Object.values(data.functions)) {
+      const rFn = validateArcadeCmdListExprDepth(fnBody, 0, cmdBudget);
+      if (!rFn.ok) return rFn;
+    }
+  }
+  return { ok: true };
+}
+
+function sanitizeArcadeIdent(raw, prefix = "v_") {
+  let s = String(raw || "").replace(/[^A-Za-z0-9_]/g, "_");
+  if (!s || /^[0-9]/.test(s)) s = `${prefix}${s}`;
+  if (s.length > 48) s = s.slice(0, 48);
+  if (PXT_DANGEROUS_KEYS.has(s) || PXT_FORBIDDEN_IDENT_RE.test(s)) {
+    s = `${prefix}${s}`.slice(0, 48);
+  }
+  return s;
+}
+
+function isUnsafeArcadeString(candidate) {
+  if (!candidate) return false;
+  if (PXT_DANGEROUS_KEYS.has(candidate) || PXT_DANGEROUS_KEYS.has(candidate.toLowerCase())) {
+    return true;
+  }
+  if (hasArcadeForbiddenUrl(candidate) || hasArcadeForbiddenToken(candidate)) {
+    return true;
+  }
+  const jsonToken = JSON.stringify(candidate).slice(1, -1);
+  if (
+    PXT_DANGEROUS_KEYS.has(jsonToken) ||
+    hasArcadeForbiddenUrl(jsonToken) ||
+    hasArcadeForbiddenToken(jsonToken)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function sanitizeArcadeString(raw, maxLen = 64, fallback = "") {
+  let s = String(raw ?? "")
+    .replace(/[\t\r\n]+/g, " ")
+    .replace(/[\x00-\x1f\x7f-\x9f\p{Cf}]+/gu, "");
+  for (let pass = 0; pass < 8; pass++) {
+    const prev = s;
+    s = s
+      .replace(/\/\*[\s\S]*?\*\//g, " ")
+      .replace(PXT_FORBIDDEN_STR_URL_RE, "")
+      .replace(PXT_FORBIDDEN_STR_TOKEN_RE, "")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (s === prev) break;
+  }
+  if (s.length > maxLen) s = s.slice(0, maxLen).trim();
+  if (isUnsafeArcadeString(s)) {
+    s = "";
+  }
+  if (!s) {
+    const fb = String(fallback ?? "")
+      .replace(/[\t\r\n]+/g, " ")
+      .replace(/[\x00-\x1f\x7f-\x9f\p{Cf}]+/gu, "")
+      .trim()
+      .slice(0, maxLen)
+      .trim();
+    return isUnsafeArcadeString(fb) ? "" : fb;
+  }
+  return s;
+}
+
+function parsePxtImgRows(rawTemplate, contextLabel = "img") {
+  const lines = String(rawTemplate || "").split(/\r?\n/);
+  const cleaned = [];
+  for (const line of lines) {
+    const compact = line.replace(/[ \t\r]+/g, "");
+    if (!compact) continue;
+    if (!/^[0-9a-fA-F.]+$/.test(compact)) {
+      throw new Error(`MakeCode Arcade ${contextLabel} contains invalid pixel characters: '${compact.slice(0, 24)}'`);
+    }
+    cleaned.push(compact.toLowerCase());
+  }
+  if (cleaned.length === 0) {
+    throw new Error(`MakeCode Arcade ${contextLabel} literal is empty`);
+  }
+  const height = Math.min(cleaned.length, 64);
+  const sliced = cleaned.slice(0, height);
+  let maxWidth = 0;
+  for (const row of sliced) {
+    if (row.length > maxWidth) maxWidth = row.length;
+  }
+  const width = Math.min(Math.max(maxWidth, 1), 64);
+  const rows = sliced.map((r) => (r.length >= width ? r.slice(0, width) : r.padEnd(width, ".")));
+  return { rows, width, height };
+}
+
+function makeFallbackSpriteRows(kind) {
+  const ch = PXT_FALLBACK_KIND_COLOR[String(kind || "").toLowerCase()] || "9";
+  const c = ch;
+  return {
+    width: 8,
+    height: 8,
+    rows: [
+      `..${c}${c}${c}${c}..`,
+      `.${c}${c}${c}${c}${c}${c}.`,
+      `${c}${c}1${c}${c}1${c}${c}`,
+      `${c}${c}${c}${c}${c}${c}${c}${c}`,
+      `${c}${c}${c}${c}${c}${c}${c}${c}`,
+      `${c}${c}1${c}${c}1${c}${c}`,
+      `.${c}${c}${c}${c}${c}${c}.`,
+      `..${c}${c}${c}${c}..`,
+    ],
+  };
+}
+
+function tokenizePxtTs(src, fileLabel = "main.ts") {
+  const tokens = [];
+  let titleFromComment = null;
+  let i = 0;
+  const n = src.length;
+  let line = 1;
+
+  while (i < n) {
+    const ch = src[i];
+    if (ch === " " || ch === "\t" || ch === "\r") {
+      i++;
+      continue;
+    }
+    if (ch === "\n") {
+      line++;
+      i++;
+      continue;
+    }
+    // Line comment
+    if (ch === "/" && i + 1 < n && src[i + 1] === "/") {
+      const start = i + 2;
+      i += 2;
+      while (i < n && src[i] !== "\n") i++;
+      if (!titleFromComment) {
+        const comment = src.slice(start, i).trim();
+        const m = /^title:\s*(.+)$/i.exec(comment);
+        if (m) titleFromComment = m[1].trim();
+      }
+      continue;
+    }
+    // Block comment
+    if (ch === "/" && i + 1 < n && src[i + 1] === "*") {
+      const openLine = line;
+      i += 2;
+      let closed = false;
+      while (i < n) {
+        if (src[i] === "\n") line++;
+        if (src[i] === "*" && i + 1 < n && src[i + 1] === "/") {
+          i += 2;
+          closed = true;
+          break;
+        }
+        i++;
+      }
+      if (!closed) {
+        throw new Error(`${fileLabel}:${openLine}: unclosed block comment`);
+      }
+      continue;
+    }
+    // String literal
+    if (ch === '"' || ch === "'") {
+      const quote = ch;
+      const openLine = line;
+      i++;
+      let val = "";
+      let closed = false;
+      while (i < n) {
+        const c = src[i];
+        if (c === "\n") {
+          throw new Error(`${fileLabel}:${openLine}: unclosed string literal`);
+        }
+        if (c === "\\") {
+          if (i + 1 >= n) break;
+          const esc = src[i + 1];
+          if (esc === "n") val += "\n";
+          else if (esc === "t") val += "\t";
+          else if (esc === "r") val += "\r";
+          else val += esc;
+          i += 2;
+          continue;
+        }
+        if (c === quote) {
+          i++;
+          closed = true;
+          break;
+        }
+        val += c;
+        i++;
+      }
+      if (!closed) {
+        throw new Error(`${fileLabel}:${openLine}: unclosed string literal`);
+      }
+      tokens.push({ type: "string", value: val, line: openLine });
+      continue;
+    }
+    // Template literal
+    if (ch === "`") {
+      const openLine = line;
+      i++;
+      let val = "";
+      let closed = false;
+      while (i < n) {
+        const c = src[i];
+        if (c === "\n") line++;
+        if (c === "\\") {
+          if (i + 1 >= n) break;
+          val += src[i + 1];
+          i += 2;
+          continue;
+        }
+        if (c === "`") {
+          i++;
+          closed = true;
+          break;
+        }
+        val += c;
+        i++;
+      }
+      if (!closed) {
+        throw new Error(`${fileLabel}:${openLine}: unclosed template literal`);
+      }
+      tokens.push({ type: "template", value: val, line: openLine });
+      continue;
+    }
+    // Number
+    if (ch >= "0" && ch <= "9") {
+      const start = i;
+      if (ch === "0" && i + 1 < n && (src[i + 1] === "x" || src[i + 1] === "X")) {
+        i += 2;
+        while (i < n && /[0-9a-fA-F]/.test(src[i])) i++;
+        const num = parseInt(src.slice(start, i), 16);
+        tokens.push({ type: "number", value: Number.isFinite(num) ? num : 0, line });
+      } else {
+        while (i < n && src[i] >= "0" && src[i] <= "9") i++;
+        if (i < n && src[i] === "." && i + 1 < n && src[i + 1] >= "0" && src[i + 1] <= "9") {
+          i++;
+          while (i < n && src[i] >= "0" && src[i] <= "9") i++;
+        }
+        const num = Number(src.slice(start, i));
+        tokens.push({ type: "number", value: Number.isFinite(num) ? num : 0, line });
+      }
+      continue;
+    }
+    // Identifier
+    if ((ch >= "a" && ch <= "z") || (ch >= "A" && ch <= "Z") || ch === "_" || ch === "$") {
+      const start = i;
+      i++;
+      while (
+        i < n &&
+        ((src[i] >= "a" && src[i] <= "z") ||
+          (src[i] >= "A" && src[i] <= "Z") ||
+          (src[i] >= "0" && src[i] <= "9") ||
+          src[i] === "_" ||
+          src[i] === "$")
+      ) {
+        i++;
+      }
+      tokens.push({ type: "ident", value: src.slice(start, i), line });
+      continue;
+    }
+    // 3-char operators
+    const three = src.slice(i, i + 3);
+    if (three === "===" || three === "!==") {
+      tokens.push({ type: "punct", value: three, line });
+      i += 3;
+      continue;
+    }
+    // 2-char operators
+    const two = src.slice(i, i + 2);
+    if (
+      two === "==" ||
+      two === "!=" ||
+      two === "<=" ||
+      two === ">=" ||
+      two === "&&" ||
+      two === "||" ||
+      two === "+=" ||
+      two === "-=" ||
+      two === "*=" ||
+      two === "/=" ||
+      two === "++" ||
+      two === "--" ||
+      two === "=>"
+    ) {
+      tokens.push({ type: "punct", value: two, line });
+      i += 2;
+      continue;
+    }
+    // 1-char punctuation
+    if ("(){}[],;:.?+-*/%!<>|&=".includes(ch)) {
+      tokens.push({ type: "punct", value: ch, line });
+      i++;
+      continue;
+    }
+    throw new Error(`${fileLabel}:${line}: unexpected character '${ch}'`);
+  }
+
+  return { tokens, titleFromComment };
+}
+
+function verifyPxtTokensSafeAndBalanced(tokens, fileLabel = "main.ts") {
+  const stack = [];
+  const match = { "(": ")", "{": "}", "[": "]" };
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i];
+    if (t.type === "punct") {
+      if (t.value === "(" || t.value === "{" || t.value === "[") {
+        stack.push({ ch: t.value, line: t.line });
+      } else if (t.value === ")" || t.value === "}" || t.value === "]") {
+        if (stack.length === 0) {
+          throw new Error(`${fileLabel}:${t.line}: unmatched closing '${t.value}'`);
+        }
+        const top = stack.pop();
+        if (match[top.ch] !== t.value) {
+          throw new Error(`${fileLabel}:${t.line}: mismatched delimiter '${top.ch}' (line ${top.line}) and '${t.value}'`);
+        }
+      }
+    } else if (t.type === "ident") {
+      const next = tokens[i + 1];
+      const prev = i > 0 ? tokens[i - 1] : null;
+      const isMemberProp = prev && prev.type === "punct" && prev.value === ".";
+      if (!isMemberProp && PXT_FORBIDDEN_HOST_CALLS.has(t.value) && next && next.type === "punct" && next.value === "(") {
+        throw new Error(`${fileLabel}:${t.line}: offline sandbox forbids host/network call '${t.value}(...)'`);
+      }
+      if (!isMemberProp && t.value === "new" && next && next.type === "ident" && (next.value === "Function" || next.value === "XMLHttpRequest" || next.value === "WebSocket")) {
+        throw new Error(`${fileLabel}:${t.line}: offline sandbox forbids 'new ${next.value}'`);
+      }
+      if (!isMemberProp && t.value === "process" && next && next.type === "punct" && (next.value === "." || next.value === "[")) {
+        throw new Error(`${fileLabel}:${t.line}: offline sandbox forbids host API 'process${next.value}...'`);
+      }
+      if (!isMemberProp && PXT_FORBIDDEN_HOST_IDENTS.has(t.value)) {
+        throw new Error(`${fileLabel}:${t.line}: offline sandbox forbids host API '${t.value}'`);
+      }
+    }
+  }
+  if (stack.length > 0) {
+    const top = stack[stack.length - 1];
+    throw new Error(`${fileLabel}:${top.line}: unclosed '${top.ch}'`);
+  }
+}
+
+function extractPxtAssetImages(files) {
+  const assets = new Map();
+  for (const f of files) {
+    if (!f.path.toLowerCase().endsWith(".ts")) continue;
+    let src;
+    try {
+      src = decodeUtf8Text(f.bytes, f.path);
+    } catch {
+      continue;
+    }
+    let toks;
+    try {
+      toks = tokenizePxtTs(src, f.path).tokens;
+    } catch {
+      continue;
+    }
+    for (let i = 0; i < toks.length; i++) {
+      // Pattern 1: case "Name": return img`...`
+      if (toks[i].type === "ident" && toks[i].value === "case") {
+        const names = [];
+        let j = i;
+        while (j < toks.length && toks[j].type === "ident" && toks[j].value === "case") {
+          if (j + 2 < toks.length && toks[j + 1].type === "string" && toks[j + 2].type === "punct" && toks[j + 2].value === ":") {
+            names.push(toks[j + 1].value);
+            j += 3;
+          } else {
+            break;
+          }
+        }
+        if (
+          names.length > 0 &&
+          j + 2 < toks.length &&
+          toks[j].type === "ident" &&
+          toks[j].value === "return" &&
+          toks[j + 1].type === "ident" &&
+          toks[j + 1].value === "img" &&
+          toks[j + 2].type === "template"
+        ) {
+          try {
+            const parsed = parsePxtImgRows(toks[j + 2].value, `asset '${names[0]}'`);
+            for (const nm of names) {
+              assets.set(nm, parsed);
+              assets.set(nm.toLowerCase(), parsed);
+            }
+          } catch {
+            // Skip malformed optional asset in companion file
+          }
+          i = j + 2;
+          continue;
+        }
+      }
+      // Pattern 2: const/let Name = img`...`
+      if (
+        (toks[i].type === "ident" && (toks[i].value === "const" || toks[i].value === "let")) &&
+        i + 4 < toks.length &&
+        toks[i + 1].type === "ident" &&
+        toks[i + 2].type === "punct" &&
+        toks[i + 2].value === "=" &&
+        toks[i + 3].type === "ident" &&
+        toks[i + 3].value === "img" &&
+        toks[i + 4].type === "template"
+      ) {
+        try {
+          const parsed = parsePxtImgRows(toks[i + 4].value, `asset '${toks[i + 1].value}'`);
+          assets.set(toks[i + 1].value, parsed);
+          assets.set(toks[i + 1].value.toLowerCase(), parsed);
+        } catch {
+          // Ignore malformed asset
+        }
+      }
+    }
+  }
+  return assets;
+}
+
+function scalePxtVelocity(expr) {
+  if (typeof expr === "number" && Number.isFinite(expr)) {
+    return Math.round((expr / 30) * 100) / 100;
+  }
+  return { bin: ["/", expr, 30] };
+}
+
+function compileMakeCodePxtTs(files, programFile, pxtMeta, options) {
+  const src = decodeUtf8Text(programFile.bytes, programFile.path);
+  if (!src.trim()) {
+    throw new Error("MakeCode Arcade TypeScript source is empty");
+  }
+  const { tokens, titleFromComment } = tokenizePxtTs(src, programFile.path);
+  if (tokens.length === 0) {
+    throw new Error("MakeCode Arcade TypeScript source is empty");
+  }
+  verifyPxtTokensSafeAndBalanced(tokens, programFile.path);
+
+  const assetImages = extractPxtAssetImages(files);
+
+  // Build AST via clean bounded recursive descent parser
+  let pos = 0;
+  let parseDepth = 0;
+  const withParseDepth = (fn) => {
+    parseDepth += 1;
+    if (parseDepth > ARCADE_MAX_PARSE_DEPTH) {
+      parseDepth -= 1;
+      throw new Error(`${programFile.path}: MakeCode Arcade source exceeds maximum nesting depth`);
+    }
+    try {
+      return fn();
+    } finally {
+      parseDepth -= 1;
+    }
+  };
+  const peek = (offset = 0) => tokens[pos + offset] || null;
+  const at = (type, value) => {
+    const t = peek();
+    return Boolean(t && t.type === type && (value === undefined || t.value === value));
+  };
+  const next = () => tokens[pos++];
+  const expect = (type, value) => {
+    const t = peek();
+    if (!t || t.type !== type || (value !== undefined && t.value !== value)) {
+      const got = t ? `'${t.value}' (line ${t.line})` : "end of file";
+      throw new Error(`${programFile.path}: expected ${value !== undefined ? `'${value}'` : type}, got ${got}`);
+    }
+    return next();
+  };
+  const matchPunct = (v) => {
+    if (at("punct", v)) {
+      next();
+      return true;
+    }
+    return false;
+  };
+  const matchIdent = (v) => {
+    if (at("ident", v)) {
+      next();
+      return true;
+    }
+    return false;
+  };
+
+  function skipTypeAnnotation() {
+    if (!matchPunct(":")) return;
+    let angleDepth = 0;
+    let parenDepth = 0;
+    let bracketDepth = 0;
+    while (pos < tokens.length) {
+      const t = peek();
+      if (t.type === "punct") {
+        if (t.value === "<") { angleDepth++; next(); continue; }
+        if (t.value === ">" && angleDepth > 0) { angleDepth--; next(); continue; }
+        if (t.value === "(") { parenDepth++; next(); continue; }
+        if (t.value === ")") {
+          if (parenDepth === 0) break;
+          parenDepth--;
+          next();
+          continue;
+        }
+        if (t.value === "[") { bracketDepth++; next(); continue; }
+        if (t.value === "]") {
+          if (bracketDepth === 0) break;
+          bracketDepth--;
+          next();
+          continue;
+        }
+        if (angleDepth === 0 && parenDepth === 0 && bracketDepth === 0) {
+          if (t.value === "=" || t.value === "," || t.value === ";" || t.value === "{" || t.value === "}") {
+            break;
+          }
+          if (t.value === "." || t.value === "|" || t.value === "&" || t.value === "=>") {
+            next();
+            continue;
+          }
+          break;
+        }
+      } else if (t.type === "ident") {
+        next();
+        continue;
+      } else {
+        if (angleDepth === 0 && parenDepth === 0 && bracketDepth === 0) break;
+      }
+      next();
+    }
+  }
+
+  function skipBalancedBlock() {
+    expect("punct", "{");
+    let depth = 1;
+    while (pos < tokens.length && depth > 0) {
+      const t = next();
+      if (t.type === "punct" && t.value === "{") depth++;
+      else if (t.type === "punct" && t.value === "}") depth--;
+    }
+  }
+
+  function parseParamList() {
+    expect("punct", "(");
+    const params = [];
+    while (!at("punct", ")") && pos < tokens.length) {
+      if (at("ident")) {
+        const pName = next().value;
+        matchPunct("?");
+        skipTypeAnnotation();
+        if (matchPunct("=")) parseExpr();
+        params.push(pName);
+      } else {
+        next();
+      }
+      if (!matchPunct(",")) break;
+    }
+    expect("punct", ")");
+    return params;
+  }
+
+  function parseBlock() {
+    return withParseDepth(() => {
+      expect("punct", "{");
+      const body = [];
+      while (!at("punct", "}") && pos < tokens.length) {
+        const stmt = parseStmt();
+        if (stmt) body.push(stmt);
+      }
+      expect("punct", "}");
+      return body;
+    });
+  }
+
+  function parseStmt() {
+    return withParseDepth(() => {
+      while (matchPunct(";")) { /* skip empty semicolons */ }
+      if (pos >= tokens.length || at("punct", "}")) return null;
+
+      if (matchIdent("export")) {
+        // Allow export const/let/function/namespace
+      }
+
+      if (at("ident", "namespace")) {
+        next();
+        if (at("ident")) next();
+        skipBalancedBlock();
+        return { kind: "noop" };
+      }
+      if (at("ident", "enum") || at("ident", "interface")) {
+        next();
+        if (at("ident")) next();
+        skipBalancedBlock();
+        return { kind: "noop" };
+      }
+      if (at("ident", "type") && peek(1)?.type === "ident" && peek(2)?.value === "=") {
+        const contPuncts = new Set(["=", "|", "&", "<", ","]);
+        let curLine = peek().line;
+        let prev = next();
+        let delimDepth = 0;
+        while (pos < tokens.length) {
+          const cur = peek();
+          if (delimDepth === 0 && cur.type === "punct" && (cur.value === ";" || cur.value === "}")) {
+            break;
+          }
+          if (delimDepth === 0 && cur.line !== curLine && !(prev.type === "punct" && contPuncts.has(prev.value))) {
+            break;
+          }
+          prev = next();
+          curLine = prev.line;
+          if (prev.type === "punct") {
+            if (prev.value === "{" || prev.value === "(" || prev.value === "[") delimDepth++;
+            else if (prev.value === "}" || prev.value === ")" || prev.value === "]") delimDepth = Math.max(0, delimDepth - 1);
+          }
+        }
+        matchPunct(";");
+        return { kind: "noop" };
+      }
+
+      if (at("ident", "function")) {
+        next();
+        const name = expect("ident").value;
+        const params = parseParamList();
+        skipTypeAnnotation();
+        const body = parseBlock();
+        return { kind: "funcDecl", name, params, body };
+      }
+
+      if (at("ident", "let") || at("ident", "const") || at("ident", "var")) {
+        next();
+        const name = expect("ident").value;
+        skipTypeAnnotation();
+        let init = { kind: "lit", value: 0 };
+        if (matchPunct("=")) {
+          init = parseExpr();
+        }
+        matchPunct(";");
+        return { kind: "varDecl", name, init };
+      }
+
+      if (at("ident", "if")) {
+        next();
+        expect("punct", "(");
+        const cond = parseExpr();
+        expect("punct", ")");
+        const thenBody = at("punct", "{") ? parseBlock() : [parseStmt()].filter(Boolean);
+        let elseBody = [];
+        if (matchIdent("else")) {
+          elseBody = at("punct", "{") ? parseBlock() : [parseStmt()].filter(Boolean);
+        }
+        return { kind: "if", cond, thenBody, elseBody };
+      }
+
+      if (at("ident", "while")) {
+        next();
+        expect("punct", "(");
+        const cond = parseExpr();
+        expect("punct", ")");
+        const body = at("punct", "{") ? parseBlock() : [parseStmt()].filter(Boolean);
+        return { kind: "while", cond, body };
+      }
+
+      if (at("ident", "for")) {
+        next();
+        expect("punct", "(");
+        let init = null;
+        if (!at("punct", ";")) {
+          if (at("ident", "let") || at("ident", "const") || at("ident", "var")) {
+            next();
+            const name = expect("ident").value;
+            skipTypeAnnotation();
+            if (matchIdent("of") || matchIdent("in")) {
+              const iterable = parseExpr();
+              expect("punct", ")");
+              const body = at("punct", "{") ? parseBlock() : [parseStmt()].filter(Boolean);
+              return { kind: "forOf", name, iterable, body };
+            }
+            const initExpr = matchPunct("=") ? parseExpr() : { kind: "lit", value: 0 };
+            init = { kind: "varDecl", name, init: initExpr };
+          } else if (at("ident") && peek(1)?.type === "ident" && (peek(1).value === "of" || peek(1).value === "in")) {
+            const name = next().value;
+            next();
+            const iterable = parseExpr();
+            expect("punct", ")");
+            const body = at("punct", "{") ? parseBlock() : [parseStmt()].filter(Boolean);
+            return { kind: "forOf", name, iterable, body };
+          } else {
+            init = parseExprStmtNoSemi();
+          }
+        }
+        expect("punct", ";");
+        const cond = at("punct", ";") ? { kind: "lit", value: true } : parseExpr();
+        expect("punct", ";");
+        const update = at("punct", ")") ? null : parseExprStmtNoSemi();
+        expect("punct", ")");
+        const body = at("punct", "{") ? parseBlock() : [parseStmt()].filter(Boolean);
+        return { kind: "for", init, cond, update, body };
+      }
+
+      if (at("ident", "return")) {
+        next();
+        if (!at("punct", ";") && !at("punct", "}")) {
+          parseExpr();
+        }
+        matchPunct(";");
+        return { kind: "noop" };
+      }
+
+      if (at("ident", "break") || at("ident", "continue")) {
+        next();
+        matchPunct(";");
+        return { kind: "noop" };
+      }
+
+      if (at("punct", "{")) {
+        const body = parseBlock();
+        return { kind: "block", body };
+      }
+
+      const stmt = parseExprStmtNoSemi();
+      matchPunct(";");
+      return stmt;
+    });
+  }
+
+  function parseExprStmtNoSemi() {
+    const expr = parseExpr();
+    const t = peek();
+    if (t && t.type === "punct" && (t.value === "=" || t.value === "+=" || t.value === "-=" || t.value === "*=" || t.value === "/=")) {
+      const op = next().value;
+      const rhs = parseExpr();
+      return { kind: "assign", target: expr, op, value: rhs };
+    }
+    if (t && t.type === "punct" && (t.value === "++" || t.value === "--")) {
+      const op = next().value;
+      return { kind: "update", target: expr, op };
+    }
+    return { kind: "exprStmt", expr };
+  }
+
+  function parseExpr() {
+    return withParseDepth(() => parseOr());
+  }
+
+  function parseOr() {
+    let left = parseAnd();
+    while (matchPunct("||")) {
+      left = { kind: "bin", op: "||", left, right: parseAnd() };
+    }
+    return left;
+  }
+
+  function parseAnd() {
+    let left = parseEq();
+    while (matchPunct("&&")) {
+      left = { kind: "bin", op: "&&", left, right: parseEq() };
+    }
+    return left;
+  }
+
+  function parseEq() {
+    let left = parseRel();
+    while (at("punct", "==") || at("punct", "!=") || at("punct", "===") || at("punct", "!==")) {
+      const raw = next().value;
+      const op = raw === "===" ? "==" : raw === "!==" ? "!=" : raw;
+      left = { kind: "bin", op, left, right: parseRel() };
+    }
+    return left;
+  }
+
+  function parseRel() {
+    let left = parseAdd();
+    while (at("punct", "<") || at("punct", "<=") || at("punct", ">") || at("punct", ">=")) {
+      const op = next().value;
+      left = { kind: "bin", op, left, right: parseAdd() };
+    }
+    return left;
+  }
+
+  function parseAdd() {
+    let left = parseMul();
+    while (at("punct", "+") || at("punct", "-")) {
+      const op = next().value;
+      left = { kind: "bin", op, left, right: parseMul() };
+    }
+    return left;
+  }
+
+  function parseMul() {
+    let left = parseUnary();
+    while (at("punct", "*") || at("punct", "/") || at("punct", "%")) {
+      const op = next().value;
+      left = { kind: "bin", op, left, right: parseUnary() };
+    }
+    return left;
+  }
+
+  function parseUnary() {
+    if (matchPunct("!")) {
+      return withParseDepth(() => ({ kind: "not", arg: parseUnary() }));
+    }
+    if (matchPunct("-")) {
+      return withParseDepth(() => {
+        const arg = parseUnary();
+        if (arg.kind === "lit" && typeof arg.value === "number") {
+          return { kind: "lit", value: -arg.value };
+        }
+        return { kind: "bin", op: "-", left: { kind: "lit", value: 0 }, right: arg };
+      });
+    }
+    if (matchPunct("+")) {
+      return withParseDepth(() => parseUnary());
+    }
+    return parsePostfix();
+  }
+
+  function parsePostfix() {
+    let node = parsePrimary();
+    while (pos < tokens.length) {
+      if (matchPunct(".")) {
+        const prop = expect("ident").value;
+        node = { kind: "member", object: node, property: prop };
+        if (at("template")) {
+          const tpl = next().value;
+          node = { kind: "taggedTemplate", tag: node, raw: tpl };
+        }
+      } else if (at("punct", "(")) {
+        next();
+        const args = [];
+        while (!at("punct", ")") && pos < tokens.length) {
+          args.push(parseExpr());
+          if (!matchPunct(",")) break;
+        }
+        expect("punct", ")");
+        node = { kind: "call", callee: node, args };
+      } else if (at("punct", "[")) {
+        next();
+        const idx = parseExpr();
+        expect("punct", "]");
+        node = { kind: "index", object: node, index: idx };
+      } else if (at("template") && node.kind === "ident") {
+        const tpl = next().value;
+        node = { kind: "taggedTemplate", tag: node, raw: tpl };
+      } else {
+        break;
+      }
+    }
+    return node;
+  }
+
+  function parsePrimary() {
+    const t = peek();
+    if (!t) {
+      throw new Error(`${programFile.path}: unexpected end of input in expression`);
+    }
+    if (t.type === "number") {
+      next();
+      return { kind: "lit", value: t.value };
+    }
+    if (t.type === "string" || t.type === "template") {
+      next();
+      return { kind: "lit", value: t.value };
+    }
+    if (t.type === "ident") {
+      if (t.value === "true") { next(); return { kind: "lit", value: true }; }
+      if (t.value === "false") { next(); return { kind: "lit", value: false }; }
+      if (t.value === "null" || t.value === "undefined") { next(); return { kind: "lit", value: null }; }
+      if (t.value === "function") {
+        next();
+        if (at("ident")) next(); // optional fn name
+        const params = parseParamList();
+        skipTypeAnnotation();
+        const body = parseBlock();
+        return { kind: "fnExpr", params, body };
+      }
+      // Single-arg arrow function: x => ...
+      if (peek(1)?.type === "punct" && peek(1).value === "=>") {
+        const pName = next().value;
+        next(); // =>
+        const body = at("punct", "{") ? parseBlock() : [{ kind: "exprStmt", expr: parseExpr() }];
+        return { kind: "fnExpr", params: [pName], body };
+      }
+      next();
+      return { kind: "ident", name: t.value };
+    }
+    if (t.type === "punct" && t.value === "(") {
+      // Check for arrow function `(a, b) => ...`
+      const saved = pos;
+      let isArrow = false;
+      let depth = 0;
+      let scan = pos;
+      while (scan < tokens.length) {
+        if (tokens[scan].type === "punct" && tokens[scan].value === "(") {
+          depth++;
+          if (depth > ARCADE_MAX_PARSE_DEPTH) break;
+        } else if (tokens[scan].type === "punct" && tokens[scan].value === ")") {
+          depth--;
+          if (depth === 0) {
+            if (tokens[scan + 1]?.type === "punct" && tokens[scan + 1].value === "=>") {
+              isArrow = true;
+            }
+            break;
+          }
+        }
+        scan++;
+      }
+      if (isArrow) {
+        const params = parseParamList();
+        expect("punct", "=>");
+        const body = at("punct", "{") ? parseBlock() : [{ kind: "exprStmt", expr: parseExpr() }];
+        return { kind: "fnExpr", params, body };
+      }
+      pos = saved;
+      next(); // (
+      const inner = parseExpr();
+      expect("punct", ")");
+      return inner;
+    }
+    if (t.type === "punct" && t.value === "[") {
+      next();
+      const elems = [];
+      while (!at("punct", "]") && pos < tokens.length) {
+        elems.push(parseExpr());
+        if (!matchPunct(",")) break;
+      }
+      expect("punct", "]");
+      return { kind: "array", elements: elems };
+    }
+    throw new Error(`${programFile.path}:${t.line}: unexpected token '${t.value}' in expression`);
+  }
+
+  const astStmts = [];
+  while (pos < tokens.length) {
+    const stmt = parseStmt();
+    if (stmt) astStmts.push(stmt);
+  }
+
+  // ---- Lower AST -> id.arcade-bundle/v1 ----
+  const sprites = {};
+  const spriteKeyToDef = new Map();
+  let spriteDefSeq = 0;
+  let projEntitySeq = 0;
+  let intervalSeq = 0;
+
+  // Map PXT variable name -> { id, kind, width, height }
+  const spriteVars = new Map();
+  // List of all created sprite entities for onOverlap expansion
+  const spriteEntities = [];
+  const clampSprites = new Set();
+  const functions = {};
+  const declaredFuncs = new Map();
+
+  let bgColor = 15;
+  let bgColorSet = false;
+  let hasDynamicBg = false;
+  let usesLife = false;
+  let lifeInitialized = false;
+
+  const onStart = [];
+  const onUpdateMoves = [];
+  const onUpdateButtonEvents = [];
+  const onUpdateUser = [];
+  const deferredOverlaps = [];
+  const deferredLifeZero = [];
+  const trackedButtonEvents = new Set();
+
+  let emittedCmdCount = 0;
+  function chargeCmdBudget(delta = 1) {
+    emittedCmdCount += delta;
+    if (emittedCmdCount > ARCADE_MAX_COMPILED_CMDS) {
+      throw new Error(
+        `${programFile.path}: MakeCode Arcade compiled program exceeds maximum command budget (${ARCADE_MAX_COMPILED_CMDS})`,
+      );
+    }
+  }
+  function emitCmd(targetArr, cmd) {
+    chargeCmdBudget(1);
+    targetArr.push(cmd);
+  }
+  function emitCmdFront(targetArr, cmd) {
+    chargeCmdBudget(1);
+    targetArr.unshift(cmd);
+  }
+
+  function registerSpriteDef(parsedSprite) {
+    const key = parsedSprite.rows.join("|");
+    if (spriteKeyToDef.has(key)) {
+      return {
+        defName: spriteKeyToDef.get(key),
+        width: parsedSprite.width,
+        height: parsedSprite.height,
+      };
+    }
+    if (spriteDefSeq >= PXT_ARCADE_MAX_SPRITES) {
+      const firstDef = Object.keys(sprites)[0];
+      return { defName: firstDef, width: parsedSprite.width, height: parsedSprite.height };
+    }
+    const defName = `spr_${spriteDefSeq++}`;
+    sprites[defName] = { rows: parsedSprite.rows };
+    spriteKeyToDef.set(key, defName);
+    return { defName, width: parsedSprite.width, height: parsedSprite.height };
+  }
+
+  function resolveMemberChain(node) {
+    const parts = [];
+    let cur = node;
+    while (cur && cur.kind === "member") {
+      parts.unshift(cur.property);
+      cur = cur.object;
+    }
+    if (cur && cur.kind === "ident") {
+      parts.unshift(cur.name);
+      return parts;
+    }
+    return null;
+  }
+
+  function resolveSpriteKind(node) {
+    if (!node) return "player";
+    const chain = resolveMemberChain(node);
+    if (chain && chain.length >= 2 && chain[0] === "SpriteKind") {
+      return sanitizeArcadeIdent(chain[1].toLowerCase(), "k_");
+    }
+    if (node.kind === "ident") {
+      return sanitizeArcadeIdent(node.name.toLowerCase(), "k_");
+    }
+    if (node.kind === "lit" && typeof node.value === "string") {
+      return sanitizeArcadeIdent(node.value.toLowerCase(), "k_");
+    }
+    return "player";
+  }
+
+  function resolveImageNode(node, kindHint = "player") {
+    if (node && node.kind === "taggedTemplate") {
+      const chain = resolveMemberChain(node.tag);
+      if (chain && chain.length === 1 && chain[0] === "img") {
+        return registerSpriteDef(parsePxtImgRows(node.raw, "img"));
+      }
+      if (chain && chain.length === 2 && chain[0] === "assets" && (chain[1] === "image" || chain[1] === "tile")) {
+        const assetName = String(node.raw || "").trim();
+        const found = assetImages.get(assetName) || assetImages.get(assetName.toLowerCase());
+        if (found) return registerSpriteDef(found);
+        return registerSpriteDef(makeFallbackSpriteRows(kindHint));
+      }
+    }
+    if (node && node.kind === "ident") {
+      const found = assetImages.get(node.name) || assetImages.get(node.name.toLowerCase());
+      if (found) return registerSpriteDef(found);
+    }
+    return registerSpriteDef(makeFallbackSpriteRows(kindHint));
+  }
+
+  function resolveSpriteEntityId(node, paramAliases) {
+    if (!node || node.kind !== "ident") return null;
+    if (paramAliases && paramAliases.has(node.name)) {
+      return paramAliases.get(node.name);
+    }
+    const info = spriteVars.get(node.name);
+    return info ? info.id : null;
+  }
+
+  function registerSpriteEntity(varName, defInfo, kind) {
+    const id = sanitizeArcadeIdent(varName, "s_");
+    const existing = spriteEntities.find((e) => e.id === id);
+    if (existing) {
+      existing.kind = kind;
+      existing.width = defInfo.width;
+      existing.height = defInfo.height;
+      spriteVars.set(varName, existing);
+      return existing;
+    }
+    const ent = { id, kind, width: defInfo.width, height: defInfo.height, varName };
+    spriteVars.set(varName, ent);
+    spriteEntities.push(ent);
+    return ent;
+  }
+
+  function lowerExpr(node, paramAliases = null, exprDepth = 0) {
+    if (exprDepth > ARCADE_MAX_EXPR_DEPTH) {
+      throw new Error(`${programFile.path}: MakeCode Arcade expression exceeds maximum nesting depth (${ARCADE_MAX_EXPR_DEPTH})`);
+    }
+    if (!node) return 0;
+    if (node.kind === "lit") {
+      if (typeof node.value === "string") {
+        return sanitizeArcadeString(node.value, 32, "");
+      }
+      if (typeof node.value === "number" && Number.isFinite(node.value)) {
+        return node.value;
+      }
+      if (typeof node.value === "boolean" || node.value === null) {
+        return node.value;
+      }
+      return 0;
+    }
+    if (node.kind === "ident") {
+      return { var: sanitizeArcadeIdent(node.name, "v_") };
+    }
+    if (node.kind === "not") {
+      return { not: lowerExpr(node.arg, paramAliases, exprDepth + 1) };
+    }
+    if (node.kind === "bin") {
+      const l = lowerExpr(node.left, paramAliases, exprDepth + 1);
+      const r = lowerExpr(node.right, paramAliases, exprDepth + 1);
+      if (typeof l === "number" && typeof r === "number") {
+        if (node.op === "+") return l + r;
+        if (node.op === "-") return l - r;
+        if (node.op === "*") return l * r;
+        if (node.op === "/" && r !== 0) return l / r;
+        if (node.op === "%" && r !== 0) return l % r;
+      }
+      return { bin: [node.op, l, r] };
+    }
+    if (node.kind === "member") {
+      const entId = resolveSpriteEntityId(node.object, paramAliases);
+      if (entId) {
+        const p = node.property;
+        if (p === "x" || p === "left") return { prop: [entId, "x"] };
+        if (p === "y" || p === "top") return { prop: [entId, "y"] };
+        if (p === "vx") return { prop: [entId, "vx"] };
+        if (p === "vy") return { prop: [entId, "vy"] };
+        const entInfo = spriteEntities.find((e) => e.id === entId);
+        if (p === "width") return entInfo ? entInfo.width : 8;
+        if (p === "height") return entInfo ? entInfo.height : 8;
+        if (p === "right") return { bin: ["+", { prop: [entId, "x"] }, entInfo ? entInfo.width : 8] };
+        if (p === "bottom") return { bin: ["+", { prop: [entId, "y"] }, entInfo ? entInfo.height : 8] };
+      }
+      const chain = resolveMemberChain(node);
+      if (chain && chain.length === 2 && chain[0] === "Math") {
+        if (chain[1] === "PI") return 3.14159;
+      }
+      return 0;
+    }
+    if (node.kind === "call") {
+      const chain = resolveMemberChain(node.callee);
+      if (chain) {
+        const key = chain.join(".");
+        if (key === "randint" || key === "Math.randomRange") {
+          const lo = lowerExpr(node.args[0] || { kind: "lit", value: 0 }, paramAliases, exprDepth + 1);
+          const hi = lowerExpr(node.args[1] || { kind: "lit", value: 1 }, paramAliases, exprDepth + 1);
+          return { rand: [lo, hi] };
+        }
+        if (key === "info.score") {
+          return { score: true };
+        }
+        if (key === "info.life") {
+          usesLife = true;
+          return { var: "__life" };
+        }
+        if (key === "scene.screenWidth") return 160;
+        if (key === "scene.screenHeight") return 120;
+        if (chain.length === 3 && chain[0] === "controller" && chain[2] === "isPressed") {
+          const btn = PXT_BUTTON_MAP[chain[1].toLowerCase()];
+          if (btn) return { btn };
+        }
+        if (key === "Math.min" && node.args.length >= 2) {
+          const a = lowerExpr(node.args[0], paramAliases, exprDepth + 1);
+          const b = lowerExpr(node.args[1], paramAliases, exprDepth + 1);
+          if (typeof a === "number" && typeof b === "number") return Math.min(a, b);
+          return a;
+        }
+        if (key === "Math.max" && node.args.length >= 2) {
+          const a = lowerExpr(node.args[0], paramAliases, exprDepth + 1);
+          const b = lowerExpr(node.args[1], paramAliases, exprDepth + 1);
+          if (typeof a === "number" && typeof b === "number") return Math.max(a, b);
+          return a;
+        }
+        if (key === "Math.abs" && node.args.length >= 1) {
+          const a = lowerExpr(node.args[0], paramAliases, exprDepth + 1);
+          if (typeof a === "number") return Math.abs(a);
+          return a;
+        }
+        if ((key === "Math.floor" || key === "Math.round" || key === "Math.ceil") && node.args.length >= 1) {
+          const a = lowerExpr(node.args[0], paramAliases, exprDepth + 1);
+          if (typeof a === "number") {
+            return key === "Math.floor" ? Math.floor(a) : key === "Math.ceil" ? Math.ceil(a) : Math.round(a);
+          }
+          return a;
+        }
+      }
+      return 0;
+    }
+    return 0;
+  }
+
+  function lowerSpriteCreateCall(varName, callNode, outCmds, paramAliases) {
+    const chain = resolveMemberChain(callNode.callee);
+    if (!chain || chain[0] !== "sprites") return false;
+    const method = chain[1];
+    if (method === "create") {
+      const kind = resolveSpriteKind(callNode.args[1]);
+      const defInfo = resolveImageNode(callNode.args[0], kind);
+      const ent = registerSpriteEntity(varName, defInfo, kind);
+      const cx = Math.floor((160 - defInfo.width) / 2);
+      const cy = Math.floor((120 - defInfo.height) / 2);
+      emitCmd(outCmds, { op: "sprite.create", id: ent.id, sprite: defInfo.defName, x: cx, y: cy, kind: ent.kind });
+      return true;
+    }
+    if (method === "createProjectileFromSide") {
+      const defInfo = resolveImageNode(callNode.args[0], "projectile");
+      const ent = registerSpriteEntity(varName, defInfo, "projectile");
+      const vxExpr = lowerExpr(callNode.args[1] || { kind: "lit", value: 0 }, paramAliases);
+      const vyExpr = lowerExpr(callNode.args[2] || { kind: "lit", value: 0 }, paramAliases);
+      let sx = { rand: [8, Math.max(8, 152 - defInfo.width)] };
+      let sy = { rand: [8, Math.max(8, 112 - defInfo.height)] };
+      if (typeof vxExpr === "number" && vxExpr > 0) sx = 0;
+      else if (typeof vxExpr === "number" && vxExpr < 0) sx = Math.max(0, 160 - defInfo.width);
+      if (typeof vyExpr === "number" && vyExpr > 0) sy = 0;
+      else if (typeof vyExpr === "number" && vyExpr < 0) sy = Math.max(0, 120 - defInfo.height);
+      emitCmd(outCmds, { op: "sprite.create", id: ent.id, sprite: defInfo.defName, x: sx, y: sy, kind: "projectile" });
+      emitCmd(outCmds, { op: "sprite.setVel", id: ent.id, vx: scalePxtVelocity(vxExpr), vy: scalePxtVelocity(vyExpr) });
+      return true;
+    }
+    if (method === "createProjectileFromSprite") {
+      const defInfo = resolveImageNode(callNode.args[0], "projectile");
+      const ent = registerSpriteEntity(varName, defInfo, "projectile");
+      const fromId = resolveSpriteEntityId(callNode.args[1], paramAliases);
+      const vxExpr = lowerExpr(callNode.args[2] || { kind: "lit", value: 0 }, paramAliases);
+      const vyExpr = lowerExpr(callNode.args[3] || { kind: "lit", value: 0 }, paramAliases);
+      const sx = fromId ? { prop: [fromId, "x"] } : 80;
+      const sy = fromId ? { prop: [fromId, "y"] } : 60;
+      emitCmd(outCmds, { op: "sprite.create", id: ent.id, sprite: defInfo.defName, x: sx, y: sy, kind: "projectile" });
+      emitCmd(outCmds, { op: "sprite.setVel", id: ent.id, vx: scalePxtVelocity(vxExpr), vy: scalePxtVelocity(vyExpr) });
+      return true;
+    }
+    return false;
+  }
+
+  function lowerStmts(stmts, outCmds, paramAliases = null, isTopLevel = false, blockDepth = 0) {
+    if (blockDepth > ARCADE_MAX_DEPTH) {
+      throw new Error(`${programFile.path}: MakeCode Arcade block nesting exceeds maximum depth (${ARCADE_MAX_DEPTH})`);
+    }
+    for (const stmt of stmts) {
+      if (!stmt || stmt.kind === "noop") continue;
+
+      if (stmt.kind === "block") {
+        lowerStmts(stmt.body, outCmds, paramAliases, false, blockDepth + 1);
+        continue;
+      }
+
+      if (stmt.kind === "funcDecl") {
+        const safeFn = sanitizeArcadeIdent(stmt.name, "fn_");
+        if (Object.keys(functions).length < PXT_ARCADE_MAX_FUNCS) {
+          const fnBody = [];
+          lowerStmts(stmt.body, fnBody, paramAliases, false, blockDepth + 1);
+          functions[safeFn] = fnBody;
+          declaredFuncs.set(stmt.name, safeFn);
+        }
+        continue;
+      }
+
+      if (stmt.kind === "varDecl") {
+        if (stmt.init && stmt.init.kind === "call" && lowerSpriteCreateCall(stmt.name, stmt.init, outCmds, paramAliases)) {
+          continue;
+        }
+        if (stmt.init && stmt.init.kind === "lit" && stmt.init.value === null) {
+          emitCmd(outCmds, { op: "set", name: sanitizeArcadeIdent(stmt.name, "v_"), value: 0 });
+          continue;
+        }
+        emitCmd(outCmds, {
+          op: "set",
+          name: sanitizeArcadeIdent(stmt.name, "v_"),
+          value: lowerExpr(stmt.init, paramAliases),
+        });
+        continue;
+      }
+
+      if (stmt.kind === "assign") {
+        if (stmt.target.kind === "ident") {
+          if (stmt.op === "=" && stmt.value.kind === "call" && lowerSpriteCreateCall(stmt.target.name, stmt.value, outCmds, paramAliases)) {
+            continue;
+          }
+          const safeVar = sanitizeArcadeIdent(stmt.target.name, "v_");
+          const val = lowerExpr(stmt.value, paramAliases);
+          if (stmt.op === "=") {
+            emitCmd(outCmds, { op: "set", name: safeVar, value: val });
+          } else if (stmt.op === "+=") {
+            emitCmd(outCmds, { op: "inc", name: safeVar, by: val });
+          } else if (stmt.op === "-=") {
+            emitCmd(outCmds, {
+              op: "inc",
+              name: safeVar,
+              by: typeof val === "number" ? -val : { bin: ["-", 0, val] },
+            });
+          } else {
+            const binOp = stmt.op[0];
+            emitCmd(outCmds, { op: "set", name: safeVar, value: { bin: [binOp, { var: safeVar }, val] } });
+          }
+          continue;
+        }
+        if (stmt.target.kind === "member") {
+          const entId = resolveSpriteEntityId(stmt.target.object, paramAliases);
+          if (entId) {
+            const prop = stmt.target.property;
+            const val = lowerExpr(stmt.value, paramAliases);
+            if (prop === "x" || prop === "left") {
+              if (stmt.op === "=") emitCmd(outCmds, { op: "sprite.setPos", id: entId, x: val });
+              else if (stmt.op === "+=") emitCmd(outCmds, { op: "sprite.move", id: entId, dx: val, dy: 0 });
+              else if (stmt.op === "-=") emitCmd(outCmds, { op: "sprite.move", id: entId, dx: typeof val === "number" ? -val : { bin: ["-", 0, val] }, dy: 0 });
+            } else if (prop === "y" || prop === "top") {
+              if (stmt.op === "=") emitCmd(outCmds, { op: "sprite.setPos", id: entId, y: val });
+              else if (stmt.op === "+=") emitCmd(outCmds, { op: "sprite.move", id: entId, dx: 0, dy: val });
+              else if (stmt.op === "-=") emitCmd(outCmds, { op: "sprite.move", id: entId, dx: 0, dy: typeof val === "number" ? -val : { bin: ["-", 0, val] } });
+            } else if (prop === "vx") {
+              emitCmd(outCmds, { op: "sprite.setVel", id: entId, vx: scalePxtVelocity(val) });
+            } else if (prop === "vy") {
+              emitCmd(outCmds, { op: "sprite.setVel", id: entId, vy: scalePxtVelocity(val) });
+            }
+          }
+          continue;
+        }
+        continue;
+      }
+
+      if (stmt.kind === "update") {
+        if (stmt.target.kind === "ident") {
+          const safeVar = sanitizeArcadeIdent(stmt.target.name, "v_");
+          emitCmd(outCmds, { op: "inc", name: safeVar, by: stmt.op === "++" ? 1 : -1 });
+        }
+        continue;
+      }
+
+      if (stmt.kind === "if") {
+        const cond = lowerExpr(stmt.cond, paramAliases);
+        const thenCmds = [];
+        const elseCmds = [];
+        lowerStmts(stmt.thenBody, thenCmds, paramAliases, false, blockDepth + 1);
+        if (stmt.elseBody.length > 0) {
+          lowerStmts(stmt.elseBody, elseCmds, paramAliases, false, blockDepth + 1);
+        }
+        const cmd = { op: "if", cond, then: thenCmds };
+        if (elseCmds.length > 0) cmd.else = elseCmds;
+        emitCmd(outCmds, cmd);
+        continue;
+      }
+
+      if (stmt.kind === "while") {
+        const bodyCmds = [];
+        lowerStmts(stmt.body, bodyCmds, paramAliases, false, blockDepth + 1);
+        emitCmd(outCmds, { op: "while", cond: lowerExpr(stmt.cond, paramAliases), body: bodyCmds });
+        continue;
+      }
+
+      if (stmt.kind === "for") {
+        if (stmt.init) lowerStmts([stmt.init], outCmds, paramAliases, false, blockDepth + 1);
+        const bodyCmds = [];
+        lowerStmts(stmt.body, bodyCmds, paramAliases, false, blockDepth + 1);
+        if (stmt.update) lowerStmts([stmt.update], bodyCmds, paramAliases, false, blockDepth + 1);
+        emitCmd(outCmds, { op: "while", cond: lowerExpr(stmt.cond, paramAliases), body: bodyCmds });
+        continue;
+      }
+
+      if (stmt.kind === "forOf") {
+        if (stmt.iterable && stmt.iterable.kind === "array" && Array.isArray(stmt.iterable.elements)) {
+          const safeVar = sanitizeArcadeIdent(stmt.name, "v_");
+          const boundedElems = stmt.iterable.elements.slice(0, 16);
+          for (const elem of boundedElems) {
+            emitCmd(outCmds, { op: "set", name: safeVar, value: lowerExpr(elem, paramAliases) });
+            lowerStmts(stmt.body, outCmds, paramAliases, false, blockDepth + 1);
+          }
+        } else {
+          // Dynamic/unsupported iterable (e.g. tiles.getTilesByType): validate expr safely, lower as bounded no-op.
+          lowerExpr(stmt.iterable, paramAliases);
+        }
+        continue;
+      }
+
+      if (stmt.kind === "exprStmt" && stmt.expr && stmt.expr.kind === "call") {
+        const call = stmt.expr;
+        const chain = resolveMemberChain(call.callee);
+
+        // Unassigned sprites.createProjectileFromSide / FromSprite / create
+        if (chain && chain[0] === "sprites" && (chain[1] === "create" || chain[1] === "createProjectileFromSide" || chain[1] === "createProjectileFromSprite")) {
+          const autoName = `proj_${projEntitySeq++}`;
+          lowerSpriteCreateCall(autoName, call, outCmds, paramAliases);
+          continue;
+        }
+
+        // Sprite instance method call: s.setPosition / setVelocity / setStayInScreen / setFlag / say / destroy / setKind
+        if (call.callee.kind === "member") {
+          const entId = resolveSpriteEntityId(call.callee.object, paramAliases);
+          if (entId) {
+            const m = call.callee.property;
+            if (m === "setPosition") {
+              const x = lowerExpr(call.args[0] || { kind: "lit", value: 0 }, paramAliases);
+              const y = lowerExpr(call.args[1] || { kind: "lit", value: 0 }, paramAliases);
+              emitCmd(outCmds, { op: "sprite.setPos", id: entId, x, y });
+            } else if (m === "setVelocity") {
+              const vx = scalePxtVelocity(lowerExpr(call.args[0] || { kind: "lit", value: 0 }, paramAliases));
+              const vy = scalePxtVelocity(lowerExpr(call.args[1] || { kind: "lit", value: 0 }, paramAliases));
+              emitCmd(outCmds, { op: "sprite.setVel", id: entId, vx, vy });
+            } else if (m === "setStayInScreen") {
+              const flagVal = call.args[0];
+              if (!flagVal || flagVal.kind !== "lit" || flagVal.value !== false) {
+                clampSprites.add(entId);
+              }
+            } else if (m === "setFlag") {
+              const flagChain = resolveMemberChain(call.args[0]);
+              const flagOn = call.args[1];
+              if (flagChain && flagChain[flagChain.length - 1] === "StayInScreen" && (!flagOn || flagOn.kind !== "lit" || flagOn.value !== false)) {
+                clampSprites.add(entId);
+              }
+            } else if (m === "say" || m === "sayText") {
+              const rawTxt = lowerExpr(call.args[0] || { kind: "lit", value: "" }, paramAliases);
+              const text = typeof rawTxt === "string" ? sanitizeArcadeString(rawTxt, 24, "") : rawTxt;
+              emitCmd(outCmds, { op: "sprite.say", id: entId, text });
+            } else if (m === "destroy") {
+              emitCmd(outCmds, { op: "sprite.setPos", id: entId, x: -128, y: -128 });
+              emitCmd(outCmds, { op: "sprite.setVel", id: entId, vx: 0, vy: 0 });
+            } else if (m === "setKind") {
+              const ent = spriteEntities.find((e) => e.id === entId);
+              if (ent) ent.kind = resolveSpriteKind(call.args[0]);
+            }
+            continue;
+          }
+        }
+
+        if (!chain) continue;
+        const full = chain.join(".");
+
+        if (full === "scene.setBackgroundColor") {
+          const c = lowerExpr(call.args[0] || { kind: "lit", value: 0 }, paramAliases);
+          if (typeof c === "number" && Number.isInteger(c)) {
+            const clamped = c & 0x0f;
+            if (isTopLevel && !bgColorSet) {
+              bgColor = clamped;
+              bgColorSet = true;
+            } else if (!isTopLevel) {
+              hasDynamicBg = true;
+            } else {
+              bgColor = clamped;
+            }
+            emitCmd(outCmds, { op: "set", name: "__bg", value: clamped });
+            emitCmd(outCmds, { op: "scene.bg", color: clamped });
+          } else {
+            hasDynamicBg = true;
+            emitCmd(outCmds, { op: "set", name: "__bg", value: c });
+            emitCmd(outCmds, { op: "scene.bg", color: c });
+          }
+          continue;
+        }
+
+        if (full === "controller.moveSprite") {
+          const entId = resolveSpriteEntityId(call.args[0], paramAliases);
+          if (entId) {
+            const vx = call.args[1] ? lowerExpr(call.args[1], paramAliases) : 100;
+            const vy = call.args[2] ? lowerExpr(call.args[2], paramAliases) : 100;
+            const stepX = scalePxtVelocity(vx);
+            const stepY = scalePxtVelocity(vy);
+            if (stepX !== 0) {
+              const negX = typeof stepX === "number" ? -stepX : { bin: ["-", 0, stepX] };
+              const leftThen = [];
+              emitCmd(leftThen, { op: "sprite.move", id: entId, dx: negX, dy: 0 });
+              emitCmd(onUpdateMoves, { op: "if", cond: { btn: "left" }, then: leftThen });
+              const rightThen = [];
+              emitCmd(rightThen, { op: "sprite.move", id: entId, dx: stepX, dy: 0 });
+              emitCmd(onUpdateMoves, { op: "if", cond: { btn: "right" }, then: rightThen });
+            }
+            if (stepY !== 0) {
+              const negY = typeof stepY === "number" ? -stepY : { bin: ["-", 0, stepY] };
+              const upThen = [];
+              emitCmd(upThen, { op: "sprite.move", id: entId, dx: 0, dy: negY });
+              emitCmd(onUpdateMoves, { op: "if", cond: { btn: "up" }, then: upThen });
+              const downThen = [];
+              emitCmd(downThen, { op: "sprite.move", id: entId, dx: 0, dy: stepY });
+              emitCmd(onUpdateMoves, { op: "if", cond: { btn: "down" }, then: downThen });
+            }
+          }
+          continue;
+        }
+
+        if (chain.length === 3 && chain[0] === "controller" && chain[2] === "onEvent") {
+          const btn = PXT_BUTTON_MAP[chain[1].toLowerCase()];
+          const evChain = resolveMemberChain(call.args[0]);
+          const evKind = evChain ? evChain[evChain.length - 1].toLowerCase() : "pressed";
+          const fnArg = call.args[1];
+          if (btn && fnArg && fnArg.kind === "fnExpr") {
+            const bodyCmds = [];
+            lowerStmts(fnArg.body, bodyCmds, paramAliases, false, blockDepth + 1);
+            const prevVar = `__prev_btn_${btn}`;
+            if (!trackedButtonEvents.has(btn)) {
+              trackedButtonEvents.add(btn);
+              emitCmd(onStart, { op: "set", name: prevVar, value: false });
+            }
+            let cond = { btn };
+            if (evKind === "pressed") {
+              cond = { bin: ["&&", { btn }, { not: { var: prevVar } }] };
+            } else if (evKind === "released") {
+              cond = { bin: ["&&", { not: { btn } }, { var: prevVar }] };
+            }
+            emitCmd(onUpdateButtonEvents, { op: "if", cond, then: bodyCmds });
+          }
+          continue;
+        }
+
+        if (full === "game.onUpdate" || full === "forever") {
+          const fnArg = call.args[0];
+          if (fnArg && fnArg.kind === "fnExpr") {
+            lowerStmts(fnArg.body, onUpdateUser, paramAliases, false, blockDepth + 1);
+          }
+          continue;
+        }
+
+        if (full === "game.onUpdateInterval") {
+          const msVal = lowerExpr(call.args[0] || { kind: "lit", value: 500 }, paramAliases);
+          const fnArg = call.args[1];
+          if (fnArg && fnArg.kind === "fnExpr") {
+            const frames = typeof msVal === "number" && msVal > 0 ? Math.max(1, Math.round(msVal / (1000 / 30))) : 15;
+            const ivVar = `__iv_${intervalSeq++}`;
+            emitCmd(onStart, { op: "set", name: ivVar, value: 0 });
+            const bodyCmds = [];
+            emitCmd(bodyCmds, { op: "set", name: ivVar, value: 0 });
+            lowerStmts(fnArg.body, bodyCmds, paramAliases, false, blockDepth + 1);
+            emitCmd(onUpdateUser, { op: "inc", name: ivVar, by: 1 });
+            emitCmd(onUpdateUser, { op: "if", cond: { bin: [">=", { var: ivVar }, frames] }, then: bodyCmds });
+          }
+          continue;
+        }
+
+        if (full === "sprites.onOverlap") {
+          const kindA = resolveSpriteKind(call.args[0]);
+          const kindB = resolveSpriteKind(call.args[1]);
+          const fnArg = call.args[2];
+          if (fnArg && fnArg.kind === "fnExpr") {
+            deferredOverlaps.push({
+              kindA,
+              kindB,
+              paramA: fnArg.params[0] || null,
+              paramB: fnArg.params[1] || null,
+              body: fnArg.body,
+            });
+          }
+          continue;
+        }
+
+        if (full === "info.setScore") {
+          emitCmd(outCmds, { op: "info.setScore", value: lowerExpr(call.args[0] || { kind: "lit", value: 0 }, paramAliases) });
+          continue;
+        }
+        if (full === "info.changeScoreBy") {
+          emitCmd(outCmds, { op: "info.changeScore", by: lowerExpr(call.args[0] || { kind: "lit", value: 1 }, paramAliases) });
+          continue;
+        }
+        if (full === "info.setLife") {
+          usesLife = true;
+          lifeInitialized = true;
+          emitCmd(outCmds, { op: "set", name: "__life", value: lowerExpr(call.args[0] || { kind: "lit", value: 3 }, paramAliases) });
+          continue;
+        }
+        if (full === "info.changeLifeBy") {
+          usesLife = true;
+          emitCmd(outCmds, { op: "inc", name: "__life", by: lowerExpr(call.args[0] || { kind: "lit", value: -1 }, paramAliases) });
+          continue;
+        }
+        if (full === "info.onLifeZero") {
+          usesLife = true;
+          const fnArg = call.args[0];
+          if (fnArg && fnArg.kind === "fnExpr") {
+            deferredLifeZero.push(fnArg.body);
+          }
+          continue;
+        }
+
+        if (full === "music.playTone") {
+          const freq = lowerExpr(call.args[0] || { kind: "lit", value: 440 }, paramAliases);
+          const durationMs = lowerExpr(call.args[1] || { kind: "lit", value: 120 }, paramAliases);
+          emitCmd(outCmds, { op: "music.playTone", freq, durationMs });
+          continue;
+        }
+        if (chain[0] === "music") {
+          if (chain.length === 3 && chain[2] === "play") {
+            const preset = PXT_MUSIC_PRESETS[chain[1].toLowerCase()] || { freq: 440, durationMs: 80 };
+            emitCmd(outCmds, { op: "music.playTone", freq: preset.freq, durationMs: preset.durationMs });
+          } else if (chain.length === 2 && (chain[1] === "play" || chain[1] === "playMelody" || chain[1] === "playSoundEffect")) {
+            emitCmd(outCmds, { op: "music.playTone", freq: 440, durationMs: 80 });
+          }
+          continue;
+        }
+
+        if (chain.length === 1 && declaredFuncs.has(chain[0])) {
+          emitCmd(outCmds, { op: "call", name: declaredFuncs.get(chain[0]) });
+          continue;
+        }
+      }
+    }
+  }
+
+  lowerStmts(astStmts, onStart, null, true);
+
+  if (usesLife && !lifeInitialized) {
+    emitCmdFront(onStart, { op: "set", name: "__life", value: 3 });
+  }
+  if (deferredLifeZero.length > 0) {
+    emitCmdFront(onStart, { op: "set", name: "__life_zero", value: false });
+  }
+  if (hasDynamicBg) {
+    emitCmdFront(onStart, { op: "set", name: "__bg", value: bgColor });
+  }
+
+  // Assemble onUpdate in deterministic phase order:
+  // 1. Per-frame background clear
+  // 2. Controller movement + button events (+ previous-state tracking)
+  // 3. Screen-stay clamps
+  // 4. User game.onUpdate / forever / game.onUpdateInterval blocks
+  // 5. Overlap handlers expanded over concrete (kindA, kindB) pairs
+  // 6. Life-zero check
+  const onUpdate = [];
+  emitCmd(onUpdate, { op: "scene.bg", color: hasDynamicBg ? { var: "__bg" } : bgColor });
+  for (const c of onUpdateMoves) onUpdate.push(c);
+  for (const c of onUpdateButtonEvents) onUpdate.push(c);
+  for (const btn of trackedButtonEvents) {
+    emitCmd(onUpdate, { op: "set", name: `__prev_btn_${btn}`, value: { btn } });
+  }
+  for (const entId of clampSprites) {
+    emitCmd(onUpdate, { op: "sprite.clamp", id: entId });
+  }
+  for (const c of onUpdateUser) onUpdate.push(c);
+
+  let overlapPairChecks = 0;
+  for (const ov of deferredOverlaps) {
+    if (!ov.body || ov.body.length === 0) continue;
+    const listA = spriteEntities.filter((e) => e.kind === ov.kindA);
+    const listB = spriteEntities.filter((e) => e.kind === ov.kindB);
+    for (const entA of listA) {
+      for (const entB of listB) {
+        if (entA.id === entB.id) continue;
+        overlapPairChecks += 1;
+        if (overlapPairChecks > ARCADE_MAX_COMPILED_CMDS) {
+          throw new Error(
+            `${programFile.path}: MakeCode Arcade compiled program exceeds maximum command budget (${ARCADE_MAX_COMPILED_CMDS})`,
+          );
+        }
+        const aliases = new Map();
+        if (ov.paramA) aliases.set(ov.paramA, entA.id);
+        if (ov.paramB) aliases.set(ov.paramB, entB.id);
+        const bodyCmds = [];
+        lowerStmts(ov.body, bodyCmds, aliases, false);
+        if (bodyCmds.length > 0) {
+          emitCmd(onUpdate, {
+            op: "if",
+            cond: { overlaps: [entA.id, entB.id] },
+            then: bodyCmds,
+          });
+        }
+      }
+    }
+  }
+
+  if (deferredLifeZero.length > 0) {
+    const lzBody = [];
+    emitCmd(lzBody, { op: "set", name: "__life_zero", value: true });
+    for (const bodyAst of deferredLifeZero) {
+      lowerStmts(bodyAst, lzBody, null, false);
+    }
+    emitCmd(onUpdate, {
+      op: "if",
+      cond: { bin: ["&&", { bin: ["<=", { var: "__life" }, 0] }, { not: { var: "__life_zero" } }] },
+      then: lzBody,
+    });
+  }
+
+  const rawTitle =
+    (pxtMeta && typeof pxtMeta.name === "string" && pxtMeta.name.trim() && pxtMeta.name.trim().toLowerCase() !== "untitled"
+      ? pxtMeta.name
+      : null) ||
+    (pxtMeta && typeof pxtMeta.description === "string" && pxtMeta.description.trim() ? pxtMeta.description : null) ||
+    options?.title ||
+    titleFromComment ||
+    "Arcade Game";
+
+  const bundle = {
+    schema: "id.arcade-bundle/v1",
+    title: sanitizeArcadeString(rawTitle, 64, "Arcade Game"),
+    bgColor: bgColor & 0x0f,
+    sprites,
+    onStart,
+    onUpdate,
+    ...(Object.keys(functions).length > 0 ? { functions } : {}),
+  };
+
+  const jsonText = JSON.stringify(bundle);
+  const scan = preflightArcadeJsonScan(jsonText, ARCADE_MAX_DEPTH);
+  if (!scan.ok) {
+    throw new Error(`${programFile.path}: compiled bundle exceeds offline sandbox bounds (${scan.code}): ${scan.reason}`);
+  }
+  const exprCheck = validateArcadeBundleExprDepth(bundle);
+  if (!exprCheck.ok) {
+    throw new Error(`${programFile.path}: compiled bundle exceeds bounds (${exprCheck.code}): ${exprCheck.reason}`);
+  }
+  return utf8Encode.encode(jsonText);
+}
+
+function findCompanionPxtJson(files, tsPath) {
+  const dir = tsPath.includes("/") ? tsPath.slice(0, tsPath.lastIndexOf("/") + 1) : "";
+  const sameDir = files.find((f) => f.path.toLowerCase() === `${dir}pxt.json`.toLowerCase());
+  if (sameDir) return sameDir;
+  return files.find((f) => f.path.toLowerCase() === "pxt.json" || f.path.toLowerCase().endsWith("/pxt.json")) || null;
+}
+
+function findCompanionMainTs(files, refPath) {
+  const dir = refPath.includes("/") ? refPath.slice(0, refPath.lastIndexOf("/") + 1) : "";
+  const isMain = (p) => {
+    const lower = p.toLowerCase();
+    return lower === "main.ts" || lower.endsWith("/main.ts");
+  };
+  const isProgramTs = (p) => {
+    const lower = p.toLowerCase();
+    return lower.endsWith(".ts") && !lower.endsWith(".g.ts") && !lower.endsWith(".d.ts");
+  };
+  return (
+    files.find((f) => f.path.toLowerCase() === `${dir}main.ts`.toLowerCase()) ||
+    files.find((f) => isMain(f.path)) ||
+    files.find((f) => f.path.toLowerCase().startsWith(dir.toLowerCase()) && isProgramTs(f.path)) ||
+    files.find((f) => isProgramTs(f.path)) ||
+    null
+  );
+}
+
+function packArcadeBundleJson(parsed, options, rawText = null) {
+  if (typeof rawText === "string") {
+    const scan = preflightArcadeJsonScan(rawText, ARCADE_MAX_DEPTH);
+    if (!scan.ok) {
+      throw new Error(`MakeCode Arcade bundle rejected (${scan.code}): ${scan.reason}`);
+    }
+  }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
     throw new Error("MakeCode Arcade source must be a JSON object");
+  }
+  for (const key of Object.getOwnPropertyNames(parsed)) {
+    if (PXT_DANGEROUS_KEYS.has(key)) {
+      throw new Error(`MakeCode Arcade bundle contains forbidden key '${key}'`);
+    }
+    if (ARCADE_FORBIDDEN_TOP_KEYS.has(key.toLowerCase())) {
+      throw new Error(`MakeCode Arcade bundle contains forbidden offline field '${key}'`);
+    }
   }
   const bundle = {
     schema: parsed.schema || "id.arcade-bundle/v1",
     title: parsed.title || options?.title || "Arcade Game",
+    ...(Number.isInteger(parsed.bgColor) ? { bgColor: parsed.bgColor & 0x0f } : {}),
     sprites: parsed.sprites ?? {},
     onStart: parsed.onStart ?? [],
     onUpdate: parsed.onUpdate ?? [],
     ...(parsed.functions !== undefined ? { functions: parsed.functions } : {}),
   };
   return utf8Encode.encode(JSON.stringify(bundle));
+}
+
+function compileMakeCodeArcade(files, entry, options) {
+  const lowerPath = entry.path.toLowerCase();
+  if (lowerPath.endsWith(".mkcd")) {
+    const text = decodeUtf8Text(entry.bytes, entry.path);
+    const scan = preflightArcadeJsonScan(text, ARCADE_MAX_DEPTH);
+    if (!scan.ok) {
+      throw new Error(`MakeCode Arcade bundle rejected (${scan.code}): ${scan.reason}`);
+    }
+    const parsed = JSON.parse(text);
+    return packArcadeBundleJson(parsed, options, text);
+  }
+  if (lowerPath.endsWith(".json")) {
+    const text = decodeUtf8Text(entry.bytes, entry.path);
+    const parsed = JSON.parse(text);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw new Error("MakeCode Arcade source must be a JSON object");
+    }
+    if (
+      parsed.schema === "id.arcade-bundle/v1" ||
+      (Array.isArray(parsed.onStart) && Array.isArray(parsed.onUpdate))
+    ) {
+      return packArcadeBundleJson(parsed, options, text);
+    }
+    const baseName = lowerPath.includes("/") ? lowerPath.slice(lowerPath.lastIndexOf("/") + 1) : lowerPath;
+    if (
+      baseName === "pxt.json" ||
+      Array.isArray(parsed.files) ||
+      Array.isArray(parsed.supportedTargets) ||
+      typeof parsed.preferredEditor === "string"
+    ) {
+      const programFile = findCompanionMainTs(files, entry.path);
+      if (!programFile) {
+        throw new Error("MakeCode Arcade pxt.json requires a companion main.ts source file");
+      }
+      return compileMakeCodePxtTs(files, programFile, parsed, options);
+    }
+    throw new Error("MakeCode Arcade JSON source must be an id.arcade-bundle/v1 bundle or pxt.json manifest");
+  }
+  if (lowerPath.endsWith(".ts")) {
+    let programFile = entry;
+    if (lowerPath.endsWith(".g.ts") || lowerPath.endsWith(".d.ts")) {
+      const mainTs = findCompanionMainTs(files, entry.path);
+      if (!mainTs) {
+        throw new Error("MakeCode Arcade pxt.json requires a companion main.ts source file");
+      }
+      programFile = mainTs;
+    } else if (!options?._explicitEntry) {
+      const pxtCandidate = findCompanionPxtJson(files, entry.path);
+      if (pxtCandidate) {
+        const mainTs = findCompanionMainTs(files, pxtCandidate.path);
+        if (mainTs) programFile = mainTs;
+      }
+    }
+    let pxtMeta = null;
+    const pxtFile = findCompanionPxtJson(files, programFile.path);
+    if (pxtFile) {
+      const pxtText = decodeUtf8Text(pxtFile.bytes, pxtFile.path);
+      const parsedMeta = JSON.parse(pxtText);
+      if (!parsedMeta || typeof parsedMeta !== "object" || Array.isArray(parsedMeta)) {
+        throw new Error(`MakeCode Arcade ${pxtFile.path} must be a JSON object`);
+      }
+      pxtMeta = parsedMeta;
+    }
+    return compileMakeCodePxtTs(files, programFile, pxtMeta, options);
+  }
+  throw new Error(`Unsupported MakeCode Arcade source file '${entry.path}'`);
 }
 
 // ============================================================================
@@ -2153,7 +4226,7 @@ const IN_RUNTIME_SPECS = Object.freeze({
     compile: compileZzt,
   }),
   "makecode-arcade": Object.freeze({
-    acceptedSourceExtensions: Object.freeze([".mkcd", ".json"]),
+    acceptedSourceExtensions: Object.freeze([".mkcd", ".ts", ".json"]),
     compile: compileMakeCodeArcade,
   }),
   zmachine: Object.freeze({
@@ -2266,7 +4339,6 @@ const GB_RAM_SIZE_BYTES = Object.freeze({
 
 const NES_SUPPORTED_MAPPERS = new Set([0, 2, 3]);
 const GENESIS_CONSOLE_SIGNATURES = new Set(["SEGA MEGA DRIVE ", "SEGA GENESIS    "]);
-const ARCADE_FORBIDDEN_TOP_KEYS = new Set(["url", "href", "src", "script", "eval", "import", "fetch", "network"]);
 
 function readU16LE(b, o) {
   return b[o] | (b[o + 1] << 8);
@@ -3134,6 +5206,9 @@ function validateMakeCodeArcadePure(bytes) {
   } catch {
     return { ok: false, code: "invalid_utf8", reason: "arcade bundle must be valid UTF-8 JSON" };
   }
+  const scan = preflightArcadeJsonScan(text, ARCADE_MAX_DEPTH);
+  if (!scan.ok) return scan;
+
   let data;
   try {
     data = JSON.parse(text);
@@ -3143,6 +5218,9 @@ function validateMakeCodeArcadePure(bytes) {
   if (!data || typeof data !== "object" || Array.isArray(data)) {
     return { ok: false, code: "invalid_schema", reason: "arcade bundle root must be an object" };
   }
+  const recCheck = validateArcadeNoDangerousRecursive(data, 0);
+  if (!recCheck.ok) return recCheck;
+
   for (const key of Object.keys(data)) {
     if (ARCADE_FORBIDDEN_TOP_KEYS.has(key.toLowerCase())) {
       return { ok: false, code: "forbidden_field", reason: `forbidden offline bundle field '${key}'` };
@@ -3154,12 +5232,23 @@ function validateMakeCodeArcadePure(bytes) {
   if (typeof data.title !== "string" || !data.title.trim() || data.title.length > 64) {
     return { ok: false, code: "invalid_title", reason: "bundle title must be 1..64 chars" };
   }
+  const spritesInput = "sprites" in data ? data.sprites : {};
+  const sprRes = validateArcadeSpriteMap(spritesInput);
+  if (!sprRes.ok) return sprRes;
+
   if (!Array.isArray(data.onStart) || !Array.isArray(data.onUpdate)) {
     return { ok: false, code: "invalid_program", reason: "bundle must provide onStart and onUpdate arrays" };
   }
-  if ("sprites" in data && (!data.sprites || typeof data.sprites !== "object" || Array.isArray(data.sprites))) {
-    return { ok: false, code: "invalid_sprites", reason: "sprites must be an object map" };
+  if (data.functions && typeof data.functions === "object" && !Array.isArray(data.functions)) {
+    for (const [k, v] of Object.entries(data.functions)) {
+      if (!Array.isArray(v)) {
+        return { ok: false, code: "invalid_program", reason: `function '${k}' must be a command array` };
+      }
+    }
   }
+  const exprCheck = validateArcadeBundleExprDepth(data);
+  if (!exprCheck.ok) return exprCheck;
+
   return { ok: true };
 }
 
@@ -3833,7 +5922,8 @@ export async function compileCartridgeSource(params) {
 
   let compiledBytes;
   try {
-    compiledBytes = IN_RUNTIME_SPECS[systemId].compile(normalizedFiles, entryFile, options || {});
+    const compileOpts = { ...(options || {}), _explicitEntry: Boolean(entry) };
+    compiledBytes = IN_RUNTIME_SPECS[systemId].compile(normalizedFiles, entryFile, compileOpts);
   } catch (err) {
     return {
       ok: false,

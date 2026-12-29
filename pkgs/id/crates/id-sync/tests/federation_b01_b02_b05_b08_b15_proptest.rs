@@ -1,6 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 //! Property-based integration tests covering `federation::slices` B01, B02,
 //! B05, and B15 in `id-sync`.
+//! Host-side Rust property-test suite operating above the Wasm32 guest ABI (`pkgs/id/examples/roc-world/ABI.md`, `pkgs/id/examples/roc-world/platform.roc`).
 
 use std::collections::{BTreeMap, BTreeSet};
 

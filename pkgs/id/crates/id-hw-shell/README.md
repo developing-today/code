@@ -76,6 +76,9 @@ its own iroh (or paired-node) transport.
 - `tests/hw_thin_profile_1105z.rs` (`S3.16`): `ThinClient` initial
   state, single-room subscribe/unsubscribe frame round-trips, and
   guard errors (`AlreadySubscribed`, `WrongRoom`, invalid room IDs);
+- `tests/hw_thin_profile_20261229_1741z.rs` (`S3.16`, #27689, #28004,
+  #10929): `ThinClient` single-room MCU client state-machine and
+  postcard-v1 thin wire codec contract checks;
 - `tests/live_wake.rs`: the behavioral check against a
   self-hosted world (in-process host): wake → presence + journal
   head → presented choice → confirm → the program records the
@@ -84,6 +87,9 @@ its own iroh (or paired-node) transport.
   `capability_statement()` and `HwShell` frames to
   `contract/shell-suite.v1.json` and the committed
   `contract/sessions/hardware.jsonl` conformance session;
+- `tests/thin_profile_0440z.rs` (`S3.16`, #27689): `ThinClient`
+  `ConfirmAct` correlation guards and inbound `apply_frame`
+  snapshot/presence/journal-head state-machine folding;
 - `tests/thin_profile_1622z.rs` (`S3.16`, #27689): `ThinClient`
   single-room occupancy, clean unsubscribe, and canonical
   postcard-v1 thin wire bounds.

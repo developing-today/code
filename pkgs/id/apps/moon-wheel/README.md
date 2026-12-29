@@ -45,3 +45,4 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/moon-wheel/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/moon-wheel/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/moon-wheel/stdio/build.sh
 ```
+- **Purity & Permissions:** `purity = "pure"`, `permissions = []` (matches `wants = |_m| "{}"` and 45 inline `expect` tests in `game/Game.roc`)

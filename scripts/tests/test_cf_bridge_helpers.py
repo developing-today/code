@@ -116,8 +116,18 @@ class TestCfSecret(BridgeTestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         (rec,) = self.records()
         argv = rec["argv"]
-        self.assertEqual(argv[:7], ["workers", "secrets", "update", "MY_SECRET",
-                                    "--worker", "my-worker", "--text"])
+        self.assertEqual(
+            argv[:7],
+            [
+                "workers",
+                "secrets",
+                "update",
+                "MY_SECRET",
+                "--worker",
+                "my-worker",
+                "--text",
+            ],
+        )
         self.assertTrue(argv[7].startswith("@"))
         self.assertNotIn(VALUE, " ".join(argv))
         entry = rec["files"][argv[7]]
@@ -135,9 +145,7 @@ class TestCfSecret(BridgeTestCase):
         self.assertEqual(bytes.fromhex(entry["hex"]), value.encode())
 
     def test_dry_run_is_forwarded(self):
-        r = self.run_helper(
-            CF_SECRET, ["--worker", "w", "--dry-run"], self.payload()
-        )
+        r = self.run_helper(CF_SECRET, ["--worker", "w", "--dry-run"], self.payload())
         self.assertEqual(r.returncode, 0, r.stderr)
         (rec,) = self.records()
         self.assertEqual(rec["argv"][-1], "--dry-run")

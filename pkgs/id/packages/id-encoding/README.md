@@ -16,5 +16,17 @@ Run the vectors with `roc test packages/id-encoding/package.roc`.
 
 ## Package export boundary and test entry list
 
-- **Exposed package modules (`package.roc`)**: `package [Base16, Base32, Base58, Base64, Radix] {}`.
-- [Consumer tests](tests/package.roc) include `Base32Hex0526z`, `Base64Base160716z`, `EncodingBoundary1533z` and `RadixBase581820z`.
+- **Exposed package modules ([`package.roc`](package.roc))**: `package [Base16, Base32, Base58, Base64, Radix] {}`.
+- **Consumer tests** (`roc test pkgs/id/packages/id-encoding/tests/package.roc`): [`tests/package.roc`](tests/package.roc) mounts `encoding: "../package.roc"` and runs 52 `expect` assertions across five modules:
+  - [`tests/Consumer.roc`](tests/Consumer.roc) (33 `expect`s)
+  - [`tests/Base32Hex0526z.roc`](tests/Base32Hex0526z.roc) (4 `expect`s)
+  - [`tests/Base64Base160716z.roc`](tests/Base64Base160716z.roc) (4 `expect`s)
+  - [`tests/EncodingBoundary1533z.roc`](tests/EncodingBoundary1533z.roc) (4 `expect`s)
+  - [`tests/RadixBase581820z.roc`](tests/RadixBase581820z.roc) (7 `expect`s)
+
+## Scheduled CI & Fleet Registry
+
+Recurring `pkgs/id` verification schedules are tracked in [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md):
+
+- [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml): scheduled daily at `17 7 * * *` (UTC).
+- [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml): scheduled daily at `41 8 * * *` (UTC).

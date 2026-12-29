@@ -57,7 +57,7 @@ Declared in `app.toml` and `core/App.roc`:
 - **Program & web interface**: `[program] kind = "roc-world"`, `source = "program/"`; `[interfaces.web] mode = "adapter"`, `route = "/html-viewer"`
 - **Supported platforms (8)**: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & bundle**: `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/html-viewer-web.wasm"`
-- **Source & WANTS contract**: `app.toml:22-23` declares `purity = "impure"` and `permissions = ["http.fetch"]`, while `core/App.roc` (18 inline `expect` tests) returns `wants = |_model| "{}"` at `core/App.roc:157-158` (and asserts `wants(m1) == "{}"` at `core/App.roc:2493`), conforming to [`roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol), [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md), and [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) without yet issuing runtime `http.fetch` capability requests.
+- **Source & WANTS contract**: `app.toml:22-23` declares `purity = "impure"` and `permissions = ["http.fetch"]`, while `core/App.roc` (18 inline `expect` tests) returns `wants = |_model| "{}"` at `core/App.roc:157-158` (and asserts `wants(m1) == "{}"` at `core/App.roc:2481`), conforming to [`roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol), [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md), and [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) without yet issuing runtime `http.fetch` capability requests.
 - **Host adapters**:
   - `program/main.roc` ([`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)): binds `App.program` (`core/App.roc:81-91`)
   - `web/main.roc` ([`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc), bundle `web/html-viewer-web.wasm`): binds `App.program` (`core/App.roc:81-91`)
@@ -69,9 +69,21 @@ From the repository root inside `nix develop ./pkgs/id`:
 
 ```bash
 nix develop ./pkgs/id --command roc test pkgs/id/apps/html-viewer/core/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/html-viewer/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/html-viewer/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/html-viewer/stdio/main.roc
 nix develop ./pkgs/id --command bash pkgs/id/apps/html-viewer/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/html-viewer/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/html-viewer/stdio/build.sh
+python3 -I pkgs/id/scripts/roc_app_census.py --check --app html-viewer
 ```
 
 The build scripts emit `program/html-viewer.wasm`, `web/html-viewer-web.wasm`, and `stdio/html-viewer-stdio`.
+
+## Fleet Schedule & CI References
+
+Automated checks and scheduled runs covering `pkgs/id` components are tracked in the repository's central schedule registry and GitHub Actions workflows:
+
+- [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
+- [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC).
+- [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC).

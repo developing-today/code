@@ -45,28 +45,28 @@ Late 2025 and 2026 marked an inflection point for authenticated time infrastruct
 
 Moving from `ntpd-rs 1.9.0` (which shipped experimental `NTPv5` draft-9, experimental `CSPTP`, SRV-style NTS pools, multi-homed server support, an AppArmor profile, and fixes for NTS cookie-request CPU spikes and control-socket input capping) to `Statime 2.0` introduces breaking packaging renames ([`ntpd-rs` Releases](https://github.com/pendulum-project/ntpd-rs/releases), [Statime Rename Post](https://trifectatech.org/blog/new-name-for-ntpd-rs-statime/)):
 
-| Component | Legacy `ntpd-rs` (`<= 1.9.x`) | Unified `Statime` (`>= 2.0`) |
-| :--- | :--- | :--- |
-| **Binaries** | `ntp-ctl`, `ntp-daemon`, `ntp-metrics-exporter` | `statime`, `statime-daemon`, `statime-metrics` |
-| **systemd Units** | `ntpd-rs.service`, `ntpd-rs-metrics.service` | `statime.service`, `statime-metrics.service` |
-| **Rust Crates** | `ntpd`, `ntp-proto`, `statime` (PTP-only) | `statime`, `statime-ntp`, `statime-ptp` |
-| **GitHub Repo** | `pendulum-project/ntpd-rs` | `trifectatechfoundation/statime` (`pendulum-project/statime` archived) |
+| Component         | Legacy `ntpd-rs` (`<= 1.9.x`)                   | Unified `Statime` (`>= 2.0`)                                           |
+| :---------------- | :---------------------------------------------- | :--------------------------------------------------------------------- |
+| **Binaries**      | `ntp-ctl`, `ntp-daemon`, `ntp-metrics-exporter` | `statime`, `statime-daemon`, `statime-metrics`                         |
+| **systemd Units** | `ntpd-rs.service`, `ntpd-rs-metrics.service`    | `statime.service`, `statime-metrics.service`                           |
+| **Rust Crates**   | `ntpd`, `ntp-proto`, `statime` (PTP-only)       | `statime`, `statime-ntp`, `statime-ptp`                                |
+| **GitHub Repo**   | `pendulum-project/ntpd-rs`                      | `trifectatechfoundation/statime` (`pendulum-project/statime` archived) |
 
 ## 3. Comparative Matrix: NTS (`RFC 8915`) vs. Roughtime (`RFC 10049`) vs. Classic NTP (`RFC 5905`)
 
-| Dimension | NTS (`RFC 8915` / `Statime 2.0` / `chrony`) | Roughtime (`RFC 10049` / `roughenough`) | Classic NTP (`RFC 5905`) |
-| :--- | :--- | :--- | :--- |
-| **Cryptographic Auth** | TLS 1.3 (`NTS-KE`) + stateless `AES-SIV` per UDP packet | Ed25519 / ECDSA P-384 Merkle-batched signatures | None (cleartext UDP; optional symmetric MAC rarely used) |
-| **Typical Accuracy** | Sub-millisecond (~100 µs at Meta/LAN; ~1–5 ms WAN) | Coarse (~1 s radius; designed for bootstrap, not slewing) | Sub-millisecond (unauthenticated) |
-| **Dead-RTC Cold Bootstrap** | **Circular dependency**: TLS 1.3 cert check needs an approximate clock | **Solves bootstrap**: pinned server public keys require no prior clock | Works without clock, but trivially spoofable |
-| **Malfeasance Proofs** | None (authentic server can still sign wrong time) | **Built-in**: chained nonces prove a lying server cryptographically | None |
-| **Public Ecosystem (2026)** | ~65 public servers (~2% of pool); `time.cloudflare.com`, `nts.meta.com`, `sectime.org`, `nts.netnod.se`, `ptbtime1.ptb.de` | Small ecosystem (Cloudflare, Google, community relays) | ~3,735+ EU pool servers |
+| Dimension                   | NTS (`RFC 8915` / `Statime 2.0` / `chrony`)                                                                                | Roughtime (`RFC 10049` / `roughenough`)                                | Classic NTP (`RFC 5905`)                                 |
+| :-------------------------- | :------------------------------------------------------------------------------------------------------------------------- | :--------------------------------------------------------------------- | :------------------------------------------------------- |
+| **Cryptographic Auth**      | TLS 1.3 (`NTS-KE`) + stateless `AES-SIV` per UDP packet                                                                    | Ed25519 / ECDSA P-384 Merkle-batched signatures                        | None (cleartext UDP; optional symmetric MAC rarely used) |
+| **Typical Accuracy**        | Sub-millisecond (~100 µs at Meta/LAN; ~1–5 ms WAN)                                                                         | Coarse (~1 s radius; designed for bootstrap, not slewing)              | Sub-millisecond (unauthenticated)                        |
+| **Dead-RTC Cold Bootstrap** | **Circular dependency**: TLS 1.3 cert check needs an approximate clock                                                     | **Solves bootstrap**: pinned server public keys require no prior clock | Works without clock, but trivially spoofable             |
+| **Malfeasance Proofs**      | None (authentic server can still sign wrong time)                                                                          | **Built-in**: chained nonces prove a lying server cryptographically    | None                                                     |
+| **Public Ecosystem (2026)** | ~65 public servers (~2% of pool); `time.cloudflare.com`, `nts.meta.com`, `sectime.org`, `nts.netnod.se`, `ptbtime1.ptb.de` | Small ecosystem (Cloudflare, Google, community relays)                 | ~3,735+ EU pool servers                                  |
 
 ## 4. Failure Modes & Design Trade-Offs (Verified Operational Limits)
 
 1. **On-Path Delay Attacks Remain Unsolvable by Crypto**: As Meta's October 2026 engineering post and `RFC 8915` emphasize, an on-path attacker who delays genuine NTS packets shifts the client's calculated clock by up to **half the injected delay** ([Meta Engineering](https://engineering.fb.com/2026/10/06/production-engineering/nts-authenticated-time-at-meta/)). Mitigate exclusively through **multi-AS quorum** (e.g., querying `time.cloudflare.com`, `nts.meta.com`, `nts.netnod.se`, and `ptbtime1.ptb.de` concurrently) plus strict step-size sanity bounds.
 2. **Circular TLS Bootstrapping on Dead RTCs**: Embedded devices, fresh VMs, or homelab nodes booting with a dead CMOS battery cannot validate `NTS-KE`'s TLS 1.3 certificate dates. Pair **Roughtime (`RFC 10049`)** for initial coarse boot-time verification with **NTS (`RFC 8915`)** for continuous sub-millisecond discipline.
-3. **Authenticated-but-Wrong Servers**: NTS authenticates the *transport identity*, not the accuracy of the upstream GNSS/atomic clock. Always run at least 3–4 independent NTS sources with distinct Stratum-1 lineages.
+3. **Authenticated-but-Wrong Servers**: NTS authenticates the _transport identity_, not the accuracy of the upstream GNSS/atomic clock. Always run at least 3–4 independent NTS sources with distinct Stratum-1 lineages.
 4. **Distribution Default Gaps**: `systemd-timesyncd` does **not** support NTS; Linux hosts running `systemd-timesyncd` silently remain on unauthenticated UDP NTP until switched to `Statime` (`ntpd-rs`) or `chrony` ([LinuxCommunity NTS Guide](https://linuxcommunity.io/t/from-ntp-to-nts/5870)).
 5. **Cookie-Exhaustion & DoS Hardening**: `ntpd-rs` previously patched a network-triggerable CPU spike when clients requested excessive NTS cookies and capped `ntp-ctl` socket input sizes ([`ntpd-rs` Releases](https://github.com/pendulum-project/ntpd-rs/releases)); self-hosted NTS servers must stay current on `1.9.x` or migrate to `Statime 2.0`.
 
@@ -85,14 +85,14 @@ Moving from `ntpd-rs 1.9.0` (which shipped experimental `NTPv5` draft-9, experim
 
 ## 7. Primary Sources & References
 
-- [Trifecta Tech Foundation — *A New Name for `ntpd-rs`: Statime* (Nov 17, 2026)](https://trifectatech.org/blog/new-name-for-ntpd-rs-statime/)
+- [Trifecta Tech Foundation — _A New Name for `ntpd-rs`: Statime_ (Nov 17, 2026)](https://trifectatech.org/blog/new-name-for-ntpd-rs-statime/)
 - [Trifecta Tech Foundation — `Statime` (formerly `ntpd-rs`) Project Overview](https://trifectatech.org/projects/ntpd-rs/)
 - [Trifecta Tech Foundation — `Statime` Workplan (`CSPTP`, Clock Library, Canonical Adoption)](https://trifectatech.org/initiatives/workplans/statime/)
 - [Trifecta Tech Foundation — `ntpd-rs` / `Statime` GitHub Releases (`v1.9.0`, June 12, 2026)](https://github.com/pendulum-project/ntpd-rs/releases)
-- [Trifecta Tech Foundation — *`ntpd-rs` Now Supports Version 5 of NTP* (July 11, 2025)](https://trifectatech.org/blog/ntpd-rs-now-supports-version-5-of-the-network-time-protocol/)
+- [Trifecta Tech Foundation — _`ntpd-rs` Now Supports Version 5 of NTP_ (July 11, 2025)](https://trifectatech.org/blog/ntpd-rs-now-supports-version-5-of-the-network-time-protocol/)
 - [Trifecta Tech Foundation — `Sectime.org` NTS Pooling Project (Nov 5, 2026)](https://trifectatech.org/projects/sectime/)
-- [Meta Engineering — *NTS: Authenticated Time at Meta* (`nts.meta.com`, Oct 6, 2026)](https://engineering.fb.com/2026/10/06/production-engineering/nts-authenticated-time-at-meta/)
-- [IETF `draft-ietf-ntp-ntpv5-10` — *Network Time Protocol Version 5* (Oct 29, 2026)](https://datatracker.ietf.org/doc/draft-ietf-ntp-ntpv5/)
+- [Meta Engineering — _NTS: Authenticated Time at Meta_ (`nts.meta.com`, Oct 6, 2026)](https://engineering.fb.com/2026/10/06/production-engineering/nts-authenticated-time-at-meta/)
+- [IETF `draft-ietf-ntp-ntpv5-10` — _Network Time Protocol Version 5_ (Oct 29, 2026)](https://datatracker.ietf.org/doc/draft-ietf-ntp-ntpv5/)
 - [IETF `draft-ietf-ntp-ntpv5-10` HTML Specification](https://datatracker.ietf.org/doc/html/draft-ietf-ntp-ntpv5)
-- [NTP Tester — *NTS (Network Time Security) 2026 Landscape & Configuration*](https://www.ntp-tester.eu/nts.html)
-- [LinuxCommunity — *From NTP to NTS (`time.cloudflare.com` & `chrony` vs. `systemd-timesyncd`)*](https://linuxcommunity.io/t/from-ntp-to-nts/5870)
+- [NTP Tester — _NTS (Network Time Security) 2026 Landscape & Configuration_](https://www.ntp-tester.eu/nts.html)
+- [LinuxCommunity — _From NTP to NTS (`time.cloudflare.com` & `chrony` vs. `systemd-timesyncd`)_](https://linuxcommunity.io/t/from-ntp-to-nts/5870)

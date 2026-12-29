@@ -5,7 +5,7 @@ import { bundled } from "./bundled.mjs";
 import packagedApps from "./packaged.json" with { type: "json" };
 import runSupport from "./run-support.json" with { type: "json" };
 import { MAX_PACKAGE, collectRetired, getPackage, putPackage, reserve, scheduleSweep } from "./r2.mjs";
-import { POOL_EXCLUDED_IDS, isPoolExcluded } from "./pool-id.mjs";
+import { POOL_EXCLUDED_IDS, isPoolExcluded as isBasePoolExcluded } from "./pool-id.mjs";
 import { publicReplayCounts } from "./runs.mjs";
 import { GENRE_CATALOG } from "../store/publish.mjs";
 import { checkSpdxPolicy, defaultRegistry } from "../platforms/system-registry.mjs";
@@ -15,6 +15,7 @@ import {
   encodeBase64,
   persistSourceCompileGraph,
 } from "./source-compile.mjs";
+import { isPoolExcludedScope, listBoardSpecs } from "./board-specs.mjs";
 
 export { GENRE_CATALOG };
 const GENRE_CATALOG_SET = new Set(GENRE_CATALOG);
@@ -672,8 +673,12 @@ function isSafeWebPath(raw) {
   return raw.split("/").slice(1).every(seg => seg.length > 0 && seg !== "." && seg !== "..");
 }
 
+function isPoolValueExcluded(value, opts = { failClosedPercent: true }) {
+  return isBasePoolExcluded(value, opts) || isPoolExcludedScope(value, opts);
+}
+
 export function isLeaderboardExcluded(appId) {
-  return isPoolExcluded(appId);
+  return isPoolValueExcluded(appId);
 }
 
 export function isWorldOnlyManifest(raw) {
@@ -960,7 +965,10 @@ export function discoverApp(rawEntry) {
   const entry = hydrateCartridgeListing(rawEntry);
   const resolved = resolveKnownEntryDefaults(entry);
   const { id, kind, programKind } = resolved;
-  const excluded = isLeaderboardExcluded(entry.id) || isPoolExcluded(entry.name, { failClosedPercent: false });
+  const excluded =
+    isLeaderboardExcluded(entry.id) ||
+    isLeaderboardExcluded(entry.cartridgeSlug) ||
+    isPoolValueExcluded(entry.name, { failClosedPercent: false });
   const isFixture = kind === "fixture" || programKind === "fixture" || kind === "fixture-subset" || programKind === "fixture-subset";
   const isCartridgeMachine = kind === "cartridge-machine" || programKind === "cartridge-machine";
   const isCartridge = kind === "cartridge" || programKind === "cartridge";
@@ -997,21 +1005,47 @@ export function discoverApp(rawEntry) {
       : isDriftline ? true
       : HAS_PAUSE_NEXT_TICK_IDS.has(id)
   );
+  const sysDesc = isCartridge && typeof entry.systemId === "string" && entry.systemId
+    ? defaultRegistry.get(entry.systemId)
+    : null;
+  const cartridgeLeaderboardEligible = Boolean(
+    isCartridge &&
+    !excluded &&
+    (sysDesc || entry.hasRamWatch === true || entry.hasReplaySupport === true || entry.hasHostAbi === true)
+  );
   const hasSnapshotRestore = entry.hasSnapshotRestore ?? (
-    excluded || isFixture || isCartridgeMachine || isCartridge || isPlatform || isLocalService || isWebApp
-      ? false
-      : (isDriftline || hasKnownRocMeta || programKind.startsWith("roc-"))
+    cartridgeLeaderboardEligible
+      ? true
+      : excluded || isFixture || isCartridgeMachine || isCartridge || isPlatform || isLocalService || isWebApp
+        ? false
+        : (isDriftline || hasKnownRocMeta || programKind.startsWith("roc-"))
   );
 
   const hosts = hostCompatibility({ ...entry, ...resolved });
   const excludedReason = excluded ? "pool_has_no_score" :
     isCartridgeMachine ? "cartridge_machine" :
-    isCartridge ? "cartridge" :
+    isCartridge ? (cartridgeLeaderboardEligible ? null : "unsupported_cartridge_system") :
     isFixture ? (entry.excludedReason ?? (kind === "fixture-subset" ? "fixture_subset" : "fixture")) :
     isPlatform ? "platform" :
     isLocalService ? "local_service" :
     !hasAppResult ? "no_app_result" : null;
-  const leaderboardEligible = !excluded && !isFixture && !isCartridgeMachine && !isCartridge && !isPlatform && !isLocalService && !isWebApp && hasAppResult;
+  const leaderboardEligible = !excluded && (
+    cartridgeLeaderboardEligible ||
+    (!isFixture && !isCartridgeMachine && !isCartridge && !isPlatform && !isLocalService && !isWebApp && hasAppResult)
+  );
+  const selfReportedLookup = !excluded;
+  const verificationTiers = excluded
+    ? []
+    : isCartridge
+      ? (cartridgeLeaderboardEligible
+          ? ["verified_replay", "verified_ram_watch", "verified_host_abi", "self_reported"]
+          : ["self_reported"])
+      : leaderboardEligible
+        ? ["verified_roc", "self_reported"]
+        : ["self_reported"];
+  const boards = excluded
+    ? []
+    : listBoardSpecs(id, { systemId: entry.systemId ?? null }).map((b) => b.boardId);
   const pkgMeta = typeof id === "string" ? PACKAGED_BY_ID.get(id) : undefined;
   const idFallback = typeof id === "string" ? FALLBACK_GENRES_BY_ID.get(id) : undefined;
   const rawEntryGenres = Array.isArray(entry.genres) ? entry.genres.filter(isValidGenreSlug) : [];
@@ -1091,7 +1125,11 @@ export function discoverApp(rawEntry) {
       excluded,
       eligible: leaderboardEligible,
       reason: excludedReason,
+      selfReportedLookup,
+      defaultFilter: "verified_tier",
       provenance: ["audited", "verified", "self_reported", "offline"],
+      verificationTiers,
+      boards,
     },
     evidenceBasis: "manifest-declaration",
     hosts,
@@ -1338,10 +1376,13 @@ export function manifest(m) {
   check(Array.isArray(pages) && pages.length <= 5,"Up to five pages");
   const name = text(m.name,128,"name",true).normalize("NFC");
   if (
-    (isLeaderboardExcluded(m.id) || isPoolExcluded(name, { failClosedPercent: false })) &&
+    (isLeaderboardExcluded(m.id) ||
+      isLeaderboardExcluded(m.cartridgeSlug) ||
+      isPoolValueExcluded(name, { failClosedPercent: false })) &&
     (m.leaderboardSupport?.eligible === true ||
       m.leaderboardSupport?.supported === true ||
-      m.leaderboardSupport?.excluded === false)
+      m.leaderboardSupport?.excluded === false ||
+      m.leaderboardSupport?.selfReportedLookup === true)
   ) {
     check(false, "Pool tables have no ranked leaderboard.");
   }
