@@ -9,10 +9,7 @@ import { describe, expect, it } from "vitest";
 import worker, { SNAPSHOT_KEY, type Env } from "../src/index.ts";
 
 const fixturesDir = join(dirname(fileURLToPath(import.meta.url)), "fixtures");
-const snapshotText = readFileSync(
-  join(fixturesDir, "wire-fixture", "snapshot.json"),
-  "utf8",
-);
+const snapshotText = readFileSync(join(fixturesDir, "wire-fixture", "snapshot.json"), "utf8");
 
 class FakeBucket {
   private objects = new Map<string, { etag: string; text: string }>();
@@ -48,16 +45,10 @@ function navRequest(token?: string, body?: unknown): Request {
 describe("the id-nav worker", () => {
   it("serves version and health without auth", async () => {
     const bucket = new FakeBucket();
-    const version = await worker.fetch(
-      new Request("https://id-nav.test/version"),
-      env(bucket),
-    );
+    const version = await worker.fetch(new Request("https://id-nav.test/version"), env(bucket));
     expect(version.status).toBe(200);
     expect(await version.json()).toEqual({ service: "id-nav", version: "0.1.0-test" });
-    const health = await worker.fetch(
-      new Request("https://id-nav.test/healthz"),
-      env(bucket),
-    );
+    const health = await worker.fetch(new Request("https://id-nav.test/healthz"), env(bucket));
     expect(await health.json()).toEqual({ ok: true });
   });
 
@@ -104,13 +95,7 @@ describe("the id-nav worker", () => {
     expect(answer.headers.get("x-id-nav-snapshot")).toBe("1767225600");
     const body = (await answer.json()) as { result: string; items: { node: { id: string } }[] };
     expect(body.result).toBe("page");
-    expect(body.items.map((item) => item.node.id)).toEqual([
-      "post",
-      "reply",
-      "v2",
-      "fork",
-      "alice",
-    ]);
+    expect(body.items.map((item) => item.node.id)).toEqual(["post", "reply", "v2", "fork", "alice"]);
   });
 
   it("a republished snapshot changes the answers and the stamp", async () => {
@@ -132,10 +117,7 @@ describe("the id-nav worker", () => {
       created_at: 18,
     });
     bucket.put(SNAPSHOT_KEY, "refresh-2", JSON.stringify(next));
-    const after = await worker.fetch(
-      navRequest("tok", { op: "backlinks", id: "note" }),
-      env(bucket, "tok"),
-    );
+    const after = await worker.fetch(navRequest("tok", { op: "backlinks", id: "note" }), env(bucket, "tok"));
     expect(after.headers.get("x-id-nav-snapshot")).toBe("1767225900");
     const body = (await after.json()) as { items: { node: { id: string } }[] };
     expect(body.items.map((item) => item.node.id)).toEqual(["reply", "fresh"]);
