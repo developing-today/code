@@ -14,16 +14,17 @@
 //! - Unsupported `MigrateOut` / `AbortMigration` refusals and `ReplicaList` /
 //!   `ReplicaStatus` / `ReplicaRemove` contracts on a clean root.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use ed25519_dalek::SigningKey;
-use id_worlds::host::{HostLifecycle, LifecycleState, WakeMode};
+use id_worlds::host::{HostLifecycle, LifecycleState, WakeMode, open_in_root};
 use id_worlds::host_control::ControlRequest;
-use id_worlds::host_opener::{HostedOpener, RootOpener};
+use id_worlds::host_opener::HostedOpener;
 use id_worlds::host_snapshots::{MIN_SNAPSHOT_INTERVAL_SECS, SnapshotPolicy, list_sets};
 use id_worlds::node_control::NodeControl;
-use id_worlds::world_hub::{HubLimits, WorldHub};
+use id_worlds::world_hub::{HubLimits, OpenFuture, WorldHub, WorldOpener};
+use id_worlds::world_storage::JOURNAL_FILE;
 use proptest::prelude::*;
 use tempfile::TempDir;
 
@@ -55,6 +56,56 @@ fn data_root_with(names: &[&str]) -> Result<TempDir, TestCaseError> {
             .map_err(|err| TestCaseError::fail(format!("journal write failed: {err}")))?;
     }
     Ok(root)
+}
+
+/// Local equivalent of production's `#[cfg(test)] pub(crate) RootOpener`
+/// (src/host_opener.rs:148-200): production's opener is crate-internal
+/// test support, so this stem defines the same opener over the public
+/// `WorldOpener` trait and public `host::open_in_root`, exactly as
+/// tests/hosted_partition_admission.rs does.
+struct RootOpener {
+    root: PathBuf,
+}
+
+impl WorldOpener for RootOpener {
+    fn open<'a>(&'a self, name: &'a str, create: bool) -> OpenFuture<'a> {
+        Box::pin(async move {
+            if !self.exists(name) {
+                if !create {
+                    return Ok(None);
+                }
+                std::fs::create_dir_all(self.root.join(name))?;
+            }
+            let (service, _) = open_in_root(&self.root, name).await?;
+            Ok(Some(service))
+        })
+    }
+
+    fn exists(&self, name: &str) -> bool {
+        self.root.join(name).join(JOURNAL_FILE).is_file()
+    }
+
+    fn list(&self) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(&self.root)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|entry| self.exists(&entry.file_name().to_string_lossy()))
+            .filter_map(|entry| entry.file_name().into_string().ok())
+            .collect();
+        names.sort();
+        names
+    }
+
+    fn durable(&self) -> bool {
+        true
+    }
+
+    fn stored_bytes(&self, name: &str) -> Option<u64> {
+        std::fs::metadata(self.root.join(name).join(JOURNAL_FILE))
+            .ok()
+            .map(|meta| meta.len())
+    }
 }
 
 fn build_node(

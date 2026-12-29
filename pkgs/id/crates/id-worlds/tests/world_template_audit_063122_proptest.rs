@@ -250,7 +250,7 @@ proptest! {
         prop_assert!(matches!(
             import_dup_role,
             Err(TemplateImportError::DuplicateRole { ref name }) if name == &role_name
-        ));
+        , "expected DuplicateRole"));
 
         // 4. Export currently permits duplicate program identities, while import rejects them.
         let dup_prog = ProgramIdentity {
@@ -273,7 +273,7 @@ proptest! {
         prop_assert!(matches!(
             import_dup_prog,
             Err(TemplateImportError::DuplicateProgram { .. })
-        ));
+        , "expected DuplicateProgram"));
     }
 
     #[test]
@@ -320,7 +320,7 @@ proptest! {
         prop_assert!(matches!(
             atomic_err,
             Err(TemplateImportError::ProvenanceViolation { .. })
-        ));
+        , "expected ProvenanceViolation"));
         prop_assert!(imported.installs.is_empty());
         prop_assert_eq!(imported.gaps.len(), 2);
 
@@ -481,7 +481,7 @@ proptest! {
         ];
         let projected = template_source_from_journal(&valid_entries, &[])
             .map_err(|e| TestCaseError::fail(format!("{e}")))?;
-        prop_assert_eq!(projected.programs, vec![matching_id]);
+        prop_assert_eq!(&projected.programs, &vec![matching_id]);
         let exported = export_template(&projected)
             .map_err(|e| TestCaseError::fail(format!("{e}")))?;
         let imported = import_template(&exported, &world_id, &[])

@@ -115,11 +115,19 @@ proptest! {
             .unwrap();
         rt.block_on(async {
             let dir = tempfile::tempdir().unwrap();
+            // Open the host lifecycle BEFORE the world directory exists:
+            // HostLifecycle::open rebuilds the host file from journal
+            // directories already under the root (src/host.rs:1326,
+            // HostFile::rebuild), so a pre-created journal world is
+            // already recorded and Adopt would fail as a duplicate
+            // (src/host.rs:841). Production's own adopt test opens the
+            // lifecycle first and copies the directory in afterwards
+            // (src/host.rs:2847).
+            let (ctrl, host) = build_control(dir.path());
+
             let world_dir = dir.path().join(&world);
             let journal_path = world_dir.join(JOURNAL_FILE);
             let (_journal, _) = FileJournal::open(&journal_path, &world).unwrap();
-
-            let (ctrl, host) = build_control(dir.path());
 
             let adopt = ctrl
                 .handle(ControlRequest::Adopt {

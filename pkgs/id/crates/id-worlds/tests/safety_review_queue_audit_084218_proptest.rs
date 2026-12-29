@@ -213,7 +213,7 @@ proptest! {
         let with_appeals =
             ReviewQueue::rebuild_with_appeals(&reports, &AppealLog::new(), &closures, &policy)
                 .map_err(|e| TestCaseError::fail(format!("{e}")))?;
-        prop_assert_eq!(with_appeals, queue);
+        prop_assert_eq!(&with_appeals, &queue);
         prop_assert!(with_appeals.open_appeals().is_empty());
         prop_assert!(with_appeals.closed_appeals().is_empty());
     }

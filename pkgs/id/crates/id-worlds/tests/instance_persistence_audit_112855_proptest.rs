@@ -63,7 +63,7 @@ proptest! {
         );
         prop_assert!(assert_policy_ownership_invariant(&eph).is_ok());
         let eph_class = policy_to_pool_class(&eph, &instance_id);
-        prop_assert_eq!(eph_class, InstancePersistenceClass::Ephemeral);
+        prop_assert_eq!(&eph_class, &InstancePersistenceClass::Ephemeral);
         let eph_back = pool_class_to_default_policy(&eph_class, actor);
         prop_assert_eq!(
             policy_durability_ownership_scope(&eph_back),
@@ -201,7 +201,7 @@ proptest! {
                     active: 1
                 }
             ))
-        ));
+        , "expected StaleWriteEpoch presented 0"));
 
         // Initial save is due before any checkpoint exists.
         prop_assert!(sched.is_due(&instance_id, &policy, 1, 1_000));
@@ -245,7 +245,7 @@ proptest! {
                     active,
                 }
             )) if presented == base_epoch && active == higher_epoch
-        ));
+        , "expected StaleWriteEpoch"));
         prop_assert!(sched.set_write_lease_epoch(&other_id, 1).is_ok());
 
         // DrainCheckpointHook forces a milestone checkpoint even inside debounce window.
@@ -418,7 +418,7 @@ proptest! {
         prop_assert!(matches!(
             validate_hosted_backup_url(&insecure),
             Err(WorldPersistenceError::InvalidHostedUrl { .. })
-        ));
+        , "expected InvalidHostedUrl"));
 
         // Embedded credentials, query, fragment, backslash, control chars, and non-HTTP schemes fail closed.
         let forbidden = [
@@ -462,7 +462,7 @@ proptest! {
         prop_assert!(matches!(
             HostedBackupSyncClient::new(&bad_url, None),
             Err(WorldPersistenceError::InvalidHostedUrl { .. })
-        ));
+        , "expected InvalidHostedUrl"));
 
         // Loopback client validates backup_id before touching the network.
         let client = HostedBackupSyncClient::new("http://127.0.0.1:1/", None)

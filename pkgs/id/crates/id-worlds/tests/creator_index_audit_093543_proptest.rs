@@ -122,27 +122,27 @@ proptest! {
 
         // 1. Empty journal -> MissingHeader.
         let err_empty = builder.add_world(&world_a, Cursor::new(b""), &Records::new());
-        prop_assert!(matches!(err_empty, Err(IndexError::MissingHeader { .. })));
+        prop_assert!(matches!(err_empty, Err(IndexError::MissingHeader { .. }, "expected MissingHeader"));
 
         // 2. Wrong world id in header -> WrongWorld.
         let wrong_bytes = jsonl(&[created(&world_b, 1)]).map_err(TestCaseError::fail)?;
         let err_wrong = builder.add_world(&world_a, Cursor::new(&wrong_bytes), &Records::new());
-        prop_assert!(matches!(err_wrong, Err(IndexError::WrongWorld { .. })));
+        prop_assert!(matches!(err_wrong, Err(IndexError::WrongWorld { .. }, "expected WrongWorld"));
 
         // 3. Unsupported journal versions (0 and > MAX_JOURNAL_VERSION).
         let ver0_bytes = jsonl(&[created(&world_a, 0)]).map_err(TestCaseError::fail)?;
         let err_v0 = builder.add_world(&world_a, Cursor::new(&ver0_bytes), &Records::new());
-        prop_assert!(matches!(err_v0, Err(IndexError::UnsupportedJournalVersion { version: 0, .. })));
+        prop_assert!(matches!(err_v0, Err(IndexError::UnsupportedJournalVersion { version: 0, .. }, "expected UnsupportedJournalVersion version 0"));
 
         let ver_hi_bytes = jsonl(&[created(&world_a, bad_ver)]).map_err(TestCaseError::fail)?;
         let err_hi = builder.add_world(&world_a, Cursor::new(&ver_hi_bytes), &Records::new());
-        prop_assert!(matches!(err_hi, Err(IndexError::UnsupportedJournalVersion { .. })));
+        prop_assert!(matches!(err_hi, Err(IndexError::UnsupportedJournalVersion { .. }, "expected UnsupportedJournalVersion"));
 
         // 4. Malformed line 2 -> Malformed { line: 2 }.
         let mut bad_line = jsonl(&[created(&world_a, 1)]).map_err(TestCaseError::fail)?;
         bad_line.extend_from_slice(b"{not-valid-json}\n");
         let err_mal = builder.add_world(&world_a, Cursor::new(&bad_line), &Records::new());
-        prop_assert!(matches!(err_mal, Err(IndexError::Malformed { line: 2, .. })));
+        prop_assert!(matches!(err_mal, Err(IndexError::Malformed { line: 2, .. }, "expected Malformed line 2"));
 
         // 5. Malformed publish-state record -> Records error.
         let good_bytes = jsonl(&[created(&world_a, 1)]).map_err(TestCaseError::fail)?;
@@ -152,7 +152,7 @@ proptest! {
             serde_json::json!({ "not_a_fact": true }),
         );
         let err_rec = builder.add_world(&world_a, Cursor::new(&good_bytes), &bad_records);
-        prop_assert!(matches!(err_rec, Err(IndexError::Records { .. })));
+        prop_assert!(matches!(err_rec, Err(IndexError::Records { .. }, "expected Records error"));
 
         // Builder must still be completely clean: adding world_a now succeeds,
         // and adding world_a a second time fails with DuplicateWorld.
@@ -259,7 +259,7 @@ proptest! {
         prop_assert_eq!(p2.program.version, 2);
         prop_assert!(p2.installed);
         prop_assert!(p2.active);
-        prop_assert_eq!(p2.description, None);
+        prop_assert_eq!(p2.description.as_deref(), None);
         prop_assert!(p2.tags.is_empty());
 
         // Case-insensitive search on description and tag finds only published v1.
@@ -309,7 +309,7 @@ proptest! {
 
         let index = AuthorIndex {
             schema_version: AUTHOR_INDEX_SCHEMA_VERSION,
-            author,
+            author: author.clone(),
             built_at_ms: 1,
             worlds: vec![
                 make_world("w-empty", None),
@@ -382,7 +382,7 @@ proptest! {
         .map_err(TestCaseError::fail)?;
         prop_assert!(!called);
         prop_assert_eq!(status, IndexStatus::Fresh);
-        prop_assert_eq!(out, stored_index);
+        prop_assert_eq!(out, stored_index.clone());
 
         // Missing -> RebuildReason::Missing.
         let (_, st_missing) = fresh_or_rebuild::<String>(None, &author, &current, || {
