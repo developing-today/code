@@ -6,6 +6,7 @@ import { validPersonID } from "./linked-ids.mjs";
 import { MirrorSignals } from "./namespace-mirror-signals.mjs";
 import { stableId } from "./namespace-registry.mjs";
 import { NamespaceSearch } from "./namespace-search.mjs";
+import { NamespaceWeights } from "./namespace-weights.mjs";
 import { NamespaceSignals } from "./namespace-signals.mjs";
 import { dispatchForkAction } from "./private-fork-actions.mjs";
 import { activeAccount, catalogRoot } from "./namespace-state.mjs";
@@ -50,7 +51,7 @@ function selection(result) {
     winner.target, trace.policy, trace.scope.proof, trace.scope.registration]);
 }
 
-export function privateGraphBrowser({ accounts, origin, trust, allowOwner, ownerActions }) {
+export function privateGraphBrowser({ accounts, origin, trust, allowOwner, ownerActions, ranking }) {
   const authority = accounts.namespaces, { federation } = trust;
   check(allowOwner === undefined || typeof allowOwner === "function");
   if (ownerActions !== undefined) check(allowOwner && typeof ownerActions?.authorize === "function" &&
@@ -60,6 +61,9 @@ export function privateGraphBrowser({ accounts, origin, trust, allowOwner, owner
   for (const field of ["ceiling", "eligible", "normalize", "index", "policy", "exists", "object", "canRead", "bindings"])
     check(typeof trust[field] === "function");
   check(typeof trust.prepareEvidence === "function" || typeof trust.evidence === "function");
+  if (ranking !== undefined) check(trust.socialOrigin === origin && typeof trust.personalize === "function" &&
+    typeof ranking?.allow === "function");
+  const catalog = ranking && new NamespaceWeights(authority, ranking);
   const search = new NamespaceSearch(authority, {
     ...trust, signals: new NamespaceSignals(authority, trust),
     mirrors: new MirrorSignals(federation, federation.registry, trust),
@@ -183,6 +187,16 @@ export function privateGraphBrowser({ accounts, origin, trust, allowOwner, owner
       check(validPersonID(session?.id) && session.root === session.id);
       const input = await readBoundedJson(request, 8192);
       current(request, session);
+      if (input.method === "search" && catalog) {
+        exact(input, "method", "query");
+        const allowed = (reader, query) => {
+          current(request, session);
+          return reader === session.id && ranking.allow(reader, query) === true;
+        };
+        const result = await search.resolvePublished(accounts, request, input.query, catalog, allowed);
+        current(request, session);
+        return Response.json({ ...result, lifetime: Math.min(300000, session.expires - Date.now()) }, { headers });
+      }
       if (input.method === "open") return await open(request, session, input);
       if (input.method === "read") return await read(request, session, input);
     } catch { /* Do not disclose which name, session or permission was absent. */ }
