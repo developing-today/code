@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { digest } from "../graph/pack.mjs";
 import { PublisherAccounts } from "../src/identity.mjs";
-import { backfillLegacyPrimary, backfillPrimaryNamespaces, inventoryPrimaryNamespaces, scanPrimaryEvidence } from "../src/namespace-backfill.mjs";
+import { backfillLegacyPrimary, backfillPrimaryNamespaces, inventoryPrimaryNamespaces, scanPrimaryEvidence, checkPrimaryPage } from "../src/namespace-backfill.mjs";
 import { graphRecord, primaryGenesis, verifyPrimaryClaim } from "../src/namespace-registry.mjs";
 import { catalogDb } from "./catalog-db.mjs";
 import { origin, worker } from "./launchpad-fixture.mjs";
@@ -221,4 +221,30 @@ test("legacy public bindings migrate one owner at a time and preserve history an
   assert.deepEqual(projections.results, [1, 2].map(n => ({ owner: account(n), visibility: "unlisted" })));
   assert.equal(await db.prepare("SELECT 1 FROM objects WHERE actor=?").bind(seed.claim.event.actor).first(), null);
   assert.deepEqual(receipts(accounts)[0], saved);
+});
+
+test("verification pages pin the home and include primaries without surviving credentials", async t => {
+  const storage = catalogDb();
+  t.after(storage.close);
+  const accounts = new PublisherAccounts(storage);
+  const { sql } = accounts;
+  await assert.rejects(checkPrimaryPage(accounts), /home changed/);
+  for (let n = 1; n <= 17; n++) await accounts.namespaces.primary(account(n));
+  const first = await checkPrimaryPage(accounts);
+  assert.deepEqual(first.pages, [{ source: "primary_namespaces", cursor: 16, ceiling: 17 }]);
+  assert.ok(!JSON.stringify(first).includes(account(1)));
+  const last = await checkPrimaryPage(accounts, first);
+  assert.deepEqual(last.pages, []);
+  assert.equal(first.pages[0].cursor, 16);
+  // Simulate a corrupt retained row in an isolated read-only adapter.
+  const broken = { sql(query, ...args) {
+    const rows = sql(query, ...args);
+    if (query.includes("genesis,claim_id,claim") && args[0] === account(17)) rows[0].claim = "{}";
+    return rows;
+  } };
+  await assert.rejects(checkPrimaryPage(broken, first), /Incomplete primary/);
+  assert.equal(first.pages[0].cursor, 16);
+  sql("DELETE FROM namespace_signer");
+  await assert.rejects(checkPrimaryPage(accounts, first), /home changed/);
+  assert.equal(receipts(accounts).length, 17);
 });

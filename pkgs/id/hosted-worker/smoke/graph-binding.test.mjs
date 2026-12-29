@@ -147,3 +147,31 @@ test("a lost channel closes only its own pair and the member can join again", as
   await host.withdraw(0);
   assert.deepEqual((await host.counts()).active, [0, 0]);
 });
+
+test("rechecking a live binding retires its sockets after a D1 change and requires fresh admission", async t => {
+  const host = await graphBinding();
+  t.after(host.close);
+  const open = async (index, pair) =>
+    Promise.all(["data", "control"].map(name => channel(host.upgrade(index, pair, name))));
+  const [other] = await open(1, await host.issue(1));
+  const key = await host.issue(0);
+  const first = await open(0, key);
+  assert.equal(await host.revalidate(0), 0);
+  await echo(first[0], "still active");
+  const closed = Promise.all(first.map(socket => next(socket, "close")));
+  await host.setAccount(0, "suspended");
+  assert.equal(await host.revalidate(0), 1);
+  await closed;
+  assert.deepEqual((await host.counts()).active, [0, 2]);
+  await host.setAccount(0, "active");
+  await refused(host.upgrade(0, key, "control"), 403, "graph_session_denied");
+  const fresh = await open(0, await host.issue(0));
+  await echo(fresh[1], "rejoined");
+  const rebound = Promise.all(fresh.map(socket => next(socket, "close")));
+  await host.rebind(0);
+  assert.equal(await host.revalidate(0), 1);
+  await rebound;
+  await echo(other, "unaffected");
+  assert.deepEqual((await host.counts()).active, [0, 2]);
+  await host.end();
+});
