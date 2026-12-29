@@ -80,8 +80,11 @@ test("bounded inspection reaches evidence past the sample, never sums distinct a
   await assert.rejects(scanPrimaryEvidence(read, 33).next(), RangeError);
   assert.equal((await scanPrimaryEvidence(read).next()).value.complete, true);
   await accounts.namespaces.primary(account(1));
+  // Each account has a unique passkey enrollment. Multiple direct issuer
+  // tokens can, however, belong to the same publisher.
+  sql("CREATE TABLE publisher_tokens(token_hash TEXT PRIMARY KEY,actor TEXT NOT NULL)");
   for (let n = 0; n < 35; n++) {
-    sql("INSERT INTO passkeys(credential,publisher) VALUES(?,?)", "key" + n, account(n < 34 ? 1 : 2));
+    sql("INSERT INTO publisher_tokens VALUES(?,?)", "token" + n, account(n < 34 ? 1 : 2));
   }
   sql("INSERT INTO web_sessions VALUES('expired',?,0)", account(3));
   const sample = await inventoryPrimaryNamespaces(read, 32);
@@ -94,7 +97,7 @@ test("bounded inspection reaches evidence past the sample, never sums distinct a
   assert.equal(first.complete, false);
   first.verifiedRows = -1;
   // New rows lie outside the captured ranges. A fresh pass sees them.
-  sql("INSERT INTO passkeys(credential,publisher) VALUES('later',?)", account(4));
+  sql("INSERT INTO publisher_tokens VALUES('later',?)", account(4));
   const pages = [];
   for await (const counts of walk) pages.push(counts);
   assert.deepEqual(pages.map(c => c.scanned), [32, 35, 36]);
