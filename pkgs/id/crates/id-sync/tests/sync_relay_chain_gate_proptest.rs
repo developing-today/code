@@ -4,8 +4,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use ed25519_dalek::SigningKey;
+use id_core::json_unique::from_slice_without_duplicate_keys as from_slice_unique;
 use id_sync::chained_message::{ChainedContent, ChainedEnvelope, RelayedMessage};
-use id_sync::checked_json::from_slice_unique;
 use id_sync::relay_gate::{AllowlistFrontier, GateDecision, GateRefusal, RelayGate};
 use proptest::prelude::*;
 

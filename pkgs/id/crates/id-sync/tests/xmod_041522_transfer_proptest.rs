@@ -132,7 +132,7 @@ proptest! {
             replaced,
         };
 
-        prop_assert_eq!(receipt.clone(), receipt);
+        prop_assert_eq!(receipt.clone(), receipt.clone());
 
         if hash_a != hash_b {
             let diff_hash = TransferReceipt {

@@ -76,7 +76,7 @@ fn arb_kind() -> impl Strategy<Value = EnvelopeKind> {
     ]
 }
 
-fn make_gate(signer_id: &str, key: &SigningKey) -> AdmissionGate<StaticSignerDirectory, ScopeBindingAuthorizer> {
+fn make_gate(signer_id: &str, key: &SigningKey) -> AdmissionGate {
     let mut directory = StaticSignerDirectory::new();
     directory.register(signer_id, key.verifying_key().to_bytes());
     AdmissionGate::new(
@@ -327,7 +327,7 @@ proptest! {
         let admission = make_memory_admission(&from_upper, &key);
         let dbg = format!("{admission:?}");
         prop_assert!(dbg.contains("FriendEnvelopeAdmission"));
-        prop_assert!(dbg.ends_with(".. }"));
+        prop_assert!(dbg.ends_with(".. }"), "expected non-exhaustive Debug ending");
         let _pipeline_ref = admission.pipeline();
     }
 }

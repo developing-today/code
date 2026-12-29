@@ -90,7 +90,7 @@ proptest! {
             return Ok(());
         };
 
-        let Ok(()) = reg_a.include(ann_a, issued_at.saturating_add(1)) else {
+        let Ok(_) = reg_a.include(ann_a, issued_at.saturating_add(1)) else {
             prop_assert!(false, "reg_a.include must succeed");
             return Ok(());
         };
@@ -105,7 +105,7 @@ proptest! {
             return Ok(());
         };
 
-        let Ok(()) = reg_b.include(ann_b, issued_at.saturating_add(2)) else {
+        let Ok(_) = reg_b.include(ann_b, issued_at.saturating_add(2)) else {
             prop_assert!(false, "reg_b.include must succeed");
             return Ok(());
         };
@@ -187,7 +187,7 @@ proptest! {
         };
 
         // Registry A: list -> delist -> relist.
-        let Ok(()) = reg_a.include(a1.clone(), issued_at.saturating_add(10)) else {
+        let Ok(_) = reg_a.include(a1.clone(), issued_at.saturating_add(10)) else {
             prop_assert!(false, "reg_a include 1 must succeed");
             return Ok(());
         };
@@ -195,7 +195,7 @@ proptest! {
             prop_assert!(false, "reg_a publish 1 must succeed");
             return Ok(());
         };
-        let Ok(()) = reg_a.delist(world_id, "temporary pause", issued_at.saturating_add(30)) else {
+        let Ok(_) = reg_a.delist(world_id, "temporary pause", issued_at.saturating_add(30)) else {
             prop_assert!(false, "reg_a delist must succeed");
             return Ok(());
         };
@@ -203,7 +203,7 @@ proptest! {
             prop_assert!(false, "reg_a publish 2 must succeed");
             return Ok(());
         };
-        let Ok(()) = reg_a.include(a2, issued_at.saturating_add(110)) else {
+        let Ok(_) = reg_a.include(a2, issued_at.saturating_add(110)) else {
             prop_assert!(false, "reg_a relist must succeed");
             return Ok(());
         };
@@ -213,7 +213,7 @@ proptest! {
         };
 
         // Registry B: list -> delist.
-        let Ok(()) = reg_b.include(a1, issued_at.saturating_add(15)) else {
+        let Ok(_) = reg_b.include(a1, issued_at.saturating_add(15)) else {
             prop_assert!(false, "reg_b include must succeed");
             return Ok(());
         };
@@ -221,7 +221,7 @@ proptest! {
             prop_assert!(false, "reg_b publish 1 must succeed");
             return Ok(());
         };
-        let Ok(()) = reg_b.delist(world_id, "off-topic", issued_at.saturating_add(35)) else {
+        let Ok(_) = reg_b.delist(world_id, "off-topic", issued_at.saturating_add(35)) else {
             prop_assert!(false, "reg_b delist must succeed");
             return Ok(());
         };
@@ -307,7 +307,7 @@ proptest! {
             return Ok(());
         };
 
-        let Ok(()) = reg1.include(ann1, BASE_TIME.saturating_add(600)) else {
+        let Ok(_) = reg1.include(ann1, BASE_TIME.saturating_add(600)) else {
             prop_assert!(false, "reg1 include ann1 must succeed");
             return Ok(());
         };
@@ -315,7 +315,7 @@ proptest! {
             prop_assert!(false, "reg1 publish l1 must succeed");
             return Ok(());
         };
-        let Ok(()) = reg1.include(ann2, BASE_TIME.saturating_add(602)) else {
+        let Ok(_) = reg1.include(ann2, BASE_TIME.saturating_add(602)) else {
             prop_assert!(false, "reg1 include ann2 must succeed");
             return Ok(());
         };
@@ -323,7 +323,7 @@ proptest! {
             prop_assert!(false, "reg1 publish l2 must succeed");
             return Ok(());
         };
-        let Ok(()) = reg1.include(ann3, BASE_TIME.saturating_add(604)) else {
+        let Ok(_) = reg1.include(ann3, BASE_TIME.saturating_add(604)) else {
             prop_assert!(false, "reg1 include ann3 must succeed");
             return Ok(());
         };
@@ -363,7 +363,7 @@ proptest! {
             prop_assert!(false, "signing conflicting ann1 must succeed");
             return Ok(());
         };
-        let Ok(()) = reg2.include(ann1_conflict, BASE_TIME.saturating_add(610)) else {
+        let Ok(_) = reg2.include(ann1_conflict, BASE_TIME.saturating_add(610)) else {
             prop_assert!(false, "reg2 include conflict must succeed");
             return Ok(());
         };

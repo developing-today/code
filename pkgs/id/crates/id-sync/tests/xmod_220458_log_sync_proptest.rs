@@ -148,7 +148,7 @@ proptest! {
         prop_assert!(rendered.contains("SyncAdmissionConfig"));
         prop_assert!(rendered.contains(&principal));
         prop_assert!(rendered.contains(&tenant_scope));
-        prop_assert!(rendered.ends_with(".. }"));
+        prop_assert!(rendered.ends_with(".. }"), "expected non-exhaustive Debug ending");
         prop_assert!(!rendered.contains("signing_key"));
         prop_assert!(!rendered.contains(&raw_key_bytes));
     }
@@ -296,7 +296,7 @@ proptest! {
                 ..LogSyncMetrics::default()
             },
         };
-        prop_assert_eq!(outcome.clone(), outcome);
+        prop_assert_eq!(outcome.clone(), outcome.clone());
         prop_assert_eq!(outcome.received, tally);
 
         let completed = outcome.completed_session(completed_ms);
@@ -348,6 +348,7 @@ proptest! {
         )?);
 
         let proto_new = SyncProtocol::new(shared.clone(), LogSyncOnly, gate.clone(), Arc::clone(&config));
+        let proto_new2 = SyncProtocol::new(shared.clone(), LogSyncOnly, gate.clone(), Arc::clone(&config));
         let proto_with = SyncProtocol::with_admission(shared.clone(), LogSyncOnly, gate.clone(), config);
         let proto_legacy = SyncProtocol::new_legacy(shared, LogAndRange, gate);
 
@@ -364,6 +365,6 @@ proptest! {
         prop_assert!(!dbg_with.contains(&raw_key_bytes));
         prop_assert!(dbg_legacy.contains("SyncProtocol"));
         prop_assert!(dbg_legacy.contains("admission: None"));
-        prop_assert_eq!(format!("{:?}", proto_new.clone()), dbg_new);
+        prop_assert_eq!(format!("{:?}", proto_new2), dbg_new);
     }
 }

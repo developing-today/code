@@ -96,14 +96,14 @@ proptest! {
 
         // Other peers are isolated from peer-a's remembered success.
         prop_assert_eq!(memory.fresh_success("peer-b", &policy, within_ttl), None);
-        prop_assert_eq!(memory.plan("peer-b", &policy, within_ttl), expected_dedup);
+        prop_assert_eq!(&memory.plan("peer-b", &policy, within_ttl), &expected_dedup);
 
         // Past TTL, fresh_success expires and plan reverts to deduplicated policy order.
         let stale_now = t_ok
             .saturating_add(memory_ttl_ms)
             .saturating_add(extra_stale);
         prop_assert_eq!(memory.fresh_success("peer-a", &policy, stale_now), None);
-        prop_assert_eq!(memory.plan("peer-a", &policy, stale_now), expected_dedup);
+        prop_assert_eq!(&memory.plan("peer-a", &policy, stale_now), &expected_dedup);
 
         // Removing the remembered transport from policy.order disables it immediately.
         let pruned_order: Vec<String> = order

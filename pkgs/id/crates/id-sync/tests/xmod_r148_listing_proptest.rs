@@ -176,7 +176,7 @@ proptest! {
             prop_assert!(false, "direct lookup must accept live unlisted world");
             return Ok(());
         };
-        prop_assert_eq!(direct_listing.facts, ListingFacts::Unbound);
+        prop_assert_eq!(&direct_listing.facts, &ListingFacts::Unbound);
         prop_assert_eq!(direct_listing.operator(), None);
 
         // Registry source must refuse an unlisted world.
@@ -233,7 +233,7 @@ proptest! {
             return Ok(());
         };
         prop_assert_eq!(app_listing.subject, ListingSubject::App { content_hash });
-        prop_assert_eq!(app_listing.facts, ListingFacts::Unbound);
+        prop_assert_eq!(&app_listing.facts, &ListingFacts::Unbound);
         prop_assert_eq!(app_listing.operator(), None);
 
         // App announcement binding a facts_hash must be refused with FactsOnApp.

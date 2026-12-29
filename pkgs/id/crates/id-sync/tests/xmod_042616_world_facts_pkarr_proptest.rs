@@ -104,7 +104,8 @@ proptest! {
                 prop_assert!(recs_res.is_ok());
                 if let Ok(recs) = recs_res {
                     prop_assert_eq!(recs.len(), 1);
-                    prop_assert_eq!(recs.first().map(Vec::as_slice), Some(record.to_bytes().as_slice()));
+                    let record_bytes = record.to_bytes();
+                    prop_assert_eq!(recs.first().map(Vec::as_slice), Some(record_bytes.as_slice()));
                 }
 
                 // resolve_with_facts returns both announcement and verified facts

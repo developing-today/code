@@ -266,7 +266,7 @@ proptest! {
         let mut gate = IngestGate::new(vec![make_auth("alice", &key, &["s"])], win);
         let env_a = sign_envelope(&key, "alice", "s", b"ok", event_a, issued_at);
         let stale_err = gate.admit(path, &env_a, oldest_now.saturating_add(1));
-        prop_assert_eq!(stale_err, Err(RejectReason::Stale));
+        prop_assert_eq!(stale_err.as_ref().err(), Some(&RejectReason::Stale));
         if let Err(e) = stale_err {
             prop_assert!(e.is_freshness_error());
             prop_assert!(!e.is_replay());
@@ -274,7 +274,7 @@ proptest! {
 
         if earliest_now > 0 {
             let skew_err = gate.admit(path, &env_a, earliest_now.saturating_sub(1));
-            prop_assert_eq!(skew_err, Err(RejectReason::FutureSkew));
+            prop_assert_eq!(skew_err.as_ref().err(), Some(&RejectReason::FutureSkew));
             if let Err(e) = skew_err {
                 prop_assert!(e.is_freshness_error());
             }
@@ -310,7 +310,7 @@ proptest! {
 
         // Fresh replay across any ingress path is rejected as Replay.
         let replay = gate.admit(path_b, &env, issued_at.saturating_add(max_age));
-        prop_assert_eq!(replay, Err(RejectReason::Replay));
+        prop_assert_eq!(replay.as_ref().err(), Some(&RejectReason::Replay));
         if let Err(e) = replay {
             prop_assert!(e.is_replay());
         }

@@ -212,7 +212,15 @@ proptest! {
             };
             let fresh_id = RequestIdentity::new([3u8; 32], [0xFE; 32], fresh_binding);
             prop_assert_eq!(ledger.observe(&fresh_id, after_grace), Classification::New);
-            prop_assert_eq!(ledger.len(), 1);
+            // Production observe() auto-prunes only under capacity pressure
+            // (entries.len() >= capacity, b20_request_identity.rs observe);
+            // below capacity the expired entries are retained until prune()
+            // is called explicitly, so the fresh entry is added to them.
+            if inserted >= capacity {
+                prop_assert_eq!(ledger.len(), 1);
+            } else {
+                prop_assert_eq!(ledger.len(), inserted + 1);
+            }
         }
     }
 }

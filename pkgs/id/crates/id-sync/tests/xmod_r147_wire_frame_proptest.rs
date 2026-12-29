@@ -119,7 +119,7 @@ proptest! {
             payload.clone(),
         );
         let res_err = reserved.encode();
-        prop_assert_eq!(res_err, Err(FrameError::ReservedExtension));
+        prop_assert_eq!(res_err.as_ref().err(), Some(&FrameError::ReservedExtension));
         if let Err(err) = res_err {
             prop_assert_eq!(err.code(), ErrorCode::TruncatedFrame);
         }
@@ -142,7 +142,7 @@ proptest! {
             return Ok(());
         };
         let dec_err = FrameV1::decode(&encoded);
-        prop_assert_eq!(dec_err, Err(FrameError::UnsupportedMajor(bad_major)));
+        prop_assert_eq!(dec_err.as_ref().err(), Some(&FrameError::UnsupportedMajor(bad_major)));
         if let Err(err) = dec_err {
             prop_assert_eq!(err.code(), ErrorCode::UnsupportedVersion);
         }

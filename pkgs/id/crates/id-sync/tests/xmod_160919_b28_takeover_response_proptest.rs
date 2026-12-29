@@ -385,7 +385,7 @@ proptest! {
         prop_assert!(!blast.records.contains_key("r-unrelated"));
 
         let expected_objects: BTreeSet<[u8; 32]> = [obj_a, obj_b].into_iter().collect();
-        prop_assert_eq!(blast.objects, expected_objects);
+        prop_assert_eq!(&blast.objects, &expected_objects);
         prop_assert_eq!(blast.object_count(), blast.objects.len());
 
         // Prior records are Flagged; Suspect records are Quarantined; all touched are Indeterminate.

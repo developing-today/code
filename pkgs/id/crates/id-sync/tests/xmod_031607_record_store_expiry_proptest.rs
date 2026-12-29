@@ -214,7 +214,7 @@ proptest! {
                 return Err(TestCaseError::fail("reopen stored replica"));
             };
             prop_assert_eq!(reopened.store().reports().count(), 0);
-            prop_assert_eq!(reopened.replica().inventory(), &inv_before);
+            prop_assert_eq!(reopened.replica().inventory(), inv_before);
 
             Ok::<(), TestCaseError>(())
         })?;

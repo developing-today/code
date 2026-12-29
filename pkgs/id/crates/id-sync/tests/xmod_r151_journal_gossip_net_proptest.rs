@@ -96,7 +96,7 @@ proptest! {
         drop(guard_b);
 
         prop_assert_eq!(sum_a, sum_b);
-        prop_assert_eq!(sum_a.count, union.len());
+        prop_assert_eq!(sum_a.count, union.len() as u64);
         prop_assert_eq!(opened.admitted, union.len().saturating_sub(set_a.len()));
         prop_assert_eq!(answered.admitted, union.len().saturating_sub(set_b.len()));
         prop_assert_eq!(opened.refused, 0);

@@ -240,7 +240,7 @@ proptest! {
         let ckey = conflict_key(&[ev_left, ev_right]);
         if let Some(stored) = store.report(&report_id) {
             prop_assert_eq!(stored.status, ReportStatus::Open);
-            prop_assert_eq!(stored.report.base, vec![ev_base]);
+            prop_assert_eq!(&stored.report.base, &vec![ev_base]);
             prop_assert_eq!(stored.report.conflict_key(), ckey);
             prop_assert_eq!(stored.report.resolution_parents(), vec![ev_left, ev_right]);
             prop_assert_eq!(stored.report.report_id(), report_id);

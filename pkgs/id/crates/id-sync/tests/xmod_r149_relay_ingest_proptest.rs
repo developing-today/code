@@ -24,10 +24,7 @@ struct AllowBoundaryGate;
 
 impl RelayBoundaryGate for AllowBoundaryGate {
     fn check_relay(&self, _subject: &str) -> FrameworkOutcome {
-        FrameworkOutcome::Allow {
-            placement: Vec::new(),
-            assurance: Vec::new(),
-        }
+        FrameworkOutcome::Allow
     }
 }
 

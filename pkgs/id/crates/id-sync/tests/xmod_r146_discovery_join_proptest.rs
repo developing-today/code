@@ -25,7 +25,7 @@ fn make_announcement(facts_hash: Option<[u8; 32]>) -> Announcement {
         },
         occupancy: Occupancy::HasRoom,
         tags: Vec::new(),
-        visibility: Visibility::Public,
+        visibility: Visibility::Listed,
         issued_at: 1_763_499_940,
         expires_at: 1_763_503_600,
         seq: 1,

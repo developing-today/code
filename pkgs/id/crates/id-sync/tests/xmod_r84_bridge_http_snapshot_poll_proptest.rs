@@ -165,7 +165,7 @@ proptest! {
         let pub_default = B02SnapshotPublisher::with_default_ttl();
         let pub_same = B02SnapshotPublisher::new(B02_SNAPSHOT_DEFAULT_TTL_MS)
             .expect("default ttl must be valid");
-        prop_assert_eq!(pub_default, pub_same);
+        prop_assert_eq!(&pub_default, &pub_same);
         prop_assert!(pub_default.refresh_due(now_ms));
     }
 

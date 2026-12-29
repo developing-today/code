@@ -54,7 +54,7 @@ proptest! {
         prop_assert_eq!(front.in_flight(), 1);
 
         let done = front.complete(&key, Fetched::Found { value, ttl_ms }, now);
-        prop_assert_eq!(done.answer, Answer::Found(value));
+        prop_assert_eq!(&done.answer, &Answer::Found(value));
         prop_assert!(is_current(&done.answer));
         prop_assert_eq!(done.waiters, expected_waiters);
         prop_assert_eq!(front.in_flight(), 0);
@@ -95,8 +95,8 @@ proptest! {
         // Landing Unavailable inside the lease serves Offline(WithinLease).
         let during_lease = front.complete(&key, Fetched::Unavailable, due);
         prop_assert_eq!(
-            during_lease.answer,
-            Answer::Offline(OfflineAnswer {
+            &during_lease.answer,
+            &Answer::Offline(OfflineAnswer {
                 value,
                 staleness: Staleness::WithinLease {
                     age_ms: due - verified_at,
@@ -110,8 +110,8 @@ proptest! {
         prop_assert_eq!(front.lookup(&key, expires_at), Lookup::Fetch { serve: None });
         let after_expiry = front.complete(&key, Fetched::Unavailable, expires_at);
         prop_assert_eq!(
-            after_expiry.answer,
-            Answer::Offline(OfflineAnswer {
+            &after_expiry.answer,
+            &Answer::Offline(OfflineAnswer {
                 value,
                 staleness: Staleness::Stale { age_ms: ttl_ms },
             })
@@ -129,7 +129,7 @@ proptest! {
         let key = name_key(&raw_name);
         prop_assert_eq!(front.lookup(&key, now), Lookup::Fetch { serve: None });
         let done = front.complete(&key, Fetched::Unavailable, now);
-        prop_assert_eq!(done.answer, Answer::Unknown);
+        prop_assert_eq!(&done.answer, &Answer::Unknown);
         prop_assert!(!is_current(&done.answer));
     }
 
@@ -151,7 +151,7 @@ proptest! {
         prop_assert_eq!(front.bindings(), 1);
 
         let miss = front.complete(&key, Fetched::NotFound { ttl_ms }, base_ms);
-        prop_assert_eq!(miss.answer, Answer::NotFound);
+        prop_assert_eq!(&miss.answer, &Answer::NotFound);
         prop_assert!(is_current(&miss.answer));
         prop_assert_eq!(front.bindings(), 0);
         prop_assert!(front.refresh_due(&key).is_none());

@@ -163,7 +163,7 @@ proptest! {
         );
 
         let first = coord.observe(req, resv, expires_at, now);
-        prop_assert_eq!(first, ShortCircuit::NewWork { reservation: resv });
+        prop_assert_eq!(&first, &ShortCircuit::NewWork { reservation: resv });
         prop_assert!(first.requires_execution());
         prop_assert!(!first.is_short_circuited());
         prop_assert_eq!(coord.in_flight_count(), 1);
@@ -172,8 +172,8 @@ proptest! {
         for expected_att in 1..=dup_count {
             let dup = coord.observe(req, wrong_resv, expires_at, now);
             prop_assert_eq!(
-                dup,
-                ShortCircuit::Attached {
+                &dup,
+                &ShortCircuit::Attached {
                     reservation: resv,
                     attachments: expected_att,
                 }
@@ -208,7 +208,7 @@ proptest! {
 
         // Live duplicate after completion receives Cached.
         let cached = coord.observe(req, wrong_resv, expires_at, now);
-        prop_assert_eq!(cached, ShortCircuit::Cached { results: set_a });
+        prop_assert_eq!(&cached, &ShortCircuit::Cached { results: set_a });
         prop_assert!(cached.is_short_circuited());
     }
 

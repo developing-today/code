@@ -116,7 +116,7 @@ proptest! {
                     prop_assert!(resumed.is_ok());
                     if let Ok(mut res_reg) = resumed {
                         if let Ok(repub) = res_reg.publish(BASE_NOW) {
-                            prop_assert_eq!(repub, list1);
+                            prop_assert_eq!(&repub, &list1);
                         }
                     }
                     let wrong_resume = Registry::resume(SigningKey::from_bytes(&other_reg_seed), &list1);
@@ -171,7 +171,7 @@ proptest! {
                 let seq1 = reg.include(listed.clone(), BASE_NOW);
                 prop_assert!(seq1.is_ok());
                 let seq2 = reg.include(listed, BASE_NOW + 10);
-                prop_assert_eq!(seq1.ok(), seq2.ok());
+                prop_assert_eq!(seq1.as_ref().ok(), seq2.as_ref().ok());
 
                 // Older seq -> rejected.
                 if let Ok(older) = make_signed_world(

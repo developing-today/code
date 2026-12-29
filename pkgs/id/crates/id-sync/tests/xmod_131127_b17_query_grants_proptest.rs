@@ -190,8 +190,8 @@ proptest! {
         }
         let over_err = verify_chain(&query, &over_grants, now);
         prop_assert_eq!(
-            over_err,
-            Err(ChainError::HopBoundExceeded {
+            over_err.as_ref().err(),
+            Some(&ChainError::HopBoundExceeded {
                 index: (max_hops - 1) as usize
             })
         );

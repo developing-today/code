@@ -229,7 +229,7 @@ proptest! {
             prop_assert!(!empty_reg.allows(SUITE_ED25519_DET_CBOR_V1));
 
             let err = empty_reg.verify(&bytes, &public_key);
-            prop_assert_eq!(err, Err(SuiteError::DisallowedSuite(SUITE_ED25519_DET_CBOR_V1)));
+            prop_assert_eq!(err.as_ref().err(), Some(&SuiteError::DisallowedSuite(SUITE_ED25519_DET_CBOR_V1)));
             if let Err(e) = err {
                 prop_assert!(e.is_policy_rejection());
                 prop_assert_eq!(e.label(), "disallowed_suite");

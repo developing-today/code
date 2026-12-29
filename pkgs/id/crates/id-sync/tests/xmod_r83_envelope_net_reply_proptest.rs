@@ -9,8 +9,8 @@ use proptest::prelude::*;
 
 fn reply_strategy() -> impl Strategy<Value = Reply> {
     prop_oneof![
-        Just(Reply::Applied),
-        Just(Reply::Duplicate),
+        Just(0u8).prop_map(|_| Reply::Applied),
+        Just(1u8).prop_map(|_| Reply::Duplicate),
         "\\PC{0,128}".prop_map(|message| Reply::Refused { message }),
         "\\PC{0,128}".prop_map(|message| Reply::Retry { message }),
     ]
