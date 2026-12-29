@@ -700,7 +700,7 @@
       "protected_environments": ["mcpx-production"],
       "health_url": "https://mcpx.security.cab/version",
       "version_expect_field": "version",
-      "last_deployed_commit": "b79925afe746d881c5069fc535d0f2b880f83b7c",
+      "last_deployed_commit": "0b9c48cdbf909676279867a8206eb13061c8c15d",
       "baseline_missing": false,
       "secrets_referenced": [
         "BRIDGE_ACCESS_CLIENT_ID",
