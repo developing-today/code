@@ -86,9 +86,14 @@ and submit button from the `input` object and send `set` followed by a
 space and the new text. The numeric limit counts UTF-8 bytes of the value.
 Still validate the command and the value in the update loop.
 
-Run `roc test pkgs/id/packages/id-app-kit/package.roc` and `roc test pkgs/id/packages/id-app-kit/tests/package.roc` from the repository root (or `roc test package.roc` and `roc test tests/package.roc` from `pkgs/id/packages/id-app-kit`) with the pinned compiler. The
-[consumer suite](tests/package.roc) runs `Consumer` and `CampaignSave0110z`, which checks save, undo and score text across all
-four campaign statuses.
+Run both the package and consumer test suites from the repository root with the pinned Roc compiler:
+
+```sh
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-app-kit/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-app-kit/tests/package.roc
+```
+
+The [package manifest](package.roc) runs `43` inline `expect` assertions across five library modules (`Commands.roc` 30, `RunEnvelope.roc` 9, `Panel.roc` 2, `Settings.roc` 2, `Campaign.roc` 0), and the [consumer suite](tests/package.roc) runs `93` `expect` assertions across `Consumer` (90) and `CampaignSave0110z` (3; `136` total), checking save, undo and score text across all four campaign statuses.
 
 ## Settings and RunEnvelope
 
