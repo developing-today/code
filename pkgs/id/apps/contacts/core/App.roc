@@ -884,6 +884,17 @@ layout = |model, _w, _h| {
         Ok(c) => [Ui.card(c.petname, List.map(detail_lines(model.contacts, c), Ui.text))]
         Err(_) => []
     }
+    # Keep data lines separate: Ui.text deliberately strips control
+    # characters, including embedded line endings.
+    result = if Str.starts_with(model.last_msg, "BEGIN:VCARD\n") {
+        [Ui.card("vCard export", List.map(Str.split_on(model.last_msg, "\n"), Ui.text))]
+    } else {
+        [Ui.text("Status: ${model.last_msg}")]
+    }
+    selected_export = match by_petname(model.contacts, model.selected) {
+        Ok(c) => [Ui.action("export_selected", "export ${c.petname}", "Export selected contact as vCard")]
+        Err(_) => []
+    }
     root = Ui.document([
         Ui.page("Contacts", List.concat(
             [
@@ -891,7 +902,7 @@ layout = |model, _w, _h| {
                 Ui.text("Your petnames always win; names others suggest are marked as theirs."),
                 Ui.card("Book", [Ui.list("unordered", items)]),
             ],
-            List.concat(challenge_card, List.concat(detail, [Ui.text("Status: ${model.last_msg}"), Ui.text(help_text)])),
+            List.concat(challenge_card, List.concat(detail, List.append(result, Ui.text(help_text)))),
         )),
     ])
     Ui.render_json(
@@ -903,7 +914,7 @@ layout = |model, _w, _h| {
                 Ui.action("reset", "reset", "Reset contacts"),
                 Ui.action("help", "help", "Show help"),
             ],
-            if model.challenge.phase == "off" {
+            List.concat(selected_export, if model.challenge.phase == "off" {
                 []
             } else {
                 [
@@ -913,7 +924,7 @@ layout = |model, _w, _h| {
                     Ui.action("next", "next", "Next round"),
                     Ui.action("quit", "quit", "Quit challenge"),
                 ]
-            },
+            }),
         )),
     )
 }

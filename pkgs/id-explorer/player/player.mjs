@@ -29,7 +29,7 @@ import { installPacifism, pacifismReplay } from "./club/pacifism.mjs";
 import { checkpoints, slots } from "./checkpoints.mjs";
 import { makeTiles } from "./tiles.mjs";
 import { connectActivity, decodeActivity } from "./activity.mjs";
-import { installSaves, portable, stageCopy, stageChip8Activity, stageSubnetActivity } from "./saves.mjs";
+import { installSaves, portable, stageCopy, stageChip8Activity, stageSubnetActivity, contactsVCard, downloadLocalText } from "./saves.mjs";
 import { installProgress, progressOwner, deviceOwner, gameBackupEnabled, signedInDevice } from "./progress.mjs";
 import * as runtimeApi from "./runtime.mjs";
 import * as rendererApi from "./renderer.mjs";
@@ -2623,6 +2623,26 @@ function paint(preserve = false, steering = false) {
     if(id==="awg-wire-drop"){
       wireCalculator(surface,wireDraft);
       wireDraft=undefined;
+    }
+    if (id === "contacts") {
+      const card = [...surface.querySelectorAll(".sem-card")].find(
+        el => el.querySelector(":scope > .sem-card-title")?.textContent === "vCard export");
+      if (card && !card.querySelector("[data-vcard-download]")) {
+        const paragraphs = [...card.querySelectorAll(":scope > .sem-text")];
+        const bytes = contactsVCard(paragraphs.map(el => el.textContent));
+        if (bytes !== null) {
+          const copy = document.createElement("pre");
+          copy.className = "plain-pre";
+          copy.textContent = bytes;
+          const save = document.createElement("button");
+          save.type = "button";
+          save.dataset.vcardDownload = "";
+          save.textContent = "Download .vcf";
+          save.addEventListener("click", () => downloadLocalText(bytes, "contacts.vcf", "text/vcard;charset=utf-8"));
+          for (const paragraph of paragraphs) paragraph.remove();
+          card.append(save, copy);
+        }
+      }
     }
     if (id === "pastebin" && pasteFormOpen) mountPastebinComposer(false);
   }
