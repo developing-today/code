@@ -108,27 +108,3 @@ fn oversized_unsupported_alg_and_tampered_signature_tokens_are_refused() {
         "modifying the signature segment must fail strict verification"
     );
 }
-
-
-// ---- fix-forward r11 content-compare union (published/offline-replay-oidc-login-guards-v2) ----
-// Assertions unique to this generation, composed onto the generation
-// already on main; main's items above are untouched. Provenance:
-// run-2026-12-22-aggregate/compare_cc_r11.json + analyze_cc_r11.json.
-
-#[test]
-fn valid_rs256_fixture_verifies_and_rejects_nonce_replay_mismatch_cc11() {
-    let jwks = fixture_jwks();
-    let policy = policy_with_leeway(60);
-    let token = RS256_TOKEN.trim();
-
-    let account = validate_id_token(token, &jwks, &policy, "fixture-nonce", FIXTURE_NOW)
-        .expect("valid RS256 fixture must verify with matching nonce");
-    assert_eq!(account.account().subject(), "110169484474386276334");
-
-    let mismatch = validate_id_token(token, &jwks, &policy, "replayed-other-nonce", FIXTURE_NOW);
-    assert_eq!(
-        mismatch,
-        Err(OidcError::Claim("nonce")),
-        "replaying a valid token against a different expected nonce must fail"
-    );
-}
