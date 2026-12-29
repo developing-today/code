@@ -55,7 +55,6 @@ Live activation still requires the provisioned host, authenticated caller
 directory, authoritative roster and independent service binding. These
 tests add no production caller or public grant endpoint.
 
-
 ## Two-machine private Worker exercise
 
 Use two Linux Fleet runners with separate boots and the same revision.

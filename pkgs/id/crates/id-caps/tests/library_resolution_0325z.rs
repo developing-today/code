@@ -99,7 +99,11 @@ fn diamond_closure_deduplicates_visits_and_merges_unpinned_with_pinned_requireme
         platform: String::from("roc-world"),
         catalog_version: String::from("2026.1"),
     };
-    let record = resolve_import(&reg, &registry_request("root", "h-root"), Some(surface.clone()));
+    let record = resolve_import(
+        &reg,
+        &registry_request("root", "h-root"),
+        Some(surface.clone()),
+    );
 
     assert!(record.is_resolved());
     assert!(!record.is_pure());
@@ -231,7 +235,12 @@ fn url_import_pin_verification_guards_declared_only_transition() {
     assert!(unverified.declared_only);
 
     assert_eq!(
-        resolve_import_with_url_bytes(&reg, &registry_request("remote-lib", &pin_hash), None, payload),
+        resolve_import_with_url_bytes(
+            &reg,
+            &registry_request("remote-lib", &pin_hash),
+            None,
+            payload
+        ),
         Err(UrlPinError::NotUrlImport)
     );
 

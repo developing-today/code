@@ -101,17 +101,20 @@ export function chunkStorage({ storage, sql, inspect, current, holding, now, usa
     }
   }
 
-  async function* readChunks(session, namespace, object, { start = 0, end, signal } = {}) {
+  // Reserve the exact range before HTTP headers. The receipt counts
+  // verified bytes passed to the consumer, never a speculative pull.
+  function openRead(session, namespace, object, { start = 0, end, signal } = {}, flat = null) {
     signal?.throwIfAborted();
     const scope = inspect(session, namespace, object, "serve");
     const held = holding(namespace, object);
     check(held?.classification === scope.classification);
     const file = JSON.parse(held.file);
-    check(file.label === label && descriptor(file) === object && file.size <= maxBytes);
+    const chunked = file.label === label;
+    check(descriptor(file) === object && (chunked ? file.size <= maxBytes : typeof flat === "function"));
     if (end === undefined) end = file.size;
     check(valid(start) && valid(end) && start <= end && end <= file.size);
     const id = newId(), observer = sink(namespace, scope.account);
-    let actual = 0, deadline;
+    let actual = 0, deadline, closed = false;
     function permit() {
       signal?.throwIfAborted();
       current(session, scope);
@@ -123,30 +126,48 @@ export function chunkStorage({ storage, sql, inspect, current, holding, now, usa
       permit();
       return event.account === scope.account && allowances.admit(event);
     });
-    // A reader may pause between pulls. An aborted request must settle
-    // without waiting for a transport to call next() again.
-    function settle() {
+    function close() {
+      if (closed) return;
+      closed = true;
+      signal?.removeEventListener("abort", cancel);
       if (usage.reconcile({ id, namespace, bytes: actual }))
         observer.observe({ storage: { storedBytes: 0, egressBytes: actual, replicaRequests: 0, pinRequests: 0 } });
     }
-    const cancel = () => {
-      try { settle(); } catch { /* the reservation remains charged */ }
-    };
+    function cancel() {
+      try { close(); } catch { /* the reservation remains charged */ }
+    }
     signal?.addEventListener("abort", cancel, { once: true });
+    async function* parts() {
+      permit();
+      if (chunked) {
+        const store = reader(held.generation, permit);
+        yield* readChunkedObject(store, object, file, { start, end, maxBytes, signal });
+      } else {
+        check(start === 0 && end === file.size);
+        yield flat(held.generation, file);
+      }
+      permit();
+      check(actual === end - start);
+    }
+    return { parts: parts(), close, deliver(bytes, enqueue) {
+      permit();
+      check(!closed && actual + bytes.length <= end - start);
+      enqueue?.(bytes);
+      actual += bytes.length;
+    } };
+  }
+
+  async function* readChunks(session, namespace, object, options) {
+    const stream = openRead(session, namespace, object, options);
     try {
-      const store = reader(held.generation, permit);
-      for await (const bytes of readChunkedObject(store, object, file, { start, end, maxBytes, signal })) {
-        permit();
-        check(actual + bytes.length <= end - start);
-        actual += bytes.length;
+      for await (const bytes of stream.parts) {
+        stream.deliver(bytes);
         yield bytes;
       }
-      check(actual === end - start);
     } finally {
-      signal?.removeEventListener("abort", cancel);
-      settle();
+      stream.close();
     }
   }
 
-  return { storeChunks, readChunks, pruneUploads };
+  return { storeChunks, readChunks, pruneUploads, openRead };
 }

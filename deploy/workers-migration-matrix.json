@@ -145,7 +145,7 @@
       "protected_environments": ["atlas-search-production"],
       "health_url": "https://atlas-search.developing-today.workers.dev/version",
       "version_expect_field": "version",
-      "last_deployed_commit": "4dde9dd217795018e2ce8992e50f605fb32d89ef",
+      "last_deployed_commit": "520f712191591ab093c7827b281d3272195e12db",
       "baseline_missing": false,
       "secrets_referenced": [
         "ACCESS_CLIENT_ID",
@@ -299,7 +299,7 @@
       "protected_environments": ["desktop-commander-production"],
       "health_url": "https://commander.security.cab/version",
       "version_expect_field": "version",
-      "last_deployed_commit": "a3943561e5020f375c530bdddd621d242c6ee79d",
+      "last_deployed_commit": "520f712191591ab093c7827b281d3272195e12db",
       "baseline_missing": false,
       "secrets_referenced": [
         "BRIDGE_ACCESS_CLIENT_ID",
@@ -447,7 +447,7 @@
       "protected_environments": [],
       "health_url": "https://fleet-hosted.developing-today.workers.dev/version",
       "version_expect_field": "version",
-      "last_deployed_commit": "1d1d2d0e53db7c0f2059944eb83658c6f5e38611",
+      "last_deployed_commit": "f5191e9bdc4e1a58f03d0746033fe43c4b4f46bc",
       "baseline_missing": false,
       "secrets_referenced": ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN"],
       "target_adapter": "fleet-deploy-cf-versions",
@@ -700,7 +700,7 @@
       "protected_environments": ["mcpx-production"],
       "health_url": "https://mcpx.security.cab/version",
       "version_expect_field": "version",
-      "last_deployed_commit": "154e889ea0a59406a14d7eda18608e57565d9bb6",
+      "last_deployed_commit": "8de09e7aae52ec5ec48623d223a7eec02435567c",
       "baseline_missing": false,
       "secrets_referenced": [
         "BRIDGE_ACCESS_CLIENT_ID",
