@@ -42,7 +42,7 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/citadel-race/stdio/build.sh
 - **Web (`web/main.roc`)**: binds
   [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
   (`Game.program`, `game/Game.roc:16-26`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
-  [`../../examples/roc-web-wasm/ABI.md#capability-protocol`](../../examples/roc-web-wasm/ABI.md#capability-protocol).
+  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
 - **Stdio (`stdio/main.roc`)**: binds
   [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
   and [`../../packages/id-midway-kit/package.roc`](../../packages/id-midway-kit/package.roc)
