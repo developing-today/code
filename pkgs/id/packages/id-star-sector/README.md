@@ -74,18 +74,14 @@ Travel fuel costs (`Sector.distance`): `0` to the same port, `3` between
 
 ## Testing
 
-```sh
-cd pkgs/id/packages/id-star-sector
-roc test tests/package.roc
-```
-
-Or from the repository root:
+Run both the package and consumer test suites from the repository root with the pinned Roc compiler:
 
 ```sh
-roc test pkgs/id/packages/id-star-sector/tests/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-star-sector/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-star-sector/tests/package.roc
 ```
 
-- [package.roc](package.roc) exports `[Sector]` with zero package dependencies.
+- [package.roc](package.roc) exports `[Sector]` with zero package dependencies (`0` inline `expect` assertions in [`Sector.roc`](Sector.roc)).
 - [tests/package.roc](tests/package.roc) imports this package via the `sector` alias (`package [Consumer, OpportunityConsumer, LedgerConsumer] { sector: "../package.roc" }`).
 - Consumer test modules (49 `expect` assertions total):
   - [tests/Consumer.roc](tests/Consumer.roc) — 40 `expect` assertions.
