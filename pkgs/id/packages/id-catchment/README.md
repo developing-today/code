@@ -47,10 +47,11 @@ Exported by [`package.roc`](package.roc) (`package [Catchment] {}`) from [`Catch
 Run with the repository-pinned Roc compiler:
 
 ```sh
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-catchment/package.roc
 nix develop ./pkgs/id --command roc test pkgs/id/packages/id-catchment/tests/package.roc
 ```
 
-The [package manifest](package.roc) has 0 inline `expect` checks, and the [consumer test manifest](tests/package.roc) (`catchment: "../package.roc"`) exposes [`tests/Consumer.roc`](tests/Consumer.roc) (11 `expect`s).
+The [package manifest](package.roc) has 0 inline `expect` checks in [`Catchment.roc`](Catchment.roc), and the [consumer test manifest](tests/package.roc) (`catchment: "../package.roc"`) exposes [`tests/Consumer.roc`](tests/Consumer.roc) (11 `expect`s, 11 total).
 
 ## Scheduled CI & Fleet Registry
 
