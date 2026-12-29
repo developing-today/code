@@ -1,6 +1,7 @@
 // Live wiring for an operator-selected migration window. No public request
 // selects a principal, a phase, a cursor, a limit, or a database.
 import { backfillLegacyPrimary, backfillPrimaryNamespaces, checkPrimaryPage } from "./namespace-backfill.mjs";
+import { readPrimaryHome } from "./namespace-registry.mjs";
 
 export const primaryMaintenancePath = "/internal/namespace/primary-backfill";
 const origin = "https://catalog.internal";
@@ -57,6 +58,7 @@ export function primaryMaintenance(state, env, accounts) {
       } else return empty(503);
       if (checkpoint && !checkpoint.pages.length) phase = "done";
       state.storage.transactionSync(() => {
+        if (checkpoint && checkpoint.home !== readPrimaryHome(sql)) throw Error("Namespace home changed");
         if (checkpoint) sql("INSERT OR REPLACE INTO primary_verification VALUES(1,?)", JSON.stringify(checkpoint));
         sql("INSERT OR REPLACE INTO primary_migration VALUES(1,?,?)", phase, at);
       });
