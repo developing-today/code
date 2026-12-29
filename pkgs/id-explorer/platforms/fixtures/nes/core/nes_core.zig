@@ -1607,3 +1607,15 @@ export fn nes_eject() void {
     @memset(&rom_buf, 0);
     @memset(&state_buf, 0);
 }
+
+export fn nes_get_wram_ptr() u32 {
+    return @intFromPtr(&wram);
+}
+export fn nes_get_wram_len() u32 {
+    return @intCast(WRAM_LEN);
+}
+export fn nes_read_byte(addr: u32) u32 {
+    if (!loaded or addr > 0xFFFF) return 0;
+    return cpuPeek(@truncate(addr));
+}
+

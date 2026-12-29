@@ -2740,3 +2740,25 @@ export fn gba_get_budget_misses() u32 {
 export fn gba_get_frame_dirty() u32 {
     return if (frame_dirty) 1 else 0;
 }
+
+export fn gba_get_ewram_ptr() u32 {
+    return @intFromPtr(&ewram);
+}
+
+export fn gba_get_ewram_len() u32 {
+    return EWRAM_LEN;
+}
+
+export fn gba_get_iwram_ptr() u32 {
+    return @intFromPtr(&iwram);
+}
+
+export fn gba_get_iwram_len() u32 {
+    return IWRAM_LEN;
+}
+
+export fn gba_read_byte(addr: u32) u32 {
+    if (!rom_loaded) return 0;
+    return read8(addr);
+}
+

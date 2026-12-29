@@ -68,7 +68,7 @@ Three directories sit outside the workspace: `vendor/p2panda-sync`, `vendor/p2pa
 | Path            | What it holds                                                                                                                                                                                                                                                               |
 | --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `apps/`         | Packaged apps discovered from immediate-child `app.toml` manifests. The [generated current roster](../reference/app-roster.md) lists IDs, program sources, and declared hosts at its source revision; declarations do not prove runtime compatibility. It contains no Rust. |
-| `examples/`     | The Roc guest apps, the shared Roc platform package, the Rust guest SDK and its example, the import-policy fixture matrix, and one standalone Rust example file, `examples/session_checkpoint_poc.rs`. The guest apps are listed in [Add a Roc guest app](add-a-guest.md).  |
+| `examples/`     | The Roc guest apps, the [Plaza ABI v1](../../examples/roc-world/ABI.md) platforms ([`platform.roc`](../../examples/roc-world/platform.roc), capability-free [`platform-pure.roc`](../../examples/roc-world/platform-pure.roc)) and shared [`package.roc`](../../examples/roc-world/package.roc), the [`roc-web-wasm`](../../examples/roc-web-wasm/ABI.md) and [`roc-stdio`](../../examples/roc-stdio/README.md) platforms, the Rust guest SDK ([`rust-world`](../../examples/rust-world/src/lib.rs)) and its example, the [import-policy fixture matrix](../../examples/roc-import-policy/README.md), and one standalone Rust example file, `examples/session_checkpoint_poc.rs`. The guest apps are listed in [Add a Roc guest app](add-a-guest.md).  |
 | `packages/`     | Shared pure-Roc library packages (78 packages at `HEAD`) imported by packaged apps under `apps/`.                                                                                                                                                                           |
 | `contract/`     | The machine-readable [shell contract](../concepts/shells.md), OpenAPI specification, conformance schemas, recorded sessions and public-shell fixtures.                                                                                                                      |
 | `config/`       | The JSON Schema twin of the `id-config` document, `config/id-config-v1.schema.json`.                                                                                                                                                                                        |
@@ -109,7 +109,7 @@ Three directories sit outside the workspace: `vendor/p2panda-sync`, `vendor/p2pa
 
 ## The design archive
 
-The design records for ID — and for every other programme in the repository — live in the `doc/` directory at the repository root (13,686 tracked paths at `HEAD`; the book's initial survey classified 408 top-level entries as ID-programme records).
+The design records for ID — and for every other programme in the repository — live in the `doc/` directory at the repository root (13,953 tracked paths at `a2db1bb8c6`; the book's initial survey classified 408 top-level entries as ID-programme records).
 
 Inside `pkgs/id/`, two symlinks point at that archive:
 

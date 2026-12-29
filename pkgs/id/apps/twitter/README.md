@@ -68,14 +68,18 @@ From the repository root (remote CI is the supported verification path):
 
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/twitter/core/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/twitter/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/twitter/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/twitter/stdio/main.roc
 nix develop ./pkgs/id --command bash pkgs/id/apps/twitter/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/twitter/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/twitter/stdio/build.sh
+python3 -I pkgs/id/scripts/roc_app_census.py --check --app twitter
 ```
 
 ## Host ABI & Platform Contracts
 
-`twitter` targets the host ABIs defined in [`roc-world/ABI.md`](../../examples/roc-world/ABI.md) ([`#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)), [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md) ([`#capability-protocol`](../../examples/roc-web-wasm/ABI.md#capability-protocol)), and [`roc-stdio/README.md`](../../examples/roc-stdio/README.md) (host [`stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)) across three thin Roc entrypoints backed by `core/App.roc`:
+`twitter` targets the host ABIs defined in [`roc-world/ABI.md`](../../examples/roc-world/ABI.md) ([`#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)), [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md), and [`roc-stdio/README.md`](../../examples/roc-stdio/README.md) (host [`stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)) across three thin Roc entrypoints backed by `core/App.roc`:
 
 | Target         | Entrypoint         | Platform                                      | Program Export                               |
 | -------------- | ------------------ | --------------------------------------------- | -------------------------------------------- |
@@ -89,3 +93,7 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/twitter/stdio/build.sh
 ## Offline preview
 
 Launch with seed `18446744073709551615` (U64 max) to use seed-zero rules without live subscriptions or requests. Try `post Hello world` as participant 1. Offline snapshots carry `"local_only":true` alongside the usual saved data. Ordinary launches and older saves keep their live subscriptions.
+
+## Scheduled CI coverage
+
+Scheduled validation for `pkgs/id` is tracked in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) and runs via [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`id`, daily at `08:41 UTC` via `41 8 * * *`, plus `workflow_dispatch`, with `5`–`60` minute per-job timeouts).

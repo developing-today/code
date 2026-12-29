@@ -6,8 +6,14 @@ use serde_json::json;
 #[test]
 fn rename_lens_projects_reverses_and_refuses_collisions() {
     assert_eq!(RenameLens::new("", "dst"), Err(RenameError::InvalidField));
-    assert_eq!(RenameLens::new("src", "bad\nfield"), Err(RenameError::InvalidField));
-    assert_eq!(RenameLens::new("same", "same"), Err(RenameError::IdenticalFields));
+    assert_eq!(
+        RenameLens::new("src", "bad\nfield"),
+        Err(RenameError::InvalidField)
+    );
+    assert_eq!(
+        RenameLens::new("same", "same"),
+        Err(RenameError::IdenticalFields)
+    );
 
     let Ok(lens) = RenameLens::new("title", "heading") else {
         unreachable!("valid field names must construct RenameLens");
@@ -28,8 +34,14 @@ fn rename_lens_projects_reverses_and_refuses_collisions() {
         assert_eq!(lens.reverse(&proj), Ok(input));
     }
 
-    assert_eq!(lens.project(&json!(["not", "object"])), Err(RenameError::NotAnObject));
-    assert_eq!(lens.project(&json!({"other": 1})), Err(RenameError::MissingSource));
+    assert_eq!(
+        lens.project(&json!(["not", "object"])),
+        Err(RenameError::NotAnObject)
+    );
+    assert_eq!(
+        lens.project(&json!({"other": 1})),
+        Err(RenameError::MissingSource)
+    );
     assert_eq!(
         lens.project(&json!({"title": "a", "heading": "b"})),
         Err(RenameError::DestinationExists)
@@ -38,8 +50,14 @@ fn rename_lens_projects_reverses_and_refuses_collisions() {
 
 #[test]
 fn wrap_lens_wraps_unwraps_and_domain_separates_hash() {
-    assert_eq!(WrapLens::new("same", "same"), Err(WrapError::InvalidDeclaration));
-    assert_eq!(WrapLens::new("", "outer"), Err(WrapError::InvalidDeclaration));
+    assert_eq!(
+        WrapLens::new("same", "same"),
+        Err(WrapError::InvalidDeclaration)
+    );
+    assert_eq!(
+        WrapLens::new("", "outer"),
+        Err(WrapError::InvalidDeclaration)
+    );
 
     let Ok(wrap) = WrapLens::new("email", "contact") else {
         unreachable!("valid wrap names must construct WrapLens");
@@ -64,7 +82,10 @@ fn wrap_lens_wraps_unwraps_and_domain_separates_hash() {
     }
 
     assert_eq!(wrap.project(&json!(42)), Err(WrapError::NotAnObject));
-    assert_eq!(wrap.project(&json!({"id": 7})), Err(WrapError::MissingSource));
+    assert_eq!(
+        wrap.project(&json!({"id": 7})),
+        Err(WrapError::MissingSource)
+    );
     assert_eq!(
         wrap.project(&json!({"email": "a", "contact": {}})),
         Err(WrapError::DestinationExists)

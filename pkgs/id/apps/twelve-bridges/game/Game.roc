@@ -412,9 +412,13 @@ restore = |text| {
             options = if played.outcome == "in_progress" { List.len(choices(played)) } else { 1 }
             back = { ..played, cursor }
             tape = RocText.text_of(List.map(back.moves, |e| (e + 97).to_u8_wrap()))
-            canonical = if legacy1 { "TB1${(back.seed + 10).to_str()}${back.cursor.to_str()}${tape}" }
-                else if legacy2 { "TB2${(back.seed + 10).to_str()}${back.cursor.to_str()}${if back.cpu { "1" } else { "0" }}${tape}" }
-                else { snapshot(back) }
+            canonical = if legacy1 {
+                Tape.write_seed("TB1", back.seed, "${back.cursor.to_str()}${tape}")
+            } else if legacy2 {
+                Tape.write_seed("TB2", back.seed, "${back.cursor.to_str()}${if back.cpu { "1" } else { "0" }}${tape}")
+            } else {
+                snapshot(back)
+            }
             if played.outcome == "bad" or cursor >= options or canonical != text { init(0) } else { back }
         }
     }
@@ -500,6 +504,9 @@ expect snapshot(init(0)) == "TB31000000" and restore("TB3100000x") == init(0) an
 # The a-f tape is the CPU's own line (then e and j are forced) and restores.
 expect restore("TB31000010alhikb") == init(0) and restore("TB21001alhikb") == init(0)
 expect restore("TB31000010afhekj") == play(init(0), "cxxxxxx")
+# Nonempty historical tapes still replay to the exact modern state.
+expect restore("TB1100a") == play(init(0), "x")
+expect restore("TB21001afhekj") == play(init(0), "cxxxxxx")
 # Live score, grades and verbatim state-aware buttons in view.
 expect score_side(play(init(0), route_a), "A") == 650 and score_side(play(init(0), route_b), "B") == 500
 expect Str.contains(view(play(init(0), route_a)), "Grade S") and Str.contains(view(play(init(0), route_b)), "Grade B")

@@ -34,8 +34,14 @@ fn spec_table_schema_lens_rename_and_wrap() {
     let r = RenameLens::new("old_name", "new_name").unwrap();
     assert_eq!(r.old_field(), "old_name");
     assert_eq!(r.new_field(), "new_name");
-    assert_eq!(r.lens_hash(), RenameLens::new("old_name", "new_name").unwrap().lens_hash());
-    assert_ne!(r.lens_hash(), RenameLens::new("old_name", "other").unwrap().lens_hash());
+    assert_eq!(
+        r.lens_hash(),
+        RenameLens::new("old_name", "new_name").unwrap().lens_hash()
+    );
+    assert_ne!(
+        r.lens_hash(),
+        RenameLens::new("old_name", "other").unwrap().lens_hash()
+    );
 
     let src = json!({"old_name": 42, "keep": true});
     let proj = r.project(&src).unwrap();
@@ -43,7 +49,10 @@ fn spec_table_schema_lens_rename_and_wrap() {
     assert_eq!(r.reverse(&proj).unwrap(), src);
 
     assert_eq!(r.project(&json!(123)), Err(RenameError::NotAnObject));
-    assert_eq!(r.project(&json!({"keep": 1})), Err(RenameError::MissingSource));
+    assert_eq!(
+        r.project(&json!({"keep": 1})),
+        Err(RenameError::MissingSource)
+    );
     assert_eq!(
         r.project(&json!({"old_name": 1, "new_name": 2})),
         Err(RenameError::DestinationExists)
@@ -64,11 +73,17 @@ fn spec_table_schema_lens_rename_and_wrap() {
 
 #[test]
 fn spec_table_schema_lens_rename_chain_and_field_lenses() {
-    assert_eq!(RenameChain::new(vec![]), Err(RenameChainError::InvalidLength));
+    assert_eq!(
+        RenameChain::new(vec![]),
+        Err(RenameChainError::InvalidLength)
+    );
     let too_long: Vec<_> = (0..33)
         .map(|i| RenameLens::new(&format!("f{i}"), &format!("g{i}")).unwrap())
         .collect();
-    assert_eq!(RenameChain::new(too_long), Err(RenameChainError::InvalidLength));
+    assert_eq!(
+        RenameChain::new(too_long),
+        Err(RenameChainError::InvalidLength)
+    );
 
     let chain = RenameChain::new(vec![
         RenameLens::new("a", "b").unwrap(),
@@ -101,10 +116,16 @@ fn spec_table_schema_lens_rename_chain_and_field_lenses() {
     let rem = RemoveLens::new("legacy", json!(0)).unwrap();
     let removed = rem.project(&json!({"id": 1, "legacy": 9})).unwrap();
     assert_eq!(removed, json!({"id": 1}));
-    assert_eq!(rem.reverse(&removed).unwrap(), json!({"id": 1, "legacy": 0}));
+    assert_eq!(
+        rem.reverse(&removed).unwrap(),
+        json!({"id": 1, "legacy": 0})
+    );
 
     // ConvertLens rejects empty or non-bijective tables
-    assert_eq!(ConvertLens::new("tier", vec![]), Err(FieldLensError::InvalidDeclaration));
+    assert_eq!(
+        ConvertLens::new("tier", vec![]),
+        Err(FieldLensError::InvalidDeclaration)
+    );
     assert_eq!(
         ConvertLens::new("tier", vec![(json!("a"), json!(1)), (json!("b"), json!(1))]),
         Err(FieldLensError::InvalidDeclaration)
@@ -118,7 +139,10 @@ fn spec_table_schema_lens_rename_chain_and_field_lenses() {
     let c_proj = conv.project(&json!({"tier": "pro"})).unwrap();
     assert_eq!(c_proj, json!({"tier": 1}));
     assert_eq!(conv.reverse(&c_proj).unwrap(), json!({"tier": "pro"}));
-    assert_eq!(conv.project(&json!({"tier": "enterprise"})), Err(FieldLensError::Unmapped));
+    assert_eq!(
+        conv.project(&json!({"tier": "enterprise"})),
+        Err(FieldLensError::Unmapped)
+    );
 }
 
 #[test]

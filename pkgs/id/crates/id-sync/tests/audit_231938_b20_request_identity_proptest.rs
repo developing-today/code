@@ -20,13 +20,15 @@ fn arb_binding() -> impl Strategy<Value = QueryBinding> {
         10u64..10_000,
         1u32..16,
     )
-        .prop_map(|(query_digest, scope, issued_at, ttl, initial_max_hops)| QueryBinding {
-            query_digest,
-            scope,
-            issued_at,
-            expires_at: issued_at.saturating_add(ttl),
-            initial_max_hops,
-        })
+        .prop_map(
+            |(query_digest, scope, issued_at, ttl, initial_max_hops)| QueryBinding {
+                query_digest,
+                scope,
+                issued_at,
+                expires_at: issued_at.saturating_add(ttl),
+                initial_max_hops,
+            },
+        )
 }
 
 proptest! {

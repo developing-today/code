@@ -213,6 +213,7 @@ const CF_DEPLOY_TOKEN = "cloudflare.api-token-account-wide";
 const BWS_ACCESS_TOKEN_NAME = "bitwarden-secrets-manager-access-token.bws";
 const OP_ACCESS_TOKEN_NAME = "onepassword.service-account-token";
 const FLEET_HOSTED_MCP_TOKEN_NAME = "fleet.hosted-mcp-service-token";
+const FLEET_HOSTED_SECRETS_TOKEN_NAME = "fleet.hosted-secrets-token";
 const ID_NAV_SERVICE_TOKEN_NAME = "mcpx.id-nav-service-token";
 const GH_CLI_HOSTS_YML_NAME = "github-cli.hosts-yml";
 
@@ -293,7 +294,7 @@ const ACTIONS_GRANTS: ActionsGrant[] = [
   {
     workflow: "mcpx-auto-release.yml",
     events: ["push", "workflow_dispatch"],
-    names: [FLEET_HOSTED_MCP_TOKEN_NAME, ID_NAV_SERVICE_TOKEN_NAME],
+    names: [FLEET_HOSTED_MCP_TOKEN_NAME, ID_NAV_SERVICE_TOKEN_NAME, FLEET_HOSTED_SECRETS_TOKEN_NAME],
   },
   {
     workflow: "id-nav-auto-release.yml",

@@ -2,9 +2,7 @@
 //! across nested objects/arrays and escaped keys, trailing-token rejection,
 //! non-UTF-8 refusal, and lossless full-width integer decoding (Refs #6520).
 
-use id_core::json_unique::{
-    from_slice_without_duplicate_keys, parse_json_without_duplicate_keys,
-};
+use id_core::json_unique::{from_slice_without_duplicate_keys, parse_json_without_duplicate_keys};
 use serde::Deserialize;
 
 #[derive(Debug, PartialEq, Eq, Deserialize)]
@@ -52,9 +50,18 @@ fn accepts_distinct_keys_at_different_nesting_levels_and_scalars()
     assert_eq!(v["flag"], serde_json::json!(false));
     assert!(v["empty"].is_null());
 
-    assert_eq!(parse_json_without_duplicate_keys("null")?, serde_json::Value::Null);
-    assert_eq!(parse_json_without_duplicate_keys("42")?, serde_json::json!(42));
-    assert_eq!(parse_json_without_duplicate_keys(r#""ok""#)?, serde_json::json!("ok"));
+    assert_eq!(
+        parse_json_without_duplicate_keys("null")?,
+        serde_json::Value::Null
+    );
+    assert_eq!(
+        parse_json_without_duplicate_keys("42")?,
+        serde_json::json!(42)
+    );
+    assert_eq!(
+        parse_json_without_duplicate_keys(r#""ok""#)?,
+        serde_json::json!("ok")
+    );
     Ok(())
 }
 

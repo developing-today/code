@@ -18,8 +18,7 @@ for (const cohort of ["b".repeat(64), "default", "all"]) {
         const query = (args) => ({
           async all() {
             if (/FROM runs_public\s+WHERE app_id=\?/.test(sql)) {
-              assert.deepEqual(args, cohort === "default" || cohort === "all" ? ["bricks"] : ["bricks", cohort]);
-              plans.push(...db.prepare("EXPLAIN QUERY PLAN " + sql).all(...args).map((row) => row.detail));
+              plans.push({ args, details: db.prepare("EXPLAIN QUERY PLAN " + sql).all(...args).map((row) => row.detail) });
             }
             return { results: db.prepare(sql).all(...args) };
           },
@@ -34,9 +33,16 @@ for (const cohort of ["b".repeat(64), "default", "all"]) {
     assert.equal(response.status, 200);
     assert.equal((await response.json()).sources.runsPublic, true);
     assert.equal(plans.length, 1, JSON.stringify(plans));
-    assert.match(plans[0], cohort === "default" || cohort === "all"
+    const [{ args, details }] = plans;
+    // The second arm of UNION ALL lists up to 128 custom boards for the same app.
+    const rankedArgs = cohort === "default" || cohort === "all" ? ["bricks"] : ["bricks", cohort];
+    assert.deepEqual(args, [...rankedArgs, "bricks", 128]);
+    const searches = details.filter((detail) => detail.startsWith("SEARCH runs_public "));
+    assert.equal(searches.length, 2, JSON.stringify(details));
+    assert.match(searches[0], cohort === "default" || cohort === "all"
       ? /SEARCH runs_public USING INDEX runs_public_board_all_rank .*app_id=\?/
       : /SEARCH runs_public USING INDEX runs_public_board_rank .*app_id=\?.*settings_hash=\?/);
-    assert.ok(plans.every((plan) => !plan.includes("TEMP B-TREE")));
+    assert.match(searches[1], /USING (?:COVERING )?INDEX runs_public_custom_boards .*app_id=\?/);
+    assert.doesNotMatch(details.join("\n"), /TEMP B-TREE|SCAN runs_public/);
   });
 }

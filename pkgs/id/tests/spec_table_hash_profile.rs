@@ -55,7 +55,10 @@ fn spec_table_hash_profile_verifiers_and_streaming_digest() {
 fn spec_table_hash_profile_dispatch_policy_and_verify() {
     let default_dispatch = ProfileDispatch::default();
     assert_eq!(default_dispatch.policy(), ParsePolicy::ALL);
-    assert_eq!(default_dispatch.max_content_bytes(), DEFAULT_MAX_CONTENT_BYTES);
+    assert_eq!(
+        default_dispatch.max_content_bytes(),
+        DEFAULT_MAX_CONTENT_BYTES
+    );
     assert!(default_dispatch.admits(HashProfile::RawBlake3_256));
     assert!(default_dispatch.admits(HashProfile::AtlasChunkSha256Utf8));
 

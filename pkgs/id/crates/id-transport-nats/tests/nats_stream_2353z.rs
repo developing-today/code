@@ -64,8 +64,14 @@ fn independent_consumers_redelivery_and_retention_gap_jump()
     cfg.max_msgs = Some(2);
     let mut stream = NatsStream::new(cfg, "tenant:cloud-perf");
 
-    assert_eq!(stream.append(&make_envelope("op1", None), b"one")?, StreamOffset(1));
-    assert_eq!(stream.append(&make_envelope("op2", None), b"two")?, StreamOffset(2));
+    assert_eq!(
+        stream.append(&make_envelope("op1", None), b"one")?,
+        StreamOffset(1)
+    );
+    assert_eq!(
+        stream.append(&make_envelope("op2", None), b"two")?,
+        StreamOffset(2)
+    );
 
     // Read does not advance consumer floor (at-least-once redelivery).
     let first_read = stream.read("alpha", 10)?;
@@ -82,8 +88,14 @@ fn independent_consumers_redelivery_and_retention_gap_jump()
     assert_eq!(stream.read("beta", 10)?.len(), 2);
 
     // Appending op3 and op4 evicts seq 1 and 2; beta jumps directly to seq 3.
-    assert_eq!(stream.append(&make_envelope("op3", None), b"three")?, StreamOffset(3));
-    assert_eq!(stream.append(&make_envelope("op4", None), b"four")?, StreamOffset(4));
+    assert_eq!(
+        stream.append(&make_envelope("op3", None), b"three")?,
+        StreamOffset(3)
+    );
+    assert_eq!(
+        stream.append(&make_envelope("op4", None), b"four")?,
+        StreamOffset(4)
+    );
     assert_eq!(stream.discarded(), 2);
     assert_eq!(stream.first_seq(), 3);
     assert_eq!(stream.last_seq(), 4);
@@ -137,7 +149,10 @@ fn age_retention_and_memory_vs_file_restart_semantics() -> Result<(), Box<dyn st
     assert_eq!(file.len(), 2);
     assert_eq!(file.last_seq(), 2);
     assert_eq!(file.ack_floor("worker"), Some(s1));
-    assert_eq!(file.append(&make_envelope("f2-dup", Some("fk2")), b"beta")?, s2);
+    assert_eq!(
+        file.append(&make_envelope("f2-dup", Some("fk2")), b"beta")?,
+        s2
+    );
     let unread = file.read("worker", 10)?;
     assert_eq!(unread.len(), 1);
     assert_eq!(unread[0].offset, s2);

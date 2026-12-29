@@ -71,8 +71,21 @@ Implemented in [`main.roc`](main.roc):
   [`../roc-stdio/host/src/stdio_host.zig`](../roc-stdio/host/src/stdio_host.zig)
   (see [`../roc-stdio/README.md`](../roc-stdio/README.md)).
 - Distinct from the 8-callback Wasm host contracts in
-  [`../roc-world/ABI.md`](../roc-world/ABI.md) (Plaza ABI v1) and
-  [`../roc-web-wasm/ABI.md`](../roc-web-wasm/ABI.md) (Web Wasm ABI v1):
-  `roc-stdio` omits `layout`, `records`, `wants` (see
+  [`../roc-world/ABI.md#capability-protocol`](../roc-world/ABI.md#capability-protocol)
+  (Plaza ABI v1) and
+  [`../roc-web-wasm/ABI.md`](../roc-web-wasm/ABI.md)
+  (Web Wasm ABI v1): `roc-stdio` omits `layout`, `records`, `wants` (see
   [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)), `snapshot`,
   and `restore`.
+- Standalone example with no `app.toml` manifest.
+- [`smoke.py`](smoke.py) verifies all eight native transcript markers in order:
+  `ID_STAR_SECTOR_NATIVE_OK`, `ID_STAR_SECTOR_CHECKPOINT_OK`,
+  `ID_STAR_SECTOR_PREVIEW_NATIVE_OK`, `ID_STAR_SECTOR_DEALS_NATIVE_OK`,
+  `ID_STAR_SECTOR_LEDGER_NATIVE_OK`, `ID_STAR_SECTOR_GAUGES_NATIVE_OK`,
+  `ID_STAR_SECTOR_TRADE_NATIVE_OK`, and `ID_STAR_SECTOR_REVIEW_NATIVE_OK`.
+
+## Scheduled CI coverage
+
+Tracked in [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)
+under the `id` workspace CI workflow
+([`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml)).

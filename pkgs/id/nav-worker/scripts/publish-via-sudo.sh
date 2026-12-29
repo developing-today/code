@@ -18,5 +18,5 @@ export PATH="$HOME/.local/bin:/etc/profiles/per-user/user/bin:/run/wrappers/bin:
 # Output goes to the user journal (journalctl --user -u
 # id-nav-publish.service); the root side's state dir is not
 # writable by this account, so no log file redirect here.
-fleet secrets get user@amd \
-  | sudo -S -p '' /var/lib/id-nav-publish/publish-hourly.sh
+fleet secrets get user@amd |
+  sudo -S -p '' /var/lib/id-nav-publish/publish-hourly.sh

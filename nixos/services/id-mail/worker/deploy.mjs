@@ -1,14 +1,19 @@
-// Validates config.json, generates the Wrangler config, retires old Workers, deploys, and sets CALLERS.
+// Validates worker-config.json, retires old Workers, and deploys via the cf
+// CLI (cloudflare.config.ts is the project config; it reads the same
+// worker-config.json), with the CALLERS secret riding the deploy itself.
 // Usage: deploy.mjs [--dry-run]. Needs CLOUDFLARE_ACCOUNT_ID and BWS_ACCESS_TOKEN; deploy.sh sets them.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { closeSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const generatedDir = join(here, ".generated");
-const generatedConfig = join(generatedDir, "wrangler.json");
+// Prefer the package-local cf (devDependency); fall back to a cf on
+// PATH (the operator seat's ~/tools/bin/cf).
+const localCf = join(here, "node_modules", ".bin", "cf");
+const cfBin = existsSync(localCf) ? localCf : "cf";
 const KNOWN_TRANSPORTS = ["email"];
 const MODES = ["template", "free"];
 const PLACEHOLDER = "{code}";
@@ -16,7 +21,7 @@ const PLACEHOLDER = "{code}";
 // Strict argument validation (#3281): the only accepted invocation is
 // `deploy.mjs [--dry-run]`. Anything else — a typo'd `--dry-rnu`, a
 // stray positional, an unknown flag — aborts here, before any config,
-// bws, wrangler or API work: the old `argv.includes("--dry-run")`
+// bws, cf or API work: the old `argv.includes("--dry-run")`
 // check silently treated every unrecognized argument as a request for
 // the real deploy sequence (retire, deploy, secret put).
 const args = process.argv.slice(2);
@@ -33,11 +38,11 @@ if (args.length > 1 || unknownArgs.length > 0) {
 }
 const dryRun = args.includes("--dry-run");
 
-const config = JSON.parse(readFileSync(join(here, "config.json"), "utf8"));
+const config = JSON.parse(readFileSync(join(here, "worker-config.json"), "utf8"));
 
 const problems = validate(config);
 if (problems.length > 0) {
-  throw new Error(`config.json is invalid:\n  ${problems.join("\n  ")}`);
+  throw new Error(`worker-config.json is invalid:\n  ${problems.join("\n  ")}`);
 }
 
 const accountId = requireEnv("CLOUDFLARE_ACCOUNT_ID");
@@ -68,21 +73,7 @@ const callers = Object.fromEntries(
   ]),
 );
 
-const wranglerConfig = {
-  name: config.worker,
-  main: "../src/index.js",
-  compatibility_date: config.compatibilityDate,
-  workers_dev: config.workersDev,
-  routes: config.routes.map((pattern) => ({ pattern, custom_domain: true })),
-  vars: { MAIL_CONFIG: JSON.stringify(mailConfig) },
-  send_email: [{ name: "EMAIL", allowed_sender_addresses: config.senders }],
-  durable_objects: { bindings: [{ name: "LIMITER", class_name: "Limiter" }] },
-  migrations: [{ tag: "v1", new_sqlite_classes: ["Limiter"] }],
-};
-mkdirSync(generatedDir, { recursive: true });
-writeFileSync(generatedConfig, `${JSON.stringify(wranglerConfig, null, 2)}\n`);
-
-wrangler(["deploy", "--dry-run"]);
+cf(["deploy", "--dry-run"]);
 if (dryRun) {
   console.log(`dry run: ${config.worker} config is valid, nothing deployed`);
   process.exit(0);
@@ -92,8 +83,17 @@ if (dryRun) {
 for (const name of config.retire ?? []) {
   await retire(name);
 }
-wrangler(["deploy"]);
-wrangler(["secret", "put", "CALLERS"], JSON.stringify(callers));
+// CALLERS rides the deploy itself (--secrets-file, a mode-0600 temp
+// file deleted as soon as the deploy returns), so the deployed
+// version is born carrying the secret binding; there is no
+// post-deploy secret-put step anymore (wrangler ban, #35124).
+const secretsPath = join(tmpdir(), `id-mail-deploy-secrets-${process.pid}.json`);
+writeFileSync(secretsPath, JSON.stringify({ CALLERS: JSON.stringify(callers) }), { mode: 0o600 });
+try {
+  cf(["deploy", "--secrets-file", secretsPath]);
+} finally {
+  rmSync(secretsPath, { force: true });
+}
 console.log(`deployed ${config.worker} with callers: ${Object.keys(callers).join(", ")}`);
 
 async function retire(name) {
@@ -107,30 +107,11 @@ async function retire(name) {
   if (!response.ok) {
     throw new Error(`retire: checking ${name} failed with HTTP ${response.status}`);
   }
-  wrangler(["delete", "--name", name, "--force"]);
+  cf(["workers", "delete", name, "--force"]);
 }
 
-function wrangler(args, input) {
-  if (input === undefined) {
-    execFileSync("wrangler", [...args, "--config", generatedConfig], { env, stdio: "inherit" });
-    return;
-  }
-  // Feed stdin from a file, never a pipe (#18312): a pipe write races the
-  // child — a wrangler that exits before reading (the test stub, or a real
-  // fast failure) closes the read end and the write dies with EPIPE even
-  // when the child itself exited 0. A file-backed stdin cannot EPIPE, and
-  // wrangler reads it exactly like a pipe.
-  const inputPath = join(generatedDir, ".wrangler-stdin");
-  writeFileSync(inputPath, input);
-  const fd = openSync(inputPath, "r");
-  try {
-    execFileSync("wrangler", [...args, "--config", generatedConfig], {
-      env,
-      stdio: [fd, "inherit", "inherit"],
-    });
-  } finally {
-    closeSync(fd);
-  }
+function cf(args) {
+  execFileSync(cfBin, args, { cwd: here, env, stdio: "inherit" });
 }
 
 function requireEnv(name) {

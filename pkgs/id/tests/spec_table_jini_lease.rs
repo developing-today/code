@@ -20,9 +20,9 @@ use id_core::jini_lease::{
     LEASE_DELEGATE_SIGNING_DOMAIN, LEASE_TOKEN_DIGEST_DOMAIN, LEASE_TOKEN_SIGNING_DOMAIN,
     LEASE_WIRE_VERSION, LeaseCancelled, LeaseCancelledRecord, LeaseDomain, LeaseError, LeaseFence,
     LeaseId, LeaseNegotiationPolicy, LeaseRequest, LeaseToken, LocalLeaseWindow,
-    MAX_CANCEL_REASON_BYTES, MAX_DELEGATES_PER_LEASE, MAX_LEASE_TTL_MS,
-    MAX_RENEWAL_DELEGATION_DEPTH, MAX_RENEW_BATCH_SIZE, MAX_RESOURCE_ID_BYTES, MAX_SCOPE_ID_BYTES,
-    negotiate_lease, scope_digest_for,
+    MAX_CANCEL_REASON_BYTES, MAX_DELEGATES_PER_LEASE, MAX_LEASE_TTL_MS, MAX_RENEW_BATCH_SIZE,
+    MAX_RENEWAL_DELEGATION_DEPTH, MAX_RESOURCE_ID_BYTES, MAX_SCOPE_ID_BYTES, negotiate_lease,
+    scope_digest_for,
 };
 
 fn signing_key(seed: u8) -> SigningKey {

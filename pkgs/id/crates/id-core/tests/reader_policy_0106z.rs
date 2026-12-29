@@ -37,7 +37,12 @@ fn empty_policy_and_revision_monotonicity() {
         policy.decide(&ALICE, &COL_A, Operation::ReadIndex),
         Decision::Unavailable
     );
-    assert_eq!(policy.decide(&ALICE, &COL_A, Operation::ReadIndex).authorization(), None);
+    assert_eq!(
+        policy
+            .decide(&ALICE, &COL_A, Operation::ReadIndex)
+            .authorization(),
+        None
+    );
 
     // Granting before registering still leaves authority unknown until Register is applied.
     policy.apply(&grant(ALICE, COL_A, Operation::ReadIndex));
@@ -154,11 +159,7 @@ fn project_filters_registered_collections_in_order_and_fails_closed_on_unknown()
         grant(ALICE, COL_B, Operation::ReadEvents), // ReadEvents does not grant ReadIndex
     ]);
 
-    let rows = [
-        (COL_A, "row-1"),
-        (COL_B, "row-2"),
-        (COL_A, "row-3"),
-    ];
+    let rows = [(COL_A, "row-1"), (COL_B, "row-2"), (COL_A, "row-3")];
     assert_eq!(
         policy.project(&ALICE, &rows),
         Projection::Rows(vec!["row-1", "row-3"])
