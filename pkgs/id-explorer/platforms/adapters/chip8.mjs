@@ -36,10 +36,10 @@ export const CHIP8_SAVE_STATE_VERSION = 3;
 export const CHIP8_CORE_MAX_MEMORY_BYTES = 4 * 1024 * 1024; // 4 MiB
 export const CHIP8_MAX_CORE_WASM_BYTES = 4 * 1024 * 1024; // 4 MiB
 export const CHIP8_PAGE_BYTES = 65_536;
-export const CHIP8_CORE_WASM_URL = new URL(
-  "../fixtures/chip8/core/chip8_core.wasm",
-  import.meta.url,
-);
+export const CHIP8_CORE_WASM_URL =
+  typeof import.meta.url === "string"
+    ? new URL("../fixtures/chip8/core/chip8_core.wasm", import.meta.url)
+    : null;
 
 export const CHIP8_SUPPORTED_PROFILES = Object.freeze([
   CHIP8_PROFILE_ID,
@@ -684,14 +684,20 @@ const REQUIRED_CORE_EXPORTS = [
   "chip8_get_lit_pixels",
 ];
 
-function instantiateChip8Core(rawBytes, maxMemoryBytes = CHIP8_CORE_MAX_MEMORY_BYTES) {
-  const check = validateChip8CoreWasm(rawBytes, { maxMemoryBytes });
-  if (!check.ok) return check;
-  const bytes = toBytes(rawBytes);
+function instantiateChip8Core(rawSource, maxMemoryBytes = CHIP8_CORE_MAX_MEMORY_BYTES) {
+  const isPrecomp = rawSource instanceof WebAssembly.Module;
+  let coreDigest = null;
+  let bytes = null;
+  if (!isPrecomp) {
+    const check = validateChip8CoreWasm(rawSource, { maxMemoryBytes });
+    if (!check.ok) return check;
+    coreDigest = check.digest;
+    bytes = toBytes(rawSource);
+  }
 
   let mod;
   try {
-    mod = new WebAssembly.Module(bytes);
+    mod = isPrecomp ? rawSource : new WebAssembly.Module(bytes);
   } catch (err) {
     return {
       ok: false,
@@ -794,7 +800,7 @@ function instantiateChip8Core(rawBytes, maxMemoryBytes = CHIP8_CORE_MAX_MEMORY_B
     };
   }
 
-  return { ok: true, instance, exports: ex, memory: ex.memory, coreDigest: check.digest };
+  return { ok: true, instance, exports: ex, memory: ex.memory, coreDigest };
 }
 
 function clampInt(val, min, max, fallback) {
@@ -955,6 +961,7 @@ function parseKeyCode(key) {
 export function createChip8Adapter({
   host = null,
   coreWasmBytes = null,
+  coreWasmModule = null,
   descriptor = CHIP8_SYSTEM_DESCRIPTOR,
   executionTier = null,
   profileId = null,
@@ -978,17 +985,22 @@ export function createChip8Adapter({
       typeof host.restore === "function",
   );
 
-  // Mode 2: instantiate Zig WASM core eagerly if coreWasmBytes provided and no host
+  // Mode 2: instantiate Zig WASM core eagerly if coreWasmModule/coreWasmBytes provided and no host
+  const providedCore = coreWasmModule !== null && coreWasmModule !== undefined ? coreWasmModule : coreWasmBytes;
   let wasmCore = null;
-  if (!hasValidHost && coreWasmBytes !== null && coreWasmBytes !== undefined) {
-    const rawCore = toBytes(coreWasmBytes);
-    if (!rawCore) {
-      throw new Error(
-        "Invalid CHIP-8 core WASM (invalid_input): coreWasmBytes must be Uint8Array or ArrayBuffer",
-      );
+  if (!hasValidHost && providedCore !== null && providedCore !== undefined) {
+    let initRes;
+    if (providedCore instanceof WebAssembly.Module) {
+      initRes = instantiateChip8Core(providedCore, CHIP8_CORE_MAX_MEMORY_BYTES);
+    } else {
+      const rawCore = toBytes(providedCore);
+      if (!rawCore) {
+        throw new Error(
+          "Invalid CHIP-8 core WASM (invalid_input): coreWasmBytes must be Uint8Array, ArrayBuffer, or WebAssembly.Module",
+        );
+      }
+      initRes = instantiateChip8Core(new Uint8Array(rawCore), CHIP8_CORE_MAX_MEMORY_BYTES);
     }
-    const cloned = new Uint8Array(rawCore);
-    const initRes = instantiateChip8Core(cloned, CHIP8_CORE_MAX_MEMORY_BYTES);
     if (!initRes.ok) {
       throw new Error(`Invalid CHIP-8 core WASM (${initRes.code}): ${initRes.reason}`);
     }
@@ -1189,18 +1201,29 @@ export function createChip8Adapter({
       return check;
     }
 
-    // Allow passing coreWasmBytes lazily to load() when no host is attached
-    if (!hasHost() && !hasWasm() && opts && opts.coreWasmBytes !== undefined && opts.coreWasmBytes !== null) {
-      const rawCore = toBytes(opts.coreWasmBytes);
-      if (!rawCore) {
-        lastErrorCode = "invalid_input";
-        return {
-          ok: false,
-          code: "invalid_input",
-          reason: "coreWasmBytes must be Uint8Array or ArrayBuffer",
-        };
+    // Allow passing coreWasmModule/coreWasmBytes lazily to load() when no host is attached
+    const lazyCore =
+      opts && opts.coreWasmModule !== undefined && opts.coreWasmModule !== null
+        ? opts.coreWasmModule
+        : opts && opts.coreWasmBytes !== undefined && opts.coreWasmBytes !== null
+          ? opts.coreWasmBytes
+          : null;
+    if (!hasHost() && !hasWasm() && lazyCore !== null) {
+      let initRes;
+      if (lazyCore instanceof WebAssembly.Module) {
+        initRes = instantiateChip8Core(lazyCore, CHIP8_CORE_MAX_MEMORY_BYTES);
+      } else {
+        const rawCore = toBytes(lazyCore);
+        if (!rawCore) {
+          lastErrorCode = "invalid_input";
+          return {
+            ok: false,
+            code: "invalid_input",
+            reason: "coreWasmBytes must be Uint8Array, ArrayBuffer, or WebAssembly.Module",
+          };
+        }
+        initRes = instantiateChip8Core(new Uint8Array(rawCore), CHIP8_CORE_MAX_MEMORY_BYTES);
       }
-      const initRes = instantiateChip8Core(new Uint8Array(rawCore), CHIP8_CORE_MAX_MEMORY_BYTES);
       if (!initRes.ok) {
         lastErrorCode = initRes.code;
         return initRes;
@@ -2187,6 +2210,7 @@ export function createAdapter(options, extraOpts) {
     !("systemDescriptor" in options) &&
     !("host" in options) &&
     !("coreWasmBytes" in options) &&
+    !("coreWasmModule" in options) &&
     !("executionTier" in options) &&
     ("limits" in options ||
       "capabilities" in options ||
@@ -2203,12 +2227,15 @@ export function createAdapter(options, extraOpts) {
           : checked.systemId;
     const merged = { descriptor: checked, profileId: prof };
     if (extra?.host !== undefined) merged.host = extra.host;
+    if (extra?.coreWasmModule !== undefined) merged.coreWasmModule = extra.coreWasmModule;
     if (extra?.coreWasmBytes !== undefined) merged.coreWasmBytes = extra.coreWasmBytes;
     if (extra?.executionTier !== undefined) merged.executionTier = extra.executionTier;
     return createChip8Adapter(merged);
   }
 
   const rawHost = extra?.host !== undefined ? extra.host : options.host;
+  const rawCoreWasmModule =
+    extra?.coreWasmModule !== undefined ? extra.coreWasmModule : options.coreWasmModule;
   const rawCoreWasmBytes = extra?.coreWasmBytes !== undefined ? extra.coreWasmBytes : options.coreWasmBytes;
   const rawTier = extra?.executionTier !== undefined ? extra.executionTier : options.executionTier;
   const rawSystemDescriptor = options.systemDescriptor;
@@ -2237,6 +2264,7 @@ export function createAdapter(options, extraOpts) {
   }
   const normalized = {};
   if (rawHost !== undefined) normalized.host = rawHost;
+  if (rawCoreWasmModule !== undefined) normalized.coreWasmModule = rawCoreWasmModule;
   if (rawCoreWasmBytes !== undefined) normalized.coreWasmBytes = rawCoreWasmBytes;
   if (rawTier !== undefined) normalized.executionTier = rawTier;
   if (checkedDesc !== undefined) normalized.descriptor = checkedDesc;

@@ -8,6 +8,10 @@
 ## `Score.audit` reconciliation, `Replay.play` verification, simultaneous multi-attempt
 ## ghost replay overlay (`id.replay-overlay/v1`), graph triple export
 ## (`id.tetromino-well/v1:...`), and canonical `TW1:...` replay snapshot/restore.
+## ABI boundary note: `Game.program` satisfies the 8-field `requires` record of
+## `pkgs/id/examples/roc-world/platform.roc` (`init`, `update`, `view`, `layout`,
+## `records`, `wants`, `snapshot`, `restore`) for Plaza guest ABI v1
+## (`pkgs/id/examples/roc-world/ABI.md`), while `stdio_program` targets `roc-stdio`.
 import lib.RocNum
 import lib.RocJson
 import replay.Overlay
