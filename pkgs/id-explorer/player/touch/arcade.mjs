@@ -16,6 +16,24 @@ const choices = (label, names, act, chosen) => group(label, names.map(name => ke
 const ghost = { icon: "👻" };
 
 export const arcade = {
+  "canopy-courier"({ r, text }) {
+    const lines = text.split("\n"), beat = lines.findIndex(line => line.startsWith("Beats:"));
+    const rows = rowsOf(text, /^\|(.+)\|$/).map(row => row.split(" ").join(""));
+    const playing = r.app_result?.outcome === "in_progress";
+    return {
+      arcade: true,
+      status: `Pod ${r.pod + 1} of 3 · ${r.ticks} of 48 beats · ${r.score} pts`,
+      tiles: rows.length ? { rows } : undefined,
+      shown: rows.length ? undefined : text,
+      notes: [lines[1], lines.find(line => line.startsWith("Queued:")), beat < 0 ? "" : lines[beat + 1]].filter(Boolean),
+      groups: [
+        playing && group("Swing", [key("Pump", "w"), key("Brake", "s"), key("Release", "x", { tone: "primary" })], "row"),
+        playing && group("Steer", [key("Left", "a"), key("Right", "d")], "row"),
+        keys(!playing && key("Next", "next", { tone: "primary" }), key("Help", "help"), key("Reset", "reset")),
+      ].filter(Boolean),
+      guide: "Pump the vine, release at the forward apex, and steer toward the next pod. Keyboard: W, S, A, D, X.",
+    };
+  },
   "horde-survival"({ r }) {
     const over = r.phase !== "in_progress", perks = { wand: "Nearest foe", whip: "Both sides", garlic: "All around", heart: "More health", magnet: "Pull gems" };
     return {
