@@ -74,6 +74,13 @@ Request := {}.{
     is_superseded = |state, ticket| ticket > 0 and ticket < state.ticket
 }
 
+next_ticket_is = |state, expected| {
+    match Request.next_ticket(state) {
+        Ok(ticket) => ticket == expected
+        Err(_) => Bool.False
+    }
+}
+
 expect Request.is_idle(Request.initial) and !Request.is_active(Request.initial)
 expect Request.current_ticket(Request.initial) == 0
 expect Request.can_begin(Request.initial)
@@ -94,7 +101,7 @@ expect !Request.can_begin({ ticket: 18446744073709551615, active: Bool.False })
 expect !Request.has_started(Request.initial)
 expect Request.is_stale(Request.initial, 0)
 expect Request.is_stale(Request.initial, 1)
-expect Request.next_ticket(Request.initial) == Ok(1)
+expect next_ticket_is(Request.initial, 1)
 expect Request.remaining_tickets(Request.initial) == 18446744073709551615
 expect !Request.is_exhausted(Request.initial)
 expect !Request.is_superseded(Request.initial, 0)
@@ -104,7 +111,7 @@ expect match Request.begin(Request.initial) {
             Request.has_started(second)
                 and !Request.is_stale(second, 2)
                 and Request.is_stale(second, 1)
-                and Request.next_ticket(second) == Ok(3)
+                and next_ticket_is(second, 3)
                 and Request.remaining_tickets(second) == 18446744073709551613
                 and Request.is_superseded(second, 1)
                 and !Request.is_superseded(second, 2)
