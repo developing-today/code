@@ -54,7 +54,9 @@ Model : {
     level : U64,
     xp : U64,
     hero_hp : Health.State,
-    inv : Inventory.State,
+    # Carry one reference through turns that leave all six gear slots
+    # untouched. Only replace it after a successful inventory change.
+    gear : Box(Inventory.State),
     bank : Currency.Bank,
     npcs : List(Npc.State),
     journal : Quest.Journal,
@@ -619,7 +621,7 @@ init = |seed| {
         level: 1,
         xp: 0,
         hero_hp: make_health(base_max_hp(1), 3),
-        inv: init_inventory,
+        gear: Box.box(init_inventory),
         bank: init_bank,
         npcs: initial_npcs,
         journal: init_journal,
@@ -683,26 +685,29 @@ add_stat_i64 = |base, delta| {
     }
 }
 
+inventory : Model -> Inventory.State
+inventory = |m| Box.unbox(m.gear)
+
 hero_attack : Model -> U64
-hero_attack = |m| add_stat_i64(base_attack(m.level), Inventory.total_stats(m.inv).attack)
+hero_attack = |m| add_stat_i64(base_attack(m.level), Inventory.total_stats(inventory(m)).attack)
 
 hero_defense : Model -> U64
-hero_defense = |m| add_stat_i64(base_defense(m.level), Inventory.total_stats(m.inv).defense)
+hero_defense = |m| add_stat_i64(base_defense(m.level), Inventory.total_stats(inventory(m)).defense)
 
 weapon_name : Model -> Str
-weapon_name = |m| match m.inv.equipment.weapon {
+weapon_name = |m| match inventory(m).equipment.weapon {
     Equipped(stack) => stack.def.name
     Empty => "Fists"
 }
 
 armor_name : Model -> Str
-armor_name = |m| match m.inv.equipment.armor {
+armor_name = |m| match inventory(m).equipment.armor {
     Equipped(stack) => stack.def.name
     Empty => "Rags"
 }
 
 tonic_count : Model -> U64
-tonic_count = |m| Inventory.count_by_id(m.inv, "tonic")
+tonic_count = |m| Inventory.count_by_id(inventory(m), "tonic")
 
 append_event : List(Str), Str -> List(Str)
 append_event = |events, msg| {
@@ -940,7 +945,7 @@ pick_encounter = |m| {
 
 make_hero_combatant : Model -> Combat.Combatant
 make_hero_combatant = |m| {
-    stats = Inventory.total_stats(m.inv)
+    stats = Inventory.total_stats(inventory(m))
     {
         id: "hero",
         name: "Wanderer",
@@ -1449,7 +1454,7 @@ resolve_dragon_attack = |m, fight| {
         Ok(res1) => {
             if res1.fight.status == Defeated {
                 next_bank = treasury_transfer_to_hero(m.bank, 500, "red dragon hoard")
-                next_inv = grant_loot_items(m.inv, res1.fight.dropped_loot)
+                next_inv = grant_loot_items(inventory(m), res1.fight.dropped_loot)
                 next_journal = Quest.record_event(m.journal, Defeated("red_dragon", 1))
                 loot_note = if List.len(res1.fight.dropped_loot) > 0 {
                     " Loot: " |> Str.concat(Str.join_with(List.map(res1.fight.dropped_loot, |g| "${g.quantity.to_str()}x ${g.item_id}"), ", "))
@@ -1460,7 +1465,7 @@ resolve_dragon_attack = |m, fight| {
                     ..m,
                     mode: Explore,
                     location: DragonLair,
-                    inv: next_inv,
+                    gear: Box.box(next_inv),
                     bank: next_bank,
                     journal: next_journal,
                     xp: m.xp + 200,
@@ -1590,14 +1595,14 @@ drink_tonic = |m| {
     } else if full {
         { ..m, notice: "You are already at full HP." }
     } else {
-        next_inv = Inventory.remove_item(m.inv, "tonic", 1) ?? m.inv
+        next_inv = Inventory.remove_item(inventory(m), "tonic", 1) ?? inventory(m)
         dose = match m.mode {
             DragonFight(_) => tonic_heal_amount + 5
             _ => tonic_heal_amount
         }
         healed = Health.heal(target, dose)
         msg = "You drink a Red Tonic (+${healed.restored.to_str()} HP)"
-        next = { ..m, inv: next_inv, hero_hp: healed.state }
+        next = { ..m, gear: Box.box(next_inv), hero_hp: healed.state }
         match m.mode {
             MasterDuel(duel) => {
                 next_duel = { ..duel, challenger: { ..duel.challenger, health: healed.state } }
@@ -1652,7 +1657,7 @@ cmd_buy = |m, raw_item| {
                 match buy_check {
                     Err(msg) => visit_with_notice(m, Armory, msg)
                     Ok(next_armorer) => {
-                        match Inventory.add_item(m.inv, item.def, 1) {
+                        match Inventory.add_item(inventory(m), item.def, 1) {
                             Err(DuplicateUnique) => visit_with_notice(m, Armory, "You already own the unique ${item.def.name}!")
                             Err(BagFull) => visit_with_notice(m, Armory, "Your bag is full!")
                             Err(OverWeight) => visit_with_notice(m, Armory, "Your bag cannot carry that weight!")
@@ -1665,7 +1670,7 @@ cmd_buy = |m, raw_item| {
                                         {
                                             ..m,
                                             location: Armory,
-                                            inv: next_inv,
+                                            gear: Box.box(next_inv),
                                             bank: next_bank,
                                             npcs: next_npcs,
                                             events: append_event(m.events, "Bought ${item.def.name} (-${item.price.to_str()}g)."),
@@ -1688,7 +1693,7 @@ cmd_equip = |m, raw_item| {
         { ..m, notice: "Usage: equip <item> (type 'inv' to see your bag)." }
     } else {
         key = normalize_item_key(raw_item)
-        found = List.fold_until(m.inv.bag, { idx: 0.U64, hit: Bool.False, target: 0.U64 }, |acc, stack| {
+        found = List.fold_until(inventory(m).bag, { idx: 0.U64, hit: Bool.False, target: 0.U64 }, |acc, stack| {
             if stack.def.id == key {
                 Break({ idx: acc.idx, hit: Bool.True, target: acc.idx })
             } else {
@@ -1698,9 +1703,9 @@ cmd_equip = |m, raw_item| {
         if !found.hit {
             { ..m, notice: "No '${raw_item}' found in your bag. Type 'inv' to inspect." }
         } else {
-            match Inventory.equip_from_bag(m.inv, found.target) {
+            match Inventory.equip_from_bag(inventory(m), found.target) {
                 Ok(next_inv) => {
-                    next_m = { ..m, inv: next_inv }
+                    next_m = { ..m, gear: Box.box(next_inv) }
                     { ..next_m, notice: "Equipped ${key}! ATK=${hero_attack(next_m).to_str()}, DEF=${hero_defense(next_m).to_str()}." }
                 }
                 Err(NotEquippable) => { ..m, notice: "'${raw_item}' cannot be equipped." }
@@ -2316,15 +2321,15 @@ view_main = |m| {
 
 view_inventory : Model -> Str
 view_inventory = |m| {
-    bag_lines = if List.len(m.inv.bag) == 0 {
+    bag_lines = if List.len(inventory(m).bag) == 0 {
         ["  (bag empty)"]
     } else {
-        List.map(m.inv.bag, |s| "  - ${s.def.id}: ${s.def.name} x${s.quantity.to_str()} (wt ${s.def.weight.to_str()})")
+        List.map(inventory(m).bag, |s| "  - ${s.def.id}: ${s.def.name} x${s.quantity.to_str()} (wt ${s.def.weight.to_str()})")
     }
     lines = List.concat(
         [
             status_header(m),
-            "--- INVENTORY (${Inventory.used_slots(m.inv).to_str()}/${m.inv.max_slots.to_str()} slots, wt ${Inventory.bag_weight(m.inv).to_str()}/${m.inv.max_weight.to_str()}) ---",
+            "--- INVENTORY (${Inventory.used_slots(inventory(m)).to_str()}/${inventory(m).max_slots.to_str()} slots, wt ${Inventory.bag_weight(inventory(m)).to_str()}/${inventory(m).max_weight.to_str()}) ---",
             "Equipped: Weapon=${weapon_name(m)}, Armor=${armor_name(m)} (ATK ${hero_attack(m).to_str()}, DEF ${hero_defense(m).to_str()})",
         ],
         bag_lines,
@@ -2591,7 +2596,7 @@ same_model = |a, b| {
 expect {
     s = init(0)
     s.inn_state.day == 1 and s.fights_left == 10 and s.level == 1 and hero_gold(s) == 120 and
-        vault_gold(s) == 0 and Health.invariants_hold(s.hero_hp) and Inventory.invariants_hold(s.inv) and
+        vault_gold(s) == 0 and Health.invariants_hold(s.hero_hp) and Inventory.invariants_hold(inventory(s)) and
         Currency.conserved(s.bank)
 }
 
@@ -2651,21 +2656,21 @@ expect {
 # 10. Armory purchase deducts gold, updates vendor stock, adds to bag, and conserves currency.
 expect {
     s = update(init(0), 1, "buy dagger")
-    hero_gold(s) == 80 and Inventory.count_by_id(s.inv, "dagger") == 1 and Currency.conserved(s.bank) and
-        Inventory.invariants_hold(s.inv)
+    hero_gold(s) == 80 and Inventory.count_by_id(inventory(s), "dagger") == 1 and Currency.conserved(s.bank) and
+        Inventory.invariants_hold(inventory(s))
 }
 
 # 11. Equipping bought weapon increases hero attack and swaps old weapon to bag.
 expect {
     s0 = update(init(0), 1, "buy short_sword")
     s1 = update(s0, 1, "equip short_sword")
-    hero_attack(s1) > hero_attack(s0) and weapon_name(s1) == "Short Sword" and Inventory.count_by_id(s1.inv, "stick") == 1
+    hero_attack(s1) > hero_attack(s0) and weapon_name(s1) == "Short Sword" and Inventory.count_by_id(inventory(s1), "stick") == 1
 }
 
 # 12. Buying an unaffordable item fails cleanly without altering gold or conservation.
 expect {
     s = update(init(0), 1, "buy dragon_bane")
-    hero_gold(s) == 120 and Inventory.count_by_id(s.inv, "dragon_bane") == 0 and Currency.conserved(s.bank)
+    hero_gold(s) == 120 and Inventory.count_by_id(inventory(s), "dragon_bane") == 0 and Currency.conserved(s.bank)
 }
 
 # 13. Buying duplicate unique item is rejected cleanly.
@@ -2673,7 +2678,7 @@ expect {
     rich = { ..init(0), bank: treasury_transfer_to_hero(init(0).bank, 1000, "test") }
     s1 = update(rich, 1, "buy dragon_bane")
     s2 = update(s1, 1, "buy dragon_bane")
-    Inventory.count_by_id_total(s2.inv, "dragon_bane") == 1 and Str.contains(s2.notice, "sold out")
+    Inventory.count_by_id_total(inventory(s2), "dragon_bane") == 1 and Str.contains(s2.notice, "sold out")
 }
 
 # 14. Bank deposit and withdraw conserve total supply across hero and vault.
@@ -2776,7 +2781,7 @@ expect {
     geared = play(champ, ["buy dragon_bane", "equip dragon_bane", "buy plate", "equip plate", "dragon"])
     won = play(geared, ["a", "a", "a", "a", "a", "a", "a", "a"])
     won.dragon_slain == 1 and won.phase == "won" and won.prestige == 100 and
-        Inventory.count_by_id(won.inv, "dragon_scale") >= 1 and Currency.conserved(won.bank)
+        Inventory.count_by_id(inventory(won), "dragon_scale") >= 1 and Currency.conserved(won.bank)
 }
 
 # 26. Nextday rolls over day via Inn.tomorrow, resets fights_left, and refreshes inn turns.
@@ -2984,7 +2989,7 @@ expect {
         restore(snapshot(undone)).hero_hp.hp == undone.hero_hp.hp and
         Str.contains(undone.notice, "Undid 'attack'") and
         redone.hero_hp.hp == fought.hero_hp.hp and redone.command_log == ["talk", "forest", "assist", "attack"] and redone.assist_debt == 25 and
-        hero_gold(unbought) == 120 and Inventory.count_by_id(unbought.inv, "dagger") == 0 and
+        hero_gold(unbought) == 120 and Inventory.count_by_id(inventory(unbought), "dagger") == 0 and
         Str.contains(empty_undo.notice, "Nothing to undo") and empty_undo.command_log == []
 }
 
