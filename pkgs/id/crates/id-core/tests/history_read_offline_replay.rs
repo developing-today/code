@@ -257,36 +257,3 @@ fn revoke_and_regrant_advances_revision_and_resume_redecides_against_current_pol
     let page = gate.page(&ALICE, &old_cursor, &history, 4).unwrap();
     assert_eq!(page.items, vec![10, 20, 30, 40]);
 }
-
-
-// ---- fix-forward r11 content-compare union (published/offline-replay-history-read-20261225-121925z-v2) ----
-// Assertions unique to this generation, composed onto the generation
-// already on main; main's items above are untouched. Provenance:
-// run-2026-12-22-aggregate/compare_cc_r11.json + analyze_cc_r11.json.
-
-#[test]
-fn revoke_and_regrant_advances_revision_and_invalidates_prior_cursor() {
-    let mut policy = ReaderPolicy::from_log(&[
-        GrantChange::Register(COLLECTION_A),
-        grant_read(ALICE, COLLECTION_A),
-    ]);
-    let history = sample_history();
-    let old_cursor = {
-        let gate = HistoryGate::new(&policy, COLLECTION_A, RETAINED, 0, 1_000);
-        gate.open(&ALICE, 8).unwrap()
-    };
-    let old_rev = old_cursor.policy_revision();
-
-    policy.apply(&revoke_read(ALICE, COLLECTION_A));
-    policy.apply(&grant_read(ALICE, COLLECTION_A));
-
-    let gate = HistoryGate::new(&policy, COLLECTION_A, RETAINED, 0, 1_000);
-    let fresh_cursor = gate.open(&ALICE, 8).unwrap();
-    assert!(fresh_cursor.policy_revision() > old_rev);
-
-    // Replaying the pre-revocation cursor must still be rejected.
-    assert_eq!(
-        gate.page(&ALICE, &old_cursor, &history, 4),
-        Err(HistoryRefusal::Unavailable)
-    );
-}
