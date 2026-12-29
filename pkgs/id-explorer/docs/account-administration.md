@@ -87,7 +87,16 @@ argument to `PublisherAccounts.handle`. The source is checked at entry,
 and source and verified account are checked again immediately before
 granting a session. A missing or malformed source fails closed in this host.
 The fixture uses two synthetic sources and the real ID sign-in flow.
-No public caller opts in. This gate covers new sign-ins only. It leaves
+The public Launchpad sign-in endpoint checks committed **user** decisions
+in the same account catalog after authentication and before issuing a
+web or paired Android session. A catalog with no administration journal
+continues to accept ordinary sign-ins. The endpoint creates no tables or
+administration grants and returns only the generic sign-in failure.
+An explicit signed restoration permits a new sign-in immediately.
+
+The public edge has a rotating rate-limit bucket. It cannot identify the
+stable network subject required for an IP block. Only hosts with a trusted
+source binding apply the separate network gate. The sign-in gates leave
 existing sessions, account visibility and appeals unchanged.
 
 ## Connected execution
