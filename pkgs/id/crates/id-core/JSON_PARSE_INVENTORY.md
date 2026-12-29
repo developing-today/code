@@ -15,7 +15,7 @@ Production sites: 94 — routed through the helper: 39;
 gate, not yet routed (follow-up filed): 0; not-a-gate: 52;
 the mechanism itself / its wiring: 3.
 
-> **Status update (`e053ae92e2`, 2026-12-28 UTC):** Re-audited statically against `e053ae92e254e58993550e436e22bdef8493b6d8` (`compiled_by_producer: false`). The table below preserves the historical `160e2d6f38` (2026-11-11) disposition snapshot (`94` production sites, `39` routed through `parse_json_without_duplicate_keys`). On current `origin/main` (`e053ae92e2`), `87/95` cited `file:line` references have shifted (several past current EOF after refactors, e.g. `crates/id-cli/src/commands/world/journal.rs` and `manifest_apply.rs`), and non-`#[cfg(test)]` code under `pkgs/id/src` and `pkgs/id/crates` now contains **50** `parse_json_without_duplicate_keys` references and **406** `serde_json::from_{str,value,slice,reader}` call sites.
+> **Status update (`22a4c98e6b`, 2026-12-29 UTC):** Re-audited statically against `22a4c98e6b3db8c13ac4f598882559b4e470a8f3` (`compiled_by_producer: false`). The table below preserves the historical `160e2d6f38` (2026-11-11) disposition snapshot (`94` production sites, `39` routed through `parse_json_without_duplicate_keys`). On current `origin/main` (`22a4c98e6b`), `89/95` cited `file:line` references have shifted (0 missing files; several lines past current EOF after refactors, e.g. `crates/id-cli/src/commands/world/journal.rs` and `manifest_apply.rs`), and non-`#[cfg(test)]` code under `pkgs/id/src` and `pkgs/id/crates` now contains **52** `parse_json_without_duplicate_keys` references and **421** `serde_json::from_{str,value,slice,reader}` call sites.
 
 ## Dispositions
 
