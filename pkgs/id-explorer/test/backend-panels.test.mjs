@@ -132,3 +132,15 @@ test("withdrawal while resolving the signed build prevents the automatic Roc com
   const next = await session(1);
   assert.equal((await (await next.open()).call("submit", [form])).status, "accepted");
 });
+
+test("a fresh catalog honors a later primary ownership transfer even with a live cookie", async t => {
+  const { session, form, accounts } = await fixture(t);
+  const author = await session(1);
+  const panel = await author.open();
+  const [primary] = accounts.sql("SELECT id,claim_id FROM primary_namespaces WHERE actor=?", author.id);
+  accounts.sql(`INSERT INTO namespace_eras(namespace,prior,owner,era,reason,started)
+    VALUES(?,?,?,?,?,?)`, primary.id, primary.claim_id, "u-" + tag(2), tag(80), "transfer", Date.now());
+  assert.equal(accounts.links.identity(author.hash).id, author.id);
+  await assert.rejects(panel.call("submit", [form]), unavailable);
+  await assert.rejects(author.open(), unavailable);
+});

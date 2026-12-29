@@ -3,7 +3,7 @@
 // or an independently assigned review. No execution or deployment methods.
 import { readBoundedJson } from "../bounded-body.mjs";
 import { validPersonID } from "../linked-ids.mjs";
-import { activeAccount } from "../namespace-state.mjs";
+import { activeAccount, initializeControl } from "../namespace-state.mjs";
 import { backendAdmissions } from "./admission.mjs";
 
 const check = ok => { if (!ok) throw Error("backend-panel-unavailable"); };
@@ -16,6 +16,9 @@ const headers = {
 export function privateBackendPanels({ storage, accounts, origin, host, reviewerFor }) {
   check(new URL(origin).origin === origin && origin.startsWith("https://") &&
     typeof host?.allowed === "function" && typeof reviewerFor === "function");
+  // A fresh catalog may have no other namespace consumer yet. The live
+  // ownership check reads the current era and freeze projection.
+  initializeControl(accounts.namespaces.sql);
   const views = new Map();
 
   async function dispatch(request) {
