@@ -60,8 +60,8 @@ proptest! {
             prop_assert!(seq_res.is_ok());
             if let Ok(seq) = seq_res {
                 let item_res = list.sign(&signing, seq);
-                prop_assert!(item_res.is_some());
-                if let Some(item) = item_res {
+                prop_assert!(item_res.is_ok());
+                if let Ok(item) = item_res {
                     let encoded = encode_signed_packet(&item);
                     prop_assert!(encoded.is_some());
                     if let Some(packet) = encoded {
@@ -121,7 +121,7 @@ proptest! {
             ServerList::new(vec![addr]),
             i64::try_from(now.saturating_mul(1_000_000)),
         ) {
-            if let Some(item) = list.sign(&signing, seq) {
+            if let Ok(item) = list.sign(&signing, seq) {
                 if let Some(packet) = encode_signed_packet(&item) {
                     if wrong_key != key {
                         let mut wrong_pkt = Vec::with_capacity(packet.len());
