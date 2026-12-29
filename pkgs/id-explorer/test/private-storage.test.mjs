@@ -197,3 +197,88 @@ test("private chunks stop on cookie withdrawal and settle an aborted transport w
   const history = f.meter(namespace, alice.id).report().series.storage;
   assert.equal(history.reduce((sum, entry) => sum + entry.egressBytes, 0), delivered + extra);
 });
+
+function transport(f, a, file, object) {
+  const publication = digest(new TextEncoder().encode("admitted"));
+  const grant = { namespace: a.namespace, file, object, live: true, current() { return this.live; } };
+  const host = f.open((actor, selected, action) => {
+    if (actor === a.id && selected === publication && action !== "drop") return grant;
+    return null;
+  });
+  function send(action, body, { user = a, service = host, extra = {}, signal } = {}) {
+    const cookie = user.request(null).headers.get("cookie");
+    return service.fetch(new Request(endpoint + "/file/" + action, {
+      method: "POST", headers: { origin, cookie, "x-id-publication": publication,
+        "content-type": "application/octet-stream", ...extra }, signal, body, duplex: "half",
+    }));
+  }
+  return { send, grant };
+}
+
+test("file transport uses a live publisher binding and accounts for the authenticated operation", async t => {
+  const f = await storageFixture(t), a = await session(f), b = await session(f);
+  const { file, bytes, object } = item(19000);
+  const { grant, send } = transport(f, a, file, object);
+  for (const options of [{ user: b }, { service: f.host }, { extra: { origin: "https://other.test" } },
+    { extra: { "x-id-publication": object } }, { extra: { "content-length": "1" } }])
+    assert.equal((await send("store", bytes, options)).status, 403);
+  assert.equal((await send("store", new Uint8Array(bytes.length))).status, 403);
+  assert.equal((await send("store", bytes.subarray(1))).status, 403);
+  assert.equal((await send("store", bytes)).status, 204);
+  assert.equal((await send("pin", new Uint8Array([1]), { extra: { "content-length": "0" } })).status, 403);
+  assert.equal((await send("pin", new Uint8Array())).status, 204);
+  assert.equal((await send("replica")).status, 204);
+  for (const action of ["drop", "configure", "serve?account=" + a.id])
+    assert.equal((await send(action)).status, 403);
+  const result = await send("serve");
+  assert.equal(result.headers.get("content-disposition"), "attachment");
+  assert.equal(result.headers.get("cache-control"), "private, no-store");
+  assert.deepEqual(new Uint8Array(await result.arrayBuffer()), bytes);
+  const { usage } = await a.call("namespace", a.namespace);
+  assert.deepEqual(usage, { storedBytes: file.size, egressBytes: f.state.bytes, pinRequests: 1, replicaRequests: 1 });
+  assert.ok(usage.egressBytes >= file.size);
+  grant.live = false;
+  assert.equal((await send("serve")).status, 403);
+  grant.live = true;
+  a.remove();
+  assert.equal((await send("serve")).status, 403);
+});
+
+test("chunk transport checks each pull, reconciles cancellation and discards a revoked write", async t => {
+  const f = await storageFixture(t), a = await session(f);
+  const { id, file, bytes } = await chunkFixture(290000);
+  const { grant, send } = transport(f, a, file, id);
+  const started = Promise.withResolvers(), resume = Promise.withResolvers();
+  const held = send("store", (async function* () {
+    yield bytes.subarray(0, 150000);
+    started.resolve();
+    await resume.promise;
+    yield bytes.subarray(150000);
+  })());
+  await started.promise;
+  grant.live = false;
+  resume.resolve();
+  assert.equal((await held).status, 403);
+  assert.equal(f.accounts.sql("SELECT * FROM storage_uploads").length, 0);
+  grant.live = true;
+  assert.equal((await send("store", bytes)).status, 204);
+  const usage = async () => (await a.call("account", a.id)).usage;
+  assert.equal((await usage()).storedBytes, bytes.length);
+  assert.deepEqual(new Uint8Array(await (await send("serve")).arrayBuffer()), bytes);
+  const delivered = (await usage()).egressBytes;
+  assert.equal(delivered, bytes.length);
+  const stream = (await send("serve")).body.getReader();
+  const first = await stream.read();
+  assert.ok(first.value.length && first.value.length < bytes.length);
+  await stream.cancel();
+  assert.equal((await usage()).egressBytes, delivered + first.value.length);
+  const reader = (await send("serve")).body.getReader();
+  const part = await reader.read();
+  grant.live = false;
+  await assert.rejects(reader.read(), /storage-unavailable/);
+  assert.equal((await usage()).egressBytes, delivered + first.value.length + part.value.length);
+  grant.live = true;
+  const paused = (await send("serve")).body.getReader();
+  a.remove();
+  await assert.rejects(paused.read(), /storage-unavailable/);
+});

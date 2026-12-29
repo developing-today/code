@@ -1,6 +1,7 @@
 // #32498. Read-only views of local catalog evidence. The host supplies
 // all trust decisions. Neither projection accepts a score or a write.
 import { digest } from "../graph/pack.mjs";
+import { attenuates, MAX_DELEGATION_DEPTH, permits } from "./meadowcap.mjs";
 import { versionRank } from "./graph-names.mjs";
 import { decode, verifyActor } from "./namespace-delegates.mjs";
 import { verifyControl } from "./namespace-control-signatures.mjs";
@@ -307,6 +308,42 @@ export function matchesSignalOwner(authority, facts, reader, owner) {
   return proof !== undefined && proof.authority === authority && proof.reader === reader && proof.owner === owner;
 }
 
+// Only a verified publication and its own verified ancestry may contribute
+// delegation weight. These reader-scoped observations cannot authorize a
+// write. Revocation affects the live credit, never the historical binding.
+export function matchesSignalDelegate(authority, facts, reader, scope, actor, trust) {
+  const proof = owners.get(facts);
+  if (!proof || proof.authority !== authority || proof.reader !== reader ||
+      scope.namespace !== facts.namespace || scope.home !== facts.home ||
+      scope.era !== facts.era || scope.bindingEra !== facts.era || actor === proof.owner) return false;
+  const { sql } = authority, now = Date.now();
+  let child = proof.delegations.get(scope.binding);
+  if (!child || child.event.operation !== "publish" || child.event.actor !== actor ||
+      child.event.path !== scope.path || child.event.target !== scope.target) return false;
+  const current = row => activeAccount(sql, row.event.actor) &&
+    trust.key?.(row.event.actor) === row.key && canReadNamespace(facts.classification, trust.ceiling(row.event.actor));
+  if (!current(child)) return false;
+  // Verification already established an ordered, acyclic grant chain.
+  let depth = 0;
+  while (child.event.grant !== null) {
+    if (++depth > MAX_DELEGATION_DEPTH + 1) return false;
+    const id = child.event.grant, parent = proof.delegations.get(id);
+    if (!parent || parent.event.operation !== "grant" || !current(parent) ||
+        !sql(`SELECT 1 FROM namespace_actions WHERE id=? AND namespace=? AND
+          NOT EXISTS(SELECT 1 FROM namespace_actions WHERE revoked=?)`, id, scope.namespace, id)[0]) return false;
+    const { area } = parent.event;
+    if (parent.timestamp > child.event.at || area.start > child.event.at) return false;
+    const action = { namespace: scope.namespace, at: now, recipient: child.event.actor };
+    if (child.event.operation === "publish") {
+      // The index may use an alias. It cannot extend the signed prefix.
+      if (![scope.path, scope.name].every(path => permits(area, { ...action, path, operation: "publish" }))) return false;
+    } else if (!attenuates(area, child.event.area) ||
+        !permits(area, { ...action, path: child.event.area.prefix, operation: "manage-delegates" })) return false;
+    child = parent;
+  }
+  return child.event.actor === proof.owner;
+}
+
 export class NamespaceSignals {
   #authority;
   #trust;
@@ -329,8 +366,15 @@ export class NamespaceSignals {
       // not pair a verified old proof with the new authority's state.
       if (JSON.stringify(capture()) !== JSON.stringify(before)) return null;
       const facts = immutable(inspect(sql, trust, before, proof, reader, audit, Date.now()));
-      if (!audit && !before.canonical)
-        owners.set(facts, { authority: this.#authority, reader, owner: proof.eras.at(-1).owner });
+      if (!audit && !before.canonical) {
+        const delegations = new Map();
+        for (const { id, event, receipt } of proof.actions) {
+          if (event.era === facts.era && (event.operation === "grant" ||
+              (event.operation === "publish" && event.grant !== null)))
+            delegations.set(id, { event, key: receipt.event.key, timestamp: receipt.event.timestamp });
+        }
+        owners.set(facts, { authority: this.#authority, reader, owner: proof.eras.at(-1).owner, delegations });
+      }
       return facts;
     });
   }

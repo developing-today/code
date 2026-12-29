@@ -93,7 +93,7 @@ export async function fixture(t, { circles = false, outlet, channel } = {}) {
             objectOwner: () => this.owner ?? "${operator}",
             ongoingFraud: () => this.fraud ? { proof: proof(38), expires: Date.now() + 120000 } : null,
             publicText: text => text === "reviewed",
-            publicTarget: target => ({ ...target, username: "target-account",
+            publicTarget: target => ({ ...target, username: this.renamed ? "later-account" : "target-account",
               classification: this.sealed === target.id ? "internal" : "public" }),
             publicSpelling: () => "public-label",
             newTakedownEvidence: (actor, target, decision, refs) =>
@@ -120,6 +120,7 @@ export async function fixture(t, { circles = false, outlet, channel } = {}) {
         }
         async fetch(request) {
           const path = new URL(request.url).pathname;
+          if (path === "/takedowns/log") return this.intake.publicLogResponse(request);
           if (path === "/private/takedowns/notices") return this.intake.receivePeerDelivery(request);
           if (path === "/try/store/auth") return this.accounts.handle(request);
           if (path === "/fixture/circles" && this.circles) {
@@ -215,6 +216,7 @@ export async function fixture(t, { circles = false, outlet, channel } = {}) {
             else if (op === "owner") this.owner = value;
             else if (op === "represent") this.represent = value;
             else if (op === "seal") this.sealed = value;
+            else if (op === "rename") this.renamed = value;
             else if (op === "no-rights") this.noRights = value;
             else if (op === "collision") this.collision = value;
             else if (op === "contact") return Response.json(await this.intake.contact(request, value.id));
@@ -323,6 +325,10 @@ export async function fixture(t, { circles = false, outlet, channel } = {}) {
     if (!response.ok) assert.fail(response.status + " " + await response.text());
     return response.json();
   }
+  async function publicLog(query = {}, method = "GET") {
+    const search = new URLSearchParams(query).toString();
+    return runtime.dispatchFetch(origin + "/takedowns/log?" + search, { method });
+  }
   async function circle(user, data, status = 200) {
     const response = await runtime.dispatchFetch(origin + "/fixture/circles", {
       method: "POST", headers: { cookie: user?.cookie ?? "", origin, "content-type": "application/json" },
@@ -384,5 +390,5 @@ export async function fixture(t, { circles = false, outlet, channel } = {}) {
     return response.json();
   }
   await restart();
-  return { endpoint: async () => (await runtime.ready).origin, send, restart, login, signInFrom, pairFrom, people, form, circle, operator: await login(admin), a: await login(await pair()), b: await login(await pair()) };
+  return { endpoint: async () => (await runtime.ready).origin, send, publicLog, restart, login, signInFrom, pairFrom, people, form, circle, operator: await login(admin), a: await login(await pair()), b: await login(await pair()) };
 }

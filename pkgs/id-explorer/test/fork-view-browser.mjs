@@ -14,6 +14,7 @@ import { graphRecord, NamespaceAuthority } from "../src/namespace-registry.mjs";
 import { rankNamespaces, RANK_SIGNALS } from "../src/namespace-ranking.mjs";
 import { NamespaceSignals } from "../src/namespace-signals.mjs";
 import { signNamespaceAction } from "../src/namespace-signatures.mjs";
+import { exerciseOwner } from "./owner-browser-proof.mjs";
 import { catalogDb } from "./catalog-db.mjs";
 
 const [alice, bob] = ["a", "b"].map(c => "u-" + c.repeat(64));
@@ -149,7 +150,7 @@ async function fixture(storage) {
     if (operation === "remember") return journal.remember(value);
     throw Error("Unknown host call");
   }
-  return { host, state, documents, base, left, right, similar, binary, hidden, selection, commits, forks, bindings };
+  return { host, state, bind, trust, documents, base, left, right, similar, binary, hidden, selection, commits, forks, bindings };
 }
 
 const storage = catalogDb(process.env.ID_GRAPH_DOCUMENT_CATALOG);
@@ -160,7 +161,7 @@ try {
   page.setDefaultTimeout(6000);
   const errors = [];
   page.on("pageerror", e => errors.push(String(e)));
-  const modules = ["src/graph-fork-view", "src/graph-compare", "src/namespace-registry",
+  const modules = ["src/graph-browser", "src/graph-fork-view", "src/graph-compare", "src/namespace-registry",
     "src/namespace-state", "src/linked-ids", "graph/pack", "graph/blake3"];
   const files = new Map(await Promise.all(modules.map(async module => ["/" + module + ".mjs",
     await readFile(new URL("../" + module + ".mjs", import.meta.url), "utf8")])));
@@ -548,6 +549,12 @@ try {
   }
   await page.evaluate(() => session.abort());
   assert.equal(await page.getByRole("region", { name: "Revision explorer" }).count(), 0);
+  if (!f.documents) {
+    const privateStore = catalogDb();
+    try {
+      await exerciseOwner(browser, files, privateStore, await fixture(privateStore), { alice, bob, query });
+    } finally { privateStore.close(); }
+  }
   assert.deepEqual(errors, []);
   console.log("PASS signed siblings, provenance, binding history, similarity vs links, binary diff refusal, pin vs changing rank, signed journal replay, two conflicts, private fork and nominated update");
 } finally {

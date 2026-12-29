@@ -281,8 +281,8 @@ export class NamespaceSearch {
         const { namespace, target, binding, era, bindingEra, name } = base;
         let social = null;
         if (query.namespace == null && !facts.canonical) {
-          social = session ? session.read(facts, snapshot.mode) :
-            trust.social?.(Object.freeze({ ...base, ...metadata, id: target }), reader);
+          const scope = Object.freeze({ ...base, ...metadata, id: target });
+          social = session ? session.read(facts, snapshot.mode, scope, record.event.actor) : trust.social?.(scope, reader);
         }
         if (atlas && social && !facts.mirror && !facts.canonical && bindingEra === era) {
           const trusted = atlas.trusted(Object.freeze({ ...base, ...metadata }),
