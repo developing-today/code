@@ -81,7 +81,8 @@ export async function offlineInstallation(id, { cache, lookup, authorized, pack,
     return { id:key, plan:structuredClone(source.plan), scope:source.scope, trust:source.trust,
       request:offline ? undefined : source.request, authorize, budget:source.budget,
       decodeBrotli:source.decodeBrotli, variant:plan.variant, cache, cacheIntent,
-      offline, installation:id, store:new Map(), signal:actionSignal };
+      offline, installation:id, bootCount:key===plan.boot ? required.length : undefined,
+      store:new Map(), signal:actionSignal };
   }
 
   async function revalidate() {
