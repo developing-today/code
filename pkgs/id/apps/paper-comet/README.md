@@ -86,13 +86,13 @@ bash apps/paper-comet/stdio/build.sh
 
 `paper-comet` targets three Roc platform bindings (`program/main.roc`, `web/main.roc`, `stdio/main.roc`) declared in `app.toml` (`supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`, `default_surface = "text"`, `line_mode = true`, `[interfaces.web] mode = "adapter"`, `route = "/paper-comet"`, `wasm_bundle = "web/paper-comet-web.wasm"`):
 
-- **`roc-world`** (`program/main.roc` -> `Game.program` at `game/Game.roc:148-158`): Implements the [`roc-world` Host ABI](../../examples/roc-world/ABI.md) for wasm32 host execution (`program/paper-comet.wasm`).
-- **`roc-web-wasm`** (`web/main.roc` -> `Game.program` at `game/Game.roc:148-158`): Implements the [`roc-web-wasm` Host ABI](../../examples/roc-web-wasm/ABI.md) for browser WASM adapter delivery at `/paper-comet`.
-- **`roc-stdio`** (`stdio/main.roc` -> `Inspect.stdio(Game.program)` via `id-midway-kit`): Bridges the shared `Game.program` contract to the native `x64musl` line-mode stdio CLI (`stdio/paper-comet-stdio`).
+- **`roc-world`** (`program/main.roc` -> `Game.program` at `game/Game.roc:148-158` via [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)): Implements the [`roc-world` Host ABI](../../examples/roc-world/ABI.md) for wasm32 host execution (`program/paper-comet.wasm`).
+- **`roc-web-wasm`** (`web/main.roc` -> `Game.program` at `game/Game.roc:148-158` via [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)): Implements the [`roc-web-wasm` Host ABI](../../examples/roc-web-wasm/ABI.md) for browser WASM adapter delivery at `/paper-comet`.
+- **`roc-stdio`** (`stdio/main.roc:12` -> `Inspect.stdio(Game.program)` via [`id-midway-kit`](../../packages/id-midway-kit/package.roc) and [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)): Bridges the shared `Game.program` contract to the native `x64musl` line-mode stdio CLI (`stdio/paper-comet-stdio`; see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md) and [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)).
 
 ### Capabilities & Wants Contract
 
-- **Manifest declaration (`app.toml`)**: `purity = "impure"`, `permissions = ["time.tick"]`.
+- **Manifest declaration (`app.toml:22-23`)**: `purity = "impure"`, `permissions = ["time.tick"]`.
 - **Runtime `wants` (`game/Game.roc:1111-1112`)**: `wants = |m| RocCap.beat_subscription(m.x > 0 and !over(m) and !m.paused, beat_ms(m))` subscribes to host `time.tick` beats only while airborne, unpaused, and active, conforming to the [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md) and [`roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol).
 - **Audit status**: Impure manifest declaration, `["time.tick"]` permission, and `beat_subscription` `wants` contract match across `app.toml` and Roc bindings with zero runtime ABI drift observed.
 
