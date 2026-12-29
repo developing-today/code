@@ -94,9 +94,8 @@ export function renderBoardBody(
   board = applyBoardDonePolicy(board);
   const doneLinkHref = (showAll: boolean) =>
     esc(boardDoneUrl(renderOpts?.viewParams ?? new URLSearchParams(), showAll));
-  const wipByLane = new Map(
-    summarizeWipLanes(board, [...(act?.poolByRef?.values() ?? [])]).map((summary) => [summary.lane, summary]),
-  );
+  // Reuse the render's existing ref index instead of copying all Project items twice.
+  const wipByLane = new Map(summarizeWipLanes(board, act?.poolByRef ?? []).map((summary) => [summary.lane, summary]));
   const cols = new Map<string, BoardItem[]>();
   for (const item of board) {
     const key = item.status === "done" ? "done" : item.status;
