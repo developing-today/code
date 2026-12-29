@@ -39,7 +39,8 @@ proptest! {
         let verified = verify_record(&bytes, &ProfileDispatch::default()).unwrap();
 
         prop_assert_eq!(verified.profile(), RecordProfile::LegacyArtifactJson);
-        prop_assert_eq!(verified.digest(), blake3::hash(&bytes).as_bytes());
+        let expected_digest = blake3::hash(&bytes);
+        prop_assert_eq!(verified.digest(), expected_digest.as_bytes());
         prop_assert_eq!(verified.original(), bytes.as_slice());
     }
 

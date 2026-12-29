@@ -151,9 +151,9 @@ proptest! {
         s1 in 1u64..100,
         d2 in 1u64..100,
         d3 in 1u64..100,
-        t1 in 1_700_000_000u64..1_750_000_000,
-        t2 in 1_700_000_000u64..1_750_000_000,
-        t3 in 1_700_000_000u64..1_750_000_000,
+        t1 in 1_700_000_000u64..1_700_500_000,
+        t2 in 1_700_000_000u64..1_700_500_000,
+        t3 in 1_700_000_000u64..1_700_500_000,
     ) {
         let world_key = SigningKey::from_bytes(&world_seed);
         let world_id = world_key.verifying_key().to_bytes();
@@ -163,17 +163,24 @@ proptest! {
         let seq1 = s1;
         let seq2 = s1 + d2;
         let seq3 = seq2 + d3;
-        let exp = 1_800_000_000;
+        // Production caps announcement lifetime at MAX_LIFETIME_SECONDS
+        // (604800, announcement.rs:34, validated at :168-174) and
+        // Registry::include rejects announcements expired at `now`
+        // (verify_at), so the whole scenario is anchored inside one
+        // max-lifetime window: issued in [1_700_000_000, 1_700_500_000),
+        // registry clock just after, expiry 1_700_600_000 (lifetime
+        // 100_000..=600_000 for every draw). Assertions unchanged.
+        let exp = 1_700_600_000;
 
-        reg.include(make_signed_announcement(&world_key, seq1, t1, exp, "a"), 1_760_000_001)
+        reg.include(make_signed_announcement(&world_key, seq1, t1, exp, "a"), 1_700_500_001)
             .unwrap();
-        let l1 = reg.publish(1_760_000_002).unwrap();
-        reg.include(make_signed_announcement(&world_key, seq2, t2, exp, "b"), 1_760_000_003)
+        let l1 = reg.publish(1_700_500_002).unwrap();
+        reg.include(make_signed_announcement(&world_key, seq2, t2, exp, "b"), 1_700_500_003)
             .unwrap();
-        let l2 = reg.publish(1_760_000_004).unwrap();
-        reg.include(make_signed_announcement(&world_key, seq3, t3, exp, "c"), 1_760_000_005)
+        let l2 = reg.publish(1_700_500_004).unwrap();
+        reg.include(make_signed_announcement(&world_key, seq3, t3, exp, "c"), 1_700_500_005)
             .unwrap();
-        let l3 = reg.publish(1_760_000_006).unwrap();
+        let l3 = reg.publish(1_700_500_006).unwrap();
 
         let lists = vec![l3, l1, l2];
         let continuity = SignalLists::verified(&lists).unwrap().continuity(&world_id);

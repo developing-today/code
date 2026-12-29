@@ -86,7 +86,7 @@ proptest! {
 
         // Claiming alice succeeds and returns fingerprint.
         let verified = verify_bound_signature(&reg, &id_alice, &vk, &preimage, &sig).unwrap();
-        prop_assert_eq!(verified.identity, id_alice);
+        prop_assert_eq!(&verified.identity, &id_alice);
         prop_assert_eq!(verified.key_fingerprint, key_fingerprint(&vk));
 
         // Mutated signature fails with BadSignature (non-identity failure).
@@ -94,7 +94,7 @@ proptest! {
         bad_sig[flip_idx] ^= 0xFF;
         let bad = verify_bound_signature(&reg, &verified.identity, &vk, &preimage, &bad_sig)
             .unwrap_err();
-        prop_assert_eq!(bad, BindingError::BadSignature);
+        prop_assert_eq!(&bad, &BindingError::BadSignature);
         prop_assert!(!bad.is_identity_failure());
     }
 
