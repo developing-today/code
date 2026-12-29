@@ -14,12 +14,12 @@ use id_events::event_store::EventStore;
 use id_store::chain::{ChainExt, Event, sign};
 use id_store::store_traits::SharedEventStore;
 use id_sync::graph_frontier::GraphFrontier;
-use std::fmt::Write as _;
 use id_sync::relay_gate::MembershipFrontier;
 use p2panda_auth::Access;
 use p2panda_auth::group::{GroupAction, GroupMember};
 use p2panda_core::{Hash, SeqNum, SigningKey};
 use proptest::prelude::*;
+use std::fmt::Write as _;
 
 fn hex_encode(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len().saturating_mul(2));

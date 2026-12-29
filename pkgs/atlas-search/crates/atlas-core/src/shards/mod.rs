@@ -29,6 +29,7 @@
 pub mod catalog;
 pub mod content;
 pub mod embed_store;
+pub mod keyword;
 pub mod local;
 pub mod scan;
 
@@ -54,6 +55,10 @@ pub use content::{
     parse_content_store_name,
 };
 pub use embed_store::ShardEmbeddingStore;
+pub use keyword::{
+    KeywordStore, KeywordStores, discover_keyword_stores, keyword_store_name,
+    parse_keyword_store_name,
+};
 pub use local::{DirLister, LocalShardTransport, ReplicaHomeLister, replica_home_targets};
 pub use scan::{
     FANOUT_CANCELLED, FanoutBranch, FanoutQuery, FanoutResult, MergeProof, MultiFanoutQuery,
@@ -523,6 +528,12 @@ pub struct ShardInfo {
     /// on every shard until the engine gains index support or a
     /// shard is rebuilt on the libsql engine.)
     pub vec_index: bool,
+    /// Whether the shard carries the session-metadata tables
+    /// (messages link rows + sessions + session_labels) that the
+    /// fan-out's session-filtered statements join against (#34290).
+    /// Probed at discovery; a session-filtered query that selects
+    /// a shard without them fails loudly, naming the shard.
+    pub session_metadata: bool,
     pub endpoint: ShardEndpoint,
 }
 
@@ -801,6 +812,7 @@ fn probe(
             Error::backend(format!("shard {}: chunk count unreadable", c.endpoint.name))
         })?;
     let vec_index = vec_index_verified(t.as_ref(), vec_table);
+    let session_metadata = session_metadata_present(t.as_ref());
     Ok((
         ShardInfo {
             name: c.endpoint.name.clone(),
@@ -812,10 +824,32 @@ fn probe(
             source_unit: m.source_unit.clone(),
             chunks: n.max(0) as u64,
             vec_index,
+            session_metadata,
             endpoint: c.endpoint.clone(),
         },
         t,
     ))
+}
+
+/// Whether the shard carries all three session-metadata tables
+/// (#34290): messages, sessions, session_labels. Best-effort like
+/// [`vec_index_verified`]: any probe error reads as absent, and
+/// the fan-out's session-filter gate fails loudly at query time
+/// for a selected shard without them.
+fn session_metadata_present(t: &dyn ShardTransport) -> bool {
+    let probe = (|| -> Option<bool> {
+        let rows = t
+            .pipeline(&[Stmt::new(
+                "SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' \
+                 AND name IN ('messages', 'sessions', 'session_labels')",
+                vec![],
+            )])
+            .ok()?
+            .into_iter()
+            .next()?;
+        Some(rows.into_iter().next()?.get_i64("n")? == 3)
+    })();
+    probe.unwrap_or(false)
 }
 
 /// Whether the shard carries a *verified* DiskANN index over
@@ -1095,6 +1129,95 @@ pub fn open_from_spec_with_options(
         )));
     };
     Ok(Arc::new(set))
+}
+
+/// Open the tier content stores named by the same spec a shard set
+/// was opened with (#34290): the spec grammar is
+/// [`open_from_spec`]'s — `dir:<path>` / `replica:<path>` list a
+/// directory's databases, `turso[:<org>]` lists the org's — and the
+/// content stores among the listed databases are discovered at
+/// `ceiling`. Serve wiring attaches the result wherever it attaches
+/// shards, so hydration moves off the wrapped monolith together
+/// with the vector branch.
+pub fn open_content_stores_from_spec(
+    spec: &str,
+    ceiling: TierCeiling,
+) -> Result<Arc<ContentStores>> {
+    let stores = if let Some(dir) = spec.strip_prefix("dir:") {
+        discover_content_stores(
+            &DirLister { dir: dir.into() },
+            &StdConnector::local_files(),
+            ceiling,
+        )?
+    } else if let Some(dir) = spec.strip_prefix("replica:") {
+        discover_content_stores(
+            &ReplicaHomeLister {
+                dir: dir.into(),
+                org: DEFAULT_TURSO_ORG.to_string(),
+            },
+            &StdConnector::local_files(),
+            ceiling,
+        )?
+    } else if spec == "turso" || spec.starts_with("turso:") {
+        let org = spec.strip_prefix("turso:").unwrap_or(DEFAULT_TURSO_ORG);
+        discover_content_stores(
+            &TursoApiLister::from_env(org)?,
+            &StdConnector {
+                creds: TierCredentials::from_env(),
+                local_files: false,
+            },
+            ceiling,
+        )?
+    } else {
+        return Err(Error::fatal(format!(
+            "shard spec `{spec}` is not `dir:<path>`, `replica:<path>` or `turso[:<org>]`"
+        )));
+    };
+    Ok(Arc::new(stores))
+}
+
+/// Open the tier keyword stores named by the same spec a shard
+/// set was opened with (#34290): the spec grammar is
+/// [`open_from_spec`]'s, and the keyword stores among the listed
+/// databases are discovered at `ceiling`. Serve wiring attaches
+/// the result wherever it attaches shards and content stores, so
+/// the keyword branch moves off the wrapped monolith together
+/// with the vector branch and hydration.
+pub fn open_keyword_stores_from_spec(
+    spec: &str,
+    ceiling: TierCeiling,
+) -> Result<Arc<KeywordStores>> {
+    let stores = if let Some(dir) = spec.strip_prefix("dir:") {
+        discover_keyword_stores(
+            &DirLister { dir: dir.into() },
+            &StdConnector::local_files(),
+            ceiling,
+        )?
+    } else if let Some(dir) = spec.strip_prefix("replica:") {
+        discover_keyword_stores(
+            &ReplicaHomeLister {
+                dir: dir.into(),
+                org: DEFAULT_TURSO_ORG.to_string(),
+            },
+            &StdConnector::local_files(),
+            ceiling,
+        )?
+    } else if spec == "turso" || spec.starts_with("turso:") {
+        let org = spec.strip_prefix("turso:").unwrap_or(DEFAULT_TURSO_ORG);
+        discover_keyword_stores(
+            &TursoApiLister::from_env(org)?,
+            &StdConnector {
+                creds: TierCredentials::from_env(),
+                local_files: false,
+            },
+            ceiling,
+        )?
+    } else {
+        return Err(Error::fatal(format!(
+            "shard spec `{spec}` is not `dir:<path>`, `replica:<path>` or `turso[:<org>]`"
+        )));
+    };
+    Ok(Arc::new(stores))
 }
 
 #[cfg(test)]

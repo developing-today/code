@@ -381,3 +381,21 @@ Scheduled GitHub Actions workflows covering `pkgs/id/web` and repository contrac
 - `.github/workflows/scripts-test.yml` runs nightly at `17 7 * * *` (07:17 UTC) and on `workflow_dispatch` (no `push` or `pull_request` trigger; `timeout-minutes: 15`, Python `3.12` and `3.14` matrix) to execute repository guard suites under `scripts/tests/`.
 
 Update `doc/fleet-schedule-registry.md` (Surface 4) in the same pass whenever these scheduled workflow triggers or watched paths change.
+
+### Continue a private document fork after an earlier merge
+
+For an existing catalog, the trusted local host calls
+`graphDocumentBranches(load, "private", history)` in
+`src/collab-graph-fork.ts`. Both callbacks must authenticate the current
+reader on every call. Return the verified native divergence from `load`
+and the corresponding signed `id graph document-history` projection from
+`history`. Never accept either from a guest or an imported decision.
+
+Each revision is checked against its signed head, byte count, snapshot
+digest and checkpoint descriptor. For a prior merge the bridge rebuilds
+the published descriptor with the recorded catalog pins and ordered
+native parents. The owner admission command obtains just those three
+history rows from the local log. It can also replay a decision that used
+the same signed checkpoint explicitly registered as a new object.
+An unrelated selection or missing history blocks admission. Rebuild and
+independently pin the admission bundle when updating the private host.

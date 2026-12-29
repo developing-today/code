@@ -61,16 +61,7 @@
         "halted": false,
         "paused": false
       },
-      "registersKeys": [
-        "cursorX",
-        "cursorY",
-        "forDepth",
-        "fuelUsed",
-        "ink",
-        "joyMask",
-        "varCount",
-        "waitFrames"
-      ],
+      "registersKeys": ["cursorX", "cursorY", "forDepth", "fuelUsed", "ink", "joyMask", "varCount", "waitFrames"],
       "registers": {
         "ink": 7,
         "cursorX": 0,
@@ -83,11 +74,7 @@
       },
       "memorySize": 24624,
       "vramSize": 20480,
-      "memoryRegions": [
-        "framebuffer",
-        "palette",
-        "storage"
-      ]
+      "memoryRegions": ["framebuffer", "palette", "storage"]
     },
     "audioEvents": [
       {
@@ -126,16 +113,7 @@
         "muted": true
       }
     ],
-    "storageHead": [
-      5,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0
-    ]
+    "storageHead": [5, 0, 0, 0, 0, 0, 0, 0]
   },
   "timing": {
     "workload": "starbox.nx (20 warmup + 200 measured frames)",

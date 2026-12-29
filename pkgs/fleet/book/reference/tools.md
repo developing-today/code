@@ -174,6 +174,7 @@ prints a value: `endpoint` shows the source and whether it is present,
 
 `--no-auth` sends without any credential. `--admin` is accepted by
 `fleet id` only and cannot be combined with `--no-auth`.
+
 ## Scheduled tool automation
 
 OpenChamber per-project schedules and OpenCode systemd timers (such as the

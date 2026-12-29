@@ -189,6 +189,7 @@ pools, the Cloudflare leg versus the tailnet fallback, recovery — are in
 6. The caller follows the run with `fleet queue session status|result
 <handle>`; the portable form `OWNER/REPO#RUN_ID` resolves the same run
    without the local store. Full detail: [Placement and remote dispatch](placement.md).
+
 ## Scheduled fleet automation
 
 While placement dispatches on-demand runs across GitHub Actions, Blacksmith,

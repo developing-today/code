@@ -63,15 +63,7 @@
         "halted": false,
         "paused": false
       },
-      "registersKeys": [
-        "bgColor",
-        "buttons",
-        "entityCount",
-        "fuelUsed",
-        "rng",
-        "score",
-        "varCount"
-      ],
+      "registersKeys": ["bgColor", "buttons", "entityCount", "fuelUsed", "rng", "score", "varCount"],
       "registers": {
         "score": 10,
         "bgColor": 8,
@@ -83,9 +75,7 @@
       },
       "memorySize": 19200,
       "vramSize": 19200,
-      "memoryRegions": [
-        "framebuffer"
-      ]
+      "memoryRegions": ["framebuffer"]
     },
     "audioEvents": [
       {

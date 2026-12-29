@@ -1,0 +1,171 @@
+[
+  {
+    "name": "payload neighbors of the thread carry the part anchor verbatim",
+    "requests": [
+      {
+        "payload": {
+          "id": "thread",
+          "op": "neighbors"
+        }
+      }
+    ],
+    "responses": [
+      {
+        "items": [
+          {
+            "created_at": 3,
+            "edge": "discusses",
+            "from": "thread",
+            "node": {
+              "created_at": 2,
+              "id": "object",
+              "kind": "note"
+            },
+            "to": "object"
+          },
+          {
+            "created_at": 4,
+            "disputed": true,
+            "edge": "anchored-to",
+            "from": "thread",
+            "node": {
+              "created_at": 2,
+              "id": "object",
+              "kind": "note"
+            },
+            "part_anchor": {
+              "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "selector": "pa1~r~aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa~body~1~4"
+            },
+            "to": "object"
+          }
+        ],
+        "result": "page"
+      }
+    ]
+  },
+  {
+    "name": "payload threads for the object mark the disputed candidate",
+    "requests": [
+      {
+        "payload": {
+          "id": "object",
+          "op": "threads-for-object"
+        }
+      }
+    ],
+    "responses": [
+      {
+        "items": [
+          {
+            "created_at": 1,
+            "disputed": true,
+            "id": "thread",
+            "kind": "chat-thread"
+          }
+        ],
+        "result": "page"
+      }
+    ]
+  },
+  {
+    "name": "payload backlinks of the object include the anchored step",
+    "requests": [
+      {
+        "payload": {
+          "id": "object",
+          "op": "backlinks"
+        }
+      }
+    ],
+    "responses": [
+      {
+        "items": [
+          {
+            "created_at": 3,
+            "edge": "discusses",
+            "from": "thread",
+            "node": {
+              "created_at": 1,
+              "id": "thread",
+              "kind": "chat-thread"
+            },
+            "to": "object"
+          },
+          {
+            "created_at": 4,
+            "disputed": true,
+            "edge": "anchored-to",
+            "from": "thread",
+            "node": {
+              "created_at": 1,
+              "id": "thread",
+              "kind": "chat-thread"
+            },
+            "part_anchor": {
+              "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "selector": "pa1~r~aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa~body~1~4"
+            },
+            "to": "object"
+          }
+        ],
+        "result": "page"
+      }
+    ]
+  },
+  {
+    "name": "wire neighbors of the object, incoming anchored-to only",
+    "requests": [
+      {
+        "wire": {
+          "direction": "in",
+          "edge_kinds": [
+            "anchored-to"
+          ],
+          "op": "neighbors",
+          "target": "object"
+        }
+      }
+    ],
+    "responses": [
+      {
+        "items": [
+          {
+            "created_at": 4,
+            "disputed": true,
+            "edge": "anchored-to",
+            "from": "thread",
+            "node": {
+              "created_at": 1,
+              "id": "thread",
+              "kind": "chat-thread"
+            },
+            "part_anchor": {
+              "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "selector": "pa1~r~aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa~body~1~4"
+            },
+            "to": "object"
+          }
+        ],
+        "result": "page"
+      }
+    ]
+  },
+  {
+    "name": "payload history of the object is an empty page",
+    "requests": [
+      {
+        "payload": {
+          "id": "object",
+          "op": "history-for-object"
+        }
+      }
+    ],
+    "responses": [
+      {
+        "items": [],
+        "result": "page"
+      }
+    ]
+  }
+]

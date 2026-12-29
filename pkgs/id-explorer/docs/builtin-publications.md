@@ -94,10 +94,15 @@ no module are counted separately. Duplicate IDs or targets fail the check.
 
 The operator reads and verifies all module files before publishing the first
 slot. Each promotion then reads its file again and reopens its current proof.
-The receipt covers every slot and the final catalog digest. Check `current()`
-again at handoff and discard a stale receipt. The staging directory must
-remain immutable through handoff. Each app commits independently. A later
-failure leaves earlier commits in place and returns no catalog receipt.
+After the proof checks and any promoted head checks, the operator reopens
+each module in catalog order. It verifies the approved length and SHA-256
+with a single 64 KiB buffer, then checks the catalog digest again.
+
+This final pass verifies each file at the time of its read. Keep the stage
+immutable through handoff. Check `current()` again for authority and
+publication changes. It does not read the files. Discard a stale receipt.
+Each app commits independently. A later failure leaves earlier commits
+in place and returns no catalog receipt.
 Retry against the same reviewed selection to reuse those commits. A changed
 binding needs new approval. This private check does not authorize deployment.
 
@@ -128,9 +133,11 @@ freezing the tree.
 bash packages/id-sprites/ensure-gallery.sh
 ID_BUILTIN_SOURCES=1 bash apps/rain-harvest-calc/web/build.sh
 ID_BUILTIN_SOURCES=1 bash apps/launchpad/web/build.sh
+ID_BUILTIN_SOURCES=1 bash examples/roc-web-wasm/build-apps.sh \
+  brass-lantern-if drive-time pet-feeding-calc race-pace-splits whiteboard
 ```
 
-Rain Harvest Calc and Launchpad each build a compact host. Each private
+These seven apps build compact hosts in isolated directories. Each private
 review copy is keyed by the final module SHA-256. The inventory binds
 the exact linked host to the platform descriptor. A missing copy stops
 review. Keep these copies out of public player assets.
@@ -200,6 +207,24 @@ This file supplies catalog provenance such as CHIP-8's upstream and
 vendor revisions. The app descriptor points to its exact bytes. Adding,
 removing or changing the manifest requires renewed review. Inspection
 does not fetch or execute any referenced cartridge.
+
+### Verify a retained catalog without publishing
+
+Call `verifyReviewedCatalog(directory, { revision, catalogSha256, authorized,
+reviews, signal, rebuild })` from `scripts/publish-reviewed-catalog.mjs`.
+Supply the same independently approved slots and build inventory as for
+publication. Each slot also needs the previously recorded graph ID in
+`selection.evidence`. Require that value in the slot's current approval.
+The independent rebuild is mandatory. The reader needs the signer actor
+and scope, read access to both archives and the current policy. It needs
+neither a signing key nor a writable publication index.
+
+The check pins the staged bytes, resolves every exact release, rechecks
+the retained signatures and holds, and refuses missing objects. It does
+not run guests, fetch missing objects, or promote any slot. It returns
+`{ revision, catalogSha256, verifiedSlots }` only after the same final module,
+catalog and authority checks. The result describes those reads. Recheck live
+authority before serving or promoting anything.
 
 ### Retain the reviewed source tree
 
@@ -352,3 +377,44 @@ in the cross-host test suite.
 Territory, Glass Orchard, Loomdeep, Sonar Hunt and Tide Lines start in
 their local preset. Territory seats its first participant on the first
 claim. None of these examples needs a live roster or a clock grant.
+
+### Account for the whole catalog
+
+In the private publisher, use `previewCoverage(entries)` from
+`scripts/builtin-catalog-demos.mjs` before preparing a release. Inspect
+`missing` separately from `services`. The other three groups identify
+the portable games, form examples and individual app listings. This is
+an inventory of authored inputs only. A recipe cannot approve an app,
+predict a successful replay or stand in for the recorded graph object.
+
+Use `catalogDemo(id)` for the seed and any recorded clock requirement.
+Pass the independently approved slot and exact first-party admission to
+`captureCatalogDemo(entry, release, host)`. Retain the returned object
+with the release as above. If the host refuses it, keep the previous
+release. Do not fill a gap with arbitrary key presses or live grants.
+
+To verify the individual listings on Fleet, build the guests and run
+`ID_LISTING_DEMOS=all node --test test/builtin-catalog-demos.test.mjs`
+or supply a comma-separated subset. A trusted, already staged browser
+build may instead be selected with `ID_LISTING_STAGE` (the player
+directory) and `ID_LISTING_CATALOG_SHA256` (the independent catalog
+digest). Use the matching entry sources. The test checks the file hash
+of each selected module and exercises only the private fixture authority.
+A staged pass cannot prove an independent rebuild or public promotion.
+
+### Measure paired demo openings
+
+In the private Fleet exercise, set `ID_DEMO_PROFILE=1` alongside
+`ID_GAME_DEMOS` or `ID_LISTING_DEMOS` to profile the selected guests.
+For example, run `ID_DEMO_PROFILE=1 ID_GAME_DEMOS=reversi node --test test/builtin-game-demos.test.mjs`.
+Selected form demos already include these measurements.
+
+Each guest contributes one empty-cache and one warm-cache opening of
+the same signed release. The report rejects missing or duplicate samples
+and checks the build, variant and offline demo on both openings. It
+reports separate cold and warm distributions for transfer, boot,
+worker startup, first view, run, reload and replay. Each metric has its
+own sample count. A warm fetch has no timing sample. A null percentile
+means there are too few observations. These fixture measurements cover
+the verified boot payload and offline demo only. They collect no live
+traffic and do not measure browser frame rate.

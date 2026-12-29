@@ -723,8 +723,7 @@ export class PublicLaunchpad {
     } else {
       const sessionActor = await this.accounts.actor(request);
       const isRootAdmin =
-        !sessionActor.guest &&
-        this.accounts.isSuperRootAdmin(sessionActor.id, this.env?.SUPER_ADMIN_EMAILS);
+        !sessionActor.guest && this.accounts.isSuperRootAdmin(sessionActor.id, this.env?.SUPER_ADMIN_EMAILS);
       actor = isRootAdmin ? { ...sessionActor, admin: true } : sessionActor;
     }
     const response = await storeResponse(request, this.state.storage, actor, this.env.STARTER, this.env.PACKAGES, {
@@ -1416,10 +1415,18 @@ export default {
               headers.set("Content-Type", "image/svg+xml");
               headers.set("Cache-Control", "public, max-age=86400");
             } else if (
-              /^\/try\/(?:store|community|player|reach|live|system|platforms|warehouse-sim)\/.+\.(?:mjs|js|css)$/i.test(url.pathname)
+              /^\/try\/(?:store|community|player|reach|live|system|platforms|warehouse-sim)\/.+\.(?:mjs|js|css)$/i.test(
+                url.pathname,
+              )
             ) {
               // Unversioned entrypoints change with the HTML and Worker APIs.
               // Revalidate before use instead of serving stale UI across a release.
+              headers.set("Cache-Control", "no-cache");
+            } else if (
+              url.pathname === "/try/player/catalog.json" ||
+              /^\/try\/player\/apps\/[a-z0-9_-]+-web\.wasm$/.test(url.pathname)
+            ) {
+              // These mutable URLs change together during a release.
               headers.set("Cache-Control", "no-cache");
             } else if (/\.(?:mjs|js|css|wasm|json|png|svg|woff2)$/i.test(url.pathname)) {
               headers.set("Cache-Control", "public, max-age=300, stale-while-revalidate=86400");

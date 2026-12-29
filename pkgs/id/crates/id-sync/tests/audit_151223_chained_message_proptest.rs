@@ -12,8 +12,8 @@ use id_sync::chained_message::{
     MAX_INLINE_CONTENT_BYTES, MAX_PREDECESSORS, MAX_TEXT_BYTES, RelayRefusal, RelayedMessage,
     chain_contains_relay, check_hop_chain, relay_refusal,
 };
-use std::fmt::Write as _;
 use proptest::prelude::*;
+use std::fmt::Write as _;
 
 fn hex_encode(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len().saturating_mul(2));

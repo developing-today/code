@@ -77,7 +77,7 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/media-viewer/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/media-viewer/stdio/build.sh
 ```
 
-  (`program/build.sh` emits `program/media-viewer.wasm`, `web/build.sh` emits `web/media-viewer-web.wasm`, and `stdio/build.sh` emits `stdio/media-viewer-stdio`.)
+(`program/build.sh` emits `program/media-viewer.wasm`, `web/build.sh` emits `web/media-viewer-web.wasm`, and `stdio/build.sh` emits `stdio/media-viewer-stdio`.)
 
 ## Host ABI & Platform Contracts
 

@@ -44,7 +44,8 @@ function identity(config: WorldCallerContextConfig): WorldCallerContextConfig {
     !config.issuer?.trim() ||
     !config.audience?.trim() ||
     !(config.secret instanceof Uint8Array) ||
-    config.secret.length < 32
+    config.secret.length < 32 ||
+    config.secret.every((byte) => byte === 0)
   )
     throw new Error("missing graph service identity");
   return { ...config, secret: config.secret.slice() };
@@ -124,9 +125,11 @@ export class GraphSessionService {
       request.headers.get("upgrade")?.toLowerCase() !== "websocket" ||
       request.headers.has("cookie") ||
       request.headers.has("authorization") ||
+      request.headers.has("proxy-authorization") ||
       !/^[0-9a-f]{64}$/.test(key) ||
       !token ||
-      token.length > 4096
+      token.length > 4096 ||
+      /\s|[\x00-\x1f\x7f]/.test(token)
     )
       return refusal(403);
     const proof = await verifyWorldCallerContext(token, this.#config, Math.floor(Date.now() / 1000)).catch(() => null);
@@ -134,9 +137,6 @@ export class GraphSessionService {
     if (!proof || !pair || proof.bindingId !== pair.binding || proof.jurisdiction !== pair.jurisdiction) {
       return refusal(403);
     }
-    // Reserve synchronously before opening. A replay cannot open an extra
-    // stream, burn the other half, or race a revoked connection back to life.
-    if (!pair.slots.delete(channel)) return refusal(409);
     const { grant, controller } = pair;
     const active = () =>
       this.#pending.get(key) === pair &&
@@ -144,11 +144,14 @@ export class GraphSessionService {
       Date.now() < proof.expiresAtSeconds * 1000 &&
       !grant.signal.aborted &&
       grant.current() === true;
+    if (!active()) {
+      pair.expire();
+      return refusal(403);
+    }
+    // Reserve synchronously before opening. A replay cannot open an extra
+    // stream, burn the other half, or race a revoked connection back to life.
+    if (!pair.slots.delete(channel)) return refusal(409);
     try {
-      if (!active()) {
-        pair.expire();
-        return refusal(403);
-      }
       const response = await grant.open(channel, AbortSignal.any([controller.signal, grant.signal]));
       if (response.status !== 101 || !(response as Response & { webSocket?: unknown }).webSocket) {
         pair.expire();
@@ -207,6 +210,7 @@ export class GraphSessionReceiver {
 
   async fetch(request: Request): Promise<Response> {
     const pair = request.headers.get("x-id-graph-pair") ?? "";
+    if (!/^[0-9a-f]{64}$/.test(pair)) return refusal(403);
     const owner = this.#routes.get(pair);
     // The service independently verifies both upgrades. Unknown, expired
     // and already consumed grants have no fallback to another authority.

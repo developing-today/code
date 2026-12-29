@@ -109,9 +109,7 @@
       },
       "memorySize": 1048576,
       "vramSize": 921600,
-      "memoryRegions": [
-        "ram"
-      ]
+      "memoryRegions": ["ram"]
     },
     "audioEvents": [
       {
@@ -145,16 +143,7 @@
         "volume": 192
       }
     ],
-    "memoryCardHead": [
-      10,
-      336,
-      188,
-      0,
-      0,
-      0,
-      0,
-      0
-    ]
+    "memoryCardHead": [10, 336, 188, 0, 0, 0, 0, 0]
   },
   "timing": {
     "workload": "beacon.v32 (20 warmup + 200 measured frames)",

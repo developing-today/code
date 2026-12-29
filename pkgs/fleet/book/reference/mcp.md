@@ -114,6 +114,7 @@ told.
 **Not yet.** The `socket`, `url` and `off` registration targets
 (`mcp.register`, #10393 D1), registering fleet on an attached upstream,
 and a loopback HTTP transport.
+
 ## Operational schedules
 
 `fleet mcp serve` runs on demand and refreshes upstream tool lists on

@@ -22,13 +22,15 @@ use id_store::admission::{
     Reauthorizer,
 };
 use id_store::chain::{ChainExt, Event, sign};
-use id_sync::admission::{BRIDGE_ADMISSION_DOMAIN, BridgeBatchAdmission, SYNC_DOMAIN, SyncAdmission};
+use id_sync::admission::{
+    BRIDGE_ADMISSION_DOMAIN, BridgeBatchAdmission, SYNC_DOMAIN, SyncAdmission,
+};
 use id_sync::federation::slices::b02_key_revocation::{
     RevocationReason, RevocationRecord, RevocationRegistry, RevocationSubject,
 };
-use std::fmt::Write as _;
 use p2panda_core::SigningKey;
 use proptest::prelude::*;
+use std::fmt::Write as _;
 
 fn hex_encode(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len().saturating_mul(2));
@@ -89,7 +91,13 @@ fn signed_chain_event(seed: [u8; 32]) -> Event {
     sign(&key, 0, None, None, ext).unwrap()
 }
 
-fn build_envelope(domain: &str, tenant: &str, signer_id: &str, key: [u8; 32], payload: Vec<u8>) -> Envelope {
+fn build_envelope(
+    domain: &str,
+    tenant: &str,
+    signer_id: &str,
+    key: [u8; 32],
+    payload: Vec<u8>,
+) -> Envelope {
     let body = Body {
         domain: String::from(domain),
         context: String::from(tenant),

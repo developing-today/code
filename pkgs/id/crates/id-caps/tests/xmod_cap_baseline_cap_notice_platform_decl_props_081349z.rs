@@ -57,23 +57,19 @@ fn arb_history_kind() -> impl Strategy<Value = BaselineHistoryKind> {
 }
 
 fn arb_class_subset() -> impl Strategy<Value = BTreeSet<String>> {
-    prop::collection::vec(0usize..SAMPLE_CLASSES.len(), 0..=SAMPLE_CLASSES.len()).prop_map(
-        |idxs| {
-            idxs.into_iter()
-                .map(|i| SAMPLE_CLASSES[i].to_owned())
-                .collect()
-        },
-    )
+    prop::collection::vec(0usize..SAMPLE_CLASSES.len(), 0..=SAMPLE_CLASSES.len()).prop_map(|idxs| {
+        idxs.into_iter()
+            .map(|i| SAMPLE_CLASSES[i].to_owned())
+            .collect()
+    })
 }
 
 fn arb_nonempty_class_subset() -> impl Strategy<Value = BTreeSet<String>> {
-    prop::collection::vec(0usize..SAMPLE_CLASSES.len(), 1..=SAMPLE_CLASSES.len()).prop_map(
-        |idxs| {
-            idxs.into_iter()
-                .map(|i| SAMPLE_CLASSES[i].to_owned())
-                .collect()
-        },
-    )
+    prop::collection::vec(0usize..SAMPLE_CLASSES.len(), 1..=SAMPLE_CLASSES.len()).prop_map(|idxs| {
+        idxs.into_iter()
+            .map(|i| SAMPLE_CLASSES[i].to_owned())
+            .collect()
+    })
 }
 
 fn arb_signing_seed() -> impl Strategy<Value = [u8; 32]> {

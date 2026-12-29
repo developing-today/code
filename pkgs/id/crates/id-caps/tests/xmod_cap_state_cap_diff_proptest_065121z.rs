@@ -15,10 +15,10 @@ use id_caps::cap_class::{
     CLASS_NET_OUT, CLASS_NONE, CLASS_UNKNOWN,
 };
 use id_caps::cap_diff::{compare, covered_by, maximal_classes, subsumes, uncomputable_diff};
+use id_caps::cap_expr::ShortfallReason;
 use id_caps::cap_state::{
     CAP_STATE_KIND, CAP_STATE_VERSION, CapStateError, CapStateEvent, CapStateOptional,
 };
-use id_caps::cap_expr::ShortfallReason;
 use proptest::prelude::*;
 
 const KNOWN_CLASSES: [&str; 10] = [

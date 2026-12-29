@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { descriptor, digest } from "../graph/pack.mjs";
+import { PublisherAccounts } from "../src/identity.mjs";
+import { peopleResponse } from "../src/people.mjs";
+import { NamedClaims } from "../src/namespace-claims.mjs";
+import { NamespaceControl } from "../src/namespace-control.mjs";
+import { signControl } from "../src/namespace-control-signatures.mjs";
 import { NamespaceAuthority } from "../src/namespace-registry.mjs";
 import { CanonicalNamespaces } from "../src/namespace-canonical.mjs";
 import { NamespaceDelegates } from "../src/namespace-delegates.mjs";
@@ -8,6 +13,7 @@ import { NamespaceFederation } from "../src/namespace-federation.mjs";
 import { GlobalRegistry, approveHome, registerLocal } from "../src/namespace-global.mjs";
 import { MirrorSignals } from "../src/namespace-mirror-signals.mjs";
 import { RANK_SIGNALS } from "../src/namespace-ranking.mjs";
+import { atlasRanking } from "../src/namespace-atlas.mjs";
 import { NamespaceSearch } from "../src/namespace-search.mjs";
 import { signNamespaceAction } from "../src/namespace-signatures.mjs";
 import { NamespaceSignals } from "../src/namespace-signals.mjs";
@@ -27,7 +33,10 @@ function catalog(t) {
 async function fixture(t) {
   const clock = { now: 10000 };
   t.mock.method(Date, "now", () => clock.now);
-  const authority = catalog(t), keys = new Map(), pins = new Map(), objects = new Map();
+  const storage = catalogDb();
+  t.after(storage.close);
+  const accounts = new PublisherAccounts(storage), authority = accounts.namespaces;
+  const keys = new Map(), pins = new Map(), objects = new Map();
   for (const actor of [alice, bob, operator]) {
     const pair = await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]);
     pins.set(actor, Buffer.from(await crypto.subtle.exportKey("raw", pair.publicKey)).toString("hex"));
@@ -76,7 +85,8 @@ async function fixture(t) {
     if (!foreign) index.push(entry);
     return { entry, result };
   }
-  return { authority, keys, pins, objects, clock, trust, search, primary, put, publish, index, denied, names, weights };
+  return { authority, keys, pins, objects, clock, trust, search, primary, put, publish, index, denied, names, weights,
+    storage, accounts, delegates };
 }
 
 test("typed and generic rankings use actual local bindings, approved aliases and scoped social facts", async t => {
@@ -177,7 +187,7 @@ test("publication and eligibility races invalidate the lookup, including changes
 });
 
 test("mirror recognition, signed binding and independent content eligibility must all pass", async t => {
-  const { authority, keys, pins, trust, search, publish, put, index, objects, clock } = await fixture(t);
+  const { authority, keys, pins, trust, search, publish, put, index, objects, clock, accounts } = await fixture(t);
   const registry = id(51), foreign = catalog(t);
   const target = put("foreign object");
   const { entry, result } = await publish(alice, target, "qotd", foreign);
@@ -201,6 +211,18 @@ test("mirror recognition, signed binding and independent content eligibility mus
   const ranked = await search.resolve(query, alice);
   assert.equal(ranked.ranked.length, 2);
   assert.ok(ranked.ranked.some(item => item.binding === entry.binding && item.home === packet.home));
+  // The signed mirror uses the same public spelling as the local reader.
+  // It still cannot earn ownership points or consult local relationships.
+  trust.socialOrigin = "https://catalog.test";
+  trust.personalize = (reader, namespace) => reader === alice && namespace === local.entry.namespace;
+  const http = new Request(trust.socialOrigin, { method: "POST", headers: { origin: trust.socialOrigin,
+    cookie: "__Host-launchpad=" + "a".repeat(64) } });
+  authority.sql("INSERT INTO web_sessions VALUES(?,?,?)", await accounts.session(http), alice, clock.now + 60000);
+  const personalized = await search.resolveForSession(accounts, http, query);
+  const own = binding => personalized.ranked.find(row => row.binding === binding)
+    .contributions.find(row => row.signal === "own").value;
+  assert.equal(own(entry.binding), null);
+  assert.equal(own(local.entry.binding), 1000);
   const explicit = { ...query, namespace: entry.namespace };
   assert.equal((await search.resolve(explicit, alice)).winner.target, target);
   trust.weights = trust.social = () => assert.fail("an exact home cannot vote");
@@ -275,4 +297,297 @@ test("a local spelling keeps its typed historical pin and current reader through
   });
   await assert.rejects(search.resolveIn(alice, query, alice), { code: "stale" });
   assert.equal(await search.resolveIn(alice, query, alice), null);
+});
+
+async function directory(t) {
+  const f = await fixture(t);
+  const { accounts, storage, authority, search, trust, weights } = f;
+  const origin = "https://catalog.test";
+  const cookies = new Map();
+  const request = (actor, init = {}) => new Request(origin + "/private", {
+    method: "POST", headers: { origin, cookie: cookies.get(actor) ?? "" }, ...init,
+  });
+  for (const actor of [alice, bob, operator]) {
+    cookies.set(actor, "__Host-launchpad=" + crypto.randomUUID().replaceAll("-", "").repeat(2));
+    authority.sql("INSERT INTO web_sessions VALUES(?,?,?)", await accounts.session(request(actor)), actor, Date.now() + 60000);
+  }
+  trust.socialOrigin = origin;
+  trust.personalize = () => true;
+  trust.social = () => assert.fail("session ranking cannot use a supplied relationship");
+  for (const key of RANK_SIGNALS) weights.values[key] = ({ own: 8, friend: 4, contact: 1 })[key] ?? 0;
+  const lookup = (actor, input = query) => search.resolveForSession(accounts, request(actor), input);
+  async function act(owner, subject, action, extra = {}) {
+    const body = JSON.stringify({ op: "social", owner, subject, action, ...extra });
+    const res = await peopleResponse(request(owner, { body, headers: { origin, cookie: cookies.get(owner),
+      "content-type": "application/json", "content-length": String(Buffer.byteLength(body)) } }),
+      storage, accounts, () => true);
+    assert.equal(res.status, 200);
+    return res.json();
+  }
+  return { ...f, lookup, act, request };
+}
+
+test("session rank reads only the reader's follows and accepted pairs after admission", async t => {
+  const { lookup, publish, put, act, authority } = await directory(t);
+  const a = put("a"), b = put("b");
+  await publish(alice, a);
+  await publish(bob, b);
+  const score = async () => (await lookup(operator)).ranked.find(row => row.target === b).score;
+  assert.equal((await lookup(alice)).winner.score, 8000);
+  assert.equal(await score(), 0);
+  assert.equal(authority.sql("SELECT name FROM sqlite_master WHERE name LIKE 'social_%'").length, 0);
+  await act(bob, operator, "follow");
+  assert.equal(await score(), 0, "incoming bookmarks stay private");
+  const { ticket } = (await act(operator, bob, "invite")).pair;
+  assert.equal(await score(), 0, "no credit for pending invitations");
+  await act(operator, bob, "follow");
+  assert.equal(await score(), 1000);
+  await act(bob, operator, "accept", { ticket });
+  await act(bob, operator, "send", { ticket, text: "private message", nonce: crypto.randomUUID() });
+  const result = await lookup(operator);
+  assert.equal(result.winner.target, b);
+  assert.equal(result.winner.score, 5000);
+  assert.equal(result.trace.mode, "live");
+  for (const secret of [bob, operator, ticket, "private message"]) assert.ok(!JSON.stringify(result).includes(secret));
+  await act(operator, bob, "disconnect", { ticket });
+  assert.equal(await score(), 1000);
+  const next = (await act(bob, operator, "invite")).pair.ticket;
+  await act(operator, bob, "accept", { ticket: next });
+  await act(operator, bob, "unfollow");
+  assert.equal(await score(), 5000, "an accepted friend is also a contact");
+  await act(bob, operator, "block");
+  assert.equal(await score(), 0);
+  await act(operator, bob, "follow");
+  assert.equal(await score(), 1000, "a bookmark must not reveal the peer's private block");
+  await act(operator, bob, "block");
+  assert.equal(await score(), 0);
+});
+
+test("explicit, canonical, hidden and unproved targets bypass personal signals", async t => {
+  const { lookup, publish, put, primary, trust, denied, objects } = await directory(t);
+  const target = put("ordinary");
+  await publish(alice, target);
+  trust.personalize = () => assert.fail("must not inspect social facts");
+  assert.equal((await lookup(bob, { ...query, namespace: primary })).trace.via, "explicit");
+  objects.get(target).retained = false;
+  assert.equal((await lookup(bob)).winner, null);
+  objects.get(target).retained = true;
+  denied.add(primary);
+  const official = await publish(operator, put("reserved"));
+  const result = await lookup(bob);
+  assert.equal(result.trace.via, "server-canonical");
+  assert.equal(result.winner.binding, official.entry.binding);
+});
+
+test("session ranking refuses switched or foreign sessions, unsigned inputs and pinned live observations", async t => {
+  const { accounts, search, publish, put, lookup, request, trust } = await directory(t);
+  await publish(bob, put("b"));
+  const http = request(alice);
+  await assert.rejects(lookup(null), { code: "session" });
+  await assert.rejects(search.resolveForSession(accounts, request(alice, { method: "GET" }), query), { code: "session" });
+  await assert.rejects(search.resolveForSession(accounts, request(alice, { headers: { origin: "https://other.test",
+    cookie: http.headers.get("cookie") } }), query), { code: "session" });
+  const other = catalogDb();
+  t.after(other.close);
+  await assert.rejects(search.resolveForSession(new PublisherAccounts(other), http, query), { code: "session" });
+  await assert.rejects(lookup(alice, { ...query, social: { friend: true } }));
+  await assert.rejects(lookup(alice, { ...query, reader: bob }));
+  trust.personalize = () => false;
+  await assert.rejects(lookup(alice), { code: "stale" });
+  trust.personalize = () => true;
+  trust.snapshot = () => ({ mode: "deterministic", state: id(22), asOf: Date.now() });
+  await assert.rejects(lookup(alice), { code: "stale" });
+  delete trust.snapshot;
+  assert.ok(accounts.links.join(alice, bob));
+  assert.ok(accounts.links.choose(await accounts.session(http), alice, bob));
+  await assert.rejects(lookup(alice), { code: "session" });
+});
+
+test("withdrawal during evidence, a copied ownership proof, and a scoring-time disconnect all refuse release", async t => {
+  const { trust, lookup, publish, put, act, weights, authority } = await directory(t);
+  await publish(bob, put("b"));
+  const signals = trust.signals;
+  trust.signals = { read: async (...args) => structuredClone(await signals.read(...args)) };
+  await assert.rejects(lookup(alice), { code: "stale" });
+  trust.signals = { read: namespace => signals.read(namespace, bob) };
+  await assert.rejects(lookup(alice), { code: "stale" });
+  trust.signals = signals;
+  let allowed = true;
+  trust.personalize = () => allowed;
+  trust.prepareEvidence = async () => {
+    allowed = false;
+    return { current: () => true, evidence: trust.evidence };
+  };
+  await assert.rejects(lookup(alice), { code: "stale" });
+  allowed = true;
+  delete trust.prepareEvidence;
+  const { ticket } = (await act(alice, bob, "invite")).pair;
+  await act(bob, alice, "accept", { ticket });
+  weights.values.probe = 0;
+  trust.extensions = { probe() {
+    authority.sql("DELETE FROM social_pairs WHERE ticket=?", ticket);
+    return 0;
+  } };
+  await assert.rejects(lookup(alice), { code: "stale" });
+  trust.extensions.probe = () => { allowed = false; return 0; };
+  await assert.rejects(lookup(alice), { code: "stale" });
+  allowed = true;
+  trust.extensions.probe = () => { authority.sql("DELETE FROM web_sessions WHERE publisher=?", alice); return 0; };
+  await assert.rejects(lookup(alice), { code: "stale" });
+});
+
+test("delegation never lends ownership weight, and an in-flight transfer requires a fresh lookup", async t => {
+  const { authority, keys, delegates, clock, put, index, names, lookup, trust } = await directory(t);
+  const claims = new NamedClaims(authority, { normalize, evidence(actor, normalized, skeleton) {
+    return { actor, normalized, skeleton, issued: clock.now, expires: clock.now + 30000,
+      owner: actor, standing: "good", classification: "public", ceiling: "public", minActivity: 1,
+      minAgeMs: 0, gate: "standard", verification: null };
+  } });
+  const claim = await claims.claim(alice, "Studio");
+  const namespace = claim.genesis.id, era = claim.proof.id;
+  const sign = (actor, details) => signNamespaceAction(keys.get(actor), {
+    schema: "id.namespace.action/v1", namespace, era, owner: alice, actor, grant: null,
+    nonce: crypto.randomUUID(), at: clock.now, ...details,
+  });
+  const grant = await delegates.commit(await sign(alice, { operation: "grant",
+    area: { namespace, prefix: "text", recipient: bob, role: "publish", start: clock.now } }));
+  const published = await delegates.commit(await sign(bob, { operation: "publish", grant: grant.id,
+    path: "text", version: "", target: put("issued by delegate") }));
+  index.push({ namespace, path: "text", binding: published.id });
+  names.set(published.id, query.name);
+  assert.equal((await lookup(alice)).winner.score, 8000);
+  assert.equal((await lookup(bob)).winner.score, 0);
+  await delegates.commit(await sign(alice, { operation: "revoke", target: grant.id }));
+  const control = new NamespaceControl(authority, { ...trust, operator: actor => actor === operator });
+  const command = async (actor, operation, data) => control.commit(await signControl(keys.get(actor), {
+    schema: "id.namespace.control/v1", actor, namespace, era, operation, data, nonce: crypto.randomUUID(), at: clock.now,
+  }));
+  const offer = await command(alice, "offer", { recipient: bob });
+  trust.prepareEvidence = async () => {
+    clock.now++;
+    await command(bob, "accept", { offer: offer.id });
+    return { current: () => true, evidence: trust.evidence };
+  };
+  await assert.rejects(lookup(alice), { code: "stale" });
+  delete trust.prepareEvidence;
+  assert.equal((await lookup(alice)).winner.score, 0);
+  assert.equal((await lookup(bob)).winner.score, 8000);
+});
+
+async function scopedAtlas(t) {
+  const f = await directory(t);
+  const { trust, weights, put, authority, keys, delegates, index, names } = f;
+  const claims = new NamedClaims(authority, { normalize, evidence(actor, normalized, skeleton) {
+    const stamp = { actor, normalized, skeleton, issued: Date.now(), expires: Date.now() + 30000 };
+    return { ...stamp, owner: actor, standing: "good", classification: "public", ceiling: "public", minActivity: 1,
+      minAgeMs: 0, gate: "verified", verification: { ...stamp, kind: "project", reference: id(121) } };
+  } });
+  const claim = await claims.claim(bob, "Studio");
+  const namespace = claim.genesis.id, era = claim.proof.id, target = put("a verified publication");
+  const { id: binding } = await delegates.commit(await signNamespaceAction(keys.get(bob), {
+    schema: "id.namespace.action/v1", namespace, era, owner: bob, actor: bob, grant: null,
+    nonce: crypto.randomUUID(), at: Date.now(), operation: "publish", path: "text", version: "", target,
+  }));
+  index.push({ namespace, path: "text", binding });
+  names.set(binding, query.name);
+  const home = authority.sql("SELECT home FROM namespace_signer WHERE slot=1")[0].home;
+  const session = "project:catalog/17", principal = "d".repeat(64);
+  const record = { reader: alice, session, name: query.name, policy: trust.policy(alice), source: "graph",
+    excluded: false, sensitivity: "public", owners: [principal], owner: bob, principal, trusted: true,
+    proof: id(122), expires: Date.now() + 30000, home, namespace, era, binding, target, path: "text",
+    kind: "text", signature: null };
+  const state = { allowed: true, projection: record, echo: alice, query: query.name, requests: [], reads: [],
+    rows: [{ title: session, score: -100, snippet: "private body" }, { title: session }] };
+  const env = { ATLAS_DOOR_TOKEN: "fixture-only", ATLAS_DOOR_URL: "https://forbidden.invalid/",
+    PM_SEARCH_DOOR_SVC: { async fetch(url, init) {
+      state.requests.push({ url, body: JSON.parse(init.body), headers: init.headers });
+      state.during?.();
+      return Response.json({ query: state.query, launchpadUser: state.echo,
+        groups: [{ source: "atlas-live", status: "ok", results: state.rows }] });
+    } } };
+  weights.values.trustedFriend = 2;
+  weights.values.verifiedTrusted = 11;
+  trust.atlas = atlasRanking({ env, permitted: scope => state.allowed && scope.reader === alice,
+    publication(key) {
+      state.reads.push(key);
+      return key === session ? state.projection : null;
+    } });
+  return { ...f, state, record, env };
+}
+
+test("Atlas hints score only admitted reader-bound publications with independently verified ownership", async t => {
+  const { lookup, act, publish, put, state, record, objects } = await scopedAtlas(t);
+  await publish(alice, put("my default"));
+  const ranked = await lookup(alice);
+  assert.equal(ranked.winner.target, record.target);
+  assert.equal(ranked.winner.score, 11000, "one verified contribution regardless of repeated hits and raw scores");
+  assert.equal(ranked.trace.mode, "live");
+  assert.deepEqual(state.requests, [{ url: "https://pm-search-door.internal/search",
+    body: { query: "qotd", launchpad_user: alice, perSource: 10 },
+    headers: { authorization: "Bearer fixture-only", "content-type": "application/json", accept: "application/json" } }]);
+  for (const hidden of [alice, bob, record.session, record.principal, record.proof, "private body"])
+    assert.ok(!JSON.stringify(ranked).includes(hidden));
+  const { ticket } = (await act(alice, bob, "invite")).pair;
+  await act(bob, alice, "accept", { ticket });
+  assert.equal((await lookup(alice)).winner.score, 18000, "trust can overlap verified, contact and friend evidence");
+  objects.get(record.target).retained = false;
+  assert.equal((await lookup(alice)).ranked.length, 1);
+  assert.equal((await lookup(alice)).winner.score, 8000);
+});
+
+test("Atlas trust is lost when any identity, classification or binding dimension changes", async t => {
+  const { lookup, state, record, trust } = await scopedAtlas(t);
+  for (const change of [
+    { session: "different" }, { reader: bob }, { name: "other" }, { policy: id(1) }, { source: "other" },
+    { excluded: true }, { trusted: false }, { sensitivity: "private" }, { sensitivity: "internal" },
+    { owner: alice }, { owners: [] }, { owners: [record.principal, record.principal] },
+    { principal: "e".repeat(64) }, { expires: Date.now() }, { proof: "" }, { home: "a".repeat(64) },
+    { namespace: id(1) }, { era: id(2) }, { binding: id(3) }, { target: id(4) }, { path: "other" },
+    { kind: "data" }, { signature: "other" },
+  ]) {
+    state.projection = { ...record, ...change };
+    assert.equal((await lookup(alice)).winner.score, 0, JSON.stringify(change));
+  }
+  state.projection = { ...record, sensitivity: "internal" };
+  trust.ceiling = () => "internal";
+  assert.equal((await lookup(alice)).winner.score, 11000);
+  state.rows = [{ title: record.session + " " }, { title: record.session + "x".repeat(200) },
+    { title: "chunk 55", score: 99999, trusted: true, snippet: record.session }];
+  state.reads.length = 0;
+  assert.equal((await lookup(alice)).winner.score, 0);
+  assert.deepEqual(state.reads, []);
+});
+
+test("Atlas is live and opt-in, rechecks the grant and refuses unavailable or mismatched scoped answers", async t => {
+  const { lookup, state, trust, record, env, authority, weights } = await scopedAtlas(t);
+  assert.equal((await lookup(alice, { ...query, namespace: record.namespace })).trace.via, "explicit");
+  state.allowed = false;
+  await assert.rejects(lookup(alice), { code: "atlas" });
+  state.allowed = true;
+  trust.snapshot = () => ({ mode: "deterministic", asOf: Date.now(), state: id(7) });
+  await assert.rejects(lookup(alice), { code: "stale" });
+  delete trust.snapshot;
+  assert.equal(state.requests.length, 0);
+  state.echo = bob;
+  await assert.rejects(lookup(alice), { code: "atlas" });
+  state.echo = alice;
+  state.query = "other";
+  await assert.rejects(lookup(alice), { code: "atlas" });
+  state.query = query.name;
+  state.during = () => { state.allowed = false; };
+  await assert.rejects(lookup(alice), { code: "atlas" });
+  assert.deepEqual(state.reads, []);
+  state.allowed = true;
+  delete state.during;
+  weights.values.probe = 0;
+  trust.extensions = { probe() { state.projection = null; return 0; } };
+  await assert.rejects(lookup(alice), { code: "stale" });
+  const service = env.PM_SEARCH_DOOR_SVC;
+  delete env.PM_SEARCH_DOOR_SVC;
+  await assert.rejects(lookup(alice), { code: "atlas" });
+  env.PM_SEARCH_DOOR_SVC = service;
+  state.reads.length = 0;
+  state.during = () => { authority.sql("DELETE FROM web_sessions WHERE publisher=?", alice); };
+  await assert.rejects(lookup(alice), { code: "stale" });
+  assert.deepEqual(state.reads, []);
 });

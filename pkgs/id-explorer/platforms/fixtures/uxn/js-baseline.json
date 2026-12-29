@@ -65,13 +65,7 @@
         "exited": false,
         "paused": false
       },
-      "registersKeys": [
-        "RST_PTR",
-        "WST_PTR",
-        "exitCode",
-        "totalDenials",
-        "vectorKind"
-      ],
+      "registersKeys": ["RST_PTR", "WST_PTR", "exitCode", "totalDenials", "vectorKind"],
       "registers": {
         "WST_PTR": 0,
         "RST_PTR": 0,
@@ -81,10 +75,7 @@
       },
       "memorySize": 65536,
       "vramSize": 81920,
-      "memoryRegions": [
-        "zero_page",
-        "rom_ram"
-      ]
+      "memoryRegions": ["zero_page", "rom_ram"]
     },
     "audioEvents": [
       {

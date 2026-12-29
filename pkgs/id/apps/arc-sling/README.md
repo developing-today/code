@@ -164,11 +164,12 @@ mercy/hint-cap/preview rules above).
 ## Verification
 
 ```bash
-export PATH="/home/antigravity/.local/bin:$PATH"
-roc test pkgs/id/apps/arc-sling/game/main.roc
-roc check pkgs/id/apps/arc-sling/program/main.roc
-roc check pkgs/id/apps/arc-sling/web/main.roc
-roc check pkgs/id/apps/arc-sling/stdio/main.roc
+nix develop ./pkgs/id --command bash -c '
+  roc test pkgs/id/apps/arc-sling/game/main.roc &&
+  roc check pkgs/id/apps/arc-sling/program/main.roc &&
+  roc check pkgs/id/apps/arc-sling/web/main.roc &&
+  roc check pkgs/id/apps/arc-sling/stdio/main.roc
+'
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app arc-sling
 ```
 

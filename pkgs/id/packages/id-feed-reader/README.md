@@ -43,3 +43,11 @@ inside CDATA sections are preserved verbatim.
 - `App.parse_feed_with_limit : Str, U64 -> Try(Feed, [TooManySourceBytes])` —
   rejects inputs where `Str.count_utf8_bytes(xml) > max_bytes` with
   `Err(TooManySourceBytes)` before calling `parse_feed`.
+
+## Fleet Schedule & CI References
+
+Automated checks and scheduled runs covering `pkgs/id` components are tracked in the repository's central schedule registry and GitHub Actions workflows:
+
+- [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
+- [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC).
+- [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC).
