@@ -700,7 +700,9 @@ def build_catalog_provenance(
 
 def _validate_safe_rel_path(raw: object, label: str) -> str:
     if not isinstance(raw, str) or not raw or raw != raw.strip():
-        raise ValueError(f"{label} must be a non-empty relative POSIX path, got {raw!r}")
+        raise ValueError(
+            f"{label} must be a non-empty relative POSIX path, got {raw!r}"
+        )
     if (
         raw.startswith("/")
         or "\\" in raw
@@ -710,7 +712,12 @@ def _validate_safe_rel_path(raw: object, label: str) -> str:
         raise ValueError(f"{label} must be a clean relative POSIX path: {raw!r}")
     parts = raw.split("/")
     for seg in parts:
-        if not seg or seg != seg.strip() or seg in (".", "..") or re.match(r"^[A-Za-z]:", seg):
+        if (
+            not seg
+            or seg != seg.strip()
+            or seg in (".", "..")
+            or re.match(r"^[A-Za-z]:", seg)
+        ):
             raise ValueError(f"{label} contains unsafe path segment: {raw!r}")
         decoded = seg
         for _ in range(2):
@@ -724,7 +731,9 @@ def _validate_safe_rel_path(raw: object, label: str) -> str:
                 or re.match(r"^[A-Za-z]:", decoded)
                 or any(ord(c) < 0x20 or ord(c) == 0x7F for c in decoded)
             ):
-                raise ValueError(f"{label} contains unsafe encoded path segment: {raw!r}")
+                raise ValueError(
+                    f"{label} contains unsafe encoded path segment: {raw!r}"
+                )
     decoded_whole = raw
     for _ in range(2):
         decoded_whole = unquote(decoded_whole)
@@ -749,18 +758,32 @@ def validate_vendored_cartridges_index(doc: object) -> None:
         )
     vendor_org = doc.get("vendorOrg")
     if not isinstance(vendor_org, str) or not vendor_org.strip():
-        raise ValueError("vendored-cartridges.json vendorOrg must be a non-empty string")
-    for int_field in ("sourceCount", "cartridgeSourceCount", "vmCount", "totalCartridges"):
+        raise ValueError(
+            "vendored-cartridges.json vendorOrg must be a non-empty string"
+        )
+    for int_field in (
+        "sourceCount",
+        "cartridgeSourceCount",
+        "vmCount",
+        "totalCartridges",
+    ):
         val = doc.get(int_field)
         if isinstance(val, bool) or not isinstance(val, int) or val < 0:
-            raise ValueError(f"vendored-cartridges.json {int_field} must be a non-negative int")
+            raise ValueError(
+                f"vendored-cartridges.json {int_field} must be a non-negative int"
+            )
     if doc["cartridgeSourceCount"] > doc["sourceCount"]:
         raise ValueError("vendored-cartridges.json cartridgeSourceCount > sourceCount")
     counts_by_system = doc.get("countsBySystem")
     if not isinstance(counts_by_system, dict):
         raise ValueError("vendored-cartridges.json countsBySystem must be an object")
     for sys_key, sys_cnt in counts_by_system.items():
-        if not isinstance(sys_key, str) or isinstance(sys_cnt, bool) or not isinstance(sys_cnt, int) or sys_cnt < 0:
+        if (
+            not isinstance(sys_key, str)
+            or isinstance(sys_cnt, bool)
+            or not isinstance(sys_cnt, int)
+            or sys_cnt < 0
+        ):
             raise ValueError(
                 f"vendored-cartridges.json countsBySystem[{sys_key!r}] must be a non-negative int"
             )
@@ -776,10 +799,14 @@ def validate_vendored_cartridges_index(doc: object) -> None:
     computed_counts: dict[str, int] = {}
     for idx, row in enumerate(cartridges):
         if not isinstance(row, dict):
-            raise ValueError(f"vendored-cartridges.json cartridges[{idx}] must be an object")
+            raise ValueError(
+                f"vendored-cartridges.json cartridges[{idx}] must be an object"
+            )
         cid = row.get("cartridgeId")
         if not isinstance(cid, str) or not _VENDORED_CARTRIDGE_ID_RE.fullmatch(cid):
-            raise ValueError(f"vendored-cartridges.json cartridges[{idx}] invalid cartridgeId: {cid!r}")
+            raise ValueError(
+                f"vendored-cartridges.json cartridges[{idx}] invalid cartridgeId: {cid!r}"
+            )
         if cid in seen_ids:
             raise ValueError(f"vendored-cartridges.json duplicate cartridgeId: {cid!r}")
         seen_ids.add(cid)
@@ -794,37 +821,61 @@ def validate_vendored_cartridges_index(doc: object) -> None:
 
         title = row.get("title")
         if not isinstance(title, str) or not title.strip():
-            raise ValueError(f"vendored-cartridges.json {cid}: title must be non-empty string")
+            raise ValueError(
+                f"vendored-cartridges.json {cid}: title must be non-empty string"
+            )
         if not isinstance(row.get("author"), str):
             raise ValueError(f"vendored-cartridges.json {cid}: author must be a string")
 
         _validate_spdx_license(row.get("spdx"), f"vendored-cartridges.json:{cid}.spdx")
-        _validate_safe_rel_path(row.get("licenseFile"), f"vendored-cartridges.json:{cid}.licenseFile")
+        _validate_safe_rel_path(
+            row.get("licenseFile"), f"vendored-cartridges.json:{cid}.licenseFile"
+        )
 
         lic_state = row.get("licenseState")
         if lic_state not in _SHIPPABLE_LICENSE_STATES:
-            raise ValueError(f"vendored-cartridges.json {cid}: licenseState {lic_state!r} is not shippable")
+            raise ValueError(
+                f"vendored-cartridges.json {cid}: licenseState {lic_state!r} is not shippable"
+            )
 
         up_rev = row.get("upstreamRevision")
         ven_rev = row.get("vendorRevision")
         if not isinstance(up_rev, str) or not SHA40_RE.fullmatch(up_rev):
-            raise ValueError(f"vendored-cartridges.json {cid}: invalid upstreamRevision {up_rev!r}")
+            raise ValueError(
+                f"vendored-cartridges.json {cid}: invalid upstreamRevision {up_rev!r}"
+            )
         if not isinstance(ven_rev, str) or not SHA40_RE.fullmatch(ven_rev):
-            raise ValueError(f"vendored-cartridges.json {cid}: invalid vendorRevision {ven_rev!r}")
-        validate_commit_pinned_url(row.get("upstreamUrl"), up_rev, f"vendored-cartridges.json:{cid}.upstreamUrl")
-        validate_commit_pinned_url(row.get("vendorUrl"), ven_rev, f"vendored-cartridges.json:{cid}.vendorUrl")
+            raise ValueError(
+                f"vendored-cartridges.json {cid}: invalid vendorRevision {ven_rev!r}"
+            )
+        validate_commit_pinned_url(
+            row.get("upstreamUrl"),
+            up_rev,
+            f"vendored-cartridges.json:{cid}.upstreamUrl",
+        )
+        validate_commit_pinned_url(
+            row.get("vendorUrl"), ven_rev, f"vendored-cartridges.json:{cid}.vendorUrl"
+        )
 
         if not isinstance(row.get("mirrored"), bool):
-            raise ValueError(f"vendored-cartridges.json {cid}: mirrored must be boolean")
+            raise ValueError(
+                f"vendored-cartridges.json {cid}: mirrored must be boolean"
+            )
         source_id = row.get("sourceId")
         if not isinstance(source_id, str) or not source_id.strip():
-            raise ValueError(f"vendored-cartridges.json {cid}: sourceId must be non-empty string")
+            raise ValueError(
+                f"vendored-cartridges.json {cid}: sourceId must be non-empty string"
+            )
 
         sha256 = row.get("sha256")
         if not isinstance(sha256, str) or not SHA64_RE.fullmatch(sha256):
-            raise ValueError(f"vendored-cartridges.json {cid}: sha256 must be 64-char lowercase hex")
+            raise ValueError(
+                f"vendored-cartridges.json {cid}: sha256 must be 64-char lowercase hex"
+            )
 
-        rel_path = _validate_safe_rel_path(row.get("relPath"), f"vendored-cartridges.json:{cid}.relPath")
+        rel_path = _validate_safe_rel_path(
+            row.get("relPath"), f"vendored-cartridges.json:{cid}.relPath"
+        )
         expected_ext = PurePosixPath(rel_path).suffix.lower()
         ext = row.get("ext")
         if not isinstance(ext, str) or ext != ext.strip() or ext != expected_ext:
@@ -852,16 +903,22 @@ def build_vendored_cartridges_index(repo_root: Path) -> dict:
 
     if not isinstance(lock_doc, dict) or not isinstance(lock_doc.get("sources"), dict):
         raise ValueError(f"Invalid vendor_lock.json at {lock_path}")
-    if not isinstance(sources_doc, dict) or not isinstance(sources_doc.get("sources"), list):
+    if not isinstance(sources_doc, dict) or not isinstance(
+        sources_doc.get("sources"), list
+    ):
         raise ValueError(f"Invalid vendor_sources.json at {sources_path}")
 
     sources_by_id = {
-        s["id"]: s for s in sources_doc["sources"] if isinstance(s, dict) and isinstance(s.get("id"), str)
+        s["id"]: s
+        for s in sources_doc["sources"]
+        if isinstance(s, dict) and isinstance(s.get("id"), str)
     }
     lock_sources = lock_doc["sources"]
     source_count = len(lock_sources)
     cartridge_source_count = sum(
-        1 for rec in lock_sources.values() if isinstance(rec, dict) and rec.get("kind") == "cartridge"
+        1
+        for rec in lock_sources.values()
+        if isinstance(rec, dict) and rec.get("kind") == "cartridge"
     )
 
     cartridges: list[dict[str, object]] = []
@@ -872,8 +929,12 @@ def build_vendored_cartridges_index(repo_root: Path) -> dict:
             continue
         src_cfg = sources_by_id.get(source_id)
         if not isinstance(src_cfg, dict):
-            raise ValueError(f"vendor_lock.json source {source_id!r} missing from vendor_sources.json")
-        license_file = _validate_safe_rel_path(src_cfg.get("licenseFile"), f"{source_id}.licenseFile")
+            raise ValueError(
+                f"vendor_lock.json source {source_id!r} missing from vendor_sources.json"
+            )
+        license_file = _validate_safe_rel_path(
+            src_cfg.get("licenseFile"), f"{source_id}.licenseFile"
+        )
         up_rev = rec.get("upstreamRevision", "")
         ven_rev = rec.get("vendorRevision", "")
         mirrored = bool(rec.get("mirrored", False))

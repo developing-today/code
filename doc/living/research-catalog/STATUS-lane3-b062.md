@@ -10,6 +10,7 @@ refs:
 # Research Library Status — Lane 3 (`languages-apps-runtimes`), Batch `lane3-b062`
 
 ## Completed in `lane3-b062`
+
 - **New `r2` Deep Articles (2)**:
   - [`fil-c-invisicaps-fugc-abi-and-openblas-interop-2026.md`](./languages-apps-runtimes/fil-c-invisicaps-fugc-abi-and-openblas-interop-2026.md) — Fil-C (`pizlonator/fil-c`, LLVM 20.1.8, Linux x86_64/ARM64): InvisiCaps 64-bit layout-preserving capabilities, FUGC concurrent real-time GC, GIMSO memory safety without `unsafe`, `ld-fil1-<arch>`, `filrustc`, `cosmo` static libc++, and OpenBLAS interop.
   - [`llvm-mempgo-memprof-tcmalloc-and-static-data-partitioning-2026.md`](./languages-apps-runtimes/llvm-mempgo-memprof-tcmalloc-and-static-data-partitioning-2026.md) — LLVM MemPGO/MemProf (`-fmemory-profile`, `--memprof-version=4`, ThinLTO context disambiguation), TCMalloc hot/cold heap hints (`#250647` `__size_returning_new_hot_cold`), and Static Data Partitioning (`-fpartition-static-data-sections` + LLD `-Wl,-z,keep-data-section-prefix` single-RELRO glibc safety).
@@ -21,6 +22,7 @@ refs:
   - [`roc-010-zig-017-1-and-echo-wasm-migration-for-super-and-launchpad-starter.md`](./languages-apps-runtimes/roc-010-zig-017-1-and-echo-wasm-migration-for-super-and-launchpad-starter.md)
 
 ## Queued for Next Batches (`lane3-b063+`)
+
 1. `uniffi-direct-jni-vs-jna-and-rust-android-17-profiling-manager-2026` — Zero-JNA direct JNI in UniFFI and Android 17 `ProfilingManager` integration for `id` Android.
 2. `llvm-propeller-and-bolt-post-link-layout-for-rust-and-zig-binaries-2026` — Post-link code layout (Propeller vs. BOLT) combined with MemPGO for `Fleet` server binaries.
 3. `musl-126-vs-glibc-243-dynamic-linker-tls-and-16kb-android-page-alignment-2026` — Modern Linux/Android dynamic loader TLS models (`TLSDESC`), `rseq`, and 16 KB ELF page alignment.

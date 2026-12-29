@@ -35,7 +35,21 @@ Declared in `app.toml`:
 - **App ID, Metadata & Route:** `id = "aquarium-stocking"`, `name = "Aquarium Stocking & Water-Change Calculator"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/aquarium-stocking"`, `wasm_bundle = "web/aquarium-stocking-web.wasm"`.
 - **Supported Platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`).
 - **Purity & Wants:** `purity = "pure"`, `permissions = []` (`core/App.roc:126-127` returns `wants = |_model| "{}"`, conforming to [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)).
-- **Tests & Build:** `roc test core/main.roc` (35 inline `expect` tests in `core/App.roc`, including Tank Rescue win/lose completion playthroughs via button-label commands), `roc check program/main.roc`, `roc check web/main.roc`, `roc check stdio/main.roc`, `python3 ../../scripts/roc_app_census.py --check --app aquarium-stocking`, `bash program/build.sh`, `bash web/build.sh`, `bash stdio/build.sh`, and `node test-web.mjs` (from `pkgs/id/apps/aquarium-stocking/`; all three `build.sh` wrappers reject unexpected arguments with `exit 2` and delegate to [`../../scripts/build-midway.sh`](../../scripts/build-midway.sh)).
+- **Tests & Build:** Run from the repository root inside the pinned `pkgs/id` Nix shell (35 inline `expect` tests in `core/App.roc`, including Tank Rescue win/lose completion playthroughs via button-label commands; all three `build.sh` wrappers reject unexpected arguments with `exit 2` and delegate to [`../../scripts/build-midway.sh`](../../scripts/build-midway.sh)):
+
+```sh
+nix develop ./pkgs/id --command roc check pkgs/id/apps/aquarium-stocking/core/App.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/aquarium-stocking/core/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/aquarium-stocking/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/aquarium-stocking/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/aquarium-stocking/stdio/main.roc
+nix develop ./pkgs/id --command roc test pkgs/id/apps/aquarium-stocking/core/main.roc
+nix develop ./pkgs/id --command python3 -I pkgs/id/scripts/roc_app_census.py --check --app aquarium-stocking
+nix develop ./pkgs/id --command bash pkgs/id/apps/aquarium-stocking/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/aquarium-stocking/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/aquarium-stocking/stdio/build.sh
+node pkgs/id/apps/aquarium-stocking/test-web.mjs
+```
 
 ## Host ABI & Platform Contracts
 
@@ -64,4 +78,4 @@ Declared in `app.toml`:
 
 ## Scheduled CI coverage
 
-Scheduled validation for `pkgs/id` is tracked in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) and runs via [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`id`, daily at `08:41 UTC` via `41 8 * * *`, plus `workflow_dispatch`, with `5`–`60` minute per-job timeouts).
+Scheduled validation for `pkgs/id` is tracked in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md), runs via [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`id`, daily at `08:41 UTC` via `41 8 * * *`, plus `workflow_dispatch`, with `5`–`60` minute per-job timeouts), and follows [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md).

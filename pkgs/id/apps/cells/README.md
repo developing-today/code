@@ -69,7 +69,7 @@ Declared in [`app.toml`](app.toml) and implemented in [`game/Game.roc`](game/Gam
 - **Web interface:** `[interfaces.web]` `mode = "adapter"`, `route = "/cells"`, `wasm_bundle = "web/cells-web.wasm"`
 - **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & I/O:** `default_surface = "screen"`, `line_mode = true`
-- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`game/Game.roc:1304` sets `wants = |_model| "{}"`)
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`game/Game.roc:1303-1304` sets `wants = |_model| "{}"`)
 
 Run unit tests, type checks, and host builds from the repository root inside the pinned `pkgs/id` Nix shell:
 
@@ -81,17 +81,18 @@ nix develop ./pkgs/id --command roc check pkgs/id/apps/cells/stdio/main.roc
 nix develop ./pkgs/id --command bash pkgs/id/apps/cells/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/cells/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/cells/stdio/build.sh
+python3 pkgs/id/scripts/roc_app_census.py --check --app cells
 ```
 
 ## Host ABI & Platform Contracts
 
 - **World (`program/main.roc`)**: binds
   [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
-  (`Game.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  (`Game.program` at `game/Game.roc:67-77`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
   specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
 - **Web (`web/main.roc`)**: binds
   [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
-  (`Game.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  (`Game.program` at `game/Game.roc:67-77`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
   [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
 - **Stdio (`stdio/main.roc`)**: binds
   [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
@@ -99,9 +100,16 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/cells/stdio/build.sh
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
-- **Capabilities & Wants (`WANTS_PROTOCOL.md`)**: `game/Game.roc` exports the
+- **Capabilities & Wants (`WANTS_PROTOCOL.md`)**: `game/Game.roc:67-77` exports the
   8-field `program` record (`init`, `update`, `view`, `layout`, `records`,
-  `wants`, `snapshot`, `restore`) with `wants = |_model| "{}"` (lines 77,
-  1304), matching `purity = "pure"` and `permissions = []` in `app.toml` per
+  `wants`, `snapshot`, `restore`) with `wants = |_model| "{}"` at `game/Game.roc:1303-1304`,
+  matching `purity = "pure"` and `permissions = []` in `app.toml:22-23` per
   [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
+  and [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)
   (verified by 54 inline `expect` tests in `game/Game.roc`).
+
+## Fleet Schedule & CI References
+
+- [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — authoritative inventory of scheduled CI workflows and cron cadences (`94/94` workflows verified across `187` workflow files).
+- [ID CI Check Workflow](../../../../.github/workflows/id-check.yml) — repository CI workflow covering `pkgs/id` checks.
+- [Patch Series Exchange Contract](../../../../doc/living/patch-series-exchange.md) — flat `r3` Drive patch-series publication and verification protocol.

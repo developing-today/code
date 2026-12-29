@@ -20,16 +20,20 @@ A debugger can advance the delay and sound timers independently of instructions 
 
 ## Hosts and Checks
 
-Run these commands in the pinned ID build environment on a Fleet runner from `pkgs/id/apps/chip8/`:
+Run these commands from the repository root inside the pinned `pkgs/id` Nix shell:
 
 ```sh
-roc check game/main.roc
-roc test game/main.roc
-python3 ../../scripts/roc_app_census.py --check
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
-python3 scripts/smoke_chip8_roms.py
+nix develop ./pkgs/id --command roc check pkgs/id/apps/chip8/game/Game.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/chip8/game/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/chip8/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/chip8/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/chip8/stdio/main.roc
+nix develop ./pkgs/id --command roc test pkgs/id/apps/chip8/game/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/chip8/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/chip8/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/chip8/stdio/build.sh
+nix develop ./pkgs/id --command python3 -I pkgs/id/apps/chip8/scripts/smoke_chip8_roms.py
+nix develop ./pkgs/id --command python3 -I pkgs/id/scripts/roc_app_census.py --check --app chip8
 ```
 
 - `program/build.sh` builds, optimizes (`wasm-opt -Os --all-features`), strips, and validates `program/chip8.wasm` (`--target=wasm32 --wasm-memory=8454144`).
@@ -41,8 +45,8 @@ python3 scripts/smoke_chip8_roms.py
 
 - **World (`program/main.roc`)**: binds [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc) (`Game.program`) targeting the Plaza Wasm32 ABI ([`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md)).
 - **Web (`web/main.roc`)**: binds [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) (`Game.program`) targeting the Web Wasm ABI ([`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md)) at route `/chip8` (`web/chip8-web.wasm`).
-- **Stdio (`stdio/main.roc`)**: binds [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) (`{ init, update, view }` wrapping `Game.program`; see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
-- **Wants protocol**: `game/Game.roc:1689-1690` returns `"{}"`, matching `purity = "pure"` and `permissions = []` in `app.toml` ([`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)).
+- **Stdio (`stdio/main.roc`)**: binds [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) (`{ init, update, view }` wrapping `Game.program`) targeting [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig) (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Wants protocol**: `game/Game.roc:1689-1690` returns `"{}"`, matching `purity = "pure"` and `permissions = []` in `app.toml` ([`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)).
 
 ## Arcade cartridges
 
@@ -114,3 +118,9 @@ Note: the 17 `ALLOW_AFTER_31680_SCHIP` and 19 `ALLOW_AFTER_31680_XOCHIP` entries
 Clearing a round scores `(100*round + budget-left + streak*25) * run`, where streak counts consecutive clears before that round. You have 3 lives: a timeout (budget exceeded, or spent without meeting the target) or a VM halt costs a life and retries the round. At 30 or fewer steps left the records flag `challenge_danger` and the message reads `DANGER`. `hint` reveals the round's route for 25 points, once per round. `next` mid-challenge skips the round for a life; after the run is over, `next` banks your score into a harder run (2 lives, every budget shrunk by 30, scoring multiplied by the new run number). `quit` or `challenge off` exits the challenge, keeping the current VM state. `demo`, `load` and `reset` (text and JSON `LoadHex`/`Reset`) are blocked mid-challenge. Clearing at least 4 of 6 rounds wins, graded S (6), A (5) or B (4); running out of lives or finishing below 4 cleared is a `LOSE` (grade F).
 
 Records carry `challenge_phase` (`idle`/`playing`/`over`), `challenge_round`, `challenge_score`, `challenge_lives`, `challenge_streak`, `challenge_cleared`, `challenge_run`, `challenge_used`, `challenge_budget`, `challenge_left`, `challenge_danger`, `challenge_hint_used`, `challenge_target`, `challenge_hint`, `challenge_msg`, `challenge_result` and `challenge_grade`, and the button row gains `[Challenge challenge] [Answer answer] [Hint hint] [Quit quit]`. Snapshots include `chal_*` keys only while a challenge is in progress or over, so idle snapshots stay byte-identical to the pre-challenge format and legacy snapshots restore idle.
+
+## Fleet Schedule & CI Governance
+
+- [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — authoritative inventory of scheduled CI workflows and cron cadences.
+- [ID CI Check Workflow](../../../../.github/workflows/id-check.yml) — repository CI workflow covering `pkgs/id` checks.
+- [Patch Series Exchange Contract](../../../../doc/living/patch-series-exchange.md) — flat `r3` Drive patch-series publication and verification protocol.

@@ -44,11 +44,15 @@ Exported by [`package.roc`](package.roc) (`package [Contact, Drop, Game] {}`):
 
 ## Testing
 
-The [consumer test manifest](tests/package.roc) (`package [Consumer] { orb: "../package.roc" }`) runs [`tests/Consumer.roc`](tests/Consumer.roc) (28 `expect`s; 0 inline `expect`s in library modules). From the repository root with the pinned Roc toolchain:
+Run both the package and consumer test suites from the repository root with the pinned Roc compiler:
 
 ```sh
-roc test pkgs/id/packages/id-orb-merge/tests/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-orb-merge/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-orb-merge/tests/package.roc
 ```
+
+- [package.roc](package.roc) exports `[Contact, Drop, Game]` with zero package dependencies (`0` inline `expect` assertions across `Contact.roc`, `Drop.roc`, and `Game.roc`).
+- The [consumer test manifest](tests/package.roc) (`package [Consumer] { orb: "../package.roc" }`) runs [`tests/Consumer.roc`](tests/Consumer.roc) (`28` `expect` assertions).
 
 ## Fleet Schedule & CI References
 

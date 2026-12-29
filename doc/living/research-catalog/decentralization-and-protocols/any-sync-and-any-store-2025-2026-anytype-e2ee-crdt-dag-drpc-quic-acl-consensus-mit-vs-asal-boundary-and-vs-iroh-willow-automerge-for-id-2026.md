@@ -44,12 +44,12 @@ Paired with `any-sync`, [`anyproto/any-store`](https://github.com/anyproto/any-s
 
 A full `any-sync` network splits responsibilities across **four Go daemons** ([`anyproto/any-sync`](https://github.com/anyproto/any-sync), [Anytype Self-Hosting](https://tech.anytype.io/how-to/self-hosting), [`any-sync-dockercompose` Usage](https://github.com/anyproto/any-sync-dockercompose/wiki/Usage)):
 
-| Daemon | Role in `any-sync` Network | Backing Store Required | Operational / Failure-Mode Notes |
-| :--- | :--- | :--- | :--- |
-| **`any-sync-node`** | Stores encrypted spaces and CRDT DAG objects; handles peer sync and offline backup ("closed-laptop problem") | Local disk (`db/` directory) | Typically deployed as 3 nodes (`any-sync-node-1..3`) in default `docker-compose` topology |
-| **`any-sync-filenode`** | Stores external encrypted files/blobs (IPFS/CID-addressed) | **S3-compatible object storage** (MinIO / SeaweedFS) + **Redis** | Keeps large binary assets out of CRDT DAG logs; requires separate S3 + Redis lifecycle |
-| **`any-sync-coordinator`** | Distributes signed network topology configuration (`nodeConf`) to peers and nodes | **MongoDB** | Nodes poll `networkUpdateIntervalSec`; config updates applied via `any-sync-confapply -n network.yml` |
-| **`any-sync-consensusnode`** | Monitors and validates **strictly ordered ACL changes** for shared spaces | **MongoDB Replica Set** (even single-node RS mode) | Mandatory for modern networks; prevents split-brain permission revocation, but ties ACL liveness to MongoDB RS |
+| Daemon                       | Role in `any-sync` Network                                                                                   | Backing Store Required                                           | Operational / Failure-Mode Notes                                                                               |
+| :--------------------------- | :----------------------------------------------------------------------------------------------------------- | :--------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------- |
+| **`any-sync-node`**          | Stores encrypted spaces and CRDT DAG objects; handles peer sync and offline backup ("closed-laptop problem") | Local disk (`db/` directory)                                     | Typically deployed as 3 nodes (`any-sync-node-1..3`) in default `docker-compose` topology                      |
+| **`any-sync-filenode`**      | Stores external encrypted files/blobs (IPFS/CID-addressed)                                                   | **S3-compatible object storage** (MinIO / SeaweedFS) + **Redis** | Keeps large binary assets out of CRDT DAG logs; requires separate S3 + Redis lifecycle                         |
+| **`any-sync-coordinator`**   | Distributes signed network topology configuration (`nodeConf`) to peers and nodes                            | **MongoDB**                                                      | Nodes poll `networkUpdateIntervalSec`; config updates applied via `any-sync-confapply -n network.yml`          |
+| **`any-sync-consensusnode`** | Monitors and validates **strictly ordered ACL changes** for shared spaces                                    | **MongoDB Replica Set** (even single-node RS mode)               | Mandatory for modern networks; prevents split-brain permission revocation, but ties ACL liveness to MongoDB RS |
 
 ### Critical Security & Operational Caveats
 
@@ -59,15 +59,15 @@ A full `any-sync` network splits responsibilities across **four Go daemons** ([`
 
 ## 3. Comparative Matrix vs. Adjacent Lane 2 Protocols for `id`
 
-| Dimension | `any-sync` + `any-store` | Iroh 1.0 + Willow (Meadowcap) | Automerge 3.6 + Keyhive + Subduction | Evolu (Local-First E2EE SQLite) |
-| :--- | :--- | :--- | :--- | :--- |
-| **Core License** | `MIT` (`any-sync`); **`ASAL 1.0`** (`anytype-heart`/apps) | `MIT` / `Apache-2.0` (Rust) | `MIT` (Rust + Wasm) | `MIT` (TypeScript + SQLite) |
-| **Language & Wasm/Mobile Fit** | Go (CGO-free `any-store`); desktop/mobile wrap Go middleware | Rust-native (`id` primary language); Wasm + Android JNI/UniFFI | Rust-native + Wasm + Go/Py interop | TypeScript / browser / React Native |
-| **Transport** | DRPC over **QUIC + TCP/Yamux** | **QUIC** (Iroh 1.0 QNT NAT traversal + relays) | Subduction / Hyper / Iroh 1.0 / Durable Objects | WebSocket multi-relay + RBSR |
-| **Data & Sync Model** | Encrypted CRDT DAGs (CID-linked, hash topological sort) | 3D namespace/subspace/path **RBSR** + Willow25 + Bao slices | Hexane columnar CRDT + Sedimentree sync | E2EE SQLite + CRDT timestamps + RBSR |
-| **ACL / Key Rotation** | **`any-sync-consensusnode`** (strictly ordered log via MongoDB RS) | **Meadowcap** (offline-verifiable capability chains; no consensus node) | **Keyhive** (BeeKEM / CGKA decentralized group E2EE; no consensus node) | Symmetric/PQC per-owner relay sync |
-| **Self-Hosted Relay Weight** | Heavy (4 Go daemons + MongoDB RS + Redis + S3; or `any-sync-bundle`) | Lightweight single Rust relay / always-on Iroh peer | Lightweight Subduction / Cloudflare Durable Objects | Lightweight stateless relay |
-| **Fit for `developing-today/code`** | Reference patterns only (dual QUIC/TCP, external filenode) | **Primary substrate** for `id` P2P transport & blob/range sync | **Primary substrate** for `id` rich collaborative CRDT + E2EE groups | Strong reference for SQLite-first web apps |
+| Dimension                           | `any-sync` + `any-store`                                             | Iroh 1.0 + Willow (Meadowcap)                                           | Automerge 3.6 + Keyhive + Subduction                                    | Evolu (Local-First E2EE SQLite)            |
+| :---------------------------------- | :------------------------------------------------------------------- | :---------------------------------------------------------------------- | :---------------------------------------------------------------------- | :----------------------------------------- |
+| **Core License**                    | `MIT` (`any-sync`); **`ASAL 1.0`** (`anytype-heart`/apps)            | `MIT` / `Apache-2.0` (Rust)                                             | `MIT` (Rust + Wasm)                                                     | `MIT` (TypeScript + SQLite)                |
+| **Language & Wasm/Mobile Fit**      | Go (CGO-free `any-store`); desktop/mobile wrap Go middleware         | Rust-native (`id` primary language); Wasm + Android JNI/UniFFI          | Rust-native + Wasm + Go/Py interop                                      | TypeScript / browser / React Native        |
+| **Transport**                       | DRPC over **QUIC + TCP/Yamux**                                       | **QUIC** (Iroh 1.0 QNT NAT traversal + relays)                          | Subduction / Hyper / Iroh 1.0 / Durable Objects                         | WebSocket multi-relay + RBSR               |
+| **Data & Sync Model**               | Encrypted CRDT DAGs (CID-linked, hash topological sort)              | 3D namespace/subspace/path **RBSR** + Willow25 + Bao slices             | Hexane columnar CRDT + Sedimentree sync                                 | E2EE SQLite + CRDT timestamps + RBSR       |
+| **ACL / Key Rotation**              | **`any-sync-consensusnode`** (strictly ordered log via MongoDB RS)   | **Meadowcap** (offline-verifiable capability chains; no consensus node) | **Keyhive** (BeeKEM / CGKA decentralized group E2EE; no consensus node) | Symmetric/PQC per-owner relay sync         |
+| **Self-Hosted Relay Weight**        | Heavy (4 Go daemons + MongoDB RS + Redis + S3; or `any-sync-bundle`) | Lightweight single Rust relay / always-on Iroh peer                     | Lightweight Subduction / Cloudflare Durable Objects                     | Lightweight stateless relay                |
+| **Fit for `developing-today/code`** | Reference patterns only (dual QUIC/TCP, external filenode)           | **Primary substrate** for `id` P2P transport & blob/range sync          | **Primary substrate** for `id` rich collaborative CRDT + E2EE groups    | Strong reference for SQLite-first web apps |
 
 ### Cross-Links to Adjacent Research Catalog Entries
 

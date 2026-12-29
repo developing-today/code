@@ -32,8 +32,9 @@ Nominal records are not claimed to be unforgeable or field-private.
 Run with the [pinned compiler](../../nix/roc-version):
 
 ```sh
-roc test pkgs/id/packages/id-journal/package.roc
-roc test pkgs/id/packages/id-journal/tests/package.roc
+nix develop ./pkgs/id --command roc check pkgs/id/packages/id-journal/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-journal/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-journal/tests/package.roc
 ```
 
 The [consumer oracle](tests/package.roc) ([Consumer](tests/Consumer.roc)) runs 36 `expect` assertions — exhaustively checking 1,024 byte/cursor combinations plus a

@@ -6,6 +6,13 @@
 //! - Timestamp (America/Chicago): 2026-12-26T19:35:09-06:00
 //! - Randomization seed: `Gemini|2026-12-27T01:35:09Z|2026-12-26T19:35:09-06:00`
 //! - Refs: #4403, #25105
+//!
+//! # ABI Boundary Note
+//!
+//! Host-side Rust property tests exercising `agent_delegation` and
+//! `task_delegation` strictly above the Roc host ABI defined in
+//! `pkgs/id/examples/roc-world/ABI.md` and `pkgs/id/examples/roc-world/platform.roc`.
+//! No C/Wasm FFI symbols or Roc platform bindings are declared or crossed here.
 
 use ed25519_dalek::SigningKey;
 use id_caps::agent_delegation::{
