@@ -127,11 +127,14 @@ proptest! {
         // Malformed group strings always return None.
         prop_assert_eq!(frontier.roster_len(&bad_group), None);
 
-        // Unknown well-formed hash fails closed with None unless it collides.
+        // A well-formed but unknown group has an empty roster: roster_len
+        // returns Some(0) (None is reserved for malformed group strings —
+        // GraphFrontier::roster_len over the store's roster(), which
+        // answers an empty roster for a group with no members).
         let unknown = Hash::digest(&unknown_bytes);
         if unknown != group {
             let unknown_text = format!("{unknown}");
-            prop_assert_eq!(frontier.roster_len(&unknown_text), None);
+            prop_assert_eq!(frontier.roster_len(&unknown_text), Some(0));
         }
     }
 

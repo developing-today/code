@@ -171,7 +171,11 @@ proptest! {
         prop_assert_eq!(offer_fwd.send_count(), send_fwd.len());
         prop_assert_eq!(offer_fwd.withheld_count(), 0);
         prop_assert_eq!(offer_fwd.refused_count(), refused_fwd.len());
-        prop_assert_eq!(offer_fwd.is_empty(), send_fwd.is_empty());
+        // Offer::is_empty requires send, withheld AND refused_by_remote
+        // all empty (b09 Offer::is_empty) — an offer carrying refusals is
+        // not empty even when it sends nothing (minimal failing case:
+        // send_fwd = [], refused_fwd non-empty).
+        prop_assert_eq!(offer_fwd.is_empty(), send_fwd.is_empty() && refused_fwd.is_empty());
 
         let offer_bwd = Offer {
             send: send_bwd.clone(),
