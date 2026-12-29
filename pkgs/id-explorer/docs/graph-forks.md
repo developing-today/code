@@ -211,6 +211,30 @@ reading and temporary binding pins only.
    and nomination. Keep signing keys and the choice journal on the host.
    Recheck current permissions and session at the write boundary.
 
+The built-in private dispatcher implements step 3. Supply `ownerActions`
+alongside `allowOwner` on the server and use
+`owner: privateOwnerBridge({ call, query, publish, documents })` from
+`src/graph-browser.mjs` on the client. The authenticated transport passes
+`call(packet, signal)` to `browser.ownerAction(request)` as a same-origin
+JSON POST containing the packet. Forward cancellation. No HTTP write
+route is registered. The packet contains only `view`, `operation` and
+`value`. The bridge accepts up to 5 MiB of JSON for byte arrays and
+up to 1 MiB of revision bytes, matching the reader's object limit.
+
+Configure the trusted host with these members of `ownerActions`.
+
+- `query(scope)` selects the fixed query for this view's choice journal.
+- `authorize(scope, operation, value)` must synchronously approve the
+  exact inputs and publication intent. It can be called repeatedly,
+  including inside the final write transaction. Never infer approval
+  from a view token or the presence of an enabled button.
+- When `publish` is enabled, `sign(scope, event)` returns the signed,
+  unchanged control command after owner approval. The catalog checks
+  the parent proofs and merge result before signing and at commit.
+- When `documents` is enabled, `persistDecision(scope, record, verify)`
+  calls `verify()` at the private write boundary and returns the saved
+  record ID. The transport never receives a document signer.
+
 A committed child becomes navigable only after the catalog supplies its
 signed parent edge. Publishing leaves the selected binding untouched.
 For private documents, `prepareDocument` can persist a verified catalog

@@ -19,6 +19,35 @@ async function post(input, signal) {
   return response.json();
 }
 
+// Adapter for the session's existing private transport. The caller supplies
+// authenticated IPC. Nothing here registers an endpoint or selects a key.
+export function privateOwnerBridge({ call, query, publish = false, documents = false }) {
+  return ({ view, signal }) => {
+    const send = (operation, value) => {
+      signal.throwIfAborted();
+      return call({ view, operation, value }, signal);
+    };
+    const host = {
+      query, resolve: (parent, options) => send("resolve", { parent, options }),
+      remember: record => send("remember", record),
+      currentChoices: parent => send("currentChoices", parent),
+      choices: parent => send("choices", parent),
+      replayChoice: (parent, ledger) => send("replayChoice", { parent, ledger }),
+    };
+    if (publish) {
+      host.commit = ({ operation, data, output }) => send("commit", { operation, data,
+        output: { ...output, bytes: [...output.bytes] } });
+      host.preview = async input => {
+        const plan = await send("preview", input);
+        if (plan.output) plan.output.bytes = Uint8Array.from(plan.output.bytes);
+        return plan;
+      };
+    }
+    if (documents) host.prepareDocument = (target, expected) => send("prepareDocument", { target, expected });
+    return host;
+  };
+}
+
 // Copy only the supported operations. A writer cannot replace the catalog
 // reader, expand the visible neighborhood or change the session lifetime.
 function ownerActions(host, selected, read, signal) {
