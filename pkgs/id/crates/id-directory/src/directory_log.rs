@@ -781,8 +781,7 @@ mod tests {
         let line = serde_json::to_string(&record).unwrap();
 
         // Inject an unknown field into an otherwise signed JSONL line.
-        let unknown_line = format!("{{"extra":true,{}
-", &line[1..]);
+        let unknown_line = format!("{{"extra":true,{}\n", &line[1..]);
         let unknown_loaded = load(&unknown_line);
         assert!(unknown_loaded.log.is_empty());
         assert_eq!(unknown_loaded.skipped_count(), 1);
@@ -792,8 +791,7 @@ mod tests {
         ));
 
         // Inject a duplicate top-level key into an otherwise signed JSONL line.
-        let dup_line = format!("{{"lamport":999,{}
-", &line[1..]);
+        let dup_line = format!("{{"lamport":999,{}\n", &line[1..]);
         let dup_loaded = load(&dup_line);
         assert!(dup_loaded.log.is_empty());
         assert_eq!(dup_loaded.skipped_count(), 1);
