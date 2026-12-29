@@ -69,9 +69,9 @@ fn rename_plan(idx: usize) -> Result<SchemaPlan, TestCaseError> {
     let from = format!("f{idx}");
     let to = format!("t{idx}");
     let lens = RenameLens::new(&from, &to)
-        .map_err(|e| TestCaseError::fail(format!("RenameLens failed: {e}")))?;
+        .map_err(|e| TestCaseError::fail(format!("RenameLens failed: {e:?}")))?;
     SchemaPlan::new(vec![SchemaStep::Rename(lens)])
-        .map_err(|e| TestCaseError::fail(format!("SchemaPlan failed: {e}")))
+        .map_err(|e| TestCaseError::fail(format!("SchemaPlan failed: {e:?}")))
 }
 
 proptest! {

@@ -265,7 +265,8 @@ proptest! {
 
         for ((t, jur), expected) in &model {
             prop_assert!(table.contains(t, jur));
-            prop_assert_eq!(table.secret(t, jur).as_ref(), Some(expected));
+            let secret = table.secret(t, jur);
+            prop_assert_eq!(secret.as_ref(), Some(expected));
         }
     }
 

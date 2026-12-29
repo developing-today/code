@@ -144,6 +144,7 @@ proptest! {
         let row = Row {
             key: encoded.clone(),
             value: encoded,
+            support: Vec::new(),
         };
         let Ok(decoded) = decode_row_triple(&row) else {
             return Err(TestCaseError::fail("valid row must decode"));
@@ -154,6 +155,7 @@ proptest! {
         let corrupt = Row {
             key: vec![0xFFu8; bad_len],
             value: Vec::new(),
+            support: Vec::new(),
         };
         prop_assert!(matches!(
             decode_row_triple(&corrupt),
@@ -204,12 +206,12 @@ proptest! {
         let hide = StaticPolicy {
             readable: false,
             generation: 1,
-            disclosure: DisclosureProfile::HideAsEmpty,
+            disclosure: DisclosureProfile::LowDisclosure,
         };
         let Ok(sub_id) =
             bridge.subscribe_pattern(&index, &hide, [vis_byte; 32], &query, 8, None, 8)
         else {
-            return Err(TestCaseError::fail("HideAsEmpty must succeed"));
+            return Err(TestCaseError::fail("LowDisclosure must succeed"));
         };
         let mut view = BTreeSet::new();
         drain_view(&mut bridge, sub_id, &mut view)?;
@@ -374,7 +376,7 @@ proptest! {
         prop_assert_eq!(view.len(), 1);
 
         // End + release frees the subscription once.
-        prop_assert!(bridge.end(sub_id, EndReason::ClientClosed).is_ok());
+        prop_assert!(bridge.end(sub_id, EndReason::Cancelled).is_ok());
         prop_assert!(bridge.release(sub_id));
         prop_assert!(!bridge.release(sub_id));
     }

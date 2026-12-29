@@ -67,7 +67,7 @@ proptest! {
                     }
                 }
                 BackendOp::Delete { key } => {
-                    if let Some((expected, _)) = model.get(&key).copied() {
+                    if let Some((expected, _)) = model.get(&key).cloned() {
                         prop_assert_eq!(backend.delete(&key, expected), Ok(()));
                         model.remove(&key);
                     } else {

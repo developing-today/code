@@ -264,7 +264,7 @@ proptest! {
 #[test]
 fn store_tables_registry_has_unique_non_empty_names_and_format_version() {
     assert_eq!(TENANT_STORE_FORMAT, "id.tenant.store.v1");
-    assert_eq!(STORE_TABLES.len(), 19);
+    assert_eq!(STORE_TABLES.len(), 20);
     let mut seen = BTreeSet::new();
     for table in STORE_TABLES {
         assert!(!table.name.is_empty());

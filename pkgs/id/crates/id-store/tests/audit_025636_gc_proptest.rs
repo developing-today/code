@@ -137,7 +137,7 @@ proptest! {
         );
 
         prop_assert_eq!(authority, auth_before);
-        prop_assert_eq!(store, store_before);
+        prop_assert_eq!(&store, &store_before);
         prop_assert!(store.deletes_issued().is_empty());
         prop_assert_eq!(report.total_reclaimed(), 0);
         prop_assert_eq!(report.total_reclaimed_bytes(), 0);

@@ -226,8 +226,8 @@ proptest! {
 
         let expected_head_gen = (snap_count.saturating_sub(1)) as u64;
         prop_assert_eq!(
-            res,
-            Err(ReconcileError::BrokenChain {
+            &res,
+            &Err(ReconcileError::BrokenChain {
                 head_generation: expected_head_gen,
             })
         );

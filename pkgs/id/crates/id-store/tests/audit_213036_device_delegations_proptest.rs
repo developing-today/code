@@ -8,8 +8,7 @@ use id_store::device_delegations::{
 use proptest::prelude::*;
 
 fn id_strategy() -> impl Strategy<Value = String> {
-    prop::string::string_regex("[a-z0-9_-]{1,16}")
-        .unwrap_or_else(|_| Just("id0".to_owned()).boxed())
+    prop::string::string_regex("[a-z0-9_-]{1,16}").unwrap()
 }
 
 #[derive(Clone, Debug)]
@@ -69,10 +68,11 @@ proptest! {
         device in id_strategy(),
         ts in any::<u64>(),
     ) {
+        let _ = ts;
         let ev = if is_add {
-            DeviceDelegation::add(event_id, account, device, ts)
+            DeviceDelegation::add(event_id, account.clone(), device, account)
         } else {
-            DeviceDelegation::revoke(event_id, account, device, ts)
+            DeviceDelegation::revoke(event_id, account.clone(), device, account)
         };
         prop_assert!(ev.is_account_signed());
         prop_assert_eq!(
@@ -111,32 +111,33 @@ proptest! {
         foreign_signer in id_strategy(),
         ts in any::<u64>(),
     ) {
-        let mut set = DeviceSet::new();
+        let mut set = DeviceSet::new(account.clone());
         let seed_device = format!("{account}-seed");
-        let seed_ev = DeviceDelegation::add("seed-ev", account.clone(), seed_device.clone(), 1);
+        let seed_ev = DeviceDelegation::add("seed-ev", account.clone(), seed_device.clone(), account.clone());
         prop_assert_eq!(set.apply(&seed_ev), DelegationOutcome::Added);
         let before = set.clone();
 
         if foreign_signer != account {
             let mut ev = if is_add {
-                DeviceDelegation::add(event_id.clone(), account.clone(), device.clone(), ts)
+                DeviceDelegation::add(event_id.clone(), account.clone(), device.clone(), account.clone())
             } else {
-                DeviceDelegation::revoke(event_id.clone(), account.clone(), device.clone(), ts)
+                DeviceDelegation::revoke(event_id.clone(), account.clone(), device.clone(), account.clone())
             };
-            ev.signed_by = foreign_signer;
+            ev.signer = foreign_signer;
             prop_assert!(!ev.is_account_signed());
             prop_assert_eq!(set.apply(&ev), DelegationOutcome::RejectedForeignSigner);
             prop_assert_eq!(&set, &before);
         }
 
+        let _ = ts;
         let self_ev = if is_add {
-            DeviceDelegation::add(event_id, account.clone(), account.clone(), ts)
+            DeviceDelegation::add(event_id, account.clone(), account.clone(), account.clone())
         } else {
-            DeviceDelegation::revoke(event_id, account.clone(), account.clone(), ts)
+            DeviceDelegation::revoke(event_id, account.clone(), account.clone(), account.clone())
         };
         prop_assert!(self_ev.is_account_signed());
         prop_assert_eq!(set.apply(&self_ev), DelegationOutcome::RejectedSelfAsDevice);
-        prop_assert!(!set.is_authorised(&account, &account));
+        prop_assert!(!set.is_authorised(&account));
         prop_assert_eq!(&set, &before);
     }
 
@@ -144,14 +145,16 @@ proptest! {
     fn prop_apply_add_revoke_idempotence_and_device_count_accounting(
         ops in prop::collection::vec(op_strategy(), 1..64),
     ) {
-        let mut set = DeviceSet::new();
+        let mut sets: BTreeMap<String, DeviceSet> = BTreeMap::new();
         let mut model: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
 
-        for (step, op) in ops.into_iter().enumerate() {
-            let ts = u64::try_from(step).unwrap_or(u64::MAX);
+        for op in ops.into_iter() {
             match op {
                 Op::Add { event_id, account, device } => {
-                    let ev = DeviceDelegation::add(event_id, account.clone(), device.clone(), ts);
+                    let ev = DeviceDelegation::add(event_id, account.clone(), device.clone(), account.clone());
+                    let set = sets
+                        .entry(account.clone())
+                        .or_insert_with(|| DeviceSet::new(account.clone()));
                     let outcome = set.apply(&ev);
                     let inserted = model.entry(account.clone()).or_default().insert(device.clone());
                     let expected = if inserted {
@@ -160,10 +163,13 @@ proptest! {
                         DelegationOutcome::AlreadyAuthorised
                     };
                     prop_assert_eq!(outcome, expected);
-                    prop_assert!(set.is_authorised(&account, &device));
+                    prop_assert!(set.is_authorised(&device));
                 }
                 Op::Revoke { event_id, account, device } => {
-                    let ev = DeviceDelegation::revoke(event_id, account.clone(), device.clone(), ts);
+                    let ev = DeviceDelegation::revoke(event_id, account.clone(), device.clone(), account.clone());
+                    let set = sets
+                        .entry(account.clone())
+                        .or_insert_with(|| DeviceSet::new(account.clone()));
                     let outcome = set.apply(&ev);
                     let removed = model
                         .get_mut(&account)
@@ -177,21 +183,32 @@ proptest! {
                         DelegationOutcome::NotAuthorised
                     };
                     prop_assert_eq!(outcome, expected);
-                    prop_assert!(!set.is_authorised(&account, &device));
+                    prop_assert!(!set.is_authorised(&device));
                 }
                 Op::RemoveAccount { account } => {
-                    set.remove_account(&account);
+                    if let Some(set) = sets.get_mut(&account) {
+                        set.remove_account();
+                    }
                     model.remove(&account);
-                    prop_assert_eq!(set.device_count(&account), 0);
+                    prop_assert_eq!(
+                        sets.get(&account).map_or(0, DeviceSet::device_count),
+                        0
+                    );
                 }
             }
 
             for acct in ["acct-a", "acct-b", "acct-c"] {
                 let expected_count = model.get(acct).map_or(0, BTreeSet::len);
-                prop_assert_eq!(set.device_count(acct), expected_count);
+                prop_assert_eq!(
+                    sets.get(acct).map_or(0, DeviceSet::device_count),
+                    expected_count
+                );
                 for dev in ["dev-1", "dev-2", "dev-3", "dev-4"] {
                     let expected_auth = model.get(acct).is_some_and(|devs| devs.contains(dev));
-                    prop_assert_eq!(set.is_authorised(acct, dev), expected_auth);
+                    prop_assert_eq!(
+                        sets.get(acct).is_some_and(|set| set.is_authorised(dev)),
+                        expected_auth
+                    );
                 }
             }
         }
@@ -201,34 +218,56 @@ proptest! {
     fn prop_device_set_json_roundtrip_and_deny_unknown_fields(
         ops in prop::collection::vec(op_strategy(), 0..32),
     ) {
-        let mut set = DeviceSet::new();
-        for (step, op) in ops.into_iter().enumerate() {
-            let ts = u64::try_from(step).unwrap_or(u64::MAX);
+        let mut sets: BTreeMap<String, DeviceSet> = BTreeMap::new();
+        sets.insert("acct-a".to_owned(), DeviceSet::new("acct-a"));
+        for op in ops.into_iter() {
             match op {
                 Op::Add { event_id, account, device } => {
-                    let _ = set.apply(&DeviceDelegation::add(event_id, account, device, ts));
+                    let set = sets
+                        .entry(account.clone())
+                        .or_insert_with(|| DeviceSet::new(account.clone()));
+                    let _ = set.apply(&DeviceDelegation::add(
+                        event_id,
+                        account.clone(),
+                        device,
+                        account,
+                    ));
                 }
                 Op::Revoke { event_id, account, device } => {
-                    let _ = set.apply(&DeviceDelegation::revoke(event_id, account, device, ts));
+                    let set = sets
+                        .entry(account.clone())
+                        .or_insert_with(|| DeviceSet::new(account.clone()));
+                    let _ = set.apply(&DeviceDelegation::revoke(
+                        event_id,
+                        account.clone(),
+                        device,
+                        account,
+                    ));
                 }
-                Op::RemoveAccount { account } => set.remove_account(&account),
+                Op::RemoveAccount { account } => {
+                    if let Some(set) = sets.get_mut(&account) {
+                        set.remove_account();
+                    }
+                }
             }
         }
 
-        let Ok(json) = serde_json::to_string(&set) else {
-            return Err(TestCaseError::fail("DeviceSet failed to serialize"));
-        };
-        let Ok(decoded) = serde_json::from_str::<DeviceSet>(&json) else {
-            return Err(TestCaseError::fail("DeviceSet failed to deserialize"));
-        };
-        prop_assert_eq!(decoded, set);
+        for set in sets.values() {
+            let Ok(json) = serde_json::to_string(set) else {
+                return Err(TestCaseError::fail("DeviceSet failed to serialize"));
+            };
+            let Ok(decoded) = serde_json::from_str::<DeviceSet>(&json) else {
+                return Err(TestCaseError::fail("DeviceSet failed to deserialize"));
+            };
+            prop_assert_eq!(&decoded, set);
 
-        let Ok(mut val) = serde_json::from_str::<serde_json::Value>(&json) else {
-            return Err(TestCaseError::fail("failed to parse DeviceSet JSON value"));
-        };
-        if let Some(obj) = val.as_object_mut() {
-            obj.insert("unknown_field".to_owned(), serde_json::Value::Null);
+            let Ok(mut val) = serde_json::from_str::<serde_json::Value>(&json) else {
+                return Err(TestCaseError::fail("failed to parse DeviceSet JSON value"));
+            };
+            if let Some(obj) = val.as_object_mut() {
+                obj.insert("unknown_field".to_owned(), serde_json::Value::Null);
+            }
+            prop_assert!(serde_json::from_str::<DeviceSet>(&val.to_string()).is_err());
         }
-        prop_assert!(serde_json::from_str::<DeviceSet>(&val.to_string()).is_err());
     }
 }

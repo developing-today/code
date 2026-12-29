@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 
 use id_core::hash_profile::ProfileDispatch;
 use id_store::location_index::TombstoneKind;
-use id_store::vfs_manifest::{EpochKey, Layout};
+use id_store::vfs_manifest::{EpochKey, Layout, Manifest};
 use id_store::vfs_projector::{
     Fold, FoldRecord, MaterializedRows, MemoryStore, ProjectError, REFERENCE_FORMAT,
     ReferenceSignal, ScopeState, ScopeStore, SignalKind, audit, folded_records, publish, run,
@@ -200,7 +200,7 @@ proptest! {
         prop_assert_eq!(run_out.folded, records.len());
         prop_assert!(run_out.rejected.is_none());
 
-        let Some(loaded) = store.load(NAMESPACE, TENANT) else {
+        let Some(loaded) = store.load() else {
             return Err(TestCaseError::fail("MemoryStore::load returned None"));
         };
         prop_assert_eq!(loaded.rows(), direct.rows());
@@ -211,10 +211,11 @@ proptest! {
         let Ok(Some(sealed)) = seal_scope(&mut store, &mut bucket, SIGNER, &key()) else {
             return Err(TestCaseError::fail("seal_scope failed or returned None"));
         };
-        let Ok(chain_records) = folded_records(&bucket, &sealed.manifest) else {
-            return Err(TestCaseError::fail("folded_records failed"));
+        let Ok(manifest) = Manifest::read(&sealed.bytes) else {
+            return Err(TestCaseError::fail("Manifest::read failed on sealed bytes"));
         };
-        let Some(post_seal) = store.load(NAMESPACE, TENANT) else {
+        let chain_records = folded_records(&bucket, std::slice::from_ref(&manifest), &dispatch);
+        let Some(post_seal) = store.load() else {
             return Err(TestCaseError::fail("post-seal MemoryStore::load returned None"));
         };
         let problems = audit(&post_seal.rows(), &chain_records);

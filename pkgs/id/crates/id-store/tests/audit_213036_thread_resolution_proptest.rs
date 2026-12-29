@@ -113,7 +113,7 @@ proptest! {
                 author: author(1),
                 after: vec![],
                 backlink: None,
-                event: ThreadEvent::Resolution(ChatResolution::decision(hash(1), Some(object(1)))),
+                event: ThreadEvent::Resolution(ChatResolution::decision(hash(1), blob_link(1)).expect("valid decision")),
             },
             ThreadEventRecord {
                 id: hash(11),
@@ -168,6 +168,7 @@ proptest! {
         ];
         let edits = vec![AcceptingEdit {
             id: hash(60),
+            author: author(2),
             object: object(1),
             proposal: hash(20),
         }];
@@ -191,6 +192,7 @@ proptest! {
         if (dup_mask & 1) != 0 {
             mutated_edits.push(AcceptingEdit {
                 id: hash(60),
+                author: author(2),
                 object: object(1),
                 proposal: hash(20),
             });
@@ -288,6 +290,7 @@ proptest! {
         let edits = if has_accept {
             vec![AcceptingEdit {
                 id: hash(60),
+                author: author(2),
                 object: object(1),
                 proposal: hash(20),
             }]
@@ -418,6 +421,7 @@ proptest! {
         let edits = if close_proposal {
             vec![AcceptingEdit {
                 id: hash(60),
+                author: author(1),
                 object: object(1),
                 proposal: hash(20),
             }]

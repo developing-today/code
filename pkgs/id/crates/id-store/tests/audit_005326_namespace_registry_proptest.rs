@@ -4,8 +4,9 @@
 //! liveness and remaining-TTL arithmetic, `RegistryState` generation/audit/lease/CBOR
 //! invariants, and `ResolutionCache` staleness validation.
 
+use id_core::id_namespace::ServerAuthority;
 use id_core::namespace_definition::{
-    CoreKind, NamespaceDefinition, NamespaceId, RegistryId, ServerAuthority, Token,
+    CoreKind, NamespaceDefinition, NamespaceId, RegistryId, Token,
 };
 use id_store::namespace_registry::{
     AdminScopeAuthorizer, LeaseRecord, MAX_CONTEXT_LEN, MutationContext, MutationKind,
@@ -252,7 +253,7 @@ proptest! {
         let Ok(reg_id) = RegistryId::server("node-2") else {
             return Err(TestCaseError::fail("failed to construct RegistryId"));
         };
-        let Ok(authority) = ServerAuthority::parse("https://example.invalid") else {
+        let Ok(authority) = ServerAuthority::parse("example.invalid") else {
             return Err(TestCaseError::fail("failed to parse ServerAuthority"));
         };
         let Ok(admin_ctx) = MutationContext::new("op", "tenant-a", ADMIN_SCOPE) else {

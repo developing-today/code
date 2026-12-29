@@ -314,7 +314,7 @@ proptest! {
             auth.delete_object(&key0, &fence, eligible, grace_ticks),
             Err(GenerationError::DeletionDisabled)
         );
-        prop_assert_eq!(auth, before);
+        prop_assert_eq!(&auth, &before);
 
         // Only one proof attested -> still DeletionDisabled.
         if prove_fence_first {
@@ -328,7 +328,7 @@ proptest! {
             auth.delete_object(&key0, &fence, eligible, grace_ticks),
             Err(GenerationError::DeletionDisabled)
         );
-        prop_assert_eq!(auth, before_half);
+        prop_assert_eq!(&auth, &before_half);
 
         // Second proof attested -> deletion enabled.
         if prove_fence_first {

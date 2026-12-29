@@ -55,7 +55,7 @@ proptest! {
     #[test]
     fn sign_and_decode_roundtrip_preserves_id_bytes_and_header(
         key_bytes in any::<[u8; 32]>(),
-        seq_num in 0u64..1000u64,
+        seq_num in 0u32..1000u32,
         backlink_seed in any::<[u8; 8]>(),
         group_seed in prop::option::of(any::<[u8; 8]>()),
         body in prop::option::of(prop::collection::vec(any::<u8>(), 0..64)),
@@ -90,7 +90,7 @@ proptest! {
     #[test]
     fn sign_rejects_backlink_seq_mismatch(
         key_bytes in any::<[u8; 32]>(),
-        nonzero_seq in 1u64..10_000u64,
+        nonzero_seq in 1u32..10_000u32,
         backlink_seed in any::<[u8; 8]>(),
         kind in plain_kind_strategy(),
     ) {

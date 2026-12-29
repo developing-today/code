@@ -12,6 +12,12 @@ use id_store::tag_claims::Claim;
 use p2panda_core::{Hash, SeqNum};
 use proptest::prelude::*;
 
+fn range_key(key_val: u64) -> RangeKey {
+    let mut key = [0u8; 72];
+    key[32..40].copy_from_slice(&key_val.to_be_bytes());
+    key
+}
+
 #[derive(Debug, Default)]
 struct MockBackend {
     sync_map: BTreeMap<RangeId, (RangeKey, Vec<u8>)>,
@@ -28,15 +34,23 @@ impl EventStoreBackend for MockBackend {
         _now_ms: u64,
     ) -> Result<Ingest, StoreError> {
         if let Some(b) = body {
-            let h = Hash::new(b);
+            let h = Hash::digest(b);
             self.bodies.insert(h, b.to_vec());
+            return Ok(Ingest::Duplicate { id: h });
         }
-        Ok(Ingest::Duplicate)
+        Ok(Ingest::Duplicate {
+            id: Hash::digest(b""),
+        })
     }
 
     fn ingest_batch(&mut self, batch: &[Vec<u8>], _now_ms: u64) -> Result<Vec<Ingest>, StoreError> {
         self.ingested_batches += 1;
-        Ok(vec![Ingest::Duplicate; batch.len()])
+        Ok(batch
+            .iter()
+            .map(|bytes| Ingest::Duplicate {
+                id: Hash::digest(bytes),
+            })
+            .collect())
     }
 
     fn ingest_events(
@@ -44,7 +58,10 @@ impl EventStoreBackend for MockBackend {
         events: Vec<Event>,
         _now_ms: u64,
     ) -> Result<Vec<Ingest>, StoreError> {
-        Ok(vec![Ingest::Duplicate; events.len()])
+        Ok(events
+            .iter()
+            .map(|event| Ingest::Duplicate { id: event.id })
+            .collect())
     }
 
     fn ingest_events_with_bodies(
@@ -52,7 +69,10 @@ impl EventStoreBackend for MockBackend {
         events: Vec<(Event, Option<Vec<u8>>)>,
         _now_ms: u64,
     ) -> Result<Vec<Ingest>, StoreError> {
-        Ok(vec![Ingest::Duplicate; events.len()])
+        Ok(events
+            .iter()
+            .map(|(event, _)| Ingest::Duplicate { id: event.id })
+            .collect())
     }
 
     fn stored_body(&self, id: &Hash) -> Result<Option<Vec<u8>>, StoreError> {
@@ -73,7 +93,7 @@ impl EventStoreBackend for MockBackend {
 
     fn check_invariants(&self) -> Result<(), StoreError> {
         if self.fail_invariants {
-            Err(StoreError::Storage("injected invariant failure".to_owned()))
+            Err(StoreError::Storage(redb::StorageError::Corrupted("injected invariant failure".to_owned())))
         } else {
             Ok(())
         }
@@ -142,8 +162,10 @@ proptest! {
         let write_res = store.write(|backend| {
             backend.fail_invariants = fail_inv;
             for (id_bytes, key_val, payload) in &entries {
-                backend.sync_map.insert(*id_bytes, (*key_val, payload.clone()));
-                expected_map.insert(*id_bytes, (*key_val, payload.clone()));
+                backend
+                    .sync_map
+                    .insert(*id_bytes, (range_key(*key_val), payload.clone()));
+                expected_map.insert(*id_bytes, (range_key(*key_val), payload.clone()));
             }
             Ok(())
         });
@@ -164,7 +186,7 @@ proptest! {
         }
 
         // Ingest with body through one handle and read body through the clone.
-        let body_hash = Hash::new(&body_payload);
+        let body_hash = Hash::digest(&body_payload);
         let Ok(_) = store.ingest(b"hdr", Some(&body_payload), 1_000) else {
             return Err(TestCaseError::fail("ingest failed"));
         };

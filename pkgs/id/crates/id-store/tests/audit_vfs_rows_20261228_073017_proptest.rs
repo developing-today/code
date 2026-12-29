@@ -186,7 +186,7 @@ proptest! {
         src_ver in prop::option::of("[a-z0-9._-]{1,12}"),
     ) {
         let cid = content_id_for(&seed)?;
-        let locator = format!("fs:node-a:/vault/{file_slug}.md");
+        let locator = format!("laptop/node-a/vault/{file_slug}.md");
         let item = assertion_cbor(
             &cid,
             &locator,
@@ -233,7 +233,7 @@ proptest! {
         let cid = content_id_for(&seed)?;
         let other_cid = content_id_for(&other_seed)?;
         let snap_id = snapshot_id_for(b"snap-bind-matrix")?;
-        let locator = format!("fs:host-1:/docs/{file_slug}.txt");
+        let locator = format!("laptop/host-1/docs/{file_slug}.txt");
 
         let assertion_val = assertion_cbor(&cid, &locator, AccessClass::Public, observed_at, None, None);
         let mut base_view = BTreeMap::new();

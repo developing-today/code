@@ -167,8 +167,8 @@ proptest! {
         prop_assert_eq!(as_claim.id, id1);
         prop_assert_eq!(as_claim.author, author);
         prop_assert_eq!(as_claim.subject, subject);
-        prop_assert_eq!(as_claim.name, prefix);
-        prop_assert_eq!(as_claim.value, Some(suffix));
+        prop_assert_eq!(as_claim.name.clone(), prefix);
+        prop_assert_eq!(as_claim.value.clone(), Some(suffix));
         prop_assert_eq!(as_claim.scope, TagScope::Local);
 
         // None vs Some("") must differ via the presence tag byte.

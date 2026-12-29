@@ -53,7 +53,7 @@ fn make_content_id(tag: u8) -> ContentId {
 }
 
 fn make_locator(slot: u16) -> Result<TypedLocator, TestCaseError> {
-    let raw = format!("node/local/blobs/slot-{slot:04}");
+    let raw = format!("laptop/local/blobs/slot-{slot:04}");
     TypedLocator::parse_tagged(&raw)
         .map_err(|err| TestCaseError::fail(format!("locator parse failed: {err:?}")))
 }

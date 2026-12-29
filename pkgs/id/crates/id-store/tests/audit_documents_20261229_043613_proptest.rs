@@ -100,7 +100,7 @@ proptest! {
         };
 
         let res = doc.verify_content(&b);
-        prop_assert_eq!(res, Err(DocumentError::Size { named, actual }));
+        prop_assert_eq!(&res, &Err(DocumentError::Size { named, actual }));
 
         if let Err(err) = res {
             let rendered = format!("{err}");
@@ -123,7 +123,8 @@ proptest! {
 
         let expected_blob = iroh_blobs::Hash::from_bytes(*doc.content.as_bytes());
         prop_assert_eq!(doc.blob_hash(), expected_blob);
-        prop_assert_eq!(doc.blob_hash().as_bytes(), doc.content.as_bytes());
+        let blob_hash = doc.blob_hash();
+        prop_assert_eq!(blob_hash.as_bytes(), doc.content.as_bytes());
 
         let idx = pos_seed % body.len();
         let mut tampered = body;

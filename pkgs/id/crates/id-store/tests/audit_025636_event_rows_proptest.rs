@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use id_store::event_rows::{EventWriteTransaction, RowRead, RowWrite, with_write_transaction};
 use id_store::event_types::StoreError;
 use proptest::prelude::*;
-use redb::{Database, MultimapTableDefinition, TableDefinition};
+use redb::{Database, MultimapTableDefinition, ReadableDatabase, TableDefinition};
 use tempfile::NamedTempFile;
 
 const TEST_SINGLE_TABLE: &str = "audit_025636_single";
@@ -173,7 +173,7 @@ impl EventWriteTransaction for MockTxn {
             guard.commits += 1;
         }
         if self.fail_commit {
-            return Err(StoreError::Storage("injected commit failure".to_owned()));
+            return Err(StoreError::Storage(redb::StorageError::Corrupted("injected commit failure".to_owned())));
         }
         Ok(())
     }
@@ -183,7 +183,7 @@ impl EventWriteTransaction for MockTxn {
             guard.aborts += 1;
         }
         if self.fail_abort {
-            return Err(StoreError::Storage("injected abort failure".to_owned()));
+            return Err(StoreError::Storage(redb::StorageError::Corrupted("injected abort failure".to_owned())));
         }
         Ok(())
     }
@@ -244,7 +244,7 @@ proptest! {
         let outcome = with_write_transaction(txn, |rows| {
             rows.put(TEST_SINGLE_TABLE, b"k", b"v")?;
             if op_err {
-                return Err(StoreError::Storage("op failed".to_owned()));
+                return Err(StoreError::Storage(redb::StorageError::Corrupted("op failed".to_owned())));
             }
             Ok((val, changed))
         });

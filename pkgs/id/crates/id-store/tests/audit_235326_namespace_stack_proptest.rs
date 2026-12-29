@@ -6,6 +6,7 @@ use ed25519_dalek::SigningKey;
 use id_core::graph::namespace_binding::{
     BindingComparison, BindingMode, LogicalObjectId, NamespaceBinding, OpenedNamespaceBinding,
 };
+use id_core::id_shape::{ContentId, HashProfile};
 use id_core::signed_envelope::{EnvelopeId, LogicalGraphId};
 use id_store::name_candidates::{ComparisonProfile, NamePath};
 use id_store::namespace_binding_resolution::BindingUpstream;
@@ -78,7 +79,7 @@ proptest! {
         let entry = PinnedBuildEntry::new(
             exact_path.clone(),
             LogicalObjectId::new([target_a; 32]),
-            EnvelopeId::new([ver_a; 32]),
+            EnvelopeId::from_content_id(ContentId::new(HashProfile::RawBlake3_256, [ver_a; 32])),
         );
 
         prop_assert_eq!(manifest.insert(entry.clone()), Ok(()));
@@ -91,7 +92,7 @@ proptest! {
         let diff_target = PinnedBuildEntry::new(
             exact_path.clone(),
             LogicalObjectId::new([target_b; 32]),
-            EnvelopeId::new([ver_a; 32]),
+            EnvelopeId::from_content_id(ContentId::new(HashProfile::RawBlake3_256, [ver_a; 32])),
         );
         prop_assert!(matches!(
             manifest.insert(diff_target),
@@ -100,7 +101,7 @@ proptest! {
         let diff_ver = PinnedBuildEntry::new(
             exact_path,
             LogicalObjectId::new([target_a; 32]),
-            EnvelopeId::new([ver_b; 32]),
+            EnvelopeId::from_content_id(ContentId::new(HashProfile::RawBlake3_256, [ver_b; 32])),
         );
         prop_assert!(matches!(
             manifest.insert(diff_ver),
@@ -111,7 +112,7 @@ proptest! {
         let wrong_profile = PinnedBuildEntry::new(
             fold_path.clone(),
             LogicalObjectId::new([target_a; 32]),
-            EnvelopeId::new([ver_a; 32]),
+            EnvelopeId::from_content_id(ContentId::new(HashProfile::RawBlake3_256, [ver_a; 32])),
         );
         prop_assert!(matches!(
             manifest.insert(wrong_profile),
@@ -170,7 +171,7 @@ proptest! {
             let entry = PinnedBuildEntry::new(
                 query.clone(),
                 LogicalObjectId::new([0xD1; 32]),
-                EnvelopeId::new([0xE1; 32]),
+                EnvelopeId::from_content_id(ContentId::new(HashProfile::RawBlake3_256, [0xE1; 32])),
             );
             if manifest.insert(entry).is_err() {
                 return Err(TestCaseError::fail("manifest insert failed"));
@@ -274,9 +275,9 @@ proptest! {
         };
         prop_assert_eq!(reports.len(), 1);
         if !official_live {
-            prop_assert_eq!(reports[0].channel_update, ChannelUpdateStatus::NoChannelBinding);
+            prop_assert_eq!(&reports[0].channel_update, &ChannelUpdateStatus::NoChannelBinding);
         } else if same_target {
-            prop_assert_eq!(reports[0].channel_update, ChannelUpdateStatus::UpToDate);
+            prop_assert_eq!(&reports[0].channel_update, &ChannelUpdateStatus::UpToDate);
         } else {
             prop_assert!(matches!(
                 reports[0].channel_update,

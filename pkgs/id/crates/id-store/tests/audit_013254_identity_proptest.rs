@@ -36,7 +36,7 @@ fn build_chain(key: &SigningKey, kinds: &[&str]) -> Result<Vec<Event>, String> {
     let mut events = Vec::with_capacity(kinds.len());
     let mut prev: Option<Hash> = None;
     for (seq, kind) in kinds.iter().enumerate() {
-        let event = sign(key, seq as u64, prev, None, plain_ext(kind))
+        let event = sign(key, seq as u32, prev, None, plain_ext(kind))
             .map_err(|err| err.to_string())?;
         prev = Some(event.id);
         events.push(event);

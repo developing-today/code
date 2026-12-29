@@ -58,8 +58,8 @@ proptest! {
         server in proptest::option::of(access_strategy()),
     ) {
         let defaults = ReadDefaults {
-            user: user.clone(),
-            server: server.clone(),
+            user_default: user.clone(),
+            server_default: server.clone(),
         };
         let resolved = resolve_read(object.as_ref(), &defaults);
         let expected = if let Some(access) = object {
@@ -99,7 +99,7 @@ proptest! {
         for (g, r) in memberships {
             group_map.insert(hash(g), r);
         }
-        let groups = GroupRoles::new(|group, member| {
+        let groups = GroupRoles::new(move |group, member| {
             if member == reader {
                 group_map.get(&group).copied()
             } else {
@@ -112,7 +112,7 @@ proptest! {
             Some(NoteRole::Admin)
         } else {
             match &access {
-                NoteAccess::Public => Some(NoteRole::Read),
+                NoteAccess::Public => Some(NoteRole::Write),
                 NoteAccess::Scoped(grants) => {
                     let mut best: Option<NoteRole> = None;
                     for g in grants {
@@ -142,7 +142,10 @@ proptest! {
         server in proptest::option::of(access_strategy()),
     ) {
         let log = NoteCheckpoints::new();
-        let defaults = ReadDefaults { user, server };
+        let defaults = ReadDefaults {
+            user_default: user,
+            server_default: server,
+        };
         prop_assert_eq!(resolve_for(&log, hash(unknown_note), &defaults), None);
         prop_assert!(!may_read(
             &log,
@@ -192,30 +195,30 @@ proptest! {
             user_defaults.insert(owner_b, b_def);
         }
 
-        let reader_ctx = NoteReader::new(&log, user_defaults, server_default.clone());
         let reader = author(reader_id);
         let groups = GroupRoles::none();
+        let reader_ctx = NoteReader::new(&log, reader, &groups, &user_defaults, server_default.clone());
 
         let defaults_a = ReadDefaults {
-            user: owner_a_default,
-            server: server_default.clone(),
+            user_default: owner_a_default,
+            server_default: server_default.clone(),
         };
         let defaults_b = ReadDefaults {
-            user: owner_b_default,
-            server: server_default,
+            user_default: owner_b_default,
+            server_default: server_default,
         };
 
         prop_assert_eq!(reader_ctx.resolve(note_a), resolve_for(&log, note_a, &defaults_a));
         prop_assert_eq!(reader_ctx.resolve(note_b), resolve_for(&log, note_b, &defaults_b));
         prop_assert_eq!(
-            reader_ctx.may_read(note_a, reader, &groups),
+            reader_ctx.may_read(&note_a),
             may_read(&log, note_a, reader, &groups, &defaults_a),
         );
         prop_assert_eq!(
-            reader_ctx.may_read(note_b, reader, &groups),
+            reader_ctx.may_read(&note_b),
             may_read(&log, note_b, reader, &groups, &defaults_b),
         );
         prop_assert_eq!(reader_ctx.resolve(hash(99)), None);
-        prop_assert!(!reader_ctx.may_read(hash(99), reader, &groups));
+        prop_assert!(!reader_ctx.may_read(&hash(99)));
     }
 }

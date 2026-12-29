@@ -278,7 +278,7 @@ proptest! {
     #[test]
     fn register_and_revoke_sub_and_vis_key_cleanup(
         scope_byte in any::<u8>(),
-        initial_credits in 1u32..=16u32,
+        initial_credits in 1u64..=16u64,
         page_rows in 1u32..=32u32,
     ) {
         let dir = tempdir().map_err(|err| TestCaseError::fail(format!("tempdir: {err}")))?;
