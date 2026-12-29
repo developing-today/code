@@ -99,10 +99,15 @@ proptest! {
             .expect("accept outsider");
 
         // Verification succeeds with bound registry and fails closed on empty registry.
+        // Production checks the signing KEY's binding first
+        // (b05_signer_binding.rs verify_bound_signature: identity_for(key)
+        // lookup precedes the identity check), so an empty registry
+        // yields UnboundKey, still a Binding failure closed before the
+        // signature is examined.
         let empty_registry = BindingRegistry::new();
         prop_assert!(matches!(
             verify_receipt(&empty_registry, &rcpt_member, NOW),
-            Err(ReceiptError::Binding(BindingError::UnknownIdentity(_)))
+            Err(ReceiptError::Binding(BindingError::UnboundKey { .. }))
         ));
         let verified_member = verify_receipt(&bindings, &rcpt_member, NOW).expect("verify member");
         let verified_outsider = verify_receipt(&bindings, &rcpt_outsider, NOW).expect("verify outsider");

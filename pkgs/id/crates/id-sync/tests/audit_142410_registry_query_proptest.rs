@@ -78,7 +78,7 @@ proptest! {
         life2 in 60_u64..=7_200_u64,
         extra_age in 1_u64..=1_000_u64,
     ) {
-        let (empty_reg, _) = make_registry(reg_seed)?;
+        let (mut empty_reg, _) = make_registry(reg_seed)?;
         let empty_list = empty_reg
             .publish(BASE_NOW)
             .map_err(|err| TestCaseError::fail(format!("publish empty failed: {err}")))?;
@@ -154,7 +154,7 @@ proptest! {
         let (mut reg_a, key_a) = make_registry(1)?;
         let (mut reg_b, key_b) = make_registry(2)?;
         let (mut reg_delist, key_delist) = make_registry(3)?;
-        let (reg_silent, key_silent) = make_registry(4)?;
+        let (mut reg_silent, key_silent) = make_registry(4)?;
 
         let wa = make_world(20, "harbor", seq_a, occ, issued_at, expires_at)?;
         let wb = make_world(20, "harbor", seq_b, occ, issued_at, expires_at)?;

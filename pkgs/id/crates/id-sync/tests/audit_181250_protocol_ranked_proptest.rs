@@ -126,6 +126,15 @@ proptest! {
         let kept_name = format!("{prefix}-{suffix}");
         let excluded_name = format!("{prefix}-{blocked}-{suffix}");
         let excludes = vec![blocked];
+        // Production exclusions match name OR hash substrings
+        // (protocol/ranked.rs push: lower.contains(s) ||
+        // hash.contains(s); production's own test uses the same rule).
+        // The kept name is letters/dashes only, so it can never contain
+        // the digit token; the kept row's hash string can, so premise
+        // that draw out. The excluded row's name always contains the
+        // token by construction.
+        let kept_hash = Hash::from_bytes([seed_a; 32]).to_string();
+        prop_assume!(!kept_hash.contains(&excludes[0]));
 
         let mut ranked = RankedFind::new(&prefix, true, Some(FindWindow::First(16)), &excludes)
             .map_err(|err| TestCaseError::fail(format!("init failed: {err}")))?;

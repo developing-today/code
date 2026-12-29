@@ -90,7 +90,12 @@ proptest! {
             occupancy,
             1,
             stale_publish_time,
-            bound_a.saturating_add(86_400),
+            // The staleness bound is the longest lifetime of the
+            // announcements the list itself contains
+            // (registry_query.rs staleness_bound), so B carries the
+            // same 86_400 lifetime as A: B's copy age at query time
+            // (bound_a + 1_060) then exceeds B's own bound.
+            86_400,
         );
         reg_b.include(ann_b, stale_publish_time).expect("include b");
         let list_b = reg_b.publish(stale_publish_time).expect("publish b");
