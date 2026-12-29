@@ -1,0 +1,56 @@
+//! Contract capability statement, join/resume framing, and pure host-frame
+//! folding regression tests for `id_hw_shell` (ESP32-class hardware shell).
+
+use id_hw_shell::{CONTRACT_NAME, CONTRACT_VERSION, HwShell, HwUpdate, capability_statement};
+use serde_json::json;
+
+#[test]
+fn capability_statement_and_initial_hw_shell_state_match_f13_contract() {
+    assert_eq!(CONTRACT_NAME, "shell");
+    assert_eq!(CONTRACT_VERSION, 1);
+
+    let cap = capability_statement();
+    assert!(cap.is_object());
+
+    let shell = HwShell::new();
+    assert_eq!(shell.head(), 0);
+    assert!(shell.presence().is_empty());
+    assert_eq!(shell.presence_count(), 0);
+    assert!(!shell.is_present("alice"));
+    assert!(!shell.diverged());
+    assert!(!shell.has_choice());
+    assert!(shell.choice().is_none());
+    assert!(shell.last_status().is_none());
+}
+
+#[test]
+fn join_resume_frames_and_unknown_host_frame_folding_preserve_invariants() {
+    let mut shell = HwShell::new();
+
+    let join = shell.join_frame("cap:hw-device-01");
+    assert!(join.is_ok());
+    if let Ok(frame) = join {
+        assert_eq!(frame["type"], json!("join"));
+    }
+
+    // Empty capability must be rejected.
+    assert!(shell.join_frame("").is_err());
+
+    let resume = shell.resume_frame("cap:hw-device-01");
+    assert!(resume.is_ok());
+    if let Ok(frame) = resume {
+        assert_eq!(frame["type"], json!("join"));
+    }
+
+    // Unknown/unpresented frame kind is ignored per contract rules.
+    let ignored = shell.apply_server_frame(&json!({
+        "type": "chat",
+        "from": "alice",
+        "text": "hello"
+    }));
+    assert_eq!(ignored.ok(), Some(HwUpdate::Ignored));
+    assert_eq!(shell.head(), 0);
+
+    // Rejecting a confirmation when no choice is active yields an error.
+    assert!(shell.confirm("submit", &[]).is_err());
+}
