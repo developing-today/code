@@ -1,3 +1,5 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 //! Defensive offline-replay verification tests for `id_core::graph::journal_handover::records`.
 //!
 //! Covers `WitnessHandoverPayload` and `PrefixPrunePayload` structural invariants,
