@@ -530,8 +530,7 @@ mod tests {
                 row.property,
                 row.token
             );
-            let spec = lookup_dimension(row.property)
-                .unwrap_or_else(|| panic!("unknown dimension {}", row.property));
+            let spec = lookup_dimension(row.property).expect("role table uses known dimensions");
             assert!(
                 spec.tokens.contains(&row.token),
                 "role token {} not in v1 dimension {}",
