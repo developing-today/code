@@ -107,8 +107,8 @@ jobs:
           python3 scripts/tests/test_id_nav_auto_release.py
           python3 scripts/tests/test_cf_worker_version_release.py
           python3 scripts/tests/test_record_worker_deploy.py
-      - name: Install the Wrangler binary path
-        run: echo "WRANGLER_BIN=$PWD/node_modules/.bin/wrangler" >> "$GITHUB_ENV"
+      - name: Install the cf binary path
+        run: echo "CF_BIN=$PWD/node_modules/.bin/cf" >> "$GITHUB_ENV"
       - name: Provision the token and bucket, then deploy or bootstrap exact SHA
         id: deploy
         if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && (inputs.operation == 'deploy' || inputs.operation == 'bootstrap'))
@@ -119,7 +119,6 @@ jobs:
           GH_EVENT: ${{ github.event_name }}
           OPERATION: ${{ inputs.operation }}
           GITHUB_SHA: ${{ github.sha }}
-          WRANGLER_WRITE_LOGS: "false"
         run: |
           set -euo pipefail
           # Printable ASCII excluding space only: test -n counted
@@ -196,8 +195,8 @@ jobs:
           # create the bucket when missing (idempotent) so both the
           # bootstrap and the gated path land on a Worker that can
           # actually load a snapshot.
-          if ! CLOUDFLARE_API_TOKEN="$bucket_token" "$WRANGLER_BIN" r2 bucket list 2>/dev/null | grep -q "id-nav-snapshots"; then
-            CLOUDFLARE_API_TOKEN="$bucket_token" "$WRANGLER_BIN" r2 bucket create id-nav-snapshots
+          if ! CLOUDFLARE_API_TOKEN="$bucket_token" "$CF_BIN" r2 buckets list 2>/dev/null | grep -q '"name": "id-nav-snapshots"'; then
+            CLOUDFLARE_API_TOKEN="$bucket_token" "$CF_BIN" r2 buckets create --name id-nav-snapshots
           fi
           unset bucket_token
           operation="$OPERATION"
@@ -210,12 +209,13 @@ jobs:
             # version to preserve, so bootstrap is this explicit path —
             # and it refuses to run over a live deployment, where the
             # gated deploy path is the only safe route.
-            if "$WRANGLER_BIN" deployments list >/dev/null 2>&1; then
+            if "$CF_BIN" workers deployments list --worker id-nav >/dev/null 2>&1; then
               echo "id-nav already has a deployment; bootstrap is first-deploy only — use the deploy operation." >&2
               exit 1
             fi
-            "$WRANGLER_BIN" deploy \
-              --var "VERSION:$GITHUB_SHA" \
+            # cf has no var flag: cloudflare.config.ts stamps VERSION
+            # from GITHUB_SHA (set in this step's env to the same SHA).
+            "$CF_BIN" deploy \
               --secrets-file "$secrets_file" \
               --message "GHA bootstrap $GITHUB_SHA"
             healthy=false
@@ -239,7 +239,7 @@ jobs:
               --worker id-nav \
               --commit "$GITHUB_SHA" \
               --health-url https://id-nav.developing-today.workers.dev/version \
-              --wrangler-bin "$WRANGLER_BIN" \
+              --cf-bin "$CF_BIN" \
               --curl-bin "$(command -v curl)" \
               --github-output "$GITHUB_OUTPUT" \
               --secrets-file "$secrets_file" \
@@ -252,20 +252,49 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.MCPX_WORKER_CF_TOKEN }}
           VERSION_ID: ${{ inputs.version_id }}
-          WRANGLER_WRITE_LOGS: "false"
         run: |
           set -euo pipefail
           version_file="$RUNNER_TEMP/id-nav-rollback-version.json"
           deployment_file="$RUNNER_TEMP/id-nav-rollback-deployments.json"
           trap 'rm -f "$version_file" "$deployment_file"' EXIT
-          "$WRANGLER_BIN" versions view "$VERSION_ID" --json > "$version_file"
+          "$CF_BIN" workers versions get "$VERSION_ID" --worker id-nav > "$version_file"
           node release-version.mjs verify-version "$version_file" "$VERSION_ID"
-          "$WRANGLER_BIN" deployments list > "$deployment_file"
-          previous="$(grep -oE '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}' "$deployment_file" | head -n 1 || true)"
+          "$CF_BIN" workers deployments list --worker id-nav > "$deployment_file"
+          # cf has no `deployments status`: the serving version is the
+          # 100% entry of the newest deployment in the list (the same
+          # parse the shared cf driver uses, #35124).
+          previous="$(python3 -c '
+          import json, sys
+          try:
+              with open(sys.argv[1], encoding="utf-8") as handle:
+                  payload = json.load(handle)
+          except (ValueError, OSError):
+              payload = None
+          rows = []
+          if isinstance(payload, list):
+              rows = payload
+          elif isinstance(payload, dict):
+              result = payload.get("result")
+              if isinstance(result, list):
+                  rows = result
+              elif isinstance(result, dict):
+                  rows = result.get("items") or result.get("deployments") or []
+              if not rows and isinstance(payload.get("deployments"), list):
+                  rows = payload["deployments"]
+          deployments = [d for d in rows if isinstance(d, dict)]
+          deployments.sort(key=lambda d: str(d.get("created_on") or ""))
+          versions = (deployments[-1].get("versions") or []) if deployments else []
+          serving = [v.get("version_id", "") for v in versions if isinstance(v, dict) and v.get("percentage") == 100]
+          print(serving[0] if len(serving) == 1 else "")
+          ' "$deployment_file" || true)"
           if [[ "$previous" != "$VERSION_ID" ]]; then
             test -n "$previous"
-            "$WRANGLER_BIN" versions deploy "${VERSION_ID}@100" --yes \
-              --message "manual rollback to verified id-nav version $VERSION_ID"
+            # cf deployments carry no message flag; the version itself
+            # carries its tag + message, so this announcement is the
+            # record: manual rollback to verified id-nav version $VERSION_ID
+            echo "manual rollback to verified id-nav version $VERSION_ID"
+            "$CF_BIN" workers deployments create --worker id-nav --strategy percentage \
+              --versions "[{\"version_id\":\"$VERSION_ID\",\"percentage\":100}]"
           fi
           healthy=false
           deployed_commit=""
@@ -288,8 +317,9 @@ jobs:
           done
           if [[ "$healthy" != true ]]; then
             if [[ -n "$previous" && "$previous" != "$VERSION_ID" ]]; then
-              "$WRANGLER_BIN" versions deploy "${previous}@100" --yes \
-                --message "restore prior id-nav deployment after failed rollback health gate" || true
+              echo "restore prior id-nav deployment after failed rollback health gate"
+              "$CF_BIN" workers deployments create --worker id-nav --strategy percentage \
+                --versions "[{\"version_id\":\"$previous\",\"percentage\":100}]" || true
             fi
             echo "id-nav rollback health gate failed; restored the prior version when available" >&2
             exit 1
