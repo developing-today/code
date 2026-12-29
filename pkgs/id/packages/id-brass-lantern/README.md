@@ -59,10 +59,11 @@ goal states (`UnreachableState`):
 
 ## Testing
 
-From the repository root with the pinned Roc toolchain:
+Run both the package and consumer test suites from the repository root with the pinned Roc compiler:
 
 ```sh
-roc test pkgs/id/packages/id-brass-lantern/tests/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-brass-lantern/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-brass-lantern/tests/package.roc
 ```
 
 The [package manifest](package.roc) has 0 inline `expect` checks, and the [consumer test manifest](tests/package.roc) (`brass: "../package.roc"`) exposes three test modules totaling 28 `expect`s: [`tests/Consumer.roc`](tests/Consumer.roc) (15 `expect`s), [`tests/FloodgateConsumer.roc`](tests/FloodgateConsumer.roc) (7 `expect`s), and [`tests/FloodgateCheckpointConsumer.roc`](tests/FloodgateCheckpointConsumer.roc) (6 `expect`s).
