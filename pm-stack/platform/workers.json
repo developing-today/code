@@ -115,10 +115,10 @@
       "does": "Receives GitHub's webhooks for every fleet repository and writes them to the store; nothing else receives them.",
       "state": "in service",
       "deploy": "actions",
-      "workflow": "cf-worker-versions-release.yml",
+      "workflow": "github-ci-worker-deploy.yml",
       "address": "https://github-ci.developing-today.workers.dev",
       "next": "Deployed from Actions, stood up, checked and rolled back the way the PM console is; listed here with its last deploy.",
-      "lastDeployedCommit": "6eed68f94c716d49c940b83bba06836de1d6d307"
+      "lastDeployedCommit": "0b9c48cdbf909676279867a8206eb13061c8c15d"
     },
     {
       "name": "voice-line",
