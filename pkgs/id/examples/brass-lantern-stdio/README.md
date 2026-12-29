@@ -7,7 +7,10 @@ to resume. The player doesn't write save files. This examples directory
 does not register the game on Launchpad or deploy it.
 
 To check the full route and a restore against the native player, run
-`python3 -B smoke.py ./brass-lantern` after the build.
+`python3 -B smoke.py ./brass-lantern` after the build (prints
+`ID_BRASS_STDIO_OK`, `ID_BRASS_HARBOR_OK`, `ID_BRASS_WAYFINDING_OK`,
+`ID_BRASS_UNDO_OK`, `ID_BRASS_JOURNAL_OK`, and
+`ID_BRASS_FLOODGATE_NATIVE_OK`).
 
 After the signal bell rings, `next` opens the harbor rescue. The shed log points
 to the rescue channel; take the floating line and aim the tower beacon before
@@ -52,6 +55,11 @@ Implemented in [`main.roc`](main.roc):
 - Distinct from the 8-callback Wasm host contracts in
   [`../roc-world/ABI.md`](../roc-world/ABI.md) (Plaza ABI v1) and
   [`../roc-web-wasm/ABI.md`](../roc-web-wasm/ABI.md) (Web Wasm ABI v1):
-  `roc-stdio` omits `layout`, `records`, `wants` (see
-  [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)), `snapshot`,
-  and `restore`.
+  `roc-stdio` ships no `app.toml` manifest and omits `layout`, `records`,
+  `wants` (see [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
+  and [`ABI.md#capability-protocol`](../roc-world/ABI.md#capability-protocol)),
+  `snapshot`, and `restore`.
+
+## Scheduled CI coverage
+
+Scheduled validation for `pkgs/id` is tracked in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) and runs via [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`id`, daily at `08:41 UTC` via `41 8 * * *`, plus `workflow_dispatch`, with `5`–`60` minute per-job timeouts).
