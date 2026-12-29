@@ -175,7 +175,7 @@ fn resume_watermark_and_end_release_table() {
         .register(Registration {
             vis_key: vis,
             initial_credits: 2,
-            resume: Some(wm1),
+            resume: wm1,
             page_rows: 10,
         })
         .unwrap();
