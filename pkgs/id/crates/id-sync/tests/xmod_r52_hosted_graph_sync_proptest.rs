@@ -1,11 +1,14 @@
+//! ABI scope: host-side Rust property test (`hosted_graph_sync`); defines no
+//! C/WASM FFI exports or Roc platform shims. Guest-to-host ABI contracts live
+//! in `pkgs/id/examples/roc-world/ABI.md`, `pkgs/id/examples/roc-web-wasm/ABI.md`,
+//! and `pkgs/id/examples/roc-stdio/platform.roc`.
+//!
 //! Run 52 property tests for `hosted_graph_sync` custody & outbox state machine (Refs #4406).
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use id_core::custody::CustodyState;
-use id_sync::hosted_graph_sync::{
-    CustodyRecord, HostedGraphSyncCoordinator, TrackedItemKind,
-};
+use id_sync::hosted_graph_sync::{CustodyRecord, HostedGraphSyncCoordinator, TrackedItemKind};
 use proptest::prelude::*;
 
 proptest! {

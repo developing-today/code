@@ -22,7 +22,7 @@ import {
   type TroubleBatch,
   troubleRef,
 } from "../src/notify.ts";
-import { contact, encrypt, endpointMark, Push, validSubscription } from "../src/push.ts";
+import { contact, encrypt, endpointMark, MAX_PLAINTEXT, Push, RECORD_SIZE, validSubscription } from "../src/push.ts";
 import { b64u, browser, raw } from "./support.ts";
 
 describe("the message a phone receives", () => {
@@ -39,6 +39,16 @@ describe("the message a phone receives", () => {
     const flipped = one.slice();
     flipped[flipped.length - 3] ^= 1;
     await expect(b.open(flipped)).rejects.toThrow(); // and not alterable on the way
+  });
+
+  test("plaintext is bounded to the advertised record size", async () => {
+    const b = await browser();
+    expect(MAX_PLAINTEXT).toBe(RECORD_SIZE - 17);
+    const atBound = await encrypt(b.subscription, new Uint8Array(MAX_PLAINTEXT).fill(0x61));
+    // Header (16 salt + 4 rs + 1 idlen + 65 key) + one full record.
+    expect(atBound.length).toBe(86 + RECORD_SIZE);
+    expect(new DataView(atBound.buffer, atBound.byteOffset).getUint32(16)).toBe(RECORD_SIZE);
+    await expect(encrypt(b.subscription, new Uint8Array(MAX_PLAINTEXT + 1))).rejects.toThrow(RangeError);
   });
 
   test("a send is signed for the push service it goes to, and reaches every device", async () => {

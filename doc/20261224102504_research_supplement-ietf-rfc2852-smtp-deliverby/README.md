@@ -20,10 +20,10 @@ Time-sensitive email messages (such as alerts, expirations, or SLA-bound notific
 
 ## 3. Semantics of `by-mode` (`R` vs `N`)
 
-| `by-mode` | Allowed `by-time` | Expiration Behavior |
-| --- | --- | --- |
-| `"R"` (Return) | Strictly positive (`> 0`), and `>= min-by-time` if advertised | If the message cannot be delivered (or relayed to a `DELIVERBY`-capable MTA) before `by-time` elapses, the MTA MUST NOT deliver it and MUST return a failure DSN (`5.4.7 Delivery time expired`). |
-| `"N"` (Notify) | Positive, zero, or negative (`0` or negative means the deadline passed `-(by-time)` seconds ago) | If the deadline passes before delivery, the MTA sends a delay/expiration notification DSN while continuing normal delivery attempts. |
+| `by-mode`      | Allowed `by-time`                                                                                | Expiration Behavior                                                                                                                                                                               |
+| -------------- | ------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `"R"` (Return) | Strictly positive (`> 0`), and `>= min-by-time` if advertised                                    | If the message cannot be delivered (or relayed to a `DELIVERBY`-capable MTA) before `by-time` elapses, the MTA MUST NOT deliver it and MUST return a failure DSN (`5.4.7 Delivery time expired`). |
+| `"N"` (Notify) | Positive, zero, or negative (`0` or negative means the deadline passed `-(by-time)` seconds ago) | If the deadline passes before delivery, the MTA sends a delay/expiration notification DSN while continuing normal delivery attempts.                                                              |
 
 ## 4. Relaying and Decrementing Rules
 

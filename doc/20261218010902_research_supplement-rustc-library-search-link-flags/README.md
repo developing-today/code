@@ -34,3 +34,9 @@ When `KIND` is specified, **linking modifiers** can be attached to it (separated
 1. **Explicit `KIND` Prevents Cross-Talk**: Passing `-L native=...` and `-L dependency=...` separately prevents native system directories from shadowing Rust crate artifacts (and vice versa).
 2. **macOS Framework Gotcha**: Because `-L all=...` explicitly excludes frameworks, macOS builds linking against system or custom `.framework` bundles must specify `-L framework=<dir>` alongside `-l framework=<Name>`.
 3. **Modifier Precision**: Use explicit `-l static:<modifiers>=<name>` when linking C/C++ static archives containing constructor/registration sections that the linker would otherwise dead-strip.
+   | `KIND` | Scope |
+   | :--- | :--- |
+   | `dependency` | Search for transitive Rust crate dependencies only. |
+   | `crate` | Search for direct Rust crate dependencies only. |
+   | `native` | Search for native libraries (e.g., `.a`, `.so`, `.dylib`, `.lib`). |
+   | `framework` | Search for macOS frameworks only. |

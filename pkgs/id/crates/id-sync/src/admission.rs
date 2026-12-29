@@ -134,6 +134,12 @@ pub struct SyncAdmission {
     revocations: Arc<Mutex<RevocationRegistry>>,
 }
 
+impl std::fmt::Debug for SyncAdmission {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SyncAdmission").finish_non_exhaustive()
+    }
+}
+
 impl SyncAdmission {
     /// An admission adapter over a ready pipeline and the shared B02
     /// revocation registry. The pipeline's gate policy must admit
@@ -342,12 +348,39 @@ pub enum SyncAdmissionOutcome {
     },
 }
 
-impl std::fmt::Debug for SyncAdmission {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("SyncAdmission").finish_non_exhaustive()
+impl SyncAdmissionOutcome {
+    /// Whether this run committed a new sync event.
+    #[must_use]
+    pub const fn is_committed(&self) -> bool {
+        matches!(self, Self::Committed { .. })
+    }
+
+    /// Whether the operation was already committed by an earlier run.
+    #[must_use]
+    pub const fn is_already_committed(&self) -> bool {
+        matches!(self, Self::AlreadyCommitted { .. })
+    }
+
+    /// Borrow the admission gate receipt for either outcome.
+    #[must_use]
+    pub const fn receipt(&self) -> &AdmissionReceipt {
+        match self {
+            Self::Committed { receipt, .. } | Self::AlreadyCommitted { receipt } => receipt,
+        }
+    }
+
+    /// Number of outbox hooks left pending after this run (`0` for replays).
+    #[must_use]
+    pub fn pending_outbox_count(&self) -> usize {
+        match self {
+            Self::Committed { pending_outbox, .. } => pending_outbox.len(),
+            Self::AlreadyCommitted { .. } => 0,
+        }
     }
 }
 
+/// The carrier check, part of the fixed gate.
+///
 /// Lock-free carrier validation, part of the fixed gate.
 ///
 /// The envelope must be a sync carrier and its payload must decode as
@@ -415,6 +448,20 @@ pub struct BridgeAdmissionOutcome {
     /// The ordered EventStore decisions; exact replays read back as
     /// duplicate decisions without re-running the commit closure.
     pub ingest: Vec<Ingest>,
+}
+
+impl BridgeAdmissionOutcome {
+    /// Whether the Bridge batch resolved as an already-committed replay.
+    #[must_use]
+    pub const fn is_already_committed(&self) -> bool {
+        matches!(self.pipeline, PipelineOutcome::AlreadyCommitted { .. })
+    }
+
+    /// Number of per-event ingest decisions recorded for this batch.
+    #[must_use]
+    pub fn ingest_count(&self) -> usize {
+        self.ingest.len()
+    }
 }
 
 /// Rust Bridge receive adapter that composes a sealed transport receipt
@@ -513,6 +560,18 @@ impl BridgeBatchAdmission {
         self.pipeline.register_outbox(hook);
     }
 
+    /// The binding ID this Bridge admission adapter accepts.
+    #[must_use]
+    pub fn binding_id(&self) -> &str {
+        &self.binding_id
+    }
+
+    /// Whether `topic` is an allowed Bridge receive leg for this adapter.
+    #[must_use]
+    pub fn allows_topic(&self, topic: &str) -> bool {
+        self.allowed_topics.contains(topic)
+    }
+
     /// Admits a receipt-bound raw batch through the shared pipeline and
     /// commits its original event bytes in order.
     pub fn admit<S: BridgeStore>(
@@ -576,7 +635,7 @@ impl BridgeBatchAdmission {
             payload_id: PayloadId::of(HashProfile::RawBlake3_256, wire_batch).map_err(|error| {
                 LifecycleRejection::Gate(AdmissionRejection::Malformed(EnvelopeError::Id(error)))
             })?,
-            payload_length: wire_batch.len() as u64,
+            payload_length: u64::try_from(wire_batch.len()).unwrap_or(u64::MAX),
         };
         let envelope = Envelope {
             body,
@@ -726,7 +785,7 @@ fn bridge_operation_id(
         claims.topic(),
         digest,
     ] {
-        hasher.update(&(part.len() as u32).to_be_bytes());
+        hasher.update(&u32::try_from(part.len()).unwrap_or(u32::MAX).to_be_bytes());
         hasher.update(part.as_bytes());
     }
     OperationId::new(format!(
@@ -1287,6 +1346,16 @@ mod tests {
     }
 
     #[test]
+    fn bridge_admission_exposes_binding_and_topic_allowlist() {
+        let admission =
+            bridge_batch_admission(TENANT, Arc::new(Mutex::new(RevocationRegistry::new())));
+        assert_eq!(admission.binding_id(), TENANT);
+        assert!(admission.allows_topic("ws"));
+        assert!(admission.allows_topic("http/pull"));
+        assert!(!admission.allows_topic("unknown"));
+    }
+
+    #[test]
     fn malformed_carrier_fails_before_acquiring_revocation_mutex() {
         let dir = tempfile::tempdir().unwrap();
         let mut store = EventStore::open(dir.path(), WaitingLimits::default(), 0).unwrap();
@@ -1320,5 +1389,77 @@ mod tests {
         let bridge_adm = bridge_batch_admission(TENANT, revocations);
         assert!(format!("{sync_adm:?}").contains("SyncAdmission"));
         assert!(format!("{bridge_adm:?}").contains("BridgeBatchAdmission"));
+    }
+
+    mod proptests {
+        use super::*;
+        use proptest::prelude::*;
+
+        proptest! {
+            #![proptest_config(ProptestConfig { cases: 96, ..ProptestConfig::default() })]
+
+            #[test]
+            fn bridge_operation_id_is_deterministic_and_sensitive_to_all_parts(
+                peer_id in "[a-z0-9_-]{1,16}",
+                binding_id in "[a-z0-9/_-]{1,16}",
+                topic in prop_oneof![Just("ws".to_owned()), Just("http/pull".to_owned())],
+                digest in "[0-9a-f]{16,64}",
+            ) {
+                let claims = AdmissionClaims::bridge(
+                    &peer_id,
+                    &binding_id,
+                    &topic,
+                    None,
+                    Vec::new(),
+                )
+                .unwrap();
+                let op_a = bridge_operation_id(&claims, &digest).unwrap();
+                let op_b = bridge_operation_id(&claims, &digest).unwrap();
+                prop_assert_eq!(&op_a, &op_b);
+
+                let other_digest = format!("{digest}0");
+                let op_diff_digest = bridge_operation_id(&claims, &other_digest).unwrap();
+                prop_assert_ne!(&op_a, &op_diff_digest);
+
+                let other_claims = AdmissionClaims::bridge(
+                    format!("{peer_id}x"),
+                    &binding_id,
+                    &topic,
+                    None,
+                    Vec::new(),
+                )
+                .unwrap();
+                let op_diff_peer = bridge_operation_id(&other_claims, &digest).unwrap();
+                prop_assert_ne!(&op_a, &op_diff_peer);
+            }
+
+            #[test]
+            fn bridge_operation_id_length_prefixing_prevents_boundary_collisions(
+                prefix in "[a-z0-9]{1,8}",
+                mid in "[a-z0-9]{1,8}",
+                suffix in "[a-z0-9]{1,8}",
+                digest in "[0-9a-f]{16,32}",
+            ) {
+                let claims_a = AdmissionClaims::bridge(
+                    format!("{prefix}{mid}"),
+                    &suffix,
+                    "ws",
+                    None,
+                    Vec::new(),
+                )
+                .unwrap();
+                let claims_b = AdmissionClaims::bridge(
+                    &prefix,
+                    format!("{mid}{suffix}"),
+                    "ws",
+                    None,
+                    Vec::new(),
+                )
+                .unwrap();
+                let op_a = bridge_operation_id(&claims_a, &digest).unwrap();
+                let op_b = bridge_operation_id(&claims_b, &digest).unwrap();
+                prop_assert_ne!(op_a, op_b);
+            }
+        }
     }
 }

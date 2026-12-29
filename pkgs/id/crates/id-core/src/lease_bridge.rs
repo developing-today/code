@@ -116,9 +116,14 @@ pub fn renew_against(
     answers.extend(table.renew_all(holder, &requests, grantor_now));
     answers
         .into_iter()
-        .map(|(id, answer)| {
-            let epoch = expected_epochs[&id];
+        .filter_map(|(id, answer)| {
+            let epoch = *expected_epochs.get(&id)?;
             let outcome = match answer {
+                Ok(lease) if lease.id != id => BatchRenewal::Failed(LeaseError::Unknown(id)),
+                Ok(lease) if lease.epoch != epoch => BatchRenewal::Failed(LeaseError::StaleEpoch {
+                    presented: epoch,
+                    current: lease.epoch,
+                }),
                 Ok(lease) => {
                     let deadline = lease.clone().anchor(reply_received_at, margin).deadline_ms;
                     map.apply_expiry(id.0, epoch, deadline);
@@ -131,7 +136,7 @@ pub fn renew_against(
                     BatchRenewal::Failed(error)
                 }
             };
-            (id, outcome)
+            Some((id, outcome))
         })
         .collect()
 }
@@ -152,7 +157,7 @@ mod tests {
 
     proptest! {
         /// Oracle: relative TTL anchored independently in each clock domain;
-        /// grantor liveness changes exactly at grantor_now + granted TTL.
+        /// grantor liveness changes exactly at `grantor_now` + granted `TTL`.
         #[test]
         fn clock_offsets_do_not_cross_domains(
             holder_start in 0u64..1_000_000,
@@ -178,7 +183,7 @@ mod tests {
             prop_assert!(!table.is_live(lease.id, grantor_now + granted));
         }
 
-        /// Oracle: canonical WireLease::anchor, including full u64 saturation.
+        /// Oracle: canonical `WireLease::anchor`, including full u64 saturation.
         #[test]
         fn both_receipt_paths_use_canonical_anchor(
             receipt in any::<u64>(), margin in any::<u64>(), ttl in 1u64..60_000,
@@ -385,7 +390,10 @@ mod tests {
         let mut map = LeaseMap::new();
         track_received(&mut map, &lease, 0, 0).unwrap();
         // The holder now believes it expired; it is not in the request.
-        assert!(renew_against(&mut map, "alice", &mut table, 5_000, 150, 150, 150, 0).is_empty());
+        assert_eq!(
+            renew_against(&mut map, "alice", &mut table, 5_000, 150, 150, 150, 0),
+            Vec::new()
+        );
         assert_eq!(map.expires_at(lease.id.0), Some(100));
         assert_eq!(
             map.renew_all(150, 5_000),
@@ -412,7 +420,10 @@ mod tests {
         ));
         // Now it is locally expired, so the next round asks nothing.
         assert_eq!(map.expires_at(lease.id.0), Some(900));
-        assert!(renew_against(&mut map, "alice", &mut table, 5_000, 900, 900, 900, 0).is_empty());
+        assert_eq!(
+            renew_against(&mut map, "alice", &mut table, 5_000, 900, 900, 900, 0),
+            Vec::new()
+        );
     }
 
     #[test]
@@ -437,7 +448,10 @@ mod tests {
         let mut map = LeaseMap::new();
         assert!(map.register(7, 1_000, 2).is_ok());
         assert!(map.cancel(7));
-        assert!(renew_against(&mut map, "alice", &mut table(), 5_000, 100, 100, 100, 0).is_empty());
+        assert_eq!(
+            renew_against(&mut map, "alice", &mut table(), 5_000, 100, 100, 100, 0),
+            Vec::new()
+        );
         assert_eq!(
             map.renew_all(100, 5_000),
             vec![(7, RenewOutcome::Failed(RenewFailure::Cancelled))]
@@ -464,7 +478,7 @@ mod tests {
         }
     }
 
-    /// Oracle: both bridge paths use WireLease::anchor's saturating duration arithmetic.
+    /// Oracle: both bridge paths use `WireLease::anchor`'s saturating duration arithmetic.
     #[test]
     fn renewal_margin_cannot_move_deadline_before_receipt() {
         let mut table = table();

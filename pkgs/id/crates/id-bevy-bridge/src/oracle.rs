@@ -32,6 +32,7 @@ use crate::tail::PositionBatch;
 /// A [`WorldPosition`] in comparison form: the bit patterns of both
 /// coordinates, so equality is exact, with no float tolerance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CanonicalPosition {
     /// Bit pattern of the x coordinate.
     pub x_bits: u64,
@@ -64,6 +65,7 @@ impl From<WorldPosition> for CanonicalPosition {
 
 /// The world state of one mapped ID entity, in comparison form.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CanonicalEntity {
     /// Journal position at which the mapping was created.
     pub mapped_at: u64,
@@ -83,6 +85,7 @@ impl CanonicalEntity {
 
 /// A world's state in comparison form.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CanonicalState {
     /// The applied journal position.
     pub applied: Option<u64>,
@@ -263,7 +266,11 @@ mod tests {
     use crate::map::WorldPosition;
     use std::collections::BTreeMap;
 
-    fn sample_entity(mapped_at: u64, name: Option<&str>, pos: Option<(f64, f64)>) -> CanonicalEntity {
+    fn sample_entity(
+        mapped_at: u64,
+        name: Option<&str>,
+        pos: Option<(f64, f64)>,
+    ) -> CanonicalEntity {
         CanonicalEntity {
             mapped_at,
             name: name.map(str::to_owned),
@@ -299,8 +306,10 @@ mod tests {
             entities: BTreeMap::new(),
             unmapped_world_state: 0,
         };
-        base.entities
-            .insert("e1".to_owned(), sample_entity(1, Some("a"), Some((0.0, 0.0))));
+        base.entities.insert(
+            "e1".to_owned(),
+            sample_entity(1, Some("a"), Some((0.0, 0.0))),
+        );
         assert!(compare(&base, &base).is_ok());
 
         let mut applied_diff = base.clone();
@@ -319,5 +328,25 @@ mod tests {
         unmapped_diff.unmapped_world_state = 2;
         let err = compare(&unmapped_diff, &base).err();
         assert_eq!(err.as_ref().map(Divergence::kind), Some("unmapped"));
+    }
+
+    #[test]
+    fn serde_json_rejects_unknown_fields_on_oracle_types() {
+        assert!(
+            serde_json::from_str::<CanonicalPosition>(r#"{"x_bits":0,"y_bits":0,"z_bits":0}"#)
+                .is_err()
+        );
+        assert!(
+            serde_json::from_str::<CanonicalEntity>(
+                r#"{"mapped_at":1,"name":null,"position":null,"extra":true}"#
+            )
+            .is_err()
+        );
+        assert!(
+            serde_json::from_str::<CanonicalState>(
+                r#"{"applied":null,"entities":{},"unmapped_world_state":0,"extra":1}"#
+            )
+            .is_err()
+        );
     }
 }

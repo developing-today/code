@@ -39,4 +39,31 @@ aggregate touch holds; a raw touch `press`/`release` switches back and
 clears tracked contacts. Keyboard and pad holds survive either switch.
 
 Implemented in [`main.roc`](main.roc) with [`build.sh`](build.sh) and
-[`smoke.py`](smoke.py).
+[`smoke.py`](smoke.py). Startup prints `Type help for directional event
+commands.`, and command replies are `PRESSED`, `RELEASED`, `CLEARED one
+source`, `CLEARED all sources`, `CONTACT HELD`, `CONTACT RELEASED`, or
+`ERROR ...` (`ERROR invalid contact ID or direction`, `ERROR invalid contact
+ID`, `ERROR unknown source`, `ERROR unknown source or direction`, `ERROR
+unknown command`).
+
+## Host ABI & Platform Contract
+
+- Targets the native `x64musl` 3-callback stdio platform in
+  [`../roc-stdio/platform.roc`](../roc-stdio/platform.roc) (`roc_init`,
+  `roc_update`, `roc_view`), driven by
+  [`../roc-stdio/host/src/stdio_host.zig`](../roc-stdio/host/src/stdio_host.zig)
+  (see [`../roc-stdio/README.md`](../roc-stdio/README.md)). `init : U64 -> Model`
+  ignores the host `U64` seed/mode code.
+- Distinct from the Wasm host contracts in
+  [`../roc-world/ABI.md`](../roc-world/ABI.md) (Plaza ABI v1) and
+  [`../roc-web-wasm/ABI.md`](../roc-web-wasm/ABI.md) (Web Wasm ABI v1): the
+  3-callback `roc-stdio` platform omits `layout`, `records`, `wants` (see
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)),
+  `snapshot`, and `restore`.
+
+## Scheduled CI & Fleet Registry
+
+- **Canonical schedule registry:** [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)
+- **Scheduled `pkgs/id` workflows:**
+  - [`id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *`)
+  - [`id-check.yml`](../../../../.github/workflows/id-check.yml) (`41 8 * * *`)

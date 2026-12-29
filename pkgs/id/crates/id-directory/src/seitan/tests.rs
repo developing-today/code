@@ -633,3 +633,11 @@ fn a_configured_window_overrides_the_default_in_both_directions() {
     );
     assert!(fresh_invite().admit(&seven_minutes_old, now, wide).is_ok());
 }
+
+#[test]
+fn invite_create_rejects_inverted_validity_window() {
+    let tok = vector_token();
+    assert!(Invite::create(&tok, CREATED, CREATED - 1).is_err());
+    assert!(Invite::create(&tok, CREATED, CREATED).is_ok());
+    assert!(Invite::create(&tok, CREATED, CREATED + MINUTE).is_ok());
+}

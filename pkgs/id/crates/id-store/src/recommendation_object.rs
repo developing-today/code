@@ -725,9 +725,10 @@ impl RecommendationPage {
     pub fn next_cursor(&self) -> Option<Cursor> {
         (!self.content.done).then(|| Cursor {
             parent: self.parent,
-            position: self.content.position.saturating_add(
-                u64::try_from(self.content.entries.len()).unwrap_or(u64::MAX),
-            ),
+            position: self
+                .content
+                .position
+                .saturating_add(u64::try_from(self.content.entries.len()).unwrap_or(u64::MAX)),
         })
     }
 }

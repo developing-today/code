@@ -1,6 +1,6 @@
 # Lexicon Ledger puzzle core
 
-Pure zero-dependency Roc package (`package [Ledger]`) implementing a
+Pure zero-dependency Roc package ([`package.roc`](package.roc), `package [Ledger]`, module [`Ledger.roc`](Ledger.roc)) implementing a
 four-glyph fictional language puzzle driven by journal observations. Map
 four marks (`0..3`) one-to-one to the four lexicon meanings (`0..3`), clear
 an entry to free its meaning for another glyph, and submit to verify a
@@ -49,3 +49,25 @@ prior state intact. Keep separate `State` values per `Edition` so guesses in
   malformed tokens, duplicate guesses, or unconfirmed `solved` flags. Keep
   separate tokens per edition; tokens are for local practice and are not
   leaderboard proof.
+
+## Testing
+
+Run with the repository-pinned Roc compiler from the repository root:
+
+```sh
+nix develop ./pkgs/id --command roc check pkgs/id/packages/id-lexicon-ledger/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-lexicon-ledger/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-lexicon-ledger/tests/package.roc
+```
+
+- [`package.roc`](package.roc) exposes [`Ledger.roc`](Ledger.roc) (`0` inline `expect` assertions).
+- [`tests/package.roc`](tests/package.roc) imports this package via the `ledger` alias (`package [Consumer] { ledger: "../package.roc" }`).
+- [`tests/Consumer.roc`](tests/Consumer.roc) exercises the `Ledger` API with `34` `expect` assertions.
+- Companion consumers: [lexicon-ledger-stdio](../../examples/lexicon-ledger-stdio/README.md) and [lexicon-ledger](../../apps/lexicon-ledger/README.md).
+
+## Scheduled CI & Fleet Registry
+
+Package checks and game-suite schedules are tracked in [doc/fleet-schedule-registry.md](../../../../doc/fleet-schedule-registry.md):
+
+- [.github/workflows/id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` UTC.
+- [.github/workflows/id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` UTC.

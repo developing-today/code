@@ -1195,7 +1195,10 @@ mod tests {
         let primary = primary();
         let store = LocalStore::in_memory().unwrap();
         pull_namespaces(&store, &primary).unwrap();
-        assert!(matches!(lookup(&store, "status").unwrap(), Lookup::Known(_)));
+        assert!(matches!(
+            lookup(&store, "status").unwrap(),
+            Lookup::Known(_)
+        ));
 
         // A tampered or foreign-registry row in the local cache must never
         // resolve under REGISTRY_ID.

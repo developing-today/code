@@ -10,6 +10,10 @@ use serde_json::{Map, Value, json};
 
 use super::*;
 
+#[path = "commands_lane_share.rs"]
+mod lane_share;
+pub(super) use lane_share::cmd_lane_share;
+
 fn extract_repeatable(rest: &[String], flag: &str) -> (Vec<String>, Vec<String>) {
     let mut kept = Vec::new();
     let mut values = Vec::new();
@@ -134,87 +138,6 @@ pub(super) fn cmd_meta(rest: &[String]) -> i32 {
             2,
             &format!("meta: expected get, set, unset, or keys\n{}", usage("meta")),
         ),
-    }
-    0
-}
-
-/// Daily lane-share measurement (#1657): read the broker's
-/// `/lane-share-rows` terminal-task rows for an inclusive date
-/// range, tally them with the pure lane-share core, and print the
-/// `lane-share.json` document (per-day tallies, rolling 7-day
-/// executed share, below-floor alert dates with their miss breakdowns).
-/// `--from` and
-/// `--through` name the range; without them, `--days <n>` (default
-/// 8 — a full 7-day window plus the day it closes on) ending today
-/// (UTC) is used. `--out <path>` also writes the document to a
-/// file, which is how the daily producer publishes it. `--summary`
-/// prints a single current-window line for the morning readout/log.
-pub(super) fn cmd_lane_share(rest: &[String]) -> i32 {
-    let args = parse_verb_args(
-        "lane-share",
-        rest,
-        &["from", "through", "days", "out"],
-        &["summary"],
-    );
-    reject_extra_pos("lane-share", &args, 0);
-    let (from, through) = match (args.get("from"), args.get("through")) {
-        (Some(from), Some(through)) => (from, through),
-        (None, None) => {
-            let days: i64 = match args.get("days") {
-                Some(raw) => raw
-                    .parse()
-                    .unwrap_or_else(|_| die(2, "lane-share: --days must be a positive integer")),
-                None => 8,
-            };
-            if days < 1 {
-                die(2, "lane-share: --days must be at least 1");
-            }
-            let today = utcnow_iso();
-            let mut parts = today[..10].split('-');
-            let (Ok(y), Ok(m), Ok(d)) = (
-                parts.next().unwrap_or("").parse::<i64>(),
-                parts.next().unwrap_or("").parse::<i64>(),
-                parts.next().unwrap_or("").parse::<i64>(),
-            ) else {
-                die(3, "lane-share: could not determine today's date");
-            };
-            let end = days_from_civil(y, m, d);
-            let (fy, fm, fd) = civil_from_days(end - (days - 1));
-            (
-                format!("{fy:04}-{fm:02}-{fd:02}"),
-                format!("{y:04}-{m:02}-{d:02}"),
-            )
-        }
-        _ => die(
-            2,
-            "lane-share: pass --from and --through together, or --days",
-        ),
-    };
-    let resp = unwrap_ok(call(
-        "/lane-share-rows",
-        &json!({"from": from, "through": through}),
-    ));
-    let raw_rows = resp
-        .get("rows")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    let rows: Vec<crate::lane_share::LedgerRow> = raw_rows
-        .iter()
-        .map(crate::lane_share::ledger_row_from_broker)
-        .collect();
-    let report = crate::lane_share::report_json(&rows, &from, &through);
-    if let Some(out) = args.get("out") {
-        let text = serde_json::to_string_pretty(&report)
-            .unwrap_or_else(|e| die(1, &format!("lane-share: serialize report: {e}")));
-        if let Err(e) = std::fs::write(&out, format!("{text}\n")) {
-            die(1, &format!("lane-share: write {out}: {e}"));
-        }
-    }
-    if args.has("summary") {
-        println!("{}", crate::lane_share::summary_line(&rows, &through));
-    } else {
-        print_json(&report);
     }
     0
 }
@@ -739,6 +662,7 @@ pub(super) fn fold_task_events(rows: &[Value], kinds: &[&str]) -> Vec<TimelineEv
         .filter_map(timeline_event)
         .collect();
     events.sort_by_key(|event| event.id);
+    events.dedup_by(|a, b| a.id > 0 && a.id == b.id);
     events
 }
 
@@ -1322,7 +1246,10 @@ pub(super) fn collapse_timeline(events: Vec<TimelineEvent>) -> Vec<TimelineEvent
                 && prev.model == ev.model
                 && prev.variant == ev.variant
                 && prev.trigger == ev.trigger;
-            if same && ev.created_us - prev.created_us <= 120_000_000 {
+            let within_window = prev.created_us > 0
+                && ev.created_us > 0
+                && ev.created_us.abs_diff(prev.created_us) <= 120_000_000;
+            if same && within_window {
                 continue;
             }
         }
@@ -1626,9 +1553,41 @@ pub(super) fn rollup_served(rows: &[(i64, ModelKey, i64)]) -> Vec<(ModelKey, Ser
         let r = map.entry(key.clone()).or_default();
         r.tasks.insert(*task_id);
         r.windows += 1;
-        r.calls += calls;
+        r.calls = r.calls.saturating_add((*calls).max(0));
     }
     map.into_iter().collect()
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(super) struct CompletionAttribution {
+    pub(super) completed: usize,
+    pub(super) attributed: usize,
+    pub(super) unattributed: usize,
+}
+
+/// Count unique completed task ids with and without a usable model stamp.
+/// Completion events form the denominator; only model_stamp events with
+/// both provider and model form the attributed numerator.
+pub(super) fn completion_attribution(
+    events: &[RollupEvent],
+    completed: &std::collections::BTreeSet<i64>,
+) -> CompletionAttribution {
+    let stamped: std::collections::BTreeSet<i64> = events
+        .iter()
+        .filter(|re| {
+            re.ev.kind == "model_stamp" && re.ev.provider.is_some() && re.ev.model.is_some()
+        })
+        .map(|re| re.task_id)
+        .collect();
+    let attributed = completed
+        .iter()
+        .filter(|task_id| stamped.contains(task_id))
+        .count();
+    CompletionAttribution {
+        completed: completed.len(),
+        attributed,
+        unattributed: completed.len().saturating_sub(attributed),
+    }
 }
 
 /// Format a unix-seconds instant in the ISO-8601 UTC shape
@@ -1662,6 +1621,8 @@ pub(super) fn iso_utc(secs: i64) -> String {
 /// "which tasks did model Y touch" across the fleet, over the
 /// link #9046 records (model_stamp / session_bound events in
 /// the queue store, joined to route_attempt by binding window).
+/// The report also includes unique completed-task counts with and
+/// without a usable provider/model stamp.
 /// Two sections: stamped — per (provider, model, variant) the
 /// distinct tasks + sessions its stamps touch and how many of
 /// those tasks completed in the window; served — per dominant
@@ -1815,6 +1776,7 @@ pub(super) fn cmd_models(rest: &[String]) -> i32 {
     }
     let stamped = rollup_models(&flat, &completed);
     let served = rollup_served(&served_rows);
+    let completion_summary = completion_attribution(&flat, &completed);
     let disp = |k: &ModelKey| {
         let variant = k
             .variant
@@ -1829,6 +1791,11 @@ pub(super) fn cmd_models(rest: &[String]) -> i32 {
         print_json(&json!({
             "since": since,
             "days": days,
+            "completion_attribution": {
+                "completed": completion_summary.completed,
+                "attributed": completion_summary.attributed,
+                "unattributed": completion_summary.unattributed,
+            },
             "stamped": stamped.iter().map(|(k, r)| {
                 let mut o = key_json(k);
                 o["tasks"] = json!(r.tasks.len());
@@ -1850,6 +1817,12 @@ pub(super) fn cmd_models(rest: &[String]) -> i32 {
         return 0;
     }
     println!("model rollup — last {days}d (since {since})");
+    println!(
+        "completion attribution: completed={} attributed={} unattributed={}",
+        completion_summary.completed,
+        completion_summary.attributed,
+        completion_summary.unattributed
+    );
     println!("stamped (claim/bind stamps):");
     if stamped.is_empty() {
         println!("  (none)");
@@ -2492,4 +2465,92 @@ fn parse_link_target(value: &str, label: &str) -> (String, i64) {
         die(2, &format!("link: --{label} must be owner/repo#number"));
     }
     (repo.to_owned(), number)
+}
+
+#[cfg(test)]
+mod offline_replay_guard_tests {
+    use super::{ModelKey, TimelineEvent, collapse_timeline, fold_task_events, rollup_served};
+    use serde_json::json;
+
+    fn sample_event(id: i64, created_us: i64) -> TimelineEvent {
+        TimelineEvent {
+            id,
+            kind: "session_bound".to_string(),
+            session_id: Some("ses_abc123".to_string()),
+            provider: None,
+            model: None,
+            variant: None,
+            trigger: Some("claim".to_string()),
+            created_at: format!("ts-{id}"),
+            created_us,
+        }
+    }
+
+    #[test]
+    fn collapse_timeline_preserves_out_of_order_and_unparseable_timestamps() {
+        // Out-of-order / clock-skewed event more than 120s earlier must NOT be silently dropped.
+        let events = vec![
+            sample_event(1, 500_000_000),
+            sample_event(2, 100_000_000),
+            // Duplicate within 120s of event 2 collapses.
+            sample_event(3, 160_000_000),
+            // Unparseable timestamp (created_us == 0) must never collapse with a valid event.
+            sample_event(4, 0),
+            sample_event(5, 0),
+        ];
+        let collapsed = collapse_timeline(events);
+        let ids: Vec<i64> = collapsed.iter().map(|e| e.id).collect();
+        assert_eq!(ids, vec![1, 2, 4, 5]);
+    }
+
+    #[test]
+    fn fold_task_events_deduplicates_replayed_positive_ids() {
+        let rows = vec![
+            json!({
+                "id": 42,
+                "kind": "session_bound",
+                "created_at": "2026-12-24T08:00:00Z",
+                "detail": {"session_id": "ses_replay1", "trigger": "claim"}
+            }),
+            json!({
+                "id": 42,
+                "kind": "session_bound",
+                "created_at": "2026-12-24T08:00:00Z",
+                "detail": {"session_id": "ses_replay1", "trigger": "claim"}
+            }),
+            json!({
+                "id": 0,
+                "kind": "session_bound",
+                "created_at": "2026-12-24T08:01:00Z",
+                "detail": {"session_id": "ses_zero1", "trigger": "claim"}
+            }),
+            json!({
+                "id": 0,
+                "kind": "session_bound",
+                "created_at": "2026-12-24T08:02:00Z",
+                "detail": {"session_id": "ses_zero2", "trigger": "claim"}
+            }),
+        ];
+        let folded = fold_task_events(&rows, &["session_bound"]);
+        assert_eq!(folded.len(), 3);
+        assert_eq!(folded.iter().filter(|e| e.id == 42).count(), 1);
+    }
+
+    #[test]
+    fn rollup_served_clamps_negative_calls_and_saturates_overflow() {
+        let key = ModelKey {
+            provider: "anthropic".to_string(),
+            model: "claude".to_string(),
+            variant: None,
+        };
+        let rows = vec![
+            (1, key.clone(), i64::MAX - 2),
+            (2, key.clone(), -50),
+            (3, key.clone(), 10),
+        ];
+        let rolled = rollup_served(&rows);
+        assert_eq!(rolled.len(), 1);
+        assert_eq!(rolled[0].1.calls, i64::MAX);
+        assert_eq!(rolled[0].1.windows, 3);
+    }
 }

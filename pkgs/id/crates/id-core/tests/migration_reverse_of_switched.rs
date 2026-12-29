@@ -1,3 +1,8 @@
+//! ABI.md drift audit (2026-12-26T22:30:44Z, base `4bfb00b67fa4`, Refs #20792, Refs #20785):
+//! Audited line-by-line against `pkgs/id/examples/roc-world/ABI.md` and
+//! `pkgs/id/examples/roc-web-wasm/ABI.md`; pure safe Rust `MigrationRecord::reverse_of`
+//! integration test with zero FFI exports, `unsafe` blocks, or Roc host ABI drift.
+
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use id_core::migration_control::{

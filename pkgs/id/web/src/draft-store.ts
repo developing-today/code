@@ -154,10 +154,33 @@ export function isQuotaExceededError(error: unknown): boolean {
 export interface DraftStoreOptions {
   /**
    * Non-blocking notice that quota eviction dropped older drafts to
-   * make room for a save (#26291). Called once per rescued save with
-   * the evicted draft names, oldest first.
+   * make room for a save (#26291). Called once if drafts were removed,
+   * in eviction order, even if the newest draft still could not be saved.
    */
-  onQuotaEviction?: (evictedNames: string[]) => void;
+  onQuotaEviction?: (evictedNames: string[], latestSaved: boolean) => void;
+}
+
+/** Tell the editor what happened without exposing document names or contents. */
+export function showDraftQuotaNotice(doc: Document, evictedCount: number, latestSaved: boolean): void {
+  if (evictedCount < 1 || !doc.body) return;
+  let notice = doc.querySelector<HTMLElement>("[data-id-draft-quota-notice]");
+  if (!notice) {
+    notice = doc.createElement("p");
+    notice.dataset.idDraftQuotaNotice = "";
+    notice.setAttribute("role", "status");
+    notice.setAttribute("aria-live", "polite");
+    notice.className = "alert alert-warning";
+    doc.body.prepend(notice);
+  }
+  const removed =
+    evictedCount === 1
+      ? "This browser removed 1 older local draft."
+      : "This browser removed " + evictedCount + " older local drafts.";
+  notice.textContent =
+    removed +
+    (latestSaved
+      ? " Your latest draft was saved on this device."
+      : " Your latest draft could not be saved on this device.");
 }
 
 export class DraftStore {
@@ -214,18 +237,29 @@ export class DraftStore {
       .filter((draft) => draft.name !== name)
       .sort((a, b) => a.updatedAt - b.updatedAt || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
     const evicted: string[] = [];
-    for (const victim of victims) {
-      await this.clearDraft(victim.name, now);
-      evicted.push(victim.name);
-      try {
-        await this.port.commitBatch(this.opId("save", name, now), [write]);
-        this.options.onQuotaEviction?.(evicted);
-        return record;
-      } catch (error) {
-        if (!isQuotaExceededError(error)) throw error;
+    let latestSaved = false;
+    try {
+      for (const victim of victims) {
+        await this.clearDraft(victim.name, now);
+        evicted.push(victim.name);
+        try {
+          await this.port.commitBatch(this.opId("save", name, now), [write]);
+          latestSaved = true;
+          return record;
+        } catch (error) {
+          if (!isQuotaExceededError(error)) throw error;
+        }
+      }
+      throw originalError;
+    } finally {
+      if (evicted.length > 0) {
+        try {
+          this.options.onQuotaEviction?.(evicted, latestSaved);
+        } catch {
+          // A presentation failure cannot change the storage outcome.
+        }
       }
     }
-    throw originalError;
   }
 
   /** Read the draft for `name`; null when absent or malformed. */

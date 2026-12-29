@@ -18,12 +18,12 @@ Across four 2026 releases—**`v1.16`** (April), **`v1.17`** (June), **`v1.18`**
 
 ## 2. Release Progression (`v1.16` -> `v1.19`, 2026)
 
-| Release | Date | Compiler & Backend Highlights | DX, Packaging & LSP Highlights |
-| --- | --- | --- | --- |
-| **`v1.16`** | Apr 2026 | JS source map generation; JS string-prefix perf; oversized int warnings on JS; package-level fault tolerance | `.mts`/`.cts`/`.jsx`/`.tsx` external files; Hex ownership transfer; invalid confusable-char diagnostics |
-| **`v1.17`** | Jun 2026 | `gleam export escript`; further JS pattern-matching optimization; fault-tolerant list-prepend & record-update parsing | `todo` in constants; `gleam deps outdated` counts; LSP highlight references, remove redundant record update, create unknown module |
-| **`v1.18`** | Jul 29, 2026 | JS singleton value optimization; faster formatter | LSP record-field go-to-definition, find references & rename; auto-import updates on module rename; `HEXPM_READ_API_KEY`; git dependency subdirectories |
-| **`v1.19`** | Oct 2026 | **Direct compilation to Erlang abstract forms** (faster BEAM builds); compact JS `case` & small list literals; **TypeScript variant-checking FFI functions** | `gleam compile-package --no-dev` & app file generation; LSP record & argument label support; **formatter method in compiler Wasm API** |
+| Release     | Date         | Compiler & Backend Highlights                                                                                                                                | DX, Packaging & LSP Highlights                                                                                                                         |
+| ----------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **`v1.16`** | Apr 2026     | JS source map generation; JS string-prefix perf; oversized int warnings on JS; package-level fault tolerance                                                 | `.mts`/`.cts`/`.jsx`/`.tsx` external files; Hex ownership transfer; invalid confusable-char diagnostics                                                |
+| **`v1.17`** | Jun 2026     | `gleam export escript`; further JS pattern-matching optimization; fault-tolerant list-prepend & record-update parsing                                        | `todo` in constants; `gleam deps outdated` counts; LSP highlight references, remove redundant record update, create unknown module                     |
+| **`v1.18`** | Jul 29, 2026 | JS singleton value optimization; faster formatter                                                                                                            | LSP record-field go-to-definition, find references & rename; auto-import updates on module rename; `HEXPM_READ_API_KEY`; git dependency subdirectories |
+| **`v1.19`** | Oct 2026     | **Direct compilation to Erlang abstract forms** (faster BEAM builds); compact JS `case` & small list literals; **TypeScript variant-checking FFI functions** | `gleam compile-package --no-dev` & app file generation; LSP record & argument label support; **formatter method in compiler Wasm API**                 |
 
 ## 3. Architectural Trade-Offs & Design Lessons
 

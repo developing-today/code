@@ -513,15 +513,35 @@ fn normalized_dep(
     })
 }
 
+// Apply the same null-safe conflict guard to standalone writes, rechecks and
+// backfills. Keep the original created_at and conflict key on real updates.
+macro_rules! dep_upsert {
+    ($insert:literal) => {
+        concat!(
+            $insert,
+            " ON CONFLICT(task_id, block_id, dep_key) DO UPDATE SET",
+            " dep_kind=excluded.dep_kind, ref_repo=excluded.ref_repo, ref_number=excluded.ref_number,",
+            " ref_task_id=excluded.ref_task_id, state=excluded.state, cleared_at=excluded.cleared_at,",
+            " cleared_by=excluded.cleared_by, detail=excluded.detail",
+            " WHERE task_deps.dep_kind IS NOT excluded.dep_kind",
+            " OR task_deps.ref_repo IS NOT excluded.ref_repo",
+            " OR task_deps.ref_number IS NOT excluded.ref_number",
+            " OR task_deps.ref_task_id IS NOT excluded.ref_task_id",
+            " OR task_deps.state IS NOT excluded.state",
+            " OR task_deps.cleared_at IS NOT excluded.cleared_at",
+            " OR task_deps.cleared_by IS NOT excluded.cleared_by",
+            " OR task_deps.detail IS NOT excluded.detail",
+        )
+    };
+}
+
 fn dep_insert_statement(dep: &Value) -> (&'static str, Vec<Arg>) {
     (
-        "INSERT INTO task_deps \
+        dep_upsert!(
+            "INSERT INTO task_deps \
          (task_id, block_id, dep_kind, dep_key, ref_repo, ref_number, ref_task_id, state, created_at, cleared_at, cleared_by, detail) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
-         ON CONFLICT(task_id, block_id, dep_key) DO UPDATE SET \
-           dep_kind=excluded.dep_kind, ref_repo=excluded.ref_repo, ref_number=excluded.ref_number, \
-           ref_task_id=excluded.ref_task_id, state=excluded.state, cleared_at=excluded.cleared_at, \
-           cleared_by=excluded.cleared_by, detail=excluded.detail",
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+        ),
         vec![
             Arg::Int(dep["task_id"].as_i64().unwrap_or(0)),
             Arg::Text(dep["block_id"].as_str().unwrap_or_default().to_owned()),
@@ -554,25 +574,21 @@ fn dep_insert_statement(dep: &Value) -> (&'static str, Vec<Arg>) {
     )
 }
 
-const BACKFILL_DEP_INSERT_SQL: &str = "INSERT INTO task_deps \
+const BACKFILL_DEP_INSERT_SQL: &str = dep_upsert!(
+    "INSERT INTO task_deps \
     (task_id, block_id, dep_kind, dep_key, ref_repo, ref_number, ref_task_id, state, created_at, cleared_at, cleared_by, detail) \
     SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? \
     WHERE EXISTS (SELECT 1 FROM tasks WHERE id = ? AND status = 'blocked' \
-      AND blocked_deps = ? AND dep_blocked_until IS ?) \
-    ON CONFLICT(task_id, block_id, dep_key) DO UPDATE SET \
-      dep_kind=excluded.dep_kind, ref_repo=excluded.ref_repo, ref_number=excluded.ref_number, \
-      ref_task_id=excluded.ref_task_id, state=excluded.state, cleared_at=excluded.cleared_at, \
-      cleared_by=excluded.cleared_by, detail=excluded.detail";
+      AND blocked_deps = ? AND dep_blocked_until IS ?)"
+);
 
-const GUARDED_DEP_INSERT_SQL: &str = "INSERT INTO task_deps \
+const GUARDED_DEP_INSERT_SQL: &str = dep_upsert!(
+    "INSERT INTO task_deps \
     (task_id, block_id, dep_kind, dep_key, ref_repo, ref_number, ref_task_id, state, created_at, cleared_at, cleared_by, detail) \
     SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? \
     WHERE EXISTS (SELECT 1 FROM tasks WHERE id = ? AND status = 'blocked' \
-      AND dep_blocked_until IS ? AND blocked_deps = ?) \
-    ON CONFLICT(task_id, block_id, dep_key) DO UPDATE SET \
-      dep_kind=excluded.dep_kind, ref_repo=excluded.ref_repo, ref_number=excluded.ref_number, \
-      ref_task_id=excluded.ref_task_id, state=excluded.state, cleared_at=excluded.cleared_at, \
-      cleared_by=excluded.cleared_by, detail=excluded.detail";
+      AND dep_blocked_until IS ? AND blocked_deps = ?)"
+);
 
 /// Prepare one blocked-deps cache generation for an enclosing write batch.
 pub(crate) fn prepare_task_deps(
@@ -1078,5 +1094,118 @@ pub(crate) fn verb_link_list(t: &TursoBackend, req: &Value) -> Value {
     match t.query_objs(&sql, &[Arg::Int(task_id)], &[]) {
         Ok(rows) => ok(json!({"task_id": task_id, "links": rows})),
         Err(error) => terr(error),
+    }
+}
+
+#[cfg(test)]
+mod dependency_upsert_tests {
+    use super::*;
+    use rusqlite::{Connection, params_from_iter, types::Value as SqlValue};
+
+    fn execute(conn: &Connection, sql: &str, args: &[Arg]) -> usize {
+        conn.execute(
+            sql,
+            params_from_iter(args.iter().map(|arg| match arg {
+                Arg::Int(value) => SqlValue::Integer(*value),
+                Arg::Float(value) => SqlValue::Real(*value),
+                Arg::Text(value) => SqlValue::Text(value.clone()),
+                Arg::Null => SqlValue::Null,
+            })),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn dependency_upsert_skips_equal_rows_preserves_changes_and_block_guard() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE tasks (id INTEGER PRIMARY KEY, status TEXT, blocked_deps TEXT,
+               dep_blocked_until TEXT);
+             INSERT INTO tasks VALUES (7, 'blocked', '[]', 'deadline');
+             CREATE TABLE task_deps (
+               id INTEGER PRIMARY KEY AUTOINCREMENT, task_id INTEGER NOT NULL,
+               block_id TEXT NOT NULL, dep_kind TEXT NOT NULL, dep_key TEXT NOT NULL,
+               ref_repo TEXT, ref_number INTEGER, ref_task_id INTEGER,
+               state TEXT NOT NULL CHECK(state IN ('open', 'cleared', 'malformed')),
+               created_at TEXT NOT NULL, cleared_at TEXT, cleared_by TEXT,
+               detail TEXT NOT NULL, UNIQUE(task_id, block_id, dep_key));
+             CREATE INDEX task_deps_ref ON task_deps(ref_repo, ref_number, state);",
+        )
+        .unwrap();
+
+        for (mode, block_id) in ["direct", "backfill", "guarded"].into_iter().enumerate() {
+            let dep = json!({
+                "task_id": 7, "block_id": block_id, "dep_kind": "issue",
+                "dep_key": "dep", "state": "open", "created_at": "original", "detail": {},
+            });
+            let statement = |dep: &Value| {
+                let (sql, mut args) = dep_insert_statement(dep);
+                match mode {
+                    0 => (sql, args),
+                    1 => {
+                        args.extend([
+                            Arg::Int(7),
+                            Arg::Text("[]".into()),
+                            Arg::Text("deadline".into()),
+                        ]);
+                        (BACKFILL_DEP_INSERT_SQL, args)
+                    }
+                    _ => guard_task_dep_writes(vec![(sql, args)], 7, Some("deadline"), &[])
+                        .pop()
+                        .unwrap(),
+                }
+            };
+            let (sql, original) = statement(&dep);
+            assert_eq!(execute(&conn, sql, &original), 1, "{block_id}: insert");
+            assert_eq!(execute(&conn, sql, &original), 0, "{block_id}: duplicate");
+            for (field, value) in [
+                ("dep_kind", json!("pr")),
+                ("ref_repo", json!("owner/repo")),
+                ("ref_number", json!(42)),
+                ("ref_task_id", json!(9)),
+                ("state", json!("cleared")),
+                ("cleared_at", json!("now")),
+                ("cleared_by", json!("actor")),
+                ("detail", json!({"reason": "resolved"})),
+            ] {
+                let mut changed = dep.clone();
+                changed[field] = value;
+                changed["created_at"] = json!("replacement");
+                let (sql, modified) = statement(&changed);
+                assert_eq!(execute(&conn, sql, &modified), 1, "{block_id}: {field}");
+                assert_eq!(
+                    execute(&conn, sql, &modified),
+                    0,
+                    "{block_id}: stable {field}"
+                );
+                assert_eq!(
+                    execute(&conn, sql, &original),
+                    1,
+                    "{block_id}: restore {field}"
+                );
+            }
+            if mode != 0 {
+                let mut changed = dep.clone();
+                changed["detail"] = json!({"reason": "old generation"});
+                let (sql, modified) = statement(&changed);
+                conn.execute("UPDATE tasks SET dep_blocked_until = 'new deadline'", [])
+                    .unwrap();
+                assert_eq!(
+                    execute(&conn, sql, &modified),
+                    0,
+                    "{block_id}: stale generation"
+                );
+                conn.execute("UPDATE tasks SET dep_blocked_until = 'deadline'", [])
+                    .unwrap();
+            }
+            let row: (String, String) = conn
+                .query_row(
+                    "SELECT created_at, detail FROM task_deps WHERE block_id = ?",
+                    [block_id],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .unwrap();
+            assert_eq!(row, ("original".into(), "{}".into()));
+        }
     }
 }

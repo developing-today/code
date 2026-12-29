@@ -1,4 +1,11 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+//! Integration test for `id_core::graph::term::{ObjectRef, Term}` content
+//! and envelope reference serialization round-trips.
+//!
+//! ABI drift audit (2026-12-26): pure Rust graph-term serialization test
+//! with no FFI exports or Roc platform ABI surface (verified against
+//! `pkgs/id/examples/roc-world/ABI.md`, `pkgs/id/examples/roc-web-wasm/ABI.md`,
+//! and `pkgs/id/examples/roc-stdio/platform.roc`).
 
 use id_core::graph::term::{KIND_CONTENT, KIND_ENVELOPE, ObjectRef, Term};
 use id_core::id_shape::{ContentId, HashProfile};

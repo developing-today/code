@@ -160,7 +160,12 @@ pub fn verify_factory_discreetness(
             .map(|(name, _)| name.clone())
             .collect()
     };
-    let exfiltration = by_kind(ImpurityKind::ExternalIo);
+    let unknown = by_kind(ImpurityKind::Unknown);
+    if !unknown.is_empty() {
+        return Err(DiscreetnessRefusal::UncertifiedScan);
+    }
+    let mut exfiltration = by_kind(ImpurityKind::ExternalIo);
+    exfiltration.extend(by_kind(ImpurityKind::CrossAppBridge));
     if !exfiltration.is_empty() {
         return Err(DiscreetnessRefusal::ExfiltrationReachable {
             capabilities: exfiltration,
@@ -222,6 +227,14 @@ pub fn sense_key_projection(
             return Err(SenseKeyRefusal {
                 capability: name.clone(),
                 kind: *kind,
+            });
+        }
+    }
+    for name in &partition.used_impure {
+        if !partition.impurities.contains_key(name) {
+            return Err(SenseKeyRefusal {
+                capability: name.clone(),
+                kind: ImpurityKind::Unknown,
             });
         }
     }
@@ -322,5 +335,42 @@ mod tests {
         let refusal = sense_key_projection(&used.partition_by_purity()).unwrap_err();
         assert_eq!(refusal.capability, "chat.say");
         assert_eq!(refusal.kind, ImpurityKind::StateWrite);
+    }
+
+    #[test]
+    fn cross_app_bridge_and_unknown_capabilities_are_refused_by_discreetness() {
+        // `portal.send` is CrossAppBridge and can exfiltrate private data across app boundaries.
+        let bridge = scan(&["layout.self", "portal.send"], true);
+        assert_eq!(
+            verify_factory_discreetness(&bridge, &names(&["layout.self", "portal.send"])),
+            Err(DiscreetnessRefusal::ExfiltrationReachable {
+                capabilities: names(&["portal.send"]),
+            })
+        );
+
+        // An unknown capability fails closed as UncertifiedScan. Current
+        // production represents a dynamically computed (unclassifiable)
+        // reached name as `<unknown>` and only admits it on an uncertified
+        // scan (`UsedCaps::new_analyzer` rejects unregistered names and
+        // certified `<unknown>` records outright).
+        let unknown = scan(&["layout.self", "<unknown>"], false);
+        assert_eq!(
+            verify_factory_discreetness(&unknown, &names(&["layout.self", "<unknown>"])),
+            Err(DiscreetnessRefusal::UncertifiedScan)
+        );
+    }
+
+    #[test]
+    fn sense_key_refuses_cross_app_bridge_and_unclassified_used_impure() {
+        let bridge = scan(&["ipc.call"], true);
+        let refusal = sense_key_projection(&bridge.partition_by_purity()).unwrap_err();
+        assert_eq!(refusal.capability, "ipc.call");
+        assert_eq!(refusal.kind, ImpurityKind::CrossAppBridge);
+
+        let mut forged = scan(&["layout.self"], true).partition_by_purity();
+        forged.used_impure.insert("unclassified.cap".to_owned());
+        let forged_refusal = sense_key_projection(&forged).unwrap_err();
+        assert_eq!(forged_refusal.capability, "unclassified.cap");
+        assert_eq!(forged_refusal.kind, ImpurityKind::Unknown);
     }
 }

@@ -700,6 +700,22 @@ impl SearchBackend for LocalBackend {
         Ok(rows.iter().filter_map(detail_from_row).collect())
     }
 
+    fn chunk_owners(&self, ids: &[i64]) -> Result<std::collections::HashMap<i64, Vec<String>>> {
+        if ids.is_empty() {
+            return Ok(std::collections::HashMap::new());
+        }
+        match self.execute(&crate::filters::owners_stmt(ids)) {
+            Ok(rows) => Ok(crate::filters::owners_from_rows(&rows)),
+            // A store predating the generic label store has no
+            // owners to read: every chunk is ownerless (fail
+            // closed), not an error (#30921).
+            Err(e) if e.to_string().contains("no such table") => {
+                Ok(std::collections::HashMap::new())
+            }
+            Err(e) => Err(e),
+        }
+    }
+
     fn chunk_ids_by_hash(&self, canonical_hash: &str) -> Result<Vec<i64>> {
         let rows = self.execute(&Stmt::new(
             "SELECT id FROM chunks WHERE content_hash = ?1 ORDER BY id",

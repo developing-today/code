@@ -151,6 +151,16 @@ forwards = ["id-currency-registry/postgres"]
 note = "Opt-in Postgres adapter for the currency registry; ordinary `id` builds keep Postgres out of their dependency graph."
 
 [[feature]]
+name = "postgres-profile"
+status = "shipped"
+tree = "postgres-profile"
+adds = "Opt-in Postgres record-store capability profile crate (id-store-postgres, slice 9110-10)."
+requires = []
+roles = ["host"]
+forwards = ["id-store-postgres"]
+note = "Opt-in Postgres record-store capability profile (#10175); ordinary `id` builds keep Postgres out of their dependency graph."
+
+[[feature]]
 name = "rust"
 status = "designed"
 adds = "Rust toolchain capability (amendment 5): the baseline prerequisite for the compile act — ID needs it enabled to compile platforms at all — and, where a capability's platform implementation is Rust-based, the per-capability requirement for compiling a platform that selects it. One feature in both roles; the catalogue allows it."

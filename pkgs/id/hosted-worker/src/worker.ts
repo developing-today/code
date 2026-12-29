@@ -24,6 +24,7 @@
 // is #13710), so control-plane writes beyond owner scope fail closed
 // inside the DO's own role check.
 
+import { parseTenantWorkerLimits, TENANT_WORKER_RETRY_AFTER_SECONDS } from "./tenant-worker-limits.ts";
 import {
   FailClosed,
   SUPPORTED_JURISDICTIONS,
@@ -47,6 +48,7 @@ import { TenancyRegistry, type TenancyDatabase } from "./tenancy-registry.ts";
 import {
   HDR_REGISTRY_DROP,
   HDR_REGISTRY_STAMP,
+  HDR_REGISTRY_VERIFIED,
   RegistryRowCache,
   dropRegistryStamp,
   HDR_REGISTRY_CACHED,
@@ -97,11 +99,16 @@ import { HDR_BLOB_HOLDER } from "./blob-holder-do.ts";
 import { holderTick, type HolderDriverEnv } from "./blob-holder-backfill.ts";
 import { HDR_METER_ROLLUP, meterTick, type MeterDriverEnv } from "./meter-rollup.ts";
 
-interface Env extends CapabilitiesEnv {
+import { graphSessionFetch, isGraphSessionPath, type GraphSessionEnv } from "./graph-session.ts";
+
+interface Env extends CapabilitiesEnv, GraphSessionEnv {
   USERS: ObjectNamespaceLike;
   /** Workers for Platforms namespace containing one script per D1
    * tenant. The script name is derived only from the registry id. */
   TENANT_WORKERS?: TenantWorkerNamespaceLike;
+  /** Per-request limits for tenant Worker scripts, as JSON with
+   * `cpuMs` and `subRequests` (#30975). Unset means none. */
+  TENANT_WORKER_LIMITS?: string;
   /** Present only inside a tenant-specific WFP script; used to reject
    * a request routed with another tenant's registry id. */
   TENANT_DB_ID?: string;
@@ -237,7 +244,8 @@ async function tenantOpsFetch(
  * export stays open); everything else is a write. The bridge
  * WebSocket counts as a write: a session can push. */
 function isDataPlaneRead(method: string, path: string): boolean {
-  if (method === "GET" || method === "HEAD") return path !== "/v1/bridge/ws" && path !== "/ws/world";
+  if (method === "GET" || method === "HEAD")
+    return path !== "/v1/bridge/ws" && path !== "/ws/world" && !isGraphSessionPath(path);
   return method === "POST" && path === "/v1/bridge/pull";
 }
 
@@ -442,7 +450,7 @@ function registryCacheableRoute(pathname: string): boolean {
   if (pathname === "/v1/tenant" || pathname.startsWith("/v1/tenant/")) return false;
   if (pathname === "/v1/publications" || pathname.startsWith("/v1/publications/")) return false;
   if (pathname.startsWith("/v1/internal/")) return false;
-  return !isWorldSessionPath(pathname);
+  return !isWorldSessionPath(pathname) && !isGraphSessionPath(pathname);
 }
 
 /** Whether a request's body, if any, can be held for one retry: no
@@ -658,6 +666,14 @@ const frontDoor = {
       // above stay open so the state stays readable in every state.
       const lifecycleRefusal = tenantStateRefusal(binding.tenantState ?? null, req.method, url.pathname);
       if (lifecycleRefusal !== null) throw lifecycleRefusal;
+      if (isGraphSessionPath(url.pathname)) {
+        // Both halves of an editing session require a provisioned tenant.
+        // The pre-tenant jurisdiction fallback only applies to other routes.
+        if (binding.tenantState !== "active" || binding.tenantJurisdiction !== caller.jurisdiction) {
+          throw new FailClosed(403, "graph_tenant_unavailable", "graph session requires an active tenant");
+        }
+        return await graphSessionFetch(req, env, { ...caller, jurisdiction });
+      }
       if (isWorldSessionPath(url.pathname)) {
         return await worldSessionFetch(req, env, caller, jurisdiction);
       }
@@ -696,7 +712,7 @@ const frontDoor = {
       const useTenantWorker =
         tenantDatabaseId !== null && activation !== null && activation.databaseId === tenantDatabaseId.toLowerCase();
       const stub = useTenantWorker
-        ? tenantWorkerStub(env.TENANT_WORKERS, tenantDatabaseId)
+        ? tenantWorkerStub(env.TENANT_WORKERS, tenantDatabaseId, parseTenantWorkerLimits(env.TENANT_WORKER_LIMITS))
         : userStub(env.USERS, bindingId, jurisdiction);
       const headers = new Headers(req.headers);
       headers.delete("x-binding-id");
@@ -739,15 +755,17 @@ const frontDoor = {
       headers.delete(HDR_TENANT_DATABASE_ID);
       if (useTenantWorker) headers.set(HDR_TENANT_DATABASE_ID, tenantDatabaseId);
       // #29625: the stamp of the registry row this route was chosen
-      // from, for the UserDO to verify. Tenant Worker scripts cannot
-      // read the central registry, so they get none.
+      // from, for the UserDO to verify. A tenant Worker's UserDO reads
+      // its stamp from TenantOpsDO (#30203); its row is cached only
+      // once its script has answered that it verified one, so a
+      // script uploaded before that never serves a cached route.
       headers.delete(HDR_REGISTRY_STAMP);
       headers.delete(HDR_REGISTRY_DROP);
       headers.delete(HDR_REGISTRY_CACHED);
-      const stamp = useTenantWorker ? null : (cachedRow?.stamp ?? (await registryStamp(binding)));
-      if (stamp !== null) headers.set(HDR_REGISTRY_STAMP, stamp);
-      if (stamp !== null && cachedRow) headers.set(HDR_REGISTRY_CACHED, "1");
-      if (stamp !== null && registryCacheable && !cachedRow) registryRows.set(bindingId, binding, stamp);
+      const stamp = cachedRow?.stamp ?? (await registryStamp(binding));
+      headers.set(HDR_REGISTRY_STAMP, stamp);
+      if (cachedRow) headers.set(HDR_REGISTRY_CACHED, "1");
+      if (registryCacheable && !cachedRow && !useTenantWorker) registryRows.set(bindingId, binding, stamp);
       // #30040: a body routed on a cached row is held, so the retry on
       // a stale row can send it again. Its declared length bounds it.
       const heldBody = cachedRow && hasBody ? await req.arrayBuffer() : null;
@@ -757,7 +775,23 @@ const frontDoor = {
         body: heldBody ?? (hasBody ? (req.body ?? undefined) : undefined),
         duplex: "half",
       } as RequestInit);
-      const response = await stub.fetch(forwarded);
+      let response: Response;
+      try {
+        response = await stub.fetch(forwarded);
+      } catch (e) {
+        if (!useTenantWorker) throw e;
+        // #30975: a tenant script that threw, including one stopped
+        // by its CPU or subrequest limit, is answered by name.
+        console.error("tenant worker failed", e instanceof Error ? e.message : String(e));
+        return json(
+          { error: "tenant_worker_failed", message: "the tenant's Worker could not answer this request" },
+          503,
+          { "retry-after": String(TENANT_WORKER_RETRY_AFTER_SECONDS) },
+        );
+      }
+      if (useTenantWorker && registryCacheable && !cachedRow && response.headers.get(HDR_REGISTRY_VERIFIED) === "1") {
+        registryRows.set(bindingId, binding, stamp);
+      }
       if (cachedRow && (await isRegistryStale(response))) {
         // The cached row is stale: forget it and route once more on a
         // fresh read. A retry that is refused again is answered as is.

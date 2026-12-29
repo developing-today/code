@@ -34,6 +34,7 @@
 //! origin's outbox owns retries.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use iroh::{Endpoint, EndpointAddr};
 
@@ -96,6 +97,70 @@ impl NextPeers for Vec<(String, EndpointAddr)> {
 /// Needs a Tokio runtime when it delivers: the fan-out tasks are spawned
 /// with [`tokio::spawn`], which the gate's accepting connection already
 /// provides in a served relay.
+/// Lock-free snapshot of [`ForwardingSink`] local and fan-out delivery counters.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ForwardingMetrics {
+    /// Messages handed to the local sink.
+    pub local_delivered: u64,
+    /// Fan-out batches blocked by the outbound boundary gate.
+    pub boundary_refused: u64,
+    /// Outbound per-peer fan-out tasks spawned.
+    pub fanout_spawned: u64,
+    /// Outbound fan-out forwards that returned [`Outcome::Delivered`].
+    pub fanout_delivered: u64,
+    /// Outbound fan-out forwards that returned refusal or retry outcomes.
+    pub fanout_failed: u64,
+}
+
+impl ForwardingMetrics {
+    /// Whether no local deliveries or fan-out attempts have been observed yet.
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.local_delivered == 0
+            && self.boundary_refused == 0
+            && self.fanout_spawned == 0
+            && self.fanout_delivered == 0
+            && self.fanout_failed == 0
+    }
+
+    /// Saturating per-counter delta since an `earlier` snapshot.
+    #[must_use]
+    pub const fn delta_since(&self, earlier: &Self) -> Self {
+        Self {
+            local_delivered: self.local_delivered.saturating_sub(earlier.local_delivered),
+            boundary_refused: self
+                .boundary_refused
+                .saturating_sub(earlier.boundary_refused),
+            fanout_spawned: self.fanout_spawned.saturating_sub(earlier.fanout_spawned),
+            fanout_delivered: self
+                .fanout_delivered
+                .saturating_sub(earlier.fanout_delivered),
+            fanout_failed: self.fanout_failed.saturating_sub(earlier.fanout_failed),
+        }
+    }
+}
+
+#[derive(Default)]
+struct ForwardingCounters {
+    local_delivered: AtomicU64,
+    boundary_refused: AtomicU64,
+    fanout_spawned: AtomicU64,
+    fanout_delivered: AtomicU64,
+    fanout_failed: AtomicU64,
+}
+
+impl ForwardingCounters {
+    fn snapshot(&self) -> ForwardingMetrics {
+        ForwardingMetrics {
+            local_delivered: self.local_delivered.load(Ordering::Relaxed),
+            boundary_refused: self.boundary_refused.load(Ordering::Relaxed),
+            fanout_spawned: self.fanout_spawned.load(Ordering::Relaxed),
+            fanout_delivered: self.fanout_delivered.load(Ordering::Relaxed),
+            fanout_failed: self.fanout_failed.load(Ordering::Relaxed),
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct ForwardingSink {
     self_id: String,
@@ -104,6 +169,7 @@ pub struct ForwardingSink {
     local: Arc<dyn LocalSink>,
     boundary_gate: Option<Arc<dyn RelayBoundaryGate>>,
     group_frontier: Option<Arc<dyn MembershipFrontier>>,
+    counters: Arc<ForwardingCounters>,
 }
 
 impl ForwardingSink {
@@ -121,6 +187,7 @@ impl ForwardingSink {
             local: Arc::new(local),
             boundary_gate: None,
             group_frontier: None,
+            counters: Arc::new(ForwardingCounters::default()),
         }
     }
 
@@ -152,6 +219,30 @@ impl ForwardingSink {
         peers: impl NextPeers + 'static,
     ) -> Self {
         Self::new(self_id, endpoint, peers, DropLocal)
+    }
+
+    /// Lock-free snapshot of local delivery and outbound fan-out counters.
+    #[must_use]
+    pub fn metrics(&self) -> ForwardingMetrics {
+        self.counters.snapshot()
+    }
+
+    /// This relay's configured identity string.
+    #[must_use]
+    pub fn self_id(&self) -> &str {
+        &self.self_id
+    }
+
+    /// Whether an outbound boundary evaluator gate is installed.
+    #[must_use]
+    pub fn has_boundary_gate(&self) -> bool {
+        self.boundary_gate.is_some()
+    }
+
+    /// Whether a group-membership frontier is installed for target filtering.
+    #[must_use]
+    pub fn has_group_frontier(&self) -> bool {
+        self.group_frontier.is_some()
     }
 
     /// The neighbours this delivery goes on to: every configured peer
@@ -224,11 +315,17 @@ impl std::fmt::Debug for ForwardingSink {
 impl ChainedSink for ForwardingSink {
     fn deliver(&self, forwarded: &RelayedMessage) {
         self.local.deliver(forwarded);
+        self.counters
+            .local_delivered
+            .fetch_add(1, Ordering::Relaxed);
         let targets = self.next_targets(forwarded);
         if targets.is_empty() {
             return;
         }
         if let Some(refused) = self.check_boundary(&forwarded.envelope.origin) {
+            self.counters
+                .boundary_refused
+                .fetch_add(1, Ordering::Relaxed);
             tracing::warn!(
                 origin = %forwarded.envelope.origin,
                 target_count = targets.len(),
@@ -241,15 +338,22 @@ impl ChainedSink for ForwardingSink {
         for (relay, addr) in targets {
             let msg = Arc::clone(&msg);
             let endpoint = self.endpoint.clone();
+            let counters = Arc::clone(&self.counters);
+            counters.fanout_spawned.fetch_add(1, Ordering::Relaxed);
             tokio::spawn(async move {
                 let outcome = forward_message(&endpoint, addr, &msg).await;
                 match outcome {
-                    Outcome::Delivered => {}
-                    other => tracing::warn!(
-                        relay = %relay,
-                        outcome = ?other,
-                        "chained relay fan-out did not deliver"
-                    ),
+                    Outcome::Delivered => {
+                        counters.fanout_delivered.fetch_add(1, Ordering::Relaxed);
+                    }
+                    other => {
+                        counters.fanout_failed.fetch_add(1, Ordering::Relaxed);
+                        tracing::warn!(
+                            relay = %relay,
+                            outcome = ?other,
+                            "chained relay fan-out did not deliver"
+                        );
+                    }
                 }
             });
         }
@@ -509,6 +613,16 @@ mod tests {
 
         sink.deliver(&msg);
         assert_eq!(checks.load(std::sync::atomic::Ordering::SeqCst), 1);
+        let m = sink.metrics();
+        assert_eq!(m.local_delivered, 1);
+        assert_eq!(m.boundary_refused, 1);
+        assert_eq!(m.fanout_spawned, 0);
+        assert!(!m.is_empty());
+        assert!(sink.has_boundary_gate());
+        assert!(!sink.has_group_frontier());
+        assert_eq!(sink.self_id(), key_id(7));
+        let delta = m.delta_since(&ForwardingMetrics::default());
+        assert_eq!(delta, m);
     }
 }
 #[cfg(test)]

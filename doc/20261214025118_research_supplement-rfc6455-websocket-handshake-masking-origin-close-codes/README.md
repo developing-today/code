@@ -39,3 +39,8 @@ This supplement synthesizes the HTTP/1.1 opening handshake, asymmetric client-to
 ## 5. Sources
 
 - [RFC 6455: The WebSocket Protocol -- RFC Editor](https://www.rfc-editor.org/info/rfc6455/)
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Cross-Site WebSocket Hijacking (CSWSH) | Authenticating WebSocket handshakes with ambient cookies without checking the `Origin` header | Strictly allowlist `Origin` on the HTTP upgrade request and bind sockets to revocable sessions |
+  | Unbounded memory exhaustion from oversized frames | Accepting arbitrary declared frame lengths (up to `2^63` bytes) or unbounded fragmented messages | Enforce explicit per-frame and per-message size caps and close violating peers with status code `1009` |
+  | Masking-bit protocol violations | Skipping client mask validation on TLS-terminated listeners or accidentally masking server frames | Enforce RFC 6455 Section 5.1 masking invariants on both `ws://` and `wss://`, closing on mismatch with `1002` |

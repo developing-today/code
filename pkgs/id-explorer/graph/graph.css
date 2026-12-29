@@ -13,7 +13,8 @@
 body {
   max-width: 82rem;
   margin: auto;
-  padding: 0 clamp(1rem, 4vw, 3rem) 3rem;
+  padding: max(0px, env(safe-area-inset-top, 0px)) max(clamp(1rem, 4vw, 3rem), env(safe-area-inset-right, 0px))
+    max(3rem, env(safe-area-inset-bottom, 0px)) max(clamp(1rem, 4vw, 3rem), env(safe-area-inset-left, 0px));
 }
 header,
 .intro,
@@ -48,7 +49,7 @@ header {
   padding: 0.4rem 0.6rem;
   border-radius: 50% 50% 8% 50%;
 }
-header span::before {
+header:not(.id-shell) span::before {
   content: "";
   background: var(--id-accent, #29775c);
   display: inline-block;
@@ -167,18 +168,22 @@ button:disabled {
   opacity: 0.48;
   cursor: default;
 }
-button:hover:enabled,
-.button:hover {
-  background: var(--id-raised, #e3ede3);
+@media (hover: hover) {
+  button:hover:enabled,
+  .button:hover {
+    background: var(--id-raised, #e3ede3);
+  }
 }
 .solid {
   background: var(--green);
   color: var(--id-on-accent, white);
   border-color: var(--green);
 }
-.solid:hover:enabled,
-.button.solid:hover {
-  background: var(--id-accent, #0c433a);
+@media (hover: hover) {
+  .solid:hover:enabled,
+  .button.solid:hover {
+    background: var(--id-accent, #0c433a);
+  }
 }
 :focus-visible,
 .button:focus-within {
@@ -245,8 +250,10 @@ form label > *:not(small) {
   border-color: var(--id-border, #bed1e3);
   overflow-wrap: anywhere;
 }
-#properties button:hover {
-  background: var(--id-raised, #e2eafb);
+@media (hover: hover) {
+  #properties button:hover {
+    background: var(--id-raised, #e2eafb);
+  }
 }
 #info,
 #properties button {
@@ -303,10 +310,15 @@ svg {
 svg g {
   cursor: pointer;
 }
-svg g:focus rect,
-svg g:hover rect {
+svg g:focus rect {
   stroke: #f9bd68;
   stroke-width: 4px;
+}
+@media (hover: hover) {
+  svg g:hover rect {
+    stroke: #f9bd68;
+    stroke-width: 4px;
+  }
 }
 svg text {
   pointer-events: none;

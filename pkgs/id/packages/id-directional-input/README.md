@@ -19,8 +19,8 @@ on focus loss. Unknown releases are harmless; overflow leaves state intact.
 
 ## Exported API and nominal types
 
-- **`DirectionInput`**: `start({})`, `set(state, source, direction, held)`,
-  `cancel(state, source)`, `clear_all(state)` (releases all three sources),
+- **[`DirectionInput`](DirectionInput.roc)**: `start({})`, `set(state, source, direction, held)`,
+  `cancel(state, source)`, `cancel_all(state)` / `clear_all(state)` (releases all three sources), `source_held(state, source)`,
   `axes(state)` (returning `{ x : I64, y : I64 }` with east/south positive and
   opposite directions cancelling per axis), and query helpers
   `is_held(state, direction)`, `any_held(state)`, and `is_neutral(state)`
@@ -28,7 +28,7 @@ on focus loss. Unknown releases are harmless; overflow leaves state intact.
   Exported nominal types: `Source` (`Keyboard`, `Pad`, `Touch`), `Direction`
   (`North`, `East`, `South`, `West`), `Held` (`{ north, east, south, west }`),
   `State` (`{ keyboard, pad, touch }`), and `Axes` (`{ x, y }`).
-- **`Contacts`**: `start({})`, `count(state)`, `is_empty(state)`,
+- **[`Contacts`](Contacts.roc)**: `start({})`, `count(state)`, `is_empty(state)`, `is_full(state)`, `has_contact(state, id)`,
   `is_holding(state, id)`, `direction_of(state, id)` (returning
   `Try(DirectionInput.Direction, [Missing])`), `latest(state)` (returning
   `Try(Contact, [Empty])`), `hold(state, id, direction)` (returning
@@ -37,3 +37,25 @@ on focus loss. Unknown releases are harmless; overflow leaves state intact.
   on `DirectionInput.State`). Exported nominal types: `Contact`
   (`{ id, direction }`), `State` (`{ contacts }`), and `Failure`
   (`AtCapacity`).
+
+## Testing
+
+Run both the inline package suite and the external consumer suite from the repository root with the repository-pinned Roc compiler on Fleet:
+
+```sh
+roc test pkgs/id/packages/id-directional-input/package.roc
+roc test pkgs/id/packages/id-directional-input/tests/package.roc
+```
+
+[`package.roc`](package.roc) exposes `[DirectionInput, Contacts]` with zero dependencies and carries 11 inline `expect` assertions ([`Contacts.roc`](Contacts.roc): 7, [`DirectionInput.roc`](DirectionInput.roc): 4). The [test manifest](tests/package.roc) mounts `input: "../package.roc"` and runs 19 `expect` assertions across three modules (30 total across package and consumer suites):
+
+- [`tests/Consumer.roc`](tests/Consumer.roc) (8 `expect`s)
+- [`tests/ContactsConsumer.roc`](tests/ContactsConsumer.roc) (8 `expect`s)
+- [`tests/DirectionInput0014z.roc`](tests/DirectionInput0014z.roc) (3 `expect`s covering independent sources, axis cancellation, and reset)
+
+## Scheduled CI & Fleet Registry
+
+Recurring `pkgs/id` verification schedules are tracked in [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md):
+
+- [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml): scheduled daily at `17 7 * * *` (UTC).
+- [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml): scheduled daily at `41 8 * * *` (UTC).

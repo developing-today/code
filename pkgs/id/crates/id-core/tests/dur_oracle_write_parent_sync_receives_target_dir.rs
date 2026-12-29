@@ -1,4 +1,4 @@
-//! Durable write oracle: sync_parent callback receives target parent directory.
+//! Durable write oracle: `sync_parent` callback receives target parent directory.
 //!
 //! Refs #10192
 

@@ -166,6 +166,30 @@ impl CapDiff {
     pub const fn triggers(&self) -> bool {
         !self.new_classes.is_empty()
     }
+
+    /// Whether the comparison is silent (no uncovered classes).
+    #[must_use]
+    pub const fn is_silent(&self) -> bool {
+        self.new_classes.is_empty()
+    }
+
+    /// Number of uncovered capability classes in this diff.
+    #[must_use]
+    pub const fn len(&self) -> usize {
+        self.new_classes.len()
+    }
+
+    /// Whether `class` appears among the uncovered classes.
+    #[must_use]
+    pub fn contains(&self, class: &str) -> bool {
+        self.new_classes.iter().any(|entry| entry == class)
+    }
+
+    /// Whether the diff contains the fail-closed `unknown` class.
+    #[must_use]
+    pub fn has_unknown(&self) -> bool {
+        self.contains(crate::cap_class::CLASS_UNKNOWN)
+    }
 }
 
 /// Compare `new` (a message set computed by [`message_set`]) against
@@ -666,6 +690,33 @@ mod tests {
                 prop_assert!(!compare(&b, &covered).triggers());
             }
         }
+    }
+
+    #[test]
+    fn cap_diff_query_helpers_report_silence_counts_and_unknowns() {
+        let silent = compare(&classes(&[CLASS_CHAT_READ]), &classes(&[CLASS_CHAT_READ]));
+        assert!(silent.is_silent());
+        assert!(!silent.triggers());
+        assert_eq!(silent.len(), 0);
+        assert!(!silent.contains(CLASS_CHAT_READ));
+        assert!(!silent.has_unknown());
+
+        let changed = compare(
+            &classes(&[CLASS_CHAT_READ]),
+            &classes(&[CLASS_CHAT_READ, CLASS_CHAT_WRITE, CLASS_DEVICE_LOCATION]),
+        );
+        assert!(!changed.is_silent());
+        assert!(changed.triggers());
+        assert_eq!(changed.len(), 2);
+        assert!(changed.contains(CLASS_CHAT_WRITE));
+        assert!(changed.contains(CLASS_DEVICE_LOCATION));
+        assert!(!changed.has_unknown());
+
+        let uncomputable = uncomputable_diff();
+        assert!(uncomputable.triggers());
+        assert!(!uncomputable.is_silent());
+        assert_eq!(uncomputable.len(), 1);
+        assert!(uncomputable.has_unknown());
     }
 
     #[test]

@@ -64,6 +64,20 @@ export interface UsageMeter {
   bridgeBytes: number;
 }
 
+export interface UsageMeterReconciliation {
+  ok: boolean;
+  metered: UsageMeter | null;
+  actual: UsageMeter;
+  driftBytes: number;
+}
+
+const isValidCounter = (v: number): boolean => Number.isFinite(v) && v >= 0;
+
+/** Total metered storage bytes across KV, blobs, and bridge planes. */
+export function totalUsageBytes(meter: UsageMeter): number {
+  return meter.kvBytes + meter.blobBytes + meter.bridgeBytes;
+}
+
 function isNonNegativeSafeInt(value: number): boolean {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
@@ -175,4 +189,127 @@ export function readUsageMeter(sql: {
     bridgeBytes: bridge.bytes,
   };
   return isValidUsageMeter(meter) ? meter : null;
+}
+
+/** Fractional share of tracked bytes held by each storage plane (`0` when empty). */
+export interface UsagePlaneShares {
+  kv: number;
+  blobs: number;
+  bridge: number;
+}
+
+/** Compare the trigger-maintained usage_meter against a full table recount. */
+export function reconcileUsageMeter(sql: {
+  exec(query: string): { toArray(): Record<string, unknown>[] };
+}): UsageMeterReconciliation {
+  const one = (query: string) => sql.exec(query).toArray()[0] ?? {};
+  const kv = one("SELECT COUNT(*) AS n, COALESCE(SUM(LENGTH(CAST(value AS BLOB))), 0) AS bytes FROM kv");
+  const blobs = one("SELECT COUNT(*) AS n, COALESCE(SUM(size), 0) AS bytes FROM blobs");
+  const bridge = one(
+    `SELECT (SELECT COALESCE(SUM(LENGTH(bytes)), 0) FROM bridge_events)
+          + (SELECT COALESCE(SUM(LENGTH(bytes)), 0) FROM bridge_waiting)
+          + (SELECT COALESCE(SUM(LENGTH(bytes)), 0) FROM bridge_proof_headers) AS bytes`,
+  );
+  const actual: UsageMeter = {
+    kvCount: Number(kv.n ?? 0),
+    kvBytes: Number(kv.bytes ?? 0),
+    blobCount: Number(blobs.n ?? 0),
+    blobBytes: Number(blobs.bytes ?? 0),
+    bridgeBytes: Number(bridge.bytes ?? 0),
+  };
+  const metered = readUsageMeter(sql);
+  if (metered === null) {
+    return { ok: false, metered: null, actual, driftBytes: -totalUsageBytes(actual) };
+  }
+  const ok =
+    metered.kvCount === actual.kvCount &&
+    metered.kvBytes === actual.kvBytes &&
+    metered.blobCount === actual.blobCount &&
+    metered.blobBytes === actual.blobBytes &&
+    metered.bridgeBytes === actual.bridgeBytes;
+  return {
+    ok,
+    metered,
+    actual,
+    driftBytes: totalUsageBytes(metered) - totalUsageBytes(actual),
+  };
+}
+/** Combines two UsageMeter snapshots by summing every plane's count and byte totals. */
+export function addUsageMeters(a: UsageMeter, b: UsageMeter): UsageMeter {
+  return {
+    kvCount: a.kvCount + b.kvCount,
+    kvBytes: a.kvBytes + b.kvBytes,
+    blobCount: a.blobCount + b.blobCount,
+    blobBytes: a.blobBytes + b.blobBytes,
+    bridgeBytes: a.bridgeBytes + b.bridgeBytes,
+  };
+}
+
+/**
+ * Aggregates multiple validated {@link UsageMeter} snapshots into a single
+ * fleet or tenant rollup, throwing `RangeError` on invalid input or safe-integer overflow.
+ */
+export function aggregateUsageMeters(meters: readonly UsageMeter[]): UsageMeter {
+  let kvCount = 0;
+  let kvBytes = 0;
+  let blobCount = 0;
+  let blobBytes = 0;
+  let bridgeBytes = 0;
+  for (const meter of meters) {
+    if (!isValidUsageMeter(meter)) {
+      throw new RangeError("aggregateUsageMeters received an invalid UsageMeter snapshot");
+    }
+    kvCount += meter.kvCount;
+    kvBytes += meter.kvBytes;
+    blobCount += meter.blobCount;
+    blobBytes += meter.blobBytes;
+    bridgeBytes += meter.bridgeBytes;
+  }
+  const combined: UsageMeter = { kvCount, kvBytes, blobCount, blobBytes, bridgeBytes };
+  if (!isValidUsageMeter(combined)) {
+    throw new RangeError("aggregateUsageMeters exceeded MAX_SAFE_INTEGER");
+  }
+  return combined;
+}
+
+/**
+ * Fast O(1) pre-write storage-ladder check: returns true iff adding `addedBytes`
+ * keeps tracked storage within `limitBytes`.
+ */
+export function canFitWrite(meter: UsageMeter, limitBytes: number, addedBytes: number): boolean {
+  if (!isValidUsageMeter(meter)) {
+    throw new RangeError("canFitWrite received an invalid UsageMeter snapshot");
+  }
+  if (!Number.isFinite(limitBytes) || limitBytes < 0) {
+    throw new RangeError(`invalid limitBytes: ${String(limitBytes)}`);
+  }
+  if (!isNonNegativeSafeInt(addedBytes)) {
+    throw new RangeError(`invalid addedBytes: ${String(addedBytes)}`);
+  }
+  return totalMeterBytes(meter) + addedBytes <= limitBytes;
+}
+
+/** Returns each storage plane's fractional share of tracked bytes (`0` across all planes when empty). */
+export function usagePlaneShares(meter: UsageMeter): UsagePlaneShares {
+  if (!isValidUsageMeter(meter)) {
+    throw new RangeError("usagePlaneShares received an invalid UsageMeter snapshot");
+  }
+  const total = totalMeterBytes(meter);
+  if (total === 0) return { kv: 0, blobs: 0, bridge: 0 };
+  return {
+    kv: meter.kvBytes / total,
+    blobs: meter.blobBytes / total,
+    bridge: meter.bridgeBytes / total,
+  };
+}
+
+/** Normalized byte share in `[0, 1]` for each storage plane (all zero when empty). */
+export function planeByteShares(meter: UsageMeter): { kv: number; blobs: number; bridge: number } {
+  const total = totalMeterBytes(meter);
+  if (total <= 0) return { kv: 0, blobs: 0, bridge: 0 };
+  return {
+    kv: meter.kvBytes / total,
+    blobs: meter.blobBytes / total,
+    bridge: meter.bridgeBytes / total,
+  };
 }

@@ -90,11 +90,28 @@ export function cameraFrame(previous,player,hotel,{
   ty=clamp(ty,minY,maxY)
   let rawBounds=p.y>=220&&!riding?hotel.bounds(p.x,p.y):null
   if(rawBounds?.name==='Arcade'){
-    // The open south aisle continues into the Atrium. Follow across it
-    // without pushing the view a half-screen north. Ease in the eastern
-    // partition only as we approach the Backroom door (y=1250..1370).
-    const aisle=clamp((p.y-1370)/(rawBounds.bottom-1370),0,1)
-    rawBounds={...rawBounds,bottom:exterior.bottom,right:rawBounds.right+w/2*aisle}
+    const arcadeDoor=hotel.objects?.find?.(o=>o.kind==='shutter'&&o.key==='arcade')
+    if(!arcadeDoor?.solid){
+      // The open south aisle continues into the Atrium. Follow across it
+      // without pushing the view a half-screen north. Ease in the eastern
+      // partition only inside the open doorway lane (x <= -348); keep it
+      // clamped strictly at x=-72 like an exterior wall past x=-200.
+      const aisle=clamp((p.y-1370)/(rawBounds.bottom-1370),0,1)
+      const eastFade=clamp((-200-p.x)/148,0,1)
+      rawBounds={...rawBounds,bottom:exterior.bottom,right:rawBounds.right+w/2*aisle*eastFade}
+    }
+  }
+  if(rawBounds?.name==='Atrium'){
+    const arcadeDoor=hotel.objects?.find?.(o=>o.kind==='shutter'&&o.key==='arcade')
+    if(!arcadeDoor?.solid&&p.x>=-1180&&p.x<=-348){
+      rawBounds={...rawBounds,top:exterior.top}
+    }
+  }
+  if(rawBounds?.name==='Reception'&&top>0){
+    // Keep the Reception north baffle and counter clear of top HUD chrome on
+    // narrow viewports while clamping strictly to the open Atrium directly north
+    // (never exterior void) and tight west/east/south room walls.
+    rawBounds={...rawBounds,top:Math.max(1840,Math.min(rawBounds.top,rawBounds.top-top/z))}
   }
   if(rawBounds?.name==='Den'){
     const denDoor=hotel.objects?.find?.(o=>o.kind==='shutter'&&o.key==='den')
@@ -111,7 +128,9 @@ export function cameraFrame(previous,player,hotel,{
   }
   const validPrev=Boolean(previous&&Number.isFinite(previous.cx)&&Number.isFinite(previous.cy)&&
     Number.isFinite(previous.x)&&Number.isFinite(previous.y))
-  const snap=!validPrev||previous.w!==w||previous.h!==h||riding||reduced||
+  const roomChangedFocus=Boolean(validPrev&&focus&&rawBounds&&previous.y>=220&&
+    hotel.bounds(previous.x,previous.y)?.name!==rawBounds.name)
+  const snap=!validPrev||previous.w!==w||previous.h!==h||riding||reduced||roomChangedFocus||
     Math.abs(previous.x-p.x)>w||Math.abs(previous.y-p.y)>h
   const seconds=clamp(safeDt,0,.05)
   const follow=1-Math.exp(-seconds*12)

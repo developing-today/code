@@ -2968,12 +2968,22 @@ mod tests {
         assert_eq!(replayed_grant, first_grant);
         assert_eq!(svc.store().grant_count(), 1);
         assert_eq!(svc.store().registry().len(), 1);
+        // The hold is a pending transfer (§1.1): it has not posted
+        // value to the hold account, and the replay must not have
+        // issued a second one — the single deterministic transfer
+        // is still the only one, still pending.
         assert_eq!(
             svc.ledger()
                 .account_balance(hold_account_for(LEDGER_ID))
                 .unwrap()
                 .credits_posted,
-            AMOUNT
+            0
+        );
+        assert_eq!(
+            svc.ledger()
+                .try_pending_transfer_state(transfer_id_for_grant("grant-replay"))
+                .unwrap(),
+            Some(crate::currency_poc::ledger::PendingTransferState::Pending)
         );
     }
 

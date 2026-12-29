@@ -246,10 +246,7 @@ impl Failure {
     pub const fn is_network_or_load(&self) -> bool {
         matches!(
             self,
-            Self::Status(429 | 500..=599)
-                | Self::Deadline
-                | Self::Connection
-                | Self::CapacityLimit
+            Self::Status(429 | 500..=599) | Self::Deadline | Self::Connection | Self::CapacityLimit
         )
     }
 

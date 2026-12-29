@@ -79,3 +79,11 @@ Web export alone is not its oracle.
 - [ID shell contract v1](../../contract/shell-contract.v1.json)
 - [Godot WebSocketPeer 4.7 docs](https://docs.godotengine.org/en/4.7/classes/class_websocketpeer.html)
 - [Godot Web export 4.7 docs](https://docs.godotengine.org/en/4.7/tutorials/export/exporting_for_web.html)
+
+## Fleet Schedule & CI References
+
+Automated checks and scheduled runs covering `pkgs/id` components are tracked in the repository's central schedule registry and GitHub Actions workflows:
+
+- [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
+- [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC).
+- [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC).

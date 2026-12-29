@@ -1,3 +1,7 @@
+// ABI scope: host-side Rust integration test for `id_worlds::world::signed`;
+// defines no C/WASM FFI exports or Roc platform shims. Guest-to-host ABI
+// contracts live in `pkgs/id/examples/roc-world/ABI.md`,
+// `pkgs/id/examples/roc-web-wasm/ABI.md`, and `pkgs/id/examples/roc-stdio/platform.roc`.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use id_worlds::world::signed::{MOVE_KIND, MoveChain, sign_move, world_group};

@@ -126,7 +126,11 @@ impl SpaceAddress {
     ///
     /// [`SpaceError::InvalidKey`] when the bytes are not an Ed25519 key.
     pub fn for_key(key: [u8; 32]) -> Result<Self, SpaceError> {
-        VerifyingKey::from_bytes(&key).map_err(|_error| SpaceError::InvalidKey)?;
+        let verifying_key =
+            VerifyingKey::from_bytes(&key).map_err(|_error| SpaceError::InvalidKey)?;
+        if verifying_key.is_weak() {
+            return Err(SpaceError::InvalidKey);
+        }
         let typed = Term::typed(ED25519_PUBLIC_KEY_TAG, key.to_vec())
             .to_bytes()
             .map_err(|_error| SpaceError::Malformed("key term"))?;

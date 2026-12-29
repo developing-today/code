@@ -64,6 +64,12 @@ jobs:
         id: dispatch
         uses: ./.github/actions/pm-dispatch-start
         with:
+          # Return after enqueue (#28829): this workflow consumes no
+          # dispatch outputs, and waiting for laptop session startup
+          # is what turned pm-dispatch slowness into failed runs
+          # (same fix as daily-codebase-ideation, PR #30296). Launch
+          # tracking stays in pm-dispatch.
+          wait: "false"
           title: "Daily flake sync & config optimization"
           prompt: >-
             Perform the daily configuration review for developing-today/code. Do NOT update the `opencode` or `openchamber` flake inputs — the flake-inputs-update workflow owns them.

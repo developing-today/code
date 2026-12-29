@@ -56,3 +56,8 @@ Trying to force all user data through Raft destroys offline UX; conversely, tryi
 3. [Keeping CALM: When Distributed Consistency is Easy (arXiv:1901.01930)](https://arxiv.org/abs/1901.01930)
 4. [databendlabs/openraft Repository](https://github.com/databendlabs/openraft)
 5. [openraft Crate Documentation](https://docs.rs/openraft/latest/openraft/)
+   | Operation Class | Logical Property | Offline Capable | Mechanism | Examples in ID |
+   | --- | --- | --- | --- | --- |
+   | Append-only journals & CRDTs | Monotonic | Yes | Local write + async merge | Notes, canvas edits, chat payloads, blobs |
+   | MLS Commit ordering / handle claims | Non-monotonic | No (needs serializer/quorum) | Raft (`openraft`) or single-leader relay | Group epoch advances, global names, leases |
+   | Read-only historical snapshots | Immutable / monotonic | Yes | CAS digest verification | Past versions, published bundles |

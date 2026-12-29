@@ -38,3 +38,7 @@ This supplement synthesizes Prometheus alerting rule evaluation, `for` and `keep
 ## 5. Sources
 
 - [Alerting Rules -- Prometheus Documentation](https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/)
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Pager fatigue from flapping threshold alerts | Setting `for: 0s` and omitting `keep_firing_for` on noisy metrics | Pair an onset `for` duration (>= 2x `evaluation_interval`) with `keep_firing_for` to damp transient dips |
+  | Blind spots on alert frequency and MTTR | Not querying or recording the synthetic `ALERTS` series | Monitor `ALERTS{alertstate="firing"}` to track firing duration, noise ratios, and alert-fatigue hotspots |

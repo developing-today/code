@@ -42,3 +42,8 @@ This supplement synthesizes Kubernetes node taint repulsion, pod toleration matc
 
 - [Taints and Tolerations -- Kubernetes Documentation](https://kubernetes.io/docs/concepts/scheduling-eviction/taint-and-toleration/)
 - [`Toleration` v1 API Reference -- Kubernetes Documentation](https://kubernetes.io/docs/reference/kubernetes-api/definitions/toleration-v1/)
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Dedicated GPU/high-memory workload lands on general nodes | Adding a `NoSchedule` taint + toleration without pairing `nodeAffinity` | Pair taints/tolerations (to keep other workloads off) with `nodeAffinity` (to attract the intended workload onto dedicated nodes) |
+  | Slow 5-minute failover on unreachable nodes for stateless services | Relying on default 300s `tolerationSeconds` for `not-ready` / `unreachable` | Lower `tolerationSeconds` on latency-sensitive stateless workloads when faster pod rescheduling is desired |
+  | Accidental eviction of critical node agents during taint rollout | Applying a custom `NoExecute` taint without updating `DaemonSet` tolerations | Add matching `Exists` tolerations to critical `DaemonSet`s before applying `NoExecute` node taints |

@@ -1,5 +1,8 @@
 //! Oracle: the browser runtime and the native egui widgets operate on identical
 //! guest bytes and must produce the same records after every physical click.
+//! Exercises the 14-export wasm32 `web_*` ABI (`../../roc-web-wasm/ABI.md`,
+//! `web_abi_version() -> 1`; distinct from the 16-export Plaza `plaza_*` ABI
+//! in `../../roc-world/ABI.md`).
 use super::*;
 use egui::{Event, Modifiers, PointerButton, Pos2, RawInput, Rect};
 

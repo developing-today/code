@@ -81,6 +81,7 @@ pub enum ReviewVerdict {
 
 /// One recent action in an agent's review.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ReviewLine {
     /// The event's position in its session's audit chain.
     pub seq: u64,
@@ -94,6 +95,7 @@ pub struct ReviewLine {
 
 /// One agent's review, rendered from its audit events.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AgentReview {
     /// The agent's public key.
     pub agent_key: [u8; 32],
@@ -263,6 +265,7 @@ impl AgentReview {
 /// names in the world, with role, quota state, and recent actions and
 /// refusals — built from audit events alone.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WorldReview {
     /// The world reviewed.
     pub world: String,
@@ -342,6 +345,7 @@ fn refusal_detail(outcome: &AuditOutcome) -> String {
 
 /// One above-ceiling action held for the owner's one-shot decision.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ReviewRequest {
     /// The request's id in its queue.
     pub id: u64,
@@ -393,6 +397,7 @@ pub enum ReviewDecision {
 /// The record of one request's end: the queue's own audit of
 /// decisions, alongside the signed chain the approved action lands in.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ReviewResolution {
     /// The request.
     pub request_id: u64,
@@ -804,6 +809,7 @@ impl RoleEdit {
 
 /// Repeated refusals of one shape, surfaced as one pattern.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RefusalDigest {
     /// The refused agent.
     pub agent_key: [u8; 32],
@@ -1479,5 +1485,124 @@ mod tests {
             assert_eq!(CeilingLeg::from_detail(&leg.to_string()), Some(leg));
         }
         assert_eq!(CeilingLeg::from_detail("something else"), None);
+    }
+
+    #[test]
+    fn owner_review_structs_reject_unknown_fields() {
+        let line = ReviewLine {
+            seq: 1,
+            tool: "chat.post".to_owned(),
+            object: Some("room-1".to_owned()),
+            verdict: ReviewVerdict::Executed,
+        };
+        let mut val = serde_json::to_value(&line).unwrap();
+        assert_eq!(serde_json::from_value::<ReviewLine>(val.clone()).unwrap(), line);
+        val.as_object_mut()
+            .unwrap()
+            .insert("extra_field".to_owned(), json!(true));
+        assert!(serde_json::from_value::<ReviewLine>(val).is_err());
+
+        let agent_review = AgentReview {
+            agent_key: [1; 32],
+            owner: "drew".to_owned(),
+            role: "participant".to_owned(),
+            capability_ref: "cap-ref-1".to_owned(),
+            actions: 1,
+            executed: 1,
+            owner_approved: 0,
+            refusals: 0,
+            refusals_by_code: BTreeMap::new(),
+            charged: Quota::zero(),
+            parked: false,
+            parked_axis: None,
+            recent: vec![line],
+        };
+        let mut val = serde_json::to_value(&agent_review).unwrap();
+        assert_eq!(
+            serde_json::from_value::<AgentReview>(val.clone()).unwrap(),
+            agent_review
+        );
+        val.as_object_mut()
+            .unwrap()
+            .insert("extra_field".to_owned(), json!(true));
+        assert!(serde_json::from_value::<AgentReview>(val).is_err());
+
+        let world_review = WorldReview {
+            world: "atlas".to_owned(),
+            agents: vec![agent_review],
+        };
+        let mut val = serde_json::to_value(&world_review).unwrap();
+        assert_eq!(
+            serde_json::from_value::<WorldReview>(val.clone()).unwrap(),
+            world_review
+        );
+        val.as_object_mut()
+            .unwrap()
+            .insert("extra_field".to_owned(), json!(true));
+        assert!(serde_json::from_value::<WorldReview>(val).is_err());
+
+        let request = ReviewRequest {
+            id: 42,
+            agent_key: [1; 32],
+            owner: "drew".to_owned(),
+            world: "atlas".to_owned(),
+            role: "participant".to_owned(),
+            capability_ref: "cap-ref-1".to_owned(),
+            tool: "object.export".to_owned(),
+            arguments: json!({"id": "doc-1"}),
+            object: Some("doc-1".to_owned()),
+            detail: "ceiling: tool object.export is outside the capability ceiling".to_owned(),
+            refused_seq: 3,
+            refused_hash: [2; 32],
+            held_at: NOW,
+            expires_at: NOW + DEFAULT_REVIEW_TTL_SECS,
+        };
+        let mut val = serde_json::to_value(&request).unwrap();
+        assert_eq!(
+            serde_json::from_value::<ReviewRequest>(val.clone()).unwrap(),
+            request
+        );
+        val.as_object_mut()
+            .unwrap()
+            .insert("extra_field".to_owned(), json!(true));
+        assert!(serde_json::from_value::<ReviewRequest>(val).is_err());
+
+        let resolution = ReviewResolution {
+            request_id: 42,
+            agent_key: [1; 32],
+            tool: "object.export".to_owned(),
+            decision: ReviewDecision::Approved { executed: true },
+            by: Some("drew".to_owned()),
+            at: NOW + 5,
+        };
+        let mut val = serde_json::to_value(&resolution).unwrap();
+        assert_eq!(
+            serde_json::from_value::<ReviewResolution>(val.clone()).unwrap(),
+            resolution
+        );
+        val.as_object_mut()
+            .unwrap()
+            .insert("extra_field".to_owned(), json!(true));
+        assert!(serde_json::from_value::<ReviewResolution>(val).is_err());
+
+        let digest = RefusalDigest {
+            agent_key: [1; 32],
+            role: "participant".to_owned(),
+            tool: "object.export".to_owned(),
+            code: "ceiling".to_owned(),
+            shape: "tool object.export".to_owned(),
+            count: 3,
+            role_edit: None,
+            no_edit_reason: Some("no role edit fixes this".to_owned()),
+        };
+        let mut val = serde_json::to_value(&digest).unwrap();
+        assert_eq!(
+            serde_json::from_value::<RefusalDigest>(val.clone()).unwrap(),
+            digest
+        );
+        val.as_object_mut()
+            .unwrap()
+            .insert("extra_field".to_owned(), json!(true));
+        assert!(serde_json::from_value::<RefusalDigest>(val).is_err());
     }
 }

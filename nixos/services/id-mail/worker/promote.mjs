@@ -18,7 +18,7 @@ async function main() {
 
   const manifest = JSON.parse(readFileSync(args[1], "utf8"));
   const verifiedRun = JSON.parse(readFileSync(requiredEnv("ID_MAIL_VERIFIED_UPLOAD_RUN_FILE"), "utf8"));
-  const config = JSON.parse(readFileSync(join(here, "config.json"), "utf8"));
+  const config = JSON.parse(readFileSync(join(here, "worker-config.json"), "utf8"));
   const token = requiredEnv("ID_MAIL_WORKER_CF_TOKEN_MAIL_WORKER_PRODUCTION");
   const expectedRunId = requiredEnv("ID_MAIL_UPLOAD_RUN_ID");
   const expectedAttempt = requiredEnv("ID_MAIL_UPLOAD_RUN_ATTEMPT");

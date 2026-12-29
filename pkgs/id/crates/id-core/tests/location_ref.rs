@@ -71,13 +71,13 @@ fn unknown_kind_tag_is_unsupported_not_guessed() {
     assert_eq!(
         TypedLocator::parse_tagged("s3/acct123/atlas-blobs/chunks/ab/cdef"),
         Err(LocationError::UnsupportedLocatorKind {
-            tag: "s3".to_string()
+            tag: "s3".to_owned()
         })
     );
     assert_eq!(
         TypedLocator::parse_tagged("path/home/user/id/file.bin"),
         Err(LocationError::UnsupportedLocatorKind {
-            tag: "path".to_string()
+            tag: "path".to_owned()
         })
     );
 }
