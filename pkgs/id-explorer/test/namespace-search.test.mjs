@@ -344,7 +344,7 @@ async function rankedBrowser(t) {
   const access = { allowed: true };
   const ranking = { operator: pins.get(operator), userKey: trust.key,
     allow: (reader, q) => access.allowed && [alice, bob].includes(reader) && q.name === query.name };
-  const catalog = new NamespaceWeights(authority, ranking);
+  const policies = new NamespaceWeights(authority, ranking);
   const index = localNameIndex(authority, () => roots);
   const browser = privateGraphBrowser({ accounts, origin, ranking, trust: {
     ...trust, index, federation: new NamespaceFederation(authority, { registry, normalize, pin: () => false }),
@@ -359,7 +359,7 @@ async function rankedBrowser(t) {
     method: "POST", headers: { origin, "content-type": "application/json",
       cookie: request(actor).headers.get("cookie") }, body: JSON.stringify({ method: "search", query: input }),
   }));
-  return { ...f, a, b, access, index, ranking, search, catalog };
+  return { ...f, a, b, access, index, ranking, search, catalog: policies };
 }
 
 test("two authenticated typed searches bind independent signed overlays to anonymous immutable vectors", async t => {
