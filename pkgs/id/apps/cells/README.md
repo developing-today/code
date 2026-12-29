@@ -69,7 +69,7 @@ Declared in [`app.toml`](app.toml) and implemented in [`game/Game.roc`](game/Gam
 - **Web interface:** `[interfaces.web]` `mode = "adapter"`, `route = "/cells"`, `wasm_bundle = "web/cells-web.wasm"`
 - **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & I/O:** `default_surface = "screen"`, `line_mode = true`
-- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`game/Game.roc:1304` sets `wants = |_model| "{}"`)
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`game/Game.roc:1303-1304` sets `wants = |_model| "{}"`)
 
 Run unit tests, type checks, and host builds from the repository root inside the pinned `pkgs/id` Nix shell:
 
@@ -81,6 +81,7 @@ nix develop ./pkgs/id --command roc check pkgs/id/apps/cells/stdio/main.roc
 nix develop ./pkgs/id --command bash pkgs/id/apps/cells/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/cells/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/cells/stdio/build.sh
+python3 pkgs/id/scripts/roc_app_census.py --check --app cells
 ```
 
 ## Host ABI & Platform Contracts
@@ -105,6 +106,7 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/cells/stdio/build.sh
   1304), matching `purity = "pure"` and `permissions = []` in `app.toml` per
   [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
   (verified by 54 inline `expect` tests in `game/Game.roc`).
+
 ## Fleet Schedule & CI References
 
 - [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — authoritative inventory of scheduled CI workflows and cron cadences (`94/94` workflows verified across `187` workflow files).
