@@ -265,7 +265,9 @@ size and hash. Only the original ID appears in the release and its evidence.
 The writer reads all chunks back before committing the root. The independent
 verifier reopens the root and verifies all chunks and the whole digest before
 a signed hold. A stale permission, missing chunk, damaged tree or mismatched
-hash stops the promotion. Only the admitted build role can use this path.
+hash stops the promotion. This path covers the release build and the exact
+validator selected by an approved rank plan. Each must match its own SHA-256.
+A dependency label alone cannot authorize a large module read.
 The 24 MiB module ceiling, policy limit and 32 MiB total closure budget
 still apply. The wire bundle also counts toward that total. Existing graph
 packs and streamed dependency descriptors keep their formats.

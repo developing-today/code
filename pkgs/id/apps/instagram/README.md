@@ -27,9 +27,13 @@ From the repository root inside the pinned `pkgs/id` Nix development shell:
 
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/instagram/core/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/instagram/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/instagram/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/instagram/stdio/main.roc
 nix develop ./pkgs/id --command bash pkgs/id/apps/instagram/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/instagram/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/instagram/stdio/build.sh
+python3 -I pkgs/id/scripts/roc_app_census.py --check --app instagram
 ```
 
 ## Host ABI & Platform Contracts

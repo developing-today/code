@@ -83,7 +83,10 @@ its own iroh (or paired-node) transport.
 - `tests/suite_session.rs` (#10931): pins the crate's
   `capability_statement()` and `HwShell` frames to
   `contract/shell-suite.v1.json` and the committed
-  `contract/sessions/hardware.jsonl` conformance session.
+  `contract/sessions/hardware.jsonl` conformance session;
+- `tests/thin_profile_1622z.rs` (`S3.16`, #27689): `ThinClient`
+  single-room occupancy, clean unsubscribe, and canonical
+  postcard-v1 thin wire bounds.
 
 Run inside the pkgs/id dev shell:
 

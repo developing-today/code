@@ -190,7 +190,9 @@ environment only):
   is a loud non-zero exit, never a fallback to a stale script. Env seams:
   `COLD_STORE_CLONE`, `COLD_STORE_RUN_DIR`, `GIT_BIN`.
 - `scripts/export-d1-gateway.sh` — exports the active `fleet-platform`
-  D1 Gateway database with `wrangler d1 export --remote`, rebuilds the
+  D1 Gateway database with a paginated `cf d1 query` dump
+  (`scripts/d1-cf-dump.py`; cf has no `d1 export` — #35124 cluster G),
+  rebuilds the
   SQLite dump, requires `PRAGMA integrity_check = ok` and at least one
   user table, gzips the snapshot, and files it under `db-backups/d1/`.
   The same-named Turso database is a stale pre-cutover copy. The current

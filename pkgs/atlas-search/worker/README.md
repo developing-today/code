@@ -71,12 +71,16 @@ and caches the result **indefinitely** (no TTL/eviction in v1).
 
 ## Endpoints
 
-- `GET /health` — open liveness.
+- `GET /health` — open liveness (`{status: "ok", service: "atlas-search-worker"}`);
+  non-GET requests fall through to `404 not_found`.
 - `GET /version` — open; deployed commit (`VERSION` var, #15793) plus
-  Cloudflare version id/tag when `CF_VERSION_METADATA` is bound (#18610).
-- `POST /v1/search` `{query, k?, session?, no_cache?, realtime?}` — gated (`Authorization:
-Bearer <GATE_TOKEN>`). Returns `{cache: "miss"|"hit", key,
-query, result, meta}`.
+  Cloudflare version id/tag when `CF_VERSION_METADATA` is bound (#18610);
+  non-GET requests return `405 method_not_allowed`.
+- `POST /v1/search` `{query, k?, session?, no_cache?, realtime?, launchpad_user?}` — gated (`Authorization:
+  Bearer <GATE_TOKEN>`). Returns `{cache: "miss"|"hit", key,
+  query, result, meta}`. Optional `launchpad_user` (#30921, 1–128 chars
+  of `[A-Za-z0-9._:-]`) scopes the search under `LAUNCHPAD_KEY_SCHEMA` 6
+  and the `secret-bearing` ceiling; invalid values return `400 bad_request`.
 - `GET /v1/cache/inspect?query=..&k=..` — gated; DO metadata
   readback (embedding presence/dims/validity, result presence,
   hit count, timings). The proof/audit surface.
@@ -110,7 +114,22 @@ query, result, meta}`.
   retained-object audit, comparison, on-demand report, and
   class-promotion routes (#9140 slices 5–7; see
   `Retained objects` below). Return `503 retained_off` when
-  `RETAINED` is unbound.
+  `RETAINED` is unbound, `405 method_not_allowed` for wrong HTTP methods
+  on those four paths, `404 not_found` for unknown `/v1/admin/retained/*`
+  subpaths, and `404`/`409` on audit or retention-report domain errors
+  (`family_mismatch`, `unknown_retention_class`, `not_earned`, or
+  `RetainedObjectError`).
+- Error envelope (`src/index.ts`): HTTP errors return
+  `{error: {code, message}}`. Missing/invalid bearer tokens return
+  `401 unauthorized`, JSON bodies over 64 KiB on `POST /v1/search`,
+  `POST /v1/cache/purge`, `POST /v1/admin/retained/audit`, and
+  `POST /v1/admin/retained/promote` return `413 payload_too_large`,
+  malformed JSON or invalid fields return `400 bad_request`, non-POST
+  `/mcp` returns `405 method_not_allowed` (`Allow: POST`), malformed
+  `AGENT_POLICY` fails `/mcp` closed with `500 policy_misconfigured`,
+  malformed Durable Object payloads on `/v1/cache/inspect` or
+  `/v1/cache/purge` return `502`, and unmatched paths return
+  `404 not_found`.
 
 ## Deferred cache policy triggers (#6805)
 
@@ -271,7 +290,9 @@ Worker release workflow is not used. The workflow tests the source,
 uploads with the pinned `cf` tool, stages the candidate at 0%, verifies
 the exact `/version` commit, and promotes only after that gate.
 `cloudflare.config.ts` is the deploy source of truth; `wrangler.toml`
-drives local dev, tests, and D1 migrations. Keep the two in step.
+drives local dev and tests, and D1 migrations apply through
+`cf d1 migrations` over the same `migrations/` dir. Keep the two in
+step.
 
 ```sh
 # Operator recovery continues to use the same pinned versions tools;
@@ -300,8 +321,9 @@ bun run record-deploy -- --version-id <previous-version-id> \
   --commit <its sha> --event rollback --rollback-of <version rolled back from>
 ```
 
-The script writes through `wrangler d1 execute` to the
-atlas-hot-cache database; the row it appends is the one
+The script writes through `cf d1 query` to the atlas-hot-cache
+database (addressed by id, from `HOT_CACHE_DATABASE_ID` or the
+`cloudflare.config.ts` default); the row it appends is the one
 `VersionRegistry.recordWorkerDeploy` builds in
 `src/version_registry.ts`.
 

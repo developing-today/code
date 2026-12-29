@@ -25,11 +25,11 @@ In pNFS Flexible File Layout (RFC 8435) deployments with client-side mirroring, 
 
 A **write intent** begins when a client opens a file and obtains `LAYOUTIOMODE4_RW` from the MDS. The MDS MUST durably track both outstanding write intents and resilvering intents across restarts (if the MDS restarts again during grace, it MUST replay recovery for write intents or restart resilvering for resilvering intents).
 
-| Client Recovery Outcome Before Grace Ends | Required MDS Action |
-| :--- | :--- |
-| Reclaims file (`CLAIM_PREVIOUS`) and reports no errors | MUST NOT resilver the file |
+| Client Recovery Outcome Before Grace Ends                   | Required MDS Action                   |
+| :---------------------------------------------------------- | :------------------------------------ |
+| Reclaims file (`CLAIM_PREVIOUS`) and reports no errors      | MUST NOT resilver the file            |
 | Reports DS I/O error via `LAYOUTRETURN` (all-zeros stateid) | MUST resilver using healthy mirror(s) |
-| Neither reclaims nor reports error before grace period ends | MUST resilver the file |
+| Neither reclaims nor reports error before grace period ends | MUST resilver the file                |
 
 ### 3.1 Resilvering Sequence and Concurrency Constraints
 

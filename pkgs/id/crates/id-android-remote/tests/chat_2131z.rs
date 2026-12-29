@@ -42,10 +42,23 @@ fn chat_frame_trims_valid_lines_and_rejects_empty_control_or_oversize() -> Resul
     let exact = "a".repeat(MAX_CHAT_BYTES);
     assert_eq!(chat_frame(&exact)?, json!({"type": "chat", "text": exact}));
     let too_long = "a".repeat(MAX_CHAT_BYTES + 1);
-    ensure!(chat_frame(&too_long).is_err(), "oversize chat line must fail");
+    ensure!(
+        chat_frame(&too_long).is_err(),
+        "oversize chat line must fail"
+    );
 
-    for bad in ["", "   ", "line1\nline2", "tab\there", "bell\u{0007}", "esc\u{001b}[31m"] {
-        ensure!(chat_frame(bad).is_err(), "invalid chat input {bad:?} must fail");
+    for bad in [
+        "",
+        "   ",
+        "line1\nline2",
+        "tab\there",
+        "bell\u{0007}",
+        "esc\u{001b}[31m",
+    ] {
+        ensure!(
+            chat_frame(bad).is_err(),
+            "invalid chat input {bad:?} must fail"
+        );
     }
     Ok(())
 }
@@ -72,10 +85,26 @@ fn chat_log_folds_snapshot_names_fallbacks_dedup_and_non_chat_events() -> Result
     assert_eq!(
         log.lines(),
         vec![
-            ChatLine { sequence: 2, who: "bo b".to_owned(), text: "welcome".to_owned() },
-            ChatLine { sequence: 3, who: "ada".to_owned(), text: "hi".to_owned() },
-            ChatLine { sequence: 4, who: "#42".to_owned(), text: "late joiner".to_owned() },
-            ChatLine { sequence: 5, who: "someone".to_owned(), text: "anon".to_owned() },
+            ChatLine {
+                sequence: 2,
+                who: "bo b".to_owned(),
+                text: "welcome".to_owned()
+            },
+            ChatLine {
+                sequence: 3,
+                who: "ada".to_owned(),
+                text: "hi".to_owned()
+            },
+            ChatLine {
+                sequence: 4,
+                who: "#42".to_owned(),
+                text: "late joiner".to_owned()
+            },
+            ChatLine {
+                sequence: 5,
+                who: "someone".to_owned(),
+                text: "anon".to_owned()
+            },
         ]
     );
     Ok(())
@@ -92,7 +121,10 @@ fn chat_log_enforces_ring_cap_scrubs_control_chars_and_replaces_on_rejoin() -> R
     let lines = log.lines();
     assert_eq!(lines.len(), MAX_CHAT_LINES);
     assert_eq!(lines[0].sequence, 11);
-    assert_eq!(lines[MAX_CHAT_LINES - 1].sequence, MAX_CHAT_LINES as u64 + 10);
+    assert_eq!(
+        lines[MAX_CHAT_LINES - 1].sequence,
+        MAX_CHAT_LINES as u64 + 10
+    );
 
     // Control characters become spaces and >500-char messages truncate with an ellipsis.
     let long_msg = format!("\u{001b}{}", "z".repeat(520));

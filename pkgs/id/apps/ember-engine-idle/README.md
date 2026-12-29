@@ -9,7 +9,7 @@ An unfolding, pure-Roc text incremental game inspired by _A Dark Room_, _Candy B
 
 - **App ID / Name / Version**: `ember-engine-idle` (`name = "Ember Engine"`, `0.1.0`), genres `incremental`, `bbs-door`, `strategy` (`primary_genre = "incremental"`)
 - **Program Entry**: `[program] kind = "roc-world"`, `source = "program/"`
-- **Web Interface**: `[interfaces.web] mode = "adapter"`, `route = "/ember-engine-idle"`, `wasm_bundle = "web/ember-engine-idle-web.wasm"` (built via `bash web/build.sh`)
+- **Web Interface**: `[interfaces.web] mode = "adapter"`, `route = "/ember-engine-idle"`, `wasm_bundle = "web/ember-engine-idle-web.wasm"` (built via `nix develop ./pkgs/id --command bash pkgs/id/apps/ember-engine-idle/web/build.sh`)
 - **Platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & Input**: `default_surface = "text"`, `line_mode = true`
 - **Purity & Permissions**: `purity = "pure"`, `permissions = ["graph", "graph.read"]` (note: `game/Game.roc:1461` emits `wants = |_m| "{}"` with pure `graph_records` exported in `records`; no host capability requests are emitted at runtime)
@@ -99,15 +99,15 @@ python3 -I pkgs/id/scripts/roc_app_census.py --check --app ember-engine-idle
 
 - **World (`program/main.roc`)**: binds
   [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
-  (`Game.program` at `game/Game.roc:65`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
-  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+  (`Game.program` at `game/Game.roc:55-65`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  specified in [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol).
 - **Web (`web/main.roc`)**: binds
   [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
-  (`Game.program` at `game/Game.roc:65`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
-  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+  (`Game.program` at `game/Game.roc:55-65`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  [`../../examples/roc-web-wasm/ABI.md#capability-protocol`](../../examples/roc-web-wasm/ABI.md#capability-protocol).
 - **Stdio (`stdio/main.roc`)**: binds
   [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
-  (`Game.stdio_program` at `game/Game.roc:72`) targeting the native `x64musl` 3-callback stdio platform
+  (`Game.stdio_program` at `game/Game.roc:67-72`) targeting the native `x64musl` 3-callback stdio platform
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
@@ -118,3 +118,9 @@ python3 -I pkgs/id/scripts/roc_app_census.py --check --app ember-engine-idle
   even though all `id.ember-engine-idle/v1:` triples are emitted passively inside
   `records` JSON (`game/Game.roc:1780`, checked at `game/Game.roc:2223`) without
   runtime host requests (53 inline `expect` checks in `game/Game.roc`).
+
+## Fleet Schedule & CI Governance
+
+- **Fleet schedule registry**: [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and recurring fleet cadences.
+- **ID CI check workflow**: [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) — repository CI workflow covering `pkgs/id` checks.
+- **Patch-series exchange contract**: [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md) — flat `r3` handoff rules for producer patch series.

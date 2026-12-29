@@ -87,7 +87,7 @@ fn saturating_expiry_near_u64_max_does_not_wrap() {
 #[test]
 fn prune_expired_is_exact_and_idempotent_and_clear_resets_cache() {
     let mut cache = NegativeResolutionCache::new();
-    cache.insert(digest(1), 10, 5);  // expires at 15
+    cache.insert(digest(1), 10, 5); // expires at 15
     cache.insert(digest(2), 10, 10); // expires at 20
     cache.insert(digest(3), 10, 20); // expires at 30
 

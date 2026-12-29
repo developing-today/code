@@ -16,7 +16,7 @@ specification itself is `GET /v1/openapi.json`, and it is generated
 ### One table, one specification
 
 Every `/v1` operation is declared once, as an `Op` in the table in
-`internal/api/ops*.go` — 81 operations at the time of writing; the
+`internal/api/ops*.go` — 99 operations at the time of writing; the
 generated table in [parity.md](./parity.md) is the live count and
 the live list. From that declaration come the route, the
 `mcpx_<op>` MCP tool, a CLI command and the operation's entry in
@@ -176,7 +176,7 @@ setting configuration. In the OpenAPI document these are marked
 know what to grant separately. Today they are **offered rather
 than hidden**, MCP annotations (`readOnlyHint`, `destructiveHint`)
 included: a caller that can reach the socket can already do these
-things, so withholding them would buy no safety. 20 of the 81
+things, so withholding them would buy no safety. 29 of the 99
 operations are admin at the time of writing; [parity.md](./parity.md)
 lists which.
 
