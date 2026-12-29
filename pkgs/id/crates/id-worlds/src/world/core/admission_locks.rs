@@ -11,8 +11,8 @@
 use super::*;
 
 use id_caps::admission_lock::{
-    AdmissionFacts, LockExpr, LockRef, LockResolver, Verb, decode_key_hex, evaluate, validate_lock,
-    validate_references,
+    AdmissionFacts, LockError, LockExpr, LockRef, LockResolver, Verb, decode_key_hex, evaluate,
+    validate_lock, validate_references, validate_stored_lock,
 };
 
 /// The one domain locks name until parcels and rooms land (#6015).
@@ -82,13 +82,19 @@ fn check_tag(tag: &str) -> Result<()> {
 
 impl WorldCore {
     /// Check a lock's own shape, live and on replay: the domain is
-    /// `world`, the lock is well formed and it names no zero key.
-    fn validate_lock_shape(domain: &str, lock: &LockExpr) -> Result<()> {
+    /// `world`, the lock is well formed and it names no zero key. `validate`
+    /// is the well-formedness check: [`validate_lock`] for a lock being set,
+    /// [`validate_stored_lock`] for one already in the journal.
+    fn validate_lock_shape(
+        domain: &str,
+        lock: &LockExpr,
+        validate: fn(&LockExpr) -> Result<(), LockError>,
+    ) -> Result<()> {
         ensure!(
             domain == WORLD_LOCK_DOMAIN,
             "locks name the {WORLD_LOCK_DOMAIN:?} domain only, not {domain:?}"
         );
-        validate_lock(lock).map_err(|error| anyhow::anyhow!("{error} ({})", error.code()))?;
+        validate(lock).map_err(|error| anyhow::anyhow!("{error} ({})", error.code()))?;
         ensure!(
             !names_zero_key(lock),
             "a lock may not name the all-zero key"
@@ -110,7 +116,7 @@ impl WorldCore {
         verb: Verb,
         lock: &LockExpr,
     ) -> Result<()> {
-        Self::validate_lock_shape(domain, lock)?;
+        Self::validate_lock_shape(domain, lock, validate_lock)?;
         let mut locks: BTreeMap<LockRef, LockExpr> = self
             .admission_locks
             .iter()
@@ -165,7 +171,7 @@ impl WorldCore {
         lock: LockExpr,
         version: u64,
     ) -> Result<()> {
-        Self::validate_lock_shape(domain, &lock)?;
+        Self::validate_lock_shape(domain, &lock, validate_stored_lock)?;
         let current = self
             .admission_locks
             .get(&verb)
@@ -375,5 +381,130 @@ impl WorldCore {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod proptest_tests {
+    use proptest::prelude::*;
+
+    use super::*;
+
+    fn verb_strategy() -> impl Strategy<Value = Verb> {
+        prop_oneof![
+            Just(Verb::Enter),
+            Just(Verb::Use),
+            Just(Verb::Speak),
+            Just(Verb::Build),
+            Just(Verb::Delegate),
+        ]
+    }
+
+    fn nonzero_key_hex() -> impl Strategy<Value = String> {
+        ("[1-9a-f]", "[0-9a-f]{63}").prop_map(|(head, tail)| format!("{head}{tail}"))
+    }
+
+    proptest! {
+        #[test]
+        fn prop_check_tag_accepts_valid_and_rejects_control_or_oversized(
+            valid in "[a-zA-Z0-9 _.-]{1,32}",
+            ctrl in prop_oneof![Just('\0'), Just('\n'), Just('\r'), Just('\t'), Just('\x1b'), Just('\x7f')],
+            extra in 1usize..=32,
+        ) {
+            prop_assert!(check_tag(&valid).is_ok());
+            prop_assert!(check_tag("").is_err());
+
+            let with_ctrl = format!("{valid}{ctrl}");
+            prop_assert!(check_tag(&with_ctrl).is_err());
+
+            let oversized = "a".repeat(id_caps::admission_lock::MAX_NAME_BYTES + extra);
+            prop_assert!(check_tag(&oversized).is_err());
+        }
+
+        #[test]
+        fn prop_names_zero_key_detects_nested_zero_and_ignores_nonzero(
+            nonzero in nonzero_key_hex(),
+        ) {
+            let zero = "0".repeat(64);
+            let zero_atom = LockExpr::Key(zero);
+            let nonzero_atom = LockExpr::Key(nonzero);
+
+            prop_assert!(names_zero_key(&zero_atom));
+            prop_assert!(names_zero_key(&LockExpr::Not(Box::new(zero_atom.clone()))));
+            prop_assert!(names_zero_key(&LockExpr::AllOf(vec![
+                nonzero_atom.clone(),
+                zero_atom.clone(),
+            ])));
+            prop_assert!(names_zero_key(&LockExpr::AnyOf(vec![
+                nonzero_atom.clone(),
+                LockExpr::Not(Box::new(zero_atom)),
+            ])));
+
+            prop_assert!(!names_zero_key(&nonzero_atom));
+            prop_assert!(!names_zero_key(&LockExpr::Not(Box::new(nonzero_atom.clone()))));
+            prop_assert!(!names_zero_key(&LockExpr::AllOf(vec![nonzero_atom])));
+        }
+
+        #[test]
+        fn prop_restore_lock_set_and_clear_version_monotonicity(
+            verb in verb_strategy(),
+            v1 in 1u64..1_000_000,
+            delta in 1u64..1_000,
+            key in nonzero_key_hex(),
+            bad_domain in "room|parcel|other",
+        ) {
+            let mut core = WorldCore::new("lock-prop", WorldLimits::default()).unwrap();
+            let lock = LockExpr::Key(key);
+
+            prop_assert_eq!(core.next_lock_version(verb), 1);
+            prop_assert!(core.restore_lock_set(&bad_domain, verb, lock.clone(), v1).is_err());
+            prop_assert!(
+                core.restore_lock_set(WORLD_LOCK_DOMAIN, verb, LockExpr::Key("0".repeat(64)), v1)
+                    .is_err()
+            );
+
+            core.restore_lock_set(WORLD_LOCK_DOMAIN, verb, lock.clone(), v1)
+                .unwrap();
+            prop_assert_eq!(core.next_lock_version(verb), v1.saturating_add(1));
+            prop_assert!(core.restore_lock_set(WORLD_LOCK_DOMAIN, verb, lock.clone(), v1).is_err());
+
+            let v2 = v1.saturating_add(delta);
+            core.restore_lock_set(WORLD_LOCK_DOMAIN, verb, lock, v2)
+                .unwrap();
+            prop_assert_eq!(core.admission_lock(verb).unwrap().version, v2);
+
+            core.restore_lock_clear(WORLD_LOCK_DOMAIN, verb).unwrap();
+            prop_assert!(core.admission_lock(verb).is_none());
+            prop_assert!(core.restore_lock_clear(WORLD_LOCK_DOMAIN, verb).is_err());
+        }
+
+        #[test]
+        fn prop_restore_tag_add_and_remove_enforce_capacity_and_cleanup(
+            subject in "[a-z0-9_-]{1,24}",
+            count in 1usize..=MAX_TAGS_PER_ACCOUNT,
+        ) {
+            let mut core = WorldCore::new("tag-prop", WorldLimits::default()).unwrap();
+            let tags: Vec<String> = (0..count).map(|i| format!("tag-{i}")).collect();
+
+            for tag in &tags {
+                core.restore_tag_add(subject.clone(), tag.clone()).unwrap();
+                prop_assert!(core.restore_tag_add(subject.clone(), tag.clone()).is_err());
+            }
+            prop_assert_eq!(core.tags_of(&subject).len(), count);
+
+            if count == MAX_TAGS_PER_ACCOUNT {
+                prop_assert!(
+                    core.restore_tag_add(subject.clone(), "overflow-tag".to_owned())
+                        .is_err()
+                );
+            }
+
+            for tag in &tags {
+                core.restore_tag_remove(&subject, tag).unwrap();
+                prop_assert!(core.restore_tag_remove(&subject, tag).is_err());
+            }
+            prop_assert!(core.tags_of(&subject).is_empty());
+        }
     }
 }

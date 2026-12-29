@@ -287,6 +287,7 @@ def render_roster(rows: list[dict[str, object]], revision: str) -> str:
         "",
         "The rows mirror the immediate-child `app.toml` discovery rule. The source and host values below are manifest declarations; they do not establish an execution receipt or surface compatibility.",
         "",
+        "<!-- prettier-ignore -->",
         "| App ID | Program source | Declared hosts |",
         "| --- | --- | --- |",
     ]

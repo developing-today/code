@@ -32,12 +32,24 @@ async function show(){
     return inspectPerson(id,undefined,mount,false,appId);
   }
   try{
-    const res=await fetch("/try/player/profile",{credentials:"same-origin",cache:"no-store"});
-    if(!res.ok)throw Error();
-    const {id}=await res.json();
+    const fetchProfile=async()=>{
+      const res=await fetch("/try/player/profile",{credentials:"same-origin",cache:"no-store"});
+      if(!res.ok)throw Error();
+      return res.json();
+    };
+    let {id}=await fetchProfile();
+    if(!id){
+      try{
+        const {openDeviceSession}=await import("../store/device-id.mjs");
+        if(await openDeviceSession()){
+          ({id}=await fetchProfile());
+        }
+      }catch{ /* Fall through to inspectPerson(null) if device session unavailable. */ }
+    }
     return inspectPerson(id,id,mount,false,appId);
   }catch{
     const retry=document.createElement("button");
+    retry.type="button";
     retry.textContent="Retry";retry.onclick=show;
     mount.replaceChildren("Couldn’t check your sign-in. ",retry);
   }

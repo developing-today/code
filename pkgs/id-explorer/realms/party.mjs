@@ -70,7 +70,7 @@ export function setupParty({world, show, lock, notify, presence}) {
       stored = localStorage.getItem(key);
       saving = true;
       $("#resumeParty").hidden = stored === null;
-      if (stored !== null) saveStatus("A private expedition is saved on this device.");
+      if (stored !== null) saveStatus("A private expedition is saved locally in this browser.");
     } catch { saveStatus("Local storage unavailable. This game will last only until you close the tab."); }
   }
 

@@ -164,7 +164,11 @@ function routingMetadataFromRow(row: Record<string, unknown>): HostedRoutingMeta
     }
     return record;
   } catch {
-    throw new FailClosed(503, "invalid_directory_record", "stored hosted migration routing metadata is invalid; failing closed");
+    throw new FailClosed(
+      503,
+      "invalid_directory_record",
+      "stored hosted migration routing metadata is invalid; failing closed",
+    );
   }
 }
 
@@ -219,8 +223,10 @@ export class PersistentHostedAccountDirectory {
   async findRoutingMetadataByBindingId(bindingId: string): Promise<HostedRoutingMetadata | undefined> {
     const validatedBindingId = parseBindingId(bindingId);
     const row = await this.database
-      .prepare("SELECT jurisdiction, jurisdiction_pending, migration_id, phase, routing_epoch " +
-        "FROM hosted_accounts WHERE binding_id = ?")
+      .prepare(
+        "SELECT jurisdiction, jurisdiction_pending, migration_id, phase, routing_epoch " +
+          "FROM hosted_accounts WHERE binding_id = ?",
+      )
       .bind(validatedBindingId)
       .first<Record<string, unknown>>();
     if (!row) return undefined;
@@ -230,10 +236,7 @@ export class PersistentHostedAccountDirectory {
   async signup(input: NewHostedAccount): Promise<HostedAccountRecord> {
     // Issue the two independent pre-insert advisory reads concurrently to
     // halve D1 latency while preserving legacy-before-existing precedence.
-    const [legacy, existing] = await Promise.all([
-      this.legacyInventory(input.subjectKey),
-      this.get(input.subjectKey),
-    ]);
+    const [legacy, existing] = await Promise.all([this.legacyInventory(input.subjectKey), this.get(input.subjectKey)]);
     if (legacy) throw legacySubjectRequiresMigration();
     if (existing) return this.existingSubject(existing, input.bindingId);
 

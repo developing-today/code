@@ -10,8 +10,14 @@
   },
   "shared": {
     "toolchain.rust": {
-      "globs": ["rust-toolchain", "rust-toolchain.toml", "pkgs/fleet/rust-toolchain.toml", "pkgs/rust-toolchain/**"],
-      "explain": "Rust toolchain pins affect Rust binaries and crates.",
+      "globs": [
+        "rust-toolchain",
+        "rust-toolchain.toml",
+        "pkgs/fleet/rust-toolchain.toml",
+        "pkgs/rust-toolchain/**",
+        ".cargo/config.toml"
+      ],
+      "explain": "Rust toolchain pins and Cargo configuration affect Rust binaries and crates.",
       "affects": "users"
     },
     "nix.flake": {
@@ -46,9 +52,7 @@
       "globs": [
         ".github/scripts/release-gate.sh",
         ".github/scripts/delivery/**",
-        ".github/workflows/fleet-delivery*.yml",
-        "scripts/check_live_workers_drift.py",
-        "scripts/test_check_live_workers_drift.py"
+        ".github/workflows/fleet-delivery*.yml"
       ],
       "explain": "Shared release gate and delivery orchestration tooling.",
       "affects": "all"
@@ -374,7 +378,12 @@
       "depends_on": [],
       "uses_shared": [],
       "lockfiles": [],
-      "tooling": [],
+      "tooling": [
+        ".github/workflows/tofu-cloudflare.yml",
+        ".github/scripts/check-tofu-plan-safe.py",
+        "scripts/check_live_workers_drift.py",
+        "scripts/test_check_live_workers_drift.py"
+      ],
       "iac_inputs": ["infra/cloudflare/*.tf"],
       "build": {
         "tool": "tofu",
@@ -382,8 +391,8 @@
         "remote_only": true
       },
       "test": {
-        "suite": null,
-        "registry": null
+        "suite": "fleet-delivery.tofu-import",
+        "registry": ".github/test-suite-registry.json"
       },
       "artifact": {
         "type": "tofu-plan",
@@ -406,11 +415,11 @@
         "legacy_ignore": ["v1.*"]
       },
       "migration": {
-        "status": "not-started",
+        "status": "in-progress",
         "issue": 28198,
         "exclusion_reason": null
       },
-      "workflows": [],
+      "workflows": [".github/workflows/tofu-cloudflare.yml"],
       "services_nix_target": null,
       "live_resources": [
         {
@@ -2848,7 +2857,11 @@
       "id": "porkbun-dns",
       "kind": "iac",
       "owner": "infra",
-      "paths": ["infra/dns/**"],
+      "paths": [
+        "infra/dns/**",
+        "infra/dns-cutover/**",
+        "doc/2026-12-24T13-11-36Z_plan_cloudflare-cutover-developing-today/supplements/staged-code/**"
+      ],
       "excludes": [],
       "keep_ignored": [],
       "mirror_files": [],
@@ -3681,9 +3694,9 @@
       "reason": "PM stack top-level docs and examples."
     },
     {
-      "globs": ["pm-stack/platform/*.test.ts"],
+      "globs": ["pm-stack/platform/*.test.ts", "tests/**"],
       "class": "tests",
-      "reason": "Platform metadata schema tests (non-deployable)."
+      "reason": "Repository guard and platform metadata tests (non-deployable)."
     },
     {
       "globs": [".*", "*", "archive", "documents", "nixpkgs", "packages", "scratch", "script", "sources", "src"],

@@ -1,4 +1,5 @@
 import hashes.Blake3
+import hashes.Bytes
 import hashes.Crc32
 import hashes.Sha256
 
@@ -26,3 +27,10 @@ agrees = |len, expected| {
 expect agrees(1023, "10108970eeda3eb932baac1428c7a2163b0e924c9a9e25b35bba72b28f70bd11")
 expect agrees(1024, "42214739f095a406f3fc83deb889744ac00df831c10daa55189b5d121c855af7")
 expect agrees(1025, "d00278ae47eb27b34faecf67b4fe263f82d5412916c1ffd97c8cb7fb814b8444")
+
+expect Bytes.hex_bytes(binary) == "0000ff1080"
+    and Bytes.hex_bytes_upper(binary) == "0000FF1080"
+    and Bytes.from_hex("0000ff1080") == Ok(binary)
+    and Bytes.constant_time_eq(binary, [0, 0, 255, 16, 128])
+    and !Bytes.constant_time_eq(binary, [0, 0, 255, 16, 129])
+    and !Bytes.constant_time_eq(binary, [0, 0, 255, 16])

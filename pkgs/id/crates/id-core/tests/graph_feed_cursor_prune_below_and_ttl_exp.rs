@@ -1,5 +1,10 @@
 //! Integration tests pinning retention pruning (`prune_below`) and exact
 //! `expires_at` TTL boundaries in `id_core::graph::feed_cursor::FeedLedger`.
+//!
+//! ABI.md drift audit (2026-12-28T15:10:49Z, base 7204b538e651, Refs #20792, Refs #20785):
+//! Pure Rust integration test suite exercising `pkgs/id/crates/id-core/src/graph/feed_cursor.rs`.
+//! Contains zero `extern "C"`, `#[no_mangle]`, `roc_fx_*`, or `#[repr(C)]` FFI symbols;
+//! no drift against `pkgs/id/examples/roc-world/ABI.md` or `pkgs/id/examples/roc-web-wasm/ABI.md`.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 

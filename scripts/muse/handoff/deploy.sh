@@ -31,8 +31,14 @@ command -v bws >/dev/null || {
   echo "handoff deploy: bws is not on PATH" >&2
   exit 1
 }
-command -v wrangler >/dev/null || {
-  echo "handoff deploy: wrangler is not on PATH" >&2
+# cf CLI only (wrangler ban, #35124): prefer the worker's pinned
+# package-local cf, fall back to a cf on PATH.
+CF_BIN="cf"
+if [ -x "$HERE/worker/node_modules/.bin/cf" ]; then
+  CF_BIN="$HERE/worker/node_modules/.bin/cf"
+fi
+command -v "$CF_BIN" >/dev/null || {
+  echo "handoff deploy: cf is not on PATH and no package-local cf is installed" >&2
   exit 1
 }
 
@@ -64,16 +70,43 @@ if [ -z "$DEPLOY_LOG" ]; then
   echo "handoff deploy: mktemp failed to create deploy log temp file" >&2
   exit 1
 fi
-trap 'rm -f "$DEPLOY_LOG"' EXIT
-wrangler deploy 2>&1 | tee "$DEPLOY_LOG"
+SECRETS_FILE="$(mktemp)" || SECRETS_FILE=""
+if [ -z "$SECRETS_FILE" ]; then
+  echo "handoff deploy: mktemp failed to create secrets temp file" >&2
+  exit 1
+fi
+trap 'rm -f "$DEPLOY_LOG" "$SECRETS_FILE"' EXIT
+# The Worker secrets ride the deploy itself (--secrets-file, a
+# mode-0600 temp JSON built from the state files), so the deployed
+# version is born carrying both secret bindings; there is no
+# post-deploy secret-put step anymore.
+python3 - "$STATE/admin-token" "$STATE/encryption-key" >"$SECRETS_FILE" <<'PYEOF2'
+import json, sys
+admin = open(sys.argv[1]).read().strip()
+key = open(sys.argv[2]).read().strip()
+print(json.dumps({"ADMIN_TOKEN": admin, "HANDOFF_ENCRYPTION_KEY": key}))
+PYEOF2
+"$CF_BIN" deploy --secrets-file "$SECRETS_FILE" 2>&1 | tee "$DEPLOY_LOG"
 ORIGIN="$(grep -Eo 'https://muse-agent-handoff\.[[:alnum:].-]+\.workers\.dev' "$DEPLOY_LOG" | tail -n 1 || true)"
+if [ -z "$ORIGIN" ]; then
+  # cf deploy does not print the production workers.dev URL; derive it
+  # from the newest version's preview URL (strip the <short-id>- host
+  # prefix) read back through the cf API surface.
+  PREVIEW="$("$CF_BIN" workers versions list --worker-id muse-agent-handoff 2>/dev/null | python3 -c 'import json,sys
+raw = sys.stdin.read()
+start = raw.find("[")
+end = raw.rfind("]")
+versions = json.loads(raw[start:end + 1]) if start >= 0 else []
+urls = (versions[0].get("urls") or []) if versions else []
+print(urls[0] if urls else "")' || true)"
+  if [ -n "$PREVIEW" ]; then
+    ORIGIN="$(printf '%s' "$PREVIEW" | sed -E 's#^(https://)[a-f0-9]{8}-#\1#')"
+  fi
+fi
 [ -n "$ORIGIN" ] || {
-  echo "handoff deploy: Worker deployed but its workers.dev URL was not detected; copy the URL from wrangler output and save it to $STATE/origin" >&2
+  echo "handoff deploy: Worker deployed but its workers.dev URL was not detected; copy the URL from cf output and save it to $STATE/origin" >&2
   exit 1
 }
-
-wrangler secret put ADMIN_TOKEN <"$STATE/admin-token"
-wrangler secret put HANDOFF_ENCRYPTION_KEY <"$STATE/encryption-key"
 printf '%s\n' "$ORIGIN" >"$STATE/origin.tmp"
 chmod 600 "$STATE/origin.tmp"
 mv -f "$STATE/origin.tmp" "$STATE/origin"

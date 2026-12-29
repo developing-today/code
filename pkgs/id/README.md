@@ -283,58 +283,60 @@ it is — a valid world capability, minted by the host's admin with
 
 ## CLI Commands
 
-| Command         | Aliases                        | Description                                             |
-| --------------- | ------------------------------ | ------------------------------------------------------- |
-| `serve`         |                                | Start server for peer requests                          |
-| `publish`       |                                | Publish a program (world) on the running `id serve`     |
-| `unpublish`     |                                | Remove a dynamic publication from the running serve     |
-| `publications`  |                                | List the running serve node's dynamic publications      |
-| `repl`          | `shell`                        | Interactive REPL with pipes and subshells               |
-| `put`           | `in`, `add`, `store`, `import` | Store files in blob store                               |
-| `put-hash`      |                                | Store content by hash only (no named tag)               |
-| `send`          |                                | Copy a file from one server to another                  |
-| `get`           |                                | Retrieve files by name or hash                          |
-| `get-hash`      |                                | Retrieve file by hash with explicit output path         |
-| `cat`           | `output`, `out`                | Output file content to stdout                           |
-| `show`          | `view`                         | Find file by pattern and output content                 |
-| `peek`          |                                | Preview with configurable head/tail lines               |
-| `find`          |                                | Find files by query, optionally output content          |
-| `search`        |                                | Search files and list all matches                       |
-| `list`          |                                | List all stored files                                   |
-| `tag`           | `label`, `link`                | Manage metadata tags on files                           |
-| `migrate-tags`  | `migrate`                      | Add name/file auto-tags to existing files               |
-| `id`            |                                | Print local node public ID                              |
-| `key`           |                                | Export or import a passphrase-wrapped identity key      |
-| `keyset`        |                                | Show or change the identity's admin and device keys     |
-| `setup`         |                                | Create a native ID: key, recovery codes, genesis        |
-| `peers`         |                                | Discover and list known peers                           |
-| `world`         |                                | Mint invites for, and join, multiplayer worlds          |
-| `join`          |                                | Join a world from one `id://ticket` invitation          |
-| `share`         |                                | Mint a signed-release `id://ticket` for a named world   |
-| `gallery`       |                                | Administer a program gallery directory                  |
-| `registry`      |                                | Browse, search and show worlds in registry lists        |
-| `shell-listing` |                                | Publish, inspect and attest signed shell listings       |
-| `petname`       |                                | List the petnames one owner gave, read-only             |
-| `login`         |                                | Login bindings, challenge proofs and key unlock         |
-| `match-audit`   |                                | Export and verify signed match-audit v0 logs            |
-| `moderation`    |                                | Sign, inspect and resolve moderation labels             |
-| `walk`          |                                | The #9106 walking skeleton, driven by hand              |
-| `host`          |                                | Host mode: run a data root of worlds and operate it     |
-| `mcp`           |                                | Serve ID's general MCP gateway over stdio               |
-| `group`         |                                | Groups: create, policy, add, remove, roles, join        |
-| `delegate`      |                                | Grant a delegate a scope in a group                     |
-| `revoke`        |                                | Revoke a delegation by its grant event ID               |
-| `doc`           |                                | Publish documents; list events/frontier/history         |
-| `claim`         |                                | Tag claims on any subject (set, clear, search)          |
-| `compact`       |                                | Reclaim live-class event bytes (one retention pass)     |
-| `backup`        |                                | Whole-node streaming `IDBUNDLE/2` backup, verify, sync  |
-| `restore`       |                                | Atomically verify and restore an `IDBUNDLE/2` archive   |
-| `instance`      |                                | Manage persistent game/utility instances and replays    |
+| Command         | Aliases                        | Description                                                    |
+| --------------- | ------------------------------ | -------------------------------------------------------------- |
+| `serve`         |                                | Start server for peer requests                                 |
+| `publish`       |                                | Publish a program (world) on the running `id serve`            |
+| `unpublish`     |                                | Remove a dynamic publication from the running serve            |
+| `publications`  |                                | List the running serve node's dynamic publications             |
+| `repl`          | `shell`                        | Interactive REPL with pipes and subshells                      |
+| `put`           | `in`, `add`, `store`, `import` | Store files in blob store                                      |
+| `put-hash`      |                                | Store content by hash only (no named tag)                      |
+| `send`          |                                | Copy a file from one server to another                         |
+| `get`           |                                | Retrieve files by name or hash                                 |
+| `get-hash`      |                                | Retrieve file by hash with explicit output path                |
+| `cat`           | `output`, `out`                | Output file content to stdout                                  |
+| `show`          | `view`                         | Find file by pattern and output content                        |
+| `peek`          |                                | Preview with configurable head/tail lines                      |
+| `find`          |                                | Find files by query, optionally output content                 |
+| `search`        |                                | Search files and list all matches                              |
+| `list`          |                                | List all stored files                                          |
+| `tag`           | `label`, `link`                | Manage metadata tags on files                                  |
+| `migrate-tags`  | `migrate`                      | Add name/file auto-tags to existing files                      |
+| `id`            |                                | Print local node public ID                                     |
+| `key`           |                                | Export or import a passphrase-wrapped identity key             |
+| `keyset`        |                                | Show or change the identity's admin and device keys            |
+| `setup`         |                                | Create a native ID: key, recovery codes, genesis               |
+| `peers`         |                                | Discover and list known peers                                  |
+| `world`         |                                | Mint invites for, and join, multiplayer worlds                 |
+| `join`          |                                | Join a world from one `id://ticket` invitation                 |
+| `share`         |                                | Mint a signed-release `id://ticket` for a named world          |
+| `gallery`       |                                | Administer a program gallery directory                         |
+| `registry`      |                                | Browse, search and show worlds in registry lists               |
+| `shell-listing` |                                | Publish, inspect and attest signed shell listings              |
+| `petname`       |                                | List the petnames one owner gave, read-only                    |
+| `login`         |                                | Login bindings, challenge proofs and key unlock                |
+| `match-audit`   |                                | Export and verify signed match-audit v0 logs                   |
+| `moderation`    |                                | Sign, inspect and resolve moderation labels                    |
+| `walk`          |                                | The #9106 walking skeleton, driven by hand                     |
+| `host`          |                                | Host mode: run a data root of worlds and operate it            |
+| `mcp`           |                                | Serve ID's general MCP gateway over stdio                      |
+| `group`         |                                | Groups: create, policy, add, remove, roles, join               |
+| `delegate`      |                                | Grant a delegate a scope in a group                            |
+| `revoke`        |                                | Revoke a delegation by its grant event ID                      |
+| `doc`           |                                | Publish documents; list events/frontier/history                |
+| `claim`         |                                | Tag claims on any subject (set, clear, search)                 |
+| `compact`       |                                | Reclaim live-class event bytes (one retention pass)            |
+| `backup`        |                                | Whole-node streaming `IDBUNDLE/2` backup, verify, sync         |
+| `restore`       |                                | Atomically verify and restore an `IDBUNDLE/2` archive          |
+| `instance`      |                                | Manage persistent game/utility instances and replays           |
 | `graph`         |                                | Evaluate app plans, query and share portable graph collections |
-| `nav`           |                                | Navigate the typed object graph (links, threads, paths) |
-| `talk`          |                                | Talk pages: post on and list an object's discussion     |
-| `hosted`        |                                | Push to and pull from a hosted instance over the bridge |
-| `writer-sets`   |                                | Writer sets in the event store (show, expand, discover) |
+| `nav`           |                                | Navigate the typed object graph (links, threads, paths)        |
+| `nav-export`    |                                | Export the note graph as a stamped nav snapshot envelope       |
+| `talk`          |                                | Talk pages: post on and list an object's discussion            |
+| `hosted`        |                                | Push to and pull from a hosted instance over the bridge        |
+| `atlas`         |                                | Search Atlas, the hosted cross-database search surface         |
+| `writer-sets`   |                                | Writer sets in the event store (show, expand, discover)        |
 
 ### Tag Subcommands
 
@@ -587,3 +589,15 @@ ID, in the shape of the fleet package's DOC-01 (#10728):
 ## License
 
 MIT OR Apache-2.0
+
+## Scheduled CI Verification
+
+Recurring CI checks for `pkgs/id` run on UTC cron schedules (plus
+`workflow_dispatch`) and are catalogued in [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md):
+
+- [`.github/workflows/id-check.yml`](../../.github/workflows/id-check.yml) (`id`): daily `41 8 * * *` (08:41 UTC).
+- [`.github/workflows/id-install-oracle.yml`](../../.github/workflows/id-install-oracle.yml) (`id install oracle`): daily `41 8 * * *` (08:41 UTC).
+- [`.github/workflows/id-launchpad-android-tests.yml`](../../.github/workflows/id-launchpad-android-tests.yml) (`id launchpad android tests`): daily `29 7 * * *` (07:29 UTC).
+- [`.github/workflows/id-browser-tests.yml`](../../.github/workflows/id-browser-tests.yml) and [`.github/workflows/id-e2e-nightly.yml`](../../.github/workflows/id-e2e-nightly.yml) (`id e2e nightly`): daily `23 7 * * *` (07:23 UTC).
+- [`.github/workflows/id-bench.yml`](../../.github/workflows/id-bench.yml) (`id bench`), [`.github/workflows/id-docs.yml`](../../.github/workflows/id-docs.yml) (`id docs`), [`.github/workflows/id-hosted-worker-tests.yml`](../../.github/workflows/id-hosted-worker-tests.yml) (`id hosted-worker tests`), [`.github/workflows/id-mail-worker-tests.yml`](../../.github/workflows/id-mail-worker-tests.yml) (`id-mail worker tests`), and [`.github/workflows/id-roc-game.yml`](../../.github/workflows/id-roc-game.yml) (`id roc game`): daily `17 7 * * *` (07:17 UTC).
+- [`.github/workflows/id-pg-postgrest-contract.yml`](../../.github/workflows/id-pg-postgrest-contract.yml) (`id-pg PostgREST contract`): daily `19 6 * * *` (06:19 UTC).

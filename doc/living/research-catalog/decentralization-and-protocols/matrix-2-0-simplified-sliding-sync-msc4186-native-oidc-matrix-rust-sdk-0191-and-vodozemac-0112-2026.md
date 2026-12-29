@@ -19,13 +19,13 @@ Between late 2025 and December 2026, the Matrix protocol and its reference Rust 
 
 ## Matrix 2.0 Protocol Pillar Evolution
 
-| Pillar | MSC / Spec | Architectural Role | 2025–2026 Maturity |
-| :--- | :--- | :--- | :--- |
-| Simplified Sliding Sync | `MSC4186` | Windowed, server-side filtered sync replacing full initial `/sync` state dumps | Production default in Element X and `matrix-rust-sdk`; eliminates multi-minute cold-start lag |
-| Native OIDC Auth | `MSC3861` | Delegates authentication, MFA, and device session lifecycle to standard OIDC providers | Default path for Matrix 2.0 deployments; enables two-way QR code login flows |
-| MatrixRTC | `MSC4143` | Federated real-time voice/video signaling decoupled from legacy 1:1 VoIP call events | Powers group calls alongside LiveKit/SFU backends |
-| Sticky Events | `MSC4354` | Time-bounded ephemeral state (e.g., call membership, presence-like beacons) without polluting room state DAG | Active Matrix 2.0 building block for RTC and live collaboration |
-| Invisible E2EE | Cross-signing + QR login + history sharing | Removes manual key-verification friction and "Unable to Decrypt" (UTD) errors | Encrypted history sharing enabled by default in `matrix-rust-sdk` 2026 releases |
+| Pillar                  | MSC / Spec                                 | Architectural Role                                                                                           | 2025–2026 Maturity                                                                            |
+| :---------------------- | :----------------------------------------- | :----------------------------------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------- |
+| Simplified Sliding Sync | `MSC4186`                                  | Windowed, server-side filtered sync replacing full initial `/sync` state dumps                               | Production default in Element X and `matrix-rust-sdk`; eliminates multi-minute cold-start lag |
+| Native OIDC Auth        | `MSC3861`                                  | Delegates authentication, MFA, and device session lifecycle to standard OIDC providers                       | Default path for Matrix 2.0 deployments; enables two-way QR code login flows                  |
+| MatrixRTC               | `MSC4143`                                  | Federated real-time voice/video signaling decoupled from legacy 1:1 VoIP call events                         | Powers group calls alongside LiveKit/SFU backends                                             |
+| Sticky Events           | `MSC4354`                                  | Time-bounded ephemeral state (e.g., call membership, presence-like beacons) without polluting room state DAG | Active Matrix 2.0 building block for RTC and live collaboration                               |
+| Invisible E2EE          | Cross-signing + QR login + history sharing | Removes manual key-verification friction and "Unable to Decrypt" (UTD) errors                                | Encrypted history sharing enabled by default in `matrix-rust-sdk` 2026 releases               |
 
 ## `matrix-rust-sdk` Layered Architecture & 2026 Milestones
 
@@ -51,12 +51,12 @@ Key 2026 developer-facing improvements documented by Element Engineering include
 
 Homeserver-as-adversary threat modeling drove several high-impact patches across `vodozemac` and `matrix-rust-sdk`:
 
-| Advisory / CVE | Crate / Component | Severity | Root Cause & Remediation |
-| :--- | :--- | :--- | :--- |
-| `CVE-2025-48937` / `GHSA-x958-rvg6-956w` | `matrix-sdk-crypto` | High | Authentication bypass allowing a malicious homeserver operator to impersonate users by altering encrypted event metadata; tightened identity binding |
-| `CVE-2026-45056` / `GHSA-wfq4-36m3-9g42` (`#6553`) | `matrix-rust-sdk` (`matrix-sdk-crypto`) | High | Missing validation of the claimed user ID in `sender_device_keys` of Olm-encrypted to-device events allowed homeserver sender spoofing; replaced `only_allow_trusted_devices` with `CollectStrategy` and added `ShieldStateCode::MismatchedSender` |
-| `GHSA-pqp6-f7wc-6498` (`#453`) | `vodozemac` (`0.11.2`) | Medium | Base64 decode panic when parsing malformed 31-byte or 33-byte Ed25519 public keys; replaced panic path with fallible error handling |
-| `GHSA-mxcm-mrw6-c446` (`#448`) | `vodozemac` (`0.11.2`) | Low | Missing `zeroize` feature activation on underlying RustCrypto dependencies; enabled `zeroize` to scrub key material on drop |
+| Advisory / CVE                                     | Crate / Component                       | Severity | Root Cause & Remediation                                                                                                                                                                                                                           |
+| :------------------------------------------------- | :-------------------------------------- | :------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `CVE-2025-48937` / `GHSA-x958-rvg6-956w`           | `matrix-sdk-crypto`                     | High     | Authentication bypass allowing a malicious homeserver operator to impersonate users by altering encrypted event metadata; tightened identity binding                                                                                               |
+| `CVE-2026-45056` / `GHSA-wfq4-36m3-9g42` (`#6553`) | `matrix-rust-sdk` (`matrix-sdk-crypto`) | High     | Missing validation of the claimed user ID in `sender_device_keys` of Olm-encrypted to-device events allowed homeserver sender spoofing; replaced `only_allow_trusted_devices` with `CollectStrategy` and added `ShieldStateCode::MismatchedSender` |
+| `GHSA-pqp6-f7wc-6498` (`#453`)                     | `vodozemac` (`0.11.2`)                  | Medium   | Base64 decode panic when parsing malformed 31-byte or 33-byte Ed25519 public keys; replaced panic path with fallible error handling                                                                                                                |
+| `GHSA-mxcm-mrw6-c446` (`#448`)                     | `vodozemac` (`0.11.2`)                  | Low      | Missing `zeroize` feature activation on underlying RustCrypto dependencies; enabled `zeroize` to scrub key material on drop                                                                                                                        |
 
 ## Relevance to `developing-today/code`
 

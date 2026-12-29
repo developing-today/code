@@ -34,7 +34,7 @@ use id_core::graph::blob_object::{
     DEFAULT_BAO_CHUNK_LOG, LogicalBlobId, OpenedBlobObject,
 };
 use id_core::signed_envelope::LogicalGraphId;
-use id_store::blob_migration::{BlobMigrationStoreError, MigrationState};
+use id_store::blob_migration::{BlobMigrationStoreError, MigrationState, UnpinSourceOutcome};
 use id_store::blob_object_store::{
     BLOB_STORE_SCHEMA_VERSION, BlobObjectStore, BlobObjectStoreError, PutOutcome,
 };
@@ -55,7 +55,7 @@ fn arb_ident() -> impl Strategy<Value = String> {
 
 fn scoped(label: &str) -> BlobResidencyScope {
     BlobResidencyScope::Scoped {
-        jurisdictions: vec![label.to_owned()],
+        jurisdictions: BTreeSet::from([label.to_owned()]),
     }
 }
 
@@ -228,19 +228,21 @@ proptest! {
         prop_assert!(
             store
                 .has_object(&receipt1.payload.target_object_id)
-                .map_err(|e| TestCaseError::fail(format!("has_object: {e}")))?
+                .map_err(|e| TestCaseError::fail(format!("has_object: {e}")))?,
+            "executed migration target object must be stored"
         );
 
         let unpinned = store
             .migrations()
             .unpin_source(&plan_id, 3_000)
             .map_err(|e| TestCaseError::fail(format!("unpin: {e}")))?;
-        prop_assert_eq!(unpinned.state, MigrationState::SourceUnpinned);
+        prop_assert_eq!(unpinned, UnpinSourceOutcome::Unpinned);
         prop_assert!(
             !store
                 .migrations()
                 .is_blob_pinned_by_migration(&src.id)
-                .map_err(|e| TestCaseError::fail(format!("is_pinned: {e}")))?
+                .map_err(|e| TestCaseError::fail(format!("is_pinned: {e}")))?,
+            "source must not stay pinned after unpin_source"
         );
     }
 
@@ -294,7 +296,8 @@ proptest! {
             store
                 .migrations()
                 .is_blob_pinned_by_migration(&src.id)
-                .map_err(|e| TestCaseError::fail(format!("pinned: {e}")))?
+                .map_err(|e| TestCaseError::fail(format!("pinned: {e}")))?,
+            "source must be pinned by the planned migration"
         );
 
         let aborted = store
@@ -306,7 +309,8 @@ proptest! {
             !store
                 .migrations()
                 .is_blob_pinned_by_migration(&src.id)
-                .map_err(|e| TestCaseError::fail(format!("unpinned: {e}")))?
+                .map_err(|e| TestCaseError::fail(format!("unpinned: {e}")))?,
+            "source must not stay pinned after abort"
         );
 
         let retry = store
@@ -315,7 +319,7 @@ proptest! {
         prop_assert!(matches!(
             retry,
             Err(BlobMigrationStoreError::InvalidStateTransition { .. })
-        ));
+        ), "expected InvalidStateTransition when executing an aborted plan");
     }
 
     #[test]
@@ -484,7 +488,8 @@ proptest! {
         prop_assert!(
             restored
                 .has_object(&receipt.payload.target_object_id)
-                .map_err(|e| TestCaseError::fail(format!("has target: {e}")))?
+                .map_err(|e| TestCaseError::fail(format!("has target: {e}")))?,
+            "restored store must hold the migration target object"
         );
         prop_assert_eq!(
             restored

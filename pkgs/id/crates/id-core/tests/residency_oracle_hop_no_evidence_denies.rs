@@ -1,4 +1,4 @@
-//! Residency oracle: hop missing evidence returns NoEvidence.
+//! Residency oracle: hop missing evidence returns `NoEvidence`.
 //!
 //! Refs #10192
 

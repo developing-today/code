@@ -499,6 +499,10 @@ pub fn build_app_with_saml_metadata(
             "/account/doors/{name}/start",
             axum::routing::post(doors::door_link_start),
         )
+        .route(
+            "/account/doors/{name}/unlink",
+            axum::routing::post(account::door_unlink),
+        )
         .route("/account/pending", get(account::pending_list))
         .route("/account/links", get(account::links_list))
         .route("/account", get(account::account_page))

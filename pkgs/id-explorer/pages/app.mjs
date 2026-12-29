@@ -65,8 +65,6 @@ function setViewer(id) {
   } else {
     const signIn = el("a", "Sign in", "pg-btn button");
     signIn.href = "/try/store/?account=1";
-    signIn.target = "_blank";
-    signIn.rel = "noopener noreferrer";
     $("viewer").replaceChildren(signIn);
   }
 }
@@ -132,6 +130,7 @@ async function listPages(before = null) {
     $("more-pages").hidden = !next;
     if (!list.children.length) {
       $("empty").textContent = q ? "No matching pages. Try another title."
+        : filter === "public" ? "No public pages yet."
         : viewer ? "No pages here yet. Choose New page to start writing."
         : "Sign in to create a page or open pages shared with you.";
       $("empty").hidden = false;

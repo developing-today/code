@@ -19,3 +19,5 @@ mv html-viewer-web.wasm.opt html-viewer-web.wasm
 mv html-viewer-web.wasm.s html-viewer-web.wasm
 "$WASM_TOOLS" validate html-viewer-web.wasm
 echo "Built html-viewer-web.wasm (standalone roc-web-wasm module)"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget html-viewer html-viewer-web.wasm

@@ -789,7 +789,7 @@ test("onBatch preflight deduplicates repeated events in a batch before guardBatc
   assert.deepEqual(observedBytes, [event.bytes.length]);
 });
 
-test("the server loads its sync set once per session, not once per range flight", async () => {
+test("the server never lists its sync set to answer range flights", async () => {
   const bound = await importIdKey(new Uint8Array(32).fill(52));
   const keys = await Promise.all(Array.from({ length: 12 }, (_, i) => importIdKey(new Uint8Array(32).fill(150 + i))));
   const clientStore = makeStore();
@@ -825,6 +825,44 @@ test("the server loads its sync set once per session, not once per range flight"
   await client.sync();
   assert.deepEqual(clientStore.canonical(), serverStore.canonical());
   assert.ok(flights > 2, `expected several range flights, got ${flights}`);
-  // Before the cache, every flight but the closing one reloaded it.
-  assert.equal(loads, 1, `expected one sync-set load across ${flights} range flights, got ${loads}`);
+  // Before the cache, every flight but the closing one reloaded it;
+  // with the range index (#29782) the server never lists it at all,
+  // not even to build the index.
+  assert.equal(loads, 0, `expected no sync-set load across ${flights} range flights, got ${loads}`);
+});
+
+test("a pushed batch's ack names only its own authors' conflicts", async () => {
+  const bound = await importIdKey(new Uint8Array(32).fill(51));
+  const alice = await importIdKey(new Uint8Array(32).fill(71));
+  const bob = await importIdKey(new Uint8Array(32).fill(72));
+  const clientStore = makeStore();
+  const serverStore = makeStore();
+  // The server already holds a fork proof for Alice.
+  const [e0] = await chainOf(alice, 1);
+  const forkOf = (body: string) =>
+    signEvent(alice, { seq: 1, backlink: e0.idBytes, kind: "message", body: new TextEncoder().encode(body) });
+  serverStore.ingestBatch([e0, await forkOf("a"), await forkOf("b")], NOW);
+  assert.equal(serverStore.conflictReports().length, 1);
+  // The client pushes Bob's chain only.
+  await chainOf(bob, 2, clientStore);
+  const [clientEnd, serverEnd] = transportPair();
+  serve(serverStore, bound, serverEnd);
+  const acks: { conflicts: { author: string }[] }[] = [];
+  const relay: FrameTransport = {
+    send: (d) => clientEnd.send(d),
+    onMessage: (cb) =>
+      clientEnd.onMessage((d) => {
+        if (d[0] === TAG.ack) acks.push(JSON.parse(new TextDecoder().decode(d.subarray(1))));
+        return cb(d);
+      }),
+    onClose: (cb) => clientEnd.onClose(cb),
+    close: () => clientEnd.close(),
+  };
+  await new BridgeClient(relay, { store: clientStore, key: bound, bindingId: BINDING, now: () => NOW }).sync();
+  assert.equal(serverStore.chainOf(bob.publicHex).next_seq, 2);
+  assert.ok(acks.length >= 1);
+  assert.deepEqual(
+    acks.map((a) => a.conflicts.map((c) => c.author)),
+    acks.map(() => []),
+  );
 });

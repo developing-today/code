@@ -37,3 +37,8 @@ This supplement synthesizes wire-protocol efficiency improvements, first-class t
 ## 5. Sources
 
 - [Prometheus Remote-Write 2.0 Specification -- Prometheus Documentation](https://prometheus.io/docs/specs/prw/remote_write_spec_2_0/)
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Silent sample drops or miscounted ingestion during partial receiver failures | Ignoring or omitting `X-Prometheus-Remote-Write-*-Written` response headers in custom PRW 2.0 receivers | Enforce and monitor all mandatory `X-Prometheus-Remote-Write-*-Written` response headers on both receiver and sender sides |
+  | Production regressions from experimental spec churn | Enabling PRW 2.0 (`2.0-rc.7`, Experimental) without validating receiver support | Keep dual-version (1.0/2.0) negotiation enabled on ingestion endpoints and run end-to-end compatibility tests against the target storage backend before cutover |
+  | High egress cost under high-cardinality label sets | Staying on PRW 1.0 where repeated label strings inflate uncompressed/compressed payloads | Benchmark PRW 2.0 `symbols` interning alongside native histograms on representative high-cardinality scrape workloads |

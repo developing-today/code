@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Oracle: the November 13 main-only automatic trigger policy.
+# Oracle: the main-only trigger policy and its exact PR exceptions.
 # Usage: check-ci-policy-agreement.test.sh (no arguments).
 set -euo pipefail
 [[ $# == 0 ]] || {
@@ -48,6 +48,17 @@ expect_parser() {
     exit 1
   fi
 }
+payment="$TMP/.github/workflows/id-payment-fuzz.yml"
+# #32970. A single missing integration or an unrelated path is a scope change.
+for change in '/payment-consent[.]mjs/d' '/named-release[.]mjs/d' \
+  's#player/isolation/purchase-view.mjs#player/isolation/**#' \
+  '/src\/storage-allowances[.]mjs/a\      - "pkgs/id-explorer/src/catalog.mjs"' \
+  's#src/payments/#src/#' '/player\/isolation/d' '/^  push:/a\    tags: ["**"]' 's/^  push:/  pull_request:/'; do
+  sed "$change" "$BASE/.github/workflows/id-payment-fuzz.yml" >"$payment"
+  expect_fail 'changed payment simulation scope should fail'
+done
+cp "$BASE/.github/workflows/id-payment-fuzz.yml" "$payment"
+bash "$BASE/.github/scripts/id-payment-commits.test.sh"
 for event in pull_request pull_request_target pull_request_review pull_request_review_comment merge_group; do
   printf 'on:\n  %s:\njobs: {}\n' "$event" >"$TMP/.github/workflows/fixture.yml"
   expect_fail "$event should fail"
@@ -64,6 +75,56 @@ printf 'on:\n  push:\n    branches: [main]\n    tags: [v*]\njobs: {}\n' >"$TMP/.
 expect_fail 'main plus tags should fail'
 printf 'on:\n  push:\n    branches: [main]\n  workflow_dispatch:\njobs: {}\n' >"$TMP/.github/workflows/fixture.yml"
 bash "$SCRIPT" "$TMP"
+# The deploy flake workflow is limited to deploy sources, the pm-aggregator
+# and pm-projector fixed-output hashes, and the workflow itself.
+cat >"$TMP/.github/workflows/deploy-flake-checks.yml" <<'YAML'
+on:
+  pull_request:
+    paths:
+      - 'pkgs/deploy/**'
+      - 'lib/default.nix'
+      - 'pkgs/pm-aggregator/package.nix'
+      - 'pkgs/pm-projector/package.nix'
+      - '.github/workflows/deploy-flake-checks.yml'
+  workflow_dispatch:
+jobs: {}
+YAML
+bash "$SCRIPT" "$TMP"
+cat >"$TMP/.github/workflows/deploy-flake-checks.yml" <<'YAML'
+on:
+  pull_request:
+    paths:
+      - 'pkgs/deploy/**'
+      - 'lib/default.nix'
+      - 'pkgs/id/**'
+  workflow_dispatch:
+jobs: {}
+YAML
+expect_fail 'deploy flake PR exception must reject a broadened path'
+cat >"$TMP/.github/workflows/deploy-flake-checks.yml" <<'YAML'
+on:
+  pull_request:
+    paths:
+      - 'pkgs/deploy/**'
+      - 'lib/default.nix'
+      - 'pm-stack/aggregator/**'
+  workflow_dispatch:
+jobs: {}
+YAML
+expect_fail 'deploy flake PR exception must reject an unapproved dependency path'
+cat >"$TMP/.github/workflows/deploy-flake-checks.yml" <<'YAML'
+on:
+  pull_request:
+    paths:
+      - 'pkgs/deploy/**'
+      - 'lib/default.nix'
+      - 'pkgs/pm-aggregator/package.nix'
+      - 'pkgs/pm-projector/package.nix'
+      - '.github/workflows/deploy-flake-checks.yml'
+  pull_request_target:
+jobs: {}
+YAML
+expect_fail 'deploy flake PR exception must reject pull_request_target'
 # Regression fixtures for the seven YAML constructs dispositioned from #8513.
 # Each construct is asserted in both directions: a fixture that must NOT be
 # certified (the construct must reach the matcher with real YAML semantics)
@@ -163,4 +224,4 @@ rm -f "$TMP/real/.github/workflows/note-submission-pr.yml"
 ln -s "$TMP/real/.github/scripts/check-ci-policy-agreement.sh" "$TMP/decoy/.github/scripts/check-ci-policy-agreement.sh"
 bash "$TMP/decoy/.github/scripts/check-ci-policy-agreement.sh"
 echo "pass: symlinked invocation checks the script tree, not the decoy tree"
-echo 'PASS main-only CI trigger policy fixtures'
+echo 'PASS CI trigger policy fixtures'

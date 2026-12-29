@@ -5,9 +5,9 @@
 # Plaza ABI v1 Wasm modules (../roc-world/ABI.md) and the companion
 # roc-web-wasm ABI v1 guest in web/main.roc (../roc-web-wasm/ABI.md).
 set -euo pipefail
-if (( $# )); then
-    echo 'usage: bash build.sh' >&2
-    exit 2
+if (($#)); then
+  echo 'usage: bash build.sh' >&2
+  exit 2
 fi
 cd "$(dirname "${BASH_SOURCE[0]}")"
 source ../roc-toolchain.sh

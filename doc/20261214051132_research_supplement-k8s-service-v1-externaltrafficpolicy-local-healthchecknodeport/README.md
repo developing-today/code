@@ -39,3 +39,8 @@ This supplement synthesizes Kubernetes `v1` `Service` external traffic routing s
 
 - [Create an External Load Balancer -- Kubernetes Documentation](https://kubernetes.io/docs/tasks/access-application-cluster/create-external-load-balancer/)
 - [Service (`v1`) -- Kubernetes API Reference](https://kubernetes.io/docs/reference/kubernetes-api/core/service-v1/)
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Blackholed external requests on nodes without Pods | Setting `externalTrafficPolicy: Local` behind a static/unhealthy-unaware L4 balancer or `NodePort` without health probing | Pair `externalTrafficPolicy: Local` with a `LoadBalancer` probing `spec.healthCheckNodePort` (or run ingress controllers as a `DaemonSet`) |
+  | Hot Pods / uneven CPU utilization under `Local` policy | Node A runs 1 Pod while Node B runs 3 Pods, yet the external LB splits traffic 50/50 per node | Use `topologySpreadConstraints` (`topologyKey: kubernetes.io/hostname`) or a `DaemonSet` so ready endpoints spread uniformly across nodes |
+  | Loss of client IP for rate limiting / geo-allowlists | Leaving default `externalTrafficPolicy: Cluster` on L4 `LoadBalancer` Services | Enable `externalTrafficPolicy: Local` (or L7 Proxy Protocol / trusted `X-Forwarded-For` at the edge) when original client IPs are required |

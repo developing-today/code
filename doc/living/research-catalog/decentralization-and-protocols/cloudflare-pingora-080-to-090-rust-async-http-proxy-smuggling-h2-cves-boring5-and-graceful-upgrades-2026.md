@@ -15,22 +15,22 @@ Cloudflare's **Pingora** is the memory-safe Rust async HTTP/TCP proxy framework 
 
 ## 2026 Release Progression (`0.8.0` -> `0.9.0`)
 
-| Release | Date | Key Capabilities & Breaking Changes |
-| :--- | :--- | :--- |
-| **`0.8.0`** | Mar 2, 2026 | mTLS client certificate verification (`HttpProxy::new_mtls`), `ConnectionFilter` trait for early TCP accept-path filtering, virtual L4 stream abstraction, `rustls` `verify_cert`/`verify_hostname` + `SSLKEYLOGFILE`, background subrequests, `ketama` consistent-hash persistence fix, cache-key construction fix, and HTTP request smuggling CVE patches |
-| **`0.8.1`** | Jun 4, 2026 | Security release imposing default HTTP/2 server limits (**64 KiB decoded headers**, **100 concurrent streams**) to mitigate HTTP/2 Bomb memory exhaustion, plus `rustls-webpki` advisory fixes |
+| Release     | Date        | Key Capabilities & Breaking Changes                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| :---------- | :---------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`0.8.0`** | Mar 2, 2026 | mTLS client certificate verification (`HttpProxy::new_mtls`), `ConnectionFilter` trait for early TCP accept-path filtering, virtual L4 stream abstraction, `rustls` `verify_cert`/`verify_hostname` + `SSLKEYLOGFILE`, background subrequests, `ketama` consistent-hash persistence fix, cache-key construction fix, and HTTP request smuggling CVE patches                                                                                                  |
+| **`0.8.1`** | Jun 4, 2026 | Security release imposing default HTTP/2 server limits (**64 KiB decoded headers**, **100 concurrent streams**) to mitigate HTTP/2 Bomb memory exhaustion, plus `rustls-webpki` advisory fixes                                                                                                                                                                                                                                                               |
 | **`0.9.0`** | Nov 2, 2026 | MSRV bumped to **Rust `1.85`** (`pingora-foundations` `1.88`); upgraded TLS stack to **`boring-rs 5.x`**; split Prometheus into optional `pingora-prometheus` crate; removed `DerefMut` on `RequestHeader`/`ResponseHeader`; strips hop-by-hop and `Connection`-nominated headers on upstream requests by default; added graceful-upgrade signaling between old/new processes, per-listener L4 buffer tuning, and Tokio blocking-pool & poll-time histograms |
 
 ## 2026 Security Hardening & CVE Record
 
 Pingora's 2026 advisories underscore that memory safety eliminates buffer overflows, not protocol-state-machine bugs:
 
-| CVE / Advisory | Affected Area | Root Cause | Remediation |
-| :--- | :--- | :--- | :--- |
-| **`CVE-2026-2833`** (Rajat Raghav) | HTTP/1.0 framing | Accepted `Transfer-Encoding: chunked` on HTTP/1.0 requests, creating CL/TE desynchronization with upstream servers | Fixed in `0.8.0`: strict HTTP/1.0 framing rejection |
-| **`CVE-2026-2835`** (Rajat Raghav) | HTTP Upgrade pipelining | Pipelined second request following an `Upgrade` header could be forwarded as raw passthrough bytes | Fixed in `0.8.0`: strict upgrade boundary handling |
-| **`CVE-2026-49975` class** (HTTP/2 Bomb) | HTTP/2 server header/stream limits | Unbounded default HTTP/2 decoded header size and concurrent stream limits allowed memory exhaustion | Fixed in `0.8.1`: default caps of **64 KiB decoded headers** and **100 concurrent streams** |
-| **`GHSA-7gpj-mj4q-x62x` / `CVE-2026-105297`** | HTTP/2 / proxy handling | Disclosed by Cloudflare on Oct 20, 2026 (following earlier `h2` bump for MadeYouReset) | Patched across downstream `0.8.x` / `0.9.0` upgrade path |
+| CVE / Advisory                                | Affected Area                      | Root Cause                                                                                                         | Remediation                                                                                 |
+| :-------------------------------------------- | :--------------------------------- | :----------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------ |
+| **`CVE-2026-2833`** (Rajat Raghav)            | HTTP/1.0 framing                   | Accepted `Transfer-Encoding: chunked` on HTTP/1.0 requests, creating CL/TE desynchronization with upstream servers | Fixed in `0.8.0`: strict HTTP/1.0 framing rejection                                         |
+| **`CVE-2026-2835`** (Rajat Raghav)            | HTTP Upgrade pipelining            | Pipelined second request following an `Upgrade` header could be forwarded as raw passthrough bytes                 | Fixed in `0.8.0`: strict upgrade boundary handling                                          |
+| **`CVE-2026-49975` class** (HTTP/2 Bomb)      | HTTP/2 server header/stream limits | Unbounded default HTTP/2 decoded header size and concurrent stream limits allowed memory exhaustion                | Fixed in `0.8.1`: default caps of **64 KiB decoded headers** and **100 concurrent streams** |
+| **`GHSA-7gpj-mj4q-x62x` / `CVE-2026-105297`** | HTTP/2 / proxy handling            | Disclosed by Cloudflare on Oct 20, 2026 (following earlier `h2` bump for MadeYouReset)                             | Patched across downstream `0.8.x` / `0.9.0` upgrade path                                    |
 
 ## Architectural Highlights in `0.9.0`
 

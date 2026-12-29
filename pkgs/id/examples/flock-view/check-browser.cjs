@@ -1,4 +1,8 @@
 // Exercise the local page without a web server. Use ID's pinned Playwright installation.
+// ABI boundary: offline Playwright Chromium harness testing index.html with
+// synthetic IDFLOCK1 recordings; invokes no Wasm guest exports from
+// ../roc-world/ABI.md (`plaza_*`, v1), ../roc-web-wasm/ABI.md (`web_*`, v1),
+// or ../roc-stdio/platform.roc.
 const { chromium } = require("../../e2e/node_modules/@playwright/test");
 const { pathToFileURL } = require("node:url");
 const { join } = require("node:path");

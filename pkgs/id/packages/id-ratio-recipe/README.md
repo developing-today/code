@@ -69,3 +69,31 @@ reserves. Capacity is calculated from stock above the reserve, while
 the returned remaining stock includes the reserve. An ingredient may
 be limiting even when plenty remains on the shelf. If there is no
 reserve, this reports the same limiting indices as `fit_with_limits`.
+
+## Exported modules and API
+
+- **`Batch`** (`Batch.roc`)
+  - Types: `Failure := [TooManyParts, NoPositiveWeight, Overflow]`.
+  - Functions: `allocate : List(U64), U64 -> Try(List(U64), Failure)`, `allocate_reduced : List(U64), U64 -> Try(List(U64), Failure)`, `weight_sum : List(U64) -> Try(U64, Failure)` (checked sum rejecting empty, all-zero, or overflowing inputs), `reduce_weights : List(U64) -> Try(List(U64), Failure)` (divides every weight by the list GCD while preserving order), and `active_parts : List(U64) -> U64` (counts strictly positive weights).
+- **`Stock`** (`Stock.roc`)
+  - Types: `Ingredient := { per_batch : U64, available : U64 }`, `Plan := { batches : U64, remaining : List(U64) }`, `ExplainedPlan := { plan : Plan, limiting_indices : List(U64) }`, `ReservedIngredient := { per_batch : U64, available : U64, reserved : U64 }`, `Failure := [TooManyParts, NoRequirement]`, `ShortageFailure := [TooManyParts, NoRequirement, Overflow]`, `ConsumeFailure := [TooManyParts, NoRequirement, InsufficientStock]`, `ReserveFailure := [TooManyParts, NoRequirement, ReserveExceedsStock]`, and `ReservedConsumeFailure := [TooManyParts, NoRequirement, ReserveExceedsStock, InsufficientStock]`.
+  - Functions: `fit`, `fit_with_limits`, `shortages`, `consume`, `fit_reserving`, `fit_reserving_with_limits`, `consume_reserving`, and `shortages_reserving`.
+
+## Testing
+
+Run the consumer test suite from the repository root:
+
+```sh
+roc test pkgs/id/packages/id-ratio-recipe/tests/package.roc
+```
+
+- [package.roc](package.roc) exports `[Batch, Stock]` with zero package dependencies.
+- [tests/package.roc](tests/package.roc) imports this package via the `ratios` alias (`package [Consumer] { ratios: "../package.roc" }`).
+- [tests/Consumer.roc](tests/Consumer.roc) exercises `Batch` and `Stock` with 27 `expect` assertions.
+
+## Scheduled CI & Fleet Registry
+
+Package checks and game-suite schedules are tracked in [doc/fleet-schedule-registry.md](../../../../doc/fleet-schedule-registry.md):
+
+- [.github/workflows/id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` UTC.
+- [.github/workflows/id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` UTC.

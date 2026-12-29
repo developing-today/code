@@ -1,8 +1,10 @@
+import { stageResistorActivity } from "./saves.mjs";
 // Only entries in the build-time catalog can be loaded. The module path, host
 // services, navigation targets and player IDs are all chosen by this host.
 import { drawLoom, loomGuide } from "./loomdeep.mjs";
 import { midway, gameKey, watchControllers, highlightBoard } from "./midway.mjs";
-import { formInput, toolbarForm } from "./forms.mjs";
+import { formInput, toolbarForm, wireCalculator, wireEnvelope } from "./forms.mjs";
+import { readLocalPdf } from "./saves.mjs";
 import { renderChecklist, confirmTaskSave, forgetTaskDrafts } from "./checklist.mjs";
 import { loadChecklistLocalization } from "./checklist-localization.mjs";
 import { renderVault, confirmVaultSave, forgetVaultDrafts } from "./vault.mjs";
@@ -10,10 +12,10 @@ import { notebookEditor, readNotebook } from "./notebook.mjs";
 import { renderCloud } from "./cloud.mjs";
 import { boardGames, boardHints, createTable } from "./boards.mjs";
 import { boroughTools, renderBorough } from "./borough.mjs";
-import { commandPad, commands, formatControlHint, gamepadEdges } from "./commands.mjs";
+import { commandPad, commands, formatChip8StateSummary, formatControlHint, gamepadEdges, validateChip8RomHex } from "./commands.mjs";
 import { gallery, modeOf, populatePicker } from "./club/gallery.mjs";
 import { createAppServices, eligibleRun, hasSoloBoard, soloFinished } from "./club/app-services.mjs";
-import { mountScorebook } from "./club/scores.mjs";
+import { cabinetHistoryRow, mountScorebook } from "./club/scores.mjs";
 import { clubBoard } from "./club/view.mjs";
 import { identity } from "./club/profile.mjs";
 import { atlas } from "./club/atlas.mjs";
@@ -22,13 +24,14 @@ import { classics } from "./club/classics.mjs";
 import { mountGarden } from "./club/garden.mjs";
 import { installPair } from "./club/pair.mjs";
 import { hasOverride } from "../community/target.mjs";
+import { startPlayerPresence } from "../community/presence.mjs";
 import { installHold, installArcade, installThrust, getHoldMode, setHoldMode, isHoldCapable } from "./hold.mjs";
 import { installFlight } from "./club/flight.mjs";
 import { installPacifism, pacifismReplay } from "./club/pacifism.mjs";
 import { checkpoints, slots } from "./checkpoints.mjs";
 import { makeTiles } from "./tiles.mjs";
 import { connectActivity, decodeActivity } from "./activity.mjs";
-import { installSaves, portable, stageCopy } from "./saves.mjs";
+import { installSaves, portable, stageCopy, stageChip8Activity, stageSubnetActivity, contactsVCard, downloadLocalText } from "./saves.mjs";
 import { installProgress, progressOwner, deviceOwner, gameBackupEnabled, signedInDevice } from "./progress.mjs";
 import * as runtimeApi from "./runtime.mjs";
 import * as rendererApi from "./renderer.mjs";
@@ -38,15 +41,27 @@ import { RunSession } from "./live-session.mjs";
 import {
   createLocalRunStore,
   createRunSyncClient,
+  isPoolExcludedId,
+  localGraphFields,
+  localReplayBundle,
   mountReplayPanel,
+  resolveGraphRead,
   readRunConsent,
 } from "./replay-viewer.mjs";
 import { renderSurface } from "./renderer.mjs";
+import { buildDiagnosticSnapshot, renderDiagnosticsDom } from "../platforms/diagnostics-panel.mjs";
+import { buildRegistryFallbackNotices, loadNotices, renderNoticesDom } from "../platforms/notices-panel.mjs";
+import { isFirstLoadNoticeHidden, setFirstLoadNoticeHidden, showWebNoticeToast } from "../platforms/first-load-notice.mjs";
 import { createPlayerAudio } from "./audio-bridge.mjs";
 import { recordAppGraphSnapshot } from "./graph-sync.mjs";
+import { canDeliverGraph, validGraphRequest } from "./graph-read.mjs";
 import { createRhythmStudio } from "./club/rhythm.mjs";
 import { mountTrail } from "./run-trail.mjs";
-import { createGridCanvas, abyssPanelActions, abyssStep, extractTextGrid } from "./club/grid-canvas.mjs";
+import { createGridCanvas, usesPuzzleDeck, abyssPanel, abyssStep, extractTextGrid } from "./club/grid-canvas.mjs";
+import { createTouch } from "./touch/view.mjs";
+import { createToolForm, legacyLedFormCommand } from "./touch/tool-form.mjs";
+import { createVirtualStick, getPadStyle, setPadStyle } from "./virtual-stick.mjs";
+import { installDeckLayout, bindSessionFilters, classifyDirectionalDeck, composeDeckCancelHold, createTerminal, deckPosition, declaredDeckUpdate, DECK_POSITION_KEY, defaultDeck, installDefaultHold, playControlsHidden, textBoxWanted } from "./default-controls.mjs";
 
 const SEMANTIC_CLI_HIDDEN_APPS = new Set(["obsidian", "checklist", "todo", "notebook", "sheets"]);
 
@@ -286,9 +301,26 @@ const id = edition ? (midway.has(selected) || classics.has(selected) ? selected 
   aliases.get(queryId) || queryId;
 // Keep explicit destinations on same-page app switches, including an
 // empty or unusable peer selection. Never fall back to public by accident.
+function isReturnToSuper() {
+  if (presentation.get("return") === "super") return true;
+  try {
+    const ref = new URL(document.referrer);
+    return ref.origin === location.origin && ref.pathname.startsWith("/try/super/");
+  } catch { return false; }
+}
+function isSuperCabinet() {
+  return window.parent !== window && (presentation.get("cabinet")==="1" || isReturnToSuper());
+}
+function navigatePlayer(url) {
+  if (immersive || isReturnToSuper() || isSuperCabinet()) location.replace(url);
+  else location.assign(url);
+}
+const isPoolApp = isPoolExcludedId;
 function appLink(appId) {
   const url = new URL(location.href);
   url.searchParams.set("app", appId);
+  if (isReturnToSuper()) url.searchParams.set("return", "super");
+  if (presentation.get("cabinet")==="1") url.searchParams.set("cabinet", "1");
   if (appId!==id) url.searchParams.delete("sprite");
   if (url.hash.startsWith("#peer=")) url.hash="";
   if (appId!==id && (midway.has(id) || id==="pacifism")) url.searchParams.delete("seed");
@@ -302,7 +334,7 @@ const surface = $("surface");
 const game = midway.get(id);
 const classic = classics.get(id);
 const playable = game || classic;
-const dedicatedUtilityApps = new Set(["obsidian", "checklist", "todo", "notebook"]);
+const dedicatedUtilityApps = new Set(["awg-wire-drop", "obsidian", "checklist", "todo", "notebook"]);
 const nonGameUtilityApps = new Set([...dedicatedUtilityApps, "coffee-brew-ratio", "race-pace-splits"]);
 const isDedicatedUtility = dedicatedUtilityApps.has(id);
 const isNonGameUtility = nonGameUtilityApps.has(id);
@@ -318,7 +350,22 @@ const isTouchUI = () => {
       (matchMedia("(any-pointer: coarse)").matches && !matchMedia("(hover: hover)").matches);
   } catch { return false; }
 };
+// Narrow layout (#26274): drive it from the visual viewport width so
+// pinch-zoom / split-screen narrowings count, not only the layout viewport
+// the CSS media queries see. player.css keys 44px targets and fluid widths
+// off .narrow-viewport as well as its max-width media queries.
+export function isNarrowViewport(width) {
+  return Number.isFinite(width) && width > 0 && width <= 480;
+}
+function syncNarrowViewport() {
+  const width = window.visualViewport?.width ?? innerWidth;
+  document.documentElement.classList.toggle("narrow-viewport", isNarrowViewport(width));
+}
+syncNarrowViewport();
+window.visualViewport?.addEventListener?.("resize", syncNarrowViewport);
+addEventListener("resize", syncNarrowViewport);
 let holdMode = getHoldMode();
+let padStyle = getPadStyle();
 function syncRetryEmphasis() {
   const btn = keyPad?.querySelector?.('[data-key="reset"], [data-key="restart"]');
   if (!btn || !app) return;
@@ -339,6 +386,12 @@ function syncRetryEmphasis() {
 // A cabinet is a presentation choice, separate from the offline edition.
 // Keep normal links, invitations and explicit peer destinations untouched.
 const presentation = new URL(location.href).searchParams;
+const recoveryApps = new Set(["chip8","resistor-code","ohms-led-divider"]);
+const recoveryPrefix = recoveryApps.has(id) ? id+"-recovery-" : "";
+const localToken = presentation.getAll("local").length===1 ? presentation.get("local") ?? "" : "";
+const separateRecovery = recoveryPrefix && localToken.startsWith(recoveryPrefix) &&
+  /^[a-f0-9]{32}$/.test(localToken.slice(recoveryPrefix.length)) ? localToken : "";
+const originalRecoveryUrl = ()=>new URL(location.pathname+"?app="+encodeURIComponent(id), location.origin);
 function storePlayer() {
   try {
     return window.frameElement?.id==="session" && !!parent.document.querySelector("#player.immersive");
@@ -354,7 +407,7 @@ const motion = playable ? createMotion(id) : null;
 const verticalFlight=()=>immersive && illustrated && (id==="asteroids" || id==="pacifism") &&
   innerHeight>innerWidth*1.3;
 const drawClassic = classic ? atlas(id,input,verticalFlight) : null;
-let pair, profile, notebook, notebookNodes, notebookSource, progress, checklistFactory;
+let pair, profile, notebook, notebookNodes, notebookSource, progress, checklistFactory, playerPresence;
 let browsing = false, trail;
 function moveGuest(seat,key) {
   app.update(seat,key);
@@ -368,12 +421,23 @@ function sendKeys(keys) {
   });
   surface.focus({preventScroll:true});
 }
+// A touch screen's button can stand for several commands. Deliver them as one
+// move, and let the first press start a game that is waiting for its player.
+function sendCommands(list) {
+  if (!list.length || replayActive || browsing || restoring || pair?.input(list)) return;
+  if (awaitingStart) $("pause").click();
+  playerAudio?.onInput(list[0], { isCalculator: false, isNote: false });
+  update(()=>{
+    join();
+    for (const command of list) moveGuest(player,command);
+  });
+}
 const drawClub = game?.family ? clubBoard(id,sendKeys) : null;
 const drawTiles = game && makeTiles(sendKeys);
 let illustrated = true, guided = true;
 const pad = game || commandPad(id);
 const knownId = value => typeof value === "string" && /^[a-z0-9][a-z0-9-]{0,79}$/.test(value);
-let app, catalog, meta, scorebook, cpuTimer, table, checklistLocalization, playerAudio, rhythmView, gridCanvas;
+let app, catalog, meta, scorebook, cpuTimer, table, checklistLocalization, playerAudio, rhythmView, gridCanvas, touch;
 let player = 1;
 let pilotChoice = 0, skinPicker;
 function clearSharedPilot() {
@@ -389,20 +453,27 @@ function cyclePilot() {
 }
 let paused = false;
 let awaitingStart = false;
+const boroughUndo = [];
+let boroughRetryArmed = false, boroughRetryTimer = null;
 const seatLimit = id==="territory" ? 8 : 4;
-let cancelHold = () => {}, caveThrust;
-let pilot, pilotScreen, arcadeControls, arena, gamepadControls;
+let cancelHold = () => {}, caveThrust, virtualStick = null;
+let pilot, pilotScreen, arcadeControls, arena, gamepadControls, quakeTerminal;
+let deckState = null, cancelDeckHold = () => {};
 let restoring = false;
 let replayActive = false;
 let intervals = [];
 const seated = new Set();
 const clocks = new Map();
 const alarms = new Map(), deadlines = new Map(), deferredAlarms = new Set();
-const localCaps = new Set(["players","time.tick","layout.self","time.now","schedule.at","schedule.cancel"]);
+const localCaps = new Set(["players","time.tick","layout.self","time.now","schedule.at","schedule.cancel","graph.get"]);
 
 const restoredSessions = new WeakSet();
 let runSession = null, runStore = null, runSync = null, replayPanel = null;
 let runAckedSeq = 0, runStartedRemote = false, runSyncPromise = Promise.resolve();
+const syncedRunIds = new Set(), verifiedRunIds = new Set(), verifyDoneRunIds = new Set();
+const verifyBackoff = new Map();
+const pendingLocalWrites = new Map();
+let activeSyncRunId = null;
 let suppressAppHook = false, lastOpponentMode, currentWasmBytes = null, currentSeed = 0n;
 let currentBuildSha256 = "unpinned", runBootstrap = [], lastRunOutcome = null, bootedFromSnapshot = false;
 
@@ -412,7 +483,9 @@ function isRunHosted() {
 
 function collectRunSettings() {
   const s = { appVersion: meta?.version ?? "1" };
-  if (table) s.opponent = table.mode();
+  // Go has a board but no computer opponent, and a run refuses an undefined setting.
+  const opponent = table?.mode();
+  if (opponent) s.opponent = opponent;
   if (id === "pacifism" && arena) {
     const rec = (() => { try { return app?.records(); } catch { return null; } })();
     s.walls = rec?.initial?.walls ?? "classic";
@@ -423,34 +496,76 @@ function collectRunSettings() {
   return s;
 }
 
+function emitSyncState(state, { pending = 0, bytes, label } = {}) {
+  try {
+    const detail = { state, pending };
+    if (Number.isFinite(bytes)) detail.bytes = bytes;
+    if (label) detail.label = label;
+    window.dispatchEvent(new CustomEvent("id-sync-state", { detail }));
+  } catch {}
+}
+
 function automaticGameArchive() {
   return Boolean(isRunHosted() && (playable || boardGames.has(id) || meta?.category==="game") &&
-    !isNonGameUtility && document.body.hasAttribute("data-private-saves") && gameBackupEnabled());
+    !isNonGameUtility && (!document.body.hasAttribute("data-private-saves") || gameBackupEnabled()));
 }
 function activeRunConsent() {
   if (!isRunHosted() || document.body.hasAttribute("data-private-saves") && !gameBackupEnabled()) {
     return { privateArchive: false, publicGraph: false };
   }
-  return replayPanel?.getConsent?.() ?? readRunConsent({ prefix: manualPrefix, defaultPrivate: automaticGameArchive() });
+  const publicEligible = !isPoolApp(id);
+  const auto = automaticGameArchive();
+  const base = replayPanel?.getConsent?.() ?? readRunConsent({ prefix: manualPrefix, defaultPrivate: auto, publicEligible, defaultPublic: auto && publicEligible });
+  return { privateArchive: Boolean(base?.privateArchive), publicGraph: Boolean(publicEligible && base?.privateArchive && base?.publicGraph !== false) };
 }
 
 async function persistLocalRun(finalized = false) {
   if (!runStore || !runSession || pair?.live) return;
   const bundle = runSession.exportBundle();
-  await runStore.putRun({
-    runId: bundle.header.runId,
-    appId: bundle.header.appId,
-    startedAt: bundle.header.startedAt,
-    updatedAt: Date.now(),
-    offline: bundle.summary.offline,
-    synced: false,
-    verified: false,
-    consent: bundle.header.consent,
-    header: bundle.header,
-    frames: bundle.frames,
-    summary: bundle.summary,
-  }).catch(() => null);
-  if (finalized) void replayPanel?.refreshRunList?.();
+  const graphFields = localGraphFields(runSession);
+  const runId = bundle.header.runId;
+  await trackLocalWrite(runId, async () => {
+    const READ_FAILED = Symbol("read-failed");
+    let existing = null;
+    if (typeof runStore.getRun === "function") {
+      try { existing = await runStore.getRun(runId); }
+      catch { existing = READ_FAILED; }
+    }
+    if (existing === READ_FAILED && bundle.summary?.lifecycle === "ended") return;
+    const prev = existing === READ_FAILED ? null : existing;
+    hydrateVerifyState(runId, prev);
+    const synced = prev?.synced === true || syncedRunIds.has(runId);
+    const verified = prev?.verified === true || verifiedRunIds.has(runId);
+    const verifyDone = prev?.verifyDone === true || verifyDoneRunIds.has(runId) || verified;
+    const memAttempts = verifyBackoff.get(runId)?.attempts ?? 0;
+    const storedAttempts = Number.isInteger(prev?.verifyAttempts) ? prev.verifyAttempts : 0;
+    const verifyAttempts = Math.max(storedAttempts, memAttempts);
+    const record = {
+      runId,
+      appId: bundle.header.appId,
+      startedAt: bundle.header.startedAt,
+      updatedAt: Date.now(),
+      offline: bundle.summary.offline,
+      synced,
+      verified,
+      consent: bundle.header.consent,
+      header: bundle.header,
+      frames: bundle.frames,
+      summary: bundle.summary,
+      ...graphFields,
+    };
+    if (verifyDone) record.verifyDone = true;
+    if (verifyAttempts > 0 || prev?.verifyAttempts !== undefined) record.verifyAttempts = verifyAttempts;
+    if (prev?.verificationStatus) record.verificationStatus = prev.verificationStatus;
+    if (!verifyDone && prev?.verifyAfter) record.verifyAfter = prev.verifyAfter;
+    await runStore.putRun(record);
+  });
+  if (finalized) {
+    void replayPanel?.refreshRunList?.();
+    if (immersive && bundle.summary.lifecycle==="ended") {
+      window.dispatchEvent(new Event("id-cabinet-finished"));
+    }
+  }
   void replayPanel?.refreshCacheMeter?.();
 }
 
@@ -461,35 +576,324 @@ function verifiedRunSyncOwner() {
   return !locked && (!device || deviceSession) && typeof recoveryOwner === "string" && /^u-[a-f0-9]{64}$/.test(recoveryOwner) ? recoveryOwner : null;
 }
 
+function trackLocalWrite(runId, writeFn) {
+  const prev = pendingLocalWrites.get(runId);
+  const run = () => {
+    try { return Promise.resolve(writeFn()).catch(() => null); }
+    catch { return Promise.resolve(null); }
+  };
+  const next = prev ? prev.catch(() => null).then(run) : run();
+  pendingLocalWrites.set(runId, next);
+  next.finally(() => {
+    if (pendingLocalWrites.get(runId) === next) pendingLocalWrites.delete(runId);
+  });
+  return next;
+}
+async function awaitLocalWrite(runId) {
+  while (pendingLocalWrites.has(runId)) {
+    await pendingLocalWrites.get(runId);
+  }
+}
+function cloneBundleRecord(runId, bundle) {
+  return {
+    runId,
+    appId: bundle.header.appId,
+    startedAt: bundle.header.startedAt,
+    updatedAt: Date.now(),
+    offline: bundle.summary?.offline ?? false,
+    consent: bundle.header.consent ? { ...bundle.header.consent } : undefined,
+    header: { ...bundle.header, consent: bundle.header.consent ? { ...bundle.header.consent } : undefined },
+    frames: Array.isArray(bundle.frames) ? bundle.frames.slice() : [],
+    summary: bundle.summary ? { ...bundle.summary } : undefined,
+  };
+}
+function hydrateVerifyState(runId, record) {
+  if (!record) return;
+  if (record.verified === true) {
+    verifiedRunIds.add(runId);
+    verifyDoneRunIds.add(runId);
+  } else if (record.verifyDone === true) {
+    // Old clients also used "done" for a transport failure at attempt
+    // three, or a temporary service verdict. Neither acknowledges a score.
+    const status = record.verificationStatus;
+    if (["issuer_unavailable", "board_unavailable", "rate_limited", "error", "verification_pending", "rank_pending"].includes(status) ||
+        (!status && record.verifyAttempts >= 3)) {
+      delete record.verifyDone;
+    } else {
+      verifyDoneRunIds.add(runId);
+    }
+  }
+}
+function recordVerifyFailure(runId, prevAttempts = 0) {
+  const attempts = Math.min(30, Math.max(0, prevAttempts, verifyBackoff.get(runId)?.attempts ?? 0) + 1);
+  const delay = 30_000 * (2 ** Math.min(attempts - 1, 4));
+  verifyBackoff.set(runId, { attempts, nextAt: Date.now() + delay });
+  return attempts;
+}
+function canRetryVerify(runId, record) {
+  hydrateVerifyState(runId, record);
+  if (verifiedRunIds.has(runId) || verifyDoneRunIds.has(runId)) return false;
+  const now = Date.now();
+  const next = record?.verifyAfter;
+  // A bad wall clock must not strand the run indefinitely.
+  const due = value => Number.isSafeInteger(value) && value <= now + 480_000 ? value : 0;
+  return now >= Math.max(due(next), due(verifyBackoff.get(runId)?.nextAt));
+}
+
+// Frame storage, replay verification and ranking can finish independently.
+// A missing answer (including a lost response) never consumes the last retry.
+async function checkRunScore(runId, record, inline, request, current) {
+  if (!current()) return null;
+  hydrateVerifyState(runId, record);
+  if (verifyDoneRunIds.has(runId)) return {};
+  const attempts = Number.isSafeInteger(record?.verifyAttempts) ? record.verifyAttempts : 0;
+  let data = inline;
+  let status = data?.verificationStatus;
+  if (data?.verified !== true && !(data?.verified === false && status)) {
+    if (!request || !canRetryVerify(runId, record)) return { pending: true };
+    const response = await runSync.verifyRun(runId).catch(() => null);
+    if (!current()) return null;
+    const rejected = response?.status === 422 && response?.data?.verified === false;
+    data = response?.status === 429 ? { verified: false, status: "rate_limited" } :
+      response?.ok || rejected ? response.data : null;
+    status = data?.verificationStatus ?? data?.status;
+  }
+  if (data?.runId !== undefined && data.runId !== runId) data = null;
+  if (data?.verified === true && data.ok !== false && (status == null || status === "verified") &&
+      (data.syncState == null || data.syncState === "synced")) {
+    verifyBackoff.delete(runId);
+    verifiedRunIds.add(runId);
+    verifyDoneRunIds.add(runId);
+    const ranked = Number.isSafeInteger(data.rank) && data.rank > 0 &&
+      Number.isSafeInteger(data.totalPlayers) && data.totalPlayers >= data.rank;
+    return { status: "verified", verified: true, done: true,
+      label: ranked ? `Synced · #${data.rank.toLocaleString()} of ${data.totalPlayers.toLocaleString()}` : undefined };
+  }
+  if (data?.verified === false && [
+    "diverged", "divergent", "ineligible_practice", "ineligible_or_withdrawn", "build_mismatch",
+    "ambiguous_release", "unsupported", "partial_budget", "restored_snapshot_continuation",
+    "unverified_build_hash", "unverified_no_server_engine", "unverified_wasm_worker_limit",
+    "incomplete", "offline_replayed", "self_reported",
+  ].includes(status)) {
+    verifyBackoff.delete(runId);
+    verifyDoneRunIds.add(runId);
+    return { status, done: true, label: status === "offline_replayed" ? "Offline replay checked · unranked" :
+      status === "divergent" || status === "diverged" ? "Score rejected · replay differs" : "Replay saved · unranked" };
+  }
+  const limited = data?.verified === false && status === "rate_limited";
+  if (limited) verifyBackoff.set(runId, { attempts, nextAt: Date.now() + 60_000 });
+  else recordVerifyFailure(runId, attempts);
+  const retry = verifyBackoff.get(runId);
+  return { pending: true, attempts: retry.attempts, nextAt: retry.nextAt,
+    status: limited ? "rate_limited" : data?.verified === true ? "rank_pending" : "verification_pending" };
+}
+
+function saveRunScore(record, result) {
+  record.synced = true;
+  if (!result.verified && record.verified === true) return;
+  if (result.status) record.verificationStatus = result.status;
+  if (result.verified) record.verified = true;
+  if (result.done) {
+    record.verifyDone = true;
+    delete record.verifyAfter;
+  } else if (result.pending) {
+    delete record.verifyDone;
+    record.verificationStatus ??= "verification_pending";
+    if (result.nextAt) record.verifyAfter = result.nextAt;
+    if (Number.isInteger(result.attempts)) record.verifyAttempts = result.attempts;
+  }
+}
+
 function flushRunToServer({ keepalive = false } = {}) {
   if (!runSync || !runSession || pair?.live || !isRunHosted() || !verifiedRunSyncOwner()) return Promise.resolve();
-  const consent = activeRunConsent();
-  if (!consent.privateArchive) return Promise.resolve();
+  const owner = verifiedRunSyncOwner();
+  const session = runSession;
+  if (!activeRunConsent().privateArchive) return Promise.resolve();
   runSyncPromise = runSyncPromise.then(async () => {
-    if (!runSession) return;
+    if (runSession !== session || verifiedRunSyncOwner() !== owner) return;
+    const consent = activeRunConsent();
     const bundle = runSession.exportBundle();
+    if (!consent.privateArchive || bundle.header.consent?.privateArchive !== true) return;
+    consent.publicGraph = consent.publicGraph && bundle.header.consent.publicGraph === true;
     if (!bundle.frames.length) return;
-    if (!runStartedRemote) {
-      const startRes = await runSync.startRun({ ...bundle.header, consent }, { keepalive });
-      if (!startRes.ok) return;
-      runStartedRemote = true;
-    }
+    const runId = bundle.header.runId;
     const pending = bundle.frames.filter((f) => f.seq > runAckedSeq);
-    if (!pending.length) return;
-    const res = await runSync.flushFrames(bundle.header.runId, pending, { keepalive });
-    if (res.ok) {
-      runAckedSeq = pending.at(-1).seq;
-      if (runSession.lifecycle === "ended" && runStore) {
-        const stored = await runStore.getRun(bundle.header.runId).catch(() => null);
-        if (stored) {
-          stored.synced = true;
-          await runStore.putRun(stored).catch(() => null);
+    const ended = runSession.lifecycle === "ended";
+    const pool = isPoolApp(bundle.header.appId);
+    if (ended && runStore) await awaitLocalWrite(runId);
+    const storedBefore = (ended && runStore) ? await runStore.getRun(runId).catch(() => null) : null;
+    hydrateVerifyState(runId, storedBefore);
+    const alreadySynced = syncedRunIds.has(runId) || storedBefore?.synced === true;
+    const needsVerify = ended && !pool && !keepalive && !storedBefore?.verified && !storedBefore?.verifyDone && canRetryVerify(runId, storedBefore);
+    if (ended ? alreadySynced && !needsVerify : !pending.length) return;
+    if (navigator.onLine === false) {
+      const stats = await runStore?.stats?.().catch(() => null);
+      emitSyncState("queued", { pending: stats?.unsyncedCount ?? pending.length, bytes: stats?.unsyncedBytes, label: "Queued offline — syncing when online" });
+      return;
+    }
+    activeSyncRunId = runId;
+    try {
+      emitSyncState("uploading", { pending: pending.length || 1, label: "Syncing to Cloudflare…" });
+      let inlineVerify = null;
+      if (!alreadySynced) {
+        if (!runStartedRemote) {
+          if (runSession !== session || verifiedRunSyncOwner() !== owner || !activeRunConsent().privateArchive) return;
+          const startRes = await runSync.startRun({ ...bundle.header, consent }, { keepalive });
+          if (runSession !== session || verifiedRunSyncOwner() !== owner || !activeRunConsent().privateArchive) return;
+          if (!startRes.ok) {
+            const stats = await runStore?.stats?.().catch(() => null);
+            emitSyncState("queued", { pending: stats?.unsyncedCount ?? 1, bytes: stats?.unsyncedBytes, label: "Queued offline — syncing when online" });
+            return;
+          }
+          runStartedRemote = true;
+        }
+        if (pending.length) {
+          if (runSession !== session || verifiedRunSyncOwner() !== owner || !activeRunConsent().privateArchive) return;
+          const res = await runSync.flushFrames(runId, pending, { keepalive });
+          if (runSession !== session || verifiedRunSyncOwner() !== owner || !activeRunConsent().privateArchive) return;
+          if (!res.ok) {
+            const stats = await runStore?.stats?.().catch(() => null);
+            emitSyncState("queued", { pending: stats?.unsyncedCount ?? pending.length, bytes: stats?.unsyncedBytes, label: "Queued offline — syncing when online" });
+            return;
+          }
+          runAckedSeq = pending.at(-1).seq;
+          inlineVerify = res.data ?? null;
+        }
+      }
+      if (ended) {
+        syncedRunIds.add(runId);
+        const current = () => runSession === session && verifiedRunSyncOwner() === owner && activeRunConsent().privateArchive;
+        const result = pool ? {} : await checkRunScore(runId, storedBefore, inlineVerify, needsVerify, current);
+        if (!result || !current()) return;
+        if (runStore) {
+          await awaitLocalWrite(runId);
+          const stored = await runStore.getRun(runId).catch(() => null);
+          if (!current()) return;
+          const record = stored ?? cloneBundleRecord(runId, bundle);
+          saveRunScore(record, result);
+          await runStore.putRun(record).catch(() => null);
           void replayPanel?.refreshRunList?.();
           void replayPanel?.refreshCacheMeter?.();
         }
+        const stats = await runStore?.stats?.().catch(() => null);
+        if (!current()) return;
+        const rankLabel = result.label ?? "Synced to Cloudflare";
+        if (result.pending) {
+          emitSyncState("queued", { pending: stats?.unsyncedCount || 1, bytes: stats?.unsyncedBytes, label: "Uploaded · rank check retrying" });
+        } else {
+          const rem = stats?.unsyncedCount ?? 0;
+          emitSyncState(rem > 0 ? "queued" : "synced", { pending: rem, bytes: stats?.unsyncedBytes, label: rem > 0 ? `${rem} queued offline` : rankLabel });
+        }
+      } else {
+        const stats = await runStore?.stats?.().catch(() => null);
+        const rem = stats?.unsyncedCount ?? 0;
+        emitSyncState(rem > 0 ? "queued" : "synced", { pending: rem, bytes: stats?.unsyncedBytes, label: rem > 0 ? `${rem} queued offline` : "Synced to Cloudflare" });
       }
+    } finally {
+      if (activeSyncRunId === runId) activeSyncRunId = null;
     }
-  }).catch(() => null);
+  }).catch(async () => {
+    const stats = await runStore?.stats?.().catch(() => null);
+    emitSyncState("queued", { pending: stats?.unsyncedCount ?? 1, bytes: stats?.unsyncedBytes, label: "Queued offline — syncing when online" });
+  });
+  return runSyncPromise;
+}
+
+let queueFlushing = false;
+function flushQueuedRuns() {
+  if (queueFlushing || !runStore || !runSync || !isRunHosted() || navigator.onLine === false ||
+      !activeRunConsent().privateArchive) return Promise.resolve();
+  const owner = verifiedRunSyncOwner();
+  if (!owner) return Promise.resolve();
+  queueFlushing = true;
+  runSyncPromise = runSyncPromise.then(async () => {
+    try {
+      if (verifiedRunSyncOwner() !== owner || navigator.onLine === false) return;
+      // Scan the whole bounded cache before filtering by owner or sync state.
+      // Otherwise fifty recent synced runs can permanently hide older work.
+      const all = await runStore.listRuns({ limit: Infinity }).catch(() => []);
+      if (verifiedRunSyncOwner() !== owner) return;
+      const pendingRuns = all.filter((r) => {
+        const p0 = r?.header?.participants?.[0]?.playerId;
+        if (p0 !== owner) return false;
+        const savedConsent = r?.header?.consent ?? r?.consent;
+        if (savedConsent?.privateArchive !== true) return false;
+        const ended = r?.summary?.lifecycle === "ended";
+        if (!r.synced) return true;
+        hydrateVerifyState(r.runId, r);
+        return ended && !isPoolApp(r.appId) && !r.verified && !r.verifyDone && canRetryVerify(r.runId, r);
+      });
+      if (!pendingRuns.length) return;
+      emitSyncState("uploading", { pending: pendingRuns.length, label: `Syncing ${pendingRuns.length} queued run${pendingRuns.length === 1 ? "" : "s"}…` });
+      let verifyPending = 0;
+      let rankLabel = "Synced to Cloudflare";
+      for (const row of pendingRuns) {
+        if (verifiedRunSyncOwner() !== owner || navigator.onLine === false) break;
+        await awaitLocalWrite(row.runId);
+        const full = await runStore.getRun(row.runId).catch(() => null);
+        if (!full?.header || !Array.isArray(full.frames) || !full.frames.length) continue;
+        if (verifiedRunSyncOwner() !== owner || navigator.onLine === false) break;
+        const runId = full.header.runId;
+        if (runId !== row.runId || full.header.participants?.[0]?.playerId !== owner) continue;
+        if (runId === activeSyncRunId) continue;
+        if (runId === runSession?.exportBundle?.()?.header?.runId && runSession?.lifecycle !== "ended") continue;
+        const savedConsent = full.header.consent ?? full.consent;
+        if (savedConsent?.privateArchive !== true) continue;
+        const current = activeRunConsent();
+        if (!current.privateArchive) return;
+        const pool = isPoolApp(full.header.appId);
+        const runConsent = {
+          privateArchive: true,
+          publicGraph: !pool && savedConsent.publicGraph === true && current.publicGraph === true,
+        };
+        activeSyncRunId = runId;
+        try {
+          let inlineVerify = null;
+          if (!full.synced) {
+            const up = await runSync.uploadBundle({
+              header: { ...full.header, consent: runConsent },
+              frames: full.frames,
+            }).catch(() => null);
+            if (verifiedRunSyncOwner() !== owner || !activeRunConsent().privateArchive) return;
+            if (!up?.ok) continue;
+            full.synced = true;
+            syncedRunIds.add(runId);
+            inlineVerify = up.data ?? null;
+          }
+          const allowed = () => verifiedRunSyncOwner() === owner && activeRunConsent().privateArchive;
+          if (!allowed()) return;
+          if (full.summary?.lifecycle === "ended" && !pool) {
+            const result = await checkRunScore(runId, full, inlineVerify, true, allowed);
+            if (!result || !allowed()) return;
+            if (result.done && !result.verified) full.verified = false;
+            saveRunScore(full, result);
+            if (result.pending) verifyPending++;
+            if (result.label) rankLabel = result.label;
+          }
+          await runStore.putRun(full).catch(() => null);
+          if (verifiedRunSyncOwner() !== owner) return;
+        } finally {
+          if (activeSyncRunId === runId) activeSyncRunId = null;
+        }
+      }
+      void replayPanel?.refreshRunList?.();
+      void replayPanel?.refreshCacheMeter?.();
+      const stats = await runStore.stats().catch(() => null);
+      if (verifiedRunSyncOwner() !== owner) return;
+      const remaining = stats?.unsyncedCount ?? 0;
+      if (verifyPending > 0) {
+        emitSyncState("queued", { pending: Math.max(remaining, verifyPending), bytes: stats?.unsyncedBytes, label: "Uploaded · rank check retrying" });
+      } else if (remaining > 0) {
+        emitSyncState("queued", { pending: remaining, bytes: stats?.unsyncedBytes, label: `${remaining} queued offline` });
+      } else {
+        emitSyncState("synced", { pending: 0, bytes: stats?.unsyncedBytes, label: rankLabel });
+      }
+    } finally {
+      queueFlushing = false;
+    }
+  }).catch(() => {
+    queueFlushing = false;
+  });
   return runSyncPromise;
 }
 
@@ -526,49 +930,140 @@ function archiveDetachedSession(prevSession, reason) {
     try { prevSession.end({ reason, seat: player }); } catch {}
   }
   const bundle = prevSession.exportBundle();
+  const graphFields = localGraphFields(prevSession);
   const prevAcked = runAckedSeq;
   const prevStarted = runStartedRemote;
   if (runStore && bundle.frames.length) {
-    void runStore.putRun({
-      runId: bundle.header.runId,
-      appId: bundle.header.appId,
-      startedAt: bundle.header.startedAt,
-      updatedAt: Date.now(),
-      offline: bundle.summary.offline,
-      synced: false,
-      verified: false,
-      consent: bundle.header.consent,
-      header: bundle.header,
-      frames: bundle.frames,
-      summary: bundle.summary,
+    const runId = bundle.header.runId;
+    void trackLocalWrite(runId, async () => {
+      const READ_FAILED = Symbol("read-failed");
+      let existing = null;
+      if (typeof runStore.getRun === "function") {
+        try { existing = await runStore.getRun(runId); }
+        catch { existing = READ_FAILED; }
+      }
+      if (existing === READ_FAILED && bundle.summary?.lifecycle === "ended") return;
+      const prev = existing === READ_FAILED ? null : existing;
+      hydrateVerifyState(runId, prev);
+      const synced = prev?.synced === true || syncedRunIds.has(runId);
+      const verified = prev?.verified === true || verifiedRunIds.has(runId);
+      const verifyDone = prev?.verifyDone === true || verifyDoneRunIds.has(runId) || verified;
+      const memAttempts = verifyBackoff.get(runId)?.attempts ?? 0;
+      const storedAttempts = Number.isInteger(prev?.verifyAttempts) ? prev.verifyAttempts : 0;
+      const verifyAttempts = Math.max(storedAttempts, memAttempts);
+      const record = {
+        runId,
+        appId: bundle.header.appId,
+        startedAt: bundle.header.startedAt,
+        updatedAt: Date.now(),
+        offline: bundle.summary.offline,
+        synced,
+        verified,
+        consent: bundle.header.consent,
+        header: bundle.header,
+        frames: bundle.frames,
+        summary: bundle.summary,
+        ...graphFields,
+      };
+      if (verifyDone) record.verifyDone = true;
+      if (verifyAttempts > 0 || prev?.verifyAttempts !== undefined) record.verifyAttempts = verifyAttempts;
+      if (prev?.verificationStatus) record.verificationStatus = prev.verificationStatus;
+      if (!verifyDone && prev?.verifyAfter) record.verifyAfter = prev.verifyAfter;
+      await runStore.putRun(record);
     }).then(() => {
       void replayPanel?.refreshRunList?.();
       void replayPanel?.refreshCacheMeter?.();
-    }).catch(() => null);
+    });
   }
   if (runSync && isRunHosted() && verifiedRunSyncOwner() && bundle.frames.length) {
-    const consent = activeRunConsent();
-    if (consent.privateArchive) {
+    const savedConsent = bundle.header.consent;
+    if (savedConsent?.privateArchive === true) {
+      const pool = isPoolApp(bundle.header.appId);
+      const owner = verifiedRunSyncOwner();
       runSyncPromise = runSyncPromise.then(async () => {
-        let started = prevStarted;
-        if (!started) {
-          const sr = await runSync.startRun({ ...bundle.header, consent });
-          if (!sr.ok) return;
-          started = true;
+        const current = activeRunConsent();
+        if (!current.privateArchive || verifiedRunSyncOwner() !== owner) return;
+        const consent = {
+          privateArchive: true,
+          publicGraph: !pool && savedConsent.publicGraph === true && current.publicGraph === true,
+        };
+        if (navigator.onLine === false) {
+          const stats = await runStore?.stats?.().catch(() => null);
+          emitSyncState("queued", { pending: stats?.unsyncedCount ?? 1, bytes: stats?.unsyncedBytes, label: "Queued offline — syncing when online" });
+          return;
         }
-        const pending = bundle.frames.filter((f) => f.seq > prevAcked);
-        if (!pending.length) return;
-        const fr = await runSync.flushFrames(bundle.header.runId, pending);
-        if (fr.ok && runStore) {
-          const stored = await runStore.getRun(bundle.header.runId).catch(() => null);
-          if (stored) {
-            stored.synced = true;
-            await runStore.putRun(stored).catch(() => null);
-            void replayPanel?.refreshRunList?.();
-            void replayPanel?.refreshCacheMeter?.();
+        const runId = bundle.header.runId;
+        activeSyncRunId = runId;
+        try {
+          let started = prevStarted;
+          if (!started) {
+            if (verifiedRunSyncOwner() !== owner || !activeRunConsent().privateArchive) return;
+            const sr = await runSync.startRun({ ...bundle.header, consent });
+            if (verifiedRunSyncOwner() !== owner || !activeRunConsent().privateArchive) return;
+            if (!sr.ok) {
+              const stats = await runStore?.stats?.().catch(() => null);
+              emitSyncState("queued", { pending: stats?.unsyncedCount ?? 1, bytes: stats?.unsyncedBytes, label: "Queued offline — syncing when online" });
+              return;
+            }
+            started = true;
           }
+          const pending = bundle.frames.filter((f) => f.seq > prevAcked);
+          if (!pending.length) return;
+          if (verifiedRunSyncOwner() !== owner || !activeRunConsent().privateArchive) return;
+          const fr = await runSync.flushFrames(runId, pending);
+          if (verifiedRunSyncOwner() !== owner || !activeRunConsent().privateArchive) return;
+          if (!fr.ok) {
+            const stats = await runStore?.stats?.().catch(() => null);
+            emitSyncState("queued", { pending: stats?.unsyncedCount ?? 1, bytes: stats?.unsyncedBytes, label: "Queued offline — syncing when online" });
+            return;
+          }
+          const inlineVerify = fr.data ?? null;
+          syncedRunIds.add(runId);
+          const READ_FAILED = Symbol("read-failed");
+          let storedBefore = null;
+          if (runStore) {
+            await awaitLocalWrite(runId);
+            if (typeof runStore.getRun === "function") {
+              try { storedBefore = await runStore.getRun(runId); }
+              catch { storedBefore = READ_FAILED; }
+            }
+          }
+          const prevBefore = storedBefore === READ_FAILED ? null : storedBefore;
+          const allowed = () => verifiedRunSyncOwner() === owner && activeRunConsent().privateArchive;
+          const result = pool ? {} : await checkRunScore(runId, prevBefore, inlineVerify, storedBefore !== READ_FAILED, allowed);
+          if (!result || !allowed()) return;
+          if (runStore) {
+            await awaitLocalWrite(runId);
+            let stored = null;
+            if (typeof runStore.getRun === "function") {
+              try { stored = await runStore.getRun(runId); }
+              catch { stored = READ_FAILED; }
+            }
+            if (!allowed()) return;
+            if (stored !== READ_FAILED) {
+              const record = stored ?? cloneBundleRecord(runId, bundle);
+              saveRunScore(record, result);
+              await runStore.putRun(record).catch(() => null);
+              void replayPanel?.refreshRunList?.();
+              void replayPanel?.refreshCacheMeter?.();
+            }
+          }
+          const stats = await runStore?.stats?.().catch(() => null);
+          if (!allowed()) return;
+          const rankLabel = result.label ?? "Synced to Cloudflare";
+          if (result.pending) {
+            emitSyncState("queued", { pending: stats?.unsyncedCount || 1, bytes: stats?.unsyncedBytes, label: "Uploaded · rank check retrying" });
+          } else {
+            const rem = stats?.unsyncedCount ?? 0;
+            emitSyncState(rem > 0 ? "queued" : "synced", { pending: rem, bytes: stats?.unsyncedBytes, label: rem > 0 ? `${rem} queued offline` : rankLabel });
+          }
+        } finally {
+          if (activeSyncRunId === runId) activeSyncRunId = null;
         }
-      }).catch(() => null);
+      }).catch(async () => {
+        const stats = await runStore?.stats?.().catch(() => null);
+        emitSyncState("queued", { pending: stats?.unsyncedCount ?? 1, bytes: stats?.unsyncedBytes, label: "Queued offline — syncing when online" });
+      });
     }
   }
 }
@@ -579,6 +1074,8 @@ async function finishAndArchiveRun(reason = "finished", { keepalive = false } = 
     try { runSession.end({ reason, seat: player }); } catch {}
   }
   await persistLocalRun(true);
+  if (edition) emitSyncState("offline", { pending: 0 });
+  else if (!verifiedRunSyncOwner()) emitSyncState("local-cache", { pending: 0, label: "Cached locally · sign in to sync" });
   await flushRunToServer({ keepalive });
 }
 
@@ -758,10 +1255,12 @@ const buttons = {
   "farkle":["roll","bank"], "go":["pass"],
   "patience":["draw","auto"], "yacht":["roll",..."12345","chance"],
   "slipstream-sleds":["a","s","d","j","k","l"],
+  "rhythm-lanes":["d","f","j","k"],
 
 };
 const arrowNames = ["ArrowLeft","ArrowUp","ArrowDown","ArrowRight"];
 const touchLabels = {
+  "rhythm-lanes":["D","F","J","K"],
   "abyss-ledger":["Map","↑","Skill","←","Wait","→","Tonic","↓","To stairs","Bag","Talk","Run history","Quests","Shop","Commands"],
   "chess":["←","↑","↓","→","Select"], "checkers":["←","↑","↓","→","Select"],
   "pacifism":["←","↑","↓","→","Restart"], "asteroids":["Turn ←","Thrust","Turn →","Fire","Jump","Restart"],
@@ -769,6 +1268,7 @@ const touchLabels = {
   "bricks":["←","→"], "paddle-ball":["Left ↑","Left ↓","Right ↑","Right ↓"],
   "light-trails":["A ↑","A ←","A ↓","A →","B ↑","B ←","B ↓","B →","C ↑","C ←","C ↓","C →","D ↑","D ←","D ↓","D →","2 riders","3 riders","4 riders"],
   "trio-drop":["←","→","Rotate","↓","Drop"], "craps":["Pass","Don't pass","Roll"],
+  "connect-four":[..."1234567"],
   "slipstream-sleds":["P1 Coast","P1 Draft","P1 Boost","P2 Coast","P2 Draft","P2 Boost"],
 };
 const screenKeys = [...arrowNames,"Enter"," "];
@@ -808,9 +1308,51 @@ function syncWindowTaxLevel(view) {
   if (level) level.disabled = !view.includes("V level before play");
 }
 
+// Re-parse the actions the game declares in its own text on every paint
+// and rebuild just the declared buttons when the set changes — a game
+// that only mentions "Press F to fire" after the blaster pickup gets its
+// Fire button then, not never. Nav/core/reset/chrome buttons are untouched.
+function syncDeclaredDeck(view) {
+  if (!deckState || typeof view !== "string" || view === deckState.text) return;
+  deckState.text = view;
+  const { changed, declared, keys } = declaredDeckUpdate(deckState.declared, view.slice(0, 12000), deckState.taken);
+  if (!changed) return;
+  deckState.declared = keys;
+  const pad = $("keys");
+  for (const stale of pad.querySelectorAll("button[data-declared]")) stale.remove();
+  const anchor = pad.querySelector("button[data-deck-chrome]") ||
+    [...pad.querySelectorAll("button[data-key]")].find(b => deckState.taken.includes(b.dataset.key) && (b.dataset.key === "reset" || b.dataset.key === "restart"));
+  for (const [key, label] of declared) {
+    const b = document.createElement("button");
+    b.dataset.key = key;
+    b.dataset.declared = key;
+    b.textContent = label;
+    b.setAttribute("aria-label", label);
+    b.classList.add("default-deck-key");
+    if (/^[a-z0-9]$/i.test(key)) b.setAttribute("aria-keyshortcuts", key);
+    b.onclick = () => { input(key); surface.focus({preventScroll:true}); };
+    const host = anchor?.parentNode ?? pad.querySelector(".virtual-deck-actions") ?? pad;
+    if (anchor) host.insertBefore(b, anchor); else host.append(b);
+  }
+}
+
+function canRepeatInput() {
+  return !replayActive && !paused && !restoring && !browsing && !document.hidden &&
+    !playControlsHidden(document.body) && document.body.dataset.state === "ready";
+}
+
 function controls(kind) {
   // Loading a checkpoint rebuilds the buttons. Dispose old keyboard
   // listeners and pointer owners before mounting the replacement deck.
+  virtualStick?.destroy();
+  virtualStick = null;
+  if (!pilot) {
+    cancelHold?.destroy?.();
+    cancelHold = () => {};
+  }
+  $("keys").classList.remove("grid-direction-pad", "virtual-deck");
+  delete $("keys").dataset.padStyle;
+  delete $("keys").dataset.deckMode;
   if (["river-crossing","tunnel-digger","chomper-maze"].includes(id)) {
     $("keys").classList.add("grid-direction-pad");
     $("line").hidden=true;
@@ -821,7 +1363,16 @@ function controls(kind) {
   caveThrust = undefined;
   gamepadControls?.destroy();
   gamepadControls = undefined;
-  const keys = pad ? pad.keys.map(([key])=>key) : Object.hasOwn(buttons,id) ? buttons[id] : kind === "screen" ? screenKeys : [];
+  // Default button deck: every game without hand-built controls (touch
+  // screen, command pad, button list, club board) still gets nav + core
+  // buttons, plus buttons for actions its own text declares. Buttons send
+  // the keyboard's tokens, so keyboard play is unchanged.
+  const hasClassicCanvas = Boolean(classic && illustrated && surface.querySelector("canvas.atlas-art"));
+  const adapted = Boolean(pad || Object.hasOwn(buttons,id) || touch || table || hasClassicCanvas || game?.family);
+  const viewText = (()=>{ try { return app?.view() ?? ""; } catch { return ""; } })();
+  const deck = defaultDeck({ adapted, kind, utility: isDedicatedUtility || shouldHideCommandLine(id), text: viewText });
+  const deckLabels = new Map((deck?.keys ?? []).map(({key,label,name,group})=>[key,{label,name,group}]));
+  const keys = pad ? pad.keys.map(([key])=>key) : Object.hasOwn(buttons,id) ? buttons[id] : deck ? deck.keys.map(({key})=>key) : kind === "screen" ? screenKeys : [];
   const needsResetButton = Boolean(game) && !keys.includes("reset") && !keys.includes("restart");
   const allKeys = needsResetButton ? [...keys, "reset"] : keys;
   if (id==="abyss-ledger") {
@@ -829,17 +1380,139 @@ function controls(kind) {
     $("keys").classList.add("abyss-controls");
     surface.classList.add("abyss-surface");
   }
+  if (id === "chip8" && pad?.layout === "chip8-debugger") {
+    const hoverTip = matchMedia("(hover: hover)").matches && !matchMedia("(any-pointer: coarse)").matches;
+    const makeChip8Button = ([key, label], isHex = false) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.dataset.key = key;
+      b.textContent = label;
+      b.setAttribute("aria-label", isHex ? `Hex key ${label}` : label);
+      const shortcut = key === " " ? "Space" : key;
+      if (/^[a-z0-9]$/i.test(key)) b.setAttribute("aria-keyshortcuts", shortcut);
+      if (hoverTip) b.title = isHex ? `Hex key ${label} (${shortcut})` : label;
+      b.onclick = () => {
+        input(key);
+        surface.focus({preventScroll:true});
+      };
+      return b;
+    };
+    const toolbar = document.createElement("div");
+    toolbar.className = "chip8-toolbar";
+    toolbar.setAttribute("role", "toolbar");
+    toolbar.setAttribute("aria-label", "CHIP-8 debugger controls");
+    toolbar.replaceChildren(...pad.toolbarKeys.map(item => makeChip8Button(item, false)));
+
+    const keypad = document.createElement("div");
+    keypad.className = "chip8-hex-keypad";
+    keypad.setAttribute("role", "group");
+    keypad.setAttribute("aria-label", "CHIP-8 hex keypad");
+    keypad.replaceChildren(...pad.keypadRows.flat().map(item => makeChip8Button(item, true)));
+
+    const stateSummary = document.createElement("p");
+    stateSummary.id = "chip8-state-summary";
+    stateSummary.className = "chip8-state-summary";
+    stateSummary.setAttribute("role", "status");
+    stateSummary.setAttribute("aria-live", "polite");
+    stateSummary.textContent = formatChip8StateSummary((() => { try { return app?.records(); } catch { return {}; } })());
+
+    const romForm = document.createElement("form");
+    romForm.className = "chip8-rom-form";
+    romForm.setAttribute("novalidate", "");
+    romForm.setAttribute("aria-label", "Load CHIP-8 ROM hex");
+    const romLabel = document.createElement("label");
+    romLabel.className = "chip8-rom-label";
+    romLabel.setAttribute("for", "chip8-rom-hex");
+    romLabel.textContent = "ROM hex bytes";
+    const romInput = document.createElement("input");
+    romInput.id = "chip8-rom-hex";
+    romInput.type = "text";
+    romInput.autocomplete = "off";
+    romInput.spellcheck = false;
+    romInput.placeholder = "e.g. 00E06004610EA212D014";
+    romInput.setAttribute("aria-label", "CHIP-8 ROM hex bytes");
+    romInput.setAttribute("aria-describedby", "chip8-rom-help chip8-rom-error");
+    const romSubmit = document.createElement("button");
+    romSubmit.type = "submit";
+    romSubmit.className = "chip8-rom-load primary";
+    romSubmit.textContent = "Load ROM";
+    const romHelp = document.createElement("p");
+    romHelp.id = "chip8-rom-help";
+    romHelp.className = "chip8-rom-help";
+    romHelp.textContent = "Paste even-length hexadecimal bytes (spaces ignored, up to 3,584 bytes). Invalid input leaves the current VM state unchanged.";
+    const romError = document.createElement("p");
+    romError.id = "chip8-rom-error";
+    romError.className = "chip8-rom-error";
+    romError.setAttribute("role", "alert");
+    romError.setAttribute("aria-live", "polite");
+    romForm.onsubmit = event => {
+      event.preventDefault();
+      const check = validateChip8RomHex(romInput.value);
+      if (!check.ok) {
+        romError.textContent = check.error;
+        romInput.setAttribute("aria-invalid", "true");
+        romInput.focus({preventScroll:true});
+        return;
+      }
+      romError.textContent = "";
+      romInput.removeAttribute("aria-invalid");
+      input(check.command);
+      surface.focus({preventScroll:true});
+    };
+    romForm.replaceChildren(romLabel, romInput, romSubmit, romHelp, romError);
+
+    $("keys").classList.add("keypad", "chip8-debugger");
+    $("keys").replaceChildren(toolbar, keypad, stateSummary, romForm);
+  } else {
+  $("keys").classList.remove("chip8-debugger");
   $("keys").replaceChildren(...allKeys.map((key,i)=>{
     const isAddedReset = needsResetButton && i === allKeys.length - 1;
     const b = document.createElement("button");
     b.dataset.key = key;
-    b.textContent = isAddedReset ? "Reset" : (pad?.keys[i][1] || touchLabels[id]?.[i] || controlLabels[key] || key);
+    b.textContent = isAddedReset ? "Reset" : (pad?.keys[i][1] || touchLabels[id]?.[i] || deckLabels.get(key)?.label || controlLabels[key] || key);
+    if (deckLabels.has(key)) {
+      b.setAttribute("aria-label", deckLabels.get(key).name);
+      b.classList.add("default-deck-key");
+      if (deckLabels.get(key).group === "nav") b.dataset.deckNav = "";
+      if (deckLabels.get(key).group === "declared") b.dataset.declared = key;
+    }
+    if (id === "connect-four" && !isAddedReset && /^[0-6]$/.test(key)) {
+      b.setAttribute("aria-label", "Column " + (Number(key) + 1));
+    }
     if (game?.family && !isAddedReset) b.dataset.bind=key.toUpperCase();
     const shortcut = key === " " ? "Space" : key;
     if (screenKeys.includes(key) || /^[a-z0-9]$/i.test(key)) b.setAttribute("aria-keyshortcuts",shortcut);
     if (matchMedia("(hover: hover)").matches && !matchMedia("(any-pointer: coarse)").matches) b.title = shortcut;
-    b.onclick = () => {
+    // After a swipe, some touch browsers suppress the next compatibility
+    // click. Activate the Abyss pad on a release inside its button, and
+    // swallow only the duplicate click for that physical touch.
+    let touched=false;
+    // A click waits for the finger to lift, which is late for a beat.
+    const lane = id==="rhythm-lanes" ? buttons[id].indexOf(key) : -1;
+    if (lane>=0) {
+      b.dataset.lane = lane;
+      b.setAttribute("aria-label", "Lane "+(lane+1)+", key "+key.toUpperCase());
+      b.onpointerdown = e => {
+        if (e.button) return;
+        touched = true;
+        input(key);
+      };
+      b.onpointercancel = () => { touched = false; };
+    }
+    if(id==="abyss-ledger"){
+      b.onpointerdown=()=>{touched=false};
+      b.onpointerup=e=>{
+        if(e.pointerType!=="touch" || !e.isPrimary)return;
+        const rect=b.getBoundingClientRect();
+        if(e.clientX<rect.left||e.clientX>rect.right||e.clientY<rect.top||e.clientY>rect.bottom)return;
+        touched=true;
+        b.click();
+      };
+    }
+    b.onclick = event => {
+      if (lane>=0 && touched) { touched=false; return; }
       if (id==="abyss-ledger") {
+        if(touched&&event?.detail){touched=false;return}
         if (key==="commands") {
           $("line").hidden=!$("line").hidden;
           if (!$("line").hidden) $("command").focus();
@@ -855,22 +1528,143 @@ function controls(kind) {
           return;
         }
       }
-      if (id==="basalt-borough" && key==="retry" && !confirm("Start this district over? Earlier stars will stay.")) return;
-      input(!pad && screenKeys.includes(key) ? encode(key) : key);
+      if (id==="basalt-borough") {
+        if (key==="retry") {
+          if (!boroughRetryArmed) {
+            boroughRetryArmed=true;
+            b.textContent="Confirm retry?";
+            clearTimeout(boroughRetryTimer);
+            boroughRetryTimer=setTimeout(()=>{
+              boroughRetryArmed=false;
+              if (b.isConnected) b.textContent="Retry";
+            },4000);
+            return;
+          }
+          clearTimeout(boroughRetryTimer);
+          boroughRetryArmed=false;
+          b.textContent="Retry";
+        } else if (boroughRetryArmed) {
+          clearTimeout(boroughRetryTimer);
+          boroughRetryArmed=false;
+          const rb=$("keys").querySelector('[data-key="retry"]');
+          if (rb) rb.textContent="Retry";
+        }
+      }
+      input(!pad && (screenKeys.includes(key) || (deckLabels.has(key) && !deck.declared.includes(key))) ? encode(key) : key);
       surface.focus({preventScroll:true});
     };
     return b;
   }));
+  }
+  $("keys").classList.toggle("lane-pads", id==="rhythm-lanes");
   pilot?.mount();
-  if (id==="cave-copter") {
-    caveThrust=installThrust($("keys").querySelector('[data-key="x"]'),input,()=>
-      !replayActive && !paused && !restoring && !browsing && document.body.dataset.state==="ready",
+  quakeTerminal?.destroy(); quakeTerminal = undefined;
+  document.body.classList.toggle("deck-top", deckPosition(localStorage.getItem(DECK_POSITION_KEY)) === "top");
+  if (deck) {
+    $("keys").classList.add("default-deck");
+    // Text stays available beside the buttons; text-centric games get
+    // their command box back even if an earlier screen hid it.
+    if (textBoxWanted({ kind, text: viewText, deck })) $("line").hidden = false;
+    quakeTerminal = createTerminal({ send: command => input(command), view: () => { try { return app?.view() ?? ""; } catch { return ""; } }, title: "Terminal" });
+    const terminalBtn = document.createElement("button");
+    terminalBtn.type = "button";
+    terminalBtn.textContent = "Terminal";
+    terminalBtn.setAttribute("aria-label", "Pop out the terminal console");
+    terminalBtn.onclick = () => quakeTerminal.toggle();
+    const positionBtn = document.createElement("button");
+    positionBtn.type = "button";
+    const syncPosition = () => { positionBtn.textContent = document.body.classList.contains("deck-top") ? "Controls: top" : "Controls: bottom"; };
+    syncPosition();
+    positionBtn.setAttribute("aria-label", "Move the button controls to the top or bottom");
+    positionBtn.onclick = () => {
+      const top = !document.body.classList.contains("deck-top");
+      document.body.classList.toggle("deck-top", top);
+      try { localStorage.setItem(DECK_POSITION_KEY, top ? "top" : "bottom"); } catch {}
+      syncPosition();
+      surface.focus({preventScroll:true});
+    };
+    terminalBtn.dataset.deckChrome = "";
+    positionBtn.dataset.deckChrome = "";
+    $("keys").append(terminalBtn, positionBtn);
+    // Declared actions are re-parsed on every paint (syncDeclaredDeck):
+    // games declare new actions mid-game, and the deck follows.
+    deckState = { declared: [...deck.declared], taken: allKeys.filter(key => !deck.declared.includes(key)), text: viewText };
+    // Hold-to-repeat on the nav pad only; Confirm/Action/Back and
+    // declared actions stay tap-only. Respects the hold/tap preference.
+    cancelDeckHold?.destroy?.();
+    cancelDeckHold();
+    cancelDeckHold = installDefaultHold($("keys"), key => input(encode(key)), canRepeatInput,
       { mode: () => holdMode });
-    cancelHold=caveThrust?.cancel ?? (()=>{});
+  } else {
+    $("keys").classList.remove("default-deck");
+    deckState = null;
+    cancelDeckHold?.destroy?.();
+    cancelDeckHold();
+    cancelDeckHold = () => {};
+  }
+  const deckEntries = (id === "chip8" && pad?.layout === "chip8-debugger")
+    ? []
+    : [...$("keys").querySelectorAll("button[data-key]")].map(b => ({ key: b.dataset.key, label: b.textContent }));
+  const dirSpec = classifyDirectionalDeck(deckEntries, {
+    id,
+    holdCapable: isHoldCapable(id),
+    isDefaultDeck: Boolean(deck),
+  });
+  if (dirSpec) {
+    $("keys").classList.remove("grid-direction-pad");
+    $("keys").classList.add("virtual-deck");
+    $("keys").dataset.padStyle = padStyle;
+    $("keys").dataset.deckMode = dirSpec.mode;
+    const dirOrder = dirSpec.mode === "2way-x" ? ["w", "e"] : ["n", "w", "s", "e"];
+    const dirLookup = new Map(dirSpec.dirKeys.map((k, idx) => [k, dirOrder[idx]]));
+    const leftWrap = document.createElement("div");
+    leftWrap.className = "virtual-deck-left";
+    const stickSlot = document.createElement("div");
+    stickSlot.className = "virtual-stick-slot";
+    const dpadEl = document.createElement("div");
+    dpadEl.className = "virtual-dpad";
+    dpadEl.dataset.mode = dirSpec.mode;
+    const actionsEl = document.createElement("div");
+    actionsEl.className = "virtual-deck-actions";
+    const children = [...$("keys").children];
+    for (const child of children) {
+      const d = child.dataset?.key ? dirLookup.get(child.dataset.key) : undefined;
+      if (d) {
+        child.dataset.dir = d;
+        dpadEl.append(child);
+      } else {
+        actionsEl.append(child);
+      }
+    }
+    leftWrap.append(stickSlot, dpadEl);
+    $("keys").replaceChildren(...(actionsEl.childNodes.length ? [leftWrap, actionsEl] : [leftWrap]));
+    virtualStick = createVirtualStick({
+      container: stickSlot,
+      mode: dirSpec.mode,
+      labels: dirSpec.mode === "2way-x" ? { w: "◀", e: "▶" } : { n: "▲", w: "◀", s: "▼", e: "▶" },
+      active: canRepeatInput,
+      initialDelayMs: () => dirSpec.mode === "2way-x" ? 210 : 320,
+      repeatMs: () => (holdMode === "hold" && (isHoldCapable(id) || Boolean(deck))) ? (dirSpec.mode === "2way-x" ? 160 : 110) : 0,
+      onStep: sector => {
+        const key = dirSpec.map[sector];
+        if (!key) return;
+        const token = !pad && (screenKeys.includes(key) || (deckLabels.has(key) && !deck.declared.includes(key))) ? encode(key) : key;
+        input(token);
+        surface.focus({ preventScroll: true });
+      },
+    });
+  }
+  if (id==="cave-copter") {
+    caveThrust=installThrust($("keys").querySelector('[data-key="x"]'),input,canRepeatInput,
+      { mode: () => holdMode });
+    cancelHold=()=>{ caveThrust?.cancel?.(); virtualStick?.reset(); };
   }
   syncRetryEmphasis();
+  document.querySelector(".pad-mode-bar")?.remove();
   document.getElementById("hold-mode-toggle")?.remove();
-  if (isHoldCapable(id) && allKeys.length) {
+  document.getElementById("pad-style-toggle")?.remove();
+  const modeBarButtons = [];
+  if ((isHoldCapable(id) || deck) && allKeys.length) {
     const modeBtn = document.createElement("button");
     modeBtn.type = "button";
     modeBtn.id = "hold-mode-toggle";
@@ -881,11 +1675,38 @@ function controls(kind) {
     syncModeBtn();
     modeBtn.onclick = () => {
       cancelHold();
+      cancelDeckHold();
       holdMode = setHoldMode(holdMode === "hold" ? "tap" : "hold");
       syncModeBtn();
       surface.focus({preventScroll:true});
     };
-    $("keys").after(modeBtn);
+    modeBarButtons.push(modeBtn);
+  }
+  if (dirSpec) {
+    const padBtn = document.createElement("button");
+    padBtn.type = "button";
+    padBtn.id = "pad-style-toggle";
+    const syncPadBtn = () => {
+      padBtn.setAttribute("aria-pressed", String(padStyle === "stick"));
+      padBtn.textContent = padStyle === "stick" ? "Pad: Stick" : "Pad: D-pad";
+      $("keys").dataset.padStyle = padStyle;
+    };
+    syncPadBtn();
+    padBtn.onclick = () => {
+      virtualStick?.reset();
+      cancelHold();
+      cancelDeckHold();
+      padStyle = setPadStyle(padStyle === "stick" ? "dpad" : "stick");
+      syncPadBtn();
+      surface.focus({ preventScroll: true });
+    };
+    modeBarButtons.push(padBtn);
+  }
+  if (modeBarButtons.length) {
+    const modeBar = document.createElement("div");
+    modeBar.className = "pad-mode-bar";
+    modeBar.append(...modeBarButtons);
+    $("keys").after(modeBar);
   }
   if (id==="window-tax" || id==="river-crossing") syncWindowTaxLevel(app.view());
   if (isDedicatedUtility || shouldHideCommandLine(id)) $("line").hidden=true;
@@ -1014,10 +1835,10 @@ function controls(kind) {
   }
   if (game?.playhouse) {
     $("hint").textContent+=" Before your first move, tap Level to choose difficulty"+
-      (game.mode==="Solo" ? "." : " and Players to set 1–4 people. Computers fill the remaining seats."+(touchUI ? "" : " B auto is for practice in the terminal."));
+      (game.mode==="Solo" ? "." : " and Players to set 1–4 people. Computers fill the remaining seats.");
   }
   if (classic) {
-    const active=()=>!replayActive && !restoring && !browsing && !document.hidden && document.body.dataset.state==="ready";
+    const active=()=>!replayActive && !restoring && !browsing && !document.hidden && !playControlsHidden(document.body) && document.body.dataset.state==="ready";
     arcadeControls=installArcade({
       id,pad:$("keys"),surface,encode,response:arena?.response,vertical:verticalFlight,
       begin(){
@@ -1040,7 +1861,22 @@ function controls(kind) {
         else input(key,repeating);
       },
     });
-    if (arcadeControls) cancelHold=arcadeControls.cancel;
+    if (arcadeControls) cancelHold = () => { arcadeControls.cancel(); virtualStick?.reset(); };
+  }
+  if (!deck && !arcadeControls && id !== "asteroids" && id !== "cave-copter") {
+    if (isHoldCapable(id)) {
+      const holdCancel = installHold($("keys"), id, input, canRepeatInput,
+        { mode: () => holdMode });
+      const wrappedCancel = () => { holdCancel(); virtualStick?.reset(); };
+      wrappedCancel.destroy = () => { holdCancel.destroy?.(); virtualStick?.destroy(); };
+      cancelHold = wrappedCancel;
+    } else if (virtualStick) {
+      const wrappedCancel = () => { virtualStick?.reset(); };
+      wrappedCancel.destroy = () => { virtualStick?.destroy(); };
+      cancelHold = wrappedCancel;
+    }
+  } else if (deck) {
+    cancelHold = composeDeckCancelHold(cancelDeckHold, virtualStick, arcadeControls);
   }
   if (pad?.keys.length && !game && navigator.getGamepads) {
     // Gamepad parity (#26276): poll the first connected standard pad and
@@ -1058,7 +1894,7 @@ function controls(kind) {
       // Remember held buttons while a dialog has focus so closing it cannot
       // replay the action in the underlying game.
       if (!edges.pressed.length || replayActive || browsing || restoring || document.hidden ||
-          !document.hasFocus() || document.body.dataset.state !== "ready" ||
+          !document.hasFocus() || document.body.dataset.state !== "ready" || playControlsHidden(document.body) ||
           document.querySelector("dialog[open]") ||
           document.activeElement?.closest("input,textarea,select,[contenteditable=true]")) return;
       for (const token of edges.pressed) input(token);
@@ -1079,9 +1915,24 @@ function clearTimers() {
   deferredAlarms.clear();
 }
 function fail(error) {
+  playerPresence?.stop();
   clearTimers();
   document.body.dataset.state = "error";
   $("status").textContent = "Unable to run this app. " + error.message;
+  if (!edition && !isSuperCabinet() && !document.querySelector(".fail-actions")) {
+    const row = document.createElement("p");
+    row.className = "row fail-actions";
+    const retry = document.createElement("button");
+    retry.type = "button";
+    retry.textContent = "Try again";
+    retry.onclick = () => location.reload();
+    const browse = document.createElement("a");
+    browse.className = "button";
+    browse.href = isReturnToSuper() ? "/try/super/" : "/try/store/";
+    browse.textContent = isReturnToSuper() ? "Back to Super" : "Browse apps";
+    row.append(retry, browse);
+    $("status").after(row);
+  }
   $("controls").hidden = $("pause").hidden = $("step").hidden = true;
 }
 function update(fn,timer=false,steering=false,kind="input",interval=0) {
@@ -1169,7 +2020,13 @@ function input(text,repeating=false,computerSeat) {
       if (["r","R","restart","reset"].includes(text)) {
         cancelHold();
         paused=awaitingStart=true;
+        document.body.removeAttribute("data-flight-over");
       }
+    }
+    if (id==="basalt-borough" && text==="undo") {
+      const prev=boroughUndo.pop();
+      if (prev) app.restore(prev);
+      return;
     }
     if (computerSeat===2 && table && table.mode()!=="shared") {
       player=computerSeat;
@@ -1184,7 +2041,16 @@ function input(text,repeating=false,computerSeat) {
       // The practice shortcut for replay tests never drives a ranked human seat.
       if (key && !(game.playhouse && key==="b")) moveGuest(player,key);
     } else if (pad) {
-      for (const event of commands(id,text,app.records())) moveGuest(player,event);
+      const before = id==="basalt-borough" ? app.snapshot() : null;
+      const evs = commands(id,text,app.records());
+      for (const event of evs) moveGuest(player,event);
+      if (id==="basalt-borough" && evs.length) {
+        if (text==="retry" || text==="descend") boroughUndo.length=0;
+        else if (before && app.snapshot()!==before) {
+          boroughUndo.push(before);
+          if (boroughUndo.length>64) boroughUndo.shift();
+        }
+      }
     } else {
       moveGuest(player,text);
       if (calculators.has(id)) lastCalculation=text;
@@ -1201,7 +2067,7 @@ function input(text,repeating=false,computerSeat) {
     if (id === "launchpad" && text === "launch") {
       const next = app.records()?.launch;
       if (next && next !== id && catalog.some(item=>item.id === next)) {
-        location.assign(appLink(next));
+        navigatePlayer(appLink(next));
       }
     }
   },repeating);
@@ -1274,13 +2140,16 @@ function syncClocks() {
   syncComputer();
   intervals = [...new Set(parseTickIntervals(app.wants()))].slice(0,8);
   if (id === "loomdeep" && !intervals.length) paused = false;
+  const gameOver = (id === "pacifism" || id === "asteroids") && document.body.hasAttribute("data-flight-over");
   $("pause").hidden = $("step").hidden = intervals.length === 0;
-  $("pause").textContent = paused ? (awaitingStart?"Start":"Resume") : "Pause";
-  motion?.pause(paused || browsing || restoring || replayActive || document.hidden);
-  playerAudio?.syncPaused(paused || browsing || restoring || replayActive || document.hidden || Boolean(pair?.guest));
-  rhythmView?.syncPaused(paused || browsing || restoring || replayActive || document.hidden || Boolean(pair?.guest));
-  trail?.clock(paused || browsing || restoring || replayActive || document.hidden, awaitingStart);
-  const wanted = paused || browsing || restoring || replayActive || document.hidden || pair?.guest ? [] : intervals;
+  $("pause").disabled = gameOver;
+  $("step").disabled = gameOver;
+  $("pause").textContent = gameOver ? "Game over" : paused ? (awaitingStart?"Start":"Resume") : "Pause";
+  motion?.pause(paused || browsing || restoring || replayActive || document.hidden || gameOver);
+  playerAudio?.syncPaused(paused || browsing || restoring || replayActive || document.hidden || Boolean(pair?.guest) || gameOver);
+  rhythmView?.syncPaused(paused || browsing || restoring || replayActive || document.hidden || Boolean(pair?.guest) || gameOver);
+  trail?.clock(paused || browsing || restoring || replayActive || document.hidden || gameOver, awaitingStart);
+  const wanted = paused || browsing || restoring || replayActive || document.hidden || pair?.guest || gameOver ? [] : intervals;
   for (const [ms,handle] of clocks) {
     if (!wanted.includes(ms)) {
       clearInterval(handle);
@@ -1308,11 +2177,64 @@ function schedule(id,at) {
   },Math.max(0,Math.min(at-Date.now(),2147483647))));
 }
 
+// The hashing module loads only for an app that reads the graph.
+let graphReader;
+const graphAnswers = [];
+function askGraph(args, onBinding) {
+  // The installed player has an APK-only HTTPS origin. Do not try a
+  // hosted graph endpoint when its local adapter or a dependency is absent.
+  graphReader ??= location.origin === "https://appassets.androidplatform.net"
+    ? import(new URL("../graph/android-ordered.mjs", location.href).href).then(m => m.androidGraphReader())
+    : import("../graph/browser-ordered.mjs").then(m => m.browserGraphReader({ offline: Boolean(edition) }));
+  return graphReader.then(read => read(args, onBinding));
+}
+// Hand each request to the graph and carry on. The recorder keeps the exact
+// answer with the run, so replaying or checking it needs no graph at all.
+function readGraph() {
+  const session = runSession;
+  if (graphAnswers.length) queueMicrotask(deliverGraph);
+  let left = 16;
+  const calls = session.issueEffects(r => r.cap === "graph.get" &&
+    Object.keys(r).every(k => ["cap", "id", "args"].includes(k)) && left-- > 0);
+  for (const call of calls) {
+    const { args } = call.request;
+    let binding;
+    const ask = validGraphRequest(args) ? askGraph(args, row => { binding = row; }) : Promise.reject({ code: "bad_args" });
+    void ask.then(
+      value => ({ value, binding }), error => ({ error: typeof error?.code === "string" ? error.code : "failed" }),
+    ).then(answer => {
+      graphAnswers.push({ session, call, ...answer });
+      deliverGraph();
+    });
+  }
+}
+function deliverGraph() {
+  // Hold answers while a replay or an older save is on screen.
+  if (replayActive || restoring) return;
+  for (const { session, call, value, binding, error } of graphAnswers.splice(0)) {
+    // The app may have restarted or withdrawn its request since it asked.
+    if (session !== runSession || !session.recordsGuest(app) || !call.waiting()) continue;
+    if (!canDeliverGraph(meta.permissions, call.request, app.wants().requests,
+      liveSessionApi.canonicalRunJson)) continue;
+    update(() => {
+      const before = suppressAppHook;
+      suppressAppHook = true;
+      try {
+        if (value) resolveGraphRead(session, call, value, binding, liveSessionApi);
+        else call.reject({ error });
+      } finally {
+        suppressAppHook = before;
+      }
+    }, false, false, "graph");
+  }
+}
+
 // Only local clocks are fulfilled, and only when declared in the package.
 // Timer requests can be chained, so cap the number resolved in one paint.
 function settle() {
   if (!runSession || !runSession.recordsGuest(app) || pair?.live || restoring) return;
   const supported = ["time.now", "schedule.at", "schedule.cancel"];
+  if (meta.permissions?.includes("graph.get")) readGraph();
   if (!supported.some(cap => meta.permissions?.includes(cap))) return;
   const answered = new Set();
   const permitted = r => supported.includes(r.cap) &&
@@ -1356,7 +2278,13 @@ function settle() {
   }
 }
 
+let wireDraft;
 function submit(payload) {
+  if(id==="awg-wire-drop" && payload?.form_id==="calculate" && payload.kind==="submit"){
+    wireDraft=payload.values;
+    input(wireEnvelope(wireDraft));
+    return;
+  }
   input(formInput(id,payload));
 }
 
@@ -1580,6 +2508,13 @@ function paint(preserve = false, steering = false) {
     // through every input, including when a finger is being dragged.
     const raw=app.recordsRaw();
     const state=JSON.parse(raw);
+    // Asteroids records count incoming threats but only its snapshot
+    // has their exact positions. Leave scoring and replay records intact.
+    if (id==="asteroids" && (state.ufo_active || state.ufo_shots_count)) {
+      const {ufo,ufo_shots}=JSON.parse(app.snapshot());
+      state.ufo=ufo;
+      state.ufo_shots=ufo_shots;
+    }
     pilot?.report(state);
     const over=state.phase==="lost";
     if (over!==document.body.hasAttribute("data-flight-over")) {
@@ -1623,7 +2558,13 @@ function paint(preserve = false, steering = false) {
   }
   if (!view) throw new Error("Empty view");
   const parsed = parseView(view);
-  const kind = renderSurface(surface,parsed,{
+  if(id==="awg-wire-drop" && preserve && !wireDraft){
+    const form=surface.querySelector(".wire-form");
+    if(form)wireDraft=Object.fromEntries(new FormData(form));
+  }
+  // A game with a touch screen keeps its text one tap away, under Text.
+  if (touch) $("graphics").hidden = false;
+  const kind = illustrated && touch?.paint(surface,app.records(),parsed.text || view) ? "text" : renderSurface(surface,parsed,{
     onInput:input,onAction:action,onNavigate:navigate,onFormResult:submit,onFormSubmit:submit,
     preserveFormState:preserve,
   });
@@ -1640,11 +2581,20 @@ function paint(preserve = false, steering = false) {
   }
   surface.dataset.kind = kind;
   if (id==="window-tax" || id==="river-crossing") syncWindowTaxLevel(view);
+  syncDeclaredDeck(view);
+  quakeTerminal?.note(parsed.text || view);
   if (scorebook && !pair?.live) scorebook.sync(app.records());
   if (id === "basalt-borough") {
     const state = app.records();
     renderBorough(surface,state,input);
-    boroughTools($("keys"),state);
+    boroughTools($("keys"),state,boroughUndo.length>0);
+  }
+  if (id === "pacifism" || id === "asteroids") {
+    const over = app.records()?.phase === "lost";
+    if (over !== document.body.hasAttribute("data-flight-over")) {
+      document.body.toggleAttribute("data-flight-over", over);
+      if (over) cancelHold();
+    }
   }
   surface.classList.toggle("wrap-lines",id === "bridge" || id === "codenames");
   socialControls();
@@ -1675,11 +2625,100 @@ function paint(preserve = false, steering = false) {
       ? [restartBtn.textContent]
       : [];
     dedupeSemanticSurface(surface, id, { externalActionLabels });
+    if(id==="awg-wire-drop"){
+      wireCalculator(surface,wireDraft);
+      wireDraft=undefined;
+    }
+    if (id === "docs-viewer") {
+      const preview = [...surface.querySelectorAll(".sem-alert")].find(
+        el => /^Deterministic PDF 1[.]4 ready [(]/.test(el.textContent.trim()));
+      if (preview && !preview.querySelector("[data-pdf-download]")) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.dataset.pdfDownload = "";
+        button.textContent = "Download PDF";
+        const feedback = document.createElement("span");
+        feedback.setAttribute("role", "status");
+        button.addEventListener("click", async () => {
+          button.disabled = true;
+          feedback.textContent = "";
+          let failure = "The current document could not be copied exactly.";
+          try {
+            const instance = app;
+            const snapshot = instance.snapshot();
+            const bytes = currentWasmBytes, seed = currentSeed, seat = player;
+            const copy = await stageCopy(snapshot, () => WebWasmApp.instantiate(bytes, seed));
+            copy.update(seat, "download_pdf_artifact");
+            const artifact = copy.records();
+            failure = "The app did not provide a valid PDF.";
+            const pdf = readLocalPdf(artifact);
+            if (pdf === null) throw new Error("Invalid PDF");
+            failure = "The document changed. Export it again before downloading.";
+            if (app !== instance || app.snapshot() !== snapshot) throw new Error("Document changed");
+            failure = "This browser could not save the PDF file.";
+            downloadLocalText(pdf, "document.pdf", "application/pdf");
+          } catch {
+            feedback.textContent = failure;
+          } finally {
+            button.disabled = false;
+          }
+        });
+        preview.append(button, feedback);
+      }
+    }
+    if (id === "contacts") {
+      const card = [...surface.querySelectorAll(".sem-card")].find(
+        el => el.querySelector(":scope > .sem-card-title")?.textContent === "vCard export");
+      if (card && !card.querySelector("[data-vcard-download]")) {
+        const paragraphs = [...card.querySelectorAll(":scope > .sem-text")];
+        const bytes = contactsVCard(paragraphs.map(el => el.textContent));
+        if (bytes !== null) {
+          const copy = document.createElement("pre");
+          copy.className = "plain-pre";
+          copy.textContent = bytes;
+          const save = document.createElement("button");
+          save.type = "button";
+          save.dataset.vcardDownload = "";
+          save.textContent = "Download .vcf";
+          save.addEventListener("click", () => downloadLocalText(bytes, "contacts.vcf", "text/vcard;charset=utf-8"));
+          for (const paragraph of paragraphs) paragraph.remove();
+          card.append(save, copy);
+        }
+      }
+    }
     if (id === "pastebin" && pasteFormOpen) mountPastebinComposer(false);
   }
   if (id === "chip8") {
     const state = app.records();
-    $("hint").textContent = (state.error || "Cycle "+state.cycles+" · PC 0x"+state.pc.toString(16))+" · "+pad.hint;
+    const summaryEl = document.getElementById("chip8-state-summary");
+    if (summaryEl) summaryEl.textContent = formatChip8StateSummary(state);
+    if (state && typeof state === "object") {
+      const pc = typeof state.pc === "number" && Number.isFinite(state.pc) ? `0x${state.pc.toString(16)}` : "?";
+      const cycles = typeof state.cycles === "number" && Number.isFinite(state.cycles) ? state.cycles : "?";
+      $("hint").textContent = (state.error || `Cycle ${cycles} · PC ${pc}`) + " · " + (pad?.hint || "");
+    } else if (pad?.hint) {
+      $("hint").textContent = pad.hint;
+    }
+    const diagMount = $("vm-diagnostics-mount");
+    if (diagMount) {
+      const snap = buildDiagnosticSnapshot({
+        buildId: "id-explorer-player",
+        runtimeId: "chip8-roc",
+        runtimeVersion: String(meta?.version || "v1"),
+        systemId: "chip8",
+        profileId: typeof state?.profile === "string" && state.profile ? state.profile : "chip8",
+        budgetClass: "60hz",
+        targetFrameMs: 16.7,
+        memBytes: 4096,
+        memLimitBytes: 65536,
+        fuelUsed: typeof state?.cycles === "number" && Number.isFinite(state.cycles) ? state.cycles : null,
+        fuelLimit: 1000,
+        audioUnderruns: 0,
+        supportMode: "supported",
+        remotePhases: { state: "unknown" },
+      });
+      diagMount.replaceChildren(renderDiagnosticsDom(snap, document));
+    }
   }
   if (kind === "screen" || kind === "text") {
     const columns = parsed.width || Math.max(1,...parsed.text.split("\n").slice(0,500).map(x=>x.length));
@@ -1759,23 +2798,20 @@ function paint(preserve = false, steering = false) {
       if (rhythmCanvas) surface.prepend(rhythmCanvas);
       $("graphics").hidden = false;
     } else if (gridCanvas) {
-      const preEl = id==="fifteen-puzzle" ? surface : surface.querySelector("pre.plain-pre, pre.screen-grid");
+      const preEl = id==="fifteen-puzzle" || usesPuzzleDeck(id) ? surface : surface.querySelector("pre.plain-pre, pre.screen-grid");
       if (id==="abyss-ledger") {
         const stairs=$("keys").querySelector('[data-key="stairs"]');
         if (stairs) stairs.textContent="To stairs";
-        for (const [key,label] of abyssPanelActions(rawText)) {
-          const action=document.createElement("button");
-          action.textContent=label;
-          action.onclick=()=>input(key);
-          surface.append(action);
-        }
       }
-      if (preEl && gridCanvas(preEl, parsed.text || view, rec, illustrated, ()=>app.snapshot())) {
+      const panel=id==="abyss-ledger" && illustrated && abyssPanel(surface,rawText,rec,input);
+      if (panel || preEl && gridCanvas(preEl, parsed.text || view, rec, illustrated, ()=>app.snapshot())) {
         $("graphics").hidden = false;
       }
     }
   }
-  $("records").textContent = app.recordsRaw();
+  const raw = app.recordsRaw();
+  // The internal one-shot artifact response is never a visible record.
+  $("records").textContent = id === "docs-viewer" && app.records()?.format === "id.local-pdf/v1" ? "{}" : raw;
   try {
     const graphRecords = app.records()?.graph_records;
     if (typeof graphRecords === "string" && graphRecords.length > 0) {
@@ -1868,7 +2904,8 @@ function gameShelf(instantiate) {
     illustrated = !illustrated;
     $("graphics").textContent = illustrated ? "Text" : "Art";
     $("graphics").title = illustrated ? "Show text board" : "Show illustrated board";
-    paint();
+    const kind = paint();
+    if (classic && !pad && !Object.hasOwn(buttons, id) && !table && !touch) controls(kind);
     surface.focus({preventScroll:true});
   };
   const picker = $("games");
@@ -1878,7 +2915,7 @@ function gameShelf(instantiate) {
   const choose = target=>{
     if (target===id) return dialog.close();
     if (edition) location.hash = target;
-    else location.assign(appLink(target));
+    else navigatePlayer(appLink(target));
   };
   picker.onchange = ()=>choose(picker.value);
   dialog.onclose=()=>{
@@ -2153,7 +3190,11 @@ function localProgress(instantiate) {
 const calculators=new Set(["bill-split","drive-time","focus-blocks","floor-pack",
   "paint-plan","power-cost","print-fit","reading-pace","sale-price","savings-goal",
   "shift-hours","trip-cost","unit-price"]);
-let activity, recoveryOwner, locked=false, lastCalculation="", scope="local";
+// These non-sensitive calculators keep an exact committed form command
+// in the existing private activity envelope. Other tools never persist form
+// inputs here; their snapshots remain the only restore source.
+const toolRestoreApps=new Set(["subnet-cidr","resistor-code","ohms-led-divider"]);
+let activity, recoveryOwner, locked=false, lastCalculation="", lastToolCommand="", scope="local";
 let device=false, manualPrefix="", notebookScope="";
 // Only the original device ID inherits legacy device checkpoints. A web
 // login and each linked ID get a separate set of manual and named saves.
@@ -2163,15 +3204,16 @@ function manualStorage() {
     getItem(key) { return localStorage.getItem(manualPrefix+key); },
     setItem(key,value) {
       localStorage.setItem(manualPrefix+key,value);
-      globalThis.idSaveChanged?.("app",key);
+      if (!separateRecovery) globalThis.idSaveChanged?.("app",key);
     },
     removeItem(key) {
       localStorage.removeItem(manualPrefix+key);
-      globalThis.idSaveChanged?.("app",key);
+      if (!separateRecovery) globalThis.idSaveChanged?.("app",key);
     },
   };
 }
 async function chooseStorage() {
+  if (separateRecovery) manualPrefix="id-owner/v1/"+separateRecovery+"/";
   if (edition || hasOverride(new URL(location.href).searchParams) ||
       !document.body.hasAttribute("data-launchpad") || id==="launchpad") return;
   recoveryOwner=await progressOwner();
@@ -2183,15 +3225,15 @@ async function chooseStorage() {
     notebookScope="/"+scope;
   }
   if (document.body.hasAttribute("data-private-saves") && recoveryOwner) {
-    const note="Saves use this ID’s private backup settings. The local copy stays on this device.";
+    const note="Runs and saves sync automatically to Cloudflare; the local copy is a fast cache and offline queue.";
     const explain=(selector,text)=>{
       const target=document.querySelector(selector);
       if (target) target.textContent=text;
     };
     explain("#manage-slots p","Choose A, B or C. Saving replaces only that slot. "+note);
     explain("#progress small",note+" Each save replaces the last for this version.");
-    explain("#copies p",note+" Files may include earlier edits or deleted items. Public posts stay separate.");
-    explain("#recovery p","Your session reopens on this device."+(device ? " Link a second ID before clearing app data to keep access to private backups." : ""));
+    explain("#copies p",note+" Files may include earlier edits or deleted items.");
+    explain("#recovery p","Your session caches locally and syncs when online."+(device ? " Link a second ID before clearing app data to keep access to your account." : ""));
   }
 }
 function capture() {
@@ -2201,12 +3243,14 @@ function capture() {
   const data=JSON.stringify({
     format:"id.activity/v1",id,version:meta.version,state,player,seats:[...seated],draft:notebook?.source(),
     order:scorebook?.seats(),opponent:table?.mode(),alarms:[...deadlines],seed,
+    ...(toolRestoreApps.has(id) && lastToolCommand ? {toolCommand:lastToolCommand} : {}),
   });
   return {source:app,data};
 }
 function lockSession() {
   if (locked) return;
   locked = true;
+  replayPanel?.clearHistory?.();
   trail?.clear();
   document.body.dataset.state = "locked";
   arena?.close();
@@ -2215,6 +3259,7 @@ function lockSession() {
   table?.cancel();
   rhythmView?.dispose();
   progress?.lock();
+  playerPresence?.stop();
   // The public reader can still refresh and check its own viewer. Conceal
   // local work and prevent edits in this tab until a new owner is loaded.
   const area = $("local-workspace") || document.querySelector("main");
@@ -2235,12 +3280,16 @@ function watchOwner() {
     checking = progressOwner(true).then(async owner=>{
       if (owner!==undefined && owner!==recoveryOwner) { lockSession(); return; }
       if (device) {
-        const previous=deviceSession;
         deviceSession=owner===recoveryOwner && await signedInDevice(recoveryOwner);
-        if (deviceSession && !previous && !locked) {
+        if (deviceSession && !locked) {
           void flushRunToServer();
+          void flushQueuedRuns();
           void replayPanel?.refreshRunList?.();
         }
+      } else if (!locked && verifiedRunSyncOwner()) {
+        void flushRunToServer();
+        void flushQueuedRuns();
+        void replayPanel?.refreshRunList?.();
       }
     }).finally(()=>{ checking=null; });
   };
@@ -2263,7 +3312,7 @@ async function enableRecovery(instantiate,challenge) {
     id==="checklist" ? forgetTaskDrafts(scope) : true;
   async function install(data,stillCurrent,initial) {
     const value=decodeActivity(data,meta,seatLimit);
-    let next, command="";
+    let next, command="", legacyToolCommand="";
     if (calculators.has(id)) {
       const commands=JSON.parse(value.state);
       if (!Array.isArray(commands) || commands.length!==1 ||
@@ -2271,6 +3320,12 @@ async function enableRecovery(instantiate,challenge) {
       command=commands[0];
       next=await instantiate();
       if (command) next.update(value.player,command);
+    } else if (id==="resistor-code" && value.version==="0.1.0") {
+      ({candidate:next,legacyCommand:legacyToolCommand}=await stageResistorActivity(value.state,instantiate));
+    } else if (id==="subnet-cidr" && value.version==="0.1.0") {
+      ({candidate:next,legacyCommand:legacyToolCommand}=await stageSubnetActivity(value.state,instantiate));
+    } else if (id==="chip8" && value.version==="0.1.0") {
+      next=await stageChip8Activity(value.state,instantiate);
     } else {
       next=await stageCopy(value.state,instantiate);
     }
@@ -2298,6 +3353,7 @@ async function enableRecovery(instantiate,challenge) {
     try {
       apply(next,value);
       lastCalculation=command;
+      lastToolCommand=toolRestoreApps.has(id) && typeof value.toolCommand==="string" ? value.toolCommand : legacyToolCommand;
       notebookSource=recovered;
       awaitingStart=false;
       paused=parseTickIntervals(app.wants()).length>0;
@@ -2334,8 +3390,19 @@ async function enableRecovery(instantiate,challenge) {
       throw error;
     }
   }
+  if (separateRecovery) {
+    const banner=$("activity-separate-note"), back=$("activity-return-original");
+    banner.hidden=false;
+    back.href=originalRecoveryUrl().href;
+  }
   activity=await connectActivity({
     id,key:id+(scope==="local"?"":"/"+scope),capture,install,active,forgetDrafts,
+    isolated:Boolean(separateRecovery),
+    openSeparate:recoveryPrefix && !separateRecovery && !edition && !directed ? ()=>{
+      const url=originalRecoveryUrl();
+      url.searchParams.set("local",recoveryPrefix+crypto.randomUUID().replaceAll("-",""));
+      location.assign(url.href);
+    } : undefined,
     committed(source) {
       if (id==="obsidian") confirmVaultSave(source);
       if (id==="checklist") confirmTaskSave(source);
@@ -2448,12 +3515,27 @@ function cabinetTools() {
   tools.setAttribute("aria-controls","controls midway status autosave");
   const header=$("title").parentElement;
   header.prepend(tools);
-  if (document.body.dataset.directGame==="page") {
+  // In a Super cabinet the shell owns the chrome: Options lives in its "…"
+  // overflow (id-cabinet-options message), so this button is hidden there
+  // and no header row pushes the game's top down. Standalone/direct play
+  // keeps the in-page Options button as an overlay chip.
+  const inSuper=isSuperCabinet() && !edition;
+  if (inSuper) document.body.dataset.superCabinet="1";
+  if (inSuper) {
+    const back=document.createElement("button");
+    back.type="button";
+    back.id="leave-game";
+    back.setAttribute("aria-label","Back to Super");
+    back.textContent="←";
+    back.onclick=()=>window.parent.postMessage({ type: "id-cabinet-close" }, location.origin);
+    header.prepend(back);
+  } else if (document.body.dataset.directGame==="page") {
     if (!edition) {
       const back=document.createElement("a");
       back.id="leave-game";
-      back.href="/try/store/";
-      back.setAttribute("aria-label","Back to Launchpad");
+      const toSuper=isReturnToSuper();
+      back.href=toSuper?"/try/super/":"/try/store/";
+      back.setAttribute("aria-label",toSuper?"Back to Super":"Back to Launchpad");
       back.textContent="←";
       header.prepend(back);
     }
@@ -2475,7 +3557,7 @@ function cabinetTools() {
     const mark=document.createElement("span");
     mark.className="cabinet-offline";
     mark.textContent="* Offline";
-    mark.title="Temporary game on this device";
+    mark.title="Offline cached copy — syncs when online";
     header.append(mark);
   }
   function switchView(open) {
@@ -2487,6 +3569,15 @@ function cabinetTools() {
     document.body.dataset.cabinet=open ? "tools" : "play";
     tools.setAttribute("aria-expanded",String(open));
     tools.textContent=open ? "Back to game" : "Options";
+    // Back capture: while Options is open, the first Back press closes it
+    // (shell forwards id-cabinet-back) instead of exiting the cabinet. The
+    // shell caps consecutive captures, so Back always regains control.
+    if (inSuper) {
+      window.parent.postMessage(
+        { type: open ? "id-cabinet-back-arm" : "id-cabinet-back-disarm" },
+        location.origin,
+      );
+    }
     window.scrollTo(0,0);
     if (open) tools.focus({preventScroll:true});
     else {
@@ -2495,6 +3586,17 @@ function cabinetTools() {
     }
   }
   tools.onclick=()=>switchView(document.body.dataset.cabinet==="play");
+  if (inSuper) {
+    window.addEventListener("message",event=>{
+      if (event.origin!==location.origin || event.source!==window.parent) return;
+      if (event.data?.type==="id-cabinet-options") {
+        switchView(document.body.dataset.cabinet==="play");
+      } else if (event.data?.type==="id-cabinet-back") {
+        // Captured Back: close our own back-able state (Options) only.
+        if (document.body.dataset.cabinet==="tools") switchView(false);
+      }
+    });
+  }
   document.addEventListener("keydown",event=>{
     if (event.key!=="Escape" || event.isComposing || event.defaultPrevented ||
         document.body.dataset.cabinet!=="tools" || document.querySelector("dialog[open]")) return;
@@ -2511,6 +3613,7 @@ async function start() {
     const main=document.querySelector("main");
     await mountGarden(main);
     if(!immersive && !hasOverride(new URL(location.href).searchParams)) identity(main,id);
+    playerPresence = startPlayerPresence({ appId: id, edition, hasOverride: hasOverride(presentation) });
     return;
   }
   if (id==="midway" && !edition) {
@@ -2518,7 +3621,7 @@ async function start() {
     document.body.classList.add("arcade-library");
     const main=document.querySelector("main");
     main.classList.add("game-gallery");
-    await gallery(main,{choose:key=>location.assign(appLink(key)),download:true});
+    await gallery(main,{choose:key=>navigatePlayer(appLink(key)),download:true});
     identity(main.querySelector(".shelf-top"),id);
     document.body.dataset.state="library";
     return;
@@ -2528,7 +3631,7 @@ async function start() {
     catalog = edition.catalog;
     window.addEventListener("hashchange",()=>location.reload());
   } else {
-    const response = await fetch("./catalog.json");
+    const response = await fetch("./catalog.json", { cache: "no-cache" });
     if (!response.ok) throw new Error("Could not read the bundled catalog.");
     catalog = (await response.json()).filter(entry=>knownId(entry.id));
   }
@@ -2570,7 +3673,7 @@ async function start() {
   const seed = replay?.seed ?? (challenge && /^\d{1,16}$/.test(challenge) ? BigInt(challenge) : BigInt(Date.now()));
   const url = "./apps/"+id+"-web.wasm";
   // Keep the bytes for an isolated candidate when reopening a save.
-  let bytes;
+  let bytes, hostedDigest;
   if (edition) {
     const encoded = Uint8Array.from(atob(edition.wasm[id]),c=>c.charCodeAt(0));
     // Decode only the selected guest. Hashing and save/replay pins use the
@@ -2582,9 +3685,20 @@ async function start() {
       bytes = encoded;
     }
   } else {
-    const response = await fetch(url);
-    if (!response.ok) throw new Error("Could not load the app.");
-    bytes = await response.arrayBuffer();
+    // A mutable path can still serve the prior build during rollout.
+    // Retry once, keeping the original catalog decision fixed.
+    const pinned = Object.hasOwn(meta, "wasmSha256");
+    if (pinned && (typeof meta.wasmSha256 !== "string" || !/^[a-f0-9]{64}$/.test(meta.wasmSha256)))
+      throw new Error("The app catalog has an invalid build identifier.");
+    for (const cache of ["no-cache", "reload"]) {
+      const response = await fetch(url, { cache });
+      if (!response.ok) throw new Error("Could not load the app.");
+      bytes = await response.arrayBuffer();
+      hostedDigest = await computeWasmSha256(bytes);
+      if (!pinned || hostedDigest === meta.wasmSha256) break;
+      if (!hostedDigest) throw new Error("This browser cannot verify the app build.");
+      if (cache === "reload") throw new Error("The app does not match the catalog. Try again after the update.");
+    }
   }
   if (!edition && !document.querySelector('link[href="./replay.css"]')) {
     const link = document.createElement("link");
@@ -2595,7 +3709,7 @@ async function start() {
   const instantiate = (customSeed = seed) => WebWasmApp.instantiate(bytes, customSeed);
   currentWasmBytes = bytes;
   currentSeed = BigInt.asUintN(64, seed);
-  currentBuildSha256 = (await computeWasmSha256(bytes)) ?? "unpinned";
+  currentBuildSha256 = (edition ? await computeWasmSha256(bytes) : hostedDigest) ?? "unpinned";
   app = instrumentApp(await instantiate(seed));
   await chooseStorage();
   if (id==="pacifism") {
@@ -2654,6 +3768,7 @@ async function start() {
     };
     table=createTable({
       id,surface,current:()=>app,instantiate,send:input,player:()=>player,repaint:()=>{ paint(true); activity?.save(); },
+      restart:()=>($("restart").onclick ? $("restart").onclick() : location.reload()),
       selectPlayer(number) {
         $("seat").value=String(number);
         $("seat").onchange();
@@ -2689,7 +3804,7 @@ async function start() {
   }
   if (id === "chip8") {
     for (const event of commands(id,"sample")) app.update(player,event);
-    $("keys").className = "keypad";
+    $("keys").className = "keypad chip8-debugger";
   }
   if (id === "launchpad") {
     for (const item of catalog) app.update(1,"add\t"+item.id+"\t"+item.title.replace(/[\t\n\r]/g," "));
@@ -2762,7 +3877,9 @@ async function start() {
   if(playable) {
     profile=identity($("player-card"),id);
     document.body.dataset.midway = id;
-    if (game) watchControllers(surface,id,input);
+    if (game) watchControllers(surface, id, key => {
+      if (!playControlsHidden(document.body)) input(key);
+    });
     if (game || (id==="pacifism" || hasSoloBoard(id)) && !replay) {
       scorebook=mountScorebook({
         id, game:game ?? classic ?? {name:"Pacifism"}, host:$("scorebook"), redraw:()=>{ paint(true); activity?.save(); },
@@ -2817,26 +3934,56 @@ async function start() {
         trail?.restart();
         const fresh=new URL(location.href);
         fresh.searchParams.delete("seed");
-        location.assign(fresh.href);
+        navigatePlayer(fresh.href);
       };
     }
   }
   // Shared starting links open a fresh isolated run. Never autosave over
   // the player’s normal ongoing game, or resume it instead of these inputs.
   if (!replay && !cabinet) await enableRecovery(instantiate,challenge && /^\d{1,16}$/.test(challenge) ? challenge : null);
+  const toolForm = createToolForm(id, async list=>{
+    if (replayActive) return;
+    const previousToolCommand=lastToolCommand;
+    if (toolRestoreApps.has(id) && list.length === 1) lastToolCommand=list[0];
+    if (pad || list.length === 1) list.forEach(typed);
+    else sendCommands(list);
+    if (toolRestoreApps.has(id) && list.length === 1) {
+      let failed = false;
+      try { failed = app.records()?.ok === false; } catch { failed = true; }
+      if (failed) lastToolCommand=previousToolCommand;
+      await activity?.save();
+    }
+  }, {
+    initialCommand: (() => {
+      if (toolRestoreApps.has(id) && lastToolCommand) return lastToolCommand;
+      if (lastCalculation) return lastCalculation;
+      try {
+        const snapshot=app.snapshot();
+        const value=JSON.parse(snapshot);
+        if (id==="ohms-led-divider") return legacyLedFormCommand(value);
+        return value?.app_id===id && typeof value.command==="string" ? value.command : "";
+      } catch {
+        try { return toolRestoreApps.has(id) ? app.snapshot() : ""; }
+        catch { return ""; }
+      }
+    })(),
+  });
+  if (toolForm) surface.before(toolForm);
   if((immersive && playable || classic && id!=="asteroids") && !paused && parseTickIntervals(app.wants()).length) awaitingStart=paused=true;
   if ($("graphics")) {
     $("graphics").onclick = ()=>{
       illustrated = !illustrated;
       $("graphics").textContent = illustrated ? "Text" : "Art";
       $("graphics").title = illustrated ? "Show text board" : "Show illustrated board";
-      paint();
+      const kind = paint();
+      if (classic && !pad && !Object.hasOwn(buttons, id) && !table && !touch) controls(kind);
       surface.focus({preventScroll:true});
     };
   }
   const studio = createRhythmStudio(id, { send: input, audioPrefs: () => playerAudio?.getPrefs() });
   rhythmView = studio.supported ? studio : null;
-  gridCanvas = (!classic && !table && !rhythmView && id !== "loomdeep" && id !== "cloud-cobbler")
+  touch = createTouch(id, { send: sendCommands, active: ()=>!replayActive && !browsing && !restoring && !paused });
+  gridCanvas = (!classic && !table && !rhythmView && !touch && id !== "loomdeep" && id !== "cloud-cobbler")
     ? createGridCanvas(id, input)
     : null;
   if (id==="tunnel-digger" && !paused && parseTickIntervals(app.wants()).length) awaitingStart=paused=true;
@@ -2856,7 +4003,7 @@ async function start() {
   }
   if (id==="asteroids") {
     const flightReady=()=>!replayActive && !browsing && !restoring && !document.hidden &&
-      document.body.dataset.state==="ready" && document.body.dataset.cabinet!=="tools";
+      document.body.dataset.state==="ready" && !playControlsHidden(document.body);
     pilot=installFlight({
       surface,pad:$("keys"),pause:$("pause"),vertical:verticalFlight,
       running:()=>flightReady() && !paused,
@@ -2873,16 +4020,13 @@ async function start() {
     });
     pilot.report(app.records());
     cancelHold=pilot.cancel;
-  } else if ((game || id === "sokoban") && id !== "cave-copter") {
-    cancelHold = installHold($("keys"),id,input,()=>
-      !replayActive && !paused && !restoring && !browsing && document.body.dataset.state === "ready",
-      { mode: () => holdMode });
   }
   if (arena) {
     $("restart").textContent="New run";
     $("restart").onclick=()=>newPacifismRun(arena.newEvent());
   }
   if (immersive) cabinetTools();
+  if (!replay) installDeckLayout(id, () => { cancelHold(); cancelDeckHold(); });
   if (!immersive && playable && !arena) {
     const focus = $("focus-game");
     focus.hidden = false;
@@ -2932,12 +4076,35 @@ async function start() {
        (playable.family==="casino" || id==="craps") ? "Fictional chips only" : "",
        replay ? "Starting link · Save manually" : challenge && !$("deal").hidden && String(seed)===challenge ? "Fixed deal" : "",notes].filter(Boolean).join(" · ")
     : notebook ? "Notes and calculations · Runs Roclet locally, without a Python kernel." : notes;
-  if (cabinet) $("status").textContent="* Offline · Temporary game · "+$("status").textContent;
-  runStore = createLocalRunStore();
+  if (cabinet) $("status").textContent="* Offline · Cached copy · "+$("status").textContent;
+  const cache = createLocalRunStore({
+    ownerId: () => locked ? null : recoveryOwner || "local",
+    // The original device ID uses local recovery slots. Backups use its
+    // account ID. Directed and unverified sessions own neither namespace.
+    activityScope: scope.split(".")[0],
+    guestProgress: recoveryOwner === null,
+  });
+  runStore = {
+    ...cache,
+    async putRun(record) {
+      const result = await cache.putRun(record).catch(() => ({ stored: false }));
+      if (!locked && (!result.stored || result.evictedUnsyncedCount || cache.volatile)) {
+        const warning = !result.stored ? "Could not save this replay. Check local storage before leaving." :
+          cache.volatile ? "Replay storage unavailable. Runs in this tab may be lost when you leave." :
+          "Storage full. An older unsynced replay was removed.";
+        const status = $("cache-status");
+        if (status) status.textContent = warning;
+        emitSyncState("error", { label: warning });
+      }
+      return result;
+    },
+  };
   runSync = createRunSyncClient({
     enabled: () => isRunHosted(),
+    canUpload: () => activeRunConsent().privateArchive,
     ownerId: () => verifiedRunSyncOwner(),
     requireOwner: true,
+    scoreGame: appId => appId === "pacifism" || hasSoloBoard(appId),
   });
   replayPanel = mountReplayPanel({
     doc: document,
@@ -2949,6 +4116,7 @@ async function start() {
     deps: { ...runtimeApi, ...rendererApi, ...liveSessionApi },
     runStore,
     syncClient: runSync,
+    historyOwner: verifiedRunSyncOwner,
     consentPrefix: manualPrefix,
     defaultPrivate: automaticGameArchive(),
     hosted: isRunHosted(),
@@ -2974,6 +4142,7 @@ async function start() {
       syncClocks();
       if (!active && app && !locked && document.body.dataset.state === "ready") {
         paint(true);
+        deliverGraph();
         const pendingAlarms = [...deferredAlarms];
         deferredAlarms.clear();
         for (const alarmId of pendingAlarms) {
@@ -2986,6 +4155,34 @@ async function start() {
       renderSurface(surface, parseView(state.view), { preserveFormState: false });
     },
   });
+  if (immersive && !isNonGameUtility) {
+    // Same-origin Super cabinets can request a bounded summary, never the
+    // participant list or raw inputs. Re-check identity after async reads.
+    const current=()=>locked || restoring || pair?.live ? null : recoveryOwner || "local";
+    window.idCabinetHistory={
+      review:scorebook && !edition ? (appId,owner)=>{
+        if (appId!==id || !owner || owner!==current() || replayActive) return false;
+        if (document.body.dataset.cabinet==="play") $("cabinet-tools")?.click();
+        return scorebook.openStandings();
+      } : null,
+      async recent(appId,owner) {
+        if (appId!==id || !owner || owner!==current()) return [];
+        const list=await runStore.listRuns({appId:id,limit:100});
+        if (owner!==current()) return [];
+        return list.map(row=>cabinetHistoryRow(row,id,owner)).filter(Boolean);
+      },
+      async watch(appId,owner,runId) {
+        if (appId!==id || !owner || owner!==current()) return false;
+        const record=await runStore.getRun(runId);
+        if (owner!==current() || !cabinetHistoryRow(record,id,owner)?.replayable) return false;
+        const bundle = localReplayBundle(record, liveSessionApi);
+        replayPanel.details.open=true;
+        await replayPanel.openBundle(bundle);
+        return replayPanel.isReplaying();
+      },
+    };
+    window.dispatchEvent(new Event("id-cabinet-ready"));
+  }
   if (isNonGameUtility && $("replay-panel")) $("replay-panel").hidden = true;
   void replayPanel?.refreshCacheMeter?.().then(m => {
     const statusEl = $("cache-status");
@@ -3006,7 +4203,7 @@ async function start() {
     void (async () => {
       try {
         const local = await runStore.getRun(replayParam);
-        if (local) return await replayPanel.openBundle({ format: local.format || "id.run/v1", header: local.header, frames: local.frames, summary: local.summary });
+        if (local) return await replayPanel.openBundle(localReplayBundle(local, liveSessionApi));
         if (isRunHosted()) {
           const remote = await runSync.fetchRun(replayParam);
           await replayPanel.openBundle(remote);
@@ -3014,13 +4211,163 @@ async function start() {
       } catch {}
     })();
   }
+  const diagMount = $("vm-diagnostics-mount");
+  if (diagMount && !diagMount.firstElementChild) {
+    const initSnap = buildDiagnosticSnapshot({
+      buildId: "id-explorer-player",
+      runtimeId: id === "chip8" ? "chip8-roc" : "roc-web-wasm",
+      runtimeVersion: String(meta?.version || "v1"),
+      systemId: id || null,
+      profileId: id === "chip8" ? "chip8" : "default",
+      budgetClass: "60hz",
+      targetFrameMs: 16.7,
+      audioUnderruns: 0,
+      supportMode: "supported",
+      remotePhases: { state: "unknown" },
+    });
+    diagMount.replaceChildren(renderDiagnosticsDom(initSnap, document));
+  }
+  const safeExternalUrl = (value) => {
+    if (typeof value !== "string") return null;
+    const s = value.trim();
+    if (!s || /[\u0000-\u001f\u007f\\\s"'<>]/.test(s)) return null;
+    try {
+      const parsed = new URL(s);
+      if ((parsed.protocol !== "https:" && parsed.protocol !== "http:") || parsed.username || parsed.password) {
+        return null;
+      }
+      return s;
+    } catch {
+      return null;
+    }
+  };
+  const appLicense = meta.license || "MIT OR Apache-2.0";
+  const appAuthor = meta.author || "developing.today LLC & contributors";
+  const appCopyright = meta.copyright || "Copyright developing.today LLC & contributors to the project.";
+  const appTrueSourceUrl = safeExternalUrl(meta.upstreamSourceUrl) || safeExternalUrl(meta.sourceUrl);
+  const appVendorUrl = safeExternalUrl(meta.vendorUrl);
+  const appSourceSection = $("app-source-license");
+  if (appSourceSection) {
+    appSourceSection.replaceChildren();
+    const h = document.createElement("h3");
+    h.textContent = "License & Source Code";
+    appSourceSection.appendChild(h);
+    const licP = document.createElement("p");
+    licP.textContent = `License: ${appLicense}${meta.licenseSource === "repo-default" ? " (repo default)" : ""} · Author: ${appAuthor}`;
+    appSourceSection.appendChild(licP);
+    const copyP = document.createElement("p");
+    copyP.textContent = appCopyright;
+    appSourceSection.appendChild(copyP);
+    if (appTrueSourceUrl || appVendorUrl) {
+      const linksDiv = document.createElement("div");
+      linksDiv.className = "source-links";
+      linksDiv.setAttribute("data-source-links", "");
+      if (appTrueSourceUrl) {
+        const row = document.createElement("p");
+        row.setAttribute("data-link-role", "true-source");
+        row.appendChild(document.createTextNode("True Source: "));
+        const a = document.createElement("a");
+        a.href = appTrueSourceUrl;
+        a.target = "_blank";
+        a.rel = "noopener noreferrer";
+        a.setAttribute("data-notice-link", "true-source");
+        a.textContent = appTrueSourceUrl;
+        row.appendChild(a);
+        linksDiv.appendChild(row);
+      }
+      if (appVendorUrl) {
+        const row = document.createElement("p");
+        row.setAttribute("data-link-role", "vendor-mirror");
+        row.appendChild(document.createTextNode("Vendor Mirror: "));
+        const a = document.createElement("a");
+        a.href = appVendorUrl;
+        a.target = "_blank";
+        a.rel = "noopener noreferrer";
+        a.setAttribute("data-notice-link", "vendor-mirror");
+        a.textContent = appVendorUrl;
+        row.appendChild(a);
+        linksDiv.appendChild(row);
+      }
+      appSourceSection.appendChild(linksDiv);
+    }
+    appSourceSection.hidden = false;
+  }
+  const hideNoticeCb = $("hide-first-load-notice");
+  const syncHideNoticeCb = () => {
+    if (hideNoticeCb) hideNoticeCb.checked = isFirstLoadNoticeHidden();
+  };
+  if (hideNoticeCb) {
+    syncHideNoticeCb();
+    hideNoticeCb.addEventListener("change", () => setFirstLoadNoticeHidden(hideNoticeCb.checked));
+    const noticesDetails = $("third-party-notices");
+    noticesDetails?.addEventListener("toggle", () => {
+      if (noticesDetails.open) syncHideNoticeCb();
+    });
+  }
+  const appNoticeEntry = {
+    id,
+    title: meta.title || id,
+    license: appLicense,
+    author: appAuthor,
+    copyright: appCopyright,
+    sourceUrl: meta.sourceUrl,
+    upstreamSourceUrl: meta.upstreamSourceUrl,
+    upstreamRevision: meta.upstreamRevision,
+    sourceCommit: meta.sourceCommit,
+    vendorUrl: meta.vendorUrl,
+    vendorRevision: meta.vendorRevision,
+    licenseSource: meta.licenseSource,
+  };
+  const noticesMount = $("third-party-notices-mount");
+  if (noticesMount) {
+    noticesMount.replaceChildren(
+      renderNoticesDom(buildRegistryFallbackNotices(), document, { appNotice: appNoticeEntry }),
+    );
+    void loadNotices("/try/platforms/notices/")
+      .then((entries) => {
+        if (noticesMount.isConnected) {
+          noticesMount.replaceChildren(
+            renderNoticesDom(entries, document, { appNotice: appNoticeEntry }),
+          );
+        }
+      })
+      .catch(() => {});
+  }
   document.body.dataset.state = "ready";
+  if (!presentation.has("cabinet")) {
+    showWebNoticeToast({
+      container: document.body,
+      title: meta.title || id,
+      license: appLicense,
+      author: appAuthor,
+      copyright: appCopyright,
+      sourceUrl: appTrueSourceUrl || undefined,
+      vendorUrl: appVendorUrl || undefined,
+      onHideChange: () => syncHideNoticeCb(),
+      onOpenNotices: () => {
+        if (document.body.dataset.cabinet === "play") {
+          document.querySelector("header button[aria-expanded]")?.click();
+        }
+        const details = $("third-party-notices");
+        if (details) {
+          details.open = true;
+          details.scrollIntoView?.({ block: "nearest" });
+        }
+      },
+    });
+  }
+  playerPresence = startPlayerPresence({ appId: id, edition, hasOverride: hasOverride(presentation) });
   if (isRunHosted() && (playable || boardGames.has(id) || meta.category==="game")) {
+    void flushQueuedRuns();
     // Keep ongoing games backed up before a WebView is evicted. The
     // existing owner, consent and sequence checks also cover this timer.
     setInterval(()=>{
-      if (!document.hidden && !locked && !replayActive && !pair?.live && runSession && !restoring) {
-        void flushRunToServer();
+      if (!document.hidden && !locked && !replayActive && !pair?.live && !restoring) {
+        if (runSession) {
+          if (runSession.lifecycle !== "ended") void persistLocalRun(false);
+          void flushRunToServer();
+        }
+        void flushQueuedRuns();
       }
     },30000);
   }
@@ -3087,17 +4434,25 @@ $("leave").onclick = () => {
   if (replayActive) return;
   update(()=>{cancelHold(); if (seated.delete(player)) presence("left");},false,false,"seat");
 };
-$("line").onsubmit = e=>{
-  e.preventDefault();
-  if (replayActive) return;
-  const text = $("command").value;
-  if (id === "jira" && /^create\s+\S/i.test(text)) {
+// Send one typed command, whether from the command box or a tool's form.
+function typed(text) {
+  if (id === "hex-tactics" || id === "cart-runner") {
+    // These forms accept guest commands, not just Midway key aliases.
+    // Keep coordinates and the Cart Runner's bracketed labels intact.
+    if (text.trim()) sendCommands([text]);
+  } else if (id === "jira" && /^create\s+\S/i.test(text)) {
     const issues = app.records().issues;
     const next = issues.reduce((n,issue)=>Math.max(n,Number(issue.id)||0),0)+1;
     input(JSON.stringify({kind:"Create",id:next,title:text.replace(/^create\s+/i,"")}));
   } else input(text);
+}
+$("line").onsubmit = e=>{
+  e.preventDefault();
+  if (replayActive) return;
+  typed($("command").value);
   $("command").select();
 };
+
 $("pause").onclick = () => {
   if (replayActive) return;
   cancelHold();
@@ -3121,15 +4476,28 @@ $("step").onclick = () => {
 if (["river-crossing","tunnel-digger","chomper-maze"].includes(id)) {
   document.addEventListener("keydown",e=>{
     if (e.target!==document.body || e.defaultPrevented || e.isComposing || e.ctrlKey || e.altKey || e.metaKey ||
-        document.body.dataset.cabinet==="tools" || document.querySelector("dialog[open]") ||
+        playControlsHidden(document.body) || document.querySelector("dialog[open]") ||
         !/^(Arrow(Left|Right|Up|Down)|[wasdvp. ]|Enter)$/i.test(e.key)) return;
     e.preventDefault();
     input(e.key);
   });
 }
 surface.onkeydown = e=>{
-  if (replayActive || pilot || e.defaultPrevented) return; // A held-key controller handled this press.
+  if (replayActive || pilot || e.defaultPrevented || playControlsHidden(document.body)) return;
   if (e.target !== surface || e.isComposing || e.metaKey || e.ctrlKey || e.altKey || e.key === "Tab") return;
+  if (id==="abyss-ledger" && (e.key==="Escape" || e.key==="m")) {
+    e.preventDefault();input("map");return;
+  }
+  // The shell focuses the surface on launch and after a move. Let the
+  // interactive board receive the first key without a preliminary click.
+  if (usesPuzzleDeck(id)) {
+    const deck = surface.querySelector(".puzzle-deck");
+    if (deck) {
+      deck.onkeydown?.(e);
+      return;
+    }
+  }
+  if (touch && illustrated && touch.key(e.key)) { e.preventDefault(); return; }
   // The vault interprets unstructured key input as a replacement note.
   if (notebook || id==="obsidian" || e.key==="Shift" || game && !gameKey(e.key)) return;
   const text = pad ? e.key : encode(e.key);
@@ -3149,25 +4517,18 @@ window.addEventListener("resize",()=>{
 document.addEventListener("visibilitychange",()=>{
   if (document.hidden) {
     activity?.flush();
-    void persistLocalRun(false);
+    if (runSession && runSession.lifecycle !== "ended") void persistLocalRun(false);
     void flushRunToServer({ keepalive: true });
   }
   if (!locked && app && document.body.dataset.state === "ready") syncClocks();
 });
 window.addEventListener("pagehide",e=>{
+  replayPanel?.clearHistory?.();
   activity?.flush();
-  void persistLocalRun(false);
+  if (runSession && runSession.lifecycle !== "ended") void persistLocalRun(false);
   void flushRunToServer({ keepalive: true });
   if (!e.persisted) { playerAudio?.destroy(); table?.cancel(); clearTimers(); }
 });
-for (const tabBtn of document.querySelectorAll("#session-tabs button[data-session-tab]")) {
-  tabBtn.onclick = () => {
-    const mode = tabBtn.dataset.sessionTab;
-    if (!mode || mode === "all") delete document.body.dataset.sessionTab;
-    else document.body.dataset.sessionTab = mode;
-    for (const other of document.querySelectorAll("#session-tabs button[data-session-tab]")) {
-      other.setAttribute("aria-selected", String(other === tabBtn));
-    }
-  };
-}
+bindSessionFilters(document.body, document.querySelectorAll("#session-tabs button[data-session-tab]"), () => cancelHold());
+window.addEventListener("pagehide",()=>{ playerPresence?.stop(); });
 start().catch(fail);

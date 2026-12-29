@@ -40,16 +40,16 @@ to inspect whether a planned frame requires work or dropped ticks/publications.
 
 ## Controls
 
-| Bit | Constant | Meaning |
-| --- | --- | --- |
-| 1 | `Controls.left` | Negative x |
-| 2 | `Controls.right` | Positive x |
-| 4 | `Controls.up` | Negative y |
-| 8 | `Controls.down` | Positive y |
-| 16 | `Controls.primary` | Main action |
-| 32 | `Controls.secondary` | Alternate action |
-| 64 | `Controls.auxiliary` | App-specific action |
-| 128 | `Controls.menu` | Open or close a menu |
+| Bit | Constant             | Meaning              |
+| --- | -------------------- | -------------------- |
+| 1   | `Controls.left`      | Negative x           |
+| 2   | `Controls.right`     | Positive x           |
+| 4   | `Controls.up`        | Negative y           |
+| 8   | `Controls.down`      | Positive y           |
+| 16  | `Controls.primary`   | Main action          |
+| 32  | `Controls.secondary` | Alternate action     |
+| 64  | `Controls.auxiliary` | App-specific action  |
+| 128 | `Controls.menu`      | Open or close a menu |
 
 `Controls.axis(mask)` returns signed x and y components in −1, 0, 1.
 Opposite directions cancel. Normalize diagonal movement in the app if a
@@ -115,8 +115,23 @@ Never feed interpolated pixels back into authoritative simulation state.
 
 ## Seed and run lifecycle (`Seed`, `TickLoop`)
 
-- `Seed` provides deterministic xorshift64 PRNG state (`recovery_seed`, `step_fallback`, `max_json_bytes`, `from_u64`, `reset`, `advance`, `split`, `is_fresh`, `same_stream`), draws (`next_u64`, `next_n`, `next_bool`, `bounded` with `EmptyRange`, `range_u64` with `InvalidRange`, `pick` with `EmptyList`, `chance_bps` with `InvalidBps`), and total JSON serialization (`encode_json`, `decode_json` with `InvalidSeed`) without external imports.
-- `TickLoop` manages run lifecycle state (`start`, `pause` with `AlreadyPaused`/`AlreadyEnded`, `resume` with `NotPaused`/`AlreadyEnded`, `toggle_pause` with `AlreadyEnded`, `end` with `AlreadyEnded`, `apply_settings` with `AlreadyEnded`, `mark_offline`, `is_paused`, `is_playing`, `is_ended`, `is_active`, `is_leaderboard_eligible`, `run_mode_label`, `step_mode_label`), separates continuous `step_play` (`Playing` only) from single-step `step_next_tick` (`Paused` only, both returning `WrongRunMode` otherwise, with `step_next_tick` remaining paused and setting `next_tick_assisted`), preserves settings revisions across `restart` (returning `AlreadyEnded` if ended), and emits `id.run/v1` metadata via `encode_state_json` and `encode_event_json`.
+- `Seed` provides deterministic xorshift64 PRNG state (`recovery_seed`, `step_fallback`, `max_json_bytes`, `from_u64`, `reset`, `advance`, `split`, `is_fresh`, `same_stream`), draws (`next_u64`, `next_n`, `next_bool`, `bounded` with `EmptyRange`, `range_u64` with `InvalidRange`, `pick` with `EmptyList`, `chance_bps` with `InvalidBps`), and total JSON serialization (`encode_json`, `decode_json` with `InvalidSeed`) using only `foundation.Ascii` from `id-foundation`.
+- `TickLoop` manages run lifecycle state (`start`, `pause` with `AlreadyPaused`/`AlreadyEnded`, `resume` with `NotPaused`/`AlreadyEnded`, `toggle_pause` with `AlreadyEnded`, `end` with `AlreadyEnded`, `apply_settings` with `AlreadyEnded`, `mark_offline`, `is_paused`, `is_playing`, `is_ended`, `is_active`, `is_unmodified` and `is_clean_run` (true when no `next_tick_assisted`, `adjusted`, or `offline` flag has been recorded), `is_leaderboard_eligible`, `can_step_play` (`Playing` state), `can_step_next_tick` (`Paused` state), `run_mode_label`, `step_mode_label`), separates continuous `step_play` (`Playing` only) from single-step `step_next_tick` (`Paused` only, both returning `WrongRunMode` otherwise, with `step_next_tick` remaining paused and setting `next_tick_assisted`), preserves settings revisions across `restart` (returning `AlreadyEnded` if ended), and emits `id.run/v1` metadata via `encode_state_json` and `encode_event_json`.
+
+## Exported Types
+
+- **`Controls`**: `State`, `Axis`.
+- **`Frame`**: `Batch`, `Clock`, `Plan`.
+- **`Sequence`**: `State`, `Decision`.
+- **`Interpolate`**: pure interpolation helpers (`playhead`, `phase`, `is_settled`, `blend`, `smoothstep`, `smooth_blend`, `midpoint`, `distance`, `step_toward`, `wrapped`, `wrapped_distance`); no nominal types.
+- **`Seed`**: `State`.
+- **`TickLoop`**: `RunMode`, `StepMode`, `State`.
+- **`FrameBudget`**: `State`; microsecond frame-time pacing tracker with `init` (`Try(State, [InvalidConfig])`), `record_frame`, `is_over_budget`, `headroom_us`, `overrun_us`, and `reset_stats`.
 
 Run `roc test packages/id-live/tests/package.roc` from `pkgs/id` on Fleet
 with the pinned compiler to exercise the public contracts.
+
+## Package export boundary and test entry list
+
+- **Exposed package modules (`package.roc`)**: `package [Controls, Frame, Sequence, Interpolate, Seed, TickLoop, FrameBudget] { foundation: "../id-foundation/package.roc" }` (`Seed.roc` imports `foundation.Ascii`; `TickLoop.roc` imports `foundation.JsonString` and `Seed`; all other modules have zero imports).
+- [Consumer tests](tests/package.roc) expose `Consumer`, `SequenceDeltaConsumer`, and `FrameBudgetInterp0110z` for frame budgets and interpolation.

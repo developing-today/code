@@ -15,3 +15,10 @@ text and has no ID runtime dependency.
 This does not evaluate tree moves, Yrs interoperability, Automerge conflict
 history, performance, authority or remote replication. It is not an adoption
 decision.
+
+## Scheduled Checks & Fleet Registry
+
+Recurring CI verification covering the `loro-text` CRDT conflict experiment (`pkgs/id/experiments/loro-text`) is cataloged in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md):
+
+- [ID Roc Game Checks](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *` UTC daily)
+- [ID Workspace Checks](../../../../.github/workflows/id-check.yml) (`41 8 * * *` UTC daily)

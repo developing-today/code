@@ -63,4 +63,33 @@ Implemented in [`main.roc`](main.roc) with [`build.sh`](build.sh) and
 [`smoke.py`](smoke.py) (prints `ID_EMBER_ENGINE_NATIVE_OK`,
 `ID_EMBER_ENGINE_CHECKPOINT_OK`, `ID_EMBER_ENGINE_BATCH_OK`,
 `ID_EMBER_ENGINE_SMELT_OK`, `ID_EMBER_ENGINE_FORECAST_OK`,
-`ID_EMBER_ENGINE_UNDO_OK`, and `ID_EMBER_ENGINE_ORDERS_OK`).
+`ID_EMBER_ENGINE_UNDO_OK`, and `ID_EMBER_ENGINE_ORDERS_OK`). Each `view` frame
+prints four lines: `EMBER ENGINE milestone=<in-progress|complete> ticks=<T>`,
+`ore=<O> wood=<W> fuel=<F> ingots=<I> total=<Tot>`, `kiln=<none|built>
+bellows=<none|built>`, and the reply line. Startup prints `Build a workshop
+and make 20 ingots. Type help.`, workshop actions reply `GATHERED ore and
+wood`, `GATHERED batches=<N>`, `BUILT kiln`, `FUELED kiln`, `FUELED
+batches=<N>`, `BUILT bellows`, `ADVANCED 1 tick`, or `ADVANCED <N> ticks`,
+order commands reply `ORDER <label> needs <N> ingots; available=<A> merit=<M>`,
+`ALL ORDERS COMPLETE; merit=<M>`, `DELIVERED <label>; available=<R> merit=<M>`,
+or `NEED <N> more available ingots`, and validation/error replies include
+`NEED 4 available ingots for bellows`, `NEED 6 ore for a kiln`, `NEED more
+wood`, `NEED more wood for the entire batch`, `NEED fuel storage for the entire
+batch`, `BUILD a kiln first`, `NEED 4 ingots for bellows`, `ALREADY BUILT`,
+`ERROR batch count must be an integer from 1 to 60`, `ERROR forecast
+unavailable`, and `Unknown command. Type help.`.
+
+## Host ABI & Platform Contract
+
+- Targets the native `x64musl` 3-callback stdio platform in
+  [`../roc-stdio/platform.roc`](../roc-stdio/platform.roc) (`roc_init`,
+  `roc_update`, `roc_view`), driven by
+  [`../roc-stdio/host/src/stdio_host.zig`](../roc-stdio/host/src/stdio_host.zig)
+  (see [`../roc-stdio/README.md`](../roc-stdio/README.md)). `init : U64 -> Model`
+  ignores the host `U64` seed/mode code.
+- Distinct from the Wasm host contracts in
+  [`../roc-world/ABI.md`](../roc-world/ABI.md) (Plaza ABI v1) and
+  [`../roc-web-wasm/ABI.md`](../roc-web-wasm/ABI.md) (Web Wasm ABI v1): the
+  3-callback `roc-stdio` platform omits `layout`, `records`, `wants` (see
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)),
+  `snapshot`, and `restore`.

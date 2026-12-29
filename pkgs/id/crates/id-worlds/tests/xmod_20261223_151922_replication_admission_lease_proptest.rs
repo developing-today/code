@@ -11,10 +11,9 @@ use std::collections::BTreeSet;
 use ed25519_dalek::SigningKey;
 use id_worlds::world::{
     ADMISSION_LEASE_DOMAIN, AdmissionLeaseError, JOURNAL_VERSION, JournalEntry,
-    MAX_ADMISSION_LEASE_DURATION_MS, REPLICATION_DOMAIN, ReplicaAdmissionGate,
-    ReplicationEnvelope, ReplicationError, ReplicationKind, ReplicationTracker,
-    SESSION_NONCE_BYTES, SignedAdmissionLease, SignedReplicationEnvelope, frame_digest,
-    journal_entry_line,
+    MAX_ADMISSION_LEASE_DURATION_MS, REPLICATION_DOMAIN, ReplicaAdmissionGate, ReplicationEnvelope,
+    ReplicationError, ReplicationKind, ReplicationTracker, SESSION_NONCE_BYTES,
+    SignedAdmissionLease, SignedReplicationEnvelope, frame_digest, journal_entry_line,
 };
 use proptest::prelude::*;
 

@@ -65,6 +65,8 @@ export class BlobHolderDO {
   private unavailable: FailClosed | null = null;
   private ready: Promise<void>;
   private gate: Promise<void> = Promise.resolve();
+  private pendingOps = 0;
+  private completedOps = { admit: 0, release: 0, sweep: 0, backfill: 0, promote: 0 };
 
   /** `overrides.policy` exists for tests (a zero grace); the
    *  platform constructs the object with two arguments. */
@@ -96,6 +98,7 @@ export class BlobHolderDO {
 
   /** Admit, release and sweep for one shard never interleave. */
   private async serialized<T>(fn: () => Promise<T>): Promise<T> {
+    this.pendingOps++;
     let release!: () => void;
     const next = new Promise<void>((resolve) => {
       release = resolve;
@@ -106,6 +109,7 @@ export class BlobHolderDO {
     try {
       return await fn();
     } finally {
+      this.pendingOps--;
       release();
     }
   }
@@ -122,31 +126,53 @@ export class BlobHolderDO {
       if (!path.startsWith(BLOB_HOLDER_PATH)) throw new FailClosed(404, "not_found", "no such route");
       const route = path.slice(BLOB_HOLDER_PATH.length);
       if (req.method === "GET" && route === "state") {
-        return json({ jurisdiction: ledger.jurisdiction, shard: ledger.shard, mode: ledger.mode() });
+        return json({
+          jurisdiction: ledger.jurisdiction,
+          shard: ledger.shard,
+          mode: ledger.mode(),
+          pendingOps: this.pendingOps,
+          completedOps: { ...this.completedOps },
+        });
       }
       if (req.method !== "POST") throw new FailClosed(404, "not_found", "no such route");
+      if (
+        route !== "admit" &&
+        route !== "release" &&
+        route !== "sweep" &&
+        route !== "backfill" &&
+        route !== "promote"
+      ) {
+        throw new FailClosed(404, "not_found", "no such route");
+      }
       const input = await body(req);
       return await this.serialized(async () => {
-        if (route === "admit") return json(ledger.admit(str(input, "hash"), str(input, "binding")));
+        if (route === "admit") {
+          const out = ledger.admit(str(input, "hash"), str(input, "binding"));
+          this.completedOps.admit++;
+          return json(out);
+        }
         if (route === "release") {
-          return json({ released: ledger.release(str(input, "hash"), str(input, "binding")) });
+          const out = { released: ledger.release(str(input, "hash"), str(input, "binding")) };
+          this.completedOps.release++;
+          return json(out);
         }
         if (route === "sweep") {
           const limit = input.limit;
           if (limit !== undefined && (typeof limit !== "number" || !Number.isSafeInteger(limit) || limit < 1)) {
             throw new FailClosed(400, "invalid_body", "limit must be a positive integer");
           }
-          return json(await ledger.sweep(limit === undefined ? {} : { limit }));
+          const out = await ledger.sweep(limit === undefined ? {} : { limit });
+          this.completedOps.sweep++;
+          return json(out);
         }
         if (route === "backfill") {
           ledger.recordBackfill(str(input, "epoch"));
+          this.completedOps.backfill++;
           return json({ mode: ledger.mode() });
         }
-        if (route === "promote") {
-          ledger.promote();
-          return json({ mode: ledger.mode() });
-        }
-        throw new FailClosed(404, "not_found", "no such route");
+        ledger.promote();
+        this.completedOps.promote++;
+        return json({ mode: ledger.mode() });
       });
     } catch (e) {
       if (e instanceof FailClosed) return json({ error: e.code, message: e.message }, e.status);

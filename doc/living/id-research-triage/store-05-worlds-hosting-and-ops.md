@@ -7,6 +7,8 @@
 - **Dedupe evidence**: Checked live GitHub issues (`#21542`, `#21503`, `#21453`, `#20627`, `#10697`, `#13744`, `#6284–#6286`) and `pkgs/id/crates/id-sync/src/federation/record_store.rs:87`, `pkgs/id/crates/id-caps/src/world_limits.rs:29`, `pkgs/id/crates/id-worlds/src/host_drill.rs:18`.
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`).
 
+> **Status update (`2026-12-27`, commit `79fde9953b`)**: Two packet items have landed on `main`: (1) Packet S5-A (`IDEA-0186`): `pkgs/id/crates/id-sync/src/federation/record_store.rs` now exposes `StoredReplica::expire_reports` (with restart-persistence coverage in `expired_reports_stay_expired_across_a_restart`); and (2) Packet S5-C (`IDEA-0168`, `#22982` / `#13744`): `pkgs/id/crates/id-worlds/src/host_drill_schedule.rs` implements restore-drill scheduling cadence (`DrillCadence`, `DueReason`, `ScheduledDrill`, `DrillPlan`, `next_run_at_secs`, `alarm_count`, `has_alarms`, `plan_drills`). Remaining Packet S5-A (`IDEA-0182` save reservations), Packet S5-B (`IDEA-0173`, `IDEA-0160`, `IDEA-0180`), Packet S5-C (`IDEA-0183` 302-surface depth pass, cross-host adoption), and Packet S5-D (`IDEA-0155`) remain open.
+
 ## 1. Entry Accounting Table (10 Entries)
 
 | Entry ID    | Tier | Disposition                                                                        | Target Packet / Existing Issue / Reason                                                                                                                               |

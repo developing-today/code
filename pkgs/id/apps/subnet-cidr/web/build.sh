@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Usage: build.sh takes no arguments.
-if [[ $# -ne 0 ]]; then echo "Usage: build.sh" >&2; exit 2; fi
+if [[ $# -ne 0 ]]; then
+  echo "Usage: build.sh" >&2
+  exit 2
+fi
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 export ROC="${ROC:-roc}"
@@ -16,3 +19,5 @@ mv subnet-cidr-web.wasm.opt subnet-cidr-web.wasm
 $WASM_TOOLS strip subnet-cidr-web.wasm -o subnet-cidr-web.wasm.stripped
 mv subnet-cidr-web.wasm.stripped subnet-cidr-web.wasm
 $WASM_TOOLS validate subnet-cidr-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget subnet-cidr subnet-cidr-web.wasm

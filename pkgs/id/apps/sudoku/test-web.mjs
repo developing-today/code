@@ -66,10 +66,16 @@ for (const seed of [0n, 1n, 2n, 3n, 4n, 5n]) {
   const given = givens.findIndex(Boolean);
   const empties = givens.flatMap((v, i) => (v ? [] : [i]));
   const spot = i => `${Math.floor(i / 9) + 1} ${(i % 9) + 1}`;
-  for (const bad of [`place ${spot(given)} 5`, `clear ${spot(given)}`, `place ${spot(empties[0])} 0`, "place 10 1 1", `clear ${spot(empties[0])}`, "7", "nonsense", click("primary", 9, 0)]) {
-    const before = game.snapshot();
+  assert.ok(game.view().includes("GOAL: fill every cell"));
+  assert.ok(game.view().includes("Buttons: [select "));
+  for (const bad of [`place ${spot(given)} 5`, `clear ${spot(given)}`, `place ${spot(empties[0])} 0`, "place 10 1 1", `clear ${spot(empties[0])}`, "7", "nonsense", "hint please", click("primary", 9, 0)]) {
+    const before = game.records();
     game.update(1, bad);
-    assert.equal(game.snapshot(), before, `illegal move changed state: ${bad}`);
+    const after = game.records();
+    assert.deepEqual(after.cells, before.cells, `illegal move changed cells: ${bad}`);
+    assert.equal(after.mistakes, before.mistakes, `illegal move changed mistakes: ${bad}`);
+    assert.equal(after.won, before.won, `illegal move changed win flag: ${bad}`);
+    assert.ok(game.view().includes("NOTICE:"), `illegal move gave no notice: ${bad}`);
   }
 
   // A wrong digit that repeats in its row is a mistake and is flagged.
@@ -102,9 +108,10 @@ for (const seed of [0n, 1n, 2n, 3n, 4n, 5n]) {
   assert.deepEqual(parse(done.cells), answer);
   assert.equal(done.mistakes, 1);
   assert.equal(done.app_result.outcome, "won");
-  const after = game.snapshot();
+  const after = game.records();
   game.update(1, click("secondary", e % 9, Math.floor(e / 9)));
-  assert.equal(game.snapshot(), after, "moves after the win are rejected");
+  assert.deepEqual(game.records().cells, after.cells, "moves after the win are rejected");
+  assert.ok(game.view().includes("Buttons: [next] [reset] [help]"));
   played += 1;
 }
 console.log(`Sudoku web WASM solved and won ${played} seeded deals from the givens alone`);

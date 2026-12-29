@@ -5,6 +5,8 @@
 - **Tracking**: Refs #20792, Refs #18437, Refs #20785
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`)
 
+> **Status update (`bc1fb937c367`, 2026-12-28 UTC):** Re-audited statically against `bc1fb937c367e3e8a94b69e9f57e12b17d810363` (`compiled_by_producer: false`). `DEV-02` remains resolved (`pkgs/id/book/development/building.md:28,65` matches `default = ["world-state", "sandbox-exec"]` at `pkgs/id/Cargo.toml:102`) and `DEV-08` remains verified (`pkgs/id/book.toml` exists at the `pkgs/id/` root while `pkgs/id/book/book.toml` does not). On `DEV-05`, `pkgs/id/book/development/layout.md:21-23` replaced `## The 27 crates` with `## Workspace crates`, but its member count (`37` workspace `members`) now lags live `pkgs/id/Cargo.toml:23-62`, which defines **38** workspace `members` (**39** packages total including root `id`, **33** crate directories under `pkgs/id/crates/` after adding `crates/id-store-postgres` at `Cargo.toml:30`, plus `firmware` and `4` `examples/flock-*` crates) and **25** `default-members` (`Cargo.toml:69`). `DEV-01` (`rust-toolchain.toml:20`), `DEV-03` (`justfile:20`), `DEV-04` (`Cargo.toml:2-4`), `DEV-06` (`flake.nix:603,666,1505,1607,1684`), `DEV-07` (`.github/scripts/id-pr-checks.txt` in tree; `REGISTRY_VERSION = 1` at `id-store/src/tags.rs:204`; `CONFIG_SCHEMA_VERSION = 1` at `id-config/src/lib.rs:93`), and `DEV-09` (`id-caps/src/cap_class.rs`) still hold.
+
 ## Coverage Statement
 
 - **Audited docs**: `pkgs/id/book/development/building.md`, `pkgs/id/book/development/layout.md`, `pkgs/id/book/development/platform-development.md`, `pkgs/id/book/development/keeping-this-book-current.md`, `pkgs/id/book/development/release-and-rollout.md`

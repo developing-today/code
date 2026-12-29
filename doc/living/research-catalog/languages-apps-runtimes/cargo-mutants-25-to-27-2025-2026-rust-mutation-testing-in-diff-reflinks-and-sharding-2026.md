@@ -29,7 +29,7 @@
 
 - **Compute Cost on Large Workspaces**: Full-workspace mutation runs scale as `O(mutants × rebuild_and_test_time)`. On large Rust repos, running unscoped `cargo mutants` per PR is prohibitive; teams must pair **`--in-diff`** (PR-only changed lines) with **`--sharding=slice`** and **`cargo-nextest`** (or nightly `--fail-fast`).
 - **Equivalent Mutants & Slow Tests**: Some surviving mutants are semantically equivalent (e.g., cache sizing heuristics or logging strings) and require targeted `#[mutants::skip]` annotations; flaky or timeout-prone tests inflate false-positive timeouts.
-- **Complement vs. Kani / Miri**: `cargo-mutants` tests *specification completeness of unit/integration tests*, whereas **Kani** proves bounded mathematical invariants and **Miri** catches undefined behavior—all three target orthogonal defect classes.
+- **Complement vs. Kani / Miri**: `cargo-mutants` tests _specification completeness of unit/integration tests_, whereas **Kani** proves bounded mathematical invariants and **Miri** catches undefined behavior—all three target orthogonal defect classes.
 
 ## 3. Concrete Relevance to Our Projects (`developing-today/code`, `id`, `Fleet`, `Super`)
 

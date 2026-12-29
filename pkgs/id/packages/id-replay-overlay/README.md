@@ -67,3 +67,6 @@ Use `replay: "../package.roc"` in a sibling consumer such as
 ```bash
 roc test tests/package.roc
 ```
+
+The consumer suite includes `OverlayControl0225z` for playback, speed limits,
+seeking and progress.

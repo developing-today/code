@@ -1,6 +1,7 @@
 import lib.RocJson
 import rng.Rng
 import lib.RocList
+import midway.HistorySave
 
 # Canasta for four players in two partnerships (p1 and p3 against p2 and p4),
 # dealt from a seeded double deck with four jokers. Players draw or take the
@@ -17,6 +18,7 @@ Command : [
     Meld(List(List(Str))),
     Discard(Str),
     View(Str),
+    Hint,
     Invalid,
 ]
 
@@ -89,7 +91,7 @@ suit_names : List(Str)
 suit_names = ["C", "D", "H", "S", "K"]
 
 help_line : Str
-help_line = "draw, pickup [cards], meld 7H 7S 7C / 2C KH KD, discard 9C, next, as p1-p4|turn|spectator, new, reset"
+help_line = "[Draw] [Hint] [Next] [New] [Reset] draw, pickup [cards], meld 7H 7S 7C / 2C KH KD, discard 9C, hint, next, as p1-p4|turn|spectator, new, reset"
 
 # --- cards ------------------------------------------------------------------------
 
@@ -343,7 +345,10 @@ update = |model, _player, raw| {
     command = parse_command(raw)
     next = apply(model, command)
     if next == model {
-        model
+        # Illegal or unknown moves used to be silent. Say so, and record the
+        # canonical command so snapshot replay reproduces the same message.
+        noted = { ..model, message: "That move is not legal now. Type hint for a suggestion." }
+        { ..noted, history: List.append(model.history, canonical(command)) }
     } else {
         match command {
             Reset => next
@@ -419,6 +424,7 @@ apply = |model, command| match command {
     View(who) => if who == model.viewer { model } else { { ..model, viewer: who, message: "Viewing as ${who}." } }
     NextHand => if model.phase == "over" { deal({ ..model, hand: model.hand + 1 }) } else { model }
     Invalid => model
+    Hint => { ..model, message: hint_text(model) }
     _ => if model.viewer != "turn" and viewer_seat(model) != model.turn { model } else { play(model, command) }
 }
 
@@ -557,6 +563,40 @@ meld = |model, groups| {
     }
 }
 
+
+## A plain suggestion for the seat to move: take a pile you can meld onto,
+## meld a natural triple, else shed the cheapest non-wild card.
+hint_text : Model -> Str
+hint_text = |model| {
+    seat = model.turn
+    held = hand_of(model, seat)
+    naturals = List.keep_if(held, is_natural)
+    triple = List.fold(seq(14), 0, |found, r|
+        if found == 0 and r > 3 and List.count_if(naturals, |c| rank(c) == r) >= 3 { r } else { found })
+    cheapest = List.fold(held, no_card, |best, c|
+        if is_wild(c) { best } else if best == no_card or value(c) < value(best) { c } else { best })
+    if model.phase == "over" {
+        "Hint: type next to deal the next hand."
+    } else if model.phase == "done" {
+        "Hint: type new for another game."
+    } else if model.phase == "draw" {
+        top = List.last(model.pile) ?? no_card
+        mates = if top == no_card { 0 } else { List.count_if(naturals, |c| rank(c) == rank(top)) }
+        if is_natural(top) and mates >= 2 {
+            "Hint: pickup the pile with your ${name_at(rank_names, rank(top))}s."
+        } else {
+            "Hint: draw from the stock."
+        }
+    } else if triple != 0 {
+        cards = Str.join_with(List.map(List.take_first(List.keep_if(naturals, |c| rank(c) == triple), 3), card_name), " ")
+        "Hint: meld ${cards}."
+    } else if cheapest != no_card {
+        "Hint: discard ${card_name(cheapest)}, your cheapest non-wild card."
+    } else {
+        "Hint: discard a wild card only if you must."
+    }
+}
+
 canonical : Command -> Str
 canonical = |command| match command {
     Reset => "reset"
@@ -567,7 +607,8 @@ canonical = |command| match command {
     Meld(groups) => "meld ${Str.join_with(List.map(groups, |g| Str.join_with(g, " ")), " / ")}"
     Discard(n) => "discard ${n}"
     View(who) => "as ${who}"
-    Invalid => ""
+    Hint => "hint"
+    Invalid => "invalid"
 }
 
 rank_word : Str -> U64
@@ -618,6 +659,8 @@ parse_command = |raw| {
             NewGame
         } else if n == 0 and head == "reset" {
             Reset
+        } else if n == 0 and head == "hint" {
+            Hint
         } else if head == "as" and n == 1 and List.contains(["p1", "p2", "p3", "p4", "turn", "spectator"], List.first(rest) ?? "") {
             View(List.first(rest) ?? "")
         } else if head == "discard" and n == 1 and (List.first(cards) ?? "") != "" {
@@ -703,7 +746,7 @@ layout : Model, U64, U64 -> Str
 layout = |model, _width, _height| view(model)
 
 wants : Model -> Str
-wants = |_model| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+wants = |_model| "{}"
 
 phase_number : Str -> U64
 phase_number = |phase| if phase == "draw" { 0 } else if phase == "play" { 1 } else if phase == "over" { 2 } else { 3 }
@@ -734,7 +777,7 @@ records : Model -> Str
 records = |model| {
     outcome = if model.phase == "done" { "finished" } else { "in_progress" }
     winner = if model.winner == nobody { RocJson.Null } else { RocJson.String(name_at(team_names, model.winner)) }
-    encode(RocJson.Object([
+    RocJson.encode_or(RocJson.Object([
         { key: "app_id", value: RocJson.String("canasta") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
         { key: "game", value: RocJson.String(model.game.to_str()) },
@@ -763,55 +806,21 @@ records = |model| {
             { key: "outcome", value: RocJson.String(outcome) },
             { key: "summary", value: RocJson.String(summary(model)) },
         ]) },
-    ]))
+    ]), "{}")
 }
 
 ## Canonical complete state: the seed and every accepted command, plus the
 ## hash, which must agree with a replay of the commands.
 snapshot : Model -> Str
-snapshot = |model| encode(RocJson.Object([
-    { key: "version", value: RocJson.Number("1") },
-    { key: "seed", value: RocJson.Number(model.seed.to_str()) },
-    { key: "history", value: RocJson.Array(List.map(model.history, |step| RocJson.String(step))) },
-    { key: "hash", value: RocJson.String(hash(model).to_str()) },
-]))
+snapshot = |model| HistorySave.write(model.seed, model.history, hash(model))
 
 restore : Str -> Model
-restore = |text| match RocJson.decode(text) {
-    Ok(doc) => {
-        fields_valid = List.all(["version", "seed", "history", "hash"], |key| has_field(doc, key))
-        numbers_valid = has_numeric_field(doc, "version") and has_numeric_field(doc, "seed")
-        history = strings_field(doc, "history")
-        replay = List.fold(history, { model: init(number_field(doc, "seed")), ok: Bool.True }, |acc, step| {
-            next = update(acc.model, 0, step)
-            { model: next, ok: acc.ok and next != acc.model }
-        })
-        rebuilt = replay.model
-        valid = fields_valid and numbers_valid and has_array_field(doc, "history") and number_field(doc, "version") == 1 and replay.ok and rebuilt.history == history and hash(rebuilt).to_str() == string_field(doc, "hash")
-        if valid { rebuilt } else { init(0) }
-    }
-    Err(_) => init(0)
-}
+restore = |text| HistorySave.restore(text, init, |m, line| update(m, 0, line), |m| m.history, hash)
 
 # --- small helpers -------------------------------------------------------------------
 
 bytes_to_str = |bytes, fallback| match Str.from_utf8(bytes) { Ok(text) => text Err(_) => fallback }
 lower_ascii = |text| bytes_to_str(List.map(Str.to_utf8(text), |b| if b >= 65 and b <= 90 { b + 32 } else { b }), "")
-
-encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
-field = |json, key| match RocJson.get(json, key) { Ok(got) => got Err(_) => RocJson.Null }
-has_field = |json, key| match RocJson.get(json, key) { Ok(_) => Bool.True Err(_) => Bool.False }
-string_value = |json| match RocJson.as_string(json) { Ok(got) => got Err(_) => "" }
-string_field = |json, key| string_value(field(json, key))
-bool_field = |json, key| match RocJson.as_bool(field(json, key)) { Ok(got) => got Err(_) => Bool.False }
-has_numeric_field = |json, key| match RocJson.as_number(field(json, key)) {
-    Ok(text) => match U64.from_str(text) { Ok(_) => Bool.True Err(_) => Bool.False }
-    Err(_) => Bool.False
-}
-has_array_field = |json, key| match RocJson.as_array(field(json, key)) { Ok(_) => Bool.True Err(_) => Bool.False }
-number_value = |json| match RocJson.as_number(json) { Ok(text) => match U64.from_str(text) { Ok(n) => n Err(_) => 0 } Err(_) => 0 }
-number_field = |json, key| number_value(field(json, key))
-strings_field = |json, key| match RocJson.as_array(field(json, key)) { Ok(values) => List.map(values, string_value) Err(_) => [] }
 
 
 # --- tests -------------------------------------------------------------------------
@@ -825,7 +834,6 @@ line_at = |model, i| List.get(Str.split_on(view(model), "\n"), i) ?? ""
 ## The first thirty moves of seed 0 as the reference player made them.
 opening : List(Str)
 opening = List.take_first(hand_one, 30)
-
 
 ## List.set reports an index out of range; every index here is in range.
 
@@ -871,12 +879,16 @@ expect {
 expect {
     m = init(0)
     bad = ["", "pickup", "pickup 4C 4C", "discard 4C", "meld 4C 4C 4D", "next", "as turn", "draw now", "as p5", "discard", "pickup ZZ", "fly", "meld /", "meld 4C /", "meld 2C", Str.repeat("x", 201)]
-    List.all(bad, |step| update(m, 0, step) == m)
+    List.all(bad, |step| {
+        after = update(m, 0, step)
+        after.hands == m.hands and after.turn == m.turn and after.phase == m.phase and
+            Str.contains(after.message, "not legal") and restore(snapshot(after)) == after
+    })
 }
 
 expect {
     m = run(0, ["as p2"])
-    update(m, 0, "draw") == m and line_at(m, 4) == "Hand p2: 4S 5H 5S 7C 7D 9S 10D JS QH 2S JK" and line_at(run(0, ["as spectator"]), 4) == "Hand: hidden for spectators"
+    Str.contains(update(m, 0, "draw").message, "not legal") and update(m, 0, "draw").hands == m.hands and line_at(m, 4) == "Hand p2: 4S 5H 5S 7C 7D 9S 10D JS QH 2S JK" and line_at(run(0, ["as spectator"]), 4) == "Hand: hidden for spectators"
 }
 
 expect {
@@ -904,3 +916,10 @@ hand_one = [
     "discard 9D", "pickup", "meld 8C 8D 8H", "discard 3C", "draw", "discard 7D", "pickup", "meld 8D 8S",
     "discard 3C",
 ]
+
+# Lane RL: hint suggests a move, buttons are shown, replay keeps the hint.
+expect {
+    m = update(init(0), 0, "hint")
+    Str.starts_with(m.message, "Hint:") and Str.contains(view(m), "[Draw] [Hint] [Next] [New] [Reset]") and
+        restore(snapshot(m)) == m
+}

@@ -60,11 +60,11 @@ fn golden() -> Vec<(TypedValue, &'static str)> {
             "02000000000000001169642d76616c75652d636f6465632f763100000000000000001069642d76616c75652f746578742f7631000000000000000131",
         ),
         (
-            TypedValue::tuple(vec![]),
+            TypedValue::tuple(&[]),
             "02000000000000001169642d76616c75652d636f6465632f763100000000000000001169642d76616c75652f7475706c652f763100000000000000080000000000000000",
         ),
         (
-            TypedValue::tuple(vec![TypedValue::integer(1), TypedValue::text("a")]),
+            TypedValue::tuple(&[TypedValue::integer(1), TypedValue::text("a")]),
             "02000000000000001169642d76616c75652d636f6465632f763100000000000000001169642d76616c75652f7475706c652f76310000000000000056000000000000000200000000000000001369642d76616c75652f696e74656765722f76310000000000000008000000000000000100000000000000001069642d76616c75652f746578742f7631000000000000000161",
         ),
         (
@@ -127,15 +127,15 @@ fn type_tag_participates_in_equality() {
     // Same name under two profiles is a different type.
     let p1 = TypedValue::opaque(
         TypeId {
-            profile: "profile-one/v1".to_string(),
-            name: TypeName::Registered("t/v1".to_string()),
+            profile: "profile-one/v1".to_owned(),
+            name: TypeName::Registered("t/v1".to_owned()),
         },
         vec![],
     );
     let p2 = TypedValue::opaque(
         TypeId {
-            profile: "profile-two/v1".to_string(),
-            name: TypeName::Registered("t/v1".to_string()),
+            profile: "profile-two/v1".to_owned(),
+            name: TypeName::Registered("t/v1".to_owned()),
         },
         vec![],
     );
@@ -151,7 +151,7 @@ fn null_empty_bytes_empty_tuple_zero_int_and_empty_text_are_distinct_vectors() {
     let values = vec![
         TypedValue::null(),
         TypedValue::bytes(vec![]),
-        TypedValue::tuple(vec![]),
+        TypedValue::tuple(&[]),
         TypedValue::integer(0),
         TypedValue::text(""),
     ];
@@ -196,29 +196,29 @@ fn typed_accessors_reject_the_wrong_type() {
         TypedValue::integer(1).as_text(),
         Err(ValueError::WrongType {
             expected: "text",
-            found: "id-value/integer/v1".to_string(),
+            found: "id-value/integer/v1".to_owned(),
         })
     );
     assert_eq!(
         TypedValue::text("1").as_integer(),
         Err(ValueError::WrongType {
             expected: "integer",
-            found: "id-value/text/v1".to_string(),
+            found: "id-value/text/v1".to_owned(),
         })
     );
     assert_eq!(
         TypedValue::null().as_bytes(),
         Err(ValueError::WrongType {
             expected: "bytes",
-            found: "id-value/null/v1".to_string(),
+            found: "id-value/null/v1".to_owned(),
         })
     );
-    assert_eq!(TypedValue::tuple(vec![]).as_tuple(), Ok(Vec::new()));
+    assert_eq!(TypedValue::tuple(&[]).as_tuple(), Ok(Vec::new()));
     assert_eq!(
         TypedValue::integer(0).as_tuple(),
         Err(ValueError::WrongType {
             expected: "tuple",
-            found: "id-value/integer/v1".to_string(),
+            found: "id-value/integer/v1".to_owned(),
         })
     );
 }
@@ -261,7 +261,7 @@ fn unknown_critical_type_rejects() {
     assert_eq!(
         TypedValue::decode_strict(&profile, &encoded),
         Err(ValueError::UnknownCriticalType {
-            type_id: "x-example/unknown/v9".to_string(),
+            type_id: "x-example/unknown/v9".to_owned(),
         })
     );
     // Built-in types are always known, so they decode even under a
@@ -271,14 +271,14 @@ fn unknown_critical_type_rejects() {
         Ok(TypedValue::integer(1))
     );
     // Criticality applies inside tuples too.
-    let nested = TypedValue::tuple(vec![TypedValue::opaque(
+    let nested = TypedValue::tuple(&[TypedValue::opaque(
         TypeId::registered("x-example/unknown/v9"),
         vec![0x00],
     )]);
     assert_eq!(
         TypedValue::decode_strict(&profile, &nested.encode()),
         Err(ValueError::UnknownCriticalType {
-            type_id: "x-example/unknown/v9".to_string(),
+            type_id: "x-example/unknown/v9".to_owned(),
         })
     );
     // …while the permissive profile preserves the whole tuple opaquely.
@@ -297,8 +297,8 @@ fn strict_decode_enforces_the_profile_boundary() {
     assert_eq!(
         TypedValue::decode_strict(&other, &encoded),
         Err(ValueError::ProfileMismatch {
-            expected: "some-other-profile/v7".to_string(),
-            found: "id-value-codec/v1".to_string(),
+            expected: "some-other-profile/v7".to_owned(),
+            found: "id-value-codec/v1".to_owned(),
         })
     );
 }
@@ -319,7 +319,7 @@ fn decode_validates_known_type_payload_shapes() {
     assert_eq!(
         TypedValue::decode(&short_int),
         Err(ValueError::MalformedPayload {
-            type_id: "id-value/integer/v1".to_string(),
+            type_id: "id-value/integer/v1".to_owned(),
         })
     );
     // Null must carry an empty payload.
@@ -330,11 +330,11 @@ fn decode_validates_known_type_payload_shapes() {
     assert_eq!(
         TypedValue::decode(&fat_null),
         Err(ValueError::MalformedPayload {
-            type_id: "id-value/null/v1".to_string(),
+            type_id: "id-value/null/v1".to_owned(),
         })
     );
     // Tuple payload must parse as count-prefixed typed elements.
-    let mut bad_tuple = TypedValue::tuple(vec![]).encode();
+    let mut bad_tuple = TypedValue::tuple(&[]).encode();
     bad_tuple.pop();
     assert_eq!(TypedValue::decode(&bad_tuple), Err(ValueError::Truncated));
 }

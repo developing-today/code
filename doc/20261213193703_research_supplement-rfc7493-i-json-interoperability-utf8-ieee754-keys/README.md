@@ -40,3 +40,7 @@ This supplement synthesizes the strict interoperability profile of JSON ("I-JSON
 - [RFC 7493: The I-JSON Message Format -- RFC Editor](https://www.rfc-editor.org/info/rfc7493/)
 - [RFC 8949: Concise Binary Object Representation (CBOR) -- RFC Editor](https://www.rfc-editor.org/info/rfc8949/)
 - [RFC 9535: JSONPath: Query Expressions for JSON -- RFC Editor](https://www.rfc-editor.org/info/rfc9535/)
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Security policy bypass via duplicate JSON keys | Different microservices picking first vs last duplicate key in a payload | Enforce strict duplicate-key rejection in API gateways and schema validators |
+  | Deserialization panics in strict UTF-8 languages (e.g., Rust `serde_json`) | Upstream emitters producing lone `\uD800`-`\uDFFF` surrogate escapes | Validate and reject unpaired surrogates and Unicode noncharacters at ingress |

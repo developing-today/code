@@ -83,12 +83,9 @@ test("AdmissionGate tracks key cache hits, misses, coalescing, evictions, and cl
   directory.register("signer-2", env2.pubKey);
   const authorizer = new ScopeBindingAuthorizer();
 
-  const gate = new AdmissionGate(
-    { admittedDomains: new Set([DOMAIN]), maxPayloadBytes: 4096 },
-    directory,
-    authorizer,
-    { maxKeyCacheSize: 1 },
-  );
+  const gate = new AdmissionGate({ admittedDomains: new Set([DOMAIN]), maxPayloadBytes: 4096 }, directory, authorizer, {
+    maxKeyCacheSize: 1,
+  });
 
   assert.deepEqual(gate.keyCacheStats(), {
     size: 0,
@@ -101,10 +98,7 @@ test("AdmissionGate tracks key cache hits, misses, coalescing, evictions, and cl
 
   // Concurrent cold calls for signer-1 coalesce the key import.
   const ctx1 = admissionContext("signer-1", "tenant-1", "admission:write");
-  await Promise.all([
-    gate.admitCanonical(env1.envelope, ctx1),
-    gate.admitCanonical(env1.envelope, ctx1),
-  ]);
+  await Promise.all([gate.admitCanonical(env1.envelope, ctx1), gate.admitCanonical(env1.envelope, ctx1)]);
   const afterConcurrent = gate.keyCacheStats();
   assert.equal(afterConcurrent.size, 1);
   assert.ok(afterConcurrent.misses >= 1 && afterConcurrent.misses <= 2);
@@ -170,7 +164,10 @@ test("AdmissionGate single-pass parseEnvelope rejects unknown fields and enforce
   );
   await assert.rejects(
     () => gate.admitCanonical(badEnvelope, ctx),
-    (err: unknown) => err instanceof AdmissionRejection && err.rejectionClass === "malformed" && /envelope: unknown field extra/.test(err.message),
+    (err: unknown) =>
+      err instanceof AdmissionRejection &&
+      err.rejectionClass === "malformed" &&
+      /envelope: unknown field extra/.test(err.message),
   );
 
   // Non-ASCII UTF-8 label exceeding 256 bytes (129 * 2 = 258 UTF-8 bytes, but UTF-16 length is 129)
@@ -200,6 +197,9 @@ test("AdmissionGate single-pass parseEnvelope rejects unknown fields and enforce
   );
   await assert.rejects(
     () => gate.admitCanonical(longDomainEnv, ctx),
-    (err: unknown) => err instanceof AdmissionRejection && err.rejectionClass === "malformed" && /field domain: is too long/.test(err.message),
+    (err: unknown) =>
+      err instanceof AdmissionRejection &&
+      err.rejectionClass === "malformed" &&
+      /field domain: is too long/.test(err.message),
   );
 });

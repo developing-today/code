@@ -94,3 +94,9 @@ node --test pm-stack/opencode-usage-export/opencode-usage-export.test.mjs   # of
 
 Reads use `node:sqlite` (Node ≥ 22) opened read-only with
 `query_only` on; the exporter never writes to the store.
+
+Nightly CI runs `node --test pm-stack/opencode-usage-export/opencode-usage-export.test.mjs`
+via [`.github/workflows/pm-stack-tests.yml`](../../.github/workflows/pm-stack-tests.yml)
+(`17 7 * * *` daily 07:17 UTC + `workflow_dispatch`, job `test`, step
+`Test opencode-usage-export suite`, `#6084`), catalogued under **Surface 4** in
+[`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md).

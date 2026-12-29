@@ -1,0 +1,13 @@
+{
+  "schema": "id.license-notice/v1",
+  "systemId": "pyxel",
+  "component": "clean-room-pyxel-adapter-and-fixtures",
+  "spdx": "MIT",
+  "upstreamUrl": "https://github.com/kitao/pyxel",
+  "revision": "f1cc9a06d5bcc268976ae0391185e4dfcf943927",
+  "attribution": "Copyright developing.today LLC & contributors to the project.",
+  "evidence": "Upstream kitao/pyxel (MIT, revision f1cc9a06d5bcc268976ae0391185e4dfcf943927) is commercially safe with zero copyleft. This clean-room offline adapter (pkgs/id-explorer/platforms/adapters/pyxel.mjs) implements a strictly bounded .pyxapp ZIP/DEFLATE parser and Map-backed Python/Pyxel-subset AST interpreter with fail-closed static import/dunder rejection, clean-room 4x6 bitmap font, and original .pyxapp fixtures (pkgs/id-explorer/platforms/fixtures/pyxel/). Ships zero Pyodide, zero kitao.dev/cdn.jsdelivr.net URLs, zero CPython, zero ambient filesystem, zero network, and zero subprocess execution.",
+  "commercialUse": true,
+  "copyleftFamily": "none",
+  "licenseFile": "NOTICE"
+}

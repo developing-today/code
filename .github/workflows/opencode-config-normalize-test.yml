@@ -3,8 +3,9 @@ name: opencode-config-normalize-test
 # CI tier policy: see .github/ci-policy.md
 # #6065: normalize.sh is inlined into the live opencode-config-normalize
 # service (home/common/default.nix) and rewrites the live OpenCode config;
-# its regression suite (incl. the #2364 data-loss mirror) must run
-# automatically on changes to the package or the service definition.
+# its regression suite (incl. the #2364 data-loss mirror) runs on a
+# nightly schedule (17 7 * * * UTC) and manual workflow_dispatch (see
+# doc/fleet-schedule-registry.md Surface 4).
 on:
   schedule:
     # Nightly instead of on every push to main (Drew, 2026-11-16; see

@@ -85,6 +85,6 @@ fn any_signed_chain_honors_author_and_admin_and_refuses_server_or_stranger() {
         );
         assert_eq!(out, Err(FederatedDeleteRefusal::UnauthorizedSigner));
         assert_eq!(local.state(), &DeletionState::Available);
-        assert!(local.evidence().is_empty());
+        assert_eq!(local.evidence(), []);
     }
 }
