@@ -109,6 +109,11 @@ proptest! {
     ) {
         let dir = TempDir::new().unwrap();
         let index = GraphIndex::open(&dir.path().join("idx.redb")).unwrap();
+        // Same initialization as the scan_enforces test above: scan
+        // consults full index state before it validates the cursor, so
+        // without a rebuild the error is Index(Unavailable) instead of
+        // the CursorMismatch this test asserts.
+        index.rebuild(std::iter::empty()).unwrap();
         let policy = StaticPolicy {
             readable: true,
             generation: 1,

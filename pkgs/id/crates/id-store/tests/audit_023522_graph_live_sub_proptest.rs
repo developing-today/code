@@ -122,6 +122,10 @@ proptest! {
         prop_assume!(graph != other_graph);
         let dir = TempDir::new().unwrap();
         let index = GraphIndex::open(&dir.path().join("idx.redb")).unwrap();
+        // apply_mutations also reads full index state (delta matching
+        // scans the index), so this open needs the same rebuild
+        // initialization as the subscribe test above.
+        index.rebuild(std::iter::empty()).unwrap();
         let mut bridge = GraphLiveSubBridge::new(HostConfig { store_epoch: 1, retention: 16, ring_cap: 8 });
         let vis_key = vis_bytes;
 
