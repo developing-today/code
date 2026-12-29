@@ -46,6 +46,7 @@ rustflags = ["-C", "link-arg=-fuse-ld=mold"]
 ```
 
 Key measurements to capture per linker (`lld`, `mold 3.x`, `wild`):
+
 1. **Cold full link (`cargo test --no-run`)**: Wall time (ms), peak RSS (MB), and binary size (bytes).
 2. **Warm 1-line edit link**: Touch a single leaf `.rs` file in `pkgs/id/crates/id-sync`, measure wall time of the final link invocation.
 3. **Release ThinLTO link**: Verify correctness and wall time with `lto = "thin"`.
@@ -53,14 +54,14 @@ Key measurements to capture per linker (`lld`, `mold 3.x`, `wild`):
 
 ## 4. Comparative Matrix: `lld` vs. `mold 3.0/3.1` vs. `wild`
 
-| Dimension | LLVM `lld` (`rust-lld`) | `mold 3.0` / `3.1` (Rust) | `wild` (`wild-linker`) |
-| --- | --- | --- | --- |
-| **Implementation Language** | C++ (LLVM) | Rust (rewritten in `3.0`, Oct 2026) | Rust (Rust Innovation Lab) |
-| **Platform Targets** | Linux ELF, macOS Mach-O, Windows COFF, `wasm32` | Linux ELF (`3.0`), plus macOS & Windows (`3.1`, Dec 2026) | Linux (`x86_64`, `aarch64`, `riscv`, `loongarch64`, `ppc64le`) + **`wasm32`** |
-| **Cold Link Speed** | Fast baseline | Fastest (massive multi-core scaling) | Very fast (beats `lld` on many workloads, lower CPU peak than `mold`) |
-| **Incremental Linking** | Not supported | Under design exploration for `3.x` | Core architectural goal (`non-incremental`, `initial-incremental`, `incremental-update`; in progress) |
-| **LTO Support** | Native LLVM ThinLTO / FatLTO | GNU linker LTO plugin API | GNU linker plugin API + optional `--features llvm-lto` (incl. `wasm32` bitcode) |
-| **Nix / Packaging** | Bundled with `rustc` (`1.90+`) | `pkgs.mold` (verify `3.0`/`3.1` channel bump in `flake.lock`) | `pkgs.wild` / `cargo install --locked wild-linker` / Nix flake |
+| Dimension                   | LLVM `lld` (`rust-lld`)                         | `mold 3.0` / `3.1` (Rust)                                     | `wild` (`wild-linker`)                                                                                |
+| --------------------------- | ----------------------------------------------- | ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| **Implementation Language** | C++ (LLVM)                                      | Rust (rewritten in `3.0`, Oct 2026)                           | Rust (Rust Innovation Lab)                                                                            |
+| **Platform Targets**        | Linux ELF, macOS Mach-O, Windows COFF, `wasm32` | Linux ELF (`3.0`), plus macOS & Windows (`3.1`, Dec 2026)     | Linux (`x86_64`, `aarch64`, `riscv`, `loongarch64`, `ppc64le`) + **`wasm32`**                         |
+| **Cold Link Speed**         | Fast baseline                                   | Fastest (massive multi-core scaling)                          | Very fast (beats `lld` on many workloads, lower CPU peak than `mold`)                                 |
+| **Incremental Linking**     | Not supported                                   | Under design exploration for `3.x`                            | Core architectural goal (`non-incremental`, `initial-incremental`, `incremental-update`; in progress) |
+| **LTO Support**             | Native LLVM ThinLTO / FatLTO                    | GNU linker LTO plugin API                                     | GNU linker plugin API + optional `--features llvm-lto` (incl. `wasm32` bitcode)                       |
+| **Nix / Packaging**         | Bundled with `rustc` (`1.90+`)                  | `pkgs.mold` (verify `3.0`/`3.1` channel bump in `flake.lock`) | `pkgs.wild` / `cargo install --locked wild-linker` / Nix flake                                        |
 
 ## 5. Failure Modes, Operational Risks & Edge Cases
 

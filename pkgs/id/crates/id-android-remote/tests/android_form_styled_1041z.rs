@@ -43,7 +43,10 @@ fn sample_surface(token: Option<&str>) -> Value {
     if let Some(tok) = token
         && let Some(map) = obj.as_object_mut()
     {
-        map.insert("presentation_token".to_owned(), Value::String(tok.to_owned()));
+        map.insert(
+            "presentation_token".to_owned(),
+            Value::String(tok.to_owned()),
+        );
     }
     obj
 }

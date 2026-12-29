@@ -210,7 +210,12 @@ old versions and past targets stay readable. Only the owner can move a name.
 An app that declares the `graph.get` permission can request `{"ref"}` or
 `{"name", "version"}`. The player checks the bytes against their hash, keeps
 them in the browser and records the answer in the run. A replay uses that
-record and never asks again. Answers are limited to 44 KiB for now. See the
+record and never asks again. For a complete local run, the owner's replay
+cache also keeps the exact target and any returned sequence, creation time,
+namespace ID and claim ID. A local checksum ties these to the recorded
+request and answer, including offline hits. This evidence stays out of
+guest events, exports and uploads. It does not establish ranking eligibility.
+Old saves without it still replay. Answers are limited to 44 KiB. See the
 [plan](../../doc/2026-12-26T10-30-00Z_design_graph_native_apps/2026-12-26T10-30-00Z_design_graph_native_apps.md).
 
 ### Publishing and operations
@@ -856,7 +861,9 @@ written to disk.
 - `wrangler.jsonc` — `id-explorer` Worker (`src/index.ts`, `STARTER` static
   assets from `./built`, `ID_EXPLORER` `IdExplorerContainer` + `STORE`
   `Launchpad` + cross-script `COMMUNITY` `PublicLaunchpad` Durable Objects,
-  `PACKAGES` R2 bucket `id-launchpad-releases`).
+  `PACKAGES` R2 bucket `id-launchpad-releases`; `VERSION` is deliberately
+  unset here and stamped per release by `deploy.mjs` for `GET /version`,
+  which falls back to `"unknown"` when unset).
 - `wrangler.launchpad.jsonc` — `id-launchpad` Worker (`src/realms-release.ts`,
   `STARTER` static assets from `./built`, `STORE` `PublicLaunchpad` +
   `SUPER_WORLD` `SuperWorld` + `LEDGER` `CurrencyLedger` Durable Objects,

@@ -1025,7 +1025,7 @@ handle_host_event = |model, raw| match RocJson.decode(raw) {
             after = { ..model, cap: RocCap.done(model.cap, id) }
             if answered == "time.now" {
                 now = match RocJson.get(event, "value") {
-                    Ok(value) => json_u64_or(value, "now", 0)
+                    Ok(value) => RocJson.get_digits_u64_or(value, "now", 18, 0)
                     Err(_) => 0
                 }
                 if ok and now > 0 {
@@ -2694,7 +2694,7 @@ alarm_from_json = |doc| {
     req = RocJson.get_string_or(doc, "req", "")
     uid = Line.format_line(RocJson.get_string_or(doc, "uid", ""))
     if Str.starts_with(sid, "alarm-") and Str.count_utf8_bytes(sid) <= 26 and Str.starts_with(req, "r") and uid != "" {
-        [{ sid: sid, req: req, uid: uid, at: json_u64_or(doc, "at", 0), start: json_u64_or(doc, "start", 0) }]
+        [{ sid: sid, req: req, uid: uid, at: RocJson.get_digits_u64_or(doc, "at", 18, 0), start: RocJson.get_digits_u64_or(doc, "start", 18, 0) }]
     } else {
         []
     }
@@ -2719,8 +2719,8 @@ restore = |raw| match RocJson.decode(raw) {
                 }
                 Err(_) => []
             }
-            month = json_u64_or(obj, "month", default_month)
-            days = json_u64_or(obj, "agenda_days", 7)
+            month = RocJson.get_digits_u64_or(obj, "month", 18, default_month)
+            days = RocJson.get_digits_u64_or(obj, "agenda_days", 18, 7)
             requests = match RocJson.get(obj, "requests") {
                 Ok(v) => match RocJson.as_array(v) {
                     Ok(items) => items
@@ -2736,34 +2736,34 @@ restore = |raw| match RocJson.decode(raw) {
                 Err(_) => []
             }
             game_text = ch_sanitized(RocJson.get_string_or(obj, "game", ""))
-            stored_seed = json_u64_or(obj, "seed", 0) % 100000
+            stored_seed = RocJson.get_digits_u64_or(obj, "seed", 18, 0) % 100000
             {
                 events: imported.events,
-                next_id: RocNum.max_u64(json_u64_or(obj, "next_id", 1), imported.next_id),
+                next_id: RocNum.max_u64(RocJson.get_digits_u64_or(obj, "next_id", 18, 1), imported.next_id),
                 month: if month < 12 { default_month } else { month },
-                agenda_from: RocNum.max_u64(json_u64_or(obj, "agenda_from", base.agenda_from), 1),
+                agenda_from: RocNum.max_u64(RocJson.get_digits_u64_or(obj, "agenda_from", 18, base.agenda_from), 1),
                 agenda_days: if days == 0 or days > 366 { 7 } else { days },
                 pending: pending,
                 exported: RocJson.get_bool_or(obj, "exported", Bool.False),
-                steps: json_u64_or(obj, "steps", 0),
+                steps: RocJson.get_digits_u64_or(obj, "steps", 18, 0),
                 last_msg: Line.format_line(RocJson.get_string_or(obj, "last_msg", "READY cal-personal")),
-                cap: RocCap.from_pending(json_u64_or(obj, "counter", 0), requests),
+                cap: RocCap.from_pending(RocJson.get_digits_u64_or(obj, "counter", 18, 0), requests),
                 has_now: RocJson.get_bool_or(obj, "has_now", Bool.False),
-                now_ms: json_u64_or(obj, "now_ms", 0),
-                next_sid: RocNum.max_u64(json_u64_or(obj, "next_sid", 1), 1),
+                now_ms: RocJson.get_digits_u64_or(obj, "now_ms", 18, 0),
+                next_sid: RocNum.max_u64(RocJson.get_digits_u64_or(obj, "next_sid", 18, 1), 1),
                 scheduled: scheduled,
-                fired: json_u64_or(obj, "fired", 0),
-                refused: json_u64_or(obj, "refused", 0),
+                fired: RocJson.get_digits_u64_or(obj, "fired", 18, 0),
+                refused: RocJson.get_digits_u64_or(obj, "refused", 18, 0),
                 game: game_text,
                 seed: if stored_seed != 0 { stored_seed } else { ch_decode(game_text).seed },
                 quest_debt: {
-                    stored = json_u64_or(obj, "quest_debt", 0)
+                    stored = RocJson.get_digits_u64_or(obj, "quest_debt", 18, 0)
                     capped_debt = if stored > 180 { 180 } else { stored }
                     in_game = ch_decode(game_text).debt
                     if capped_debt >= in_game { capped_debt } else { in_game }
                 },
                 quest_runs: {
-                    stored_runs = json_u64_or(obj, "quest_runs", 0)
+                    stored_runs = RocJson.get_digits_u64_or(obj, "quest_runs", 18, 0)
                     if stored_runs > 100000 { 100000 } else { stored_runs }
                 },
             }
@@ -2960,15 +2960,6 @@ upper_str = |text| RocText.text_of(upper_bytes(Str.to_utf8(text)))
 
 lower_str : Str -> Str
 lower_str = |text| RocText.text_of(List.map(Str.to_utf8(text), |b| if b >= 65 and b <= 90 { b + 32 } else { b }))
-
-json_u64_or : RocJson, Str, U64 -> U64
-json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_number(v) {
-        Ok(s) => parse_wide_or(s, fallback)
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
 
 ## Like `parse_u64_or`, for stored numbers such as Unix milliseconds: up to
 ## 18 digits, which stays below U64 overflow.
@@ -3757,4 +3748,29 @@ expect {
     and Str.contains(update(won, 1, "[help]").last_msg, "Buttons: [next]")
     and Str.contains(won.last_msg, "SCORE=1125")
     and Str.contains(won.last_msg, "GRADE=S")
+}
+
+# Public iCalendar input: the omitted spring-forward day is not counted,
+# but the two valid EXDATEs are. Folding, save/restore and canonical export
+# must keep both exclusions without adding an extra day to compensate.
+expect {
+    ics = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//ID conformance//EN\r\nBEGIN:VEVENT\r\nUID:folded-spring@example.invalid\r\nDTSTAMP:20260101T000000Z\r\nDTSTART;TZID=America/New_York:20260307T023000\r\nDURATION:PT15M\r\nRRULE:FREQ=DAILY;COUNT=5\r\nEXDATE;TZID=America/New_York:20260309T023000,\r\n 20260311T023000\r\nSUMMARY:Folded spring gap\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+    first = update(init(0), 1, "import ${ics}")
+    stored = restore(snapshot(first))
+    canonical = export_ics(stored.events)
+    again = update(init(0), 1, "import ${canonical}")
+    from = local_at(2026, 3, 7, 0, 0)
+    through = local_at(2026, 3, 16, 0, 0)
+    expected = [local_at(2026, 3, 7, 7, 30), local_at(2026, 3, 10, 6, 30), local_at(2026, 3, 12, 6, 30)]
+    first.last_msg == "IMPORTED added=1 replaced=0 skipped=0"
+    and export_ics(first.events) == canonical
+    and export_ics(again.events) == canonical
+    and Str.contains(canonical, "RRULE:FREQ=DAILY;COUNT=5\r\n")
+    and Str.contains(canonical, "EXDATE;TZID=America/New_York:20260309T023000,20260311T023000\r\n")
+    and List.all([first, stored, again], |model| {
+        match model.events {
+            [event] => occurrences(event, from, through) == expected
+            _ => Bool.False
+        }
+    })
 }

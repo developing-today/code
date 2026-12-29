@@ -47,13 +47,13 @@ Declared in `app.toml` (`id = "bill-split"`, `version = "0.1.0"`, `primary_genre
 
 ## Checks
 
-Run these commands in the pinned ID build environment on a Fleet runner, starting in this app's directory.
+From the repository root using the pinned `pkgs/id` Nix development shell:
 
 ```sh
-roc test core/main.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/bill-split/core/main.roc  # 42 inline expect checks in core/App.roc
+nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/bill-split && bash program/build.sh'
+nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/bill-split && bash web/build.sh'
+nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/bill-split && bash stdio/build.sh'
 ```
 
 With both Bill Split and Recipe Scaler web bundles built, run `node ../../examples/roc-web-wasm/test/portions.mjs` to exercise the browser ABI.

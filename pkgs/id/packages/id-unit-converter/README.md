@@ -9,7 +9,7 @@ The [manifest](package.roc) declares no package dependencies; this code performs
 
 ## Consumer example
 
-Use `units` as the alias in your package manifest (see [test manifest](tests/package.roc)). These excerpts are from the compiled [external consumer](tests/Consumer.roc).
+Use `units` as the alias in your package manifest (see [test manifest](tests/package.roc), which exposes both [Consumer](tests/Consumer.roc) for text conversions and [TemperatureConsumer](tests/TemperatureConsumer.roc) for typed temperature conversions). These excerpts are from the compiled [external consumer](tests/Consumer.roc).
 
 ```roc
 import units.ConversionText
@@ -69,3 +69,22 @@ ounces. For example, `1 ft2 -> in2` returns `144 in2`, and
 - `Conversion.is_negative(r)` — `Bool.True` when `r.numerator < 0`.
 - `Conversion.is_whole(r)` — `Bool.True` when `r.denominator == 1`.
 - `Conversion.trunc_whole(r)` — whole-unit integer part of `r` truncated toward zero (returns `0` if `r.denominator == 0`).
+
+## Testing
+
+Run the consumer test suite from the repository root:
+
+```sh
+roc test pkgs/id/packages/id-unit-converter/tests/package.roc
+```
+
+- [tests/package.roc](tests/package.roc) imports this package via the `units` alias (`package [Consumer, TemperatureConsumer] { units: "../package.roc" }`).
+- [tests/Consumer.roc](tests/Consumer.roc) exercises text and typed conversions with 73 `expect` assertions.
+- [tests/TemperatureConsumer.roc](tests/TemperatureConsumer.roc) covers typed temperature conversions with 1 `expect` assertion.
+
+## Scheduled CI & Fleet Registry
+
+Package checks and game-suite schedules are tracked in [doc/fleet-schedule-registry.md](../../../../doc/fleet-schedule-registry.md):
+
+- [.github/workflows/id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` UTC.
+- [.github/workflows/id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` UTC.

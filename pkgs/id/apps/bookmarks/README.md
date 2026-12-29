@@ -96,9 +96,12 @@ Restoring a snapshot re-checks every bookmark the same way.
 ## Build and test
 
 ```sh
-cd pkgs/id && nix develop . --command bash -c '
-  roc test apps/bookmarks/core/main.roc &&
-  bash apps/bookmarks/program/build.sh && bash apps/bookmarks/stdio/build.sh && bash apps/bookmarks/web/build.sh'
+nix develop ./pkgs/id --command bash -c '
+  roc test pkgs/id/apps/bookmarks/core/main.roc &&
+  bash pkgs/id/apps/bookmarks/program/build.sh &&
+  bash pkgs/id/apps/bookmarks/stdio/build.sh &&
+  bash pkgs/id/apps/bookmarks/web/build.sh
+'
 ```
 
 The build scripts emit `program/bookmarks.wasm`, `web/bookmarks-web.wasm`, and `stdio/bookmarks-stdio`.

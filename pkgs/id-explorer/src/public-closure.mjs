@@ -24,8 +24,13 @@ function document(value) {
   return { id: descriptor(file), file, bytes };
 }
 
-// Only a released module may use the larger materialization budget. Keep
-// the flat pack ceiling intact, including its canonical descriptor header.
+// Only executable roots selected by the approved release or rank plan can
+// use the module storage budget. A host listing extra roles is insufficient.
+function moduleLimit(roles, ceiling) {
+  return roles.includes("build") || roles.includes("validator") ? ceiling : 0;
+}
+
+// Keep the flat pack ceiling intact, including its descriptor header.
 function buildStorage(id, file, buildLimit) {
   requireProof(natural(buildLimit) && file.format === "bytes" && file.label !== "id.chunked/v1" &&
     file.size <= Math.min(buildLimit, defaultBudget.moduleBytes), "closure-budget");
@@ -193,7 +198,7 @@ async function walk(release, host, restore, retained) {
     fresh();
     if (restore) requireProof(restore.has(id), "closure-history");
     const ceiling = Math.min(remaining, policy.maxBytes);
-    const buildLimit = roles.includes("build") ? ceiling : 0;
+    const buildLimit = moduleLimit(roles, ceiling);
     let item = await archive.read(id, { buildLimit, fresh });
     fresh();
     const absent = item === null;
@@ -352,7 +357,7 @@ async function verify(release, id, host, remaining) {
       fresh();
       requireProof(restore.has(object), "closure-denied");
       const row = restore.get(object);
-      const buildLimit = row.roles.includes("build") ? Math.min(row.size, host.policy.maxBytes) : 0;
+      const buildLimit = moduleLimit(row.roles, Math.min(row.size, host.policy.maxBytes));
       const item = await host.verifier.read(object, { buildLimit, fresh });
       fresh();
       requireProof(item, "closure-missing");

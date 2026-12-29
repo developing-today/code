@@ -185,7 +185,9 @@ node pkgs/id/apps/boids-flock/test-web.mjs
 ```
 
 `test-web.mjs` checks the browser build against an independent JavaScript port
-of the rules after every command. All rules (and 39 inline `expect` checks) live in `game/Game.roc`; the three
+of the rules after every command. The inline checks compare record and snapshot bytes against the
+original JSON encoders. Restore checks command and tick limits before simulation.
+All rules live in `game/Game.roc`; the three
 platform entrypoints only expose that shared implementation. The app keeps its
 own small integer stepper rather than the `id-sim-sdk`, `id-scene` and
 `id-live` packages.

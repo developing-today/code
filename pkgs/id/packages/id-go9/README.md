@@ -96,4 +96,19 @@ Canonical wire codec for finished games plus explicit scoring agreements:
 
 ## Verification
 
-Consumer tests live under `tests/` (`Consumer.roc`, `TextConsumer.roc`, `package.roc`).
+Run the consumer test suite from the repository root:
+
+```sh
+roc test pkgs/id/packages/id-go9/tests/package.roc
+```
+
+- [tests/package.roc](tests/package.roc) imports this package via the `game` alias (`package [Consumer, TextConsumer] { game: "../package.roc" }`).
+- [tests/Consumer.roc](tests/Consumer.roc) exercises the `Go9` rules API with 8 `expect` assertions.
+- [tests/TextConsumer.roc](tests/TextConsumer.roc) exercises `GoText` and `Transcript` with 3 `expect` assertions.
+
+## Scheduled CI & Fleet Registry
+
+Package checks and game-suite schedules are tracked in [doc/fleet-schedule-registry.md](../../../../doc/fleet-schedule-registry.md):
+
+- [.github/workflows/id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` UTC.
+- [.github/workflows/id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` UTC.

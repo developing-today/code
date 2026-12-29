@@ -6,7 +6,7 @@ use id::frames::{
 };
 
 #[test]
-fn frames_encode_length_prefix_and_ceiling_table() {
+fn frames_encode_length_prefix_and_ceiling_table() -> Result<(), String> {
     assert_eq!(MAX_FRAME_BYTES, 1024 * 1024);
 
     let cases: &[(&str, &[u8], [u8; 4])] = &[
@@ -17,18 +17,20 @@ fn frames_encode_length_prefix_and_ceiling_table() {
     ];
 
     for &(label, payload, expected_prefix) in cases {
-        let encoded = encode_frame(payload).expect(label);
+        let encoded = encode_frame(payload).map_err(|err| format!("{label}: {err}"))?;
         assert_eq!(&encoded[..4], &expected_prefix, "{label}: length prefix");
         assert_eq!(&encoded[4..], payload, "{label}: payload bytes");
     }
 
     let max_payload = vec![0x5a_u8; MAX_FRAME_BYTES];
-    let encoded_max = encode_frame(&max_payload).expect("exact MAX_FRAME_BYTES must encode");
+    let encoded_max = encode_frame(&max_payload)
+        .map_err(|err| format!("exact MAX_FRAME_BYTES must encode: {err}"))?;
     assert_eq!(encoded_max.len(), 4 + MAX_FRAME_BYTES);
     assert_eq!(&encoded_max[..4], &(MAX_FRAME_BYTES as u32).to_be_bytes());
 
     let oversized = vec![0x5a_u8; MAX_FRAME_BYTES + 1];
     assert!(encode_frame(&oversized).is_err());
+    Ok(())
 }
 
 #[test]
@@ -55,11 +57,11 @@ fn frames_binary_marker_table() {
 }
 
 #[test]
-fn frames_buffer_reassembly_and_oversized_table() {
+fn frames_buffer_reassembly_and_oversized_table() -> Result<(), String> {
     let payloads: &[&[u8]] = &[b"", b"a", b"hello world", &[0, 1, 2, 3, 4, 5]];
     let mut wire = Vec::new();
     for &p in payloads {
-        wire.extend_from_slice(&encode_frame(p).expect("encode"));
+        wire.extend_from_slice(&encode_frame(p).map_err(|err| format!("encode: {err}"))?);
     }
 
     for chunk_size in [1_usize, 2, 3, 5, 16, wire.len()] {
@@ -71,7 +73,7 @@ fn frames_buffer_reassembly_and_oversized_table() {
                 match item {
                     Decoded::Frame(body) => decoded.push(body),
                     Decoded::Oversized => {
-                        panic!("unexpected Oversized for chunk_size={chunk_size}")
+                        return Err(format!("unexpected Oversized for chunk_size={chunk_size}"));
                     }
                 }
             }
@@ -96,4 +98,5 @@ fn frames_buffer_reassembly_and_oversized_table() {
     let too_big = (MAX_FRAME_BYTES as u32 + 1).to_be_bytes();
     oversized_buf.push(&too_big);
     assert_eq!(oversized_buf.next_frame(), Some(Decoded::Oversized));
+    Ok(())
 }

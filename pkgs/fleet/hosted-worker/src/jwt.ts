@@ -201,10 +201,7 @@ export async function validateRpToken(
   if (jwk.use !== undefined && jwk.use !== "sig") {
     throw new FailClosed(401, "invalid_token", "JWKS key use does not permit signature verification");
   }
-  if (
-    jwk.key_ops !== undefined &&
-    (!Array.isArray(jwk.key_ops) || !jwk.key_ops.includes("verify"))
-  ) {
+  if (jwk.key_ops !== undefined && (!Array.isArray(jwk.key_ops) || !jwk.key_ops.includes("verify"))) {
     throw new FailClosed(401, "invalid_token", "JWKS key_ops does not permit signature verification");
   }
   const key = await importKey(jwk, alg);

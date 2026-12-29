@@ -304,20 +304,24 @@ impl Catalog {
         else {
             digest(left)?;
             digest(right)?;
-            return Ok(json!({"left":left,"right":right,"comparison":"unknown","edits":null}));
+            return Ok(json!({
+                "left":left, "right":right, "comparison":"unknown", "edits":null, "similarity":null
+            }));
         };
         let first = store.get(left)?;
         let second = store.get(right)?;
         let (x, y) = (content(store, left)?, content(store, right)?);
         let mut report = json!({"left":left,"right":right,"leftProof":a,"rightProof":b,
-            "leftHash":first["hash"],"rightHash":second["hash"],"comparison":"binary-or-unknown"});
+            "leftHash":first["hash"],"rightHash":second["hash"],
+            "comparison":"binary-or-unknown","similarity":null});
         if first["format"] == second["format"]
             && let Some(format) = first["format"].as_str()
             && let (Some(x), Some(y)) = (as_text(format, &x), as_text(format, &y))
-            && let Ok(changes) = text::compare(x, y)
+            && let Ok((changes, similarity)) = text::compare(x, y)
         {
             report["comparison"] = json!("line-edits");
             report["edits"] = changes;
+            report["similarity"] = json!(similarity);
         }
         Ok(report)
     }
@@ -710,6 +714,10 @@ mod tests {
         let compared = current.compare(&db, &root, target)?;
         assert_eq!(compared["comparison"], "binary-or-unknown");
         assert!(compared.get("edits").is_none());
+        assert_eq!(compared.get("similarity"), Some(&Value::Null));
+        let same_binary = current.compare(&db, &root, &root)?;
+        assert_eq!(same_binary.get("similarity"), Some(&Value::Null));
+        assert!(same_binary.get("edits").is_none());
         assert_eq!(current.revisions.len(), 2);
         let shown = current.inspect(&db, &root)?;
         assert_eq!(shown["children"].as_array().map(Vec::len), Some(1));
