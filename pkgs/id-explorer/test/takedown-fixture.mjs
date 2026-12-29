@@ -131,7 +131,7 @@ export async function fixture(t, { circles = false, accountHost = false, outlet,
           if (path === "/takedowns/log") return this.intake.publicLogResponse(request);
           if (path === "/private/takedowns/notices") return this.intake.receivePeerDelivery(request);
           if (path === "/try/store/auth") return this.accounts.handle(request);
-          if (path === "/fixture/circles" && (this.circles || this.host?.indexCirclePost)) {
+          if ((path === "/fixture/circles" || path === "/try/community/circles") && (this.circles || this.host?.indexCirclePost)) {
             const index = this.host?.indexCirclePost ?? this.circles.indexPost(this.intake.notifications);
             return circleResponse(request, this.storage, await this.accounts.actor(request), () => true, null, id => {
               const ok = index(id);

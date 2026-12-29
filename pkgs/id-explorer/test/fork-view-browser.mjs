@@ -152,7 +152,8 @@ async function fixture(storage) {
     if (operation === "remember") return journal.remember(value);
     throw Error("Unknown host call");
   }
-  return { host, state, bind, trust, documents, base, left, right, similar, binary, hidden, selection, commits, forks, bindings };
+  const sign = event => signControl(keys.get(alice).secret, event);
+  return { host, state, bind, trust, documents, base, left, right, similar, binary, hidden, selection, commits, forks, bindings, sign };
 }
 
 const storage = catalogDb(process.env.ID_GRAPH_DOCUMENT_CATALOG);

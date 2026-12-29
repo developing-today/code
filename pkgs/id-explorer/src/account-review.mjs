@@ -233,6 +233,30 @@ export function mountAccountReview(root, { app, host, signal }) {
         heading.focus();
         return "Showing your current namespace notice.";
       }
+      if (active.destination === "activity" && host.circleFollows === true && host.readCircle) {
+        const resolve = () => call("circle-open", { owner: actor, id: active.id });
+        const { viewer, op, circle, id } = await resolve();
+        if (viewer !== actor || op !== "object" || typeof circle !== "string" || typeof id !== "string")
+          throw Error("Invalid circle post");
+        const post = await host.readCircle({ viewer, op, circle, id }, signal);
+        live();
+        // Permission or membership may have changed while the text was in flight.
+        const latest = await resolve();
+        live();
+        if (latest.viewer !== actor || latest.op !== op || latest.circle !== circle || latest.id !== id ||
+            post?.viewer !== actor || post.circle !== circle || post.id !== id || typeof post.text !== "string")
+          throw Error("Post unavailable");
+        const dialog = element("dialog");
+        dialog.setAttribute("aria-label", "Selected circle post");
+        const close = element("button", "Close post");
+        close.type = "button";
+        close.addEventListener("click", () => dialog.close());
+        dialog.addEventListener("close", () => dialog.remove(), { once: true });
+        dialog.append(element("h2", "Circle post"), element("p", post.text, "report-text"), close);
+        detail.append(dialog);
+        dialog.showModal();
+        return "Showing the selected circle post.";
+      }
       await host.open(active, signal);
       live();
       return "Opened the selected record.";

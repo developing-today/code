@@ -105,7 +105,7 @@ own signed release, admission, complete dependencies and permission.
 When the advertised release is outside a private host's permit,
 `forListing` returns null. An optional `bookmarkQuery(listing, signal)`
 can identify the trusted name to check for an existing last-used copy.
-The single-release host only does this for the same app and byte hash.
+The private host only does this for the same app, byte hash and unambiguous name.
 This cannot authorize a download of the new release.
 
 The catalog may provide a plain-text title. Abort the lifetime
@@ -271,17 +271,42 @@ server remains stopped.
 A separately provisioned secure origin can use
 [`privateOfflineService`](../src/offline-private-service.mjs) with
 `buildOfflineShell({ privateHost, decoder, decoderPin })`. The built-in
-profile covers one exact reviewed or first-party public release and one
-active account per origin. It requires a closed list of boot and late
-packs, no added capabilities and no library pins. Use an isolated trusted
-origin. Do not host untrusted scripts there or reuse the same scope for
-another release. Account separation assumes the browser protects its
-profile and trusted origin.
+profile supports exact reviewed or first-party public releases and one
+active account per origin. Each release needs a closed list of boot and
+late packs, no added capabilities and no library pins. Keep untrusted
+scripts off this isolated origin. Account separation assumes the browser
+protects its profile and trusted origin.
 
 The service takes the existing storage, PublisherAccounts instance, home
 key, admission authority and a distinct Ed25519 permit signing key. Give
-it an `entry` made by `offlinePlan` plus a title. Supply these trusted
-host callbacks.
+it an `entry` made by `offlinePlan` plus a title for a single release.
+To enable Super's set controls, supply `collection` instead.
+
+```js
+const collection = {
+  scope: "Classroom tools",
+  entries: [editor, reader],
+  recommended: [reader.id],
+  popular: [editor.id, reader.id],
+};
+```
+
+Each entry includes its own title and exact plan. Complete follows the
+order of `entries`. Both rankings contain unique plan IDs from that list.
+The service signs the scope, titles, ordered selections and individual
+permits together. A selection missing a required approval is unavailable.
+Other eligible selections can still be reviewed. A shared inventory needs
+matching cache preferences across members. A policy mismatch or a catalog
+larger than the existing 2 MiB reply budget fails setup. Use separate
+scopes for incompatible policies.
+
+Status checks and transfers include the exact installation ID and its own
+approval, even for versions sharing the same pack. The device seals the
+signed collection under the account key. Each expiry or withdrawal stops
+only that release. A new unlock checks the signed snapshot and honors each
+recorded withdrawal before using last-known permission.
+
+Supply these trusted host callbacks.
 
 - `policy.eligible(reader, namespace, name)` checks current access.
   `policy.access(reader, planId)` returns a stable decision with a fixed
@@ -318,7 +343,7 @@ shell before offering installation. Users still choose **Keep offline**
 to acquire a copy.
 
 The existing account dialog confirms the cookie and changes the local
-login generation. The private client stores one encrypted decision with
+login generation. The private client stores the encrypted decision or set with
 a nonextractable, per-account AES key in a separate IndexedDB vault.
 A signed-out marker, changed generation, refused session or expired
 decision stops access. A disconnected cold open must verify the saved
@@ -331,5 +356,7 @@ The [integration tests](../test/offline-private.test.mjs) exercise a real
 passkey ceremony in a temporary Chromium profile, the Store and Super
 entry modules, a signed Checklist build, process shutdown, cold play with
 the origin stopped, SQL publication withdrawal and cross-tab sign-out.
+The collection case checks two versions sharing both packs. It withdraws
+one approval, locks the library and opens the other version disconnected.
 No production endpoint, service worker registration or deployment policy
 is changed by building this profile.
