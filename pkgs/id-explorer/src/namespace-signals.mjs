@@ -272,7 +272,9 @@ function inspect(sql, trust, state, verified, reader, audit, asOf) {
   const claimClass = canonical ? "reserved" : state.primary ? "primary" :
     history.length === 1 ? state.claim.event.claimClass : "standard";
   const tables = new Set(sql("SELECT name FROM sqlite_master WHERE type='table'").map(row => row.name));
-  return { namespace, home, normalized: state.primary ? null : normalized, nameLength: normalized?.length ?? 0,
+  // Match MirrorSignals: count Unicode scalars in the normalized spelling.
+  return { namespace, home, normalized: state.primary ? null : normalized,
+    nameLength: normalized === null ? 0 : [...normalized].length,
     classification, claimClass, verified: claimClass === "verified",
     canonical, era: current.era, eras: history, firstPublished, ageMs: firstPublished === null ? null : asOf - firstPublished,
     edits: current.edits, editTimes: current.editTimes, latestEdit: current.editTimes.at(-1) ?? null,
