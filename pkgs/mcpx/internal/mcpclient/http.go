@@ -422,7 +422,7 @@ func (t *HTTPTransport) send(ctx context.Context, msg []byte, admit func(legacyS
 			}
 			b := append(head.buf.Bytes(), rest...)
 			if int64(len(b)) > limit {
-				return fmt.Errorf("mcpclient: %s replied with a non-JSON body larger than the %d-byte limit", t.url, limit)
+				return &HTTPBodyLimitError{Format: "non-JSON body", Limit: limit}
 			}
 			if len(bytes.TrimSpace(b)) > 0 {
 				t.push(b)
