@@ -88,16 +88,30 @@ fn offline_replay_parse_rejects_oversize_bad_fields_empty_fields_and_control_byt
     ));
 
     // Empty subject, predicate, or object fields must fail closed with EmptyField.
+    // The parser trims the whole snapshot before splitting lines
+    // (app_graph_sync.rs parse_app_graph_records), so a framing tab at the
+    // raw string's edge is stripped and a single-line leading/trailing
+    // empty field collapses to BadFieldCount; the empty-subject and
+    // empty-object rows below are therefore placed off the snapshot edge,
+    // where the same EmptyField contract applies (cf. sibling
+    // audit_164313 / xmod_app_graph_sync tests, which use the interior
+    // empty-predicate form).
     assert!(matches!(
-        parse_app_graph_records(FlagshipApp::Checklist, "\tdone\ttrue"),
-        Err(AppGraphSyncError::EmptyField { line: 1 })
+        parse_app_graph_records(
+            FlagshipApp::Checklist,
+            "id.checklist/v1:item:1\tdone\ttrue\n\tdone\ttrue"
+        ),
+        Err(AppGraphSyncError::EmptyField { line: 2 })
     ));
     assert!(matches!(
         parse_app_graph_records(FlagshipApp::Checklist, "id.checklist/v1:item:1\t\ttrue"),
         Err(AppGraphSyncError::EmptyField { line: 1 })
     ));
     assert!(matches!(
-        parse_app_graph_records(FlagshipApp::Checklist, "id.checklist/v1:item:1\tdone\t"),
+        parse_app_graph_records(
+            FlagshipApp::Checklist,
+            "id.checklist/v1:item:1\tdone\t\nid.checklist/v1:item:1\tdone\ttrue"
+        ),
         Err(AppGraphSyncError::EmptyField { line: 1 })
     ));
 

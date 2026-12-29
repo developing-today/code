@@ -26,15 +26,15 @@ fn ledger_rejects_short_grace_unknown_namespace_and_stale_reports() -> Result<()
     let d1 = digest_of(b"blob-1");
 
     assert_eq!(
-        ledger.report("ns-unknown", 1, [d1]),
+        ledger.report("ns-unknown", 1, BTreeSet::from([d1])),
         Err(ReachabilityError::UnknownNamespace(String::from(
             "ns-unknown"
         )))
     );
 
-    ledger.report("ns-a", 10, [d1])?;
+    ledger.report("ns-a", 10, BTreeSet::from([d1]))?;
     assert_eq!(
-        ledger.report("ns-a", 9, [d1]),
+        ledger.report("ns-a", 9, BTreeSet::from([d1])),
         Err(ReachabilityError::StaleReport {
             namespace: String::from("ns-a"),
             held: 10,
@@ -52,7 +52,7 @@ fn sweep_requires_all_namespaces_and_respects_grace_period_and_resurrection() ->
     let stored: BTreeSet<Digest> = [d_shared, d_orphan].into_iter().collect();
 
     // Only ns-a reported -> Incomplete.
-    ledger.report("ns-a", 1, [d_shared])?;
+    ledger.report("ns-a", 1, BTreeSet::from([d_shared]))?;
     assert_eq!(
         ledger.sweep(&stored, 1_000),
         SweepPlan::Incomplete {
@@ -61,7 +61,7 @@ fn sweep_requires_all_namespaces_and_respects_grace_period_and_resurrection() ->
     );
 
     // Both report -> d_shared live (held by both), d_orphan enters grace.
-    ledger.report("ns-b", 1, [d_shared])?;
+    ledger.report("ns-b", 1, BTreeSet::from([d_shared]))?;
     assert_eq!(ledger.holders(&d_shared), vec!["ns-a", "ns-b"]);
     assert!(ledger.is_reachable(&d_shared));
     assert!(!ledger.is_reachable(&d_orphan));
@@ -105,7 +105,7 @@ fn sweep_requires_all_namespaces_and_respects_grace_period_and_resurrection() ->
     );
 
     // ns-c resurrects d_orphan -> both live, zero collectable.
-    ledger.report("ns-c", 1, [d_orphan])?;
+    ledger.report("ns-c", 1, BTreeSet::from([d_orphan]))?;
     assert_eq!(ledger.holders(&d_orphan), vec!["ns-c"]);
     assert_eq!(
         ledger.sweep(&stored, 2_000 + MIN_GRACE_SECS),

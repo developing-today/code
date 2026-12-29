@@ -160,8 +160,14 @@ fn offline_replay_snapshot_once_grant_fails_closed_after_consumption() {
     ));
 
     // Consuming the snapshot once prevents any subsequent replay of the same grant.
+    // On current main consume_snapshot() returns whether the grant is a
+    // known snapshot_once grant (id-grants lib.rs docs), not whether this
+    // call was the consuming one; single use is enforced by authorize()
+    // denying the consumed grant, and the consumed set still holds it once
+    // (cf. id-grants' own grants_boundary_0924z test).
     assert!(grants.consume_snapshot(&GrantId("snap-1".to_owned())));
-    assert!(!grants.consume_snapshot(&GrantId("snap-1".to_owned())));
+    assert!(grants.consume_snapshot(&GrantId("snap-1".to_owned())));
+    assert_eq!(grants.consumed_count(), 1);
     assert!(!may_read_with_grants(
         &log,
         note,

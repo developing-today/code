@@ -8,8 +8,8 @@ use std::fs;
 use ed25519_dalek::SigningKey;
 use id_core::canonical_cbor::Value;
 use id_core::graph::blob_migration::MigrationPlanId;
-use id_core::hash_profile::{HashProfile, ProfileDispatch};
-use id_core::id_shape::ContentId;
+use id_core::hash_profile::ProfileDispatch;
+use id_core::id_shape::{ContentId, HashProfile};
 use id_store::blob_migration::{
     BlobMigrationStore, BlobMigrationStoreError, MAX_ABORT_REASON_BYTES,
 };
@@ -53,7 +53,8 @@ fn build_signed_sidecar_pair(
     view: &BTreeMap<String, Value>,
 ) -> Result<(SidecarEnvelopeV1, SidecarHeadV1), String> {
     let key = SigningKey::from_bytes(&seed);
-    let subject_id = ContentId::of_bytes(HashProfile::RawBlake3_256, subject_bytes);
+    let subject_id = ContentId::of_bytes(HashProfile::RawBlake3_256, subject_bytes)
+        .map_err(|e| format!("ContentId::of_bytes failed: {e:?}"))?;
     let payload = encode_view(view).map_err(|e| format!("encode_view failed: {e:?}"))?;
     let body = SidecarBodyV1::for_payload(
         subject_id,

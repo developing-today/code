@@ -103,7 +103,12 @@ fn empty_scope_state(ns: &str, scope: &str) -> Result<ScopeState, TestCaseError>
     let index = LocationIndex::from_entries(
         ns.to_owned(),
         scope.to_owned(),
-        ScopeCursor::default(),
+        ScopeCursor {
+            head_generation: None,
+            head_snapshot_id: None,
+            last_tombstone_basis: None,
+            last_tombstone_sequence: None,
+        },
         None,
         Vec::new(),
     )
@@ -112,7 +117,7 @@ fn empty_scope_state(ns: &str, scope: &str) -> Result<ScopeState, TestCaseError>
         index,
         PresentationTable::new(),
         std::collections::BTreeMap::new(),
-        std::collections::BTreeMap::new(),
+        Vec::new(),
         Vec::new(),
         None,
     ))
