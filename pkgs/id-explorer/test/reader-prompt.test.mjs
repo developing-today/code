@@ -23,7 +23,7 @@ function fixture(t) {
   const display = { kind: "android", surface, attach(value, signal) { ticket = value; owner = signal; } };
   const make = () => readerPrompt(display, identity, "apps/clock", lifetime.signal, () => active);
   const handoff = (port, changes = {}) => events.get("message")?.({
-    isTrusted: true, source: null, data: "id.permissions/v1/" + ticket.nonce, ports: [port], ...changes,
+    isTrusted: true, source: null, data: "id.permissions/v1/" + ticket?.nonce, ports: [port], ...changes,
   });
   return { make, display, win, surface, lifetime, ticket: () => ticket, handoff,
     leave: () => events.get("pagehide")(), owner: () => owner, revoke: () => { active = false; } };
@@ -101,4 +101,51 @@ test("missing Android handoff, navigation, wallet retirement and cancelled decis
     f.win.location.hash = "";
     f.win.top = {};
     assert.throws(f.make, /permission-host-unavailable/);
+  });
+
+test("a private admission port carries only a ticket and cancellation, never a decision",
+  { timeout: 5000 }, async t => {
+    // Oracle: only the nonce-bound dialog port can return approval. Closing
+    // either side of the control channel retires any outstanding prompt.
+    for (const stop of ["native", "wallet", "navigation", "fake-choice"]) {
+      const f = fixture(t), control = new MessageChannel(), dialog = new MessageChannel();
+      t.after(() => { control.port2.close(); dialog.port2.close(); });
+      f.display.admissionPort = control.port1;
+      assert.throws(f.make, /permission-host-unavailable/);
+      delete f.display.attach;
+      const prompt = f.make(), run = new AbortController();
+      const first = new Promise(resolve => { control.port2.onmessage = e => resolve(JSON.parse(e.data)); });
+      const pending = prompt(model, run.signal);
+      const ticket = await first;
+      assert.match(ticket.nonce, /^[a-f0-9]{64}$/);
+      assert.deepEqual(ticket, { ...identity, slug: "clock", nonce: ticket.nonce });
+      const packet = new Promise(resolve => { dialog.port2.onmessage = e => resolve(JSON.parse(e.data)); });
+      f.handoff(dialog.port1, { data: "id.permissions/v1/" + ticket.nonce });
+      const { id } = await packet;
+      assert.ok(f.surface.inert);
+      const cancel = new Promise(resolve => { control.port2.onmessage = e => resolve(e.data); });
+      if (stop === "native") control.port2.postMessage("closed");
+      if (stop === "wallet") f.lifetime.abort();
+      if (stop === "navigation") f.leave();
+      if (stop === "fake-choice") control.port2.postMessage(JSON.stringify({ id,
+        choices: [{ action: "once", maxUses: 1, expires: model.requests[0].expires }] }));
+      assert.equal(await pending, null);
+      assert.equal(await cancel, "cancel");
+      assert.equal(f.surface.inert, false);
+      assert.equal(f.surface.style.opacity, "1");
+      assert.equal(await prompt(model, run.signal), null);
+    }
+  });
+
+test("retiring a reader before its first ask discards the unused control channel",
+  { timeout: 5000 }, async t => {
+    const f = fixture(t), { port1, port2 } = new MessageChannel();
+    t.after(() => port2.close());
+    delete f.display.attach;
+    f.display.admissionPort = port1;
+    const first = new Promise(resolve => { port2.onmessage = e => resolve(e.data); });
+    const prompt = f.make();
+    f.leave();
+    assert.equal(await first, "cancel");
+    assert.equal(await prompt(model, new AbortController().signal), null);
   });

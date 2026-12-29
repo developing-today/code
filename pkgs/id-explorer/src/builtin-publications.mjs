@@ -132,7 +132,7 @@ export function builtInPublications(storage) {
         const scope = Object.freeze({ actor, action, namespace, binding, object });
         const current = () => allow(scope) === true && proof.current();
         if (!current()) return null;
-        return Object.freeze({ namespace, object, file: structuredClone(files.get(object)), current });
+        return Object.freeze({ binding, namespace, object, file: structuredClone(files.get(object)), current });
       };
     },
     async open(release, host, { pinned = false } = {}) {

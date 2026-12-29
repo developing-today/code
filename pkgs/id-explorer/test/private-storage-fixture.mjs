@@ -37,16 +37,16 @@ export async function storageFixture(t, catalog, { bandwidthBytes = 512 << 10 } 
     }
     return meters.get(key);
   }
-  function open(resolveFile) {
+  function open(resolveFile, { resolvePublished, authorizePublic } = {}) {
     return privateStorage(db, {
-      origin, accounts, adminEmails, meter, resolveFile, operator: () => signerKey.id,
+      origin, accounts, adminEmails, meter, resolveFile, resolvePublished, authorizePublic, operator: () => signerKey.id,
       async approve(record) {
         state.actions.push(record);
         const signature = await sign(signerKey.key, "storage-allowance", record);
         await state.approved?.();
         return signature;
       },
-      classification: () => "private", ceiling: () => "private",
+      classification: () => state.classification ?? "private", ceiling: () => "private",
       member: (id, group) => state.members.get(group) === id,
       authorize: (id, scope) => !state.withdrawn && (scope.account === id || state.members.get(scope.account) === id),
       transfer: () => ({ policy, expectedVersion: policy.version, bandwidthBytes,

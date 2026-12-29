@@ -38,7 +38,7 @@ Adapter bindings and build scripts:
 
 ## Host ABI & Platform Contracts
 
-- **Canonical specs:** [`roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol), [`roc-web-wasm/ABI.md#capability-protocol`](../../examples/roc-web-wasm/ABI.md#capability-protocol), [`roc-stdio/README.md`](../../examples/roc-stdio/README.md), [`roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig), and [`id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md).
+- **Canonical specs:** [`roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol), [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md), [`roc-stdio/README.md`](../../examples/roc-stdio/README.md), [`roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig), and [`id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md).
 - **Platform bindings:**
   - `program/main.roc` binds `Game.program` (`game/Game.roc:31-41`) to [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc).
   - `web/main.roc` binds `Game.program` (`game/Game.roc:31-41`) to [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) (`wasm_bundle = "web/cairn-web.wasm"`).
