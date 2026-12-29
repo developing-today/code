@@ -31,11 +31,11 @@ Use `rpg: "../package.roc"` in a sibling consumer such as
 
 ## Test
 
-From the repository root with the pinned Roc toolchain:
+Run both the package and consumer test suites from the repository root with the pinned Roc compiler:
 
 ```sh
-roc test pkgs/id/packages/id-rpg-core/package.roc
-roc test pkgs/id/packages/id-rpg-core/tests/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-rpg-core/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-rpg-core/tests/package.roc
 ```
 
 The [package manifest](package.roc) includes 7 inline `expect` checks across the 5 library modules (4 in [`Health.roc`](Health.roc), 3 in [`Inventory.roc`](Inventory.roc), and 0 in [`Npc.roc`](Npc.roc), [`Quest.roc`](Quest.roc), and [`Combat.roc`](Combat.roc)), and the [consumer test manifest](tests/package.roc) runs [`tests/Consumer.roc`](tests/Consumer.roc) (15 `expect`s, 22 total).
