@@ -21,7 +21,7 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/lumber-boardfoot/stdio/build.s
 node pkgs/id/apps/lumber-boardfoot/test-web.mjs
 ```
 
-  ([`program/build.sh`](./program/build.sh) emits `program/lumber-boardfoot.wasm`, [`web/build.sh`](./web/build.sh) emits `web/lumber-boardfoot-web.wasm`, [`stdio/build.sh`](./stdio/build.sh) emits `stdio/lumber-boardfoot-stdio`, and [`test-web.mjs`](./test-web.mjs) exercises the web bundle.)
+([`program/build.sh`](./program/build.sh) emits `program/lumber-boardfoot.wasm`, [`web/build.sh`](./web/build.sh) emits `web/lumber-boardfoot-web.wasm`, [`stdio/build.sh`](./stdio/build.sh) emits `stdio/lumber-boardfoot-stdio`, and [`test-web.mjs`](./test-web.mjs) exercises the web bundle.)
 
 ## Host ABI & Platform Contracts
 

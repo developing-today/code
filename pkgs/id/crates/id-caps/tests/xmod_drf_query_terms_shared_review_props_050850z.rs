@@ -16,16 +16,15 @@ use id_caps::role_config::RoleRegistry;
 use id_caps::shared_review::{
     DecideError, OfferRefusal, SharedDecision, SharedEditQueue, SharedOp,
 };
-use id_caps::work_surfaces::{
-    BoardDefinition, ItemDraft, SurfaceActor, WorkSurfaces,
+use id_caps::work_surfaces::{BoardDefinition, ItemDraft, SurfaceActor, WorkSurfaces};
+use id_core::graph::query::{
+    Profile, Query, Snapshot, StoredAssertion, TermPattern, TriplePattern, Variable,
 };
-use id_core::graph::query::{Profile, Query, Snapshot, StoredAssertion, TermPattern, TriplePattern, Variable};
 use id_core::graph::read_freshness::{FreshnessContract, PolicyView};
 use id_core::graph::term::{Term, Triple};
 use id_core::id_shape::{ContentId, HashProfile};
 use id_core::jini_lease::{
-    LEASE_WIRE_VERSION, LeaseDomain, LeaseFence, LeaseGrant, LeaseId, LeaseToken,
-    LocalLeaseWindow,
+    LEASE_WIRE_VERSION, LeaseDomain, LeaseFence, LeaseGrant, LeaseId, LeaseToken, LocalLeaseWindow,
 };
 use id_core::signed_envelope::{EnvelopeId, LogicalGraphId};
 use proptest::prelude::*;
@@ -69,7 +68,8 @@ fn mint_lease_and_root(
     let root_pk = root_issuer.verifying_key().to_bytes();
     let holder_pk = holder.verifying_key().to_bytes();
 
-    let lease_id = LeaseId::derive_deterministic(&grantor_pk, LeaseDomain::Capability, "hub", nonce);
+    let lease_id =
+        LeaseId::derive_deterministic(&grantor_pk, LeaseDomain::Capability, "hub", nonce);
     let grant = LeaseGrant {
         version: LEASE_WIRE_VERSION,
         lease_id,

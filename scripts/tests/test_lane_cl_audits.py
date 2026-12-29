@@ -87,6 +87,25 @@ class MidwayTapeTests(unittest.TestCase):
             {"tape_write": 1, "tape_replay": 1, "record_completion": 1},
         )
 
+    def test_custom_inventory_is_not_limited_to_two_digit_headers(self):
+        td, root = make_tree(
+            {
+                "gilded-draw/game/Game.roc": "seed = m.seed + 10000000000",
+                "twelve-bridges/game/Game.roc": "seed = m.seed + 10",
+            }
+        )
+        with td:
+            layouts = midway_tape_audit.documented_layouts(root)
+            self.assertEqual(len(layouts), 16)
+            self.assertEqual(len({app for app, _, _ in layouts}), 16)
+            self.assertIn(("gilded-draw", "seed11_pick_log", True), layouts)
+            self.assertIn(("twelve-bridges", "replay_cursor", True), layouts)
+            self.assertIn(("fleet-five", "custom", False), layouts)
+            markers, _ = midway_tape_audit.scan_tree(root)
+            self.assertEqual(
+                [match[1] for match in markers], ["twelve-bridges/game/Game.roc"]
+            )
+
 
 class RocJsonHelperTests(unittest.TestCase):
     def test_detects_helper_definitions(self):

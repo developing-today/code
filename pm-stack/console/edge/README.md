@@ -74,8 +74,10 @@ laptop: pm-console (../src/server.ts), reporting through ../src/sync.ts
   has. So a mistake at the edge can cost the edge's speed, never the
   owner's way in, and a stranger gets from the laptop exactly what a
   stranger got before.
-- **The app's own files are not downloaded twice.** The platform's file
-  store tags each file by its content; the Worker passes the tag on and
+- **The app's own files are not downloaded twice.** `wrangler.jsonc`
+  mounts `./dist` on the `ASSETS` binding with `run_worker_first: true`
+  so every request hits `src/worker.ts` before `env.ASSETS.fetch`.
+  The platform's file store tags each file by its content; the Worker passes the tag on and
   answers a browser that names it with "still that" (304) and nothing
   else. They are still asked for every time (`no-cache`), so a deploy
   shows at once. `/console/health` says, to anyone, which release of the

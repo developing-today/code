@@ -1,4 +1,6 @@
-// Authenticated, read-only Explorer mount for a private same-origin host.
+// The private reader stays read-only. An authenticated owner host can
+// supply the existing fork operations separately for one verified head.
+import { verifyRanking } from "./namespace-ranking-reader.mjs";
 import { mountForkView, revisionComparison } from "./graph-fork-view.mjs";
 
 const el = (tag, text = "") => {
@@ -18,7 +20,87 @@ async function post(input, signal) {
   return response.json();
 }
 
-export function mountGraphBrowser(root, { signal } = {}) {
+// Adapter for the session's existing private transport. The caller supplies
+// authenticated IPC. Nothing here registers an endpoint or selects a key.
+export function privateOwnerBridge({ call, query, publish = false, documents = false }) {
+  return ({ view, signal }) => {
+    const send = (operation, value) => {
+      signal.throwIfAborted();
+      return call({ view, operation, value }, signal);
+    };
+    const host = {
+      query, resolve: (parent, options) => send("resolve", { parent, options }),
+      remember: record => send("remember", record),
+      currentChoices: parent => send("currentChoices", parent),
+      choices: parent => send("choices", parent),
+      replayChoice: (parent, ledger) => send("replayChoice", { parent, ledger }),
+    };
+    if (publish) {
+      host.commit = ({ operation, data, output }) => send("commit", { operation, data,
+        output: { ...output, bytes: [...output.bytes] } });
+      host.preview = async input => {
+        const plan = await send("preview", input);
+        if (plan.output) plan.output.bytes = Uint8Array.from(plan.output.bytes);
+        return plan;
+      };
+    }
+    if (documents) host.prepareDocument = (target, expected) => send("prepareDocument", { target, expected });
+    return host;
+  };
+}
+
+// Copy only the supported operations. A writer cannot replace the catalog
+// reader, expand the visible neighborhood or change the session lifetime.
+function ownerActions(host, selected, read, signal) {
+  const actions = {};
+  async function invoke(method, id, ...args) {
+    await read(selected, id);
+    signal.throwIfAborted();
+    const result = await host[method](...args);
+    signal.throwIfAborted();
+    if (method !== "commit") await read(selected, id);
+    signal.throwIfAborted();
+    return result;
+  }
+  if (host.commit) {
+    actions.commit = async input => {
+      const { operation } = input, data = structuredClone(input.data);
+      const parent = data.parents[0];
+      const record = await invoke("commit", parent, input);
+      // The response alone cannot make an arbitrary ID navigable. Read a
+      // signed parent again so the catalog can disclose its new child.
+      const revision = await read(selected, parent);
+      signal.throwIfAborted();
+      const child = revision.children.find(row => row.id === record?.id);
+      const event = child?.signed.event;
+      if (!event || event.namespace !== selected.namespace || event.era !== selected.owner.era ||
+          event.operation !== operation || event.data.base !== data.base || event.data.target !== data.target ||
+          JSON.stringify(event.data.parents) !== JSON.stringify(data.parents) ||
+          event.data.nominated !== data.nominated || event.data.classification !== data.classification)
+        throw Error("Unverified publication");
+      return child;
+    };
+    if (host.preview) actions.preview = input => invoke("preview", input.base, input);
+  }
+  if (host.resolve && host.remember && host.currentChoices) {
+    actions.query = host.query && Object.freeze(structuredClone(host.query));
+    actions.resolve = (parent, options) => invoke("resolve", parent, parent, options);
+    actions.remember = record => invoke("remember", record.parent, record);
+    actions.currentChoices = parent => invoke("currentChoices", parent, parent);
+  }
+  if (host.replayChoice) {
+    actions.replayChoice = (parent, ledger) => invoke("replayChoice", parent, parent, ledger);
+    if (host.choices) actions.choices = parent => invoke("choices", parent, parent);
+  }
+  if (host.prepareDocument)
+    actions.prepareDocument = (target, expected) => invoke("prepareDocument", target, target, expected);
+  return actions;
+}
+
+export function mountGraphBrowser(root, { signal, owner, weightsOrigin } = {}) {
+  if (weightsOrigin !== undefined && (!signal || new URL(weightsOrigin).origin !== weightsOrigin ||
+      !weightsOrigin.startsWith("https://"))) throw Error("Ranked search requires a pinned origin and session signal");
+  if (owner && !signal) throw Error("Owner actions require a session signal");
   signal?.throwIfAborted();
   const section = el("section"), form = el("form"), result = el("div"), info = el("div"), status = el("p");
   section.setAttribute("aria-label", "Find a revision");
@@ -35,13 +117,18 @@ export function mountGraphBrowser(root, { signal } = {}) {
     form.append(label);
     return control;
   }
-  const namespace = field("Namespace", "name or name@home", true);
+  const namespace = field("Namespace", weightsOrigin ? "blank for ranked search" : "name or name@home", !weightsOrigin);
   const path = field("Name", "path", true);
   const kind = field("Kind (optional)", "text", false);
   const signature = field("Signature (optional)", "(int,int)", false);
   const submit = el("button", "Open revision");
   submit.type = "submit";
   submit.style.cssText = "background:#08635e;color:white;border:0;padding:.8em 1em;border-radius:.5em;cursor:pointer";
+  if (weightsOrigin) {
+    const update = () => { submit.textContent = namespace.value ? "Open revision" : "Find ranked matches"; };
+    namespace.addEventListener("input", update);
+    update();
+  }
   form.append(submit);
   status.setAttribute("role", "status");
   section.style.overflowWrap = "anywhere";
@@ -63,6 +150,58 @@ export function mountGraphBrowser(root, { signal } = {}) {
     signal?.removeEventListener("abort", close);
   }
   signal?.addEventListener("abort", close, { once: true });
+
+  async function find(query) {
+    if (closed) return;
+    clear();
+    const controller = active = new AbortController(), start = performance.now();
+    status.textContent = "Checking matches and published weights…";
+    try {
+      const decision = await post({ method: "search", query }, controller.signal);
+      const { ranked, trace } = await verifyRanking(weightsOrigin, query, decision, { signal: controller.signal });
+      if (controller !== active) return;
+      const remaining = decision.lifetime - (performance.now() - start);
+      if (!Number.isFinite(decision.lifetime) || decision.lifetime > 300000 || remaining <= 0)
+        throw Error("Expired");
+      timer = setTimeout(() => {
+        if (controller !== active) return;
+        clear();
+        status.textContent = "Search expired. Search again for current results.";
+      }, remaining);
+      status.textContent = ranked.length ? "Published weights and scores verified." : "No eligible matches.";
+      const summary = el("details");
+      summary.append(el("summary", "Ranking details"), el("p", "Weights · " + trace.weights),
+        el("p", "Policy · " + trace.policy), el("p", "Selection · " + trace.via),
+        el("p", trace.mode + " · " + new Date(trace.asOf).toISOString()));
+      if (trace.tied) summary.append(el("p", "Equal scores were ordered by home, namespace, binding and target."));
+      info.append(summary);
+      const list = el("ol");
+      for (const row of ranked) {
+        const item = el("li"), details = el("details"), button = el("button", "Open exact revision");
+        const title = row.contributions.length ? row.score + " points" : "Server selection";
+        details.append(el("summary", row.kind + " · " + title), el("p", "Binding · " + row.binding),
+          el("p", "Target · " + row.target));
+        for (const { signal, weight, value, points } of row.contributions) {
+          const measure = value === null ? "unknown" : String(value);
+          details.append(el("div", signal + " · " + measure + " × " + weight + " = " + points));
+        }
+        button.type = "button";
+        button.addEventListener("click", () => {
+          if (controller === active) void open(row.namespace, query, { binding: row.binding, target: row.target });
+        });
+        item.append(el("p", row.namespace), details);
+        // Reserved server answers have their own authority. An ordinary
+        // namespace pin cannot open one through the federation.
+        if (row.contributions.length) item.append(button);
+        list.append(item);
+      }
+      result.append(list);
+    } catch {
+      if (controller !== active) return;
+      clear();
+      status.textContent = "Search unavailable. Check your access and retry.";
+    }
+  }
 
   function open(reference, query, pin = null) {
     // Snapshot the lookup, including a qualified home. A later edit to
@@ -114,6 +253,7 @@ export function mountGraphBrowser(root, { signal } = {}) {
       if (compare) limitLifetime(compare.expires);
       const selected = await resolve(pin, compare ?? pin);
       controller.signal.throwIfAborted();
+      let actions;
       if (compare) {
         const prior = await resolve(saved, saved);
         if (prior.namespace !== selected.namespace || prior.home !== selected.home ||
@@ -124,8 +264,17 @@ export function mountGraphBrowser(root, { signal } = {}) {
         limitLifetime(expires);
         result.replaceChildren(panel);
       } else {
+        if (!pin && selected.owner && owner) {
+          const { view, namespace, home, binding, target } = selected;
+          const host = await owner(Object.freeze({ view, namespace, home, binding, target,
+            era: selected.owner.era, policy: selected.owner.policy,
+            query: Object.freeze({ ...query }), signal: controller.signal }));
+          controller.signal.throwIfAborted();
+          if (host) actions = ownerActions(host, selected, read, controller.signal);
+        }
         const browser = mountForkView(result, {
-          signal: controller.signal, view: id => read(selected, id),
+          ...actions,
+          signal: controller.signal, view: id => read(selected, id), similar: "neighbors",
         });
         if (!await browser.open(selected.target)) throw Error("Unavailable");
       }
@@ -145,7 +294,7 @@ export function mountGraphBrowser(root, { signal } = {}) {
       });
       info.replaceChildren(details, action);
       if (pin) status.textContent = "Pinned for this lookup. A new search clears the pin.";
-      else if (!saved) status.textContent = "Read-only view";
+      else if (!saved) status.textContent = actions && Object.keys(actions).length ? "Owner review" : "Read-only view";
       else if (saved.binding === selected.binding && saved.target === selected.target)
         status.textContent = "The current binding matches your pin.";
       else {
@@ -176,7 +325,8 @@ export function mountGraphBrowser(root, { signal } = {}) {
     const query = { name: path.value };
     if (kind.value) query.kind = kind.value;
     if (signature.value) query.signature = signature.value;
-    void open(namespace.value, query);
+    if (!namespace.value && weightsOrigin) void find(query);
+    else void open(namespace.value, query);
   });
   return Object.freeze({ open, close });
 }

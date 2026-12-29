@@ -552,8 +552,15 @@ def _validate_dt_repo_url(raw_url: str) -> dict:
     if not cleaned or _FORBIDDEN_URL_CHARS_RE.search(cleaned):
         raise ValueError(f"Invalid dt_repo_url: {raw_url!r}")
     parts = urlsplit(cleaned)
-    if parts.scheme != "https" or not parts.hostname or parts.username or parts.password:
-        raise ValueError(f"dt_repo_url must be a clean https:// URL without credentials: {raw_url!r}")
+    if (
+        parts.scheme != "https"
+        or not parts.hostname
+        or parts.username
+        or parts.password
+    ):
+        raise ValueError(
+            f"dt_repo_url must be a clean https:// URL without credentials: {raw_url!r}"
+        )
     for seg in parts.path.split("/"):
         dec1 = unquote(seg)
         dec2 = unquote(dec1)
@@ -569,7 +576,9 @@ def _validate_dt_repo_url(raw_url: str) -> dict:
                 )
     normalized = cleaned.rstrip("/")
     segments = [seg for seg in parts.path.split("/") if seg]
-    org = _validate_repo_slug(segments[0] if len(segments) >= 2 else REPO_ORG, "dt_repo.org")
+    org = _validate_repo_slug(
+        segments[0] if len(segments) >= 2 else REPO_ORG, "dt_repo.org"
+    )
     raw_repo = (
         segments[1][:-4]
         if len(segments) >= 2 and segments[1].endswith(".git")
@@ -593,10 +602,20 @@ def build_catalog_provenance(
     source_commit: str | None = None,
 ) -> dict:
     """Build stdlib-only repo-level license and Repo/GitHubRepo/DtRepo/GitCommit provenance."""
-    resolved_root = repo_root if repo_root is not None else Path(__file__).resolve().parent.parent.parent
-    commit = source_commit if source_commit is not None else resolve_source_commit(resolved_root)
+    resolved_root = (
+        repo_root
+        if repo_root is not None
+        else Path(__file__).resolve().parent.parent.parent
+    )
+    commit = (
+        source_commit
+        if source_commit is not None
+        else resolve_source_commit(resolved_root)
+    )
     if not isinstance(commit, str) or not SHA40_RE.fullmatch(commit):
-        raise ValueError(f"source_commit must be a 40-char lowercase hex SHA, got {commit!r}")
+        raise ValueError(
+            f"source_commit must be a 40-char lowercase hex SHA, got {commit!r}"
+        )
 
     license_files = []
     spdx_ids = []
@@ -617,7 +636,11 @@ def build_catalog_provenance(
         if spdx_id not in spdx_ids:
             spdx_ids.append(spdx_id)
 
-    effective_dt_url = dt_repo_url if dt_repo_url is not None else _clean_opt_str(os.environ.get("DT_REPO_URL"))
+    effective_dt_url = (
+        dt_repo_url
+        if dt_repo_url is not None
+        else _clean_opt_str(os.environ.get("DT_REPO_URL"))
+    )
     dt_repo = _validate_dt_repo_url(effective_dt_url) if effective_dt_url else None
 
     links = [

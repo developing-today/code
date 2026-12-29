@@ -700,7 +700,10 @@ fn fts_pool_serves_the_keyword_branch_from_keyword_stores() {
         .into_iter()
         .next()
         .unwrap();
-    let oracle: Vec<i64> = oracle_rows.iter().filter_map(|r| r.get_i64("cid")).collect();
+    let oracle: Vec<i64> = oracle_rows
+        .iter()
+        .filter_map(|r| r.get_i64("cid"))
+        .collect();
     assert_eq!(oracle.len(), 3, "union matches: {oracle:?}");
 
     let merged = stores
@@ -712,7 +715,10 @@ fn fts_pool_serves_the_keyword_branch_from_keyword_stores() {
     let mut oracle_sorted = oracle.clone();
     oracle_sorted.sort_unstable();
     assert_eq!(sorted, oracle_sorted);
-    assert!(merged.iter().all(|h| h.dist.is_none()), "FTS hits carry no distance");
+    assert!(
+        merged.iter().all(|h| h.dist.is_none()),
+        "FTS hits carry no distance"
+    );
     // Rank interleave: the first merged hit is some store's top hit.
     let internal_only = stores
         .fts_pool(&f, "nix", 10, TierCeiling(Tier::Internal))

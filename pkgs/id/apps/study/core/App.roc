@@ -829,13 +829,13 @@ deck_card_json = |card| {
 }
 
 deck_export : List(Card) -> Str
-deck_export = |cards| encode_json_safe(RocJson.Object([
+deck_export = |cards| RocJson.encode_or(RocJson.Object([
     { key: "v", value: RocJson.Number("2") },
     { key: "cards", value: RocJson.Array(List.map(cards, deck_card_json)) },
-]))
+]), "{}")
 
 progress_export : U64, List(Review) -> Str
-progress_export = |day, reviews| encode_json_safe(RocJson.Object([
+progress_export = |day, reviews| RocJson.encode_or(RocJson.Object([
     { key: "v", value: RocJson.Number("1") },
     { key: "day", value: RocJson.Number(U64.to_str(day)) },
     { key: "reviews", value: RocJson.Array(List.map(reviews, |r| RocJson.Object([
@@ -844,12 +844,12 @@ progress_export = |day, reviews| encode_json_safe(RocJson.Object([
         { key: "due_day", value: RocJson.Number(U64.to_str(r.due_day)) },
         { key: "interval", value: RocJson.Number(U64.to_str(r.interval)) },
     ]))) },
-]))
+]), "{}")
 
 ## Host-level restart is private and must keep the author's deck. The
 ## public deck and the portable grades remain independently shareable.
 snapshot : Model -> Str
-snapshot = |model| encode_json_safe(RocJson.Object([
+snapshot = |model| RocJson.encode_or(RocJson.Object([
     { key: "session", value: RocJson.Number("1") },
     { key: "deck", value: RocJson.String(deck_export(model.cards)) },
     { key: "progress", value: RocJson.String(progress_export(model.day, model.reviews)) },
@@ -873,7 +873,7 @@ snapshot = |model| encode_json_safe(RocJson.Object([
     { key: "quiz_use_deck", value: RocJson.Bool(model.quiz_use_deck) },
     { key: "quiz_best", value: RocJson.Number(U64.to_str(model.quiz_best)) },
     { key: "quiz_quarters", value: RocJson.Number(U64.to_str(model.quiz_quarters)) },
-]))
+]), "{}")
 
 restore : Str -> Model
 restore = |raw| {
@@ -981,7 +981,7 @@ records = |model| {
     ## answers, so it (and typed import/progress text) is redacted until
     ## the run ends. The quiz answer appears only once the round has
     ## been answered or revealed at the cost of a life.
-    encode_json_safe(RocJson.Object(List.concat(
+    RocJson.encode_or(RocJson.Object(List.concat(
         [
             { key: "app_id", value: RocJson.String("study") },
             { key: "day", value: RocJson.Number(U64.to_str(model.day)) },
@@ -1013,7 +1013,7 @@ records = |model| {
             { key: "last_msg", value: RocJson.String(if Str.starts_with(model.last_msg, "DECK_JSON ") { "DECK_READY" } else if Str.starts_with(model.last_msg, "PROGRESS_JSON ") { "PROGRESS_READY" } else { model.last_msg }) },
         ],
         card_fields,
-    )))
+    )), "{}")
 }
 
 view : Model -> Str
@@ -1209,12 +1209,6 @@ json_bool_or = |doc, key, fallback| match RocJson.get(doc, key) {
         Err(_) => fallback
     }
     Err(_) => fallback
-}
-
-encode_json_safe : RocJson -> Str
-encode_json_safe = |value| match RocJson.encode(value) {
-    Ok(text) => text
-    Err(_) => "{}"
 }
 
 # Model oracle: a varied sequence of day moves preserves monotonicity and the upper bound.

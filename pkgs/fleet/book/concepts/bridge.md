@@ -216,6 +216,7 @@ acknowledgement).
 See [Bridge reference](../reference/bridge.md) for the full flag and
 exit-code contract (`0` ok, `2` usage, `3` transport/credentials, `4`
 bridge HTTP error).
+
 ## Scheduled bridge maintenance
 
 The `message-bridge` Worker runs a daily `message-bridge state backup` cron

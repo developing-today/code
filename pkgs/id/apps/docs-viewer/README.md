@@ -31,7 +31,7 @@ with zero WASM host imports and zero `0x1B` escape bytes on stdio.
 - `toc off` — hide the Table of Contents without changing the current page
 - `search <query>` / `clear_search` — search across all document sections
 - `load <markdown>` — load Markdown content (supports real newlines or `\n`)
-- `export_pdf` / `pdf` — generate deterministic PDF 1.4 via `id-pdf`
+- `export_pdf` / `pdf` — generate deterministic PDF 1.4 via `id-pdf`; use **Download PDF** in Launchpad to save it. The line-oriented terminal reports that it did not write a file.
 - `parse_pdf <raw>` — validate `%PDF-1.` + `xref` + `%%EOF`
 - `parse_epub <raw>` — validate `PK` zip magic + `application/epub+zip`
 - `status` / `quit` — inspect state or exit session

@@ -11,6 +11,7 @@
 How can `developing-today/code` capture **5–20% PGO + 5–10% BOLT runtime speedups** on CPU-intensive Rust release binaries (`id`, `fleet`) without slowing down PR CI, blowing up runner disk quotas, or overfitting binaries to synthetic micro-benchmarks?
 
 **Engineering Verdict**:
+
 - **Never run PGO or BOLT on PR CI**. Keep PR loops fast (`--profile dev` / Cranelift / Thin LTO) and reserve **`cargo-pgo` + optional Linux LLVM BOLT** strictly for **tagged release and nightly performance pipelines**.
 - **Drive profiles from a versioned, deterministic replay corpus** (real `id` reconcile/sync traces and `fleet` routing/proxy fixtures—never unit-test suites) and merge per-process `.profraw` data safely using `%m`/`%p` hygiene to avoid both profile clobbering and multi-GB disk explosions.
 - **Gate every optimized artifact with `gungraun` (`0.18`–`0.19`)** on Linux CI using Valgrind Callgrind (deterministic instruction/cache counts) and/or Linux `perf` hardware counters so a mis-trained profile that regresses hot paths fails release promotion automatically before artifacts are signed and published.
@@ -19,24 +20,24 @@ How can `developing-today/code` capture **5–20% PGO + 5–10% BOLT runtime spe
 
 - **`cargo-pgo` (Kobzol)**: Automates LLVM's multi-step Feedback-Directed Optimization (FDO) workflow for Cargo workspaces. Under the hood, `cargo pgo` wraps `cargo` invocations, forces `--release` and an explicit `--target` triple (so Cargo proc-macros and `build.rs` build scripts are **not** instrumented), passes `-Cprofile-generate=<dir>` during instrumentation, merges `.profraw` files via `llvm-profdata` (from `rustup component add llvm-tools-preview`), and recompiles with `-Cprofile-use=<merged.profdata>`.
 - **LLVM BOLT (Binary Optimization and Layout Tool)**: Operates **after linking** on compiled ELF binaries (`llvm-bolt` + `merge-fdata`), reordering hot basic blocks and functions at the machine-code level to minimize instruction-cache (i-cache) misses, iTLB pressure, and taken-branch mispredictions. Because `rustc` does not invoke BOLT natively, `cargo-pgo` emits separate `<binary>-bolt-instrumented` and `<binary>-bolt-optimized` artifacts on Linux.
-- **`gungraun` (successor to `iai-callgrind`, `0.18`–`0.19`)**: Renamed from `iai-callgrind` (Old Norse *Gungnir* + *raun*, "one-shot test"), `gungraun` replaces Rust's default `cargo bench` harness with deterministic one-shot Valgrind (**Callgrind**, **Cachegrind**, **DHAT**) and **Linux `perf`** measurement for both library and **binary benchmarks**—including async, multi-threaded, and multi-process Rust executables. Unlike wall-clock harnesses (Criterion/Divan), Callgrind instruction counts remain noise-free even on shared, noisy GitHub Actions / homelab CI runners.
+- **`gungraun` (successor to `iai-callgrind`, `0.18`–`0.19`)**: Renamed from `iai-callgrind` (Old Norse _Gungnir_ + _raun_, "one-shot test"), `gungraun` replaces Rust's default `cargo bench` harness with deterministic one-shot Valgrind (**Callgrind**, **Cachegrind**, **DHAT**) and **Linux `perf`** measurement for both library and **binary benchmarks**—including async, multi-threaded, and multi-process Rust executables. Unlike wall-clock harnesses (Criterion/Divan), Callgrind instruction counts remain noise-free even on shared, noisy GitHub Actions / homelab CI runners.
 
 ## 3. End-to-End Two-Stage Release Pipeline & State Model
 
-| Stage | Command / Tooling | Artifact / Output | Runner Scope | Primary Metric / Gate |
-| :--- | :--- | :--- | :--- | :--- |
-| **0. Baseline Build** | `cargo build --release --target <triple>` (Thin/Fat LTO) | Baseline release binary | Tagged release / nightly | `gungraun` Callgrind + `perf` baseline |
-| **1. PGO Instrument** | `cargo pgo build -- --bin <name>` (`-Cprofile-generate`) | Instrumented binary | Linux / macOS / Windows | Deterministic replay corpus execution |
-| **2. Profile Merge & PGO** | `cargo pgo optimize -- --bin <name>` (`llvm-profdata`) | PGO-optimized binary | Linux / macOS / Windows | Verify zero missing-profile warnings |
-| **3. BOLT Instrument (Opt)** | `cargo pgo bolt build -- --bin <name>` (`--emit-relocs`) | `<bin>-bolt-instrumented` | Linux `x86_64` / `aarch64` | Replay corpus -> `.fdata` profiles |
-| **4. BOLT Optimize (Opt)** | `cargo pgo bolt optimize -- --bin <name>` (`llvm-bolt`) | `<bin>-bolt-optimized` | Linux `x86_64` / `aarch64` | Relocations intact; binary runs cleanly |
-| **5. Regression Gate** | `cargo bench --bench <gungraun_bin>` (Callgrind + `perf`) | Instruction & cycle deltas | Linux CI gate | Fail release if PGO/BOLT regresses > threshold |
+| Stage                        | Command / Tooling                                         | Artifact / Output          | Runner Scope               | Primary Metric / Gate                          |
+| :--------------------------- | :-------------------------------------------------------- | :------------------------- | :------------------------- | :--------------------------------------------- |
+| **0. Baseline Build**        | `cargo build --release --target <triple>` (Thin/Fat LTO)  | Baseline release binary    | Tagged release / nightly   | `gungraun` Callgrind + `perf` baseline         |
+| **1. PGO Instrument**        | `cargo pgo build -- --bin <name>` (`-Cprofile-generate`)  | Instrumented binary        | Linux / macOS / Windows    | Deterministic replay corpus execution          |
+| **2. Profile Merge & PGO**   | `cargo pgo optimize -- --bin <name>` (`llvm-profdata`)    | PGO-optimized binary       | Linux / macOS / Windows    | Verify zero missing-profile warnings           |
+| **3. BOLT Instrument (Opt)** | `cargo pgo bolt build -- --bin <name>` (`--emit-relocs`)  | `<bin>-bolt-instrumented`  | Linux `x86_64` / `aarch64` | Replay corpus -> `.fdata` profiles             |
+| **4. BOLT Optimize (Opt)**   | `cargo pgo bolt optimize -- --bin <name>` (`llvm-bolt`)   | `<bin>-bolt-optimized`     | Linux `x86_64` / `aarch64` | Relocations intact; binary runs cleanly        |
+| **5. Regression Gate**       | `cargo bench --bench <gungraun_bin>` (Callgrind + `perf`) | Instruction & cycle deltas | Linux CI gate              | Fail release if PGO/BOLT regresses > threshold |
 
 ### Key Mechanics & Interaction Between PGO, LTO, BOLT & `gungraun`
 
 1. **Why PGO + BOLT Stack**: Compiler-level PGO (`-Cprofile-use`) informs LLVM's middle-end and backend about **inlining thresholds, hot/cold function splitting, register allocation, and branch probabilities** across translation units (especially potent when combined with Thin or Fat LTO). Post-link BOLT sees the **final linked binary** (including static C/Rust dependencies and cross-crate layout) and re-packs hot basic blocks contiguously in `.text`, recovering an additional 5–10% on large binaries with heavy instruction-cache footprints.
 2. **Why `gungraun` Needs Both Callgrind and Linux `perf` for BOLT**:
-   - **Important measurement caveat**: Valgrind Callgrind simulates an idealized cache/instruction model and excels at detecting **instruction-count regressions** from PGO inlining/codegen decisions on noisy CI VMs. However, Callgrind's estimated cycles only *correlate* with real hardware wall-clock speed and cannot capture real CPU front-end microarchitectural effects (decoded uop cache, hardware branch predictor, real iTLB) that BOLT specifically targets.
+   - **Important measurement caveat**: Valgrind Callgrind simulates an idealized cache/instruction model and excels at detecting **instruction-count regressions** from PGO inlining/codegen decisions on noisy CI VMs. However, Callgrind's estimated cycles only _correlate_ with real hardware wall-clock speed and cannot capture real CPU front-end microarchitectural effects (decoded uop cache, hardware branch predictor, real iTLB) that BOLT specifically targets.
    - Therefore, pair **`gungraun` Callgrind** (deterministic instruction/L1i/LL cache gate on any Linux runner) with **`gungraun` Linux `perf`** (real hardware cycles, branch-misses, and `L1-icache-load-misses` on dedicated bare-metal homelab runners) to validate BOLT's machine-layout wins honestly.
 
 ## 4. Failure Modes, Pitfalls & CI Hygiene
@@ -90,12 +91,14 @@ How can `developing-today/code` capture **5–20% PGO + 5–10% BOLT runtime spe
 ## 8. Related Research & Primary Citations
 
 ### Related Catalog Articles
+
 - Primary deep dive: [`cargo-pgo` & LLVM BOLT for Rust (2025–2026)](./cargo-pgo-and-llvm-bolt-for-rust-2025-2026-profile-guided-post-link-optimization-and-ci-tradeoffs-2026.md)
 - Companion perf gates: [`gungraun` (`0.18`–`0.19`) Deterministic CI Regression Gates](./gungraun-018-to-019-2025-2026-deterministic-valgrind-callgrind-linux-perf-and-ci-regression-gates-2026.md)
 - Companion compiler doc: [`rustc` 2026 Speedups & Cross-LTO](./rustc-2026-compiler-speedups-64b-ast-nodes-rustc-codegen-gcc-cross-lto-and-cranelift-backends-2026.md)
 - Companion BOLT ARM64 audit: [BOLT, BRAY Tracing & ARM64 BTI Release Audit for `fleet`](./bolt-bray-tracing-and-arm64-bti-release-audit-for-fleet-starter.md)
 
 ### Primary External Citations
+
 1. [`Kobzol/cargo-pgo` — Official GitHub Repository & PGO/BOLT Workflow Documentation](https://github.com/kobzol/cargo-pgo)
 2. [Jakub Beránek (Kobzol) — Optimizing Rust Programs with PGO and BOLT Using `cargo-pgo`](https://kobzol.github.io/rust/cargo/2023/07/28/rust-cargo-pgo.html)
 3. [`gungraun/gungraun` — High-Precision, One-Shot Benchmarking Harness for Rust (Valgrind & Linux `perf`)](https://github.com/gungraun/gungraun)

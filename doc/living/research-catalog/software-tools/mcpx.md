@@ -1,6 +1,6 @@
 ---
 created: 2026-12-20
-last-modified: 2026-12-21
+last-modified: 2026-12-29
 revision: 2
 ---
 
@@ -10,8 +10,8 @@ revision: 2
 - **Category:** `software-tool`
 - **Lane:** `lane-3 (languages-apps-runtimes)`
 - **Tracking Issue(s):** `#8993`, `#12459`, `#10471`, `#26810`, `#28243`, `#20785`
-- **Related Entries:** [`id-wants-protocol.md`](../protocols-standards/id-wants-protocol.md), [`declarative-cf-turso-deploy.md`](../crosscutting/declarative-cf-turso-deploy.md), [`go-runtime-scheduler-cgo-overhead.md`](go-runtime-scheduler-cgo-overhead.md), [`cloudflare-workerd.md`](cloudflare-workerd.md)
-- **Last Updated:** `2026-12-21`
+- **Related Entries:** [`id-wants-protocol.md`](../protocols-standards/id-wants-protocol.md), [`declarative-cf-turso-deploy.md`](../crosscutting/declarative-cf-turso-deploy.md), [`go-126-to-127-2026-green-tea-gc-30pct-faster-cgo-encoding-json-v2-crypto-mldsa-and-small-alloc-paths-vs-rust-and-zig-for-fleet-and-id-2026.md`](../languages-apps-runtimes/go-126-to-127-2026-green-tea-gc-30pct-faster-cgo-encoding-json-v2-crypto-mldsa-and-small-alloc-paths-vs-rust-and-zig-for-fleet-and-id-2026.md), [`cloudflare-workerd.md`](cloudflare-workerd.md)
+- **Last Updated:** `2026-12-29`
 - **Next Refresh:** `2027-03-21`
 
 ## 1. Overview & Motivation
@@ -44,7 +44,7 @@ Because `mcpx` sits in the middle as both an MCP server (facing agents) and an M
 ## 4. State of the Art & Prior Art
 
 - **ToolHive / MetaMCP / MCP Gateways**: Container-centric gateways emphasize multi-tenant Kubernetes isolation and OAuth brokering, whereas `mcpx` optimizes for ultra-low-latency local developer/agent workflows over Unix sockets with exclusive leases and Code Mode scriptability.
-- **Go Runtime Fit**: Go's goroutine scheduler (`GMP`) handles hundreds of concurrent stdio pipes and HTTP streams cleanly with low memory overhead; keeping `CGO_ENABLED=0` avoids `cgo` cross-compilation friction (see [`go-runtime-scheduler-cgo-overhead.md`](go-runtime-scheduler-cgo-overhead.md)).
+- **Go Runtime Fit**: Go's goroutine scheduler (`GMP`) handles hundreds of concurrent stdio pipes and HTTP streams cleanly with low memory overhead; keeping `CGO_ENABLED=0` avoids `cgo` cross-compilation friction (see [`go-126-to-127-2026-green-tea-gc-30pct-faster-cgo-encoding-json-v2-crypto-mldsa-and-small-alloc-paths-vs-rust-and-zig-for-fleet-and-id-2026.md`](../languages-apps-runtimes/go-126-to-127-2026-green-tea-gc-30pct-faster-cgo-encoding-json-v2-crypto-mldsa-and-small-alloc-paths-vs-rust-and-zig-for-fleet-and-id-2026.md)).
 
 ## 5. Concrete Relevance to `developing-today/code`
 

@@ -31,10 +31,10 @@ See [verified graph reads](large-read.md) for the binding and budget rules.
 
 The checker validates ordered IDs and continuation cursors against the
 journal before running the archived module. Missing evidence, a changed
-build, a revoked grant or an extra answer prevents verification. This
-option does not enable page queries in new sessions, score submission
-or the owner catalog. For the three-page Roc reader integration, set
-`ID_GRAPH_PAGES_WEB` to the compiled web fixture when running the tests.
+build, a revoked grant or an extra answer prevents verification. Page
+queries remain unavailable to new sessions and score submission. Set
+`ID_GRAPH_PAGES_WEB` to the compiled web fixture to exercise three pages
+in both the standalone and authenticated owner tests.
 
 ## Verification
 
@@ -47,6 +47,25 @@ The private catalog can install an actor-local binding once with `privateHistory
 - `authorize({ owner, sourceId, release, read, source })` returns `active`, `quarantined` or `retracted`. Other results deny use. The initial and generation checks pass a null read before opening any transcript. Require current authorization to the complete retained closure at this point. A restricted release returns inspection-only status without opening its stored batches. Server playback has no local retraction exception.
 - `recorded({ owner, source, release, request, issue, completion })` retrieves an independently held observation for the original positions, including the original name binding. It must be a local lookup by the complete immutable association. Return `{ bytes, encoding, binding, version, via }` for a name, `{ bytes, encoding, binding }` for an object, or `{ miss }` for a recorded unavailable or absent result. For objects the binding equals the original requested ID. A failed lookup withholds the run. A recorded miss can drive a fresh selection. No service is called to repair an old transcript.
 - `allow` receives the normal historical player request with the authenticated owner and source ID. Reader methods take `{ owner, sourceId, args, release }`. They must scope every authorized read independently.
+
+To support **Verify archived run** for page queries, install an optional
+synchronous `retainedPages({ pin, release })` on `privateHistoryHost`.
+The server derives `pin` from the signed-in `owner`, stored `generation`,
+`runId`, export `sha256` (header and frames only) and `releaseSha256`.
+Use these to select a local record. Return null when none exists. Return
+the page options described above with the independently stored `pin` and
+a synchronous `stillAuthorized()` check otherwise. Never construct the
+stored pin from the lookup parameters. A replacement upload needs its
+own evidence even if its run ID and content are identical.
+
+Only literal true from `stillAuthorized()` permits use. Check the journal
+and grant are still current for this owner, including policy, visibility
+and membership for the whole retained projection. The route rechecks
+after snapshot resolution and before returning success. Page replay uses
+zero transfer bandwidth, at most 128 effects and 2 MiB of output, subject
+to any lower host limits. It never repairs a missing journal with a fresh
+query. Scalars still use `recorded`. No client request supplies the pin,
+journal, snapshot or authorization callbacks.
 
 Use same-origin JSON POST to `/try/runs/<runId>/history` with the signed-in session and matching `x-id-viewer`. The server obtains the ended run from that owner's store, requiring private archive consent. It takes no transcript or validator from the request.
 

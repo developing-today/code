@@ -294,3 +294,7 @@ fleet-udp-forward [--proxy <addr>] [--bind <ip>] (--map <lport>=<host>:<rport>..
 
 - `0` — clean exit or `-h` / `--help`.
 - `2` — usage (missing/invalid flags, repeated scalar flag, or malformed mapping/port set).
+
+## Related: fleet schedule registry
+
+Scheduled fleet automations, health monitors, and timers that depend on the session proxy and laptop services are indexed in the [fleet schedule registry](../../../../doc/fleet-schedule-registry.md). Update that registry alongside any changes to recurring proxy-dependent jobs or host timers.

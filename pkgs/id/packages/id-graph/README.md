@@ -12,8 +12,8 @@ Run with the repository-pinned Roc compiler on Fleet:
     roc test pkgs/id/packages/id-graph/tests/package.roc
 
 The [consumer suite](tests/package.roc) checks typed decoded rows, invalid row
-inputs and the distinction between removal and reset. It also runs
-`BackupManifest0400z`, `GraphBoundary1629z` and `RunGraph0808z`. These tests
+inputs and the distinction between removal and reset. It runs `Consumer`, `BackupManifest0400z`, `GraphBoundary1629z` and
+`RunGraph0808z`. These tests
 use local fixtures and send no requests to a live graph.
 
 Build a typed query with `Graph.query(descriptor, decode_row)` and decode

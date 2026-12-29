@@ -32,13 +32,13 @@ Meanwhile, **Apache Cassandra `6.0`** remains pre-GA in late 2026 (`6.0-alpha1` 
 
 ## Design Trade-Offs & Failure Modes
 
-| Dimension       | Apache Cassandra (`5.0.9` GA / `6.0-alpha`)                       | ScyllaDB (`2026.2`)                                      | CockroachDB (`26.2`/`26.4`) & Spanner                         |
-| :-------------- | :---------------------------------------------------------------- | :------------------------------------------------------- | :------------------------------------------------------------ |
-| License         | **Apache-2.0** (permissive OSS)                                   | Source-available core (formerly AGPL)                    | CockroachDB closed-source repo (Sep 2026); Spanner managed    |
-| Data model      | Wide-column CQL + SAI + `VECTOR` (no relational joins)            | Wide-column CQL + Alternator (DynamoDB API)              | Distributed relational SQL (PostgreSQL wire / GoogleSQL)      |
-| Multi-key ACID  | `6.0` Accord (`CEP-15`): leaderless 1-RTT fast path (opt-in beta) | `2026.2` per-tablet Raft (single-tablet, experimental)   | Full distributed SQL serializable / snapshot isolation (GA)   |
-| Metadata plane  | `6.0` `TCM`/`CMS` (`CEP-21`, internal epoch log)                  | Group 0 Raft on shard 0 + per-table Tablets              | Raft range metadata / Spanner Paxos + TrueTime                |
-| Runtime profile | JVM (heap/GC tuning; JDK 21 Gen ZGC disables compressed OOPs)     | C++ Seastar shard-per-core (pinned CPUs, direct NVMe)    | Go + Pebble (CockroachDB) / managed C++ Borg fleet (Spanner)  |
+| Dimension       | Apache Cassandra (`5.0.9` GA / `6.0-alpha`)                       | ScyllaDB (`2026.2`)                                    | CockroachDB (`26.2`/`26.4`) & Spanner                        |
+| :-------------- | :---------------------------------------------------------------- | :----------------------------------------------------- | :----------------------------------------------------------- |
+| License         | **Apache-2.0** (permissive OSS)                                   | Source-available core (formerly AGPL)                  | CockroachDB closed-source repo (Sep 2026); Spanner managed   |
+| Data model      | Wide-column CQL + SAI + `VECTOR` (no relational joins)            | Wide-column CQL + Alternator (DynamoDB API)            | Distributed relational SQL (PostgreSQL wire / GoogleSQL)     |
+| Multi-key ACID  | `6.0` Accord (`CEP-15`): leaderless 1-RTT fast path (opt-in beta) | `2026.2` per-tablet Raft (single-tablet, experimental) | Full distributed SQL serializable / snapshot isolation (GA)  |
+| Metadata plane  | `6.0` `TCM`/`CMS` (`CEP-21`, internal epoch log)                  | Group 0 Raft on shard 0 + per-table Tablets            | Raft range metadata / Spanner Paxos + TrueTime               |
+| Runtime profile | JVM (heap/GC tuning; JDK 21 Gen ZGC disables compressed OOPs)     | C++ Seastar shard-per-core (pinned CPUs, direct NVMe)  | Go + Pebble (CockroachDB) / managed C++ Borg fleet (Spanner) |
 
 ### Key Failure Modes & Operational Gotchas
 

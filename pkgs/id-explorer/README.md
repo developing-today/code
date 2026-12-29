@@ -861,7 +861,9 @@ written to disk.
 - `wrangler.jsonc` — `id-explorer` Worker (`src/index.ts`, `STARTER` static
   assets from `./built`, `ID_EXPLORER` `IdExplorerContainer` + `STORE`
   `Launchpad` + cross-script `COMMUNITY` `PublicLaunchpad` Durable Objects,
-  `PACKAGES` R2 bucket `id-launchpad-releases`).
+  `PACKAGES` R2 bucket `id-launchpad-releases`; `VERSION` is deliberately
+  unset here and stamped per release by `deploy.mjs` for `GET /version`,
+  which falls back to `"unknown"` when unset).
 - `wrangler.launchpad.jsonc` — `id-launchpad` Worker (`src/realms-release.ts`,
   `STARTER` static assets from `./built`, `STORE` `PublicLaunchpad` +
   `SUPER_WORLD` `SuperWorld` + `LEDGER` `CurrencyLedger` Durable Objects,

@@ -1,4 +1,9 @@
 //! Property-based tests for `world::handoff_operations` and `world::spill_gate` (Refs #20785).
+//! ABI drift audit (2026-12-28T19:29:20Z, base 98ec133e3449): pure Rust
+//! property-based test suite exercising pkgs/id/crates/id-worlds/src/world/handoff_operations.rs
+//! and pkgs/id/crates/id-worlds/src/world/spill_gate.rs with zero FFI symbols or
+//! Roc platform bindings; no drift against pkgs/id/examples/roc-world/ABI.md,
+//! pkgs/id/examples/roc-web-wasm/ABI.md, or pkgs/id/examples/roc-stdio/platform.roc. (Refs #20792, Refs #20785)
 
 use std::cell::Cell;
 

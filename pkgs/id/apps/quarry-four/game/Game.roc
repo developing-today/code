@@ -1,4 +1,10 @@
 # Quarry Four
+# ABI drift audit (2026-12-28T21:06:40Z, base 97bb2e6f403f): exports the
+# 8-callback Game.program record (init, update, view, layout, records,
+# wants, snapshot, restore) matching pkgs/id/examples/roc-world/platform.roc
+# and pkgs/id/examples/roc-world/ABI.md (Plaza guest ABI v1); pure Roc
+# game module with zero custom host FFI shims or drift against
+# pkgs/id/examples/roc-web-wasm/ABI.md or pkgs/id/examples/roc-stdio/platform.roc. (Refs #20792, Refs #20785)
 import lib.RocText
 
 
