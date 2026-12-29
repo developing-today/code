@@ -9,6 +9,7 @@ Verifies the three named invariants for a UDP-based transport:
     (same flow key -> same port, so load balancers do not rehash
     a flow mid-flight).
 """
+
 import hashlib
 
 INITIAL_RTO_SECONDS = 1.0
@@ -48,8 +49,7 @@ class RtoEstimator:
             err = abs(self.srtt - rtt_seconds)
             self.rttvar = 0.75 * self.rttvar + 0.25 * err
             self.srtt = 0.875 * self.srtt + 0.125 * rtt_seconds
-        self.rto = min(MAX_RTO_SECONDS,
-                       max(0.2, self.srtt + 4.0 * self.rttvar))
+        self.rto = min(MAX_RTO_SECONDS, max(0.2, self.srtt + 4.0 * self.rttvar))
         self.samples_used += 1
         return True
 
@@ -59,8 +59,7 @@ class RtoEstimator:
         return self.rto
 
 
-def stable_source_port(flow_key, port_min=EPHEMERAL_MIN,
-                       port_max=EPHEMERAL_MAX):
+def stable_source_port(flow_key, port_min=EPHEMERAL_MIN, port_max=EPHEMERAL_MAX):
     """Deterministic ECMP-friendly source port for a flow key.
 
     The same key always yields the same port (stable hashing), and
@@ -80,25 +79,26 @@ def check_config(cfg):
     if initial is None:
         findings.append("initial RTO unset: must default to 1s")
     elif initial < INITIAL_RTO_SECONDS:
-        findings.append(
-            f"initial RTO {initial}s below 1s floor (RFC 8085)")
+        findings.append(f"initial RTO {initial}s below 1s floor (RFC 8085)")
     if not cfg.get("karn_exclusion", False):
         findings.append(
             "Karn's algorithm not enabled: retransmitted-packet RTT "
-            "samples would corrupt the estimator")
+            "samples would corrupt the estimator"
+        )
     dscps = cfg.get("dscp_values") or []
     if len(set(dscps)) > 1:
         findings.append(
             f"multiple DSCP markings {sorted(set(dscps))}: a flow "
-            "must use a single DSCP or ECMP/QoS treatment splits")
+            "must use a single DSCP or ECMP/QoS treatment splits"
+        )
     if cfg.get("source_port_per_packet_random", False):
         findings.append(
-            "source port randomized per packet: breaks stable ECMP "
-            "hashing for the flow")
+            "source port randomized per packet: breaks stable ECMP hashing for the flow"
+        )
     if not cfg.get("ecmp_hash_includes_source_port", False):
         findings.append(
-            "ECMP hash does not include source port: flows cannot "
-            "spread across paths")
+            "ECMP hash does not include source port: flows cannot spread across paths"
+        )
     return findings
 
 
@@ -107,12 +107,21 @@ def main():
     assert est.rto == 1.0
     assert est.sample(0.1) is True
     assert est.sample(5.0, retransmitted=True) is False
-    assert check_config({
-        "initial_rto_seconds": 1.0, "karn_exclusion": True,
-        "dscp_values": [46], "ecmp_hash_includes_source_port": True,
-    }) == []
-    print("udp-transport-checklist ok: initial RTO 1s, Karn "
-          "exclusion, single DSCP, stable ECMP port")
+    assert (
+        check_config(
+            {
+                "initial_rto_seconds": 1.0,
+                "karn_exclusion": True,
+                "dscp_values": [46],
+                "ecmp_hash_includes_source_port": True,
+            }
+        )
+        == []
+    )
+    print(
+        "udp-transport-checklist ok: initial RTO 1s, Karn "
+        "exclusion, single DSCP, stable ECMP port"
+    )
 
 
 if __name__ == "__main__":

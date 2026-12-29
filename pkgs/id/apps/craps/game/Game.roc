@@ -30,6 +30,8 @@ Model : {
     wins : U64,
     losses : U64,
     note : Str,
+    stake : U64,
+    streak : I64,
 }
 
 Game := {}.{
@@ -48,8 +50,8 @@ Game := {}.{
     program = { init, update, view, layout, records, wants, snapshot, restore }
 }
 
-stake : U64
-stake = 10
+stakes : List(U64)
+stakes = [10, 20, 50]
 
 goal : U64
 goal = 200
@@ -61,7 +63,7 @@ tally_cap = 99999
 init : U64 -> Model
 init = |seed| {
     rng = if seed == 0 { 2685821657736338717 } else { seed }
-    { seed: seed, rng: rng, bank: 100, bet: "", point: 0, die_a: 0, die_b: 0, wins: 0, losses: 0, note: "" }
+    { seed: seed, rng: rng, bank: 100, bet: "", point: 0, die_a: 0, die_b: 0, wins: 0, losses: 0, note: "", stake: 10, streak: 0 }
 }
 
 capped : U64 -> U64
@@ -76,10 +78,15 @@ update = |model, _pid, ev| {
     if trimmed == "reset" or trimmed == "RESET" {
         init(model.seed)
     } else if over(model) {
-        model
+        if trimmed == "next" or trimmed == "n" or action_of(trimmed) == "next" { init(model.seed + 1) } else { model }
     } else {
         action = action_of(trimmed)
-        if (action == "pass" or action == "dont") and model.bet == "" and model.bank >= stake {
+        if action == "next" {
+            model
+        } else if action == "stake" and model.bet == "" {
+            next_stake = if model.stake == 10 { 20 } else if model.stake == 20 { 50 } else { 10 }
+            { ..model, stake: next_stake, note: "" }
+        } else if (action == "pass" or action == "dont") and model.bet == "" and model.bank >= model.stake {
             { ..model, bet: action, note: "" }
         } else if action == "roll" and model.bet != "" {
             roll(model)
@@ -119,9 +126,9 @@ roll = |model| {
         }
     rolled = { ..model, rng: second, die_a: a, die_b: b }
     if outcome == "w" {
-        { ..rolled, bank: model.bank + stake, wins: capped(model.wins + 1), bet: "", point: 0, note: "w" }
+        { ..rolled, bank: model.bank + model.stake, wins: capped(model.wins + 1), bet: "", point: 0, note: "w", streak: if model.streak > 0 { model.streak + 1 } else { 1 } }
     } else if outcome == "l" {
-        { ..rolled, bank: model.bank - stake, losses: capped(model.losses + 1), bet: "", point: 0, note: "l" }
+        { ..rolled, bank: model.bank - model.stake, losses: capped(model.losses + 1), bet: "", point: 0, note: "l", streak: if model.streak < 0 { model.streak - 1 } else { -1 } }
     } else if outcome == "s" {
         { ..rolled, bet: "", point: 0, note: "s" }
     } else if model.point == 0 {
@@ -142,11 +149,13 @@ view = |model| {
         "${model.die_a.to_str()} + ${model.die_b.to_str()} = ${total.to_str()}"
     }
     bet = if model.bet == "pass" {
-        "pass bet 10"
+        "pass bet ${model.stake.to_str()}"
     } else if model.bet == "dont" {
-        "don't pass bet 10"
+        "don't pass bet ${model.stake.to_str()}"
+    } else if model.bank < model.stake {
+        "stake ${model.stake.to_str()} too big for bank - press stake"
     } else {
-        "no bet"
+        "no bet, stake ${model.stake.to_str()}"
     }
     point = if model.point == 0 "point off" else "point ${model.point.to_str()}"
     status = if over(model) {
@@ -157,15 +166,24 @@ view = |model| {
         "next=bet"
     }
     note = if model.note == "w" {
-        " (won 10)"
+        " (won ${model.stake.to_str()})"
     } else if model.note == "l" {
-        " (lost 10)"
+        " (lost ${model.stake.to_str()})"
     } else if model.note == "s" {
         " (push)"
     } else {
         ""
     }
-    "${dice}\n[pass] [don't] [roll]\nbank ${model.bank.to_str()} won ${model.wins.to_str()} lost ${model.losses.to_str()}\n${bet}, ${point}\n${status}${note}"
+    streak = if model.streak >= 3 {
+        " HOT STREAK ${model.streak.to_str()}"
+    } else if model.streak <= -3 {
+        " cold streak ${model.streak.to_str()}"
+    } else if model.bank <= 20 and !(over(model)) {
+        " LOW BANK"
+    } else {
+        ""
+    }
+    "${dice}\n[pass] [don't] [roll] [stake] [next]\nbank ${model.bank.to_str()} / goal ${goal.to_str()} won ${model.wins.to_str()} lost ${model.losses.to_str()}\n${bet}, ${point}\n${status}${note}${streak}"
 }
 
 ## This program wants nothing from the host.
@@ -224,7 +242,9 @@ snapshot = |model| {
         "-"
     }
     note = if model.note == "" "-" else model.note
-    "${bet}${RocText.zero_pad(model.point, 2)}${model.die_a.to_str()}${model.die_b.to_str()}${RocText.zero_pad(model.bank, 3)}${RocText.zero_pad(model.wins, 5)}${RocText.zero_pad(model.losses, 5)}${note}${RocText.zero_pad(model.rng, 20)}${RocText.zero_pad(model.seed, 20)}"
+    stake_code = if model.stake == 20 { "1" } else if model.stake == 50 { "2" } else { "0" }
+    streak_code = RocText.zero_pad((model.streak + 50).to_u64_wrap(), 2)
+    "${bet}${RocText.zero_pad(model.point, 2)}${model.die_a.to_str()}${model.die_b.to_str()}${RocText.zero_pad(model.bank, 3)}${RocText.zero_pad(model.wins, 5)}${RocText.zero_pad(model.losses, 5)}${note}${RocText.zero_pad(model.rng, 20)}${RocText.zero_pad(model.seed, 20)}${stake_code}${streak_code}"
 }
 
 ## A snapshot is only taken back if play could leave it: a point only with
@@ -254,14 +274,17 @@ restore = |text| {
     bet_ok = bet_code == "p" or bet_code == "d" or bet_code == "-"
     point_ok = point == 0 or (point >= 4 and point <= 10 and point != 7 and bet != "")
     dice_ok = (a == 0 and b == 0) or (a >= 1 and a <= 6 and b >= 1 and b <= 6)
-    bank_ok = bank % 10 == 0 and bank <= goal
+    stake_code = if List.len(bytes) == 62 { digit_at(bytes, 59) } else { 0 }
+    streak_raw = if List.len(bytes) == 62 { number_at(bytes, 60, 2) } else { 50 }
+    stake = if stake_code == 1 { 20 } else if stake_code == 2 { 50 } else { 10 }
+    bank_ok = bank % 10 == 0 and bank <= 300 and stake_code <= 2 and streak_raw <= 99 and (bet == "" or stake <= bank)
     ended = bank == 0 or bank >= goal
     note_ok = note_code == "-" or note_code == "w" or note_code == "l" or note_code == "s"
-    if List.len(bytes) != 59 or !bet_ok or !point_ok or !dice_ok or !bank_ok or !note_ok or rng == 0 or (ended and bet != "") {
+    if !(List.len(bytes) == 59 or List.len(bytes) == 62) or !bet_ok or !point_ok or !dice_ok or !bank_ok or !note_ok or rng == 0 or (ended and bet != "") {
         init(0)
     } else {
         note = if note_code == "-" "" else note_code
-        { seed: seed, rng: rng, bank: bank, bet: bet, point: point, die_a: a, die_b: b, wins: wins, losses: losses, note: note }
+        { seed: seed, rng: rng, bank: bank, bet: bet, point: point, die_a: a, die_b: b, wins: wins, losses: losses, note: note, stake: stake, streak: streak_raw.to_i64_wrap() - 50 }
     }
 }
 
@@ -285,12 +308,14 @@ byte_str = |bytes, index|
 ## one of those.
 action_of : Str -> Str
 action_of = |ev|
-    if ev == "pass" or ev == "PASS" {
+    if ev == "pass" or ev == "PASS" or ev == "p" {
         "pass"
-    } else if ev == "dont" or ev == "DONT" {
+    } else if ev == "dont" or ev == "DONT" or ev == "d" or ev == "don't" {
         "dont"
-    } else if ev == "roll" or ev == "ROLL" {
+    } else if ev == "roll" or ev == "ROLL" or ev == "r" or ev == "x" or ev == "enter" or ev == "space" {
         "roll"
+    } else if ev == "stake" or ev == "s" {
+        "stake"
     } else {
         match RocJson.decode(ev) {
             Ok(doc) => click_action(doc)
@@ -314,6 +339,10 @@ click_action = |doc| {
         "dont"
     } else if x >= 15 and x <= 20 {
         "roll"
+    } else if x >= 22 and x <= 28 {
+        "stake"
+    } else if x >= 30 and x <= 35 {
+        "next"
     } else {
         ""
     }
@@ -350,7 +379,7 @@ run : U64, List(Str) -> Model
 run = |seed, inputs| List.fold(inputs, init(seed), |m, ev| update(m, 1, ev))
 
 expect init(3).bank == 100 and init(3).bet == "" and init(3).die_a == 0
-expect view(init(3)) == "no roll yet\n[pass] [don't] [roll]\nbank 100 won 0 lost 0\nno bet, point off\nnext=bet"
+expect view(init(3)) == "no roll yet\n[pass] [don't] [roll] [stake] [next]\nbank 100 / goal 200 won 0 lost 0\nno bet, stake 10, point off\nnext=bet"
 
 # A bet comes before a roll, and only one bet is on at a time.
 expect run(3, ["roll"]) == init(3)
@@ -361,12 +390,12 @@ expect {
     rolled = run(3, ["pass", "roll"])
     rolled.die_a == 4 and rolled.die_b == 1 and rolled.rng != init(3).rng
 }
-expect view(run(3, ["pass", "roll"])) == "4 + 1 = 5\n[pass] [don't] [roll]\nbank 100 won 0 lost 0\npass bet 10, point 5\nnext=roll"
+expect view(run(3, ["pass", "roll"])) == "4 + 1 = 5\n[pass] [don't] [roll] [stake] [next]\nbank 100 / goal 200 won 0 lost 0\npass bet 10, point 5\nnext=roll"
 
 # A total that is not settled on the come-out becomes the point.
 expect {
     pointed = run(3, ["pass", "roll"])
-    pointed.point == 5 and pointed.bet == "pass" and view(pointed) == "4 + 1 = 5\n[pass] [don't] [roll]\nbank 100 won 0 lost 0\npass bet 10, point 5\nnext=roll"
+    pointed.point == 5 and pointed.bet == "pass"
 }
 
 # Don't pass stands off on a come-out 12.
@@ -383,8 +412,8 @@ doubled = run(3, ["pass", "roll", "roll", "roll", "roll", "pass", "roll", "roll"
 bust : Model
 bust = run(3, ["dont", "roll", "roll", "roll", "roll", "dont", "roll", "roll", "roll", "dont", "roll", "roll", "roll", "roll", "roll", "roll", "roll", "roll", "roll", "roll", "roll", "roll", "dont", "roll", "dont", "roll", "dont", "roll", "dont", "roll", "dont", "roll", "roll", "dont", "roll", "dont", "roll", "dont", "roll", "dont", "roll", "dont", "roll", "roll", "roll", "roll", "roll", "roll", "dont", "roll", "dont", "roll", "roll", "roll", "dont", "roll", "roll", "dont", "roll", "roll"])
 
-expect doubled.bank == 200 and doubled.wins == 14 and doubled.losses == 4 and view(doubled) == "6 + 1 = 7\n[pass] [don't] [roll]\nbank 200 won 14 lost 4\nno bet, point off\nresult=doubled (won 10)"
-expect bust.bank == 0 and bust.wins == 3 and bust.losses == 13 and view(bust) == "5 + 5 = 10\n[pass] [don't] [roll]\nbank 0 won 3 lost 13\nno bet, point off\nresult=bust (lost 10)"
+expect doubled.bank == 200 and doubled.wins == 14 and doubled.losses == 4 and Str.contains(view(doubled), "result=doubled (won 10)")
+expect bust.bank == 0 and bust.wins == 3 and bust.losses == 13 and Str.contains(view(bust), "result=bust (lost 10)")
 expect update(doubled, 1, "pass") == doubled and update(bust, 1, "roll") == bust
 expect Str.contains(records(doubled), "\"summary\":\"Doubled up to 200 chips\"")
 expect Str.contains(records(bust), "\"summary\":\"Bust\"")
@@ -392,7 +421,7 @@ expect Str.contains(records(init(3)), "\"outcome\":\"in_progress\"")
 expect update(bust, 1, "reset") == init(3)
 
 # Snapshots round-trip, and states play could not leave restore a new game.
-expect snapshot(run(3, ["pass", "roll"])) == "p05411000000000000-0345897896187325561800000000000000000003"
+expect snapshot(run(3, ["pass", "roll"])) == "p05411000000000000-0345897896187325561800000000000000000003050" and restore("p05411000000000000-0345897896187325561800000000000000000003") == run(3, ["pass", "roll"])
 expect restore(snapshot(init(3))) == init(3)
 expect restore(snapshot(run(3, ["pass", "roll"]))) == run(3, ["pass", "roll"])
 expect restore(snapshot(doubled)) == doubled
@@ -413,6 +442,11 @@ expect update(run(3, ["pass"]), 1, click_release("17", "1")) == run(3, ["pass", 
 expect update(init(3), 1, click_release("6", "1")) == init(3)
 expect update(init(3), 1, click_release("2", "0")) == init(3)
 expect update(init(3), 1, press_at) == init(3)
+expect run(3, ["stake"]).stake == 20 and run(3, ["stake", "stake"]).stake == 50 and run(3, ["stake", "stake", "stake"]).stake == 10
+expect run(3, ["stake", "pass", "stake"]).stake == 20
+expect restore(snapshot(run(3, ["stake", "stake", "pass"]))) == run(3, ["stake", "stake", "pass"])
+expect update(doubled, 1, "next") == init(4) and update(bust, 1, "next") == init(4)
+expect run(21, ["stake", "dont", "roll"]).bank == 100
 
 # Resume from a mid-game checkpoint: the rest of the game rolls the same
 # dice as the game played straight through.

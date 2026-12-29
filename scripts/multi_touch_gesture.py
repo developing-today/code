@@ -39,8 +39,7 @@ class GestureSubset:
             if self.active["pointer_id"] == pointer_id:
                 return False, "multi_touch_deferred"
             return False, "multi_touch_deferred"
-        self.active = {"pointer_id": pointer_id, "kind": kind,
-                       "pressed_at": at}
+        self.active = {"pointer_id": pointer_id, "kind": kind, "pressed_at": at}
         return True, None
 
     def lift(self, pointer_id, at=0):

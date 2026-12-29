@@ -16,23 +16,23 @@ gate was verified separately: `POST /search` with no token answers
 
 ## Query "provider quota registry" (search-quota.json)
 
-| source | status | results | first result |
-|---|---|---|---|
-| atlas | ok | 5 | `_manifest.json` (score 1.0, updatedAt 2026-11-05T15:47:00Z) — group note: "Atlas snapshot: 2026-11-05" |
-| drive | ok | 0 | — (no exchange folder name contains all three tokens; correct name-match behaviour) |
-| github | ok | 10 | issue #12694 "epic(quota-plane): Stage 3 — predictive, self-tuning quota operations" |
-| idgraph | not_wired | 0 | explicit stub note |
-| fleet | not_wired | 0 | explicit stub note |
+| source  | status    | results | first result                                                                                            |
+| ------- | --------- | ------- | ------------------------------------------------------------------------------------------------------- |
+| atlas   | ok        | 5       | `_manifest.json` (score 1.0, updatedAt 2026-11-05T15:47:00Z) — group note: "Atlas snapshot: 2026-11-05" |
+| drive   | ok        | 0       | — (no exchange folder name contains all three tokens; correct name-match behaviour)                     |
+| github  | ok        | 10      | issue #12694 "epic(quota-plane): Stage 3 — predictive, self-tuning quota operations"                    |
+| idgraph | not_wired | 0       | explicit stub note                                                                                      |
+| fleet   | not_wired | 0       | explicit stub note                                                                                      |
 
 ## Query "id caps conformance" (search-drive.json)
 
-| source | status | results | first result |
-|---|---|---|---|
-| atlas | ok | 5 | ranked ledger chunks |
-| drive | ok | 5 | `20261223-150625z-id-caps-conformance-query-surface-proptest-v1` → `https://drive.google.com/drive/folders/1r8Zwj0yt6z-rs1omxHNFR3ztAoa24r81` |
-| github | ok | 10 | issues + code in developing-today/code |
-| idgraph | not_wired | 0 | explicit stub note |
-| fleet | not_wired | 0 | explicit stub note |
+| source  | status    | results | first result                                                                                                                                  |
+| ------- | --------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| atlas   | ok        | 5       | ranked ledger chunks                                                                                                                          |
+| drive   | ok        | 5       | `20261223-150625z-id-caps-conformance-query-surface-proptest-v1` → `https://drive.google.com/drive/folders/1r8Zwj0yt6z-rs1omxHNFR3ztAoa24r81` |
+| github  | ok        | 10      | issues + code in developing-today/code                                                                                                        |
+| idgraph | not_wired | 0       | explicit stub note                                                                                                                            |
+| fleet   | not_wired | 0       | explicit stub note                                                                                                                            |
 
 ## Notes from the bring-up
 

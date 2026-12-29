@@ -35,9 +35,7 @@ def parse_endpoint(endpoint):
     else:
         host, sep, port = endpoint.rpartition(":")
         if not sep:
-            raise ValueError(
-                "endpoint {!r} must be host:port".format(endpoint)
-            )
+            raise ValueError("endpoint {!r} must be host:port".format(endpoint))
     if not host:
         raise ValueError(
             "endpoint {!r} has an empty host (wildcard bind)".format(endpoint)
@@ -71,9 +69,7 @@ def validate_pprof_extension(config, production=True, diagnostic_window=False):
     if not isinstance(extensions, dict):
         return ["collector extensions must be a mapping"]
     pprof_names = [
-        name
-        for name in extensions
-        if name == "pprof" or name.startswith("pprof/")
+        name for name in extensions if name == "pprof" or name.startswith("pprof/")
     ]
     if not pprof_names:
         return findings
@@ -108,16 +104,12 @@ def validate_pprof_extension(config, production=True, diagnostic_window=False):
             value = block[key]
             if isinstance(value, bool) or not isinstance(value, (int, float)):
                 findings.append(
-                    "extension {!r} {} {!r} must be a number".format(
-                        name, key, value
-                    )
+                    "extension {!r} {} {!r} must be a number".format(name, key, value)
                 )
                 continue
             if not 0 <= value <= 1:
                 findings.append(
-                    "extension {!r} {} {} is outside 0..1".format(
-                        name, key, value
-                    )
+                    "extension {!r} {} {} is outside 0..1".format(name, key, value)
                 )
             elif value != 0 and production and not diagnostic_window:
                 findings.append(

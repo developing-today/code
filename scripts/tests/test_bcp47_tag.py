@@ -17,8 +17,7 @@ class Bcp47TagTests(unittest.TestCase):
 
     def test_variant_and_extension(self):
         self.assertEqual(canonicalize("de-DE-1901"), "de-DE-1901")
-        self.assertEqual(canonicalize("en-US-u-CA-buddhist"),
-                         "en-US-u-ca-buddhist")
+        self.assertEqual(canonicalize("en-US-u-CA-buddhist"), "en-US-u-ca-buddhist")
 
     def test_private_use(self):
         self.assertEqual(canonicalize("x-Private-Thing"), "x-private-thing")
@@ -33,8 +32,16 @@ class Bcp47TagTests(unittest.TestCase):
             canonicalize("i-default")
 
     def test_malformed_refused(self):
-        for bad in ["", "e", "en--US", "en-abcdefghi", "123", "en-u",
-                    "de-DE-1901-1901", "en-a-aa-a-bb"]:
+        for bad in [
+            "",
+            "e",
+            "en--US",
+            "en-abcdefghi",
+            "123",
+            "en-u",
+            "de-DE-1901-1901",
+            "en-a-aa-a-bb",
+        ]:
             with self.assertRaises(ValueError, msg=bad):
                 canonicalize(bad)
 
@@ -47,8 +54,7 @@ class Bcp47TagTests(unittest.TestCase):
 
     def test_parse_fields(self):
         tag = parse("zh-Hant-TW")
-        self.assertEqual((tag.language, tag.script, tag.region),
-                         ("zh", "Hant", "TW"))
+        self.assertEqual((tag.language, tag.script, tag.region), ("zh", "Hant", "TW"))
 
 
 if __name__ == "__main__":

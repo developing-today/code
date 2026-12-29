@@ -316,7 +316,9 @@ pub enum Direction {
 /// One rolling-window budget limit (#2247): at most
 /// `bytes_per_window` bytes and — when `messages_per_window` is
 /// non-zero — at most that many messages inside any rolling
-/// `window_ms` span. A zero byte cap means bytes are not capped by
+/// `window_ms` span.
+///
+/// A zero byte cap means bytes are not capped by
 /// this limit; a zero message cap means messages are not capped.
 /// Windows are evaluated with the standard sliding-window
 /// approximation (previous fixed window weighted by the fraction
@@ -344,6 +346,8 @@ impl BudgetLimit {
     }
 }
 
+/// Rolling-window byte-budget policy (#2247/#2262).
+///
 /// The #2247/#2262 budget policy: rolling-window byte budgets at
 /// app-wide (per direction), per-endpoint, per-world range-serving,
 /// and per-direct-IP scope, plus per-counterparty override rows that
@@ -645,6 +649,9 @@ pub struct CounterRegistry {
 }
 
 impl CounterRegistry {
+    /// Creates an empty registry.
+    ///
+    /// No pair has counters until traffic is recorded for it.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
@@ -689,7 +696,7 @@ impl CounterRegistry {
             .iter()
             .map(|(k, e)| (*k, e.counters.total()))
             .collect();
-        rows.sort_by(|a, b| a.0.cmp(&b.0));
+        rows.sort_by_key(|a| a.0);
         rows
     }
 
@@ -711,7 +718,7 @@ impl CounterRegistry {
     #[must_use]
     pub fn snapshot_directional(&self) -> Vec<((NodeId, EndpointId), DirectionalCounters)> {
         let mut rows = self.copied_directional();
-        rows.sort_by(|a, b| a.0.cmp(&b.0));
+        rows.sort_by_key(|a| a.0);
         rows
     }
 
@@ -805,6 +812,7 @@ pub struct AbuseEvaluator {
 }
 
 impl AbuseEvaluator {
+    /// Creates an evaluator enforcing `policy` for the local node `local_node`.
     #[must_use]
     pub fn new(policy: AbusePolicy, local_node: NodeId) -> Self {
         Self {
@@ -1268,6 +1276,9 @@ impl AbuseEvaluator {
         }
     }
 
+    /// The number of connections currently open for `endpoint`.
+    ///
+    /// Test and test-utils accessor over the evaluator's live connection set.
     #[cfg(any(test, feature = "test-utils"))]
     pub fn active_connection_count(&self, endpoint: &EndpointId) -> usize {
         self.endpoints
@@ -1498,7 +1509,7 @@ mod tests {
     ) -> Arc<StubBlocks> {
         Arc::new(StubBlocks {
             peers: peers.iter().copied().collect(),
-            ips: ips.iter().map(|ip| ip.to_string()).collect(),
+            ips: ips.iter().map(std::string::ToString::to_string).collect(),
         })
     }
 
@@ -2093,7 +2104,7 @@ mod budget_tests {
         // World B's own 800-byte cap is untouched by world A's usage;
         // 800 more bytes also keeps the second peer within its
         // 1_000-byte peer cap (100 + 800).
-        eval.check_range_budget(second_peer, &[world_b.clone()], 800, 0)
+        eval.check_range_budget(second_peer, &[world_b], 800, 0)
             .expect("another world has an independent cap");
         let usage = eval.budget_usage(0);
         let world_a_usage = usage

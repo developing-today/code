@@ -16,8 +16,14 @@ fn identical_readd_is_noop_while_conflicting_contents_fail() {
         logical_object: Term::typed(1, b"doc".to_vec()),
         schema: 1,
     };
-    assert!(dag.add_version(v1.clone()).unwrap().is_empty());
-    assert!(dag.add_version(v1).unwrap().is_empty());
+    assert_eq!(
+        dag.add_version(v1.clone()).unwrap(),
+        [] as [id_core::graph::version::Resolution; 0]
+    );
+    assert_eq!(
+        dag.add_version(v1).unwrap(),
+        [] as [id_core::graph::version::Resolution; 0]
+    );
 
     let diff_schema = Version {
         id: cref(1),

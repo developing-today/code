@@ -61,8 +61,7 @@ def remediation_sql(relation):
     """Return the operator remediation plan for one relation."""
     relation = validate_relation(relation)
     return (
-        "SELECT pg_truncate_visibility_map('{relation}'::regclass);\n"
-        "VACUUM {relation};"
+        "SELECT pg_truncate_visibility_map('{relation}'::regclass);\nVACUUM {relation};"
     ).format(relation=relation)
 
 
@@ -93,9 +92,7 @@ def assess_results(rows):
         if relation not in remediated:
             remediated.add(relation)
             findings.append(
-                "{}: remediation plan:\n{}".format(
-                    relation, remediation_sql(relation)
-                )
+                "{}: remediation plan:\n{}".format(relation, remediation_sql(relation))
             )
     return findings
 
@@ -104,9 +101,12 @@ def _self_check():
     sql = build_audit_sql(["public.orders", "accounts"])
     assert "pg_check_visible('public.orders'::regclass)" in sql
     assert "pg_check_frozen('accounts'::regclass)" in sql
-    assert assess_results(
-        [{"relation": "public.orders", "check_name": "visible", "corrupt_tids": 0}]
-    ) == []
+    assert (
+        assess_results(
+            [{"relation": "public.orders", "check_name": "visible", "corrupt_tids": 0}]
+        )
+        == []
+    )
     findings = assess_results(
         [{"relation": "public.orders", "check_name": "frozen", "corrupt_tids": 2}]
     )

@@ -428,9 +428,9 @@ function mount(room,embed) {
       rooms.box.querySelector("a")?.focus();
     }));
     for (const [name, app, destination] of [["Chat","irc","chat"],["Forums","phpbb","forum"]]) {
-      if (room !== destination) links.append(element("a",name,{href:"/try/player/?app="+app,target:"_blank",rel:"noopener"}));
+      if (room !== destination) links.append(element("a",name,{href:"/try/player/?app="+app}));
     }
-    links.append(element("a","Connections",{href:"/try/graph/",target:"_blank",rel:"noopener"}));
+    links.append(element("a","Connections",{href:"/try/graph/"}));
     panel.append(summary,links);
     links.classList.add("destinations");
   }
@@ -500,7 +500,7 @@ function mount(room,embed) {
   login.hidden = composer.hidden = older.hidden = true;
   const tools = element("div", null, {class:"tools navigation"});
   tools.append(home,activity,refresh,element("a","Recent activity",{
-    href:"/try/store/#activity/room/"+room,target:"_blank",rel:"noopener noreferrer",
+    href:"/try/store/#activity/room/"+room,
   }),login);
   if (!summary.isConnected) panel.append(summary);
   const guidance=element("p",room === "connections" ? "Open a collection to review its ID before importing." :
@@ -908,9 +908,16 @@ function mount(room,embed) {
     }
     section.append(element("p",text,{dir:"auto"}));
     startingDeal(text,location.origin).then(link=>{
-      if (link) section.append(element("a","Play " + link.name + " · same deal",{
-        href:link.href, class:"challenge", target:"_blank", rel:"noopener noreferrer",
-      }));
+      if (link) {
+        const attrs = { href: link.href, class: "challenge" };
+        try {
+          if (new URL(link.href, location.href).origin !== location.origin) {
+            attrs.target = "_blank";
+            attrs.rel = "noopener noreferrer";
+          }
+        } catch {}
+        section.append(element("a","Play " + link.name + " · same deal",attrs));
+      }
     }).catch(()=>{}); // The message remains readable if Midway is unavailable.
     return section;
   }
@@ -940,7 +947,7 @@ function mount(room,embed) {
     }
   }
   function refreshViewer() {
-    for (const row of list.children) syncViewer.get(row)();
+    for (const row of list.children) syncViewer.get(row)?.();
     // Quoted posts can survive an account change, too. Release any
     // previous viewer's nickname before the next profile read.
     for (const badge of panel.querySelectorAll(".source .id-person")) {
@@ -1025,7 +1032,7 @@ function mount(room,embed) {
       if (!inCurrentThread && (forum || item.hasReplies)) {
         actions.append(button(item.hasReplies ? "View replies" : "Open thread",()=>changeView(item.id)));
       }
-      actions.append(element("a","Post link",{href:conversationURL(room,item.id,forum,item.target),target:"_blank",rel:"noopener noreferrer"}));
+      actions.append(element("a","Post link",{href:conversationURL(room,item.id,forum,item.target)}));
       row.append(actions);
     }
     if (forum && thread === null && item.hasReplies) {

@@ -75,9 +75,7 @@ def assess_issue(event: Event) -> dict:
     needs_owner = any(word in text for word in DECISION_WORDS)
     route = "needs-owner" if needs_owner else "queued-for-sweep"
     labels = [f"priority/{priority}", horizon]
-    comment = (
-        f"Triage: priority/{priority}, horizon {horizon}, route {route}."
-    )
+    comment = f"Triage: priority/{priority}, horizon {horizon}, route {route}."
     return {
         "number": event.number,
         "priority": priority,
@@ -127,13 +125,22 @@ def plan_pass(events: list[Event], watermarks: dict[str, int]) -> dict:
 def _self_check() -> None:
     events = [
         Event("issue", "code", 1, 10, 100, text="outage on main"),
-        Event("comment", "code", 1, 11, 101, author_is_owner=True,
-              text="make it priority/low"),
+        Event(
+            "comment",
+            "code",
+            1,
+            11,
+            101,
+            author_is_owner=True,
+            text="make it priority/low",
+        ),
         Event("issue", "code", 2, 12, 50, text="old, below watermark"),
     ]
     result = plan_pass(events, {"code": 90})
     assert [a["route"] for a in result["actions"]] == [
-        "queued-for-sweep", "owning-lane"], result
+        "queued-for-sweep",
+        "owning-lane",
+    ], result
     assert result["watermarks"] == {"code": 101}
     print("github_intake_triage self-check ok")
 

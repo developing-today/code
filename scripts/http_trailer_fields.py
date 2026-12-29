@@ -7,24 +7,47 @@ could otherwise smuggle a second Content-Length / Authorization past
 checks that already ran on the headers. `TE: trailers` is preserved
 end-to-end so streaming/gRPC peers still learn trailers are accepted.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 
 # RFC 9110 §6.5.1: fields that must not appear in trailers (framing,
 # routing, request modifiers, authentication, response control/data).
-FORBIDDEN_TRAILERS = frozenset({
-    "transfer-encoding", "content-length", "trailer",
-    "host", "cache-control", "expect", "max-forwards", "pragma",
-    "range", "te",
-    "if-match", "if-none-match", "if-modified-since",
-    "if-unmodified-since", "if-range",
-    "authorization", "proxy-authenticate", "proxy-authorization",
-    "www-authenticate",
-    "age", "expires", "date", "location", "retry-after",
-    "vary", "warning",
-    "content-encoding", "content-type", "content-range", "set-cookie",
-})
+FORBIDDEN_TRAILERS = frozenset(
+    {
+        "transfer-encoding",
+        "content-length",
+        "trailer",
+        "host",
+        "cache-control",
+        "expect",
+        "max-forwards",
+        "pragma",
+        "range",
+        "te",
+        "if-match",
+        "if-none-match",
+        "if-modified-since",
+        "if-unmodified-since",
+        "if-range",
+        "authorization",
+        "proxy-authenticate",
+        "proxy-authorization",
+        "www-authenticate",
+        "age",
+        "expires",
+        "date",
+        "location",
+        "retry-after",
+        "vary",
+        "warning",
+        "content-encoding",
+        "content-type",
+        "content-range",
+        "set-cookie",
+    }
+)
 
 
 @dataclass
@@ -38,9 +61,11 @@ def _norm(name: str) -> str:
     return name.strip().lower()
 
 
-def merge_trailers(headers: dict[str, list[str]],
-                   trailers: list[tuple[str, str]],
-                   declared: list[str] | None = None) -> MergeResult:
+def merge_trailers(
+    headers: dict[str, list[str]],
+    trailers: list[tuple[str, str]],
+    declared: list[str] | None = None,
+) -> MergeResult:
     """Merge allowed trailers into a copy of headers; reject forbidden.
 
     When a `Trailer` declaration was sent, undeclared trailer fields
@@ -82,9 +107,14 @@ def preserve_te_trailers(headers: dict[str, list[str]]) -> dict[str, list[str]]:
 def main() -> int:
     merged = merge_trailers(
         {"content-type": ["application/grpc"]},
-        [("grpc-status", "0"), ("Content-Length", "999"),
-         ("Authorization", "Bearer x"), ("Set-Cookie", "a=b")],
-        declared=["grpc-status"])
+        [
+            ("grpc-status", "0"),
+            ("Content-Length", "999"),
+            ("Authorization", "Bearer x"),
+            ("Set-Cookie", "a=b"),
+        ],
+        declared=["grpc-status"],
+    )
     assert merged.merged == ["grpc-status"]
     assert merged.rejected == ["content-length", "authorization", "set-cookie"]
     assert "authorization" not in merged.headers

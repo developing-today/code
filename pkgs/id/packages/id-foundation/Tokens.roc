@@ -75,6 +75,25 @@ Tokens := {}.{
     ## True when a parsed command carries an argument equal to `needle`.
     has_arg : Command, Str -> Bool
     has_arg = |cmd, needle| !List.all(cmd.args, |item| item != needle)
+
+    ## Number of non-empty ASCII-space tokens in `text`.
+    word_count : Str -> U64
+    word_count = |text| List.len(words(text))
+
+    ## Last ASCII-space token, or Err(Empty) when blank.
+    last_word : Str -> Try(Str, [Empty])
+    last_word = |text| match List.last(words(text)) {
+        Ok(word) => Ok(word)
+        Err(_) => Err(Empty)
+    }
+
+    ## Collapse runs of ASCII spaces into single spaces and drop leading/trailing ASCII spaces.
+    normalize_whitespace : Str -> Str
+    normalize_whitespace = |text| join_words(words(text))
+
+    ## Append a single argument to a parsed command.
+    with_arg : Command, Str -> Command
+    with_arg = |cmd, extra| { ..cmd, args: List.append(cmd.args, extra) }
 }
 
 expect Tokens.non_empty_lines("a\r\n\r\nb\rc\n") == ["a", "b", "c"]
@@ -93,3 +112,10 @@ expect Tokens.line_count("a\r\nb\rc") == 3
 expect Tokens.non_empty_line_count("a\r\n\r\nb\n") == 2
 expect Tokens.has_arg({ name: "add", args: ["milk", "eggs"] }, "eggs") == Bool.True
 expect Tokens.has_arg({ name: "add", args: ["milk", "eggs"] }, "bread") == Bool.False
+expect Tokens.word_count("") == 0
+expect Tokens.word_count("  open   notes  now ") == 3
+expect Tokens.last_word("  open notes ") == Ok("notes")
+expect Tokens.last_word("   ") == Err(Empty)
+expect Tokens.normalize_whitespace("  open   notes  ") == "open notes"
+expect Tokens.normalize_whitespace("   ") == ""
+expect Tokens.format_command(Tokens.with_arg({ name: "add", args: ["milk"] }, "eggs")) == "add milk eggs"

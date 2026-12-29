@@ -304,32 +304,39 @@ defineSuperCase(
     const target = await getTarget();
     const auth = await signInLaunchpad(target);
     let client = await connectClient({ cookie: auth.cookie, name: "m5-wall-off" });
-    await stepTo(client, 0, 2950);
-    await stepTo(client, 0, 2670);
+    // The solid baffle ends at x=-72; x=0 is the intended open passage.
+    await stepTo(client, -300, 2950);
+    await stepTo(client, -300, 2670);
     const anchor = { ...client.pos };
     const anchorN = client.n;
+    const key = client.key;
     await closeClient(client);
 
     await sleep(250);
-    client = await connectClient({ cookie: auth.cookie, name: "m5-wall-off" });
+    client = await connectClient({ cookie: auth.cookie, name: "m5-wall-off", key });
     try {
+      ctx.assert.deepEqual(client.pos, anchor);
+      ctx.assert.equal(client.n, anchorN);
       client.ws.sendJson({
         type: "pose",
         catchUp: true,
-        points: [{ x: 0, y: 2610, ms: 250, n: anchorN + 1 }],
+        points: [{ x: anchor.x, y: 2610, ms: 250, n: anchorN + 1 }],
       });
       const recWall = await client.ws.nextJson("recover", 8000);
       ctx.assert.equal(recWall.type, "recover");
+      ctx.assert.equal(recWall.x, anchor.x);
       ctx.assert.equal(recWall.y, anchor.y);
 
       client.ws.sendJson({
         type: "pose",
         catchUp: true,
-        points: [{ x: 0, y: 2665, ms: 250, n: anchorN }],
+        points: [{ x: anchor.x, y: 2665, ms: 250, n: anchorN }],
       });
       const recSeq = await client.ws.nextJson("recover", 8000);
       ctx.assert.equal(recSeq.type, "recover");
       ctx.assert.equal(recSeq.n, anchorN);
+      ctx.assert.equal(recSeq.x, anchor.x);
+      ctx.assert.equal(recSeq.y, anchor.y);
     } finally {
       await closeClient(client);
     }

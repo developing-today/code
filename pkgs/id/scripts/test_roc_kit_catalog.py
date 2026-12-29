@@ -33,6 +33,49 @@ class Catalog(unittest.TestCase):
         self.assertTrue(support["has_app_result"])
         self.assertEqual(support["result_kind"], "score")
 
+    def test_pause_next_tick_requires_command_or_tick_loop(self):
+        # Oracle: only a live TickLoop reference or an unescaped "next_tick" command
+        # paired with pause/paused counts as pause+next_tick support; fields like
+        # next_tick_assisted, local variables, comments, and escaped prose do not.
+        cases = (
+            ("assisted_field", "paused : Bool,\nnext_tick_assisted: Bool.False,\n", False),
+            ("escaped_assisted_json", '"\\"paused\\":false"\n"\\"next_tick_assisted\\":false"\n', False),
+            ("local_next_tick", "paused: Bool.False,\nnext_tick = m.tick + 1\n", False),
+            ("local_next_ticks", "paused: Bool.False,\nnext_ticks = m.ticks + 1\n", False),
+            ("commented_command", '# if cmd == "next_tick" { m }\npaused : Bool,\n', False),
+            ("commented_tick_loop", "# TickLoop.step_next_tick(m.loop)\n", False),
+            ("command_prefix_only", 'if cmd == "next_tick_extra" { m }\npaused : Bool,\n', False),
+            ("escaped_prose", 'notice = "Use \\"next_tick\\" when paused"\n', False),
+            ("escaped_leading_quote", 'notice = "prefix \\"next_tick" paused\n', False),
+            ("command_suffix_only", 'if cmd == "foo_next_tick" { m }\npaused : Bool,\n', False),
+            ("hash_in_string_before_command", 'render = |paused| if paused { ("#fff", "next_tick") } else { ("#000", "idle") }\n', True),
+            ("no_pause_word", 'if cmd == "next_tick" { step(m) }\n', False),
+            ("substring_pause_only", 'if cmd == "next_tick" { step(m) }\nunpaused = Bool.True\n', False),
+            ("command_and_paused_prefix", 'if cmd == "next_tick" { step(m) }\npaused_at = 0\n', False),
+            ("command_and_pause", 'if cmd == "next_tick" { step(m) } else if cmd == "pause" { m }\n', True),
+            ("command_and_paused", 'if cmd == "next_tick" { step(m) }\npaused : Bool,\n', True),
+            ("tick_loop_live", "loop: TickLoop.start(seed, Bool.False)\n", True),
+            ("prefixed_tick_loop_only", "loop: MyTickLoop.start(seed)\n", False),
+        )
+        with TemporaryDirectory() as temp:
+            for name, source, expected in cases:
+                with self.subTest(case=name):
+                    app_dir = Path(temp) / name
+                    (app_dir / "game").mkdir(parents=True)
+                    (app_dir / "game" / "Game.roc").write_text(source, encoding="utf-8")
+                    support = _inspect_roc_support(app_dir, {})
+                    self.assertEqual(support["has_pause_next_tick"], expected, name)
+
+        for false_pos in (
+            "bloodline-ascent", "cart-runner", "chain-blobs", "echo-spire",
+            "pacifism", "rogue-fov-dungeon", "sonar-hunt", "tempest-tunnel",
+        ):
+            with self.subTest(app=false_pos):
+                self.assertFalse(_inspect_roc_support(ROOT / "apps" / false_pos, {})["has_pause_next_tick"])
+        for true_pos in ("asteroids", "defender-scroll"):
+            with self.subTest(app=true_pos):
+                self.assertTrue(_inspect_roc_support(ROOT / "apps" / true_pos, {})["has_pause_next_tick"])
+
     def test_qualified_members(self):
         # Oracle: each spelling reaches the same package and only the requested method.
         for query in ("History.undo", "runtime.History.undo", "id-runtime.History.undo", "Runtime UNDO"):

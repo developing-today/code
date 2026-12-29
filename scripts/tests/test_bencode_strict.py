@@ -1,4 +1,5 @@
 """Strict canonical Bencode tests (#25661)."""
+
 import importlib.util
 import sys
 import unittest

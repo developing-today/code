@@ -8,7 +8,7 @@ use ed25519_dalek::VerifyingKey;
 /// Lower-case hex encoding of a byte slice, two characters per byte.
 pub(crate) fn hex_encode(bytes: &[u8]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut encoded = String::with_capacity(bytes.len() * 2);
+    let mut encoded = String::with_capacity(bytes.len().saturating_mul(2));
     for byte in bytes {
         encoded.push(char::from(HEX[usize::from(byte >> 4)]));
         encoded.push(char::from(HEX[usize::from(byte & 0x0f)]));
@@ -21,12 +21,16 @@ pub(crate) fn hex_to_array<const N: usize>(text: &str) -> Option<[u8; N]> {
     // also accepts a leading '+', so without this gate a byte 0x00-0x0f
     // has two accepted spellings ('0x' and '+x') and key strings stop
     // being canonical.
-    if text.len() != N * 2 || !text.bytes().all(|b| b.is_ascii_hexdigit()) {
+    let expected_len = N.checked_mul(2)?;
+    if text.len() != expected_len || !text.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
     let mut out = [0_u8; N];
     for (index, byte) in out.iter_mut().enumerate() {
-        *byte = u8::from_str_radix(&text[index * 2..index * 2 + 2], 16).ok()?;
+        let start = index.checked_mul(2)?;
+        let end = start.checked_add(2)?;
+        let pair = text.get(start..end)?;
+        *byte = u8::from_str_radix(pair, 16).ok()?;
     }
     Some(out)
 }
@@ -41,6 +45,44 @@ pub(crate) fn normalize_key(key: &str) -> Result<String> {
     let bytes = hex_to_array::<32>(&key).context("a public key is 64 hex characters")?;
     VerifyingKey::from_bytes(&bytes).context("not an Ed25519 public key")?;
     Ok(key)
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod proptests_012112 {
+    use super::*;
+    use ed25519_dalek::SigningKey;
+    use proptest::prelude::*;
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(64))]
+
+        #[test]
+        fn hex_encode_decode_32_roundtrip(bytes in any::<[u8; 32]>()) {
+            let encoded = hex_encode(&bytes);
+            prop_assert_eq!(encoded.len(), 64);
+            prop_assert!(encoded.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()));
+            prop_assert_eq!(hex_to_array::<32>(&encoded), Some(bytes));
+        }
+
+        #[test]
+        fn hex_to_array_rejects_leading_plus_and_bad_lengths(
+            short in "[0-9a-f]{0,63}",
+            suffix in "[0-9a-f]{63}",
+        ) {
+            prop_assert_eq!(hex_to_array::<32>(&short), None);
+            let plus_prefixed = format!("+{suffix}");
+            prop_assert_eq!(hex_to_array::<32>(&plus_prefixed), None);
+        }
+
+        #[test]
+        fn normalize_key_accepts_padded_uppercase_valid_ed25519_key(seed in any::<u8>()) {
+            let key = SigningKey::from_bytes(&[seed; 32]);
+            let lower = hex_encode(&key.verifying_key().to_bytes());
+            let padded_upper = format!("  {}  ", lower.to_ascii_uppercase());
+            prop_assert_eq!(normalize_key(&padded_upper).expect("valid key"), lower);
+        }
+    }
 }
 
 #[cfg(test)]

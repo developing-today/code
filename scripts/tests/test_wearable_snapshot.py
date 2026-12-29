@@ -4,8 +4,13 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from wearable_snapshot import (
-    GENERIC_LABEL, MAX_STALE_SECONDS, MAX_UPDATES_PER_HOUR,
-    PinnedItem, Snapshot, UpdateBudget, make_snapshot,
+    GENERIC_LABEL,
+    MAX_STALE_SECONDS,
+    MAX_UPDATES_PER_HOUR,
+    PinnedItem,
+    Snapshot,
+    UpdateBudget,
+    make_snapshot,
 )
 
 ITEM = PinnedItem("id://checklist/42", "private title", done=False)
@@ -53,8 +58,7 @@ class WearableSnapshotTest(unittest.TestCase):
         for _ in range(MAX_UPDATES_PER_HOUR):
             self.assertTrue(budget.offer(snap, now=10))
         self.assertFalse(budget.offer(snap, now=10))
-        self.assertEqual(budget.bytes_sent,
-                         MAX_UPDATES_PER_HOUR * len(snap.payload()))
+        self.assertEqual(budget.bytes_sent, MAX_UPDATES_PER_HOUR * len(snap.payload()))
         self.assertTrue(budget.offer(snap, now=3700))  # next window
 
 

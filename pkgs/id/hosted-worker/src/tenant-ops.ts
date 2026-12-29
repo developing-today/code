@@ -88,6 +88,7 @@ import {
   type TenantWorkerNamespaceLike,
 } from "./routing.ts";
 import { TenancyRegistry, type EventLogResidency, type TenancyDatabase } from "./tenancy-registry.ts";
+import { REGISTRY_STAMP_PATH, registryStamp } from "./registry-stamp.ts";
 import { issueCredential, revokeCredential, type TenantTokenIssuer } from "./credentials.ts";
 import { linkDoor, listIdentityLinks, unlinkDoor, type DoorProof } from "./identity-link.ts";
 import { cloudflareD1ProviderFromEnv } from "./d1-provider.ts";
@@ -1289,6 +1290,26 @@ export class TenantOpsDO {
 
   /** The row, readable in every state — a suspended or
    * export-only tenant's state must never look like loss (§4). */
+  /** The tenant's central registry stamp, for its own tenant Worker
+   * script's UserDO, which has no TENANCY_DB (#30203). Answered only
+   * for the database id the row names: a stamp is a digest of the
+   * row, and it is null for any other database. */
+  private async registryStampRead(req: Request): Promise<Response> {
+    // Only a tenant script's UserDO asks; a client through the front
+    // door is answered as for any unknown tenancy path.
+    if (req.headers.get("x-hosted-front-door") === "1") {
+      return json({ error: "not_found" }, 404);
+    }
+    if (!this.env.TENANCY_DB) {
+      throw new FailClosed(503, "tenancy_db_unavailable", "the central registry is not bound");
+    }
+    const asked = (req.headers.get(HDR_TENANT_DATABASE_ID) ?? "").toLowerCase();
+    const row = await new TenancyRegistry(this.env.TENANCY_DB).binding(this.tenantId as string);
+    const named = (row?.tenantDatabaseId ?? "").toLowerCase();
+    const stamp = row !== null && asked !== "" && named === asked ? await registryStamp(row) : null;
+    return json({ stamp });
+  }
+
   private async getState(req: Request): Promise<Response> {
     const actor = this.actor(req);
     this.requireActor(actor, ["owner", "operator", "platform"], "state read");
@@ -1546,6 +1567,8 @@ export class TenantOpsDO {
             return await this.flipEventLog(req);
           case "GET /v1/tenant/state":
             return await this.getState(req);
+          case `GET ${REGISTRY_STAMP_PATH}`:
+            return await this.registryStampRead(req);
           case "POST /v1/tenant/credentials":
             return await this.issueCredentialRoute(req);
           case "POST /v1/tenant/credentials/revoke":

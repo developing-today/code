@@ -36,11 +36,23 @@ ANNOTATION = "init-container-idempotency"
 _NON_IDEMPOTENT = [
     (r">>", "appends to a file; every restart adds another copy"),
     (r"\btee\s+(-a|--append)\b", "tee --append duplicates content on restart"),
-    (r"\bmkdir\b(?![^|;&]*\s-p\b)", "mkdir without -p fails when the directory already exists"),
-    (r"\bln\s+-s\b(?![^|;&]*\s-f\b)", "ln -s without -f fails when the link already exists"),
-    (r"\b(useradd|adduser|groupadd|addgroup)\b", "account creation fails when the account already exists"),
+    (
+        r"\bmkdir\b(?![^|;&]*\s-p\b)",
+        "mkdir without -p fails when the directory already exists",
+    ),
+    (
+        r"\bln\s+-s\b(?![^|;&]*\s-f\b)",
+        "ln -s without -f fails when the link already exists",
+    ),
+    (
+        r"\b(useradd|adduser|groupadd|addgroup)\b",
+        "account creation fails when the account already exists",
+    ),
     (r"\bcreatedb\b", "createdb fails when the database already exists"),
-    (r"\bCREATE\s+(TABLE|DATABASE|USER|ROLE|INDEX)\b(?![^;]*IF\s+NOT\s+EXISTS)", "CREATE without IF NOT EXISTS fails on re-run"),
+    (
+        r"\bCREATE\s+(TABLE|DATABASE|USER|ROLE|INDEX)\b(?![^;]*IF\s+NOT\s+EXISTS)",
+        "CREATE without IF NOT EXISTS fails on re-run",
+    ),
 ]
 
 # Fragments that show the author thought about re-running.
@@ -57,10 +69,18 @@ _CPU_RE = re.compile(r"^(\d+(?:\.\d+)?)(m?)$")
 _MEM_RE = re.compile(r"^(\d+(?:\.\d+)?)(Ki|Mi|Gi|Ti|Pi|Ei|K|M|G|T|P|E)?$")
 _MEM_MULT = {
     None: 1,
-    "K": 10**3, "M": 10**6, "G": 10**9, "T": 10**12,
-    "P": 10**15, "E": 10**18,
-    "Ki": 1024, "Mi": 1024**2, "Gi": 1024**3, "Ti": 1024**4,
-    "Pi": 1024**5, "Ei": 1024**6,
+    "K": 10**3,
+    "M": 10**6,
+    "G": 10**9,
+    "T": 10**12,
+    "P": 10**15,
+    "E": 10**18,
+    "Ki": 1024,
+    "Mi": 1024**2,
+    "Gi": 1024**3,
+    "Ti": 1024**4,
+    "Pi": 1024**5,
+    "Ei": 1024**6,
 }
 
 
@@ -136,9 +156,7 @@ def _attested(pod):
 
 
 def _command_text(container):
-    parts = list(container.get("command") or []) + list(
-        container.get("args") or []
-    )
+    parts = list(container.get("command") or []) + list(container.get("args") or [])
     return " ".join(str(p) for p in parts)
 
 
@@ -177,9 +195,10 @@ def audit_pod(pod, budget=None):
                     "scheduling peak is unverifiable".format(name, resource)
                 )
         image = str(container.get("image") or "")
-        if not image or image.endswith(":latest") or (
-            ":" not in image.rsplit("/", 1)[-1]
-            and "@" not in image
+        if (
+            not image
+            or image.endswith(":latest")
+            or (":" not in image.rsplit("/", 1)[-1] and "@" not in image)
         ):
             findings.append(
                 "init container {!r} image {!r} is untagged or "
@@ -190,9 +209,7 @@ def audit_pod(pod, budget=None):
     if budget:
         for resource, limit_raw in budget.items():
             limit = (
-                parse_cpu(limit_raw)
-                if resource == "cpu"
-                else parse_memory(limit_raw)
+                parse_cpu(limit_raw) if resource == "cpu" else parse_memory(limit_raw)
             )
             if effective.get(resource, 0) > limit:
                 findings.append(
@@ -210,17 +227,13 @@ def audit_pod(pod, budget=None):
 
 def _self_check():
     pod = {
-        "metadata": {
-            "annotations": {ANNOTATION: "migrate=verified"}
-        },
+        "metadata": {"annotations": {ANNOTATION: "migrate=verified"}},
         "spec": {
             "containers": [
                 {
                     "name": "app",
                     "image": "app:1.2.3",
-                    "resources": {
-                        "requests": {"cpu": "500m", "memory": "512Mi"}
-                    },
+                    "resources": {"requests": {"cpu": "500m", "memory": "512Mi"}},
                 }
             ],
             "initContainers": [
@@ -228,9 +241,7 @@ def _self_check():
                     "name": "migrate",
                     "image": "migrate:1.2.3",
                     "command": ["sh", "-c", "mkdir -p /data && migrate up"],
-                    "resources": {
-                        "requests": {"cpu": "1", "memory": "1Gi"}
-                    },
+                    "resources": {"requests": {"cpu": "1", "memory": "1Gi"}},
                 }
             ],
         },

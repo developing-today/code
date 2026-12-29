@@ -92,9 +92,7 @@ def validate_initdb_args(args):
         findings.append("initdb must pass --encoding=UTF8 explicitly")
     elif encoding.replace("-", "").upper() != "UTF8":
         findings.append(
-            "initdb --encoding={!r}; cluster encoding must be UTF8".format(
-                encoding
-            )
+            "initdb --encoding={!r}; cluster encoding must be UTF8".format(encoding)
         )
     provider = options.get("locale_provider")
     if provider is None:
@@ -103,13 +101,10 @@ def validate_initdb_args(args):
             "collation does not depend on the host libc"
         )
     elif provider.lower() != "icu":
-        findings.append(
-            "initdb --locale-provider={!r}; must be icu".format(provider)
-        )
+        findings.append("initdb --locale-provider={!r}; must be icu".format(provider))
     elif not (options.get("icu_locale") or "").strip():
         findings.append(
-            "initdb --locale-provider=icu requires a non-empty "
-            "--icu-locale"
+            "initdb --locale-provider=icu requires a non-empty --icu-locale"
         )
     wal = options.get("wal_segsize")
     if wal is None:
@@ -122,8 +117,7 @@ def validate_initdb_args(args):
             size = int(wal)
         except (TypeError, ValueError):
             findings.append(
-                "initdb --wal-segsize={!r} is not an integer MiB "
-                "value".format(wal)
+                "initdb --wal-segsize={!r} is not an integer MiB value".format(wal)
             )
         else:
             if size < 1 or size > 1024 or size & (size - 1):
@@ -188,9 +182,7 @@ def validate_enablement_plan(steps):
 
     stop = index_of(lambda s: "stop" in s)
     enable = index_of(lambda s: "pg_checksums" in s and "--enable" in s)
-    verify = index_of(
-        lambda s: "pg_checksums" in s and "--enable" not in s
-    )
+    verify = index_of(lambda s: "pg_checksums" in s and "--enable" not in s)
     start = index_of(lambda s: "start" in s)
     if enable is None:
         findings.append("runbook never runs pg_checksums --enable")
@@ -202,13 +194,10 @@ def validate_enablement_plan(steps):
         )
     if verify is None or verify < enable:
         findings.append(
-            "runbook must verify with a plain pg_checksums pass after "
-            "--enable"
+            "runbook must verify with a plain pg_checksums pass after --enable"
         )
     if start is None or (verify is not None and start < verify):
-        findings.append(
-            "server must start only after checksum verification passes"
-        )
+        findings.append("server must start only after checksum verification passes")
     return findings
 
 

@@ -8,6 +8,7 @@ ratio, normal-context eviction pressure, client-backend writes), and gates
 enabling ``track_io_timing = on`` on a measured ``pg_test_timing`` overhead:
 timing every read/write is only safe when the platform clock is cheap.
 """
+
 from __future__ import annotations
 
 CONTEXTS = ("normal", "vacuum", "bulkread", "bulkwrite")
@@ -31,8 +32,9 @@ def hit_ratio(row):
     return hits / (reads + hits)
 
 
-def evaluate(rows, temp_files=0, temp_bytes=0, track_io_timing=False,
-             pg_test_timing_ns=None):
+def evaluate(
+    rows, temp_files=0, temp_bytes=0, track_io_timing=False, pg_test_timing_ns=None
+):
     """Return findings list of (severity, message) for a pg_stat_io snapshot."""
     findings = []
     if temp_files < 0 or temp_bytes < 0:
@@ -47,43 +49,80 @@ def evaluate(rows, temp_files=0, temp_bytes=0, track_io_timing=False,
         # there means the working set does not fit, unlike bulkread/vacuum
         # which deliberately use a small ring buffer.
         if ctx == "normal" and ratio is not None and ratio < 0.90:
-            findings.append(("warning",
-                             f"normal-context hit ratio {ratio:.3f} < 0.90 "
-                             f"({row.get('backend_type')}/{row.get('object')})"))
+            findings.append(
+                (
+                    "warning",
+                    f"normal-context hit ratio {ratio:.3f} < 0.90 "
+                    f"({row.get('backend_type')}/{row.get('object')})",
+                )
+            )
         evictions = _num(row, "evictions")
         if ctx == "normal" and evictions > 0 and ratio is not None and ratio < 0.99:
-            findings.append(("warning",
-                             f"normal-context evictions={evictions:.0f} with "
-                             f"hit ratio {ratio:.3f}: buffer churn"))
-        if row.get("backend_type") == "client backend" and _num(row, "writes") > 0 \
-                and _num(row, "fsyncs") == 0 and ctx == "normal":
-            findings.append(("info",
-                             "client-backend normal writes with no fsyncs in "
-                             "snapshot (checkpointer/bgwriter own durability)"))
+            findings.append(
+                (
+                    "warning",
+                    f"normal-context evictions={evictions:.0f} with "
+                    f"hit ratio {ratio:.3f}: buffer churn",
+                )
+            )
+        if (
+            row.get("backend_type") == "client backend"
+            and _num(row, "writes") > 0
+            and _num(row, "fsyncs") == 0
+            and ctx == "normal"
+        ):
+            findings.append(
+                (
+                    "info",
+                    "client-backend normal writes with no fsyncs in "
+                    "snapshot (checkpointer/bgwriter own durability)",
+                )
+            )
     if temp_bytes > 0:
-        findings.append(("warning",
-                         f"temp spill: {temp_files} files / {temp_bytes} bytes "
-                         "(work_mem too small for sorts/hashes)"))
+        findings.append(
+            (
+                "warning",
+                f"temp spill: {temp_files} files / {temp_bytes} bytes "
+                "(work_mem too small for sorts/hashes)",
+            )
+        )
     # track_io_timing gate.
     if track_io_timing:
         if pg_test_timing_ns is None:
-            findings.append(("error",
-                             "track_io_timing=on without a pg_test_timing "
-                             "overhead measurement"))
+            findings.append(
+                (
+                    "error",
+                    "track_io_timing=on without a pg_test_timing overhead measurement",
+                )
+            )
         elif pg_test_timing_ns > MAX_TIMING_OVERHEAD_NS:
-            findings.append(("error",
-                             f"pg_test_timing {pg_test_timing_ns}ns exceeds "
-                             f"{MAX_TIMING_OVERHEAD_NS}ns budget; disable "
-                             "track_io_timing"))
-        elif rows and all(_num(r, "read_time") == 0 and _num(r, "write_time") == 0
-                          for r in rows if _num(r, "reads") + _num(r, "writes") > 0):
-            findings.append(("warning",
-                             "track_io_timing=on but all read/write times are "
-                             "zero despite I/O: timing not actually recorded"))
+            findings.append(
+                (
+                    "error",
+                    f"pg_test_timing {pg_test_timing_ns}ns exceeds "
+                    f"{MAX_TIMING_OVERHEAD_NS}ns budget; disable "
+                    "track_io_timing",
+                )
+            )
+        elif rows and all(
+            _num(r, "read_time") == 0 and _num(r, "write_time") == 0
+            for r in rows
+            if _num(r, "reads") + _num(r, "writes") > 0
+        ):
+            findings.append(
+                (
+                    "warning",
+                    "track_io_timing=on but all read/write times are "
+                    "zero despite I/O: timing not actually recorded",
+                )
+            )
     elif pg_test_timing_ns is not None and pg_test_timing_ns <= MAX_TIMING_OVERHEAD_NS:
-        findings.append(("info",
-                         "pg_test_timing overhead within budget; "
-                         "track_io_timing may be enabled"))
+        findings.append(
+            (
+                "info",
+                "pg_test_timing overhead within budget; track_io_timing may be enabled",
+            )
+        )
     return findings
 
 
@@ -92,19 +131,37 @@ def dashboard_panels():
     return [
         ("Hit ratio by context", "pg_stat_io hits/(hits+reads)"),
         ("Normal-context evictions", "pg_stat_io evictions WHERE context='normal'"),
-        ("Client-backend writes", "pg_stat_io writes WHERE backend_type='client backend'"),
+        (
+            "Client-backend writes",
+            "pg_stat_io writes WHERE backend_type='client backend'",
+        ),
         ("Temp spill", "pg_stat_database temp_files/temp_bytes"),
         ("I/O time (track_io_timing)", "pg_stat_io read_time/write_time"),
     ]
 
 
 def _self_check():
-    rows = [{"backend_type": "client backend", "object": "relation",
-             "context": "normal", "reads": 10, "hits": 990, "writes": 5,
-             "evictions": 0, "fsyncs": 0, "read_time": 1.5, "write_time": 0.5}]
+    rows = [
+        {
+            "backend_type": "client backend",
+            "object": "relation",
+            "context": "normal",
+            "reads": 10,
+            "hits": 990,
+            "writes": 5,
+            "evictions": 0,
+            "fsyncs": 0,
+            "read_time": 1.5,
+            "write_time": 0.5,
+        }
+    ]
     assert evaluate(rows, track_io_timing=True, pg_test_timing_ns=12) == [
-        ("info", "client-backend normal writes with no fsyncs in snapshot "
-                 "(checkpointer/bgwriter own durability)")]
+        (
+            "info",
+            "client-backend normal writes with no fsyncs in snapshot "
+            "(checkpointer/bgwriter own durability)",
+        )
+    ]
     assert len(dashboard_panels()) == 5
     print("pg_stat_io_dashboard self-check ok")
 

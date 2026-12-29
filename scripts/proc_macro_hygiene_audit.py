@@ -55,10 +55,12 @@ def audit_workspace(sources: dict[str, str]) -> list[str]:
 
 
 def main() -> int:
-    good = ("#[proc_macro_derive(Foo)]\npub fn f(_: TokenStream) -> TokenStream "
-            "{ quote!(::core::option::Option::None).into() }")
+    good = (
+        "#[proc_macro_derive(Foo)]\npub fn f(_: TokenStream) -> TokenStream "
+        "{ quote!(::core::option::Option::None).into() }"
+    )
     assert audit_source("macros/src/lib.rs", good) == []
-    bad = "#[proc_macro]\npub fn f(_: TokenStream) -> TokenStream { panic!(\"no\") }"
+    bad = '#[proc_macro]\npub fn f(_: TokenStream) -> TokenStream { panic!("no") }'
     assert len(audit_source("macros/src/lib.rs", bad)) == 1
     assert audit_source("app/src/main.rs", "fn main() { core::mem::drop(1); }") == []
     print("proc_macro_hygiene_audit self-check ok")

@@ -29,6 +29,14 @@ import hash.Sha256
 ## - Every view is a projection for one viewer (`as p1`, `as spectator`). A
 ##   seat sees only its own dice; other seats show a count until the reveal.
 ##   Records carry commitments, counts and the journal, never unrevealed dice.
+## - `solo` (or `cpu`) makes every seat after `p1` a computer seat and puts
+##   the viewer on `p1`; `solo` again returns to hotseat. A computer seat
+##   decides from its own dice and the public bid and counts only, rolls
+##   with its own salt, and its dice and salt stay hidden until a reveal,
+##   exactly like a human seat's. `roll` with no salt picks one for the
+##   viewer, `raise` makes a sensible bid for the viewer, `hint` reports
+##   the viewer's count and the expected count among the other dice, and
+##   `next` starts another game once one is over.
 
 Seat : {
     name : Str,
@@ -53,6 +61,7 @@ Model : {
     journal : List(Str),
     steps : U64,
     last_msg : Str,
+    cpu : Bool,
 }
 
 App := {}.{
@@ -111,6 +120,7 @@ new_game = |seed, n| {
     journal: [],
     steps: 0,
     last_msg: "READY liars-dice viewer=p1 round=1 roll to start",
+    cpu: Bool.False,
 }
 
 init : U64 -> Model
@@ -120,33 +130,83 @@ wants : Model -> Str
 wants = |_model| "{}"
 
 help_text : Str
-help_text = "COMMANDS: as p1..p6|spectator | seats <2-6> | roll <salt> | bid <quantity> <face> | liar | reset | quit. Salts are 8 to 64 of a-z 0-9 - _"
+help_text = "COMMANDS: solo | as p1..p6|spectator | seats <2-6> | roll [salt] | bid <quantity> <face> | raise | liar | hint | next | reset | quit. Salts are 8 to 64 of a-z 0-9 - _"
 
 # --- Command dispatch ------------------------------------------------------
 
 update : Model, U64, Str -> Model
 update = |model, _pid, raw_ev| {
     cmd = Line.parse_line(raw_ev)
-    next = match cmd.command {
+    acted = match cmd.command {
         "" => model
         "as" => handle_as(model, arg(cmd.args, 0))
         "seats" => handle_seats(model, arg(cmd.args, 0))
-        "roll" => handle_roll(model, arg(cmd.args, 0))
+        "roll" => handle_roll(model, if arg(cmd.args, 0) == "" { auto_salt(model) } else { arg(cmd.args, 0) })
         "bid" => handle_bid(model, arg(cmd.args, 0), arg(cmd.args, 1))
+        "raise" => handle_raise(model)
         "liar" => handle_call(model)
         "call" => handle_call(model)
+        "solo" => handle_solo(model)
+        "cpu" => handle_solo(model)
+        "hint" => handle_hint(model)
+        "next" => handle_next(model)
         "reset" => {
             fresh = new_game(model.seed, List.len(model.seats))
-            { ..fresh, viewer: model.viewer, last_msg: "RESET liars-dice" }
+            viewer = if model.cpu and model.viewer != "spectator" { "p1" } else { model.viewer }
+            { ..fresh, viewer: viewer, cpu: model.cpu, last_msg: "RESET liars-dice" }
         }
         "help" => { ..model, last_msg: help_text }
         "quit" => { ..model, last_msg: "BYE liars-dice" }
         _ => fail(model, "unknown_command ${cmd.command}")
     }
+    next = maybe_drive(acted, cmd.command)
     if cmd.command == "" {
         next
     } else {
         { ..next, steps: next.steps + 1 }
+    }
+}
+
+## After a move that can hand the table to a computer seat, let the
+## computer seats roll or bid until the human is needed again. A command
+## that only set the table up keeps its own message in front.
+maybe_drive : Model, Str -> Model
+maybe_drive = |model, command| {
+    drives = List.any(["roll", "bid", "raise", "liar", "call", "solo", "cpu", "reset", "seats", "next"], |c| c == command)
+    if drives and model.cpu and !(Str.starts_with(model.last_msg, "ERROR")) {
+        driven = drive_cpu(model, 200)
+        setup = List.any(["solo", "cpu", "reset", "seats", "next"], |c| c == command)
+        if setup and driven.last_msg != model.last_msg {
+            { ..driven, last_msg: "${model.last_msg}; ${driven.last_msg}" }
+        } else {
+            driven
+        }
+    } else {
+        model
+    }
+}
+
+## The salt `roll` picks for the viewer when none is given.
+auto_salt : Model -> Str
+auto_salt = |model| "auto-${model.viewer}-r${U64.to_str(model.round)}-s${U64.to_str(model.seed)}"
+
+handle_solo : Model -> Model
+handle_solo = |model| {
+    if model.cpu {
+        { ..model, cpu: Bool.False, last_msg: "SOLO cpu off: hotseat, every seat is human" }
+    } else {
+        { ..model, cpu: Bool.True, viewer: "p1", last_msg: "SOLO cpu on: you are p1, every other seat is cpu" }
+    }
+}
+
+handle_next : Model -> Model
+handle_next = |model| {
+    if model.phase != "over" {
+        fail(model, "game_not_over")
+    } else {
+        fresh = new_game(model.seed + 1, List.len(model.seats))
+        viewer = if model.cpu and model.viewer != "spectator" { "p1" } else { model.viewer }
+        { ..fresh, viewer: viewer, cpu: model.cpu, last_msg: "NEXT liars-dice seed=${U64.to_str(model.seed + 1)} roll to start" }
     }
 }
 
@@ -155,7 +215,9 @@ fail = |model, reason| { ..model, last_msg: "ERROR: ${reason}" }
 
 handle_as : Model, Str -> Model
 handle_as = |model, who| {
-    if who == "spectator" or List.any(model.seats, |s| s.name == who) {
+    if model.cpu and who != "p1" and who != "spectator" {
+        fail(model, "cpu_seat_hidden")
+    } else if who == "spectator" or List.any(model.seats, |s| s.name == who) {
         { ..model, viewer: who, last_msg: "VIEWER ${who}" }
     } else {
         fail(model, "invalid_viewer")
@@ -171,8 +233,8 @@ handle_seats = |model, text| {
         fail(model, "seats_must_be_2_to_6")
     } else {
         fresh = new_game(model.seed, n)
-        viewer = if List.any(fresh.seats, |s| s.name == model.viewer) or model.viewer == "spectator" { model.viewer } else { "p1" }
-        { ..fresh, viewer: viewer, steps: model.steps, last_msg: "SEATS ${U64.to_str(n)}" }
+        viewer = if model.cpu and model.viewer != "spectator" { "p1" } else if List.any(fresh.seats, |s| s.name == model.viewer) or model.viewer == "spectator" { model.viewer } else { "p1" }
+        { ..fresh, viewer: viewer, cpu: model.cpu, steps: model.steps, last_msg: "SEATS ${U64.to_str(n)}" }
     }
 }
 
@@ -293,6 +355,169 @@ handle_call = |model| {
     }
 }
 
+# --- Solo computer seats, raise and hint -----------------------------------
+
+## How many of one seat's own dice show `face`. A computer seat (and a
+## hint) may look at this and at public state, never at another seat's dice.
+own_count : Seat, U64 -> U64
+own_count = |seat, face| List.count_if(seat.dice, |d| d == face)
+
+## The face a seat holds most of, ties to the higher face, among faces
+## above `above` (0 for every face). Face 0 when no face qualifies.
+best_face_above : Seat, U64 -> { face : U64, count : U64 }
+best_face_above = |seat, above| List.fold(RocList.indices(6), { face: 0, count: 0 }, |best, i| {
+    face = i + 1
+    count = own_count(seat, face)
+    if face > above and (count > best.count or (count == best.count and face > best.face)) {
+        { face: face, count: count }
+    } else {
+        best
+    }
+})
+
+best_face : Seat -> { face : U64, count : U64 }
+best_face = |seat| best_face_above(seat, 0)
+
+## Dice held by every seat but this one: public counts only.
+other_dice : Model, U64 -> U64
+other_dice = |model, index| dice_in_play(model) - seat_at(model, index).count
+
+## The expected number of one face among `others` dice, in tenths.
+expected_tenths : U64 -> U64
+expected_tenths = |others| others * 10 / 6
+
+tenths_text : U64 -> Str
+tenths_text = |tenths| "${U64.to_str(tenths / 10)}.${U64.to_str(tenths % 10)}"
+
+## A sensible bid for the seat at `index`, from its own dice and the public
+## bid: opening, its best face for what it holds plus what the other dice
+## are expected to add; facing a bid, the same quantity of a higher face it
+## holds most of, else one more of its best face. Not `ok` when no raise
+## fits under the dice in play.
+raise_choice : Model, U64 -> { qty : U64, face : U64, ok : Bool }
+raise_choice = |model, index| {
+    seat = seat_at(model, index)
+    if !(model.has_bid) {
+        best = best_face(seat)
+        wanted = best.count + other_dice(model, index) / 6
+        qty = if wanted < 1 { 1 } else if wanted > dice_in_play(model) { dice_in_play(model) } else { wanted }
+        { qty: qty, face: best.face, ok: Bool.True }
+    } else {
+        higher = best_face_above(seat, model.bid.face)
+        if higher.face != 0 {
+            { qty: model.bid.qty, face: higher.face, ok: Bool.True }
+        } else if model.bid.qty + 1 <= dice_in_play(model) {
+            { qty: model.bid.qty + 1, face: best_face(seat).face, ok: Bool.True }
+        } else {
+            { qty: model.bid.qty, face: model.bid.face, ok: Bool.False }
+        }
+    }
+}
+
+handle_raise : Model -> Model
+handle_raise = |model| {
+    bidder = seat_at(model, model.turn)
+    if model.phase != "bid" {
+        fail(model, "not_bidding")
+    } else if model.viewer != bidder.name {
+        fail(model, "not_your_turn ${bidder.name} to act")
+    } else {
+        choice = raise_choice(model, model.turn)
+        if choice.ok {
+            handle_bid(model, U64.to_str(choice.qty), U64.to_str(choice.face))
+        } else {
+            fail(model, "no_raise_possible_call_liar")
+        }
+    }
+}
+
+## The viewer's own count of the bid face (or of its best face before any
+## bid) and what the other dice are expected to add. Nothing changes.
+handle_hint : Model -> Model
+handle_hint = |model| match find_seat(model, model.viewer) {
+    Err(_) => fail(model, "spectator_cannot_act")
+    Ok(found) => {
+        seat = found.seat
+        others = other_dice(model, found.index)
+        expected = expected_tenths(others)
+        if seat.count == 0 {
+            fail(model, "out_of_the_game")
+        } else if model.phase == "roll" {
+            { ..model, last_msg: "HINT roll to see your dice; each face is expected ${tenths_text(expected)} among the ${U64.to_str(others)} other dice" }
+        } else if model.phase != "bid" {
+            { ..model, last_msg: "HINT game over; next starts another game" }
+        } else {
+            face = if model.has_bid { model.bid.face } else { best_face(seat).face }
+            own = own_count(seat, face)
+            opening = if model.has_bid { "bid is ${fmt_bid(model.bid)}; " } else { "no bid yet; " }
+            { ..model, last_msg: "HINT ${opening}you hold ${U64.to_str(own)} of face ${U64.to_str(face)}; expected ${tenths_text(expected)} among ${U64.to_str(others)} other dice; expected total ${tenths_text(own * 10 + expected)}" }
+        }
+    }
+}
+
+## The first computer seat still to roll this round, or the seat count.
+first_unrolled_cpu : Model -> U64
+first_unrolled_cpu = |model| List.fold(List.map_with_index(model.seats, |s, i| { index: i, seat: s }), List.len(model.seats), |found, e| {
+    if found < List.len(model.seats) {
+        found
+    } else if e.index > 0 and e.seat.count > 0 and e.seat.commit == "" {
+        e.index
+    } else {
+        found
+    }
+})
+
+## One computer bid or call for the seat on turn, from its own dice and the
+## public bid: it calls when the bid asks for more than a whole die beyond
+## what it holds plus what the other dice are expected to add, and when no
+## raise fits; otherwise it raises.
+cpu_bid_or_call : Model -> Model
+cpu_bid_or_call = |model| {
+    seat = seat_at(model, model.turn)
+    choice = raise_choice(model, model.turn)
+    too_much = model.has_bid and model.bid.qty * 10 > own_count(seat, model.bid.face) * 10 + expected_tenths(other_dice(model, model.turn)) + 10
+    if too_much or !(choice.ok) {
+        handle_call(model)
+    } else {
+        handle_bid(model, U64.to_str(choice.qty), U64.to_str(choice.face))
+    }
+}
+
+## Let computer seats roll and bid until the human seat is needed, the
+## game is over, or the fuel runs out. Each computer seat acts through the
+## same handlers a human seat uses, with the viewer set to that seat for
+## the move and restored after it, so its dice and salt enter only its own
+## commitment until a reveal.
+drive_cpu : Model, U64 -> Model
+drive_cpu = |model, fuel| {
+    if !(model.cpu) or fuel == 0 {
+        model
+    } else if model.phase == "roll" {
+        index = first_unrolled_cpu(model)
+        if index >= List.len(model.seats) {
+            model
+        } else {
+            seat = seat_at(model, index)
+            salt = "cpu-${seat.name}-r${U64.to_str(model.round)}-s${U64.to_str(model.seed)}"
+            rolled = handle_roll({ ..model, viewer: seat.name }, salt)
+            if Str.starts_with(rolled.last_msg, "ERROR") {
+                { ..model, last_msg: rolled.last_msg }
+            } else {
+                drive_cpu({ ..rolled, viewer: model.viewer }, fuel - 1)
+            }
+        }
+    } else if model.phase == "bid" and model.turn != 0 {
+        acted = cpu_bid_or_call({ ..model, viewer: seat_at(model, model.turn).name })
+        if Str.starts_with(acted.last_msg, "ERROR") {
+            { ..model, last_msg: acted.last_msg }
+        } else {
+            drive_cpu({ ..acted, viewer: model.viewer }, fuel - 1)
+        }
+    } else {
+        model
+    }
+}
+
 ## One seat's reveal: its dice and salt, and whether they still match both
 ## its commitment and the dice its salt rolls.
 reveal_line : Model, Seat -> Str
@@ -409,14 +634,15 @@ next_alive_loop = |model, from, step| {
 ## The lines one viewer may see: its own dice, and only counts and
 ## commitments for every other seat.
 projection : Model, Str -> List(Str)
-projection = |model, viewer| List.map(model.seats, |s| {
+projection = |model, viewer| List.map_with_index(model.seats, |s, i| {
     rolled = if s.commit == "" { "not rolled" } else { "committed ${short_commit(s.commit)}" }
+    mark = if model.cpu and i > 0 { " (cpu)" } else { "" }
     if s.count == 0 {
-        "${s.name}: out"
+        "${s.name}: out${mark}"
     } else if s.name == viewer and s.commit != "" {
-        "${s.name}: ${U64.to_str(s.count)} dice [${dice_text(s.dice)}] ${rolled}"
+        "${s.name}: ${U64.to_str(s.count)} dice [${dice_text(s.dice)}] ${rolled}${mark}"
     } else {
-        "${s.name}: ${U64.to_str(s.count)} dice ${rolled}"
+        "${s.name}: ${U64.to_str(s.count)} dice ${rolled}${mark}"
     }
 })
 
@@ -458,9 +684,13 @@ layout = |model, width, height| {
         ]),
     ])
     Ui.render_json(Ui.doc("Liar's Dice", root, [
-        Ui.action("roll", "roll my-secret-salt", "Roll and commit"),
+        Ui.action("solo", "solo", "Solo against the cpu"),
+        Ui.action("roll", "roll", "Roll and commit"),
         Ui.action("bid", "bid 2 3", "Bid"),
+        Ui.action("raise", "raise", "Raise for me"),
         Ui.action("liar", "liar", "Call liar"),
+        Ui.action("hint", "hint", "Hint"),
+        Ui.action("next", "next", "Next game"),
         Ui.action("reset", "reset", "New game"),
     ]))
 }
@@ -470,7 +700,8 @@ stdio_view = |model| {
     body = List.map(projection(model, model.viewer), |l| "  ${l}")
     n = List.len(model.journal)
     recent = List.map(List.drop_first(model.journal, if n > 4 { n - 4 } else { 0 }), |e| "  | ${e}")
-    Line.format_lines(List.append(List.concat(List.prepend(body, status_line(model)), recent), model.last_msg))
+    buttons = "[Solo] [Roll] [Raise] [Liar] [Hint] [Next]"
+    Line.format_lines(List.concat(List.concat(List.prepend(body, status_line(model)), recent), [buttons, model.last_msg]))
 }
 
 # --- Records, snapshot, restore --------------------------------------------
@@ -489,6 +720,7 @@ records = |model| RocJson.encode_or(RocJson.Object([
     { key: "commits", value: RocJson.Array(List.map(model.seats, |s| RocJson.String(s.commit))) },
     { key: "journal", value: RocJson.from_strings(model.journal) },
     { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
+    { key: "cpu", value: RocJson.Bool(model.cpu) },
     {
         key: "app_result",
         value: RocJson.Object([
@@ -514,6 +746,7 @@ snapshot = |model| RocJson.encode_or(RocJson.Object([
     { key: "winner", value: RocJson.String(model.winner) },
     { key: "seed", value: RocJson.Number(U64.to_str(model.seed)) },
     { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
+    { key: "cpu", value: RocJson.Bool(model.cpu) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
     { key: "journal", value: RocJson.from_strings(model.journal) },
     {
@@ -543,26 +776,28 @@ restore = |raw| match RocJson.decode(raw) {
             names_ok = List.all(List.map_with_index(seats, |s, i| s.name == seat_name(i)), |ok| ok)
             seats_ok = List.all(seats, |s| s.count <= start_dice and (List.is_empty(s.dice) or List.len(s.dice) == s.count) and List.all(s.dice, |d| d >= 1 and d <= 6))
             phase = RocJson.get_string_or(obj, "phase", "roll")
-            turn = json_u64_or(obj, "turn", 0)
-            bid = { seat: json_u64_or(obj, "bid_seat", 0), qty: json_u64_or(obj, "bid_qty", 0), face: json_u64_or(obj, "bid_face", 0) }
-            seed = json_u64_or(obj, "seed", 0)
+            turn = RocJson.get_digits_u64_or(obj, "turn", 19, 0)
+            bid = { seat: RocJson.get_digits_u64_or(obj, "bid_seat", 19, 0), qty: RocJson.get_digits_u64_or(obj, "bid_qty", 19, 0), face: RocJson.get_digits_u64_or(obj, "bid_face", 19, 0) }
+            seed = RocJson.get_digits_u64_or(obj, "seed", 19, 0)
+            cpu = RocJson.get_bool_or(obj, "cpu", Bool.False)
             viewer = RocJson.get_string_or(obj, "viewer", "p1")
             if n < 2 or n > max_seats or !names_ok or !seats_ok or !(List.any(["roll", "bid", "over"], |p| p == phase)) or turn >= n or bid.seat >= n or bid.face > 6 {
                 init(seed)
             } else {
                 {
                     seats: seats,
-                    viewer: if viewer == "spectator" or List.any(seats, |s| s.name == viewer) { viewer } else { "p1" },
+                    viewer: if cpu and viewer != "spectator" { "p1" } else if viewer == "spectator" or List.any(seats, |s| s.name == viewer) { viewer } else { "p1" },
                     phase: phase,
-                    round: json_u64_or(obj, "round", 1),
+                    round: RocJson.get_digits_u64_or(obj, "round", 19, 1),
                     turn: turn,
                     bid: bid,
                     has_bid: RocJson.get_bool_or(obj, "has_bid", Bool.False),
                     winner: RocJson.get_string_or(obj, "winner", ""),
                     seed: seed,
                     journal: List.map(json_array_or(obj, "journal"), |v| Line.format_line(json_as_str(v))),
-                    steps: json_u64_or(obj, "steps", 0),
+                    steps: RocJson.get_digits_u64_or(obj, "steps", 19, 0),
                     last_msg: Line.format_line(RocJson.get_string_or(obj, "last_msg", "READY liars-dice")),
+                    cpu: cpu,
                 }
             }
         }
@@ -573,7 +808,7 @@ restore_seat = |item| {
     dice_str = RocJson.get_string_or(item, "dice", "")
     {
         name: RocJson.get_string_or(item, "name", ""),
-        count: json_u64_or(item, "count", 99),
+        count: RocJson.get_digits_u64_or(item, "count", 19, 99),
         dice: parse_dice(dice_str),
         salt: RocJson.get_string_or(item, "salt", ""),
         commit: RocJson.get_string_or(item, "commit", ""),
@@ -714,9 +949,6 @@ short_commit = |commit| RocText.text_of(List.take_first(Str.to_utf8(commit), 16)
 
 arg : List(Str), U64 -> Str
 arg = |args, idx| List.get(args, idx) ?? ""
-
-json_u64_or : RocJson, Str, U64 -> U64
-json_u64_or = |obj, key, fallback| RocJson.get_digits_u64_or(obj, key, 19, fallback)
 
 json_array_or : RocJson, Str -> List(RocJson)
 json_array_or = |obj, key| match RocJson.get(obj, key) {
@@ -893,4 +1125,91 @@ expect {
 expect {
     m = run(rolled, ["as p2", "reset"])
     m.phase == "roll" and m.viewer == "p2" and List.len(m.seats) == 2 and m.last_msg == "RESET liars-dice"
+}
+
+# Solo: the cpu seat rolls itself, `roll` with no salt picks one for p1,
+# bidding opens with p1 to act, and neither the cpu dice nor either salt
+# reaches the records or p1's view.
+solo_rolled : Model
+solo_rolled = run(init(0), ["solo", "roll"])
+
+expect {
+    rec = records(solo_rolled)
+    solo_rolled.cpu
+    and solo_rolled.phase == "bid"
+    and solo_rolled.turn == 0
+    and solo_rolled.viewer == "p1"
+    and seat_at(solo_rolled, 1).commit != ""
+    and seat_at(solo_rolled, 0).salt == "auto-p1-r1-s0"
+    and !(Str.contains(rec, dice_text(seat_at(solo_rolled, 1).dice)))
+    and !(Str.contains(rec, "cpu-p2-r1-s0"))
+    and !(Str.contains(rec, "auto-p1-r1-s0"))
+    and Str.contains(rec, "\"cpu\"")
+    and Str.ends_with(line_at(projection(solo_rolled, "p1"), 1), "(cpu)")
+    and !(Str.contains(line_at(projection(solo_rolled, "p1"), 1), "["))
+    and !(Str.contains(stdio_view(solo_rolled), "cpu-p2-r1-s0"))
+    and Str.contains(stdio_view(solo_rolled), "[Solo] [Roll] [Raise] [Liar] [Hint] [Next]")
+    and run(solo_rolled, ["as p2"]).last_msg == "ERROR: cpu_seat_hidden"
+    and run(solo_rolled, ["as p2"]).viewer == "p1"
+}
+
+# A human bid is answered by the cpu, and `raise` bids for the human and
+# is answered too; `hint` only reports.
+expect {
+    answered = run(solo_rolled, ["bid 1 6"])
+    raised = run(solo_rolled, ["raise"])
+    hinted = run(solo_rolled, ["hint"])
+    answered.phase == "bid" and answered.turn == 0 and answered.bid.qty == 2 and answered.viewer == "p1"
+    and raised.has_bid and (raised.turn == 0 or raised.round > 1 or raised.phase == "over")
+    and Str.contains(hinted.last_msg, "expected")
+    and hinted.seats == solo_rolled.seats and hinted.phase == solo_rolled.phase and hinted.turn == solo_rolled.turn
+    and Str.contains(run(answered, ["hint"]).last_msg, "expected")
+}
+
+# Three solo seats: both cpu seats roll, and reset keeps cpu mode and
+# rolls them again while p1 is still to roll.
+expect {
+    m = run(init(0), ["seats 3", "solo", "roll"])
+    reset = run(solo_rolled, ["reset"])
+    List.len(m.seats) == 3 and m.phase == "bid" and m.turn == 0
+    and seat_at(m, 1).commit != "" and seat_at(m, 2).commit != ""
+    and reset.cpu and reset.phase == "roll" and reset.viewer == "p1" and seat_at(reset, 1).commit != ""
+    and !(run(solo_rolled, ["solo"]).cpu)
+}
+
+## A whole solo game from p1's side: roll when rolling, call any bid the
+## cpu makes, otherwise open at one six and let the cpu answer.
+solo_play_out : Model, U64 -> Model
+solo_play_out = |model, fuel| {
+    if fuel == 0 or model.phase == "over" {
+        model
+    } else if model.phase == "roll" {
+        solo_play_out(run(model, ["roll"]), fuel - 1)
+    } else if model.has_bid {
+        solo_play_out(run(model, ["liar"]), fuel - 1)
+    } else {
+        solo_play_out(run(model, ["bid 1 6"]), fuel - 1)
+    }
+}
+
+# A full solo game ends with a winner, and `next` deals another one with
+# the next seed, cpu mode kept and the cpu seat already rolled.
+expect {
+    done = solo_play_out(solo_rolled, 100)
+    again = run(done, ["next"])
+    done.phase == "over" and done.winner != "" and done.cpu and done.viewer == "p1"
+    and run(solo_rolled, ["next"]).last_msg == "ERROR: game_not_over"
+    and again.cpu and again.phase == "roll" and again.round == 1 and again.seed == done.seed + 1
+    and again.viewer == "p1" and seat_at(again, 1).commit != "" and seat_at(again, 0).commit == ""
+    and List.all(again.seats, |s| s.count == 5)
+}
+
+# A solo snapshot restores the same game, cpu mode included; a snapshot
+# from before cpu mode restores with it off.
+expect {
+    m = run(solo_rolled, ["bid 1 6"])
+    back = restore(snapshot(m))
+    legacy = restore("{\"v\":\"LDICE1\",\"viewer\":\"p1\",\"phase\":\"roll\",\"round\":1,\"turn\":0,\"has_bid\":false,\"bid_seat\":0,\"bid_qty\":0,\"bid_face\":0,\"winner\":\"\",\"seed\":0,\"steps\":0,\"last_msg\":\"READY\",\"journal\":[],\"seats\":[{\"name\":\"p1\",\"count\":5,\"dice\":\"\",\"salt\":\"\",\"commit\":\"\"},{\"name\":\"p2\",\"count\":5,\"dice\":\"\",\"salt\":\"\",\"commit\":\"\"}]}")
+    back == m and back.cpu and snapshot(back) == snapshot(m)
+    and !(legacy.cpu) and legacy.phase == "roll" and List.len(legacy.seats) == 2
 }

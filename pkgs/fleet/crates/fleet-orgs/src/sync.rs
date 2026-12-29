@@ -305,8 +305,10 @@ mod tests {
         );
         let gh = MockGh { entries };
         let db = MockSql::default();
-        let err = sync(&db, &gh, &MockJwts, &["primary", "replayed"], &|| 1_700_000_000)
-            .expect_err("duplicate slug in one run must fail closed");
+        let err = sync(&db, &gh, &MockJwts, &["primary", "replayed"], &|| {
+            1_700_000_000
+        })
+        .expect_err("duplicate slug in one run must fail closed");
         assert!(err.contains("duplicate app slug 'fleet-app'"), "{err}");
         let prune_count = db
             .calls
@@ -331,7 +333,10 @@ mod tests {
         let db = MockSql::default();
         let err = sync(&db, &gh, &MockJwts, &["dup"], &|| 1_700_000_000)
             .expect_err("duplicate account_login in installations must fail closed");
-        assert!(err.contains("duplicate installation for account 'acme'"), "{err}");
+        assert!(
+            err.contains("duplicate installation for account 'acme'"),
+            "{err}"
+        );
         assert!(
             !db.calls.borrow().iter().any(|(sql, _)| sql == PRUNE_STALE),
             "rejected app must not execute PRUNE_STALE"

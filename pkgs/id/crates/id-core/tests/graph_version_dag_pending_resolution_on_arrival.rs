@@ -55,6 +55,6 @@ fn pending_edge_waits_for_both_versions_and_resolves_when_second_arrives() {
             outcome: Ok(Admission::Accepted),
         }]
     );
-    assert!(dag.pending().is_empty());
+    assert_eq!(dag.pending(), []);
     assert_eq!(dag.edges(), vec![edge]);
 }

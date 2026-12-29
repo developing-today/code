@@ -105,7 +105,14 @@ async function openPage(url, mobile, identity) {
         }
         assert.deepEqual(command, { op: "finish", ticket: "studio", response: proof });
         identity = { id: "u-" + testId };
-        return await route.fulfill({ json: {} });
+        return await route.fulfill({ json: identity });
+      }
+      if (dest.pathname === "/try/player/profile") {
+        // Sign-in must observe the same actor in the active browser session
+        // before it can reload and restore the unpublished draft.
+        assert.equal(req.method(), "GET");
+        assert.equal(identity?.id, "u-" + testId);
+        return await route.fulfill({ json: identity });
       }
       if (await serveFixture(route, dest, identity)) return;
       assert.equal(req.method(), "GET");
@@ -519,7 +526,11 @@ async function publish(page, label, resume = false) {
 
 async function openGalleryItem(page, name) {
   await page.click("#galleryBtn");
-  await page.locator(`#community button[title="${name}"]`).click();
+  const card=page.locator(`#community button[title="${name}"]:enabled`);
+  await card.waitFor();
+  assert.match(await card.textContent(),/By [A-Za-z ]+ \d+/);
+  assert.doesNotMatch(await card.innerHTML(),/u-[a-f0-9]{8}/,"no actor ID in gallery credits or tooltip");
+  await card.click();
   await page.locator("#gallery").waitFor({ state: "hidden" });
 }
 
@@ -565,6 +576,30 @@ async function checkCatalog() {
     await page.context().close();
   }
   assert.ok(references.some(r => r.name === name && r.guest && r.id === id));
+  // A pasted revision is a lookup, even if the selected pack has no name
+  // matches. Only the explicit action may contact the public graph.
+  for (const touch of [true, false]) {
+    const recipient = await openPage(home, touch, null);
+    if (touch) await recipient.selectOption("#group", "external");
+    const reads = () => guestReads.filter(read => read.blob === id).length;
+    const beforeLookup = reads();
+    await recipient.fill("#search", id);
+    const open = recipient.getByRole("button", { name: "Open graph sprite", exact: true });
+    await open.waitFor();
+    assert.equal(reads(), beforeLookup, "typing alone does not fetch a graph object");
+    assert.equal(await recipient.locator("#count").innerText(), "Graph ID");
+    if (touch) await open.tap();
+    else await recipient.press("#search", "Enter");
+    await recipient.waitForFunction(value => document.querySelector("#assetID")?.value === value, id);
+    assert.ok(reads() > beforeLookup, "the requested revision was read");
+    await checkFrames(recipient, frames);
+    await recipient.fill("#search", "sha256:" + digest(bytes));
+    await recipient.getByRole("button", { name: "Look up SHA-256", exact: true }).waitFor();
+    await recipient.fill("#search", "content/raw-blake3-256.short");
+    await recipient.locator("#grid > small").waitFor();
+    assert.equal(await open.count(), 0, "a malformed address offers no graph lookup");
+    await recipient.context().close();
+  }
   const url = new URL(home);
   url.searchParams.set("sprite", id);
   const reopened = await openPage(url, false, null);
@@ -605,6 +640,75 @@ async function checkCatalog() {
   await reopened.context().close();
   assert.equal(published.length, 0, "a catalog reference is never published as a user drawing");
   return id;
+}
+
+// Oracle: the game must see a late private restore without being reopened,
+// survive a failed first read, and refuse stale pixels after a name is reused.
+async function checkLateDrawing(){
+  const page=await openPage(home,true,null);
+  const name="user/late-arrival";
+  const before=[queries.length,published.length,references.length];
+  await page.evaluate(async name=>{
+    const { mountPicker,localPilot,pilotPatch }=await import("./pilot.mjs");
+    const button=document.createElement("button");
+    document.body.prepend(button);
+    window.applied=[];
+    window.idSaveSuffix="/picker-test";
+    // The real IndexedDB open can fail transiently on a mobile device.
+    const open=indexedDB.open;
+    indexedDB.open=function(...args){
+      if(args[0]==="id.sprite-studio/picker-test"){
+        delete indexedDB.open;
+        throw new DOMException("Temporary failure","UnknownError");
+      }
+      return open.apply(this,args);
+    };
+    window.picker=mountPicker(button,{
+      label:"pilot",base:"hero/pilot",key:"pacifism/resume",
+      prepare:pilotPatch,adaptDevice:localPilot,
+      apply:(raw,choice)=>window.applied.push({choice,patch:JSON.parse(raw)}),
+    });
+    window.picker.open("device",name);
+  },name);
+  const modal=page.locator("dialog.id-skins");
+  await modal.locator(".skin-retry").tap();
+  await modal.locator(".skin-status").filter({hasText:"No matches"}).waitFor();
+  const save=async (color,notify)=>page.evaluate(async ({color,notify,name})=>{
+    const db=await new Promise((resolve,reject)=>{
+      const req=indexedDB.open("id.sprite-studio/picker-test",1);
+      req.onsuccess=()=>resolve(req.result);
+      req.onerror=()=>reject(req.error);
+    });
+    await new Promise((resolve,reject)=>{
+      const tx=db.transaction("drawings","readwrite");
+      tx.objectStore("drawings").put({name,artwork:{name,slot:"icon",width:2,height:1,
+        frames:[{ms:100,pixels:[color,""]}]}});
+      tx.oncomplete=resolve;
+      tx.onabort=()=>reject(tx.error);
+    });
+    db.close();
+    if(notify)window.dispatchEvent(new CustomEvent("id-saves-restored",
+      {detail:{kind:"sprite",names:[name]}}));
+  },{color,notify,name});
+  await save("#ffc94c",true);
+  await modal.locator('.skin-card[aria-pressed="true"]').waitFor();
+  assert.equal(await modal.locator(".skin-search").inputValue(),name);
+  await save("#3388ff",false);
+  await modal.locator(".skin-use").tap();
+  await modal.locator(".skin-status").filter({hasText:"changed or is missing"}).waitFor();
+  assert.equal(await page.evaluate(()=>window.applied.length),0);
+  await modal.locator(".skin-retry").tap();
+  await modal.locator('.skin-card[aria-pressed="true"]').waitFor();
+  await modal.locator(".skin-use").tap();
+  await modal.waitFor({state:"hidden"});
+  const applied=await page.evaluate(()=>window.applied);
+  assert.equal(applied.length,1);
+  assert.equal(applied[0].choice.name,name);
+  assert.equal(applied[0].choice.source,"device");
+  assert.equal(applied[0].patch.v,"IDSP1");
+  assert.deepEqual([queries.length,published.length,references.length],before,
+    "a private restore and equip must make no graph requests");
+  await page.context().close();
 }
 
 async function mountPicker(page) {
@@ -657,6 +761,8 @@ async function checkPicker(page, patch, stockId, sharedId) {
   await modal.locator('[data-source="public"]').tap();
   await modal.locator('.skin-card[title^="user/moonrise"]:enabled').waitFor();
   assert.equal(await modal.locator('.skin-card[title^="user/twilight"]').count(), 0);
+  assert.doesNotMatch(await modal.locator(".skin-grid").innerHTML(),/u-[a-f0-9]{8}/,
+    "picker cards must not expose account IDs in captions, tooltips or accessible names");
   await modal.locator(".skin-search").fill("sunri");
   const shared = await select("user/sunrise");
   assert.deepEqual(shared.patch, patch);
@@ -789,6 +895,7 @@ try {
   assert.equal(published.length,0);
   await importer.context().close();
   await checkPackWorkflow();
+  await checkLateDrawing();
   const stockId = await checkCatalog();
   const page = await openPage(home, true, actor);
   await checkKenney(page);

@@ -1,3 +1,4 @@
+import layout.FlexTrack
 import layout.Layout
 
 Consumer := {}.{}
@@ -230,3 +231,6 @@ expect {
         }
     }
 }
+
+# The gap is deducted before distributing the uneven remainder.
+expect FlexTrack.split_two(101, 1, 1, 2) == Ok({ first: 50, second: 49, gap: 2 })

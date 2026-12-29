@@ -11,7 +11,16 @@ Missing service or context configuration fails closed. The local-only
 declarative production deployment uses `wrangler.deploy.toml` and
 `.github/workflows/id-hosted-worker-deploy.yml` (#27686), which provision
 `TENANCY_DB` (applying `tenancy/migrations/0001`–`0005`), US/EU R2 buckets
-(`BLOBS_US`, `WORLD_BLOBS_US`, `BLOBS_EU`, `WORLD_BLOBS_EU`), and both
+(`BLOBS_US`, `WORLD_BLOBS_US`, `BLOBS_EU`, `WORLD_BLOBS_EU`),
+`REGISTRY_CACHE_TTL_MS = "30000"` (#29625, #30040, #30203: allowing
+bodyless requests and replayable bodies up to 1 MiB
+(`REGISTRY_REPLAY_BODY_MAX`) to route on a 30 s cached registry row with
+`x-hosted-registry-cached: 1`, while `UserDO` verifies the forwarded
+`x-hosted-registry-stamp` at least every 10 s on reads and 1 s on writes
+(`REGISTRY_WRITE_VERIFY_MAX_AGE_MS`), tenant Workers gate on
+`x-hosted-registry-verified: 1` or query `TenantOpsDO`
+`GET /v1/tenant/registry-stamp`, and `POST /v1/registry/drop` clears the
+cache on rebind), and both
 cron triggers (`23 */6 * * *` for the six-hourly publication GC sweep
 plus holder/meter steps, and `41 * * * *` for hourly holder backfill and
 metering rollup, #29651) while omitting account-entitled bindings
@@ -34,16 +43,42 @@ First local-only vertical slice of the hosted data plane (slice 3 of
   their own and are refused when they disagree with the resolved
   record; no configured directory fails closed for every request.
   The binding ceremony itself lives in
-  `pkgs/id/src/hosted_binding.rs`. The front door strips
-  client-supplied internal headers (and the credential itself) and
-  forwards to the per-tenant Durable Object.
+  `pkgs/id/src/hosted_binding.rs`. Before caller auth it serves
+  unauthenticated read-only diagnostics on
+  `GET|HEAD /v1/capabilities` (`src/capabilities.ts`, #28660) alongside
+  the dedicated internal rebind, tenancy, and migration-operator
+  branches. After auth and registry checks, `/v1/publications/*` routes
+  through the `PUBLIC_PLANE` Durable Object namespace binding to the
+  jurisdiction's `PublicPlaneDO` (`src/public-plane-do.ts`, #12807;
+  failing closed when unbound); otherwise the front door strips client-supplied internal
+  headers (and the credential itself) and forwards to the per-tenant
+  Durable Object.
+- For `/ws/graph/data` and `/ws/graph/control` (`src/graph-session.ts`,
+  #34282, #34301), inspect `bindings.graph_session_service` and
+  `auth.graph_caller_context` in `GET /v1/capabilities` alongside
+  `auth.front_door_callers` and `bindings.tenancy_db`. These redacted
+  flags check configuration only. A graph upgrade requires an active
+  tenant (`403 graph_tenant_unavailable` otherwise), a callable
+  `GRAPH_SESSION_SERVICE` binding, and dedicated graph context settings
+  (`GRAPH_CALLER_CONTEXT_SECRET` of at least 32 UTF-8 bytes,
+  `GRAPH_CALLER_CONTEXT_ISSUER`, and `GRAPH_CALLER_CONTEXT_AUDIENCE`).
+  Use a distinct signing key and audience for graph sessions. Sharing
+  the issuer is allowed. If either key bytes or audience match the
+  corresponding world setting, both upgrades return 503 and the
+  diagnostic reports `graph_caller_context_misconfigured`. The check
+  also applies during partial provisioning. Graph-only deployments do
+  not need world settings. The diagnostic never contacts the service.
+  Live readiness still requires independent
+  checks of tenancy, membership, pairing and revocation on both upgrades.
 - `src/routing.ts` — the only module that touches the raw `USERS`
   namespace. Objects are named by the stable `binding_id` minted at
   binding time (32 lowercase hex chars) — never email, never a provider
   subject. Both the ID and the stub come from the same
   `env.USERS.jurisdiction(jurisdiction)` restricted namespace. There is
   no unrestricted fallback: an unavailable restriction fails closed.
-- `src/user-do.ts` — `UserDO`: versioned SQLite schema bootstrapped
+- `src/user-do.ts` — `UserDO`: versioned SQLite schema (`SCHEMA_VERSION = 3`,
+  core KV/blob/meter tables, 18 `bridge_*` tables (including `bridge_range_total`), and `sync_coord` /
+  `sync_coord_heads` from `src/sync-coord.ts`, #30582) bootstrapped
   idempotently in `blockConcurrencyWhile` before serving; the first
   routed request binds the object immutably to its
   (binding_id, jurisdiction); a common guard runs before every read or
@@ -96,8 +131,10 @@ First local-only vertical slice of the hosted data plane (slice 3 of
   `x-hosted-registry-drop: 1`). `BlobHolderDO` serves `GET /v1/internal/blob-holders/state`
   and `POST /v1/internal/blob-holders/{admit,release,sweep,backfill,promote}`
   behind `x-blob-holder: 1`; ledgers start dry until a backfill and
-  two dry sweeps complete. Storage
-  metering and the per-user ceiling (`USER_CEILING_BYTES`) are
+  two dry sweeps complete, and setting `BLOB_HOLDER_GC = "live"` lets
+  the scheduled driver promote `BlobHolderDO` shards to delete (#29536). Storage
+  metering and the per-user ceiling (`USER_CEILING_BYTES`, plus
+  `TENANT_D1_CEILING_BYTES` for the D1 data plane in #15538) are
   implemented, not later steps. So is the per-binding request cap
   (#15485): with `USER_REQUEST_CEILING` set, requests past that many
   in a `USER_REQUEST_WINDOW_SECONDS` window (default one day) get a
@@ -116,7 +153,9 @@ First local-only vertical slice of the hosted data plane (slice 3 of
   source never unfreezes, and a replayed freeze at an old epoch is
   refused.
 - Directory migration epochs (#3404, `planDirectoryTransition` and
-  `PersistentHostedAccountDirectory.transition`): an account record
+  `PersistentHostedAccountDirectory.transition`, backed by the optional
+  `HOSTED_DIRECTORY` transitional route-projection binding consulted
+  only for migration state): an account record
   moves stable, pending, frozen, verified, switched and back to stable
   by compare-and-set on the whole record it was read as. Begin and
   switch advance the routing epoch, abort advances it again, a retried
@@ -178,6 +217,11 @@ deterministic WFP script. Before an upload, TenantOps compares the trusted
 module digest with any active proof; it permits the same module on retry and
 refuses a changed module before the deterministic script is overwritten.
 Active code updates need versioned script names and a central route switch.
+Per-request tenant Worker execution limits are configured via the optional
+`TENANT_WORKER_LIMITS` JSON variable (`{ cpuMs?, subRequests? }`, `1..300000`
+ms CPU and `1..10000` subrequests, `src/tenant-worker-limits.ts`, #30975);
+absent or empty applies no override, while malformed values fail closed with
+`503 tenant_worker_limits_invalid`.
 No production deployment is part of this code-only change. See the [upload
 design and verification contract](../../../doc/2026-12-06T01-43-00Z_feature_tenant_worker_upload/2026-12-06T01-43-00Z_feature_tenant_worker_upload.md).
 
@@ -310,10 +354,14 @@ ever appears. See `tenancy/README.md`.
 
 After the login service has verified provider identity and the
 client-held ID-key proof, it can create the first account and binding
-with `POST /v1/internal/tenancy/initial-binding`. The request uses the
-central registry's account and binding fields; configure
-`TENANCY_REGISTRY_WRITE_TOKEN` only for that trusted service. The route
-is disabled when the token is absent and writes through `TenancyRegistry`.
+with `POST /v1/internal/tenancy/initial-binding` and inspect registry
+rows via `GET /v1/internal/tenancy/account` and
+`GET /v1/internal/tenancy/binding` (`src/initial-binding-route.ts`).
+Requests use the central registry's account and binding fields;
+configure `TENANCY_REGISTRY_WRITE_TOKEN` only for that trusted service.
+These routes are disabled when the token is absent, return `405
+method_not_allowed` on wrong methods, and operate through
+`TenancyRegistry`.
 
 The binding service can publish a completed rebind with
 `POST /v1/internal/bindings/rebind`, using the snake_case
@@ -326,15 +374,28 @@ without that pinned key, the route stays closed.
   object per tenant, named by `binding_id`, implementing the design
   §4 provisioning state machine over the `tenant_db` row —
   `requested → db_creating → db_ready → active`, suspension,
-  export-only, and two-phase deletion (credential revocation,
-  cooling-off window, drop, tombstone). Creation is intent-first
+  export-only, two-phase deletion (credential revocation,
+  cooling-off window, drop, tombstone), and platform D1 event-log
+  residency cutover (`POST /v1/tenant/event-log/flip`). Creation is intent-first
   under a deterministic request id, so concurrent sign-ups create
   exactly one database; every step checks the actor §4 names for
-  it. Bound as `TENANT_OPS` in `wrangler.toml` but not routed by
-  the front door — the tenancy Worker drives it. The Turso
-  management API sits behind a provider seam; unconfigured, it
-  fails closed. `test/tenant-ops.test.ts` exercises the machine
-  against the real tenancy migrations.
+  it. Bound as `TENANT_OPS` in `wrangler.toml` and
+  `wrangler.deploy.toml`; the front door routes owner-scoped
+  `/v1/tenant` and `/v1/tenant/*` calls to it (#15481), minting the
+  owner actor from the authenticated binding and failing closed
+  (`503 tenant_ops_unavailable`) when unconfigured (operator and
+  platform roles are never minted at the front door). Cloudflare D1
+  tenant database provisioning (`src/d1-provider.ts`, #15538) sits behind
+  the `TENANT_DB_PROVIDER` seam (or builds from
+  `D1_PROVISIONING_ACCOUNT_ID` and `D1_PROVISIONING_API_TOKEN`);
+  unconfigured, it fails closed. Identity-link mutations under
+  `/v1/tenant/identity-links*` require `IDENTITY_LINK_PROOF_KEY` and
+  fail closed (`503`) when unset. It also serves the internal
+  `GET /v1/tenant/registry-stamp` verification route (#30203) for
+  tenant Workers, refusing front-door callers (`x-hosted-front-door: 1`)
+  with `404 not_found` and unbound `TENANCY_DB` with
+  `503 tenancy_db_unavailable`. `test/tenant-ops.test.ts` exercises the
+  machine against the real tenancy migrations.
 
 ## Local reality check (verified 2026-11-03, wrangler dev / workerd)
 
@@ -371,8 +432,8 @@ serves no authoritative snapshot.
 
 - `src/event.ts` + `src/ed25519.ts` — the signed event as
   `chain.rs::decode` verifies it (canonical CBOR via
-  `hosted-primitives/src/canonical-cbor.ts`, Ed25519 over the signing
-  bytes, BLAKE3 operation IDs via `hosted-primitives/src/blake3.ts`),
+  `pkgs/hosted-primitives/src/canonical-cbor.ts`, Ed25519 over the signing
+  bytes, BLAKE3 operation IDs via `pkgs/hosted-primitives/src/blake3.ts`),
   and a signer for clients/tests.
 - `src/bridge-store.ts` — native ingest semantics (accept /
   duplicate / fork / waiting / frozen, the release drain, fork
@@ -391,6 +452,10 @@ serves no authoritative snapshot.
   RESUME_PAGED and send no heads; the server answers with its heads
   in HEADS pages of at most 2,048, so no opening frame grows with
   the author count (#30609).
+- A pull may name a window of authors, `from` (inclusive) and
+  `until` (exclusive), and send only that window's positions; a page
+  with more answers `x-bridge-next-from`, where the next window
+  starts (#31335). A pull without a window covers every author.
 - Routes: `GET /v1/bridge/challenge`, `POST /v1/bridge/b02-snapshot`,
   `GET /v1/bridge/heads`, `POST /v1/bridge/push`, `POST /v1/bridge/pull`,
   `GET /v1/bridge/export`, `GET /v1/bridge/export/objects`,
@@ -445,10 +510,12 @@ Triggers, both tracked under Surface 7 in `doc/fleet-schedule-registry.md`
 
 ## Tests
 
-- `npm test` — routing unit tests (validation, restricted-namespace
-  selection, fail-closed on unavailable restriction) with plain
-  `node --test`; the bridge suites (codec, store, range, session
-  acceptance, DO routes) run in the same command.
+- `npm test` discovers every top-level `test/*.test.ts` file in sorted order
+  and runs the suite with `node --experimental-transform-types --test`.
+  New suites are included automatically. An empty inventory or a failing
+  test fails the command.
+- `npm run test:world-blobs` — targeted `node --experimental-transform-types --test`
+  run of `test/routing.test.ts` and `test/world-blob-store.test.ts`.
 - `npm run smoke` — two local `wrangler dev` passes: (1) the app
   worker fail-closed matrix (401/403/503 above); (2) `UserDO`
   bootstrap / identity-guard / isolation through the test-only harness
@@ -466,9 +533,12 @@ review round — not the permanent currency service:
 - `ledger.ts` — in-process ledger stub behind the gateway interface
   (TigerBeetle-shaped semantics: unique request IDs,
   `exists_with_different_fields`, two-phase holds, watermarks).
-- `gateway.ts` — single-process stub gateway, the only ledger
-  client: transfers, holds + post/void, gateway-signed balance
-  snapshots (server-scoped, token admin key), request-ID lookup,
+- `gateway.ts` — single-process stub gateway (in-package PoC surface,
+  not routed by `src/worker.ts`), the only ledger client: serves
+  `POST /v1/transfers`, `POST /v1/holds`, `POST /v1/holds/{id}/post`,
+  `POST /v1/holds/{id}/void`, `GET /v1/balances/{account}`
+  (gateway-signed, server-scoped snapshots), and `GET /v1/transfers/{id}`
+  (request-ID lookup; `404 transfer_not_found` when unknown), plus
   bilateral signed double-entry for cross-server transfers.
 - `relay.ts` — the hosted-edition UserDO relay: persists
   {request ID, intent hash, state} before the gateway fetch, caches

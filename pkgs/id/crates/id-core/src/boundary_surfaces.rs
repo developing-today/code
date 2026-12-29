@@ -176,6 +176,7 @@ impl FrameworkOutcome {
 /// source category, at which assurance level. Deliberately has no field
 /// that could carry a raw evidence value (§3.3, §8 audit rule).
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct EvidenceClass {
     /// The boundary plane the evidence was offered for.
     pub plane: String,
@@ -188,9 +189,12 @@ pub struct EvidenceClass {
 
 /// A #5883-style decision-log entry (§8): scope, boundary version,
 /// evidence classes and assurance levels consulted, the outcome, and the
-/// actor. Raw evidence values are not logged — no field of this struct
+/// actor.
+///
+/// Raw evidence values are not logged — no field of this struct
 /// can hold one.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct DecisionLogEntry {
     /// The surface that rendered the decision.
     pub surface: String,
@@ -212,6 +216,8 @@ pub struct DecisionLogEntry {
     pub at: u64,
 }
 
+/// The result of one surface check.
+///
 /// The result of one surface check: the outcome to render, and the
 /// decision-log entry to persist when the outcome is not a plain allow
 /// (§8: every deny, step-up or quarantine is logged; `warn` logs by its
@@ -252,7 +258,9 @@ pub fn is_trusted_peer(peer: &str, trust_roots: &BTreeSet<String>) -> bool {
 
 /// A peer's claim about a subject, graded as the design grades it (§8):
 /// a federated peer's assertion is `Self`-grade evidence from that peer
-/// until the operator adds the peer to its trust roots. An untrusted
+/// until the operator adds the peer to its trust roots.
+///
+/// An untrusted
 /// peer's claim is returned with its assurance capped at
 /// [`ResidencyAssurance::SelfDeclared`], so it cannot satisfy a bar that
 /// requires a trusted issuer; a trust root's claim passes unchanged.
@@ -279,7 +287,7 @@ const fn plane_name(plane: Plane) -> &'static str {
     }
 }
 
-const fn deny_reason_class(reason: &DenyReason) -> &'static str {
+const fn deny_reason_class(reason: DenyReason) -> &'static str {
     match reason {
         DenyReason::NoRequiredPlanes => "no_required_planes",
         DenyReason::PlaneUnknown(_) => "plane_unknown",
@@ -293,14 +301,16 @@ const fn deny_reason_class(reason: &DenyReason) -> &'static str {
     }
 }
 
-const fn assurance_reason_class(reason: &AssuranceDenyReason) -> &'static str {
+const fn assurance_reason_class(reason: AssuranceDenyReason) -> &'static str {
     match reason {
         AssuranceDenyReason::BelowAssuranceBar { .. } => "below_assurance_bar",
         AssuranceDenyReason::NoSubjectEvidence(_) => "no_subject_evidence",
     }
 }
 
-/// Check one surface action through the shared evaluator. This is the
+/// Check one surface action through the shared evaluator.
+///
+/// This is the
 /// only path a surface uses: it names the specific enforcement `point`
 /// being exercised and supplies its hops (as `claims` about the subject),
 /// and the adapter does the rest —
@@ -371,8 +381,7 @@ pub fn check_surface(
         subject: subject.to_owned(),
         min_assurance: effective
             .minimum_assurance
-            .map(assurance_to_residency)
-            .unwrap_or(ResidencyAssurance::SelfDeclared),
+            .map_or(ResidencyAssurance::SelfDeclared, assurance_to_residency),
     };
     let (placement, assurance) = match evaluate_declared(&declaration, claims, now, verifier) {
         crate::residency::AssuredDecision::Allow => return allow,
@@ -420,11 +429,11 @@ pub fn check_surface(
     };
     let mut reasons: Vec<String> = placement
         .iter()
-        .map(|r| deny_reason_class(r).to_owned())
+        .map(|r| deny_reason_class(*r).to_owned())
         .chain(
             assurance
                 .iter()
-                .map(|r| assurance_reason_class(r).to_owned()),
+                .map(|r| assurance_reason_class(*r).to_owned()),
         )
         .collect();
     reasons.sort();
@@ -721,7 +730,7 @@ mod tests {
                     minimum_assurance: BoundaryAssurance::OrgAttested,
                     accepted_sources: accepted,
                 },
-                enforcement: [EnforcementPoint::Login].into_iter().collect(),
+                enforcement: std::iter::once(EnforcementPoint::Login).collect(),
                 failure: FailureBehaviour::Deny,
                 data_ref: None,
                 enabled: true,
@@ -746,7 +755,7 @@ mod tests {
         };
         let unrestricted = run(BTreeSet::new());
         assert_eq!(unrestricted.outcome, FrameworkOutcome::Allow);
-        let restricted = run(["control-plane".to_owned()].into_iter().collect());
+        let restricted = run(std::iter::once("control-plane".to_owned()).collect());
         assert!(
             matches!(restricted.outcome, FrameworkOutcome::Deny { .. }),
             "source outside the effective restriction must deny, got {:?}",
@@ -799,7 +808,7 @@ mod tests {
             "untrusted peer claims are capped at Self"
         );
 
-        let roots: BTreeSet<String> = [peer.to_owned()].into_iter().collect();
+        let roots: BTreeSet<String> = std::iter::once(peer.to_owned()).collect();
         let kept: Vec<SubjectEvidence> = asserted
             .iter()
             .cloned()
@@ -917,5 +926,44 @@ mod tests {
             Some(BoundaryAssurance::OrgAttested)
         );
         assert_eq!(entry.actor, ActorId("admin".into()));
+    }
+
+    #[test]
+    fn evidence_class_and_decision_log_entry_reject_unknown_fields() {
+        let d = declaration(&[EnforcementPoint::Login], FailureBehaviour::Deny, 7);
+        let eff = crate::boundary::effective(Some(&d), None, None).expect("composes");
+        let result = check(
+            EnforcementPoint::Login,
+            &eff,
+            &claims("alice", ResidencyAssurance::SelfDeclared),
+        );
+        let entry = result.log_entry.expect("logged");
+
+        let mut entry_val = serde_json::to_value(&entry).unwrap();
+        assert_eq!(
+            serde_json::from_value::<DecisionLogEntry>(entry_val.clone()).unwrap(),
+            entry
+        );
+        entry_val
+            .as_object_mut()
+            .unwrap()
+            .insert("raw_evidence".to_owned(), serde_json::json!("pii"));
+        assert!(serde_json::from_value::<DecisionLogEntry>(entry_val).is_err());
+
+        let cls = EvidenceClass {
+            plane: "residency".to_owned(),
+            source: "provider".to_owned(),
+            assurance: BoundaryAssurance::OrgAttested,
+        };
+        let mut cls_val = serde_json::to_value(&cls).unwrap();
+        assert_eq!(
+            serde_json::from_value::<EvidenceClass>(cls_val.clone()).unwrap(),
+            cls
+        );
+        cls_val
+            .as_object_mut()
+            .unwrap()
+            .insert("raw_value".to_owned(), serde_json::json!("secret"));
+        assert!(serde_json::from_value::<EvidenceClass>(cls_val).is_err());
     }
 }

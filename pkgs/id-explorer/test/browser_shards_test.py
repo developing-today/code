@@ -43,6 +43,35 @@ class Catalog(TestCase):
                         self.assertEqual(parts[i], [heavy])
 
     @patch("browser_shards.subprocess.run")
+    def test_save_failure_stops_shard_before_artifact_copy(self, run):
+        with TemporaryDirectory() as directory:
+            root = Path(directory) / "id"
+            web = root / "examples/roc-web-wasm"
+            apps = ["dice-notation-lab", "laundry-symbols"]
+            run.side_effect = [None, RuntimeError("restore failed")]
+            with (
+                patch.object(shards, "ROOT", root),
+                patch.object(shards, "WEB", web),
+                patch.object(shards, "groups", return_value=[apps]),
+                self.assertRaisesRegex(RuntimeError, "restore failed"),
+            ):
+                shards.main(["build", "0"])
+            self.assertEqual(
+                run.call_args_list[0].args[0], ["bash", web / "build-apps.sh", *apps]
+            )
+            run.assert_called_with(
+                [
+                    "node",
+                    root.parent / "id-explorer/test/checkpoint-replays.mjs",
+                    web / "web/apps",
+                    *apps,
+                ],
+                check=True,
+                timeout=90,
+            )
+            self.assertFalse((root.parent / "id-explorer/roc-output").exists())
+
+    @patch("browser_shards.subprocess.run")
     def test_collect(self, validate):
         with TemporaryDirectory() as directory:
             root = Path(directory)

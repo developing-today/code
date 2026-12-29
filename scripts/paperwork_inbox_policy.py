@@ -9,6 +9,7 @@ count in shared search; exports carry paths, hashes and metadata and
 verify in a clean directory. Extraction stays optional/local; host
 wiring stays on #22591.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -20,15 +21,21 @@ def digest(content: bytes) -> str:
 
 class Inbox:
     def __init__(self):
-        self.docs = {}       # id -> {name, hash, title, tag, filed_to, denied, complete}
+        self.docs = {}  # id -> {name, hash, title, tag, filed_to, denied, complete}
         self._next = 1
 
     def import_doc(self, name, content, denied=False, complete=True):
         doc_id = f"doc-{self._next}"
         self._next += 1
-        self.docs[doc_id] = {"name": name, "hash": digest(content),
-                             "title": None, "tag": None, "filed_to": None,
-                             "denied": denied, "complete": complete}
+        self.docs[doc_id] = {
+            "name": name,
+            "hash": digest(content),
+            "title": None,
+            "tag": None,
+            "filed_to": None,
+            "denied": denied,
+            "complete": complete,
+        }
         return doc_id
 
     def duplicate_groups(self):
@@ -65,15 +72,28 @@ class Inbox:
         return sorted(i for i, d in self.docs.items() if not d["complete"])
 
     def shared_search(self, query):
-        hits = [i for i, d in self.docs.items()
-                if not d["denied"] and query.lower() in (d["title"] or d["name"]).lower()]
-        return {"count": len(hits),
-                "previews": [{"id": i, "title": self.docs[i]["title"]} for i in hits]}
+        hits = [
+            i
+            for i, d in self.docs.items()
+            if not d["denied"] and query.lower() in (d["title"] or d["name"]).lower()
+        ]
+        return {
+            "count": len(hits),
+            "previews": [{"id": i, "title": self.docs[i]["title"]} for i in hits],
+        }
 
     def export_manifest(self):
-        return [{"id": i, "path": d["filed_to"] or d["name"], "hash": d["hash"],
-                 "title": d["title"], "tag": d["tag"]}
-                for i, d in sorted(self.docs.items()) if not d["denied"]]
+        return [
+            {
+                "id": i,
+                "path": d["filed_to"] or d["name"],
+                "hash": d["hash"],
+                "title": d["title"],
+                "tag": d["tag"],
+            }
+            for i, d in sorted(self.docs.items())
+            if not d["denied"]
+        ]
 
     @staticmethod
     def verify_manifest(manifest, files):

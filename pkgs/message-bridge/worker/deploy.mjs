@@ -273,11 +273,13 @@ if (args.mode === "deploy") {
   chmodSync(secretsDir, 0o700);
   const secretsFile = join(secretsDir, "secrets.json");
   const secrets = { ACCESS_TOKEN: token, CHATGPT_TOKEN: chatgptToken };
-  // The backup Drive leg (backup.js): the 0x111dev grant, read from
+  // The backup Drive grant (backup.js): the 0x111dev grant, read from
   // Bitwarden under its own names and never created by this deploy.
   // A full deploy replaces the version's secrets with this file, so
-  // the trio must ride along whenever it exists — deploy without it
-  // only when the vault genuinely lacks it, and say so.
+  // the trio must ride along whenever it exists. Since the R2 backup
+  // leg was removed (2026-12-24) the Drive grant is the bridge's
+  // only backup path: refuse to deploy without it rather than ship
+  // a version whose backups all fail closed.
   const driveSecrets = {
     GOOGLE_CLIENT_ID: fromVault(names.driveClientId),
     GOOGLE_CLIENT_SECRET: fromVault(names.driveClientSecret),
@@ -286,7 +288,7 @@ if (args.mode === "deploy") {
   if (driveSecrets.GOOGLE_CLIENT_ID && driveSecrets.GOOGLE_CLIENT_SECRET && driveSecrets.GOOGLE_REFRESH_TOKEN) {
     Object.assign(secrets, driveSecrets);
   } else {
-    console.log("deploy: Drive backup grant incomplete in Bitwarden; deploying without the Drive backup leg");
+    throw new Error("deploy: Drive backup grant incomplete in Bitwarden; refusing to deploy without the bridge's only backup path");
   }
   writeFileSync(secretsFile, JSON.stringify(secrets), {
     mode: 0o600,

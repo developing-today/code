@@ -92,6 +92,54 @@ def module_summary(source):
     return sentence[1] if sentence else text
 
 
+LIB = "examples/roc-world/package.roc"
+
+
+def module_block(source, module):
+    """The members block of `Module := ... .{ ... }`, whose header may wrap."""
+    header = re.search(rf"^{re.escape(module)}(?:\([^()\n]*\))? := ", source, re.M)
+    if not header:
+        return None
+    opening = re.compile(r"\.\{\n").search(source, header.end())
+    if not opening:
+        return None
+    closing = re.compile(r"^\}", re.M).search(source, opening.end())
+    return source[opening.end():closing.start()] if closing else None
+
+
+def module_members(block):
+    """Annotated members, and unannotated ones by their parameters."""
+    text = uncomment_manifest(block)
+    annotations = re.findall(
+        r"^(?:    |\t)([a-z][a-z0-9_]* :[^\n]*(?:\n(?: {5,}|\t{2,})\S[^\n]*)*)", text, re.M,
+    )
+    members = [" ".join(line.strip() for line in annotation.splitlines())
+               for annotation in annotations]
+    # Open-record functions cannot be annotated in this Roc, so list
+    # an unannotated member by its parameters instead of hiding it.
+    annotated = {member.split(" :", 1)[0] for member in members}
+    members += [
+        f"{name} = |{params.strip()}|"
+        for name, params in re.findall(r"^(?:    |\t)([a-z][a-z0-9_]*) = \|([^|\n]*)\|", text, re.M)
+        if name not in annotated
+    ]
+    return members
+
+
+def lib_catalog(root):
+    """The shared world modules every app imports as `lib`, such as RocJson."""
+    path = root / LIB
+    if not path.is_file():
+        return
+    for module in manifest_exports(path.read_text(encoding="utf-8"), path):
+        source = (path.parent / f"{module}.roc").read_text(encoding="utf-8")
+        block = module_block(source, module)
+        yield dict(package="roc-world", module=module,
+                   summary=module_summary(source) or f"See examples/roc-world/{module}.roc",
+                   path=LIB, alias="lib", signatures=module_members(block) if block else [],
+                   bundled=False, lib=True)
+
+
 def catalog(root, include_all=False, *, package=None):
     """Read manifest exports and signatures inside the matching module type."""
     for path, bundled in manifests(root, include_all):
@@ -323,6 +371,8 @@ def matching_members(row, terms):
 
 def show(root, args):
     rows = list(catalog(root, args.all, package=args.package))
+    if args.package in (None, "roc-world", "lib"):
+        rows += list(lib_catalog(root))
     terms = args.query.casefold().split()
     matches = []
     for row in rows:
@@ -331,7 +381,7 @@ def show(root, args):
             continue
         matches.append(dict(row, signatures=members) if args.json and args.matched_signatures else row)
         if not args.json:
-            scope = "" if row["bundled"] else " (source only)"
+            scope = "" if row["bundled"] or row.get("lib") else " (source only)"
             label = f"import {row['alias']}.{row['module']}" if members else row["path"]
             print(f"{row['package']}{scope}  {label}  {row['summary']}")
             for member in members:
@@ -426,9 +476,13 @@ def _inspect_roc_support(app_dir, program):
         or "apply_settings" in blob
         or "pacifism.start" in blob
     )
+    code = uncomment_manifest(blob)
     has_pause_next_tick = bool(
-        "TickLoop." in blob
-        or ("next_tick" in blob and ("paused" in blob or "pause" in blob))
+        re.search(r"\bTickLoop\.", code)
+        or (
+            re.search(r'(?<!\\)"next_tick"', code)
+            and re.search(r"\bpaused?\b", code)
+        )
     )
     has_snapshot_restore = bool(
         ("snapshot :" in blob and "restore :" in blob)

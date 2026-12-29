@@ -4,7 +4,7 @@
 - **Track / Cells**: Track C (`C847-C849`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Source**:
-  - J. Spittka, K. Vos, J.-M. Valin, *RTP Payload Format for the Opus Speech and Audio Codec*, IETF Proposed Standard, June 2015: https://www.rfc-editor.org/info/rfc7587/
+  - J. Spittka, K. Vos, J.-M. Valin, _RTP Payload Format for the Opus Speech and Audio Codec_, IETF Proposed Standard, June 2015: https://www.rfc-editor.org/info/rfc7587/
 
 ## Overview
 

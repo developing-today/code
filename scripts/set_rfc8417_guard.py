@@ -8,6 +8,7 @@ therefore pins the explicit type (typ=secevent+jwt, RFC 8417 section
 any event is acted on. Signature verification itself stays with the
 caller's JOSE stack; this guards the claim shape around it.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -29,9 +30,15 @@ class ValidatedSet:
     event_types: tuple[str, ...]
 
 
-def validate_set(header: dict, payload: dict, *, expected_issuer: str,
-                 expected_audience: str, now: int,
-                 max_skew: int = MAX_CLOCK_SKEW) -> ValidatedSet:
+def validate_set(
+    header: dict,
+    payload: dict,
+    *,
+    expected_issuer: str,
+    expected_audience: str,
+    now: int,
+    max_skew: int = MAX_CLOCK_SKEW,
+) -> ValidatedSet:
     typ = header.get("typ")
     if not isinstance(typ, str) or typ.lower() != SET_TYP:
         raise SetError(
@@ -45,7 +52,9 @@ def validate_set(header: dict, payload: dict, *, expected_issuer: str,
     if iss != expected_issuer:
         raise SetError("iss does not match the expected transmitter")
     aud = payload.get("aud")
-    audiences = (aud,) if isinstance(aud, str) else tuple(aud) if isinstance(aud, list) else ()
+    audiences = (
+        (aud,) if isinstance(aud, str) else tuple(aud) if isinstance(aud, list) else ()
+    )
     if not audiences or not all(isinstance(a, str) for a in audiences):
         raise SetError("aud must be a string or list of strings")
     if expected_audience not in audiences:
@@ -88,17 +97,31 @@ def validate_set(header: dict, payload: dict, *, expected_issuer: str,
 def _self_check() -> None:
     header = {"typ": "secevent+jwt", "alg": "RS256"}
     payload = {
-        "iss": "https://idp.example.com", "aud": "https://rp.example.com",
-        "iat": 1000, "jti": "abc-1", "sub": "user-42",
-        "events": {"https://schemas.openid.net/secevent/risc/event-type/account-credential-change-required": {}},
+        "iss": "https://idp.example.com",
+        "aud": "https://rp.example.com",
+        "iat": 1000,
+        "jti": "abc-1",
+        "sub": "user-42",
+        "events": {
+            "https://schemas.openid.net/secevent/risc/event-type/account-credential-change-required": {}
+        },
     }
-    v = validate_set(header, payload, expected_issuer="https://idp.example.com",
-                     expected_audience="https://rp.example.com", now=1100)
+    v = validate_set(
+        header,
+        payload,
+        expected_issuer="https://idp.example.com",
+        expected_audience="https://rp.example.com",
+        now=1100,
+    )
     assert v.jwt_id == "abc-1" and len(v.event_types) == 1
     try:
-        validate_set({"typ": "JWT", "alg": "RS256"}, payload,
-                     expected_issuer="https://idp.example.com",
-                     expected_audience="https://rp.example.com", now=1100)
+        validate_set(
+            {"typ": "JWT", "alg": "RS256"},
+            payload,
+            expected_issuer="https://idp.example.com",
+            expected_audience="https://rp.example.com",
+            now=1100,
+        )
     except SetError:
         pass
     else:

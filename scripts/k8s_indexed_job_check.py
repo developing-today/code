@@ -55,7 +55,7 @@ def validate_job(job):
     spec = _spec(job)
     if spec.get("completionMode") != "Indexed":
         findings.append("completionMode must be Indexed for sharded batch")
-    template_spec = ((spec.get("template") or {}).get("spec") or {})
+    template_spec = (spec.get("template") or {}).get("spec") or {}
     if template_spec.get("restartPolicy") != "Never":
         findings.append("restartPolicy must be Never for Indexed Jobs")
     completions = spec.get("completions")
@@ -70,33 +70,40 @@ def validate_job(job):
             findings.append("parallelism exceeds completions")
 
     rules = _rules(job)
-    if not any(r.get("action") == "Ignore" and any(
+    if not any(
+        r.get("action") == "Ignore"
+        and any(
             c.get("type") == "DisruptionTarget"
-            for c in (r.get("onPodConditions") or [])) for r in rules):
+            for c in (r.get("onPodConditions") or [])
+        )
+        for r in rules
+    ):
         findings.append(
             "podFailurePolicy needs a DisruptionTarget Ignore rule so "
-            "node drains do not consume the failure budget")
+            "node drains do not consume the failure budget"
+        )
     if not failjob_exit_codes(job):
         findings.append(
-            "podFailurePolicy needs a FailJob rule naming non-retriable "
-            "exit codes")
+            "podFailurePolicy needs a FailJob rule naming non-retriable exit codes"
+        )
 
     per_index = spec.get("backoffLimitPerIndex")
     if not isinstance(per_index, int) or per_index < 0:
         findings.append("backoffLimitPerIndex must be set (>= 0)")
     backoff = spec.get("backoffLimit")
-    if (isinstance(per_index, int) and isinstance(backoff, int)
-            and per_index > backoff):
+    if isinstance(per_index, int) and isinstance(backoff, int) and per_index > backoff:
         findings.append(
             "backoffLimitPerIndex exceeds Job backoffLimit: per-index "
-            "budget can never be reached")
+            "budget can never be reached"
+        )
     max_failed = spec.get("maxFailedIndexes")
     if not isinstance(max_failed, int) or max_failed < 0:
         findings.append("maxFailedIndexes must be set (>= 0)")
     elif completions is not None and max_failed >= completions:
         findings.append(
             "maxFailedIndexes >= completions tolerates every index "
-            "failing: not a budget")
+            "failing: not a budget"
+        )
     return findings
 
 
@@ -118,8 +125,11 @@ def simulate(job, outcomes):
     for index in range(completions):
         attempts = outcomes.get(index)
         if attempts is None:
-            return {"result": "incomplete", "index": index,
-                    "reason": "no outcome recorded for index"}
+            return {
+                "result": "incomplete",
+                "index": index,
+                "reason": "no outcome recorded for index",
+            }
         retries = 0
         done = False
         for attempt in attempts:
@@ -129,37 +139,56 @@ def simulate(job, outcomes):
                 done = True
                 break
             if attempt in fail_codes:
-                return {"result": "failed-fast", "index": index,
-                        "reason": f"non-retriable exit code {attempt}"}
+                return {
+                    "result": "failed-fast",
+                    "index": index,
+                    "reason": f"non-retriable exit code {attempt}",
+                }
             retries += 1
             if per_index is not None and retries > per_index:
                 failed_indexes += 1
                 done = True
                 break
         if not done:
-            return {"result": "incomplete", "index": index,
-                    "reason": "attempts exhausted without success/failure"}
+            return {
+                "result": "incomplete",
+                "index": index,
+                "reason": "attempts exhausted without success/failure",
+            }
         if max_failed is not None and failed_indexes > max_failed:
-            return {"result": "budget-exhausted", "index": index,
-                    "reason": f"{failed_indexes} failed indexes exceeds "
-                              f"maxFailedIndexes={max_failed}"}
-    return {"result": "succeeded", "index": None,
-            "reason": f"all {completions} indexes completed "
-                      f"({failed_indexes} failed within budget)"}
+            return {
+                "result": "budget-exhausted",
+                "index": index,
+                "reason": f"{failed_indexes} failed indexes exceeds "
+                f"maxFailedIndexes={max_failed}",
+            }
+    return {
+        "result": "succeeded",
+        "index": None,
+        "reason": f"all {completions} indexes completed "
+        f"({failed_indexes} failed within budget)",
+    }
 
 
 GOOD_JOB = {
-    "apiVersion": "batch/v1", "kind": "Job",
+    "apiVersion": "batch/v1",
+    "kind": "Job",
     "spec": {
-        "completionMode": "Indexed", "completions": 8, "parallelism": 4,
-        "backoffLimit": 16, "backoffLimitPerIndex": 2,
+        "completionMode": "Indexed",
+        "completions": 8,
+        "parallelism": 4,
+        "backoffLimit": 16,
+        "backoffLimitPerIndex": 2,
         "maxFailedIndexes": 1,
-        "podFailurePolicy": {"rules": [
-            {"action": "Ignore",
-             "onPodConditions": [{"type": "DisruptionTarget"}]},
-            {"action": "FailJob",
-             "onExitCodes": {"operator": "In", "values": [42, 43]}},
-        ]},
+        "podFailurePolicy": {
+            "rules": [
+                {"action": "Ignore", "onPodConditions": [{"type": "DisruptionTarget"}]},
+                {
+                    "action": "FailJob",
+                    "onExitCodes": {"operator": "In", "values": [42, 43]},
+                },
+            ]
+        },
         "template": {"spec": {"restartPolicy": "Never"}},
     },
 }

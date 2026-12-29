@@ -34,6 +34,41 @@ HistorySave := {}.{
         }
         Err(_) => start(0)
     }
+
+    ## A save with one line of text kept beside it under `key`, such as the
+    ## notice a refused command left. Replay cannot rebuild text that was
+    ## never taped, so without it a world host that restores the save would
+    ## publish different records (#32066).
+    with_note : Str, Str, Str -> Str
+    with_note = |save, key, note| RocJson.with_field(save, key, RocJson.String(note))
+
+    ## Put back the note `with_note` kept. `restored` is the game the save
+    ## replayed to, `note_of` and `set_note` read and replace its note, and
+    ## `save_of` writes a game back out. The note is kept only when the text
+    ## is exactly the save of the noted game, so a refused or edited save
+    ## stays as `restored` left it, and a save from before notes existed
+    ## keeps the replayed note.
+    keep_note = |text, key, restored, note_of, set_note, save_of| {
+        noted = set_note(restored, RocJson.string_field_or(text, key, note_of(restored)))
+        if save_of(noted) == text { noted } else { restored }
+    }
+
+    ## A save with a list of lines kept beside it under `key`, such as the
+    ## audio cues of the last frame, for the same reason as `with_note`.
+    with_list : Str, Str, List(Str) -> Str
+    with_list = |save, key, lines| RocJson.with_field(save, key, RocJson.from_strings(lines))
+
+    ## Put back the lines `with_list` kept, under the same rule as
+    ## `keep_note`: only a text that is exactly the save of the listed game
+    ## keeps them, and an older save keeps the replayed lines.
+    keep_list = |text, key, restored, lines_of, set_lines, save_of| {
+        kept = match RocJson.decode(text) {
+            Ok(doc) => RocJson.get_strings_or(doc, key, lines_of(restored))
+            Err(_) => lines_of(restored)
+        }
+        listed = set_lines(restored, kept)
+        if save_of(listed) == text { listed } else { restored }
+    }
 }
 
 encode : RocJson -> Str

@@ -19,8 +19,8 @@ TIERS = [
     (96, "growing", "notice"),
     (0, "standard", "none"),
 ]
-CHURN_RATIO_WARN = 0.25   # (joins+leaves)/size in window
-CHURN_MIN_EVENTS = 8      # ignore tiny groups' noise
+CHURN_RATIO_WARN = 0.25  # (joins+leaves)/size in window
+CHURN_MIN_EVENTS = 8  # ignore tiny groups' noise
 
 
 def classify_size(size):
@@ -45,10 +45,13 @@ def churn_warning(size, joins, leaves):
     ratio = events / size
     if ratio < CHURN_RATIO_WARN:
         return None
-    return {"code": "re-add-churn", "events": events,
-            "ratio": round(ratio, 4),
-            "detail": "membership churn is high relative to group size; "
-                      "re-add costs dominate group encryption work"}
+    return {
+        "code": "re-add-churn",
+        "events": events,
+        "ratio": round(ratio, 4),
+        "detail": "membership churn is high relative to group size; "
+        "re-add costs dominate group encryption work",
+    }
 
 
 def status_surface(size, joins=0, leaves=0, surface="cli"):
@@ -58,27 +61,41 @@ def status_surface(size, joins=0, leaves=0, surface="cli"):
     tier, level, nxt = classify_size(size)
     warnings = []
     if level != "none":
-        warnings.append({"code": f"size-{tier}", "level": level,
-                         "detail": f"group size {size} is in the {tier} tier"})
+        warnings.append(
+            {
+                "code": f"size-{tier}",
+                "level": level,
+                "detail": f"group size {size} is in the {tier} tier",
+            }
+        )
     churn = churn_warning(size, joins, leaves)
     if churn:
         warnings.append(churn)
-    return {"surface": surface, "size": size, "tier": tier,
-            "level": level, "next_threshold": nxt, "warnings": warnings}
+    return {
+        "surface": surface,
+        "size": size,
+        "tier": tier,
+        "level": level,
+        "next_threshold": nxt,
+        "warnings": warnings,
+    }
 
 
 def tier_crossing(previous_size, current_size):
     """Tier names crossed between two sizes (for one-shot notices)."""
     lo, hi = sorted((previous_size, current_size))
-    return [tier for bound, tier, _ in reversed(TIERS)
-            if lo < bound <= hi and bound > 0]
+    return [
+        tier for bound, tier, _ in reversed(TIERS) if lo < bound <= hi and bound > 0
+    ]
 
 
 def main(argv=None):
     for size in (42, 96, 128, 1000):
         verdict = status_surface(size, joins=size // 2, leaves=size // 4)
-        print(f"size={size} tier={verdict['tier']} "
-              f"warnings={[w['code'] for w in verdict['warnings']]}")
+        print(
+            f"size={size} tier={verdict['tier']} "
+            f"warnings={[w['code'] for w in verdict['warnings']]}"
+        )
     return 0
 
 

@@ -7,6 +7,7 @@ Marker and resets the local symbol table, symbol IDs never exceed
 max_id, application symbols never use the reserved $-prefix, and
 shared symbol table imports have sane name/version/max_id bounds.
 """
+
 from __future__ import annotations
 
 IVM = bytes((0xE0, 0x01, 0x00, 0xEA))  # Ion 1.0
@@ -34,7 +35,7 @@ def decode_varuint(data: bytes, pos: int = 0) -> tuple[int, int]:
 
 
 def check_stream_start(data: bytes) -> None:
-    if len(data) < len(IVM) or data[:len(IVM)] != IVM:
+    if len(data) < len(IVM) or data[: len(IVM)] != IVM:
         raise IonError("stream does not start with Ion Version Marker")
 
 

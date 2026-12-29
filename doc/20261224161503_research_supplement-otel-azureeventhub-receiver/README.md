@@ -3,7 +3,7 @@
 - **Batch / Cells**: `21513-b639` (Track G: `G844-G846`)
 - **Primary Sources**:
   - Go Package Reference, `github.com/open-telemetry/opentelemetry-collector-contrib/receiver/azureeventhubreceiver` -- https://pkg.go.dev/github.com/open-telemetry/opentelemetry-collector-contrib/receiver/azureeventhubreceiver
-  - OpenTelemetry Ecosystem Explorer, *Azure Event Hub Receiver* -- https://explorer.opentelemetry.io/collector/components/contrib/azureeventhubreceiver?type=receiver&version=0.160.0
+  - OpenTelemetry Ecosystem Explorer, _Azure Event Hub Receiver_ -- https://explorer.opentelemetry.io/collector/components/contrib/azureeventhubreceiver?type=receiver&version=0.160.0
 - **Tracking**: Refs #21513, Refs #18437, Refs #20785
 
 ## 1. Overview and Telemetry Pipeline Role

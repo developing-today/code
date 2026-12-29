@@ -19,7 +19,8 @@ assert.ok(app.view().includes("SHIKAKU"));
 for (const key of route) app.update(1, key);
 const snap = app.snapshot();
 const rec = app.records();
-assert.equal(rec.score, 650);
+// 49 good cells x 10, plus the 500 + 10 x (45 - 30) solve bonus (Game.roc).
+assert.equal(rec.score, 1140);
 assert.equal(rec.presses, 30);
 assert.equal(rec.clues, 15);
 assert.equal(rec.app_result.app_id, "shikaku");

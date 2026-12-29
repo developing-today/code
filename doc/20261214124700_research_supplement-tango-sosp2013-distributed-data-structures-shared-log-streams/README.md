@@ -39,3 +39,4 @@ Tango supports strongly consistent transactions spanning multiple distributed ob
 
 - [Balakrishnan et al., Tango: Distributed Data Structures over a Shared Log (SOSP 2013 PDF)](https://www.microsoft.com/en-us/research/wp-content/uploads/2013/11/Tango.pdf)
 - [Microsoft Research: Tango Publication Page](https://www.microsoft.com/en-us/research/publication/tango-distributed-data-structures-over-a-shared-log/)
+- **Durable history**: An ordered sequence of update records stored persistently in the underlying CORFU shared log. The shared log _is_ the authoritative object.

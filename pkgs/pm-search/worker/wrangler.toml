@@ -9,10 +9,15 @@
 #   CALLER_TOKEN_SHA256  JSON table { "<sha256hex>": { "label": "...",
 #                        "routes": ["pm:search"], "active": true } };
 #                        the PM app token's plaintext is vaulted as
-#                        pm-search.app-token. ABSENT here on purpose:
-#                        an unconfigured deployment fails closed (503).
+#                        pm-search.app-token. A second row scoped
+#                        ["launchpad:search"] is server-only. Require
+#                        the LaunchpadSearch service entrypoint as
+#                        well as a dedicated caller row. Never use
+#                        a credential distributed to an app.
+#                        ABSENT here on purpose: an unconfigured
+#                        deployment fails closed (503).
 name = "pm-search-door"
-main = "src/worker.js"
+main = "src/index.js"
 compatibility_date = "2025-06-01"
 workers_dev = true
 
@@ -29,6 +34,18 @@ service = "drive-door"
 [[services]]
 binding = "ATLAS_SEARCH_SVC"
 service = "atlas-search"
+
+# Drive listings snapshot (#30686): KV is globally replicated, so a
+# search in any colo reads warm listings; the per-colo Cache API it
+# replaces left phone callers on a ~26 s cold path. Refreshed by the
+# Worker's scheduled handler below and stale-while-revalidate reads.
+[[kv_namespaces]]
+binding = "DRIVE_LISTINGS_KV"
+id = "b28655b021c445849fe1297f3c3423a8"
+
+# Keep the Drive listings snapshot fresh (see worker.js `scheduled`).
+[triggers]
+crons = ["*/10 * * * *"]
 
 [observability]
 enabled = true

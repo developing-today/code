@@ -28,8 +28,7 @@ def _valid_context(ctx):
     return int(trace_id, 16) != 0 and int(span_id, 16) != 0
 
 
-def build_batch_span(messages, max_links=DEFAULT_MAX_LINKS,
-                     parent=None):
+def build_batch_span(messages, max_links=DEFAULT_MAX_LINKS, parent=None):
     """Build a consumer span dict with one link per message.
 
     messages: iterable of dicts with optional 'context' SpanContext
@@ -54,11 +53,13 @@ def build_batch_span(messages, max_links=DEFAULT_MAX_LINKS,
         if len(links) >= max_links:
             truncated += 1
             continue
-        links.append({
-            "trace_id": key[0],
-            "span_id": key[1],
-            "attributes": dict(msg.get("attributes") or {}),
-        })
+        links.append(
+            {
+                "trace_id": key[0],
+                "span_id": key[1],
+                "attributes": dict(msg.get("attributes") or {}),
+            }
+        )
     return {
         "name": "batch consume",
         "kind": "consumer",
@@ -77,38 +78,47 @@ def audit_consumer_config(cfg):
     if cfg.get("batch_size", 1) > 1 and not cfg.get("span_links", False):
         findings.append(
             "batch consumer without Span Links: secondary producer "
-            "traces are dropped (parent-only fan-in)")
-    if cfg.get("parent_from_first_message", False) and \
-            cfg.get("batch_size", 1) > 1:
+            "traces are dropped (parent-only fan-in)"
+        )
+    if cfg.get("parent_from_first_message", False) and cfg.get("batch_size", 1) > 1:
         findings.append(
             "consumer span parented to first message only: other "
-            "producers become unreachable; use links for all")
+            "producers become unreachable; use links for all"
+        )
     if not cfg.get("count_dropped_contexts", False):
         findings.append(
-            "invalid/missing message contexts not counted: link "
-            "loss would be silent")
+            "invalid/missing message contexts not counted: link loss would be silent"
+        )
     limit = cfg.get("max_links")
     if limit is not None and limit <= 0:
         findings.append("max_links must be positive")
-    if cfg.get("batch_size", 1) > (limit or DEFAULT_MAX_LINKS) and \
-            not cfg.get("count_truncated_links", False):
-        findings.append(
-            "batch_size exceeds link limit without truncation "
-            "accounting")
+    if cfg.get("batch_size", 1) > (limit or DEFAULT_MAX_LINKS) and not cfg.get(
+        "count_truncated_links", False
+    ):
+        findings.append("batch_size exceeds link limit without truncation accounting")
     return findings
 
 
 def main():
-    msgs = [{"context": {"trace_id": "a" * 32, "span_id": "b" * 16}},
-            {"context": {"trace_id": "c" * 32, "span_id": "d" * 16}},
-            {"context": None}]
+    msgs = [
+        {"context": {"trace_id": "a" * 32, "span_id": "b" * 16}},
+        {"context": {"trace_id": "c" * 32, "span_id": "d" * 16}},
+        {"context": None},
+    ]
     span = build_batch_span(msgs)
     assert len(span["links"]) == 2
     assert span["invalid_contexts"] == 1
-    assert audit_consumer_config({
-        "batch_size": 10, "span_links": True,
-        "count_dropped_contexts": True,
-        "count_truncated_links": True}) == []
+    assert (
+        audit_consumer_config(
+            {
+                "batch_size": 10,
+                "span_links": True,
+                "count_dropped_contexts": True,
+                "count_truncated_links": True,
+            }
+        )
+        == []
+    )
     print("otel-batch-span-links ok: 2 links, 1 invalid counted")
 
 

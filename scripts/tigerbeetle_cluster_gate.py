@@ -56,9 +56,7 @@ def rtt_gate(
     max_p95_ms: float = DEFAULT_MAX_P95_MS,
 ) -> dict:
     problems: list[str] = []
-    by_pair = {
-        frozenset((m.site_a, m.site_b)): m for m in measurements
-    }
+    by_pair = {frozenset((m.site_a, m.site_b)): m for m in measurements}
     if len(by_pair) != len(measurements):
         problems.append("duplicate site pair in mesh")
     slowest: float | None = None
@@ -68,13 +66,13 @@ def rtt_gate(
             problems.append(f"missing RTT pair {a} <-> {b}")
             continue
         if measurement.window_hours < MIN_WINDOW_HOURS:
-            problems.append(
-                f"{a} <-> {b}: window {measurement.window_hours}h < 24h")
+            problems.append(f"{a} <-> {b}: window {measurement.window_hours}h < 24h")
         slowest = max(slowest or 0.0, measurement.p95_ms)
         if measurement.p95_ms > max_p95_ms:
             problems.append(
                 f"{a} <-> {b}: p95 {measurement.p95_ms}ms exceeds "
-                f"{max_p95_ms}ms; re-pick regions before format")
+                f"{max_p95_ms}ms; re-pick regions before format"
+            )
     return {"pass": not problems, "problems": problems, "slowest_p95_ms": slowest}
 
 
@@ -142,14 +140,17 @@ def replacement_plan(replica_count: int, alive: int) -> dict:
 
 def _self_check() -> None:
     sites = ["a", "b", "c"]
-    mesh = [
-        Measurement(a, b, 1.0, 2.0, 3.0, 24.0)
-        for a, b in combinations(sites, 2)
-    ]
+    mesh = [Measurement(a, b, 1.0, 2.0, 3.0, 24.0) for a, b in combinations(sites, 2)]
     replicas = [
         Replica(site, provider)
-        for site, provider in [("a", "p1"), ("a", "p1"), ("b", "p2"),
-                               ("b", "p2"), ("c", "p3"), ("c", "p3")]
+        for site, provider in [
+            ("a", "p1"),
+            ("a", "p1"),
+            ("b", "p2"),
+            ("b", "p2"),
+            ("c", "p3"),
+            ("c", "p3"),
+        ]
     ]
     rehearsal = format_gate(sites, mesh, replicas, False, False, production=False)
     assert rehearsal["allowed"], rehearsal

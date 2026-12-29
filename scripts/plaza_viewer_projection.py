@@ -7,6 +7,7 @@ Secret redaction, and visibility filtering so spectator/public projections
 can never carry private or secret records. The roc-world wiring stays on
 the umbrella.
 """
+
 from __future__ import annotations
 
 import json
@@ -22,7 +23,7 @@ def parse_viewer(spec) -> dict:
             return {"kind": spec}
         raise ValueError(f"unknown viewer: {spec!r}")
     if isinstance(spec, dict) and len(spec) == 1:
-        (kind, ident), = spec.items()
+        ((kind, ident),) = spec.items()
         if kind in ("seat", "role") and isinstance(ident, str) and ident:
             return {"kind": kind, "id": ident}
     raise ValueError(f"unknown viewer: {spec!r}")
@@ -68,11 +69,9 @@ def visible_to(record: dict, viewer: dict) -> bool:
     if vis == "public":
         return True
     if vis == "secret":
-        return (viewer["kind"] == "seat"
-                and viewer.get("id") == record.get("owner"))
+        return viewer["kind"] == "seat" and viewer.get("id") == record.get("owner")
     if vis == "seat":
-        return (viewer["kind"] == "seat"
-                and viewer.get("id") == record.get("owner"))
+        return viewer["kind"] == "seat" and viewer.get("id") == record.get("owner")
     # role
     return viewer["kind"] == "role" and viewer.get("id") == record.get("role")
 
@@ -91,9 +90,11 @@ def render_cache_key(tick: int, viewer_spec) -> tuple:
 
 
 def self_check() -> dict:
-    recs = [{"id": 1, "visibility": "public"},
-            {"id": 2, "visibility": "secret", "owner": "a"},
-            {"id": 3, "visibility": "role", "role": "gm"}]
+    recs = [
+        {"id": 1, "visibility": "public"},
+        {"id": 2, "visibility": "secret", "owner": "a"},
+        {"id": 3, "visibility": "role", "role": "gm"},
+    ]
     assert [r["id"] for r in project(recs, "spectator")] == [1]
     assert [r["id"] for r in project(recs, {"seat": "a"})] == [1, 2]
     assert negotiate([1, 2], [2, 3]) == 2 and negotiate([1], [2]) == 1

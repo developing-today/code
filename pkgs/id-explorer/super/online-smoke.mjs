@@ -94,7 +94,7 @@ async function joinVisitor(name,mobile=false) {
   })
   const page=await context.newPage()
   page.setDefaultTimeout(30000)
-  const visitor={name,context,page,welcomes:[],trips:[],poses:[],chat:[],acks:[],departures:[]}
+  const visitor={name,context,page,welcomes:[],trips:[],catchUp:[],poses:[],chat:[],acks:[],departures:[]}
   clients.push(visitor)
   page.on('pageerror',error=>errors.push(name+' '+error.message))
   page.on('websocket',ws=>{
@@ -103,6 +103,7 @@ async function joinVisitor(name,mobile=false) {
       if(String(payload).includes('FizzyPeach77'))errors.push('Private petname sent to server')
       const m=JSON.parse(String(payload))
       if(m.type==='trip')visitor.trips.push(m)
+      if(m.type==='pose'&&m.catchUp)visitor.catchUp.push(...m.points)
     })
     ws.on('framereceived',({payload})=>{
       const m=JSON.parse(String(payload))
@@ -171,7 +172,8 @@ try {
   const target=new URL(await page.locator('#panel iframe').getAttribute('src'))
   assert.equal(target.origin,service.origin)
   assert.equal(target.pathname,'/try/player/')
-  assert.deepEqual(Object.fromEntries(target.searchParams),{app:'irc',room:'links',target:'id:app/super'})
+  // Feedback retains the Super return route without entering cabinet mode.
+  assert.deepEqual(Object.fromEntries(target.searchParams),{app:'irc',room:'links',target:'id:app/super',return:'super'})
   await close(page)
   // Stay inside the 96 px two-way Say radius, even while facing away.
   await move(page,'ArrowLeft','x',-600)
@@ -234,6 +236,7 @@ try {
   await capture(page,'arrival')
   await page.keyboard.press('x')
   await map.locator('nav button').filter({hasText:'0,0'}).first().click()
+  assert.equal(await map.locator('canvas').count(),0,'the return keypad has no map')
   await go.click()
   await arrived(home,'Tube')
   assert.deepEqual(a.trips.map(t=>[t.phase,t.returning]),[
@@ -250,8 +253,36 @@ try {
   await hint('Tube')
   await page.keyboard.press('x')
   await map.locator('nav button').filter({hasText:'101. 2.'}).waitFor()
+  assert.equal(await map.locator('canvas').count(),0,'the walk-in keypad has no map')
+  assert.equal(await map.getByLabel('X',{exact:true}).inputValue(),'101')
+  assert.equal(await map.getByLabel('Y',{exact:true}).inputValue(),'2')
   await capture(page,'restored')
   await close(page)
+
+  // Disconnect only this browser, walk a corner and rejoin. The two
+  // endpoints are visible to the player, the Worker and a second visitor.
+  await a.context.setOffline(true)
+  await page.locator('#status').filter({hasText:'Offline'}).waitFor()
+  await count(b.page,1)
+  await page.keyboard.press('x')
+  await hint('Maintenance')
+  assert.equal(await page.locator('#panel').isVisible(),false)
+  await move(page,'ArrowUp','y',-115)
+  await move(page,'ArrowLeft','x',-90)
+  await page.locator('#world[data-motion="idle"]').waitFor()
+  const walked=await position(page)
+  const atWalk=p=>p&&Math.round(p.x)===walked.x&&Math.round(p.y)===walked.y
+  assert.ok(walked.y<=-115&&walked.x<=-90)
+  await a.context.setOffline(false)
+  await until('reconnected as original visitor',()=>a.welcomes[2]?.id===a.id)
+  await until('Worker accepts the offline endpoint',()=>atWalk(a.acks.at(-1)))
+  await until('peer sees the recovered visitor',()=>b.poses.some(p=>p.id===a.id&&atWalk(p)))
+  assert.ok(a.catchUp.length>=2&&atWalk(a.catchUp.at(-1)))
+  await count(page,2)
+  assert.deepEqual(await position(page),walked)
+  assert.equal(await page.locator('#recover').isVisible(),false)
+  await capture(page,'reconnected')
+  console.log('PASS · offline tube maintenance, walking around a corner and verified rejoin',walked)
   // A guest can block and later undo a block. They cannot file reports.
   const press=async (p,name)=>p.getByRole('button',{name,exact:true}).click()
   await menu(b.page)

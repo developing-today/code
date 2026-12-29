@@ -1,3 +1,5 @@
+//! Typed location values, carried inside an explicit tenant/namespace scope.
+//!
 //! Typed location values: R2, laptop and Drive locators, always
 //! carried inside an explicit tenant/namespace scope (slice
 //! A9115-locator-types, issue #10200; parent #9115; settled design:
@@ -163,7 +165,7 @@ fn object_key(value: impl Into<String>) -> Result<String, LocationError> {
     if value.is_empty() {
         return Err(LocationError::EmptyField { field: "key" });
     }
-    if value.chars().any(|c| c.is_control()) {
+    if value.chars().any(char::is_control) {
         return Err(LocationError::InvalidField {
             field: "key",
             problem: "must not contain control characters",
@@ -186,7 +188,7 @@ fn laptop_path(value: impl Into<String>) -> Result<String, LocationError> {
             problem: "must be an absolute path",
         });
     }
-    if value.chars().any(|c| c.is_control()) {
+    if value.chars().any(char::is_control) {
         return Err(LocationError::InvalidField {
             field: "path",
             problem: "must not contain control characters",
@@ -537,7 +539,7 @@ impl LocationRef {
         if tenant_scope.trim().is_empty() {
             return Err(LocationError::MissingTenantScope);
         }
-        if tenant_scope.chars().any(|c| c.is_control()) {
+        if tenant_scope.chars().any(char::is_control) {
             return Err(LocationError::InvalidField {
                 field: "tenant_scope",
                 problem: "must not contain control characters",

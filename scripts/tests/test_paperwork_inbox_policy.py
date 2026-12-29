@@ -17,8 +17,9 @@ class PaperworkInboxTest(unittest.TestCase):
         self.assertEqual(self.box.duplicate_groups(), [[self.a, self.b]])
 
     def test_same_named_distinct_stay_separate(self):
-        self.assertNotEqual(self.box.docs[self.a]["hash"],
-                            self.box.docs[self.c]["hash"])
+        self.assertNotEqual(
+            self.box.docs[self.a]["hash"], self.box.docs[self.c]["hash"]
+        )
         self.assertEqual(len(self.box.docs), 3)
 
     def test_filing_requires_confirmation(self):
@@ -42,8 +43,9 @@ class PaperworkInboxTest(unittest.TestCase):
         pending = self.box.import_doc("manual.txt", b"partial", complete=False)
         self.assertEqual(self.box.recover_interrupted(), [pending])
         self.box.confirm(pending, "Manual", "docs")
-        self.assertEqual(self.box.file(pending, "filed/manual.txt")["refusal"],
-                         "import-incomplete")
+        self.assertEqual(
+            self.box.file(pending, "filed/manual.txt")["refusal"], "import-incomplete"
+        )
 
     def test_denied_no_preview_no_count_and_export_verifies(self):
         secret = self.box.import_doc("secret.txt", b"s", denied=True)
@@ -56,10 +58,12 @@ class PaperworkInboxTest(unittest.TestCase):
         manifest = self.box.export_manifest()
         self.assertNotIn(secret, [m["id"] for m in manifest])
         filed = [m for m in manifest if m["id"] == self.a]
-        self.assertEqual(pi.Inbox.verify_manifest(
-            filed, {"filed/receipt.txt": b"same"}), [])
-        self.assertTrue(pi.Inbox.verify_manifest(
-            filed, {"filed/receipt.txt": b"tampered"}))
+        self.assertEqual(
+            pi.Inbox.verify_manifest(filed, {"filed/receipt.txt": b"same"}), []
+        )
+        self.assertTrue(
+            pi.Inbox.verify_manifest(filed, {"filed/receipt.txt": b"tampered"})
+        )
 
 
 if __name__ == "__main__":

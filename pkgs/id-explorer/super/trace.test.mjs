@@ -136,16 +136,44 @@ test('Refusal oracle • disputed paths stay offline across reload until confirm
   ws.receive({type:'recover',...home})
   assert.equal(a.sync.online(),false)
   assert.equal(d.cache().motion.hold,true)
+  assert.deepEqual(d.cache().motion.points,[])
+  assert.equal(d.cache().motion.review.at(-1).x,home.x+2)
   d.offline()
   const b=await d.start()
+  assert.equal(b.player.x,home.x+2)
+  assert.equal(b.confirm(),false)
+  assert.equal(b.sync.writable('fridge'),false)
   const newest={...home,x:home.x-15,n:4}
   const returned=await d.join(newest)
   assert.equal(returned.sent.length,1)
   assert.equal(b.sync.online(),false)
+  assert.equal(b.player.x,home.x+2)
+  assert.deepEqual(d.cache().anchor,home)
   assert.equal(b.confirm(),true)
+  assert.equal(d.cache().motion.review,undefined)
   assert.equal(b.player.x,newest.x)
   assert.deepEqual(d.cache().anchor,newest)
   assert.equal(d.cache().motion.hold,false)
+})
+
+test('Review oracle • swapped owner and malformed review tails cannot restore a rejected prediction',async t=>{
+  const d=device(t)
+  const first=actor('a')
+  await d.walk(first)
+  await d.start(first)
+  const ws=await d.join()
+  ws.receive({type:'recover',...home})
+  d.offline()
+  const held=d.cache()
+  assert.equal(held.motion.review.length,2)
+  assert.equal((await d.start(actor('b'))).player.x,home.x)
+  held.motion.review.at(-1).n+=1
+  d.save('room.v1',held)
+  const tab=await d.start(first)
+  assert.equal(tab.player.x,home.x)
+  assert.equal((await d.join()).sent.length,1)
+  assert.equal(tab.sync.online(),false)
+  assert.ok(tab.confirm())
 })
 
 for(const [kind,a,b] of [['account change',actor('a'),actor('b')],['anonymous fallback',actor('a'),'guest'],['rotated guest key','guest','guest']]){
@@ -375,4 +403,78 @@ test('Sprint oracle • a pose sent late after its frame does not shorten the ne
   const points=poses().flatMap(m=>m.points)
   assert.equal(points.length,3)
   assert.ok(validateTrace(home,points,5000),'every honest sprint step passes the server check')
+})
+
+test('Warehouse reconnect oracle • a second drop retains only the unspent server time at the exact receipt',async t=>{
+  const {DatabaseSync}=await import('node:sqlite')
+  const db=new DatabaseSync(':memory:')
+  t.after(()=>db.close())
+  const clock=1800000000000
+  t.mock.method(Date,'now',()=>clock)
+  const sql={exec:(q,...args)=>db.prepare(q).all(...args)}
+  const ctx={storage:{sql,transactionSync:fn=>{
+    db.exec('BEGIN')
+    try{const result=fn();db.exec('COMMIT');return result}
+    catch(e){db.exec('ROLLBACK');throw e}
+  }},getWebSockets:()=>[]}
+  const origin={x:2176,y:-1792,n:5}
+  const steps=(offset,count)=>Array.from({length:count},(_,i)=>({
+    x:origin.x+(offset+i+1)*250,y:origin.y,n:origin.n+offset+i+1,ms:700
+  }))
+  const replay=(offset,count,more=false)=>({type:'pose',points:steps(offset,count),catchUp:true,more})
+  // Reconstruct the authority, socket and attachment each time. Only SQLite
+  // survives a dropped receipt or eviction between batches.
+  async function join(id,elapsed){
+    const world=new SuperWorld(ctx)
+    if(elapsed!==undefined)sql.exec('INSERT INTO anchors VALUES(?,?,?,?,?)',id,origin.x,origin.y,origin.n,clock-elapsed)
+    let a={user:id,tokens:35,at:clock}
+    const packets=[]
+    const ws={readyState:1,close(){this.readyState=3},send:raw=>packets.push(JSON.parse(raw)),
+      serializeAttachment:v=>a=structuredClone(v),deserializeAttachment:()=>structuredClone(a)}
+    const post=async packet=>{
+      await world.webSocketMessage(ws,JSON.stringify(packet))
+      return packets.at(-1)
+    }
+    await post({type:'hi',key:'a'.repeat(36),batch:1,commit:1})
+    return {world,post,welcome:packets[0]}
+  }
+  async function first(id,elapsed=180000){
+    const {post}=await join(id,elapsed)
+    const ack=await post(replay(0,128,true))
+    assert.equal(ack.type,'ack')
+    assert.equal(ack.n,133)
+  }
+
+  await first('walk')
+  const next=await join('walk')
+  assert.equal(next.welcome.n,133)
+  assert.equal(next.welcome.player.x,origin.x+32000)
+  assert.equal((await next.post(replay(128,128,true))).type,'ack')
+  const final=await join('walk')
+  assert.equal(final.welcome.n,261)
+  const end=await final.post(replay(256,16))
+  assert.equal(end.type,'ack')
+  assert.equal(end.x,origin.x+68000)
+  assert.equal(end.n,277)
+  assert.equal(sql.exec('SELECT count(*) AS n FROM replay_balances')[0].n,0)
+
+  // 32,000 px consumes exactly 80,000 ms including the ordinary 500 ms.
+  // Joining again, even twice, must not manufacture a fresh allowance.
+  await first('spent',79500)
+  await join('spent')
+  const spent=await join('spent')
+  const tiny={...steps(128,1)[0],x:origin.x+32040}
+  assert.equal((await spent.post({type:'pose',points:[tiny],catchUp:true})).type,'recover')
+
+  await first('live')
+  const live=await join('live')
+  assert.equal((await live.post({type:'pose',points:steps(128,1)})).type,'recover')
+  await first('stale')
+  sql.exec("UPDATE anchors SET x=x+10 WHERE id='stale'")
+  const stale=await join('stale')
+  assert.equal((await stale.post(replay(128,1))).type,'recover')
+  await first('closed')
+  const closed=await join('closed')
+  closed.world.blocked=p=>p.x>origin.x+32100
+  assert.equal((await closed.post(replay(128,1))).type,'recover')
 })

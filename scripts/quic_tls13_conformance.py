@@ -14,6 +14,7 @@ Three wire rules that are easy to get subtly wrong:
   description (RFC 9001 §4.8); codes outside 0x0100-0x01ff are not alerts
   and must not be decoded as one.
 """
+
 from __future__ import annotations
 
 LEVELS = ("initial", "early_data", "handshake", "application")
@@ -23,8 +24,9 @@ ALERT_BASE = 0x0100
 ALERT_MAX = 0x01FF
 
 
-def check_level_transition(from_level: str, to_level: str,
-                           leftover_crypto_bytes: int) -> list[str]:
+def check_level_transition(
+    from_level: str, to_level: str, leftover_crypto_bytes: int
+) -> list[str]:
     """Leftover CRYPTO at the old level after upgrade = PROTOCOL_VIOLATION."""
     out = []
     for level in (from_level, to_level):
@@ -40,18 +42,22 @@ def check_level_transition(from_level: str, to_level: str,
         out.append(
             f"{leftover_crypto_bytes} CRYPTO bytes left at {from_level} level "
             f"after upgrade to {to_level}: close with PROTOCOL_VIOLATION "
-            f"(0x{PROTOCOL_VIOLATION:02x}), do not discard")
+            f"(0x{PROTOCOL_VIOLATION:02x}), do not discard"
+        )
     return out
 
 
-def check_client_initial(datagram_len: int, *, is_client: bool = True,
-                         contains_initial: bool = True) -> list[str]:
+def check_client_initial(
+    datagram_len: int, *, is_client: bool = True, contains_initial: bool = True
+) -> list[str]:
     """Client Initial datagrams are padded to >= 1200 bytes."""
     if not (is_client and contains_initial):
         return []
     if datagram_len < MIN_CLIENT_INITIAL_DATAGRAM:
-        return [f"client Initial datagram {datagram_len} bytes < "
-                f"{MIN_CLIENT_INITIAL_DATAGRAM}: pad before sending"]
+        return [
+            f"client Initial datagram {datagram_len} bytes < "
+            f"{MIN_CLIENT_INITIAL_DATAGRAM}: pad before sending"
+        ]
     return []
 
 
@@ -79,11 +85,15 @@ def check_connection_close(code: int, *, claimed_alert: int | None = None) -> li
     if claimed_alert is not None:
         expected = encode_tls_alert(claimed_alert)
         if code != expected:
-            out.append(f"CONNECTION_CLOSE 0x{code:04x} does not encode TLS alert "
-                       f"{claimed_alert} (want 0x{expected:04x})")
+            out.append(
+                f"CONNECTION_CLOSE 0x{code:04x} does not encode TLS alert "
+                f"{claimed_alert} (want 0x{expected:04x})"
+            )
     elif decode_connection_close(code)["kind"] == "unknown":
-        out.append(f"CONNECTION_CLOSE code 0x{code:04x} is neither a transport "
-                   "error nor a TLS alert encoding")
+        out.append(
+            f"CONNECTION_CLOSE code 0x{code:04x} is neither a transport "
+            "error nor a TLS alert encoding"
+        )
     return out
 
 

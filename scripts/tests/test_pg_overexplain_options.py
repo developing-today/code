@@ -4,7 +4,12 @@ import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from pg_overexplain_options import (  # noqa: E402
-    OPTIONS, WORKED_EXAMPLE, check_version, guidance, validate_example)
+    OPTIONS,
+    WORKED_EXAMPLE,
+    check_version,
+    guidance,
+    validate_example,
+)
 
 
 class OptionsTest(unittest.TestCase):
@@ -19,7 +24,8 @@ class OptionsTest(unittest.TestCase):
 
     def test_preload_refused(self):
         allowed, reasons = guidance(
-            "RANGE_TABLE", "shared_preload_libraries on primary")
+            "RANGE_TABLE", "shared_preload_libraries on primary"
+        )
         self.assertFalse(allowed)
         self.assertTrue(any("unsafe" in r for r in reasons))
 
@@ -32,8 +38,7 @@ class OptionsTest(unittest.TestCase):
         self.assertFalse(guidance("ANALYZE", "interactive session")[0])
 
     def test_worked_example_valid(self):
-        self.assertTrue(
-            validate_example("DEBUG", WORKED_EXAMPLE["plan"])["valid"])
+        self.assertTrue(validate_example("DEBUG", WORKED_EXAMPLE["plan"])["valid"])
         self.assertIn("interpretation", WORKED_EXAMPLE)
 
     def test_missing_section_and_old_version(self):

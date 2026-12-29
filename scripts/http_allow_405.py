@@ -6,10 +6,20 @@ target resource's currently supported methods; OPTIONS responses carry
 the same set. A method the server does not recognize at all is 501,
 not 405. Allow must not drift from the route table.
 """
+
 from __future__ import annotations
 
-KNOWN_METHODS = ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE",
-                 "OPTIONS", "TRACE", "CONNECT")
+KNOWN_METHODS = (
+    "GET",
+    "HEAD",
+    "POST",
+    "PUT",
+    "PATCH",
+    "DELETE",
+    "OPTIONS",
+    "TRACE",
+    "CONNECT",
+)
 _CANONICAL = {m: i for i, m in enumerate(KNOWN_METHODS)}
 
 
@@ -71,7 +81,8 @@ def audit_route(declared, observations) -> list[str]:
                 continue
             if got != expected_allow:
                 errors.append(
-                    f"{method}: Allow drift {got} != route table {expected_allow}")
+                    f"{method}: Allow drift {got} != route table {expected_allow}"
+                )
     return errors
 
 

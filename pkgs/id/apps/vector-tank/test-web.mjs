@@ -5,6 +5,10 @@
 // after every action its records must match the model: both tanks' state,
 // every shell, the score, the phase and the view and radar row by row. Host
 // ticks, clicks, text commands and snapshot round trips are checked too.
+// Battles here are round 1 only (they stop at the first win/loss), so
+// later-round escalation, rematch mercy, restart falls and the grade
+// are covered by the Roc expects, not this oracle; the 600-tick round
+// expiry is mirrored below even though no battle here reaches it.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { WebWasmApp } from "../../examples/roc-web-wasm/web/runtime.mjs";
@@ -101,6 +105,7 @@ class Battle {
     this.nextShell = 0;
     this.score = 0;
     this.phase = "play";
+    this.roundTick = 0;
   }
   get p() {
     return this.tanks[0];
@@ -212,6 +217,7 @@ class Battle {
     this.tick++;
     if (this.p.hp === 0) this.phase = "lost";
     else if (!this.enemies.length) this.phase = "won";
+    else if (this.tick - this.roundTick >= 600) this.phase = "lost";
   }
   screen() {
     const p = this.p,

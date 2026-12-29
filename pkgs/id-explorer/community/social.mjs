@@ -1,7 +1,6 @@
-import {accountSuffix} from "../player/club/identity.mjs";
 // A signed-in profile has a separate directory and a private, account-bound
 // composer. Its drafts and messages never enter public rooms or share links.
-import {personID,shortID} from "../player/club/identity.mjs";
+import {personID} from "../player/club/identity.mjs";
 import {getSharedAudio} from "./audio.mjs";
 import {subscribePrivateStream} from "./private-stream.mjs";
 
@@ -36,7 +35,7 @@ function button(text,action){
   return el;
 }
 
-export function socialPanel({viewer,subject,command,personBadge,openProfile,expanded,active}){
+export function socialPanel({viewer,subject,command,personBadge,personLabel=personBadge,openProfile,expanded,active}){
   const own=viewer===subject;
   const root=node("div",null,"id-social");
   const tools=node("div",null,"id-social-tools"),body=node("div"),status=node("small");
@@ -269,7 +268,9 @@ export function socialPanel({viewer,subject,command,personBadge,openProfile,expa
           const item=node("div",null,row.sender===viewer?"id-dm-out":"id-dm-in");
           const text=node("p",row.text);
           text.dir="auto";
-          item.append(node("small",(row.sender===viewer?"You":"Member"+accountSuffix(subject))+" · "+new Date(row.created).toLocaleString()),text);
+          const stamp=node("small");
+          stamp.append(row.sender===viewer?"You":personLabel(subject,viewer), " · "+new Date(row.created).toLocaleString());
+          item.append(stamp,text);
           history.append(item);
         }
         if(!data.messages.length)history.append(node("p","No messages yet."));

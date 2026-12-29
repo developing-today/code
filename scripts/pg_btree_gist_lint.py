@@ -35,14 +35,37 @@ OVERLAP_OPERATORS = ("&&",)
 EQUALITY_OPERATORS = ("=",)
 # Scalar types whose GiST equality support comes from btree_gist.
 BTREE_GIST_SCALAR_TYPES = {
-    "int", "integer", "bigint", "smallint", "text", "varchar",
-    "character varying", "uuid", "date", "timestamp", "timestamptz",
-    "boolean", "numeric", "float8", "double precision", "inet", "cidr",
+    "int",
+    "integer",
+    "bigint",
+    "smallint",
+    "text",
+    "varchar",
+    "character varying",
+    "uuid",
+    "date",
+    "timestamp",
+    "timestamptz",
+    "boolean",
+    "numeric",
+    "float8",
+    "double precision",
+    "inet",
+    "cidr",
 }
 RANGE_TYPES = {
-    "int4range", "int8range", "numrange", "tsrange", "tstzrange",
-    "daterange", "int4multirange", "int8multirange", "nummultirange",
-    "tsmultirange", "tstzmultirange", "datemultirange",
+    "int4range",
+    "int8range",
+    "numrange",
+    "tsrange",
+    "tstzrange",
+    "daterange",
+    "int4multirange",
+    "int8multirange",
+    "nummultirange",
+    "tsmultirange",
+    "tstzmultirange",
+    "datemultirange",
 }
 
 
@@ -61,7 +84,7 @@ def lint_migration(sql: str) -> list[str]:
         for match in re.finditer(rf"\b{opclass}\b", lowered):
             # A DROP INDEX / DROP ... mentioning the opclass in a
             # comment-like remediation note is fine; creation is not.
-            window = lowered[max(0, match.start() - 200):match.start()]
+            window = lowered[max(0, match.start() - 200) : match.start()]
             if "create" in window or "using gist" in window or "exclude" in window:
                 findings.append(
                     f"deprecated opclass {opclass} created in migration; "
@@ -131,7 +154,9 @@ def validate_exclude_constraint(constraint: ExcludeConstraint) -> list[str]:
                     f"equality on range column {element.column} does not "
                     "exclude overlaps; use && for the schedule dimension"
                 )
-            elif ctype in BTREE_GIST_SCALAR_TYPES and not constraint.btree_gist_installed:
+            elif (
+                ctype in BTREE_GIST_SCALAR_TYPES and not constraint.btree_gist_installed
+            ):
                 findings.append(
                     f"scalar equality column {element.column} "
                     f"({element.column_type}) needs btree_gist installed "
@@ -143,7 +168,9 @@ def validate_exclude_constraint(constraint: ExcludeConstraint) -> list[str]:
                 f"{element.column} in EXCLUDE USING gist"
             )
     if constraint.elements and not has_overlap:
-        findings.append("no overlap (&&) element: constraint cannot exclude double-booking")
+        findings.append(
+            "no overlap (&&) element: constraint cannot exclude double-booking"
+        )
     columns = [e.column for e in constraint.elements]
     if len(set(columns)) != len(columns):
         findings.append("duplicate column in exclusion constraint elements")

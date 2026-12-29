@@ -7,6 +7,7 @@ DER-SPKI allowlist or a DANE verifier. Anything else fails closed
 with the unsupported_certificate alert (48) on mismatch -- never
 a silent fallback to unauthenticated encryption.
 """
+
 import base64
 import hashlib
 import hmac
@@ -41,14 +42,15 @@ def verify_peer(spki_der, pins, dane_verifier=None):
     normalized = [p for p in (normalize_pin(p) for p in pins or []) if p]
     for pin in normalized:
         if hmac.compare_digest(pin, presented):
-            return {"accepted": True, "via": "spki-allowlist",
-                    "alert": None}
+            return {"accepted": True, "via": "spki-allowlist", "alert": None}
     if dane_verifier is not None and dane_verifier(presented):
         return {"accepted": True, "via": "dane", "alert": None}
-    return {"accepted": False, "via": None,
-            "alert": ALERT_UNSUPPORTED_CERTIFICATE,
-            "reason": "raw public key not in allowlist and no DANE "
-                      "verifier accepted it"}
+    return {
+        "accepted": False,
+        "via": None,
+        "alert": ALERT_UNSUPPORTED_CERTIFICATE,
+        "reason": "raw public key not in allowlist and no DANE verifier accepted it",
+    }
 
 
 def validate_config(cfg):
@@ -62,31 +64,45 @@ def validate_config(cfg):
     pins = cfg.get("spki_pins") or []
     bad = [p for p in pins if normalize_pin(p) is None]
     if bad:
-        add("pin-malformed",
-            "SPKI pins must be SHA-256 hex/base64 digests: %r" % (bad,))
+        add(
+            "pin-malformed", "SPKI pins must be SHA-256 hex/base64 digests: %r" % (bad,)
+        )
     if not pins and not cfg.get("dane_verifier"):
-        add("pin-allowlist-required",
+        add(
+            "pin-allowlist-required",
             "RawPublicKey mode requires an out-of-band SHA-256 "
-            "DER-SPKI allowlist or a DANE verifier")
-    if pins and len({normalize_pin(p) for p in pins}) < 2 \
-            and not cfg.get("dane_verifier"):
-        add("pin-rotation",
+            "DER-SPKI allowlist or a DANE verifier",
+        )
+    if (
+        pins
+        and len({normalize_pin(p) for p in pins}) < 2
+        and not cfg.get("dane_verifier")
+    ):
+        add(
+            "pin-rotation",
             "single SPKI pin: publish a backup pin before rotating "
-            "the peer key or every client fails closed")
+            "the peer key or every client fails closed",
+        )
     if cfg.get("fallback_to_x509") and not cfg.get("fallback_explicit"):
-        add("fallback-not-explicit",
+        add(
+            "fallback-not-explicit",
             "silent fallback from RawPublicKey to X.509 changes the "
-            "authentication model; make it an explicit opt-in")
+            "authentication model; make it an explicit opt-in",
+        )
     if cfg.get("accept_unpinned"):
-        add("accept-unpinned",
+        add(
+            "accept-unpinned",
             "accepting unpinned raw keys is unauthenticated "
             "encryption; mismatch must fail closed with "
-            "unsupported_certificate")
+            "unsupported_certificate",
+        )
     cert_types = cfg.get("cert_types") or []
     if cert_types and "RawPublicKey" not in cert_types:
-        add("cert-type-not-negotiated",
+        add(
+            "cert-type-not-negotiated",
             "raw_public_key enabled but RawPublicKey absent from "
-            "negotiated cert_types %r" % (cert_types,))
+            "negotiated cert_types %r" % (cert_types,),
+        )
     return findings
 
 
@@ -97,8 +113,9 @@ def main():
     rejected = verify_peer(der, ["00" * 32])
     assert not rejected["accepted"]
     assert rejected["alert"] == ALERT_UNSUPPORTED_CERTIFICATE
-    assert validate_config({"raw_public_key": True,
-                            "spki_pins": [pin, "11" * 32]}) == []
+    assert (
+        validate_config({"raw_public_key": True, "spki_pins": [pin, "11" * 32]}) == []
+    )
     print("rfc7250_raw_public_key_pin: ok")
 
 

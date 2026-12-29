@@ -30,3 +30,4 @@ Kubelet writes the resulting tar archive on the node at `/var/lib/kubelet/checkp
   2. Verify the target container remains in `Running` state with the same container ID and restart count after a successful checkpoint operation.
   3. Verify the generated archive path matches `/var/lib/kubelet/checkpoints/checkpoint-<pod>_<ns>-<container>-<timestamp>.tar` and contains `checkpoint/`, `rootfs-diff.tar`, `config.dump`, and `spec.dump`.
   4. Verify requests targeting a non-existent pod/container or a stopped container fail cleanly without leaving partial/corrupted archives.
+- **Primary Source**: Kubernetes Documentation, _Kubelet Checkpoint API_ (KEP-2008; `ContainerCheckpoint` feature gate) -- https://kubernetes.io/docs/reference/node/kubelet-checkpoint-api/

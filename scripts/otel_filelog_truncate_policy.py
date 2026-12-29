@@ -34,7 +34,9 @@ def validate_receiver(name: str, body: dict, rotation: str) -> list[str]:
             "offsets past EOF after truncation"
         )
     elif on_truncate not in ON_TRUNCATE_VALUES:
-        findings.append(f"{name}: on_truncate {on_truncate!r} not one of {ON_TRUNCATE_VALUES}")
+        findings.append(
+            f"{name}: on_truncate {on_truncate!r} not one of {ON_TRUNCATE_VALUES}"
+        )
     elif rotation == "copy_truncate" and on_truncate == "ignore":
         findings.append(
             f"{name}: copy-truncate rotation with on_truncate=ignore "
@@ -87,8 +89,13 @@ def validate_config(config: dict, rotation: str) -> list[str]:
 
 def main() -> int:
     good = {
-        "receivers": {"filelog": {"on_truncate": "read_whole_file",
-                                  "polls_to_archive": 5, "storage": "file_storage"}},
+        "receivers": {
+            "filelog": {
+                "on_truncate": "read_whole_file",
+                "polls_to_archive": 5,
+                "storage": "file_storage",
+            }
+        },
         "extensions": {"file_storage": {"directory": "/var/lib/otel"}},
     }
     assert validate_config(good, "copy_truncate") == []

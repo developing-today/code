@@ -24,8 +24,11 @@ def _scrapers(body: dict) -> dict:
 def validate_config(config: dict, mounts: list[str]) -> list[str]:
     findings: list[str] = []
     receivers = config.get("receivers") or {}
-    instances = {n: (b or {}) for n, b in receivers.items()
-                 if n == "hostmetrics" or n.startswith("hostmetrics/")}
+    instances = {
+        n: (b or {})
+        for n, b in receivers.items()
+        if n == "hostmetrics" or n.startswith("hostmetrics/")
+    }
     if not instances:
         return ["no hostmetrics receiver in config"]
     root_paths = {b.get("root_path") for b in instances.values()}
@@ -59,11 +62,18 @@ def validate_config(config: dict, mounts: list[str]) -> list[str]:
 
 
 def main() -> int:
-    good = {"receivers": {
-        "hostmetrics": {"root_path": "/hostfs", "scrapers": {"cpu": {}, "memory": {}}},
-        "hostmetrics/disk": {"root_path": "/hostfs", "scrapers": {
-            "filesystem": {"exclude_fs_types": ["autofs", "tmpfs"]}}},
-    }}
+    good = {
+        "receivers": {
+            "hostmetrics": {
+                "root_path": "/hostfs",
+                "scrapers": {"cpu": {}, "memory": {}},
+            },
+            "hostmetrics/disk": {
+                "root_path": "/hostfs",
+                "scrapers": {"filesystem": {"exclude_fs_types": ["autofs", "tmpfs"]}},
+            },
+        }
+    }
     assert validate_config(good, ["/hostfs", "/sys"]) == []
     bad = {"receivers": {"hostmetrics": {"scrapers": {"filesystem": {}, "cpu": {}}}}}
     assert len(validate_config(bad, [])) == 3

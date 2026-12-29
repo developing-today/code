@@ -441,9 +441,10 @@ pub fn list_bundles(parent: &Path, want: Option<BundleType>) -> Vec<(PathBuf, Bu
     let mut out = Vec::new();
     let consider = |dir: &Path, out: &mut Vec<(PathBuf, BundleManifest)>| {
         if let Some(m) = read_manifest_unverified(dir)
-            && (want.is_none() || want == Some(m.bundle_type)) {
-                out.push((dir.to_path_buf(), m));
-            }
+            && (want.is_none() || want == Some(m.bundle_type))
+        {
+            out.push((dir.to_path_buf(), m));
+        }
     };
     consider(parent, &mut out);
     if let Ok(entries) = std::fs::read_dir(parent) {

@@ -917,7 +917,9 @@ fn tombstone_message(tombstone_json: &str) -> Vec<u8> {
 }
 
 fn is_lower_hex_of_len(text: &str, bytes: usize) -> bool {
-    bytes.checked_mul(2).is_some_and(|expected| text.len() == expected)
+    bytes
+        .checked_mul(2)
+        .is_some_and(|expected| text.len() == expected)
         && text
             .bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
@@ -1460,7 +1462,13 @@ impl TombstoneSet {
             non_empty_lines = non_empty_lines.saturating_add(1);
             let signed: SignedProgramTombstone =
                 id_core::json_unique::from_slice_without_duplicate_keys(line.as_bytes()).map_err(
-                    |e| TombstoneError::Invalid(format!("{}:{}: {e}", path.display(), idx.saturating_add(1))),
+                    |e| {
+                        TombstoneError::Invalid(format!(
+                            "{}:{}: {e}",
+                            path.display(),
+                            idx.saturating_add(1)
+                        ))
+                    },
                 )?;
             set.apply(signed, trusted_operators)?;
         }
@@ -2436,5 +2444,4 @@ mod tests {
             }
         }
     }
-
 }

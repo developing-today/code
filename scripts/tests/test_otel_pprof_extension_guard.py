@@ -2,9 +2,7 @@ import os
 import sys
 import unittest
 
-sys.path.insert(
-    0, os.path.join(os.path.dirname(__file__), "..")
-)
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 import otel_pprof_extension_guard as guard
 
@@ -20,9 +18,7 @@ class PprofGuardTest(unittest.TestCase):
     def test_loopback_default_passes(self):
         self.assertEqual(guard.validate_pprof_extension(config({})), [])
         self.assertEqual(
-            guard.validate_pprof_extension(
-                config({"endpoint": "127.0.0.1:1777"})
-            ),
+            guard.validate_pprof_extension(config({"endpoint": "127.0.0.1:1777"})),
             [],
         )
         self.assertEqual(
@@ -47,9 +43,7 @@ class PprofGuardTest(unittest.TestCase):
         block = {"endpoint": "localhost:1777", "block_profile_fraction": 0.1}
         self.assertTrue(guard.validate_pprof_extension(config(block)))
         self.assertEqual(
-            guard.validate_pprof_extension(
-                config(block), diagnostic_window=True
-            ),
+            guard.validate_pprof_extension(config(block), diagnostic_window=True),
             [],
         )
 
@@ -64,9 +58,7 @@ class PprofGuardTest(unittest.TestCase):
     def test_fraction_range_and_type_checked(self):
         for value in (-0.1, 1.5, "often", True):
             block = {"mutex_profile_fraction": value}
-            self.assertTrue(
-                guard.validate_pprof_extension(config(block)), repr(value)
-            )
+            self.assertTrue(guard.validate_pprof_extension(config(block)), repr(value))
 
     def test_no_pprof_extension_is_fine(self):
         self.assertEqual(guard.validate_pprof_extension({}), [])

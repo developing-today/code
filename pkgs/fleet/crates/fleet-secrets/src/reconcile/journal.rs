@@ -2327,8 +2327,7 @@ mod tests {
         let bad_anchor = StaticAnchor(TailHead {
             journal_id: "j-1".to_string(),
             sequence: 0,
-            digest: "1111111111111111111111111111111111111111111111111111111111111111"
-                .to_string(),
+            digest: "1111111111111111111111111111111111111111111111111111111111111111".to_string(),
         });
         assert_eq!(
             check_anchor("j-1", &[], Some(&bad_anchor)),

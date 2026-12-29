@@ -188,6 +188,30 @@ test("config: TENANCY_EXTRA_6_JSON alone configures bridge service auth (#14951)
   assert.deepEqual(hit?.routes, ["bridge"]);
 });
 
+test("config: TENANCY_EXTRA_7_JSON alone configures mcp-tools service auth (#32235)", async () => {
+  // Oracle (#32235): the seventh extra source is a full tenancy
+  // source in its own right — the mcpx-broker service token record
+  // for the typed fleet.* MCP tools door resolves through the
+  // config-built directory with its label and route intact.
+  const extra7 = JSON.stringify({
+    service_tokens: [
+      {
+        sha256: await sha256Hex("mcpx-broker-token-32235"),
+        binding_id: BINDING_B,
+        routes: ["mcp-tools"],
+        active: true,
+        label: "mcpx-broker",
+      },
+    ],
+  });
+  const config = configFromEnv({ TENANCY_EXTRA_7_JSON: extra7 });
+  assert.equal(config.serviceAuthConfigured, true);
+  const hit = await config.tenancy?.findServiceToken(await sha256Hex("mcpx-broker-token-32235"));
+  assert.equal(hit?.bindingId, BINDING_B);
+  assert.deepEqual(hit?.routes, ["mcp-tools"]);
+  assert.equal(hit?.label, "mcpx-broker");
+});
+
 test("config: the second extra source adds records without shadowing the first (#17141)", async () => {
   // Oracle (#17141): sources compose in precedence order — a token
   // recorded only in the first extra still resolves when the second

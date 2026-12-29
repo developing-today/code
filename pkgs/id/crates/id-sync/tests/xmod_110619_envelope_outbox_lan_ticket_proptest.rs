@@ -1,5 +1,10 @@
 //! Cross-module property-based tests for `envelope_outbox` and `lan_ticket`
 //! (audit batch `20261223-110619`, slice `envelope_outbox_lan_ticket`).
+//!
+//! ABI.md drift audit (Run 84): pure Rust cross-module proptest suite for
+//! `envelope_outbox` and `lan_ticket`; exposes no FFI/ABI symbols or host
+//! shims and introduces no drift against `pkgs/id/examples/roc-world/ABI.md`,
+//! `pkgs/id/examples/roc-web-wasm/ABI.md`, or `pkgs/id/examples/roc-stdio/platform.roc`.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 

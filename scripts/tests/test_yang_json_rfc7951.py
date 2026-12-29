@@ -43,13 +43,12 @@ class YangJsonTest(unittest.TestCase):
             y.decode_binary("-_8=")  # base64url is not RFC 7951 binary
 
     def test_identityref_prefix(self):
-        self.assertEqual(
-            y.encode_identityref("other", "my-id", "leaf"), "other:my-id")
+        self.assertEqual(y.encode_identityref("other", "my-id", "leaf"), "other:my-id")
         self.assertEqual(y.encode_identityref("leaf", "my-id", "leaf"), "my-id")
-        self.assertEqual(y.decode_identityref("other:my-id", "leaf"),
-                         ("other", "my-id"))
-        self.assertEqual(y.decode_identityref("my-id", "leaf"),
-                         ("leaf", "my-id"))
+        self.assertEqual(
+            y.decode_identityref("other:my-id", "leaf"), ("other", "my-id")
+        )
+        self.assertEqual(y.decode_identityref("my-id", "leaf"), ("leaf", "my-id"))
 
     def test_vectors(self):
         self.assertTrue(y.check_vectors())

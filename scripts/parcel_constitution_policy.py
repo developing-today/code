@@ -9,6 +9,7 @@ become community moderation, moderation actions are appealable,
 pre-approval queues are opt-in per parcel, and charter amendments
 need a supermajority plus a delay before they take effect.
 """
+
 from __future__ import annotations
 
 MAX_DELEGATION_DEPTH = 4
@@ -35,9 +36,13 @@ def delegate(parcel, grantor_rights, grantee, rights, depth):
         raise ConstitutionError("delegation must attenuate grantor rights")
     if grantee == parcel.get("owner"):
         raise ConstitutionError("owner needs no delegation")
-    return {"parcel": parcel["id"], "grantee": grantee,
-            "rights": sorted(rights), "depth": depth,
-            "tokenized": False}
+    return {
+        "parcel": parcel["id"],
+        "grantee": grantee,
+        "rights": sorted(rights),
+        "depth": depth,
+        "tokenized": False,
+    }
 
 
 def emergency_action(power, actor_role, issued_at, expires_at):
@@ -45,29 +50,35 @@ def emergency_action(power, actor_role, issued_at, expires_at):
     a substitute for community moderation."""
     if power in MODERATION_POWERS:
         raise ConstitutionError(
-            "moderation is a community power, not an operator power")
+            "moderation is a community power, not an operator power"
+        )
     if power not in OPERATOR_POWERS:
         raise ConstitutionError(f"unknown emergency power {power!r}")
     if actor_role != "host_operator":
         raise ConstitutionError("emergency powers are operator-only")
-    if expires_at <= issued_at or \
-            expires_at - issued_at > MAX_EMERGENCY_SECONDS:
+    if expires_at <= issued_at or expires_at - issued_at > MAX_EMERGENCY_SECONDS:
         raise ConstitutionError("emergency action must expire within 7d")
-    return {"power": power, "expires_at": expires_at,
-            "appealable": True, "becomes_permanent": False}
+    return {
+        "power": power,
+        "expires_at": expires_at,
+        "appealable": True,
+        "becomes_permanent": False,
+    }
 
 
 def moderate(power, actor_role, parcel, appeal_window_seconds):
     if power not in MODERATION_POWERS:
         raise ConstitutionError(f"unknown moderation power {power!r}")
     if actor_role == "host_operator":
-        raise ConstitutionError(
-            "operator may not moderate; community process required")
+        raise ConstitutionError("operator may not moderate; community process required")
     if appeal_window_seconds <= 0:
         raise ConstitutionError("moderation must carry an appeal window")
-    return {"power": power, "parcel": parcel["id"],
-            "appeal_window_seconds": appeal_window_seconds,
-            "pre_approval": bool(parcel.get("pre_approval_opt_in"))}
+    return {
+        "power": power,
+        "parcel": parcel["id"],
+        "appeal_window_seconds": appeal_window_seconds,
+        "pre_approval": bool(parcel.get("pre_approval_opt_in")),
+    }
 
 
 def amend(charter, votes_for, votes_total, proposed_at, now):
@@ -76,8 +87,11 @@ def amend(charter, votes_for, votes_total, proposed_at, now):
     if votes_total <= 0 or votes_for / votes_total < AMENDMENT_THRESHOLD:
         raise ConstitutionError("amendment needs a two-thirds majority")
     effective_at = proposed_at + AMENDMENT_DELAY_SECONDS
-    return {"adopted": now >= effective_at, "effective_at": effective_at,
-            "governing": "new" if now >= effective_at else charter["id"]}
+    return {
+        "adopted": now >= effective_at,
+        "effective_at": effective_at,
+        "governing": "new" if now >= effective_at else charter["id"],
+    }
 
 
 def self_check():

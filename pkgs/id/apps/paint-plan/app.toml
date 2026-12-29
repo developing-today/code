@@ -5,6 +5,8 @@ version = "0.1.0"
 description = "Estimate paint cans for a surface, multiple coats and extra coverage."
 primary_genre = "calculator"
 genres = ["calculator", "everyday-tool"]
+topics = ["home-diy"]
+tags = ["painting", "renovation", "coverage"]
 
 [program]
 kind = "roc-world"

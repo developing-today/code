@@ -119,6 +119,40 @@ test("oracle: Midway is a downloadable HTML file, never a same-origin executable
   assert.equal(res.headers.get("content-type"),"application/octet-stream");
 });
 
+test("oracle: /try/system/ routes canonicalize trailing slashes, allow same-origin cabinet framing, and rewrite SPA routes to /try/system/index.html", async () => {
+  for (const path of ["/try/system", "/try/system/wasm4", "/try/system/wasm4/cart/beacon"]) {
+    const url = "https://example.org" + path;
+    const redirect = await starterResponse(new Request(url), { fetch: () => new Response("unused") });
+    assert.equal(redirect.status, 308);
+    assert.equal(redirect.headers.get("location"), url + "/");
+  }
+
+  const fetched = [];
+  const binding = {
+    fetch(req) {
+      fetched.push(new URL(req.url).pathname);
+      return new Response("<!doctype html>", { headers: { "content-type": "text/html" } });
+    },
+  };
+  for (const route of ["/try/system/wasm4/", "/try/system/chip8/cart/1dcell/?sha256=b0603161&return=super&cabinet=1"]) {
+    const res = await starterResponse(new Request("https://example.org" + route), binding);
+    assert.equal(fetched.pop(), "/try/system/index.html");
+    const csp = res.headers.get("content-security-policy");
+    assert.match(csp, /frame-ancestors 'self'/);
+    assert.match(csp, /script-src 'self' 'wasm-unsafe-eval'/);
+    assert.match(csp, /style-src 'self'/);
+  }
+
+  const mjsRes = await starterResponse(new Request("https://example.org/try/system/system.mjs"), {
+    fetch(req) {
+      fetched.push(new URL(req.url).pathname);
+      return new Response("export {};");
+    },
+  });
+  assert.equal(fetched.pop(), "/try/system/system.mjs");
+  assert.equal(mjsRes.headers.get("content-type"), "text/javascript");
+});
+
 test("a hosted root with a peer target has no automatic public activity shortcut", t=>{
   const old=globalThis.HTMLRewriter, links=[];
   t.after(()=>{globalThis.HTMLRewriter=old;});

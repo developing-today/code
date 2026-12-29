@@ -23,7 +23,7 @@ fn handed_out_duplicate_guard_blocks_reinsert_until_forget() {
 
     pool.insert(author(1), 5, [], "dup-while-in-flight", 101)
         .unwrap();
-    assert!(pool.take_ready().is_empty());
+    assert_eq!(pool.take_ready(), [] as [&str; 0]);
 
     pool.forget(&5);
     pool.insert(author(1), 5, [], "after-forget", 102).unwrap();

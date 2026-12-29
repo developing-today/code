@@ -2,9 +2,7 @@ import os
 import sys
 import unittest
 
-sys.path.insert(
-    0, os.path.join(os.path.dirname(__file__), "..")
-)
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 import k8s_init_container_audit as audit
 
@@ -16,9 +14,7 @@ def pod(init, annotations=None, app_cpu="500m", app_mem="512Mi"):
                 {
                     "name": "app",
                     "image": "app:1.2.3",
-                    "resources": {
-                        "requests": {"cpu": app_cpu, "memory": app_mem}
-                    },
+                    "resources": {"requests": {"cpu": app_cpu, "memory": app_mem}},
                 }
             ],
             "initContainers": [init],
@@ -61,41 +57,33 @@ class InitContainerAuditTest(unittest.TestCase):
             GOOD_INIT,
             command=["sh", "-c", "mkdir /data; ln -s /a /b"],
         )
-        findings = audit.audit_pod(
-            pod(init, {audit.ANNOTATION: "migrate=verified"})
-        )
+        findings = audit.audit_pod(pod(init, {audit.ANNOTATION: "migrate=verified"}))
         self.assertTrue(any("mkdir" in f for f in findings))
         self.assertTrue(any("ln -s" in f for f in findings))
 
     def test_missing_requests_flagged(self):
         init = {k: v for k, v in GOOD_INIT.items() if k != "resources"}
-        findings = audit.audit_pod(
-            pod(init, {audit.ANNOTATION: "migrate=verified"})
-        )
+        findings = audit.audit_pod(pod(init, {audit.ANNOTATION: "migrate=verified"}))
         self.assertTrue(any("cpu request" in f for f in findings))
         self.assertTrue(any("memory request" in f for f in findings))
 
     def test_untagged_image_flagged(self):
         init = dict(GOOD_INIT, image="migrate:latest")
-        findings = audit.audit_pod(
-            pod(init, {audit.ANNOTATION: "migrate=verified"})
-        )
+        findings = audit.audit_pod(pod(init, {audit.ANNOTATION: "migrate=verified"}))
         self.assertTrue(any("image" in f for f in findings))
 
     def test_effective_request_is_init_peak_not_app_sum(self):
         p = pod(GOOD_INIT, {audit.ANNOTATION: "migrate=verified"})
         effective = audit.effective_requests(p)
         self.assertEqual(effective["cpu"], 1000)
-        self.assertEqual(effective["memory"], 1024 ** 3)
+        self.assertEqual(effective["memory"], 1024**3)
 
     def test_budget_exceeded_by_init_peak(self):
         p = pod(GOOD_INIT, {audit.ANNOTATION: "migrate=verified"})
-        findings = audit.audit_pod(
-            p, budget={"cpu": "750m", "memory": "4Gi"}
-        )
+        findings = audit.audit_pod(p, budget={"cpu": "750m", "memory": "4Gi"})
         self.assertTrue(any("budget" in f for f in findings))
         self.assertEqual(audit.parse_cpu("250m"), 250)
-        self.assertEqual(audit.parse_memory("512Mi"), 512 * 1024 ** 2)
+        self.assertEqual(audit.parse_memory("512Mi"), 512 * 1024**2)
 
 
 if __name__ == "__main__":

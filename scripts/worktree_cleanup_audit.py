@@ -5,12 +5,17 @@ A script that creates a mktemp worktree without an EXIT trap leaks the
 whole checkout (~4GB) on any failure path. Audit shell source for
 temp-dir/worktree creation not covered by a cleanup trap.
 """
+
 from __future__ import annotations
 
 import re
 
-ASSIGN_RE = re.compile(r'^\s*(?:local\s+|export\s+)?([A-Za-z_][A-Za-z0-9_]*)=.*mktemp\b')
-WORKTREE_RE = re.compile(r'git\s+(?:-C\s+\S+\s+)?worktree\s+add\s+.*"?\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?"?')
+ASSIGN_RE = re.compile(
+    r"^\s*(?:local\s+|export\s+)?([A-Za-z_][A-Za-z0-9_]*)=.*mktemp\b"
+)
+WORKTREE_RE = re.compile(
+    r'git\s+(?:-C\s+\S+\s+)?worktree\s+add\s+.*"?\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?"?'
+)
 TRAP_RE = re.compile(r"^\s*trap\s+(.+?)\s+([A-Z]+(?:\s+[A-Z]+)*)\s*$")
 
 
@@ -59,7 +64,7 @@ def plan_cleanup(var: str, *, keep_on_failure: bool = False) -> str:
     """Canonical trap line a script should carry right after mktemp."""
     if keep_on_failure:
         return f'trap \'[ "$?" -eq 0 ] && rm -rf "${var}"\' EXIT'
-    return f'trap \'rm -rf "${var}"\' EXIT'
+    return f"trap 'rm -rf \"${var}\"' EXIT"
 
 
 def _self_check() -> None:

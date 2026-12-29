@@ -31,8 +31,10 @@ button.id-person {
   font-weight: 700;
   overflow-wrap: anywhere;
 }
-.id-person:hover {
-  background: color-mix(in srgb, currentColor 8%, transparent);
+@media (hover: hover) {
+  .id-person:hover {
+    background: color-mix(in srgb, currentColor 8%, transparent);
+  }
 }
 .id-person small,
 .id-preview code {
@@ -72,7 +74,8 @@ i.id-swatch {
   max-width: 94vw;
   max-height: 90dvh;
   border: 1px solid var(--id-border, #405267);
-  padding: env(safe-area-inset-top) max(1.05rem, env(safe-area-inset-right)) max(1.2rem, env(safe-area-inset-bottom)) max(1.05rem, env(safe-area-inset-left));
+  padding: env(safe-area-inset-top) max(1.05rem, env(safe-area-inset-right)) max(1.2rem, env(safe-area-inset-bottom))
+    max(1.05rem, env(safe-area-inset-left));
   margin: auto;
   border-radius: 1.25rem;
   overscroll-behavior: contain;
@@ -339,7 +342,8 @@ i.id-swatch.id-avatar {
   color: var(--id-text, #f2f6fc);
   font: 1rem / 1.45 var(--id-font, system-ui, sans-serif);
   margin: 0;
-  padding: max(1rem, env(safe-area-inset-top)) max(0.75rem, env(safe-area-inset-right)) max(6rem, env(safe-area-inset-bottom)) max(0.75rem, env(safe-area-inset-left));
+  padding: max(1rem, env(safe-area-inset-top)) max(0.75rem, env(safe-area-inset-right))
+    max(6rem, env(safe-area-inset-bottom)) max(0.75rem, env(safe-area-inset-left));
 }
 .id-profile-page > nav,
 .id-profile-page > main {

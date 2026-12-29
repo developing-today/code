@@ -2,7 +2,9 @@
 //! `commands` (subcommand implementations), `repl`, and
 //! `server_config`, plus the support modules they share (`local`,
 //! `protocol`, `meta_client`, `helpers`, `chat_presence`,
-//! `app_manifest`, `match_audit`, `aliases`, `publications`).
+//! `app_manifest`, `asset_performance`, `boundary_evidence`,
+//! `boundary_gate`, `match_audit`, `aliases`, `publications`,
+//! `publications_runtime`, `schema_roc`).
 //!
 //! Extracted from the facade in split step 7b (#4411). The facade
 //! re-exports these modules at their historical `id::` paths and

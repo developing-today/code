@@ -10,6 +10,7 @@ and a one-pane fallback when posture is unavailable.
 Host wiring (browser emulation, physical folding device) stays on the
 umbrella; this module is the host-independent decision core.
 """
+
 from __future__ import annotations
 
 import json
@@ -99,11 +100,19 @@ def layout_decision(
         raise ValueError("width and zoom must be positive")
     effective = width_px * 100 // zoom_percent
     if posture is None:
-        return {"panes": 1, "reason": "posture unavailable; one-pane fallback",
-                "boundary_px": None, "mirrored": rtl}
+        return {
+            "panes": 1,
+            "reason": "posture unavailable; one-pane fallback",
+            "boundary_px": None,
+            "mirrored": rtl,
+        }
     if effective < DUAL_PANE_MIN_EFFECTIVE_WIDTH:
-        return {"panes": 1, "reason": "below dual-pane width threshold",
-                "boundary_px": None, "mirrored": rtl}
+        return {
+            "panes": 1,
+            "reason": "below dual-pane width threshold",
+            "boundary_px": None,
+            "mirrored": rtl,
+        }
     boundary = effective // 2
     if hinge is not None:
         start, end = hinge
@@ -111,8 +120,7 @@ def layout_decision(
             raise ValueError("hinge outside surface")
         # Boundary at hinge centre: neither pane's content crosses the hinge.
         boundary = (start + end) // 2
-    return {"panes": 2, "reason": "dual-pane", "boundary_px": boundary,
-            "mirrored": rtl}
+    return {"panes": 2, "reason": "dual-pane", "boundary_px": boundary, "mirrored": rtl}
 
 
 @dataclass
@@ -152,8 +160,11 @@ def replay_postures(state: TaskState, surfaces: list[dict]) -> list[dict]:
 
 def _self_check() -> None:
     state = TaskState(
-        selected_entity="checklist:1", focus_id="draft-input",
-        draft="milk", draft_cursor=4, scroll_anchor="item:3",
+        selected_entity="checklist:1",
+        focus_id="draft-input",
+        draft="milk",
+        draft_cursor=4,
+        scroll_anchor="item:3",
         pending_op={"key": "op-1", "kind": "save-edit"},
     )
     trace = replay_postures(

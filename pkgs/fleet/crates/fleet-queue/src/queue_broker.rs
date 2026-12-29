@@ -1069,8 +1069,11 @@ impl crate::turso_queue::CoordGh for BrokerCoordGh {
             }
             Some("completed") => match v.get("conclusion").and_then(|s| s.as_str()) {
                 Some("success") => Ok(CoordRunState::Succeeded),
-                Some(_) => Ok(CoordRunState::OtherTerminal),
-                None => Ok(CoordRunState::Unknown),
+                Some(
+                    "failure" | "cancelled" | "timed_out" | "skipped" | "neutral" | "stale"
+                    | "action_required" | "startup_failure",
+                ) => Ok(CoordRunState::OtherTerminal),
+                _ => Ok(CoordRunState::Unknown),
             },
             _ => Ok(CoordRunState::Unknown),
         }
@@ -2294,7 +2297,7 @@ mod tests {
     use proptest::prelude::*;
 
     #[test]
-    fn coordinator_sweep_run_detail_parser_requires_correlated_success() {
+    fn coordinator_sweep_run_detail_parser_requires_correlated_known_result() {
         use crate::turso_queue::{CoordGh, CoordRunState};
         // Oracle: cached GitHub response fixtures exercise the production
         // adapter without credentials or a network. Only the requested ID
@@ -2320,6 +2323,14 @@ mod tests {
             (
                 json!({"id": 7, "status": "completed", "conclusion": "failure"}),
                 CoordRunState::OtherTerminal,
+            ),
+            (
+                json!({"id": 7, "status": "completed", "conclusion": "cancelled"}),
+                CoordRunState::OtherTerminal,
+            ),
+            (
+                json!({"id": 7, "status": "completed", "conclusion": "new_result"}),
+                CoordRunState::Unknown,
             ),
             (
                 json!({"id": 7, "status": "completed", "conclusion": null}),

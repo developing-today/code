@@ -9,6 +9,7 @@ carry the explicit ``typ: client-authentication+jwt`` header so they
 cannot be confused with JWT bearer grants (RFC 7523), whose audience
 and typing rules are validated separately here.
 """
+
 import sys
 
 CLIENT_AUTH_TYP = "client-authentication+jwt"
@@ -16,8 +17,14 @@ MAX_LIFETIME_S = 300
 
 # Endpoint path suffixes that must never appear as a client-auth aud:
 # RFC 10070 replaces endpoint-URL audiences with the issuer id.
-_ENDPOINT_SUFFIXES = ("/token", "/par", "/pushed_authorization_request",
-                      "/authorize", "/revoke", "/introspect")
+_ENDPOINT_SUFFIXES = (
+    "/token",
+    "/par",
+    "/pushed_authorization_request",
+    "/authorize",
+    "/revoke",
+    "/introspect",
+)
 
 
 def build_client_assertion(issuer, client_id, jti, iat, lifetime=120):
@@ -28,8 +35,11 @@ def build_client_assertion(issuer, client_id, jti, iat, lifetime=120):
         raise ValueError("client_id must be a non-empty string")
     if not isinstance(jti, str) or not jti:
         raise ValueError("jti must be a non-empty unique string")
-    if isinstance(lifetime, bool) or not isinstance(lifetime, int) \
-            or not 1 <= lifetime <= MAX_LIFETIME_S:
+    if (
+        isinstance(lifetime, bool)
+        or not isinstance(lifetime, int)
+        or not 1 <= lifetime <= MAX_LIFETIME_S
+    ):
         raise ValueError(f"lifetime must be within [1, {MAX_LIFETIME_S}]s")
     header = {"typ": CLIENT_AUTH_TYP, "alg": "RS256"}
     claims = {
@@ -51,7 +61,8 @@ def _check_aud_issuer(claims, issuer):
     if isinstance(aud, list):
         errors.append(
             "aud must be the sole issuer identifier as a string, "
-            "not an array (multi-valued aud rejected)")
+            "not an array (multi-valued aud rejected)"
+        )
         return errors
     if not isinstance(aud, str):
         return ["aud must be a string"]
@@ -59,14 +70,14 @@ def _check_aud_issuer(claims, issuer):
         if any(aud.rstrip("/").endswith(s) for s in _ENDPOINT_SUFFIXES):
             errors.append(
                 f"aud {aud!r} is an endpoint URL; RFC 10070 requires "
-                f"the issuer identifier {issuer!r}")
+                f"the issuer identifier {issuer!r}"
+            )
         else:
             errors.append(f"aud {aud!r} != issuer identifier {issuer!r}")
     return errors
 
 
-def validate_client_auth(header, claims, issuer, client_id, now,
-                         context="token"):
+def validate_client_auth(header, claims, issuer, client_id, now, context="token"):
     """Validate a private_key_jwt client assertion. Returns errors.
 
     ``context`` is 'token' or 'par'; the audience rule is identical
@@ -77,15 +88,13 @@ def validate_client_auth(header, claims, issuer, client_id, now,
     errors = []
     typ = header.get("typ")
     if typ != CLIENT_AUTH_TYP:
-        errors.append(
-            f"typ must be {CLIENT_AUTH_TYP!r} (explicit typing), "
-            f"got {typ!r}")
+        errors.append(f"typ must be {CLIENT_AUTH_TYP!r} (explicit typing), got {typ!r}")
     alg = header.get("alg")
-    if alg in (None, "none") or (isinstance(alg, str)
-                                 and alg.startswith("HS")):
+    if alg in (None, "none") or (isinstance(alg, str) and alg.startswith("HS")):
         errors.append(
             f"alg {alg!r} rejected: client assertions use asymmetric "
-            "signatures, never none/HMAC shared secrets")
+            "signatures, never none/HMAC shared secrets"
+        )
     errors += _check_aud_issuer(claims, issuer)
     if claims.get("iss") != client_id:
         errors.append("iss must be the client_id")
@@ -100,9 +109,7 @@ def validate_client_auth(header, claims, issuer, client_id, now,
         if exp <= iat:
             errors.append("exp must be after iat")
         if exp - iat > MAX_LIFETIME_S:
-            errors.append(
-                f"assertion lifetime {exp - iat}s exceeds "
-                f"{MAX_LIFETIME_S}s")
+            errors.append(f"assertion lifetime {exp - iat}s exceeds {MAX_LIFETIME_S}s")
         if now >= exp:
             errors.append("assertion is expired")
         if iat > now + 60:
@@ -121,14 +128,14 @@ def validate_bearer_grant(header, claims, expected_audiences, now):
     if header.get("typ") == CLIENT_AUTH_TYP:
         errors.append(
             "client-authentication+jwt presented as a bearer grant; "
-            "the two assertion kinds must not be interchanged")
+            "the two assertion kinds must not be interchanged"
+        )
     if header.get("alg") in (None, "none"):
         errors.append("alg none rejected")
     aud = claims.get("aud")
     values = aud if isinstance(aud, list) else [aud]
     if not aud or not any(v in expected_audiences for v in values):
-        errors.append(
-            f"bearer aud {aud!r} does not include an expected audience")
+        errors.append(f"bearer aud {aud!r} does not include an expected audience")
     exp = claims.get("exp")
     if not isinstance(exp, int) or now >= exp:
         errors.append("bearer grant is expired or lacks exp")
@@ -139,19 +146,23 @@ def validate_bearer_grant(header, claims, expected_audiences, now):
 
 def _self_check():
     header, claims = build_client_assertion(
-        "https://as.example.com", "client-1", "jti-1", 1000)
-    assert validate_client_auth(header, claims, "https://as.example.com",
-                                "client-1", 1010) == []
-    assert validate_client_auth(header, claims, "https://as.example.com",
-                                "client-1", 1010, context="par") == []
+        "https://as.example.com", "client-1", "jti-1", 1000
+    )
+    assert (
+        validate_client_auth(header, claims, "https://as.example.com", "client-1", 1010)
+        == []
+    )
+    assert (
+        validate_client_auth(
+            header, claims, "https://as.example.com", "client-1", 1010, context="par"
+        )
+        == []
+    )
     bad = dict(claims, aud=["https://as.example.com"])
-    assert validate_client_auth(header, bad, "https://as.example.com",
-                                "client-1", 1010)
+    assert validate_client_auth(header, bad, "https://as.example.com", "client-1", 1010)
     bad = dict(claims, aud="https://as.example.com/token")
-    assert validate_client_auth(header, bad, "https://as.example.com",
-                                "client-1", 1010)
-    assert validate_bearer_grant(header, claims,
-                                 {"https://as.example.com"}, 1010)
+    assert validate_client_auth(header, bad, "https://as.example.com", "client-1", 1010)
+    assert validate_bearer_grant(header, claims, {"https://as.example.com"}, 1010)
     print("oauth_client_auth_jwt_rfc10070: ok")
 
 

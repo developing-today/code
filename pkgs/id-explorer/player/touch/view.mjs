@@ -15,6 +15,8 @@
 //   loop   an on/off switch that sends its command every so many milliseconds
 import { cardFace } from "./parts.mjs";
 import { screens } from "./screens.mjs";
+import { resolveCliGameType, resolveCliSprite, drawPixelSprite } from "../club/cli-sprites.mjs";
+import { createVirtualStick, getPadStyle, setPadStyle } from "../virtual-stick.mjs";
 
 export const usesTouchScreen = id => Object.hasOwn(screens, id);
 
@@ -138,17 +140,31 @@ const picture = text => String(text).replace(/([⚔🛡🕳🏙🛥🏚⛴❤☄
 const shown = (ch, look) => look?.[ch] ?? ink[ch] ?? (/[a-z]/.test(ch) ? { icon: ch, color: "#ff9d8a" } : { icon: ch, color: "#d8ecff" });
 
 /** The square under a point on a tile board. */
-export function tileAt({ rows }, box, x, y) {
-  const width = Math.max(...rows.map(row => row.length));
-  const column = Math.floor((x - box.left) / box.width * width), line = Math.floor((y - box.top) / box.height * rows.length);
-  return column >= 0 && line >= 0 && column < width && line < rows.length ? [column, line] : null;
+export function tileAt(board, box, x, y) {
+  const rows = board?.rows;
+  if (!Array.isArray(rows) || !rows.length) return null;
+  if (!(box?.width > 0) || !(box?.height > 0) || !Number.isFinite(box.width) || !Number.isFinite(box.height)
+    || !Number.isFinite(box.left) || !Number.isFinite(box.top) || !Number.isFinite(x) || !Number.isFinite(y)) return null;
+  const safeRows = Array.from(rows, row => (typeof row === "string" ? row : ""));
+  const width = Math.max(1, ...safeRows.map(row => row.length));
+  const column = Math.floor((x - box.left) / box.width * width), line = Math.floor((y - box.top) / box.height * safeRows.length);
+  return column >= 0 && line >= 0 && column < width && line < safeRows.length ? [column, line] : null;
 }
 
-function drawTiles(canvas, tiles) {
-  const { rows, look, marks = [], aspect = 1 } = tiles;
-  const width = Math.max(...rows.map(row => row.length)), height = rows.length;
+const PURE_FILL_TILE_GAMES = new Set(["tangram", "orb-merge", "falling-sand-lab", "wireworld-lab"]);
+const CUSTOM_FILL_WALL_GAMES = new Set([
+  "sand-factory", "stix-slice", "stunt-bike-trials", "vector-tank", "arc-sling",
+  "tangram", "orb-merge", "falling-sand-lab", "wireworld-lab",
+]);
+
+function drawTiles(canvas, tiles, id = "") {
+  const { rows, look, marks = [], aspect = 1 } = tiles ?? {};
+  if (!Array.isArray(rows) || !rows.length) return;
+  const safeRows = Array.from(rows, row => (typeof row === "string" ? row : ""));
+  const width = Math.max(1, ...safeRows.map(row => row.length)), height = safeRows.length;
   canvas.style.setProperty("--ratio", String(width * aspect / height));
-  const scale = Math.min(3, globalThis.devicePixelRatio || 1);
+  const rawDpr = globalThis.devicePixelRatio;
+  const scale = Number.isFinite(rawDpr) && rawDpr > 0 ? Math.max(1, Math.min(3, rawDpr)) : 1;
   const box = canvas.clientWidth || 360;
   const w = Math.max(3, Math.round(box * scale / width)), h = Math.max(3, Math.round(w / aspect));
   if (canvas.width !== w * width || canvas.height !== h * height) { canvas.width = w * width; canvas.height = h * height; }
@@ -158,11 +174,34 @@ function drawTiles(canvas, tiles) {
   c.textAlign = "center";
   c.textBaseline = "middle";
   const small = w / scale < 11, gap = small ? 0 : Math.max(1, Math.round(w * 0.05));
-  rows.forEach((row, y) => [...row.padEnd(width)].forEach((ch, x) => {
-    const { icon, fill = "#14233a", color = "#d8ecff" } = shown(ch, look);
+  const gameType = tiles.gameType ?? resolveCliGameType(id, safeRows);
+  const pureFillGame = PURE_FILL_TILE_GAMES.has(id);
+  const customFillWall = CUSTOM_FILL_WALL_GAMES.has(id);
+  const preserveDigits = id === "vector-tank" || id === "orb-merge" || id === "tangram";
+  const cellW = Math.max(1, w - 2 * gap);
+  const cellH = Math.max(1, h - 2 * gap);
+  const spritePad = small ? 0 : Math.max(1, Math.round(Math.min(w, h) * 0.08));
+
+  safeRows.forEach((row, y) => [...row.padEnd(width)].forEach((ch, x) => {
+    const entry = shown(ch, look);
+    const { icon, fill = "#14233a", color = "#d8ecff" } = entry;
     c.fillStyle = fill;
     if (gap) { c.beginPath(); c.roundRect(x * w + gap, y * h + gap, w - 2 * gap, h - 2 * gap, w * 0.14); c.fill(); }
     else if (fill !== "#14233a") c.fillRect(x * w, y * h, w, h);
+
+    const isTetrominoBlock = id === "tetromino-well" && (ch === "@" || ch === "#");
+    const isDefaultWallOrWater = !customFillWall && !look?.[ch]?.fill && (ch === "#" || ch === "~");
+    const allowSprite = Math.min(w, h) >= 4 && ch !== " " && (ch !== "." || Boolean(look?.[ch]?.icon)) && (
+      isTetrominoBlock ||
+      (!pureFillGame && (Boolean(icon) || isDefaultWallOrWater))
+    );
+    if (allowSprite) {
+      const sprite = resolveCliSprite(gameType, ch, { id, preserveDigits });
+      if (sprite && drawPixelSprite(c, sprite, x * w + gap, y * h + gap, cellW, cellH, { pad: spritePad })) {
+        return;
+      }
+    }
+
     if (!icon) return;
     c.fillStyle = color;
     if (small && icon.length === 1 && !/\w/.test(icon)) { c.beginPath(); c.arc((x + 0.5) * w, (y + 0.5) * h, w * 0.42, 0, 7); c.fill(); return; }
@@ -178,8 +217,13 @@ function drawTiles(canvas, tiles) {
 
 // Slitherlink: tap near an edge, not on its hairline.
 export function edgeAt(n, box, x, y) {
+  if (!(n > 0) || !Number.isFinite(n) || !(box?.width > 0) || !(box?.height > 0)
+    || !Number.isFinite(box.width) || !Number.isFinite(box.height)
+    || !Number.isFinite(box.left) || !Number.isFinite(box.top)
+    || !Number.isFinite(x) || !Number.isFinite(y)) return null;
   const pad = 0.35, span = n + 2 * pad;
   const u = (x - box.left) / box.width * span - pad, v = (y - box.top) / box.height * span - pad;
+  if (!Number.isFinite(u) || !Number.isFinite(v) || u < -pad || u > n + pad || v < -pad || v > n + pad) return null;
   const column = Math.min(n - 1, Math.max(0, Math.floor(u))), line = Math.min(n - 1, Math.max(0, Math.floor(v)));
   const choices = [
     [Math.abs(v - line), "h", line, column], [Math.abs(v - line - 1), "h", line + 1, column],
@@ -188,7 +232,9 @@ export function edgeAt(n, box, x, y) {
   return choices[0][0] <= 0.42 ? choices[0].slice(1) : null;
 }
 function drawLoop(canvas, { n, clues, h, v }) {
-  const scale = Math.min(3, globalThis.devicePixelRatio || 1), size = Math.round((canvas.clientWidth || 360) * scale);
+  const rawDpr = globalThis.devicePixelRatio;
+  const scale = Number.isFinite(rawDpr) && rawDpr > 0 ? Math.max(1, Math.min(3, rawDpr)) : 1;
+  const size = Math.round((canvas.clientWidth || 360) * scale);
   canvas.style.setProperty("--ratio", "1");
   if (canvas.width !== size) canvas.width = canvas.height = size;
   const c = canvas.getContext("2d"), pad = 0.35, unit = size / (n + 2 * pad), at = i => (i + pad) * unit;
@@ -224,25 +270,268 @@ export function createTouch(id, { send, active = () => true }) {
   root.className = "touch-puzzle touch-screen";
   root.dataset.puzzle = id;
   const state = {};
-  let screen = null, last = null, held = null, painted = "", looping = null, checking = null, refused = false;
+  let screen = null, last = null, held = null, holdEpoch = 0, stopEpoch = 0, painted = "", looping = null, checking = null, refused = false;
+  let padStyle = getPadStyle();
+  const sticks = new Map();
+  let swallowedNodes = new WeakSet();
+  let holdAbort = null;
+  const holdBag = [];
+  const getDoc = () => root.ownerDocument ?? (typeof document !== "undefined" ? document : null);
+  const getWin = view => getDoc()?.defaultView ?? view ?? (typeof window !== "undefined" ? window : (typeof globalThis !== "undefined" ? globalThis : null));
+
+  function bindHoldListener(target, type, fn, opts) {
+    if (!target || typeof target.addEventListener !== "function") return true;
+    try {
+      if (opts !== undefined) target.addEventListener(type, fn, opts);
+      else target.addEventListener(type, fn);
+      holdBag.push([target, type, fn, opts]);
+      return true;
+    } catch {
+      if (opts !== undefined) {
+        try {
+          target.addEventListener(type, fn);
+          holdBag.push([target, type, fn, undefined]);
+          return true;
+        } catch {
+          return false;
+        }
+      }
+      return false;
+    }
+  }
+  function detachHoldGlobals() {
+    if (holdAbort) {
+      const ac = holdAbort;
+      holdAbort = null;
+      try { ac.abort(); } catch {}
+    }
+    while (holdBag.length) {
+      const [target, type, fn, opts] = holdBag.pop();
+      if (typeof target?.removeEventListener === "function") {
+        try {
+          target.removeEventListener(type, fn, opts);
+        } catch {
+          if (opts !== undefined) {
+            try { target.removeEventListener(type, fn); } catch {}
+          }
+        }
+      }
+    }
+  }
+  function onHoldClearAll() {
+    swallowedNodes = new WeakSet();
+    release();
+  }
+  function onHoldPointerEnd(event) {
+    if (!held) return;
+    if ((event.pointerId ?? 0) !== held.pointerId) return;
+    if (event.type === "pointercancel" && held.node) swallowedNodes.delete(held.node);
+    release();
+  }
+  function onHoldVisibilityChange() {
+    if (getDoc()?.hidden) {
+      swallowedNodes = new WeakSet();
+      release();
+    }
+  }
+  function attachHoldGlobals(view) {
+    detachHoldGlobals();
+    let opts;
+    try {
+      holdAbort = typeof AbortController === "function" ? new AbortController() : null;
+      opts = holdAbort ? { signal: holdAbort.signal } : undefined;
+    } catch {
+      holdAbort = null;
+      opts = undefined;
+    }
+    const doc = getDoc();
+    const win = getWin(view);
+    const ok =
+      bindHoldListener(win, "blur", onHoldClearAll, opts) &&
+      bindHoldListener(win, "pagehide", onHoldClearAll, opts) &&
+      bindHoldListener(win, "pointerup", onHoldPointerEnd, opts) &&
+      bindHoldListener(win, "pointercancel", onHoldPointerEnd, opts) &&
+      bindHoldListener(doc, "visibilitychange", onHoldVisibilityChange, opts);
+    if (!ok) {
+      detachHoldGlobals();
+      return false;
+    }
+    return true;
+  }
+
+  function isUnderRoot(node) {
+    for (let cur = node; cur; cur = cur.parentNode) {
+      if (cur === root) return true;
+    }
+    return false;
+  }
+
+  function buildStickMap(grp) {
+    const map = {};
+    const atToSector = { up: "n", left: "w", down: "s", right: "e", nw: "nw", ne: "ne", sw: "sw", se: "se", mid: "mid" };
+    for (const item of grp.items ?? []) {
+      const sector = atToSector[item?.at];
+      if (sector) map[sector] = item;
+    }
+    return map;
+  }
+
+  function sendStickItem(item) {
+    if (!item || item.off || item.do === undefined) return;
+    if (typeof item.do === "object" && !Array.isArray(item.do)) {
+      Object.assign(state, item.do);
+      redraw();
+      return;
+    }
+    if (item.then) Object.assign(state, item.then);
+    send(itemCommands(item));
+  }
+
+  function isActive() {
+    try {
+      return Boolean(active());
+    } catch {
+      return false;
+    }
+  }
+
+  function destroyStick(slot, entry) {
+    sticks.delete(slot);
+    entry.cfg.lastSector = null;
+    entry.ctrl.destroy();
+  }
+
+  function mountStick(slot, grp) {
+    const map = buildStickMap(grp);
+    const repeat = typeof grp.repeat === "number" ? grp.repeat : 0;
+    const stickRelease = Boolean(grp.stickRelease);
+    const existing = sticks.get(slot);
+    if (existing && existing.mode === grp.stick && existing.stickRelease === stickRelease) {
+      existing.cfg.map = map;
+      existing.cfg.repeat = repeat;
+      existing.cfg.stickRelease = stickRelease;
+      return;
+    }
+    if (existing) {
+      destroyStick(slot, existing);
+    }
+    const cfg = { map, repeat, stickRelease, lastSector: null };
+    const labels = grp.stick === "2way-x"
+      ? { w: "◀", e: "▶" }
+      : grp.stick === "2way-y"
+        ? { n: "▲", s: "▼" }
+        : { n: "▲", w: "◀", s: "▼", e: "▶" };
+    const ctrl = createVirtualStick({
+      container: slot,
+      mode: grp.stick,
+      labels,
+      active: () => isActive() && !getDoc()?.hidden,
+      initialDelayMs: 260,
+      repeatMs: () => (cfg.stickRelease ? 0 : cfg.repeat),
+      onChange: cfg.stickRelease
+        ? next => {
+            if (next.sector === cfg.lastSector) return;
+            const prev = cfg.lastSector;
+            if (next.sector) {
+              if (!isActive()) return;
+              cfg.lastSector = next.sector;
+              sendStickItem(cfg.map[next.sector]);
+            } else {
+              cfg.lastSector = null;
+              if (prev !== null && cfg.map.mid) {
+                sendStickItem(cfg.map.mid);
+              }
+            }
+          }
+        : undefined,
+      onStep: cfg.stickRelease
+        ? undefined
+        : sector => {
+            sendStickItem(cfg.map[sector]);
+          },
+    });
+    sticks.set(slot, { mode: grp.stick, stickRelease, ctrl, cfg });
+  }
 
   function redraw() { if (last) draw(last); }
   function act(item) {
     if (!item || item.off || item.do === undefined) return;
+    if (item.do && typeof item.do === "object" && !Array.isArray(item.do) && item.do.__togglePadStyle) {
+      const epoch = stopEpoch;
+      release();
+      for (const entry of [...sticks.values()]) {
+        if (epoch !== stopEpoch) break;
+        try {
+          entry.ctrl.reset();
+        } catch {}
+      }
+      if (epoch !== stopEpoch || root.isConnected === false || !last) return;
+      padStyle = setPadStyle(padStyle === "stick" ? "dpad" : "stick");
+      redraw();
+      return;
+    }
     if (item.loop) { toggleLoop(item); return; }
     if (typeof item.do === "object" && !Array.isArray(item.do)) { Object.assign(state, item.do); redraw(); return; }
     if (item.then) Object.assign(state, item.then);
     const before = painted;
+    const epoch = stopEpoch;
     send(itemCommands(item));
     // Some games ignore a move they do not allow. Say so, or the button seems dead.
     clearTimeout(checking);
-    checking = setTimeout(() => { if (painted === before && root.isConnected) refuse(); }, 180);
+    checking = null;
+    if (epoch !== stopEpoch) return;
+    if (root.isConnected === false) {
+      if (refused) {
+        refused = false;
+        painted = "";
+        redraw();
+      }
+      return;
+    }
+    if (painted !== before) {
+      if (refused) {
+        refused = false;
+        redraw();
+      }
+      return;
+    }
+    checking = setTimeout(() => {
+      checking = null;
+      if (epoch !== stopEpoch) return;
+      if (painted === before) refuse(epoch);
+    }, 180);
   }
-  function refuse() {
+  function refuse(epoch = stopEpoch) {
+    if (epoch !== stopEpoch) return;
+    if (!root.isConnected) {
+      clearTimeout(checking);
+      checking = null;
+      if (refused) {
+        refused = false;
+        painted = "";
+        redraw();
+      }
+      return;
+    }
     refused = true;
     redraw();
     clearTimeout(checking);
-    checking = setTimeout(() => { refused = false; redraw(); }, 2200);
+    checking = null;
+    if (epoch !== stopEpoch) return;
+    if (!root.isConnected) {
+      if (refused) {
+        refused = false;
+        painted = "";
+        redraw();
+      }
+      return;
+    }
+    checking = setTimeout(() => {
+      checking = null;
+      if (epoch !== stopEpoch || !refused) return;
+      refused = false;
+      redraw();
+    }, 2200);
   }
   function stopLoop() { clearInterval(looping?.timer); looping = null; }
   function toggleLoop(item) {
@@ -251,39 +540,83 @@ export function createTouch(id, { send, active = () => true }) {
       stopLoop();
       looping = { command: item.do, timer: setInterval(() => {
         if (!root.isConnected) return stopLoop();
-        if (active() && !document.hidden) send([item.do]);
+        if (isActive() && !getDoc()?.hidden) send([item.do]);
       }, item.loop) };
     }
     redraw();
   }
-  function release() { clearTimeout(held?.timer); clearInterval(held?.timer); held = null; }
-  const itemOf = event => { const node = event.target.closest?.("button"); return node && root.contains(node) ? live.get(node) : null; };
+  function release() {
+    holdEpoch++;
+    detachHoldGlobals();
+    clearTimeout(held?.timer);
+    clearInterval(held?.timer);
+    held = null;
+  }
+  const itemOf = event => { const node = event.target?.closest?.("button"); return node && root.contains(node) ? live.get(node) : null; };
 
   root.addEventListener("pointerdown", event => {
-    const item = itemOf(event);
-    if (!item?.repeat || event.button > 0) return;
+    if (event.button > 0 || getDoc()?.hidden) return;
+    const node = event.target?.closest?.("button");
+    if (node) swallowedNodes.delete(node);
+    const item = node && root.contains(node) ? live.get(node) : null;
+    if (!item?.repeat || item.off) return;
     release();
+    const epoch = holdEpoch;
+    const pointerId = event.pointerId ?? 0;
+    if (node) swallowedNodes.add(node);
     act(item);
-    const node = event.target.closest("button");
-    held = { swallow: true, timer: setTimeout(() => {
-      held.timer = setInterval(() => {
-        const now = live.get(node);
-        if (!node.isConnected || !now?.repeat || now.off) release();
-        else if (active()) act(now);
-      }, item.repeat);
-    }, 260) };
+    const now = live.get(node);
+    if (epoch !== holdEpoch || !node?.isConnected || !(now?.repeat > 0) || now.off || getDoc()?.hidden) return;
+    if (!attachHoldGlobals(event.view)) return;
+    try {
+      held = { pointerId, node, timer: setTimeout(() => {
+        if (epoch !== holdEpoch || !held) return;
+        const latest = live.get(node);
+        if (!node?.isConnected || !(latest?.repeat > 0) || latest.off || getDoc()?.hidden) {
+          release();
+          return;
+        }
+        try {
+          held.timer = setInterval(() => {
+            if (epoch !== holdEpoch || !held) return;
+            const cur = live.get(node);
+            if (!node?.isConnected || !(cur?.repeat > 0) || cur.off) {
+              release();
+              return;
+            }
+            if (isActive() && !getDoc()?.hidden) {
+              act(cur);
+              if (epoch === holdEpoch && held) {
+                const after = live.get(node);
+                if (!node?.isConnected || !(after?.repeat > 0) || after.off) release();
+              }
+            }
+          }, latest.repeat);
+        } catch {
+          release();
+        }
+      }, 260) };
+    } catch {
+      release();
+    }
   });
   for (const name of ["pointerup", "pointercancel", "pointerleave"]) root.addEventListener(name, event => {
     if (name === "pointerleave" && event.target !== root) return;
-    release();
+    if (name === "pointercancel") {
+      const node = event.target?.closest?.("button");
+      if (node) swallowedNodes.delete(node);
+    }
+    onHoldPointerEnd(event);
   });
   root.addEventListener("contextmenu", event => { if (itemOf(event)?.repeat) event.preventDefault(); });
   root.addEventListener("click", event => {
+    const node = event.target?.closest?.("button");
+    const swallowed = Boolean(event.detail && node && swallowedNodes.delete(node));
     const item = itemOf(event);
     // A held button already acted when it was touched. Keyboard clicks have no pointer.
-    if (item && !(item.repeat && event.detail)) act(item);
+    if (!swallowed && item && !(item.repeat && event.detail)) act(item);
     // Keep the keyboard on the game after a click, but not after Tab and Enter.
-    if (item && event.detail) root.parentNode?.focus?.({ preventScroll: true });
+    if ((item || swallowed) && event.detail) root.parentNode?.focus?.({ preventScroll: true });
   });
   root.addEventListener("submit", event => {
     event.preventDefault();
@@ -297,10 +630,71 @@ export function createTouch(id, { send, active = () => true }) {
   // Boards act on the finger's release so that a page scroll that starts on one
   // is not a move. Boards you draw on follow the finger instead.
   const boards = new WeakMap();
-  let brush = "", start = null;
+  let brush = "", boardPress = null, boardAbort = null;
+  const boardBag = [];
+  function detachBoardGlobals() {
+    if (boardAbort) {
+      const ac = boardAbort;
+      boardAbort = null;
+      try { ac.abort(); } catch {}
+    }
+    while (boardBag.length) {
+      const [target, type, fn, opts] = boardBag.pop();
+      if (typeof target?.removeEventListener === "function") {
+        try {
+          target.removeEventListener(type, fn, opts);
+        } catch {
+          if (opts !== undefined) {
+            try { target.removeEventListener(type, fn); } catch {}
+          }
+        }
+      }
+    }
+  }
+  function clearBoardPress() {
+    boardPress = null;
+    brush = "";
+    detachBoardGlobals();
+  }
+  function onBoardWindowEnd(event) {
+    if (!boardPress) return;
+    if (event && event.type !== "blur" && (event.pointerId ?? 0) !== boardPress.pointerId) return;
+    clearBoardPress();
+  }
+  function attachBoardGlobals(view) {
+    detachBoardGlobals();
+    let opts;
+    try {
+      boardAbort = typeof AbortController === "function" ? new AbortController() : null;
+      opts = boardAbort ? { signal: boardAbort.signal } : undefined;
+    } catch {
+      boardAbort = null;
+      opts = undefined;
+    }
+    const win = getWin(view);
+    if (!win || typeof win.addEventListener !== "function") return;
+    for (const [type, fn] of [
+      ["pointerup", onBoardWindowEnd],
+      ["pointercancel", onBoardWindowEnd],
+      ["blur", onBoardWindowEnd],
+    ]) {
+      try {
+        if (opts !== undefined) win.addEventListener(type, fn, opts);
+        else win.addEventListener(type, fn);
+        boardBag.push([win, type, fn, opts]);
+      } catch {
+        if (opts !== undefined) {
+          try {
+            win.addEventListener(type, fn);
+            boardBag.push([win, type, fn, undefined]);
+          } catch {}
+        }
+      }
+    }
+  }
   function touchBoard(canvas, event, dragging) {
     const board = boards.get(canvas), box = canvas.getBoundingClientRect();
-    if (!box.width || !board?.tap) return;
+    if (!(box?.width > 0) || !(box?.height > 0) || !board?.tap) return;
     const spot = board.rows ? tileAt(board, box, event.clientX, event.clientY) : edgeAt(board.n, box, event.clientX, event.clientY);
     if (!spot || dragging && spot.join() === brush) return;
     brush = spot.join();
@@ -311,19 +705,44 @@ export function createTouch(id, { send, active = () => true }) {
     if (canvas.dataset.ready) return;
     canvas.dataset.ready = "1";
     canvas.addEventListener("pointerdown", event => {
-      if (event.button > 0) return;
-      start = [event.clientX, event.clientY];
-      if (!boards.get(canvas)?.drag) return;
-      canvas.setPointerCapture?.(event.pointerId);
-      touchBoard(canvas, event, false);
+      if (event.button > 0 || boardPress) return;
+      const pointerId = event.pointerId ?? 0;
+      const drag = Boolean(boards.get(canvas)?.drag);
+      boardPress = { canvas, pointerId, x: event.clientX, y: event.clientY, drag };
+      brush = "";
+      attachBoardGlobals(event.view);
+      if (!drag) return;
+      try { canvas.setPointerCapture?.(event.pointerId); } catch {}
+      try {
+        touchBoard(canvas, event, false);
+      } catch (err) {
+        clearBoardPress();
+        throw err;
+      }
     });
-    canvas.addEventListener("pointermove", event => { if (start && boards.get(canvas)?.drag && event.buttons & 1) touchBoard(canvas, event, true); });
+    canvas.addEventListener("pointermove", event => {
+      if (!boardPress || boardPress.canvas !== canvas) return;
+      if ((event.pointerId ?? 0) !== boardPress.pointerId) return;
+      if (!(event.buttons & 1)) {
+        if (boardPress.drag) clearBoardPress();
+        return;
+      }
+      if (boards.get(canvas)?.drag) touchBoard(canvas, event, true);
+    });
     canvas.addEventListener("pointerup", event => {
-      const [x, y] = start ?? [];
-      start = null;
+      if (!boardPress || boardPress.canvas !== canvas) return;
+      if ((event.pointerId ?? 0) !== boardPress.pointerId) return;
+      const { x, y } = boardPress;
+      clearBoardPress();
       if (!boards.get(canvas)?.drag && Math.hypot(event.clientX - x, event.clientY - y) < 14) touchBoard(canvas, event, false);
     });
-    canvas.addEventListener("pointercancel", () => { start = null; });
+    const onBoardCancel = event => {
+      if (!boardPress || boardPress.canvas !== canvas) return;
+      if (event && (event.pointerId ?? 0) !== boardPress.pointerId) return;
+      clearBoardPress();
+    };
+    canvas.addEventListener("pointercancel", onBoardCancel);
+    canvas.addEventListener("lostpointercapture", onBoardCancel);
   }
 
   function draw({ records, text }) {
@@ -332,11 +751,14 @@ export function createTouch(id, { send, active = () => true }) {
     const { status, cells, hex, phrase, groups = [], notes = [], field, guide, shown: words } = screen;
     root.classList.toggle("touch-arcade", !!screen.arcade);
     root.classList.toggle("touch-compact", !!screen.compact);
+    const hasStick = groups.some(grp => grp.kind === "pad" && grp.stick && grp.items.length);
+    if (hasStick) root.dataset.padStyle = padStyle;
+    else delete root.dataset.padStyle;
     patch(root, [
       status && el("strong", "puzzle-status", { text: status, part: "status", attributes: { role: "status" } }),
-      ...touchBoards(screen).map((board, i) => el("canvas", ["touch-board", board.drag && "touch-drag", board.small && "touch-small", board.rows && board.rows.length > 1.4 * board.rows[0].length * (board.aspect ?? 1) && "touch-tall"].filter(Boolean).join(" "), {
+      ...touchBoards(screen).map((board, i) => el("canvas", ["touch-board", board.drag && "touch-drag", board.small && "touch-small", Array.isArray(board.rows) && board.rows.length && typeof board.rows[0] === "string" && board.rows[0].length && board.rows.length > 1.4 * board.rows[0].length * (board.aspect ?? 1) && "touch-tall"].filter(Boolean).join(" "), {
         part: `board${i}`, attributes: { role: "img", "aria-label": "Game board. Choose Text in Options to read it." },
-        ready: canvas => { boards.set(canvas, board); watch(canvas); if (board.rows) drawTiles(canvas, board); else drawLoop(canvas, board); },
+        ready: canvas => { boards.set(canvas, board); watch(canvas); if (board.rows) drawTiles(canvas, board, id); else drawLoop(canvas, board); },
       })),
       cells && el("div", "touch-cells " + (cells.look ?? ""), {
         part: "cells", style: { "--side": String(cells.columns), "--ratio": String(cells.columns / Math.ceil(cells.items.length / cells.columns)) },
@@ -348,10 +770,19 @@ export function createTouch(id, { send, active = () => true }) {
       words && flow(words),
       ...notes.filter(Boolean).map(note => el("p", "deck-note", { text: note })),
       groups.length > 0 && el("div", "touch-groups", { part: "groups", kids: groups.filter(group => group.items.length).map(group =>
-        el("div", "touch-group", { attributes: { "data-kind": group.kind, role: "group", "aria-label": group.label }, kids: [
+        el("div", "touch-group", { attributes: { "data-kind": group.kind, "data-stick": group.stick, role: "group", "aria-label": group.label }, kids: [
           group.label && el("span", "touch-title", { text: group.label }),
+          group.kind === "pad" && group.stick && el("div", "touch-stick-slot", { part: "stick", ready: slot => mountStick(slot, group) }),
           el("div", "touch-items", { style: { "--across": String(group.items.length > 6 ? 5 : group.items.length) }, kids: group.items.map(item => button(item.loop ? { ...item, on: looping?.command === item.do } : item, "", item.at)) }),
         ] })) }),
+      hasStick && el("div", "touch-pad-bar", { part: "padbar", kids: [
+        el("button", "touch-pad-toggle", {
+          part: "padtoggle",
+          text: padStyle === "stick" ? "Pad: Stick" : "Pad: D-pad",
+          attributes: { type: "button", "aria-pressed": String(padStyle === "stick") },
+          item: { do: { __togglePadStyle: true } },
+        }),
+      ] }),
       refused && el("p", "touch-refused", { part: "refused", text: "Nothing changed.", attributes: { role: "status" } }),
       field && el("form", "touch-field", { part: "field", kids: [
         el("input", "", { attributes: { "aria-label": field.label, placeholder: field.hint ?? field.label, autocomplete: "off",
@@ -360,6 +791,11 @@ export function createTouch(id, { send, active = () => true }) {
       ] }),
       guide && el("p", "puzzle-guide", { text: guide }),
     ]);
+    for (const [slot, entry] of [...sticks.entries()]) {
+      if (!isUnderRoot(slot)) {
+        destroyStick(slot, entry);
+      }
+    }
     return true;
   }
 
@@ -371,6 +807,9 @@ export function createTouch(id, { send, active = () => true }) {
       last = { records, text };
       if (key === painted && screen) return true;
       painted = key;
+      clearTimeout(checking);
+      checking = null;
+      refused = false;
       return draw(last);
     },
     /** Press the letter, digit, Enter or Backspace that a keyboard key stands for. False when this screen has none. */
@@ -381,7 +820,20 @@ export function createTouch(id, { send, active = () => true }) {
       act(touchItems(name.length > 1 ? screen : { groups: [{ items: typed }] }).find(item => labels.includes(item.t)));
       return true;
     },
-    stop() { release(); stopLoop(); clearTimeout(checking); refused = false; },
+    stop() {
+      stopEpoch++;
+      swallowedNodes = new WeakSet();
+      clearBoardPress();
+      release();
+      stopLoop();
+      clearTimeout(checking);
+      checking = null;
+      refused = false;
+      painted = "";
+      last = null;
+      screen = null;
+      for (const [slot, entry] of [...sticks.entries()]) destroyStick(slot, entry);
+    },
     state,
   };
 }

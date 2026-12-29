@@ -26,7 +26,7 @@ fn split_for_breakpoint_preserves_every_slot_and_session_across_all_breakpoints(
             Breakpoint::SM,
         ] {
             let pages = split_for_breakpoint(&tree, bp);
-            assert!(!pages.is_empty());
+            assert_ne!(pages, [] as [id_core::layout::PageView; 0]);
             let mut seen = BTreeSet::new();
             for page in &pages {
                 for slot in collect_slots(&page.root) {

@@ -2,9 +2,7 @@ import os
 import sys
 import unittest
 
-sys.path.insert(
-    0, os.path.join(os.path.dirname(__file__), "..")
-)
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 import pg_cluster_bootstrap_audit as audit
 
@@ -39,9 +37,7 @@ class InitdbArgsTest(unittest.TestCase):
 
     def test_libc_provider_and_missing_icu_locale_rejected(self):
         libc = [a.replace("=icu", "=libc") for a in GOOD]
-        self.assertTrue(
-            any("icu" in f for f in audit.validate_initdb_args(libc))
-        )
+        self.assertTrue(any("icu" in f for f in audit.validate_initdb_args(libc)))
         no_locale = [a for a in GOOD if not a.startswith("--icu-locale")]
         self.assertTrue(
             any("icu-locale" in f for f in audit.validate_initdb_args(no_locale))
@@ -50,9 +46,7 @@ class InitdbArgsTest(unittest.TestCase):
     def test_wal_segsize_must_be_power_of_two_in_range(self):
         for bad in ("0", "3", "2048", "lots"):
             args = [a.replace("=64", "=" + bad) for a in GOOD]
-            self.assertTrue(
-                audit.validate_initdb_args(args), "wal-segsize " + bad
-            )
+            self.assertTrue(audit.validate_initdb_args(args), "wal-segsize " + bad)
 
     def test_template_audit_finds_and_checks_initdb(self):
         text = "#!/bin/sh\nexec /usr/lib/postgresql/initdb " + " ".join(GOOD)
@@ -64,9 +58,7 @@ class InitdbArgsTest(unittest.TestCase):
         self.assertEqual(audit.validate_enablement_plan(plan), [])
         shuffled = [plan[1], plan[0], plan[3], plan[2]]
         self.assertTrue(audit.validate_enablement_plan(shuffled))
-        self.assertTrue(
-            audit.validate_enablement_plan(["stop-server", "start-server"])
-        )
+        self.assertTrue(audit.validate_enablement_plan(["stop-server", "start-server"]))
 
 
 if __name__ == "__main__":

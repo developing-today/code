@@ -16,8 +16,8 @@ import hashlib
 import math
 import sys
 
-EXACT_ID_BYTES = 32        # one held id in the exact tail
-MIN_BLOOM_HOLDINGS = 512   # below this the exact tail stays
+EXACT_ID_BYTES = 32  # one held id in the exact tail
+MIN_BLOOM_HOLDINGS = 512  # below this the exact tail stays
 
 
 def bloom_params(n, false_positive_rate=0.01):
@@ -63,8 +63,10 @@ class BloomTail:
         self.count += 1
 
     def __contains__(self, item):
-        return all(self.bits[pos // 8] >> (pos % 8) & 1
-                   for pos in _positions(item, self.m, self.k))
+        return all(
+            self.bits[pos // 8] >> (pos % 8) & 1
+            for pos in _positions(item, self.m, self.k)
+        )
 
     def encoded_size(self):
         return len(self.bits) + 8  # bits + (m, k) header
@@ -76,23 +78,38 @@ def choose_tail(n, false_positive_rate=0.01):
         raise ValueError("n must be a non-negative int")
     exact = n * EXACT_ID_BYTES
     if n < MIN_BLOOM_HOLDINGS:
-        return {"kind": "exact", "exact_bytes": exact,
-                "reason": "below bloom threshold"}
+        return {
+            "kind": "exact",
+            "exact_bytes": exact,
+            "reason": "below bloom threshold",
+        }
     m, k = bloom_params(n, false_positive_rate)
     bloom = (m + 7) // 8 + 8
     if bloom >= exact:
-        return {"kind": "exact", "exact_bytes": exact,
-                "bloom_bytes": bloom, "reason": "bloom not smaller"}
-    return {"kind": "bloom", "exact_bytes": exact, "bloom_bytes": bloom,
-            "m": m, "k": k, "reason": "bloom smaller than exact tail"}
+        return {
+            "kind": "exact",
+            "exact_bytes": exact,
+            "bloom_bytes": bloom,
+            "reason": "bloom not smaller",
+        }
+    return {
+        "kind": "bloom",
+        "exact_bytes": exact,
+        "bloom_bytes": bloom,
+        "m": m,
+        "k": k,
+        "reason": "bloom smaller than exact tail",
+    }
 
 
 def main(argv=None):
     items = [f"held-{i}".encode() for i in range(2000)]
     tail = BloomTail.build(items)
     assert all(item in tail for item in items)
-    print(f"n=2000 m={tail.m} k={tail.k} bytes={tail.encoded_size()} "
-          f"choice={choose_tail(2000)['kind']}")
+    print(
+        f"n=2000 m={tail.m} k={tail.k} bytes={tail.encoded_size()} "
+        f"choice={choose_tail(2000)['kind']}"
+    )
     return 0
 
 

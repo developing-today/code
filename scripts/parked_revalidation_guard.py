@@ -31,15 +31,17 @@ def judge(mode, condition, satisfied):
         return "release", ""
     return "stranded", (
         "%s park satisfied but revalidator mode is %r; the default "
-        "pick excludes it and observe-only never releases it"
-        % (condition, mode))
+        "pick excludes it and observe-only never releases it" % (condition, mode)
+    )
 
 
 def sweep_verdict(mode, parks):
     """A sweep is healthy only if no satisfied broker park strands."""
-    stranded = [p for p in parks
-                if judge(mode, p.get("condition"),
-                         bool(p.get("satisfied")))[0] == "stranded"]
+    stranded = [
+        p
+        for p in parks
+        if judge(mode, p.get("condition"), bool(p.get("satisfied")))[0] == "stranded"
+    ]
     if stranded:
         return "stranded:%d" % len(stranded)
     return "ok"
@@ -50,9 +52,10 @@ def _self_check():
     assert judge("enabled", "task_terminal", True)[0] == "release"
     assert judge("enabled", "event_seen", False)[0] == "parked"
     assert judge("enabled", "person_answer", True)[0] == "awaiting-person"
-    assert sweep_verdict("observe_only",
-                         [{"condition": "task_status",
-                           "satisfied": True}]) == "stranded:1"
+    assert (
+        sweep_verdict("observe_only", [{"condition": "task_status", "satisfied": True}])
+        == "stranded:1"
+    )
     print("parked_revalidation_guard self-check ok")
 
 

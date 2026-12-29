@@ -127,8 +127,8 @@ opens the underlying item when the source provides a URL.
 ### 3. GitHub — WIRED
 
 - `GET api.github.com/search/issues?q=repo:developing-today/code
-  <query> is:issue` and `GET api.github.com/search/code?q=
-  repo:developing-today/code <query>`, merged into one GitHub group
+<query> is:issue` and `GET api.github.com/search/code?q=
+repo:developing-today/code <query>`, merged into one GitHub group
   (issues first). Credential: the vaulted user token by the name
   `github.project-token`, held as Worker secret `GITHUB_TOKEN`.
   Verified from the seat 2026-12-24: code search returns results;
@@ -245,7 +245,7 @@ by vault name at deploy time, fail-closed caller gate.
   `supplements/backend-live-responses-turso.md` adds the Atlas
   (live) group after the two-corpus correction.
 - `supplements/apk-build-record.md` — the Actions run, `apksigner
-  verify --print-certs` and `aapt dump badging` output for the
+verify --print-certs` and `aapt dump badging` output for the
   shipped APK, and the release asset list with digests.
 - Install/run: no Android device route is reachable from this seat
   (the laptop channel is down), so v0.1.0 verification is the signed

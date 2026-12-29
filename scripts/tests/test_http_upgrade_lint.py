@@ -22,8 +22,8 @@ class HttpUpgradeTests(unittest.TestCase):
     def test_426_needs_upgrade_list(self):
         self.assertTrue(audit_response(426, {}))
         self.assertEqual(
-            audit_response(426, {"Upgrade": "TLS/1.2",
-                                 "Connection": "Upgrade"}), [])
+            audit_response(426, {"Upgrade": "TLS/1.2", "Connection": "Upgrade"}), []
+        )
 
     def test_stray_upgrade_on_200(self):
         self.assertTrue(audit_response(200, {"Upgrade": "websocket"}))
@@ -42,8 +42,8 @@ class HttpUpgradeTests(unittest.TestCase):
         h = {"Upgrade": "websocket", "Connection": "Upgrade"}
         self.assertEqual(audit_hop("http/1.1", h), [])
         self.assertEqual(
-            audit_hop("h3", {":protocol": "websocket"},
-                      extended_connect=True), [])
+            audit_hop("h3", {":protocol": "websocket"}, extended_connect=True), []
+        )
 
 
 if __name__ == "__main__":

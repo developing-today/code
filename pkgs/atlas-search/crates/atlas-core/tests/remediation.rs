@@ -13,9 +13,11 @@ use std::path::{Path, PathBuf};
 use atlas_core::error::Result;
 use atlas_core::filters::Sensitivity;
 use atlas_core::remediation::{
-    DestinationChunk, InventoryReport, MappingStatus, PurgeSafeguards, SourceChunk,
-    build_purge_dry_run_plan, build_report, inventory, read_destination, read_run, read_source,
-    validate_purge_dry_run_plan, validate_resume, with_revalidated_purge_candidates, write_run,
+    DestinationChunk, InventoryReport, MappingStatus, POST_PURGE_FORMAT, PostPurgeObservation,
+    PurgeDryRunPlan, PurgeProgress, PurgeSafeguards, SourceChunk, build_purge_dry_run_plan,
+    build_report, inventory, read_destination, read_progress, read_run, read_source,
+    validate_purge_dry_run_plan, validate_resume, verify_post_purge,
+    with_revalidated_purge_candidates, write_progress, write_run,
 };
 use atlas_core::shards::LocalShardTransport;
 use atlas_core::turso::PipelineTransport;
@@ -712,4 +714,225 @@ fn maps_by_content_hash_and_classifies_incomplete_secret_destinations() {
             MappingStatus::MissingDestination,
         ]
     );
+}
+
+// ------------------------------------------- purge progress + post-run ---
+//
+// Oracles named per the testing doctrine:
+// * progress partitioning is an invariant over generated batch sizes
+//   (property test): applying the emitted batches in order must touch every
+//   candidate exactly once and never repeat one;
+// * post-run verification is checked against the hand-built fixture, where
+//   the expected accept/reject answer is known by construction.
+
+fn seeded_report(count: usize) -> (InventoryReport, PurgeDryRunPlan) {
+    let src: Vec<_> = (1..=count as i64)
+        .map(|index| s(index, &format!("source-{index}")))
+        .collect();
+    let dst: Vec<_> = (1..=count as i64)
+        .map(|index| d(index, &format!("source-{index}"), true))
+        .collect();
+    let report = build_report(
+        "monolith",
+        "atlas-core-secret-main-01",
+        Sensitivity::Sensitive,
+        &src,
+        &dst,
+    )
+    .expect("valid fixture hashes");
+    let plan = build_purge_dry_run_plan(&report).expect("complete dry-run plan");
+    (report, plan)
+}
+
+fn full_progress(plan: &PurgeDryRunPlan) -> PurgeProgress {
+    let mut progress = PurgeProgress::new(plan).expect("progress seeded from a valid plan");
+    progress
+        .record_applied(plan, &plan.candidate_source_ids)
+        .expect("applying every candidate in one step is the exact next prefix");
+    progress
+}
+
+#[test]
+fn post_purge_record_accepts_a_clean_run() {
+    let (report, plan) = seeded_report(3);
+    let progress = full_progress(&plan);
+    let observed = PostPurgeObservation {
+        remaining_source_rows: 0,
+        destination: vec![
+            d(1, "source-1", true),
+            d(2, "source-2", true),
+            d(3, "source-3", true),
+        ],
+    };
+    let record = verify_post_purge(&report, &progress, &observed).expect("clean purge verifies");
+    assert_eq!(record.format, POST_PURGE_FORMAT);
+    assert_eq!(record.inventory_run_id, report.run_id);
+    assert_eq!(record.applied, 3);
+    assert_eq!(record.remaining_source_rows, 0);
+    assert!(record.destination_intact);
+    assert_eq!(
+        record.destination_fingerprint,
+        report.destination_fingerprint
+    );
+}
+
+#[test]
+fn post_purge_record_rejects_residual_source_rows() {
+    let (report, plan) = seeded_report(2);
+    let progress = full_progress(&plan);
+    let clean_destination = vec![d(1, "source-1", true), d(2, "source-2", true)];
+    for residual in [1_u64, 5] {
+        let observed = PostPurgeObservation {
+            remaining_source_rows: residual,
+            destination: clean_destination.clone(),
+        };
+        assert!(
+            verify_post_purge(&report, &progress, &observed).is_err(),
+            "any residual source row must fail the absence predicate"
+        );
+    }
+}
+
+#[test]
+fn post_purge_record_rejects_a_destination_that_lost_a_copy() {
+    let (report, plan) = seeded_report(3);
+    let progress = full_progress(&plan);
+
+    let lost_content = PostPurgeObservation {
+        remaining_source_rows: 0,
+        destination: vec![d(1, "source-1", true), d(3, "source-3", true)],
+    };
+    assert!(
+        verify_post_purge(&report, &progress, &lost_content).is_err(),
+        "a destination that no longer holds a verified copy must fail"
+    );
+
+    let lost_vector = PostPurgeObservation {
+        remaining_source_rows: 0,
+        destination: vec![
+            d(1, "source-1", true),
+            d(2, "source-2", false),
+            d(3, "source-3", true),
+        ],
+    };
+    assert!(
+        verify_post_purge(&report, &progress, &lost_vector).is_err(),
+        "a destination that lost a vector must fail referential integrity"
+    );
+}
+
+#[test]
+fn post_purge_record_rejects_incomplete_or_foreign_progress() {
+    let (report, plan) = seeded_report(2);
+    let observed = PostPurgeObservation {
+        remaining_source_rows: 0,
+        destination: vec![d(1, "source-1", true), d(2, "source-2", true)],
+    };
+
+    let mut partial = PurgeProgress::new(&plan).expect("progress");
+    partial
+        .record_applied(&plan, &[1])
+        .expect("first candidate");
+    assert!(
+        verify_post_purge(&report, &partial, &observed).is_err(),
+        "an incomplete purge run must not produce a post-run record"
+    );
+
+    let other = PurgeProgress::new(&plan).expect("progress");
+    assert!(
+        verify_post_purge(&report, &other, &observed).is_err(),
+        "a run that applied nothing must not produce a post-run record"
+    );
+}
+
+#[test]
+fn record_applied_rejects_unknown_duplicate_and_out_of_order_ids() {
+    let (_report, plan) = seeded_report(3);
+    let mut progress = PurgeProgress::new(&plan).expect("progress");
+
+    assert!(
+        progress.record_applied(&plan, &[99]).is_err(),
+        "a candidate id that is not in the plan must be refused"
+    );
+    assert!(
+        progress.record_applied(&plan, &[1, 2, 2]).is_err(),
+        "a repeated id within one batch must be refused"
+    );
+    assert!(
+        progress.record_applied(&plan, &[2]).is_err(),
+        "skipping the next candidate must be refused on resume"
+    );
+    assert!(
+        progress.record_applied(&plan, &[]).is_err(),
+        "an empty batch must be refused"
+    );
+
+    progress
+        .record_applied(&plan, &[1, 2])
+        .expect("exact prefix");
+    assert!(
+        progress.record_applied(&plan, &[1]).is_err(),
+        "re-applying an already-applied id must be refused, not double counted"
+    );
+    assert_eq!(progress.next_batch(8), vec![3]);
+    progress
+        .record_applied(&plan, &[3])
+        .expect("final candidate");
+    assert!(progress.is_complete());
+    assert!(progress.next_batch(8).is_empty());
+}
+
+#[test]
+fn progress_round_trips_so_an_interrupted_run_can_resume() {
+    let (_report, plan) = seeded_report(4);
+    let mut progress = PurgeProgress::new(&plan).expect("progress");
+    let path = temp_path("progress");
+    write_progress(&path, &progress).expect("write initial progress");
+    assert_eq!(
+        read_progress(&path).expect("read initial progress"),
+        progress
+    );
+
+    progress
+        .record_applied(&plan, &[1, 2])
+        .expect("first batch");
+    write_progress(&path, &progress).expect("atomically replace progress");
+    let resumed = read_progress(&path).expect("read updated progress");
+    assert_eq!(resumed, progress);
+    assert_eq!(resumed.next_batch(2), vec![3, 4]);
+
+    let mut foreign = resumed.clone();
+    foreign.format = "atlas-remediation-purge-progress/v0".to_string();
+    let foreign_path = temp_path("foreign-progress");
+    std::fs::write(
+        &foreign_path,
+        serde_json::to_vec(&foreign).expect("serialize foreign record"),
+    )
+    .expect("write foreign record");
+    assert!(
+        read_progress(&foreign_path).is_err(),
+        "a foreign progress format must be refused"
+    );
+    let _ = std::fs::remove_file(&path);
+    let _ = std::fs::remove_file(&foreign_path);
+}
+
+proptest::proptest! {
+    #[test]
+    fn emitted_batches_partition_the_candidate_set_exactly(
+        count in 1usize..24,
+        batch_size in 1usize..8,
+    ) {
+        let (_report, plan) = seeded_report(count);
+        let mut progress = PurgeProgress::new(&plan).expect("progress");
+        let mut applied = Vec::new();
+        while !progress.is_complete() {
+            let batch = progress.next_batch(batch_size);
+            prop_assert!(!batch.is_empty(), "a live run always has a next batch");
+            progress.record_applied(&plan, &batch).expect("the next batch is the exact prefix");
+            applied.extend(batch);
+        }
+        prop_assert_eq!(applied, plan.candidate_source_ids.clone());
+        prop_assert_eq!(progress.applied_source_ids.len(), count);
+    }
 }

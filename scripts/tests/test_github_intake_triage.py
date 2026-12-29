@@ -1,4 +1,5 @@
 """GitHub intake triage tests (#1480)."""
+
 import importlib.util
 import sys
 import unittest
@@ -15,8 +16,7 @@ Event = mod.Event
 
 class IntakeTest(unittest.TestCase):
     def test_watermark_excludes_at_and_below(self):
-        events = [Event("issue", "code", 1, 1, 90),
-                  Event("issue", "code", 2, 2, 91)]
+        events = [Event("issue", "code", 1, 1, 90), Event("issue", "code", 2, 2, 91)]
         selected = mod.select_new(events, {"code": 90})
         self.assertEqual([e.number for e in selected["events"]], [2])
         self.assertEqual(selected["watermarks"], {"code": 91})
@@ -27,8 +27,7 @@ class IntakeTest(unittest.TestCase):
         self.assertEqual(len(selected["events"]), 1)
 
     def test_per_repo_watermarks_independent(self):
-        events = [Event("issue", "code", 1, 1, 50),
-                  Event("issue", "nix", 1, 1, 50)]
+        events = [Event("issue", "code", 1, 1, 50), Event("issue", "nix", 1, 1, 50)]
         selected = mod.select_new(events, {"code": 60})
         self.assertEqual([e.repo for e in selected["events"]], ["nix"])
         self.assertEqual(selected["watermarks"], {"code": 60, "nix": 50})
@@ -42,13 +41,22 @@ class IntakeTest(unittest.TestCase):
 
     def test_decision_routes_to_owner(self):
         result = mod.assess_issue(
-            Event("issue", "code", 3, 3, 3, text="should we decide this"))
+            Event("issue", "code", 3, 3, 3, text="should we decide this")
+        )
         self.assertEqual(result["route"], "needs-owner")
 
     def test_owner_comment_is_directive_with_priority(self):
-        result = mod.route_comment(Event(
-            "comment", "code", 1, 9, 9, author_is_owner=True,
-            text="bump to priority/high please"))
+        result = mod.route_comment(
+            Event(
+                "comment",
+                "code",
+                1,
+                9,
+                9,
+                author_is_owner=True,
+                text="bump to priority/high please",
+            )
+        )
         self.assertTrue(result["directive"])
         self.assertEqual(result["priority_change"], "high")
         self.assertEqual(result["route"], "owning-lane")

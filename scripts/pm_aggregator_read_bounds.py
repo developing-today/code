@@ -8,6 +8,7 @@ decides cold-cache behaviour so no request waits on a cold merge.
 Targets: search <1 s, sessions first-hit <2 s. Server wiring and
 live re-measurement stay on #14060.
 """
+
 from __future__ import annotations
 import math
 from dataclasses import dataclass
@@ -33,8 +34,7 @@ def paginate(total: int, page: int = 1, per_page: int = 50) -> Page:
     limit = max(1, min(per_page, MAX_PAGE))
     pages = max(1, math.ceil(total / limit))
     page = max(1, min(page, pages))
-    return Page(offset=(page - 1) * limit, limit=limit,
-                total=total, pages=pages)
+    return Page(offset=(page - 1) * limit, limit=limit, total=total, pages=pages)
 
 
 def payload_ok(nbytes: int) -> bool:
@@ -44,8 +44,9 @@ def payload_ok(nbytes: int) -> bool:
 def search_plan(*, indexed: bool, per_page: int) -> tuple[bool, tuple[str, ...]]:
     reasons = []
     if not indexed:
-        reasons.append("full in-memory scan per query refused: "
-                       "use index or precomputed projection")
+        reasons.append(
+            "full in-memory scan per query refused: use index or precomputed projection"
+        )
     if per_page > MAX_PAGE:
         reasons.append(f"per_page {per_page} exceeds cap {MAX_PAGE}")
     return (not reasons, tuple(reasons))
@@ -61,18 +62,20 @@ def cold_cache_action(*, cache_warm: bool, stale_available: bool) -> str:
     return "serve-empty-rebuild-async"
 
 
-def targets_met(search_s: float, sessions_first_hit_s: float,
-                registry_bytes: int) -> tuple[bool, tuple[str, ...]]:
+def targets_met(
+    search_s: float, sessions_first_hit_s: float, registry_bytes: int
+) -> tuple[bool, tuple[str, ...]]:
     reasons = []
     if search_s >= SEARCH_TARGET_S:
         reasons.append(f"search {search_s}s not < {SEARCH_TARGET_S}s")
     if sessions_first_hit_s >= SESSIONS_TARGET_S:
         reasons.append(
-            f"sessions first-hit {sessions_first_hit_s}s not "
-            f"< {SESSIONS_TARGET_S}s")
+            f"sessions first-hit {sessions_first_hit_s}s not < {SESSIONS_TARGET_S}s"
+        )
     if not payload_ok(registry_bytes):
-        reasons.append(f"registry twin {registry_bytes} B exceeds "
-                       f"{MAX_PAYLOAD_BYTES} B bound")
+        reasons.append(
+            f"registry twin {registry_bytes} B exceeds {MAX_PAYLOAD_BYTES} B bound"
+        )
     return (not reasons, tuple(reasons))
 
 

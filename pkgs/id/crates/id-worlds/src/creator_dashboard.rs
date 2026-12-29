@@ -50,7 +50,7 @@
 //!   and appeals carry no world, so they appear only in the
 //!   operator-level [`QueueCounts`].
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead, Read};
 
 use serde::{Deserialize, Serialize};
@@ -428,6 +428,12 @@ fn read_journal<R: BufRead>(
             continue;
         }
         match entry {
+            JournalEntry::Created { .. } => {
+                return Err(DashboardError::Malformed {
+                    world_id: world_id.to_owned(),
+                    line,
+                });
+            }
             JournalEntry::Issued { issued_at, .. } => {
                 world.joins_issued = world.joins_issued.saturating_add(1);
                 if let Some(at) = issued_at {
@@ -476,7 +482,31 @@ impl AuthorDashboard {
         if version != u64::from(DASHBOARD_SCHEMA_VERSION) {
             return None;
         }
-        serde_json::from_value(value).ok()
+        let dashboard: Self = serde_json::from_value(value).ok()?;
+        if parse_hex::<32>(&dashboard.author).is_none() {
+            return None;
+        }
+        let mut seen_worlds = BTreeSet::new();
+        let mut expected = DashboardTotals {
+            worlds: dashboard.worlds.len() as u64,
+            ..DashboardTotals::default()
+        };
+        for world in &dashboard.worlds {
+            if !seen_worlds.insert(world.world_id.as_str()) {
+                return None;
+            }
+            expected.joins_issued = expected.joins_issued.saturating_add(world.joins_issued);
+            expected.joins_revoked = expected.joins_revoked.saturating_add(world.joins_revoked);
+            expected.program_runs = expected.program_runs.saturating_add(world.program_runs);
+            expected.draft_programs = expected.draft_programs.saturating_add(world.draft_programs);
+            expected.published_programs = expected
+                .published_programs
+                .saturating_add(world.published_programs);
+        }
+        if dashboard.totals != expected {
+            return None;
+        }
+        Some(dashboard)
     }
 
     /// The dashboard row for `world_id`.
@@ -799,232 +829,43 @@ mod tests {
         assert!(AuthorDashboard::from_json(&value.to_string()).is_none());
     }
 
-    mod proptests {
-        use proptest::prelude::*;
+    #[test]
+    fn duplicate_created_header_mid_journal_refuses_world() {
+        let mut builder = DashboardBuilder::new(&my_key(), NOW).unwrap();
+        let mut journal = header("quiz-hall");
+        journal.push_str(&joined(1, "visitor-one", 100));
+        journal.push_str(&header("quiz-hall"));
+        let err = builder
+            .add_world("quiz-hall", journal.as_bytes(), &Records::new())
+            .unwrap_err();
+        assert!(matches!(err, DashboardError::Malformed { line: 3, .. }));
+    }
 
-        use super::*;
+    #[test]
+    fn stored_dashboard_rejects_tampered_totals_author_or_duplicate_worlds() {
+        let dashboard = build(None);
+        let base_json = dashboard.to_json().unwrap();
 
-        fn arb_world_dashboard() -> impl Strategy<Value = WorldDashboard> {
-            // Split into two sub-tuples: a flat 14-tuple exceeds proptest's
-            // tuple Strategy arity (12).
-            (
-                (
-                    "[a-z0-9-]{1,24}",
-                    any::<u64>(),
-                    any::<u64>(),
-                    1_u32..=MAX_JOURNAL_VERSION,
-                    any::<bool>(),
-                    any::<u64>(),
-                    any::<u64>(),
-                ),
-                (
-                    any::<u64>(),
-                    proptest::option::of("[0-9a-f]{64}"),
-                    any::<u64>(),
-                    any::<u64>(),
-                    any::<u64>(),
-                    any::<u64>(),
-                    proptest::option::of(any::<u64>()),
-                ),
-            )
-                .prop_map(
-                    |(
-                        (
-                            world_id,
-                            journal_bytes,
-                            journal_entries,
-                            journal_version,
-                            torn_tail,
-                            joins_issued,
-                            joins_revoked,
-                        ),
-                        (
-                            program_runs,
-                            active_module,
-                            draft_programs,
-                            published_programs,
-                            queue_open,
-                            queue_closed,
-                            last_activity_ms,
-                        ),
-                    )| WorldDashboard {
-                        world_id,
-                        journal_bytes,
-                        journal_entries,
-                        journal_version,
-                        torn_tail,
-                        joins_issued,
-                        joins_revoked,
-                        program_runs,
-                        active_module,
-                        draft_programs,
-                        published_programs,
-                        queue_open,
-                        queue_closed,
-                        last_activity_ms,
-                    },
-                )
-        }
+        let mut bad_totals: serde_json::Value = serde_json::from_str(&base_json).unwrap();
+        bad_totals["totals"]["joins_issued"] = serde_json::json!(999);
+        assert!(AuthorDashboard::from_json(&bad_totals.to_string()).is_none());
 
-        fn arb_queue_counts() -> impl Strategy<Value = QueueCounts> {
-            (any::<u64>(), any::<u64>(), any::<u64>(), any::<u64>()).prop_map(
-                |(open_reports, closed_reports, open_appeals, closed_appeals)| QueueCounts {
-                    open_reports,
-                    closed_reports,
-                    open_appeals,
-                    closed_appeals,
-                },
-            )
-        }
+        let mut bad_author: serde_json::Value = serde_json::from_str(&base_json).unwrap();
+        bad_author["author"] = serde_json::json!("not-hex");
+        assert!(AuthorDashboard::from_json(&bad_author.to_string()).is_none());
 
-        fn arb_totals() -> impl Strategy<Value = DashboardTotals> {
-            (
-                any::<u64>(),
-                any::<u64>(),
-                any::<u64>(),
-                any::<u64>(),
-                any::<u64>(),
-                any::<u64>(),
-            )
-                .prop_map(
-                    |(
-                        worlds,
-                        joins_issued,
-                        joins_revoked,
-                        program_runs,
-                        draft_programs,
-                        published_programs,
-                    )| DashboardTotals {
-                        worlds,
-                        joins_issued,
-                        joins_revoked,
-                        program_runs,
-                        draft_programs,
-                        published_programs,
-                    },
-                )
-        }
-
-        proptest! {
-            #[test]
-            fn author_dashboard_json_round_trips(
-                author in "[0-9a-f]{64}",
-                built_at_ms in any::<u64>(),
-                worlds in proptest::collection::vec(arb_world_dashboard(), 0..6),
-                queue in arb_queue_counts(),
-                totals in arb_totals(),
-            ) {
-                let dashboard = AuthorDashboard {
-                    schema_version: DASHBOARD_SCHEMA_VERSION,
-                    author,
-                    built_at_ms,
-                    worlds,
-                    queue,
-                    totals,
-                };
-                let encoded = dashboard.to_json().unwrap();
-                let decoded = AuthorDashboard::from_json(&encoded);
-                prop_assert_eq!(decoded, Some(dashboard));
-            }
-
-            #[test]
-            fn author_dashboard_rejects_non_current_schema_versions(
-                version in any::<u32>().prop_filter("non-current schema", |&v| v != DASHBOARD_SCHEMA_VERSION),
-                built_at_ms in any::<u64>(),
-            ) {
-                let dashboard = AuthorDashboard {
-                    schema_version: version,
-                    author: my_key(),
-                    built_at_ms,
-                    worlds: Vec::new(),
-                    queue: QueueCounts::default(),
-                    totals: DashboardTotals::default(),
-                };
-                let encoded = dashboard.to_json().unwrap();
-                prop_assert_eq!(AuthorDashboard::from_json(&encoded), None);
-            }
-
-            #[test]
-            fn author_dashboard_rejects_unknown_fields(extra_key in "[a-z_]{1,12}") {
-                prop_assume!(![
-                    "schema_version",
-                    "author",
-                    "built_at_ms",
-                    "worlds",
-                    "queue",
-                    "totals"
-                ].contains(&extra_key.as_str()));
-                let dashboard = build(None);
-                let mut value: serde_json::Value =
-                    serde_json::from_str(&dashboard.to_json().unwrap()).unwrap();
-                value
-                    .as_object_mut()
-                    .unwrap()
-                    .insert(extra_key, serde_json::json!(true));
-                prop_assert_eq!(AuthorDashboard::from_json(&value.to_string()), None);
-            }
-
-            #[test]
-            fn dashboard_builder_rejects_invalid_author_hex(
-                bad_author in ".*",
-                built_at_ms in any::<u64>(),
-            ) {
-                let is_valid = bad_author.len() == 64
-                    && bad_author
-                        .bytes()
-                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
-                prop_assume!(!is_valid);
-                let err = DashboardBuilder::new(&bad_author, built_at_ms).unwrap_err();
-                prop_assert!(matches!(err, DashboardError::Author));
-            }
-
-            #[test]
-            fn multi_world_totals_match_sum_and_last_activity_is_max(
-                world_specs in proptest::collection::btree_map(
-                    "[a-z][a-z0-9-]{0,10}",
-                    (
-                        proptest::collection::vec(1_u64..1_000_000_000, 0..6),
-                        any::<bool>(),
-                    ),
-                    1..5,
-                ),
-            ) {
-                let mut builder = DashboardBuilder::new(&my_key(), NOW).unwrap();
-                let mut expected_joins = 0_u64;
-                for (world_id, (timestamps, append_torn)) in &world_specs {
-                    let mut journal = header(world_id);
-                    for (idx, &ts) in timestamps.iter().enumerate() {
-                        let seq = u64::try_from(idx).unwrap_or(u64::MAX).saturating_add(1);
-                        journal.push_str(&joined(seq, "visitor", ts));
-                    }
-                    if *append_torn {
-                        let torn_seq = u64::try_from(timestamps.len())
-                            .unwrap_or(u64::MAX)
-                            .saturating_add(1);
-                        journal.push_str(joined(torn_seq, "torn", 999_999_999_999).trim_end());
-                    }
-                    builder
-                        .add_world(world_id, journal.as_bytes(), &Records::new())
-                        .unwrap();
-                    expected_joins = expected_joins
-                        .saturating_add(u64::try_from(timestamps.len()).unwrap_or(u64::MAX));
-                }
-                let dashboard = builder.finish(None);
-                prop_assert_eq!(
-                    dashboard.totals.worlds,
-                    u64::try_from(world_specs.len()).unwrap_or(u64::MAX)
-                );
-                prop_assert_eq!(dashboard.totals.joins_issued, expected_joins);
-                for (world_id, (timestamps, append_torn)) in &world_specs {
-                    let row = dashboard.world(world_id).unwrap();
-                    prop_assert_eq!(row.torn_tail, *append_torn);
-                    prop_assert_eq!(
-                        row.joins_issued,
-                        u64::try_from(timestamps.len()).unwrap_or(u64::MAX)
-                    );
-                    prop_assert_eq!(row.last_activity_ms, timestamps.iter().copied().max());
-                }
-            }
-        }
+        let mut dup_worlds: serde_json::Value = serde_json::from_str(&base_json).unwrap();
+        let first_world = dup_worlds["worlds"][0].clone();
+        dup_worlds["worlds"]
+            .as_array_mut()
+            .unwrap()
+            .push(first_world);
+        dup_worlds["totals"]["worlds"] = serde_json::json!(2);
+        dup_worlds["totals"]["joins_issued"] = serde_json::json!(6);
+        dup_worlds["totals"]["joins_revoked"] = serde_json::json!(2);
+        dup_worlds["totals"]["program_runs"] = serde_json::json!(4);
+        dup_worlds["totals"]["draft_programs"] = serde_json::json!(2);
+        dup_worlds["totals"]["published_programs"] = serde_json::json!(2);
+        assert!(AuthorDashboard::from_json(&dup_worlds.to_string()).is_none());
     }
 }

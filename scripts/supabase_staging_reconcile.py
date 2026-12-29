@@ -124,16 +124,12 @@ def reconcile(payload, grace_hours=DEFAULT_GRACE_HOURS):
         if upload_id in seen_uploads:
             raise ValueError(f"incomplete uploads name id {upload_id!r} twice")
         seen_uploads.add(upload_id)
-        initiated = _timestamp(
-            entry.get("initiated_at"), f"initiated_at for {key!r}"
-        )
+        initiated = _timestamp(entry.get("initiated_at"), f"initiated_at for {key!r}")
         if initiated > now:
             # An upload initiated in the future means the listing and
             # the clock disagree; age arithmetic on it is meaningless
             # and must not read as "young, leave alone" forever.
-            raise ValueError(
-                f"incomplete upload {key!r} initiated_at is in the future"
-            )
+            raise ValueError(f"incomplete upload {key!r} initiated_at is in the future")
         if initiated <= cutoff:
             abort.append({"key": key, "upload_id": upload_id})
 

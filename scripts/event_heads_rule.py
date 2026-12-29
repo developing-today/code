@@ -54,13 +54,14 @@ def plan_heads(heads, author, cap=HEADS_CAP):
     named = by_newest[:cap]
     if latest is not None and latest not in named:
         # Author's latest displaces the oldest named non-author head.
-        named = named[:cap - 1] + [latest] if cap > 1 else [latest]
+        named = named[: cap - 1] + [latest] if cap > 1 else [latest]
     named_ids = {h["id"] for h in named}
-    overflow = sorted((h for h in heads if h["id"] not in named_ids),
-                      key=lambda h: (h["seq"], h["id"]))
+    overflow = sorted(
+        (h for h in heads if h["id"] not in named_ids),
+        key=lambda h: (h["seq"], h["id"]),
+    )
     return {
-        "named": [h["id"] for h in
-                  sorted(named, key=lambda h: (-h["seq"], h["id"]))],
+        "named": [h["id"] for h in sorted(named, key=lambda h: (-h["seq"], h["id"]))],
         "merge": [h["id"] for h in overflow],
         "author_latest": latest["id"] if latest else None,
         "cap": cap,
@@ -71,18 +72,22 @@ def merge_event(plan, author):
     """The merge event record for an overflow plan, or None."""
     if not plan["merge"]:
         return None
-    return {"kind": "heads-merge", "author": author,
-            "parents": list(plan["merge"]),
-            "named_after": list(plan["named"])}
+    return {
+        "kind": "heads-merge",
+        "author": author,
+        "parents": list(plan["merge"]),
+        "named_after": list(plan["named"]),
+    }
 
 
 def main(argv=None):
-    heads = [{"id": f"h{i}", "author": "peer", "seq": i}
-             for i in range(40)]
+    heads = [{"id": f"h{i}", "author": "peer", "seq": i} for i in range(40)]
     heads.append({"id": "mine-old", "author": "me", "seq": 1})
     plan = plan_heads(heads, "me")
-    print(f"named={len(plan['named'])} merge={len(plan['merge'])} "
-          f"author_latest={plan['author_latest']}")
+    print(
+        f"named={len(plan['named'])} merge={len(plan['merge'])} "
+        f"author_latest={plan['author_latest']}"
+    )
     assert len(plan["named"]) == HEADS_CAP
     assert "mine-old" in plan["named"]
     return 0

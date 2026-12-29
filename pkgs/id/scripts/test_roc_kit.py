@@ -92,6 +92,8 @@ elif sys.argv[1] == "test":
         log.write("test\\n")
 elif sys.argv[1] == "build":
     host = Path.cwd().name
+    if ("--no-cache" in sys.argv) != (host == "stdio"):
+        sys.exit(19)
     output = next(a.split("=", 1)[1] for a in sys.argv if a.startswith("--output="))
     if (root / "parallel").exists():
         Path(output).write_text(str(os.getppid()))
@@ -486,6 +488,25 @@ elif sys.argv[1] == "build":
         self.assertIn("package [App]", (dest / "core/main.roc").read_text())
         manifest = tomllib.loads((dest / "app.toml").read_text())
         self.assertIn("board puzzle", manifest["app"]["description"])
+        for main in dest.glob("*/main.roc"):
+            for dep in re.findall(r'"([^"]+\.roc)"', main.read_text()):
+                self.assertTrue((main.parent / dep).is_file(), dep)
+        self.roc(dest, "core/main.roc")
+
+    def test_table_starter(self):
+        # Oracle: the table template follows a fresh project's ID and title,
+        # keeps hands private through the seated-table kit, and passes its own
+        # deal, privacy, turn, commitment and replay expects.
+        self.cli("new", "rook-night", "--template", "table")
+        dest = self.root / "rook-night"
+        app = (dest / "core/App.roc").read_text()
+        self.assertIn('app_id = "rook-night"', app)
+        self.assertIn('title = "Rook Night"', app)
+        self.assertNotIn("High Trick", app)
+        self.assertIn("Panel.seated_table", app)
+        self.assertIn("Sha256.hash_bytes", app)
+        manifest = tomllib.loads((dest / "app.toml").read_text())
+        self.assertIn("hidden hands", manifest["app"]["description"])
         for main in dest.glob("*/main.roc"):
             for dep in re.findall(r'"([^"]+\.roc)"', main.read_text()):
                 self.assertTrue((main.parent / dep).is_file(), dep)

@@ -63,3 +63,8 @@ budgets, and exit-code-aware failure handling.
   https://kubernetes.io/docs/tasks/job/pod-failure-policy/
 - Kubernetes Blog -- Kubernetes v1.33: Job's Backoff Limit Per Index Goes GA (May 2025):
   https://kubernetes.io/blog/2025/05/13/kubernetes-v1-33-jobs-backoff-limit-per-index-goes-ga/
+  | Field | Scope & Requirement | Behavior |
+  | --- | --- | --- |
+  | **`completionMode: Indexed`** | Requires `spec.completions` | Assigns each Pod a stable index `0 .. completions-1`, injected via `JOB_COMPLETION_INDEX` env var and `batch.kubernetes.io/job-completion-index` annotation |
+  | **`backoffLimitPerIndex`** | Requires `Indexed` mode + `restartPolicy: Never` | Caps retries independently per index; failed indexes are recorded in `status.failedIndexes` while healthy indexes continue |
+  | **`maxFailedIndexes`** | Optional cap with `backoffLimitPerIndex` | Terminates the entire Job early if total failed indexes exceed this threshold; if omitted, all indexes run to completion |

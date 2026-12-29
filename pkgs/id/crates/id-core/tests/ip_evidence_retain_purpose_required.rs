@@ -28,7 +28,7 @@ fn blank_purpose_rejected_for_raw_or_derived_geography() {
         inside_boundary: Some(true),
     });
     assert_eq!(
-        retain(derived.clone(), Some(&obs()), false, Some(blank.clone())),
+        retain(derived, Some(&obs()), false, Some(blank.clone())),
         Err(RetentionError::PurposeMissing)
     );
 

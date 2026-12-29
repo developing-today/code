@@ -101,6 +101,21 @@ class PackageImportPolicy(unittest.TestCase):
         _, errors = inspect_packages(self.root)
         self.assertIn("id-sync [zero-dependency]: Model.roc:1: import world.RocCap", errors)
 
+    def test_kit_member_may_import_the_kit_base_only(self):
+        self.write("id-sync", "package.roc", 'package [Model] { foundation: "../id-foundation/package.roc" }\n')
+        self.write("id-sync", "Model.roc", "import foundation.Sat\n")
+        _, errors = inspect_packages(self.root)
+        self.assertEqual([e for e in errors if e.startswith("id-sync")], [])
+        self.write("id-sync", "package.roc", 'package [Model] { other: "../id-other/package.roc" }\n')
+        self.write("id-sync", "Model.roc", "import other.Thing\n")
+        _, errors = inspect_packages(self.root)
+        self.assertIn("id-sync [zero-dependency]: package.roc: package alias other", errors)
+
+    def test_kit_base_itself_stays_strictly_zero_dependency(self):
+        self.write("id-foundation", "package.roc", 'package [Model] { foundation: "../id-foundation/package.roc" }\n')
+        _, errors = inspect_packages(self.root)
+        self.assertIn("id-foundation [zero-dependency]: package.roc: package alias foundation", errors)
+
     def test_json_report_keeps_package_order_and_policy_exit_status(self):
         rows = [
             ("id-a", "unclassified", ["main.roc: package alias lib"]),

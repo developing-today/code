@@ -87,7 +87,7 @@ require (
 	github.com/lucasb-eyer/go-colorful v1.4.1 // indirect
 	github.com/mattn/go-isatty v0.0.24 // indirect
 	github.com/mattn/go-localereader v0.0.1 // indirect
-	github.com/mattn/go-runewidth v0.0.33 // indirect
+	github.com/mattn/go-runewidth v0.0.34 // indirect
 	github.com/maypok86/otter/v2 v2.4.0 // indirect
 	github.com/meowgorithm/babylogger v1.2.1 // indirect
 	github.com/mitchellh/copystructure v1.2.0 // indirect

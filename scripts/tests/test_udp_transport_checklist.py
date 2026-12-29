@@ -4,10 +4,17 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from udp_transport_checklist import (  # noqa: E402
-    RtoEstimator, check_config, stable_source_port)
+    RtoEstimator,
+    check_config,
+    stable_source_port,
+)
 
-GOOD = {"initial_rto_seconds": 1.0, "karn_exclusion": True,
-        "dscp_values": [46], "ecmp_hash_includes_source_port": True}
+GOOD = {
+    "initial_rto_seconds": 1.0,
+    "karn_exclusion": True,
+    "dscp_values": [46],
+    "ecmp_hash_includes_source_port": True,
+}
 
 
 class TestUdpChecklist(unittest.TestCase):
@@ -37,8 +44,7 @@ class TestUdpChecklist(unittest.TestCase):
 
     def test_stable_port_same_flow(self):
         key = ("10.0.0.1", "10.0.0.2", 443, 17)
-        self.assertEqual(stable_source_port(key),
-                         stable_source_port(key))
+        self.assertEqual(stable_source_port(key), stable_source_port(key))
         self.assertTrue(49152 <= stable_source_port(key) <= 65535)
 
     def test_stable_port_spreads(self):
@@ -49,9 +55,12 @@ class TestUdpChecklist(unittest.TestCase):
         self.assertEqual(check_config(GOOD), [])
 
     def test_bad_config_findings(self):
-        bad = {"initial_rto_seconds": 0.1, "karn_exclusion": False,
-               "dscp_values": [0, 46],
-               "source_port_per_packet_random": True}
+        bad = {
+            "initial_rto_seconds": 0.1,
+            "karn_exclusion": False,
+            "dscp_values": [0, 46],
+            "source_port_per_packet_random": True,
+        }
         findings = check_config(bad)
         self.assertEqual(len(findings), 5)
 

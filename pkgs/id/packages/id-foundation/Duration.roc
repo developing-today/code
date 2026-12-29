@@ -251,6 +251,75 @@ Duration := {}.{
             Str.concat("P", Str.concat(d_str, t_str))
         }
     }
+
+    ## Convert whole 7-day weeks to elapsed seconds, failing on U64 overflow.
+    from_weeks : U64 -> Try(U64, [Overflow])
+    from_weeks = |weeks| if weeks > 18446744073709551615 / 604800 { Err(Overflow) } else { Ok(weeks * 604800) }
+
+    ## Whole elapsed 7-day weeks (floor).
+    to_weeks_floor : U64 -> U64
+    to_weeks_floor = |seconds| seconds / 604800
+
+    ## Whole elapsed 7-day weeks (ceiling).
+    to_weeks_ceil : U64 -> U64
+    to_weeks_ceil = |seconds| if seconds == 0 { 0 } else { (seconds - 1) / 604800 + 1 }
+
+    ## Round `seconds` down to a multiple of `step`; returns `seconds` when `step == 0`.
+    quantize_floor : U64, U64 -> U64
+    quantize_floor = |seconds, step| if step == 0 { seconds } else { (seconds / step) * step }
+
+    ## Round `seconds` up to a multiple of `step`, saturating at U64 max; returns `seconds` when `step == 0`.
+    quantize_ceil : U64, U64 -> U64
+    quantize_ceil = |seconds, step| {
+        if step == 0 {
+            seconds
+        } else {
+            rem = seconds % step
+            if rem == 0 { seconds } else { Duration.add_saturating(seconds, step - rem) }
+        }
+    }
+
+    ## Return the shorter of two durations in seconds.
+    min : U64, U64 -> U64
+    min = |a, b| if a <= b { a } else { b }
+
+    ## Return the longer of two durations in seconds.
+    max : U64, U64 -> U64
+    max = |a, b| if a >= b { a } else { b }
+
+    ## Overflow-safe floor midpoint between two durations in seconds.
+    midpoint : U64, U64 -> U64
+    midpoint = |a, b| {
+        (lo, hi) = if a <= b { (a, b) } else { (b, a) }
+        lo + (hi - lo) / 2
+    }
+
+    ## True when `step > 0` and `seconds` is an exact multiple of `step`.
+    is_multiple_of : U64, U64 -> Bool
+    is_multiple_of = |seconds, step| step > 0 and seconds % step == 0
+
+    ## Decompose elapsed seconds into whole 7-day weeks and sub-week remainder seconds.
+    split_weeks : U64 -> { weeks : U64, remainder : U64 }
+    split_weeks = |seconds| {
+        weeks: seconds / 604800,
+        remainder: seconds % 604800,
+    }
+
+    ## True when `a` is strictly longer than `b`.
+    is_longer_than : U64, U64 -> Bool
+    is_longer_than = |a, b| a > b
+
+    ## True when `a` is strictly shorter than `b`.
+    is_shorter_than : U64, U64 -> Bool
+    is_shorter_than = |a, b| a < b
+
+    ## True when `a` and `b` are within `tolerance` seconds of each other (inclusive).
+    within_tolerance : U64, U64, U64 -> Bool
+    within_tolerance = |a, b, tolerance| Duration.diff(a, b) <= tolerance
+
+    ## Remaining fraction of `target` left after `elapsed` seconds, in permille (`0..1000`).
+    remaining_permille : U64, U64 -> U64
+    remaining_permille = |elapsed, target| 1000 - Duration.progress_permille(elapsed, target)
 }
 
 combine_hms : U64, U64, U64 -> Try(U64, [InvalidDuration, Overflow])
@@ -431,3 +500,52 @@ expect Duration.format_iso8601(65) == "PT1M5S"
 expect Duration.format_iso8601(3661) == "PT1H1M1S"
 expect Duration.format_iso8601(86400) == "P1D"
 expect Duration.format_iso8601(183605) == "P2DT3H5S"
+
+expect Duration.from_weeks(1) == Ok(604800)
+expect Duration.from_weeks(18446744073709551615) == Err(Overflow)
+expect Duration.to_weeks_floor(604799) == 0
+expect Duration.to_weeks_floor(604800) == 1
+expect Duration.to_weeks_ceil(0) == 0
+expect Duration.to_weeks_ceil(1) == 1
+expect Duration.to_weeks_ceil(604800) == 1
+expect Duration.to_weeks_ceil(604801) == 2
+expect Duration.quantize_floor(125, 60) == 120
+expect Duration.quantize_floor(125, 0) == 125
+expect Duration.quantize_ceil(120, 60) == 120
+expect Duration.quantize_ceil(125, 60) == 180
+expect Duration.quantize_ceil(125, 0) == 125
+expect Duration.quantize_ceil(18446744073709551615, 60) == 18446744073709551615
+
+expect Duration.min(10, 25) == 10
+expect Duration.min(25, 10) == 10
+expect Duration.max(10, 25) == 25
+expect Duration.max(25, 10) == 25
+expect Duration.midpoint(10, 20) == 15
+expect Duration.midpoint(20, 10) == 15
+expect Duration.midpoint(10, 11) == 10
+expect Duration.midpoint(18446744073709551614, 18446744073709551615) == 18446744073709551614
+expect Duration.is_multiple_of(0, 60)
+expect Duration.is_multiple_of(120, 60)
+expect !Duration.is_multiple_of(125, 60)
+expect !Duration.is_multiple_of(120, 0)
+
+expect {
+    w = Duration.split_weeks(1209665)
+    w.weeks == 2 and w.remainder == 65
+}
+expect {
+    w = Duration.split_weeks(0)
+    w.weeks == 0 and w.remainder == 0
+}
+expect Duration.is_longer_than(61, 60)
+expect !Duration.is_longer_than(60, 60)
+expect Duration.is_shorter_than(59, 60)
+expect !Duration.is_shorter_than(60, 60)
+expect Duration.within_tolerance(100, 105, 5)
+expect Duration.within_tolerance(105, 100, 5)
+expect !Duration.within_tolerance(100, 106, 5)
+expect Duration.remaining_permille(0, 100) == 1000
+expect Duration.remaining_permille(25, 100) == 750
+expect Duration.remaining_permille(100, 100) == 0
+expect Duration.remaining_permille(150, 100) == 0
+expect Duration.remaining_permille(0, 0) == 0

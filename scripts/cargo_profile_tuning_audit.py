@@ -16,6 +16,7 @@ judges benchmark pairs so the decision is mechanical, not vibes:
 - Adoption needs a real gain: test-runtime or link-time improvement at or
   above the threshold with no regression beyond tolerance on the other axis.
 """
+
 from __future__ import annotations
 
 import tomllib
@@ -28,7 +29,7 @@ PLATFORM_SPLIT = {
     "windows": {"off", "packed"},
 }
 RELEASE_PROFILES = ("release", "dist", "profiling")
-ADOPT_THRESHOLD_PCT = 5.0   # minimum gain on the improved axis
+ADOPT_THRESHOLD_PCT = 5.0  # minimum gain on the improved axis
 REGRESSION_TOLERANCE_PCT = 2.0  # maximum loss tolerated on the other axis
 
 
@@ -44,7 +45,8 @@ def audit_profiles(cargo_toml: str) -> dict:
         if name == "*":
             findings.append(
                 'wildcard [profile.dev.package."*"] override is not selective: '
-                "it optimises every dependency; name hot crates explicitly")
+                "it optimises every dependency; name hot crates explicitly"
+            )
             continue
         if not isinstance(cfg, dict) or "opt-level" not in cfg:
             findings.append(f"package override {name!r} sets no opt-level")
@@ -73,8 +75,10 @@ def check_split_debuginfo(platform: str, value: str) -> list[str]:
     if value not in SPLIT_DEBUGINFO:
         return [f"invalid split-debuginfo {value!r} (want off|packed|unpacked)"]
     if value not in allowed:
-        return [f"split-debuginfo={value!r} not honoured on {platform} "
-                f"(allowed: {sorted(allowed)}); it would be silently ignored"]
+        return [
+            f"split-debuginfo={value!r} not honoured on {platform} "
+            f"(allowed: {sorted(allowed)}); it would be silently ignored"
+        ]
     return []
 
 
@@ -85,8 +89,10 @@ def release_profiles_untouched(before_toml: str, after_toml: str) -> list[str]:
     out = []
     for name in RELEASE_PROFILES:
         if before.get(name) != after.get(name):
-            out.append(f"[profile.{name}] changed by a dev-tuning change: "
-                       "release profiles stay untouched")
+            out.append(
+                f"[profile.{name}] changed by a dev-tuning change: "
+                "release profiles stay untouched"
+            )
     return out
 
 
@@ -106,35 +112,49 @@ def evaluate_benchmark(baseline: dict, candidate: dict) -> dict:
     deltas = {}
     for axis in ("test_runtime_s", "link_time_s"):
         if axis not in baseline or axis not in candidate:
-            return {"adopt": False, "deltas_pct": {},
-                    "reason": f"missing {axis} measurement: cannot judge"}
+            return {
+                "adopt": False,
+                "deltas_pct": {},
+                "reason": f"missing {axis} measurement: cannot judge",
+            }
         deltas[axis] = round(_pct_change(baseline[axis], candidate[axis]), 2)
     improved = [a for a, d in deltas.items() if d <= -ADOPT_THRESHOLD_PCT]
     regressed = [a for a, d in deltas.items() if d > REGRESSION_TOLERANCE_PCT]
     if improved and not regressed:
-        return {"adopt": True, "deltas_pct": deltas,
-                "reason": f"{', '.join(improved)} improved >= {ADOPT_THRESHOLD_PCT}% "
-                          "with no regression beyond tolerance"}
+        return {
+            "adopt": True,
+            "deltas_pct": deltas,
+            "reason": f"{', '.join(improved)} improved >= {ADOPT_THRESHOLD_PCT}% "
+            "with no regression beyond tolerance",
+        }
     if regressed:
-        return {"adopt": False, "deltas_pct": deltas,
-                "reason": f"{', '.join(regressed)} regressed beyond "
-                          f"{REGRESSION_TOLERANCE_PCT}% tolerance"}
-    return {"adopt": False, "deltas_pct": deltas,
-            "reason": "no axis improved enough: negative result, record and close"}
+        return {
+            "adopt": False,
+            "deltas_pct": deltas,
+            "reason": f"{', '.join(regressed)} regressed beyond "
+            f"{REGRESSION_TOLERANCE_PCT}% tolerance",
+        }
+    return {
+        "adopt": False,
+        "deltas_pct": deltas,
+        "reason": "no axis improved enough: negative result, record and close",
+    }
 
 
 def _self_check() -> None:
     audit = audit_profiles(
         '[profile.dev.package."*"]\nopt-level = 2\n'
-        '[profile.dev.package.serde]\nopt-level = 2\n'
-        '[profile.dev]\nsplit-debuginfo = "packed"\n')
+        "[profile.dev.package.serde]\nopt-level = 2\n"
+        '[profile.dev]\nsplit-debuginfo = "packed"\n'
+    )
     assert audit["selective_overrides"] == {"serde": 2}, audit
     assert any("wildcard" in f for f in audit["findings"]), audit
     assert check_split_debuginfo("linux", "unpacked")
     assert not check_split_debuginfo("macos", "unpacked")
     verdict = evaluate_benchmark(
         {"test_runtime_s": 100.0, "link_time_s": 20.0},
-        {"test_runtime_s": 90.0, "link_time_s": 20.2})
+        {"test_runtime_s": 90.0, "link_time_s": 20.2},
+    )
     assert verdict["adopt"], verdict
     print("cargo_profile_tuning_audit self-check ok")
 

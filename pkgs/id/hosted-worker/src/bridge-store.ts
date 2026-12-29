@@ -253,6 +253,18 @@ function authorTopRecompute(author: string): string {
  * has the same author and position as its replacement, so the top is
  * unchanged. Not migrated: a store without its ready row builds it on
  * the first pull. */
+/** The authors a pull page covers (#31335): from `from` (inclusive) to
+ * `until` (exclusive), either open. The caller's positions are the
+ * whole truth inside it, an author it does not list being pulled from
+ * zero, so it need send only that window's positions. */
+export interface PullWindow {
+  from?: string;
+  until?: string;
+}
+
+/** How many kept tops a pull page reads at a time (#31312). */
+export const AUTHOR_TOPS_CHUNK = 512;
+
 export const AUTHOR_TOPS_SCHEMA: string[] = [
   `CREATE TABLE IF NOT EXISTS bridge_author_tops (author TEXT PRIMARY KEY, top INTEGER NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS bridge_author_tops_state (k TEXT PRIMARY KEY)`,
@@ -283,6 +295,37 @@ export const HEADS_VERSION_SCHEMA: string[] = [
     ),
   ),
 ];
+
+/** `a XOR b` for the non-negative 32-bit words SQLite holds. */
+const sqlXor = (a: string, b: string) => `((${a}) | (${b})) - ((${a}) & (${b}))`;
+
+/** The whole range index folded into one row (#31302): the count and
+ * XOR fingerprint of every bucket, kept by triggers on the bucket
+ * table, so the opening flight of a session that is already in sync
+ * reads one row instead of every bucket. The triggers only update the
+ * row; `rangeTotal` seeds it from the buckets when it is missing, so a
+ * bucket change before the seed is in the seed. Not migrated. */
+export const RANGE_TOTAL_SCHEMA: string[] = [
+  `CREATE TABLE IF NOT EXISTS bridge_range_total (
+     k INTEGER PRIMARY KEY CHECK (k = 1), count INTEGER NOT NULL,
+     fa INTEGER NOT NULL, fb INTEGER NOT NULL, fc INTEGER NOT NULL, fd INTEGER NOT NULL)`,
+  `CREATE TRIGGER IF NOT EXISTS bridge_range_total_ins AFTER INSERT ON bridge_range_buckets BEGIN
+     UPDATE bridge_range_total SET count = count + NEW.count,
+       ${["fa", "fb", "fc", "fd"].map((c) => `${c} = ${sqlXor(c, `NEW.${c}`)}`).join(", ")} WHERE k = 1; END`,
+  `CREATE TRIGGER IF NOT EXISTS bridge_range_total_upd AFTER UPDATE ON bridge_range_buckets BEGIN
+     UPDATE bridge_range_total SET count = count - OLD.count + NEW.count,
+       ${["fa", "fb", "fc", "fd"].map((c) => `${c} = ${sqlXor(sqlXor(c, `OLD.${c}`), `NEW.${c}`)}`).join(", ")} WHERE k = 1; END`,
+  `CREATE TRIGGER IF NOT EXISTS bridge_range_total_del AFTER DELETE ON bridge_range_buckets BEGIN
+     UPDATE bridge_range_total SET count = count - OLD.count,
+       ${["fa", "fb", "fc", "fd"].map((c) => `${c} = ${sqlXor(c, `OLD.${c}`)}`).join(", ")} WHERE k = 1; END`,
+];
+
+/** Seeds the kept total from the buckets, once: one statement, so it
+ * sees one state of the bucket table, and the triggers carry every
+ * later change. */
+export const RANGE_TOTAL_SEED = `INSERT OR IGNORE INTO bridge_range_total (k, count, fa, fb, fc, fd)
+  SELECT 1, COALESCE(SUM(count), 0), ${["fa", "fb", "fc", "fd"].map((c) => `COALESCE(${xorAggregate(c)}, 0)`).join(", ")}
+    FROM bridge_range_buckets`;
 
 /** The kept count, or a count of the rows where it is missing. */
 export const EVENT_COUNT_READ = `SELECT COALESCE((SELECT n FROM bridge_event_count WHERE k = 1),
@@ -338,6 +381,7 @@ export const BRIDGE_SCHEMA: string[] = [
   // #22870 slice 2: consumer-group cursors live beside the log.
   ...CONSUMER_SCHEMA,
   ...RANGE_INDEX_SCHEMA,
+  ...RANGE_TOTAL_SCHEMA,
   ...AUTHOR_TOPS_SCHEMA,
   ...HEADS_VERSION_SCHEMA,
 ];
@@ -855,6 +899,19 @@ export class BridgeStore {
     return this;
   }
 
+  /** The count and fingerprint of the whole range index, from its kept
+   * row (#31302), seeded from the buckets first if it is missing. */
+  rangeTotal(): { count: number; fp: [number, number, number, number] } {
+    let rows = this.sql.exec("SELECT count, fa, fb, fc, fd FROM bridge_range_total WHERE k = 1").toArray();
+    if (rows.length === 0) {
+      // Synchronous, so no bucket write interleaves with the seed.
+      this.sql.exec(RANGE_TOTAL_SEED);
+      rows = this.sql.exec("SELECT count, fa, fb, fc, fd FROM bridge_range_total WHERE k = 1").toArray();
+    }
+    const r = rows[0]!;
+    return { count: Number(r.count), fp: [Number(r.fa), Number(r.fb), Number(r.fc), Number(r.fd)] };
+  }
+
   /** The range index's buckets with entries, in key order. */
   rangeBuckets(): RangeBucket[] {
     return this.sql
@@ -919,12 +976,23 @@ export class BridgeStore {
    * `D1BridgeStore.eventsFrom` serves it. Reads only the authors with
    * something at or past their frontier, by index, instead of the
    * whole sync set. */
-  eventsFrom(positions: ReadonlyMap<string, number>, maxEvents: number): { events: HeldEvent[]; more: boolean } {
+  eventsFrom(
+    positions: ReadonlyMap<string, number>,
+    maxEvents: number,
+    window: PullWindow = {},
+  ): { events: HeldEvent[]; more: boolean } {
     if (!Number.isSafeInteger(maxEvents) || maxEvents < 1) throw new Error("maxEvents must be a positive integer");
-    const tops = this.authorTops();
+    const until = window.until;
     const events: HeldEvent[] = [];
-    for (let i = 0; i < tops.length; i++) {
-      const { author, top } = tops[i]!;
+    // #31312: the kept tops are read a chunk at a time, in author
+    // order, so a page that fills early reads only the authors it
+    // reached, not every author the store holds.
+    const chunks = this.authorTopChunks(AUTHOR_TOPS_CHUNK, window.from);
+    for (let next = chunks.next(); !next.done; next = chunks.next()) {
+      const { author, top } = next.value;
+      // #31335: past the caller's window its positions are unknown, so
+      // the page ends there and the caller sends the next window.
+      if (until !== undefined && author >= until) return { events, more: true };
       const from = Math.max(0, positions.get(author) ?? 0);
       if (top < from) continue;
       const remaining = maxEvents - events.length;
@@ -962,8 +1030,11 @@ export class BridgeStore {
         events.push({ author, seq: Number(row.seq), id: String(row.id), bytes: blobBytes(row.bytes) });
       }
       if (events.length === maxEvents) {
-        const later = tops.slice(i + 1).some((t) => t.top >= Math.max(0, positions.get(t.author) ?? 0));
-        return { events, more: later };
+        for (let later = chunks.next(); !later.done; later = chunks.next()) {
+          if (until !== undefined && later.value.author >= until) return { events, more: true };
+          if (later.value.top >= Math.max(0, positions.get(later.value.author) ?? 0)) return { events, more: true };
+        }
+        return { events, more: false };
       }
     }
     return { events, more: false };
@@ -973,6 +1044,34 @@ export class BridgeStore {
    * highest position, in author order: the kept tops, built from the
    * rows first if this store has none yet. */
   authorTops(): { author: string; top: number }[] {
+    return [...this.authorTopChunks()];
+  }
+
+  /** The kept tops in author order, read `chunk` rows at a time
+   * (#31312), built from the rows first if this store has none yet. */
+  *authorTopChunks(chunk = AUTHOR_TOPS_CHUNK, from?: string): Generator<{ author: string; top: number }> {
+    this.ensureAuthorTops();
+    let after: string | null = null;
+    for (;;) {
+      const rows: Record<string, unknown>[] =
+        after === null
+          ? this.sql
+              .exec(
+                "SELECT author, top FROM bridge_author_tops WHERE author >= ? ORDER BY author LIMIT ?",
+                from ?? "",
+                chunk,
+              )
+              .toArray()
+          : this.sql
+              .exec("SELECT author, top FROM bridge_author_tops WHERE author > ? ORDER BY author LIMIT ?", after, chunk)
+              .toArray();
+      for (const r of rows) yield { author: String(r.author), top: Number(r.top) };
+      if (rows.length < chunk) return;
+      after = String(rows[rows.length - 1]!.author);
+    }
+  }
+
+  private ensureAuthorTops(): void {
     if (!this.authorTopsReady) {
       if (this.sql.exec("SELECT 1 AS x FROM bridge_author_tops_state WHERE k = 'ready'").toArray().length === 0) {
         // Synchronous, so no write interleaves with the build.
@@ -984,10 +1083,6 @@ export class BridgeStore {
       }
       this.authorTopsReady = true;
     }
-    return this.sql
-      .exec("SELECT author, top FROM bridge_author_tops ORDER BY author")
-      .toArray()
-      .map((r) => ({ author: String(r.author), top: Number(r.top) }));
   }
 
   /** The authors whose kept top differs from a recomputation over the

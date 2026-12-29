@@ -82,7 +82,7 @@ pub(crate) fn format_cmd(args: &[String], json_out: bool) -> Result<i32> {
                             ));
                         }
                         None => {
-                                                        std::io::stdout().write_all(&out).map_err(|e| {
+                            std::io::stdout().write_all(&out).map_err(|e| {
                                 CertError::engine(format!("cannot write stdout: {e}"))
                             })?;
                             return Ok(0);
@@ -268,7 +268,7 @@ pub(crate) fn format_cmd(args: &[String], json_out: bool) -> Result<i32> {
                         ));
                     }
                     None => {
-                                                std::io::stdout()
+                        std::io::stdout()
                             .write_all(&bytes)
                             .map_err(|e| CertError::engine(format!("cannot write stdout: {e}")))?;
                         return Ok(0);
@@ -371,7 +371,7 @@ pub(crate) fn format_cmd(args: &[String], json_out: bool) -> Result<i32> {
                     ))
                 }
                 None => {
-                                        std::io::stdout()
+                    std::io::stdout()
                         .write_all(&out)
                         .map_err(|e| CertError::engine(format!("cannot write stdout: {e}")))?;
                     Ok(0)
@@ -569,7 +569,7 @@ pub(crate) fn profile_cmd(args: &[String], json_out: bool) -> Result<i32> {
             scaffold.validate()?;
             let bytes = serde_json::to_vec_pretty(&scaffold)
                 .map_err(|e| CertError::engine(e.to_string()))?;
-                        let mut file = std::fs::OpenOptions::new()
+            let mut file = std::fs::OpenOptions::new()
                 .write(true)
                 .create_new(true)
                 .open(&out)

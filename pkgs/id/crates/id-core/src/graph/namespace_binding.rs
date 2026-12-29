@@ -66,6 +66,7 @@ impl LogicalObjectId {
     }
 
     /// Reads an identifier from its exact 32-byte representation.
+    #[allow(clippy::map_err_ignore)] // intentional discard - see #30150
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, NamespaceBindingError> {
         let bytes =
             <[u8; DIGEST_BYTES]>::try_from(bytes).map_err(|_| NamespaceBindingError::Invalid {
@@ -571,11 +572,13 @@ fn envelope_ref_from(value: &Value) -> Result<EnvelopeId, NamespaceBindingError>
     match Term::from_value(value) {
         Ok(Term::Object(ObjectRef::Envelope(id))) => Ok(id),
         Ok(_)
-        | Err(TermError::Cbor(_))
-        | Err(TermError::Malformed { .. })
-        | Err(TermError::UnknownKind(_))
-        | Err(TermError::UnknownProfile(_))
-        | Err(TermError::TooLarge { .. }) => Err(invalid(
+        | Err(
+            TermError::Cbor(_)
+            | TermError::Malformed { .. }
+            | TermError::UnknownKind(_)
+            | TermError::UnknownProfile(_)
+            | TermError::TooLarge { .. },
+        ) => Err(invalid(
             "envelope_id",
             "must be a signed-envelope reference",
         )),
@@ -648,6 +651,7 @@ fn bytes_field<'a>(
     }
 }
 
+#[allow(clippy::map_err_ignore)] // intentional discard - see #30150
 fn bytes32_field(
     fields: &BTreeMap<&str, &Value>,
     name: &'static str,

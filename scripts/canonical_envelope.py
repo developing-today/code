@@ -9,6 +9,7 @@ revocation. Signature verification is injected by the host
 (Ed25519); carrier labels (QUIC/WSS/REST/...) never enter the
 signed bytes, so one envelope verifies identically on any carrier.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -46,8 +47,8 @@ def decode_tlv(data: bytes) -> dict[int, bytes]:
     while pos < len(data):
         if pos + 6 > len(data):
             raise ValueError("truncated TLV header")
-        tag = int.from_bytes(data[pos:pos + 2], "big")
-        length = int.from_bytes(data[pos + 2:pos + 6], "big")
+        tag = int.from_bytes(data[pos : pos + 2], "big")
+        length = int.from_bytes(data[pos + 2 : pos + 6], "big")
         pos += 6
         if tag <= last_tag:
             raise ValueError("TLV tags not strictly increasing")
@@ -55,7 +56,7 @@ def decode_tlv(data: bytes) -> dict[int, bytes]:
             raise ValueError(f"field {tag:#x} exceeds {MAX_FIELD} bytes")
         if pos + length > len(data):
             raise ValueError("truncated TLV value")
-        fields[tag] = data[pos:pos + length]
+        fields[tag] = data[pos : pos + length]
         last_tag, pos = tag, pos + length
     return fields
 
@@ -78,12 +79,14 @@ class Envelope:
         caps = b"\x1e".join(
             b"\x1f".join(sorted(c.encode() for c in link)) for link in self.cap_chain
         )
-        return encode_tlv({
-            TAG_REPLY_ROUTE: reply_route_hash(self.reply_route),
-            TAG_CAPS: caps,
-            TAG_NONCE: self.nonce,
-            TAG_JOURNAL_LINK: self.journal_link,
-        })
+        return encode_tlv(
+            {
+                TAG_REPLY_ROUTE: reply_route_hash(self.reply_route),
+                TAG_CAPS: caps,
+                TAG_NONCE: self.nonce,
+                TAG_JOURNAL_LINK: self.journal_link,
+            }
+        )
 
 
 def check_attenuation(chain: tuple[frozenset[str], ...]) -> None:
@@ -114,9 +117,16 @@ class ReplayWindow:
         return True
 
 
-def verify_envelope(env: Envelope, signature: bytes, verify, *,
-                    carrier: str, revoked_signers: frozenset[bytes],
-                    signer: bytes, replay: ReplayWindow) -> bool:
+def verify_envelope(
+    env: Envelope,
+    signature: bytes,
+    verify,
+    *,
+    carrier: str,
+    revoked_signers: frozenset[bytes],
+    signer: bytes,
+    replay: ReplayWindow,
+) -> bool:
     """Full receipt check. Order matters: carrier is validated but
     never signed; revocation is judged at receipt time; the nonce is
     consumed only after the signature verifies, so a forged envelope

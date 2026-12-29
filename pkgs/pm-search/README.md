@@ -23,8 +23,8 @@ record in
   - **Drive** — the patch-exchange roots via the `drive-door` Worker
     (service binding; name match over cached listings),
   - **GitHub** — issue + code search over `developing-today/code`.
-  The ID graph and fleet queue have no HTTP search surface yet; the
-  backend returns them as explicit `not_wired` groups.
+    The ID graph and fleet queue have no HTTP search surface yet; the
+    backend returns them as explicit `not_wired` groups.
 - **`android/`** — the PM Android app (package `today.developing.pm`).
   One search screen; grouped results with source labels; URL results
   open in the browser, Atlas chunks expand in place. Build and
@@ -33,6 +33,24 @@ record in
 
 ## Release
 
-Tag `pm/vX.Y.Z` (fleet grammar) → `.github/workflows/pm-search-release.yml`
-builds, signs, verifies, and publishes the GitHub release with
+Worker source changes under `worker/` use
+`.github/workflows/pm-search-door-deploy.yml` and the shared staged versions
+gate. The gate checks `/health` and requires `/version` to report the exact
+source commit before promotion; it records the deployed commit in
+`pm-stack/platform/workers.json`.
+
+Separately, a manual `workflow_dispatch` of
+[`.github/workflows/pm-search-release.yml`](../../.github/workflows/pm-search-release.yml)
+on `main` with `publish=true` (tag-push publication is disabled by
+[`.github/ci-policy.md`](../../.github/ci-policy.md)) builds, signs,
+verifies, creates the `pm/v<versionName>` tag (fleet grammar `#5790`),
+and publishes the GitHub release `pm-v<versionName>` with
 `PM-<version>.apk`, `SHA256SUMS`, and `latest.json`.
+
+## Schedule & CI registry alignment
+
+Cross-reference with [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md) (Surface 7, `#30686`):
+
+- **Worker cron trigger (`worker/wrangler.toml` `[triggers]`):** `*/10 * * * *` (every 10 minutes UTC) invokes `scheduled` in `worker/src/worker.js` to rebuild the Drive root-listings snapshot in KV (`DRIVE_LISTINGS_KV`) from `drive-door`.
+- **Release workflow (manual only, not scheduled):** [`.github/workflows/pm-search-release.yml`](../../.github/workflows/pm-search-release.yml) runs only on `workflow_dispatch` (`publish` defaults to `false`; `30 min` timeout; `publish=true` creates the `pm/v<versionName>` tag per [`.github/ci-policy.md`](../../.github/ci-policy.md)).
+- **Nightly CI tests (Surface 4):** [`.github/workflows/pm-stack-tests.yml`](../../.github/workflows/pm-stack-tests.yml) runs daily at 07:17 UTC (`17 7 * * *`) and on `workflow_dispatch` (5–20 minute per-job timeout; no `push` or `pull_request` triggers).

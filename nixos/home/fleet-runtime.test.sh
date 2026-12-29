@@ -4,7 +4,8 @@
 # root-flake binaries and both shell and systemd user environments carry
 # the reviewed amd-6 machine identity, live registry path, and placement
 # record inputs. The generated record inputs are package paths, not copied
-# binaries or inferred machine identity.
+# binaries or inferred machine identity. The lane-share timer oracle is
+# the evaluated Home Manager service command plus the daily timer schedule.
 # Command line: no arguments.
 set -euo pipefail
 
@@ -41,6 +42,18 @@ assert_exec() {
 assert_exec fleet-gh-cache "gh cache-serve"
 assert_exec queue-broker "serve queue-broker"
 assert_exec secrets-broker "serve secrets-broker"
+assert_exec lane-share-daily "queue lane-share --days 8 --out %h/workspace/goals/keep-the-four-repos-healthy/hidden_files/lane-share.json"
+
+lane_share_calendar="$(nix eval --raw '.#nixosConfigurations.amd.config.home-manager.users.user.systemd.user.timers.lane-share-daily.Timer.OnCalendar')"
+[ "$lane_share_calendar" = "*-*-* 05:50:00" ] || {
+  echo "FAIL: lane-share-daily schedule is $lane_share_calendar, expected daily 05:50:00" >&2
+  exit 1
+}
+lane_share_persistent="$(nix eval --json '.#nixosConfigurations.amd.config.home-manager.users.user.systemd.user.timers.lane-share-daily.Timer.Persistent')"
+[ "$lane_share_persistent" = "true" ] || {
+  echo "FAIL: lane-share-daily Persistent is $lane_share_persistent, expected true" >&2
+  exit 1
+}
 
 # The brokers keep their CPU share under lane load (#13894 cause 2).
 for attr in queue-broker secrets-broker; do
@@ -51,7 +64,7 @@ for attr in queue-broker secrets-broker; do
   }
 done
 
-for service in queue-coverage-reconcile laptop-backups; do
+for service in queue-coverage-reconcile lane-share-daily laptop-backups; do
   package_out="$(nix eval --raw ".#nixosConfigurations.amd.config.home-manager.users.user.services.${service}.fleetPackage.outPath")"
   [ "$package_out" = "$fleet_out" ] || {
     echo "FAIL: ${service} uses $package_out, expected $fleet_out" >&2

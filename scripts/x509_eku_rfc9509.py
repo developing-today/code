@@ -12,6 +12,7 @@ extension naming it (missing EKU means "all purposes" in RFC 5280, which
 is exactly what this profile refuses), must not use anyExtendedKeyUsage
 (2.5.29.37.0), and its keyUsage bits must match the purpose.
 """
+
 import sys
 
 ID_KP = "1.3.6.1.5.5.7.3"
@@ -56,8 +57,10 @@ def validate(cert, required_purpose=None):
 
     present = [OID_TO_PURPOSE[o] for o in eku if o in OID_TO_PURPOSE]
     if required_purpose and required_purpose not in present:
-        findings.append(f"EKU does not contain {required_purpose} "
-                        f"({PURPOSES[required_purpose]['oid']})")
+        findings.append(
+            f"EKU does not contain {required_purpose} "
+            f"({PURPOSES[required_purpose]['oid']})"
+        )
 
     for purpose in present:
         allowed = PURPOSES[purpose]["key_usage_any_of"]

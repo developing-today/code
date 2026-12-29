@@ -134,6 +134,13 @@ impl<W: AsyncWrite + Unpin + Send> FrameSink for WriterSink<'_, W> {
     }
 }
 
+/// Compute the canonical lowercase hex blake3 digest of a journal's bytes
+/// (matching [`ExportManifest::journal_digest`]).
+#[must_use]
+pub fn journal_digest_bytes(bytes: &[u8]) -> String {
+    encode_hex(blake3::hash(bytes).as_bytes())
+}
+
 /// Export the world `service` holds to `out`, signed by `signing_key`.
 /// The world keeps serving: the snapshot is the same consistent image a
 /// replica receives at the start of a session.
@@ -162,7 +169,7 @@ pub async fn export_world<W: AsyncWrite + Unpin + Send>(
         source: encode_hex(&source),
         header_version: snapshot.header_version,
         entries: u64::try_from(entries).unwrap_or(u64::MAX),
-        journal_digest: encode_hex(blake3::hash(&snapshot.bytes).as_bytes()),
+        journal_digest: journal_digest_bytes(&snapshot.bytes),
         nonce: encode_hex(&nonce),
         set_kind: ExportSetKind::Snapshot,
         base_ordinal: 0,
@@ -302,7 +309,7 @@ pub async fn export_incremental_set<W: AsyncWrite + Unpin + Send>(
         source: encode_hex(&source),
         header_version: snapshot.header_version,
         entries: u64::try_from(total).unwrap_or(u64::MAX),
-        journal_digest: encode_hex(blake3::hash(&snapshot.bytes).as_bytes()),
+        journal_digest: journal_digest_bytes(&snapshot.bytes),
         nonce: encode_hex(&nonce),
         set_kind: ExportSetKind::Incremental,
         base_ordinal,
@@ -406,6 +413,9 @@ pub async fn verify_export_set<R: AsyncRead + Unpin>(
     let mut first_before = None;
     let mut prev_digest = [0; 32];
     let mut committed = None;
+    let mut snapshot_hasher = (manifest.set_kind == ExportSetKind::Snapshot
+        && !manifest.journal_digest.is_empty())
+    .then(blake3::Hasher::new);
     while let Some(frame) = read_frame_from(input).await? {
         if committed.is_some() {
             bail!("the export has frames after its terminal frame");
@@ -485,6 +495,13 @@ pub async fn verify_export_set<R: AsyncRead + Unpin>(
                 }
             }
         }
+        if matches!(
+            envelope.kind,
+            ReplicationKind::Snapshot | ReplicationKind::Tail
+        ) && let Some(hasher) = snapshot_hasher.as_mut()
+        {
+            hasher.update(&envelope.payload);
+        }
         if envelope.kind == ReplicationKind::Terminal {
             if !envelope.payload.is_empty() {
                 bail!("the terminal frame must carry no payload");
@@ -504,6 +521,15 @@ pub async fn verify_export_set<R: AsyncRead + Unpin>(
             after.ordinal,
             manifest.entries
         );
+    }
+    if let Some(hasher) = snapshot_hasher {
+        let actual_digest = encode_hex(hasher.finalize().as_bytes());
+        if actual_digest != manifest.journal_digest {
+            bail!(
+                "the export's signed journal digest {actual_digest} does not match its manifest {}",
+                manifest.journal_digest
+            );
+        }
     }
     let before = first_before.context("the export ends before its terminal frame")?;
     Ok(VerifiedExportSet {
@@ -749,6 +775,19 @@ async fn receive<R: AsyncRead + Unpin>(
             cursor.ordinal,
             manifest.entries
         );
+    }
+    if !manifest.journal_digest.is_empty() {
+        let journal_path = staging.join(crate::world_storage::JOURNAL_FILE);
+        let journal_bytes = tokio::fs::read(&journal_path)
+            .await
+            .with_context(|| format!("reading restored journal {}", journal_path.display()))?;
+        let actual_digest = journal_digest_bytes(&journal_bytes);
+        if actual_digest != manifest.journal_digest {
+            bail!(
+                "the export restored journal digest {actual_digest}, its manifest says {}",
+                manifest.journal_digest
+            );
+        }
     }
     Ok(())
 }
@@ -1386,13 +1425,55 @@ mod tests {
         assert_eq!(facts_after, facts_before);
     }
 
+    #[tokio::test]
+    async fn verify_export_set_rejects_forged_manifest_journal_digest_directly() {
+        let root = TempDir::new().unwrap();
+        let world_dir = root.path().join("w");
+        let service = account_world(&world_dir).await;
+        let key = SigningKey::from_bytes(&[11; 32]);
+        let file = root.path().join("w.export");
+        let manifest = export_world_to_file(&service, &key, &file).await.unwrap();
+        service.world().shutdown().await.unwrap();
+
+        let raw = std::fs::read(&file).unwrap();
+        let mut cursor = std::io::Cursor::new(&raw);
+        let manifest_frame = read_frame_from(&mut cursor).await.unwrap().unwrap();
+        let mut forged_manifest: ExportManifest = serde_json::from_slice(&manifest_frame).unwrap();
+        assert_eq!(forged_manifest, manifest);
+        assert_ne!(forged_manifest.journal_digest, "");
+        forged_manifest.journal_digest = if forged_manifest.journal_digest.starts_with('0') {
+            "f".repeat(64)
+        } else {
+            "0".repeat(64)
+        };
+        let mut forged = Vec::new();
+        write_frame_to(&mut forged, &serde_json::to_vec(&forged_manifest).unwrap())
+            .await
+            .unwrap();
+        while let Some(frame) = read_frame_from(&mut cursor).await.unwrap() {
+            write_frame_to(&mut forged, &frame).await.unwrap();
+        }
+
+        let source = *key.verifying_key().as_bytes();
+        let err = verify_export_set(&mut forged.as_slice(), source)
+            .await
+            .unwrap_err();
+        assert!(
+            format!("{err:#}").contains("journal digest"),
+            "verify_export_set must reject forged manifest.journal_digest directly, got: {err:#}"
+        );
+    }
+
     mod proptests {
         use proptest::prelude::*;
 
         use super::*;
 
         fn arb_set_kind() -> impl Strategy<Value = ExportSetKind> {
-            prop_oneof![Just(ExportSetKind::Snapshot), Just(ExportSetKind::Incremental)]
+            prop_oneof![
+                Just(ExportSetKind::Snapshot),
+                Just(ExportSetKind::Incremental)
+            ]
         }
 
         fn arb_manifest() -> impl Strategy<Value = ExportManifest> {

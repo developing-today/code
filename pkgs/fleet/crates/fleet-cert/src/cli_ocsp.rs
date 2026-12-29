@@ -73,17 +73,18 @@ pub(crate) fn resolve_issuer_record(
         candidates.retain(|r| r.partition == part);
     }
     if let Some(leaf) = leaf
-        && let Some(aki) = &leaf.aki {
-            let aki_hex = crate::chain::hex_bytes(aki);
-            let matched: Vec<&CertRecord> = candidates
-                .iter()
-                .filter(|r| r.ski_hex == aki_hex)
-                .copied()
-                .collect();
-            if !matched.is_empty() {
-                candidates = matched;
-            }
+        && let Some(aki) = &leaf.aki
+    {
+        let aki_hex = crate::chain::hex_bytes(aki);
+        let matched: Vec<&CertRecord> = candidates
+            .iter()
+            .filter(|r| r.ski_hex == aki_hex)
+            .copied()
+            .collect();
+        if !matched.is_empty() {
+            candidates = matched;
         }
+    }
     match candidates.len() {
         1 => Ok(candidates[0].clone()),
         0 => Err(CertError::usage(

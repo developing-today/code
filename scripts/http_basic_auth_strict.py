@@ -58,9 +58,7 @@ def parse_challenge(value):
     if charset is None:
         raise ValueError('Basic challenge must advertise charset="UTF-8"')
     if charset.upper() != "UTF-8":
-        raise ValueError(
-            "Basic challenge charset {!r} is not UTF-8".format(charset)
-        )
+        raise ValueError("Basic challenge charset {!r} is not UTF-8".format(charset))
     return params
 
 
@@ -86,8 +84,9 @@ def parse_authorization(value, transport="https", allow_loopback_http=False):
         transport == "http-loopback" and allow_loopback_http
     ):
         raise ValueError(
-            "Basic credentials require TLS transport; refused over "
-            "{!r}".format(transport)
+            "Basic credentials require TLS transport; refused over {!r}".format(
+                transport
+            )
         )
     if not isinstance(value, str):
         raise ValueError("authorization value must be a string")

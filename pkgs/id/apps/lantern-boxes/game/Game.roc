@@ -1,7 +1,17 @@
 # Lantern Boxes. Festival Dots-and-Boxes with 3x3, 4x4, and 5x5 post grids,
 # tactical hints, undo history, streaks, and chain-aware AI.
+# GOAL: claim more lanterns than your rival; closing a box grants another
+# turn. Hints and undos are limited per game (board size + 1 each), are
+# never refunded, and spent allowances carry as debt across reset, quit,
+# rematch, and setup changes (completing a game pays one debt back), so
+# they cannot be farmed by restarting. The bot only ever plays B in vsai
+# mode, and changing the mode or difficulty starts a fresh game so a setup
+# cannot be swapped mid-match to dodge a losing position. Seed 0 is the
+# legacy 3x3 PvP opening; other seeds pick a deterministic board size,
+# difficulty, mode, and opening cursor. Finished games earn an S-F grade
+# for A (a loss caps the grade at D).
+import lib.RocNum
 import lib.RocText
-
 
 Model : {
     dim : U64,
@@ -25,6 +35,8 @@ Model : {
     hint : U64,
     show_help : Bool,
     history : List(Str),
+    hints_used : U64,
+    undos_used : U64,
 }
 
 Game := {}.{
@@ -127,9 +139,6 @@ hot_count : List(Str), U64 -> U64
 hot_count = |edges, dim|
     List.len(List.keep_if(indices(box_count(dim)), |b| hot_box(edges, dim, b)))
 
-max_u64 : U64, U64 -> U64
-max_u64 = |a, b| if a >= b { a } else { b }
-
 # --- Initialization and Core State Transitions ---
 
 fresh : U64, Str, Str -> Model
@@ -159,11 +168,151 @@ fresh = |dim, mode, diff| {
         hint: 99,
         show_help: Bool.False,
         history: [],
+        hints_used: 0,
+        undos_used: 0,
     }
 }
 
+# Seed 0 keeps the legacy opening exactly (3x3 PvP, normal, cursor E00).
+# Other seeds deterministically vary the setup and opening cursor, so a
+# memorised opening line does not transfer between seeds: board size cycles
+# with the seed, difficulty every three seeds, mode every nine.
 init : U64 -> Model
-init = |_seed| fresh(2, "pvp", "normal")
+init = |seed|
+    if seed == 0 {
+        fresh(2, "pvp", "normal")
+    } else {
+        dim = 2 + seed % 3
+        diff = match (seed / 3) % 3 {
+            0 => "easy"
+            1 => "normal"
+            _ => "hard"
+        }
+        mode = if (seed / 9) % 2 == 1 { "ai" } else { "pvp" }
+        base = fresh(dim, mode, diff)
+        { ..base, cursor: (seed * 7) % edge_count(dim) }
+    }
+
+# Per-game allowance for hints and for undos: 3 on 3x3, 4 on 4x4, 5 on 5x5.
+allowance : U64 -> U64
+allowance = |dim| dim + 1
+
+remaining : U64, U64 -> U64
+remaining = |dim, used| if used >= allowance(dim) { 0 } else { allowance(dim) - used }
+
+# Arcade points sit on top of the lantern count that decides the match:
+# 100 per lantern, +50 per double capture, +10 per best-run lantern.
+points : Model, Str -> U64
+points = |m, side|
+    if side == "A" {
+        score(m.boxes, "A") * 100 + m.a_doubles * 50 + m.a_best * 10
+    } else {
+        score(m.boxes, "B") * 100 + m.b_doubles * 50 + m.b_best * 10
+    }
+
+# S-F grade for A on a finished game, from lantern share minus a small
+# penalty for spent hints/undos. Every grade is reachable on 3x3
+# (4-0 S, 3-1 A, 3-1 with hints B, 2-2 C, 1-3 D, 0-4 F); a loss caps the
+# grade at D and a draw at C however the penalties fall.
+grade_of : Model -> Str
+grade_of = |m|
+    if m.outcome == "in_progress" {
+        "-"
+    } else {
+        a = score(m.boxes, "A")
+        total_boxes = box_count(m.dim)
+        pct = a * 100 / total_boxes
+        penalty = m.hints_used * 5 + m.undos_used * 3
+        adj = if pct > penalty { pct - penalty } else { 0 }
+        base = if adj >= 90 { "S" }
+            else if adj >= 70 { "A" }
+            else if adj >= 55 { "B" }
+            else if adj >= 40 { "C" }
+            else if adj >= 20 { "D" }
+            else { "F" }
+        if m.outcome == "B" and base != "D" and base != "F" {
+            "D"
+        } else if m.outcome == "draw" and (base == "S" or base == "A" or base == "B") {
+            "C"
+        } else {
+            base
+        }
+    }
+
+# Notices are the feedback channel for invalid or refused commands. Each
+# notice has a stable code so snapshots can encode it (see L3 below) and a
+# restored game shows exactly the notice the player last saw.
+notice_note : U64, U64, U64 -> Str
+notice_note = |code, arg, dim|
+    match code {
+        1 => "Unknown command - type ? for help"
+        2 => "${edge_label(arg)} already claimed - pick an open edge"
+        3 => "No such edge - use e00..e${RocText.zero_pad(edge_count(dim) - 1, 2)}"
+        4 => "Nothing to undo yet"
+        5 => "No undo after the festival - Rematch or Reset"
+        6 => "No undos left - play it out"
+        7 => "Rematch waits for a result - finish this festival"
+        8 => "Bot only plays B in vsai mode - type vsai first"
+        9 => "No hints left - trust your eyes"
+        10 => "Setup changed - new game started"
+        11 => "Rematch: bigger board - good luck!"
+        12 => "Rematch: harder festival - good luck!"
+        13 => "Champion rematch: same gauntlet!"
+        14 => "Undone - hints are not refunded"
+        15 => "Festival over - Rematch or Reset"
+        16 => "Rematch: same board - settle it!"
+        17 => "Already that setup - game unchanged"
+        18 => "Rematch: gentler bot - try again!"
+        19 => "Quit to a fresh festival - debt carries"
+        _ => ""
+    }
+
+notice_code_of : Model -> U64
+notice_code_of = |m|
+    if Str.contains(m.note, "already claimed") {
+        2
+    } else {
+        List.fold([1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19], 0, |found, code|
+            if found != 0 {
+                found
+            } else if m.note == notice_note(code, 99, m.dim) {
+                code
+            } else {
+                0
+            })
+    }
+
+with_notice : Model, U64 -> Model
+with_notice = |m, code| { ..m, note: notice_note(code, 99, m.dim) }
+
+# Spent hint/undo allowances are debt: they survive reset, quit, rematch,
+# and setup changes (capped at the new board's allowance), so restarting
+# cannot farm fresh hints for a memorised line. Completing a game pays
+# one unit of each debt back, so the debt always drains by playing.
+carry_used : Model, U64, U64 -> U64
+carry_used = |m, used, dim| {
+    decayed = if m.outcome != "in_progress" and used > 0 { used - 1 } else { used }
+    if decayed > allowance(dim) { allowance(dim) } else { decayed }
+}
+
+# A fresh game that keeps the player's help preference, carries a notice,
+# and inherits the hint/undo debt from the game it replaces.
+fresh_like : Model, U64, Str, Str, U64 -> Model
+fresh_like = |m, dim, mode, diff, code| {
+    base = fresh(dim, mode, diff)
+    noted = if code == 0 { base } else { with_notice(base, code) }
+    {
+        ..noted,
+        show_help: m.show_help,
+        hints_used: carry_used(m, m.hints_used, dim),
+        undos_used: carry_used(m, m.undos_used, dim),
+    }
+}
+
+# Reset/rematch/quit advance the opening-cursor variant instead of
+# replaying the identical opening, while setup and debt carry over.
+rotated : Model, Model -> Model
+rotated = |m, next| { ..next, cursor: (m.cursor + 1) % edge_count(next.dim) }
 
 seek : List(Str), U64, U64, U64, U64 -> U64
 seek = |edges, total, i, step, left| {
@@ -226,8 +375,8 @@ commit = |m, i| {
         run_len = if bonus == 0 { 0 }
             else if m.run_owner == m.side { m.run_len + bonus }
             else { bonus }
-        a_best = if m.side == "A" and bonus > 0 { max_u64(m.a_best, run_len) } else { m.a_best }
-        b_best = if m.side == "B" and bonus > 0 { max_u64(m.b_best, run_len) } else { m.b_best }
+        a_best = if m.side == "A" and bonus > 0 { RocNum.max_u64(m.a_best, run_len) } else { m.a_best }
+        b_best = if m.side == "B" and bonus > 0 { RocNum.max_u64(m.b_best, run_len) } else { m.b_best }
         note = if done { "Festival over / reset to replay" }
             else if bonus == 2 { "Two lanterns! Play again" }
             else if bonus == 1 { "One lantern! Play again" }
@@ -394,7 +543,7 @@ choose_ai_easy = |m| {
     if first_cap != 99 {
         first_cap
     } else {
-        seed_idx = (List.len(m.moves) * 3 + m.cursor + 1) % total
+        seed_idx = (List.len(m.moves) * 7 + 5) % total
         if at(m.edges, seed_idx) == "." { seed_idx } else { seek(m.edges, total, seed_idx, 1, total) }
     }
 }
@@ -461,13 +610,28 @@ run_ai_turn = |m, left|
 apply_hint : Model -> Model
 apply_hint = |m|
     if m.outcome != "in_progress" {
-        m
+        with_notice(m, 15)
+    } else if m.mode == "ai" and m.side == "B" {
+        # A hint on the bot's turn would just oracle the bot's move.
+        with_notice(m, 8)
+    } else if m.hint < edge_count(m.dim) {
+        # The same hint is still on screen; asking again is free.
+        pick = choose_ai_hard(m)
+        { ..m, cursor: m.hint, note: "Hint ${edge_label(m.hint)}: ${pick.reason}" }
+    } else if m.hints_used >= allowance(m.dim) {
+        with_notice(m, 9)
     } else {
         pick = choose_ai_hard(m)
         if pick.edge >= edge_count(m.dim) {
             m
         } else {
-            { ..m, cursor: pick.edge, hint: pick.edge, note: "Hint ${edge_label(pick.edge)}: ${pick.reason}" }
+            {
+                ..m,
+                cursor: pick.edge,
+                hint: pick.edge,
+                hints_used: m.hints_used + 1,
+                note: "Hint ${edge_label(pick.edge)}: ${pick.reason}",
+            }
         }
     }
 
@@ -492,8 +656,12 @@ trim_moves_before_ai = |dim, mode, diff, moves| {
 apply_undo : Model -> Model
 apply_undo = |m| {
     len = List.len(m.moves)
-    if len == 0 {
-        m
+    if m.outcome != "in_progress" {
+        with_notice(m, 5)
+    } else if len == 0 {
+        with_notice(m, 4)
+    } else if m.undos_used >= allowance(m.dim) {
+        with_notice(m, 6)
     } else {
         kept = if m.mode == "ai" {
             trim_moves_before_ai(m.dim, m.mode, m.diff, m.moves)
@@ -501,7 +669,14 @@ apply_undo = |m| {
             List.sublist(m.moves, { start: 0, len: len - 1 })
         }
         replayed = replay_moves(m.dim, m.mode, m.diff, kept)
-        { ..replayed, show_help: m.show_help }
+        # Hints already spent stay spent; undo is not a refund.
+        noted = with_notice(replayed, 14)
+        {
+            ..noted,
+            show_help: m.show_help,
+            hints_used: m.hints_used,
+            undos_used: m.undos_used + 1,
+        }
     }
 }
 
@@ -542,58 +717,158 @@ claim_and_maybe_ai = |m, idx| {
     }
 }
 
+# Commands are case-insensitive and ignore spaces, so the text box, the
+# Quake terminal, and the declared Buttons row (whose labels arrive exactly
+# as typed, e.g. "Place") all drive the same commands.
+normalize_key : Str -> Str
+normalize_key = |raw| {
+    bytes = List.keep_if(Str.to_utf8(raw), |b| b != 32 and b != 9 and b != 13)
+    lowered = List.map(bytes, |b| if b >= 65 and b <= 90 { b + 32 } else { b })
+    RocText.text_of(lowered)
+}
+
+# True for eNN-shaped input (valid or out of range), so a mistyped edge
+# gets its own notice instead of the generic unknown-command one.
+is_edge_attempt : Str -> Bool
+is_edge_attempt = |key| {
+    bytes = Str.to_utf8(key)
+    len = List.len(bytes)
+    first = match List.get(bytes, 0) {
+        Ok(b) => b
+        Err(_) => 0
+    }
+    digits = List.all(List.sublist(bytes, { start: 1, len: if len > 0 { len - 1 } else { 0 } }),
+        |b| b >= 48 and b <= 57)
+    first == 101 and (len == 2 or len == 3) and digits
+}
+
+is_gameplay_key : Str -> Bool
+is_gameplay_key = |key|
+    List.any(
+        ["a", "left", "prev", "<", "d", "right", "next", ">", "w", "up", "^",
+         "s", "down", "v", "x", "enter", "place", "light", "claim", "select",
+         "confirm", "space", "hint", "h", "suggest", "ai", "bot", "step"],
+        |known| known == key)
+
+# A human claim, with feedback instead of silence when it cannot land.
+# In vsai mode the human never plays B's strings by hand.
+human_claim : Model, U64 -> Model
+human_claim = |m, idx|
+    if m.mode == "ai" and m.side == "B" {
+        with_notice(m, 8)
+    } else if idx >= edge_count(m.dim) {
+        with_notice(m, 3)
+    } else if at(m.edges, idx) != "." {
+        { ..m, note: notice_note(2, idx, m.dim) }
+    } else {
+        claim_and_maybe_ai(m, idx)
+    }
+
 update : Model, U64, Str -> Model
-update = |m, pid, key| {
+update = |m, pid, raw| {
+    key = normalize_key(raw)
     total = edge_count(m.dim)
     direct = parse_edge_cmd(key, total)
-    if pid == 0 { m }
-    else if key == "reset" or key == "new" { fresh(m.dim, m.mode, m.diff) }
-    else if key == "3x3" or key == "size3" or key == "small" { fresh(2, m.mode, m.diff) }
-    else if key == "4x4" or key == "size4" or key == "medium" { fresh(3, m.mode, m.diff) }
-    else if key == "5x5" or key == "size5" or key == "large" { fresh(4, m.mode, m.diff) }
-    else if key == "pvp" or key == "2p" or key == "mode:pvp" {
-        { ..m, mode: "pvp" }
+    if pid == 0 or key == "" or key == "tick" {
+        # Empty/whitespace input is a true no-op, not even a notice.
+        m
+    } else if key == "reset" or key == "new" or key == "restart" {
+        rotated(m, fresh_like(m, m.dim, m.mode, m.diff, 0))
+    } else if key == "quit" or key == "exit" or key == "q" {
+        # Quitting abandons to a fresh festival with the same setup; the
+        # hint/undo debt and the opening variant carry/advance as on reset.
+        rotated(m, fresh_like(m, m.dim, m.mode, m.diff, 19))
+    } else if key == "3x3" or key == "size3" or key == "small" {
+        fresh_like(m, 2, m.mode, m.diff, 0)
+    } else if key == "4x4" or key == "size4" or key == "medium" {
+        fresh_like(m, 3, m.mode, m.diff, 0)
+    } else if key == "5x5" or key == "size5" or key == "large" {
+        fresh_like(m, 4, m.mode, m.diff, 0)
+    } else if key == "size" {
+        fresh_like(m, if m.dim >= 4 { 2 } else { m.dim + 1 }, m.mode, m.diff, 0)
+    } else if key == "pvp" or key == "2p" or key == "mode:pvp" {
+        # Changing the setup starts a fresh game; it is never a mid-match
+        # swap that dodges a losing position or steals the bot's turn.
+        if m.mode == "pvp" { with_notice(m, 17) }
+        else { fresh_like(m, m.dim, "pvp", m.diff, 10) }
     } else if key == "vsai" or key == "solo" or key == "1p" or key == "mode:ai" {
-        updated = { ..m, mode: "ai" }
-        if updated.side == "B" and updated.outcome == "in_progress" {
-            run_ai_turn(updated, total)
-        } else {
-            updated
-        }
+        if m.mode == "ai" { with_notice(m, 17) }
+        else { fresh_like(m, m.dim, "ai", m.diff, 10) }
     } else if key == "mode" {
-        if m.mode == "pvp" { update(m, pid, "vsai") } else { update(m, pid, "pvp") }
+        if m.mode == "pvp" { fresh_like(m, m.dim, "ai", m.diff, 10) }
+        else { fresh_like(m, m.dim, "pvp", m.diff, 10) }
     } else if key == "easy" or key == "diff:easy" {
-        { ..m, diff: "easy" }
+        if m.diff == "easy" { with_notice(m, 17) }
+        else { fresh_like(m, m.dim, m.mode, "easy", 10) }
     } else if key == "normal" or key == "diff:normal" {
-        { ..m, diff: "normal" }
+        if m.diff == "normal" { with_notice(m, 17) }
+        else { fresh_like(m, m.dim, m.mode, "normal", 10) }
     } else if key == "hard" or key == "diff:hard" {
-        { ..m, diff: "hard" }
+        if m.diff == "hard" { with_notice(m, 17) }
+        else { fresh_like(m, m.dim, m.mode, "hard", 10) }
     } else if key == "diff" {
-        { ..m, diff: next_diff(m.diff) }
+        fresh_like(m, m.dim, m.mode, next_diff(m.diff), 10)
     } else if key == "help" or key == "?" {
         { ..m, show_help: !m.show_help }
-    } else if key == "undo" or key == "u" {
+    } else if key == "undo" or key == "u" or key == "takeback" {
         apply_undo(m)
+    } else if key == "rematch" or key == "again" {
+        # Winning as A escalates: a bigger board, then a harder festival,
+        # then the bot at hard, then the same champion gauntlet. A draw
+        # replays the same setup; a loss to the bot eases its difficulty
+        # one step (never escalates), and a PvP loss replays the board.
+        # Mode/difficulty/help carry over unless the step itself changes
+        # them, and the opening variant advances.
+        if m.outcome == "in_progress" {
+            with_notice(m, 7)
+        } else if m.outcome == "A" and m.dim < 4 {
+            rotated(m, fresh_like(m, m.dim + 1, m.mode, m.diff, 11))
+        } else if m.outcome == "A" and m.diff != "hard" {
+            rotated(m, fresh_like(m, m.dim, m.mode, next_diff(m.diff), 12))
+        } else if m.outcome == "A" and m.mode != "ai" {
+            rotated(m, fresh_like(m, m.dim, "ai", "hard", 12))
+        } else if m.outcome == "A" {
+            rotated(m, fresh_like(m, m.dim, m.mode, m.diff, 13))
+        } else if m.outcome == "B" and m.mode == "ai" and m.diff == "hard" {
+            rotated(m, fresh_like(m, m.dim, m.mode, "normal", 18))
+        } else if m.outcome == "B" and m.mode == "ai" and m.diff == "normal" {
+            rotated(m, fresh_like(m, m.dim, m.mode, "easy", 18))
+        } else {
+            rotated(m, fresh_like(m, m.dim, m.mode, m.diff, 16))
+        }
     } else if m.outcome != "in_progress" {
-        m
-    } else if key == "a" or key == "left" or key == "prev" {
+        if is_gameplay_key(key) or is_edge_attempt(key) {
+            with_notice(m, 15)
+        } else {
+            with_notice(m, 1)
+        }
+    } else if key == "a" or key == "left" or key == "prev" or key == "<" {
         { ..m, cursor: seek(m.edges, total, m.cursor, total - 1, total) }
-    } else if key == "d" or key == "right" or key == "next" {
+    } else if key == "d" or key == "right" or key == "next" or key == ">" {
         { ..m, cursor: seek(m.edges, total, m.cursor, 1, total) }
-    } else if key == "w" or key == "up" {
+    } else if key == "w" or key == "up" or key == "^" {
         { ..m, cursor: seek_band(m.edges, m.dim, m.cursor, Bool.False) }
-    } else if key == "s" or key == "down" {
+    } else if key == "s" or key == "down" or key == "v" {
         { ..m, cursor: seek_band(m.edges, m.dim, m.cursor, Bool.True) }
-    } else if key == "hint" or key == "h" {
+    } else if key == "hint" or key == "h" or key == "suggest" {
         apply_hint(m)
     } else if key == "ai" or key == "bot" or key == "step" {
-        commit(m, choose_ai_move(m))
-    } else if key == "x" or key == "enter" or key == "place" {
-        claim_and_maybe_ai(m, m.cursor)
+        # The bot only ever plays its own side; it is not a free perfect
+        # move for the human in PvP or on A's turn.
+        if m.mode == "ai" and m.side == "B" {
+            run_ai_turn(m, total)
+        } else {
+            with_notice(m, 8)
+        }
+    } else if key == "x" or key == "enter" or key == "place" or key == "light"
+        or key == "claim" or key == "select" or key == "confirm" or key == "space" {
+        human_claim(m, m.cursor)
     } else if direct < total {
-        claim_and_maybe_ai(m, direct)
+        human_claim(m, direct)
+    } else if is_edge_attempt(key) {
+        with_notice(m, 3)
     } else {
-        m
+        with_notice(m, 1)
     }
 }
 
@@ -674,6 +949,7 @@ sidebar_lines = |m| {
         "Open:${open_e.to_str()}  Hot:${hot.to_str()}  Safe:${safes.to_str()}",
         "Streak: ${run_str}   Mode: ${mode_str}",
         "Hint: ${hint_str}   Cursor: ${edge_label(m.cursor)}",
+        "Pts A:${points(m, "A").to_str()} B:${points(m, "B").to_str()}  Hints:${remaining(m.dim, m.hints_used).to_str()} Undo:${remaining(m.dim, m.undos_used).to_str()}",
         "Recent: ${hist_str}",
     ]
 }
@@ -686,7 +962,7 @@ compose_body : Model -> Str
 compose_body = |m| {
     g_lines = grid_lines(m)
     s_lines = sidebar_lines(m)
-    rows = max_u64(List.len(g_lines), List.len(s_lines))
+    rows = RocNum.max_u64(List.len(g_lines), List.len(s_lines))
     col_w = m.dim * 6 + 4
     merged = List.map_with_index(List.repeat(0, rows), |_, i| {
         left = match List.get(g_lines, i) {
@@ -702,6 +978,33 @@ compose_body = |m| {
     join_lines(merged)
 }
 
+# State-aware Buttons row: every bracketed token is a verbatim accepted
+# command for the current phase, so the default-controls deck, the text
+# box, and the Quake terminal all drive the same commands. Spent hint/undo
+# buttons disappear, the bot's turn offers [ai] instead of [place], and a
+# finished game offers [rematch]. Navigation + [place] alone can claim
+# every edge, so button-only wins and losses are both reachable.
+buttons_line : Model -> Str
+buttons_line = |m| {
+    hint_btn = if m.hint < edge_count(m.dim) or m.hints_used < allowance(m.dim) {
+        " [hint]"
+    } else {
+        ""
+    }
+    undo_btn = if List.len(m.moves) > 0 and m.undos_used < allowance(m.dim) {
+        " [undo]"
+    } else {
+        ""
+    }
+    if m.outcome != "in_progress" {
+        "Buttons: [rematch] [reset] [size] [help]"
+    } else if m.mode == "ai" and m.side == "B" {
+        "Buttons: [ai]${undo_btn} [help] [reset]"
+    } else {
+        "Buttons: [left] [right] [up] [down] [place]${hint_btn}${undo_btn} [help] [reset]"
+    }
+}
+
 view : Model -> Str
 view = |m| {
     a = score(m.boxes, "A")
@@ -711,13 +1014,26 @@ view = |m| {
     rule = "--------------------------------------------------------------------------"
     hdr = "LANTERN BOXES [${size_label(m.dim)} ${mode_tag}]   ${status(m)}"
     sub = "A ${a.to_str()}  B ${b.to_str()}   Edges ${List.len(m.moves).to_str()}/${total_e.to_str()}   Box ! = 3-sided hot"
-    footer_base = "${m.note}\na/d/w/s move  x light []  h hint  u undo  ai bot  reset"
+    hot = hot_count(m.edges, m.dim)
+    sweep = sim_fill_chain(m.edges, m.dim, 0, total_e).taken
+    danger = if m.outcome == "in_progress" and hot > 0 {
+        "\nDANGER: ${hot.to_str()} hot box(es) - ${m.side} can sweep ${sweep.to_str()} lantern(s) now!"
+    } else {
+        ""
+    }
+    goal = "GOAL: Claim more lanterns than your rival; closing a box grants another turn."
+    grade_line = if m.outcome == "in_progress" {
+        ""
+    } else {
+        "\nGRADE: ${grade_of(m)} for A (lanterns ${a.to_str()}-${b.to_str()}, hints ${m.hints_used.to_str()}, undos ${m.undos_used.to_str()})"
+    }
+    footer_base = "${m.note}${danger}${grade_line}\n${buttons_line(m)}\na/d/w/s move  x place  h hint  u undo  ? help  reset / rematch / quit"
     extra = if m.show_help {
-        "\nPresets: 3x3 4x4 5x5 | Mode: pvp vsai | Diff: easy normal hard | e00..e${RocText.zero_pad(total_e - 1, 2)}"
+        "\nCommands: size pvp vsai easy normal hard ai undo hint rematch reset e00..e${RocText.zero_pad(total_e - 1, 2)}"
     } else {
         "\nPresets: 3x3 4x4 5x5 | pvp/vsai | easy/normal/hard | ? help"
     }
-    "${hdr}\n${sub}\n${rule}\n${compose_body(m)}\n${rule}\n${footer_base}${extra}"
+    "${hdr}\n${goal}\n${sub}\n${rule}\n${compose_body(m)}\n${rule}\n${footer_base}${extra}"
 }
 
 layout : Model, U64, U64 -> Str
@@ -731,7 +1047,7 @@ records = |m| {
     a = score(m.boxes, "A")
     b = score(m.boxes, "B")
     hot = hot_count(m.edges, m.dim)
-    "{\"turns\":${List.len(m.moves).to_str()},\"a_score\":${a.to_str()},\"b_score\":${b.to_str()},\"board\":\"${size_label(m.dim)}\",\"mode\":\"${m.mode}\",\"difficulty\":\"${m.diff}\",\"a_doubles\":${m.a_doubles.to_str()},\"b_doubles\":${m.b_doubles.to_str()},\"a_best_run\":${m.a_best.to_str()},\"b_best_run\":${m.b_best.to_str()},\"hot_boxes\":${hot.to_str()},\"app_result\":{\"app_id\":\"lantern-boxes\",\"result_kind\":\"match\",\"players\":[\"A\",\"B\"],\"outcome\":\"${m.outcome}\",\"summary\":\"${status(m)}\"}}"
+    "{\"turns\":${List.len(m.moves).to_str()},\"a_score\":${a.to_str()},\"b_score\":${b.to_str()},\"board\":\"${size_label(m.dim)}\",\"mode\":\"${m.mode}\",\"difficulty\":\"${m.diff}\",\"a_doubles\":${m.a_doubles.to_str()},\"b_doubles\":${m.b_doubles.to_str()},\"a_best_run\":${m.a_best.to_str()},\"b_best_run\":${m.b_best.to_str()},\"hot_boxes\":${hot.to_str()},\"a_points\":${points(m, "A").to_str()},\"b_points\":${points(m, "B").to_str()},\"hints_used\":${m.hints_used.to_str()},\"undos_used\":${m.undos_used.to_str()},\"grade\":\"${grade_of(m)}\",\"app_result\":{\"app_id\":\"lantern-boxes\",\"result_kind\":\"match\",\"players\":[\"A\",\"B\"],\"outcome\":\"${m.outcome}\",\"summary\":\"${status(m)}\"}}"
 }
 
 # --- Canonical Snapshot and Strict Restore ---
@@ -739,6 +1055,13 @@ records = |m| {
 # Default 3x3 PvP normal games emit compact Version 1 ("L1") snapshots for
 # full backward compatibility. Extended states emit Version 2 ("L2"):
 #   L2 <dim:1> <mode:P|A> <diff:E|N|H> <help:0|1> <cursor:2> <hint:2> <moves:2*k>
+# States that have spent hints/undos (including fresh games carrying
+# hint/undo debt) or are showing a notice emit the additive Version 3
+# ("L3"), which appends those fields to the L2 header:
+#   L3 <dim:1> <mode> <diff> <help> <cursor:2> <hint:2>
+#      <hints_used:1> <undos_used:1> <notice_code:2> <notice_arg:2> <moves:2*k>
+# Legacy L1/L2 snapshots still restore exactly; a legacy L2 active hint
+# is charged one hint on restore instead of coming back free.
 is_classic_snapshot : Model -> Bool
 is_classic_snapshot = |m|
     m.dim == 2
@@ -747,6 +1070,9 @@ is_classic_snapshot = |m|
         and m.hint == 99
         and !m.show_help
         and m.cursor < 12
+        and m.hints_used == 0
+        and m.undos_used == 0
+        and notice_code_of(m) == 0
 
 mode_code : Str -> Str
 mode_code = |mode| if mode == "ai" { "A" } else { "P" }
@@ -762,9 +1088,22 @@ snapshot = |m|
     if is_classic_snapshot(m) {
         start = "L1${RocText.zero_pad(m.cursor, 2)}"
         List.fold(m.moves, start, |s, n| "${s}${RocText.zero_pad(n, 2)}")
-    } else {
+    } else if m.hints_used == 0 and m.undos_used == 0 and notice_code_of(m) == 0 {
         help_c = if m.show_help { "1" } else { "0" }
         start = "L2${m.dim.to_str()}${mode_code(m.mode)}${diff_code(m.diff)}${help_c}${RocText.zero_pad(m.cursor, 2)}${RocText.zero_pad(m.hint, 2)}"
+        List.fold(m.moves, start, |s, n| "${s}${RocText.zero_pad(n, 2)}")
+    } else {
+        help_c = if m.show_help { "1" } else { "0" }
+        code = notice_code_of(m)
+        arg = if code == 2 {
+            match U64.from_str(RocText.text_of(List.sublist(Str.to_utf8(m.note), { start: 1, len: 2 }))) {
+                Ok(n) => n
+                Err(_) => 99
+            }
+        } else {
+            99
+        }
+        start = "L3${m.dim.to_str()}${mode_code(m.mode)}${diff_code(m.diff)}${help_c}${RocText.zero_pad(m.cursor, 2)}${RocText.zero_pad(m.hint, 2)}${m.hints_used.to_str()}${m.undos_used.to_str()}${RocText.zero_pad(code, 2)}${RocText.zero_pad(arg, 2)}"
         List.fold(m.moves, start, |s, n| "${s}${RocText.zero_pad(n, 2)}")
     }
 
@@ -772,12 +1111,6 @@ number : List(U8), U64 -> U64
 number = |bytes, i| match U64.from_str(RocText.text_of(List.sublist(bytes, { start: i, len: 2 }))) {
     Ok(n) => n
     Err(_) => 99
-}
-
-byte_at : List(U8), U64 -> U8
-byte_at = |bytes, i| match List.get(bytes, i) {
-    Ok(b) => b
-    Err(_) => 0
 }
 
 restore_v1 : List(U8), Str -> Model
@@ -805,25 +1138,25 @@ restore_v2 = |bytes, text| {
     if size < 10 or size % 2 != 0 {
         init(0)
     } else {
-        dim = match byte_at(bytes, 2) {
+        dim = match RocText.byte_at(bytes, 2) {
             50 => 2
             51 => 3
             52 => 4
             _ => 0
         }
-        mode = match byte_at(bytes, 3) {
+        mode = match RocText.byte_at(bytes, 3) {
             80 => "pvp"
             65 => "ai"
             _ => ""
         }
-        diff = match byte_at(bytes, 4) {
+        diff = match RocText.byte_at(bytes, 4) {
             69 => "easy"
             78 => "normal"
             72 => "hard"
             _ => ""
         }
-        help_ok = byte_at(bytes, 5) == 48 or byte_at(bytes, 5) == 49
-        show_help = byte_at(bytes, 5) == 49
+        help_ok = RocText.byte_at(bytes, 5) == 48 or RocText.byte_at(bytes, 5) == 49
+        show_help = RocText.byte_at(bytes, 5) == 49
         if !is_valid_dim(dim) or mode == "" or diff == "" or !help_ok {
             init(0)
         } else {
@@ -841,11 +1174,121 @@ restore_v2 = |bytes, text| {
                 } else {
                     replay.note
                 }
-                base_cand = { ..replay, cursor: cursor, hint: hint, show_help: show_help, note: note }
+                # A legacy L2 save may carry an active hint, but it is not
+                # free: restoring it charges one hint from the allowance,
+                # and the state re-snapshots canonically as L3.
+                charged = if hint != 99 { 1 } else { 0 }
+                base_cand = {
+                    ..replay,
+                    cursor: cursor,
+                    hint: hint,
+                    show_help: show_help,
+                    note: note,
+                    hints_used: charged,
+                }
                 frozen = replay.outcome != "in_progress" and cursor != replay.cursor
                 cursor_bad = cursor >= total or (replay.outcome == "in_progress" and at(replay.edges, cursor) != ".")
                 hint_bad = hint != 99 and (hint >= total or replay.outcome != "in_progress" or at(replay.edges, hint) != "." or hint != best.edge)
-                if frozen or cursor_bad or hint_bad or snapshot(base_cand) != text {
+                if frozen or cursor_bad or hint_bad or snapshot({ ..base_cand, hints_used: 0 }) != text {
+                    init(0)
+                } else {
+                    base_cand
+                }
+            }
+        }
+    }
+}
+
+digit_at : List(U8), U64 -> U64
+digit_at = |bytes, i|
+    match RocText.byte_at(bytes, i) {
+        48 => 0
+        49 => 1
+        50 => 2
+        51 => 3
+        52 => 4
+        53 => 5
+        54 => 6
+        55 => 7
+        56 => 8
+        57 => 9
+        _ => 99
+    }
+
+restore_v3 : List(U8), Str -> Model
+restore_v3 = |bytes, text| {
+    size = List.len(bytes)
+    if size < 16 or size % 2 != 0 {
+        init(0)
+    } else {
+        dim = match RocText.byte_at(bytes, 2) {
+            50 => 2
+            51 => 3
+            52 => 4
+            _ => 0
+        }
+        mode = match RocText.byte_at(bytes, 3) {
+            80 => "pvp"
+            65 => "ai"
+            _ => ""
+        }
+        diff = match RocText.byte_at(bytes, 4) {
+            69 => "easy"
+            78 => "normal"
+            72 => "hard"
+            _ => ""
+        }
+        help_ok = RocText.byte_at(bytes, 5) == 48 or RocText.byte_at(bytes, 5) == 49
+        show_help = RocText.byte_at(bytes, 5) == 49
+        if !is_valid_dim(dim) or mode == "" or diff == "" or !help_ok {
+            init(0)
+        } else {
+            total = edge_count(dim)
+            if size > 16 + total * 2 {
+                init(0)
+            } else {
+                actions = List.map_with_index(List.repeat("", (size - 16) / 2), |_slot, i| number(bytes, 16 + i * 2))
+                replay = replay_moves(dim, mode, diff, actions)
+                cursor = number(bytes, 6)
+                hint = number(bytes, 8)
+                hints_used = digit_at(bytes, 10)
+                undos_used = digit_at(bytes, 11)
+                code = number(bytes, 12)
+                arg = number(bytes, 14)
+                best = choose_ai_hard(replay)
+                note = if code != 0 {
+                    notice_note(code, arg, dim)
+                } else if hint != 99 and hint == best.edge {
+                    "Hint ${edge_label(hint)}: ${best.reason}"
+                } else {
+                    replay.note
+                }
+                base_cand = {
+                    ..replay,
+                    cursor: cursor,
+                    hint: hint,
+                    show_help: show_help,
+                    note: note,
+                    hints_used: hints_used,
+                    undos_used: undos_used,
+                }
+                frozen = replay.outcome != "in_progress" and cursor != replay.cursor
+                cursor_bad = cursor >= total or (replay.outcome == "in_progress" and at(replay.edges, cursor) != ".")
+                hint_bad = hint != 99 and (hint >= total or replay.outcome != "in_progress" or at(replay.edges, hint) != "." or hint != best.edge or hints_used == 0)
+                used_bad = hints_used > allowance(dim) or undos_used > allowance(dim)
+                # A notice must be one this exact state could be showing, so
+                # a forged snapshot cannot invent allowances or outcomes.
+                notice_bad = code > 19
+                    or (code != 2 and arg != 99)
+                    or (code == 2 and (arg >= total or at(replay.edges, arg) == "."))
+                    or ((code == 4 or code == 10 or code == 11 or code == 12 or code == 13 or code == 16 or code == 18 or code == 19)
+                        and List.len(actions) != 0)
+                    or ((code == 5 or code == 15) and replay.outcome == "in_progress")
+                    or (code == 7 and replay.outcome != "in_progress")
+                    or (code == 9 and hints_used != allowance(dim))
+                    or (code == 6 and undos_used != allowance(dim))
+                    or (code == 14 and undos_used == 0)
+                if frozen or cursor_bad or hint_bad or used_bad or notice_bad or snapshot(base_cand) != text {
                     init(0)
                 } else {
                     base_cand
@@ -862,6 +1305,8 @@ restore = |text| {
         restore_v1(bytes, text)
     } else if Str.starts_with(text, "L2") {
         restore_v2(bytes, text)
+    } else if Str.starts_with(text, "L3") {
+        restore_v3(bytes, text)
     } else {
         init(0)
     }
@@ -878,7 +1323,7 @@ play_cmds = |start, cmds| List.fold(cmds, start, |m, cmd| update(m, 1, cmd))
 run_bot_match : Model, U64 -> Model
 run_bot_match = |m, left|
     if left == 0 or m.outcome != "in_progress" { m }
-    else { run_bot_match(update(m, 1, "ai"), left - 1) }
+    else { run_bot_match(commit(m, choose_ai_move(m)), left - 1) }
 
 is_ascii_clean_and_narrow : Str -> Bool
 is_ascii_clean_and_narrow = |text| {
@@ -894,8 +1339,18 @@ finish = play("xxxdxxxxxxxxx")
 # 1. Existing exact victory & records
 expect finish.outcome == "B" and Str.contains(records(finish), "\"outcome\":\"B\"")
 
-# 2. Existing frozen end state and reset
-expect update(finish, 1, "x") == finish and update(finish, 1, "reset") == init(0)
+# 2. Frozen end state (with a notice, no new move) and reset, which
+# advances the opening-cursor variant instead of replaying E00
+expect {
+    poked = update(finish, 1, "x")
+    reset_f = update(finish, 1, "reset")
+    poked.moves == finish.moves and poked.outcome == "B"
+        and Str.contains(poked.note, "Festival over")
+        and reset_f.moves == [] and reset_f.cursor == 4
+        and reset_f.outcome == "in_progress" and reset_f.dim == 2
+        and restore(snapshot(poked)) == poked
+        and restore(snapshot(reset_f)) == reset_f
+}
 
 # 3. Existing snapshot round-trip and trailing data rejection
 expect restore(snapshot(finish)) == finish and restore("${snapshot(finish)}00") == init(0)
@@ -903,8 +1358,13 @@ expect restore(snapshot(finish)) == finish and restore("${snapshot(finish)}00") 
 # 4. Existing malformed snapshot inputs
 expect restore("junk") == init(0) and restore("L19999") == init(0)
 
-# 5. Existing pid=0 and unknown key ignored
-expect update(init(0), 0, "x") == init(0) and update(init(0), 1, "tick") == init(0)
+# 5. pid=0 and tick are silent; an unknown key earns a notice, not a move
+expect {
+    unknown = update(init(0), 1, "frobnicate")
+    update(init(0), 0, "x") == init(0) and update(init(0), 1, "tick") == init(0)
+        and unknown.moves == [] and Str.contains(unknown.note, "Unknown command")
+        and restore(snapshot(unknown)) == unknown
+}
 
 # 6. Existing 4-box sweep by B
 expect finish.boxes == ["B", "B", "B", "B"] and List.len(finish.moves) == 12
@@ -1039,20 +1499,24 @@ expect {
 expect {
     almost = play("xxxdxxxxxxxx")
     hinted = update(almost, 1, "hint")
-    hinted.hint == 3 and hinted.cursor == 3
+    hinted.hint == 3 and hinted.cursor == 3 and hinted.hints_used == 1
         and Str.contains(hinted.note, "Hint E03")
+        and update(hinted, 1, "hint").hints_used == 1
         and update(hinted, 1, "x").hint == 99
 }
 
-# 25. Undo in PvP pops one move; undo from finished game reopens match; undo on empty is safe
+# 25. Undo in PvP pops one move; a finished game cannot be undone back to
+# life; undo on empty is refused with a notice
 expect {
     one = play_cmds(init(0), ["e0", "e1"])
     back = update(one, 1, "undo")
-    reopen = update(finish, 1, "u")
+    refused = update(finish, 1, "u")
     empty_undo = update(init(0), 1, "undo")
-    List.len(back.moves) == 1 and back.side == "B"
-        and reopen.outcome == "in_progress" and List.len(reopen.moves) == 11
+    List.len(back.moves) == 1 and back.side == "B" and back.undos_used == 1
+        and refused.outcome == "B" and List.len(refused.moves) == 12
+        and Str.contains(refused.note, "No undo after")
         and List.len(empty_undo.moves) == 0
+        and Str.contains(empty_undo.note, "Nothing to undo")
 }
 
 # 26. Undo in vs-AI mode rewinds AI response back to player A
@@ -1075,9 +1539,9 @@ expect {
     s4 = play_cmds(init(0), ["4x4", "vsai", "hard", "e0", "hint", "help"])
     s5 = play_cmds(init(0), ["5x5", "easy", "e12", "e1"])
     sm = play_cmds(init(0), ["4x4", "vsai", "hard"])
-    sa = play_cmds(init(0), ["4x4", "easy", "ai"])
+    sa = play_cmds(init(0), ["4x4", "vsai", "e0"])
     su = update(s4, 1, "undo")
-    Str.starts_with(snapshot(s4), "L23AH1")
+    Str.starts_with(snapshot(s4), "L33AH1")
         and restore(snapshot(s4)) == s4
         and Str.starts_with(snapshot(s5), "L24PE0")
         and restore(snapshot(s5)) == s5
@@ -1124,4 +1588,287 @@ expect {
         and is_ascii_clean_and_narrow(v3_fin)
         and is_ascii_clean_and_narrow(v4)
         and is_ascii_clean_and_narrow(v5)
+}
+
+expect Str.contains(view(init(0)), "[place]")
+
+# Lane SJ: button aliases, hot-box danger warning, rematch steps up.
+expect {
+    a_win = play_cmds(init(0), ["e0", "e1", "e2", "e4", "e5", "e6", "e7", "e9", "e10", "e11", "e8", "e3"])
+    almost = play("xxxdxxxxxxxx")
+    update(init(0), 1, "<") == play("a") and update(init(0), 1, "light") == play("x")
+        and Str.contains(update(init(0), 1, "rematch").note, "Rematch waits")
+        and update(a_win, 1, "rematch").dim == 3 and List.len(update(a_win, 1, "rematch").moves) == 0
+        and update(finish, 1, "rematch").dim == 2
+        and Str.contains(view(almost), "DANGER") and Str.contains(view(finish), "[rematch]")
+        and !Str.contains(view(init(0)), "[rematch]")
+        and is_ascii_clean_and_narrow(view(almost))
+}
+
+# Lane XI: declared Buttons row, GOAL line, and labels that work exactly
+# as typed (case-insensitive, space-tolerant) from any input surface.
+# Lane ZE: the row is state-aware lowercase verbatim commands; [undo]
+# appears only once a move exists and [rematch] only after a result.
+expect {
+    v = view(init(0))
+    moved = play_cmds(init(0), [" Left ", "PLACE", "Right", "Up", "Down", "Hint"])
+    Str.contains(v, "Buttons: [left] [right] [up] [down] [place] [hint] [help] [reset]")
+        and Str.contains(v, "GOAL: Claim more lanterns")
+        and List.len(moved.moves) == 1 and moved.hints_used == 1
+        and play_cmds(init(0), ["E00", " e01 "]).moves == [0, 1]
+        and update(finish, 1, "Rematch").dim == 2
+        and update(finish, 1, "Reset").moves == []
+        and update(finish, 1, "Reset").cursor == 4
+        and is_ascii_clean_and_narrow(v)
+}
+
+# Lane XI: win and lose both played to completion through typed commands,
+# with points, danger sweep, and rematch escalation / replay.
+expect {
+    a_win = play_cmds(init(0), ["E0", "E1", "E2", "E4", "E5", "E6", "E7", "E9", "E10", "E11", "E8", "E3"])
+    b_win = play_cmds(init(0), ["X", "X", "X", "D", "X", "X", "X", "X", "X", "X", "X", "X", "X"])
+    almost = play("xxxdxxxxxxxx")
+    a_win.outcome == "A" and points(a_win, "A") == 540 and points(a_win, "B") == 0
+        and update(a_win, 1, "rematch").dim == 3
+        and b_win.outcome == "B" and points(b_win, "B") == 490
+        and update(b_win, 1, "rematch").dim == 2
+        and Str.contains(update(b_win, 1, "rematch").note, "same board")
+        and Str.contains(view(almost), "DANGER: 2 hot box(es) - B can sweep 2")
+        and Str.contains(records(a_win), "\"a_points\":540")
+}
+
+# Lane XI: invalid, claimed, and out-of-range input all get notices and
+# change nothing else; the notice itself survives a snapshot round-trip.
+expect {
+    one = play_cmds(init(0), ["e0"])
+    claimed = update(one, 1, "e0")
+    ranged = update(one, 1, "e99")
+    claimed.moves == [0] and Str.contains(claimed.note, "E00 already claimed")
+        and ranged.moves == [0] and Str.contains(ranged.note, "No such edge - use e00..e11")
+        and restore(snapshot(claimed)) == claimed
+        and restore(snapshot(ranged)) == ranged
+}
+
+# Lane XI: hints are limited per game and undo never refunds them.
+expect {
+    spent = play_cmds(init(0), ["hint", "x", "hint", "x", "hint", "x"])
+    refused = update(spent, 1, "hint")
+    hinted = play_cmds(init(0), ["hint", "x"])
+    undone = update(hinted, 1, "undo")
+    spent.hints_used == 3 and List.len(spent.moves) == 3
+        and Str.contains(refused.note, "No hints left") and refused.hints_used == 3
+        and undone.hints_used == 1 and undone.undos_used == 1
+        and List.len(undone.moves) == 0
+        and restore(snapshot(undone)) == undone
+}
+
+# Lane XI: undos are limited per game; the fourth takeback is refused.
+expect {
+    cycled = play_cmds(init(0), ["e0", "undo", "e0", "undo", "e0", "undo", "e0"])
+    refused = update(cycled, 1, "undo")
+    cycled.undos_used == 3 and cycled.moves == [0]
+        and Str.contains(refused.note, "No undos left") and refused.moves == [0]
+        and restore(snapshot(refused)) == refused
+}
+
+# Lane XI: the bot is not a free move for the human, and setup changes
+# restart instead of swapping mid-match; re-picking the same setup is a
+# notice, not a wipe. A restored vsai game on B's turn still lets the bot
+# play, and the human cannot claim B's strings by hand.
+expect {
+    pvp_bot = update(play_cmds(init(0), ["e0"]), 1, "ai")
+    swapped = update(play_cmds(init(0), ["e0", "e1"]), 1, "vsai")
+    eased = update(play_cmds(init(0), ["e0"]), 1, "easy")
+    same = update(play_cmds(init(0), ["e0"]), 1, "normal")
+    b_turn = restore("L22AN0019900")
+    pvp_bot.moves == [0] and Str.contains(pvp_bot.note, "Bot only plays B")
+        and swapped.mode == "ai" and swapped.moves == []
+        and eased.diff == "easy" and eased.moves == []
+        and same.moves == [0] and Str.contains(same.note, "Already that setup")
+        and b_turn.mode == "ai" and b_turn.side == "B" and b_turn.moves == [0]
+        and update(b_turn, 1, "place").moves == [0]
+        and List.len(update(b_turn, 1, "ai").moves) == 2
+}
+
+# Lane XI: legacy L1/L2 snapshots restore exactly with full allowances;
+# L3 round-trips spent allowances and notices, and forged L3 headers
+# (over-cap allowances, a claimed-edge notice for an open edge, a free
+# active hint) fall back to init(0).
+expect {
+    legacy1 = restore("L10100")
+    legacy2 = restore("L23PN0019900")
+    noticed = update(play_cmds(init(0), ["e0"]), 1, "e0")
+    legacy1.moves == [0] and legacy1.cursor == 1 and legacy1.hints_used == 0
+        and legacy2.dim == 3 and legacy2.moves == [0] and legacy2.undos_used == 0
+        and Str.starts_with(snapshot(noticed), "L3")
+        and restore(snapshot(noticed)) == noticed
+        and restore("L32PN00199990099") == init(0)
+        and restore("L32PN00199000205") == init(0)
+        and restore("L32PN00303010099") == init(0)
+}
+
+# Lane XI: rematch escalation past the biggest board raises difficulty,
+# then brings in the hard bot, then repeats the champion gauntlet;
+# reset/rematch preserve mode, difficulty, and the help preference.
+expect {
+    big_easy = { ..play_cmds(init(0), ["5x5", "easy", "help"]), outcome: "A" }
+    big_hard = { ..play_cmds(init(0), ["5x5", "hard"]), outcome: "A" }
+    champ = { ..play_cmds(init(0), ["5x5", "vsai", "hard"]), outcome: "A" }
+    stepped = update(big_easy, 1, "rematch")
+    botted = update(big_hard, 1, "rematch")
+    again = update(champ, 1, "rematch")
+    stepped.dim == 4 and stepped.diff == "normal" and stepped.show_help
+        and botted.mode == "ai" and botted.diff == "hard"
+        and Str.contains(again.note, "Champion rematch") and again.mode == "ai"
+        and update(big_easy, 1, "reset").show_help
+}
+
+# Lane ZE: button-only win and lose played to completion with verbatim
+# lowercase button tokens; the row is state-aware per phase (undo appears
+# after a move, hint disappears when spent, rematch only after a result,
+# [ai] instead of [place] on the bot's turn).
+expect {
+    btn_win = play_cmds(init(0), ["place", "place", "place", "right", "place", "place", "place", "place", "right", "place", "place", "place", "right", "place", "place"])
+    btn_lose = play_cmds(init(0), ["place", "place", "place", "right", "place", "place", "place", "place", "place", "place", "place", "place", "place"])
+    spent = play_cmds(init(0), ["hint", "x", "hint", "x", "hint", "x"])
+    b_turn = restore("L22AN0019900")
+    btn_win.outcome == "A" and score(btn_win.boxes, "A") == 4 and grade_of(btn_win) == "S"
+        and btn_lose.outcome == "B" and score(btn_lose.boxes, "B") == 4 and grade_of(btn_lose) == "F"
+        and Str.contains(view(play_cmds(init(0), ["place"])), "[undo]")
+        and !Str.contains(view(spent), "[hint]")
+        and Str.contains(view(btn_win), "Buttons: [rematch] [reset] [size] [help]")
+        and Str.contains(view(btn_win), "GRADE: S for A")
+        and Str.contains(view(b_turn), "Buttons: [ai] [undo] [help] [reset]")
+        and is_ascii_clean_and_narrow(view(btn_win))
+        and is_ascii_clean_and_narrow(view(spent))
+}
+
+# Lane ZE: seed 0 is the legacy opening; other seeds deterministically
+# vary board size, difficulty, mode, and opening cursor, and seeded
+# states snapshot/restore exactly.
+expect {
+    s0 = init(0)
+    s1 = init(1)
+    s2 = init(2)
+    s3 = init(3)
+    s9 = init(9)
+    s0.dim == 2 and s0.mode == "pvp" and s0.diff == "normal" and s0.cursor == 0
+        and s1.dim == 3 and s1.diff == "easy" and s1.mode == "pvp" and s1.cursor == 7
+        and s2.dim == 4 and s2.cursor == 14
+        and s3.dim == 2 and s3.diff == "normal" and s3.cursor == 9
+        and s9.mode == "ai" and s9.diff == "easy" and s9.cursor == 3
+        and init(5) == init(5) and s1 != s0 and s2 != s1
+        and restore(snapshot(s1)) == s1
+        and restore(snapshot(s9)) == s9
+}
+
+# Lane ZE: hint/undo debt survives reset, quit, and setup changes (no
+# farming by restarting), is capped at the new board's allowance, and
+# completing a game pays one unit back on rematch.
+expect {
+    spent = play_cmds(init(0), ["hint", "x", "hint", "x", "hint", "x"])
+    reset_spent = update(spent, 1, "reset")
+    quit_spent = update(spent, 1, "quit")
+    resized = update(spent, 1, "4x4")
+    cycled = play_cmds(init(0), ["e0", "undo", "e0", "undo", "e0", "undo", "e0"])
+    reset_undos = update(cycled, 1, "reset")
+    placed = update(reset_undos, 1, "place")
+    finished_spent = play_cmds(spent, ["place", "place", "place", "place", "place", "place", "place", "place", "place"])
+    rematched = update(finished_spent, 1, "rematch")
+    spent.hints_used == 3
+        and reset_spent.moves == [] and reset_spent.hints_used == 3
+        and Str.contains(update(reset_spent, 1, "hint").note, "No hints left")
+        and quit_spent.hints_used == 3 and Str.contains(quit_spent.note, "debt carries")
+        and resized.dim == 3 and resized.hints_used == 3
+        and reset_undos.undos_used == 3
+        and Str.contains(update(placed, 1, "undo").note, "No undos left")
+        and List.len(finished_spent.moves) == 12 and finished_spent.outcome != "in_progress"
+        and rematched.hints_used == 2 and rematched.moves == []
+        and restore(snapshot(reset_spent)) == reset_spent
+        and restore(snapshot(quit_spent)) == quit_spent
+}
+
+# Lane ZE: every grade S-F is reachable on 3x3, hints pull a 3-1 win
+# from A to B, and a loss caps the grade at D.
+expect {
+    g_s = play_cmds(init(0), ["e0", "e1", "e2", "e4", "e5", "e6", "e7", "e9", "e10", "e11", "e8", "e3"])
+    g_a = play_cmds(init(0), ["e7", "e11", "e0", "e8", "e5", "e6", "e3", "e10", "e4", "e1", "e9", "e2"])
+    g_b = play_cmds(init(0), ["hint", "e7", "hint", "e11", "hint", "e0", "e8", "e5", "e6", "e3", "e10", "e4", "e1", "e9", "e2"])
+    g_c = play("xxxxxxxxxxxx")
+    g_d = play_cmds(init(0), ["e4", "e7", "e2", "e6", "e1", "e11", "e3", "e8", "e9", "e10", "e0", "e5"])
+    grade_of(g_s) == "S" and grade_of(g_a) == "A" and grade_of(g_b) == "B"
+        and grade_of(g_c) == "C" and grade_of(g_d) == "D" and grade_of(finish) == "F"
+        and g_a.outcome == "A" and score(g_a.boxes, "A") == 3
+        and g_b.hints_used == 3 and score(g_b.boxes, "A") == 3
+        and g_d.outcome == "B" and score(g_d.boxes, "A") == 1
+        and grade_of({ ..g_c, outcome: "B" }) == "D"
+        and Str.contains(records(g_s), "\"grade\":\"S\"")
+        and Str.contains(view(finish), "GRADE: F for A")
+}
+
+# Lane ZE: a loss to the bot eases its difficulty on rematch instead of
+# escalating or dead-ending; a draw and a PvP loss replay the setup.
+expect {
+    hard_loss = { ..play_cmds(init(0), ["vsai", "hard"]), outcome: "B" }
+    normal_loss = { ..play_cmds(init(0), ["vsai", "normal"]), outcome: "B" }
+    easy_loss = { ..play_cmds(init(0), ["vsai", "easy"]), outcome: "B" }
+    hard_draw = { ..play_cmds(init(0), ["vsai", "hard"]), outcome: "draw" }
+    eased_hard = update(hard_loss, 1, "rematch")
+    eased_normal = update(normal_loss, 1, "rematch")
+    eased_hard.mode == "ai" and eased_hard.diff == "normal"
+        and Str.contains(eased_hard.note, "gentler bot")
+        and eased_normal.diff == "easy"
+        and update(easy_loss, 1, "rematch").diff == "easy"
+        and update(hard_draw, 1, "rematch").diff == "hard"
+        and update(finish, 1, "rematch").diff == "normal"
+        and restore(snapshot(eased_hard)) == eased_hard
+}
+
+# Lane ZE: empty input is a true no-op; junk and extra-argument input
+# earn a notice and mutate nothing else; a hint on the bot's turn is
+# refused instead of oracling the bot's move.
+expect {
+    one = play_cmds(init(0), ["e0"])
+    b_turn = restore("L22AN0019900")
+    update(init(0), 1, "") == init(0)
+        and update(one, 1, "   ") == one
+        and update(one, 1, "place junk").moves == [0]
+        and Str.contains(update(one, 1, "place junk").note, "Unknown command")
+        and update(one, 1, "hint now").hints_used == 0
+        and update(one, 1, "e0 extra").moves == [0]
+        and update(b_turn, 1, "hint").hints_used == 0
+        and Str.contains(update(b_turn, 1, "hint").note, "Bot only plays B")
+        and update(one, 1, "quit").moves == []
+        and restore(snapshot(update(one, 1, "quit"))) == update(one, 1, "quit")
+}
+
+# Lane ZE: a legacy L2 save carrying an active hint restores, but the
+# hint is charged against the allowance (not free) and re-snapshots as
+# canonical L3; an L2 hint pointing at a claimed edge is forged.
+expect {
+    legacy_hint = restore("L22PN003030001020405060708091011")
+    legacy_hint.hint == 3 and legacy_hint.hints_used == 1
+        and List.len(legacy_hint.moves) == 11
+        and Str.starts_with(snapshot(legacy_hint), "L3")
+        and restore(snapshot(legacy_hint)) == legacy_hint
+        and update(legacy_hint, 1, "hint").hints_used == 1
+        and update(legacy_hint, 1, "place").outcome == "B"
+        and restore("L22PN003000001020405060708091011") == init(0)
+}
+
+# Lane ZE: reset advances the opening variant while preserving setup,
+# and debt carried onto a smaller board is capped at its allowance.
+expect {
+    custom = play_cmds(init(0), ["4x4", "vsai", "hard", "help", "e0"])
+    reset_custom = update(custom, 1, "reset")
+    big_spent = play_cmds(init(0), ["5x5", "hint", "x", "hint", "x", "hint", "x", "hint", "x", "hint", "x"])
+    shrunk = update(big_spent, 1, "3x3")
+    update(init(0), 1, "reset").cursor == 1
+        and update(update(init(0), 1, "reset"), 1, "reset").cursor == 2
+        and reset_custom.dim == 3 and reset_custom.mode == "ai"
+        and reset_custom.diff == "hard" and reset_custom.show_help
+        and reset_custom.moves == []
+        and big_spent.hints_used == 5
+        and shrunk.dim == 2 and shrunk.hints_used == 3
+        and restore(snapshot(reset_custom)) == reset_custom
 }

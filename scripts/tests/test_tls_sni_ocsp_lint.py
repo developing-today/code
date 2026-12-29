@@ -3,8 +3,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from tls_sni_ocsp_lint import (LintError, audit_endpoint, is_literal_ip,
-                               validate_sni)
+from tls_sni_ocsp_lint import LintError, audit_endpoint, is_literal_ip, validate_sni
 
 
 class TlsSniOcspTests(unittest.TestCase):
@@ -28,19 +27,33 @@ class TlsSniOcspTests(unittest.TestCase):
             validate_sni("999.1.1.1")
 
     def test_invalid_labels_rejected(self):
-        for host in ("-bad.example", "bad-.example", "bad_name.example",
-                     "a..example", "", " padded.example"):
+        for host in (
+            "-bad.example",
+            "bad-.example",
+            "bad_name.example",
+            "a..example",
+            "",
+            " padded.example",
+        ):
             with self.assertRaises(LintError, msg=host):
                 validate_sni(host)
 
     def test_audit_good_tls13(self):
-        cfg = {"sni": ["api.example.com"], "tls_versions": ["TLSv1.3"],
-               "extensions": ["status_request"], "ocsp_stapling": True}
+        cfg = {
+            "sni": ["api.example.com"],
+            "tls_versions": ["TLSv1.3"],
+            "extensions": ["status_request"],
+            "ocsp_stapling": True,
+        }
         self.assertEqual(audit_endpoint(cfg), [])
 
     def test_audit_status_request_v2_on_tls13(self):
-        cfg = {"sni": "api.example.com", "tls_versions": ["TLSv1.3"],
-               "extensions": ["status_request_v2"], "ocsp_stapling": True}
+        cfg = {
+            "sni": "api.example.com",
+            "tls_versions": ["TLSv1.3"],
+            "extensions": ["status_request_v2"],
+            "ocsp_stapling": True,
+        }
         findings = audit_endpoint(cfg)
         self.assertEqual(len(findings), 2)
         # v2 alone on TLS 1.2 is fine.
@@ -48,8 +61,11 @@ class TlsSniOcspTests(unittest.TestCase):
         self.assertEqual(audit_endpoint(cfg12), [])
 
     def test_audit_both_extensions_and_bad_sni(self):
-        cfg = {"sni": "192.0.2.1", "tls_versions": ["TLSv1.2"],
-               "extensions": ["status_request", "status_request_v2"]}
+        cfg = {
+            "sni": "192.0.2.1",
+            "tls_versions": ["TLSv1.2"],
+            "extensions": ["status_request", "status_request_v2"],
+        }
         self.assertEqual(len(audit_endpoint(cfg)), 2)
 
 

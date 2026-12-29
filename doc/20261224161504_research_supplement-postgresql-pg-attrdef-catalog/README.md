@@ -1,7 +1,7 @@
 # Research Supplement: PostgreSQL System Catalog -- `pg_attrdef`
 
 - **Batch / Cells**: `21513-b639` (Track H: `H844-H846`)
-- **Primary Source**: PostgreSQL Documentation, *System Catalogs: `pg_attrdef`* -- https://www.postgresql.org/docs/current/catalog-pg-attrdef.html
+- **Primary Source**: PostgreSQL Documentation, _System Catalogs: `pg_attrdef`_ -- https://www.postgresql.org/docs/current/catalog-pg-attrdef.html
 - **Tracking**: Refs #21513, Refs #18437, Refs #20785
 
 ## 1. Role and Sparse-Row Semantics
@@ -10,12 +10,12 @@ The database-specific catalog `pg_attrdef` stores **column default expressions**
 
 ## 2. Column Schema
 
-| Column | Type | Semantics |
-| :--- | :--- | :--- |
-| `oid` | `oid` | Row identifier (referenced by `pg_depend` for dependency tracking of functions, sequences, or types used inside the default/generation expression). |
-| `adrelid` | `oid` | Owning table or relation (`pg_class.oid`). |
-| `adnum` | `int2` | Column number (`pg_attribute.attnum`) within `adrelid`. |
-| `adbin` | `pg_node_tree` | Internal `nodeToString()` parse-tree representation of the default or generation expression. |
+| Column    | Type           | Semantics                                                                                                                                           |
+| :-------- | :------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `oid`     | `oid`          | Row identifier (referenced by `pg_depend` for dependency tracking of functions, sequences, or types used inside the default/generation expression). |
+| `adrelid` | `oid`          | Owning table or relation (`pg_class.oid`).                                                                                                          |
+| `adnum`   | `int2`         | Column number (`pg_attribute.attnum`) within `adrelid`.                                                                                             |
+| `adbin`   | `pg_node_tree` | Internal `nodeToString()` parse-tree representation of the default or generation expression.                                                        |
 
 ## 3. Decompiling Expressions Safely
 

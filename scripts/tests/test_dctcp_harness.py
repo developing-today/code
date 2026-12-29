@@ -1,4 +1,5 @@
 """DCTCP harness tests (#25946)."""
+
 import importlib.util
 import sys
 import unittest
@@ -45,7 +46,7 @@ class DctcpHarnessTest(unittest.TestCase):
     def test_ece_two_state_delayed_ack(self):
         receiver = mod.ReceiverEce(ack_every=2)
         self.assertIsNone(receiver.on_segment(True))
-        self.assertTrue(receiver.on_segment(True))   # ACK with ECE
+        self.assertTrue(receiver.on_segment(True))  # ACK with ECE
         self.assertIsNone(receiver.on_segment(False))
         self.assertFalse(receiver.on_segment(False))  # ECE cleared
 

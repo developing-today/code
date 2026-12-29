@@ -9,8 +9,9 @@ import reading_shelf_policy as rs
 class ReadingShelfTest(unittest.TestCase):
     def setUp(self):
         self.s = rs.Shelf()
-        self.s.add_citation("c1", {"exact": "passage"}, "src@r1",
-                            "passage text", note="mine")
+        self.s.add_citation(
+            "c1", {"exact": "passage"}, "src@r1", "passage text", note="mine"
+        )
         self.s.add_to_collection("a", "c1")
         self.s.add_to_collection("b", "c1")
 

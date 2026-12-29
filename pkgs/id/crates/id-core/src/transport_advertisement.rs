@@ -41,10 +41,15 @@ pub const CLOCK_SKEW_SECONDS: u64 = 5 * 60;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum TransportKind {
+    /// Direct UDP to the server's endpoint.
     Udp,
+    /// UDP relayed by a broker; the entry's `broker` field names the broker to authenticate.
     RelayUdp,
+    /// Direct TCP to the server's endpoint.
     Tcp,
+    /// HTTP `CONNECT` tunneling to the server.
     HttpConnect,
+    /// A `WebSocket` connection to the server.
     Websocket,
 }
 
@@ -62,7 +67,9 @@ impl TransportKind {
 
 /// One entry of [`TransportAdvertisement::transports`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct TransportEntry {
+    /// Which transport path this entry names.
     pub kind: TransportKind,
     /// `host:port` or an https URL, per kind.
     pub endpoint: String,
@@ -75,13 +82,19 @@ pub struct TransportEntry {
     pub broker: Option<String>,
 }
 
-/// The unsigned advertisement (v1). `subject` is the server's ID
+/// The unsigned advertisement (v1).
+///
+/// `subject` is the server's ID
 /// identity fingerprint: the lower-case hex of its Ed25519 identity
 /// public key — the same key a paired client already pins; no new
 /// key type is introduced (record Decision 1).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TransportAdvertisement {
+    /// The server's ID identity fingerprint.
+    ///
+    /// The lower-case hex of its Ed25519 identity public key.
     pub subject: String,
+    /// The transport paths a client may use to reach the subject.
     pub transports: Vec<TransportEntry>,
     /// Unix seconds.
     pub issued_at: u64,
@@ -96,8 +109,10 @@ pub struct TransportAdvertisement {
 /// This is the byte object substrates store and serve opaquely.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SignedAdvertisement {
+    /// The unsigned advertisement; serialized flattened alongside the signature.
     #[serde(flatten)]
     pub advertisement: TransportAdvertisement,
+    /// Ed25519 signature over the advertisement, as lower-case hex.
     pub signature: String,
 }
 
@@ -243,6 +258,7 @@ impl SignedAdvertisement {
     /// is *not* checked here — an expired-but-valid ad is still a
     /// last-known-good candidate (Decision 3); [`select_freshest`]
     /// owns that distinction.
+    #[allow(clippy::map_err_ignore)] // intentional discard - see #30150
     pub fn verify(&self, pinned_subject: &str) -> Result<&TransportAdvertisement, AdError> {
         let ad = &self.advertisement;
         if ad.subject != pinned_subject {
@@ -268,6 +284,7 @@ impl SignedAdvertisement {
 /// The outcome of freshest-valid-wins selection across substrates.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Selection<'a> {
+    /// The advertisement that won selection.
     pub advertisement: &'a TransportAdvertisement,
     /// True when the winner is an expired ad used as
     /// last-known-good (record Decision 3): the connection must be
@@ -275,6 +292,8 @@ pub struct Selection<'a> {
     pub degraded: bool,
 }
 
+/// Freshest valid advertisement wins (record Decisions 1+3).
+///
 /// Freshest valid wins (record Decisions 1+3): among the ads that
 /// verify against `pinned_subject`, a fresh ad always beats an
 /// expired one; within each class the highest `sequence` wins and
@@ -316,7 +335,9 @@ pub fn select_freshest<'a>(
 
 /// Durable per-subject sequence counter (invariant 8): persists
 /// the last issued sequence beside the identity key so a restart
-/// never reissues a lower sequence. The file holds the last issued
+/// never reissues a lower sequence.
+///
+/// The file holds the last issued
 /// sequence as bare decimal digits; writes are atomic
 /// (write-temp-then-rename in the same directory).
 #[derive(Debug, Clone)]
@@ -325,6 +346,9 @@ pub struct SequenceFile {
 }
 
 impl SequenceFile {
+    /// Creates a handle on the sequence file at `path`.
+    ///
+    /// No file is read or created until the counter is used.
     pub fn new(path: impl Into<std::path::PathBuf>) -> Self {
         Self { path: path.into() }
     }
@@ -357,9 +381,11 @@ impl SequenceFile {
 pub const RECOMMENDED_TTL_SECONDS: u64 = 60 * 60;
 
 /// Server-side minter (#8214 slice 4): owns the subject identity
-/// key and the durable SequenceFile beside it, and produces the
+/// key and the durable `SequenceFile` beside it, and produces the
 /// one current signed advertisement the server publishes (Decision
-/// 1). Minting follows Decision 3: a new ad (sequence + 1) is
+/// 1).
+///
+/// Minting follows Decision 3: a new ad (sequence + 1) is
 /// minted on any transport change and at least once per TTL;
 /// between those events the current ad's bytes are stable, so
 /// every substrate (the .well-known handler, a broker mirror, the
@@ -376,7 +402,7 @@ struct MintedAd {
     transports: Vec<TransportEntry>,
     signed: SignedAdvertisement,
     /// The exact bytes substrates serve: the serde JSON of the
-    /// SignedAdvertisement, captured at mint time so a later
+    /// `SignedAdvertisement`, captured at mint time so a later
     /// serializer change can never alter what an already-minted
     /// ad serves as.
     bytes: Vec<u8>,
@@ -403,7 +429,7 @@ impl AdMinter {
     fn lock(&self) -> std::sync::MutexGuard<'_, Option<MintedAd>> {
         self.current
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     fn mint_locked(
@@ -423,7 +449,7 @@ impl AdMinter {
         let signed = ad.sign(&self.key);
         let bytes = serde_json::to_vec(&signed).map_err(std::io::Error::other)?;
         *slot = Some(MintedAd {
-            transports: ad.transports.clone(),
+            transports: ad.transports,
             signed,
             bytes: bytes.clone(),
         });
@@ -679,6 +705,7 @@ pub struct AdCache {
 }
 
 impl AdCache {
+    /// Creates an empty cache, holding no advertisement yet.
     pub fn new() -> Self {
         Self::default()
     }
@@ -691,10 +718,10 @@ impl AdCache {
         let Ok(ad) = signed.verify(pinned_subject) else {
             return false;
         };
-        if let Some(cur) = &self.current {
-            if ad.sequence <= cur.advertisement.sequence {
-                return false;
-            }
+        if let Some(cur) = &self.current
+            && ad.sequence <= cur.advertisement.sequence
+        {
+            return false;
         }
         self.current = Some(signed);
         true
@@ -720,7 +747,9 @@ impl AdCache {
 }
 
 /// A source of signed advertisements: the `.well-known` HTTPS
-/// endpoint, the Workers rendezvous, or a broker mirror. Substrates
+/// endpoint, the Workers rendezvous, or a broker mirror.
+///
+/// Substrates
 /// are untrusted (Decision 1): an implementation may return forged,
 /// stale, or no data, and resolution stays correct. The HTTPS
 /// implementations live with the client's HTTP stack; this trait
@@ -732,6 +761,8 @@ pub trait Substrate {
     fn fetch(&self, subject: &str) -> Option<SignedAdvertisement>;
 }
 
+/// Resolve a subject's advertisement (record Decision 2).
+///
 /// Resolve a subject's advertisement (record Decision 2): consult
 /// the cache first, then every substrate, and let the signed
 /// object decide — freshest valid wins across all sources, with
@@ -980,10 +1011,13 @@ mod minter_tests {
 // pinned subject is what makes a hostile substrate fail closed.
 
 /// An injected HTTPS GET: returns the response body for `url`, or
-/// `None` when the fetch fails or the substrate has nothing. This
+/// `None` when the fetch fails or the substrate has nothing.
+///
+/// This
 /// is the seam the caller's HTTP stack binds to; implementations
 /// must use plain HTTPS (Decision 2, invariant 5).
 pub trait FetchBytes {
+    /// Fetches the body of `url`, or `None` when the fetch fails or the substrate has nothing.
     fn get(&self, url: &str) -> Option<Vec<u8>>;
 }
 
@@ -1001,7 +1035,7 @@ where
 /// failing resolution over; well-formed but forged bytes parse
 /// here and are rejected later by signature verification.
 fn parse_served(bytes: &[u8]) -> Option<SignedAdvertisement> {
-    serde_json::from_slice(bytes).ok()
+    crate::json_unique::from_slice_without_duplicate_keys(bytes).ok()
 }
 
 /// The well-known URL for `subject` on `host` (Decision 2.2):
@@ -1011,7 +1045,9 @@ pub fn well_known_url(host: &str, subject: &str) -> String {
 }
 
 /// `H(subject)` for the Workers rendezvous (Decision 2.3): the
-/// lowercase hex SHA-256 of the subject fingerprint string. The
+/// lowercase hex SHA-256 of the subject fingerprint string.
+///
+/// The
 /// rendezvous learns only this hash, never the named subject
 /// (record privacy note, Decision 3). The Workers component must
 /// key its stored blobs by this same value.
@@ -1041,6 +1077,7 @@ pub struct WellKnownSubstrate<F> {
 }
 
 impl<F> WellKnownSubstrate<F> {
+    /// Creates the substrate fetching from `host` through the injected `fetch`.
     pub fn new(host: impl Into<String>, fetch: F) -> Self {
         Self {
             host: host.into(),
@@ -1057,7 +1094,9 @@ impl<F: FetchBytes> Substrate for WellKnownSubstrate<F> {
 }
 
 /// The hosted-mirror substrate (Decision 2.3): fetch the subject's
-/// signed ad from the Workers rendezvous by `H(subject)`. The
+/// signed ad from the Workers rendezvous by `H(subject)`.
+///
+/// The
 /// rendezvous stores opaque signed blobs only; it holds no keys
 /// and cannot mint or alter ads.
 #[derive(Debug)]
@@ -1067,6 +1106,7 @@ pub struct RendezvousSubstrate<F> {
 }
 
 impl<F> RendezvousSubstrate<F> {
+    /// Creates the substrate fetching from the rendezvous at `base` through the injected `fetch`.
     pub fn new(base: impl Into<String>, fetch: F) -> Self {
         Self {
             base: base.into(),
@@ -1083,7 +1123,9 @@ impl<F: FetchBytes> Substrate for RendezvousSubstrate<F> {
 }
 
 /// Bootstrap hints learned from DNS `_id.<host>` TXT records
-/// (Decision 2.4). DNS is bootstrap-only and never authoritative:
+/// (Decision 2.4).
+///
+/// DNS is bootstrap-only and never authoritative:
 /// hints name the hosts for the well-known and rendezvous
 /// substrates, and everything those substrates return is still
 /// authenticated by signature (Decision 1). A TXT record carries
@@ -1092,7 +1134,9 @@ impl<F: FetchBytes> Substrate for RendezvousSubstrate<F> {
 /// are ignored, so records may carry other bootstrap data.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BootstrapHints {
+    /// Hosts named by `well-known=` hints, consulted by the well-known substrate.
     pub well_known_hosts: Vec<String>,
+    /// Base URLs named by `rendezvous=` hints, consulted by the rendezvous substrate.
     pub rendezvous_bases: Vec<String>,
 }
 
@@ -1106,10 +1150,11 @@ pub fn parse_bootstrap_hints(txt_records: &[String]) -> BootstrapHints {
                 if !host.is_empty() && !hints.well_known_hosts.iter().any(|h| h == host) {
                     hints.well_known_hosts.push(host.to_owned());
                 }
-            } else if let Some(base) = token.strip_prefix("rendezvous=") {
-                if !base.is_empty() && !hints.rendezvous_bases.iter().any(|b| b == base) {
-                    hints.rendezvous_bases.push(base.to_owned());
-                }
+            } else if let Some(base) = token.strip_prefix("rendezvous=")
+                && !base.is_empty()
+                && !hints.rendezvous_bases.iter().any(|b| b == base)
+            {
+                hints.rendezvous_bases.push(base.to_owned());
             }
         }
     }
@@ -1119,6 +1164,7 @@ pub fn parse_bootstrap_hints(txt_records: &[String]) -> BootstrapHints {
 /// Background revalidation (Decision 3): when a resolution came
 /// back degraded — an expired last-known-good in use — the caller
 /// revalidates in the background by re-walking every substrate.
+///
 /// This is that re-walk: it folds any fresher valid ad into the
 /// cache and returns the post-revalidation selection, which is
 /// non-degraded exactly when a substrate produced a fresh ad.
@@ -1311,5 +1357,39 @@ mod substrate_tests {
         let sel = revalidate(&mut cache, &substrates, &subject(), NOW).expect("revalidated");
         assert!(!sel.degraded);
         assert_eq!(sel.advertisement.sequence, 6);
+    }
+
+    #[test]
+    fn transport_entry_rejects_unknown_fields() {
+        let err = serde_json::from_str::<TransportEntry>(
+            r#"{"kind":"tcp","endpoint":"203.0.113.7:443","priority":10,"unexpected":true}"#,
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("unknown field"), "{err}");
+    }
+
+    #[test]
+    fn hostile_substrate_duplicate_keys_and_unknown_transport_fields_fail_closed() {
+        let base = String::from_utf8(served(&signed(5, NOW, 3600))).unwrap();
+        // Inject a duplicate top-level key before the closing brace.
+        let dup_top = format!("{},\"sequence\":99}}", &base[..base.len() - 1]);
+        let wk_dup = WellKnownSubstrate::new("id.example.com", move |_url: &str| {
+            Some(dup_top.as_bytes().to_vec())
+        });
+        assert!(wk_dup.fetch(&subject()).is_none());
+
+        // Inject a duplicate nested key inside transports[0].
+        let dup_nested = base.replacen("\"priority\":30", "\"priority\":30,\"priority\":1", 1);
+        let rv_dup = RendezvousSubstrate::new("https://rendezvous.example", move |_url: &str| {
+            Some(dup_nested.as_bytes().to_vec())
+        });
+        assert!(rv_dup.fetch(&subject()).is_none());
+
+        // Inject an unknown field inside transports[0].
+        let unk_entry = base.replacen("\"priority\":30", "\"priority\":30,\"rogue_hint\":true", 1);
+        let wk_unk = WellKnownSubstrate::new("id.example.com", move |_url: &str| {
+            Some(unk_entry.as_bytes().to_vec())
+        });
+        assert!(wk_unk.fetch(&subject()).is_none());
     }
 }

@@ -29,7 +29,8 @@ def judge_attempts(statuses):
     if len(gateway) >= MAX_ATTEMPTS:
         return "down", (
             "pm-dispatch gateway failure x%d; service down, "
-            "escalate out-of-band" % len(gateway))
+            "escalate out-of-band" % len(gateway)
+        )
     if gateway:
         return "retry", "gateway failure %s; bounded retry" % (gateway,)
     return "down", "non-gateway failure statuses %r" % (statuses,)

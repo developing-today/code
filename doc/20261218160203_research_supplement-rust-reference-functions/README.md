@@ -37,3 +37,4 @@ A Rust function item (`fn`) consists of optional qualifiers, an identifier, opti
   2. Verify qualifier ordering (`async unsafe extern "C" fn` vs. invalid `unsafe async fn`) is enforced by the parser.
   3. Verify parameters drop in reverse declaration order after body locals drop.
   4. Verify refutable patterns in function parameters (e.g., `fn f(Some(x): Option<i32>)`) are rejected at compile time.
+- **Primary Source**: The Rust Reference, _Functions_ -- https://doc.rust-lang.org/reference/items/functions.html

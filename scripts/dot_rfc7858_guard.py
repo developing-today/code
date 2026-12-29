@@ -7,6 +7,7 @@ brick clients), pins checked against their validity window, and no
 silent fallback to plaintext DNS when DoT fails — fallback is an
 explicit, logged policy decision, never a default.
 """
+
 from __future__ import annotations
 
 import base64
@@ -86,9 +87,12 @@ def _pin(byte: int, role: str, not_after: int) -> SpkiPin:
 
 
 def _self_check() -> None:
-    ep = DotEndpoint("dns.example.com", 853,
-                     (_pin(1, "primary", 2000), _pin(2, "backup", 3000)),
-                     (1, 3))
+    ep = DotEndpoint(
+        "dns.example.com",
+        853,
+        (_pin(1, "primary", 2000), _pin(2, "backup", 3000)),
+        (1, 3),
+    )
     validate_endpoint(ep, now=1000)
     presented = base64.b64encode(bytes([2]) * 32).decode()
     assert check_presented_pin(ep, presented, now=1000).role == "backup"

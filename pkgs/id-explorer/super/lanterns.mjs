@@ -382,8 +382,8 @@ export function lanterns(api,mirror=false) {
     if(!completed||closed)return
     const {label,id,result,replay}=completed
     const receipt=api.results?.receipt?.('lanterns',id)
-    const status=!result.ok?result.reason:receipt==='private'?'Backed up privately':
-      receipt==='pending'?'Private backup pending':'Saved on device'
+    const status=!result.ok?result.reason:receipt==='private'?'Synced to Cloudflare':
+      receipt==='pending'?'Queued offline · syncing to Cloudflare':'Cached locally'
     noteText=label+' · '+status+(replay?'':' · Replay in memory only')
     ui()
   }

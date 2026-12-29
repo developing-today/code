@@ -23,11 +23,13 @@ def judge(subscriptions, undelivered_incidents, days_since_send):
     if subscriptions == 0:
         return "dark", (
             "zero push subscriptions with %d undelivered incidents; "
-            "no alert can reach a phone" % undelivered_incidents)
+            "no alert can reach a phone" % undelivered_incidents
+        )
     if days_since_send is None or days_since_send > SILENCE_BOUND_DAYS:
         return "dark", (
             "sends ledger silent %r days with %d undelivered "
-            "incidents" % (days_since_send, undelivered_incidents))
+            "incidents" % (days_since_send, undelivered_incidents)
+        )
     return "ok", ""
 
 
@@ -40,8 +42,8 @@ def after_send_outcome(outcome, subscriptions_before):
         remaining = max(0, subscriptions_before - 1)
         if remaining == 0:
             return remaining, (
-                "last push endpoint gone; delivery is dark until a "
-                "device re-registers")
+                "last push endpoint gone; delivery is dark until a device re-registers"
+            )
         return remaining, ""
     if outcome == "sent":
         return subscriptions_before, ""

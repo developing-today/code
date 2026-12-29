@@ -45,13 +45,48 @@ CONTROL_OPERATORS = {
     ".default": None,
 }
 PRELUDE_TYPES = {
-    "any", "uint", "nint", "int", "bstr", "bytes", "tstr", "text",
-    "float", "float16", "float32", "float64", "bool", "false", "true",
-    "null", "nil", "undefined", "number", "biguint", "bignint",
-    "bigint", "integer", "decfrac", "bigfloat", "eb64url", "eb64legacy",
-    "eb16", "encoded-cbor", "uri", "b64url", "b64legacy", "regexp",
-    "mime-message", "cbor-any", "date-time", "date", "time",
-    "time-offset", "datetime", "duration", "decfrac",
+    "any",
+    "uint",
+    "nint",
+    "int",
+    "bstr",
+    "bytes",
+    "tstr",
+    "text",
+    "float",
+    "float16",
+    "float32",
+    "float64",
+    "bool",
+    "false",
+    "true",
+    "null",
+    "nil",
+    "undefined",
+    "number",
+    "biguint",
+    "bignint",
+    "bigint",
+    "integer",
+    "decfrac",
+    "bigfloat",
+    "eb64url",
+    "eb64legacy",
+    "eb16",
+    "encoded-cbor",
+    "uri",
+    "b64url",
+    "b64legacy",
+    "regexp",
+    "mime-message",
+    "cbor-any",
+    "date-time",
+    "date",
+    "time",
+    "time-offset",
+    "datetime",
+    "duration",
+    "decfrac",
 }
 _RULE_RE = re.compile(r"^\s*([A-Za-z][A-Za-z0-9_-]*)\s*(/=|//=|=)\s*(.*)$")
 _OCCURRENCE_RE = re.compile(r"\{\s*(\d*)\s*,\s*(\d*)\s*\}")
@@ -87,8 +122,12 @@ def parse_rules(text: str) -> Schema:
             name, _assign, body = match.groups()
             body = body.strip()
             kind = "group" if body.startswith("(") else "type"
-            current = Rule(name=name, kind=kind, body=body,
-                           generic="<" in name or "<" in body.split("=")[0])
+            current = Rule(
+                name=name,
+                kind=kind,
+                body=body,
+                generic="<" in name or "<" in body.split("=")[0],
+            )
             schema.rules[name] = current
         elif current is not None:
             current.body += " " + line.strip()
@@ -141,9 +180,7 @@ def check_schema(text: str) -> list[str]:
         # Control operators on wrong base types.
         for base, operator in _CONTROL_RE.findall(body):
             if operator not in CONTROL_OPERATORS:
-                findings.append(
-                    f"{rule.name}: unknown control operator {operator}"
-                )
+                findings.append(f"{rule.name}: unknown control operator {operator}")
                 continue
             allowed = CONTROL_OPERATORS[operator]
             if allowed is not None and base in PRELUDE_TYPES and base not in allowed:
@@ -183,7 +220,7 @@ def _self_check() -> int:
         score = 0..100
     """
     assert check_schema(good) == [], check_schema(good)
-    bad = "x = { a: uint .regexp \"a+\" }\ny = 1 .. 10\nz = { b: {5,2} tstr }"
+    bad = 'x = { a: uint .regexp "a+" }\ny = 1 .. 10\nz = { b: {5,2} tstr }'
     assert len(check_schema(bad)) >= 3, check_schema(bad)
     print("cddl_schema_check: ok")
     return 0

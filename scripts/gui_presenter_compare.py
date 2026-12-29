@@ -10,10 +10,10 @@ no duplicate grade, and each run records toolkit/OS/compiler plus
 idle CPU, peak memory and cold start so a headless pass is never
 claimed as more than the tested renderer.
 """
+
 from __future__ import annotations
 
-ACTIONS = ("select", "reveal", "miss", "hit", "save", "close",
-           "restore", "next_day")
+ACTIONS = ("select", "reveal", "miss", "hit", "save", "close", "restore", "next_day")
 
 
 class PresenterError(ValueError):
@@ -27,7 +27,7 @@ class StudyCards:
         self._deck = list(deck)
         self.index = 0
         self.revealed = False
-        self.grades = []          # (card_id, outcome, day)
+        self.grades = []  # (card_id, outcome, day)
         self.day = 0
         self._graded_this_showing = False
         self.saved = None
@@ -36,8 +36,12 @@ class StudyCards:
         """Public projection: answer is absent until reveal, however
         often the host redraws."""
         card = self._deck[self.index % len(self._deck)]
-        out = {"card_id": card["id"], "prompt": card["prompt"],
-               "day": self.day, "grades": len(self.grades)}
+        out = {
+            "card_id": card["id"],
+            "prompt": card["prompt"],
+            "day": self.day,
+            "grades": len(self.grades),
+        }
         if self.revealed:
             out["answer"] = card["answer"]
         return out
@@ -70,8 +74,11 @@ class StudyCards:
         elif action == "restore":
             if self.saved is None:
                 raise PresenterError("nothing saved to restore")
-            self.index, self.day, self.grades = \
-                self.saved[0], self.saved[1], list(self.saved[2])
+            self.index, self.day, self.grades = (
+                self.saved[0],
+                self.saved[1],
+                list(self.saved[2]),
+            )
             self.revealed = False
             self._graded_this_showing = False
         elif action == "next_day":
@@ -98,19 +105,28 @@ def compare_runs(reference, candidate):
     }
 
 
-def run_record(toolkit, os_name, compiler, *, idle_cpu_pct,
-               peak_mem_mb, cold_start_ms, evidence):
+def run_record(
+    toolkit, os_name, compiler, *, idle_cpu_pct, peak_mem_mb, cold_start_ms, evidence
+):
     if evidence not in ("headless", "on_device"):
         raise PresenterError("evidence must name what was actually run")
-    for name, val in (("idle_cpu_pct", idle_cpu_pct),
-                      ("peak_mem_mb", peak_mem_mb),
-                      ("cold_start_ms", cold_start_ms)):
+    for name, val in (
+        ("idle_cpu_pct", idle_cpu_pct),
+        ("peak_mem_mb", peak_mem_mb),
+        ("cold_start_ms", cold_start_ms),
+    ):
         if val < 0:
             raise PresenterError(f"{name} must be non-negative")
-    return {"toolkit": toolkit, "os": os_name, "compiler": compiler,
-            "idle_cpu_pct": idle_cpu_pct, "peak_mem_mb": peak_mem_mb,
-            "cold_start_ms": cold_start_ms, "evidence": evidence,
-            "mandatory_dependency": False}
+    return {
+        "toolkit": toolkit,
+        "os": os_name,
+        "compiler": compiler,
+        "idle_cpu_pct": idle_cpu_pct,
+        "peak_mem_mb": peak_mem_mb,
+        "cold_start_ms": cold_start_ms,
+        "evidence": evidence,
+        "mandatory_dependency": False,
+    }
 
 
 def focus_after_resize(focused, controls):

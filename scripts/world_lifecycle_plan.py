@@ -113,8 +113,9 @@ def name_reuse_decision(tombstone: dict, proposed: dict) -> dict:
     return {"allowed": not reasons, "reasons": reasons}
 
 
-def deletion_race_decision(*, live_reference_count: int,
-                           import_in_progress: bool) -> dict:
+def deletion_race_decision(
+    *, live_reference_count: int, import_in_progress: bool
+) -> dict:
     if live_reference_count < 0:
         raise ValueError("live_reference_count must be non-negative")
     preserve = live_reference_count > 0 or import_in_progress
@@ -124,7 +125,8 @@ def deletion_race_decision(*, live_reference_count: int,
         "reclaim_blobs_now": not preserve,
         "reason": (
             "live reference/import preserves blobs"
-            if preserve else "no live references remain"
+            if preserve
+            else "no live references remain"
         ),
     }
 
@@ -142,7 +144,9 @@ def main() -> int:
         "discovery_switched": False,
     }
     assert validate_migration(state) == []
-    assert migration_retry(state, migration_id="mig-1")["next_action"] == "verify_import"
+    assert (
+        migration_retry(state, migration_id="mig-1")["next_action"] == "verify_import"
+    )
     assert plan_tombstone({"world_id": "w", "tombstoned": True})["actions"] == []
     print("world_lifecycle_plan self-check ok")
     return 0

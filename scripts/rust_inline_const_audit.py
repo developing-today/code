@@ -37,8 +37,10 @@ _TYPE_FACT = re.compile(
     r"\bconst\b|\bSIZE\b|\bALIGN\b"
 )
 # Array repeat of a non-trivial expression: [None; N], [Vec::new(); N].
-_ARRAY_REPEAT = re.compile(r"\[\s*(?P<expr>None|[A-Za-z_][\w:]*\s*\([^)]*\)|"
-                           r"[A-Za-z_][\w:]*::[A-Z_][\w]*)\s*;\s*(?P<count>[^\]]+)\]")
+_ARRAY_REPEAT = re.compile(
+    r"\[\s*(?P<expr>None|[A-Za-z_][\w:]*\s*\([^)]*\)|"
+    r"[A-Za-z_][\w:]*::[A-Z_][\w]*)\s*;\s*(?P<count>[^\]]+)\]"
+)
 _INLINE_CONST = re.compile(r"\bconst\s*\{")
 _RUNTIME_HINT = re.compile(r"\bself\b|\b(?:len|is_empty|capacity)\(\)")
 
@@ -55,8 +57,9 @@ class Site:
 
 def parse_msrv(cargo_toml: str) -> tuple[int, int, int] | None:
     """``rust-version`` from a Cargo.toml, as a version tuple."""
-    match = re.search(r'^\s*rust-version\s*=\s*"(\d+)\.(\d+)(?:\.(\d+))?"',
-                      cargo_toml, re.MULTILINE)
+    match = re.search(
+        r'^\s*rust-version\s*=\s*"(\d+)\.(\d+)(?:\.(\d+))?"', cargo_toml, re.MULTILINE
+    )
     if not match:
         return None
     return (int(match.group(1)), int(match.group(2)), int(match.group(3) or 0))
@@ -72,40 +75,45 @@ def _disposition(msrv: tuple[int, int, int] | None, runtime: bool) -> tuple[str,
     return "convert", f"MSRV {'.'.join(map(str, msrv))} >= 1.79"
 
 
-def audit_source(path: str, source: str,
-                 msrv: tuple[int, int, int] | None) -> list[Site]:
+def audit_source(
+    path: str, source: str, msrv: tuple[int, int, int] | None
+) -> list[Site]:
     sites: list[Site] = []
     for match in _TYPE_ASSERT.finditer(source):
         body = match.group("body")
         if not _TYPE_FACT.search(body):
             continue
         # Already inside a const block / const item: converted.
-        prefix = source[max(0, match.start() - 40):match.start()]
+        prefix = source[max(0, match.start() - 40) : match.start()]
         if "const" in prefix.rsplit(";", 1)[-1]:
             continue
         runtime = bool(_RUNTIME_HINT.search(body))
         disposition, reason = _disposition(msrv, runtime)
-        sites.append(Site(
-            path=path,
-            line=source.count("\n", 0, match.start()) + 1,
-            kind="type-assert",
-            snippet=" ".join(match.group(0).split())[:120],
-            disposition=disposition,
-            reason=reason,
-        ))
+        sites.append(
+            Site(
+                path=path,
+                line=source.count("\n", 0, match.start()) + 1,
+                kind="type-assert",
+                snippet=" ".join(match.group(0).split())[:120],
+                disposition=disposition,
+                reason=reason,
+            )
+        )
     for match in _ARRAY_REPEAT.finditer(source):
-        prefix = source[max(0, match.start() - 16):match.start()]
+        prefix = source[max(0, match.start() - 16) : match.start()]
         if "const" in prefix:
             continue  # [const { ... }; N] already
         disposition, reason = _disposition(msrv, runtime=False)
-        sites.append(Site(
-            path=path,
-            line=source.count("\n", 0, match.start()) + 1,
-            kind="array-repeat",
-            snippet=" ".join(match.group(0).split())[:120],
-            disposition=disposition,
-            reason=reason,
-        ))
+        sites.append(
+            Site(
+                path=path,
+                line=source.count("\n", 0, match.start()) + 1,
+                kind="array-repeat",
+                snippet=" ".join(match.group(0).split())[:120],
+                disposition=disposition,
+                reason=reason,
+            )
+        )
     return sites
 
 
@@ -160,7 +168,9 @@ if __name__ == "__main__":
             f"{adopted} inline const blocks already present"
         )
         for site in found[:20]:
-            print(f"  {site.path}:{site.line} {site.kind} "
-                  f"{site.disposition} -- {site.reason}")
+            print(
+                f"  {site.path}:{site.line} {site.kind} "
+                f"{site.disposition} -- {site.reason}"
+            )
         sys.exit(0)
     sys.exit(_self_check())

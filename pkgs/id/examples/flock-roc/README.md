@@ -133,7 +133,9 @@ Verified against `core/Flight.roc`, `main.roc`, `web/main.roc`, `build.sh`, and 
   (`Rules`), session callbacks `start`, `advance`, `render`, `snapshot`, `restore`, and
   `as_json`, plus pure helpers `policy(tick, mode)` and `line(tick, mode)`.
 - **Web guest `records` & `wants` (`web/main.roc`)**: `records` calls `Flight.as_json` and
-  returns `{"tick":<u64>,"mode":"<preset>","feedback":1}`; `wants` returns `"{}"`.
+  returns `{"tick":<u64>,"mode":"<preset>","feedback":1}`; `wants` returns `"{}"` (no
+  capabilities requested; see [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
+  and [`ABI.md#capability-protocol`](../roc-world/ABI.md#capability-protocol)).
 - **Checkpoint wire formats (`Flight.snapshot` / `Flight.restore`)**:
   - `flight1:<tick>:<mode>` when no feedback observation is active (`0 <= tick <= 4294967295`,
     `mode` in `migrate|scatter|regroup|glide`).
@@ -146,3 +148,12 @@ Verified against `core/Flight.roc`, `main.roc`, `web/main.roc`, `build.sh`, and 
   `peak * (peak - 1) / 2 <= pairs <= n * (peak - 1) / 2`.
 - **Script CLI guards (`build.sh` / `verify.sh`)**: both scripts accept no arguments and exit
   with code `2` if any arguments are supplied.
+
+## Nightly CI schedule
+
+The `web-wasm` job in [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml)
+runs `nix develop ./pkgs/id --command bash pkgs/id/examples/flock-roc/verify.sh`
+on the nightly `17 7 * * *` (`07:17 UTC`) schedule and on `workflow_dispatch`
+(60 min timeout on `web-wasm`). This workflow is inventoried in
+[`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)
+under Surface 4.

@@ -12,6 +12,7 @@ Rules encoded:
   the 512-byte classic DNS floor are refused, and truncation (TC=1)
   requires TCP retry rather than a larger UDP advertisement.
 """
+
 from __future__ import annotations
 
 import struct
@@ -50,7 +51,7 @@ def parse_opt_rdata(rdata: bytes) -> tuple[OptOption, ...]:
         offset += 4
         if offset + length > len(rdata):
             raise ValueError(f"truncated OPT option {code} data")
-        options.append(OptOption(code, rdata[offset:offset + length]))
+        options.append(OptOption(code, rdata[offset : offset + length]))
         offset += length
     return tuple(options)
 
@@ -63,19 +64,28 @@ def options_by_code(options: tuple[OptOption, ...]) -> dict[int, list[bytes]]:
     return grouped
 
 
-def build_opt(udp_payload_size: int, *, dnssec_ok: bool = False,
-              options: tuple[OptOption, ...] = (),
-              cap: int = DEFAULT_UDP_CAP) -> OptRecord:
+def build_opt(
+    udp_payload_size: int,
+    *,
+    dnssec_ok: bool = False,
+    options: tuple[OptOption, ...] = (),
+    cap: int = DEFAULT_UDP_CAP,
+) -> OptRecord:
     """Build this hop's own OPT record; the advertised size is capped."""
     if udp_payload_size < CLASSIC_UDP_FLOOR:
         raise ValueError(
             f"UDP payload {udp_payload_size} below classic floor "
-            f"{CLASSIC_UDP_FLOOR}; omit OPT instead")
+            f"{CLASSIC_UDP_FLOOR}; omit OPT instead"
+        )
     if cap < CLASSIC_UDP_FLOOR or cap > MAX_UDP_PAYLOAD:
         raise ValueError(f"invalid UDP cap {cap}")
     return OptRecord(
         udp_payload_size=min(udp_payload_size, cap),
-        extended_rcode=0, version=0, dnssec_ok=dnssec_ok, options=options)
+        extended_rcode=0,
+        version=0,
+        dnssec_ok=dnssec_ok,
+        options=options,
+    )
 
 
 def forward_opt(received: OptRecord | None) -> None:
@@ -98,8 +108,12 @@ def next_transport(*, truncated: bool, advertised_udp: int) -> str:
 
 
 def _self_check() -> None:
-    rdata = struct.pack("!HH", 12, 4) + b"\x00\x00\x00\x00" \
-        + struct.pack("!HH", 8, 4) + b"\x01\x02\x03\x04"
+    rdata = (
+        struct.pack("!HH", 12, 4)
+        + b"\x00\x00\x00\x00"
+        + struct.pack("!HH", 8, 4)
+        + b"\x01\x02\x03\x04"
+    )
     opts = parse_opt_rdata(rdata)
     assert options_by_code(opts)[8] == [b"\x01\x02\x03\x04"]
     assert build_opt(4096).udp_payload_size == DEFAULT_UDP_CAP

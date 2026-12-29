@@ -998,3 +998,118 @@ export class TenancyRegistry {
     return null;
   }
 }
+
+export const DEFAULT_TENANCY_CACHE_TTL_MS = 30_000;
+export const DEFAULT_TENANCY_CACHE_MAX_ENTRIES = 1024;
+
+export interface TenancyCacheStats {
+  hits: number;
+  misses: number;
+  evictions: number;
+  size: number;
+}
+
+interface TenancyCacheEntry {
+  value: RegistryBinding;
+  expiresAt: number;
+}
+
+/**
+ * Opt-in bounded LRU+TTL read-through cache for `TenancyRegistry.binding()` on
+ * hot front-door paths. Preserves fail-closed semantics: invalid IDs still throw
+ * `FailClosed`, and `null` results or database errors are never cached.
+ */
+export class CachedTenancyRegistry {
+  private readonly ttlMs: number;
+  private readonly maxEntries: number;
+  private readonly now: () => number;
+  private readonly entries = new Map<string, TenancyCacheEntry>();
+  private hits = 0;
+  private misses = 0;
+  private evictions = 0;
+
+  constructor(
+    private readonly inner: Pick<TenancyRegistry, "binding">,
+    opts: { ttlMs?: number; maxEntries?: number; now?: () => number } = {},
+  ) {
+    const ttlMs = opts.ttlMs ?? DEFAULT_TENANCY_CACHE_TTL_MS;
+    const maxEntries = opts.maxEntries ?? DEFAULT_TENANCY_CACHE_MAX_ENTRIES;
+    if (!Number.isSafeInteger(ttlMs) || ttlMs < 1) {
+      throw new RangeError(`ttlMs must be a positive safe integer (got ${String(ttlMs)})`);
+    }
+    if (!Number.isSafeInteger(maxEntries) || maxEntries < 1) {
+      throw new RangeError(`maxEntries must be a positive safe integer (got ${String(maxEntries)})`);
+    }
+    this.ttlMs = ttlMs;
+    this.maxEntries = maxEntries;
+    this.now = opts.now ?? Date.now;
+  }
+
+  async binding(bindingId: string | null): Promise<RegistryBinding | null> {
+    if (bindingId === null) return null;
+    const validated = parseBindingId(bindingId);
+    const now = this.now();
+    const cached = this.entries.get(validated);
+    if (cached !== undefined) {
+      if (cached.expiresAt > now) {
+        // Refresh LRU recency on hit.
+        this.entries.delete(validated);
+        this.entries.set(validated, cached);
+        this.hits += 1;
+        return cached.value;
+      }
+      this.entries.delete(validated);
+    }
+    this.misses += 1;
+    const resolved = await this.inner.binding(validated);
+    if (resolved !== null) {
+      this.entries.delete(validated);
+      while (this.entries.size >= this.maxEntries) {
+        const oldestKey = this.entries.keys().next().value;
+        if (oldestKey === undefined) break;
+        this.entries.delete(oldestKey);
+        this.evictions += 1;
+      }
+      this.entries.set(validated, { value: resolved, expiresAt: this.now() + this.ttlMs });
+    }
+    return resolved;
+  }
+
+  invalidate(bindingId: string): boolean {
+    return this.entries.delete(bindingId);
+  }
+
+  pruneExpired(nowMs: number = this.now()): number {
+    let pruned = 0;
+    for (const [key, entry] of this.entries) {
+      if (entry.expiresAt <= nowMs) {
+        this.entries.delete(key);
+        pruned += 1;
+      }
+    }
+    return pruned;
+  }
+
+  clear(): void {
+    this.entries.clear();
+  }
+
+  size(): number {
+    return this.entries.size;
+  }
+
+  getStats(): TenancyCacheStats {
+    return {
+      hits: this.hits,
+      misses: this.misses,
+      evictions: this.evictions,
+      size: this.entries.size,
+    };
+  }
+
+  resetStats(): void {
+    this.hits = 0;
+    this.misses = 0;
+    this.evictions = 0;
+  }
+}

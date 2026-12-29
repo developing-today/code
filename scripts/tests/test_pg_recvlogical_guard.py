@@ -5,8 +5,16 @@ import unittest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import pg_recvlogical_guard as g
 
-GOOD = ["pg_recvlogical", "-d", "app", "--slot=cdc", "--start",
-        "--fsync-interval=10", "-f", "/var/lib/cdc/out.json"]
+GOOD = [
+    "pg_recvlogical",
+    "-d",
+    "app",
+    "--slot=cdc",
+    "--start",
+    "--fsync-interval=10",
+    "-f",
+    "/var/lib/cdc/out.json",
+]
 
 
 class RecvlogicalGuardTest(unittest.TestCase):
@@ -34,9 +42,11 @@ class RecvlogicalGuardTest(unittest.TestCase):
         self.assertTrue(any("stdout" in f for f in g.lint_argv(argv)))
 
     def test_runbook_scan(self):
-        text = ("# pg_recvlogical --fsync-interval=0 (example of bad)\n"
-                "pg_recvlogical -d app --slot=cdc --start "
-                "--fsync-interval=0 -f out.json\n")
+        text = (
+            "# pg_recvlogical --fsync-interval=0 (example of bad)\n"
+            "pg_recvlogical -d app --slot=cdc --start "
+            "--fsync-interval=0 -f out.json\n"
+        )
         findings = g.lint_runbook(text)
         self.assertEqual(len(findings), 1)
         self.assertIn("line 2", findings[0])

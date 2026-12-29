@@ -14,27 +14,26 @@ def pvc(desired="gold", current="silver", mstatus=None, started=None):
         status["modifyVolumeStatus"] = {"status": mstatus}
         if started is not None:
             status["modifyVolumeStatus"]["startedAtEpoch"] = started
-    return {"metadata": {"name": "p"},
-            "spec": {"volumeAttributesClassName": desired},
-            "status": status}
+    return {
+        "metadata": {"name": "p"},
+        "spec": {"volumeAttributesClassName": desired},
+        "status": status,
+    }
 
 
 class TestVolumeAttributesClass(unittest.TestCase):
     def test_converged(self):
-        self.assertEqual(evaluate_pvc(pvc(current="gold"), NOW),
-                         ("converged", []))
+        self.assertEqual(evaluate_pvc(pvc(current="gold"), NOW), ("converged", []))
 
     def test_no_class_converged(self):
         self.assertEqual(evaluate_pvc({}, NOW), ("converged", []))
 
     def test_in_progress_within_grace(self):
-        state, found = evaluate_pvc(
-            pvc(mstatus="InProgress", started=NOW - 60), NOW)
+        state, found = evaluate_pvc(pvc(mstatus="InProgress", started=NOW - 60), NOW)
         self.assertEqual((state, found), ("modifying", []))
 
     def test_pending_beyond_grace_alerts(self):
-        state, found = evaluate_pvc(
-            pvc(mstatus="Pending", started=NOW - 3600), NOW)
+        state, found = evaluate_pvc(pvc(mstatus="Pending", started=NOW - 3600), NOW)
         self.assertEqual(state, "diverged")
         self.assertIn("grace", found[0])
 
@@ -54,14 +53,14 @@ class TestVolumeAttributesClass(unittest.TestCase):
         self.assertTrue(found)
 
     def test_stale_status_when_converged(self):
-        state, found = evaluate_pvc(
-            pvc(current="gold", mstatus="InProgress"), NOW)
+        state, found = evaluate_pvc(pvc(current="gold", mstatus="InProgress"), NOW)
         self.assertEqual(state, "modifying")
         self.assertIn("stale", found[0])
 
     def test_evaluate_all_aggregates(self):
         by_state, findings = evaluate_all(
-            [pvc(current="gold"), pvc(mstatus="Infeasible")], NOW)
+            [pvc(current="gold"), pvc(mstatus="Infeasible")], NOW
+        )
         self.assertEqual(by_state["converged"], ["p"])
         self.assertEqual(by_state["infeasible"], ["p"])
         self.assertEqual(len(findings), 1)

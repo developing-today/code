@@ -6,12 +6,27 @@ Rules: RefCell over Copy scalars or Option slots is a Cell candidate
 re-entrant borrow-panic risk; UnsafeCell without a nearby SAFETY note is
 flagged. RefCell over heap types (String/Vec/maps) is legitimate.
 """
+
 import re
 import sys
 
 COPY_TYPES = {
-    "bool", "u8", "u16", "u32", "u64", "u128", "usize",
-    "i8", "i16", "i32", "i64", "i128", "isize", "f32", "f64", "char",
+    "bool",
+    "u8",
+    "u16",
+    "u32",
+    "u64",
+    "u128",
+    "usize",
+    "i8",
+    "i16",
+    "i32",
+    "i64",
+    "i128",
+    "isize",
+    "f32",
+    "f64",
+    "char",
 }
 HEAP_TYPES = {"String", "Vec", "HashMap", "BTreeMap", "HashSet", "Box", "PathBuf"}
 
@@ -23,25 +38,47 @@ def audit_source(text):
         for m in re.finditer(r"RefCell\s*<\s*([A-Za-z_][A-Za-z0-9_]*)", line):
             inner = m.group(1)
             if inner in COPY_TYPES or inner == "Option":
-                findings.append({"line": i, "kind": "cell_candidate",
-                                 "detail": f"RefCell<{inner}> can be Cell (panic-free)"})
+                findings.append(
+                    {
+                        "line": i,
+                        "kind": "cell_candidate",
+                        "detail": f"RefCell<{inner}> can be Cell (panic-free)",
+                    }
+                )
             elif inner in HEAP_TYPES:
-                findings.append({"line": i, "kind": "keep_refcell",
-                                 "detail": f"RefCell<{inner}> is legitimate heap state"})
+                findings.append(
+                    {
+                        "line": i,
+                        "kind": "keep_refcell",
+                        "detail": f"RefCell<{inner}> is legitimate heap state",
+                    }
+                )
         if "UnsafeCell" in line:
-            window = "\n".join(lines[max(0, i - 4):i])
+            window = "\n".join(lines[max(0, i - 4) : i])
             if "SAFETY" not in window:
-                findings.append({"line": i, "kind": "unsafe_cell_undocumented",
-                                 "detail": "UnsafeCell without nearby SAFETY note"})
+                findings.append(
+                    {
+                        "line": i,
+                        "kind": "unsafe_cell_undocumented",
+                        "detail": "UnsafeCell without nearby SAFETY note",
+                    }
+                )
     # borrow_mut guard held across a callback invocation in the same block.
     guard_line = None
     for i, line in enumerate(lines, 1):
         if re.search(r"let\s+(mut\s+)?\w+\s*=.*\.borrow_mut\(\)", line):
             guard_line = i
         elif guard_line is not None:
-            if re.search(r"\b(callback|on_event|handler|listener|emit|notify)\s*\(", line):
-                findings.append({"line": i, "kind": "reentrant_borrow_risk",
-                                 "detail": f"callback invoked while borrow_mut guard from line {guard_line} is live"})
+            if re.search(
+                r"\b(callback|on_event|handler|listener|emit|notify)\s*\(", line
+            ):
+                findings.append(
+                    {
+                        "line": i,
+                        "kind": "reentrant_borrow_risk",
+                        "detail": f"callback invoked while borrow_mut guard from line {guard_line} is live",
+                    }
+                )
                 guard_line = None
             elif "drop(" in line or line.strip() == "}":
                 guard_line = None
@@ -49,8 +86,12 @@ def audit_source(text):
 
 
 def verdict(findings):
-    bad = [f for f in findings if f["kind"] in
-           ("cell_candidate", "reentrant_borrow_risk", "unsafe_cell_undocumented")]
+    bad = [
+        f
+        for f in findings
+        if f["kind"]
+        in ("cell_candidate", "reentrant_borrow_risk", "unsafe_cell_undocumented")
+    ]
     return "action" if bad else "clean"
 
 

@@ -78,7 +78,7 @@ fn model_traverse(
         }
     }
     for list in children.values_mut() {
-        list.sort_by_key(|id| ref_order_key(id));
+        list.sort_by_key(ref_order_key);
         list.dedup();
     }
 

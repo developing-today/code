@@ -47,7 +47,7 @@ MCPX_MAX_AGE_HOURS="${MCPX_MAX_AGE_HOURS:-24}"
 
 valid_age_hours() {
   case "$1" in
-    '' | *[!0-9]* | ???????*) return 1 ;;
+  '' | *[!0-9]* | ???????*) return 1 ;;
   esac
   [ "$1" -gt 0 ]
 }

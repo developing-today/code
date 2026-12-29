@@ -33,7 +33,10 @@ fi
 remint_oidc() {
   [[ -n ${ACTIONS_ID_TOKEN_REQUEST_URL:-} && -n ${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-} ]] || return 1
   local fresh
-  fresh="$(curl -fsS -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+  # Bound the re-mint like the POST leg (#28781): an unbounded curl
+  # here can hold the step past the job timeout on a slow token
+  # endpoint, defeating the per-attempt bound below.
+  fresh="$(curl -fsS --connect-timeout 10 --max-time 30 -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
     "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=pm-dispatch" | jq -r '.value // empty')" || return 1
   [[ -n $fresh ]] || return 1
   OIDC_TOKEN="$fresh"
@@ -48,7 +51,11 @@ while :; do
     remint_oidc || true
   fi
   curl_rc=0
-  response="$(curl -sS -w $'\n%{http_code}' -X POST "https://dispatch.security.cab/v1/sessions" \
+  # Bound each attempt (#28781): an unbounded curl let one slow 502
+  # hold the step ~110s, so four attempts burned ~8 minutes and the
+  # OIDC token expired mid-retry. 60s is ample for a session create;
+  # a timeout is a transport error (000) and retries on the same terms.
+  response="$(curl -sS --connect-timeout 10 --max-time 60 -w $'\n%{http_code}' -X POST "https://dispatch.security.cab/v1/sessions" \
     -H "Authorization: Bearer $OIDC_TOKEN" \
     -H "Content-Type: application/json" \
     -H "Idempotency-Key: $IDEMPOTENCY_KEY" \
@@ -66,7 +73,7 @@ while :; do
   case "$http_code" in
   000 | 429 | 502 | 503 | 504 | 530) ;;
   401)
-    [[ $body == *"token expired"* && -n ${ACTIONS_ID_TOKEN_REQUEST_URL:-} ]] || break
+    [[ $body == *"token expired"* && -n ${ACTIONS_ID_TOKEN_REQUEST_URL:-} && -n ${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-} ]] || break
     ;;
   *) break ;;
   esac

@@ -30,26 +30,45 @@ class PresenterParityTest(unittest.TestCase):
         self.assertEqual((p.selected, p.revealed, dict(p.schedule)), before)
 
     def test_save_close_restore_round_trip(self):
-        stream = [("select", "c2"), ("reveal", None), ("miss", None),
-                  ("save", None), ("close", None), ("miss", None),
-                  ("restore", None)]
+        stream = [
+            ("select", "c2"),
+            ("reveal", None),
+            ("miss", None),
+            ("save", None),
+            ("close", None),
+            ("miss", None),
+            ("restore", None),
+        ]
         p = run_stream("iced-like", DECK, stream)
         self.assertFalse(p.closed)
         self.assertEqual(p.selected, "c2")
         self.assertEqual(p.schedule, {"c2": 1})
 
     def test_next_day_makes_missed_card_due_and_hides_answer(self):
-        stream = [("select", "c1"), ("reveal", None), ("miss", None),
-                  ("next-day", None)]
+        stream = [
+            ("select", "c1"),
+            ("reveal", None),
+            ("miss", None),
+            ("next-day", None),
+        ]
         p = run_stream("iced-like", DECK, stream)
         self.assertEqual(p.view()["due"], ["c1"])
         self.assertIsNone(p.view()["answer"])
 
     def test_two_families_agree_on_one_stream(self):
-        stream = [("select", "c1"), ("reveal", None), ("miss", None),
-                  ("select", "c2"), ("reveal", None), ("miss", None),
-                  ("miss", None), ("save", None), ("close", None),
-                  ("restore", None), ("next-day", None)]
+        stream = [
+            ("select", "c1"),
+            ("reveal", None),
+            ("miss", None),
+            ("select", "c2"),
+            ("reveal", None),
+            ("miss", None),
+            ("miss", None),
+            ("save", None),
+            ("close", None),
+            ("restore", None),
+            ("next-day", None),
+        ]
         self.assertTrue(parity(DECK, stream))
 
     def test_unknown_action_and_card_refused(self):

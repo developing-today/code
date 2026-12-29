@@ -5,6 +5,10 @@ use id_sync::thin_codec::decode_thin_frame;
 use id_sync::wire_frame::{FrameError, FrameKind, FrameV1, SCHEMA_MAJOR, carrier};
 use proptest::prelude::*;
 
+#[path = "support/property.rs"]
+mod property;
+use property::failed;
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(32))]
 
@@ -20,7 +24,7 @@ proptest! {
         ext_val in prop::collection::vec(any::<u8>(), 0..32),
         payload in prop::collection::vec(any::<u8>(), 0..128),
     ) {
-        let kind = FrameKind::from_wire(kind_idx).expect("0..7 are known FrameKind");
+        let kind = FrameKind::from_wire(kind_idx).ok_or_else(|| TestCaseError::fail("0..7 are known FrameKind"))?;
         prop_assert_eq!(kind.wire(), kind_idx);
 
         let frame = FrameV1 {
@@ -36,18 +40,18 @@ proptest! {
             extensions: vec![(ext_kind, ext_val.clone())],
             payload,
         };
-        let encoded = frame.encode().expect("frame encodes");
-        let decoded = FrameV1::decode(&encoded).expect("frame decodes");
+        let encoded = frame.encode().map_err(failed("frame encodes"))?;
+        let decoded = FrameV1::decode(&encoded).map_err(failed("frame decodes"))?;
         prop_assert_eq!(&decoded, &frame);
-        prop_assert_eq!(decoded.endpoint_kind().expect("known kind"), kind);
+        prop_assert_eq!(decoded.endpoint_kind().map_err(failed("known kind"))?, kind);
         prop_assert_eq!(
-            decoded.extension(ext_kind).expect("extension lookup"),
+            decoded.extension(ext_kind).map_err(failed("extension lookup"))?,
             Some(ext_val.as_slice())
         );
 
         if let Some(class) = carrier::class_of("https-sse") {
-            let wrapped = carrier::wrap(class, &encoded).expect("carrier wraps");
-            let unwrapped = carrier::unwrap(class, &wrapped).expect("carrier unwraps");
+            let wrapped = carrier::wrap(class, &encoded).map_err(failed("carrier wraps"))?;
+            let unwrapped = carrier::unwrap(class, &wrapped).map_err(failed("carrier unwraps"))?;
             prop_assert_eq!(unwrapped, encoded);
         }
 

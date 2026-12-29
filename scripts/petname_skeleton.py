@@ -12,19 +12,45 @@ a *different* subject, and empty/overlong/control-bearing names are
 refused outright. Pure policy core; host wiring (petname store, UI
 warning) remains on #22210.
 """
+
 import sys
 import unicodedata
 
 MAX_LEN = 64
 CONFUSABLES = {
-    "\u0430": "a", "\u0435": "e", "\u043e": "o", "\u0440": "p",
-    "\u0441": "c", "\u0445": "x", "\u0443": "y", "\u0456": "i",
-    "\u0458": "j", "\u0455": "s", "\u04bb": "h", "\u03bf": "o",
-    "\u03b1": "a", "\u03b5": "e", "\u03b9": "i", "\u03ba": "k",
-    "\u03bd": "v", "\u03c1": "p", "\u03c4": "t", "\u03c7": "x",
-    "0": "o", "1": "l", "3": "e", "5": "s", "8": "b",
-    "\u2113": "l", "\u0131": "i", "\u00f8": "o", "\u0111": "d",
-    "\u0142": "l", "\u00e6": "ae", "\u0153": "oe", "\u00df": "ss",
+    "\u0430": "a",
+    "\u0435": "e",
+    "\u043e": "o",
+    "\u0440": "p",
+    "\u0441": "c",
+    "\u0445": "x",
+    "\u0443": "y",
+    "\u0456": "i",
+    "\u0458": "j",
+    "\u0455": "s",
+    "\u04bb": "h",
+    "\u03bf": "o",
+    "\u03b1": "a",
+    "\u03b5": "e",
+    "\u03b9": "i",
+    "\u03ba": "k",
+    "\u03bd": "v",
+    "\u03c1": "p",
+    "\u03c4": "t",
+    "\u03c7": "x",
+    "0": "o",
+    "1": "l",
+    "3": "e",
+    "5": "s",
+    "8": "b",
+    "\u2113": "l",
+    "\u0131": "i",
+    "\u00f8": "o",
+    "\u0111": "d",
+    "\u0142": "l",
+    "\u00e6": "ae",
+    "\u0153": "oe",
+    "\u00df": "ss",
 }
 SEQUENCES = (("rn", "m"), ("cl", "d"), ("vv", "w"))
 
@@ -76,7 +102,8 @@ def check_registration(name, subject, existing):
         if other_subject != subject and skeleton(other_name) == mine:
             reasons.append(
                 "skeleton %r collides with existing petname %r of another subject"
-                % (mine, other_name))
+                % (mine, other_name)
+            )
     return not reasons, reasons
 
 

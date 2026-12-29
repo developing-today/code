@@ -13,6 +13,13 @@ plugins {
 def site = findProperty('pmConsoleSite') ?: 'https://pm.security.cab'
 def siteHost = new URI(site).host
 def keystore = System.getenv('PM_ANDROID_KEYSTORE')
+// Unified search (#30595): where the search door is, and this app's
+// caller token for it. Both arrive from the build environment, never
+// as literals in source. The token is the door's low-value caller
+// token (vault: pm-search.app-token); every fleet credential stays
+// in the Worker.
+def searchBackend = System.getenv('PM_SEARCH_BACKEND_URL') ?: 'https://pm-search-door.developing-today.workers.dev'
+def searchToken = System.getenv('PM_SEARCH_APP_TOKEN') ?: 'dev-unconfigured-token'
 // A release names its own version (build.sh works both out from the
 // commit, so a later build always installs over an earlier one). A
 // build with neither set is a check that the project builds.
@@ -41,6 +48,8 @@ android {
         // /.well-known/assetlinks.json, served by pm-console.
         resValue 'string', 'console_url', "${site}/console/"
         resValue 'string', 'site_url', "${site}"
+        resValue 'string', 'search_backend_url', searchBackend
+        resValue 'string', 'search_app_token', searchToken
         resValue 'string', 'asset_statements', "[{\\\"relation\\\": [\\\"delegate_permission/common.handle_all_urls\\\"], \\\"target\\\": {\\\"namespace\\\": \\\"web\\\", \\\"site\\\": \\\"${site}\\\"}}]"
     }
 

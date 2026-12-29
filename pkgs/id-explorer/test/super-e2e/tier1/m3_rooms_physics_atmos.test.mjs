@@ -457,7 +457,7 @@ defineSuperCase(
           await page.keyboard.up("ShiftLeft");
         }
       };
-      // Walk around the closed Reception-Atrium wall (y=2640, x=-1460..840) via Hall (x>840).
+      // Walk around the Reception-Atrium wall (y=2640, x=-1460..-72; room boundary ends at x=840) via Hall (x>840).
       await holdUntil("ArrowDown", (c) => c.y >= 3200);
       await holdUntil("ArrowRight", (c) => c.x >= 920);
       await holdUntil("ArrowUp", (c) => c.y <= 2240);

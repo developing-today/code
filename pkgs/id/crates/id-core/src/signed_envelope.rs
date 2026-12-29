@@ -1,3 +1,5 @@
+//! Payload, body, signature and signed-envelope identity separation.
+//!
 //! Payload, body, signature and signed-envelope identity separation
 //! (slice A9114-envelope-identities, issue #10226; parent #9114; design
 //! `part-a-addressing/versioned-design.md` section "#9114 — Complete

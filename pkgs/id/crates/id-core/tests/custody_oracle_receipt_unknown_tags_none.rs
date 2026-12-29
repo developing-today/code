@@ -1,4 +1,4 @@
-//! Custody oracle: unknown receipt tags and HashSet distinctness.
+//! Custody oracle: unknown receipt tags and `HashSet` distinctness.
 //!
 //! Refs #10192
 

@@ -7,14 +7,20 @@ speech-utterance) across web / native / terminal / transcript surfaces.
 Rendering engines stay on the umbrella; every primitive must carry a
 caption so no surface ever degrades to silence without a text equivalent.
 """
+
 from __future__ import annotations
 
 import json
 import math
 import sys
 
-KINDS = ("audio-cue", "music-score", "ambient-loop", "spatial-source",
-         "speech-utterance")
+KINDS = (
+    "audio-cue",
+    "music-score",
+    "ambient-loop",
+    "spatial-source",
+    "speech-utterance",
+)
 SCORE_FORMATS = ("midi", "xm", "mml", "blob")
 SURFACES = ("web", "native", "terminal", "transcript")
 MAX_COORD = 1000.0
@@ -48,9 +54,17 @@ def validate(node: dict) -> dict:
         out["digest"] = node.get("digest")
     elif kind == "spatial-source":
         pos = node.get("position")
-        if (not isinstance(pos, (list, tuple)) or len(pos) != 3
-                or any(isinstance(c, bool) or not isinstance(c, (int, float))
-                       or math.isnan(c) or abs(c) > MAX_COORD for c in pos)):
+        if (
+            not isinstance(pos, (list, tuple))
+            or len(pos) != 3
+            or any(
+                isinstance(c, bool)
+                or not isinstance(c, (int, float))
+                or math.isnan(c)
+                or abs(c) > MAX_COORD
+                for c in pos
+            )
+        ):
             raise ValueError("position must be [x, y, z] within bounds")
         out["position"] = [float(c) for c in pos]
     elif kind == "speech-utterance":
@@ -87,10 +101,12 @@ def degrade(node: dict, surface: str) -> dict:
         return {**base, "mode": "transcript", "line": line}
     if surface == "terminal":
         # BEL only for cues; everything else is caption-only, never a beep storm.
-        return {**base, "mode": "caption",
-                "bell": n["kind"] == "audio-cue"}
-    plan = {**base, "mode": "webaudio" if surface == "web" else "native",
-            "gain": n["gain"]}
+        return {**base, "mode": "caption", "bell": n["kind"] == "audio-cue"}
+    plan = {
+        **base,
+        "mode": "webaudio" if surface == "web" else "native",
+        "gain": n["gain"],
+    }
     if n["kind"] == "spatial-source":
         plan["pan"] = pan(n["position"])
         plan["position"] = n["position"]

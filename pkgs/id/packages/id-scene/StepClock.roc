@@ -1,3 +1,10 @@
+# ABI.md drift audit (2026-12-28, base e5b81e7828bc):
+# Audited against pkgs/id/examples/roc-world/ABI.md and
+# pkgs/id/examples/roc-world/platform.roc.
+# Pure Roc StepClock simulation timing module; zero FFI exports
+# or Roc host ABI shims.
+# Status: zero ABI drift (Refs #20792, Refs #20785).
+import foundation.Ascii
 ## Split elapsed time into a bounded batch of simulation ticks and a fractional remainder.
 StepClock := {}.{
     Batch := { steps : U64, dropped : U64, carry : U64 }.{}
@@ -230,6 +237,19 @@ StepClock := {}.{
             }
         }
     }
+
+    ## Whether any NextTick assist steps have been taken on this clock.
+    is_assisted : ClockState -> Bool
+    is_assisted = |state| state.next_tick_count > 0
+
+    ## Remaining time units until the next simulation tick fires.
+    remaining_to_next_tick : ClockState -> U64
+    remaining_to_next_tick = |state|
+        if state.cursor.carry < state.period {
+            state.period - state.cursor.carry
+        } else {
+            0
+        }
 }
 
 JsonAtom : [UintAtom(U64), BoolAtom(Bool), StrAtom(Str)]
@@ -315,11 +335,11 @@ parse_clock_object : List(U8) -> Try(List({ key : Str, val : JsonAtom }), [Inval
 parse_clock_object = |bytes| {
     n = List.len(bytes)
     p0 = skip_ws(bytes, 0, n)
-    if byte_at(bytes, p0) != 123 {
+    if Ascii.byte_at(bytes, p0) != 123 {
         Err(InvalidJson)
     } else {
         p1 = skip_ws(bytes, p0 + 1, n)
-        if byte_at(bytes, p1) == 125 {
+        if Ascii.byte_at(bytes, p1) == 125 {
             if skip_ws(bytes, p1 + 1, n) == n { Ok([]) } else { Err(InvalidJson) }
         } else {
             parse_members(bytes, p1, n, [])
@@ -336,7 +356,7 @@ parse_members = |bytes, pos, n, acc| {
             Err(_) => Err(InvalidJson)
             Ok(key_res) => {
                 colon = skip_ws(bytes, key_res.next, n)
-                if byte_at(bytes, colon) != 58 {
+                if Ascii.byte_at(bytes, colon) != 58 {
                     Err(InvalidJson)
                 } else {
                     val_at = skip_ws(bytes, colon + 1, n)
@@ -345,7 +365,7 @@ parse_members = |bytes, pos, n, acc| {
                         Ok(val_res) => {
                             next_acc = List.append(acc, { key: key_res.text, val: val_res.val })
                             after = skip_ws(bytes, val_res.next, n)
-                            c = byte_at(bytes, after)
+                            c = Ascii.byte_at(bytes, after)
                             if c == 44 {
                                 parse_members(bytes, skip_ws(bytes, after + 1, n), n, next_acc)
                             } else if c == 125 and skip_ws(bytes, after + 1, n) == n {
@@ -363,7 +383,7 @@ parse_members = |bytes, pos, n, acc| {
 
 parse_atom : List(U8), U64, U64 -> Try({ val : JsonAtom, next : U64 }, [InvalidAtom])
 parse_atom = |bytes, pos, n| {
-    c = byte_at(bytes, pos)
+    c = Ascii.byte_at(bytes, pos)
     if c == 34 {
         match parse_ascii_str(bytes, pos, n) {
             Ok(s) => Ok({ val: StrAtom(s.text), next: s.next })
@@ -383,7 +403,7 @@ parse_atom = |bytes, pos, n| {
 
 parse_ascii_str : List(U8), U64, U64 -> Try({ text : Str, next : U64 }, [InvalidStr])
 parse_ascii_str = |bytes, pos, n| {
-    if byte_at(bytes, pos) != 34 {
+    if Ascii.byte_at(bytes, pos) != 34 {
         Err(InvalidStr)
     } else {
         scan_ascii_str(bytes, pos + 1, n, [])
@@ -395,7 +415,7 @@ scan_ascii_str = |bytes, pos, n, out| {
     if pos >= n or List.len(out) > 32 {
         Err(InvalidStr)
     } else {
-        b = byte_at(bytes, pos)
+        b = Ascii.byte_at(bytes, pos)
         if b == 34 {
             match Str.from_utf8(out) {
                 Ok(text) => Ok({ text, next: pos + 1 })
@@ -415,7 +435,7 @@ parse_uint_token = |bytes, pos, n| {
     count = end - pos
     if count == 0 or count > 20 {
         Err(InvalidUint)
-    } else if count > 1 and byte_at(bytes, pos) == 48 {
+    } else if count > 1 and Ascii.byte_at(bytes, pos) == 48 {
         Err(InvalidUint)
     } else {
         slice = List.sublist(bytes, { start: pos, len: count })
@@ -448,7 +468,7 @@ scan_digits = |bytes, pos, n| {
     if pos >= n {
         pos
     } else {
-        b = byte_at(bytes, pos)
+        b = Ascii.byte_at(bytes, pos)
         if b >= 48 and b <= 57 { scan_digits(bytes, pos + 1, n) } else { pos }
     }
 }
@@ -458,13 +478,10 @@ skip_ws = |bytes, pos, n| {
     if pos >= n {
         pos
     } else {
-        b = byte_at(bytes, pos)
+        b = Ascii.byte_at(bytes, pos)
         if b == 32 or b == 9 or b == 10 or b == 13 { skip_ws(bytes, pos + 1, n) } else { pos }
     }
 }
-
-byte_at : List(U8), U64 -> U8
-byte_at = |bytes, idx| List.get(bytes, idx) ?? 0
 
 expect {
     c0 = StepClock.create(100, 16, 4) ?? crash "valid clock"

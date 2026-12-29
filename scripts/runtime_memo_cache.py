@@ -7,6 +7,7 @@ verification of stored results on every hit. The host swaps the
 BLAKE2b stand-in digest for BLAKE3 and wires the levels to
 id-worlds; this module pins the keying/sharing/refusal semantics.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -19,10 +20,14 @@ VIEWER_SCOPED = frozenset({"L4"})
 
 
 def _digest(domain: bytes, payload: bytes) -> bytes:
-    return hashlib.blake2b(payload, digest_size=32, person=domain[:8].ljust(8, b"\0")).digest()
+    return hashlib.blake2b(
+        payload, digest_size=32, person=domain[:8].ljust(8, b"\0")
+    ).digest()
 
 
-def memo_key(level: str, domain: str, input_bytes: bytes, viewer: str | None = None) -> bytes:
+def memo_key(
+    level: str, domain: str, input_bytes: bytes, viewer: str | None = None
+) -> bytes:
     """Content ID for one memo entry. Level and domain are separated so
     identical inputs at different levels/domains never collide; L4
     additionally binds the viewer and refuses an unscoped key."""
@@ -74,7 +79,9 @@ class RuntimeMemoCache:
         entry = self._entries.get(key)
         if entry is None:
             return None
-        if not hmac.compare_digest(_digest(b"id-memoR", entry.result), entry.result_digest):
+        if not hmac.compare_digest(
+            _digest(b"id-memoR", entry.result), entry.result_digest
+        ):
             self._evict(key)
             return None
         if entry.fuel_spent > caller_fuel_limit:

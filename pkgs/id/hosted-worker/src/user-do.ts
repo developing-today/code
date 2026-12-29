@@ -31,6 +31,7 @@ import {
   type BlobsEnv,
   type Jurisdiction,
   type ObjectNamespaceLike,
+  tenantOpsStub,
   type R2BucketLike,
 } from "./routing.ts";
 import { BLOB_HOLDER_PATH, HDR_BLOB_HOLDER } from "./blob-holder-do.ts";
@@ -39,6 +40,9 @@ import {
   HDR_REGISTRY_CACHED,
   HDR_REGISTRY_DROP,
   HDR_REGISTRY_STAMP,
+  HDR_REGISTRY_VERIFIED,
+  REGISTRY_STAMP_PATH,
+  registryStamp,
   REGISTRY_DROP_PATH,
   REGISTRY_WRITE_VERIFY_MAX_AGE_MS,
   RegistryStampCheck,
@@ -78,8 +82,9 @@ import {
   type FrameTransport,
   type SyncEventStore,
 } from "./bridge-session.ts";
-import type { IngestOutcome } from "./bridge-store.ts";
+import type { IngestOutcome, PullWindow } from "./bridge-store.ts";
 import { custodyReport } from "./custody.ts";
+import { HDR_TENANT_DATABASE_ID } from "./tenant-worker-binding.ts";
 import { SYNC_COORD_SCHEMA, SyncCoord, SyncCoordConflict, type SyncWatermark } from "./sync-coord.ts";
 import {
   ExportProductionError,
@@ -253,6 +258,9 @@ interface Env extends BlobsEnv {
    * only after migration activation records a verified state digest
    * for this exact database id. */
   TENANT_DB_ID?: string;
+  /** In a tenant Worker script, the hosted worker's TenantOpsDO, bound
+   * across scripts, which reads this tenant's registry stamp (#30203). */
+  TENANT_OPS?: ObjectNamespaceLike;
   /** Slice B (#9955): per-user storage ceiling in bytes, as a
    * string var. Absent/empty = no ceiling. A malformed value
    * fails writes closed (see ceilingBytes). */
@@ -434,12 +442,17 @@ const CAP_EXEMPT_PATHS: ReadonlySet<string> = new Set([
  * about 90 bytes an author, so a store of some ten thousand authors
  * still fits. */
 const PULL_BODY_MAX = 1024 * 1024;
+/** Longest `from` or `until` a pull names (#31335): an author key. */
+const PULL_WINDOW_BOUND_MAX = 256;
 /** Largest heads list a pull answer carries in its header (#29872). */
 export const PULL_HEADS_HEADER_MAX = 64 * 1024;
 
 /** The paged export's blob read (#29830): cap-exempt like the rest of
  * export, matched by prefix. */
 const EXPORT_BLOB_PREFIX = "/v1/bridge/export/blob/";
+
+/** TenantOpsDO could not be asked for the stamp (#30203). */
+class StampReadUnavailable extends Error {}
 
 export class UserDO {
   private state: DOState;
@@ -454,6 +467,41 @@ export class UserDO {
   private env: Env;
   /** The registry stamp this object last verified (#29625). */
   private registryStamps = new RegistryStampCheck();
+  /** Requests whose registry stamp this object verified, so their
+   * answers can say so (#30203). */
+  private verifiedRequests = new WeakSet<Request>();
+
+  /** How this object reads its binding's central registry stamp: from
+   * TENANCY_DB in the hosted worker, or from TenantOpsDO in a tenant
+   * Worker script, which has no TENANCY_DB (#30203). Null when it can
+   * do neither, and then a stamp goes unverified, as before. */
+  private registryStampReader(bindingId: string, jurisdiction: string): (() => Promise<string | null>) | null {
+    if (this.env.TENANCY_DB) {
+      const registry = new TenancyRegistry(this.env.TENANCY_DB);
+      return async () => {
+        const row = await registry.binding(bindingId);
+        return row === null ? null : await registryStamp(row);
+      };
+    }
+    const ops = this.env.TENANT_OPS;
+    const databaseId = this.env.TENANT_DB_ID;
+    if (!ops || !databaseId) return null;
+    return async () => {
+      let res: Response;
+      try {
+        res = await tenantOpsStub(ops, bindingId, parseJurisdiction(jurisdiction)).fetch(
+          new Request(`https://tenant-ops${REGISTRY_STAMP_PATH}`, {
+            headers: { [HDR_TENANT_DATABASE_ID]: databaseId.toLowerCase() },
+          }),
+        );
+      } catch {
+        throw new StampReadUnavailable();
+      }
+      if (!res.ok) throw new StampReadUnavailable();
+      const body = (await res.json()) as { stamp?: unknown };
+      return typeof body.stamp === "string" ? body.stamp : null;
+    };
+  }
   /** Requests counted since the last write of `meta.requests`. A
    * write holds the response until it is replicated, so the counter is
    * written at most once per REQUEST_FLUSH_MS rather than on every
@@ -2068,6 +2116,13 @@ export class UserDO {
         // Ignore malformed URLs.
       }
     }
+    if (this.verifiedRequests.has(req) && res.status !== 101) {
+      try {
+        res.headers.set(HDR_REGISTRY_VERIFIED, "1");
+      } catch {
+        // An immutable answer goes without it: the door just reads fresh.
+      }
+    }
     // #5863 §2.3: every successful answer names the watermark it was
     // served at (a write: the one it committed at).
     if (res.status < 400 && res.status !== 101 && this.meta("binding_id") !== null) {
@@ -2106,18 +2161,26 @@ export class UserDO {
       // verified is checked against the central row before anything
       // else runs; a stale one is refused for the front door to retry.
       const registryStamp = req.headers.get(HDR_REGISTRY_STAMP);
-      if (registryStamp !== null && !isMigration && !internalCall && this.env.TENANCY_DB) {
-        const registry = new TenancyRegistry(this.env.TENANCY_DB);
+      const readStamp = this.registryStampReader(bindingId, jurisdiction);
+      if (registryStamp !== null && !isMigration && !internalCall && readStamp !== null) {
         // #30040: a write the front door routed on a cached row read
         // nothing central on its way in, so it is trusted for a
         // shorter time: a suspension reaches writes within it.
         const cachedWrite =
           req.headers.get(HDR_REGISTRY_CACHED) === "1" && req.method !== "GET" && req.method !== "HEAD";
-        await this.registryStamps.check(
-          registryStamp,
-          () => registry.binding(bindingId),
-          cachedWrite ? REGISTRY_WRITE_VERIFY_MAX_AGE_MS : undefined,
-        );
+        const verified = await this.registryStamps
+          .checkStamp(registryStamp, readStamp, cachedWrite ? REGISTRY_WRITE_VERIFY_MAX_AGE_MS : undefined)
+          .then(
+            () => true,
+            (e: unknown) => {
+              // A tenant script that could not reach TenantOpsDO has
+              // not verified the stamp, and says nothing; a stale
+              // stamp is refused as it is for the hosted UserDO.
+              if (e instanceof StampReadUnavailable) return false;
+              throw e;
+            },
+          );
+        if (verified) this.verifiedRequests.add(req);
       }
       if (!isMigration && !internalCall && !sourceFenced && !targetStaged && targetActivated) {
         this.countRequest();
@@ -2405,6 +2468,7 @@ export class UserDO {
         await this.bridgeProof(req, bindingId, irohHex, "pull", rawBytes);
         const store: SyncEventStore = this.eventLog().store;
         let positions = new Map<string, number>();
+        const window: PullWindow = {};
         let maxEvents = DEFAULT_BRIDGE_LIMITS.maxBatchEvents;
         try {
           const text = new TextDecoder("utf-8", { fatal: true }).decode(rawBytes);
@@ -2412,7 +2476,20 @@ export class UserDO {
           if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
             throw new Error("pull body must be object");
           }
-          const body = parsed as { positions?: unknown; max_events?: unknown };
+          const body = parsed as { positions?: unknown; max_events?: unknown; from?: unknown; until?: unknown };
+          // #31335: a window of authors, so a caller with many sends
+          // only that window's positions on each page.
+          for (const key of ["from", "until"] as const) {
+            const bound = body[key];
+            if (bound === undefined || bound === null) continue;
+            if (typeof bound !== "string" || bound.length > PULL_WINDOW_BOUND_MAX) {
+              throw new Error(`${key} must be an author string`);
+            }
+            window[key] = bound;
+          }
+          if (window.from !== undefined && window.until !== undefined && window.from >= window.until) {
+            throw new Error("from must sort before until");
+          }
           if (body.positions !== undefined) {
             if (!Array.isArray(body.positions)) throw new Error("positions must be array");
             for (const p of body.positions) {
@@ -2450,8 +2527,8 @@ export class UserDO {
         const log = this.eventLog();
         const page =
           log.residency === "do"
-            ? log.store.eventsFrom(positions, maxEvents)
-            : await log.store.eventsFrom(positions, maxEvents);
+            ? log.store.eventsFrom(positions, maxEvents, window)
+            : await log.store.eventsFrom(positions, maxEvents, window);
         const batch: Uint8Array[] = [];
         let batchBytes = 4; // the encoded count prefix encodeBatch writes
         let more = page.more;
@@ -2486,6 +2563,13 @@ export class UserDO {
           "content-type": "application/octet-stream",
           "x-bridge-more": more ? "1" : "0",
         };
+        // #31335: where the next page starts. Every author before the
+        // last one sent is complete, so the next page starts at that
+        // author, with its advanced position; a page that sent nothing
+        // ends at its window, and the next starts there.
+        const lastSent = batch.length > 0 ? page.events[batch.length - 1]!.author : null;
+        const nextFrom = lastSent ?? (more ? (window.until ?? null) : null);
+        if (more && nextFrom !== null) headers["x-bridge-next-from"] = nextFrom;
         const heads = headsAtEnd && more ? null : JSON.stringify(await store.heads());
         if (heads !== null && heads.length <= PULL_HEADS_HEADER_MAX) headers["x-bridge-heads"] = heads;
         else headers["x-bridge-heads-omitted"] = "1";

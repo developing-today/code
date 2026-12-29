@@ -65,6 +65,7 @@ pub fn direction(name: &str) -> Option<Direction> {
 
 /// One node of a [`WireGraph`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WireNode {
     /// The node's id.
     pub id: String,
@@ -76,6 +77,7 @@ pub struct WireNode {
 
 /// One edge of a [`WireGraph`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WireEdge {
     /// The edge kind's record name.
     pub kind: String,
@@ -93,12 +95,14 @@ pub struct WireEdge {
     pub disputed: bool,
 }
 
+#[allow(clippy::trivially_copy_pass_by_ref)] // serde `skip_serializing_if` fixes this signature - see #30153
 fn is_false(value: &bool) -> bool {
     !value
 }
 
 /// A typed graph snapshot as JSON, with the viewer's hidden set.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WireGraph {
     /// The nodes.
     #[serde(default)]
@@ -116,6 +120,7 @@ pub struct WireGraph {
 
 /// A disputed thread candidate for an object, without a canonical `talk-for` edge.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WireDisputedThread {
     /// Candidate chat-thread node ID.
     pub thread: String,
@@ -197,6 +202,74 @@ impl WireGraph {
     pub fn can_see(&self, id: &NodeId) -> bool {
         !self.hidden.contains(id.as_str())
     }
+
+    /// The wire form of a built graph: the snapshot another surface
+    /// rebuilds with [`WireGraph::build`] to walk the same graph. The
+    /// hidden set is empty — a built graph holds only what its builder
+    /// admitted, so a rebuilt snapshot admits every node it carries.
+    #[must_use]
+    pub fn from_graph(graph: &NavGraph) -> Self {
+        Self {
+            nodes: graph
+                .nodes()
+                .map(|node| WireNode {
+                    id: node.id.as_str().to_owned(),
+                    kind: node.kind.name().to_owned(),
+                    created_at: node.created_at,
+                })
+                .collect(),
+            edges: graph
+                .edges()
+                .iter()
+                .map(|edge| WireEdge {
+                    kind: edge.kind.name().to_owned(),
+                    from: edge.from.as_str().to_owned(),
+                    to: edge.to.as_str().to_owned(),
+                    created_at: edge.created_at,
+                    part_anchor: edge.part_anchor.clone(),
+                    disputed: edge.disputed,
+                })
+                .collect(),
+            disputed_threads: graph
+                .disputed_thread_candidates()
+                .map(|(object, thread)| WireDisputedThread {
+                    thread: thread.as_str().to_owned(),
+                    object: object.as_str().to_owned(),
+                })
+                .collect(),
+            hidden: BTreeSet::new(),
+        }
+    }
+}
+
+/// The envelope a synced nav snapshot travels in (#32882): a
+/// [`WireGraph`] plus the stamp that says which export it is, so the
+/// hosted executor can name the snapshot it answers from and a stale
+/// artifact is distinguishable from a current one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NavSnapshotEnvelope {
+    /// Envelope format version; `1` is the only version.
+    pub snapshot_version: u32,
+    /// When the snapshot was exported, unix seconds.
+    pub exported_at: u64,
+    /// The snapshot itself.
+    pub graph: WireGraph,
+}
+
+/// The only [`NavSnapshotEnvelope`] format version.
+pub const NAV_SNAPSHOT_VERSION: u32 = 1;
+
+impl NavSnapshotEnvelope {
+    /// Wraps `graph` in an envelope stamped `exported_at` (unix seconds).
+    #[must_use]
+    pub const fn new(graph: WireGraph, exported_at: u64) -> Self {
+        Self {
+            snapshot_version: NAV_SNAPSHOT_VERSION,
+            exported_at,
+            graph,
+        }
+    }
 }
 
 /// The five operations of the record, by wire name.
@@ -217,6 +290,7 @@ pub enum WireOp {
 
 /// One operation call.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WireRequest {
     /// The operation.
     pub op: WireOp,
@@ -261,6 +335,7 @@ impl WireRequest {
 
 /// A node as an answer carries it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WireNodeOut {
     /// The node's id.
     pub id: String,
@@ -286,6 +361,7 @@ impl From<&Node> for WireNodeOut {
 
 /// One step as an answer carries it: the edge and its far node.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WireStep {
     /// The edge kind's record name.
     pub edge: String,
@@ -331,6 +407,7 @@ pub enum WireItem {
 
 /// The truncation marker as an answer carries it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WireTruncation {
     /// The bound that cut the result.
     pub bound: WireBound,
@@ -382,7 +459,7 @@ pub enum WireErrorCode {
 
 /// One operation's answer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "result", rename_all = "kebab-case")]
+#[serde(tag = "result", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum WireResponse {
     /// A page of a paged operation.
     Page {
@@ -458,6 +535,7 @@ fn path_of(result: &PathResult) -> WireResponse {
 }
 
 /// Builds the core request a wire request names.
+#[allow(clippy::map_err_ignore)] // intentional discard - see #30150
 fn core_request(request: &WireRequest) -> Result<Request, WireResponse> {
     let mut core = Request::new(
         NodeId::new(request.target.clone()),
@@ -975,6 +1053,120 @@ mod tests {
         assert_eq!(
             render_text(&run(&wire, &WireRequest::new(WireOp::Neighbors, "nowhere"))),
             "error (not-found): no such node"
+        );
+    }
+
+    #[test]
+    fn a_built_graph_round_trips_through_its_wire_form() {
+        // Oracle: the #5831 record, Decision 3, applied to the #32882
+        // snapshot path — a graph exported with `from_graph` and
+        // rebuilt answers every operation exactly as the original
+        // build does, so the hosted executor walking the synced
+        // snapshot walks the same graph as the node.
+        // The export path serves the store projection, whose viewer
+        // admits every node it holds (the projection is the filter),
+        // so the comparison runs with nothing hidden on either side.
+        let mut wire = fixture();
+        wire.hidden.clear();
+        let built = wire.build().unwrap();
+        let exported = WireGraph::from_graph(&built);
+        assert_eq!(exported.hidden, BTreeSet::new());
+        let mut exported_nodes: Vec<&WireNode> = exported.nodes.iter().collect();
+        exported_nodes.sort_by(|a, b| a.id.cmp(&b.id));
+        let mut fixture_nodes: Vec<&WireNode> = wire.nodes.iter().collect();
+        fixture_nodes.sort_by(|a, b| a.id.cmp(&b.id));
+        assert_eq!(exported_nodes, fixture_nodes);
+        assert_eq!(exported.edges, wire.edges);
+        let rebuilt = exported.build().unwrap();
+        let bounds = Bounds::default();
+        for request in [
+            WireRequest::new(WireOp::Neighbors, "note"),
+            WireRequest::new(WireOp::Backlinks, "note"),
+            WireRequest::new(WireOp::ThreadsForObject, "note"),
+            WireRequest::new(WireOp::HistoryForObject, "note"),
+            WireRequest::new(WireOp::Neighbors, "secret"),
+        ] {
+            assert_eq!(
+                execute(&built, &request, &|_| true, &bounds),
+                execute(&rebuilt, &request, &|_| true, &bounds),
+                "{request:?}"
+            );
+        }
+        let mut path = WireRequest::new(WireOp::Path, "fork");
+        path.to = Some(String::from("reply"));
+        assert_eq!(
+            execute(&built, &path, &|_| true, &bounds),
+            execute(&rebuilt, &path, &|_| true, &bounds)
+        );
+        // The hidden set itself never crosses the export: a snapshot
+        // taken from a filtered build carries no hidden ids, because
+        // the filtering happened before the graph was built.
+        let mut hidden_wire = fixture();
+        hidden_wire.nodes.retain(|node| node.id != "secret");
+        hidden_wire
+            .edges
+            .retain(|edge| edge.from != "secret" && edge.to != "secret");
+        let exported = WireGraph::from_graph(&hidden_wire.build().unwrap());
+        assert!(exported.nodes.iter().all(|node| node.id != "secret"));
+        assert_eq!(exported.hidden, BTreeSet::new());
+    }
+
+    #[test]
+    fn the_snapshot_envelope_round_trips_as_json() {
+        let envelope = NavSnapshotEnvelope::new(fixture(), 1_767_225_600);
+        let text = serde_json::to_string(&envelope).unwrap();
+        let parsed: NavSnapshotEnvelope = serde_json::from_str(&text).unwrap();
+        assert_eq!(parsed, envelope);
+        assert_eq!(parsed.snapshot_version, NAV_SNAPSHOT_VERSION);
+    }
+
+    #[test]
+    fn serde_json_rejects_unknown_fields_on_navigation_wire_types() {
+        assert!(
+            serde_json::from_str::<WireNode>(
+                r#"{"id":"n1","kind":"note","created_at":1,"extra":true}"#
+            )
+            .is_err()
+        );
+        assert!(
+            serde_json::from_str::<WireEdge>(
+                r#"{"kind":"references","from":"a","to":"b","created_at":1,"extra":1}"#
+            )
+            .is_err()
+        );
+        assert!(
+            serde_json::from_str::<WireGraph>(
+                r#"{"nodes":[],"edges":[],"hidden":[],"bypass_hidden":true}"#
+            )
+            .is_err()
+        );
+        assert!(
+            serde_json::from_str::<WireDisputedThread>(
+                r#"{"thread":"t1","object":"o1","extra":"x"}"#
+            )
+            .is_err()
+        );
+        assert!(
+            serde_json::from_str::<WireRequest>(
+                r#"{"op":"neighbors","target":"n1","reveal_hidden":true}"#
+            )
+            .is_err()
+        );
+        assert!(
+            serde_json::from_str::<WireNodeOut>(
+                r#"{"id":"n1","kind":"note","created_at":1,"extra":true}"#
+            )
+            .is_err()
+        );
+        assert!(
+            serde_json::from_str::<WireTruncation>(r#"{"bound":"depth","limit":1,"extra":0}"#)
+                .is_err()
+        );
+        assert!(
+            serde_json::from_str::<WireResponse>(
+                r#"{"result":"error","code":"bad-request","message":"bad","extra":true}"#
+            )
+            .is_err()
         );
     }
 }

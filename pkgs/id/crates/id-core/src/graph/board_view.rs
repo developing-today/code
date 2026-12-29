@@ -24,6 +24,7 @@
 //! back-reference instead of recursing (design §2.4).
 
 use std::collections::{HashMap, HashSet};
+use std::hash::BuildHasher;
 
 use ed25519_dalek::{SigningKey, VerifyingKey};
 
@@ -111,10 +112,10 @@ pub struct BoardThreadView {
 
 /// Project the board thread view without applying any tombstones.
 #[must_use]
-pub fn project_board(
+pub fn project_board<S: BuildHasher>(
     board: &ObjectRef,
     topics: &[AcceptedEntry],
-    comments_by_topic: &HashMap<ObjectRef, Vec<AcceptedEntry>>,
+    comments_by_topic: &HashMap<ObjectRef, Vec<AcceptedEntry>, S>,
 ) -> BoardThreadView {
     project_board_with_tombstones(board, topics, comments_by_topic, &HashSet::new())
 }
@@ -129,11 +130,11 @@ pub fn project_board(
 /// hiding one object does not silently hide unrelated descendants. All
 /// promoted entries retain their original accept sequence.
 #[must_use]
-pub fn project_board_with_tombstones(
+pub fn project_board_with_tombstones<S: BuildHasher, T: BuildHasher>(
     board: &ObjectRef,
     topics: &[AcceptedEntry],
-    comments_by_topic: &HashMap<ObjectRef, Vec<AcceptedEntry>>,
-    tombstones: &HashSet<ObjectRef>,
+    comments_by_topic: &HashMap<ObjectRef, Vec<AcceptedEntry>, S>,
+    tombstones: &HashSet<ObjectRef, T>,
 ) -> BoardThreadView {
     let mut topic_nodes: Vec<TopicNode> = topics
         .iter()
@@ -166,10 +167,10 @@ pub fn project_board_with_tombstones(
 /// each comment under its `parent_ref` (the topic id is a root), sort
 /// siblings by accept seq. Unresolvable parents — absent, self,
 /// cross-topic, or cyclic — attach at the root flagged `orphaned`.
-fn assemble_topic(
+fn assemble_topic<T: BuildHasher>(
     topic_id: &ObjectRef,
     entries: &[AcceptedEntry],
-    tombstones: &HashSet<ObjectRef>,
+    tombstones: &HashSet<ObjectRef, T>,
 ) -> Vec<CommentNode> {
     let mut seq_of: HashMap<ObjectRef, u64> = HashMap::new();
     let mut obj_of: HashMap<ObjectRef, &SocialObject> = HashMap::new();
@@ -422,7 +423,7 @@ fn ref_hex(r: &ObjectRef) -> String {
         ObjectRef::Content(id) => id.digest(),
         ObjectRef::Envelope(id) => id.content_id().digest(),
     };
-    digest.iter().map(|b| format!("{b:02x}")).collect()
+    crate::hex::hex_encode(digest)
 }
 
 /// The view id of the whole board view: hash(board, projection,
@@ -513,11 +514,11 @@ fn view_frontier(
 /// Returns the token encoding error (unreachable for constructible
 /// values, propagated never panicked), or a malformed error when a
 /// rendered topic has no comments-list mark.
-pub fn project_board_with_tokens(
+pub fn project_board_with_tokens<S: BuildHasher, T: BuildHasher>(
     board: &ObjectRef,
     topics: &[AcceptedEntry],
-    comments_by_topic: &HashMap<ObjectRef, Vec<AcceptedEntry>>,
-    tombstones: &HashSet<ObjectRef>,
+    comments_by_topic: &HashMap<ObjectRef, Vec<AcceptedEntry>, S>,
+    tombstones: &HashSet<ObjectRef, T>,
     marks: &BoardListMarks,
     policy_revision: u64,
     issued_at: u64,
@@ -573,7 +574,9 @@ fn attach_tokens(
 }
 
 /// Fold one comment subtree: the node renders as its token alone
-/// (design §2.2). The token is issued over the topic's current
+/// (design §2.2).
+///
+/// The token is issued over the topic's current
 /// comments-list mark — the same frontier discipline as the topic
 /// token — under the comment subtree's own view id, so expanding the
 /// fold later is a §6.3 check against exactly what was folded.
@@ -609,6 +612,8 @@ pub fn fold_comment_subtree(
     })
 }
 
+/// The §6.3 freshness check for a board token.
+///
 /// The §6.3 freshness check for a board token (whole view, topic
 /// subtree, or folded comment subtree): rebuilds the current
 /// frontier from the caller's marks and runs #13094's
@@ -635,7 +640,9 @@ pub fn comments_frontier(topic: &ObjectRef, mark: ListMark) -> Frontier {
 }
 
 /// The current frontier of a whole board view, for checking the
-/// view token with [`check_board_token`]. Mirrors the issuance
+/// view token with [`check_board_token`].
+///
+/// Mirrors the issuance
 /// frontier; a rendered topic missing from `marks` is skipped here
 /// (the check then answers `Resync` on the input-set mismatch,
 /// which is the honest verdict for a changed view shape).
@@ -891,6 +898,8 @@ fn rebuild_forest(selected: &[FlatNode]) -> Vec<CommentNode> {
     roots
 }
 
+/// Project one bounded page of the board view.
+///
 /// Project one bounded page of the board view (design §2.3 steps
 /// 2+6): the full filtered projection is depth-folded at the budget
 /// cap, flattened to the deterministic stream, and windowed from
@@ -901,11 +910,11 @@ fn rebuild_forest(selected: &[FlatNode]) -> Vec<CommentNode> {
 /// [`BoardPageError::CursorMismatch`] for a malformed or
 /// foreign-board cursor; [`BoardPageError::CursorStale`] when the
 /// cursor's position no longer exists in this projection.
-pub fn project_board_page(
+pub fn project_board_page<S: BuildHasher, T: BuildHasher>(
     board: &ObjectRef,
     topics: &[AcceptedEntry],
-    comments_by_topic: &HashMap<ObjectRef, Vec<AcceptedEntry>>,
-    tombstones: &HashSet<ObjectRef>,
+    comments_by_topic: &HashMap<ObjectRef, Vec<AcceptedEntry>, S>,
+    tombstones: &HashSet<ObjectRef, T>,
     budgets: BoardPageBudgets,
     cursor: Option<&BoardPageCursor>,
 ) -> Result<BoardPage, BoardPageError> {
@@ -920,14 +929,15 @@ pub fn project_board_page(
     }
     let _ = topic_forests;
 
-    let mut start = 0usize;
-    if let Some(cursor) = cursor {
+    let start = if let Some(cursor) = cursor {
         let (topic_seq, comment_seq) = cursor.position(board)?;
         let pos = stream.iter().position(|item| {
             full.topics[item.topic_idx].seq == topic_seq && item.node.seq == comment_seq
         });
-        start = pos.map(|i| i + 1).ok_or(BoardPageError::CursorStale)?;
-    }
+        pos.map(|i| i + 1).ok_or(BoardPageError::CursorStale)?
+    } else {
+        0usize
+    };
 
     let max_nodes = budgets.max_nodes.max(1);
     let mut end = start;
@@ -1017,11 +1027,11 @@ pub fn project_board_page(
 ///
 /// As [`project_board_page`], plus [`BoardTokenError`] when a
 /// rendered topic has no comments-list mark.
-pub fn project_board_page_with_tokens(
+pub fn project_board_page_with_tokens<S: BuildHasher, T: BuildHasher>(
     board: &ObjectRef,
     topics: &[AcceptedEntry],
-    comments_by_topic: &HashMap<ObjectRef, Vec<AcceptedEntry>>,
-    tombstones: &HashSet<ObjectRef>,
+    comments_by_topic: &HashMap<ObjectRef, Vec<AcceptedEntry>, S>,
+    tombstones: &HashSet<ObjectRef, T>,
     budgets: BoardPageBudgets,
     cursor: Option<&BoardPageCursor>,
     marks: &BoardListMarks,

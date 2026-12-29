@@ -27,11 +27,12 @@ use serde::{Deserialize, Serialize};
 use crate::boundary::{EnforcementPoint, ListVersionRef};
 
 /// Where a list's content came from (§5.1, decision D1 of #5878).
+///
 /// Either way the list is inert until an operator activates it for a
 /// boundary; the framework asserts no derivation is complete or
 /// legally sufficient.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case", tag = "kind")]
+#[serde(rename_all = "snake_case", tag = "kind", deny_unknown_fields)]
 pub enum ListSource {
     /// Supplied by the operator who owns the boundary, with the
     /// derivation recorded (what external list it was derived from,
@@ -61,12 +62,14 @@ impl ListSource {
     }
 }
 
-/// One entry of a sanctions list. Entries match on list-native keys:
+/// One entry of a sanctions list.
+///
+/// Entries match on list-native keys:
 /// a country entry carries its ISO 3166-1 alpha-2 code; entity and
 /// person entries carry the source list's own entry id plus the
 /// identifiers the source publishes.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case", tag = "kind")]
+#[serde(rename_all = "snake_case", tag = "kind", deny_unknown_fields)]
 pub enum SanctionsEntry {
     /// A country, by ISO 3166-1 alpha-2 code (e.g. `"CU"`).
     Country {
@@ -114,11 +117,14 @@ impl SanctionsEntry {
     }
 }
 
-/// One immutable version of a sanctions list (§5.1). Any change — an
+/// One immutable version of a sanctions list (§5.1).
+///
+/// Any change — an
 /// entry appearing, disappearing, or being corrected — is a new
 /// version; versions are never edited in place, so a decision taken
 /// under version *n* stays reproducible against version *n*.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ListVersion {
     /// The list, named by its supplier.
     pub id: String,
@@ -187,6 +193,7 @@ pub enum MatchBasis {
 
 /// A subject's match against one entry of the list being evaluated.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SubjectMatch {
     /// Match key of the entry that matched ([`SanctionsEntry::key`]).
     pub entry_key: String,
@@ -194,7 +201,9 @@ pub struct SubjectMatch {
     pub basis: MatchBasis,
 }
 
-/// Find a subject's matches in a list version. Country entries match
+/// Find a subject's matches in a list version.
+///
+/// Country entries match
 /// strongly when the subject's evidenced country code equals the
 /// entry's code; entity/person entries match strongly on a shared
 /// native id and weakly on a shared name. Evidence itself — what the
@@ -237,10 +246,12 @@ pub fn find_matches(
 }
 
 /// A sanctions boundary: the declaration-side half of the model.
+///
 /// The list is reusable across boundaries; everything specific to
 /// one boundary — which interactions it covers, how a denied
 /// subject appeals — lives here, never on the list (#5878 D4).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SanctionsBoundary {
     /// The list this boundary reads, by id. Evaluation refuses a
     /// [`ListVersion`] whose id differs, or that is not in force at
@@ -301,7 +312,9 @@ impl SanctionsBoundary {
 }
 
 /// Why a sanctions evaluation was refused before any decision was
-/// recorded (#8376). Evaluation binds to the boundary's declared
+/// recorded (#8376).
+///
+/// Evaluation binds to the boundary's declared
 /// list: a decision computed against another list, or against a
 /// version outside its effective window, would enforce the wrong
 /// operator policy — or clear a restriction incorrectly — under an
@@ -376,6 +389,7 @@ pub enum DecisionOutcome {
 /// version applied, so the decision is reproducible (§5.1); the
 /// decision log is a sequence of these.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SanctionsDecision {
     /// The exact list version applied.
     pub list: ListVersionRef,
@@ -460,6 +474,8 @@ pub fn evaluate(
     })
 }
 
+/// The removal side of a list change (§5.3).
+///
 /// The removal side of a list change (§5.3): a subject who matched
 /// under the previous version and does not match under the current
 /// one is cleared, and the clearing is itself a recorded decision
@@ -862,7 +878,7 @@ mod tests {
                 added in prop::collection::vec(entry_strategy(), 1..6),
                 country in "[A-Z]{2}",
             ) {
-                let mut v2_entries = base.clone();
+                let mut v2_entries = base;
                 v2_entries.extend(added.iter().cloned());
                 v2_entries.push(SanctionsEntry::Country { code: country.clone() });
                 let v2 = list(2, v2_entries);
@@ -913,5 +929,21 @@ mod tests {
                 prop_assert_eq!(d.outcome, DecisionOutcome::FlagForReview);
             }
         }
+    }
+
+    #[test]
+    fn sanctions_wire_types_reject_unknown_fields() {
+        let bad_source = r#"{"kind":"operator_supplied","derivation":"ofac","extra":true}"#;
+        assert!(serde_json::from_str::<ListSource>(bad_source).is_err());
+
+        let bad_entry = r#"{"kind":"country","code":"CU","bypass":true}"#;
+        assert!(serde_json::from_str::<SanctionsEntry>(bad_entry).is_err());
+
+        let bad_match = r#"{"entry_key":"CU","basis":"strong_identifier","extra":1}"#;
+        assert!(serde_json::from_str::<SubjectMatch>(bad_match).is_err());
+
+        let bad_boundary =
+            r#"{"list_id":"ofac","scope":["login"],"appeal_path":"/appeal","override":true}"#;
+        assert!(serde_json::from_str::<SanctionsBoundary>(bad_boundary).is_err());
     }
 }

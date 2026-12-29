@@ -38,22 +38,17 @@ class RlsRoleAuditTest(unittest.TestCase):
 
     def test_nobypassrls_is_not_bypassrls(self):
         findings = mod.audit_sql(
-            "create role app nologin nosuperuser noreplication "
-            "nobypassrls;"
+            "create role app nologin nosuperuser noreplication nobypassrls;"
         )
         self.assertEqual(findings["errors"], [])
 
     def test_fleet_runtime_dropped_attribute_fails(self):
-        findings = mod.audit_sql(
-            "alter role fleet_runtime nologin nobypassrls;"
-        )
+        findings = mod.audit_sql("alter role fleet_runtime nologin nobypassrls;")
         self.assertEqual(len(findings["errors"]), 1)
         self.assertIn("NOINHERIT", findings["errors"][0])
 
     def test_allow_all_policy_fails(self):
-        findings = mod.audit_sql(
-            "create policy open_door on agent.lanes using (true);"
-        )
+        findings = mod.audit_sql("create policy open_door on agent.lanes using (true);")
         self.assertEqual(len(findings["errors"]), 1)
         self.assertIn("allow-all", findings["errors"][0])
 
@@ -69,9 +64,7 @@ class RlsRoleAuditTest(unittest.TestCase):
         self.assertEqual(len(findings["policies"]), 1)
 
     def test_runtime_grant_without_policy_fails(self):
-        findings = mod.audit_sql(
-            "grant select on agent.lanes to fleet_runtime;"
-        )
+        findings = mod.audit_sql("grant select on agent.lanes to fleet_runtime;")
         self.assertEqual(len(findings["errors"]), 1)
         self.assertIn("no CREATE POLICY", findings["errors"][0])
 

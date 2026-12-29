@@ -47,8 +47,11 @@ class Snapshot:
         if locked or self.removed or self.reader_revoked:
             return {"label": GENERIC_LABEL, "state": None, "stale": stale}
         label = GENERIC_LABEL if compact else f"{GENERIC_LABEL} item"
-        return {"label": label, "state": "done" if self.done else "open",
-                "stale": stale}
+        return {
+            "label": label,
+            "state": "done" if self.done else "open",
+            "stale": stale,
+        }
 
     def tap(self, *, now: int) -> str:
         """A tap opens; it never mutates. Revoked/removed: auth check only."""

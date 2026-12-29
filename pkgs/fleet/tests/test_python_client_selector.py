@@ -118,6 +118,13 @@ class SelectorTests(unittest.TestCase):
             ["fetch", "a\x7fb", "b"],
             ["fetch", "a", "b\tc"],
             ["exec-batch", "f\ng"],
+            # Invisible-only path/command arguments pass strip()
+            # (BiDi formatting is not whitespace) yet name nothing.
+            ["exec", "--cwd", "\u202e", "--", "x"],
+            ["exec", "--", "\u2066"],
+            ["fetch", "\u202e", "b"],
+            ["fetch", "a", "\u2066"],
+            ["exec-batch", "\u202e"],
         ]
         for args in invalid:
             with (

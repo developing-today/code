@@ -5,14 +5,17 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from typed_handoff import Handoff, Handler, Selection, resolve
 
-SEL = Selection("id/date-selection", 1, "calendar.prefill",
-                {"date": "2026-12-25", "note_body": "private",
-                 "command": "rm -rf /"},
-                source_draft="draft-1")
-CAL = Handler("h1", "calendar", "id/date-selection", 1,
-              "calendar.prefill", ("date",))
-CAL2 = Handler("h2", "calendar-alt", "id/date-selection", 1,
-               "calendar.prefill", ("date",))
+SEL = Selection(
+    "id/date-selection",
+    1,
+    "calendar.prefill",
+    {"date": "2026-12-25", "note_body": "private", "command": "rm -rf /"},
+    source_draft="draft-1",
+)
+CAL = Handler("h1", "calendar", "id/date-selection", 1, "calendar.prefill", ("date",))
+CAL2 = Handler(
+    "h2", "calendar-alt", "id/date-selection", 1, "calendar.prefill", ("date",)
+)
 
 
 class TypedHandoffTest(unittest.TestCase):
@@ -20,8 +23,9 @@ class TypedHandoffTest(unittest.TestCase):
         self.assertEqual(resolve(SEL, []), [])
         self.assertEqual(resolve(SEL, [CAL]), [CAL])
         self.assertEqual(resolve(SEL, [CAL, CAL2]), [CAL, CAL2])
-        wrong_version = Handler("h3", "x", "id/date-selection", 2,
-                                "calendar.prefill", ("date",))
+        wrong_version = Handler(
+            "h3", "x", "id/date-selection", 2, "calendar.prefill", ("date",)
+        )
         self.assertEqual(resolve(SEL, [wrong_version]), [])
 
     def test_preview_shows_destination_fields_expiry(self):

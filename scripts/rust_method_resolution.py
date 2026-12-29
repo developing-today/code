@@ -7,6 +7,7 @@ trait methods, and receiver adjustments are tried by-value, then &T,
 then &mut T, then raw pointers. Ambiguity at one step is an error that
 only UFCS disambiguates -- it never falls through to a later step.
 """
+
 from __future__ import annotations
 
 import sys
@@ -18,10 +19,10 @@ RECEIVER_PROBES = ("value", "&T", "&mut T", "*const T", "*mut T")
 @dataclass(frozen=True)
 class Method:
     name: str
-    receiver: str          # one of RECEIVER_PROBES
-    kind: str              # "inherent" or "trait"
-    owner: str             # type (inherent) or trait name
-    deref_step: int = 0    # 0 = receiver type itself, 1 = *receiver, ...
+    receiver: str  # one of RECEIVER_PROBES
+    kind: str  # "inherent" or "trait"
+    owner: str  # type (inherent) or trait name
+    deref_step: int = 0  # 0 = receiver type itself, 1 = *receiver, ...
 
     def __post_init__(self):
         if self.receiver not in RECEIVER_PROBES:
@@ -40,11 +41,14 @@ def candidate_order(methods, name: str) -> list[Method]:
     ambiguity detection sees every peer.
     """
     cands = [m for m in methods if m.name == name]
-    return sorted(cands, key=lambda m: (
-        m.deref_step,
-        0 if m.kind == "inherent" else 1,
-        RECEIVER_PROBES.index(m.receiver),
-    ))
+    return sorted(
+        cands,
+        key=lambda m: (
+            m.deref_step,
+            0 if m.kind == "inherent" else 1,
+            RECEIVER_PROBES.index(m.receiver),
+        ),
+    )
 
 
 class AmbiguousMethod(Exception):
@@ -61,13 +65,15 @@ def resolve(methods, name: str) -> Method:
     if not ordered:
         raise NoMethod(name)
     first = ordered[0]
-    peers = [m for m in ordered[1:]
-             if (m.deref_step, m.kind, m.receiver)
-             == (first.deref_step, first.kind, first.receiver)]
+    peers = [
+        m
+        for m in ordered[1:]
+        if (m.deref_step, m.kind, m.receiver)
+        == (first.deref_step, first.kind, first.receiver)
+    ]
     if peers:
         owners = ", ".join(sorted({first.owner, *(p.owner for p in peers)}))
-        raise AmbiguousMethod(
-            f"{name} is ambiguous between {owners}; use UFCS")
+        raise AmbiguousMethod(f"{name} is ambiguous between {owners}; use UFCS")
     return first
 
 
@@ -87,9 +93,15 @@ def unsized_coercion(source: str, target: str, impls=()) -> bool:
     s, t = source.strip(), target.strip()
     if s == t:
         return True
-    if s.startswith("[") and "; " in s and s.endswith("]") and t.startswith("[") \
-            and t.endswith("]") and ";" not in t:
-        return s[1:s.index(";")].strip() == t[1:-1].strip()
+    if (
+        s.startswith("[")
+        and "; " in s
+        and s.endswith("]")
+        and t.startswith("[")
+        and t.endswith("]")
+        and ";" not in t
+    ):
+        return s[1 : s.index(";")].strip() == t[1:-1].strip()
     if t.startswith("dyn "):
         return t[4:].strip() in set(impls)
     return False
@@ -121,8 +133,9 @@ def _self_check() -> None:
         Method("len", "value", "inherent", "Inner", deref_step=1),
     ]
     assert resolve(methods, "len").owner == "Vec"
-    assert ufcs("Vec", Method("len", "&T", "trait", "Sized2")) == \
-        "<Vec as Sized2>::len()"
+    assert (
+        ufcs("Vec", Method("len", "&T", "trait", "Sized2")) == "<Vec as Sized2>::len()"
+    )
     assert unsized_coercion("[u8; 4]", "[u8]")
     assert not unsized_coercion("u8", "dyn Read", impls=())
     print("rust_method_resolution: ok")

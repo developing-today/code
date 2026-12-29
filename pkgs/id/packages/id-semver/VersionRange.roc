@@ -264,6 +264,45 @@ VersionRange := {}.{
         Ok(counts) => Ok(counts.removed == 0)
         Err(reason) => Err(reason)
     }
+
+    ## Bounded counterpart to `has_match`: enforce range syntax and candidate budget first.
+    has_match_bounded : Str, List(Str), U64 -> Try(Bool, CandidateBudgetFailure)
+    has_match_bounded = |range, candidates, maximum| match highest_bounded(range, candidates, maximum) {
+        Ok(Found(_)) => Ok(Bool.True)
+        Ok(NoMatch) => Ok(Bool.False)
+        Err(problem) => Err(problem)
+    }
+
+    ## Bounded counterpart to `all_match`: enforce range syntax and candidate budget first.
+    all_match_bounded : Str, List(Str), U64 -> Try(Bool, CandidateBudgetFailure)
+    all_match_bounded = |range, candidates, maximum| match partition_bounded(range, candidates, maximum) {
+        Ok(groups) => Ok(List.is_empty(groups.excluded))
+        Err(problem) => Err(problem)
+    }
+
+    ## Count excluded candidates after enforcing the range syntax and candidate budget.
+    count_excluding_bounded : Str, List(Str), U64 -> Try(U64, CandidateBudgetFailure)
+    count_excluding_bounded = |range, candidates, maximum| match partition_bounded(range, candidates, maximum) {
+        Ok(groups) => Ok(List.len(groups.excluded))
+        Err(problem) => Err(problem)
+    }
+
+    ExplanationCounts := { matched : U64, outside_range : U64, prerelease_excluded : U64 }.{}
+
+    ## Summarize `explain_bounded` outcomes into per-category counts in one pass.
+    explain_counts_bounded : Str, List(Str), U64 -> Try(ExplanationCounts, CandidateBudgetFailure)
+    explain_counts_bounded = |range, candidates, maximum| match explain_bounded(range, candidates, maximum) {
+        Err(problem) => Err(problem)
+        Ok(rows) => {
+            zero : ExplanationCounts
+            zero = { matched: 0, outside_range: 0, prerelease_excluded: 0 }
+            Ok(List.fold(rows, zero, |counts, row| match row.explanation {
+                Explanation.Matched => { ..counts, matched: counts.matched + 1 }
+                Explanation.OutsideRange => { ..counts, outside_range: counts.outside_range + 1 }
+                Explanation.PrereleaseExcluded => { ..counts, prerelease_excluded: counts.prerelease_excluded + 1 }
+            }))
+        }
+    }
 }
 
 classify : List(Rule), Version -> VersionRange.Explanation
@@ -571,4 +610,18 @@ expect match VersionRange.is_widening_bounded("^1.2.0", "^1.0.0", ["0.9.0", "1.0
 expect match VersionRange.is_narrowing_bounded("^1.2.0", "^1.0.0", ["1.0.0", "1.2.0"], 10) {
     Ok(answer) => answer == Bool.False
     Err(_) => Bool.False
+}
+expect VersionRange.has_match_bounded("^1.0.0", ["0.9.0", "1.4.0"], 5) == Ok(Bool.True)
+expect VersionRange.has_match_bounded("^2.0.0", ["0.9.0", "1.4.0"], 5) == Ok(Bool.False)
+expect VersionRange.has_match_bounded("^1.0.0", ["1.0.0", "1.1.0"], 1) == Err(CandidateBudgetExceeded)
+expect VersionRange.all_match_bounded("^1.0.0", ["1.0.0", "1.9.0"], 5) == Ok(Bool.True)
+expect VersionRange.all_match_bounded("^1.0.0", ["1.0.0", "2.0.0"], 5) == Ok(Bool.False)
+expect VersionRange.count_excluding_bounded("^1.0.0", ["0.9.0", "1.2.0", "2.0.0"], 5) == Ok(2)
+expect match VersionRange.explain_counts_bounded("^1.0.0", ["0.9.0", "1.2.0", "1.3.0-alpha.1", "2.0.0"], 10) {
+    Ok(counts) => counts.matched == 1 and counts.outside_range == 2 and counts.prerelease_excluded == 1
+    Err(_) => Bool.False
+}
+expect match VersionRange.explain_counts_bounded("^1.0.0", ["1.0.0", "1.1.0"], 1) {
+    Err(CandidateBudgetExceeded) => Bool.True
+    _ => Bool.False
 }

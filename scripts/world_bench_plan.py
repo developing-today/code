@@ -7,6 +7,7 @@ singleflight memoization at 1,000 concurrent users, L3 checkpoint
 interval trade-offs on 100k-event journals, ID-PCAP-v1 capture/replay
 throughput -- with pinned inputs so runs are comparable.
 """
+
 from __future__ import annotations
 
 REQUIRED_AXES = {
@@ -32,7 +33,8 @@ def validate_plan(plan: dict) -> list[str]:
             if isinstance(want, set):
                 if not isinstance(have, (list, set)) or set(have) < want:
                     errors.append(
-                        f"{axis}.{key} must cover {sorted(want)}, got {have!r}")
+                        f"{axis}.{key} must cover {sorted(want)}, got {have!r}"
+                    )
             elif have != want:
                 errors.append(f"{axis}.{key} must be {want!r}, got {have!r}")
     # Reproducibility pins: without them numbers are not comparable.
@@ -48,10 +50,11 @@ def validate_plan(plan: dict) -> list[str]:
 def default_plan() -> dict:
     return {
         "axes": {
-            "strictv1_nan": {"guests": ["integer", "fp"],
-                             "arches": ["x86_64", "arm64"]},
-            "memo_singleflight": {"concurrent_users": 1000,
-                                  "levels": ["L1", "L2"]},
+            "strictv1_nan": {
+                "guests": ["integer", "fp"],
+                "arches": ["x86_64", "arm64"],
+            },
+            "memo_singleflight": {"concurrent_users": 1000, "levels": ["L1", "L2"]},
             "l3_checkpoint": {"journal_events": 100_000},
             "id_pcap_v1": {"directions": ["capture", "replay"]},
         },
