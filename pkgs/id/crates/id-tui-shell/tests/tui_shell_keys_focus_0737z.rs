@@ -2,8 +2,12 @@
 //! cycling, and chat paste normalization regression tests.
 
 use id_tui_shell::keys::{Action, Key, Keys, ROOM_PREFIX};
-use id_tui_shell::render::{CHAT_TITLE, DOCUMENT_TITLE, Focus, INPUT_TITLE, PROMPT, SELECTOR_TITLE};
-use id_tui_shell::{CAPABILITY_STATEMENT_JSON, CONTRACT_NAME, CONTRACT_VERSION, capability_statement};
+use id_tui_shell::render::{
+    CHAT_TITLE, DOCUMENT_TITLE, Focus, INPUT_TITLE, PROMPT, SELECTOR_TITLE,
+};
+use id_tui_shell::{
+    CAPABILITY_STATEMENT_JSON, CONTRACT_NAME, CONTRACT_VERSION, capability_statement,
+};
 
 #[test]
 fn capability_statement_and_panel_constants_are_valid() {

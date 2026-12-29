@@ -388,7 +388,6 @@ fn export_rejects_empty_role_and_empty_program_hash() {
     );
 }
 
-
 // ---- fix-forward r11 content-compare union (published/id-worlds-world-template-proptest-v1) ----
 // Assertions unique to this generation, composed onto the generation
 // already on main; main's items above are untouched. Provenance:
@@ -410,7 +409,10 @@ fn export_rejects_empty_role_and_empty_program_hash_cc11() {
         grants: Vec::new(),
         state: BTreeMap::new(),
     };
-    assert_eq!(export_template(&bad_role), Err(TemplateError::EmptyRoleName));
+    assert_eq!(
+        export_template(&bad_role),
+        Err(TemplateError::EmptyRoleName)
+    );
 
     let bad_prog = TemplateSource {
         programs: vec![ProgramIdentity {

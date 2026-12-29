@@ -53,15 +53,15 @@ proptest! {
         let signing = SigningKey::from_bytes(&key_seed);
         let key = signing.verifying_key().to_bytes();
         let list_res = ServerList::new(addrs.clone());
-        prop_assert!(list_res.is_ok());
+        prop_assert!(list_res.is_some());
 
-        if let Ok(list) = list_res {
+        if let Some(list) = list_res {
             let seq_res = i64::try_from(now.saturating_mul(1_000_000));
             prop_assert!(seq_res.is_ok());
             if let Ok(seq) = seq_res {
                 let item_res = list.sign(&signing, seq);
-                prop_assert!(item_res.is_ok());
-                if let Ok(item) = item_res {
+                prop_assert!(item_res.is_some());
+                if let Some(item) = item_res {
                     let encoded = encode_signed_packet(&item);
                     prop_assert!(encoded.is_some());
                     if let Some(packet) = encoded {
@@ -69,12 +69,12 @@ proptest! {
                         prop_assert!((MIN_FALLBACK_BODY_BYTES..=MAX_FALLBACK_BODY_BYTES).contains(&body_len));
 
                         let decoded_res = decode_signed_packet(&packet);
-                        prop_assert!(decoded_res.is_ok());
-                        if let Ok(decoded) = decoded_res {
+                        prop_assert!(decoded_res.is_some());
+                        if let Some(decoded) = decoded_res {
                             prop_assert_eq!(decoded.seq(), seq);
                             let parsed_list = ServerList::decode(decoded.value(), &key);
-                            prop_assert!(parsed_list.is_ok());
-                            if let Ok(parsed) = parsed_list {
+                            prop_assert!(parsed_list.is_some());
+                            if let Some(parsed) = parsed_list {
                                 prop_assert!(!parsed.addresses().is_empty());
                                 prop_assert_eq!(parsed.addresses().len(), addrs.len());
                             }
@@ -95,13 +95,13 @@ proptest! {
             Ipv4Addr::new(multicast_first, octets[0], octets[1], octets[2]),
             port,
         );
-        prop_assert!(ServerList::new(vec![multicast]).is_err());
+        prop_assert!(ServerList::new(vec![multicast]).is_none());
 
         let unspecified = SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, port);
-        prop_assert!(ServerList::new(vec![unspecified]).is_err());
+        prop_assert!(ServerList::new(vec![unspecified]).is_none());
 
         let broadcast = SocketAddrV4::new(Ipv4Addr::BROADCAST, port);
-        prop_assert!(ServerList::new(vec![broadcast]).is_err());
+        prop_assert!(ServerList::new(vec![broadcast]).is_none());
     }
 
     #[test]
@@ -117,18 +117,18 @@ proptest! {
         let key = signing.verifying_key().to_bytes();
         let wrong_key = SigningKey::from_bytes(&wrong_seed).verifying_key().to_bytes();
 
-        if let (Ok(list), Ok(seq)) = (
+        if let (Some(list), Ok(seq)) = (
             ServerList::new(vec![addr]),
             i64::try_from(now.saturating_mul(1_000_000)),
         ) {
-            if let Ok(item) = list.sign(&signing, seq) {
+            if let Some(item) = list.sign(&signing, seq) {
                 if let Some(packet) = encode_signed_packet(&item) {
                     if wrong_key != key {
                         let mut wrong_pkt = Vec::with_capacity(packet.len());
                         wrong_pkt.extend_from_slice(&wrong_key);
                         if let Some(body) = packet.get(32..) {
                             wrong_pkt.extend_from_slice(body);
-                            prop_assert!(decode_signed_packet(&wrong_pkt).is_err());
+                            prop_assert!(decode_signed_packet(&wrong_pkt).is_none());
                         }
                     }
 
@@ -138,7 +138,7 @@ proptest! {
                         if let Some(slot) = tampered.get_mut(idx) {
                             *slot ^= flip_mask;
                         }
-                        prop_assert!(decode_signed_packet(&tampered).is_err());
+                        prop_assert!(decode_signed_packet(&tampered).is_none());
                     }
                 }
             }
@@ -174,6 +174,6 @@ proptest! {
     ) {
         prop_assert!(u64::try_from(neg_seq).is_err());
         let short_pkt = vec![0u8; trunc_len];
-        prop_assert!(decode_signed_packet(&short_pkt).is_err());
+        prop_assert!(decode_signed_packet(&short_pkt).is_none());
     }
 }

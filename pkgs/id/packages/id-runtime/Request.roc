@@ -115,4 +115,7 @@ expect match Request.begin(Request.initial) {
 }
 expect Request.is_exhausted({ ticket: 18446744073709551615, active: Bool.False })
 expect Request.remaining_tickets({ ticket: 18446744073709551615, active: Bool.False }) == 0
-expect Request.next_ticket({ ticket: 18446744073709551615, active: Bool.False }) == Err(Request.Failure.Exhausted)
+expect match Request.next_ticket({ ticket: 18446744073709551615, active: Bool.False }) {
+    Err(Request.Failure.Exhausted) => Bool.True
+    _ => Bool.False
+}

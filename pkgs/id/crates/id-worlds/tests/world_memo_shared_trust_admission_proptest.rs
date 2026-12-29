@@ -23,7 +23,9 @@ fn bad_hex_key() -> impl Strategy<Value = String> {
     prop_oneof![
         "[0-9a-f]{0,63}",
         "[0-9a-f]{65,80}",
-        "[0-9A-F]{64}".prop_filter("must contain uppercase", |s| s.bytes().any(|b| b.is_ascii_uppercase())),
+        "[0-9A-F]{64}".prop_filter("must contain uppercase", |s| s
+            .bytes()
+            .any(|b| b.is_ascii_uppercase())),
         "[g-z]{64}",
     ]
 }

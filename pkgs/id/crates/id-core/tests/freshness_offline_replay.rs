@@ -6,6 +6,8 @@
 //! `Resync`, diverged/rewritten frontier `Resync`, and input-set or kind-change
 //! schema-drift `Resync`.
 
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
 use std::cmp::Ordering;
 
 use ed25519_dalek::{Signer as _, SigningKey};

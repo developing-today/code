@@ -10,17 +10,18 @@ fn canonical_roundtrip_sorts_map_keys_and_preserves_closed_value_model() -> Resu
     let input = Value::Map(vec![
         (Value::Text("zeta".to_owned()), Value::Bool(true)),
         (Value::Text("a".to_owned()), Value::UInt(42)),
-        (
-            Value::Text("neg".to_owned()),
-            Value::Int(-1_000),
-        ),
+        (Value::Text("neg".to_owned()), Value::Int(-1_000)),
         (
             Value::Text("bin".to_owned()),
             Value::Bytes(vec![0xde, 0xad, 0xbe, 0xef]),
         ),
         (
             Value::Text("arr".to_owned()),
-            Value::Array(vec![Value::Null, Value::Bool(false), Value::Text("roc".to_owned())]),
+            Value::Array(vec![
+                Value::Null,
+                Value::Bool(false),
+                Value::Text("roc".to_owned()),
+            ]),
         ),
     ]);
 
@@ -33,8 +34,14 @@ fn canonical_roundtrip_sorts_map_keys_and_preserves_closed_value_model() -> Resu
 
     // Value accessors must match the decoded fields.
     assert_eq!(decoded.get_text("a").and_then(Value::as_u64), Some(42));
-    assert_eq!(decoded.get_text("neg").and_then(Value::as_i64), Some(-1_000));
-    assert_eq!(decoded.get_text("zeta").and_then(Value::as_bool), Some(true));
+    assert_eq!(
+        decoded.get_text("neg").and_then(Value::as_i64),
+        Some(-1_000)
+    );
+    assert_eq!(
+        decoded.get_text("zeta").and_then(Value::as_bool),
+        Some(true)
+    );
     assert_eq!(
         decoded.get_text("bin").and_then(Value::as_bytes),
         Some([0xde, 0xad, 0xbe, 0xef].as_slice())
@@ -89,7 +96,10 @@ fn validate_record_enforces_critical_fields_and_tolerates_unknown_optional_field
     // Known fields + unknown non-critical field are tolerated.
     let ok_record = Value::Map(vec![
         (Value::Text("version".to_owned()), Value::UInt(1)),
-        (Value::Text("kind".to_owned()), Value::Text("grant".to_owned())),
+        (
+            Value::Text("kind".to_owned()),
+            Value::Text("grant".to_owned()),
+        ),
         (Value::Text("future_hint".to_owned()), Value::Bool(true)),
     ]);
     validate_record(&ok_record, &spec)?;
