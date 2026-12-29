@@ -25,7 +25,7 @@ limits again. Reports show committed bytes. Admission includes in-flight
 reservations. A failed or aborted upload releases its staging rows.
 An interrupted process leaves a reservation for up to fifteen minutes
 before it becomes eligible for cleanup. Opening the host and beginning
-an upload each reclaim up to four expired generations. Call
+a flat or chunked upload each reclaim up to four expired generations. Call
 `service.pruneUploads()` from the owning actor's maintenance pass to
 continue cleanup when there are no writes. It returns the count removed.
 Reserved capacity remains held until cleanup.
