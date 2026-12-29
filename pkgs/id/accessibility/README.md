@@ -50,8 +50,11 @@ Six apps in `pkgs/id/apps/*/app.toml` currently carry an
 `apps/sundial-sprint`. The first carrier, `apps/chip8`, is audited
 by `gate.py` against the app's own sources: its keypad commands
 (`KeyDown`/`KeyUp`), its Fx0A blocking key wait (retry at `pc - 2`;
-no input expires), its monochrome framebuffer, and its stdio surface
-plus Screen JSON rendering (`apps/chip8/game/Game.roc` and
+no input expires), its 1-plane (`chip8`/`superchip`) and 2-plane
+(`xochip`) display profiles (note: `gate.py` currently still greps
+`Game.roc` for the legacy `"monochrome framebuffer"` comment string
+and fails until updated to match the multi-profile VM), and its stdio
+surface plus Screen JSON rendering (`apps/chip8/game/Game.roc` and
 `apps/chip8/stdio/main.roc`). A declaration that drifts from the
 app fails the gate.
 

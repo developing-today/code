@@ -50,12 +50,14 @@ from a shared tick sequence. Rendering frequency remains a host choice.
 - **`Animation`**: `Mode`, `Sample`, `TimedMode`.
 - **`SpringEase`**: value-only fixed-point easing and signed integer interpolation module (`scale` and functions; no extra nominal types).
 
-Run both manifests from the repository root with the pinned Roc toolchain:
+Run both manifests from the repository root with the pinned Roc compiler:
 
 ```sh
-roc test pkgs/id/packages/id-scene/package.roc
-roc test pkgs/id/packages/id-scene/tests/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-scene/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-scene/tests/package.roc
 ```
+
+The [package manifest](package.roc) (`package [Viewport, Camera, Grid, StepClock, Animation, SpringEase] { foundation: "../id-foundation/package.roc" }`) runs `49` inline `expect` assertions across six library modules (`SpringEase.roc` 18, `Camera.roc` 11, `Grid.roc` 9, `Viewport.roc` 5, `Animation.roc` 4, `StepClock.roc` 2), and the [consumer test manifest](tests/package.roc) (`scene: "../package.roc"`) runs `84` `expect` assertions across six test modules (`tests/Consumer.roc` 60, `tests/ContainConsumer.roc` 6, `tests/CameraEase0110z.roc` 5, `tests/SceneClock2009z.roc` 5, `tests/AnimationDurationConsumer.roc` 4, `tests/ViewportParity0400z.roc` 4; `133` total).
 
 Viewport.contain fits a logical surface at a fractional scale when integer
 scaling would waste space or refuse a smaller display. The non-limiting
