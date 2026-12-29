@@ -71,6 +71,24 @@ of the primary, without inferring when an older account was created.
   Other public objects, private records and invited publisher IDs never
   qualify an account for projection.
 
+### Checking retained enrollment
+
+Before and after a window, call `await inventoryPrimaryNamespaces(accounts, limit)`
+inside the private catalog. The helper reads the first 16 rows of each retained
+source by default (limit 1–32), with one extra row to detect truncation. When
+`complete` is false, all counts describe only the sampled prefixes. Even a
+complete scan excludes accounts without retained evidence and owners known
+only from public names.
+
+Compare `scanned` and `eligibleRows` with `uniqueAccounts` to distinguish
+duplicate evidence from distinct principals. Each principal contributes once
+to `verified`, `missing`, `invalid` or `unverified`. A missing or malformed
+public verification key sets `homeAvailable` to false and leaves existing
+receipts unverified. A public key alone cannot confirm signing readiness.
+The check never opens the signing key, creates accounts
+or advances migration progress. Retry from the beginning after an interruption
+or a change to the verification key. Keep these aggregate counts private.
+
 ### Scheduled migration window
 
 The Launchpad release exports the Worker scheduled handler. The checked-in

@@ -3,7 +3,7 @@
 import { resolveGraphShard } from "./graph.mjs";
 import { MAX_BINDINGS } from "./graph-names.mjs";
 import { validPersonID } from "./linked-ids.mjs";
-import { publishPrimary } from "./namespace-registry.mjs";
+import { publishPrimary, readPrimaryHome, verifyPrimaryRecord } from "./namespace-registry.mjs";
 
 // Only successful sign-ins, direct links between proven principals and
 // tokens issued to direct sign-ins establish an account. Never enumerate
@@ -16,6 +16,59 @@ const inventory = {
   publisher_tokens: "actor",
   web_sessions: "CASE WHEN expires>? THEN publisher END AS actor",
 };
+
+function sources(sql) {
+  return Object.keys(inventory).filter(source => source !== "publisher_tokens" ||
+    sql("SELECT 1 FROM sqlite_master WHERE type='table' AND name='publisher_tokens'").length);
+}
+
+function evidenceRows(sql, source, limit, now, page) {
+  const args = source === "web_sessions" ? [now] : [];
+  const bounds = page ? [page.cursor, page.ceiling] : [0];
+  return sql(`SELECT s.rowid AS position,${inventory[source]} FROM ${source} s
+    WHERE s.rowid>? ${page ? "AND s.rowid<=?" : ""} ORDER BY s.rowid LIMIT ?`, ...args, ...bounds, limit);
+}
+
+function eligible(source, { actor, peer, reciprocal }) {
+  return validPersonID(actor) && (source !== "id_links" || (reciprocal && actor !== peer && validPersonID(peer)));
+}
+
+// Private point-in-time check. Read a bounded prefix of each source and
+// capture the corresponding immutable records before the first crypto await.
+export async function inventoryPrimaryNamespaces({ sql }, limit = 16) {
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 32) throw new RangeError("Invalid inventory limit");
+  const home = readPrimaryHome(sql), now = Date.now(), actors = new Set();
+  const counts = { complete: true, homeAvailable: !!home, scanned: 0, eligibleRows: 0,
+    uniqueAccounts: 0, verified: 0, missing: 0, invalid: 0, unverified: 0 };
+  for (const source of sources(sql)) {
+    const rows = evidenceRows(sql, source, limit + 1, now);
+    if (rows.length > limit) {
+      counts.complete = false;
+      rows.pop();
+    }
+    counts.scanned += rows.length;
+    for (const row of rows) {
+      if (!eligible(source, row)) continue;
+      counts.eligibleRows++;
+      actors.add(row.actor);
+    }
+  }
+  counts.uniqueAccounts = actors.size;
+  const records = [...actors].map(actor => [actor,
+    sql("SELECT id,genesis,claim_id,claim FROM primary_namespaces WHERE actor=?", actor)[0]]);
+  for (const [actor, record] of records) {
+    if (!record) counts.missing++;
+    else if (!home) counts.unverified++;
+    else {
+      try {
+        await verifyPrimaryRecord(actor, record, home);
+        counts.verified++;
+      } catch { counts.invalid++; }
+    }
+  }
+  if (readPrimaryHome(sql) !== home) throw new Error("Namespace home changed during inventory");
+  return counts;
+}
 
 function enrolledHome(accounts) {
   if (!accounts.sql("SELECT 1 FROM namespace_signer WHERE slot=1").length)
@@ -30,26 +83,17 @@ export async function backfillPrimaryNamespaces(accounts, limit = 16) {
     source TEXT PRIMARY KEY, cursor INTEGER NOT NULL, ceiling INTEGER NOT NULL)`);
   // Freeze the upper bound once per source. New sign-ins enroll themselves.
   // Publisher tokens are optional on stores predating catalog initialization.
-  for (const source of Object.keys(inventory)) {
+  for (const source of sources(sql)) {
     if (sql("SELECT 1 FROM primary_backfill WHERE source=?", source).length) continue;
-    if (source === "publisher_tokens" &&
-        !sql("SELECT 1 FROM sqlite_master WHERE type='table' AND name='publisher_tokens'").length) continue;
     sql(`INSERT INTO primary_backfill SELECT ?,0,coalesce(max(rowid),0) FROM ${source}`, source);
   }
   const pending = () => sql("SELECT * FROM primary_backfill WHERE cursor<ceiling ORDER BY source LIMIT 1")[0];
   const page = pending();
   if (!page) return { scanned: 0, done: true };
-  const { source, cursor, ceiling } = page;
+  const { source, ceiling } = page;
   if (!Object.hasOwn(inventory, source)) throw new Error("Unknown primary backfill source");
-  const args = source === "web_sessions" ? [Date.now()] : [];
-  const rows = sql(`SELECT s.rowid AS position,${inventory[source]} FROM ${source} s
-    WHERE s.rowid>? AND s.rowid<=? ORDER BY s.rowid LIMIT ?`, ...args, cursor, ceiling, limit);
-  const actors = new Set();
-  for (const { actor, peer, reciprocal } of rows) {
-    if (!validPersonID(actor)) continue;
-    if (source === "id_links" && (!reciprocal || actor === peer || !validPersonID(peer))) continue;
-    actors.add(actor);
-  }
+  const rows = evidenceRows(sql, source, limit, Date.now(), page);
+  const actors = new Set(rows.filter(row => eligible(source, row)).map(row => row.actor));
   for (const actor of actors) await enrolledHome(accounts).primary(actor);
   // A failed page replays existing immutable receipts. A slower concurrent
   // pass cannot rewind a newer checkpoint after the signing awaits.

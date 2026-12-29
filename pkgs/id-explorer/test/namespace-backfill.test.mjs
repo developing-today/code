@@ -2,13 +2,70 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { digest } from "../graph/pack.mjs";
 import { PublisherAccounts } from "../src/identity.mjs";
-import { backfillLegacyPrimary, backfillPrimaryNamespaces } from "../src/namespace-backfill.mjs";
-import { verifyPrimaryClaim } from "../src/namespace-registry.mjs";
+import { backfillLegacyPrimary, backfillPrimaryNamespaces, inventoryPrimaryNamespaces } from "../src/namespace-backfill.mjs";
+import { graphRecord, primaryGenesis, verifyPrimaryClaim } from "../src/namespace-registry.mjs";
 import { catalogDb } from "./catalog-db.mjs";
 import { origin, worker } from "./launchpad-fixture.mjs";
 
 const account = n => "u-" + n.toString(16).padStart(64, "0");
 const receipts = accounts => accounts.sql("SELECT actor,id,claim_id,claim FROM primary_namespaces ORDER BY actor");
+
+test("private inventory counts distinct retained accounts without a signer, writes or checkpoints", async t => {
+  const storage = catalogDb();
+  t.after(storage.close);
+  const accounts = new PublisherAccounts(storage);
+  const { sql } = accounts;
+  const readOnly = { sql(query, ...args) {
+    assert.match(query, /^SELECT /);
+    if (query.includes("namespace_signer")) assert.match(query, /^SELECT home FROM namespace_signer /);
+    return sql(query, ...args);
+  } };
+  const empty = { complete: true, homeAvailable: false, scanned: 0, eligibleRows: 0,
+    uniqueAccounts: 0, verified: 0, missing: 0, invalid: 0, unverified: 0 };
+  for (const limit of [0, 1.5, 33]) await assert.rejects(inventoryPrimaryNamespaces(readOnly, limit), RangeError);
+  assert.deepEqual(await inventoryPrimaryNamespaces(readOnly), empty);
+  sql("INSERT INTO passkeys(credential,publisher) VALUES('one',?),('two',?),('bad','invalid')", account(1), account(2));
+  accounts.links.google("opaque", () => account(1));
+  sql("INSERT INTO id_links VALUES(?,?)", account(3), account(4));
+  sql("INSERT INTO web_sessions VALUES('expired',?,0)", account(5));
+  assert.deepEqual(await inventoryPrimaryNamespaces(readOnly, 1),
+    { ...empty, complete: false, scanned: 4, eligibleRows: 2, uniqueAccounts: 1, missing: 1 });
+  const expected = { ...empty, scanned: 6, eligibleRows: 3, uniqueAccounts: 2, missing: 2 };
+  await assert.rejects(inventoryPrimaryNamespaces({ sql(query, ...args) {
+    if (query.includes("FROM id_links")) throw new Error("interrupted");
+    return readOnly.sql(query, ...args);
+  } }), /interrupted/);
+  assert.deepEqual(await inventoryPrimaryNamespaces(readOnly, 3), expected);
+  assert.deepEqual(sql("SELECT 1 FROM namespace_signer"), []);
+  assert.deepEqual(receipts(accounts), []);
+  assert.deepEqual(sql("SELECT 1 FROM sqlite_master WHERE name='primary_backfill'"), []);
+});
+
+test("inventory verifies receipts against the existing home and fails closed on signer loss", async t => {
+  const storage = catalogDb();
+  t.after(storage.close);
+  const accounts = new PublisherAccounts(storage);
+  const { sql } = accounts;
+  const { claim } = await accounts.namespaces.primary(account(1));
+  sql("INSERT INTO passkeys(credential,publisher) VALUES('one',?),('two',?),('three',?)",
+    account(1), account(2), account(3));
+  // The graph IDs and genesis match a second account, but its signature does not.
+  const actor = account(2), root = primaryGenesis(claim.event.home, actor);
+  const forged = { ...claim, event: { ...claim.event, namespace: root.id, actor, raw: actor, normalized: actor } };
+  sql("INSERT INTO primary_namespaces VALUES(?,?,?,?,?)",
+    actor, root.id, root.bytes, graphRecord(forged).id, JSON.stringify(forged));
+  const before = receipts(accounts);
+  const expected = { complete: true, homeAvailable: true, scanned: 3, eligibleRows: 3,
+    uniqueAccounts: 3, verified: 1, missing: 1, invalid: 1, unverified: 0 };
+  assert.deepEqual(await inventoryPrimaryNamespaces(accounts), expected);
+  const interrupted = inventoryPrimaryNamespaces(accounts);
+  sql("DELETE FROM namespace_signer");
+  await assert.rejects(interrupted, /home changed/);
+  assert.deepEqual(await inventoryPrimaryNamespaces(accounts),
+    { ...expected, homeAvailable: false, verified: 0, invalid: 0, unverified: 2 });
+  assert.deepEqual(receipts(accounts), before);
+  assert.deepEqual(sql("SELECT 1 FROM namespace_signer"), []);
+});
 
 test("bounded private enrollment uses only proven accounts and resumes across restarts", async t => {
   const storage = catalogDb();
