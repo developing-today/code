@@ -130,6 +130,32 @@ export async function stageChip8Activity(snapshot, instantiate) {
   return candidate;
 }
 
+// Old Resistor Code saves used just the canonical decode command or a
+// seven-field challenge. The current guest validates both formats but adds
+// status/tier fields on serialization. Allow only those exact additions.
+export async function stageResistorActivity(snapshot, instantiate) {
+  bounded(snapshot);
+  const candidate = await instantiate();
+  candidate.restore(snapshot);
+  const next = candidate.snapshot();
+  const nope = () => new SaveError("The app could not reopen this exact copy.");
+  if (!candidate.view()) throw nope();
+  if (next === snapshot) return { candidate, legacyCommand: "" };
+
+  const decode = "(?:bands[456]|smd|eia96) [a-zA-Z0-9. -]+";
+  const legacyDecode = new RegExp("^" + decode + "$").test(snapshot);
+  const legacyRound = new RegExp("^(challenge-state(?: (?:0|[1-9][0-9]*)){6} ([01]))( " + decode + ")?$").exec(snapshot);
+  if (/[\r\n]/.test(snapshot) || (!legacyDecode && !legacyRound)) throw nope();
+  const expected = legacyDecode ? snapshot :
+    legacyRound[1] + " 0 " + legacyRound[2] + " 0" + (legacyRound[3] ?? "");
+  const marker = expected + "\n#status 1 ";
+  const status = next.slice(marker.length);
+  if (!next.startsWith(marker) || !status || /[\r\n]/.test(status)) throw nope();
+  // Reverse encoding once stored the same text as a forward decode. Do not
+  // fabricate the original mode, value formatting or tolerance selection.
+  return { candidate, legacyCommand: legacyDecode ? snapshot : "" };
+}
+
 // Subnet Calculator's v0.1.0 workspace predates Panel.keep_status. Let
 // only that exact legacy body acquire the status emitted by the current
 // guest; a reset, different command, schema drift or lost field still fails.
