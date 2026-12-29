@@ -14,6 +14,9 @@ From `pkgs/id/apps/sourdough-hydration` inside the pinned ID build environment o
 
 ```sh
 roc check core/main.roc
+roc check program/main.roc
+roc check web/main.roc
+roc check stdio/main.roc
 roc test core/main.roc
 python3 ../../scripts/roc_app_census.py --check --app sourdough-hydration
 bash program/build.sh
@@ -23,10 +26,10 @@ bash stdio/build.sh
 
 ## Host ABI & Platform Contracts
 
-- **World (`program/main.roc`)**: binds [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc) (`App.program`) targeting the Plaza Wasm32 ABI ([`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md)).
-- **Web (`web/main.roc`)**: binds [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) (`App.program`) targeting the Web Wasm ABI ([`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md)) at route `/sourdough-hydration` (`web/sourdough-hydration-web.wasm`).
-- **Stdio (`stdio/main.roc`)**: binds [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) (`App.stdio_program`; see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
-- **Capabilities & purity**: `app.toml` declares `purity = "pure"` and `permissions = []`, matching `wants = |_model| "{}"` at `core/App.roc:86-87` ([`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)).
+- **World (`program/main.roc`)**: binds [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc) (`App.program` at `core/App.roc:11-21`) targeting the Plaza Wasm32 ABI ([`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md)).
+- **Web (`web/main.roc`)**: binds [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) (`App.program` at `core/App.roc:11-21`) targeting the Web Wasm ABI ([`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md)) at route `/sourdough-hydration` (`web/sourdough-hydration-web.wasm`).
+- **Stdio (`stdio/main.roc`)**: binds [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) (`App.stdio_program` at `core/App.roc:23-32`; see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md) and [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)).
+- **Capabilities & purity**: `app.toml:22-23` declares `purity = "pure"` and `permissions = []`, matching `wants = |_model| "{}"` at `core/App.roc:86-87` under [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol).
 
 ## Arcade pass (2026-12-24, lane TX)
 
