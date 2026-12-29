@@ -121,7 +121,7 @@ proptest! {
 
         let path = verify_chain(&query, &grants, issued_at).unwrap();
         prop_assert_eq!(path.depth(), chain_len);
-        prop_assert_eq!(path.relays, relay_keys);
+        prop_assert_eq!(&path.relays, &relay_keys);
         let expected_rem = max_hops - (u32::try_from(chain_len).unwrap() + 1);
         prop_assert_eq!(path.remaining_hops, expected_rem);
         prop_assert_eq!(path.can_forward(), expected_rem > 0);

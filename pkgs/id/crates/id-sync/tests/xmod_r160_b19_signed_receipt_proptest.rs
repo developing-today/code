@@ -254,7 +254,7 @@ proptest! {
             observed_at: 100,
             location: "disk://blob".to_owned(),
         })
-        .admits_content());
+        .admits_content(), "stored-unverified holding must not admit content");
 
         // ReceiptLedger idempotence, duplicate-id conflict, and summary_at consistency.
         let mut ledger = ReceiptLedger::new();

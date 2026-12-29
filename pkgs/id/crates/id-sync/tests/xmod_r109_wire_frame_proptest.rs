@@ -75,7 +75,7 @@ proptest! {
             }
             None => {
                 let err = decoded.endpoint_kind();
-                prop_assert_eq!(err, Err(FrameError::UnknownKind(frame.kind)));
+                prop_assert_eq!(err.as_ref().err(), Some(&FrameError::UnknownKind(frame.kind)));
                 if let Err(e) = err {
                     prop_assert_eq!(e.code(), ErrorCode::UnknownType);
                 }
@@ -99,7 +99,7 @@ proptest! {
         let mut with_trailing = encoded.clone();
         with_trailing.extend_from_slice(&trailing);
         let trailing_res = FrameV1::decode(&with_trailing);
-        prop_assert_eq!(trailing_res, Err(FrameError::Trailing(trailing.len())));
+        prop_assert_eq!(trailing_res.as_ref().err(), Some(&FrameError::Trailing(trailing.len())));
         if let Err(e) = trailing_res {
             prop_assert_eq!(e.code(), ErrorCode::TruncatedFrame);
         }
@@ -112,7 +112,7 @@ proptest! {
             return Err(TestCaseError::fail("bad-major FrameV1 failed to encode"));
         };
         let major_res = FrameV1::decode(&bad_major_bytes);
-        prop_assert_eq!(major_res, Err(FrameError::UnsupportedMajor(bad_major)));
+        prop_assert_eq!(major_res.as_ref().err(), Some(&FrameError::UnsupportedMajor(bad_major)));
         if let Err(e) = major_res {
             prop_assert_eq!(e.code(), ErrorCode::UnsupportedVersion);
         }
@@ -128,14 +128,14 @@ proptest! {
     ) {
         frame.extensions.push((0_u16, ext_payload));
         let res = frame.encode();
-        prop_assert_eq!(res, Err(FrameError::ReservedExtension));
+        prop_assert_eq!(res.as_ref().err(), Some(&FrameError::ReservedExtension));
         if let Err(e) = res {
             prop_assert_eq!(e.code(), ErrorCode::TruncatedFrame);
         }
 
         let oversized = vec![0_u8; MAX_FRAME_BYTES + extra];
         let dec = FrameV1::decode(&oversized);
-        prop_assert_eq!(dec, Err(FrameError::Oversized(MAX_FRAME_BYTES + extra)));
+        prop_assert_eq!(dec.as_ref().err(), Some(&FrameError::Oversized(MAX_FRAME_BYTES + extra)));
         if let Err(e) = dec {
             prop_assert_eq!(e.code(), ErrorCode::OversizedFrame);
         }

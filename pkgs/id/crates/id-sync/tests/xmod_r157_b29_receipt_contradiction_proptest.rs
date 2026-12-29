@@ -224,7 +224,7 @@ proptest! {
         prop_assert!(matches!(
             verify_commitment(&registry, &sign_commitment(&oversized, &key), valid_from),
             Err(CommitmentError::TooManyRecipients { .. })
-        ));
+        ), "expected TooManyRecipients error");
     }
 
     #[test]
@@ -439,7 +439,7 @@ fn b29_verdict_and_error_labels_are_non_empty_and_distinct() {
 
     let err_labels = [
         CommitmentError::EmptyRecipients.label(),
-        CommitmentError::TooManyRecipients { count: 2048 }.label(),
+        CommitmentError::TooManyRecipients { len: 2048 }.label(),
         CommitmentError::InvalidInterval.label(),
         CommitmentError::BadSignature.label(),
         CommitmentError::NotYetValid.label(),

@@ -67,14 +67,14 @@ fn publish_registry(
 
 fn arb_occupancy() -> impl Strategy<Value = Occupancy> {
     prop_oneof![
-        Just(Occupancy::Empty),
+        Just(Occupancy::NearFull),
         Just(Occupancy::HasRoom),
         Just(Occupancy::Full),
     ]
 }
 
 fn arb_non_listed_visibility() -> impl Strategy<Value = Visibility> {
-    prop_oneof![Just(Visibility::Unlisted), Just(Visibility::Direct)]
+    Just(Visibility::Unlisted)
 }
 
 proptest! {
@@ -159,7 +159,7 @@ proptest! {
         prop_assert!(forward.considered.contains(&(
             Layer::Invite,
             Outcome::Superseded { seq: seq_lo },
-        )));
+        )), "expected invite offer superseded at seq_lo");
         prop_assert!(forward.considered.contains(&(Layer::Registry(reg_id), Outcome::Chosen)));
 
         // Tie on seq must be won by the earlier Layer (Invite < Pkarr < Registry).
@@ -196,7 +196,7 @@ proptest! {
             "PrivateCove".to_owned(),
             "hidden cove".to_owned(),
             Vec::new(),
-            Occupancy::Empty,
+            Occupancy::NearFull,
             vis,
             seq,
             NOW + 3_600,

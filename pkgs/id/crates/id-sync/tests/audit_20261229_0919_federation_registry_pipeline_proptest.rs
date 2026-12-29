@@ -205,7 +205,8 @@ proptest! {
             // At least one served registry must list each shown row.
             prop_assert!(
                 matches!(row.attribution[0].standing, StandingView::Listed { .. })
-                    || matches!(row.attribution[1].standing, StandingView::Listed { .. })
+                    || matches!(row.attribution[1].standing, StandingView::Listed { .. }),
+                "expected at least one Listed standing per row"
             );
             // Lookalikes never include self.
             prop_assert!(!row.lookalikes.contains(&row.world_id));
@@ -340,16 +341,16 @@ proptest! {
             .iter()
             .find(|r| r.world_id == hex_encode_32(&id_src_ban))
             .expect("src_ban still listed by mirror");
-        prop_assert!(matches!(src_ban_row.attribution[0].standing, StandingView::Delisted { .. }));
-        prop_assert!(matches!(src_ban_row.attribution[1].standing, StandingView::Listed { .. }));
+        prop_assert!(matches!(src_ban_row.attribution[0].standing, StandingView::Delisted { .. }), "expected source Delisted for src_ban");
+        prop_assert!(matches!(src_ban_row.attribution[1].standing, StandingView::Listed { .. }), "expected mirror Listed for src_ban");
 
         let local_ban_row = view
             .rows
             .iter()
             .find(|r| r.world_id == hex_encode_32(&id_local_ban))
             .expect("local_ban still listed by source");
-        prop_assert!(matches!(local_ban_row.attribution[0].standing, StandingView::Listed { .. }));
-        prop_assert!(matches!(local_ban_row.attribution[1].standing, StandingView::Delisted { .. }));
+        prop_assert!(matches!(local_ban_row.attribution[0].standing, StandingView::Listed { .. }), "expected source Listed for local_ban");
+        prop_assert!(matches!(local_ban_row.attribution[1].standing, StandingView::Delisted { .. }), "expected mirror Delisted for local_ban");
     }
 
     #[test]

@@ -194,7 +194,7 @@ proptest! {
             Ok(s) => s.clone(),
             Err(err) => return Err(TestCaseError::fail(format!("admit snap1 failed: {err}"))),
         };
-        prop_assert_eq!(admitted1, snap1);
+        prop_assert_eq!(admitted1, snap1.clone());
         prop_assert_eq!(holder.held(), Some(&snap1));
 
         // Same or older generation must be refused with NotNewer without mutating held().
@@ -218,7 +218,7 @@ proptest! {
             Ok(s) => s.clone(),
             Err(err) => return Err(TestCaseError::fail(format!("admit snap2 failed: {err}"))),
         };
-        prop_assert_eq!(admitted2, snap2);
+        prop_assert_eq!(admitted2, snap2.clone());
         prop_assert_eq!(holder.held(), Some(&snap2));
     }
 }

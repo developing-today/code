@@ -119,7 +119,7 @@ proptest! {
         prop_assert!(verified.curators(&world_id, now).is_empty());
         prop_assert!(verified.history(&world_id).is_empty());
         let continuity = verified.continuity(&world_id);
-        prop_assert_eq!(continuity, Continuity::default());
+        prop_assert_eq!(continuity.clone(), Continuity::default());
         prop_assert_eq!(continuity.span_seconds(), 0);
         prop_assert!(continuity.latest().is_none());
 

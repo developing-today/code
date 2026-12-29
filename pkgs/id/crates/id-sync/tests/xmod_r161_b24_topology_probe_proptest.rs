@@ -374,6 +374,12 @@ proptest! {
         let me_sk = SigningKey::from_bytes(&me_seed);
         let b_sk = SigningKey::from_bytes(&b_seed);
         let c_sk = SigningKey::from_bytes(&c_seed);
+        // Production evidence() filters entries with now >= expires_at
+        // (b24_topology_probe.rs:472-477) and record() sets
+        // expires_at = observed_at + ttl (:445-454). peer-b is observed
+        // at t0 + 1 and queried at t_exp = t0 + timeout, so its evidence
+        // is present only when ttl > timeout; couple ttl to timeout.
+        let ttl = timeout + 2 + (ttl % 400);
         let cfg = ProbeConfig {
             interval: 20,
             jitter: 10,

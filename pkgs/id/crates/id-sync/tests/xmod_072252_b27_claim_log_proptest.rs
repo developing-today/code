@@ -318,7 +318,7 @@ proptest! {
         prop_assert!(matches!(
             log.append(&registry, &unbound_evt.encode()),
             Err(ClaimError::Binding(BindingError::UnboundKey { .. }))
-        ));
+        ), "expected UnboundKey binding error");
 
         let mismatch_evt = sign_event(
             &make_body(
@@ -338,7 +338,7 @@ proptest! {
         prop_assert!(matches!(
             log.append(&registry, &mismatch_evt.encode()),
             Err(ClaimError::Binding(BindingError::IdentityMismatch { .. }))
-        ));
+        ), "expected IdentityMismatch binding error");
 
         let valid_evt = sign_event(
             &make_body(

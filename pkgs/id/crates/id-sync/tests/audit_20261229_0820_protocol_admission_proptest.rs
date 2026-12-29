@@ -102,7 +102,7 @@ proptest! {
             Err(LifecycleRejection::Gate(AdmissionRejection::Malformed(
                 EnvelopeError::Field { field: "domain", .. }
             )))
-        ));
+        ), "expected Malformed domain gate rejection");
     }
 
     #[test]
@@ -138,7 +138,7 @@ proptest! {
         prop_assert!(matches!(
             res,
             Err(LifecycleRejection::Gate(AdmissionRejection::Policy { .. }))
-        ));
+        ), "expected Policy gate rejection");
     }
 }
 

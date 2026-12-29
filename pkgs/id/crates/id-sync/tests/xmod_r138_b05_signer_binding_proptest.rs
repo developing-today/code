@@ -104,8 +104,8 @@ proptest! {
         );
         let unbound_err = verify_bound_signature(&reg, "alice", &pk_unbound, &preimage, &sig_unbound);
         prop_assert_eq!(
-            unbound_err,
-            Err(BindingError::UnboundKey {
+            unbound_err.as_ref().err(),
+            Some(&BindingError::UnboundKey {
                 key_fingerprint: key_fingerprint(&pk_unbound),
             })
         );
@@ -118,8 +118,8 @@ proptest! {
         corrupt_bob_sig[0] ^= 0xFF;
         let mismatch = verify_bound_signature(&reg, "alice", &pk_bob, &preimage, &corrupt_bob_sig);
         prop_assert_eq!(
-            mismatch,
-            Err(BindingError::IdentityMismatch {
+            mismatch.as_ref().err(),
+            Some(&BindingError::IdentityMismatch {
                 claimed: "alice".to_owned(),
                 bound_to: "bob".to_owned(),
                 key_fingerprint: key_fingerprint(&pk_bob),
@@ -133,7 +133,7 @@ proptest! {
         let mut bad_alice_sig = sig_alice;
         bad_alice_sig[0] ^= 0x01;
         let crypto_err = verify_bound_signature(&reg, "alice", &pk_alice, &preimage, &bad_alice_sig);
-        prop_assert_eq!(crypto_err, Err(BindingError::BadSignature));
+        prop_assert_eq!(crypto_err.as_ref().err(), Some(&BindingError::BadSignature));
         if let Err(err) = crypto_err {
             prop_assert!(!err.is_identity_failure());
         }
@@ -167,7 +167,7 @@ proptest! {
 
         let text = String::from_utf8(bytes_1)
             .map_err(|e| TestCaseError::fail(format!("non-utf8 json: {e}")))?;
-        prop_assert!(text.starts_with("{\"author\":\""));
+        prop_assert!(text.starts_with("{\"author\":\""), "legacy preimage must start with the author field");
         prop_assert_eq!(text.contains("\"after\":"), !after.is_empty());
     }
 }

@@ -57,7 +57,7 @@ proptest! {
 
         let before = lineage.clone();
         prop_assert_eq!(lineage.enroll(k2, t1), Err(LifecycleError::AlreadyEnrolled));
-        prop_assert_eq!(lineage, before);
+        prop_assert_eq!(&lineage, &before);
 
         let current = lineage.current();
         prop_assert!(current.is_some());
@@ -218,7 +218,7 @@ proptest! {
             lineage.rotate(k1, good_at, overlap),
             Err(LifecycleError::DuplicateKey)
         );
-        prop_assert_eq!(lineage, snap_before);
+        prop_assert_eq!(&lineage, &snap_before);
     }
 
     #[test]

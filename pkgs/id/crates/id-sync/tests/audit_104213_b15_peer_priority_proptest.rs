@@ -9,11 +9,11 @@
 
 #[allow(dead_code)]
 mod slices {
-    #[path = "../src/federation/slices/b20_request_identity.rs"]
+    #[path = "../../src/federation/slices/b20_request_identity.rs"]
     pub mod b20_request_identity;
-    #[path = "../src/federation/slices/b31_peer_classes.rs"]
+    #[path = "../../src/federation/slices/b31_peer_classes.rs"]
     pub mod b31_peer_classes;
-    #[path = "../src/federation/slices/b15_peer_priority.rs"]
+    #[path = "../../src/federation/slices/b15_peer_priority.rs"]
     pub mod b15_peer_priority;
 }
 

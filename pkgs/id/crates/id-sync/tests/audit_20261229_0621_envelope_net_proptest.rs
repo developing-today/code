@@ -10,8 +10,8 @@ use proptest::prelude::*;
 
 fn arb_reply() -> impl Strategy<Value = Reply> {
     prop_oneof![
-        Just(Reply::Applied),
-        Just(Reply::Duplicate),
+        any::<bool>().prop_map(|_| Reply::Applied),
+        any::<bool>().prop_map(|_| Reply::Duplicate),
         "[ -~]{0,120}".prop_map(|message| Reply::Refused { message }),
         "[ -~]{0,120}".prop_map(|message| Reply::Retry { message }),
     ]

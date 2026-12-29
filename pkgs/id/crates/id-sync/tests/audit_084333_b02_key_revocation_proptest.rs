@@ -203,7 +203,7 @@ proptest! {
                 quarantined_at: 370,
                 cause: AffectCause::AdmittedUnderRevocation,
             }
-        ));
+        ), "expected r-early quarantined at 370 under revocation");
     }
 
     #[test]

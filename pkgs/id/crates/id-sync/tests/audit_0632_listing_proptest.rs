@@ -148,9 +148,9 @@ proptest! {
         let Ok(direct_listing) = verify_listing(&signed, None, ListingSource::Direct, now) else {
             return Err(TestCaseError::fail("expected direct unlisted world to verify"));
         };
-        prop_assert_eq!(direct_listing.facts, ListingFacts::Unbound);
+        prop_assert_eq!(&direct_listing.facts, &ListingFacts::Unbound);
         prop_assert_eq!(direct_listing.operator(), None);
-        prop_assert_eq!(direct_listing.subject, ListingSubject::World { node_id });
+        prop_assert_eq!(&direct_listing.subject, &ListingSubject::World { node_id });
     }
 
     #[test]
@@ -276,8 +276,8 @@ proptest! {
         let Ok(listing) = verify_listing(&valid_app, None, source, issued_at) else {
             return Err(TestCaseError::fail("expected valid app listing without facts"));
         };
-        prop_assert_eq!(listing.subject, ListingSubject::App { content_hash });
-        prop_assert_eq!(listing.facts, ListingFacts::Unbound);
+        prop_assert_eq!(&listing.subject, &ListingSubject::App { content_hash });
+        prop_assert_eq!(&listing.facts, &ListingFacts::Unbound);
         prop_assert_eq!(listing.operator(), None);
 
         let invalid_app = sign_announcement(

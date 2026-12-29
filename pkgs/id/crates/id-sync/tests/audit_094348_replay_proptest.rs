@@ -78,7 +78,7 @@ proptest! {
         bytes in any::<[u8; 32]>(),
         pos in 0_usize..64,
         upper in prop_oneof![Just('A'), Just('B'), Just('C'), Just('D'), Just('E'), Just('F')],
-        non_hex in 'g'..='z',
+        non_hex in prop::char::range('g', 'z'),
         short_len in 0_usize..64,
         extra in "[0-9a-f]{1,16}",
     ) {

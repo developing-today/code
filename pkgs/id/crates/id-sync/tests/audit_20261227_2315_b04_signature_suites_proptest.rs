@@ -148,8 +148,8 @@ proptest! {
         // Fail-closed allowlist rejects known suite without falling back.
         let disallowed = SuiteRegistry::with_allowlist(&[]).verify(&env_bytes, &vk);
         prop_assert_eq!(
-            disallowed,
-            Err(SuiteError::DisallowedSuite(SUITE_ED25519_DET_CBOR_V1))
+            disallowed.as_ref().err(),
+            Some(&SuiteError::DisallowedSuite(SUITE_ED25519_DET_CBOR_V1))
         );
         if let Err(err) = disallowed {
             prop_assert!(err.is_policy_rejection());
@@ -212,7 +212,7 @@ proptest! {
             return Err(TestCaseError::fail("unknown-suite envelope encoding must succeed"));
         };
         let err = SuiteRegistry::v1().verify(&env_bytes, &vk);
-        prop_assert_eq!(err, Err(SuiteError::UnknownSuite(suite_id)));
+        prop_assert_eq!(err.as_ref().err(), Some(&SuiteError::UnknownSuite(suite_id)));
         if let Err(e) = err {
             prop_assert!(e.is_policy_rejection());
             prop_assert_eq!(e.label(), "unknown_suite");

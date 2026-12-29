@@ -116,7 +116,7 @@ proptest! {
             };
             prop_assert_eq!(reg_listing, listing);
         } else {
-            prop_assert_eq!(registry, Err(ListingRefusal::UnlistedInRegistry));
+            prop_assert_eq!(&registry, &Err(ListingRefusal::UnlistedInRegistry));
             if let Err(err) = registry {
                 prop_assert_eq!(err.code(), "listing.unlisted_in_registry");
             }
@@ -150,7 +150,7 @@ proptest! {
             return Err(TestCaseError::fail("bound announcement must sign"));
         };
         let missing = verify_listing(&bound_signed, None, ListingSource::Registry, now);
-        prop_assert_eq!(missing, Err(ListingRefusal::FactsMissing));
+        prop_assert_eq!(missing.as_ref().err(), Some(&ListingRefusal::FactsMissing));
         if let Err(err) = missing {
             prop_assert_eq!(err.code(), "listing.facts_missing");
         }
@@ -168,7 +168,7 @@ proptest! {
             return Err(TestCaseError::fail("unbound announcement must sign"));
         };
         let unsolicited = verify_listing(&unbound_signed, Some(&record), ListingSource::Direct, now);
-        prop_assert_eq!(unsolicited, Err(ListingRefusal::FactsMismatch));
+        prop_assert_eq!(unsolicited.as_ref().err(), Some(&ListingRefusal::FactsMismatch));
         if let Err(err) = unsolicited {
             prop_assert_eq!(err.code(), "listing.facts_mismatch");
         }
@@ -219,8 +219,8 @@ proptest! {
         let Ok(app_listing) = verify_listing(&app_signed, None, ListingSource::Registry, now) else {
             return Err(TestCaseError::fail("valid app listing must verify"));
         };
-        prop_assert_eq!(app_listing.subject, ListingSubject::App { content_hash });
-        prop_assert_eq!(app_listing.facts, ListingFacts::Unbound);
+        prop_assert_eq!(&app_listing.subject, &ListingSubject::App { content_hash });
+        prop_assert_eq!(&app_listing.facts, &ListingFacts::Unbound);
         prop_assert_eq!(app_listing.operator(), None);
 
         let expired = verify_listing(
@@ -247,7 +247,7 @@ proptest! {
             return Err(TestCaseError::fail("app-with-facts announcement must sign"));
         };
         let refused = verify_listing(&bad_app_signed, None, ListingSource::Direct, now);
-        prop_assert_eq!(refused, Err(ListingRefusal::FactsOnApp));
+        prop_assert_eq!(refused.as_ref().err(), Some(&ListingRefusal::FactsOnApp));
         if let Err(err) = refused {
             prop_assert_eq!(err.code(), "listing.facts_on_app");
         }

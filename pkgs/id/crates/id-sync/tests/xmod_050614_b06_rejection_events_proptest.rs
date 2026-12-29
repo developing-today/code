@@ -156,7 +156,8 @@ proptest! {
         prop_assert_eq!(observed.log().len(), expected_rejections);
         prop_assert_eq!(observed.log().verify_chain(), Ok(()));
         prop_assert_eq!(captured.borrow().len(), expected_rejections);
-        prop_assert_eq!(captured.borrow().as_slice(), observed.log().events());
+        let captured_events = captured.borrow();
+        prop_assert_eq!(captured_events.as_slice(), observed.log().events());
 
         let snap = observed.snapshot();
         prop_assert_eq!(snap.total_rejections, expected_rejections);
@@ -309,14 +310,12 @@ proptest! {
         prop_assert_eq!(res, Err(RejectReason::Unsigned));
         if let Some(ev) = observed.log().events().first() {
             prop_assert_eq!(ev.class(), reason_class(&RejectReason::Unsigned));
-            prop_assert_eq!(
-                ev.key_status,
-                if bound_attempt {
-                    KeyStatus::BoundTo("alice".to_owned())
-                } else {
-                    KeyStatus::Unbound
-                }
-            );
+            let expected_status = if bound_attempt {
+                KeyStatus::BoundTo("alice".to_owned())
+            } else {
+                KeyStatus::Unbound
+            };
+            prop_assert_eq!(&ev.key_status, &expected_status);
         }
     }
 }

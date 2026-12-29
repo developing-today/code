@@ -125,11 +125,11 @@ proptest! {
         );
 
         let reg_err = verify_listing(&ann, None, ListingSource::Registry, BASE_NOW).unwrap_err();
-        prop_assert_eq!(reg_err, ListingRefusal::UnlistedInRegistry);
+        prop_assert_eq!(&reg_err, &ListingRefusal::UnlistedInRegistry);
         prop_assert_eq!(reg_err.code(), "listing.unlisted_in_registry");
 
         let direct = verify_listing(&ann, None, ListingSource::Direct, BASE_NOW).unwrap();
-        prop_assert_eq!(direct.facts, ListingFacts::Unbound);
+        prop_assert_eq!(&direct.facts, &ListingFacts::Unbound);
         prop_assert_eq!(direct.operator(), None);
     }
 
@@ -155,7 +155,7 @@ proptest! {
         );
         let err_missing =
             verify_listing(&ann_bound, None, ListingSource::Direct, BASE_NOW).unwrap_err();
-        prop_assert_eq!(err_missing, ListingRefusal::FactsMissing);
+        prop_assert_eq!(&err_missing, &ListingRefusal::FactsMissing);
         prop_assert_eq!(err_missing.code(), "listing.facts_missing");
 
         let ann_unbound = make_signed_announcement(
@@ -170,7 +170,7 @@ proptest! {
         let err_unexpected =
             verify_listing(&ann_unbound, Some(&record), ListingSource::Direct, BASE_NOW)
                 .unwrap_err();
-        prop_assert_eq!(err_unexpected, ListingRefusal::FactsMismatch);
+        prop_assert_eq!(&err_unexpected, &ListingRefusal::FactsMismatch);
         prop_assert_eq!(err_unexpected.code(), "listing.facts_mismatch");
 
         let mut wrong_digest = digest;
@@ -190,11 +190,11 @@ proptest! {
         prop_assert_eq!(err_mismatch, ListingRefusal::FactsMismatch);
 
         let mut bad_sig = record.clone();
-        bad_sig.signature = "00".repeat(64);
+        bad_sig.signature = [0u8; 64];
         let err_sig =
             verify_listing(&ann_bound, Some(&bad_sig), ListingSource::Direct, BASE_NOW)
                 .unwrap_err();
-        prop_assert_eq!(err_sig, ListingRefusal::FactsSignature);
+        prop_assert_eq!(&err_sig, &ListingRefusal::FactsSignature);
         prop_assert_eq!(err_sig.code(), "listing.facts_signature");
 
         let ann_app_bad = make_signed_announcement(

@@ -148,7 +148,7 @@ proptest! {
                 prop_assert_eq!(notice.kind, NoticeKind::Loop);
                 prop_assert!(notice.kind.is_loop());
                 prop_assert_eq!(notice.sender, Some(relay_id));
-                prop_assert_eq!(notice.evidence, grants);
+                prop_assert_eq!(&notice.evidence, &grants);
                 prop_assert_eq!(notice.recipients(), vec![query.origin, relay_id]);
                 prop_assert_eq!(verify_notice(&query, &notice), Ok(()));
             }

@@ -130,7 +130,7 @@ proptest! {
         let mut tampered = sig;
         tampered[flip_idx] ^= 0x01;
         let bad = verify_bound_signature(&reg, &owner, &vk, &preimage, &tampered);
-        prop_assert_eq!(bad, Err(BindingError::BadSignature));
+        prop_assert_eq!(bad.as_ref().err(), Some(&BindingError::BadSignature));
         if let Err(err) = bad {
             prop_assert!(!err.is_identity_failure());
             prop_assert_eq!(err.label(), "bad_signature");

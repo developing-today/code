@@ -294,7 +294,7 @@ proptest! {
             let text = String::from_utf8(b1.clone());
             prop_assert!(text.is_ok());
             if let Ok(s) = text {
-                prop_assert!(s.starts_with("{\"author\":"));
+                prop_assert!(s.starts_with("{\"author\":"), "legacy preimage must start with the author field");
                 prop_assert_eq!(s.contains("\"after\":"), !after.is_empty());
             }
 

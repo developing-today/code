@@ -46,13 +46,13 @@ proptest! {
 
         // Unaddressed direct arrival is refused with no notice.
         let unaddressed = informer.arrive(&query, &[], false, now);
-        prop_assert_eq!(unaddressed, Arrival::Refused(Refusal::NotAddressed));
+        prop_assert_eq!(&unaddressed, &Arrival::Refused(Refusal::NotAddressed));
         prop_assert!(!unaddressed.should_run());
         prop_assert!(unaddressed.notice().is_none());
 
         // First addressed direct arrival runs.
         let first = informer.arrive(&query, &[], true, now);
-        prop_assert_eq!(first, Arrival::Run);
+        prop_assert_eq!(&first, &Arrival::Run);
         prop_assert!(first.should_run());
         prop_assert!(first.notice().is_none());
 

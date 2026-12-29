@@ -172,9 +172,9 @@ proptest! {
             prop_assert_eq!(recorded.visibility, Visibility::LocalOnly);
             prop_assert!(!recorded.signed);
             if *use_bound {
-                prop_assert_eq!(recorded.key_status, KeyStatus::BoundTo("bound-peer".to_owned()));
+                prop_assert_eq!(&recorded.key_status, &KeyStatus::BoundTo("bound-peer".to_owned()));
             } else {
-                prop_assert_eq!(recorded.key_status, KeyStatus::Unbound);
+                prop_assert_eq!(&recorded.key_status, &KeyStatus::Unbound);
             }
             expected_prev = recorded.digest();
         }

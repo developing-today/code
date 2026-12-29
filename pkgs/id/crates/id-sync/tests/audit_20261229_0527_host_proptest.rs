@@ -71,6 +71,6 @@ proptest! {
         prop_assert_eq!(outcome.is_duplicate(), !is_applied);
         prop_assert_ne!(outcome.is_applied(), outcome.is_duplicate());
         prop_assert_eq!(outcome, outcome);
-        prop_assert!(!format!("{outcome:?}").is_empty());
+        prop_assert!(!format!("{:?}", outcome).is_empty());
     }
 }

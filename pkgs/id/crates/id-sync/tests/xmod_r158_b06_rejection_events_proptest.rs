@@ -237,8 +237,8 @@ proptest! {
         prop_assert_eq!(exported.borrow().len(), 1);
         prop_assert_eq!(gate.log().events()[0].class(), "replay");
         prop_assert_eq!(
-            gate.log().events()[0].key_status,
-            KeyStatus::BoundTo("peer-bound".to_owned())
+            &gate.log().events()[0].key_status,
+            &KeyStatus::BoundTo("peer-bound".to_owned())
         );
         prop_assert!(gate.log().events()[0].signed);
 

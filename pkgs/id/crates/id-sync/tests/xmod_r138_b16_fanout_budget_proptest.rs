@@ -181,7 +181,7 @@ proptest! {
         };
         prop_assert_eq!(child_grant.request_id, grant.request_id);
         prop_assert_eq!(child_grant.deadline, deadline);
-        prop_assert_eq!(child_grant.vector, child_vec.clone());
+        prop_assert_eq!(&child_grant.vector, &child_vec);
 
         let rem = alloc.remaining();
         prop_assert_eq!(

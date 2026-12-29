@@ -67,13 +67,13 @@ proptest! {
         host in "[a-z][a-z0-9]{1,10}",
         tail in "[a-z0-9]{1,8}",
     ) {
-        prop_assert!(RelaySinks::new([format!("ftp://{host}.example/pkarr")]).is_err());
-        prop_assert!(RelaySinks::new([format!("{host}.example/pkarr")]).is_err());
+        prop_assert!(RelaySinks::new([format!("ftp://{}.example/pkarr", host)]).is_err());
+        prop_assert!(RelaySinks::new([format!("{}.example/pkarr", host)]).is_err());
         prop_assert!(RelaySinks::new(["https://"]).is_err());
         prop_assert!(RelaySinks::new(["https:///pkarr"]).is_err());
-        prop_assert!(RelaySinks::new([format!("https://{host}.example/pkarr?{tail}=1")]).is_err());
-        prop_assert!(RelaySinks::new([format!("https://{host}.example/pkarr#{tail}")]).is_err());
-        prop_assert!(RelaySinks::new([format!("https://{host}.example/pk arr/{tail}")]).is_err());
+        prop_assert!(RelaySinks::new([format!("https://{}.example/pkarr?{}=1", host, tail)]).is_err());
+        prop_assert!(RelaySinks::new([format!("https://{}.example/pkarr#{}", host, tail)]).is_err());
+        prop_assert!(RelaySinks::new([format!("https://{}.example/pk arr/{}", host, tail)]).is_err());
     }
 
     /// `PublishReport::succeeded` holds iff at least one relay returned

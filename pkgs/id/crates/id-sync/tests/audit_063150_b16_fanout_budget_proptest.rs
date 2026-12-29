@@ -241,7 +241,7 @@ proptest! {
             let child_grant = res.unwrap();
             prop_assert_eq!(child_grant.request_id, RequestId(req_id));
             prop_assert_eq!(child_grant.deadline, deadline);
-            prop_assert_eq!(child_grant.vector, cvec.clone());
+            prop_assert_eq!(&child_grant.vector, &cvec);
 
             let rem = alloc.remaining();
             prop_assert_eq!(

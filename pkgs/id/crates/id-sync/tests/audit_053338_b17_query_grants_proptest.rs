@@ -130,7 +130,7 @@ proptest! {
         );
         let g_wide = RelayGrant::issue(&r1_sk, &q_wide, None, leaf_vk, 301);
         let res_wide = verify_chain(&q_wide, &[g_wide], 150);
-        prop_assert_eq!(res_wide, Err(ChainError::ExpiryWidened { index: 0 }));
+        prop_assert_eq!(res_wide.clone(), Err(ChainError::ExpiryWidened { index: 0 }));
         prop_assert_eq!(res_wide.unwrap_err().grant_index(), Some(0));
 
         // 2. HopBoundExceeded at index 0 when max_hops == 1
@@ -151,7 +151,7 @@ proptest! {
         g2.parent_grant_digest = Some([0xee; 32]);
         g2.sign(&r2_sk);
         let res_broken = verify_chain(&q_wide, &[g1, g2], 150);
-        prop_assert_eq!(res_broken, Err(ChainError::BrokenLink { index: 1 }));
+        prop_assert_eq!(res_broken.clone(), Err(ChainError::BrokenLink { index: 1 }));
         prop_assert_eq!(res_broken.unwrap_err().grant_index(), Some(1));
     }
 

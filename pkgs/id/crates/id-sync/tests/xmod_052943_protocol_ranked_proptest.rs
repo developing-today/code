@@ -200,15 +200,17 @@ proptest! {
         limit in 1u32..20,
         prefer_name in any::<bool>(),
     ) {
-        let mut tags = Vec::with_capacity(low_count + mid_count + high_count);
+        // TagInfo is not Clone in the pinned iroh-blobs; keep the
+        // construction specs and rebuild a fresh tag per push.
+        let mut tag_specs: Vec<(String, u8)> = Vec::with_capacity(low_count + mid_count + high_count);
         for i in 0..low_count {
-            tags.push(make_tag(&format!("z_{i}_key_tail"), (i % 251) as u8));
+            tag_specs.push((format!("z_{i}_key_tail"), (i % 251) as u8));
         }
         for i in 0..mid_count {
-            tags.push(make_tag(&format!("key_prefix_{i}"), ((i + 17) % 251) as u8));
+            tag_specs.push((format!("key_prefix_{i}"), ((i + 17) % 251) as u8));
         }
         for i in 0..high_count {
-            tags.push(make_tag("KEY", ((i + 53) % 251) as u8));
+            tag_specs.push(("KEY".to_owned(), ((i + 53) % 251) as u8));
         }
 
         let unb_res = RankedFind::new("key", prefer_name, None, &[]);
@@ -219,10 +221,10 @@ proptest! {
         prop_assert!(last_res.is_ok());
 
         if let (Ok(mut unb), Ok(mut first), Ok(mut last)) = (unb_res, first_res, last_res) {
-            for t in &tags {
-                prop_assert!(unb.push(t.clone()).is_ok());
-                prop_assert!(first.push(t.clone()).is_ok());
-                prop_assert!(last.push(t.clone()).is_ok());
+            for (name, byte) in &tag_specs {
+                prop_assert!(unb.push(make_tag(name, *byte)).is_ok());
+                prop_assert!(first.push(make_tag(name, *byte)).is_ok());
+                prop_assert!(last.push(make_tag(name, *byte)).is_ok());
             }
 
             let (unb_total, unb_rows) = unb.finish();

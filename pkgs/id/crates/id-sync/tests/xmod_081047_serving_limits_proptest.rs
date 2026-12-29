@@ -359,7 +359,7 @@ proptest! {
                 &share_lim,
                 t0,
             );
-            prop_assert!(matches!(res, Err(ServingRefusal::RateLimited { .. })));
+            prop_assert!(matches!(res, Err(ServingRefusal::RateLimited { .. })), "expected RateLimited refusal");
             prop_assert_eq!(gate.owner_remaining_budget("owner-x", t0), budget_before);
         }
     }

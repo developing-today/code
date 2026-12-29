@@ -15,7 +15,7 @@ use proptest::prelude::*;
 
 fn arb_meta_request() -> impl Strategy<Value = MetaRequest> {
     prop_oneof![
-        Just(MetaRequest::List),
+        any::<bool>().prop_map(|_| MetaRequest::List),
         "[a-zA-Z0-9._/-]{0,48}".prop_map(|filename| MetaRequest::Get { filename }),
         "[a-zA-Z0-9._/-]{0,48}".prop_map(|filename| MetaRequest::Delete { filename }),
         ("[a-zA-Z0-9._/-]{0,32}", "[a-zA-Z0-9._/-]{0,32}")
@@ -32,10 +32,10 @@ fn arb_ok_meta_response() -> impl Strategy<Value = MetaResponse> {
         any::<bool>().prop_map(|success| MetaResponse::Rename { success }),
         any::<bool>().prop_map(|success| MetaResponse::Copy { success }),
         any::<bool>().prop_map(|success| MetaResponse::SetTag { success }),
-        any::<bool>().prop_map(|success| MetaResponse::DelTag { success }),
-        Just(MetaResponse::Get { hash: None }),
-        Just(MetaResponse::List { items: Vec::new() }),
-        Just(MetaResponse::Find {
+        (any::<bool>(), any::<u32>()).prop_map(|(success, deleted)| MetaResponse::DelTag { success, deleted }),
+        any::<bool>().prop_map(|_| MetaResponse::Get { hash: None }),
+        any::<bool>().prop_map(|_| MetaResponse::List { items: Vec::new() }),
+        any::<bool>().prop_map(|_| MetaResponse::Find {
             matches: Vec::new(),
         }),
     ]

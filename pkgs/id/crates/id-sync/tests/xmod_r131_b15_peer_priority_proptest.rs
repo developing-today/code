@@ -197,10 +197,10 @@ proptest! {
 
         let outcome = search.outcome();
         prop_assert!(outcome.local_not_found);
-        prop_assert_eq!(outcome.absent_at, vec!["a".to_owned()]);
-        prop_assert_eq!(outcome.failed_at, vec!["b".to_owned()]);
-        prop_assert_eq!(outcome.pending, None);
-        prop_assert_eq!(outcome.not_asked, vec!["c".to_owned()]);
+        prop_assert_eq!(&outcome.absent_at, &vec!["a".to_owned()]);
+        prop_assert_eq!(&outcome.failed_at, &vec!["b".to_owned()]);
+        prop_assert_eq!(&outcome.pending, &None);
+        prop_assert_eq!(&outcome.not_asked, &vec!["c".to_owned()]);
         prop_assert!(outcome.has_gaps());
         prop_assert_eq!(Source::Local < Source::Remote("a".to_owned()), true);
     }

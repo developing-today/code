@@ -16,6 +16,15 @@ fn to_hex_lower(bytes: &[u8]) -> String {
     out
 }
 
+/// Current production `Outbox::enqueue` validates the target with
+/// `check_target` (envelope_outbox.rs:840): it must parse as an endpoint
+/// ticket or a bare node ID. Production's own tests use a node-ID string
+/// (envelope_outbox.rs:1006-1008 `target()`); the old literal
+/// "target-node" is refused by design.
+fn target() -> String {
+    to_hex_lower(&SigningKey::from_bytes(&[7u8; 32]).verifying_key().to_bytes())
+}
+
 fn make_envelope(seed: [u8; 32], at: u64) -> Option<Envelope> {
     let key = SigningKey::from_bytes(&seed);
     let from = to_hex_lower(&key.verifying_key().to_bytes());
@@ -55,7 +64,7 @@ proptest! {
                 for i in 0..count {
                     if let Some(env) = make_envelope(seed, now.saturating_add(i as u64)) {
                         let id = env.id.clone();
-                        prop_assert!(outbox.enqueue("target-node", env).is_ok());
+                        prop_assert!(outbox.enqueue(&target(), env).is_ok());
                         ids.push(id);
                     }
                 }
@@ -89,7 +98,7 @@ proptest! {
             let path = dir.path().join("outbox.jsonl");
             if let (Ok(mut outbox), Some(env)) = (Outbox::open(&path), make_envelope(seed, start_now)) {
                 let id = env.id.clone();
-                prop_assert!(outbox.enqueue("target-node", env).is_ok());
+                prop_assert!(outbox.enqueue(&target(), env).is_ok());
 
                 let mut clock = start_now;
                 for attempt in 1..MAX_ATTEMPTS {
@@ -143,7 +152,7 @@ proptest! {
             let path = dir.path().join("outbox.jsonl");
             if let (Ok(mut outbox), Some(env)) = (Outbox::open(&path), make_envelope(seed, now)) {
                 let id = env.id.clone();
-                prop_assert!(outbox.enqueue("target-node", env).is_ok());
+                prop_assert!(outbox.enqueue(&target(), env).is_ok());
 
                 let outcome = if delivered {
                     Outcome::Delivered
