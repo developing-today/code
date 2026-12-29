@@ -39,26 +39,26 @@ Verified directly from [IETF Datatracker `draft-ietf-avtcore-rtp-over-quic`](htt
 
 ## 3. History, Status & Ecosystem Reality (`2022`–`2026`)
 
-| Milestone | Date | Status / Significance | Source |
-| :--- | :--- | :--- | :--- |
-| `draft-engelbart-rtp-over-quic` | Jun 2022 | Initial individual proposal adopted by IETF AVTCORE WG | [AVTCORE WG](https://datatracker.ietf.org/group/avtcore/) |
-| Meetecho `RoQ` & `imquic` Prototypes | Jul–Sep 2024 | Bridged two WebRTC PeerConnections over RoQ (`savetodisk`/`playfromdisk` IVF demos), then shifted focus to MoQ + WebRTC interop | [Meetecho RoQ](https://www.meetecho.com/blog/roq-n-roll/), [Meetecho MoQ](https://www.meetecho.com/blog/moq-webrtc/) |
-| `draft-ietf-avtcore-rtp-over-quic-14` | Mar 20, 2025 | Latest published revision (33 pages); entered WGLC with Feb 2026 Experimental RFC target, then **expired and stalled** | [IETF Datatracker](https://datatracker.ietf.org/doc/draft-ietf-avtcore-rtp-over-quic/) |
-| `draft-ietf-avtcore-sdp-roq-00` | Oct 11, 2025 | Unadopted SDP Offer/Answer signaling draft for SIP/WebRTC RoQ negotiation; expired Apr 14, 2026 | [IETF Archive](https://www.ietf.org/archive/id/draft-ietf-avtcore-sdp-roq-00.html) |
-| Late-2026 Industry Verdict | Jun–Nov 2026 | Explicitly ruled out for production surveillance/camera fleets due to expired draft status; `MoQ` (`MD2G-Cast`, `MultiMoQ`, Cloudflare relays) and `imquic` MoQ demos dominate real-time QUIC media | [Fora Soft](https://www.forasoft.com/learn/video-surveillance/articles-vms/rtsp-rtp-surveillance-on-the-wire), [Meetecho Blog](https://www.meetecho.com/blog/) |
+| Milestone                             | Date         | Status / Significance                                                                                                                                                                               | Source                                                                                                                                                         |
+| :------------------------------------ | :----------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `draft-engelbart-rtp-over-quic`       | Jun 2022     | Initial individual proposal adopted by IETF AVTCORE WG                                                                                                                                              | [AVTCORE WG](https://datatracker.ietf.org/group/avtcore/)                                                                                                      |
+| Meetecho `RoQ` & `imquic` Prototypes  | Jul–Sep 2024 | Bridged two WebRTC PeerConnections over RoQ (`savetodisk`/`playfromdisk` IVF demos), then shifted focus to MoQ + WebRTC interop                                                                     | [Meetecho RoQ](https://www.meetecho.com/blog/roq-n-roll/), [Meetecho MoQ](https://www.meetecho.com/blog/moq-webrtc/)                                           |
+| `draft-ietf-avtcore-rtp-over-quic-14` | Mar 20, 2025 | Latest published revision (33 pages); entered WGLC with Feb 2026 Experimental RFC target, then **expired and stalled**                                                                              | [IETF Datatracker](https://datatracker.ietf.org/doc/draft-ietf-avtcore-rtp-over-quic/)                                                                         |
+| `draft-ietf-avtcore-sdp-roq-00`       | Oct 11, 2025 | Unadopted SDP Offer/Answer signaling draft for SIP/WebRTC RoQ negotiation; expired Apr 14, 2026                                                                                                     | [IETF Archive](https://www.ietf.org/archive/id/draft-ietf-avtcore-sdp-roq-00.html)                                                                             |
+| Late-2026 Industry Verdict            | Jun–Nov 2026 | Explicitly ruled out for production surveillance/camera fleets due to expired draft status; `MoQ` (`MD2G-Cast`, `MultiMoQ`, Cloudflare relays) and `imquic` MoQ demos dominate real-time QUIC media | [Fora Soft](https://www.forasoft.com/learn/video-surveillance/articles-vms/rtsp-rtp-surveillance-on-the-wire), [Meetecho Blog](https://www.meetecho.com/blog/) |
 
 ## 4. Comparative Matrix & Benchmarks: `RoQ` vs. `MoQ` vs. `WebRTC`
 
 Grounded in [ResearchGate Remote Rendering Study (May 2025)](https://www.researchgate.net/publication/392167970_Streaming_Remote_rendering_services_Comparison_of_QUIC-based_and_WebRTC_Protocols), [Meetecho MoQ/WebRTC analysis](https://www.meetecho.com/blog/moq-webrtc/), and [IETF Datatracker](https://datatracker.ietf.org/doc/draft-ietf-avtcore-rtp-over-quic/):
 
-| Dimension | `RTP over QUIC` (`RoQ`) | `Media over QUIC` (`MoQ`) | `WebRTC` (`ICE` + `DTLS-SRTP`) |
-| :--- | :--- | :--- | :--- |
-| **IETF Status (`2026`)** | Expired draft `-14` (stalled in WGLC) | Active WG drafts (`draft-22`/`23`) with live CDN/relay interop | Mature RFCs (`RFC 8825`+) |
-| **Topology** | Point-to-point / SFU-to-SFU | Pub/Sub with cacheable **relays** (1-to-N fan-out) | Peer-to-peer or SFU |
-| **Browser Support** | **None** (no native browser RoQ API) | **Baseline** via WebTransport (Safari `26.4`, Chrome, Firefox) | Universal (`RTCPeerConnection`) |
-| **Connection Startup** | Fast (QUIC handshake skips ICE/DTLS/SDP), **slower than MoQ** because end-to-end transmission starts post-handshake | **Fastest** (~60% faster than WebRTC; relays already hold active tracks ready to redirect) | Slowest (signaling + ICE + DTLS + SRTP negotiation) |
-| **Latency (Wi-Fi / 5G)** | ~30% lower latency expected vs. WebRTC in XR remote-rendering tests | Comparable ~30% latency improvement + relay scalability | Higher startup/signaling overhead; mature jitter buffers |
-| **Legacy RTP Reuse** | Native (carries RTP/RTCP directly; zero H.264 NAL re-packetization) | Requires RTP↔MoQ object translation (e.g., H.264 Annex B vs. RTP NAL rules) | Native RTP/SRTP |
+| Dimension                | `RTP over QUIC` (`RoQ`)                                                                                             | `Media over QUIC` (`MoQ`)                                                                  | `WebRTC` (`ICE` + `DTLS-SRTP`)                           |
+| :----------------------- | :------------------------------------------------------------------------------------------------------------------ | :----------------------------------------------------------------------------------------- | :------------------------------------------------------- |
+| **IETF Status (`2026`)** | Expired draft `-14` (stalled in WGLC)                                                                               | Active WG drafts (`draft-22`/`23`) with live CDN/relay interop                             | Mature RFCs (`RFC 8825`+)                                |
+| **Topology**             | Point-to-point / SFU-to-SFU                                                                                         | Pub/Sub with cacheable **relays** (1-to-N fan-out)                                         | Peer-to-peer or SFU                                      |
+| **Browser Support**      | **None** (no native browser RoQ API)                                                                                | **Baseline** via WebTransport (Safari `26.4`, Chrome, Firefox)                             | Universal (`RTCPeerConnection`)                          |
+| **Connection Startup**   | Fast (QUIC handshake skips ICE/DTLS/SDP), **slower than MoQ** because end-to-end transmission starts post-handshake | **Fastest** (~60% faster than WebRTC; relays already hold active tracks ready to redirect) | Slowest (signaling + ICE + DTLS + SRTP negotiation)      |
+| **Latency (Wi-Fi / 5G)** | ~30% lower latency expected vs. WebRTC in XR remote-rendering tests                                                 | Comparable ~30% latency improvement + relay scalability                                    | Higher startup/signaling overhead; mature jitter buffers |
+| **Legacy RTP Reuse**     | Native (carries RTP/RTCP directly; zero H.264 NAL re-packetization)                                                 | Requires RTP↔MoQ object translation (e.g., H.264 Annex B vs. RTP NAL rules)                | Native RTP/SRTP                                          |
 
 ## 5. Failure Modes & Design Trade-Offs
 
@@ -70,7 +70,7 @@ Grounded in [ResearchGate Remote Rendering Study (May 2025)](https://www.researc
 ## 6. Cross-Platform, Wasm & Android Implications
 
 - **Browser / Wasm (`id` Web & `roc-arcade` Web)**: Because browsers do not expose raw QUIC sockets or arbitrary ALPNs (`roq-14`), Wasm/browser clients **cannot** speak RoQ. Any browser-facing media transport must use **WebTransport + MoQ** or **WebRTC**.
-- **Android / Native Rust (`id` Mobile & `fleet`)**: While a native Rust app using `noq`/`quinn` *could* implement RoQ's minimal framing in a few hundred lines, doing so creates a dead-end protocol island incompatible with browser clients and Cloudflare's MoQ relays.
+- **Android / Native Rust (`id` Mobile & `fleet`)**: While a native Rust app using `noq`/`quinn` _could_ implement RoQ's minimal framing in a few hundred lines, doing so creates a dead-end protocol island incompatible with browser clients and Cloudflare's MoQ relays.
 
 ## 7. Concrete Relevance & Actionable Decision for `developing-today/code`
 

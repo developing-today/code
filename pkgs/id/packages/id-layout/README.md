@@ -97,8 +97,9 @@ Pure 1D deterministic track distribution and gap/clamping helpers for cross-plat
 Run with the repository-pinned Roc compiler on Fleet:
 
 ```sh
-roc test pkgs/id/packages/id-layout/package.roc
-roc test pkgs/id/packages/id-layout/tests/package.roc
+nix develop ./pkgs/id --command roc check pkgs/id/packages/id-layout/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-layout/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-layout/tests/package.roc
 ```
 
 The [test manifest](tests/package.roc) aliases `layout: "../package.roc"` and runs 49 consumer `expect` assertions:

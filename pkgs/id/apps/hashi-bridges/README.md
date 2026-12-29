@@ -99,7 +99,9 @@ before they existed still restore to the same bridges with zero charges.
 From the repository root (remote CI is the supported verification path):
 
 ```sh
+nix develop ./pkgs/id --command roc check pkgs/id/apps/hashi-bridges/game/main.roc
 nix develop ./pkgs/id --command roc test pkgs/id/apps/hashi-bridges/game/main.roc
+python3 pkgs/id/scripts/roc_app_census.py --check --app hashi-bridges
 nix develop ./pkgs/id --command bash pkgs/id/apps/hashi-bridges/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/hashi-bridges/stdio/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/hashi-bridges/program/build.sh
