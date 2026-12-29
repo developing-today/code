@@ -1556,3 +1556,32 @@ body:has(#layout-editor[open]) #panel {
   border-radius: 6px;
   font-size: 0.78rem;
 }
+.cabinet-board-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+  margin: 0.5rem 0;
+}
+.cabinet-board-select {
+  padding: 0.35rem 0.5rem;
+  border-radius: 6px;
+  border: 1px solid #72618c;
+  background: #18132c;
+  color: #f6f1ff;
+  font-size: 0.85rem;
+}
+.cabinet-self-reported-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+.cabinet-tier-badge {
+  display: inline-block;
+  padding: 0.1rem 0.4rem;
+  border-radius: 4px;
+  border: 1px solid #72618c;
+  font-size: 0.78rem;
+}

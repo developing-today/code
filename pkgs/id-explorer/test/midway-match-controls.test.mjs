@@ -59,3 +59,11 @@ if (process.env.ID_MIDWAY_BUTTONS === "1") test("oracle: labeled controls drive 
     }
   }
 });
+
+test("Crank Castle gives both players distinct wind, brake, hook and coil orders", () => {
+  for (const [player, keys] of [["A", "adsxw"], ["B", "jlkmi"]]) {
+    ["Left", "Right", "Brake", "Hook", "Coil"].forEach((action, index) => {
+      assert.equal(command("crank-castle", player + " " + action), keys[index]);
+    });
+  }
+});

@@ -32,7 +32,12 @@ only); missing, malformed, non-positive, or unsupported values fall back
 to seven days. Per-IP rate-limit bindings guard all three routes (`PUT_LIMITER`: 60/60s,
 `GET_LIMITER`: 300/60s, `DOH_LIMITER`: 300/60s). Clients verify
 signatures themselves; the Worker also verifies before storing, but it
-is trusted for availability, not integrity.
+is trusted for availability, not integrity. Error responses (`src/index.ts`):
+wrong methods on known routes return `405` (`method not allowed`), unknown
+or nested `/pkarr/<a/b>` paths return `404`, malformed keys/signatures/DNS
+messages or missing/invalid `dns` parameters return `400`, oversized bodies
+return `413`, rate-limited callers receive `429`, and Durable Object write
+failures on `PUT` return `503` (`storage failure`).
 
 ## Layout
 

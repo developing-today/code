@@ -975,7 +975,9 @@ fn lower_html_node(node: &SemanticDocNode, opts: &mut HtmlLowerContext<'_>, out:
                     .map(String::as_str)
                     .filter(|f| has_visible_text(f))
                     .unwrap_or("Interactive app");
-                if embed_kind.eq_ignore_ascii_case("wasm") && opts.options.wasm_embed_script.is_some() {
+                if embed_kind.eq_ignore_ascii_case("wasm")
+                    && opts.options.wasm_embed_script.is_some()
+                {
                     let _ = write!(
                         out,
                         "<roc-wasm-app data-app=\"{a}\" data-slot=\"{s}\" data-mode=\"{m}\" src=\"{u}\">\
@@ -1449,7 +1451,11 @@ fn lower_html_v2(
 
 /// A `tree` or `tree-item` child: a `tree-item` renders as its own
 /// `<li>`; anything else is wrapped in one so the list stays valid.
-fn lower_html_tree_child(child: &SemanticDocNode, opts: &mut HtmlLowerContext<'_>, out: &mut String) {
+fn lower_html_tree_child(
+    child: &SemanticDocNode,
+    opts: &mut HtmlLowerContext<'_>,
+    out: &mut String,
+) {
     match child {
         SemanticDocNode::Element { kind, .. } if kind == "tree-item" => {
             lower_html_node(child, opts, out);

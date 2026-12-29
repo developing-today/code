@@ -605,9 +605,7 @@ class CfVersionReleaseFixtureTest(unittest.TestCase):
         )
 
     def test_version_checker_gate_and_cf_diagnostics(self):
-        checker = (
-            ROOT / "infra" / "github-backup" / "worker" / "release-version.mjs"
-        )
+        checker = ROOT / "infra" / "github-backup" / "worker" / "release-version.mjs"
         result = self.run_helper(extra_args=("--version-checker", str(checker)))
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         calls = self.cf_calls()
@@ -698,7 +696,7 @@ class ReleaseWorkflowWiringTest(unittest.TestCase):
             'bash "$GITHUB_WORKSPACE/.github/scripts/cf-worker-version-release.sh"',
             release_step,
         )
-        self.assertIn('--wrangler-bin "$PWD/node_modules/.bin/wrangler"', release_step)
+        self.assertIn('--cf-bin "$PWD/node_modules/.bin/cf"', release_step)
 
     def test_pm_dispatch_keeps_its_owned_release_path(self):
         generic = GENERIC_WORKFLOW.read_text()

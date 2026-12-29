@@ -64,7 +64,7 @@ which delivers through a service binding to the sink Worker, because:
 
 When the real inward endpoint exists, set `TARGET_URL` to its https URL
 in `wrangler.toml` and redeploy — no code change needed. The sink can
-then be deleted (`wrangler delete` in `sink/` + delete its KV namespace
+then be deleted (`cf workers delete webhook-gateway-sink` + delete its KV namespace
 `de71535ffc1a48dc98ffc70343c7b9c1`).
 
 ## Operator endpoints
@@ -84,9 +84,14 @@ Generated 2026-10-23, filed in Bitwarden project "developing today"
 - `cloudflare.webhook-gateway.admin-token` — Worker secret `ADMIN_TOKEN`.
 
 To rotate/set a Worker secret from a Bitwarden-fetched value, use
-`set-secret.py` in this directory (exact-bytes stdin, no trailing
-newline). Note: `~/tools/cloudflare/wrangler-secret.py` hardcodes the
-nix-cache project dir and must not be reused for this Worker.
+`set-secret.py` in this directory: the value is read from a file and
+passed to `cf workers secrets update` by `@file` reference —
+byte-exact, no trailing newline added, never in argv. (The generic
+bridge helper, `pkgs/cf/cf-secret.py` — mirrored at
+`~/tools/cloudflare/cf-secret.py` — takes the Worker explicitly via
+`--worker`; `set-secret.py` is this Worker's pinned form of it. The
+wrangler-era helper it replaced hardcoded the nix-cache project dir;
+that wart is gone.)
 
 ## Acceptance test evidence (2026-10-23, all times UTC)
 

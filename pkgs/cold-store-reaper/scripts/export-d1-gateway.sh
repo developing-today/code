@@ -73,7 +73,7 @@ export_one() {
     return 1
   fi
   if ! CF_BIN="${CF_BIN}" "${PYTHON3_BIN}" "${D1_DUMP_BIN}" \
-      --database-id "${db_id}" --out "${dump_path}"; then
+    --database-id "${db_id}" --out "${dump_path}"; then
     echo "d1 gateway export: ERROR: ${db_name}: cf dump failed" >&2
     return 1
   fi

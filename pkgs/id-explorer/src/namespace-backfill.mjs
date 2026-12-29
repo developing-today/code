@@ -159,3 +159,32 @@ export async function backfillLegacyPrimary(accounts, env) {
   if (next?.namespace === actor) throw new Error("Incomplete legacy primary projection");
   return { done: !next };
 }
+
+// Private maintenance only. Recheck retained enrollment evidence and every
+// immutable primary, including legacy owners with no surviving login. Only
+// the trusted catalog supplies the checkpoint, never a request. Keep no IDs
+// or counts of principals in it. The caller commits it with the tick clock.
+export async function checkPrimaryPage({ sql }, saved) {
+  const home = readPrimaryHome(sql);
+  if (!home || (saved && saved.home !== home)) throw Error("Namespace home changed during verification");
+  const state = saved ? structuredClone(saved) : {
+    home, at: Date.now(), pages: [...sources(sql), "primary_namespaces"].map(source => ({
+      source, cursor: 0, ceiling: sql(`SELECT coalesce(max(rowid),0) AS last FROM ${source}`)[0].last,
+    })).filter(page => page.ceiling > 0),
+  };
+  const page = state.pages[0];
+  if (!page) return state;
+  const { source, cursor, ceiling } = page;
+  const registry = source === "primary_namespaces";
+  if (!registry && !Object.hasOwn(inventory, source)) throw Error("Invalid verification source");
+  const rows = registry
+    ? sql("SELECT rowid AS position,actor FROM primary_namespaces WHERE rowid>? AND rowid<=? ORDER BY rowid LIMIT 16",
+      cursor, ceiling)
+    : evidenceRows(sql, source, 16, state.at, page);
+  const actors = new Set(rows.filter(row => registry || eligible(source, row)).map(row => row.actor));
+  const tally = await receiptCounts(sql, home, actors);
+  if (tally.verified !== actors.size) throw Error("Incomplete primary enrollment");
+  if (rows.length < 16 || rows.at(-1).position === ceiling) state.pages.shift();
+  else page.cursor = rows.at(-1).position;
+  return state;
+}

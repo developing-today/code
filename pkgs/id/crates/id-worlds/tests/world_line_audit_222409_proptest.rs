@@ -19,8 +19,7 @@ use id_worlds::world_line::{WorldLine, parse_line};
 use proptest::prelude::*;
 
 fn ascii_spaces(min: usize, max: usize) -> impl Strategy<Value = String> {
-    proptest::collection::vec(Just(' '), min..=max)
-        .prop_map(|chars| chars.into_iter().collect())
+    proptest::collection::vec(Just(' '), min..=max).prop_map(|chars| chars.into_iter().collect())
 }
 
 fn non_empty_token() -> impl Strategy<Value = String> {
@@ -28,8 +27,7 @@ fn non_empty_token() -> impl Strategy<Value = String> {
 }
 
 fn multi_word_phrase() -> impl Strategy<Value = String> {
-    proptest::collection::vec("[a-zA-Z0-9._:-]{1,12}", 1..=3)
-        .prop_map(|parts| parts.join(" "))
+    proptest::collection::vec("[a-zA-Z0-9._:-]{1,12}", 1..=3).prop_map(|parts| parts.join(" "))
 }
 
 proptest! {
@@ -307,8 +305,6 @@ fn boundary_and_bare_command_invariants() {
     );
     assert_eq!(
         parse_line("/unknown-verb-222409"),
-        Some(WorldLine::Message(
-            "unknown command; type /help".to_owned()
-        ))
+        Some(WorldLine::Message("unknown command; type /help".to_owned()))
     );
 }

@@ -38,28 +38,34 @@ Declared in `app.toml`:
 
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/shift-hours/core/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/shift-hours/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/shift-hours/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/shift-hours/stdio/main.roc
 nix develop ./pkgs/id --command bash pkgs/id/apps/shift-hours/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/shift-hours/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/shift-hours/stdio/build.sh
+python3 -I pkgs/id/scripts/roc_app_census.py --check --app shift-hours
 ```
 
 ## Host ABI & Platform Contracts
 
 - **World (`program/main.roc`)**: binds
   [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
-  (`App.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
-  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+  (`App.program`, `core/App.roc:12-22`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md)
+  ([`#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)).
 - **Web (`web/main.roc`)**: binds
   [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
-  (`App.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  (`App.program`, `core/App.roc:12-22`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
   [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
 - **Stdio (`stdio/main.roc`)**: binds
   [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
-  (`App.stdio_program`) targeting the native `x64musl` 3-callback stdio platform
+  (`App.stdio_program`, `core/App.roc:24-33`) targeting the native `x64musl` 3-callback stdio platform
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
 - **Capabilities (`wants`)**: [`core/App.roc`](core/App.roc) lines 36–37
   implement `wants = |_model| "{}"` (no host subscriptions or requests under
-  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)),
-  matching `purity = "pure"` and `permissions = []` in [`app.toml`](app.toml).
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
+  and [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)),
+  matching `purity = "pure"` and `permissions = []` in [`app.toml`](app.toml) (`app.toml:22-23`).
