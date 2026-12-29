@@ -255,18 +255,23 @@ test("Checklist continues an in-flight text composition across viewport changes"
     await ime.send("Input.imeSetComposition", { text: "に", selectionStart: 1, selectionEnd: 1 });
     await expect(edit).toHaveValue("Draft に");
 
-    await page.setViewportSize({ width: 1180, height: 820 });
-    await expect(page.getByRole("status", { name: "checklist" })).toContainText("vp=120x");
-    await expect(edit).toBeFocused();
-    await expect(edit).toHaveValue("Draft に");
-
-    await page.setViewportSize({ width: 390, height: 844 });
-    await expect(page.getByRole("status", { name: "checklist" })).toContainText("vp=44x");
-    await expect(edit).toBeFocused();
+    const painted = () => page.evaluate(() => new Promise<void>((done) => {
+      requestAnimationFrame(() => requestAnimationFrame(() => done()));
+    }));
+    const status = page.getByRole("status", { name: "checklist" });
+    for (const width of [1180, 390, 1180]) {
+      await page.setViewportSize({ width, height: 844 });
+      await painted();
+      await expect(status).toContainText("vp=44x");
+      await expect(edit).toBeFocused();
+      await expect(edit).toHaveValue("Draft に");
+    }
     await ime.send("Input.imeSetComposition", { text: "にほん", selectionStart: 3, selectionEnd: 3 });
     await expect(edit).toHaveValue("Draft にほん");
     await ime.send("Input.insertText", { text: "日本" });
     await expect(edit).toHaveValue("Draft 日本");
+    await expect(status).toContainText("vp=120x");
+    await expect(edit).toBeFocused();
   } finally {
     await ime.detach();
   }
