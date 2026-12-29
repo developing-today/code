@@ -15,4 +15,17 @@ Pure Roc hashes and checksums with no imports: MD5 (RFC 1321), SHA-1 and SHA-256
 
 ## Tests
 
-- [Consumer tests](tests/package.roc) include `Crc32Combine0526z`, `HashBoundary1629z`, `HashVectors1925z` and `ShaMd5Edge0716z`.
+- **Package manifest**: [`package.roc`](package.roc) exposes `[Blake3, Bytes, Crc32, Md5, Sha1, Sha256]` with zero external dependencies.
+- **Consumer tests** (`roc test pkgs/id/packages/id-hash/tests/package.roc`): [`tests/package.roc`](tests/package.roc) mounts `hashes: "../package.roc"` and runs 30 `expect` assertions across five modules:
+  - [`tests/Consumer.roc`](tests/Consumer.roc) (8 `expect`s)
+  - [`tests/Crc32Combine0526z.roc`](tests/Crc32Combine0526z.roc) (4 `expect`s)
+  - [`tests/HashBoundary1629z.roc`](tests/HashBoundary1629z.roc) (8 `expect`s)
+  - [`tests/HashVectors1925z.roc`](tests/HashVectors1925z.roc) (6 `expect`s)
+  - [`tests/ShaMd5Edge0716z.roc`](tests/ShaMd5Edge0716z.roc) (4 `expect`s)
+
+## Scheduled CI & Fleet Registry
+
+Recurring `pkgs/id` verification schedules are tracked in [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md):
+
+- [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml): scheduled daily at `17 7 * * *` (UTC).
+- [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml): scheduled daily at `41 8 * * *` (UTC).

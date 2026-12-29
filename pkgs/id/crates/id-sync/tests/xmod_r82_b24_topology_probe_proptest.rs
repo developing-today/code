@@ -3,6 +3,13 @@
 //!
 //! Audited slice: `pkgs/id/crates/id-sync/src/federation/slices/b24_topology_probe.rs`
 //! (Run 82, `#34`).
+//!
+//! ABI boundary note (Refs #20792, #20785): Host-side Rust property tests
+//! for `id_sync::federation::slices::b24_topology_probe` (`Prober`,
+//! `ProbeConfig`, `respond`). Exposes no `extern "C"` FFI symbols or
+//! Wasm32 guest ABI shims; operates strictly above
+//! `pkgs/id/examples/roc-world/ABI.md` and
+//! `pkgs/id/examples/roc-world/platform.roc`.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 

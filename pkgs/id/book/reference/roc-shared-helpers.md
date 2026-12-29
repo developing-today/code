@@ -10,7 +10,14 @@ as `apps/<app>/game/main.roc`.
 
 ## Text, lists and numbers (`lib`)
 
-Alias: `lib: "../../../examples/roc-world/package.roc"`.
+Alias: `lib: "../../../examples/roc-world/package.roc"` (exposes all 14 pure
+shared modules: `Screen`, `Key`, `RocJson`, `RocGrid`, `RocCap`, `RocText`,
+`RocList`, `RocNum`, `RocApart`, `Term`, `Ui`, `Line`, `Viewer`, and `Pointer`;
+by contrast, `platform.roc` exposes 9 modules for `x64musl` and `wasm32` with
+16 `plaza_*` exports, and the capability-free `wasm32`-only sibling
+`platform-pure.roc` exposes 8 modules — omitting `RocCap`, `wants`, and
+`plaza_wants` while retaining the three v1 startup getters `plaza_abi_version`,
+`plaza_compiler_dialect_version`, and `plaza_state_codec_version`).
 
 | Need                                                  | Call                                                              |
 | ----------------------------------------------------- | ----------------------------------------------------------------- |
@@ -76,7 +83,7 @@ Alias: `lib: "../../../examples/roc-world/package.roc"`.
 `HiddenView` returns `Redacted(length)` for a hidden hand and `FaceDown` for a
 hidden card, and conceals everything when the viewer or a mask is out of
 range. It only shapes what is shown: the host must still bind the viewer to
-a seat, and the full model must never be sent. Likewise, `Viewer` (`examples/roc-world/Viewer.roc`, exposed by `package.roc` and excluded from `platform.roc`'s 9-module ABI v1 surface) mirrors the pre-v2 viewer projection vocabulary in [`ABI.md`](../../examples/roc-world/ABI.md#viewer-projection-contract-pre-v2) without enabling ABI v2 entrypoints or authenticating the caller.
+a seat, and the full model must never be sent. Likewise, `Viewer` (`examples/roc-world/Viewer.roc`, exposed by `package.roc` and excluded from both `platform.roc`'s 9-module surface and `platform-pure.roc`'s 8-module capability-free `wasm32`-only surface) mirrors the pre-v2 viewer projection vocabulary in [`ABI.md`](../../examples/roc-world/ABI.md#viewer-projection-contract-pre-v2) without enabling ABI v2 entrypoints, changing `plaza_abi_version() -> 1`, or authenticating the caller.
 
 The book's [app development guide](../development/app-development.md) walks
 through the Midway kit.

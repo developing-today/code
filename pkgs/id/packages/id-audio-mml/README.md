@@ -191,13 +191,15 @@ boundaries are rounded before subtraction.
 
 ## Testing
 
-Run with the repository-pinned Roc compiler on Fleet:
+Run both the package and consumer test suites from the repository root with the pinned Roc compiler:
 
 ```sh
-roc test pkgs/id/packages/id-audio-mml/tests/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-audio-mml/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-audio-mml/tests/package.roc
 ```
 
-The test manifest runs `Consumer`, `ArrangementConsumer` and `TempoMap0110z`.
+- [package.roc](package.roc) exports `[Track, Tempo, Source, Midi, TempoMap, Arrangement]` with 67 inline `expect` assertions (`24` in [Tempo.roc](Tempo.roc), `11` in [Midi.roc](Midi.roc), `10` in [Track.roc](Track.roc), `8` in [Source.roc](Source.roc), `7` in [Arrangement.roc](Arrangement.roc), and `7` in [TempoMap.roc](TempoMap.roc)).
+- [tests/package.roc](tests/package.roc) runs [tests/Consumer.roc](tests/Consumer.roc) (`54` `expect`s), [tests/ArrangementConsumer.roc](tests/ArrangementConsumer.roc) (`35` `expect`s), and [tests/TempoMap0110z.roc](tests/TempoMap0110z.roc) (`6` `expect`s) — `95` consumer `expect` assertions (`162` total across package and consumer tests).
 
 ## Scheduled CI & Fleet Registry
 

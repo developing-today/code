@@ -37,7 +37,7 @@ Events with `pid == 0` are ignored. All other events are decoded as JSON first a
 
 ## Protocol surface (`wants`, `records`, `snapshot`)
 
-- `wants`: `"{}"` (pure; no host subscriptions or capability requests)
+- `wants`: `"{}"` (`game/Game.roc:1637-1638`; pure, no host subscriptions or capability requests; see [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md))
 - `records`: JSON object containing `digger`, `soil`, `cleared_count`, `phase`, `outcome`, `run_schema` (`"id.run/v1"`), `seed`, `level`, `width`, `height`, `lives`, `score`, `gems_remaining`, `gems_collected`, `enemies_remaining`, `boulders_count`, `turn`, `action_count`, `persistence_hint` (`"auto_saved"`), `autosave_milestone`, `state_hash`, `graph_proposal`, `message` (last-command feedback), `air_remaining`, `exit_unlocked`, `grade`, `hint_debt`, `hints_used`, and `app_result` (`app_id: "burrow"`, `result_kind: "completion"`, `players: ["digger"]`, `score`, `outcome`, `leaderboard_eligible` — true only for checksum-verified states, see below — `summary`). `score` is the live arcade score on every level, stage 1 included.
 - `snapshot` / `restore`: Version-2 lossless JSON (`"v": 2`, legacy v1 also accepted on restore) capturing full board, digger, boulders, enemies, gems, lives, score, turn, and action log state, plus appended `message`, `level_start_score`, `level_start_lives`, `hint_debt`, `hints_used`, `resets_used`, and a `check` checksum over the state. Older v1/v2 snapshots without the appended fields still restore and play (message defaults to empty, level-start lives/score default to the snapshot's lives/score, hint/reset counters default to 0, and a pre-air-clock turn count past the allowance is clamped to leave one turn of air), but only a snapshot whose `check` matches its contents restores as verified/leaderboard-eligible — edited or legacy saves are tamper-evident, not eligible. Restore also sanitises claims: a forged `escaped` phase that is not standing on the exit with the quota met restores as still digging, an empty gem list alone never unlocks the exit, duplicate soil/gems/boulders/enemies are deduped, and brackets are stripped from restored text so it cannot inject fake view buttons.
 
@@ -46,7 +46,9 @@ Events with `pid == 0` are ignored. All other events are decoded as JSON first a
 From `pkgs/id`, inside `nix develop`:
 
 ```sh
+roc check apps/burrow/game/main.roc
 roc test apps/burrow/game/main.roc
+python3 scripts/roc_app_census.py --check --app burrow
 bash apps/burrow/program/build.sh
 bash apps/burrow/web/build.sh
 bash apps/burrow/stdio/build.sh
