@@ -545,7 +545,16 @@ class RestoreScriptTests(SandboxCase):
         self.assertEqual(steps, ["daemon-reload", "enable", "is-active"])
 
     def test_main_completes_staged_activation_after_restart_boundary(self):
-        unrelated = {"other": {"profile": "/other/profile", "units": ["other.service"]}}
+        deploy.install_generation("other", self.art1, 1, self.base)
+        other_units = deploy.write_sandbox_units(
+            "other", self.defn(self.art1), 1, self.base
+        )
+        unrelated = {
+            "other": {
+                "profile": deploy.profile_link("other", self.base),
+                "units": other_units,
+            }
+        }
         deploy.write_sandbox_manifest(unrelated, self.state)
         deploy.install_generation("quota-recorder", self.art1, 1, self.base)
         unit_files = deploy.write_sandbox_units(
