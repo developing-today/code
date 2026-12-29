@@ -90,20 +90,32 @@ app_id = "hash-checksum"
 ## commands that are valid right now are ever offered.
 g_buttons : Model -> Str
 g_buttons = |model| {
-    row = if model.game_phase == 1 {
-        question = g_question(model.game_campaign, model.game_round)
-        answers = if List.len(g_choices(question, model.game_campaign, model.game_seed)) == 3 { "[1] [2] [3]" } else { "[1] [2] [3] [4]" }
-        hint_part = if model.game_hinted { "" } else { " [hint]" }
-        undo_part = if model.game_can_undo and !model.game_hinted { " [undo]" } else { "" }
-        "${answers}${hint_part}${undo_part} [quit]"
-    } else if model.game_phase == 2 or model.game_phase == 3 {
-        undo_part = if model.game_can_undo { " [undo]" } else { "" }
-        "[next] [play]${undo_part} [quit] [hash abc]"
-    } else {
-        "[play] [hash abc] [help]"
-    }
+    row = Str.join_with(List.map(g_action_tokens(model), |token| "[${token}]"), " ")
     "Buttons: ${row}"
 }
+
+## Every offered command is exposed both as a semantic action and as a
+## stdio button. Tokens are the exact commands accepted in the current state.
+g_action_tokens : Model -> List(Str)
+g_action_tokens = |model| if model.game_phase == 1 {
+    question = g_question(model.game_campaign, model.game_round)
+    answers = if List.len(g_choices(question, model.game_campaign, model.game_seed)) == 3 { ["1", "2", "3"] } else { ["1", "2", "3", "4"] }
+    hint = if model.game_hinted { [] } else { ["hint"] }
+    undo = if model.game_can_undo and !model.game_hinted { ["undo"] } else { [] }
+    List.concat(List.concat(answers, hint), List.concat(undo, ["quit"]))
+} else if model.game_phase == 2 or model.game_phase == 3 {
+    undo = if model.game_can_undo { ["undo"] } else { [] }
+    List.concat(["next", "play"], List.concat(undo, ["quit", "hash abc"]))
+} else {
+    ["play", "hash abc", "help"]
+}
+
+g_actions : Model -> List(Panel.Action)
+g_actions = |model| List.map(g_action_tokens(model), |token| {
+    id: token,
+    action: token,
+    label: token,
+})
 
 help = "Enter hash, md5, sha1, sha256, blake3, crc32, verify, verify-detail, hex, hmac, hmac-hex, manifest-add, manifest-verify, manifest-clear, save, load, presets, unsave, history, pin or unpin, or play for the Hash Challenge (answer 1-4, hint, undo, next, quit). Try hash abc."
 
@@ -129,10 +141,7 @@ panel : Model -> Panel.Data
 panel = |model| { app_id, title, lines: model.lines, message: model.message, ok: model.ok }
 
 layout : Model, U64, U64 -> Str
-layout = |model, _w, _h| {
-    base = Panel.with_help(panel(model), "Try an example")
-    Str.concat(Str.concat(base, "\n"), g_buttons(model))
-}
+layout = |model, _w, _h| Panel.render(panel(model), g_actions(model))
 
 stdio_view : Model -> Str
 stdio_view = |model| Str.concat(Str.concat(Panel.text(panel(model)), "\n"), g_buttons(model))
@@ -1464,6 +1473,40 @@ expect {
         "BLAKE3 6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85",
         "CRC32 352441C2 (checksum: no protection against tampering)",
     ]
+}
+
+semantic_document_ok : Str -> Bool
+semantic_document_ok = |rendered| match RocJson.decode(rendered) {
+    Ok(doc) =>
+        RocJson.get_string_or(doc, "kind", "") == "semantic"
+        and RocJson.get_number_u64_or(doc, "version", 0) == 1
+        and RocJson.has_key(doc, "root")
+        and RocJson.has_key(doc, "actions")
+    Err(_) => Bool.False
+}
+
+## Oracle: RocJson must parse the entire output document, and the known
+## abc vectors plus live state transitions decide whether results/actions
+## are correct.
+expect {
+    initial = view(init(0))
+    hashed = view(update(init(0), 1, "hash abc"))
+    playing = view(update(init(0), 1, "play"))
+    next_round = view(update(update(init(0), 1, "play"), 1, "1"))
+    challenge_model = update(init(0), 1, "play")
+    stdio = stdio_view(challenge_model)
+    semantic_document_ok(initial)
+    and !Str.contains(initial, "Buttons:")
+    and semantic_document_ok(hashed)
+    and Str.contains(hashed, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+    and !Str.contains(hashed, "Buttons:")
+    and semantic_document_ok(playing)
+    and Str.contains(playing, "\"action\":\"1\"")
+    and Str.contains(playing, "\"action\":\"hint\"")
+    and !Str.contains(playing, "\"action\":\"play\"")
+    and semantic_document_ok(next_round)
+    and Str.contains(next_round, "\"action\":\"2\"")
+    and Str.contains(stdio, "Buttons: [1] [2] [3] [hint] [quit]")
 }
 
 expect lines(update(init(0), 1, "crc32 123456789")) == ["9 bytes", "CRC32 CBF43926 (checksum: no protection against tampering)"]
