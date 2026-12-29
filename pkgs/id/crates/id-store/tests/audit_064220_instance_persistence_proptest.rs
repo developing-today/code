@@ -90,7 +90,7 @@ proptest! {
         prop_assert_eq!(created.instance_id.as_str(), instance_id.as_str());
         prop_assert_eq!(created.app_id.as_str(), app_id.as_str());
         prop_assert_eq!(created.world_id.as_str(), world_id.as_str());
-        prop_assert_eq!(created.policy, policy);
+        prop_assert_eq!(&created.policy, &policy);
 
         let fetched = match store.get_instance(&instance_id) {
             Ok(r) => r,
