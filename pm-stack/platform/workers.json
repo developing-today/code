@@ -40,7 +40,7 @@
       "workflow": "pm-search-door-deploy.yml",
       "address": "https://pm-search-door.developing-today.workers.dev",
       "next": "The PM Console Android app calls this door. Worker source changes use pm-search-door-deploy.yml and the shared staged versions gate; the Android APK release is handled separately by pm-search-release.yml.",
-      "lastDeployedCommit": "11c5c622f4cb4742411ae43dd35df7d13ee0340d"
+      "lastDeployedCommit": "af78af53d5fcce0334b496806768a689a818e67a"
     },
     {
       "name": "pm-dispatch-hosted",
