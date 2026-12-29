@@ -210,7 +210,7 @@ async function mixed(t) {
   const { caseId } = (await send(operator, "accountReport", { id: report })).related;
   const link = { report, ruling, caseId, rationale: "fraud-deception" };
   const login = { id: b.actor, kind: "user", blocked: true, until: null, prior: null };
-  const open = () => send(a, "file", await submit(a, note(a, "T4")));
+  const open = async () => send(a, "file", await submit(a, note(a, "T4")));
   const log = () => send(null, "log", { caseId });
   const subjects = async () => (await send(operator, "administration", { owner: operator.actor, op: "overview" })).subjects;
   const act = async (patch = {}, op = "admission") => {
