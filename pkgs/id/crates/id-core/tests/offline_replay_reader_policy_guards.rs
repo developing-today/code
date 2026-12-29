@@ -1,3 +1,5 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 //! Defensive offline-replay verification guards for `id_core::reader_policy`.
 //!
 //! Covers operation isolation (`ReadIndex` vs `FetchContent`), stale/wrong-scope
