@@ -61,10 +61,23 @@ export async function retain(stores, delivery, { stream, size }) {
     parts.push(await preserve(stores, base + "parts/v1/" + parts.length, bytes));
   const evidence = { version: 1, ...delivery, size, digest: whole.digest("hex"), raw,
     extraction: extracted.complete ? "complete" : "manual", parts };
+  // A restored journal observes old UIDs at a different time. Use the
+  // original time and reset marker only if every other byte still matches.
+  for (const bucket of stores) {
+    const prior = await bucket.get(base + "manifest/v1");
+    if (!prior) continue;
+    valid(prior.size <= blockSize);
+    const saved = JSON.parse(new TextDecoder().decode(await prior.arrayBuffer()));
+    valid(Number.isSafeInteger(saved.at) && saved.at >= 0 && saved.at <= Date.now() &&
+      typeof saved.ambiguous === "boolean");
+    evidence.at = saved.at;
+    evidence.ambiguous = saved.ambiguous;
+    break;
+  }
   const manifest = encode.encode(JSON.stringify(evidence));
   valid(manifest.length <= blockSize);
   const proof = await preserve(stores, base + "manifest/v1", manifest);
-  return { ...proof, extraction: evidence.extraction, bytes: size, parts: parts.length };
+  return { ...proof, at: evidence.at, ambiguous: evidence.ambiguous, extraction: evidence.extraction, bytes: size, parts: parts.length };
 }
 
 // The trusted reviewer service supplies the authority and an append-only audit.

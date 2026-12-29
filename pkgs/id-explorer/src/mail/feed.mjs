@@ -36,20 +36,36 @@ export async function poll(storage, env, address, connect, now = Date.now) {
   try {
     const password = address === addresses[0] ? env.MAIL_TODAY : env.MAIL_COM;
     valid(password && env.MAIL_TODAY && env.MAIL_COM && env.MAIL_TODAY !== env.MAIL_COM);
-    box = await openMailbox({ connect, hostname: source.hostname, address, password, folders: source.folders });
+    const login = () => openMailbox({ connect, hostname: source.hostname, address, password, folders: source.folders });
+    box = await login();
     const folders = await box.folders();
     const turn = journal.sql("SELECT turn FROM source WHERE slot=1")[0].turn;
     const count = Math.min(8, folders.length);
-    journal.sql("UPDATE source SET turn=? WHERE slot=1", (turn + count) % folders.length);
+
     for (let n = 0; n < count; n++) {
       valid(now() < reviewed.expiresAt);
       const folder = folders[(turn + n) % folders.length];
+      journal.sql("UPDATE source SET turn=? WHERE slot=1", (turn + n + 1) % folders.length);
       const before = journal.position(folder);
-      const page = await box.scan(folder, before.scanned, before.validity);
-      journal.discover(before, page, now());
+      try {
+        const page = await box.scan(folder, before.scanned, before.validity);
+        journal.discover(before, page, now());
+        if (page.more) result.more = true;
+      } catch {
+        // Rotate past an unselectable folder. Already discovered messages
+        // in the other folders can still make progress on a new session.
+        result.failed++;
+        await box.close();
+        box = await login();
+        await box.folders();
+        break;
+      }
     }
     valid(now() < reviewed.expiresAt);
-    Object.assign(result, await journal.archive(box, [env.ORIGINALS, env.RECOVERY], now));
+    const batch = await journal.archive(box, [env.ORIGINALS, env.RECOVERY], now);
+    result.retained = batch.retained;
+    result.failed += batch.failed;
+    journal.reconcile(source.reconciled);
     const capacity = await box.quota();
     if (capacity) result.quota = capacity.usedBytes >= capacity.limitBytes * 0.8 ? "high" : "ok";
   } catch {

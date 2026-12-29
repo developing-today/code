@@ -3,10 +3,41 @@
 import { connect } from "cloudflare:sockets";
 import { DurableObject } from "cloudflare:workers";
 import { poll, policy } from "./feed.mjs";
+import { stableId } from "../namespace-registry.mjs";
+import { validPersonID } from "../linked-ids.mjs";
+import { evidenceStream } from "./retention.mjs";
 import { addresses, valid } from "./journal.mjs";
 
 export class Mailbox extends DurableObject {
   #running = false;
+  // Only a separately trusted private review host holds this DO binding.
+  // It resolves the session, notification and role again on every read.
+  async evidence(ref, actor, part) {
+    valid(typeof ref === "string" && stableId.test(ref) && validPersonID(actor));
+    valid(part === "summary" || part === null || (Number.isInteger(part) && part >= 0 && part < 32));
+    const allowed = () => {
+      const roster = JSON.parse(this.env.MAIL_REVIEW_ACTORS ?? "[]");
+      return Array.isArray(roster) && roster.includes(actor);
+    };
+    valid(allowed());
+    const sql = (query, ...args) => this.ctx.storage.sql.exec(query, ...args).toArray();
+    if (!sql("SELECT 1 FROM sqlite_master WHERE type='table' AND name='priority'").length) return null;
+    const row = sql("SELECT * FROM priority WHERE ref=?", ref)[0];
+    if (!row) return null;
+    const audit = () => {
+      sql("CREATE TABLE IF NOT EXISTS evidence_access (n INTEGER PRIMARY KEY, actor TEXT, ref TEXT, part TEXT, at INTEGER)");
+      sql("INSERT INTO evidence_access(actor,ref,part,at) VALUES (?,?,?,?)", actor, ref,
+        part === null ? "original" : String(part), Date.now());
+      return true;
+    };
+    if (part === "summary") {
+      audit();
+      return Response.json({ bytes: row.bytes, parts: row.parts, extraction: row.extraction,
+        ambiguous: Boolean(row.ambiguous) }, { headers: { "cache-control": "private, no-store" } });
+    }
+    return evidenceStream(this.env.ORIGINALS, row, part, allowed, audit);
+  }
+
   async collect(address) {
     valid(addresses.includes(address) && this.ctx.id.equals(this.env.MAILBOXES.idFromName(address)));
     if (this.#running) return { busy: true };
@@ -30,9 +61,9 @@ export default {
       let healthy = true;
       for (const result of runs) {
         if (result.status !== "fulfilled") { healthy = false; continue; }
-        const { busy, retained, sent, unretained, failed, pending, manual, resets, quota } = result.value;
+        const { busy, more, retained, sent, unretained, failed, pending, manual, resets, quota } = result.value;
         if (busy) continue;
-        console.log(JSON.stringify({ job: "private-mail", retained, sent, unretained, failed, pending, manual, resets, quota }));
+        console.log(JSON.stringify({ job: "private-mail", more, retained, sent, unretained, failed, pending, manual, resets, quota }));
         if (failed || pending || resets || unretained || quota !== "ok") healthy = false;
       }
       if (healthy) return;

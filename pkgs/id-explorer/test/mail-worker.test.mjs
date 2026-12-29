@@ -15,6 +15,7 @@ const review = {
   expiresAt: Date.now() + 3600000,
 };
 const config = { MAIL_ENABLED: "read-only-v1", MAIL_POLICY: JSON.stringify(review),
+  MAIL_REVIEW_ACTORS: JSON.stringify(["u-" + "a".repeat(64)]),
   MAIL_TODAY: "dedicated-a", MAIL_COM: "dedicated-b", MAIL_RECEIPT_TOKEN: "private-fixture-mail-receipt-token" };
 
 test("oracle: no partial domain, folder, authority or retention configuration starts the importer", () => {
@@ -82,8 +83,15 @@ test("workerd: two domains and two folders each produce four durable notices acr
       export default {
         async fetch(request, env) {
           if (request.url === "https://fixture.test/tick") {
-            await worker.scheduled({}, {...env, CATALOG:env.STORE});
+            await worker.scheduled({}, env);
             return new Response(null, {status:204});
+          }
+          if (request.url === "https://fixture.test/evidence") {
+            const {address, ref, part, actor} = await request.json();
+            const mailbox = env.MAILBOXES.get(env.MAILBOXES.idFromName(address));
+            try {
+              return (await mailbox.evidence(ref,actor,part)) ?? new Response(null,{status:404});
+            } catch { return new Response(null,{status:403}); }
           }
           if (request.url === "https://fixture.test/events")
             return env.STORE.get(env.STORE.idFromName("catalog")).fetch(request);
@@ -99,7 +107,7 @@ test("workerd: two domains and two folders each produce four durable notices acr
   const options = { cf: {}, workers: [{
     name: "mail-test", compatibilityDate:"2026-10-01", compatibilityFlags:["nodejs_compat"],
     modules:[{ type:"ESModule", path:"mail-test.mjs", contents:outputFiles[0].text }],
-    durableObjects: { STORE: { className:"TestCatalog", useSQLite:true }, MAILBOXES: { className:"Mailbox", useSQLite:true } },
+    durableObjects: { CATALOG: {className:"TestCatalog", useSQLite:true}, STORE: { className:"TestCatalog", useSQLite:true }, MAILBOXES: { className:"Mailbox", useSQLite:true } },
     r2Buckets: ["ORIGINALS", "RECOVERY"], bindings: config,
   }] };
   const runtime = new Miniflare(convertV4MiniflareOptions ? convertV4MiniflareOptions(options) : options);
@@ -122,6 +130,18 @@ test("workerd: two domains and two folders each produce four durable notices acr
     assert.equal(keys.length, 12);
     for (const key of keys.filter(k => k.endsWith("/raw/0"))) assert.equal(await (await bucket.get(key)).text(), message);
     const manifests = await Promise.all(keys.filter(k => k.endsWith("/manifest/v1")).map(async k => (await bucket.get(k)).json()));
+    const { address, ref } = manifests[0];
+    const read = (part, actor = "u-" + "a".repeat(64)) =>
+      runtime.dispatchFetch("https://fixture.test/evidence", {
+        method:"POST", body: JSON.stringify({address,ref,part,actor}),
+      });
+    assert.equal((await read(null,"u-" + "b".repeat(64))).status, 403);
+    assert.deepEqual(await (await read("summary")).json(),
+      {bytes:message.length, parts:1, extraction:"complete", ambiguous:false});
+    const original = await read(null);
+    assert.equal(original.headers.get("content-disposition"), "attachment");
+    assert.equal(await original.text(), message);
+    assert.equal(await (await read(0)).text(), "Sent by a public visitor.");
     assert.deepEqual(manifests.map(m => [m.address,m.folder]).sort(),
       addresses.flatMap(a => [[a,"INBOX"],[a,"Junk"]]).sort());
   }

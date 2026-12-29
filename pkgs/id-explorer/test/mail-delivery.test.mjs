@@ -169,3 +169,42 @@ test("workerd: each real retained envelope is visible exactly once to PM and ID 
   assert.doesNotMatch(JSON.stringify(items), /submission|example|mailbox|address|Junk|INBOX/);
   assert.deepEqual(await send(operator, "model"), { count: 0, freezes: 0 });
 });
+
+test("lost journal restores the first observed time even with only the independent backup", async t => {
+  // Oracle: the original receipt is stable across an index loss and an R2 restore.
+  const stores = [bucket(),bucket()];
+  const replay = async when => {
+    const journal = new MailJournal(database(t), addresses[1], "mailbox");
+    journal.discover(journal.position("INBOX"), page([1],1), when);
+    const batch = await journal.archive(source(),stores,Date.now);
+    assert.equal(batch.retained,1);
+    return journal.sql("SELECT * FROM priority")[0];
+  };
+  const first = await replay(now());
+  stores[0].rows.clear();
+  const again = await replay(Date.now());
+  assert.deepEqual(first,again);
+  assert.deepEqual(stores[0].rows,stores[1].rows);
+});
+
+test("a connection loss does not charge unattempted mail for retries, reset resolution is generation specific", async t => {
+  // Oracle: a ready successor is retained immediately even when its predecessor stalled.
+  const journal = new MailJournal(database(t),addresses[0],"test");
+  const stores = [bucket(),bucket()];
+  journal.discover(journal.position("INBOX"),page([1,2],2),now());
+  const interrupted = { ...source(raw,new Set([1])), closed: () => true };
+  assert.deepEqual(await journal.archive(interrupted,stores,now),{retained:0,failed:1});
+  assert.equal((await journal.archive(source(),stores,now)).retained,1);
+  assert.equal(journal.position("INBOX").acknowledged,0);
+  await journal.archive(source(),stores,Date.now);
+  journal.discover(journal.position("INBOX"),page([1],1,8,true),now());
+  const resolution = validity => journal.reconcile([{folder:"INBOX",validity,review:"review-evidence"}]);
+  resolution(8);
+  assert.equal(journal.status().resets,1);
+  await journal.archive(source(),stores,Date.now);
+  resolution(7);
+  assert.equal(journal.status().resets,1);
+  resolution(8);
+  assert.equal(journal.status().resets,0);
+  assert.equal(journal.sql("SELECT count(*) AS n FROM priority WHERE ambiguous=1")[0].n,1);
+});

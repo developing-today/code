@@ -25,6 +25,7 @@ export class MailJournal {
     sql("CREATE INDEX IF NOT EXISTS mail_ready ON discovered(retry,at)");
     sql(`CREATE TABLE IF NOT EXISTS priority (ref TEXT PRIMARY KEY, at INTEGER, digest TEXT, size INTEGER,
       bytes INTEGER, parts INTEGER, extraction TEXT, ambiguous INTEGER)`);
+    sql("CREATE TABLE IF NOT EXISTS reconciliations (folder TEXT, validity INTEGER, review TEXT, PRIMARY KEY(folder,validity))");
     sql("CREATE INDEX IF NOT EXISTS mail_time ON priority(at,ref)");
     sql(`CREATE TABLE IF NOT EXISTS outbox (ref TEXT PRIMARY KEY, attempts INTEGER DEFAULT 0,
       retry INTEGER DEFAULT 0, notice TEXT)`);
@@ -62,10 +63,23 @@ export class MailJournal {
     });
   }
 
+  reconcile(receipts = []) {
+    for (const { folder, validity, review } of receipts) {
+      valid(typeof folder === "string" && uid(validity) && typeof review === "string" &&
+        /^[a-zA-Z0-9_-]{12,128}$/.test(review));
+      const active = this.position(folder);
+      if (!active.reset || active.validity !== validity || active.acknowledged < active.scanned) continue;
+      this.atomic(() => {
+        this.sql("INSERT OR IGNORE INTO reconciliations VALUES(?,?,?)", folder, validity, review);
+        this.sql("UPDATE folders SET reset=0 WHERE folder=? AND validity=?", folder, validity);
+      });
+    }
+  }
+
   advance(folder) {
     const position = this.position(folder);
     const gap = this.sql(`SELECT MIN(d.uid) AS n FROM discovered d LEFT JOIN priority p ON d.ref=p.ref
-      WHERE d.folder=? AND d.validity=? AND p.ref IS NULL`, folder, position.validity)[0].n;
+      WHERE d.folder=? AND d.validity=? AND d.uid>? AND p.ref IS NULL`, folder, position.validity, position.acknowledged)[0].n;
     // Conservative watermark at the last actual delivery if a later one is missing.
     const through = gap === null ? position.scanned : this.sql(`SELECT MAX(uid) AS n FROM discovered
       WHERE folder=? AND validity=? AND uid<?`, folder, position.validity, gap)[0].n ?? 0;
@@ -75,8 +89,8 @@ export class MailJournal {
   async archive(box, stores, now, limit = 8) {
     const rows = this.sql(`SELECT d.*,f.reset FROM discovered d JOIN folders f ON f.folder=d.folder
       AND f.validity=d.validity LEFT JOIN priority p ON p.ref=d.ref
-      WHERE p.ref IS NULL AND d.retry<=? ORDER BY d.retry,d.at,d.uid LIMIT ?`, now(), limit);
-    let failed = 0;
+      WHERE p.ref IS NULL AND d.retry BETWEEN 0 AND ? ORDER BY d.retry,d.at,d.uid LIMIT ?`, now(), limit);
+    let failed = 0, retained = 0;
     for (const { ref, folder, validity, uid, at, attempts, reset } of rows) {
       try {
         const message = await box.read(folder, validity, uid);
@@ -85,16 +99,19 @@ export class MailJournal {
         this.atomic(() => {
           valid(this.position(folder).validity === validity);
           this.sql("INSERT INTO priority VALUES(?,?,?,?,?,?,?,?)",
-            ref, at, item.digest, item.size, item.bytes, item.parts, item.extraction, reset);
+            ref, item.at, item.digest, item.size, item.bytes, item.parts, item.extraction, Number(item.ambiguous));
+          this.sql("UPDATE discovered SET retry=-1 WHERE ref=?", ref);
           this.sql("INSERT INTO outbox(ref) VALUES(?)", ref);
           this.advance(folder);
         });
+        retained++;
       } catch {
         failed++;
         this.retry("discovered", ref, attempts, now());
+        if (box.closed?.()) break; // No backoff for unrelated mail after a disconnect.
       }
     }
-    return { retained: rows.length - failed, failed };
+    return { retained, failed };
   }
 
   retry(table, ref, attempts, at) {
@@ -125,7 +142,7 @@ export class MailJournal {
     const count = query => this.sql(query)[0].n;
     return {
       pending: count("SELECT count(*) AS n FROM outbox WHERE notice IS NULL"),
-      unretained: count("SELECT count(*) AS n FROM discovered WHERE retry>=0 AND NOT EXISTS (SELECT 1 FROM priority WHERE priority.ref=discovered.ref)"),
+      unretained: count("SELECT count(*) AS n FROM discovered WHERE retry>=0"),
       resets: count("SELECT count(*) AS n FROM folders WHERE reset=1"),
       manual: count("SELECT count(*) AS n FROM priority WHERE extraction='manual'"),
     };

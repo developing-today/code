@@ -263,6 +263,6 @@ export async function openMailbox({ connect, hostname, address, password, folder
   }
   return Object.freeze({
     folders: () => operation(async () => { await discover(); return allowed.slice(); }),
-    scan, read, quota, close,
+    scan, read, quota, close, closed: () => closed,
   });
 }
