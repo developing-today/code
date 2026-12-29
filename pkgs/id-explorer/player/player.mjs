@@ -2642,8 +2642,9 @@ function paint(preserve = false, steering = false) {
           try {
             const instance = app;
             const snapshot = instance.snapshot();
-            const copy = await stageCopy(snapshot, instantiate);
-            copy.update(player, "download_pdf_artifact");
+            const bytes = currentWasmBytes, seed = currentSeed, seat = player;
+            const copy = await stageCopy(snapshot, () => WebWasmApp.instantiate(bytes, seed));
+            copy.update(seat, "download_pdf_artifact");
             const artifact = copy.records();
             failure = "The app did not provide a valid PDF.";
             const pdf = readLocalPdf(artifact);
