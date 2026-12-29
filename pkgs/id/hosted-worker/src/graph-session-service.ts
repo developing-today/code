@@ -17,7 +17,11 @@ export interface GraphSocketGrant {
   // native session checks continue after the two sockets have paired.
   readonly signal: AbortSignal;
   current(): boolean;
-  open(channel: "data" | "control", signal: AbortSignal): Promise<Response>;
+  // A hosted receiver also re-reads the binding independently. This
+  // decision is in addition to the synchronous host and roster checks.
+  verifyTenant?(): Promise<boolean>;
+  // Report loss of either stream even after both upgrades completed.
+  open(channel: "data" | "control", signal: AbortSignal, retirePair: () => void): Promise<Response>;
 }
 
 const lifetime = 30_000;
@@ -73,7 +77,7 @@ export class GraphSessionService {
   issue(grant: GraphSocketGrant): string {
     const binding = parseBindingId(grant.bindingId);
     const jurisdiction = parseJurisdiction(grant.jurisdiction);
-    if (this.pending >= maxPending || !grant.current() || grant.signal.aborted) {
+    if (this.pending >= maxPending || grant.current() !== true || grant.signal.aborted) {
       throw new Error("cannot issue graph socket grant");
     }
     const key = Array.from(crypto.getRandomValues(new Uint8Array(32)), (byte) =>
@@ -144,23 +148,24 @@ export class GraphSessionService {
       Date.now() < proof.expiresAtSeconds * 1000 &&
       !grant.signal.aborted &&
       grant.current() === true;
-    if (!active()) {
+    const denied = () => {
       pair.expire();
       return refusal(403);
-    }
-    // Reserve synchronously before opening. A replay cannot open an extra
-    // stream, burn the other half, or race a revoked connection back to life.
-    if (!pair.slots.delete(channel)) return refusal(409);
+    };
     try {
-      const response = await grant.open(channel, AbortSignal.any([controller.signal, grant.signal]));
+      if (!active()) return denied();
+      // Reserve before any registry I/O. Concurrent retries cannot dial
+      // twice, and neither an expired nor a withdrawn route can resume.
+      if (!pair.slots.delete(channel)) return refusal(409);
+      if (grant.verifyTenant && ((await grant.verifyTenant()) !== true || !active())) return denied();
+      const signal = AbortSignal.any([controller.signal, grant.signal]);
+      const response = await grant.open(channel, signal, pair.expire);
       if (response.status !== 101 || !(response as Response & { webSocket?: unknown }).webSocket) {
         pair.expire();
         return refusal(503);
       }
-      if (!active()) {
-        pair.expire();
-        return refusal(403);
-      }
+      if (!active()) return denied();
+      if (grant.verifyTenant && ((await grant.verifyTenant()) !== true || !active())) return denied();
       if (++pair.accepted === 2) pair.detach();
       return response;
     } catch {
@@ -203,7 +208,8 @@ export class GraphSessionReceiver {
           jurisdiction: grant.jurisdiction,
           signal: AbortSignal.any([sessionSignal, grant.signal]),
           current: () => session.current() === true && grant.current() === true,
-          open: (channel, signal) => grant.open(channel, signal),
+          verifyTenant: grant.verifyTenant?.bind(grant),
+          open: (channel, signal, retirePair) => grant.open(channel, signal, retirePair),
         }),
     });
   }
