@@ -26,17 +26,18 @@ This note deepens our earlier overview in [WASM-4 & Firefly Zero (2025–2026)](
 
 ## Architecture & Multi-Language SDK Matrix
 
-| SDK / Toolchain | Core Mechanism | Notable Configuration & Footprint Controls |
-| --- | --- | --- |
-| **`firefly-rust`** | `#![no_std]` default; optional `std` & `alloc` | Supports `talc` global allocator feature, `firefly-toml` compile-time macro, `nalgebra`/`mint` math interop, and explicit binary-size warnings around `panic-info` ([firefly-rust](https://github.com/firefly-zero/firefly-rust)) |
-| **`firefly-zig`** | Native Zig Wasm target via `build.zig` | Actively maintained through Dec 2026; exposes low-level host calls cleanly with zero GC overhead ([firefly-zero org](https://github.com/firefly-zero)) |
-| **`firefly-go`** | `tinygo` + custom `target.json` | Targets compact Wasm output without full Go runtime bloat |
-| **`firefly-moon`** | MoonBit Wasm backend | Functional/typed language path with tiny Wasm codegen |
-| **C/C++ & AssemblyScript** | `wasi-sdk` / `firefly-as` | Standard C/C++ and TypeScript-like guest compilation |
+| SDK / Toolchain            | Core Mechanism                                 | Notable Configuration & Footprint Controls                                                                                                                                                                                        |
+| -------------------------- | ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`firefly-rust`**         | `#![no_std]` default; optional `std` & `alloc` | Supports `talc` global allocator feature, `firefly-toml` compile-time macro, `nalgebra`/`mint` math interop, and explicit binary-size warnings around `panic-info` ([firefly-rust](https://github.com/firefly-zero/firefly-rust)) |
+| **`firefly-zig`**          | Native Zig Wasm target via `build.zig`         | Actively maintained through Dec 2026; exposes low-level host calls cleanly with zero GC overhead ([firefly-zero org](https://github.com/firefly-zero))                                                                            |
+| **`firefly-go`**           | `tinygo` + custom `target.json`                | Targets compact Wasm output without full Go runtime bloat                                                                                                                                                                         |
+| **`firefly-moon`**         | MoonBit Wasm backend                           | Functional/typed language path with tiny Wasm codegen                                                                                                                                                                             |
+| **C/C++ & AssemblyScript** | `wasi-sdk` / `firefly-as`                      | Standard C/C++ and TypeScript-like guest compilation                                                                                                                                                                              |
 
 ## Cartridge Manifest (`firefly.toml`) Contract
 
 The **`firefly.toml`** manifest acts as a single source of truth for building, signing, packaging, and asset ingestion ([Firefly Zero Config Docs](https://docs.fireflyzero.com/dev/config/)):
+
 - **Identity & Build**: `author_id` (used for signature validation), `lang`, `compile_args`, and `stack_size` (defaults to **`16384` bytes / 16 KiB**).
 - **Gameplay Metadata**: `badges`, `boards` (leaderboards), `palettes`, and **`cheats`** (maps numeric cheat codes invoked via CLI `ff runtime cheat` to guest callbacks).
 - **Reproducible Asset Pipeline (`[files]`)**: Supports optional remote `url` fetching verified by **`sha256`** checksums, plus automatic conversion of PNG assets into Firefly's native image format unless `copy = true` is explicitly set.
@@ -44,6 +45,7 @@ The **`firefly.toml`** manifest acts as a single source of truth for building, s
 ## Runtime Safety, Determinism & Debugging Guards
 
 Firefly Zero's runtime pairs strict execution bounds with developer-friendly diagnostics ([Firefly Zero Debugging Docs](https://docs.fireflyzero.com/dev/debugging/)):
+
 1. **Per-Callback WebAssembly Fuel Limit**: Every guest callback runs under a bounded Wasm fuel budget. Infinite loops or runaway frames terminate cleanly with `error calling boot: all fuel consumed by WebAssembly` rather than wedging the handheld or desktop emulator.
 2. **Deterministic vs. Unpredictable RNG**: `get_random` is unpredictable by default (including in multiplayer sessions), while **`set_seed`** locks the generator for deterministic replays, automated tests, or bug reproduction.
 3. **Cross-SDK Telemetry & Inspection**:
@@ -55,6 +57,7 @@ Firefly Zero's runtime pairs strict execution bounds with developer-friendly dia
 ## Design Lessons for ROC Arcade (`#28437`)
 
 Comparing Firefly Zero's ABI to our [WASM-4-Inspired Memory-Mapped Cartridge ABI](./roc-arcade-wasm4-inspired-memory-mapped-cartridge-abi.md) highlights four concrete upgrades for ROC Arcade:
+
 - **Fuel-Bounded Callbacks**: Enforce per-tick Wasm fuel limits in the ROC Arcade host so buggy or untrusted student/community cartridges fail safely with a structured trap instead of hanging the runner.
 - **Declarative Asset Hashing & Auto-Conversion**: Mirror `firefly.toml`'s `[files]` (`sha256` + format conversion) in the ROC Arcade cartridge manifest so PNG spritesheets (e.g., from [picoCAD 2](./picocad-2-mar-2026-and-low-poly-fantasy-3d-asset-pipelines-2026.md)) pack reproducibly.
 - **Explicit Stack Budget & Memory Floor Telemetry**: Expose a configurable `stack_size` (16 KiB default) and a `memory floor` + `cpu (lag/busy/idle)` HUD overlay in the desktop emulator.
@@ -63,6 +66,7 @@ Comparing Firefly Zero's ABI to our [WASM-4-Inspired Memory-Mapped Cartridge ABI
 See also the paired starter draft: [Firefly Zero Zig SDK & Wasm Cartridge Host ABI for ROC Arcade (Starter)](./firefly-zero-zig-sdk-and-wasm-cartridge-host-abi-for-roc-arcade-starter.md).
 
 ## References
+
 - [firefly-zero/firefly-runtime on GitHub](https://github.com/firefly-zero/firefly-runtime)
 - [firefly-zero Organization on GitHub](https://github.com/firefly-zero)
 - [firefly-zero/firefly-rust on GitHub](https://github.com/firefly-zero/firefly-rust)

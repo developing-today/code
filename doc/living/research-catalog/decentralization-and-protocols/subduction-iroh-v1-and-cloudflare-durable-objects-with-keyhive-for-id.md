@@ -15,6 +15,7 @@
 ## Evaluation Scope
 
 Prototype a dual-path sync topology for **id** using **Automerge `0.12` + Subduction**:
+
 - Native desktop/Android peers sync directly over **`iroh v1.0`**.
 - Browser/Wasm peers and offline-catchup nodes connect via **`subduction_hyper`** (mounted in an Axum service) or **Cloudflare Durable Objects**, protected end-to-end by **Keyhive (`Keyline` + `BeeKEM` + `keyhive_content`)**.
 

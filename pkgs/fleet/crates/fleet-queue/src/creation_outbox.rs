@@ -228,7 +228,9 @@ impl Circuit {
         self.consecutive_rate_limits = self.consecutive_rate_limits.saturating_add(1);
         self.last_error_class = Some("rate_limit".to_string());
         if self.consecutive_rate_limits >= CIRCUIT_THRESHOLD {
-            self.open_until = self.open_until.max(now.saturating_add(CIRCUIT_OPEN_SECONDS));
+            self.open_until = self
+                .open_until
+                .max(now.saturating_add(CIRCUIT_OPEN_SECONDS));
         }
     }
 
@@ -1231,10 +1233,26 @@ mod tests {
     #[test]
     fn enqueue_rejects_blank_or_control_char_repo_and_dedup_key() {
         let mut store = MemStore::new();
-        assert!(store.enqueue("  ", "issue", payload("a"), "k1", None, 100).is_err());
-        assert!(store.enqueue("org/repo\n", "issue", payload("a"), "k1", None, 100).is_err());
-        assert!(store.enqueue("org/repo", "issue", payload("a"), "  ", None, 100).is_err());
-        assert!(store.enqueue("org/repo", "issue", payload("a"), "k1\r", None, 100).is_err());
+        assert!(
+            store
+                .enqueue("  ", "issue", payload("a"), "k1", None, 100)
+                .is_err()
+        );
+        assert!(
+            store
+                .enqueue("org/repo\n", "issue", payload("a"), "k1", None, 100)
+                .is_err()
+        );
+        assert!(
+            store
+                .enqueue("org/repo", "issue", payload("a"), "  ", None, 100)
+                .is_err()
+        );
+        assert!(
+            store
+                .enqueue("org/repo", "issue", payload("a"), "k1\r", None, 100)
+                .is_err()
+        );
     }
 
     #[test]
