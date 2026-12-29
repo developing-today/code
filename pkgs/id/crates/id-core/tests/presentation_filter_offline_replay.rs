@@ -1,3 +1,5 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 //! Defensive offline-replay verification suite for `id_core::presentation_filter` (Refs #14731).
 //!
 //! Validates the named filter registry contract: registration invariants
