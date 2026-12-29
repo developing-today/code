@@ -38,8 +38,8 @@ fn backoff_constants_and_session_dropped_classification() {
 }
 
 #[tokio::test]
-async fn resume_with_backoff_recovers_on_later_attempt_and_reports_indices(
-) -> Result<(), Box<dyn std::error::Error>> {
+async fn resume_with_backoff_recovers_on_later_attempt_and_reports_indices()
+-> Result<(), Box<dyn std::error::Error>> {
     let delays = [
         Duration::from_millis(0),
         Duration::from_millis(0),
@@ -66,12 +66,7 @@ async fn resume_with_backoff_recovers_on_later_attempt_and_reports_indices(
 
 #[tokio::test]
 async fn resume_with_backoff_exhausts_budget_and_handles_empty_backoff() {
-    let empty_err = resume_with_backoff::<u32, _, _>(
-        &[],
-        |_| {},
-        |_| async { Ok(1_u32) },
-    )
-    .await;
+    let empty_err = resume_with_backoff::<u32, _, _>(&[], |_| {}, |_| async { Ok(1_u32) }).await;
     assert_eq!(
         empty_err,
         Err(ResumeExhausted {

@@ -200,7 +200,10 @@ test("a delayed denial cannot close a replacement pair on the same binding", asy
   await f.join(fresh, "data");
   release.resolve();
   assert.equal(await stale, 0);
-  assert.deepEqual(f.channels.map(({ signal }) => signal.aborted), [true, true, false, false]);
+  assert.deepEqual(
+    f.channels.map(({ signal }) => signal.aborted),
+    [true, true, false, false],
+  );
   f.roster.abort();
   assert.equal(await f.receiver.revalidate(member.bindingId), 0);
   assert.equal(f.reads(), 9);

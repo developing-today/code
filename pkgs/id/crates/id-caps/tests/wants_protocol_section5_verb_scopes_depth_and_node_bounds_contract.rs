@@ -48,10 +48,7 @@ fn presented_scope_names_match_spec_and_unknown_scopes_refuse() {
 
     for (name, expected_scope) in valid_scopes {
         assert_eq!(scope_by_name(name), Some(expected_scope));
-        assert_eq!(
-            validate_lock(&LockExpr::Scope(String::from(name))),
-            Ok(())
-        );
+        assert_eq!(validate_lock(&LockExpr::Scope(String::from(name))), Ok(()));
     }
 
     for invalid in ["", "JOIN", "admin", "root", "owner"] {
