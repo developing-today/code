@@ -173,7 +173,10 @@ fn compose_applies_in_chain_order_when_tier_target_and_caps_match() {
             assert_eq!(defs[0].reference, fref("fx/tint@1"));
             assert_eq!(defs[1].reference, fref("fx/shader@1"));
         }
-        other => panic!("expected Composition::Applies, got {other:?}"),
+        other => assert!(
+            matches!(other, Composition::Applies(_)),
+            "expected Composition::Applies, got {other:?}"
+        ),
     }
 }
 
