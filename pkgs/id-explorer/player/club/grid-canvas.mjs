@@ -1729,7 +1729,8 @@ function drawDeck(pre,id,r,send,state){
   stage.dataset.puzzle=id;
   const summary=make("strong","puzzle-status");
   const tools=make("div","puzzle-actions");
-  const group=make("div","deck-tools");
+  // Keep Mastermind separate from the card editor's fixed-height deck-tools.
+  const group=make("div",code?"puzzle-deck-tools":"deck-tools");
   const grid=make("div","puzzle-grid deck-grid");
   const message=make("div","deck-note");
   const guide=make("p","puzzle-guide",deckGuides.get(id));
@@ -1822,6 +1823,27 @@ function drawDeck(pre,id,r,send,state){
         e.preventDefault();
       };
     }
+    const candidateCount=Number.isSafeInteger(r.candidates)&&r.candidates>=0 ? " · "+r.candidates+" candidates" : "";
+    if(!stopped){
+      const feedback=r.last_msg;
+      if(typeof feedback==="string" && /^(?:SUGGEST |AUTO |HINT |UNDO |ERROR:)/.test(feedback))note(feedback);
+      summary.textContent+=candidateCount;
+    }
+    function assist(label,command){
+      const button=action(label,()=>{
+        move(command);
+        root.querySelector('.puzzle-deck [data-assist="'+command+'"]')?.focus({preventScroll:true});
+      });
+      button.dataset.assist=command;
+      return button;
+    }
+    if(!stopped){
+      assist("Suggest","suggest");
+      assist("Auto guess","auto");
+      assist("Hint (−150 score)","hint").disabled=r.hints>=2;
+    }
+    if(r.guesses.length && (!stopped || (!won && r.rows_left===0)))assist("Undo (−50 score)","undo");
+    if(won)assist("Next code","next");
     play(stopped?"Try again":"Restart","restart");play("New code","new");
     stage.tabIndex=0;
     root.replaceChildren(stage);

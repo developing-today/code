@@ -28,12 +28,14 @@ fn arb_reply_route() -> impl Strategy<Value = ReplyRouteV1> {
         0u8..=4u8,
         prop::option::of(prop::collection::vec(any::<u8>(), 0..=24)),
     )
-        .prop_map(|(adapter, address, min_security_tier, correlation)| ReplyRouteV1 {
-            adapter,
-            address,
-            min_security_tier,
-            correlation,
-        })
+        .prop_map(
+            |(adapter, address, min_security_tier, correlation)| ReplyRouteV1 {
+                adapter,
+                address,
+                min_security_tier,
+                correlation,
+            },
+        )
 }
 
 fn arb_sorted_scope() -> impl Strategy<Value = Vec<String>> {

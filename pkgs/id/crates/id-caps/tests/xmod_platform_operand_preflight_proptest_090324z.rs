@@ -11,9 +11,7 @@ use std::collections::BTreeSet;
 use id_caps::composition_purity::{CapabilityProfile, CompositionMode};
 use id_caps::declaration::{ContractVersion, ProviderIdentity};
 use id_caps::platform_declaration::{PLATFORM_FORMAT_VERSION, PlatformDeclaration};
-use id_caps::platform_operand::{
-    Absence, Fallback, OptionalSpecialization, evaluate_on_platform,
-};
+use id_caps::platform_operand::{Absence, Fallback, OptionalSpecialization, evaluate_on_platform};
 use id_caps::preflight::{
     CompoundDisclosure, DeclaredSide, DisagreementKind, OfferedSide, ScannedSide, preflight,
     preflight_against_declaration,
@@ -32,9 +30,8 @@ const CAP_POOL: &[&str] = &[
 ];
 
 fn arb_subset(pool: &'static [&'static str]) -> impl Strategy<Value = BTreeSet<String>> {
-    prop::collection::btree_set(0usize..pool.len(), 0..=pool.len()).prop_map(move |idxs| {
-        idxs.into_iter().map(|i| pool[i].to_owned()).collect()
-    })
+    prop::collection::btree_set(0usize..pool.len(), 0..=pool.len())
+        .prop_map(move |idxs| idxs.into_iter().map(|i| pool[i].to_owned()).collect())
 }
 
 fn make_platform(components: &BTreeSet<String>, offered: &BTreeSet<String>) -> PlatformDeclaration {
@@ -52,7 +49,11 @@ fn make_platform(components: &BTreeSet<String>, offered: &BTreeSet<String>) -> P
     }
 }
 
-fn make_profile(pure: BTreeSet<String>, impure: BTreeSet<String>, certified: bool) -> CapabilityProfile {
+fn make_profile(
+    pure: BTreeSet<String>,
+    impure: BTreeSet<String>,
+    certified: bool,
+) -> CapabilityProfile {
     CapabilityProfile {
         pure,
         impure,

@@ -85,6 +85,7 @@ cargo test -p id-native-shell    # unit + transcript + parity tests
     directory/audio/scene/widget, tag-suggestion, and offline-working-set
     parity and adversarial suites (`tests/frame_bounds_0329z.rs`,
     `tests/native_shell_frames_1237z.rs`,
+    `tests/native_shell_offline_working_set_1348z.rs`,
     `tests/native_shell_parity_0031z.rs`,
     `tests/native_shell_parity_0340z.rs`,
     `tests/native_shell_parity_0624z.rs`,
@@ -94,6 +95,7 @@ cargo test -p id-native-shell    # unit + transcript + parity tests
     `tests/native_shell_parity_1737z.rs`,
     `tests/native_shell_parity_2347z.rs`,
     `tests/native_shell_scene_and_form_1028z.rs`,
+    `tests/native_tag_suggestions_1041z.rs`,
     `tests/offline_working_set_offline_replay_adversarial.rs`,
     `tests/tag_suggestions_and_offline_2145z.rs`,
     `tests/tag_suggestions_and_widget_parity_2242z.rs`).

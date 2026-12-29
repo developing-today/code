@@ -21,6 +21,8 @@ must match the direct active identity. The host supplies these bindings.
   its own pinned administrator key and classification.
 - The web host supplies `administration`, `signPolicy` and an authenticated
   `administration` command adapter, alongside the existing review signer.
+  The [shared account handler](account-takedown-host.md#share-administration-with-the-review-panel)
+  can serve this command and the review inbox on both private origins.
   Abort the view on account, role or surface changes.
 
 Featured and hide/show edits use `Catalog.write` and commit a signed audit
@@ -87,7 +89,16 @@ argument to `PublisherAccounts.handle`. The source is checked at entry,
 and source and verified account are checked again immediately before
 granting a session. A missing or malformed source fails closed in this host.
 The fixture uses two synthetic sources and the real ID sign-in flow.
-No public caller opts in. This gate covers new sign-ins only. It leaves
+The public Launchpad sign-in endpoint checks committed **user** decisions
+in the same account catalog after authentication and before issuing a
+web or paired Android session. A catalog with no administration journal
+continues to accept ordinary sign-ins. The endpoint creates no tables or
+administration grants and returns only the generic sign-in failure.
+An explicit signed restoration permits a new sign-in immediately.
+
+The public edge has a rotating rate-limit bucket. It cannot identify the
+stable network subject required for an IP block. Only hosts with a trusted
+source binding apply the separate network gate. The sign-in gates leave
 existing sessions, account visibility and appeals unchanged.
 
 ## Connected execution
@@ -290,3 +301,41 @@ node --experimental-transform-types --test test/account-administration.test.mjs 
 node --experimental-transform-types test/account-review-browser.mjs
 node test/run-dashboard-browser.mjs
 ```
+
+## Link an access decision to a mixed case
+
+An operator can open a signed **Referred for account action** report
+and choose **Review access for this case**. The PM and ID views offer
+the same separate controls for sign-in, profile visibility and responses.
+The operator chooses a rationale class and signs the exact target,
+case, report, referral, prior decision and private reason. Filing or
+referring a report alone has no effect on access. An ordinary access
+change outside this view carries no case link.
+
+In the same trusted catalog, set the administration trust callback
+`prepareAccountDisposition` to the function of the same name returned
+by `createTakedownHost`. Enable `host.caseDispositions` on the shared
+review panel when both services are connected. Each linked action requires
+an existing graph case matching the attested matter. The catalog verifies
+both report signatures and home receipts, current private review rights
+and the corresponding administrator role. A restoration must reference
+the same case item. A failed case write rolls back the access change.
+
+- The intake service requires a synchronous
+  `reportConnection({ actor, account, caseId, report, connection })`
+  for network decisions. Return the stable graph proof of the exact
+  connection assignment at review and commit. No request header or raw
+  address supplies that proof.
+- Public visibility requires an internal case and an explicit
+  `publicAccountDecision({ caseId, scope, id, account, event, action })` projection
+  both at decision and on each read. Return those exact fields plus
+  `classification: "public"` and the current eligible account alias as
+  `username`. The ID is a scoped commitment to the private report and
+  subject. Network events omit all aliases. Current case anonymization
+  and alias changes suppress user names. The projection excludes IPs,
+  connection tokens, account IDs, private reports and operator notes.
+  These events cannot authorize a peer notice or graph suspension.
+
+Run the account report, administration and case review tests alongside
+the shared Chromium review exercise. The fixtures use temporary account
+catalogs and synthetic network projections.

@@ -241,14 +241,19 @@ proptest! {
 fn arbitrate_empty_or_non_valid_offers_fail() {
     let world_id = [0x42u8; 32];
     assert!(arbitrate(&world_id, Vec::new(), 1_700_000_000).is_err());
-    assert!(arbitrate(
-        &world_id,
-        vec![
-            (Layer::Invite, Offer::Absent),
-            (Layer::Pkarr, Offer::Failed("timeout".to_owned())),
-            (Layer::Registry([1u8; 32]), Offer::Delisted("spam".to_owned())),
-        ],
-        1_700_000_000,
-    )
-    .is_err());
+    assert!(
+        arbitrate(
+            &world_id,
+            vec![
+                (Layer::Invite, Offer::Absent),
+                (Layer::Pkarr, Offer::Failed("timeout".to_owned())),
+                (
+                    Layer::Registry([1u8; 32]),
+                    Offer::Delisted("spam".to_owned())
+                ),
+            ],
+            1_700_000_000,
+        )
+        .is_err()
+    );
 }

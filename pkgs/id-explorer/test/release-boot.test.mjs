@@ -3,6 +3,7 @@ import test from "node:test";
 import { serveBootPack } from "../graph/boot.mjs";
 import { orderedReads, retainedMedia } from "../graph/ordered-reads.mjs";
 import { bootReader, prepareBootRelease } from "../src/release-boot.mjs";
+import { releaseSessionMeter } from "../src/release-session.mjs";
 import { key, setup } from "./release-fixture.mjs";
 
 async function packed(t, route = "reviewed", owned) {
@@ -125,6 +126,65 @@ test("one signed opening reports measured sizes, boot, worker phases and all thr
     assert.ok((await release.checkDemo(demo.id)).summary.replayed);
   }
   assert.equal(joined.length,3);
+});
+
+test("the dashboard accounts for each verified delivery once and keeps partial caches separate", async t => {
+  const { host, status, open, openBoot, wasm, demo, reports, store, pack } = await packed(t);
+  const access = new AbortController(), samples = [];
+  const sessionMeter = releaseSessionMeter({ record: status.packet.record, budget: host.budget, demo: demo.id,
+    signal: access.signal, allowed: () => true, publish(tags, row) {
+      samples.push({ tags, row });
+      throw Error("offline");
+    } });
+  for (const cache of ["cold", "warm", "partial"]) {
+    if (cache === "partial") store.delete(wasm.file.hash);
+    const release = await open({}, { openBoot, sessionMeter });
+    const observed = reports.at(-1);
+    for (let i = 0; i < 2; ++i) assert.ok((await release.checkDemo(demo.id)).summary.replayed);
+    const report = sessionMeter[cache]();
+    assert.equal(report.n, 3);
+    assert.equal(report.tags.variantHash, pack.plan.variant.variantHash);
+    assert.equal(report.tags.cache, cache);
+    assert.equal(report.totals.requests, observed.requests);
+    assert.equal(report.totals.transferredBytes, observed.transferredBytes);
+    assert.equal(report.totals.cacheHits, observed.cacheHits);
+    assert.equal(report.metrics.bootMs.n, 1);
+    assert.equal(report.metrics.verificationMs.n, 3);
+    assert.equal(report.metrics.packVerificationMs.n, Number(cache !== "warm"));
+    assert.equal(report.metrics.firstInteractiveMs.n, 0);
+    const rows = samples.filter(v => v.tags.cache === cache).map(v => v.row);
+    assert.deepEqual(rows.map(r => r.demoPass), ["run", "reload", "replay"]);
+    assert.equal(rows[0].bootPackBytes, observed.bootPackBytes);
+    assert.ok(rows[0].bootMs >= (rows[0].fetchMs ?? 0));
+    for (const { demoPass } of rows) {
+      const summary = report.demo[demoPass];
+      assert.equal(summary.n, 1);
+      assert.equal(summary.metrics.requests.n, Number(demoPass === "run"));
+      assert.equal(summary.metrics.bootMs.n, Number(demoPass === "run"));
+    }
+  }
+  assert.doesNotMatch(JSON.stringify(samples), /left|signature|secret|content\//);
+  access.abort();
+  assert.throws(() => sessionMeter.cold());
+  assert.ok((await (await open({}, { openBoot, sessionMeter })).checkDemo(demo.id)).summary.restored);
+  assert.equal(samples.length, 9);
+});
+
+test("a release meter cannot mix scripts, variants, budget sources or withdrawn writes", async t => {
+  const { status, host, open, openBoot, demo, wasm } = await packed(t);
+  const controls = { record: status.packet.record, budget: host.budget, demo: demo.id, allowed: () => true,
+    signal: new AbortController().signal };
+  for (const override of [{ demo: wasm.id }, { settingsHash: "e".repeat(64) },
+    { budget: { source: "other" } }, { allowed: action => action === "aggregate" }]) {
+    const sessionMeter = releaseSessionMeter({ ...controls, ...override });
+    const release = await open({}, { openBoot, sessionMeter });
+    assert.ok((await release.checkDemo(demo.id)).summary.restored);
+    for (const cache of ["cold", "warm", "partial"]) assert.equal(sessionMeter[cache]().n, 0);
+  }
+  const sessionMeter = releaseSessionMeter({ ...controls, allowed: action => action === "write" });
+  const release = await open({}, { openBoot, sessionMeter });
+  assert.ok((await release.checkDemo(demo.id)).summary.restored);
+  assert.throws(() => sessionMeter.warm());
 });
 
 test("a missing source inventory stays missing and telemetry failures cannot refuse a verified demo", async t => {

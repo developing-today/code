@@ -4,9 +4,7 @@
 //! `StatusNeedsResponse`), deadline cutoff enforcement, and `finish` vs
 //! `finish_at_limit` completeness/provenance semantics (Refs #4406, Refs #25105).
 
-use id_sync::fanout_answer::{
-    Completeness, FanoutCollector, FanoutError, HopStatus,
-};
+use id_sync::fanout_answer::{Completeness, FanoutCollector, FanoutError, HopStatus};
 use proptest::prelude::*;
 
 fn arb_hop_status() -> impl Strategy<Value = HopStatus> {

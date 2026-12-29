@@ -3,6 +3,20 @@
 // wrangler.jsonc references the pre-pushed registry image, so no
 // Docker daemon is involved here).
 //
+// Wrangler-ban status (#35124): the `secret` verb is converted to cf
+// (cf workers secrets update). The deploy verb is BLOCKED on cf
+// 1.3.0's containers config: cf migrate refuses containers outright
+// ("Containers require manual review and were not migrated"), and a
+// hand-written top-level `containers` entry fails cf's build-output
+// validation — the container image must be digest-pinned
+// (registry.cloudflare.com/<account>/<repo>@sha256:<digest>) while
+// the fleet flow references the image by tag (:v1, pushed by the
+// workflow) and `cf containers images list` exposes no digests; the
+// container↔Durable-Object linkage shape is likewise unsettled.
+// Evidence and detail are recorded on #35124. The deploy verb stays
+// on wrangler until cf can express this Worker; do not half-convert
+// it — a deploy that drops the container binding breaks the Worker.
+//
 // Usage (the whole command line; anything else is a usage error,
 // #3352 — the strict pattern copied from pkgs/cf-container-hello):
 //   deploy.mjs [--dry-run] [--json] [--dt-repo-url <url>]
@@ -33,6 +47,11 @@ const here = dirname(fileURLToPath(import.meta.url));
 // fall back to a wrangler on PATH (the operator seat's ~/tools/bin).
 const localWrangler = join(here, "node_modules", ".bin", "wrangler");
 const wranglerBin = existsSync(localWrangler) ? localWrangler : "wrangler";
+// The `secret` verb converted to cf under the wrangler ban (#35124);
+// the deploy verb is still wrangler — see the blocker note at the top
+// of this file.
+const localCf = join(here, "node_modules", ".bin", "cf");
+const cfBin = existsSync(localCf) ? localCf : "cf";
 const WORKER = "id-explorer";
 const DEFAULT_ORG = "developing-today";
 const DEFAULT_REPO = "code";
@@ -261,7 +280,23 @@ async function runCli(rawArgs) {
       console.error("ID_WEB_TOKEN_VALUE is not set (deploy.sh resolves it by secret name)");
       process.exit(2);
     }
-    wrangler(["secret", "put", "ID_WEB_TOKEN"], value);
+    // cf workers secrets update is the cf equivalent of wrangler
+    // secret put (census map, #35124): it creates a new version
+    // carrying the secret. cf has no stdin mode, so the value travels
+    // via argv — the census's recorded minor gap; deploy.sh resolves
+    // the value by secret name and it is never printed here.
+    try {
+      execFileSync(
+        cfBin,
+        ["workers", "secrets", "update", "ID_WEB_TOKEN", "--worker", WORKER, "--type", "secret_text", "--text", value],
+        { cwd: here, stdio: "inherit" },
+      );
+    } catch {
+      // Never let the thrown error propagate: execFileSync's message
+      // embeds the full command line, value included.
+      console.error("cf workers secrets update failed for ID_WEB_TOKEN (value withheld)");
+      process.exit(1);
+    }
     out({ worker: WORKER, secret: "ID_WEB_TOKEN", set: true }, "ID_WEB_TOKEN secret set");
   } else {
     const commit = execFileSync("git", ["rev-parse", "HEAD"], {

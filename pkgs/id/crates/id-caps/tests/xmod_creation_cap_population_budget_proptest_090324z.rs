@@ -11,11 +11,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use id_caps::agent_majority::starter_visitor_role;
 use id_caps::creation_cap::{
     AttenuateError, Attenuation, CreationAct, CreationCap, CreationDenial, CreationGrant,
-    CreationLedger, CreationRequest, Namespace, ObjectKind, SourceEvent, CreationRights,
+    CreationLedger, CreationRequest, CreationRights, Namespace, ObjectKind, SourceEvent,
 };
 use id_caps::population_budget::{
-    Charge, EventBudget, MAX_WINDOW_SECS, PolicyError, PopulationPolicy, PopulationRefusal,
-    StandingPopulation, EventMeter,
+    Charge, EventBudget, EventMeter, MAX_WINDOW_SECS, PolicyError, PopulationPolicy,
+    PopulationRefusal, StandingPopulation,
 };
 use id_caps::role_config::RoleRegistry;
 use proptest::prelude::*;

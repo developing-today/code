@@ -43,7 +43,7 @@ function main() {
     process.exit(2);
   }
 
-  const config = JSON.parse(readFileSync(join(here, "config.json"), "utf8"));
+  const config = JSON.parse(readFileSync(join(here, "worker-config.json"), "utf8"));
   const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
   const verified = JSON.parse(readFileSync(requireEnv("MCPX_WORKER_VERIFIED_RUN_FILE"), "utf8"));
   const token = requireEnv("MCPX_WORKER_CF_TOKEN");

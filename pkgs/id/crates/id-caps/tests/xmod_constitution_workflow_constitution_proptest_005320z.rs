@@ -40,15 +40,7 @@ fn valid_charter_strategy() -> impl Strategy<Value = Charter> {
     )
         .prop_map(
             |(
-                (
-                    ord_q,
-                    ord_a,
-                    delta_q,
-                    delta_a,
-                    notice_ms,
-                    amendment_delay_ms,
-                    appeal_levels,
-                ),
+                (ord_q, ord_a, delta_q, delta_a, notice_ms, amendment_delay_ms, appeal_levels),
                 (
                     appeal_window_ms,
                     moderator_term_ms,

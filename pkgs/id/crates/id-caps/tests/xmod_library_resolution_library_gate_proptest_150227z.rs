@@ -40,7 +40,11 @@ impl MapRegistry {
 impl ManifestRegistry for MapRegistry {
     fn entry(&self, manifest_hash: &str) -> Option<RegistryEntry<'_>> {
         let manifest = self.manifests.get(manifest_hash)?;
-        let dependencies = self.deps.get(manifest_hash).map(Vec::as_slice).unwrap_or(&[]);
+        let dependencies = self
+            .deps
+            .get(manifest_hash)
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
         Some(RegistryEntry {
             manifest,
             dependencies,

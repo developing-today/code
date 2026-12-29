@@ -3,7 +3,7 @@
 # Accept exactly one of the core or game IDs in the case below. Each row
 # includes its transitive Roc packages so missing dependencies fail closed.
 set -euo pipefail
-if (( $# != 1 )); then
+if (($# != 1)); then
   printf 'Expected one compact app ID, got %s\n' "$*" >&2
   exit 2
 fi

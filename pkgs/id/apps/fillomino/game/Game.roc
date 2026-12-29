@@ -30,16 +30,12 @@ import lib.RocText
 ## version-1 snapshot format is unchanged and legacy snapshots restore
 ## exactly as before.
 
-Puzzle : { name : Str, clues : List(Str), solution : List(Str) }
-
 Model : {
     seed : U64,
     size_pref : U64,
-    name : Str,
     transform : U64,
     size : U64,
     clues : List(U64),
-    solution : List(U64),
     cells : List(U64),
     history : List(Str),
     won : Bool,
@@ -71,69 +67,56 @@ Game := {}.{
 
 ## ---- puzzle bank -----------------------------------------------------------
 
-## Clue grids (`.` = empty) with their unique solutions. Each puzzle was
-## generated from a random partition and thinned while an exhaustive search
-## still found exactly one solution.
-bank : List(Puzzle)
+## One row-major string per puzzle, in the original seed order. Dots
+## are empty cells. The exhaustive solution fixtures live with the tests.
+bank : List(Str)
 bank = [
-    { name: "5a", clues: ["1....", "..4..", ".1.52", "..4.4", ".62.."], solution: ["14455", "64452", "61552", "66444", "66224"] },
-    { name: "5b", clues: ["1....", ".45..", "..32.", "..46.", "....."], solution: ["14455", "44555", "33322", "44466", "46666"] },
-    { name: "5c", clues: [".5...", "..6..", "43...", "...44", "23.1."], solution: ["45555", "44665", "43664", "23644", "23614"] },
-    { name: "6a", clues: ["..31..", "1..6..", "..215.", ".1..43", "......", ".2.5.2"], solution: ["333155", "166655", "662153", "612443", "555443", "225522"] },
-    { name: "6b", clues: ["..2.5.", "....4.", "15...1", "......", "......", "534.51"], solution: ["322554", "335544", "152541", "552455", "533455", "534451"] },
-    { name: "6c", clues: ["..45..", ".41..5", "3..5..", "5.41.3", "....3.", "..5..5"], solution: ["444522", "341555", "334522", "554133", "554435", "515555"] },
-    {
-        name: "7a",
-        clues: ["4..3.3.", ".43.4.3", "46...3.", "...55.2", "14...52", "5..221.", "......4"],
-        solution: ["4133433", "4434443", "4666331", "6665532", "1445552", "5442214", "5555444"],
-    },
-    {
-        name: "7b",
-        clues: ["1.2....", "..4.334", ".21....", ".3415..", "...5.43", ".3..5..", "2..52.."],
-        solution: ["1422444", "4443334", "2215555", "3341544", "3445443", "2345553", "2335223"],
-    },
+    "1......4...1.52..4.4.62..",
+    "1.....45....32...46......",
+    ".5.....6..43......4423.1.",
+    "..31..1..6....215..1..43.......2.5.2",
+    "..2.5.....4.15...1............534.51",
+    "..45...41..53..5..5.41.3....3...5..5",
+    "4..3.3..43.4.346...3....55.214...525..221.......4",
+    "1.2......4.334.21.....3415.....5.43.3..5..2..52..",
 ]
-
-## ---- deal --------------------------------------------------------------------
 
 init : U64 -> Model
 init = |seed| deal(seed, 0)
 
-## Deal from the puzzles of the requested size (0 = any size). The seed
-## picks the puzzle and the transform.
+## Filtered pools are contiguous in the bank. The quotient picks the
+## transform, so each pool still cycles through all eight orientations.
+pool : U64 -> { first : U64, count : U64, pref : U64 }
+pool = |pref|
+    if pref == 5 { { first: 0, count: 3, pref } } else if pref == 6 { { first: 3, count: 3, pref } } else if pref == 7 { { first: 6, count: 2, pref } } else { { first: 0, count: List.len(bank), pref: 0 } }
+
 deal : U64, U64 -> Model
 deal = |seed, pref| {
-    pool = List.keep_if(bank, |p| pref == 0 or List.len(p.clues) == pref)
-    count = List.len(pool)
-    if count == 0 {
-        deal(seed, 0)
-    } else {
-        puzzle = List.get(pool, seed % count) ?? { name: "", clues: [], solution: [] }
-        transform = (seed / count) % 8
-        n = List.len(puzzle.clues)
-        {
-            seed,
-            size_pref: pref,
-            name: puzzle.name,
-            transform,
-            size: n,
-            clues: digit_grid(puzzle.clues, n, transform),
-            solution: digit_grid(puzzle.solution, n, transform),
-            cells: List.repeat(0, n * n),
-            history: [],
-            won: Bool.False,
-            hints: 0,
-            hint: "",
-            gave_up: Bool.False,
-        }
+    choices = pool(pref)
+    puzzle = List.get(bank, choices.first + (seed % choices.count)) ?? ""
+    transform = (seed / choices.count) % 8
+    len = List.len(Str.to_utf8(puzzle))
+    n = if len == 25 { 5 } else if len == 36 { 6 } else { 7 }
+    {
+        seed,
+        size_pref: choices.pref,
+        transform,
+        size: n,
+        clues: digit_grid(puzzle, n, transform),
+        cells: List.repeat(0, n * n),
+        history: [],
+        won: Bool.False,
+        hints: 0,
+        hint: "",
+        gave_up: Bool.False,
     }
 }
 
 ## One of the eight rotations and reflections of a square digit grid; any
 ## byte that is not 1 to 9 reads as 0.
-digit_grid : List(Str), U64, U64 -> List(U64)
+digit_grid : Str, U64, U64 -> List(U64)
 digit_grid = |rows, n, t| {
-    bytes = List.map(rows, Str.to_utf8)
+    bytes = Str.to_utf8(rows)
     List.map(RocList.range(0, n * n), |i| {
         r = i / n
         c = i % n
@@ -156,15 +139,12 @@ digit_grid = |rows, n, t| {
             } else {
                 { r, c }
             }
-        digit_value(List.get(List.get(bytes, src.r) ?? [], src.c) ?? 46)
+        digit_value(List.get(bytes, src.r * n + src.c) ?? 46)
     })
 }
 
 digit_value : U8 -> U64
-digit_value = |byte| List.find_first(RocList.range(1, 10), |v| digit_byte(v) == byte) ?? 0
-
-digit_byte : U64 -> U8
-digit_byte = |v| List.get([48, 49, 50, 51, 52, 53, 54, 55, 56, 57], v) ?? 46
+digit_value = |byte| if byte >= 49 and byte <= 57 { (byte - 48).to_u64() } else { 0 }
 
 ## ---- regions -----------------------------------------------------------------
 
@@ -559,36 +539,34 @@ wants = |_model| "{}"
 grid_text : List(U64), U64 -> List(Str)
 grid_text = |grid, n| List.map(RocList.range(0, n), |r| Str.join_with(List.map(List.sublist(grid, { start: r * n, len: n }), |v| if v > 0 { v.to_str() } else { "." }), ""))
 
-## The public projection: the clues and the player's own numbers. The
-## solution never appears.
+## Fixed schemas need only numbers, booleans and arrays of quoted text.
+## Use the platform's escaping for every history item, including replay.
+json_strings : List(Str) -> Str
+json_strings = |items| "[${Str.join_with(List.map(items, RocJson.quote), ",")}]"
+
+json_bool : Bool -> Str
+json_bool = |flag| if flag { "true" } else { "false" }
+
+## The public projection shows clues and player entries only.
 records : Model -> Str
-records = |model| RocJson.encode_or(
-    RocJson.Object([
-        { key: "app_id", value: RocJson.String("fillomino") },
-        { key: "seed", value: RocJson.Number(model.seed.to_str()) },
-        { key: "size", value: RocJson.Number(model.size.to_str()) },
-        { key: "clues", value: RocJson.from_strings(grid_text(model.clues, model.size)) },
-        { key: "cells", value: RocJson.from_strings(grid_text(model.cells, model.size)) },
-        { key: "settled", value: RocJson.Number(settled(model).to_str()) },
-        { key: "conflicts", value: RocJson.Number(List.len(conflict_cells(model)).to_str()) },
-        { key: "moves", value: RocJson.Number(move_count(model).to_str()) },
-        { key: "hints", value: RocJson.Number(model.hints.to_str()) },
-        { key: "score", value: RocJson.Number(score(model).to_str()) },
-        { key: "gave_up", value: RocJson.Bool(model.gave_up) },
-        { key: "won", value: RocJson.Bool(model.won) },
-        {
-            key: "app_result",
-            value: RocJson.Object([
-                { key: "app_id", value: RocJson.String("fillomino") },
-                { key: "result_kind", value: RocJson.String("completion") },
-                { key: "players", value: RocJson.Array([RocJson.String("player")]) },
-                { key: "outcome", value: RocJson.String(if model.won { "won" } else { "in_progress" }) },
-                { key: "summary", value: RocJson.String("${model.size.to_str()}x${model.size.to_str()} in ${move_count(model).to_str()} moves, ${model.hints.to_str()} hints, score ${score(model).to_str()}") },
-            ]),
-        },
-    ]),
-    "{}",
-)
+records = |model| {
+    n = model.size.to_str()
+    moves = move_count(model).to_str()
+    hints = model.hints.to_str()
+    points = score(model).to_str()
+    outcome = if model.won { "won" } else { "in_progress" }
+    summary = "${n}x${n} in ${moves} moves, ${hints} hints, score ${points}"
+    Str.join_with([
+        "{\"app_id\":\"fillomino\",\"seed\":${model.seed.to_str()},\"size\":${n}",
+        "\"clues\":${json_strings(grid_text(model.clues, model.size))}",
+        "\"cells\":${json_strings(grid_text(model.cells, model.size))}",
+        "\"settled\":${settled(model).to_str()},\"conflicts\":${List.len(conflict_cells(model)).to_str()}",
+        "\"moves\":${moves},\"hints\":${hints},\"score\":${points}",
+        "\"gave_up\":${json_bool(model.gave_up)},\"won\":${json_bool(model.won)}",
+        "\"app_result\":{\"app_id\":\"fillomino\",\"result_kind\":\"completion\",\"players\":[\"player\"]",
+        "\"outcome\":\"${outcome}\",\"summary\":${RocJson.quote(summary)}}}",
+    ], ",")
+}
 
 ## ---- snapshot and restore ------------------------------------------------------
 
@@ -598,17 +576,15 @@ records = |model| RocJson.encode_or(
 ## kept as a check on the replay. The version-1 format itself is unchanged,
 ## so snapshots written before hints existed restore exactly as before.
 snapshot : Model -> Str
-snapshot = |model| RocJson.encode_or(
-    RocJson.Object([
-        { key: "version", value: RocJson.Number("1") },
-        { key: "seed", value: RocJson.Number(model.seed.to_str()) },
-        { key: "size_pref", value: RocJson.Number(model.size_pref.to_str()) },
-        { key: "history", value: RocJson.from_strings(model.history) },
-        { key: "cells", value: RocJson.from_strings(grid_text(model.cells, model.size)) },
-        { key: "won", value: RocJson.Bool(model.won) },
-    ]),
-    "{}",
-)
+snapshot = |model| {
+    text = Str.join_with([
+        "{\"version\":1,\"seed\":${model.seed.to_str()},\"size_pref\":${model.size_pref.to_str()}",
+        "\"history\":${json_strings(model.history)}",
+        "\"cells\":${json_strings(grid_text(model.cells, model.size))}",
+        "\"won\":${json_bool(model.won)}}",
+    ], ",")
+    if List.len(Str.to_utf8(text)) > RocJson.max_output_bytes { "{}" } else { text }
+}
 
 ## Re-deal and replay; any move that does not apply, or a cells or won
 ## field that disagrees with the replay, restores a fresh seed-zero game.
@@ -633,33 +609,73 @@ restore = |text| match RocJson.decode(text) {
     Err(_) => init(0)
 }
 
-## ---- helpers -------------------------------------------------------------------
-
 ## ---- deterministic test oracle -------------------------------------------------
+
+## One solution per puzzle, used only by the test oracle.
+solutions : List(Str)
+solutions = [
+    "1445564452615526644466224",
+    "1445544555333224446646666",
+    "4555544665436642364423614",
+    "333155166655662153612443555443225522",
+    "322554335544152541552455533455534451",
+    "444522341555334522554133554435515555",
+    "4133433443444346663316665532144555254422145555444",
+    "1422444444333422155553341544344544323455532335223",
+]
+
+solution_for : Model -> List(U64)
+solution_for = |model| {
+    choices = pool(model.size_pref)
+    answer = List.get(solutions, choices.first + (model.seed % choices.count)) ?? ""
+    digit_grid(answer, model.size, model.transform)
+}
 
 ## One `row` command per row of the solution.
 solving_moves : Model -> List(Str)
-solving_moves = |model| List.map_with_index(grid_text(model.solution, model.size), |text, r| "row ${(r + 1).to_str()} ${text}")
+solving_moves = |model| List.map_with_index(grid_text(solution_for(model), model.size), |text, r| "row ${(r + 1).to_str()} ${text}")
 
 ## One `set` per empty cell of the solution, in reading order.
 set_moves : Model -> List(Str)
 set_moves = |model| {
     n = model.size
+    solution = solution_for(model)
     spots = List.keep_if(RocList.range(0, n * n), |i| value_at(model.clues, i) == 0)
-    List.map(spots, |i| "set ${(i / n + 1).to_str()} ${(i % n + 1).to_str()} ${value_at(model.solution, i).to_str()}")
+    List.map(spots, |i| "set ${(i / n + 1).to_str()} ${(i % n + 1).to_str()} ${value_at(solution, i).to_str()}")
 }
 
 play : Model, List(Str) -> Model
 play = |model, moves| List.fold(moves, model, |m, move| update(m, 0, move))
 
-## Every bank puzzle, under every transform, has a valid solution that
-## agrees with its clues, and the clues alone are not already a solution.
-expect List.all(bank, |p| List.all(RocList.range(0, 8), |t| {
-    n = List.len(p.clues)
-    clues = digit_grid(p.clues, n, t)
-    sol = digit_grid(p.solution, n, t)
-    List.len(p.solution) == n and solved(n, sol) and List.all(RocList.range(0, n * n), |i| value_at(clues, i) == 0 or value_at(clues, i) == value_at(sol, i)) and !(solved(n, clues))
-}))
+## Compare the contiguous pools to the original filter by size, for
+## every seed in a full cycle of all eight rotations and reflections.
+expect List.all([0, 5, 6, 7], |pref| {
+    eligible = List.keep_if(bank, |p| pref == 0 or List.len(Str.to_utf8(p)) == pref * pref)
+    count = List.len(eligible)
+    count > 0 and List.all(RocList.range(0, count * 8), |seed| {
+        g = deal(seed, pref)
+        p = List.get(eligible, seed % count) ?? ""
+        n = g.size
+        sol = solution_for(g)
+        g.size_pref == pref and g.transform == seed / count
+            and List.len(Str.to_utf8(p)) == n * n
+            and g.clues == digit_grid(p, n, seed / count)
+            and solved(n, sol) and !(solved(n, g.clues))
+            and List.all(RocList.range(0, n * n), |i| value_at(g.clues, i) == 0 or value_at(g.clues, i) == value_at(sol, i))
+    })
+})
+expect deal(41, 8) == init(41)
+expect digit_value(0) == 0 and digit_value(49) == 1 and digit_value(57) == 9 and digit_value(58) == 0 and digit_value(255) == 0
+
+## Preserve platform string escaping and the bounded snapshot fallback.
+expect {
+    items = ["set 1 2 4", "a\"b\\c\n", "hint", "giveup"]
+    json_strings(items) == RocJson.encode_or(RocJson.from_strings(items), "{}")
+}
+expect {
+    g = init(0)
+    snapshot({ ..g, history: List.repeat("giveup", 7500) }) == "{}"
+}
 
 ## Regions and the solved check; two touching 1s merge into a region of 2.
 expect region_of(3, [1, 2, 2, 3, 3, 3, 4, 4, 4], 1) == [1, 2]

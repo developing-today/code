@@ -65,10 +65,7 @@ fn build_body_entries(
         entries.push((Value::Text("sequence".to_owned()), Value::UInt(seq)));
     }
     if !parent_ids.is_empty() {
-        let items = parent_ids
-            .iter()
-            .map(|p| Value::Bytes(p.clone()))
-            .collect();
+        let items = parent_ids.iter().map(|p| Value::Bytes(p.clone())).collect();
         entries.push((Value::Text("parent_ids".to_owned()), Value::Array(items)));
     }
     entries

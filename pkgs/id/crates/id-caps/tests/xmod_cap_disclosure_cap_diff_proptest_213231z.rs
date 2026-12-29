@@ -2,9 +2,7 @@
 //! (`2026-12-26T21:32:31Z`, Refs #4403, Refs #25105).
 
 use id_caps::cap_class::{CAP_CLASSES, CLASS_UNKNOWN};
-use id_caps::cap_diff::{
-    compare, covered_by, maximal_classes, subsumes, uncomputable_diff,
-};
+use id_caps::cap_diff::{compare, covered_by, maximal_classes, subsumes, uncomputable_diff};
 use id_caps::cap_disclosure::{
     CapabilityDisclosure, DisclosureError, ReleaseAuditTarget, ReleaseCapabilityDisclosure,
 };

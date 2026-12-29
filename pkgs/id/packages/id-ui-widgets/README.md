@@ -281,6 +281,18 @@ check whether the host can still equip it.
 - **`CharacterCard`** (types: `Choice`, `Field`, `Draft`, `Card`, `Failure`): `project`.
 - **`AuctionTicker`** (types: `Phase`, `Row`, `Lead`, `Panel`, `Failure`): `project`, `leading_rows`.
 
+## Testing
+
+```sh
+cd pkgs/id/packages/id-ui-widgets
+roc test tests/package.roc
+```
+
+The [consumer suite](tests/package.roc) exposes 9 test modules (`Consumer`,
+`QuestConsumer`, `DialogueConsumer`, `TurnConsumer`, `ComposerConsumer`,
+`TradeConsumer`, `EquipmentConsumer`, `CharacterConsumer`, and
+`AuctionConsumer`).
+
 ## Scheduled CI & Fleet Registry
 
 Recurring CI checks for `pkgs/id` packages are cataloged in the [fleet schedule registry](../../../../doc/fleet-schedule-registry.md):

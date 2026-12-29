@@ -33,3 +33,5 @@ economic correctness, or rate-source identity.
 cd pkgs/id/packages/id-currency-quote
 roc test tests/package.roc
 ```
+
+The [consumer suite](tests/package.roc) exposes `Consumer`.

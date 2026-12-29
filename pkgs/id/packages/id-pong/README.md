@@ -33,3 +33,5 @@ side's paddle without reading a host clock.
 cd pkgs/id/packages/id-pong
 roc test tests/package.roc
 ```
+
+The [consumer suite](tests/package.roc) exposes 2 test modules (`Consumer` and `TextConsumer`).

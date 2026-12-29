@@ -40,6 +40,7 @@ import {
 } from "./private-stream.mjs";
 import { hasOverride, withTarget } from "../community/target.mjs";
 import { androidPresenters, validClientId } from "./google.mjs";
+import { accountSignInAllowed } from "./account-login-policy.mjs";
 import { PublisherAccounts } from "./identity.mjs";
 import { primaryMaintenance, primaryMaintenancePath, scheduledPrimary } from "./namespace-maintenance.mjs";
 import { internalPrimary, operatorClaim } from "./namespace-registry.mjs";
@@ -685,7 +686,14 @@ export class PublicLaunchpad {
     }
     if (path === "/try/store/auth") {
       const bucket = request.headers.get("x-auth-admission") || "other";
-      return this.accounts.handle(request, (max?: number) => this.admitGraph("auth:" + bucket, max), bucket);
+      // The rotating rate bucket is never a stable network identity.
+      // Only a verified account can match a committed user decision.
+      return this.accounts.handle(
+        request,
+        (max?: number) => this.admitGraph("auth:" + bucket, max),
+        bucket,
+        (actor: string | null) => accountSignInAllowed(this.accounts.sql, actor),
+      );
     }
     if (new URL(request.url).pathname === "/try/graph/api") {
       if (new URL(request.url).searchParams.has("reference")) {
@@ -1421,6 +1429,12 @@ export default {
             ) {
               // Unversioned entrypoints change with the HTML and Worker APIs.
               // Revalidate before use instead of serving stale UI across a release.
+              headers.set("Cache-Control", "no-cache");
+            } else if (
+              url.pathname === "/try/player/catalog.json" ||
+              /^\/try\/player\/apps\/[a-z0-9_-]+-web\.wasm$/.test(url.pathname)
+            ) {
+              // These mutable URLs change together during a release.
               headers.set("Cache-Control", "no-cache");
             } else if (/\.(?:mjs|js|css|wasm|json|png|svg|woff2)$/i.test(url.pathname)) {
               headers.set("Cache-Control", "public, max-age=300, stale-while-revalidate=86400");

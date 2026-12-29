@@ -1,6 +1,8 @@
 // #32498. Read-only views of local catalog evidence. The host supplies
 // all trust decisions. Neither projection accepts a score or a write.
 import { digest } from "../graph/pack.mjs";
+import { attenuates, MAX_DELEGATION_DEPTH, permits } from "./meadowcap.mjs";
+import { versionRank } from "./graph-names.mjs";
 import { decode, verifyActor } from "./namespace-delegates.mjs";
 import { verifyControl } from "./namespace-control-signatures.mjs";
 import { disputeFreeze } from "./namespace-disputes.mjs";
@@ -228,7 +230,8 @@ function inspect(sql, trust, state, verified, reader, audit, asOf) {
   const { namespace, home, classification, canonical, normalized, skeleton, freeze } = state;
   const byEra = new Map(eras.map(({ owner, ...item }) => [item.era, { ...item, editTimes: [], activity: [] }]));
   const seen = new Set(), paths = new Set();
-  let firstPublished = null;
+  const revisions = new Map();
+  let firstPublished = null, reverts = 0;
   for (const { event, id, receipt } of actions) {
     const { actor, operation, grant, era, target, path } = event;
     const { timestamp, member } = receipt.event;
@@ -239,7 +242,21 @@ function inspect(sql, trust, state, verified, reader, audit, asOf) {
       if (canonical) item.effect = paths.has(path) ? "canonical-repoint" : "canonical-binding";
       paths.add(path);
       seen.add(id);
-      if (trust.exists(target, classification) === true) {
+      const visible = trust.exists(target, classification) === true;
+      if (!audit && era === eras.at(-1).era) {
+        // Catalog order breaks timestamp ties. Only a return to an earlier
+        // target of the same path and resolver version counts as a revert.
+        const key = JSON.stringify([path, versionRank(event.version)]);
+        if (!visible) revisions.delete(key);
+        else {
+          const revision = revisions.get(key) ?? { targets: new Set() };
+          if (revision.last !== target && revision.targets.has(target)) reverts++;
+          revision.targets.add(target);
+          revision.last = target;
+          revisions.set(key, revision);
+        }
+      }
+      if (visible) {
         const current = byEra.get(era);
         current.editTimes.push(timestamp);
         current.activity.push(timestamp);
@@ -272,10 +289,12 @@ function inspect(sql, trust, state, verified, reader, audit, asOf) {
   const claimClass = canonical ? "reserved" : state.primary ? "primary" :
     history.length === 1 ? state.claim.event.claimClass : "standard";
   const tables = new Set(sql("SELECT name FROM sqlite_master WHERE type='table'").map(row => row.name));
-  return { namespace, home, normalized: state.primary ? null : normalized, nameLength: normalized?.length ?? 0,
+  // Match MirrorSignals: count Unicode scalars in the normalized spelling.
+  return { namespace, home, normalized: state.primary ? null : normalized,
+    nameLength: normalized === null ? 0 : [...normalized].length,
     classification, claimClass, verified: claimClass === "verified",
     canonical, era: current.era, eras: history, firstPublished, ageMs: firstPublished === null ? null : asOf - firstPublished,
-    edits: current.edits, editTimes: current.editTimes, latestEdit: current.editTimes.at(-1) ?? null,
+    edits: current.edits, reverts, editTimes: current.editTimes, latestEdit: current.editTimes.at(-1) ?? null,
     activity: current.activity, freeze, annotations, dormant: dormant(sql, trust, state, tables, asOf),
     lapsed: false, revoked: normalized === null, skeleton: state.primary ? null : skeleton,
     similarity: similarity(sql, trust, state, reader, tables), asOf };
@@ -287,6 +306,42 @@ const owners = new WeakMap();
 export function matchesSignalOwner(authority, facts, reader, owner) {
   const proof = owners.get(facts);
   return proof !== undefined && proof.authority === authority && proof.reader === reader && proof.owner === owner;
+}
+
+// Only a verified publication and its own verified ancestry may contribute
+// delegation weight. These reader-scoped observations cannot authorize a
+// write. Revocation affects the live credit, never the historical binding.
+export function matchesSignalDelegate(authority, facts, reader, scope, actor, trust) {
+  const proof = owners.get(facts);
+  if (!proof || proof.authority !== authority || proof.reader !== reader ||
+      scope.namespace !== facts.namespace || scope.home !== facts.home ||
+      scope.era !== facts.era || scope.bindingEra !== facts.era || actor === proof.owner) return false;
+  const { sql } = authority, now = Date.now();
+  let child = proof.delegations.get(scope.binding);
+  if (!child || child.event.operation !== "publish" || child.event.actor !== actor ||
+      child.event.path !== scope.path || child.event.target !== scope.target) return false;
+  const current = row => activeAccount(sql, row.event.actor) &&
+    trust.key?.(row.event.actor) === row.key && canReadNamespace(facts.classification, trust.ceiling(row.event.actor));
+  if (!current(child)) return false;
+  // Verification already established an ordered, acyclic grant chain.
+  let depth = 0;
+  while (child.event.grant !== null) {
+    if (++depth > MAX_DELEGATION_DEPTH + 1) return false;
+    const id = child.event.grant, parent = proof.delegations.get(id);
+    if (!parent || parent.event.operation !== "grant" || !current(parent) ||
+        !sql(`SELECT 1 FROM namespace_actions WHERE id=? AND namespace=? AND
+          NOT EXISTS(SELECT 1 FROM namespace_actions WHERE revoked=?)`, id, scope.namespace, id)[0]) return false;
+    const { area } = parent.event;
+    if (parent.timestamp > child.event.at || area.start > child.event.at) return false;
+    const action = { namespace: scope.namespace, at: now, recipient: child.event.actor };
+    if (child.event.operation === "publish") {
+      // The index may use an alias. It cannot extend the signed prefix.
+      if (![scope.path, scope.name].every(path => permits(area, { ...action, path, operation: "publish" }))) return false;
+    } else if (!attenuates(area, child.event.area) ||
+        !permits(area, { ...action, path: child.event.area.prefix, operation: "manage-delegates" })) return false;
+    child = parent;
+  }
+  return child.event.actor === proof.owner;
 }
 
 export class NamespaceSignals {
@@ -311,8 +366,15 @@ export class NamespaceSignals {
       // not pair a verified old proof with the new authority's state.
       if (JSON.stringify(capture()) !== JSON.stringify(before)) return null;
       const facts = immutable(inspect(sql, trust, before, proof, reader, audit, Date.now()));
-      if (!audit && !before.canonical)
-        owners.set(facts, { authority: this.#authority, reader, owner: proof.eras.at(-1).owner });
+      if (!audit && !before.canonical) {
+        const delegations = new Map();
+        for (const { id, event, receipt } of proof.actions) {
+          if (event.era === facts.era && (event.operation === "grant" ||
+              (event.operation === "publish" && event.grant !== null)))
+            delegations.set(id, { event, key: receipt.event.key, timestamp: receipt.event.timestamp });
+        }
+        owners.set(facts, { authority: this.#authority, reader, owner: proof.eras.at(-1).owner, delegations });
+      }
       return facts;
     });
   }
