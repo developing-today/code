@@ -68,9 +68,13 @@ From the repository root (remote CI is the supported verification path):
 
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/twitter/core/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/twitter/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/twitter/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/twitter/stdio/main.roc
 nix develop ./pkgs/id --command bash pkgs/id/apps/twitter/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/twitter/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/twitter/stdio/build.sh
+python3 -I pkgs/id/scripts/roc_app_census.py --check --app twitter
 ```
 
 ## Host ABI & Platform Contracts
