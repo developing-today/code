@@ -1,4 +1,5 @@
 // Run a prepared Launchpad on loopback, using only local storage.
+import { replicaPackPath } from "../src/replica-sender.mjs";
 import { receiptPath } from "../src/replica-receipts.mjs";
 import { createRequire } from "node:module";
 import { mkdir, readFile, realpath, stat } from "node:fs/promises";
@@ -36,7 +37,7 @@ function files(directory) {
   };
 }
 
-export async function launchLocal({ port = 8787, receipts, state = join(homedir(), ".local/share/id-launchpad") } = {}) {
+export async function launchLocal({ port = 8787, receipts, servePack, state = join(homedir(), ".local/share/id-launchpad") } = {}) {
   if (!Number.isSafeInteger(port) || port < 1024 || port > 65535)
     throw Error("Choose a port from 1024 to 65535");
   const directory = await realpath(join(root, "built/try")).catch(() => {
@@ -54,6 +55,10 @@ export async function launchLocal({ port = 8787, receipts, state = join(homedir(
       if (new URL(request.url).origin !== origin ||
           (request.headers.has("Origin") && request.headers.get("Origin") !== origin))
         return new Response(null, { status: 403 });
+      if (new URL(request.url).pathname === ${JSON.stringify(replicaPackPath)}) {
+        if (!env.PRIVATE_PACK) return new Response(null, { status: 404 });
+        return env.PRIVATE_PACK.fetch(request);
+      }
       if (new URL(request.url).pathname === ${JSON.stringify(receiptPath)}) {
         if (!env.PRIVATE_RECEIPTS) return new Response(null, { status: 404 });
         return env.PRIVATE_RECEIPTS.fetch(request);
@@ -71,6 +76,7 @@ export async function launchLocal({ port = 8787, receipts, state = join(homedir(
       bindings: { VERSION: "local", RUN_ISSUER_ORIGIN: origin, SUPER_MOD_ACTORS: "" },
       outboundService: () => new Response("Unavailable offline", { status: 503 }),
       serviceBindings: { STARTER: files(directory),
+        ...(servePack && { PRIVATE_PACK: servePack }),
         ...(receipts && { PRIVATE_RECEIPTS: receipts }) },
       durableObjects: {
         STORE: { className: "PublicLaunchpad", useSQLite: true },
