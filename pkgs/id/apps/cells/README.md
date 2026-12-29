@@ -88,11 +88,11 @@ python3 pkgs/id/scripts/roc_app_census.py --check --app cells
 
 - **World (`program/main.roc`)**: binds
   [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
-  (`Game.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  (`Game.program` at `game/Game.roc:67-77`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
   specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
 - **Web (`web/main.roc`)**: binds
   [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
-  (`Game.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  (`Game.program` at `game/Game.roc:67-77`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
   [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
 - **Stdio (`stdio/main.roc`)**: binds
   [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
@@ -100,11 +100,12 @@ python3 pkgs/id/scripts/roc_app_census.py --check --app cells
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
-- **Capabilities & Wants (`WANTS_PROTOCOL.md`)**: `game/Game.roc` exports the
+- **Capabilities & Wants (`WANTS_PROTOCOL.md`)**: `game/Game.roc:67-77` exports the
   8-field `program` record (`init`, `update`, `view`, `layout`, `records`,
-  `wants`, `snapshot`, `restore`) with `wants = |_model| "{}"` (lines 77,
-  1304), matching `purity = "pure"` and `permissions = []` in `app.toml` per
+  `wants`, `snapshot`, `restore`) with `wants = |_model| "{}"` at `game/Game.roc:1303-1304`,
+  matching `purity = "pure"` and `permissions = []` in `app.toml:22-23` per
   [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
+  and [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)
   (verified by 54 inline `expect` tests in `game/Game.roc`).
 
 ## Fleet Schedule & CI References
