@@ -327,6 +327,25 @@ async function directory(t) {
   return { ...f, lookup, act, request };
 }
 
+test("session ranking explains a revert from signed local history without releasing the old target", async t => {
+  const { lookup, publish, put, weights, objects } = await directory(t);
+  weights.values.reverts = -4;
+  const a = put("first"), b = put("second"), other = put("stable");
+  await publish(alice, a);
+  await publish(alice, b);
+  await publish(alice, a);
+  await publish(bob, other);
+  const answer = await lookup(operator);
+  assert.equal(answer.winner.target, other);
+  const row = answer.ranked.find(item => item.target === a);
+  assert.equal(row.score, -668);
+  assert.deepEqual(row.contributions.find(c => c.signal === "reverts"),
+    { signal: "reverts", weight: -4, value: 167, points: -668 });
+  assert.ok(!JSON.stringify(answer).includes(b));
+  objects.delete(b);
+  assert.equal((await lookup(operator)).ranked.find(item => item.target === a).score, 0);
+});
+
 test("session rank reads only the reader's follows and accepted pairs after admission", async t => {
   const { lookup, publish, put, act, authority } = await directory(t);
   const a = put("a"), b = put("b");
