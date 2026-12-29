@@ -70,8 +70,23 @@ in a new call and replay against both matching and changed policies.
 
 ## Reading a dashboard window
 
-Bind `tagsFor(scope)` to the trusted run assignment to enable
-`meter.overview(windowMs)`. The reader verifies the aggregate grant and
+Supply `tagsFor(scope)` on the first authorized writer and on every
+subsequent writer and reader for a dashboard partition. Use the same
+trusted tags as the run collector. For a verified app admission, derive
+the app, build and variant with `demoMeterScope(record, settingsHash)`
+and include the observed cache class and host budget source. The meter
+pins only those five fields alongside the retention and capacity settings.
+Samples cannot supply or change that assignment.
+
+Each write and both read paths check the stored assignment. Changing
+a build, settings variant, source or cache class requires a separate
+partition. A rejected observation never prevents verified delivery.
+A partition created without tags, including an existing legacy log,
+keeps its scoped report pages and expiry policy. Start a fresh partition
+for dashboard measurements. A later lookup cannot attribute earlier
+untagged history to an app.
+
+The `meter.overview(windowMs)` reader verifies the aggregate grant and
 the exact assignment before and after collection. It scans one SQLite
 cursor and retains only the numeric series and bounded groups needed by
 the [dashboard](run-dashboard.md). Original event times, identities,

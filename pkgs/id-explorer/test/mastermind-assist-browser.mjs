@@ -33,6 +33,8 @@ try {
   const deck = page.locator("#surface .puzzle-deck");
   const button = name=>deck.getByRole("button",{name,exact:true});
   const note = deck.getByRole("status");
+  assert.equal(await deck.locator(".deck-tools").count(),0,"do not use the fixed-height card editor control frame");
+  assert.equal(await deck.locator(".puzzle-deck-tools").count(),1);
   const records = async()=>JSON.parse(await page.locator("#records").textContent());
   const initial = await records();
   assert.equal(initial.secret,"????");

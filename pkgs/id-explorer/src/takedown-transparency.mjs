@@ -209,6 +209,43 @@ export function logOutcome(sql, id, decision, at, result) {
     prior.rationale, status, prior.username, decision);
 }
 
+// Privacy actions refer to a whole merged case. They remain visible if
+// any item already decided at the time is still public. A later decision
+// must never release a privacy action about an entirely hidden target set.
+function visibleSubject(sql, trust, row) {
+  if (row.target) {
+    const target = JSON.parse(row.target);
+    const current = publicTarget(sql, trust, target);
+    return current && { target, current };
+  }
+  let after = 0;
+  for (;;) {
+    const rows = sql(`SELECT seq,target FROM takedown_log
+      WHERE case_id=? AND seq>? AND seq<? AND target IS NOT NULL ORDER BY seq LIMIT 32`,
+    row.case_id, after, row.seq);
+    for (const item of rows) {
+      if (publicTarget(sql, trust, JSON.parse(item.target))) return { target: null };
+      after = item.seq;
+    }
+    if (rows.length < 32) return null;
+  }
+}
+
+// Only a caller-visible provenance ID can advance a public page. Unknown,
+// hidden and wrong-case cursors all have the same empty result. Private
+// peer issuance uses its own database position and checks the exact event.
+export function publicTransparency(sql, trust, page = {}) {
+  const { after = null, caseId = null } = page;
+  if (after !== null) {
+    check(graph(after) && (caseId === null || graph(caseId)));
+    const row = sql(`SELECT l.* FROM takedown_log l JOIN takedown_cases c ON c.id=l.case_id
+      WHERE l.event=? AND c.classification='internal'`, after)[0];
+    if (!row || (caseId !== null && row.case_id !== caseId) || !visibleSubject(sql, trust, row))
+      return { cases: [], after: null };
+  }
+  return transparency(sql, trust, page);
+}
+
 // Group a bounded page by case. Only a decision adds an item. An unresolved
 // report merging into an existing case must not reveal a new target early.
 export function transparency(sql, trust, { after = null, caseId = null, limit = 32 } = {}) {
@@ -224,12 +261,9 @@ export function transparency(sql, trust, { after = null, caseId = null, limit = 
     if (!rows.length) break;
     for (const row of rows) {
       cursor = row.event;
-      const key = row.case_id, target = row.target && JSON.parse(row.target);
-      if (target && !publicTarget(sql, trust, target)) continue;
-      if (!target) {
-        const subject = sql("SELECT target FROM takedown_log WHERE case_id=? AND target IS NOT NULL LIMIT 1", key)[0];
-        if (!subject || !publicTarget(sql, trust, JSON.parse(subject.target))) continue;
-      }
+      const key = row.case_id, visibleItem = visibleSubject(sql, trust, row);
+      if (!visibleItem) continue;
+      const { target, current } = visibleItem;
       const event = { caseId: key, at: row.at, action: row.action, status: row.status,
         rationale: row.rationale, reason: reasons[row.rationale], provenance: row.event };
       if (row.original) event.original = row.original;
@@ -237,7 +271,10 @@ export function transparency(sql, trust, { after = null, caseId = null, limit = 
         event.scope = target.scope;
         event.hash = target.id;
         if (target.scope !== "object") event.namespace = target.namespace;
-        if (row.username && !usernameHidden(sql, key)) event.username = row.username;
+        // A renamed or withdrawn alias must not be reissued, and a new
+        // owner must not inherit a decision made against an earlier one.
+        if (row.username && row.username === alias(current.username) && !usernameHidden(sql, key))
+          event.username = row.username;
         if (target.scope === "name" && trust.disclosureActive?.(key, "show-string") === true &&
           sql("SELECT 1 FROM takedown_log WHERE case_id=? AND action='show-string' LIMIT 1", key).length) {
           const name = alias(trust.publicSpelling?.(target));

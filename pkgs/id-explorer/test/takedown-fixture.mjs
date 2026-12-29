@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { digest } from "../graph/pack.mjs";
 import { signControl } from "../src/namespace-control-signatures.mjs";
+import { takedownTransport } from "../src/account-takedown-transport.mjs";
 import { origin, signIn } from "./launchpad-fixture.mjs";
 
 const require = createRequire(import.meta.url);
@@ -26,7 +27,7 @@ export const submit = (actor, data, overrides) => signControl(actor.keys.private
   at: Date.now(), nonce: crypto.randomUUID(), operation: "request-takedown", data, ...overrides,
 });
 
-export async function fixture(t, { circles = false, outlet, channel } = {}) {
+export async function fixture(t, { circles = false, accountHost = false, outlet, channel } = {}) {
   const admin = await pair();
   const operator = "u-" + Buffer.from(await crypto.subtle.exportKey("raw", admin.publicKey)).toString("hex");
   const { outputFiles } = await build({
@@ -36,6 +37,7 @@ export async function fixture(t, { circles = false, outlet, channel } = {}) {
       import { circleResponse } from "./src/circles.mjs";
       import { peopleResponse } from "./src/people.mjs";
       import { AdministrationFixture } from "./test/account-administration-host.mjs";
+      import { createTakedownHost } from "./src/account-takedown-host.mjs";
       import { TakedownIntake } from "./src/takedown-intake.mjs";
       import { formPaths, submitTakedownForm, takedownForm } from "./src/takedown-form.mjs";
       import { TakedownPolicy } from "./src/takedown-policy.mjs";
@@ -55,8 +57,8 @@ export async function fixture(t, { circles = false, outlet, channel } = {}) {
             canFollow: (actor, kind, subject) => subject !== proof(98) && subject !== this.unfollowable,
             reviewSource: ref => this.source?.ref === ref ? this.source : null,
           };
-          if (${!!circles}) this.circles = new CircleActivity(this.accounts, activity);
-          this.intake = new TakedownIntake(this.accounts, {
+          if (${!!circles && !accountHost}) this.circles = new CircleActivity(this.accounts, activity);
+          const trust = {
             // Only this fixture issues device-key accounts exclusively.
             key: id => id.slice(2),
             operator: id => id === "${operator}" && !this.demoted,
@@ -93,7 +95,7 @@ export async function fixture(t, { circles = false, outlet, channel } = {}) {
             objectOwner: () => this.owner ?? "${operator}",
             ongoingFraud: () => this.fraud ? { proof: proof(38), expires: Date.now() + 120000 } : null,
             publicText: text => text === "reviewed",
-            publicTarget: target => ({ ...target, username: "target-account",
+            publicTarget: target => ({ ...target, username: this.renamed ? "later-account" : "target-account",
               classification: this.sealed === target.id ? "internal" : "public" }),
             publicSpelling: () => "public-label",
             newTakedownEvidence: (actor, target, decision, refs) =>
@@ -115,15 +117,22 @@ export async function fixture(t, { circles = false, outlet, channel } = {}) {
                 classification: "internal", tier: ref?.kind ?? "statement",
                 basis: ref?.id, credible: event.data.reason !== "unassessed" };
             },
+          };
+          if (${!!accountHost}) this.host = createTakedownHost(this.accounts, {
+            origin: "${origin}", trust, admit: () => true, circleFollows: ${!!circles},
           });
-          this.policy = new TakedownPolicy(this.accounts.namespaces);
+          else this.intake = new TakedownIntake(this.accounts, trust);
+          this.policy = this.host?.policy ?? new TakedownPolicy(this.accounts.namespaces);
         }
         async fetch(request) {
           const path = new URL(request.url).pathname;
+          if (this.host && (path === "/private/takedowns" || Object.values(formPaths).includes(path)))
+            return this.host.handle(request);
+          if (path === "/takedowns/log") return this.intake.publicLogResponse(request);
           if (path === "/private/takedowns/notices") return this.intake.receivePeerDelivery(request);
           if (path === "/try/store/auth") return this.accounts.handle(request);
-          if (path === "/fixture/circles" && this.circles) {
-            const index = this.circles.indexPost(this.intake.notifications);
+          if ((path === "/fixture/circles" || path === "/try/community/circles") && (this.circles || this.host?.indexCirclePost)) {
+            const index = this.host?.indexCirclePost ?? this.circles.indexPost(this.intake.notifications);
             return circleResponse(request, this.storage, await this.accounts.actor(request), () => true, null, id => {
               const ok = index(id);
               return this.refusePost ? false : ok;
@@ -215,6 +224,7 @@ export async function fixture(t, { circles = false, outlet, channel } = {}) {
             else if (op === "owner") this.owner = value;
             else if (op === "represent") this.represent = value;
             else if (op === "seal") this.sealed = value;
+            else if (op === "rename") this.renamed = value;
             else if (op === "no-rights") this.noRights = value;
             else if (op === "collision") this.collision = value;
             else if (op === "contact") return Response.json(await this.intake.contact(request, value.id));
@@ -230,7 +240,10 @@ export async function fixture(t, { circles = false, outlet, channel } = {}) {
             else if (op === "notifications") return Response.json(await this.intake.notifications.handle(request, value));
             else if (op === "source") {
               this.source = value;
-              try { return Response.json({ id: this.intake.notifications.recordSource(value.ref) }); }
+              try {
+                const records = this.host ?? this.intake.notifications;
+                return Response.json({ id: records.recordSource(value.ref) });
+              }
               finally { this.source = null; }
             }
             else if (op === "revoke") this.revoked = value;
@@ -323,6 +336,15 @@ export async function fixture(t, { circles = false, outlet, channel } = {}) {
     if (!response.ok) assert.fail(response.status + " " + await response.text());
     return response.json();
   }
+  function client(user) {
+    return takedownTransport(() => user, (path, options) => runtime.dispatchFetch(origin + path, {
+      ...options, headers: { ...options.headers, origin, cookie: user.cookie },
+    }));
+  }
+  async function publicLog(query = {}, method = "GET") {
+    const search = new URLSearchParams(query).toString();
+    return runtime.dispatchFetch(origin + "/takedowns/log?" + search, { method });
+  }
   async function circle(user, data, status = 200) {
     const response = await runtime.dispatchFetch(origin + "/fixture/circles", {
       method: "POST", headers: { cookie: user?.cookie ?? "", origin, "content-type": "application/json" },
@@ -384,5 +406,5 @@ export async function fixture(t, { circles = false, outlet, channel } = {}) {
     return response.json();
   }
   await restart();
-  return { endpoint: async () => (await runtime.ready).origin, send, restart, login, signInFrom, pairFrom, people, form, circle, operator: await login(admin), a: await login(await pair()), b: await login(await pair()) };
+  return { endpoint: async () => (await runtime.ready).origin, send, client, publicLog, restart, login, signInFrom, pairFrom, people, form, circle, operator: await login(admin), a: await login(await pair()), b: await login(await pair()) };
 }

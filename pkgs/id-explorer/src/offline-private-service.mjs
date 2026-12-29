@@ -1,5 +1,5 @@
-// Optional private host boundary. One provisioned, publicly classified
-// release per scope. No route, credential or grant comes from a listing.
+// Optional private host boundary for provisioned, publicly classified
+// releases. No route, credential or grant comes from a listing.
 import { resolveCachePolicy } from "../graph/cache-policy.mjs";
 import { checkBundleSet } from "../graph/bundle.mjs";
 import { serveBootPack } from "../graph/boot.mjs";
@@ -25,6 +25,8 @@ function available(value) {
   if (value==="unavailable" || value?.status==="unavailable") throw Error("Temporarily unavailable");
   return value;
 }
+const denied = error=>["offline-denied","revoked","forbidden","admission","privileges",
+  "capability","library","review"].includes(error?.code);
 const fields = (body,keys)=>body && typeof body==="object" && !Array.isArray(body) &&
   Object.keys(body).length===keys.length && keys.every(key=>Object.hasOwn(body,key));
 
@@ -35,15 +37,56 @@ function includeBundle(delivery,hash,size) {
   delivery.include(hash,descriptor({ format:"bytes",hash,kind:"file",label:"id.bundle/v1",size,sources:[] }));
 }
 
-export function privateOfflineService({ storage,accounts,home,authority,signingKey,archive,policy,entry,pack }) {
+export function privateOfflineService({ storage,accounts,home,authority,signingKey,archive,policy,entry,collection,pack }) {
   const catalog = storeCatalog(storage);
   const delegates = new NamespaceDelegates(accounts.namespaces,{});
   const local = new TakedownPolicy(accounts.namespaces);
-  const plan = offlinePlan(entry);
-  const { appId:app,buildSha256:sha } = plan.variant;
-  const ids = [plan.boot,...plan.late];
-  requireAccess(plan.id===entry.id && typeof entry.title==="string" && entry.title.length<=160);
-  const title = entry.title;
+  const provisions = new Map();
+  const grouped = collection!==undefined;
+  const entries = grouped ? collection.entries : [entry];
+  requireAccess(Array.isArray(entries) && entries.length && (!grouped || entry===undefined));
+  for (const row of entries) {
+    const plan = offlinePlan(row);
+    requireAccess(plan.id===row.id && !provisions.has(plan.id) &&
+      typeof row.title==="string" && row.title.length<=160);
+    provisions.set(plan.id,{ plan,title:row.title });
+  }
+  let scope, sets;
+  if (grouped) {
+    scope = collection.scope;
+    requireAccess(typeof scope==="string" && scope.trim() && scope.length<=160);
+    sets = { complete:[...provisions.keys()] };
+    for (const kind of ["recommended","popular"]) {
+      const ids = collection[kind];
+      requireAccess(Array.isArray(ids) && ids.length && new Set(ids).size===ids.length &&
+        ids.every(id=>provisions.has(id)));
+      sets[kind] = [...ids];
+    }
+  }
+
+  async function catalogResponse(rows,stillCurrent) {
+    const items = rows.map(({ grant,title })=>({ grant,title }));
+    let result;
+    if (grouped) {
+      const { owner,session,policy } = items[0].grant;
+      // One encrypted inventory has one policy. Never inherit a more
+      // permissive member's settings, or silently shorten a ranked set.
+      if (!items.every(({ grant })=>grant.owner===owner && grant.session===session &&
+          hash(grant.policy)===hash(policy))) return refuse(503);
+      const available = new Set(items.map(({ grant })=>grant.plan.id));
+      const selections = Object.fromEntries(Object.entries(sets).map(([kind,ids])=>
+        [kind,ids.every(id=>available.has(id)) ? ids : null]));
+      result = { grant:{ schema:"id.offline-collection/v1",owner,scope,selections,items },
+        releases:rows.map(row=>row.release) };
+    } else result = { ...items[0],...rows[0].release };
+    const proof = await crypto.subtle.sign("Ed25519",signingKey,encode(result.grant));
+    const payload = encode({ ...result,proof:[...new Uint8Array(proof)] });
+    if (payload.length>2<<20) return refuse(503);
+    for (const row of rows) if (!await row.confirm()) return refuse(410);
+    if (!await stillCurrent()) return refuse(401);
+    if (!rows.every(row=>row.current())) return refuse(410);
+    return new Response(payload,{ headers:{ ...headers,"content-type":"application/json" } });
+  }
 
   return async request=>{
     const url = new URL(request.url);
@@ -54,11 +97,15 @@ export function privateOfflineService({ storage,accounts,home,authority,signingK
     try { body = await readBoundedJson(request,96<<10); } catch { return refuse(400); }
     const { op,epoch,session,approval } = body??{};
     const common = ["op","epoch","session","approval"];
+    if (grouped && op!=="catalog") {
+      if (!graphId(body?.installation)) return refuse(400);
+      common.push("installation");
+    }
     if (typeof epoch!=="string" || !/^[0-9a-f-]{36}$/.test(epoch) ||
         !(op==="catalog" ? fields(body,["op","epoch"]) :
           graphId(session) && graphId(approval) &&
           (op==="status" ? fields(body,common) : op==="pack" && fields(body,[...common,"id","members"]) &&
-            ids.includes(body.id) && Array.isArray(body.members) && body.members.length>0 &&
+            graphId(body.id) && Array.isArray(body.members) && body.members.length>0 &&
             body.members.length<=1000 && body.members.every(graphId)))) return refuse(400);
     const signal = request.signal;
     let who;
@@ -72,22 +119,29 @@ export function privateOfflineService({ storage,accounts,home,authority,signingK
     const reader = who.id;
     const names = releaseNames(delegates,{ home,ceiling:()=>"public",
       eligible:(ns,name)=>policy.eligible(reader,ns,name) });
-    const revision = catalog.publicationRevision(app);
-    const access = ()=>available(policy.access(reader,plan.id));
-    const { binding,target } = plan.query.pin;
-    const projection = { ...plan.query,binding,target };
-    const delivery = local.watchDelivery(projection);
-    delivery.include(plan.id);
-    let release,revisionPin,permit;
-    function current() {
-      const now = Date.now();
-      const rule = access();
-      return !signal.aborted && who.expires>now && release.expires>now &&
-        rule?.expires>now && hash(rule)===hash(permit) &&
-        names.current(projection) && catalog.published(app,release.publisher,sha,revision) && delivery.current();
+    async function stillCurrent() {
+      const last = await accounts.sessionInfo(request);
+      return last && identity(last)===identityPin;
     }
+    async function serve({ plan,title }) {
+      const { appId:app,buildSha256:sha } = plan.variant;
+      const ids = [plan.boot,...plan.late];
+      if (op==="pack" && !ids.includes(body.id)) return refuse(400);
+      const revision = catalog.publicationRevision(app);
+      const access = ()=>available(policy.access(reader,plan.id));
+      const { binding,target } = plan.query.pin;
+      const projection = { ...plan.query,binding,target };
+      const delivery = local.watchDelivery(projection);
+      delivery.include(plan.id);
+      let release,revisionPin,permit;
+      function current() {
+        const now = Date.now();
+        const rule = access();
+        return !signal.aborted && who.expires>now && release.expires>now &&
+          rule?.expires>now && hash(rule)===hash(permit) &&
+          names.current(projection) && catalog.published(app,release.publisher,sha,revision) && delivery.current();
+      }
 
-    try {
       permit = structuredClone(access());
       // A missing policy or a changed catalog revision is not a network miss.
       if (!permit?.policy || !Number.isSafeInteger(permit?.expires) || permit.expires<=Date.now() ||
@@ -114,6 +168,8 @@ export function privateOfflineService({ storage,accounts,home,authority,signingK
       const status = async()=>available(await archive.status(reader,app,sha,signal,record));
       await admit({ record,signature },{ authority,status },signal);
       if (!current()) return refuse(410);
+      const confirm = async()=>current() &&
+        available(await archive.admission(reader,artifact,signal))?.record===record && await status()==="active";
       let response;
       // A change to even a late dependency ends the whole permission.
       // A status check only needs plans and current clearance.
@@ -137,12 +193,8 @@ export function privateOfflineService({ storage,accounts,home,authority,signingK
           session:identityPin,approval:revisionPin,issued:Date.now(),
           expires:Math.min(permit.expires,who.expires,release.expires),home,plan,
           publisher:release.publisher,admission:hash(record),policy };
-        const proof = await crypto.subtle.sign("Ed25519",signingKey,encode(grant));
-        const payload = encode({ grant,proof:[...new Uint8Array(proof)],title,plans,
-          binding:{ id,signed,receipt,chain },artifact,
-          manifest:{ file:canonical.file,bytes:[...canonical.bytes] },record,signature:[...signature] });
-        requireAccess(payload.length<=2<<20);
-        response = new Response(payload,{ headers:{ ...headers,"content-type":"application/json" } });
+        return { grant,title,current,confirm,release:{ plans,binding:{ id,signed,receipt,chain },artifact,
+          manifest:{ file:canonical.file,bytes:[...canonical.bytes] },record,signature:[...signature] } };
       } else if (op==="pack") {
         const source = available(await pack(reader,body.id,signal,true));
         requireAccess(source.scope===undefined);
@@ -156,14 +208,34 @@ export function privateOfflineService({ storage,accounts,home,authority,signingK
         response = new Response(sent.body,{ status:sent.status,headers:out });
       } else response = new Response(null,{ status:204,headers });
       // The archive, catalog and account can change during transfer.
-      if (!current() || available(await archive.admission(reader,artifact,signal))?.record!==record ||
-          await status()!=="active") return refuse(410);
-      const last = await accounts.sessionInfo(request);
-      if (!last || identity(last)!==identityPin) return refuse(401);
+      if (!await confirm()) return refuse(410);
+      if (!await stillCurrent()) return refuse(401);
       if (!current()) return refuse(410);
       return response;
+    }
+
+    try {
+      if (op!=="catalog") {
+        const selected = grouped ? provisions.get(body.installation) : provisions.values().next().value;
+        return selected ? await serve(selected) : refuse(410);
+      }
+      const rows = [];
+      for (const provision of provisions.values()) {
+        let row;
+        try { row = await serve(provision); }
+        catch (error) {
+          if (grouped && denied(error)) continue;
+          throw error;
+        }
+        if (row instanceof Response) {
+          if (grouped && row.status===410) continue;
+          return row;
+        }
+        rows.push(row);
+      }
+      return rows.length ? await catalogResponse(rows,stillCurrent) : refuse(410);
     } catch (error) {
-      return refuse(["offline-denied","revoked","forbidden","admission","privileges","capability","library","review"].includes(error?.code) ? 410 : 503);
+      return refuse(denied(error) ? 410 : 503);
     }
   };
 }

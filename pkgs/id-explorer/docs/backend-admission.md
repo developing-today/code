@@ -62,9 +62,41 @@ review decision remains available to an authorized reviewer. Time, gas, memory a
 wire limits apply independently of pooled soft budgets. On failure the
 previous checkpoint stays in custody.
 
-Production publisher identity, review routing, placement, compilation,
-transport and alarm bindings are outside this private integration. Review
-and admission never activate live infrastructure.
+## Signed-in publisher and reviewer service
+
+The account host can mount `privateBackendPanels` from
+`src/backend/private-panels.mjs` at the private same-origin POST path
+`/private/backend-admission`. Pass the existing admission storage, a
+`PublisherAccounts` instance, the HTTPS origin and the operator's admission
+host. Keep the catalog, review assignments and backend decisions in one
+synchronous authorization boundary. No public Worker route is registered.
+
+- The panel derives the actor from the current root account. The backend
+  actor is the 64 hex characters following the account's `u-` prefix.
+  The host's `allowed(actor, action, backend)` must authorize that actor
+  for the named backend. Upload requires both publish and upload rights.
+- Supply a synchronous `reviewerFor(backend, version)` that reads the
+  operator's current assignment and returns the exact reviewer account ID
+  including `u-`. An assignment also needs the host's review permission.
+  Publishers and their directly linked accounts cannot review the request.
+  Reassignment blocks the earlier reviewer from reading or deciding.
+- The trusted page opens `backendPanelClient` from
+  `src/backend/panel-client.mjs` with `account`, `signal`, `backend` and
+  either the publisher's `artifact` and `approvedLicense` or the assigned
+  `version` and a protected `inspect(bytes, signal)` viewer. Pass the
+  returned host to the corresponding mount below. Use the same lifetime
+  signal for the client and mount. An account change must abort both.
+  Panel tokens expire after ten minutes or earlier on session expiry.
+  Reload after expiry, actor restart or eviction.
+
+Each call checks the session cookie and current account. Submission
+rechecks authority inside the admission transaction after the build
+lookup. Decisions record the authenticated reviewer. Neither panel has
+preparation, installation, deployment or execution methods. Provisioning
+the operator assignment directory, trusted origin, compiler, placement,
+transport and alarms remains separate.
+
+Verify with `node --experimental-transform-types --test test/backend-panels.test.mjs`.
 
 ## Private browser form
 

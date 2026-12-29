@@ -18,13 +18,15 @@ Declared in `app.toml` (`id = "marble-roll"`, `name = "Marble Roll"`, `version =
 - Surface: `default_surface = "text"`, `line_mode = true`, web route `/marble-roll`, bundle `web/marble-roll-web.wasm`
 - Purity & permissions: `purity = "impure"`, `permissions = ["time.tick"]` (`game/Game.roc:375` `wants` delegates to `RocCap.beat_subscription(m.running and m.phase == "in_progress", 120)` for `time.tick:120` while running, and `game/Game.roc` defines 24 `expect` checks)
 
-From `pkgs/id`, inside `nix develop`:
+From the repository root:
 
 ```sh
-roc test apps/marble-roll/game/main.roc
-bash apps/marble-roll/program/build.sh
-bash apps/marble-roll/web/build.sh
-bash apps/marble-roll/stdio/build.sh
+nix develop ./pkgs/id --command bash -c '
+  roc test pkgs/id/apps/marble-roll/game/main.roc &&
+  bash pkgs/id/apps/marble-roll/program/build.sh &&
+  bash pkgs/id/apps/marble-roll/web/build.sh &&
+  bash pkgs/id/apps/marble-roll/stdio/build.sh
+'
 ```
 
 ## Host ABI & Platform Contracts

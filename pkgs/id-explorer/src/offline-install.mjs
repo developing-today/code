@@ -40,7 +40,7 @@ export function removeInstallation(cache, record) {
 const inspected = new WeakMap();
 
 export async function offlineInstallation(id, { cache, lookup, authorized, pack, host, signal,
-  history=false, keepHistory=false }) {
+  forInstallation, history=false, keepHistory=false }) {
   assertBootCacheAccess(cache);
   signal?.throwIfAborted();
   check(graphId(id),"offline-plan");
@@ -55,6 +55,9 @@ export async function offlineInstallation(id, { cache, lookup, authorized, pack,
     check(authorized(plan)===true,"offline-denied");
   }
   active();
+  // Shared pack IDs do not identify an approved release. Bind both the
+  // name resolver and transfer authority to this exact installation.
+  if (forInstallation) ({ host,pack } = forInstallation(id));
   if (history) {
     check(!keepHistory,"offline-plan");
     ({ host,pack } = await readOfflineHistory(cache,id,host,pack));

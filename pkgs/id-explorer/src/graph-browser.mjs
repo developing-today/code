@@ -1,4 +1,5 @@
-// Authenticated, read-only Explorer mount for a private same-origin host.
+// The private reader stays read-only. An authenticated owner host can
+// supply the existing fork operations separately for one verified head.
 import { mountForkView, revisionComparison } from "./graph-fork-view.mjs";
 
 const el = (tag, text = "") => {
@@ -18,7 +19,85 @@ async function post(input, signal) {
   return response.json();
 }
 
-export function mountGraphBrowser(root, { signal } = {}) {
+// Adapter for the session's existing private transport. The caller supplies
+// authenticated IPC. Nothing here registers an endpoint or selects a key.
+export function privateOwnerBridge({ call, query, publish = false, documents = false }) {
+  return ({ view, signal }) => {
+    const send = (operation, value) => {
+      signal.throwIfAborted();
+      return call({ view, operation, value }, signal);
+    };
+    const host = {
+      query, resolve: (parent, options) => send("resolve", { parent, options }),
+      remember: record => send("remember", record),
+      currentChoices: parent => send("currentChoices", parent),
+      choices: parent => send("choices", parent),
+      replayChoice: (parent, ledger) => send("replayChoice", { parent, ledger }),
+    };
+    if (publish) {
+      host.commit = ({ operation, data, output }) => send("commit", { operation, data,
+        output: { ...output, bytes: [...output.bytes] } });
+      host.preview = async input => {
+        const plan = await send("preview", input);
+        if (plan.output) plan.output.bytes = Uint8Array.from(plan.output.bytes);
+        return plan;
+      };
+    }
+    if (documents) host.prepareDocument = (target, expected) => send("prepareDocument", { target, expected });
+    return host;
+  };
+}
+
+// Copy only the supported operations. A writer cannot replace the catalog
+// reader, expand the visible neighborhood or change the session lifetime.
+function ownerActions(host, selected, read, signal) {
+  const actions = {};
+  async function invoke(method, id, ...args) {
+    await read(selected, id);
+    signal.throwIfAborted();
+    const result = await host[method](...args);
+    signal.throwIfAborted();
+    if (method !== "commit") await read(selected, id);
+    signal.throwIfAborted();
+    return result;
+  }
+  if (host.commit) {
+    actions.commit = async input => {
+      const { operation } = input, data = structuredClone(input.data);
+      const parent = data.parents[0];
+      const record = await invoke("commit", parent, input);
+      // The response alone cannot make an arbitrary ID navigable. Read a
+      // signed parent again so the catalog can disclose its new child.
+      const revision = await read(selected, parent);
+      signal.throwIfAborted();
+      const child = revision.children.find(row => row.id === record?.id);
+      const event = child?.signed.event;
+      if (!event || event.namespace !== selected.namespace || event.era !== selected.owner.era ||
+          event.operation !== operation || event.data.base !== data.base || event.data.target !== data.target ||
+          JSON.stringify(event.data.parents) !== JSON.stringify(data.parents) ||
+          event.data.nominated !== data.nominated || event.data.classification !== data.classification)
+        throw Error("Unverified publication");
+      return child;
+    };
+    if (host.preview) actions.preview = input => invoke("preview", input.base, input);
+  }
+  if (host.resolve && host.remember && host.currentChoices) {
+    actions.query = host.query && Object.freeze(structuredClone(host.query));
+    actions.resolve = (parent, options) => invoke("resolve", parent, parent, options);
+    actions.remember = record => invoke("remember", record.parent, record);
+    actions.currentChoices = parent => invoke("currentChoices", parent, parent);
+  }
+  if (host.replayChoice) {
+    actions.replayChoice = (parent, ledger) => invoke("replayChoice", parent, parent, ledger);
+    if (host.choices) actions.choices = parent => invoke("choices", parent, parent);
+  }
+  if (host.prepareDocument)
+    actions.prepareDocument = (target, expected) => invoke("prepareDocument", target, target, expected);
+  return actions;
+}
+
+export function mountGraphBrowser(root, { signal, owner } = {}) {
+  if (owner && !signal) throw Error("Owner actions require a session signal");
   signal?.throwIfAborted();
   const section = el("section"), form = el("form"), result = el("div"), info = el("div"), status = el("p");
   section.setAttribute("aria-label", "Find a revision");
@@ -114,6 +193,7 @@ export function mountGraphBrowser(root, { signal } = {}) {
       if (compare) limitLifetime(compare.expires);
       const selected = await resolve(pin, compare ?? pin);
       controller.signal.throwIfAborted();
+      let actions;
       if (compare) {
         const prior = await resolve(saved, saved);
         if (prior.namespace !== selected.namespace || prior.home !== selected.home ||
@@ -124,7 +204,16 @@ export function mountGraphBrowser(root, { signal } = {}) {
         limitLifetime(expires);
         result.replaceChildren(panel);
       } else {
+        if (!pin && selected.owner && owner) {
+          const { view, namespace, home, binding, target } = selected;
+          const host = await owner(Object.freeze({ view, namespace, home, binding, target,
+            era: selected.owner.era, policy: selected.owner.policy,
+            query: Object.freeze({ ...query }), signal: controller.signal }));
+          controller.signal.throwIfAborted();
+          if (host) actions = ownerActions(host, selected, read, controller.signal);
+        }
         const browser = mountForkView(result, {
+          ...actions,
           signal: controller.signal, view: id => read(selected, id), similar: "neighbors",
         });
         if (!await browser.open(selected.target)) throw Error("Unavailable");
@@ -145,7 +234,7 @@ export function mountGraphBrowser(root, { signal } = {}) {
       });
       info.replaceChildren(details, action);
       if (pin) status.textContent = "Pinned for this lookup. A new search clears the pin.";
-      else if (!saved) status.textContent = "Read-only view";
+      else if (!saved) status.textContent = actions && Object.keys(actions).length ? "Owner review" : "Read-only view";
       else if (saved.binding === selected.binding && saved.target === selected.target)
         status.textContent = "The current binding matches your pin.";
       else {
