@@ -1,3 +1,8 @@
+//! ABI boundary note: this host-side Rust integration test exercises
+//! `id_caps::cap_expr` (`CapExpr`, `CapRequirementsDoc`, `evaluate_requirements`)
+//! and `id_caps::world_caps::PROVIDER_REGISTRY` strictly above the Plaza guest ABI v1
+//! boundary (`pkgs/id/examples/roc-world/ABI.md`, `platform.roc`); it declares no FFI exports.
+
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::collections::{BTreeMap, BTreeSet};

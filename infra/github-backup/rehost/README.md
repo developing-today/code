@@ -40,25 +40,39 @@ git clone https://git.security.cab/…  ──▶ Worker fleet-git-rehost
   is missing). Also serves `GET /version` (`#15793`, unauthenticated
   `{ok, service, version}` from `VERSION`) and the freshness-tagged
   `/api/v1/*` JSON query API (`worker/src/api.js`, `#32234`). Read-only
-  by construction: `git-receive-pack` returns `403`.
+  by construction: `git-receive-pack` and `?service=git-receive-pack`
+  return `403`. Plain-text landing summaries are also served at `/`
+  (published repo list) and `/<owner>/<repo>` (`HEAD`, `head_ref`,
+  eligible ref count, `generated_at`, and clone command, or `404` when
+  absent). Non-GET `/version` or `/<owner>/<repo>/info/refs` and
+  non-POST `/<owner>/<repo>/git-upload-pack` return `405`; unsafe path
+  characters, missing or non-`git-upload-pack` `?service=` parameters,
+  and empty or malformed `git-upload-pack` bodies return `400`; missing
+  R2 pack objects return `500`; and all non-API responses carry
+  `Cache-Control: no-store` and `Referrer-Policy: no-referrer`.
 - **Schedule**: `github-backup-rehost.timer`, daily 03:20 + 30m
-  randomized delay (`Persistent=true`) on the laptop (after the 00:00
+  randomized delay (`Persistent=true`) on the laptop, after the 00:00
   fetch, 02:15 mirror sync, and 02:30 Drive bundles via
-  `github-backup-drive.timer`, which replaced the retired 01:30
-  `github-backup-r2.timer` in [`nixos/home/github-backup.nix`](../../../nixos/home/github-backup.nix); before
-  the 04:10 freshness probe). Registry row in
-  [`doc/fleet-schedule-registry.md`](../../../doc/fleet-schedule-registry.md) (recorded as installed-but-disabled
-  2026-12-05 until the local mirror plan covers all four fleet repos;
-  note that [`../systemd/install-units.sh`](../systemd/install-units.sh) still enables the legacy
-  seven `github-backup-*` timers unconditionally, including the retired
-  `github-backup-r2.timer`).
+  `github-backup-drive.timer` (which replaced the retired 01:30
+  `github-backup-r2.timer` in [`nixos/home/github-backup.nix`](../../../nixos/home/github-backup.nix)); the
+  legacy 04:10 `github-backup-freshness.timer` is retired locally in
+  favor of the hosted freshness probe. Registry row in
+  [`doc/fleet-schedule-registry.md`](../../../doc/fleet-schedule-registry.md) (recorded as
+  installed-but-disabled 2026-12-05 until the local mirror plan covers
+  all four fleet repos; [`../systemd/install-units.sh`](../systemd/install-units.sh) installs and
+  enables only the five active laptop timers — `fetch`, `reconcile`,
+  `drain`, `mirror`, and `rehost` — omitting both the retired
+  `github-backup-r2.timer` and the retired local
+  `github-backup-freshness.timer`).
 - **Credentials**: the publisher uses a dedicated Object Read & Write
   R2 token scoped to `fleet-git-rehost` (`cloudflare.r2-rehost-*`). The
   `supabase-backups` bundle token cannot write this bucket.
-- **Verification**: the freshness probe's `cloudflare_rehost`
-  checker compares the HEAD oid in this Worker's live advertisement
-  against the local mirror HEAD for each fleet repo — the copy is
-  stamped only on equality.
+- **Verification**: the hosted four-leg freshness probe
+  ([`.github/workflows/github-backup-hosted-freshness.yml`](../../../.github/workflows/github-backup-hosted-freshness.yml),
+  `../bin/hosted_freshness.py`) runs the `cloudflare_rehost` leg,
+  comparing the HEAD oid in this Worker's live advertisement at
+  `git.security.cab` against each source repo's GitHub default-branch
+  head and judging lag against the leg's SLO.
 
 ## Protocol notes (what v0-with-pregenerated-packs means)
 

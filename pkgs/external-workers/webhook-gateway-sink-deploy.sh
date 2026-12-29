@@ -76,7 +76,6 @@ WORKDIR="$STAGE/checkout/$SUBPATH"
   exit 1
 }
 
-
 # Converted from wrangler to cf under the wrangler ban (#35124). The
 # staged source carries only a wrangler.toml, and cf deploys from a
 # cf/config project, so the staged tree is turned into one in place:
@@ -99,7 +98,7 @@ prepare_cf_project() {
     exit 1
   fi
   sed -i '/^throw new Error("Migration incomplete\./d' "$WORKDIR/cloudflare.config.ts"
-  cat > "$WORKDIR/package.json" <<'EOF'
+  cat >"$WORKDIR/package.json" <<'EOF'
 {
   "name": "external-worker-deploy-stage",
   "private": true,
@@ -110,7 +109,7 @@ prepare_cf_project() {
   }
 }
 EOF
-  cat > "$WORKDIR/vite.config.ts" <<'EOF'
+  cat >"$WORKDIR/vite.config.ts" <<'EOF'
 import { cloudflare } from "@cloudflare/vite-plugin";
 
 export default {

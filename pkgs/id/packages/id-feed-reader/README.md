@@ -19,7 +19,7 @@ references and percent escapes are unchanged. Links are not fetched or validated
 Alias `package.roc` as `feed` in a consumer manifest, then use
 `import feed.App` and `App.parse_feed(xml)`.
 
-Run the public-package consumer with the pinned Roc compiler:
+Run the [public-package consumer suite](tests/package.roc) (exposing `Consumer`) with the pinned Roc compiler:
 
 ```sh
 cd pkgs/id && roc test packages/id-feed-reader/tests/package.roc
@@ -43,6 +43,18 @@ inside CDATA sections are preserved verbatim.
 - `App.parse_feed_with_limit : Str, U64 -> Try(Feed, [TooManySourceBytes])` —
   rejects inputs where `Str.count_utf8_bytes(xml) > max_bytes` with
   `Err(TooManySourceBytes)` before calling `parse_feed`.
+
+## Testing
+
+Run both the package and consumer test suites from the repository root with the pinned Roc compiler:
+
+```sh
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-feed-reader/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-feed-reader/tests/package.roc
+```
+
+- [package.roc](package.roc) exports `[App]` with `3` inline `expect` assertions in [App.roc](App.roc).
+- [tests/package.roc](tests/package.roc) imports this package via the `feed` alias and runs [tests/Consumer.roc](tests/Consumer.roc) (`41` `expect` assertions; `44` total across package and consumer tests).
 
 ## Fleet Schedule & CI References
 

@@ -256,14 +256,20 @@ pub fn evaluate_completion(
 ) -> CompletionReceipt {
     let observed = watermark.observed;
 
-    // De-duplicate by revision, keeping the first occurrence and
-    // ordering by revision. Revision 0 is never a real event.
+    // De-duplicate by revision, ordering by revision. Revision 0 is
+    // never a real event. Identical classes at the same revision are
+    // idempotent; conflicting classes at the same revision signal
+    // equivocation and escalate to Unclassified so the merge is held.
     let mut seen: Vec<Activity> = Vec::new();
     for activity in activities {
         if activity.revision <= ActivityRevision(0) {
             continue;
         }
-        if !seen.iter().any(|a| a.revision == activity.revision) {
+        if let Some(existing) = seen.iter_mut().find(|a| a.revision == activity.revision) {
+            if existing.class != activity.class {
+                existing.class = ActivityClass::Unclassified;
+            }
+        } else {
             seen.push(activity.clone());
         }
     }
@@ -487,5 +493,29 @@ mod tests {
         );
         assert!(receipt.merge_allowed);
         assert_eq!(receipt.freshness, Freshness::Current);
+    }
+
+    /// Conflicting activity classes arriving with the same revision must
+    /// not let a benign first event shadow an invalidating second event;
+    /// equivocation escalates to Unclassified and holds the merge.
+    #[test]
+    fn pmo_rel_same_revision_class_equivocation_holds_completion() {
+        let watermark = ActivityWatermark::at(5);
+        let benign = Activity::new(6, ActivityClass::Comment, "looks fine");
+        let block = Activity::new(6, ActivityClass::ExplicitBlock, "hold merge");
+
+        let receipt = evaluate_completion(watermark, &[benign, block]);
+
+        assert_eq!(
+            receipt.freshness,
+            Freshness::Limited {
+                observed: ActivityRevision(5),
+                current: ActivityRevision(6),
+                late: vec![ActivityClass::Unclassified],
+            }
+        );
+        assert!(!receipt.merge_allowed);
+        assert_eq!(receipt.late_activity.len(), 1);
+        assert_eq!(receipt.late_activity[0].class, ActivityClass::Unclassified);
     }
 }

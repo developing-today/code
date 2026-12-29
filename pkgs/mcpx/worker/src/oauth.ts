@@ -398,7 +398,9 @@ export function hasMismatchedIdGrant(scope: string, capabilities: readonly strin
   return scope.split(/\s+/).includes(ID_NAV_SCOPE) !== capabilities.includes(ID_NAV_TOOL);
 }
 
-export function validateCapabilities(raw: unknown): { ok: true; capabilities: string[] } | { ok: false; error: string } {
+export function validateCapabilities(
+  raw: unknown,
+): { ok: true; capabilities: string[] } | { ok: false; error: string } {
   const parsed = parseListInput(raw);
   if (!parsed.ok) return { ok: false, error: `invalid capabilities: ${parsed.error}` };
   if (parsed.items.length > 100) return { ok: false, error: "capabilities list exceeds maximum of 100 entries" };

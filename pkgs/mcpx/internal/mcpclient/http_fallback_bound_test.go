@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -129,20 +130,31 @@ func recvChan(t *testing.T, tr *mcpclient.HTTPTransport) <-chan []byte {
 	return ch
 }
 
-// TestSendValidJSONUnchanged guards the success path the bound must not
-// touch: a single JSON value, including one far larger than the fallback
-// limit, arrives whole.
+// TestSendValidJSONUnchanged guards ordinary JSON replies under the response
+// body limit.
 func TestSendValidJSONUnchanged(t *testing.T) {
-	limit := int64(defaults.HTTPBodyLimit)
-	big := strings.Repeat("z", int(limit*2))
-	for _, reply := range []string{
-		`{"jsonrpc":"2.0","id":1,"result":{"ok":true}}`,
-		`{"jsonrpc":"2.0","id":1,"result":{"blob":"` + big + `"}}`,
-	} {
+	for _, reply := range []string{`{"jsonrpc":"2.0","id":1,"result":{"ok":true}}`} {
 		tr := dialTestTransport(t, plainServer(t, "application/json", reply).URL)
 		if got := sendFrame(t, tr, fallbackPing); string(got) != reply {
 			t.Fatalf("valid JSON changed: got %d bytes, want %d", len(got), len(reply))
 		}
+	}
+}
+
+// TestSendJSONBodyLimitRejectsOversize names the memory/resource-bound oracle:
+// Send must refuse a JSON response after reading no more than the configured
+// HTTPBodyLimit, instead of queuing a decoded value from an unbounded body.
+func TestSendJSONBodyLimitRejectsOversize(t *testing.T) {
+	limit := int(defaults.HTTPBodyLimit)
+	prefix := `{"jsonrpc":"2.0","id":1,"result":{"blob":"`
+	suffix := `"}}`
+	reply := prefix + strings.Repeat("x", limit-len(prefix)-len(suffix)+1) + suffix
+	tr := dialTestTransport(t, plainServer(t, "application/json", reply).URL)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	err := tr.Send(ctx, []byte(fallbackPing))
+	if err == nil || !strings.Contains(err.Error(), strconv.Itoa(limit)) {
+		t.Fatalf("oversized JSON response error = %v, want an error naming the %d-byte limit", err, limit)
 	}
 }
 
@@ -152,5 +164,72 @@ func TestSendSSEUnchanged(t *testing.T) {
 	tr := dialTestTransport(t, plainServer(t, "text/event-stream", "data: "+payload+"\n\n").URL)
 	if got := sendFrame(t, tr, fallbackPing); string(got) != payload {
 		t.Fatalf("SSE payload changed: got %q, want %q", got, payload)
+	}
+}
+
+// TestSendSSEEventLimitRejectsCombinedData names the resource-bound oracle:
+// data lines below the scanner's line limit must still be rejected when their
+// joined event payload exceeds HTTPBodyLimit, with no partial frame delivered.
+func TestSendSSEEventLimitRejectsCombinedData(t *testing.T) {
+	const valuesPerLine = 20000
+	values := make([]string, 530000)
+	for i := range values {
+		values[i] = "0"
+	}
+	var lines []string
+	for start := 0; start < len(values); start += valuesPerLine {
+		end := start + valuesPerLine
+		if end > len(values) {
+			end = len(values)
+		}
+		line := strings.Join(values[start:end], ",")
+		if start == 0 {
+			line = `{"jsonrpc":"2.0","id":1,"result":{"values":[` + line
+		}
+		if end != len(values) {
+			line += ","
+		} else {
+			line += "]}}"
+		}
+		lines = append(lines, "data: "+line)
+	}
+	tr := dialTestTransport(t, plainServer(t, "text/event-stream", strings.Join(lines, "\n")+"\n\n").URL)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := tr.Send(ctx, []byte(fallbackPing)); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	type result struct {
+		b   []byte
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		b, err := tr.Recv()
+		done <- result{b: b, err: err}
+	}()
+	select {
+	case got := <-done:
+		if got.err == nil || !strings.Contains(got.err.Error(), strconv.Itoa(int(defaults.HTTPBodyLimit))) {
+			t.Fatalf("oversized SSE event result = (%d bytes, %v), want bounded error", len(got.b), got.err)
+		}
+		if len(got.b) != 0 {
+			t.Fatalf("oversized SSE event emitted a partial %d-byte frame", len(got.b))
+		}
+	case <-ctx.Done():
+		t.Fatal("timed out waiting for oversized SSE event rejection")
+	}
+}
+
+// TestSendSSEEventLimitAcceptsBoundary names the resource-bound oracle:
+// exactly HTTPBodyLimit bytes of event data must remain deliverable.
+func TestSendSSEEventLimitAcceptsBoundary(t *testing.T) {
+	limit := int(defaults.HTTPBodyLimit)
+	prefix := `{"jsonrpc":"2.0","id":1,"result":{"blob":"`
+	suffix := `"}}`
+	payload := prefix + strings.Repeat("x", limit-len(prefix)-len(suffix)) + suffix
+	tr := dialTestTransport(t, plainServer(t, "text/event-stream", "data: "+payload+"\n\n").URL)
+	if got := sendFrame(t, tr, fallbackPing); string(got) != payload {
+		t.Fatalf("boundary-sized SSE payload changed: got %d bytes, want %d", len(got), len(payload))
 	}
 }

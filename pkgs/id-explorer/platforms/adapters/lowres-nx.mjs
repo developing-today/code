@@ -823,7 +823,10 @@ export function parseLowresNx(inputBytes) {
 
 // ---------- WASM Core Validation & ABI v1 Binding ----------
 
-export const LOWRES_NX_CORE_WASM_URL = new URL("../fixtures/lowres-nx/core/lowres_nx_core.wasm", import.meta.url);
+export const LOWRES_NX_CORE_WASM_URL =
+  typeof import.meta.url === "string"
+    ? new URL("../fixtures/lowres-nx/core/lowres_nx_core.wasm", import.meta.url)
+    : null;
 export const LOWRES_NX_CORE_MAX_MEMORY_BYTES = 8 * 1024 * 1024; // 8 MiB (128 pages)
 export const LOWRES_NX_MAX_CORE_WASM_BYTES = 4 * 1024 * 1024;
 const WASM_PAGE_BYTES = 65_536;
@@ -1059,6 +1062,12 @@ export function validateLowresNxCoreWasm(
 }
 
 function compileCoreModule(rawCoreBytes) {
+  if (rawCoreBytes instanceof WebAssembly.Module) {
+    if (WebAssembly.Module.imports(rawCoreBytes).length !== 0) {
+      return { ok: false, code: "imports_forbidden", reason: "LowRes NX core WASM must have zero imports" };
+    }
+    return { ok: true, mod: rawCoreBytes, digest: null };
+  }
   const valid = validateLowresNxCoreWasm(rawCoreBytes);
   if (!valid.ok) return valid;
   const bytes = toBytes(rawCoreBytes);
@@ -1614,7 +1623,14 @@ export function createLowresNxAdapter(options = {}, extraOpts = {}) {
   if (!descRes.ok) throw new Error(`invalid LowRes NX descriptor: ${descRes.errors.join("; ")}`);
   const descriptor = descRes.value;
 
-  const rawCoreWasmBytes = extra.coreWasmBytes !== undefined ? extra.coreWasmBytes : baseOpts.coreWasmBytes;
+  const rawCoreWasmBytes =
+    extra.coreWasmModule !== undefined
+      ? extra.coreWasmModule
+      : baseOpts.coreWasmModule !== undefined
+        ? baseOpts.coreWasmModule
+        : extra.coreWasmBytes !== undefined
+          ? extra.coreWasmBytes
+          : baseOpts.coreWasmBytes;
   let defaultCoreBytes = rawCoreWasmBytes !== undefined ? rawCoreWasmBytes : null;
   let cachedMod = null;
   let cachedModDigest = null;
@@ -1632,15 +1648,89 @@ export function createLowresNxAdapter(options = {}, extraOpts = {}) {
   let abiMs = 0;
   let budgetMisses = 0;
   let lastErrorCode = null;
+  let varCacheGen = 0;
+  let cachedVarsGen = -1;
+  let cachedVars = null;
+
+  const FORBIDDEN_VAR_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+  const EMPTY_FROZEN_VARS = Object.freeze({});
+
+  function freezeVariableTree(root) {
+    if (root === null || typeof root !== "object") return root;
+    const stack = [root];
+    const seen = new Set();
+    while (stack.length > 0) {
+      const cur = stack.pop();
+      if (cur === null || typeof cur !== "object" || seen.has(cur)) continue;
+      seen.add(cur);
+      if (Array.isArray(cur)) {
+        for (let i = 0; i < cur.length; i++) {
+          const el = cur[i];
+          if (el !== null && typeof el === "object" && !seen.has(el)) {
+            stack.push(el);
+          }
+        }
+      } else {
+        const keys = Object.keys(cur);
+        for (let i = 0; i < keys.length; i++) {
+          const v = cur[keys[i]];
+          if (v !== null && typeof v === "object" && !seen.has(v)) {
+            stack.push(v);
+          }
+        }
+      }
+      Object.freeze(cur);
+    }
+    return root;
+  }
+
+  function extractLnx1Variables(bytes) {
+    if (bytes.length < 40 || bytes[0] !== 0x4c || bytes[1] !== 0x4e || bytes[2] !== 0x58 || bytes[3] !== 0x31) {
+      return EMPTY_FROZEN_VARS;
+    }
+    const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const varCount = dv.getUint16(28, true);
+    let pos = 40 + FB_PIXELS + 48 + STORAGE_BYTES;
+    if (pos > bytes.length) return EMPTY_FROZEN_VARS;
+    const out = {};
+    for (let i = 0; i < varCount; i++) {
+      if (pos + 2 > bytes.length) break;
+      const nl = dv.getUint16(pos, true); pos += 2;
+      if (pos + nl + 1 > bytes.length) break;
+      const name = TEXT_DECODER.decode(bytes.subarray(pos, pos + nl)); pos += nl;
+      const tag = bytes[pos++];
+      let val;
+      if (tag === 0) {
+        if (pos + 8 > bytes.length) break;
+        const v = dv.getFloat64(pos, true); pos += 8;
+        val = Number.isFinite(v) ? (Object.is(v, -0) ? 0 : v) : null;
+      } else {
+        if (pos + 2 > bytes.length) break;
+        const sl = dv.getUint16(pos, true); pos += 2;
+        if (pos + sl > bytes.length) break;
+        val = TEXT_DECODER.decode(bytes.subarray(pos, pos + sl)); pos += sl;
+      }
+      if (name && !FORBIDDEN_VAR_KEYS.has(name)) {
+        out[name] = val;
+      }
+    }
+    return freezeVariableTree(out);
+  }
 
   function ensureCompiledModule(overrideBytes) {
     const raw = overrideBytes !== undefined && overrideBytes !== null ? overrideBytes : defaultCoreBytes;
     if (!raw) {
-      return { ok: false, code: "missing_core_wasm", reason: "coreWasmBytes is required to run lowres-nx WASM core" };
+      return { ok: false, code: "missing_core_wasm", reason: "coreWasmBytes or coreWasmModule is required to run lowres-nx WASM core" };
+    }
+    if (raw instanceof WebAssembly.Module) {
+      if (WebAssembly.Module.imports(raw).length !== 0) {
+        return { ok: false, code: "imports_forbidden", reason: "LowRes NX core WASM must have zero imports" };
+      }
+      return { ok: true, mod: raw };
     }
     const bytes = toBytes(raw);
     if (!bytes) {
-      return { ok: false, code: "invalid_input", reason: "coreWasmBytes must be Uint8Array or ArrayBuffer" };
+      return { ok: false, code: "invalid_input", reason: "coreWasmBytes must be Uint8Array, ArrayBuffer, or WebAssembly.Module" };
     }
     const digest = sha256Hex(bytes);
     if (cachedMod && cachedModDigest === digest) {
@@ -1736,7 +1826,11 @@ export function createLowresNxAdapter(options = {}, extraOpts = {}) {
         return parsed;
       }
 
-      const modRes = ensureCompiledModule(meta.coreWasmBytes);
+      const metaCore =
+        meta.coreWasmModule !== undefined && meta.coreWasmModule !== null
+          ? meta.coreWasmModule
+          : meta.coreWasmBytes;
+      const modRes = ensureCompiledModule(metaCore);
       if (!modRes.ok) {
         loadMs = nowMs() - t0;
         lastErrorCode = modRes.code;
@@ -1767,8 +1861,8 @@ export function createLowresNxAdapter(options = {}, extraOpts = {}) {
         return { ok: false, code, reason: `lowres-nx core rejected program (${code})` };
       }
 
-      if (meta.coreWasmBytes !== undefined && meta.coreWasmBytes !== null) {
-        defaultCoreBytes = meta.coreWasmBytes;
+      if (metaCore !== undefined && metaCore !== null) {
+        defaultCoreBytes = metaCore;
       }
       core = instRes;
       pinnedBytes = copy;
@@ -1784,6 +1878,7 @@ export function createLowresNxAdapter(options = {}, extraOpts = {}) {
       abiMs = 0;
       budgetMisses = 0;
       lastErrorCode = null;
+      varCacheGen += 1;
       return { ok: true, sha256: loadedSha256, cartId: loadedCartId };
     },
     runFrame() {
@@ -1798,9 +1893,13 @@ export function createLowresNxAdapter(options = {}, extraOpts = {}) {
           frameDirty: ex.lowres_nx_get_frame_dirty() !== 0,
         };
       }
+      varCacheGen += 1;
       return runOneFrame();
     },
-    step: runOneFrame,
+    step() {
+      varCacheGen += 1;
+      return runOneFrame();
+    },
     tickTimer() {
       if (!loaded || !core) return { ok: false, frameCount: 0 };
       return { ok: true, paused, frameCount: core.exports.lowres_nx_get_frame_count() >>> 0 };
@@ -1847,6 +1946,7 @@ export function createLowresNxAdapter(options = {}, extraOpts = {}) {
       joyMask = 0;
       paused = false;
       lastErrorCode = null;
+      varCacheGen += 1;
       return { ok: true, sha256: loadedSha256 };
     },
     eject() {
@@ -1863,6 +1963,8 @@ export function createLowresNxAdapter(options = {}, extraOpts = {}) {
       abiMs = 0;
       budgetMisses = 0;
       lastErrorCode = null;
+      varCacheGen += 1;
+      cachedVars = null;
     },
     snapshot() {
       if (!loaded || !core) return { ok: false, code: "not_loaded", reason: "no active cartridge to snapshot" };
@@ -1935,6 +2037,7 @@ export function createLowresNxAdapter(options = {}, extraOpts = {}) {
       joyMask = ex.lowres_nx_get_joy_mask() >>> 0;
       paused = p.paused;
       lastErrorCode = null;
+      varCacheGen += 1;
       return { ok: true };
     },
     getDiagnostics() {
@@ -1976,6 +2079,46 @@ export function createLowresNxAdapter(options = {}, extraOpts = {}) {
       return new Uint8Array(core.memory.buffer.slice(ptr, ptr + len));
     },
     getAudioEvents: readAudioEventsFromCore,
+    getVariables() {
+      if (!loaded || !core) return EMPTY_FROZEN_VARS;
+      if (cachedVars && cachedVarsGen === varCacheGen) return cachedVars;
+      try {
+        const ex = core.exports;
+        const n = ex.lowres_nx_save_state() >>> 0;
+        if (n === 0) return EMPTY_FROZEN_VARS;
+        const ptr = ex.lowres_nx_get_state_ptr() >>> 0;
+        const raw = new Uint8Array(core.memory.buffer, ptr, n);
+        cachedVars = extractLnx1Variables(raw);
+        cachedVarsGen = varCacheGen;
+        return cachedVars;
+      } catch {
+        return EMPTY_FROZEN_VARS;
+      }
+    },
+    readVariable(name) {
+      if (!loaded || !core || typeof name !== "string" || name.length === 0 || FORBIDDEN_VAR_KEYS.has(name)) {
+        return undefined;
+      }
+      if (!cachedVars || cachedVarsGen !== varCacheGen) {
+        try {
+          const ex = core.exports;
+          const n = ex.lowres_nx_save_state() >>> 0;
+          if (n === 0) return undefined;
+          const ptr = ex.lowres_nx_get_state_ptr() >>> 0;
+          const raw = new Uint8Array(core.memory.buffer, ptr, n);
+          cachedVars = extractLnx1Variables(raw);
+          cachedVarsGen = varCacheGen;
+        } catch {
+          return undefined;
+        }
+      }
+      if (Object.prototype.hasOwnProperty.call(cachedVars, name)) return cachedVars[name];
+      const upper = name.toUpperCase();
+      if (!FORBIDDEN_VAR_KEYS.has(upper) && Object.prototype.hasOwnProperty.call(cachedVars, upper)) {
+        return cachedVars[upper];
+      }
+      return undefined;
+    },
     getDebugState() {
       if (!loaded || !core) {
         return {

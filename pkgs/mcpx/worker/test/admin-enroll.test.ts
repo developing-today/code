@@ -116,7 +116,15 @@ describe("POST /admin/enroll (#35123)", () => {
 
     expect(captured.url).toBe("https://fleet-hosted.developing-today.workers.dev/v1/secrets/sync");
     expect(captured.auth).toBe(`Bearer ${DOOR_TOKEN}`);
-    const grant = JSON.parse(String(captured.payload?.value)) as Record<string, unknown>;
+    const payload = captured.payload!;
+    expect(Object.keys(payload)).toEqual(["entries"]);
+    expect(Array.isArray(payload.entries)).toBe(true);
+    const entries = payload.entries as Array<Record<string, unknown>>;
+    expect(entries).toHaveLength(1);
+    expect(Object.keys(entries[0]).sort()).toEqual(["name", "value"]);
+    expect(entries[0].name).toBe(body.secret_name);
+    expect(typeof entries[0].value).toBe("string");
+    const grant = JSON.parse(String(entries[0].value)) as Record<string, unknown>;
     expect(typeof grant.access_token).toBe("string");
     expect(typeof grant.refresh_token).toBe("string");
 
@@ -243,6 +251,23 @@ describe("POST /admin/enroll (#35123)", () => {
       env,
     );
     expect(badScope.status).toBe(400);
+
+    // Delivery name starting with non-alphanumeric -> 400 (matches secrets-door SECRET_NAME_RE)
+    const badDeliveryName = await adminEnrollEndpoint(
+      new Request("https://mcpx.security.cab/admin/enroll", {
+        method: "POST",
+        headers: { authorization: `Bearer ${MACHINE_BEARER}`, "content-type": "application/json" },
+        body: JSON.stringify({
+          seat: "s",
+          scope: "fleet:read",
+          repos: ["developing-today/code"],
+          ttl_seconds: 600,
+          delivery_name: "-invalid.secret",
+        }),
+      }),
+      env,
+    );
+    expect(badDeliveryName.status).toBe(400);
 
     // Missing Secrets Door token -> 503
     const noDoorEnv: Env = { ...env, FLEET_SECRETS_DOOR_TOKEN: "", FLEET_HOSTED_SERVICE_TOKEN: "" };

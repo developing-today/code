@@ -304,8 +304,8 @@ else
     }
     candidate="$(printf '%s\n' "$upload_output" | grep -oE "$version_pattern" | tail -n 1 || true)"
     if [[ -z $candidate ]]; then
-      candidate="$("$cli_bin" workers versions get latest --worker "$worker" 2>/dev/null \
-        | python3 -c '
+      candidate="$("$cli_bin" workers versions get latest --worker "$worker" 2>/dev/null |
+        python3 -c '
 import json, sys
 try:
     payload = json.load(sys.stdin)

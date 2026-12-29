@@ -16,6 +16,26 @@ const choices = (label, names, act, chosen) => group(label, names.map(name => ke
 const ghost = { icon: "👻" };
 
 export const arcade = {
+  "sundial-sprint"({ r, text }) {
+    const lines = text.split("\n"), dial = lines.slice(2, 9);
+    const hasDial = dial.length === 7 && dial[3].includes("+");
+    const playing = r.app_result?.outcome === "in_progress";
+    return {
+      arcade: true,
+      status: `${r.ticks} of 24 beats · Heat ${r.heat}/3 · ${r.score} pts`,
+      tiles: hasDial ? { rows: dial, look: {
+        ".": { icon: "•", color: "#ffbf69" },
+        "=": { icon: "=", fill: "#154b57", color: "#80ffdf" },
+      } } : undefined,
+      shown: hasDial ? undefined : text.split("\nButtons:")[0],
+      notes: hasDial ? [lines[1], ...lines.slice(9, 12)] : [],
+      groups: [
+        playing && group("Steer", [key("CCW", "a"), key("Hold", "s"), key("CW", "d")], "row"),
+        keys(playing ? key("Dash", "x", { tone: "primary" }) : key("Next", "next", { tone: "primary" }), key("Help", "help"), key("Reset", "reset")),
+      ].filter(Boolean),
+      guide: "Stay in the shade. A turns counterclockwise, S holds, D turns clockwise and X dashes.",
+    };
+  },
   "canopy-courier"({ r, text }) {
     const lines = text.split("\n"), beat = lines.findIndex(line => line.startsWith("Beats:"));
     const rows = rowsOf(text, /^\|(.+)\|$/).map(row => row.split(" ").join(""));

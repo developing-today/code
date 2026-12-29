@@ -97,6 +97,7 @@ export class PrivateSession {
     if (this.session.signal.aborted) return deny();
     const member = this.roster[index];
     if (!member || member.live.signal.aborted) return deny();
+    if (action === "revalidate") return Response.json(await this.service.revalidate(member.bindingId));
     if (action === "advance") {
       member.generation++;
       return Response.json(true);

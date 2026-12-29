@@ -4,8 +4,8 @@ import assert from "node:assert/strict";
 import { hostedGraphReplica } from "../scripts/graph-replica.mjs";
 import { graphGateway } from "./graph-gateway.mjs";
 
-export async function hostedReplica(editorOrigin) {
-  const site = await graphGateway(editorOrigin);
+export async function hostedReplica(editorOrigin, memberKeys) {
+  const site = await graphGateway(editorOrigin, memberKeys);
   const { host, origin, ca, callers, paths } = site;
   const lifetime = new AbortController();
   const members = callers.map(() => new AbortController());
@@ -17,6 +17,30 @@ export async function hostedReplica(editorOrigin) {
         signal: members[sender].signal, current: () => !members[sender].signal.aborted,
       }) });
       return connect(lifetime.signal);
+    },
+    async suspend(sender) {
+      // Only the authoritative registry changes. Neither the browser nor
+      // the replica gets a local disconnect or cancellation instruction.
+      assert.equal((await host.counts()).active[sender], 2);
+      await host.setAccount(sender, "suspended");
+      assert.equal(await host.revalidate(sender), 1);
+      assert.equal((await host.counts()).active[sender], 0);
+    },
+    async resume(sender) {
+      await host.setAccount(sender, "active");
+      assert.equal(await host.revalidate(sender), 0);
+    },
+    async checkNode(sender, joins) {
+      const counts = await host.counts();
+      assert.equal(counts.opened[sender], joins * 2);
+      assert.equal(counts.opened[1 - sender], 0);
+      assert.equal(counts.active[sender], 2);
+      assert.equal(counts.pending, 0);
+      assert.equal(counts.received, joins * 2);
+      assert.equal(paths.length, joins * 2);
+      for (const channel of ["control", "data"])
+        assert.equal(paths.filter(path => path === "/ws/graph/" + channel).length, joins);
+      return counts.received;
     },
     async withdraw(sender) {
       // Require the receiver to close its own sockets before client cleanup.

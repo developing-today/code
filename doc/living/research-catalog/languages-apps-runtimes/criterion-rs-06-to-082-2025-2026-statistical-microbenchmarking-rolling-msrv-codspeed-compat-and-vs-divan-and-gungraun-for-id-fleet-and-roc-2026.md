@@ -14,6 +14,7 @@ In 2026, `criterion.rs` no longer stands alone: **`divan`** offers a lighter, er
 ## 2. Architecture, Statistical Engine & 2025–2026 Evolution
 
 ### How `criterion.rs` Measures Code
+
 - **Stable Harness (`harness = false`)**: Runs as a standalone Cargo `[[bench]]` binary without nightly Rust's unstable `#[bench]`/`libtest` feature.
 - **Linear vs. Flat Sampling Modes**: By default, linear sampling executes increasing iteration counts across samples and fits an **Ordinary Least Squares (OLS) regression slope** (`time / iteration`) to amortize harness overhead; slow benchmarks switch to flat sampling (equal iteration counts per sample) ([Criterion.rs Book — Plots & Graphs](https://bheisler.github.io/criterion.rs/book/user_guide/plots_and_graphs.html)).
 - **Bootstrapped Statistics & Outlier Detection**: Resamples measurements via bootstrapping to report confidence intervals for Mean, Median, MAD, SD, and Slope, flags mild/severe outliers, and tests statistically significant performance changes against saved baselines (`--save-baseline` / `--baseline`) stored under `target/criterion/`.
@@ -21,19 +22,20 @@ In 2026, `criterion.rs` no longer stands alone: **`divan`** offers a lighter, er
 - **Pluggable `Measurement` Trait**: Supports non-wall-clock plugins such as `criterion-cycles-per-byte` (CPU cycle counters) alongside async runtime runners.
 
 ### 2025–2026 Release & Policy Highlights
+
 - **`0.6.0` → `0.7.0` (Jul 25, 2025) → `0.8.0` / `0.8.1` (Dec 7, 2025) → `0.8.2` (Feb 4, 2026)**: Ecosystem dependency alignment (`criterion-plot`, modern Rust edition/clippy updates) and steady maintenance across the Rust ecosystem ([`criterion.rs` CHANGELOG](https://github.com/criterion-rs/criterion.rs/blob/master/CHANGELOG.md)).
 - **Rolling 3-Minor MSRV Policy**: `criterion.rs` explicitly supports only the **last three stable minor releases of Rust** (as of `0.8.2`, Rust `1.88+`, oldest believed working `1.86`), and bumping MSRV is documented as a non-breaking change ([Docs.rs — `criterion 0.8.2`](https://docs.rs/crate/criterion/latest/source/README.md)). Workspaces pinning older MSRVs must pin a specific `criterion` patch version.
 - **CodSpeed Drop-In Bridge (`codspeed-criterion-compat` & `codspeed-criterion-compat-walltime v5.0.2`)**: Teams with existing `criterion` suites can keep their exact benchmark code and add `cargo add --dev codspeed-criterion-compat --rename criterion` to run unmodified locally while switching to deterministic CPU simulation or macro-runner walltime measurement in CI ([CodSpeed — `criterion.rs` Compat](https://codspeed.io/docs/reference/codspeed-rust/criterion); [`codspeed-criterion-compat-walltime v5.0.2`, Sep 17, 2026](https://crates.io/crates/codspeed-criterion-compat-walltime)).
 
 ## 3. Comparative Matrix: `criterion.rs` vs. `divan`, `gungraun`, and CodSpeed
 
-| Dimension | `criterion.rs` (`0.8.2`) | `divan` | `gungraun` (`0.19`–`0.20`) | CodSpeed (`compat-walltime v5.0.2`) |
-| --- | --- | --- | --- | --- |
-| **Primary Metric** | Wall-clock time (OLS regression + bootstrapped CI) or custom `Measurement` | Wall-clock time + optional allocation counting | Valgrind Callgrind/Cachegrind/DHAT instruction/cache counts + Linux `perf` | CPU simulation (hardware-agnostic) or hosted macro-runner walltime |
-| **CI Noise Resistance** | **Low** on shared cloud VMs (turbo boost, noisy neighbors, thermal drift) | **Low** on shared cloud VMs | **Very High** (deterministic one-shot instruction counts) | **High** (CPU simulation or dedicated macro runners) |
-| **Compile-Time & Deps** | Heavy (`plotters`, `tinytemplate`, `serde`, `clap`, `regex` under `html_reports`) | Light & fast macro-driven API | Moderate (requires `gungraun-runner` + Valgrind / Linux `perf`) | Lightweight compat shim; requires `cargo-codspeed` in CI |
-| **HTML Plots & Baselines** | Built-in (`gnuplot` / `plotters`, `target/criterion/` baselines) | Clean terminal tables (no built-in HTML plots) | Callgrind/DHAT flamegraphs & baseline diffs | Hosted dashboard + automatic PR flamegraphs |
-| **Platform Support** | Linux, macOS, Windows (native hosts) | Linux, macOS, Windows (native hosts) | **Linux / Valgrind-supported targets only** (no Windows) | Official CLI on Ubuntu `22.04`/`24.04`/`26.04` & Debian `12` |
+| Dimension                  | `criterion.rs` (`0.8.2`)                                                          | `divan`                                        | `gungraun` (`0.19`–`0.20`)                                                 | CodSpeed (`compat-walltime v5.0.2`)                                |
+| -------------------------- | --------------------------------------------------------------------------------- | ---------------------------------------------- | -------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| **Primary Metric**         | Wall-clock time (OLS regression + bootstrapped CI) or custom `Measurement`        | Wall-clock time + optional allocation counting | Valgrind Callgrind/Cachegrind/DHAT instruction/cache counts + Linux `perf` | CPU simulation (hardware-agnostic) or hosted macro-runner walltime |
+| **CI Noise Resistance**    | **Low** on shared cloud VMs (turbo boost, noisy neighbors, thermal drift)         | **Low** on shared cloud VMs                    | **Very High** (deterministic one-shot instruction counts)                  | **High** (CPU simulation or dedicated macro runners)               |
+| **Compile-Time & Deps**    | Heavy (`plotters`, `tinytemplate`, `serde`, `clap`, `regex` under `html_reports`) | Light & fast macro-driven API                  | Moderate (requires `gungraun-runner` + Valgrind / Linux `perf`)            | Lightweight compat shim; requires `cargo-codspeed` in CI           |
+| **HTML Plots & Baselines** | Built-in (`gnuplot` / `plotters`, `target/criterion/` baselines)                  | Clean terminal tables (no built-in HTML plots) | Callgrind/DHAT flamegraphs & baseline diffs                                | Hosted dashboard + automatic PR flamegraphs                        |
+| **Platform Support**       | Linux, macOS, Windows (native hosts)                                              | Linux, macOS, Windows (native hosts)           | **Linux / Valgrind-supported targets only** (no Windows)                   | Official CLI on Ubuntu `22.04`/`24.04`/`26.04` & Debian `12`       |
 
 ## 4. Failure Modes & Cross-Platform / Wasm / Android Implications
 
@@ -58,6 +60,7 @@ In 2026, `criterion.rs` no longer stands alone: **`divan`** offers a lighter, er
 ## 7. Primary Sources & Cross-References
 
 ### Primary External Sources
+
 - [`criterion-rs/criterion.rs` — `CHANGELOG.md` (through `0.8.2`, Feb 4, 2026)](https://github.com/criterion-rs/criterion.rs/blob/master/CHANGELOG.md)
 - [Docs.rs — `criterion 0.8.2` README & Rolling MSRV Policy](https://docs.rs/crate/criterion/latest/source/README.md)
 - [crates.io — `criterion 0.8.1` Maintainers & Metadata (Dec 7, 2025)](https://crates.io/crates/criterion/0.8.1)
@@ -67,6 +70,7 @@ In 2026, `criterion.rs` no longer stands alone: **`divan`** offers a lighter, er
 - [`CodSpeedHQ/codspeed` — Walltime VM Caveats & Instruments](https://github.com/CodSpeedHQ/codspeed)
 
 ### Related Lane 3 Catalog Documents
+
 - [`divan` & CodSpeed (2025–2026): Rust Benchmarking, CPU Instrumentation, Walltime & CI Noise](./divan-and-codspeed-2025-2026-rust-benchmarking-cpu-instrumentation-walltime-and-ci-noise-2026.md)
 - [`divan` & CodSpeed vs. `gungraun` for `id`, `Fleet` & PGO CI Gates (2026)](./divan-and-codspeed-vs-gungraun-for-id-fleet-and-pgo-ci-gates-2026.md)
 - [`gungraun` `0.18`–`0.19` (2025–2026): Deterministic Valgrind Callgrind, Linux `perf` & CI Regression Gates](./gungraun-018-to-019-2025-2026-deterministic-valgrind-callgrind-linux-perf-and-ci-regression-gates-2026.md)
