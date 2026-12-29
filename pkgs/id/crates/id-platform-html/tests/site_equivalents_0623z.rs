@@ -22,7 +22,9 @@ fn site_metadata_escapes_html_and_emits_expected_head_tags() -> Result<(), Box<d
     assert_eq!(meta.effective_og_type(), "website");
 
     let head = meta.render_head()?;
-    assert!(head.contains("<title>Docs &amp; &lt;Guides&gt; &quot;v1&quot; &#39;beta&#39;</title>"));
+    assert!(
+        head.contains("<title>Docs &amp; &lt;Guides&gt; &quot;v1&quot; &#39;beta&#39;</title>")
+    );
     assert!(head.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
     assert!(!head.contains("<script>"));
     assert!(head.contains("property=\"og:type\" content=\"website\""));
@@ -84,10 +86,8 @@ fn anonymous_access_fails_closed_by_default_and_enforces_spectator_ceiling() {
     );
     assert_eq!(AnonymousError::NotEnabled.class(), "not_enabled");
 
-    let spectator = AnonymousAccess::spectator([
-        "/native/weather".to_owned(),
-        "/native/status".to_owned(),
-    ]);
+    let spectator =
+        AnonymousAccess::spectator(["/native/weather".to_owned(), "/native/status".to_owned()]);
     assert!(spectator.is_enabled());
     assert_eq!(spectator.route_count(), 2);
     assert!(spectator.allows_read_route("/native/weather"));

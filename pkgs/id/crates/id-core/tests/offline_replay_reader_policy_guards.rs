@@ -24,11 +24,11 @@ fn index_grant_does_not_authorize_content_fetch_and_revocation_invalidates_resum
         },
     ]);
 
-    let idx_auth = policy
-        .decide(&alice, &col, Operation::ReadIndex)
-        .authorization()
-        .expect("ReadIndex granted")
-        .clone();
+    let idx_decision = policy.decide(&alice, &col, Operation::ReadIndex);
+    let Some(idx_auth) = idx_decision.authorization().cloned() else {
+        assert!(idx_decision.authorization().is_some());
+        return;
+    };
     assert!(idx_auth.may_deliver());
     assert_eq!(
         policy.decide(&alice, &col, Operation::FetchContent),
@@ -78,11 +78,11 @@ fn offline_mode_blocks_new_delivery_and_install_rejects_rollback() {
 
     // Offline host issues non-deliverable authorizations only.
     current.set_offline(true);
-    let offline_auth = current
-        .decide(&alice, &col, Operation::FetchContent)
-        .authorization()
-        .expect("offline decision still records prior grant")
-        .clone();
+    let offline_decision = current.decide(&alice, &col, Operation::FetchContent);
+    let Some(offline_auth) = offline_decision.authorization().cloned() else {
+        assert!(offline_decision.authorization().is_some());
+        return;
+    };
     assert!(!offline_auth.may_deliver());
 }
 

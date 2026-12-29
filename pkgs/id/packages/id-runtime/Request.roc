@@ -2,7 +2,12 @@
 Request := {}.{
     State := { ticket : U64, active : Bool }.{}
     Reply := { state : State, accepted : Bool }.{}
-    Failure := [Exhausted].{}
+    Failure := [Exhausted].{
+        is_eq : Failure, Failure -> Bool
+        is_eq = |a, b| match (a, b) {
+            (Exhausted, Exhausted) => Bool.True
+        }
+    }
 
     initial : State
     initial = { ticket: 0, active: Bool.False }

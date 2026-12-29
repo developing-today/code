@@ -34,7 +34,10 @@ fn wrapping_key_level_and_storage_posture_classifications() {
     let strongbox = StoragePosture::EnvelopedHardwareWrap(WrappingKeyLevel::StrongBox);
     assert!(strongbox.is_hardware_backed());
     assert!(strongbox.is_enveloped());
-    assert_eq!(strongbox.wrapping_level(), Some(WrappingKeyLevel::StrongBox));
+    assert_eq!(
+        strongbox.wrapping_level(),
+        Some(WrappingKeyLevel::StrongBox)
+    );
 
     let software = StoragePosture::EnvelopedSoftwareWrap;
     assert!(!software.is_hardware_backed());
@@ -58,7 +61,9 @@ fn backup_excluded_suffixes_protect_key_material_only() {
     assert!(BACKUP_EXCLUDED_SUFFIXES.contains(&".recoverycodes"));
     assert!(BACKUP_EXCLUDED_SUFFIXES.contains(&".delegation"));
 
-    assert!(is_backup_excluded("/data/user/0/app/files/device.keyenvelope"));
+    assert!(is_backup_excluded(
+        "/data/user/0/app/files/device.keyenvelope"
+    ));
     assert!(is_backup_excluded("identity.idkey"));
     assert!(is_backup_excluded("vault.recoverycodes"));
     assert!(is_backup_excluded("grant.delegation"));

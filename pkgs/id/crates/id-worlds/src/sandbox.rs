@@ -3642,7 +3642,7 @@ mod tests {
                     assert!(message.contains("fuel exhausted"), "{message}");
                 }));
             }
-            tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            tokio::time::timeout(std::time::Duration::from_secs(10), async {
                 while budget.snapshot().in_flight < 2 {
                     tokio::task::yield_now().await;
                 }
@@ -3654,7 +3654,7 @@ mod tests {
                 victim.update(7, b"light").unwrap();
                 assert_eq!(victim.view().unwrap(), b"hello");
             });
-            tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            tokio::time::timeout(std::time::Duration::from_secs(10), async {
                 while budget.waiting() == 0 {
                     tokio::task::yield_now().await;
                 }

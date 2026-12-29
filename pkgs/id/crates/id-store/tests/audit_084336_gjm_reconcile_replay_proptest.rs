@@ -15,8 +15,9 @@ use proptest::prelude::*;
 use tempfile::TempDir;
 
 fn journal_id_strategy() -> impl Strategy<Value = JournalId> {
-    prop::array::uniform32(any::<u8>())
-        .prop_map(|bytes| JournalId::from_content_id(ContentId::new(HashProfile::RawBlake3_256, bytes)))
+    prop::array::uniform32(any::<u8>()).prop_map(|bytes| {
+        JournalId::from_content_id(ContentId::new(HashProfile::RawBlake3_256, bytes))
+    })
 }
 
 proptest! {
