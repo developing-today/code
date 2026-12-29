@@ -1,0 +1,133 @@
+import { graphRecord } from "../namespace-registry.mjs";
+import { retain } from "./retention.mjs";
+
+export const addresses = Object.freeze(["dmca@developing.today", "dmca@developing-today.com"]);
+export const valid = ok => { if (!ok) throw Error("Mailbox unavailable"); };
+const uid = n => Number.isInteger(n) && n > 0 && n <= 0xffffffff;
+
+// One durable journal per dedicated mailbox. Discovery and acknowledgement
+// are distinct so an interrupted or missing source cannot hide later mail.
+export class MailJournal {
+  constructor(storage, address, mailbox) {
+    valid(addresses.includes(address) && typeof mailbox === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(mailbox));
+    this.address = address;
+    this.mailbox = mailbox;
+    const sql = this.sql = (query, ...args) => storage.sql.exec(query, ...args).toArray();
+    this.atomic = fn => storage.transactionSync(fn);
+    sql("CREATE TABLE IF NOT EXISTS source (slot INTEGER PRIMARY KEY,address TEXT,mailbox TEXT,turn INTEGER)");
+    sql("INSERT OR IGNORE INTO source VALUES (1,?,?,0)", address, mailbox);
+    valid(sql("SELECT 1 FROM source WHERE slot=1 AND address=? AND mailbox=?", address, mailbox).length);
+    sql(`CREATE TABLE IF NOT EXISTS folders (folder TEXT PRIMARY KEY, validity INTEGER,
+      scanned INTEGER, acknowledged INTEGER, reset INTEGER)`);
+    sql(`CREATE TABLE IF NOT EXISTS discovered (ref TEXT PRIMARY KEY, folder TEXT, validity INTEGER,
+      uid INTEGER, at INTEGER, attempts INTEGER DEFAULT 0, retry INTEGER DEFAULT 0,
+      UNIQUE(folder,validity,uid))`);
+    sql("CREATE INDEX IF NOT EXISTS mail_ready ON discovered(retry,at)");
+    sql(`CREATE TABLE IF NOT EXISTS priority (ref TEXT PRIMARY KEY, at INTEGER, digest TEXT, size INTEGER,
+      bytes INTEGER, parts INTEGER, extraction TEXT, ambiguous INTEGER)`);
+    sql("CREATE INDEX IF NOT EXISTS mail_time ON priority(at,ref)");
+    sql(`CREATE TABLE IF NOT EXISTS outbox (ref TEXT PRIMARY KEY, attempts INTEGER DEFAULT 0,
+      retry INTEGER DEFAULT 0, notice TEXT)`);
+    sql("CREATE INDEX IF NOT EXISTS mail_retry ON outbox(notice,retry)");
+    for (const op of ["UPDATE", "DELETE"]) sql(`CREATE TRIGGER IF NOT EXISTS keep_priority_` + op +
+      " BEFORE " + op + " ON priority BEGIN SELECT RAISE(ABORT,'immutable mail'); END");
+  }
+
+  position(folder) {
+    return this.sql("SELECT * FROM folders WHERE folder=?", folder)[0] ??
+      { folder, validity: 0, scanned: 0, acknowledged: 0, reset: 0 };
+  }
+
+  // A UID is not necessarily consecutive. Never infer discovery from the
+  // mailbox count, an unsolicited arrival, or a partial SEARCH response.
+  discover(before, page, at) {
+    const { folder } = before;
+    const { uids, validity, through, reset } = page;
+    const start = reset ? 0 : before.scanned;
+    valid(uid(validity) && reset === Boolean(before.validity && before.validity !== validity) &&
+      Number.isInteger(through) && through <= 0xffffffff && through >= start && through - start <= 256 &&
+      Array.isArray(uids) && uids.every((n, i) => uid(n) && n <= through && n > (i ? uids[i - 1] : start)));
+    this.atomic(() => {
+      const current = this.position(folder);
+      valid(current.validity === before.validity && current.scanned === before.scanned);
+      this.sql(`INSERT OR REPLACE INTO folders VALUES (?,?,?,?,?)`, folder, validity, through,
+        reset ? 0 : current.acknowledged, reset ? 1 : current.reset);
+      for (const n of uids) {
+        const ref = graphRecord({ schema: "id.mail.delivery/v1", address: this.address, mailbox: this.mailbox,
+          folder, validity, uid: n }).id;
+        this.sql("INSERT OR IGNORE INTO discovered(ref,folder,validity,uid,at) VALUES(?,?,?,?,?)",
+          ref, folder, validity, n, at);
+      }
+      this.advance(folder);
+    });
+  }
+
+  advance(folder) {
+    const position = this.position(folder);
+    const gap = this.sql(`SELECT MIN(d.uid) AS n FROM discovered d LEFT JOIN priority p ON d.ref=p.ref
+      WHERE d.folder=? AND d.validity=? AND p.ref IS NULL`, folder, position.validity)[0].n;
+    // Conservative watermark at the last actual delivery if a later one is missing.
+    const through = gap === null ? position.scanned : this.sql(`SELECT MAX(uid) AS n FROM discovered
+      WHERE folder=? AND validity=? AND uid<?`, folder, position.validity, gap)[0].n ?? 0;
+    this.sql("UPDATE folders SET acknowledged=max(acknowledged,?) WHERE folder=?", through, folder);
+  }
+
+  async archive(box, stores, now, limit = 8) {
+    const rows = this.sql(`SELECT d.*,f.reset FROM discovered d JOIN folders f ON f.folder=d.folder
+      AND f.validity=d.validity LEFT JOIN priority p ON p.ref=d.ref
+      WHERE p.ref IS NULL AND d.retry<=? ORDER BY d.retry,d.at,d.uid LIMIT ?`, now(), limit);
+    let failed = 0;
+    for (const { ref, folder, validity, uid, at, attempts, reset } of rows) {
+      try {
+        const message = await box.read(folder, validity, uid);
+        const item = await retain(stores, { ref, address: this.address, mailbox: this.mailbox,
+          folder, validity, uid, at, ambiguous: Boolean(reset) }, message);
+        this.atomic(() => {
+          valid(this.position(folder).validity === validity);
+          this.sql("INSERT INTO priority VALUES(?,?,?,?,?,?,?,?)",
+            ref, at, item.digest, item.size, item.bytes, item.parts, item.extraction, reset);
+          this.sql("INSERT INTO outbox(ref) VALUES(?)", ref);
+          this.advance(folder);
+        });
+      } catch {
+        failed++;
+        this.retry("discovered", ref, attempts, now());
+      }
+    }
+    return { retained: rows.length - failed, failed };
+  }
+
+  retry(table, ref, attempts, at) {
+    valid(table === "outbox" || table === "discovered");
+    const retry = at + 30000 * 2 ** Math.min(attempts, 6);
+    this.sql("UPDATE " + table + " SET attempts=attempts+1,retry=? WHERE ref=?", retry, ref);
+  }
+
+  async deliver(notify, now, limit = 32) {
+    const rows = this.sql(`SELECT o.ref,p.at,o.attempts FROM outbox o JOIN priority p ON o.ref=p.ref
+      WHERE o.notice IS NULL AND o.retry<=? ORDER BY o.retry,p.at,o.ref LIMIT ?`, now(), limit);
+    let sent = 0;
+    for (const { ref, at, attempts } of rows) {
+      try {
+        const kind = "dmca-email";
+        const id = await notify({ ref, at, source: "retained-delivery", kind, classification: "private" });
+        valid(id === graphRecord({ schema: "id.account.notice/v1", ref, kind }).id);
+        this.sql("UPDATE outbox SET notice=? WHERE ref=? AND notice IS NULL", id, ref);
+        sent++;
+      } catch {
+        this.retry("outbox", ref, attempts, now());
+      }
+    }
+    return sent;
+  }
+
+  status() {
+    const count = query => this.sql(query)[0].n;
+    return {
+      pending: count("SELECT count(*) AS n FROM outbox WHERE notice IS NULL"),
+      unretained: count("SELECT count(*) AS n FROM discovered WHERE retry>=0 AND NOT EXISTS (SELECT 1 FROM priority WHERE priority.ref=discovered.ref)"),
+      resets: count("SELECT count(*) AS n FROM folders WHERE reset=1"),
+      manual: count("SELECT count(*) AS n FROM priority WHERE extraction='manual'"),
+    };
+  }
+}
