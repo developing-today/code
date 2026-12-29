@@ -35,7 +35,7 @@ Declared in [`app.toml`](app.toml) and implemented in [`game/Game.roc`](game/Gam
 - **Web interface:** `[interfaces.web]` `mode = "adapter"`, `route = "/tidal-abbey"`, `wasm_bundle = "web/tidal-abbey-web.wasm"`
 - **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & I/O:** `default_surface = "text"`, `line_mode = true`
-- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`game/Game.roc:293` sets `wants = |_m| "{}"` and defines 38 inline `expect` checks covering the full WIN route, flooded LOSE, DANGER, hint cost, aliases, invalid-input notices, next-level escalation, and legacy `TA1` restore)
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`game/Game.roc:292-293` sets `wants = |_m| "{}"` (see [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)) and defines 38 inline `expect` checks covering the full WIN route, flooded LOSE, DANGER, hint cost, aliases, invalid-input notices, next-level escalation, and legacy `TA1` restore)
 
 | Platform       | Entrypoint         | Build script            | Output                     |
 | -------------- | ------------------ | ----------------------- | -------------------------- |
@@ -46,7 +46,9 @@ Declared in [`app.toml`](app.toml) and implemented in [`game/Game.roc`](game/Gam
 All three build scripts delegate to [`pkgs/id/scripts/build-midway.sh`](../../scripts/build-midway.sh). In `roc-stdio`, sending `records` switches the view to print the JSON `records` output instead of the text grid. Run unit tests and host builds from the repository root inside the pinned `pkgs/id` Nix shell:
 
 ```sh
+nix develop ./pkgs/id --command roc check pkgs/id/apps/tidal-abbey/game/main.roc
 nix develop ./pkgs/id --command roc test pkgs/id/apps/tidal-abbey/game/main.roc
+python3 pkgs/id/scripts/roc_app_census.py --check --app tidal-abbey
 nix develop ./pkgs/id --command bash pkgs/id/apps/tidal-abbey/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/tidal-abbey/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/tidal-abbey/stdio/build.sh
