@@ -7,7 +7,7 @@ TimeWeekFocus0716z := {}.{}
 
 # TimeWindow validation, half-open membership, overlap, intersection, and symmetric gap.
 expect {
-    TimeWindow.MINUTES_PER_DAY == 1440
+    TimeWindow.minutes_per_day == 1440
         and match (
             TimeWindow.create(0, 1440),
             TimeWindow.create(600, 600),

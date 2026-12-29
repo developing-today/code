@@ -21,13 +21,13 @@ seed so every level is reachable.
 
 Rows and columns are numbered from 1 in text commands.
 
-| Surface     | Action                                                                                        |
-| ----------- | --------------------------------------------------------------------------------------------- |
-| stdio, text | `place <row> <col> <1-9>`, `note <row> <col> <1-9>` toggles a candidate, `clear <row> <col>`  |
-| stdio, text | `select <row> <col>`, then `1`-`9` places, `0` or `.` clears and `n<1-9>` toggles a candidate |
-| stdio, text | `hint` (-150, max 5), `undo` (-25, max 3), `quit`, `help`; aliases put/pencil/erase/pick/q  |
+| Surface     | Action                                                                                                             |
+| ----------- | ------------------------------------------------------------------------------------------------------------------ |
+| stdio, text | `place <row> <col> <1-9>`, `note <row> <col> <1-9>` toggles a candidate, `clear <row> <col>`                       |
+| stdio, text | `select <row> <col>`, then `1`-`9` places, `0` or `.` clears and `n<1-9>` toggles a candidate                      |
+| stdio, text | `hint` (-150, max 5), `undo` (-25, max 3), `quit`, `help`; aliases put/pencil/erase/pick/q                         |
 | stdio, text | `reset` repeats the deal; `next` after a win/loss/quit (a win raises the level); `new <seed> [easy\|medium\|hard]` |
-| web, world  | Tap a cell (primary) to select it, secondary click clears it; type digits as above.           |
+| web, world  | Tap a cell (primary) to select it, secondary click clears it; type digits as above.                                |
 
 `clear` removes a digit, or the candidates when the cell has no digit. A
 placement that repeats a digit in the same row, column or box counts as a
@@ -60,7 +60,7 @@ never included.
 
 ## Manifest contract (`app.toml`)
 
-- **App:** `id = "sudoku"`, `name = "Sudoku"`, `version = "0.1.0"`
+- **App:** `id = "sudoku"`, `name = "Sudoku"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`
 - **Program:** `kind = "roc-world"`, `source = "program/"`
 - **Web interface:** `mode = "adapter"`, `route = "/sudoku"`
 - **Platforms:** `["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
@@ -72,7 +72,7 @@ never included.
 From the repository root (remote CI is the supported verification path):
 
 ```sh
-nix develop ./pkgs/id --command roc test pkgs/id/apps/sudoku/game/main.roc  # 32 inline expects in game/Game.roc
+nix develop ./pkgs/id --command roc test pkgs/id/apps/sudoku/game/main.roc  # 34 inline expects in game/Game.roc
 nix develop ./pkgs/id --command bash pkgs/id/apps/sudoku/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/sudoku/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/sudoku/stdio/build.sh
@@ -87,16 +87,17 @@ state-aware button rows, case/bracket-insensitive aliases with
 extra-argument refusals, `next` escalating the level after a win, and
 legacy/forged snapshot handling. Inline expects play a button-only win
 and a three-mistake loss to completion.
+
 ## Host ABI & Platform Contracts
 
 `sudoku` targets three Roc platform bindings (`program/main.roc`, `web/main.roc`, `stdio/main.roc`) alongside multi-protocol adapter delivery declared in `app.toml` (`supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `[interfaces.web] mode = "adapter"`, `route = "/sudoku"`, `wasm_bundle = "web/sudoku-web.wasm"`):
 
-- **`roc-world`** (`program/main.roc` -> `Game.program`): Implements the [`roc-world` Host ABI](../../examples/roc-world/ABI.md) for native/host execution and text protocol adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`).
-- **`roc-web-wasm`** (`web/main.roc` -> `Game.program`): Implements the [`roc-web-wasm` Host ABI](../../examples/roc-web-wasm/ABI.md) for browser WASM adapter delivery at `/sudoku`.
-- **`roc-stdio`** (`stdio/main.roc` -> `Game.stdio_program`): Exposes the line-mode stdio entrypoint directly from `Game.stdio_program`.
+- **`roc-world`** (`program/main.roc` -> `Game.program`): Implements the [`roc-world` Host ABI](../../examples/roc-world/ABI.md), built via `program/build.sh` (`--target=wasm32 --wasm-memory=8454144`) to `program/sudoku.wasm` for Plaza host execution and text protocol adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`).
+- **`roc-web-wasm`** (`web/main.roc` -> `Game.program`): Implements the [`roc-web-wasm` Host ABI](../../examples/roc-web-wasm/ABI.md), built via `web/build.sh` (`--target=wasm32 --wasm-memory=8454144`) to `web/sudoku-web.wasm` for browser WASM adapter delivery at `/sudoku`.
+- **`roc-stdio`** (`stdio/main.roc` -> `Game.stdio_program`): Built via `stdio/build.sh` (`--target=x64musl`) to the native `stdio/sudoku-stdio` CLI binary driven by [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig) (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
 
 ### Capabilities & Wants Contract
 
-- **Manifest declaration (`app.toml`)**: `purity = "pure"`, `permissions = []`.
-- **Runtime `wants` (`game/Game.roc:795-796`)**: `wants = |_model| "{}"` emits an empty capability request object on every state.
+- **Manifest declaration (`app.toml:22-23`)**: `purity = "pure"`, `permissions = []`.
+- **Runtime `wants` (`game/Game.roc:822-823`)**: `wants = |_model| "{}"` emits an empty capability request object on every state under [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol), and [`../../examples/roc-web-wasm/ABI.md#capability-protocol`](../../examples/roc-web-wasm/ABI.md#capability-protocol).
 - **Audit status**: Pure manifest declaration and empty `wants` contract match across `app.toml` and Roc bindings with zero runtime ABI drift observed.

@@ -16,7 +16,10 @@ use proptest::prelude::*;
 #[test]
 fn v1_defaults_match_constants_and_validate() {
     let defaults = ShareServingLimits::v1_defaults();
-    assert_eq!(defaults.max_objects_per_fetch, DEFAULT_MAX_OBJECTS_PER_FETCH);
+    assert_eq!(
+        defaults.max_objects_per_fetch,
+        DEFAULT_MAX_OBJECTS_PER_FETCH
+    );
     assert_eq!(defaults.max_bytes_per_fetch, DEFAULT_MAX_BYTES_PER_FETCH);
     assert_eq!(
         defaults.max_requests_per_minute,
@@ -33,7 +36,10 @@ fn v1_defaults_match_constants_and_validate() {
         ServingRefusal::OwnerConcurrencyExceeded.name(),
         "owner_concurrency_exceeded"
     );
-    assert_eq!(ServingRefusal::OwnerAggregateExceeded.retry_after_ms(), None);
+    assert_eq!(
+        ServingRefusal::OwnerAggregateExceeded.retry_after_ms(),
+        None
+    );
 }
 
 proptest! {

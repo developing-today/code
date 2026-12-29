@@ -69,8 +69,12 @@ defaults. A context can list several distinct strategies in order.
    `OVERRIDE_RANK_VERSION` commits to the vector. An admin may supply a
    complete replacement vector of nonnegative integers up to one billion
    per tier. Each weighted proposal records the effective version, pins,
-   surviving bindings, base scores, contributions and totals. Ties use
-   ascending ASCII binding ID, then target ID.
+   surviving bindings, base scores, contributions and totals. Weighted ties
+   use ascending ASCII binding ID, then target ID. With no hard pin and
+   no positive contribution to the top weighted score, the proposal keeps
+   the prepared #32463 order and requires an eligible ranked head. This
+   preserves canonical answers, explicit namespace heads and ranked ties.
+   The signed score list always starts with the selected binding.
 
 Every configured strategy evaluates against one prepared snapshot.
 `first` chooses the first proposal, `consensus` requires unanimous target
@@ -113,6 +117,11 @@ concurrent choice or changed approval leaves the old ledger intact.
 
 Each fresh resolution creates a new signed ledger ID and links the prior
 one. Device and server overrides and replacements mark altered play.
+Count hard filters, the rules supporting the winning vote and positive
+preferences on its winning score, even when an app pin chose the same
+bytes. A zero weight or losing preference does not count. Replay and score
+checks use the signed proposals from that run, including for older ledgers
+where the primary rule alone determined the stored flag.
 Keep these manifests separate from the default board. A normal authorized
 rebind can change a fresh answer without invalidating a previous one.
 
@@ -127,3 +136,6 @@ eligible and safe. The `check` purpose additionally requires authoritative
 material. Publication always requires a separate explicit host verdict
 covering #32445 build, validator, evidence and board checks and is always
 blocked for retracted material.
+
+For the private player surface, stored replay association and score checks,
+see [Confirming a changed dependency in a private player](private-resolution-play.md).

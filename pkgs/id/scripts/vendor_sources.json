@@ -1,0 +1,810 @@
+{
+  "schema": "id.vendor-sources/v1",
+  "vendorOrg": "developing-today-vendored",
+  "sources": [
+    {
+      "id": "chip8-archive",
+      "kind": "cartridge",
+      "systemId": "chip8",
+      "upstreamOwner": "JohnEarnest",
+      "upstreamRepo": "chip8Archive",
+      "defaultBranch": "master",
+      "vendorRepo": "chip8Archive",
+      "declaredSpdx": "CC0-1.0",
+      "copyleftFamily": "none",
+      "licenseFile": "Readme.md",
+      "licenseEvidence": "JohnEarnest/chip8Archive Readme.md dedicates all archive contents to the public domain under CC0-1.0.",
+      "discovery": {
+        "mode": "manifest-json",
+        "manifestPath": "programs.json",
+        "includePatterns": ["roms/*.ch8"],
+        "excludePatterns": [],
+        "inventoryPath": "pkgs/id/apps/chip8/cartridges/inventory.json"
+      }
+    },
+    {
+      "id": "microw8",
+      "kind": "cartridge",
+      "systemId": "microw8",
+      "upstreamOwner": "exoticorn",
+      "upstreamRepo": "microw8",
+      "defaultBranch": "master",
+      "vendorRepo": "microw8",
+      "declaredSpdx": "Unlicense",
+      "copyleftFamily": "none",
+      "licenseFile": "UNLICENSE",
+      "licenseEvidence": "exoticorn/microw8 UNLICENSE places the runtime and example cartridges in the public domain.",
+      "discovery": {
+        "mode": "glob",
+        "includePatterns": ["examples/**/*.uw8", "examples/wat/*.wat", "examples/c/cart.c", "examples/zig/main.zig"],
+        "excludePatterns": ["examples/include/**"]
+      }
+    },
+    {
+      "id": "tic80",
+      "kind": "cartridge",
+      "systemId": "tic80",
+      "upstreamOwner": "nesbox",
+      "upstreamRepo": "TIC-80",
+      "defaultBranch": "main",
+      "vendorRepo": "TIC-80",
+      "declaredSpdx": "MIT",
+      "copyleftFamily": "none",
+      "licenseFile": "LICENSE",
+      "licenseEvidence": "nesbox/TIC-80 LICENSE grants MIT License across the repository and demo cartridges.",
+      "discovery": {
+        "mode": "glob",
+        "includePatterns": [
+          "demos/*.lua",
+          "demos/*.fnl",
+          "demos/*.fth",
+          "demos/bunny/*.lua",
+          "demos/bunny/*.fth",
+          "demos/bunny/*.py",
+          "templates/nim/**/*.tic"
+        ],
+        "excludePatterns": ["demos/wasm/src/tic80.zig", "demos/bunny/wasmmark/src/tic80.zig"]
+      }
+    },
+    {
+      "id": "pyxel",
+      "kind": "cartridge",
+      "systemId": "pyxel",
+      "upstreamOwner": "kitao",
+      "upstreamRepo": "pyxel",
+      "defaultBranch": "main",
+      "vendorRepo": "pyxel",
+      "declaredSpdx": "MIT",
+      "copyleftFamily": "none",
+      "licenseFile": "LICENSE",
+      "licenseEvidence": "kitao/pyxel LICENSE grants MIT License for engine and bundled example games.",
+      "discovery": {
+        "mode": "glob",
+        "includePatterns": ["python/pyxel/examples/[0-9][0-9]_*.py"],
+        "excludePatterns": ["python/pyxel/examples/cube/tools/**", "python/tests/**"]
+      }
+    },
+    {
+      "id": "liko12",
+      "kind": "cartridge",
+      "systemId": "liko12",
+      "upstreamOwner": "LIKO-12",
+      "upstreamRepo": "LIKO-12",
+      "defaultBranch": "main",
+      "vendorRepo": "LIKO-12",
+      "declaredSpdx": "MIT",
+      "copyleftFamily": "none",
+      "licenseFile": "LICENSE",
+      "licenseEvidence": "LIKO-12/LIKO-12 LICENSE grants MIT License across DiskOS and demo cartridges.",
+      "discovery": {
+        "mode": "glob",
+        "includePatterns": ["src/OS/DiskOS/Demos/*.lk12"],
+        "excludePatterns": ["src/BIOS/Splash/*.lk12", "src/OS/DiskOS/APIS/*.lua"]
+      }
+    },
+    {
+      "id": "lowres-nx",
+      "kind": "cartridge",
+      "systemId": "lowres-nx",
+      "upstreamOwner": "timoinutilis",
+      "upstreamRepo": "lowres-nx",
+      "defaultBranch": "master",
+      "vendorRepo": "lowres-nx",
+      "declaredSpdx": "Zlib",
+      "copyleftFamily": "none",
+      "licenseFile": "LICENSE",
+      "licenseEvidence": "timoinutilis/lowres-nx LICENSE grants Zlib License for core and bundled .nx programs.",
+      "discovery": {
+        "mode": "glob",
+        "includePatterns": ["programs/*.nx", "programs test/*.nx"],
+        "excludePatterns": ["platform/**"]
+      }
+    },
+    {
+      "id": "vircon32-console-software",
+      "kind": "cartridge",
+      "systemId": "vircon32",
+      "upstreamOwner": "vircon32",
+      "upstreamRepo": "ConsoleSoftware",
+      "defaultBranch": "main",
+      "vendorRepo": "vircon32-ConsoleSoftware",
+      "declaredSpdx": "BSD-3-Clause AND CC-BY-4.0",
+      "copyleftFamily": "none",
+      "licenseFile": "License.md",
+      "licenseEvidence": "vircon32/ConsoleSoftware License.md licenses source code under BSD-3-Clause and assets under CC-BY-4.0.",
+      "discovery": {
+        "mode": "project-dir",
+        "includePatterns": ["Games/*/Make.sh", "GameDemos/*/Make.sh", "TechnicalDemos/*/bin/*.v32"],
+        "excludePatterns": ["Bios/**", "Libraries/**", "TestPrograms/**", "Tutorials/**"]
+      }
+    },
+    {
+      "id": "libdragon",
+      "kind": "cartridge",
+      "systemId": "n64",
+      "upstreamOwner": "DragonMinded",
+      "upstreamRepo": "libdragon",
+      "defaultBranch": "trunk",
+      "vendorRepo": "libdragon",
+      "declaredSpdx": "Unlicense",
+      "copyleftFamily": "none",
+      "licenseFile": "LICENSE.md",
+      "licenseEvidence": "DragonMinded/libdragon LICENSE.md dedicates the SDK and N64 example cartridges under The Unlicense.",
+      "discovery": {
+        "mode": "project-dir",
+        "includePatterns": ["examples/*/Makefile"],
+        "excludePatterns": ["examples/Makefile", "examples/overlays/*/**"]
+      }
+    },
+    {
+      "id": "psn00bsdk",
+      "kind": "cartridge",
+      "systemId": "psx",
+      "upstreamOwner": "Lameguy64",
+      "upstreamRepo": "PSn00bSDK",
+      "defaultBranch": "master",
+      "vendorRepo": "PSn00bSDK",
+      "declaredSpdx": "MPL-2.0",
+      "copyleftFamily": "weak-mpl2",
+      "licenseFile": "LICENSE.md",
+      "licenseEvidence": "Lameguy64/PSn00bSDK LICENSE.md uses MPL-2.0 (weak-mpl2; corresponding source available at pinned commit).",
+      "discovery": {
+        "mode": "project-dir",
+        "includePatterns": ["examples/*/*/CMakeLists.txt"],
+        "excludePatterns": ["examples/CMakeLists.txt"]
+      }
+    },
+    {
+      "id": "sgdk",
+      "kind": "cartridge",
+      "systemId": "genesis",
+      "upstreamOwner": "Stephane-D",
+      "upstreamRepo": "SGDK",
+      "defaultBranch": "master",
+      "vendorRepo": "SGDK",
+      "declaredSpdx": "MIT",
+      "copyleftFamily": "none",
+      "licenseFile": "license.txt",
+      "licenseEvidence": "Stephane-D/SGDK license.txt grants MIT License for SDK and sample Genesis ROMs (trademarked samples excluded).",
+      "discovery": {
+        "mode": "glob",
+        "includePatterns": ["sample/**/out/release/rom.bin"],
+        "excludePatterns": ["project/template/**", "tools/**", "sample/linkcable/pacman/**"]
+      }
+    },
+    {
+      "id": "vm-lakesnes",
+      "kind": "vm",
+      "systemId": "snes",
+      "upstreamOwner": "angelo-wf",
+      "upstreamRepo": "LakeSnes",
+      "defaultBranch": "main",
+      "vendorRepo": "LakeSnes",
+      "declaredSpdx": "MIT",
+      "copyleftFamily": "none",
+      "licenseFile": "LICENSE",
+      "licenseEvidence": "angelo-wf/LakeSnes LICENSE grants MIT License for the SNES emulator core.",
+      "discovery": null
+    },
+    {
+      "id": "vm-sandopolis",
+      "kind": "vm",
+      "systemId": "genesis",
+      "upstreamOwner": "pixel-clover",
+      "upstreamRepo": "sandopolis",
+      "defaultBranch": "main",
+      "vendorRepo": "sandopolis",
+      "declaredSpdx": "MIT",
+      "copyleftFamily": "none",
+      "licenseFile": "LICENSE",
+      "licenseEvidence": "pixel-clover/sandopolis LICENSE grants MIT License for the Sega Genesis/Mega Drive emulator core.",
+      "discovery": null
+    },
+    {
+      "id": "vm-psxe",
+      "kind": "vm",
+      "systemId": "psx",
+      "upstreamOwner": "allkern",
+      "upstreamRepo": "psxe",
+      "defaultBranch": "master",
+      "vendorRepo": "psxe",
+      "declaredSpdx": "MIT",
+      "copyleftFamily": "none",
+      "licenseFile": "LICENSE",
+      "licenseEvidence": "allkern/psxe LICENSE grants MIT License for the PlayStation 1 emulator core.",
+      "discovery": null
+    },
+    {
+      "id": "vm-v86",
+      "kind": "vm",
+      "systemId": "dos",
+      "upstreamOwner": "copy",
+      "upstreamRepo": "v86",
+      "defaultBranch": "master",
+      "vendorRepo": "v86",
+      "declaredSpdx": "BSD-2-Clause",
+      "copyleftFamily": "none",
+      "licenseFile": "LICENSE",
+      "licenseEvidence": "copy/v86 LICENSE grants BSD-2-Clause License for the x86/DOS VM core (LGPL SeaBIOS and GPL FreeDOS images excluded).",
+      "discovery": null
+    },
+    {
+      "id": "vm-ares",
+      "kind": "vm",
+      "systemId": "multi",
+      "upstreamOwner": "ares-emulator",
+      "upstreamRepo": "ares",
+      "defaultBranch": "master",
+      "vendorRepo": "ares",
+      "declaredSpdx": "ISC",
+      "copyleftFamily": "none",
+      "licenseFile": "LICENSE",
+      "licenseEvidence": "ares-emulator/ares LICENSE grants ISC License for the multi-system emulator reference core.",
+      "discovery": null
+    },
+    {
+      "id": "wasm4-official-carts",
+      "kind": "cartridge",
+      "systemId": "wasm4",
+      "upstreamOwner": "aduros",
+      "upstreamRepo": "wasm4",
+      "defaultBranch": "main",
+      "vendorRepo": "wasm4",
+      "declaredSpdx": "ISC",
+      "copyleftFamily": "none",
+      "licenseFile": "LICENSE.txt",
+      "licenseEvidence": "aduros/wasm4 LICENSE.txt grants ISC License for the WASM-4 runtime and official gallery carts (trademarked clones excluded).",
+      "discovery": {
+        "mode": "glob",
+        "includePatterns": ["site/static/carts/*.wasm"],
+        "excludePatterns": ["site/static/carts/*pong*.wasm", "site/static/carts/*invaders*.wasm"]
+      }
+    },
+    {
+      "id": "uxn-ios-roms",
+      "kind": "cartridge",
+      "systemId": "uxn",
+      "upstreamOwner": "paiv",
+      "upstreamRepo": "uxn-ios",
+      "defaultBranch": "main",
+      "vendorRepo": "uxn-ios",
+      "declaredSpdx": "MIT",
+      "copyleftFamily": "none",
+      "licenseFile": "license",
+      "licenseEvidence": "paiv/uxn-ios license file grants MIT License across the repository and bundled Uxn ROMs.",
+      "discovery": {
+        "mode": "glob",
+        "includePatterns": ["roms/**/*.rom"],
+        "excludePatterns": []
+      }
+    },
+    {
+      "id": "uxnds-roms",
+      "kind": "cartridge",
+      "systemId": "uxn",
+      "upstreamOwner": "asiekierka",
+      "upstreamRepo": "uxnds",
+      "defaultBranch": "main",
+      "vendorRepo": "uxnds",
+      "declaredSpdx": "MIT",
+      "copyleftFamily": "none",
+      "licenseFile": "LICENSE",
+      "licenseEvidence": "asiekierka/uxnds LICENSE grants MIT License for uxnds and bundled Uxn ROMs.",
+      "discovery": {
+        "mode": "glob",
+        "includePatterns": ["uxn/*.rom"],
+        "excludePatterns": []
+      }
+    },
+    {
+      "id": "uxn-worm",
+      "kind": "cartridge",
+      "systemId": "uxn",
+      "upstreamOwner": "origedit",
+      "upstreamRepo": "worm",
+      "defaultBranch": "main",
+      "vendorRepo": "uxn-worm",
+      "declaredSpdx": "MIT",
+      "copyleftFamily": "none",
+      "licenseFile": "LICENSE",
+      "licenseEvidence": "origedit/worm LICENSE grants MIT License for the Uxn Worm ROM.",
+      "discovery": {
+        "mode": "glob",
+        "includePatterns": ["worm.rom"],
+        "excludePatterns": []
+      }
+    },
+    {
+      "id": "uxn-dreloc",
+      "kind": "cartridge",
+      "systemId": "uxn",
+      "upstreamOwner": "bbogdan-ov",
+      "upstreamRepo": "dreloc.rom",
+      "defaultBranch": "master",
+      "vendorRepo": "dreloc.rom",
+      "declaredSpdx": "MIT",
+      "copyleftFamily": "none",
+      "licenseFile": "LICENSE",
+      "licenseEvidence": "bbogdan-ov/dreloc.rom LICENSE grants MIT License for the Uxn dreloc ROM.",
+      "discovery": {
+        "mode": "glob",
+        "includePatterns": ["output.rom"],
+        "excludePatterns": []
+      }
+    },
+    {
+      "id": "pico8-scumm8",
+      "kind": "cartridge",
+      "systemId": "pico8",
+      "upstreamOwner": "Liquidream",
+      "upstreamRepo": "scumm-8",
+      "defaultBranch": "master",
+      "vendorRepo": "scumm-8",
+      "declaredSpdx": "MIT",
+      "copyleftFamily": "none",
+      "licenseFile": "LICENSE.txt",
+      "licenseEvidence": "Liquidream/scumm-8 LICENSE.txt grants MIT License for the PICO-8 SCUMM-8 engine and demo games.",
+      "discovery": {
+        "mode": "glob",
+        "includePatterns": ["games/**/*.p8", "dist/game.p8"],
+        "excludePatterns": ["dist/template.p8", "src/**"]
+      }
+    },
+    {
+      "id": "pico8-tac08",
+      "kind": "cartridge",
+      "systemId": "pico8",
+      "upstreamOwner": "0xcafed00d",
+      "upstreamRepo": "tac08",
+      "defaultBranch": "master",
+      "vendorRepo": "tac08",
+      "declaredSpdx": "MIT",
+      "copyleftFamily": "none",
+      "licenseFile": "LICENSE",
+      "licenseEvidence": "0xcafed00d/tac08 LICENSE grants MIT License for tac08 and its PICO-8 carts and test carts.",
+      "discovery": {
+        "mode": "glob",
+        "includePatterns": ["cart.p8", "tests/*.p8"],
+        "excludePatterns": []
+      }
+    },
+    {
+      "id": "pico8-platformer",
+      "kind": "cartridge",
+      "systemId": "pico8",
+      "upstreamOwner": "Enichan",
+      "upstreamRepo": "Pico8Platformer",
+      "defaultBranch": "master",
+      "vendorRepo": "Pico8Platformer",
+      "declaredSpdx": "MIT",
+      "copyleftFamily": "none",
+      "licenseFile": "LICENSE",
+      "licenseEvidence": "Enichan/Pico8Platformer LICENSE grants MIT License for the PICO-8 platformer cart.",
+      "discovery": {
+        "mode": "glob",
+        "includePatterns": ["platformer.p8"],
+        "excludePatterns": []
+      }
+    },
+    {
+      "id": "pico8-pecs",
+      "kind": "cartridge",
+      "systemId": "pico8",
+      "upstreamOwner": "jesstelford",
+      "upstreamRepo": "pecs",
+      "defaultBranch": "main",
+      "vendorRepo": "pecs",
+      "declaredSpdx": "MIT",
+      "copyleftFamily": "none",
+      "licenseFile": "LICENSE.txt",
+      "licenseEvidence": "jesstelford/pecs LICENSE.txt grants MIT License for PECS and example PICO-8 carts.",
+      "discovery": {
+        "mode": "glob",
+        "includePatterns": ["example/*.p8"],
+        "excludePatterns": []
+      }
+    },
+    {
+      "id": "tic80-wolf80",
+      "kind": "cartridge",
+      "systemId": "tic80",
+      "upstreamOwner": "wojciech-graj",
+      "upstreamRepo": "Wolf-80",
+      "defaultBranch": "master",
+      "vendorRepo": "Wolf-80",
+      "declaredSpdx": "MIT",
+      "copyleftFamily": "none",
+      "licenseFile": "LICENSE",
+      "licenseEvidence": "wojciech-graj/Wolf-80 LICENSE grants MIT License for the TIC-80 raycaster cart.",
+      "discovery": {
+        "mode": "glob",
+        "includePatterns": ["wolf-80.tic"],
+        "excludePatterns": []
+      }
+    },
+    {
+      "id": "tic80-ticuare",
+      "kind": "cartridge",
+      "systemId": "tic80",
+      "upstreamOwner": "Crutiatix",
+      "upstreamRepo": "TICuare",
+      "defaultBranch": "master",
+      "vendorRepo": "TICuare",
+      "declaredSpdx": "MIT",
+      "copyleftFamily": "none",
+      "licenseFile": "LICENSE",
+      "licenseEvidence": "Crutiatix/TICuare LICENSE grants MIT License for TICuare example TIC-80 carts.",
+      "discovery": {
+        "mode": "glob",
+        "includePatterns": ["examples/*.tic"],
+        "excludePatterns": []
+      }
+    },
+    {
+      "id": "tic80-logic-gates",
+      "kind": "cartridge",
+      "systemId": "tic80",
+      "upstreamOwner": "mthaier",
+      "upstreamRepo": "LogicGatesSim_TIC-80",
+      "defaultBranch": "main",
+      "vendorRepo": "LogicGatesSim_TIC-80",
+      "declaredSpdx": "MIT",
+      "copyleftFamily": "none",
+      "licenseFile": "LICENSE",
+      "licenseEvidence": "mthaier/LogicGatesSim_TIC-80 LICENSE grants MIT License for the TIC-80 logic gates simulator cart.",
+      "discovery": {
+        "mode": "glob",
+        "includePatterns": ["LGS.tic"],
+        "excludePatterns": []
+      }
+    },
+    {
+      "id": "zmachine-zork1",
+      "kind": "cartridge",
+      "systemId": "zmachine",
+      "upstreamOwner": "historicalsource",
+      "upstreamRepo": "zork1",
+      "defaultBranch": "master",
+      "vendorRepo": "zork1",
+      "declaredSpdx": "MIT",
+      "copyleftFamily": "none",
+      "licenseFile": "LICENSE",
+      "licenseEvidence": "historicalsource/zork1 LICENSE grants MIT License for Zork I source and compiled Z-Machine story file.",
+      "discovery": {
+        "mode": "glob",
+        "includePatterns": ["COMPILED/zork1.z3"],
+        "excludePatterns": []
+      }
+    },
+    {
+      "id": "zmachine-zork2",
+      "kind": "cartridge",
+      "systemId": "zmachine",
+      "upstreamOwner": "historicalsource",
+      "upstreamRepo": "zork2",
+      "defaultBranch": "master",
+      "vendorRepo": "zork2",
+      "declaredSpdx": "MIT",
+      "copyleftFamily": "none",
+      "licenseFile": "LICENSE",
+      "licenseEvidence": "historicalsource/zork2 LICENSE grants MIT License for Zork II source and compiled Z-Machine story file.",
+      "discovery": {
+        "mode": "glob",
+        "includePatterns": ["COMPILED/zork2.z3"],
+        "excludePatterns": []
+      }
+    },
+    {
+      "id": "zmachine-zork3",
+      "kind": "cartridge",
+      "systemId": "zmachine",
+      "upstreamOwner": "historicalsource",
+      "upstreamRepo": "zork3",
+      "defaultBranch": "master",
+      "vendorRepo": "zork3",
+      "declaredSpdx": "MIT",
+      "copyleftFamily": "none",
+      "licenseFile": "LICENSE",
+      "licenseEvidence": "historicalsource/zork3 LICENSE grants MIT License for Zork III source and compiled Z-Machine story file.",
+      "discovery": {
+        "mode": "glob",
+        "includePatterns": ["COMPILED/zork3.z3"],
+        "excludePatterns": []
+      }
+    },
+    {
+      "id": "glulx-quixe",
+      "kind": "cartridge",
+      "systemId": "glulx",
+      "upstreamOwner": "erkyrath",
+      "upstreamRepo": "quixe",
+      "defaultBranch": "master",
+      "vendorRepo": "quixe",
+      "declaredSpdx": "MIT",
+      "copyleftFamily": "none",
+      "licenseFile": "LICENSE",
+      "licenseEvidence": "erkyrath/quixe LICENSE grants MIT License for Quixe and the Glulxercise story file.",
+      "discovery": {
+        "mode": "glob",
+        "includePatterns": ["stories/glulxercise.ulx"],
+        "excludePatterns": []
+      }
+    },
+    {
+      "id": "glulx-the-archive",
+      "kind": "cartridge",
+      "systemId": "glulx",
+      "upstreamOwner": "statico",
+      "upstreamRepo": "the-archive-public",
+      "defaultBranch": "main",
+      "vendorRepo": "the-archive-public",
+      "declaredSpdx": "MIT",
+      "copyleftFamily": "none",
+      "licenseFile": "LICENSE",
+      "licenseEvidence": "statico/the-archive-public LICENSE grants MIT License for the Glulx interactive fiction story.",
+      "discovery": {
+        "mode": "glob",
+        "includePatterns": ["output.ulx"],
+        "excludePatterns": []
+      }
+    },
+    {
+      "id": "zzt-reconstruction",
+      "kind": "cartridge",
+      "systemId": "zzt",
+      "upstreamOwner": "asiekierka",
+      "upstreamRepo": "reconstruction-of-zzt",
+      "defaultBranch": "master",
+      "vendorRepo": "reconstruction-of-zzt",
+      "declaredSpdx": "MIT",
+      "copyleftFamily": "none",
+      "licenseFile": "LICENSE.TXT",
+      "licenseEvidence": "asiekierka/reconstruction-of-zzt LICENSE.TXT grants MIT License for the open-source Reconstruction of ZZT and DEMO.ZZT.",
+      "discovery": {
+        "mode": "glob",
+        "includePatterns": ["RES/DEMO.ZZT"],
+        "excludePatterns": []
+      }
+    },
+    {
+      "id": "zzt-ruzzt",
+      "kind": "cartridge",
+      "systemId": "zzt",
+      "upstreamOwner": "yokljo",
+      "upstreamRepo": "ruzzt",
+      "defaultBranch": "master",
+      "vendorRepo": "ruzzt",
+      "declaredSpdx": "MIT",
+      "copyleftFamily": "none",
+      "licenseFile": "LICENSE",
+      "licenseEvidence": "yokljo/ruzzt LICENSE grants MIT License for ruzzt and its bundled ZZT worlds and test fixtures.",
+      "discovery": {
+        "mode": "glob",
+        "includePatterns": [
+          "ruzzt/winter/winter.zzt",
+          "ruzzt_engine/src/tests/data/*.ZZT",
+          "zzt_file_format/testdata/*.ZZT"
+        ],
+        "excludePatterns": []
+      }
+    },
+    {
+      "id": "nes-falling",
+      "kind": "cartridge",
+      "systemId": "nes",
+      "upstreamOwner": "xram64",
+      "upstreamRepo": "falling-nes",
+      "defaultBranch": "master",
+      "vendorRepo": "falling-nes",
+      "declaredSpdx": "MIT",
+      "copyleftFamily": "none",
+      "licenseFile": "LICENSE",
+      "licenseEvidence": "xram64/falling-nes LICENSE grants MIT License for the Falling NES homebrew ROM.",
+      "discovery": {
+        "mode": "glob",
+        "includePatterns": ["falling.nes"],
+        "excludePatterns": []
+      }
+    },
+    {
+      "id": "nes-retroplug",
+      "kind": "cartridge",
+      "systemId": "nes",
+      "upstreamOwner": "tommitytom",
+      "upstreamRepo": "RetroPlug",
+      "defaultBranch": "main",
+      "vendorRepo": "RetroPlug",
+      "declaredSpdx": "MIT",
+      "copyleftFamily": "none",
+      "licenseFile": "LICENSE",
+      "licenseEvidence": "tommitytom/RetroPlug LICENSE grants MIT License for RetroPlug and bundled bliptoaster NES ROMs.",
+      "discovery": {
+        "mode": "glob",
+        "includePatterns": ["resources/roms/bliptoaster-*.nes"],
+        "excludePatterns": []
+      }
+    },
+    {
+      "id": "gb-rgbds-roms",
+      "kind": "cartridge",
+      "systemId": "gb",
+      "upstreamOwner": "gbdev",
+      "upstreamRepo": "rgbds",
+      "defaultBranch": "master",
+      "vendorRepo": "rgbds",
+      "declaredSpdx": "MIT",
+      "copyleftFamily": "none",
+      "licenseFile": "LICENSE",
+      "licenseEvidence": "gbdev/rgbds LICENSE grants MIT License for RGBDS and its Game Boy test ROMs.",
+      "discovery": {
+        "mode": "glob",
+        "includePatterns": ["test/**/*.gb"],
+        "excludePatterns": []
+      }
+    },
+    {
+      "id": "gbc-worldwide-tests",
+      "kind": "cartridge",
+      "systemId": "gbc",
+      "upstreamOwner": "akatsuki105",
+      "upstreamRepo": "worldwide",
+      "defaultBranch": "master",
+      "vendorRepo": "worldwide",
+      "declaredSpdx": "MIT",
+      "copyleftFamily": "none",
+      "licenseFile": "LICENSE",
+      "licenseEvidence": "akatsuki105/worldwide LICENSE grants MIT License for worldwide and its GB/GBC test ROM suites.",
+      "discovery": {
+        "mode": "glob",
+        "includePatterns": ["test/gb-test-roms/**/*.gb", "test/mooneye-gb/**/*.gb"],
+        "excludePatterns": []
+      }
+    },
+    {
+      "id": "gba-butano",
+      "kind": "cartridge",
+      "systemId": "gba",
+      "upstreamOwner": "GValiente",
+      "upstreamRepo": "butano",
+      "defaultBranch": "master",
+      "vendorRepo": "butano",
+      "declaredSpdx": "Zlib",
+      "copyleftFamily": "none",
+      "licenseFile": "LICENSE",
+      "licenseEvidence": "GValiente/butano LICENSE grants Zlib License for Butano GBA engine, games, and examples.",
+      "discovery": {
+        "mode": "project-dir",
+        "includePatterns": ["games/*/Makefile", "examples/*/Makefile"],
+        "excludePatterns": []
+      }
+    },
+    {
+      "id": "gba-tests",
+      "kind": "cartridge",
+      "systemId": "gba",
+      "upstreamOwner": "jsmolka",
+      "upstreamRepo": "gba-tests",
+      "defaultBranch": "master",
+      "vendorRepo": "gba-tests",
+      "declaredSpdx": "MIT",
+      "copyleftFamily": "none",
+      "licenseFile": "LICENSE",
+      "licenseEvidence": "jsmolka/gba-tests LICENSE grants MIT License for the GBA hardware test ROM suite.",
+      "discovery": {
+        "mode": "glob",
+        "includePatterns": ["*/*.gba"],
+        "excludePatterns": []
+      }
+    },
+    {
+      "id": "snes-opensnes",
+      "kind": "cartridge",
+      "systemId": "snes",
+      "upstreamOwner": "k0b3n4irb",
+      "upstreamRepo": "opensnes",
+      "defaultBranch": "main",
+      "vendorRepo": "opensnes",
+      "declaredSpdx": "MIT",
+      "copyleftFamily": "none",
+      "licenseFile": "LICENSE",
+      "licenseEvidence": "k0b3n4irb/opensnes LICENSE grants MIT License for OpenSNES SDK and SNES example projects.",
+      "discovery": {
+        "mode": "project-dir",
+        "includePatterns": ["examples/*/*/Makefile"],
+        "excludePatterns": ["examples/Makefile"]
+      }
+    },
+    {
+      "id": "snes-homebrew-roms",
+      "kind": "cartridge",
+      "systemId": "snes",
+      "upstreamOwner": "Flipphone22",
+      "upstreamRepo": "snes-homebrew",
+      "defaultBranch": "main",
+      "vendorRepo": "snes-homebrew",
+      "declaredSpdx": "MIT",
+      "copyleftFamily": "none",
+      "licenseFile": "LICENSE",
+      "licenseEvidence": "Flipphone22/snes-homebrew LICENSE grants MIT License for SNES homebrew ROMs.",
+      "discovery": {
+        "mode": "glob",
+        "includePatterns": ["**/*.sfc", "**/*.smc"],
+        "excludePatterns": []
+      }
+    },
+    {
+      "id": "dos-snake",
+      "kind": "cartridge",
+      "systemId": "dos",
+      "upstreamOwner": "donno2048",
+      "upstreamRepo": "snake",
+      "defaultBranch": "master",
+      "vendorRepo": "dos-snake",
+      "declaredSpdx": "MIT",
+      "copyleftFamily": "none",
+      "licenseFile": "LICENSE",
+      "licenseEvidence": "donno2048/snake LICENSE grants MIT License for the 8086 DOS Snake .COM game.",
+      "discovery": {
+        "mode": "glob",
+        "includePatterns": ["demo/snake.com"],
+        "excludePatterns": []
+      }
+    },
+    {
+      "id": "dos-floppybird",
+      "kind": "cartridge",
+      "systemId": "dos",
+      "upstreamOwner": "icebreaker",
+      "upstreamRepo": "floppybird",
+      "defaultBranch": "master",
+      "vendorRepo": "floppybird",
+      "declaredSpdx": "MIT",
+      "copyleftFamily": "none",
+      "licenseFile": "LICENSE",
+      "licenseEvidence": "icebreaker/floppybird LICENSE grants MIT License for the 8086 DOS FloppyBird .COM game.",
+      "discovery": {
+        "mode": "glob",
+        "includePatterns": ["build/flpybird.com"],
+        "excludePatterns": []
+      }
+    },
+    {
+      "id": "pyxel-pymunk-test",
+      "kind": "cartridge",
+      "systemId": "pyxel",
+      "upstreamOwner": "Kazuhito00",
+      "upstreamRepo": "pyxel-pymunk-web-test",
+      "defaultBranch": "main",
+      "vendorRepo": "pyxel-pymunk-web-test",
+      "declaredSpdx": "MIT",
+      "copyleftFamily": "none",
+      "licenseFile": "LICENSE",
+      "licenseEvidence": "Kazuhito00/pyxel-pymunk-web-test LICENSE grants MIT License for the Pyxel Pymunk .pyxapp cartridge.",
+      "discovery": {
+        "mode": "glob",
+        "includePatterns": ["*.pyxapp"],
+        "excludePatterns": []
+      }
+    }
+  ]
+}

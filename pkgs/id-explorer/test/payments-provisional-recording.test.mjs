@@ -129,6 +129,7 @@ test("#32556 malformed or incomplete provenance and unauthorized fee-only record
     { ...fee, entitlement_id }, { ...fee, freeze_id: issuance }])
     await assert.rejects(record(invalid), /Inconsistent transfer evidence/);
   await assert.rejects(record(issue, "1"), /Inconsistent transfer evidence/);
+  await assert.rejects(record(charge, "1"), /Inconsistent transfer evidence/);
   // A re-signed legacy shape still cannot discard links from a current
   // authority result that committed the receipt policy.
   const altered = structuredClone(original.signed.record);

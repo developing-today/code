@@ -29,6 +29,6 @@ Comparable to Elm (pure TEA model extended beyond browsers), Unison (content-add
 
 ## Supplemental: Relevance to `developing-today/code`
 
-- `pkgs/id/apps/` holds 370 apps with `app.toml` manifests on `main`, built against the pinned Roc nightly in `pkgs/id/nix/roc-version` (`nightly-2026-10-04-130536d`).
-- 77 shared Roc packages (`package.roc`) live in `pkgs/id/packages/*` (`id-sim-sdk`, `id-live`, `id-scene`, `id-app-kit`, `id-graph`, `id-sprites`, etc.).
+- `pkgs/id/apps/` holds 382 apps with `app.toml` manifests on `main`, built against the pinned Roc nightly in `pkgs/id/nix/roc-version` (`nightly-2026-10-04-130536d`).
+- 78 shared Roc packages (`package.roc`) live in `pkgs/id/packages/*` (`id-sim-sdk`, `id-live`, `id-scene`, `id-app-kit`, `id-graph`, `id-sprites`, etc.).
 - Constraint on this VM: `roc` binary is absent locally, so `.roc` changes (including PR `#28159` and Wave 4 Lane A/B Roc series) must stay CI-gated until executed on a runner with pinned Roc.

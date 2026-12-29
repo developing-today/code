@@ -1,7 +1,8 @@
 # Payments simulation and failure corpus (#32587)
 
 The ID Explorer test command discovers `test/payment-fuzz.test.mjs`.
-A focused Fleet Actions or repository CI run can use
+A focused Fleet Actions or repository CI run uses Node 24.13.0 with
+`pkgs/id-explorer` and `pkgs/id/packages/id-sprites/web` present. Run
 `node --test pkgs/id-explorer/test/payment-fuzz.test.mjs`. No dependencies or
 credentials are needed. Every run replays all saved cases before generating
 the default 4,096 new schedules on each backend. Set `PAYMENT_FUZZ_SEED` to a reported uint32
@@ -18,9 +19,37 @@ scheduler handles the executor, synthetic authorization, policy and virtual
 clock. The third exercises the production contract planner, predicates, grant
 liveness, deny conditions, cycle decomposition, posting and receipt policy
 with deterministic post-authorization inputs. The independent generator
-computes expected results before simulation. Credentials and signed facts
-are synthetic. Signature verification and durable recovery run in the
-companion payments tests, outside the measured simulation loop.
+computes expected results before simulation.
+
+## Signed production checks (#32971)
+
+The integrated runner also executes five signed schedules in each consecutive
+4,096 seeds. The low 12 bits select the host path. These are additional to
+the existing work on those seeds. Production code receives the input alone.
+The oracle uses amounts and ordered outcomes derived before signing.
+
+| Seed modulo 4,096 | Additional check                                                                             |
+| ----------------- | -------------------------------------------------------------------------------------------- |
+| 1,025             | Real stage failure, persisted prefix, invalid and valid signed resume, replay after recovery |
+| 1,026             | Joined contracts, duplicate executor, durable quorum and ordered settlement                  |
+| 1,027             | Hosted purchase, denied and accepted app charges, signed chargeback and idempotent restart   |
+| 2,050             | A signed denial prevents combination without consuming attempts                              |
+| 2,051             | Early conversion refusal, then issuer and buyer signatures, both ledger postings and replay  |
+
+Only the external purchase method and storage platform interfaces use local
+doubles. Keys are ephemeral. Restart reconstructs the actors over their
+existing SQLite storage. The virtual clock jumps to both sides of the
+method deadline. The signed schedules, projections and failures are part of
+the normal integrated corpus and trusted promotion path. A stored case
+replays its original input, including after the generator changes.
+
+The report includes raw host wall-time distributions in `signedTimingsUs`.
+Each host call also counts toward its complete schedule's nearest-rank p99
+and the existing full-phase elapsed time. No timing limits change. A single
+signed case alone will generally exceed the class p99 because that one sample
+sets the entire percentile. For a focused correctness replay use
+`node --test pkgs/id-explorer/test/payments-fuzz-signed.test.mjs`.
+For timing and assessment keep the full default count.
 
 Each v1 JSON Lines record contains a class, seed, complete input and expected
 result. `fixture` marks a hand-checked vector. A real failure starts as

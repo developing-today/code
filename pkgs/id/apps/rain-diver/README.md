@@ -4,11 +4,11 @@
 
 ## Stages
 
-| Stage | Name | Depth | Flood beat (loop 1) | Hazards & waves |
-| --- | --- | --- | --- | --- |
-| 1 | Bell Shaft | 30 | 24 | Updrafts (`^`), grates (`#`), off-center Brass Bells (`B`, `+60`) |
-| 2 | Squall Spire | 36 | 28 | Crosswind waves, swinging Pendulum (`P`), homing Rain Wisp AI (`W`) |
-| 3 | Maelstrom Core | 42 | 32 | Surge waves, dual Pendulums (`P`), Rain Wisp AI (`W`), telegraphed Lightning (`+`/`!`), Crown Relic (`$`, `+150`) |
+| Stage | Name           | Depth | Flood beat (loop 1) | Hazards & waves                                                                                                   |
+| ----- | -------------- | ----- | ------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| 1     | Bell Shaft     | 30    | 24                  | Updrafts (`^`), grates (`#`), off-center Brass Bells (`B`, `+60`)                                                 |
+| 2     | Squall Spire   | 36    | 28                  | Crosswind waves, swinging Pendulum (`P`), homing Rain Wisp AI (`W`)                                               |
+| 3     | Maelstrom Core | 42    | 32                  | Surge waves, dual Pendulums (`P`), Rain Wisp AI (`W`), telegraphed Lightning (`+`/`!`), Crown Relic (`$`, `+150`) |
 
 Each loop subtracts 2 from every flood beat (capped at −8) and 40 ms from the clock (floor 260 ms); the per-beat landing-bonus loop increment caps at +4 so endless loops cannot inflate score. Reaching the drain exactly on the flood beat is a clutch landing, not a flood-out.
 
@@ -22,26 +22,27 @@ Every finished stage is graded on points earned that stage (score minus carry-in
 
 The view declares state-aware buttons verbatim, e.g. `Buttons: [A] [D] [W] [S] [Hint] [Pause] [Skill] [Stage 1] [Stage 2] [Stage 3] [Help] [Restart]` on a fresh run (`[X]` appears only while a gust is held to spend; `[Hint]` disappears while moves are queued, at the hint cap, or while a hint is already shown — no dead buttons), `[Next] [Retry] [Help] [Restart]` after a landing, `[Next Loop] …` after a grand clear, and `[Retry] [Help] [Restart]` after a crash/flood. Every label works typed exactly as shown — case-insensitive, bracketed or bare — in a text box or terminal, alongside arrows/WASD and word aliases (`left`, `dive`, `gust`, `hint`, …).
 
-| Key | Action |
-| --- | --- |
-| `A` / `D` / Left / Right | Move one lane left or right and drop one row (counters crosswind) |
-| `W` / Up / Enter / Space | Drift down one row (also the default on idle beat) |
-| `S` / Down | Power dive straight down two rows (builds combo on Stages 2–3) |
-| `X` | Gust Blast: spend a gust to smash three rows through `#` grates and hazards (fizzles with a notice if no gust is held) |
-| `I` / `Hint` | Simulate every move one beat and name the best survivor: −25 pts, max 3 per stage, free refusal while moves are queued, at cap, or when the same hint is already shown. Unpaid hint charges become **hint debt** (capped 300) that survives Restart and stage jumps and is charged in score, so hint knowledge is never free |
-| `P` / `Esc` | Toggle Pause (freezes clock subscription and ticks) |
-| `H` / `?` | Toggle boxed Help & Legend overlay (`Close`, `Esc`, `Enter`, or `Space` closes help first) |
-| `V` / `Skill` | Cycle skill on a fresh run: Easy (`650` ms), Normal (`510` ms), Hard (`380` ms) |
-| `1` / `2` / `3` | Jump directly to a stage on a fresh run |
-| `N` / `Next` / Enter / Space | Advance to the next stage after landing; after Stage 3, start the next harder loop |
-| `T` / `Retry` | Retry the current stage after a landing, crash, or flood — stage, skill, loop, carry, hints, and hint debt preserved. After a crash/flood, Retry also grants **mercy**: flood +2 beats (does not stack, pays no landing bonus for the mercy beats) |
-| `R` / `Restart` / `reset` | Restart the run from Stage 1, preserving seed and skill (works mid-dive, paused, and in help); score and mercy reset so Restart cannot farm, but hint debt survives |
+| Key                          | Action                                                                                                                                                                                                                                                                                                                       |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `A` / `D` / Left / Right     | Move one lane left or right and drop one row (counters crosswind)                                                                                                                                                                                                                                                            |
+| `W` / Up / Enter / Space     | Drift down one row (also the default on idle beat)                                                                                                                                                                                                                                                                           |
+| `S` / Down                   | Power dive straight down two rows (builds combo on Stages 2–3)                                                                                                                                                                                                                                                               |
+| `X`                          | Gust Blast: spend a gust to smash three rows through `#` grates and hazards (fizzles with a notice if no gust is held)                                                                                                                                                                                                       |
+| `I` / `Hint`                 | Simulate every move one beat and name the best survivor: −25 pts, max 3 per stage, free refusal while moves are queued, at cap, or when the same hint is already shown. Unpaid hint charges become **hint debt** (capped 300) that survives Restart and stage jumps and is charged in score, so hint knowledge is never free |
+| `P` / `Esc`                  | Toggle Pause (freezes clock subscription and ticks)                                                                                                                                                                                                                                                                          |
+| `H` / `?`                    | Toggle boxed Help & Legend overlay (`Close`, `Esc`, `Enter`, or `Space` closes help first)                                                                                                                                                                                                                                   |
+| `V` / `Skill`                | Cycle skill on a fresh run: Easy (`650` ms), Normal (`510` ms), Hard (`380` ms)                                                                                                                                                                                                                                              |
+| `1` / `2` / `3`              | Jump directly to a stage on a fresh run                                                                                                                                                                                                                                                                                      |
+| `N` / `Next` / Enter / Space | Advance to the next stage after landing; after Stage 3, start the next harder loop                                                                                                                                                                                                                                           |
+| `T` / `Retry`                | Retry the current stage after a landing, crash, or flood — stage, skill, loop, carry, hints, and hint debt preserved. After a crash/flood, Retry also grants **mercy**: flood +2 beats (does not stack, pays no landing bonus for the mercy beats)                                                                           |
+| `R` / `Restart` / `reset`    | Restart the run from Stage 1, preserving seed and skill (works mid-dive, paused, and in help); score and mercy reset so Restart cannot farm, but hint debt survives                                                                                                                                                          |
 
 Inputs queue three deep between beats so quick steering plays smoothly instead of dropping; a fourth move is refused with a notice. Holding a gust cushions one grate, pendulum, wisp, or lightning hit instead of ending the dive (only an `X` blast is immune for the whole beat). Junk or wrong-arity input (e.g. `a d`, `next please`, empty, over-long) is a loud `ERROR:` with zero game-state change — queued steering is preserved. Nothing else is silent either: locked skill/stage/next/retry, queue-full, X-with-no-gust, shaft-edge bumps, full-gust updrafts, and out-of-turn pause/resume all explain themselves in a `Notice:` line, and `DANGER:` warnings flag a grate, lightning, wisp, or pendulum in your lane and the flood's final three beats.
 
 ## Records, audio, and scenes
 
 `records` is JSON-encoded with `RocJson` and emits:
+
 - `depth`, `gusts`, `ticks`, `score`, `stage`, `wave`, `difficulty`, `combo`, `loop`, `hints`, `hint_debt`, `mercy`, `grade`, `notice`, `paused`, `app_result`
 - `cues` and `audio_cues` event arrays (`start`, `dive`, `gust`, `collect`, `bell`, `combo`, `cushion`, `wave`, `win`, `loss`, `pause`, `resume`, `help`, `hint`)
 - `mml` and `music` (`theme: "arcade"`, multi-bar chiptune scaling tempo/intensity across stages and flood urgency, `boss: true` on Stage 3)

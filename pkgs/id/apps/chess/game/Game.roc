@@ -61,6 +61,7 @@ import lib.RocText
 # Later slices of #14862: the three-machine demonstration.
 
 Model : {
+    local_only : Bool,
     phase : Str,
     winner : Str,
     board : Str,
@@ -607,9 +608,23 @@ legal_moves = |pos, side|
     List.keep_if(pseudo_moves(pos, side), |move| !in_check(apply_move(pos, move).board, side))
 
 ## The state of the game for the side to move.
+## K vs K, or K+minor vs K, can never mate: an automatic draw so the
+## game always terminates.
+insufficient_material : Str -> Bool
+insufficient_material = |board| {
+    others = List.keep_if(Str.to_utf8(board), |cell| cell != 46 and cell != 75 and cell != 107)
+    List.len(others) == 0
+    or (List.len(others) == 1 and match List.first(others) {
+        Ok(cell) => cell == 66 or cell == 98 or cell == 78 or cell == 110
+        Err(_) => Bool.False
+    })
+}
+
 position_status : Pos, Str -> Str
 position_status = |pos, side|
-    if List.is_empty(legal_moves(pos, side)) {
+    if insufficient_material(pos.board) {
+        "draw"
+    } else if List.is_empty(legal_moves(pos, side)) {
         if in_check(pos.board, side) {
             "checkmate"
         } else {
@@ -625,6 +640,7 @@ init : U64 -> Model
 init = |seed| {
     rng = if seed == 0 { 2685821657736338717 } else { seed }
     {
+        local_only: seed == 18446744073709551615,
         phase: "playing",
         winner: "",
         board: start_board,
@@ -660,7 +676,7 @@ init = |seed| {
 ## A new game on the same seats. If only black has a player, the AI
 ## opens for white at once.
 restart : Model -> Model
-restart = |model| ai_fill({ ..init(xorshift(model.rng)), white: model.white, black: model.black, roster: model.roster, level: model.level, score: model.score })
+restart = |model| ai_fill({ ..init(xorshift(model.rng)), local_only: model.local_only, white: model.white, black: model.black, roster: model.roster, level: model.level, score: model.score })
 
 model_pos : Model -> Pos
 model_pos = |model| { board: model.board, castling: model.castling, ep: model.ep }
@@ -672,7 +688,7 @@ update = |model, pid, ev|
             match RocJson.get(event, "cap") {
                 Ok(cap_value) =>
                     match RocJson.as_string(cap_value) {
-                        Ok(name) => if pid == 0 and name == "players" { presence(model, event) } else { model }
+                        Ok(name) => if pid == 0 and !model.local_only and name == "players" { presence(model, event) } else { model }
                         Err(_) => input(model, pid, ev)
                     }
 
@@ -697,6 +713,8 @@ input = |model, pid, ev|
         side = seat_side(seated, pid)
         if side == "" {
             model
+        } else if RocText.trim(ev) == "resign" and seated.phase == "playing" {
+            { ..seated, phase: "resigned", winner: enemy_of(side) }
         } else if seated.phase == "playing" and side != seated.turn {
             seated
         } else {
@@ -1260,7 +1278,8 @@ complete_turn = |before, model, move| {
     status = position_status(model_pos(passed), passed.turn)
     if status == "checkmate" {
         finish(passed, "checkmate", mover)
-    } else if status == "stalemate" {
+    } else if status == "stalemate" or status == "draw" {
+        # "draw" is insufficient material; both pay out via finish.
         finish(passed, "draw", "")
     } else if seat_of(passed, passed.turn).pid == 0 {
         ai_turn(passed)
@@ -1283,7 +1302,7 @@ ai_turn = |model| {
         status = position_status(model_pos(settled), settled.turn)
         if status == "checkmate" {
             finish(settled, "checkmate", side)
-        } else if status == "stalemate" {
+        } else if status == "stalemate" or status == "draw" {
             finish(settled, "draw", "")
         } else {
             settled
@@ -1571,7 +1590,7 @@ status_text = |model| {
     } else if model.phase == "resigned" {
         "WHITE RESIGNED - BLACK WINS"
     } else if model.phase == "draw" {
-        "STALEMATE - DRAW"
+        "DRAW"
     } else if model.promo == 1 {
         "PROMOTE: ${promo_letter(model.promo_choice)} ([Prev] [Next] [Select])"
     } else if in_check(model.board, model.turn) and model.selected == 1 {
@@ -1581,7 +1600,9 @@ status_text = |model| {
     } else if model.selected == 1 {
         "selected ${square_name(model.sel)}: pick a landing"
     } else if versus or black_solo {
-        "${model.turn} to play"
+        if in_check(model.board, model.turn) { "CHECK - ${model.turn} to play" } else { "${model.turn} to play" }
+    } else if in_check(model.board, model.turn) {
+        "CHECK - your move"
     } else {
         "your move: white to play"
     }
@@ -1671,18 +1692,23 @@ records = |model| encode_or_crash(
     ]),
 )
 
-## Turn-based: no tick and no requests. The game subscribes to
+## Turn-based with no tick or requests. Ordinary sessions subscribe to
 ## `players` so seats show names and a player who leaves opens their
 ## seat to the AI. Moves arrive as participant input events.
 wants : Model -> Str
-wants = |_model| "{\"v\":1,\"subscribe\":[\"players\"],\"requests\":[]}"
+wants = |model|
+    if model.local_only {
+        "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+    } else {
+        "{\"v\":1,\"subscribe\":[\"players\"],\"requests\":[]}"
+    }
 
 ## The whole model as one JSON object; `restore` reads it back with
 ## per-field defaults, so a checkpoint the game cannot parse restarts
 ## the opening position rather than trapping.
 snapshot : Model -> Str
-snapshot = |model| encode_or_crash(
-    RocJson.Object([
+snapshot = |model| {
+    fields = [
         { key: "phase", value: RocJson.String(model.phase) },
         { key: "winner", value: RocJson.String(model.winner) },
         { key: "board", value: RocJson.String(model.board) },
@@ -1712,8 +1738,14 @@ snapshot = |model| encode_or_crash(
         { key: "prev_score", value: RocJson.Number(model.prev_score.to_str()) },
         { key: "prev_turn", value: RocJson.String(model.prev_turn) },
         { key: "resign_arm", value: RocJson.Number(model.resign_arm.to_str()) },
-    ]),
-)
+    ]
+    saved = if model.local_only {
+        List.append(fields, { key: "local_only", value: RocJson.Number("1") })
+    } else {
+        fields
+    }
+    encode_or_crash(RocJson.Object(saved))
+}
 
 restore : Str -> Model
 restore = |text|
@@ -1747,6 +1779,7 @@ restore = |text|
                     enemy_of(turn)
                 }
             {
+                local_only: num_field(event, "local_only", 0) == 1,
                 phase: phase,
                 winner: winner,
                 board: board_field(event),
@@ -2330,3 +2363,41 @@ arcade_state = { ..solo_mate, note: "", roster: [] }
 expect restore(snapshot(arcade_state)) == arcade_state
 expect restore("{\"board\":\"${start_board}\"}").level == 1 and restore("{\"board\":\"${start_board}\"}").score == 0
 expect restore(snapshot(resigned)).phase == "resigned" and restore(snapshot(resigned)).winner == "black"
+
+## Merge oracle: insufficient material is a draw (K vs K, K+N vs K).
+expect position_status({ board: "....k...${Str.repeat(".", 48)}....K...", castling: 0, ep: 64 }, "white") == "draw"
+expect insufficient_material("....k...${Str.repeat(".", 47)}...NK...") and !insufficient_material(start_board)
+
+# The local preset ignores host traffic and survives both a new game and
+# a save round trip. Legacy saves and ordinary seeds still receive players.
+expect {
+    online = init(18446744073709551614)
+    offline = init(18446744073709551615)
+    join = joined_event(7, "ann")
+    wants(online) == "{\"v\":1,\"subscribe\":[\"players\"],\"requests\":[]}"
+    and !(Str.contains(snapshot(online), "local_only"))
+    and wants(restore(snapshot(online))) == wants(online)
+    and List.len(update(online, 0, join).roster) == 1
+    and wants(offline) == "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+    and update(offline, 0, join) == offline
+    and restore(snapshot(offline)) == offline
+    and wants(restart(offline)) == wants(offline)
+}
+
+# The opening moves and seat assignments are the same as in a live game.
+expect {
+    offline = init(18446744073709551615)
+    alone = update(offline, 1, "e2e4")
+    seated = update(update(offline, 1, "[Up]"), 2, "[Up]")
+    first = update(seated, 1, "e2e4")
+    second = update(first, 2, "e7e5")
+    loaded = restore(snapshot(second))
+    alone.plies == 2 and alone.turn == "white" and alone.black.pid == 0
+    and snapshot(restore(snapshot(alone))) == snapshot(alone)
+    and first.turn == "black" and first.plies == 1
+    and loaded.white.pid == 1 and loaded.black.pid == 2
+    and loaded.plies == 2 and loaded.turn == "white" and loaded.board == black_moved.board
+    and snapshot(loaded) == snapshot(second) and wants(loaded) == wants(offline)
+    and update(loaded, 0, left_event(1)) == loaded
+    and wants(update(loaded, 1, "[New]")) == wants(offline)
+}

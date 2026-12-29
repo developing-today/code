@@ -49,11 +49,16 @@ expect_parser() {
   fi
 }
 payment="$TMP/.github/workflows/id-payment-fuzz.yml"
-for change in 's#src/payments/#src/#' '/player\/isolation/d' '/^  push:/a\    tags: ["**"]' 's/^  push:/  pull_request:/' ; do
+# #32970. A single missing integration or an unrelated path is a scope change.
+for change in '/payment-consent[.]mjs/d' '/named-release[.]mjs/d' \
+  's#player/isolation/purchase-view.mjs#player/isolation/**#' \
+  '/src\/storage-allowances[.]mjs/a\      - "pkgs/id-explorer/src/catalog.mjs"' \
+  's#src/payments/#src/#' '/player\/isolation/d' '/^  push:/a\    tags: ["**"]' 's/^  push:/  pull_request:/'; do
   sed "$change" "$BASE/.github/workflows/id-payment-fuzz.yml" >"$payment"
   expect_fail 'changed payment simulation scope should fail'
 done
 cp "$BASE/.github/workflows/id-payment-fuzz.yml" "$payment"
+bash "$BASE/.github/scripts/id-payment-commits.test.sh"
 for event in pull_request pull_request_target pull_request_review pull_request_review_comment merge_group; do
   printf 'on:\n  %s:\njobs: {}\n' "$event" >"$TMP/.github/workflows/fixture.yml"
   expect_fail "$event should fail"

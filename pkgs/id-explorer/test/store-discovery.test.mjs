@@ -319,6 +319,16 @@ test("oracle (MBT): 1,000-step ?discovery=1 state-machine driver preserves model
   assert.equal(initLegacy.listings.some(x => x.id === "eights"), true);
   const baselineIds = new Set(initLegacy.listings.map(x => x.id));
 
+  // Give the discovery model enough upload starts for the entire trace.
+  // This uses the same admin operation as the community curation UI.
+  const allowance = await storeResponse(new Request("https://id.test/try/store/api", {
+    method: "POST",
+    headers: { origin: "https://id.test", "content-type": "application/json" },
+    body: JSON.stringify({ op: "set_allowance", namespace: actor.id,
+      limits: { apps: 64, storageBytes: 128 * 1048576, uploadsPerMinute: 1000 } }),
+  }), db, admin);
+  assert.equal(allowance.status, 200);
+
   // Reference model tracking published releases, hidden state, and custom aliases.
   const modelReleases = new Map(); // id -> { name, hidden, poolExcluded }
   const modelAliases = new Map();
@@ -671,7 +681,7 @@ test("oracle: mood filter chips, Store-to-Super deep links, replay links, and ra
   );
   assert.equal(discovery.superDeepLink({ ...calcTool, namespace: "id", launch: "/try/player/?app=bill-split" }), "");
   assert.equal(discovery.superDeepLink({ id: "super", namespace: "id", kind: "app", launch: "/try/super/" }), "");
-  assert.equal(discovery.superDeepLink({ id: "ext-app", namespace: "u-abc", kind: "app", launch: "https://example.com" }), "");
+  assert.equal(discovery.superDeepLink({ id: "ext-app", namespace: "u-abc", kind: "app", launch: "https://example.com" }), "/try/super/?goto=ext-app");
   assert.equal(discovery.superDeepLink({ id: "web-wasm", namespace: "id", kind: "platform", launch: "/try/" }), "");
 
   assert.equal(

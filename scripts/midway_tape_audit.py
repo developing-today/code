@@ -4,13 +4,15 @@
 Games should save/restore through id-midway-kit's `Tape.write` /
 `Tape.replay` (and build records with `Record.completion`) instead
 of writing the `<tag><seed+10><difficulty><keys>` header by hand.
-A hand-written header is recognised by the `seed + 10` two-digit
+A standard two-digit marker is recognised by the `seed + 10` two-digit
 seed encoding in app code. This inventories the remaining hand
-headers against shared-kit usage so migration progress is visible
+markers against shared-kit usage so migration progress is visible
 in CI. Scans .roc files under the given root (default
 pkgs/id/apps), skipping target/ and .git/. Exit 0 always: this is
 an audit, not a gate -- the remaining games use save formats Tape
-cannot express without changing saved text, tracked on #29534.
+cannot express without changing saved text, tracked on #29534. The
+separate documented custom-layout count is a source-file presence
+check, not an inference from the two-digit marker or a codec validator.
 """
 
 import os
@@ -25,6 +27,32 @@ SHARED = {
     "record_completion": re.compile(r"\bRecord\.completion\b"),
 }
 SKIP_DIRS = {".git", "target", "node_modules"}
+
+# Format inventory recorded in #29534 after #29920. Deliberately not a
+# heuristic based on seed arithmetic: custom layouts may save differently.
+DOCUMENTED_CUSTOM = {
+    "seed11_seat_level_cursor": (
+        "brass-darts",
+        "coral-casino",
+        "harbor-auction",
+        "poker-dice",
+        "summit-bluff",
+        "vault-dice",
+    ),
+    "seed11_pick_log": ("gilded-draw", "moon-wheel", "twin-banco", "velvet-twenty-one"),
+    "seed4": ("pig-picnic", "shutter-nine", "summit-dice"),
+    "replay_cursor": ("twelve-bridges",),
+    "custom": ("euchre-table", "fleet-five"),
+}
+
+
+def documented_layouts(root):
+    root = Path(root)
+    return [
+        (app, shape, (root / app / "game" / "Game.roc").is_file())
+        for shape, apps in DOCUMENTED_CUSTOM.items()
+        for app in apps
+    ]
 
 
 def scan_text(text):
@@ -64,6 +92,17 @@ def main(argv):
     for name, path, lineno, line in results:
         print(f"{name} {path}:{lineno}: {line}")
     print(f"count hand_header={len(results)}")
+    layouts = documented_layouts(root)
+    for app, shape, present in layouts:
+        print(
+            f"documented_layout {app} {shape} source={'present' if present else 'missing'}"
+        )
+    print(
+        f"count documented_custom_source_present={sum(present for _, _, present in layouts)}"
+    )
+    print(
+        f"count documented_custom_source_missing={sum(not present for _, _, present in layouts)}"
+    )
     for name in sorted(shared):
         print(f"count shared_{name}={shared[name]}")
     return 0

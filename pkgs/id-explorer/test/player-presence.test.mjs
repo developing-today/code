@@ -60,6 +60,32 @@ function makeEnv({
   return { window: win, document: win.document, navigator: win.navigator };
 }
 
+test("oracle: an opaque origin cannot turn another site's Store path into a Store launch", () => {
+  for (const originOverride of ["null", "https://id.test"]) {
+    const env = makeEnv({ parentMode: "store-sandboxed", originOverride,
+      referrer: "https://other.test/try/store/?id=chess" });
+    assert.equal(isEmbeddedInStore(env), false);
+    assert.equal(shouldReportPlayerPresence(env, { appId: "chess" }), true);
+  }
+  // Browsers may expose parent.location but block its individual properties.
+  const sandbox = makeEnv({ parentMode: "store", originOverride: "null",
+    referrer: "https://id.test/try/store/" });
+  Object.defineProperty(sandbox.window.parent.location, "origin", {
+    get() { throw new DOMException("Blocked", "SecurityError"); },
+  });
+  assert.equal(isEmbeddedInStore(sandbox), true);
+
+  const opaque = makeEnv({ parentMode: "store-sandboxed", originOverride: "null",
+    href: "file:///try/player/", referrer: "file:///try/store/" });
+  assert.equal(isEmbeddedInStore(opaque), false);
+
+  for (const parentOrigin of ["null", "https://other.test"]) {
+    const env = makeEnv({ parentMode: "store", frameId: "session", parentHasPlayer: true });
+    env.window.parent.location.origin = parentOrigin;
+    assert.equal(isEmbeddedInStore(env), false);
+  }
+});
+
 test("oracle: isEmbeddedInStore and shouldReportPlayerPresence separate store iframes from direct, Super, Android, and cross-origin launches", () => {
   // Oracle: only launches inside /try/store/ (or offline/override/unhosted) skip player presence.
   const direct = makeEnv({ parentMode: "top" });

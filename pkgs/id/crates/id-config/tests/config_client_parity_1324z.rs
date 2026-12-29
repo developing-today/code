@@ -39,8 +39,14 @@ fn config_constants_and_field_class_boundaries_remain_stable() {
     assert_eq!(FIXED_GATE_IDS.len(), 5);
 
     assert_eq!(field_class("schema_version"), Some(FieldClass::Mechanism));
-    assert_eq!(field_class("ceilings.max_hops"), Some(FieldClass::Mechanism));
-    assert_eq!(field_class("gates.authorization"), Some(FieldClass::Mechanism));
+    assert_eq!(
+        field_class("ceilings.max_hops"),
+        Some(FieldClass::Mechanism)
+    );
+    assert_eq!(
+        field_class("gates.authorization"),
+        Some(FieldClass::Mechanism)
+    );
     assert_eq!(field_class("mode"), Some(FieldClass::Behavior));
     assert_eq!(field_class("storage"), Some(FieldClass::Behavior));
     assert_eq!(field_class("nonexistent.field"), None);
@@ -64,7 +70,10 @@ fn config_document_rejects_unsupported_version_empty_id_and_disabled_gates()
 
     let mut empty_id = base.clone();
     empty_id.config_id = "  ".to_owned();
-    assert!(matches!(empty_id.validate(), Err(ConfigError::EmptyConfigId)));
+    assert!(matches!(
+        empty_id.validate(),
+        Err(ConfigError::EmptyConfigId)
+    ));
 
     let mut empty_proto = base.clone();
     empty_proto.protocol_versions.clear();

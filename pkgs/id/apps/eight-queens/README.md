@@ -13,3 +13,36 @@ Place 8 queens on an 8×8 board so that no queen attacks another — no two shar
 ## Portability
 
 This pure solo puzzle (`id = "eight-queens"`, `name = "Eight Queens"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`, `[program] kind = "roc-world"`, `source = "program/"`, `purity = "pure"`, `permissions = []`, `wants = |_m| "{}"` at `game/Game.roc:68`, 27 inline `expect` tests in `game/Game.roc`) has no timer or network seats and targets all 8 platforms declared in `app.toml` (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) at web route `/eight-queens` (`[interfaces.web] mode = "adapter"`) with `default_surface = "text"`, `line_mode = true`, and `wasm_bundle = "web/eight-queens-web.wasm"`. The save stores the placed queens in move order plus the found-solution keys (each key is the queen's column for rows 0–7) in the legacy `Q1<placed>:<found>` format; once `next` has banked a score, an optional `;<round>.<banked>` suffix is appended, and legacy saves without it restore as round 1 with nothing banked. Loading replays the placements and checks the exact encoding; bad data restarts with an empty board.
+
+## Build and test
+
+From the repository root inside the `pkgs/id` Nix development shell:
+
+```sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/eight-queens/game/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/eight-queens/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/eight-queens/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/eight-queens/stdio/build.sh
+```
+
+## Host ABI & Platform Contracts
+
+- **World (`program/main.roc`)**: binds
+  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
+  (`Game.program`, `game/Game.roc:29-39`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  specified in [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol).
+- **Web (`web/main.roc`)**: binds
+  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
+  (`Game.program`, `game/Game.roc:29-39`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  [`../../examples/roc-web-wasm/ABI.md#capability-protocol`](../../examples/roc-web-wasm/ABI.md#capability-protocol)
+  (`wasm_bundle = "web/eight-queens-web.wasm"`).
+- **Stdio (`stdio/main.roc`)**: binds
+  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
+  (`Game.stdio_program`, `game/Game.roc:41-50`) targeting the native `x64musl` 3-callback stdio platform
+  (`roc_init`, `roc_update`, `roc_view`), driven by
+  [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
+  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Wants & capability parity**: `game/Game.roc:67-68` returns `wants = |_m| "{}"`
+  (zero runtime host subscriptions or capability requests per
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)),
+  matching `app.toml:22-23` (`purity = "pure"`, `permissions = []`; 27 inline `expect` checks in `game/Game.roc`).

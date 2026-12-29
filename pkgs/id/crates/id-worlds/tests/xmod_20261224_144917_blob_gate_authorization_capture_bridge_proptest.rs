@@ -13,12 +13,12 @@ use std::sync::Arc;
 
 use id_worlds::blob_gate::{FoldedWorlds, RefreshingWorlds, hashseq_children};
 use id_worlds::capture_bridge::{CaptureConfig, CaptureRing, advance_state};
+use id_worlds::groups::worlds::Worlds;
 use id_worlds::world::JoinCapability;
 use id_worlds::world_blob_authorization::{
     WorldBlobAccessDenied, resolve_world_blob_authorization,
 };
 use id_worlds::world_hub::{HubLimits, OpenFuture, WorldHub, WorldOpener};
-use id_worlds::groups::worlds::Worlds;
 use proptest::prelude::*;
 use tempfile::TempDir;
 

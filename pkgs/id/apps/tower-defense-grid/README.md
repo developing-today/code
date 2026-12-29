@@ -16,7 +16,7 @@ The score is 10 per kill, plus 20 per life left and the gold left over on a win,
 
 ## Manifest, capabilities, and protocol
 
-Declared in `app.toml` (`id = "tower-defense-grid"`, `name = "Tower Defense"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`) and implemented in `game/Game.roc` (`31` inline `expect` tests):
+Declared in `app.toml` (`id = "tower-defense-grid"`, `name = "Tower Defense"`, `version = "0.1.0"`, `primary_genre = "strategy"`, `genres = ["strategy", "tactics"]`) and implemented in `game/Game.roc` (`31` inline `expect` tests):
 
 - **Program & web interface:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/tower-defense-grid"` (`wasm_bundle = "web/tower-defense-grid-web.wasm"`).
 - **Platforms:** `roc-world`, `roc-web-wasm`, and `roc-stdio` (`default_surface = "text"`, `line_mode = true`).
@@ -32,3 +32,12 @@ bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh
 ```
+
+## Host ABI & Platform Contract
+
+`tower-defense-grid` targets the 3 `id` host platforms declared in `app.toml` (`roc-world`, `roc-web-wasm`, `roc-stdio`) with `default_surface = "text"`, `line_mode = true`, `purity = "impure"`, `permissions = ["time.tick"]`, and `[interfaces.web]` `mode = "adapter"` on route `/tower-defense-grid` (`wasm_bundle = "web/tower-defense-grid-web.wasm"`).
+
+- **`roc-world` Plaza guest (`program/main.roc` -> `Game.program`):** binds `../../../examples/roc-world/platform.roc` to export linear `memory` and the 16 `plaza_*` Wasm32 symbols (Plaza guest ABI v1, wired to the 8-callback Roc `Program` record) specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **`roc-web-wasm` browser host (`web/main.roc` -> `Game.program`):** binds `../../../examples/roc-web-wasm/platform.roc` to export an import-free Wasm32 linear-memory module with the 14 `web_*` symbols (12 required + 2 optional diagnostics) specified in [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **`roc-stdio` line host (`stdio/main.roc` -> `Inspect.stdio(Game.program)`):** wraps `Game.program` via `id-midway-kit` for the newline-delimited host in [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig) (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **`wants` capability contract & callbacks (`game/Game.roc`):** governed by [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol) — `wants` (`L646-647`) calls `RocCap.beat_subscription(m.running and m.phase == "in_progress" and !m.paused, 500)` to subscribe to `time.tick:500` only during active unpaused waves, matching `purity = "impure"` and `permissions = ["time.tick"]` in `app.toml`; exports `program` (`L48`), `layout` (`L745-746`), `records` (`L748-749`), `snapshot` (`L769-770`), and `restore` (`L820-821`).

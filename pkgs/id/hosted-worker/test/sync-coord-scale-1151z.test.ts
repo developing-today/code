@@ -67,10 +67,7 @@ test("mergeWatermarks is commutative, idempotent, and canonically sorted across 
   assert.equal(depth.authors, 500);
   assert.equal(depth.totalSeq, watermarkProgress(ab));
 
-  assert.throws(
-    () => watermarkProgress([{ author: "bad", next_seq: -1, head: null }]),
-    /invalid sync watermark/,
-  );
+  assert.throws(() => watermarkProgress([{ author: "bad", next_seq: -1, head: null }]), /invalid sync watermark/);
   assert.throws(
     () =>
       mergeWatermarks(

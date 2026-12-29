@@ -27,9 +27,7 @@ use id_store::vfs_manifest::{
 use id_store::vfs_projector::{
     MaterializedRows, REFERENCE_FORMAT, ReferenceSignal, RowChange, SignalKind,
 };
-use id_store::vfs_rows::{
-    ReadScope, VfsRow, in_prefix_range, prefix_successor, projection_digest,
-};
+use id_store::vfs_rows::{ReadScope, VfsRow, in_prefix_range, prefix_successor, projection_digest};
 use proptest::prelude::*;
 
 #[allow(clippy::too_many_arguments)]

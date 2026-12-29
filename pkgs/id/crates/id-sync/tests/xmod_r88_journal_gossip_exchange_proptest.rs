@@ -34,7 +34,9 @@ fn fence_record(journal_byte: u8, seq: u64) -> GossipRecord {
     GossipRecord::Fence(WriterKeyFence {
         journal_id: journal_from([journal_byte; 32]),
         scope_digest: [9u8; 32],
-        fenced_writer_key: SigningKey::from_bytes(&[1u8; 32]).verifying_key().to_bytes(),
+        fenced_writer_key: SigningKey::from_bytes(&[1u8; 32])
+            .verifying_key()
+            .to_bytes(),
         fenced_after_seq: seq,
     })
 }
@@ -52,9 +54,15 @@ fn gossip_message_strategy() -> impl Strategy<Value = GossipMessage> {
             0..8,
         )
         .prop_map(GossipMessage::Summaries),
-        (any::<[u8; 32]>(), prop::collection::vec(any::<[u8; 32]>(), 0..8))
+        (
+            any::<[u8; 32]>(),
+            prop::collection::vec(any::<[u8; 32]>(), 0..8)
+        )
             .prop_map(|(journal, ids)| GossipMessage::Ids { journal, ids }),
-        (any::<[u8; 32]>(), prop::collection::vec(any::<[u8; 32]>(), 0..8))
+        (
+            any::<[u8; 32]>(),
+            prop::collection::vec(any::<[u8; 32]>(), 0..8)
+        )
             .prop_map(|(journal, ids)| GossipMessage::Want { journal, ids }),
         (
             any::<[u8; 32]>(),

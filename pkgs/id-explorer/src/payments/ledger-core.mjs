@@ -16,6 +16,7 @@ export class LedgerCore {
   transaction(id) { return this.request("transaction", id); }
   statement(account, after = 0, limit = 25) { return this.request("statement", { account, after, limit }); }
   queue(account, after = 0, limit = 25) { return this.request("queue", { account, after, limit }); }
+  pendingReceipt(account, tx_id) { return this.request("pending-receipt", { account, tx_id }); }
   escalations(account, after = 0, limit = 25) { return this.request("escalations", { account, after, limit }); }
   escalate(proof) { return this.request("escalate", proof); }
   verify(id) { return this.request("verify", id); }

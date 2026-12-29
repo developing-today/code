@@ -33,8 +33,14 @@ fn defaults_and_descriptor_reflect_storage_and_dedup_window() {
     assert!(desc.guarantees.ordered);
     assert!(desc.guarantees.durable);
     assert!(!desc.guarantees.exactly_once);
-    assert!(desc.optional_capabilities.contains(&CapabilityId::ORDERED_STREAM));
-    assert!(desc.optional_capabilities.contains(&CapabilityId::IDEMPOTENT_APPEND));
+    assert!(
+        desc.optional_capabilities
+            .contains(&CapabilityId::ORDERED_STREAM)
+    );
+    assert!(
+        desc.optional_capabilities
+            .contains(&CapabilityId::IDEMPOTENT_APPEND)
+    );
     assert_eq!(desc.limits.max_message_bytes, Some(DEFAULT_MAX_MSG_SIZE));
 
     cfg.storage = StorageType::Memory;
@@ -42,7 +48,11 @@ fn defaults_and_descriptor_reflect_storage_and_dedup_window() {
     let mem_stream = NatsStream::new(cfg, "tenant:alpha");
     let mem_desc = mem_stream.descriptor();
     assert!(!mem_desc.guarantees.durable);
-    assert!(!mem_desc.optional_capabilities.contains(&CapabilityId::IDEMPOTENT_APPEND));
+    assert!(
+        !mem_desc
+            .optional_capabilities
+            .contains(&CapabilityId::IDEMPOTENT_APPEND)
+    );
 }
 
 #[test]
@@ -53,14 +63,20 @@ fn retention_limits_evict_by_max_msgs_max_bytes_and_max_age() {
     cfg.max_age_ms = Some(1_000);
     let mut stream = NatsStream::new(cfg, "tenant:beta");
 
-    let o1 = stream.append(&make_envelope("op-1", None), b"1234").unwrap();
-    let o2 = stream.append(&make_envelope("op-2", None), b"5678").unwrap();
+    let o1 = stream
+        .append(&make_envelope("op-1", None), b"1234")
+        .unwrap();
+    let o2 = stream
+        .append(&make_envelope("op-2", None), b"5678")
+        .unwrap();
     assert_eq!(o1, StreamOffset(1));
     assert_eq!(o2, StreamOffset(2));
     assert_eq!(stream.stored_bytes(), 8);
 
     // Appending 4 more bytes exceeds max_bytes=10, evicting seq 1.
-    let o3 = stream.append(&make_envelope("op-3", None), b"90ab").unwrap();
+    let o3 = stream
+        .append(&make_envelope("op-3", None), b"90ab")
+        .unwrap();
     assert_eq!(o3, StreamOffset(3));
     assert_eq!(stream.first_seq(), 2);
     assert_eq!(stream.last_seq(), 3);
@@ -129,7 +145,9 @@ fn file_and_memory_restarts_preserve_or_clear_state_as_contracted() {
     let mut mem_cfg = StreamConfig::new("ephemeral", "id.ephemeral");
     mem_cfg.storage = StorageType::Memory;
     let mut mem_stream = NatsStream::new(mem_cfg, "tenant:delta");
-    mem_stream.append(&make_envelope("op-1", None), b"x").unwrap();
+    mem_stream
+        .append(&make_envelope("op-1", None), b"x")
+        .unwrap();
     mem_stream.ack("worker-b", StreamOffset(1)).unwrap();
     mem_stream.restart();
 

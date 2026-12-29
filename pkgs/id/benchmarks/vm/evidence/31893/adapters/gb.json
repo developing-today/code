@@ -1,7 +1,7 @@
 {
   "schema": "id.vm-bench-suite/v1",
   "schemaVersion": 1,
-  "generatedAtUtc": "2026-12-27T10:53:37Z",
+  "generatedAtUtc": "2026-12-27T16:23:42Z",
   "results": [
     {
       "schema": "id.vm-bench-result/v1",
@@ -36,31 +36,31 @@
         "memoryBytes": 16788353024,
         "osKernel": "Linux 6.18.65 x64",
         "runnerVersion": "node v22.23.5",
-        "gitRevision": "333cfc95c",
-        "startTimeUtc": "2026-12-27T10:53:37Z"
+        "gitRevision": "9b5c41b4b",
+        "startTimeUtc": "2026-12-27T16:23:42Z"
       },
       "timings": {
-        "coldLaunchMs": 32.259285,
-        "validateMs": 10.344249,
+        "coldLaunchMs": 33.718701,
+        "validateMs": 10.246203,
         "compileMs": 0,
-        "warmFrameP50Ms": 1.21766,
-        "warmFrameP95Ms": 5.332788,
-        "warmFrameP99Ms": 5.793179,
-        "warmFrameMaxMs": 6.295008,
-        "guestMs": 1.720623,
-        "guestP95Ms": 5.226028,
-        "abiMs": 0.013099,
-        "renderMs": 0.086935,
-        "snapshotMs": 1.838184,
-        "restoreMs": 9.922079,
-        "inputToVisibleMs": 1.822183,
+        "warmFrameP50Ms": 1.244931,
+        "warmFrameP95Ms": 1.872454,
+        "warmFrameP99Ms": 2.962785,
+        "warmFrameMaxMs": 11.082949,
+        "guestMs": 1.272523,
+        "guestP95Ms": 1.738815,
+        "abiMs": 0.014292,
+        "renderMs": 0.079896,
+        "snapshotMs": 1.662858,
+        "restoreMs": 9.535038,
+        "inputToVisibleMs": 1.368262,
         "audioUnderruns": 0,
         "frameDeadlineMisses": 0,
         "peakMemoryBytes": 4194304,
         "fuelUsed": 70224,
         "fuelLimit": 100000,
         "artifactBytes": 65536,
-        "firstPlayableMs": 33.139269,
+        "firstPlayableMs": 34.720762,
         "cpuWallRatio": null
       },
       "remotePhases": {
@@ -82,11 +82,7 @@
         "reasons": []
       },
       "repetitions": 3,
-      "p95SamplesMs": [
-        5.374652,
-        5.246184,
-        2.786384
-      ],
+      "p95SamplesMs": [2.026776, 1.759521, 1.845817],
       "privacy": {
         "sanitized": true,
         "strippedFieldCount": 0

@@ -124,7 +124,13 @@ describe("atlas-search worker", () => {
     const resp = await search({ query: "disclosure context request" });
     expect(resp.status).toBe(200);
     expect(forwardedSearchBodies.slice(before)).toEqual([
-      { query: "disclosure context request", ceiling: "personal", k: 10, context: "hosted-per-user" },
+      {
+        query: "disclosure context request",
+        ceiling: "personal",
+        k: 10,
+        context: "hosted-per-user",
+        vector_backend: "index-fill",
+      },
     ]);
   });
 

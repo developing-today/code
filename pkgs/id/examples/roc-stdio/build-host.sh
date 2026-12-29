@@ -14,6 +14,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
 
 ZIG="${ZIG:-zig}"
+# shellcheck source=../roc-native-archive.sh
+source ../roc-native-archive.sh
 TARGET_DIR="targets/x64musl"
 mkdir -p "$TARGET_DIR"
 
@@ -25,7 +27,7 @@ else
   scratch="$(mktemp -d)"
   trap 'rm -rf "$scratch"' EXIT
   printf 'int main(void){return 0;}\n' >"$scratch/tiny.c"
-  zig_link_out="$("$ZIG" cc -v -target x86_64-linux-musl -static "$scratch/tiny.c" -o "$scratch/tiny" 2>&1)"
+  zig_link_out="$("$ZIG" cc -v -s -target x86_64-linux-musl -static "$scratch/tiny.c" -o "$scratch/tiny" 2>&1)"
   for piece in crt1.o libc.a libzigc.a libcompiler_rt.a; do
     found="$(printf '%s\n' "$zig_link_out" | tr ' \t' '\n' | grep "/${piece}\$" | head -1 || true)"
     if [ -z "$found" ] || [ ! -f "$found" ]; then
@@ -33,8 +35,10 @@ else
       exit 1
     fi
     cp "$found" "$TARGET_DIR/$piece"
+    if [[ $piece == *.a ]]; then roc_native_archive "$TARGET_DIR/$piece"; fi
   done
 fi
 
 (cd host && "$ZIG" build -Drelease)
+roc_native_archive "$TARGET_DIR/libhost.a"
 echo "Built $TARGET_DIR/libhost.a (and staged static musl link pieces)"

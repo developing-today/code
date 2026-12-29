@@ -29,7 +29,9 @@ fn android_keystore_posture_backup_exclusion_and_secret_zeroization() {
     );
 
     assert!(!BACKUP_EXCLUDED_SUFFIXES.is_empty());
-    assert!(is_backup_excluded("/data/user/0/app/files/device.keyenvelope"));
+    assert!(is_backup_excluded(
+        "/data/user/0/app/files/device.keyenvelope"
+    ));
     assert!(is_backup_excluded("/data/user/0/app/files/identity.idkey"));
     assert!(!is_backup_excluded("/data/user/0/app/files/notes.sqlite"));
 
@@ -67,7 +69,9 @@ async fn offline_client_journal_persists_multiple_notes_as_unsynchronized()
     let key = SigningKey::from_bytes(&[0x24_u8; 32]);
     let journal = ClientJournal::open(dir.path(), key)?;
 
-    let id_a = journal.save("text/plain", b"android offline note A").await?;
+    let id_a = journal
+        .save("text/plain", b"android offline note A")
+        .await?;
     let id_b = journal.save("text/markdown", b"# Offline Note B").await?;
     assert_ne!(id_a, id_b);
     assert!(journal.holds(id_a).await);

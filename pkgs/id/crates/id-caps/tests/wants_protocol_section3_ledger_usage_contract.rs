@@ -116,7 +116,10 @@ fn usage_aggregates_unknowns_and_tracks_all_seven_precedence_outcomes() {
 
     // 7. Strict ledger (grant_on_use = false) refuses ungranted non-sensor cap with cap_denied.
     let mut strict = CapLedger::new(BTreeSet::new(), false);
-    assert_eq!(strict.decide("time.now"), Decision::Deny(CapError::denied()));
+    assert_eq!(
+        strict.decide("time.now"),
+        Decision::Deny(CapError::denied())
+    );
     assert_eq!(
         strict.usage().get("time.now").copied(),
         Some(CapUsage {

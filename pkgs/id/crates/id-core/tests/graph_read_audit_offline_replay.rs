@@ -118,7 +118,11 @@ fn audited_source_deduplicates_lookups_and_records_journal_seq() {
 
     assert_eq!(audit.len(), 3);
     assert_eq!(audit.evicted(), 0);
-    assert!(audit.entries().all(|e| e.journal_seq == 42 && e.host == "host-1"));
+    assert!(
+        audit
+            .entries()
+            .all(|e| e.journal_seq == 42 && e.host == "host-1")
+    );
     assert_eq!(audit.exercised(&GRANT_A).len(), 3);
 }
 
@@ -152,15 +156,55 @@ fn failed_lookup_is_audited_and_counted_in_exercised() {
 fn bounded_ring_buffer_tracks_evictions_and_forget_preserves_evicted_count() {
     // Zero capacity clamps to 1.
     let mut tiny = ReadAudit::with_capacity(0);
-    tiny.record(make_entry(GRANT_A, HOLDER_A, "h1", "s1", "p", 1, ReadResult::Answered(1)));
-    tiny.record(make_entry(GRANT_A, HOLDER_A, "h1", "s2", "p", 2, ReadResult::Answered(1)));
+    tiny.record(make_entry(
+        GRANT_A,
+        HOLDER_A,
+        "h1",
+        "s1",
+        "p",
+        1,
+        ReadResult::Answered(1),
+    ));
+    tiny.record(make_entry(
+        GRANT_A,
+        HOLDER_A,
+        "h1",
+        "s2",
+        "p",
+        2,
+        ReadResult::Answered(1),
+    ));
     assert_eq!(tiny.len(), 1);
     assert_eq!(tiny.evicted(), 1);
 
     let mut audit = ReadAudit::with_capacity(2);
-    audit.record(make_entry(GRANT_A, HOLDER_A, "h1", "a", "p", 10, ReadResult::Answered(1)));
-    audit.record(make_entry(GRANT_B, HOLDER_B, "h1", "b", "p", 20, ReadResult::Answered(2)));
-    audit.record(make_entry(GRANT_A, HOLDER_A, "h1", "c", "p", 30, ReadResult::Failed));
+    audit.record(make_entry(
+        GRANT_A,
+        HOLDER_A,
+        "h1",
+        "a",
+        "p",
+        10,
+        ReadResult::Answered(1),
+    ));
+    audit.record(make_entry(
+        GRANT_B,
+        HOLDER_B,
+        "h1",
+        "b",
+        "p",
+        20,
+        ReadResult::Answered(2),
+    ));
+    audit.record(make_entry(
+        GRANT_A,
+        HOLDER_A,
+        "h1",
+        "c",
+        "p",
+        30,
+        ReadResult::Failed,
+    ));
 
     assert_eq!(audit.len(), 2);
     assert_eq!(audit.evicted(), 1);
@@ -178,10 +222,42 @@ fn bounded_ring_buffer_tracks_evictions_and_forget_preserves_evicted_count() {
 #[test]
 fn exercised_groups_by_host_and_pair_across_replayed_journal_sequences() {
     let mut audit = ReadAudit::default();
-    audit.record(make_entry(GRANT_A, HOLDER_A, "host-a", "alice", "follows", 10, ReadResult::Answered(2)));
-    audit.record(make_entry(GRANT_A, HOLDER_A, "host-b", "alice", "follows", 12, ReadResult::Answered(2)));
-    audit.record(make_entry(GRANT_A, HOLDER_A, "host-a", "alice", "follows", 5, ReadResult::Failed));
-    audit.record(make_entry(GRANT_A, HOLDER_A, "host-a", "alice", "follows", 10, ReadResult::Answered(3)));
+    audit.record(make_entry(
+        GRANT_A,
+        HOLDER_A,
+        "host-a",
+        "alice",
+        "follows",
+        10,
+        ReadResult::Answered(2),
+    ));
+    audit.record(make_entry(
+        GRANT_A,
+        HOLDER_A,
+        "host-b",
+        "alice",
+        "follows",
+        12,
+        ReadResult::Answered(2),
+    ));
+    audit.record(make_entry(
+        GRANT_A,
+        HOLDER_A,
+        "host-a",
+        "alice",
+        "follows",
+        5,
+        ReadResult::Failed,
+    ));
+    audit.record(make_entry(
+        GRANT_A,
+        HOLDER_A,
+        "host-a",
+        "alice",
+        "follows",
+        10,
+        ReadResult::Answered(3),
+    ));
 
     let groups = audit.exercised(&GRANT_A);
     assert_eq!(groups.len(), 2);
@@ -200,9 +276,33 @@ fn exercised_groups_by_host_and_pair_across_replayed_journal_sequences() {
 #[test]
 fn grant_and_holder_queries_isolate_distinct_principals() {
     let mut audit = ReadAudit::default();
-    audit.record(make_entry(GRANT_A, HOLDER_A, "h1", "s1", "p1", 1, ReadResult::Answered(1)));
-    audit.record(make_entry(GRANT_B, HOLDER_A, "h1", "s2", "p2", 2, ReadResult::Answered(1)));
-    audit.record(make_entry(GRANT_B, HOLDER_B, "h2", "s3", "p3", 3, ReadResult::Failed));
+    audit.record(make_entry(
+        GRANT_A,
+        HOLDER_A,
+        "h1",
+        "s1",
+        "p1",
+        1,
+        ReadResult::Answered(1),
+    ));
+    audit.record(make_entry(
+        GRANT_B,
+        HOLDER_A,
+        "h1",
+        "s2",
+        "p2",
+        2,
+        ReadResult::Answered(1),
+    ));
+    audit.record(make_entry(
+        GRANT_B,
+        HOLDER_B,
+        "h2",
+        "s3",
+        "p3",
+        3,
+        ReadResult::Failed,
+    ));
 
     assert_eq!(audit.for_grant(&GRANT_A).count(), 1);
     assert_eq!(audit.for_grant(&GRANT_B).count(), 2);

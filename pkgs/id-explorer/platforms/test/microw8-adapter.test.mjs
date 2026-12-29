@@ -251,3 +251,30 @@ test("MicroW8 refreshes memBytes/memView after start() calls memory.grow(1) (ora
   assert.equal(f1.frameDirty, true);
 });
 
+test("MicroW8 snapshot/restore rejects non-canonical base64 and stays within 25 ms budget (oracle: RFC 4648 & alerting-thresholds.json)", () => {
+  const adapter = createMicrow8Adapter();
+  assert.equal(adapter.load(beaconWasm, { cartId: "microw8/beacon" }).ok, true);
+  assert.equal(adapter.runFrame().ok, true);
+
+  const t0 = performance.now();
+  const snap = adapter.snapshot();
+  const snapMs = performance.now() - t0;
+  assert.equal(snap.ok, true);
+  assert.ok(snapMs < 25, `MicroW8 snapshot() took ${snapMs.toFixed(2)}ms (>= 25ms cap)`);
+
+  // Non-canonical base64 (embedded whitespace / invalid chars) must be rejected atomically.
+  const badWs = structuredClone(snap.envelope);
+  badWs.payload.memoryBase64 = ` ${badWs.payload.memoryBase64.slice(1)}`;
+  assert.equal(adapter.restore(badWs).ok, false);
+
+  const badChar = structuredClone(snap.envelope);
+  badChar.payload.memoryBase64 = `!${badChar.payload.memoryBase64.slice(1)}`;
+  assert.equal(adapter.restore(badChar).ok, false);
+
+  // Valid envelope round-trips cleanly within 25 ms.
+  const t1 = performance.now();
+  const rest = adapter.restore(snap.envelope);
+  const restMs = performance.now() - t1;
+  assert.equal(rest.ok, true);
+  assert.ok(restMs < 25, `MicroW8 restore() took ${restMs.toFixed(2)}ms (>= 25ms cap)`);
+});

@@ -26,21 +26,22 @@ Inputs are ASCII-trimmed before matching:
 - **`records`**: Emits JSON with `round`, `score`, `burnt`, `baked`, `active_cook` (`"A"` or `"B"`), `ticket` (`"Soup"`, `"Stew"`, or `"Tart"`), `done`, and `app_result` (`app_id: "galley-rush"`, `result_kind: "match"`, `players: ["Cook A", "Cook B"]`, `outcome` in `"in_progress" | "service_saved" | "service_failed"`, `summary`).
 - **`snapshot` / `restore`**: Version-4 JSON save (`<= 512` UTF-8 bytes) containing `version` (`4`), `seed` (`0..=999999`), `round` (`1..=8`), `score`, `burnt`, `baked`, `claim_a`, `claim_b` (`9` when unlocked, `0..=2` when locked), `active` (`0` or `1`), `points`, `streak`, `best_streak`, `solo`, and bounded `level` (1..5), `debt` (<=1500), `hints` (<=2), `restarts`, `hint_round`. Legacy v1/v2/v3 saves restore with defaults. `restore` validates all counter and pending-claim invariants (including points + hint spend) and falls back to `init(0)` on invalid or oversized saves.
 
-## Platforms, Build, and Check
+## Host ABI & Platform Contracts
 
-Declared in `app.toml`:
+Declared in `pkgs/id/apps/galley-rush/app.toml` and verified against `game/Game.roc` and the host adapters (see `../../docs/ABI.md` and `../../docs/WANTS_PROTOCOL.md`):
 
-- **App ID / Route**: `id = "galley-rush"`, `name = "Galley Rush"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action"]`, `[program]` `kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/galley-rush"`, `wasm_bundle = "web/galley-rush-web.wasm"`.
-- **Platforms**: `["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]` (`default_surface = "text"`, `line_mode = true`). Hotseat only in this slice; it does not claim paired network seats.
-- **Purity & Permissions**: `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` in `game/Game.roc`).
+- **Manifest & Routing**: `id = "galley-rush"`, `name = "Galley Rush"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action"]`, `[program]` `kind = "roc-world"` (`source = "program/"`), `[interfaces.web]` `mode = "adapter"` (`route = "/galley-rush"`), `wasm_bundle = "web/galley-rush-web.wasm"`.
+- **Supported Platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "text"`, `line_mode = true`). Hotseat only in this slice; it does not claim paired network seats.
+- **Purity & Permissions**: `purity = "pure"`, `permissions = []`, matching `wants = |_model| "{}"` at `game/Game.roc:399` (33 inline `expect` tests).
+- **Adapter Bindings**: `program/main.roc` and `web/main.roc` export `program = Game.program`; `stdio/main.roc` wraps `Game.program` in a custom line-oriented `program = { init, update, view }`.
 
-Build and test commands:
+Build and test commands (from repository root):
 
 ```sh
-cd game && roc test main.roc   # 33 inline expect tests in game/Game.roc
-cd ../program && ./build.sh
-cd ../web && ./build.sh
-cd ../stdio && ./build.sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/galley-rush/game/main.roc
+nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/galley-rush/program && ./build.sh'
+nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/galley-rush/web && ./build.sh'
+nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/galley-rush/stdio && ./build.sh'
 ```
 
 Build and test the compiled hosts on Fleet; no generated WebAssembly binaries

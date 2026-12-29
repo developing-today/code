@@ -13,7 +13,7 @@ and caches the result **indefinitely** (no TTL/eviction in v1).
   and keying live in `src/key.ts`; index.ts calls `queryKey`
   directly only for the inspect/purge routes (search keying runs
   in `src/search.ts`).
-- `src/cache_do.ts` — the `QueryCache` DO: one per query key;
+- `src/cache_do.ts` — the `QueryCache` DO (`QUERY_CACHE` binding, `wrangler.toml` migration `v1` and `cloudflare.config.ts`): one per query key;
   check-and-fill runs inside the DO so a fan-out happens once.
   State machine: absent → embedded → complete; the embedding is
   persisted before the search runs.
@@ -271,7 +271,9 @@ Worker release workflow is not used. The workflow tests the source,
 uploads with the pinned `cf` tool, stages the candidate at 0%, verifies
 the exact `/version` commit, and promotes only after that gate.
 `cloudflare.config.ts` is the deploy source of truth; `wrangler.toml`
-drives local dev, tests, and D1 migrations. Keep the two in step.
+drives local dev and tests, and D1 migrations apply through
+`cf d1 migrations` over the same `migrations/` dir. Keep the two in
+step.
 
 ```sh
 # Operator recovery continues to use the same pinned versions tools;
@@ -300,8 +302,9 @@ bun run record-deploy -- --version-id <previous-version-id> \
   --commit <its sha> --event rollback --rollback-of <version rolled back from>
 ```
 
-The script writes through `wrangler d1 execute` to the
-atlas-hot-cache database; the row it appends is the one
+The script writes through `cf d1 query` to the atlas-hot-cache
+database (addressed by id, from `HOT_CACHE_DATABASE_ID` or the
+`cloudflare.config.ts` default); the row it appends is the one
 `VersionRegistry.recordWorkerDeploy` builds in
 `src/version_registry.ts`.
 

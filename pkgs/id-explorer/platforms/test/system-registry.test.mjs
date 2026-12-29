@@ -137,16 +137,16 @@ test("createSystemRegistry rejects duplicates and supports status/extension quer
     /Duplicate systemId/
   );
   const reg = createSystemRegistry(BUILTIN_SYSTEMS);
-  assert.equal(reg.list().length, 20);
+  assert.equal(reg.list().length, 25);
   assert.equal(BUILTIN_SYSTEMS[0].systemId, "wasm4");
   assert.equal(reg.listByStatus("active").length, 10);
-  assert.equal(reg.listByStatus("experimental").length, 10);
+  assert.equal(reg.listByStatus("experimental").length, 15);
   assert.equal(reg.listByStatus("blocked-license").length, 0);
   assert.equal(reg.findByExtension(".WASM").length, 2);
   assert.equal(reg.findByExtension(".gb").length, 2);
 });
 
-test("defaultRegistry registers all 20 systems with deep parity against adapter descriptors (oracle: Contract #1 20-system parity)", async () => {
+test("defaultRegistry registers all 25 systems with deep parity against adapter descriptors (oracle: Contract #1 25-system parity)", async () => {
   const expectedIds = [
     "wasm4",
     "chip8",
@@ -168,6 +168,11 @@ test("defaultRegistry registers all 20 systems with deep parity against adapter 
     "gb",
     "gbc",
     "gba",
+    "dos",
+    "snes",
+    "genesis",
+    "psx",
+    "n64",
   ];
   assert.deepEqual(
     defaultRegistry.list().map((entry) => entry.systemId),
@@ -192,6 +197,11 @@ test("defaultRegistry registers all 20 systems with deep parity against adapter 
     ["gb", "../adapters/gb.mjs", "GB_SYSTEM_DESCRIPTOR"],
     ["gbc", "../adapters/gb.mjs", "GBC_SYSTEM_DESCRIPTOR"],
     ["gba", "../adapters/gba.mjs", "GBA_SYSTEM_DESCRIPTOR"],
+    ["dos", "../adapters/dos.mjs", "DOS_SYSTEM_DESCRIPTOR"],
+    ["snes", "../adapters/snes.mjs", "SNES_SYSTEM_DESCRIPTOR"],
+    ["genesis", "../adapters/genesis.mjs", "GENESIS_SYSTEM_DESCRIPTOR"],
+    ["psx", "../adapters/psx.mjs", "PSX_SYSTEM_DESCRIPTOR"],
+    ["n64", "../adapters/n64.mjs", "N64_SYSTEM_DESCRIPTOR"],
   ];
 
   for (const [systemId, modPath, exportName] of adapterChecks) {
@@ -334,7 +344,7 @@ test("validateSystemDescriptor reads Proxy array .length strictly once, fails cl
   }, TypeError);
 });
 
-test("all 20 registered systems enforce Contract #3 createAdapter parity, single-read TOCTOU, systemId/foreign-descriptor rejection, and revoked-Proxy fail-fast (oracle: Contract #3 R3 factory parity)", async () => {
+test("all 25 registered systems enforce Contract #3 createAdapter parity, single-read TOCTOU, systemId/foreign-descriptor rejection, and revoked-Proxy fail-fast (oracle: Contract #3 R3 factory parity)", async () => {
   const { assertAdapterContract } = await import("../adapter-contract.mjs");
   const { createWasm4Adapter } = await import("../adapters/wasm4.mjs");
   const { createGbaAdapter } = await import("../adapters/gba.mjs");
@@ -380,7 +390,7 @@ test("all 20 registered systems enforce Contract #3 createAdapter parity, single
   assert.throws(() => createGbaAdapter({ systemDescriptor: nesDesc }), /Unsupported.*systemId/i);
 
   const allSystems = defaultRegistry.list();
-  assert.equal(allSystems.length, 20);
+  assert.equal(allSystems.length, 25);
 
   for (const sys of allSystems) {
     const relMod = sys.adapterModule.replace(/^pkgs\/id-explorer\/platforms\//, "../");
@@ -409,7 +419,7 @@ test("all 20 registered systems enforce Contract #3 createAdapter parity, single
       }
     }
 
-    // 1. Mismatched / hostile systemId rejected on ALL 20/20 systems.
+    // 1. Mismatched / hostile systemId rejected on ALL 25/25 systems.
     assert.throws(
       () => mod.createAdapter({ systemId: "wrong-system" }),
       /Unsupported.*systemId/i,
@@ -484,7 +494,7 @@ test("all 20 registered systems enforce Contract #3 createAdapter parity, single
   }
 });
 
-test("all 20 BUILTIN_SYSTEMS classify honestly as cartridge-machine with rocAppPlatform=false and valid compatibility metadata (oracle: #32083 taxonomy)", () => {
+test("all 25 BUILTIN_SYSTEMS classify honestly as cartridge-machine with rocAppPlatform=false and valid compatibility metadata (oracle: #32083 taxonomy)", () => {
   assert.equal(RUNTIME_CLASSIFICATION_SCHEMA, "id.runtime-classification/v1");
   assert.deepEqual(ALLOWED_RUNTIME_KINDS, [
     "cartridge-machine",
@@ -500,8 +510,8 @@ test("all 20 BUILTIN_SYSTEMS classify honestly as cartridge-machine with rocAppP
   ]);
 
   const all = defaultRegistry.list();
-  assert.equal(all.length, 20);
-  assert.equal(defaultRegistry.listByRuntimeKind("cartridge-machine").length, 20);
+  assert.equal(all.length, 25);
+  assert.equal(defaultRegistry.listByRuntimeKind("cartridge-machine").length, 25);
   assert.equal(defaultRegistry.listByRuntimeKind("id-roc-platform").length, 0);
 
   for (const sys of all) {
@@ -696,7 +706,7 @@ test("validateSystemDescriptor backward-defaults legacy descriptors and enforces
   }
 });
 
-test("built-in cartridge machine adapters reject forged id-roc-platform promotion overrides across all 20 systems (oracle: #32083 R2 anti-spoofing)", async () => {
+test("built-in cartridge machine adapters reject forged id-roc-platform promotion overrides across all 25 systems (oracle: #32083 R2 anti-spoofing)", async () => {
   for (const sys of defaultRegistry.list()) {
     const relMod = sys.adapterModule.replace(/^pkgs\/id-explorer\/platforms\//, "../");
     const mod = await import(relMod);
@@ -853,7 +863,7 @@ test("validateDiagnostics and assertAdapterContract fail closed on revoked Proxy
   assert.equal(diagMethodReads, 1, "assertAdapterContract must read adapter.getDiagnostics strictly once");
 });
 
-test("validateSystemDescriptor, createSystemRegistry, and all 20 adapters handle pure-JSON non-primitive runtimeKind and F3 evidenceRef attacks cleanly (oracle: #32083 CH-2 & F3)", async () => {
+test("validateSystemDescriptor, createSystemRegistry, and all 25 adapters handle pure-JSON non-primitive runtimeKind and F3 evidenceRef attacks cleanly (oracle: #32083 CH-2 & F3)", async () => {
   const base = BUILTIN_SYSTEMS[0];
   const badRuntimeKind = JSON.parse('{"toString":null,"valueOf":null}');
   const withConf = sampleDescriptor({
@@ -884,7 +894,7 @@ test("validateSystemDescriptor, createSystemRegistry, and all 20 adapters handle
     assert.match(regErr.message, /Invalid system descriptor/);
   }
 
-  // CH-2: all 20 built-in adapters throw domain Error (not raw TypeError) on bad runtimeKind.
+  // CH-2: all 25 built-in adapters throw domain Error (not raw TypeError) on bad runtimeKind.
   for (const sys of defaultRegistry.list()) {
     const relMod = sys.adapterModule.replace(/^pkgs\/id-explorer\/platforms\//, "../");
     const mod = await import(relMod);

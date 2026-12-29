@@ -77,7 +77,7 @@ test("oracle: session HTML and CSS agree with the player input state", () => {
     assert.equal(tag.includes('tabindex="-1"'), mode !== "all");
   }
   assert.match(css, /\[data-focus\] #session-tabs\s*\{\s*display: none/);
-  assert.match(css, /body:not\(\[data-focus\]\):is\(\[data-session-tab="saves"\], \[data-session-tab="share"\]\)\s+#controls > :is\(#keys, #line/);
+  assert.match(css, /body:not\(\[data-focus\]\):is\(\[data-session-tab="saves"\], \[data-session-tab="share"\]\)\s+#controls\s+>\s+:is\(#keys, #line/);
   // Record every snapshot before suppressing input so a held reset does
   // not fire again when leaving Options.
   const poll = source.slice(source.indexOf("const edges = gamepadEdges("), source.indexOf("gamepadControls = { destroy()"));

@@ -87,21 +87,21 @@ report `formation_moves_in` and `danger`.
 
 ## Manifest & Transport
 
-`app.toml` declares app ID `orbit` (`name = "Orbit Arcade"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`), program `kind = "roc-world"` (`source = "program/"`), web adapter route `/orbit` (`mode = "adapter"`, `wasm_bundle = "web/orbit-web.wasm"`), `default_surface = "screen"`, `line_mode = true`, `purity = "pure"`, and `permissions = []` across all 8 declared platforms.
+`app.toml` declares app ID `orbit` (`name = "Orbit Arcade"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "shooter"]`), program `kind = "roc-world"` (`source = "program/"`), web adapter route `/orbit` (`mode = "adapter"`, `wasm_bundle = "web/orbit-web.wasm"`), `default_surface = "screen"`, `line_mode = true`, `purity = "pure"`, and `permissions = []` across all 8 declared platforms.
 
 `[platforms.transport]` declares `latency_class = "interactive"`, `preferred_carriers = ["ws"]`, `degraded_carriers = ["poll"]`, and `degraded_warning = "Polling delays the next visible tick in a shared session; use a WebSocket client for pushed updates."`.
 
-`game/Game.roc` emits the empty `wants` envelope `"{}"` and includes 40 inline `expect` checks.
+`game/Game.roc:1121` emits the empty `wants` envelope `wants = |_model| "{}"` and `game/Game.roc` includes `96` inline `expect` checks.
 
 ## Hosts and Checks
 
-Run these commands in the pinned ID build environment on a Fleet runner from `pkgs/id/apps/orbit/`:
+Run these commands from the repository root inside the pinned `pkgs/id` Nix development shell:
 
 ```sh
-roc test game/main.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/orbit/game/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/orbit/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/orbit/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/orbit/stdio/build.sh
 ```
 
 - `program/build.sh` builds, optimizes (`wasm-opt -Os --all-features`), strips, and validates `program/orbit.wasm` (`--target=wasm32 --wasm-memory=8454144`).
@@ -110,7 +110,9 @@ bash stdio/build.sh
 
 ## Host ABI & Platform Contracts
 
-- **`program/main.roc` (`roc-world`):** Binds `../../../examples/roc-world/platform.roc` with `program = Game.program` (`init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore`). `wants = |_model| "{}"` at `game/Game.roc:1121` matches `app.toml` `purity = "pure"` and `permissions = []`. Built by standalone `program/build.sh` to `program/orbit.wasm`.
+Follows the [`roc-world` Host ABI](../../examples/roc-world/ABI.md):
+
+- **`program/main.roc` (`roc-world`):** Binds `../../../examples/roc-world/platform.roc` with `program = Game.program` (`init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore`; `game/Game.roc:72`). `layout` (`game/Game.roc:1073`) delegates to `view(model)`, `records` (`game/Game.roc:1080`), `wants = |_model| "{}"` (`game/Game.roc:1121`, matching `app.toml` `purity = "pure"` and `permissions = []`), `snapshot` (`game/Game.roc:1131`), and `restore` (`game/Game.roc:1157`) implement the host ABI hooks. Built by standalone `program/build.sh` to `program/orbit.wasm`.
 - **`web/main.roc` (`roc-web-wasm`):** Binds `../../../examples/roc-web-wasm/platform.roc` with `program = Game.program`. Built by standalone `web/build.sh` to `web/orbit-web.wasm`, matching `app.toml` `wasm_bundle`.
 - **`stdio/main.roc` (`roc-stdio`):** Binds `../../../examples/roc-stdio/platform.roc` with a custom `program = { init, update, view }` wrapper over `Game.program` and `../../../examples/roc-world/package.roc`. Built by standalone `stdio/build.sh` (`--target=x64musl`) to `stdio/orbit-stdio`.
 - **Screen-surface adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`):** Hosted through the shared `roc-world` program with `default_surface = "screen"`, `line_mode = true`, and `[platforms.transport]` (`latency_class = "interactive"`, `preferred_carriers = ["ws"]`, `degraded_carriers = ["poll"]`).

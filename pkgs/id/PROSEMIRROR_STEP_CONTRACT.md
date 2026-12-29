@@ -268,8 +268,9 @@ Neither client ID nor possession of a socket provides this evidence.
   framing. Reject duplicate fields, trailing data, overflow and any
   inconsistency with the signed header.
 - A private group uses DCGKA by default (#32510). Other tiers may opt in.
-  The header commits to the stored ciphertext. Cleared readers verify the
-  plaintext frame after decryption. A relay can check signatures and order
+  The p2panda header commits to the original editor frame. A second author
+  signature binds that header to the ciphertext bundle. Cleared readers
+  verify the frame after decryption. A relay can check signatures and order
   without getting plaintext. Retain classification restrictions even on
   group metadata and on the session roster.
 - Under [the document's version lock](crates/id-web/src/collab.rs), require
@@ -280,6 +281,48 @@ Neither client ID nor possession of a socket provides this evidence.
   before acknowledgment or broadcast. Refusal of any step commits nothing.
   A duplicate ID reuses the recorded outcome. A conflicting operation at
   one position is evidence to retain and report.
+
+#### Private group editor and relay
+
+The private host synchronizes its group event store and signed access
+history before opening the editor. Use `SignedGroup::join_access` for
+the authenticated target and current edit permission. Only a local
+endpoint with the matching device keys can open the session. Check the
+directory head and signed roster again after role or membership changes.
+On removal, immediately abort the affected editor and distribute the
+verified DCGKA removal controls before continuing on other devices.
+
+Use `openPrivateGroupEditor` with a trusted local replica. Bind its
+`join` callback to those checks and its initial snapshot to an independently
+authenticated opening. The host's send callback signs and encrypts the
+editor's exact frame. Return the authenticated batch only after successful
+retention. The receive callback must decrypt and verify the next packet
+with `SignedGroup::receive` before returning its batch and frame. Refresh
+the editor on a role change. Abort its signal on revocation or session
+loss. The ordinary editor and plaintext checkpoint paths still reject
+private group documents.
+
+Use one host-owned `OpaqueRelay` database per document. The host supplies
+a byte ceiling for retained wire packets and conflicting signed headers.
+`retain_packet` checks the writing account, actual signatures, roster,
+opening and both positions. Exact retries reuse the stored outcome.
+`relay_packet` rechecks the live reader and returns ciphertext only.
+An independently authorized auditor can call `audit` with the original
+admission pins and signed history after removal. The storage node needs
+no account keys. The relay cannot validate a PM fold, reconstruct a
+private snapshot or distribute group keys. Keep its metadata private.
+
+The signed membership test uses fixed frames by default. On a disposable
+Fleet worker with Node 24, Bun, Chromium and the pinned Rust toolchain,
+run from `pkgs/id` to exercise three independent browser contexts through
+the real editor, signed membership, opaque database reopen, role change,
+removal, key rotation and grant-holder read. It opens no listener.
+
+```sh
+(cd ../id-explorer && npm install --no-audit --no-fund && node node_modules/playwright-core/cli.js install --with-deps chromium)
+(cd web && bun install --frozen-lockfile)
+ID_GRAPH_GROUP_BROWSER=1 cargo test --locked -p id-web --lib test_signed_membership_and_cold_replica_gate_live_group_delivery -- --nocapture
+```
 
 ### 4. Session close
 
@@ -340,14 +383,14 @@ bun run test src/collab-graph.test.ts src/prosemirror-step-corpus.test.ts src/co
 
 A full integration run must additionally verify these outcomes.
 
-| Path | Required observation |
-| --- | --- |
-| Web create and CLI lookup | `id cat` by descriptor and by bound name returns the same authorized checkpoint. A rebind preserves the old pin. |
-| Two steps in one batch | One author operation, one session position, PM version +2. The cold fold matches the saved PM bytes and hash. |
-| Valid prefix then invalid position | Rejection at index 1 leaves the prior PM bytes, version, op log and changelog intact. |
-| Concurrent writers | Catch-up follows the host sequence. Reordering, a bad signer or altered body fails at the affected batch. Preserve competing heads through range sync. |
-| Session close and retry | Exactly one host-signed entry, correct batch range or null, and no cursor graph objects. |
-| Replay labels | Live is captured-only. Complete verified closed history is class 1. Name the missing range for class 2 when state survives elsewhere. Lost state is class 3. Withheld evidence and invalid signatures are separate from lost state. |
+| Path                               | Required observation                                                                                                                                                                                                                |
+| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Web create and CLI lookup          | `id cat` by descriptor and by bound name returns the same authorized checkpoint. A rebind preserves the old pin.                                                                                                                    |
+| Two steps in one batch             | One author operation, one session position, PM version +2. The cold fold matches the saved PM bytes and hash.                                                                                                                       |
+| Valid prefix then invalid position | Rejection at index 1 leaves the prior PM bytes, version, op log and changelog intact.                                                                                                                                               |
+| Concurrent writers                 | Catch-up follows the host sequence. Reordering, a bad signer or altered body fails at the affected batch. Preserve competing heads through range sync.                                                                              |
+| Session close and retry            | Exactly one host-signed entry, correct batch range or null, and no cursor graph objects.                                                                                                                                            |
+| Replay labels                      | Live is captured-only. Complete verified closed history is class 1. Name the missing range for class 2 when state survives elsewhere. Lost state is class 3. Withheld evidence and invalid signatures are separate from lost state. |
 
 ### Fleet proof for the private host
 
@@ -371,7 +414,7 @@ export ID_PM_FOLD_CLI="$PWD/web/src/test-fixtures/fold-graph-editor.ts"
   cd web
   bun install --frozen-lockfile
   bun run typecheck
-  bun run test src/collab-graph-editor.test.ts src/collab-graph.test.ts src/collab.test.ts src/editor.test.ts src/collab-step-budget.test.ts src/prosemirror-step-corpus.test.ts
+  bun run test src/collab-graph-live.test.ts src/collab-graph-editor.test.ts src/collab-graph.test.ts src/collab.test.ts src/editor.test.ts src/collab-step-budget.test.ts src/prosemirror-step-corpus.test.ts
   ID_GRAPH_EDITOR_WRITE="$out/seed.json" bun run test src/collab-graph-native.test.ts
 )
 cargo test --locked -p id-store --lib collab_graph
@@ -392,3 +435,97 @@ collection by graph ID, signed name and revision pin. Its stdout must
 match the editor bytes exactly. A mismatched owner must get no bytes. The explicit native tests use a pinned editor fixture
 and synthetic signing identities. They neither publish a collection nor
 enable an HTTP endpoint.
+
+### Fleet proof for live sessions
+
+Use the same revision for both native examples and the browser client.
+Run these commands from `pkgs/id` on Fleet with Node 24, Bun, the repository
+Rust toolchain and Chromium's system libraries. The checkout above includes
+`apps/tic-tac-toe/program/tic-tac-toe.wasm`, which the CLI embeds even when
+only the web examples are built. A narrower checkout must also include that
+directory, the web scripts, editor fixtures and Explorer's graph modules.
+
+```sh
+set -eu
+test -s apps/tic-tac-toe/program/tic-tac-toe.wasm
+(cd web && bun install --frozen-lockfile && bun run typecheck)
+(
+  cd ../id-explorer
+  npm install --no-save --no-package-lock --include=dev ws@8
+  node node_modules/playwright-core/cli.js install chromium --only-shell
+)
+cargo build --locked -p id-web --example collab_graph_peer --example collab_graph_authority
+bin="${CARGO_TARGET_DIR:-$PWD/target}/debug/examples"
+export ID_GRAPH_BROWSER_BRIDGE="$bin/collab_graph_peer"
+export ID_GRAPH_AUTHORITY="$bin/collab_graph_authority"
+export ID_GRAPH_EDITOR="$PWD/web/src/test-fixtures/fold-graph-editor.ts"
+test -x "$ID_GRAPH_BROWSER_BRIDGE" && test -x "$ID_GRAPH_AUTHORITY" || exit 1
+node web/scripts/collab-graph-browser.mjs
+```
+
+The driver uses Explorer's esbuild and playwright-core, plus the explicit
+WebSocket dependency above. Require both WebSocket and iroh results with
+`nativeRestart: true`. Each must show six accepted operations, replay of
+position 5 for the lost acknowledgement and positions 2 and 3 for the
+offline editor. The driver rejects changed bytes and author mismatches and
+compares the reopened database to the final editor state. A run without the
+peer helper covers WebSocket only. A run without the authority helper uses
+an in-memory replica. These are private loopback checks with fixture keys.
+
+### Private graph editor admission (#32507)
+
+The trusted shell hands the ID app an existing snapshot, its opening
+record, a revocable local replica and a function that mints a fresh
+connection for each join. A graph document cannot select a transport.
+The replica authenticates the signed directory hint and returns a target
+plus a pair of single-use endpoints. Control carries the range cursor,
+signed evidence and reservations. Only the existing binary step protocol
+and heartbeat use the data socket. Losing either closes the pair.
+
+Keep the editor private until admission and catch-up succeed. A dropped
+connection preserves the same editor and unconfirmed edits for explicit
+rejoin. Revoking the launch destroys the view. Never route the private
+contents through ordinary file saves, tag lookup or draft recovery.
+
+For the private app acceptance run the same web build, Chromium install
+and native authority build as above. With the authority and editor paths
+set, run `node web/scripts/collab-graph-app.mjs` from `pkgs/id`. This
+requires the native authority in socket mode. The test loads the built
+application in two Chromium processes and types into both editors. Both
+WS and iroh must reject stale admission, replay positions 2 and 3 and a
+lost acknowledgement at 5, resolve concurrent edits signed against the same version, then match both replica logs and the reopened
+host through version 8. Withdrawing the grant must remove each view.
+
+### Hosted session binding check (#34301)
+
+The hosted variant uses the front-door entry point and compatibility date
+from `hosted-worker/wrangler.deploy.toml` inside a private workerd runtime.
+It migrates a temporary D1 registry, provisions two ephemeral callers and
+routes each upgrade through a service binding to a separate Worker. One
+session actor owns the `GraphSessionReceiver` and grants from its live
+authority. Only the harness has the actor stub for issuing or withdrawing
+grants. Both trusted Node replicas use the hosted connector against a
+private TLS gateway with a temporary certificate. The gateway passes
+the two native headers to the front door. Each browser receives only
+single-use loopback paths and the public target from its replica.
+
+Use the Fleet checkout, Chromium, native authority and editor environment
+above. From `pkgs/id`, run
+
+```sh
+(cd hosted-worker && npm install --no-package-lock --include=dev)
+node --test hosted-worker/smoke/graph-binding.test.mjs
+(cd web && bun run build)
+ID_GRAPH_HOSTED=1 ID_GRAPH_PRESENCE=1 node web/scripts/collab-graph-app.mjs
+```
+
+The standalone test checks the unconfigured refusal, authority identity,
+fresh D1 decisions between upgrades, replay, stale membership and withdrawal.
+It echoes messages inside the actor. The browser run connects the actor to
+the native Rust authority and requires ten successful upgrades across five
+join attempts. Revoking one member closes that editor’s live connection.
+The other stays online until the host restarts. The iroh run remains
+independent of the Worker.
+
+These are private checks only. They neither provision a live caller
+directory nor activate a production graph session service.

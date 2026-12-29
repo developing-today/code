@@ -1,0 +1,344 @@
+import { chunkFixture } from "./chunk-storage-fixture.mjs";
+import assert from "node:assert/strict";
+import test from "node:test";
+import { digest } from "../graph/pack.mjs";
+import { NamedClaims } from "../src/namespace-claims.mjs";
+import { NamespaceControl } from "../src/namespace-control.mjs";
+import { signControl } from "../src/namespace-control-signatures.mjs";
+import { hex, verifies } from "../src/payments/signing.mjs";
+import { signer } from "./payments/conformance.mjs";
+import { defaults, endpoint, item, origin, storageFixture } from "./private-storage-fixture.mjs";
+
+async function session(f, operator = false, publisher) {
+  const pair = await signer(), id = publisher ?? "u-" + pair.id;
+  const cookie = "__Host-launchpad=" + hex(crypto.getRandomValues(new Uint8Array(32)));
+  const request = (body, extra = {}, signal) => new Request(endpoint, { method: "POST",
+    headers: { origin, cookie, "content-type": "application/json", ...extra }, body: JSON.stringify(body), signal });
+  const hash = await f.accounts.session(request(null));
+  f.accounts.sql("INSERT INTO web_sessions VALUES(?,?,?)", hash, id, Date.now() + 120000);
+  if (operator) f.elevate(id);
+  async function send(body, expected = 200, extra = {}) {
+    const response = await f.host.fetch(request(body, extra));
+    assert.equal(response.status, expected);
+    assert.equal(response.headers.get("cache-control"), "private, no-store");
+    const output = await response.json();
+    if (expected === 403) assert.deepEqual(output, { error: "storage-unavailable" });
+    return output;
+  }
+  const viewer = { method: "open", input: null, view: null };
+  const info = await send(viewer);
+  assert.equal(info.id, id);
+  assert.equal(info.operator, operator);
+  const { view } = info;
+  const { genesis } = await f.accounts.namespaces.primary(id);
+  return { pair, id, hash, view, send, request, viewer, namespace: genesis.id,
+    data: await f.host.bind(request(null)), remove: () => f.accounts.sql("DELETE FROM web_sessions WHERE hash=?", hash),
+    call: (method, input, status) => send({ method, input, view }, status) };
+}
+
+test("oracle: private storage enforces account, origin, role and session continuity across reports and writes", async t => {
+  const f = await storageFixture(t), a = await session(f), b = await session(f, true);
+  const { namespace, data, id, view, viewer, send, call } = a;
+  const file = item(180000);
+  await send(viewer, 403, { cookie: "" });
+  await send(viewer, 403, { origin: "https://elsewhere.test" });
+  await send({ ...viewer, admin: true }, 403);
+  await send({ ...viewer, input: "x".repeat(4096) }, 403);
+  await send({ method: "account", view: b.view, input: id }, 403);
+  await call("account", b.id, 403);
+  await call("namespace", b.namespace, 403);
+  await call("head", id, 403);
+  await call("store", namespace, 403);
+  await call("configure", { account: id, namespace, previous: null, limits: defaults, version: f.initial.id }, 403);
+  await b.call("configure", { account: id, namespace, previous: null, limits: defaults,
+    version: f.initial.id, actor: b.id }, 403);
+  assert.equal(f.state.actions.length, 0);
+  data.store(namespace, file);
+  data.request(namespace, file.object, "pin");
+  data.request(namespace, file.object, "replica");
+  await assert.rejects(b.data.serve(namespace, file.object));
+  assert.deepEqual((await data.serve(namespace, file.object)).bytes, file.bytes);
+  const report = await call("namespace", namespace);
+  assert.deepEqual(report.usage, { storedBytes: 180000, egressBytes: f.state.bytes, pinRequests: 1, replicaRequests: 1 });
+  assert.ok(f.state.bytes > file.bytes.length);
+  assert.equal(f.meter(namespace, id).report().series.storage.at(-1).egressBytes, f.state.bytes);
+  for (const hidden of [a.hash, view, file.object, file.file.label]) assert.equal(JSON.stringify(report).includes(hidden), false);
+  const change = { account: id, namespace, previous: null, limits: { ...defaults, uploadsPerMinute: 0 },
+    version: report.version };
+  const saved = await b.call("configure", change);
+  assert.equal((await call("account", id)).version, saved);
+  assert.throws(() => data.store(namespace, item(1)), { code: "storage-denied" });
+  assert.equal(f.state.withdrawn, false);
+  await b.call("configure", change, 403);
+  assert.equal(f.state.actions.length, 1);
+  const signed = JSON.parse(f.accounts.sql("SELECT data FROM storage_allowances WHERE id=?", saved)[0].data);
+  assert.ok(await verifies(f.initial.record.actor, signed.signature, "storage-allowance", signed.record));
+  f.state.withdrawn = true;
+  assert.throws(() => data.request(namespace, file.object, "pin"));
+  f.state.withdrawn = false;
+  data.drop(namespace, file.object);
+  f.host = f.open();
+  await call("account", id, 403);
+  const fresh = await send(viewer);
+  const restored = await send({ method: "namespace", input: namespace, view: fresh.view });
+  assert.equal(restored.usage.storedBytes, 0);
+  assert.equal(restored.version, saved);
+  const links = f.accounts.links;
+  assert.ok(links.join(a.id, b.id));
+  links.choose(a.hash, a.id, b.id);
+  await send(viewer, 403);
+  assert.throws(() => data.store(namespace, item(3)));
+});
+
+test("oracle: logout during a send charges interrupted bytes and retires both interfaces", async t => {
+  const f = await storageFixture(t), a = await session(f), admin = await session(f, true);
+  const file = item(180000);
+  a.data.store(a.namespace, file);
+  f.state.onBytes = () => { if (f.state.bytes > 4096) a.remove(); };
+  await assert.rejects(a.data.serve(a.namespace, file.object));
+  assert.ok(f.state.bytes > 4096 && f.state.bytes < file.file.size);
+  assert.equal((await admin.call("namespace", a.namespace)).usage.egressBytes, f.state.bytes);
+  await a.call("account", a.id, 403);
+  assert.throws(() => a.data.drop(a.namespace, file.object));
+});
+
+test("oracle: authority loss during signature verification rolls back the exact policy update", async t => {
+  const f = await storageFixture(t), a = await session(f), admin = await session(f, true);
+  const change = { account: a.id, namespace: a.namespace, previous: null, limits: defaults, version: f.initial.id };
+  const verify = crypto.subtle.verify.bind(crypto.subtle);
+  t.mock.method(crypto.subtle, "verify", async (...args) => {
+    const valid = await verify(...args);
+    f.elevate(admin.id, false);
+    return valid;
+  });
+  await admin.call("configure", change, 403);
+  assert.equal(f.state.actions.length, 1);
+  assert.equal((await a.call("account", a.id)).scope, "default");
+  assert.equal(f.accounts.sql("SELECT count(*) AS n FROM storage_allowances")[0].n, 1);
+  await admin.call("account", a.id, 403);
+  f.elevate(admin.id);
+  f.state.approved = admin.remove;
+  await admin.call("configure", change, 403);
+  assert.equal(f.state.actions.length, 2);
+  assert.equal((await a.call("account", a.id)).scope, "default");
+});
+
+test("oracle: group owners share one allowance, signing a transfer changes attribution and membership stays live", async t => {
+  const f = await storageFixture(t), a = await session(f), b = await session(f), admin = await session(f, true);
+  const authority = f.accounts.namespaces;
+  const group = "group:" + digest(Uint8Array.of(1));
+  const proof = digest(Uint8Array.of(2));
+  f.state.members.set(group, b.id);
+  const at = Date.now();
+  const named = new NamedClaims(authority, {
+    normalize: raw => ({ raw, normalized: raw.toLowerCase(), skeleton: raw.toLowerCase() }),
+    evidence: (actor, normalized, skeleton) => ({ actor, owner: actor, normalized, skeleton,
+      classification: "public", ceiling: "public", issued: at, expires: at + 86400000, standing: "good",
+      gate: "standard", verification: null, minAgeMs: 0, minActivity: 1 }),
+  });
+  const namespace = (await named.claim(a.id, "Meadow")).genesis.id;
+  const control = new NamespaceControl(authority, { key: id => id.slice(2), ceiling: () => "public",
+    groupExists: id => id === group, membership: (id, who) => f.state.members.get(id) === who && proof });
+  const { era } = control.inspect(namespace, a.id);
+  const act = async (who, operation, data) => control.commit(await signControl(who.pair.key, {
+    schema: "id.namespace.control/v1", namespace, actor: who.id, era, operation, nonce: crypto.randomUUID(),
+    at: Date.now(), data }));
+  a.data.store(namespace, item(40));
+  const offer = await act(a, "offer", { recipient: group });
+  await act(b, "accept", { offer: offer.id });
+  await a.call("namespace", namespace, 403);
+  assert.equal((await b.call("namespace", namespace)).usage.storedBytes, 0);
+  const limits = { ...defaults, storedBytes: 50 };
+  await admin.call("configure", { account: group, namespace, previous: null, limits, version: f.initial.id });
+  b.data.store(namespace, item(50));
+  assert.throws(() => b.data.store(namespace, item(1)), { code: "storage-denied" });
+  assert.equal((await a.call("account", a.id)).usage.storedBytes, 40);
+  assert.equal((await b.call("account", group)).usage.storedBytes, 50);
+  assert.equal((await admin.call("namespace", namespace)).usage.storedBytes, 90);
+  f.state.members.clear();
+  await b.call("account", group, 403);
+  await b.call("namespace", namespace, 403);
+  assert.throws(() => b.data.drop(namespace, item(50).object));
+});
+
+test("private chunks stop on cookie withdrawal and settle an aborted transport without a second pull", async t => {
+  const f = await storageFixture(t), alice = await session(f), other = await session(f);
+  const { id, file, parts } = await chunkFixture(290000);
+  const { namespace, data, call, request } = alice;
+  const writer = new AbortController();
+  const upload = await f.host.bind(request(null, {}, writer.signal));
+  const arrived = Promise.withResolvers(), resume = Promise.withResolvers();
+  const stalled = upload.storeChunks(namespace, id, file, (async function* () {
+    yield* parts();
+    arrived.resolve();
+    await resume.promise;
+  })());
+  await arrived.promise;
+  try {
+    writer.abort();
+    await data.storeChunks(namespace, id, file, parts());
+  } finally { resume.resolve(); }
+  await assert.rejects(stalled);
+  await assert.rejects(other.data.readChunks(namespace, id).next());
+  const controller = new AbortController();
+  const connection = await f.open().bind(request(null, {}, controller.signal));
+  const download = connection.readChunks(namespace, id);
+  const delivered = (await download.next()).value.length;
+  controller.abort();
+  const report = await call("namespace", namespace);
+  assert.equal(report.usage.storedBytes, file.size);
+  assert.equal(report.usage.egressBytes, delivered);
+  assert.equal(report.rate.uploads, 2);
+  await assert.rejects(download.next());
+  const remaining = data.readChunks(namespace, id);
+  const extra = (await remaining.next()).value.length;
+  alice.remove();
+  await assert.rejects(remaining.next());
+  const history = f.meter(namespace, alice.id).report().series.storage;
+  assert.equal(history.reduce((sum, entry) => sum + entry.egressBytes, 0), delivered + extra);
+});
+
+function transport(f, a, file, object) {
+  const publication = digest(new TextEncoder().encode("admitted"));
+  const grant = { namespace: a.namespace, file, object, live: true, current() { return this.live; } };
+  const host = f.open((actor, selected, action) => {
+    if (actor === a.id && selected === publication && action !== "drop") return grant;
+    return null;
+  });
+  function send(action, body, { user = a, service = host, extra = {}, signal } = {}) {
+    const cookie = user.request(null).headers.get("cookie");
+    return service.fetch(new Request(endpoint + "/file/" + action, {
+      method: "POST", headers: { origin, cookie, "x-id-publication": publication,
+        "content-type": "application/octet-stream", ...extra }, signal, body, duplex: "half",
+    }));
+  }
+  return { send, grant };
+}
+
+test("file transport uses a live publisher binding and accounts for the authenticated operation", async t => {
+  const f = await storageFixture(t), a = await session(f), b = await session(f);
+  const { file, bytes, object } = item(19000);
+  const { grant, send } = transport(f, a, file, object);
+  for (const options of [{ user: b }, { service: f.host }, { extra: { origin: "https://other.test" } },
+    { extra: { "x-id-publication": object } }, { extra: { "content-length": "1" } }])
+    assert.equal((await send("store", bytes, options)).status, 403);
+  assert.equal((await send("store", new Uint8Array(bytes.length))).status, 403);
+  assert.equal((await send("store", bytes.subarray(1))).status, 403);
+  assert.equal((await send("store", bytes)).status, 204);
+  assert.equal((await send("pin", new Uint8Array([1]), { extra: { "content-length": "0" } })).status, 403);
+  assert.equal((await send("pin", new Uint8Array())).status, 204);
+  assert.equal((await send("replica")).status, 204);
+  for (const action of ["drop", "configure", "serve?account=" + a.id])
+    assert.equal((await send(action)).status, 403);
+  const result = await send("serve");
+  assert.equal(result.headers.get("content-disposition"), "attachment");
+  assert.equal(result.headers.get("cache-control"), "private, no-store");
+  assert.deepEqual(new Uint8Array(await result.arrayBuffer()), bytes);
+  const { usage } = await a.call("namespace", a.namespace);
+  assert.deepEqual(usage, { storedBytes: file.size, egressBytes: f.state.bytes, pinRequests: 1, replicaRequests: 1 });
+  assert.ok(usage.egressBytes >= file.size);
+  grant.live = false;
+  assert.equal((await send("serve")).status, 403);
+  grant.live = true;
+  a.remove();
+  assert.equal((await send("serve")).status, 403);
+});
+
+test("chunk transport checks each pull, reconciles cancellation and discards a revoked write", async t => {
+  const f = await storageFixture(t), a = await session(f);
+  const { id, file, bytes } = await chunkFixture(290000);
+  const { grant, send } = transport(f, a, file, id);
+  const started = Promise.withResolvers(), resume = Promise.withResolvers();
+  const held = send("store", (async function* () {
+    yield bytes.subarray(0, 150000);
+    started.resolve();
+    await resume.promise;
+    yield bytes.subarray(150000);
+  })());
+  await started.promise;
+  grant.live = false;
+  resume.resolve();
+  assert.equal((await held).status, 403);
+  assert.equal(f.accounts.sql("SELECT * FROM storage_uploads").length, 0);
+  grant.live = true;
+  assert.equal((await send("store", bytes)).status, 204);
+  const usage = async () => (await a.call("account", a.id)).usage;
+  assert.equal((await usage()).storedBytes, bytes.length);
+  assert.deepEqual(new Uint8Array(await (await send("serve")).arrayBuffer()), bytes);
+  const delivered = (await usage()).egressBytes;
+  assert.equal(delivered, bytes.length);
+  const stream = (await send("serve")).body.getReader();
+  const first = await stream.read();
+  assert.ok(first.value.length && first.value.length < bytes.length);
+  await stream.cancel();
+  assert.equal((await usage()).egressBytes, delivered + first.value.length);
+  const reader = (await send("serve")).body.getReader();
+  const part = await reader.read();
+  grant.live = false;
+  await assert.rejects(reader.read(), /storage-unavailable/);
+  assert.equal((await usage()).egressBytes, delivered + first.value.length + part.value.length);
+  grant.live = true;
+  const paused = (await send("serve")).body.getReader();
+  a.remove();
+  await assert.rejects(paused.read(), /storage-unavailable/);
+});
+
+test("a promoted built-in supplies the exact metered file and stops delivery on withdrawal", async t => {
+  const { builtIn } = await import("./builtin-fixture.mjs");
+  const b = await builtIn(t);
+  const f = await storageFixture(t, b.db);
+  const a = await session(f, false, b.first.publisher);
+  assert.equal(a.namespace, b.first.namespace);
+  const { index, host, first } = b;
+  let permitted = true;
+  const allow = scope => permitted && scope.actor === a.id && scope.object === b.wasm.id &&
+    scope.binding === first.binding && scope.namespace === a.namespace && scope.action !== "replica";
+  await assert.rejects(index.storageResolver(first, host, allow), /builtin-unknown/);
+  await index.promote(first, host, null);
+  const resolve = await index.storageResolver(first, host, allow);
+  const service = f.open(resolve);
+  const send = (action, body, publication = first.binding) => service.fetch(
+    new Request(endpoint + "/file/" + action, { method: "POST", body, headers: {
+      origin, cookie: a.request(null).headers.get("cookie"),
+      "content-type": "application/octet-stream", "x-id-publication": publication,
+    } }));
+  for (const wrong of [b.wasm.id, first.manifest, b.art.id])
+    assert.equal((await send("store", b.wasm.bytes, wrong)).status, 403);
+  assert.equal((await send("store", b.wasm.bytes)).status, 204);
+  assert.equal((await send("replica")).status, 403);
+  assert.equal((await send("pin")).status, 204);
+  const prior = resolve(a.id, first.binding, "pin");
+  permitted = false;
+  assert.equal(prior.current(), false);
+  assert.equal((await send("serve")).status, 403);
+  permitted = true;
+  const read = await send("serve");
+  assert.equal(read.status, 200);
+  assert.deepEqual(new Uint8Array(await read.arrayBuffer()), b.wasm.bytes);
+  const before = f.state.bytes;
+  f.state.onBytes = b.stop;
+  assert.equal((await send("serve")).status, 403);
+  assert.ok(f.state.bytes > before);
+  assert.equal((await send("pin")).status, 403);
+  const { usage } = await a.call("namespace", a.namespace);
+  assert.deepEqual(usage, { storedBytes: b.wasm.bytes.length, egressBytes: f.state.bytes,
+    pinRequests: 1, replicaRequests: 0 });
+});
+
+test("a promotion retires the previous storage resolver even for an identical build", async t => {
+  const { builtIn } = await import("./builtin-fixture.mjs");
+  const b = await builtIn(t);
+  const { index, host, first } = b;
+  await index.promote(first, host, null);
+  const resolve = await index.storageResolver(first, host, () => true);
+  const grant = resolve(first.publisher, first.binding, "serve");
+  assert.ok(grant.current());
+  const next = await b.issue("3");
+  await index.promote(next, host, first.binding);
+  assert.equal(grant.current(), false);
+  assert.equal(resolve(first.publisher, first.binding, "serve"), null);
+  assert.equal(resolve(first.publisher, next.binding, "serve"), null);
+  await assert.rejects(index.storageResolver(first, host, () => true), /builtin-unknown/);
+  const current = await index.storageResolver(next, host, () => true);
+  assert.equal(current(next.publisher, next.binding, "serve").object, next.artifact);
+});

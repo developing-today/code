@@ -128,6 +128,9 @@ covers it).
 Kaneo/Grist/Pad dumps are only included when the optional external dump script
 exists ([conditional dump step](../nixos/home/pm-dashboard-backup.sh#L275-L299));
 the #3142 design also calls for their own verified native restore paths.
+The scheduled timers and PM-stack process intervals driving these backup
+and collector loops are catalogued under Surface 2b and Surface 6 of
+[doc/fleet-schedule-registry.md](../doc/fleet-schedule-registry.md).
 
 **Rebuildability clarification:** `pmp_links` is the only non-rebuildable
 business relationship in the projector's disposable projection database.

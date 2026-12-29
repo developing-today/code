@@ -15,7 +15,7 @@ name: github-backup hosted freshness
 # and the external missed-run watchdog (github-backup-hosted-
 # watchdog.yml): a scheduled probe with no alerting behind it would
 # be a new silent failure domain of its own. Each normal report also
-# publishes its report as a heartbeat object in R2, outside this
+# publishes its report as a heartbeat object in private Drive, outside this
 # workflow's failure domain, which is the only evidence the
 # watchdog judges. CI tier policy: see .github/ci-policy.md.
 #
@@ -57,7 +57,7 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install rclone (Drive bundles and R2 heartbeat)
+      - name: Install rclone (Drive bundles and heartbeat)
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq rclone
@@ -108,34 +108,23 @@ jobs:
           name: hosted-freshness-${{ github.run_id }}
           path: hosted-freshness-report.json
 
-      - name: Publish the probe heartbeat to R2
+      - name: Publish and verify the probe heartbeat on private Drive
         if: always() && (github.event_name == 'schedule' || inputs.read_only == false)
         env:
-          # Tiny watchdog heartbeat only, not cold-bundle data.
-          # Configured from the environment (including the REGION /
-          # NO_CHECK_BUCKET pair the r2-backups token requires).
-          RCLONE_CONFIG_R2BAK_TYPE: s3
-          RCLONE_CONFIG_R2BAK_PROVIDER: Cloudflare
-          RCLONE_CONFIG_R2BAK_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          RCLONE_CONFIG_R2BAK_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          RCLONE_CONFIG_R2BAK_ENDPOINT: https://${{ secrets.CLOUDFLARE_ACCOUNT_ID }}.r2.cloudflarestorage.com
-          RCLONE_CONFIG_R2BAK_REGION: auto
-          RCLONE_CONFIG_R2BAK_NO_CHECK_BUCKET: "true"
+          BACKUP_DRIVE_CLIENT_ID: ${{ secrets.BACKUP_DRIVE_CLIENT_ID }}
+          BACKUP_DRIVE_CLIENT_SECRET: ${{ secrets.BACKUP_DRIVE_CLIENT_SECRET }}
+          BACKUP_DRIVE_REFRESH_TOKEN: ${{ secrets.BACKUP_DRIVE_REFRESH_TOKEN }}
         run: |
-          # The heartbeat is the report itself, at the key
-          # hosted_watchdog.HEARTBEAT_KEY names in
-          # infra/github-backup/bin/hosted_watchdog.py; keep the two
-          # in step. It is published whenever a report exists — an
-          # "attention" report still proves the probe ran — and
-          # skipped when the probe died before producing one, which
-          # is exactly the miss the watchdog exists to catch.
-          if [ -f hosted-freshness-report.json ]; then
-            rclone copyto hosted-freshness-report.json \
-              "r2bak:supabase-backups/github-backup/hosted-freshness/heartbeat.json"
-            echo "heartbeat published for run ${{ github.run_id }}"
-          else
-            echo "no report file; no heartbeat published (probe died before reporting)"
+          set -euo pipefail
+          if [ ! -f hosted-freshness-report.json ]; then
+            echo "No freshness report produced; no heartbeat published."
+            exit 1
           fi
+          source infra/github-backup/bin/setup_backup_drive_rclone.sh
+          remote="$(python3 infra/github-backup/bin/hosted_watchdog.py --print-drive-remote)"
+          rclone copyto hosted-freshness-report.json "$remote"
+          rclone cat "$remote" | cmp -s hosted-freshness-report.json -
+          echo "Drive heartbeat uploaded and read back for this run."
 
       - name: File deduplicated freshness alerts
         if: always() && (github.event_name == 'schedule' || inputs.read_only == false)

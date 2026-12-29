@@ -22,7 +22,10 @@ proptest! {
     fn admission_lock_replay_tag_and_speak_refusal_invariants(
         tag in "[a-z0-9_-]{1,16}",
         subject_suffix in "[a-z0-9]{1,12}",
-        msg in "[a-zA-Z0-9 ]{1,48}",
+        msg in "[a-zA-Z0-9 ]{1,48}".prop_filter(
+            "non-empty chat message after trim",
+            |m| !m.trim().is_empty(),
+        ),
     ) {
         let subject = format!("acct-{subject_suffix}");
         let entries_locked = vec![
@@ -47,19 +50,18 @@ proptest! {
         ];
 
         let mut restored = WorldCore::restore("w-lock", WorldLimits::default(), entries_locked)
-            .expect("restore world with lock and tag");
+            .map_err(|err| TestCaseError::fail(format!("restore world with lock and tag: {err}")))?;
         prop_assert!(restored.core.tags_of(&subject).contains(&tag));
 
         let (_, token) = restored
             .core
             .issue_capability("Guest", WorldScopes::GUEST, CapabilityBounds::default())
-            .expect("issue guest capability");
+            .map_err(|err| TestCaseError::fail(format!("issue guest capability: {err}")))?;
 
         // Speak lock refuses chat without leaking lock details, while JOIN snapshot still succeeds.
-        let chat_err = restored
-            .core
-            .chat(&token, &msg)
-            .expect_err("speak lock must refuse chat");
+        let Err(chat_err) = restored.core.chat(&token, &msg) else {
+            return Err(TestCaseError::fail("speak lock must refuse chat"));
+        };
         prop_assert!(chat_err.to_string().contains("speak lock"));
         prop_assert!(restored.core.snapshot(&token).is_ok());
 
@@ -98,17 +100,21 @@ proptest! {
         ];
 
         let mut unlocked = WorldCore::restore("w-lock", WorldLimits::default(), entries_cleared)
-            .expect("restore cleared lock and removed tag");
+            .map_err(|err| {
+                TestCaseError::fail(format!("restore cleared lock and removed tag: {err}"))
+            })?;
         prop_assert!(unlocked.core.tags_of(&subject).is_empty());
         let (_, open_token) = unlocked
             .core
             .issue_capability("Guest", WorldScopes::GUEST, CapabilityBounds::default())
-            .expect("issue guest capability after clear");
+            .map_err(|err| {
+                TestCaseError::fail(format!("issue guest capability after clear: {err}"))
+            })?;
         let seq_before = unlocked.core.current_sequence();
         let ev = unlocked
             .core
             .chat(&open_token, &msg)
-            .expect("chat succeeds after lock clear");
+            .map_err(|err| TestCaseError::fail(format!("chat succeeds after lock clear: {err}")))?;
         prop_assert_eq!(ev.sequence, seq_before + 1);
         prop_assert_eq!(unlocked.core.current_sequence(), seq_before + 1);
     }
@@ -118,13 +124,14 @@ proptest! {
         depth in 1usize..=5,
         payload in prop::collection::vec(any::<u8>(), 1..=32),
     ) {
-        let mut core = WorldCore::new("w-ops", WorldLimits::default()).expect("new world core");
+        let mut core = WorldCore::new("w-ops", WorldLimits::default())
+            .map_err(|err| TestCaseError::fail(format!("new world core: {err}")))?;
         prop_assert_eq!(core.world_id(), "w-ops");
         prop_assert_eq!(core.current_sequence(), 0);
 
         let (root_p, root_tok) = core
             .issue_capability("Root", WorldScopes::ALL, CapabilityBounds::default())
-            .expect("issue root capability");
+            .map_err(|err| TestCaseError::fail(format!("issue root capability: {err}")))?;
 
         let mut tokens = vec![root_tok.clone()];
         let mut expected_ids = vec![root_p.id];
@@ -137,7 +144,7 @@ proptest! {
                     CapabilityBounds::default(),
                     &format!("Child-{step}"),
                 )
-                .expect("attenuate capability");
+                .map_err(|err| TestCaseError::fail(format!("attenuate capability: {err}")))?;
             expected_ids.push(child_p.id);
             tokens.push(child_tok.clone());
             parent_tok = child_tok;
@@ -146,12 +153,16 @@ proptest! {
         // Every capability in the chain advances sequence strictly monotonically.
         for tok in &tokens {
             let before = core.current_sequence();
-            let ev = core.input(tok, &payload).expect("input succeeds before revoke");
+            let ev = core
+                .input(tok, &payload)
+                .map_err(|err| TestCaseError::fail(format!("input succeeds before revoke: {err}")))?;
             prop_assert_eq!(ev.sequence, before + 1);
             prop_assert_eq!(core.current_sequence(), before + 1);
         }
 
-        let page = core.events_after(&root_tok, 0).expect("events_after");
+        let page = core
+            .events_after(&root_tok, 0)
+            .map_err(|err| TestCaseError::fail(format!("events_after: {err}")))?;
         prop_assert_eq!(page.current_sequence, (depth + 1) as u64);
         prop_assert_eq!(page.events.len(), depth + 1);
         for (idx, ev) in page.events.iter().enumerate() {

@@ -2981,3 +2981,33 @@ test("oracle: touch/view watch(canvas) isolates pointerId, cleans up on off-canv
   }
 });
 
+
+test("Canopy Courier names canonical swing, steer and terminal actions", () => {
+  const r={pod:0,ticks:0,score:0,app_result:{outcome:"in_progress"}};
+  const text="CANOPY COURIER\nVine A3 E2\n|. @ .|\nQueued: none\nBeats: 0/48\nPump W";
+  const live=touchScreen("canopy-courier",r,text);
+  const commands=s=>Object.fromEntries(touchItems(s).map(i=>[i.t,itemCommands(i)]));
+  assert.deepEqual(commands(live),{Pump:["w"],Brake:["s"],Release:["x"],Left:["a"],Right:["d"],Help:["help"],Reset:["reset"]});
+  assert.deepEqual(touchBoards(live)[0].rows,[".@."]);
+  assert.deepEqual(commands(touchScreen("canopy-courier",{...r,app_result:{outcome:"fell"}},text)),{Next:["next"],Help:["help"],Reset:["reset"]});
+});
+
+test("Dragon Inn Door offers only the guest's end-of-run actions on touch screens", () => {
+  const id = "dragon-inn-door";
+  const end = { day: 31, score: 420, grade: "C", phase: "lost", buttons: ["next", "reset", "hint", "help", "undo"] };
+  const lost = touchScreen(id, end, "Day 31 | Inn | Game over");
+  assert.match(lost.status, /Game over.*31.*420.*Grade C/);
+  const choices = touchItems(lost);
+  assert.equal(choices[0].t, "Try again");
+  assert.deepEqual(choices.flatMap(itemCommands), ["next", "undo", "reset", "hint", "help"]);
+  for (const item of choices.filter(x => ["undo", "hint"].includes(x.do))) assert.match(item.sub, /25 points/);
+  const won = touchScreen(id, { ...end, phase: "won", buttons: ["next", "reset", "help"] }, "Actions: attack");
+  assert.match(won.status, /Victory/);
+  assert.equal(touchItems(won)[0].t, "Harder rematch");
+  assert.deepEqual(touchItems(won).flatMap(itemCommands), ["next", "reset", "help"]);
+  const help = touchScreen(id, end, "--- COMMANDS ---\n  next | rematch");
+  assert.match(help.shown, /rematch/);
+  const resumed = touchScreen(id, { phase: "in_progress", day: 1 }, "Day 1 | Inn |");
+  const actions = touchItems(resumed).flatMap(itemCommands);
+  assert.ok(actions.includes("talk") && actions.includes("nextday") && !actions.includes("next"));
+});

@@ -14,7 +14,7 @@ other=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 export FIXED=false FIX_PR=17 PR_STATE=OPEN PAYMENT_FUZZ_SIGNIFICANT_WIP=''
 unset GH_TOKEN GITHUB_TOKEN
 mkdir -p "$temp/bin"
-cat > "$temp/bin/git" <<'STUB'
+cat >"$temp/bin/git" <<'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
 case "$1" in
@@ -30,7 +30,7 @@ case "$1" in
   *) exit 17 ;;
 esac
 STUB
-cat > "$temp/bin/gh" <<'STUB'
+cat >"$temp/bin/gh" <<'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
 case "$1 $2" in
@@ -100,7 +100,10 @@ for (const backend of backends) {
 JS
 }
 record() { bash .github/scripts/id-payment-record.sh; }
-reject() { if record; then echo "Expected rejection"; exit 1; fi; }
+reject() { if record; then
+  echo "Expected rejection"
+  exit 1
+fi; }
 start failure
 artifact "$GITHUB_SHA" replay
 record

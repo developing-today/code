@@ -67,18 +67,36 @@ pub struct LocalShardTransport {
 }
 
 impl LocalShardTransport {
+    /// Read-only, the default: the offline oracle and replica
+    /// homes are other owners' files and are never written.
     pub fn open(path: &Path) -> Result<LocalShardTransport> {
+        Self::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )
+    }
+
+    /// Read-write, for a process that OWNS the shard files (an
+    /// embedded store it maintains itself): writes — notably
+    /// the query-embedding cache table (#34352) — land in the
+    /// files. Never use for a replica home or the offline
+    /// oracle: those files belong to another owner.
+    pub fn open_read_write(path: &Path) -> Result<LocalShardTransport> {
+        Self::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )
+    }
+
+    fn open_with_flags(path: &Path, flags: OpenFlags) -> Result<LocalShardTransport> {
         if !path.exists() {
             return Err(Error::fatal(format!(
                 "local shard: file not found: {}",
                 path.display()
             )));
         }
-        let con = Connection::open_with_flags(
-            path,
-            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-        )
-        .map_err(|e| Error::backend(format!("local shard: open {}: {e}", path.display())))?;
+        let con = Connection::open_with_flags(path, flags)
+            .map_err(|e| Error::backend(format!("local shard: open {}: {e}", path.display())))?;
         let flags = FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC;
         con.create_scalar_function("vector32", 1, flags, |ctx| {
             let t: String = ctx.get(0)?;

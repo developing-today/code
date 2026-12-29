@@ -8,23 +8,30 @@ import { classes, generate } from "./payment-fuzz/generate.mjs";
 import { generateIntegrated, integratedClasses, simulateIntegrated } from "./payment-fuzz/integrated.mjs";
 import { simulateLedger } from "./payment-fuzz/ledger-adapter.mjs";
 import { failureId } from "./payment-fuzz/promote.mjs";
-import { backends, budgets, distribution, readCorpus, run, saveCandidates, saveReport } from "./payment-fuzz/run.mjs";
+import { signedHost } from "./payment-fuzz/signed-host.mjs";
+import { backends, budgets, distribution, readCorpus, run, runSigned, saveCandidates, saveReport } from "./payment-fuzz/run.mjs";
 import { simulate } from "./payment-fuzz/simulate.mjs";
 
 const selected = process.env.PAYMENT_FUZZ_BACKEND;
 for (const backend of selected === undefined ? backends : [selected]) {
   assert.ok(backends.includes(backend), "unknown payment fuzzer backend");
-  test("payments oracle: saved and generated cases within budgets on " + backend, t => {
-    const { report, example, candidates } = run({
+  test("payments oracle: saved and generated cases within budgets on " + backend, async t => {
+    const options = {
       backend,
       seed: Number(process.env.PAYMENT_FUZZ_SEED ?? 32587),
       count: Number(process.env.PAYMENT_FUZZ_COUNT ?? 4096),
-    });
+    };
+    const { report, example, candidates } = backend === "integrated" ?
+      await runSigned(options, input => signedHost(t, input)) : run(options);
     t.diagnostic(JSON.stringify(report));
     saveReport(report);
     if (example) t.diagnostic(JSON.stringify(example));
     const path = saveCandidates(candidates);
     if (path) t.diagnostic("New payment cases in " + path);
+    if (backend === "integrated" && report.count >= 4096) {
+      for (const path of ["resume", "join", "deny", "return", "convert"])
+        assert.ok(report.signedTimingsUs[path]?.count >= Math.floor(report.count / 4096), "missing host " + path);
+    }
     assert.deepEqual({ failures: report.failures, violations: report.violations }, { failures: 0, violations: [] });
   });
 

@@ -18,7 +18,7 @@ Multi-platform Roc provenance-tracked recommendations and merged sidebar feed ap
 - **Web Interface**: `[interfaces.web] mode = "adapter"`, `route = "/recommendations"`, `wasm_bundle = "web/recommendations-web.wasm"`
 - **Platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & Input**: `default_surface = "semantic"`, `line_mode = true`
-- **Purity & Permissions**: `purity = "pure"`, `permissions = []` (`core/App.roc` `wants = |_model| "{}"`)
+- **Purity & Permissions**: `purity = "pure"`, `permissions = []` (`core/App.roc:224-225` `wants = |_model| "{}"`, per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md))
 
 ## Build & Verification
 
@@ -63,3 +63,6 @@ Multi-platform Roc provenance-tracked recommendations and merged sidebar feed ap
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Capability protocol (`core/App.roc:224-225`)**: returns `wants = |_model| "{}"`
+  per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), matching
+  [`app.toml`](app.toml) (`purity = "pure"`, `permissions = []`, 13 inline `expect` checks).

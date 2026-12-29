@@ -2,7 +2,9 @@
 
 //! Property-based tests for `id_sync::dht::directory` (Run 75, seed `f15c864a9f6ebde6`).
 
-use id_sync::dht::directory::{ALPN, Directory, Hint, MAX_PEERS, RoomListing, custom_relay, validate};
+use id_sync::dht::directory::{
+    ALPN, Directory, Hint, MAX_PEERS, RoomListing, custom_relay, validate,
+};
 use iroh::{Endpoint, RelayUrl, endpoint::presets};
 use proptest::prelude::*;
 
@@ -26,16 +28,13 @@ fn valid_selector() -> impl Strategy<Value = String> {
 }
 
 fn arb_hint() -> impl Strategy<Value = Hint> {
-    (
-        "[a-f0-9]{8,16}",
-        valid_selector(),
-        any::<u64>(),
-    )
-        .prop_map(|(endpoint, service, expires_at)| Hint {
+    ("[a-f0-9]{8,16}", valid_selector(), any::<u64>()).prop_map(
+        |(endpoint, service, expires_at)| Hint {
             endpoint,
             service,
             expires_at,
-        })
+        },
+    )
 }
 
 proptest! {

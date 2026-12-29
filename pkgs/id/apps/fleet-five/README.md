@@ -45,7 +45,7 @@ All three ships arrive for 15 cargo and the outcome `delivered`. A final total b
 
 Declared in `app.toml`:
 
-- **App ID / Route**: `fleet-five` (`name = "Fleet Five"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/fleet-five"`, `wasm_bundle = "web/fleet-five-web.wasm"`).
+- **App ID / Route**: `fleet-five` (`name = "Fleet Five"`, `version = "0.1.0"`, `primary_genre = "dice"`, `genres = ["dice", "strategy"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/fleet-five"`, `wasm_bundle = "web/fleet-five-web.wasm"`).
 - **Platforms (8)**: `["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]` (`default_surface = "text"`, `line_mode = true`, `layout` delegates directly to `view`).
 - **Purity & Permissions**: `purity = "pure"`, `permissions = []`.
 
@@ -62,5 +62,5 @@ Build and test commands (from `pkgs/id/`):
 
 - **Server / multi-surface host (`program/main.roc` -> `Game.program`)**: implements the `roc-world` host ABI documented in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md) for `roc-world`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`.
 - **Browser WebAssembly (`web/main.roc` -> `Game.program`)**: implements the `roc-web-wasm` browser ABI documented in [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md) (`mode = "adapter"`).
-- **Line-oriented stdio (`stdio/main.roc` -> `Inspect.stdio(Game.program)`)**: exposes the `roc-stdio` interface backed by the same `game/Game.roc` state machine (plus the `records` inspection command).
-- **Host subscriptions & capability requests**: `game/Game.roc` defines `wants = |_m| "{}"` (no host subscriptions or outbound requests), matching `purity = "pure"` and `permissions = []` in `app.toml`.
+- **Line-oriented stdio (`stdio/main.roc` -> `Inspect.stdio(Game.program)`)**: exposes the [`roc-stdio`](../../examples/roc-stdio/README.md) interface backed by the same `game/Game.roc` state machine (plus the `records` inspection command).
+- **Host subscriptions & capability requests**: `game/Game.roc` (lines 271–272) defines `wants = |_m| "{}"` under [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) (no host subscriptions or outbound requests), matching `purity = "pure"` and `permissions = []` in `app.toml`.

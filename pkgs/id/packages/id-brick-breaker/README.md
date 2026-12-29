@@ -32,3 +32,5 @@ or the paddle without consulting a host clock.
 cd pkgs/id/packages/id-brick-breaker
 roc test tests/package.roc
 ```
+
+The [consumer suite](tests/package.roc) exposes `Consumer` and `TextConsumer`.

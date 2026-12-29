@@ -1,5 +1,5 @@
 //! Contract test for `fleet search backup` (#14129): the verb,
-//! run end-to-end against stub `sqlite3` / `bws` / `rclone`
+//! run end-to-end against stub `sqlite3` / `rclone`
 //! executables, must reproduce the shell original's
 //! (`nixos/home/atlas-backup.sh`) observable contract —
 //!
@@ -67,21 +67,15 @@ fn fixture(tag: &str) -> Fixture {
         ),
     );
     write_tool(
-        &bin.join("bws"),
-        "#!/bin/sh\n\
-         echo '[{\"key\":\"cloudflare.r2-backups-access-key-id\",\"value\":\"test-key-id\"},\
-         {\"key\":\"cloudflare.r2-backups-secret-access-key\",\"value\":\"test-secret\"},\
-         {\"key\":\"cloudflare.r2-endpoint\",\"value\":\"r2.example.invalid\"}]'\n",
-    );
-    write_tool(
         &bin.join("rclone"),
         &format!(
             "#!/bin/sh\n\
              root=\"{remote}\"\n\
              map() {{ printf '%s/%s' \"$root\" \"${{1#*:}}\"; }}\n\
+             case \"$*\" in *r2bak:*) exit 94 ;; esac\n\
              cmd=\"$1\"; shift\n\
              case \"$cmd\" in\n\
-             copyto) dest=$(map \"$2\"); mkdir -p \"$(dirname \"$dest\")\"; cp \"$1\" \"$dest\" ;;\n\
+             copyto) case \"$2\" in backupdrive:*) [ ! -e \"$root/fail-secondary\" ] || exit 95 ;; esac; dest=$(map \"$2\"); mkdir -p \"$(dirname \"$dest\")\"; cp \"$1\" \"$dest\" ;;\n\
              cat) cat \"$(map \"$1\")\" ;;\n\
              lsf) if [ \"$1\" = \"--dirs-only\" ]; then p=$(map \"$2\"); [ -d \"$p\" ] && ls \"$p\" | while read -r d; do [ -d \"$p/$d\" ] && echo \"$d/\"; done; else p=$(map \"$1\"); [ -d \"$p\" ] && ls \"$p\"; fi ;;\n\
              purge) rm -rf \"$(map \"$1\")\" ;;\n\
@@ -97,15 +91,12 @@ fn fixture(tag: &str) -> Fixture {
         db_path: db,
         extracts_path: home.join("atlas/extracts"),
         root: home.join("backups/atlas"),
-        r2_bucket: "supabase-backups".to_string(),
-        r2_prefix: "atlas".to_string(),
         drive_dir: "Cloud/cold-store/db-backups/local-atlas".to_string(),
-        keep_laptop_r2: 7,
+        keep_laptop_secondary: 7,
         keep_drive: 4,
         min_free_bytes: 0,
         sqlite3: Some(bin.join("sqlite3")),
         rclone: Some(bin.join("rclone")),
-        bws: Some(bin.join("bws")),
     };
     Fixture { base, cfg, remote }
 }
@@ -125,6 +116,43 @@ fn sha256_of(path: &Path) -> String {
 }
 
 #[test]
+fn backupdrive_failure_does_not_block_primary_or_falsely_dedupe() {
+    let fx = fixture("secondary-failure");
+    fs::write(fx.remote.join("fail-secondary"), []).unwrap();
+    let date = "2026-11-25";
+    let (code, verdict) = run(&fx, date, false);
+    assert_eq!(code, 1, "verdict: {verdict}");
+    assert!(verdict.contains("legs=backupdrive"), "{verdict}");
+    assert!(verdict.contains("drive=ok"), "{verdict}");
+    let main = fx
+        .remote
+        .join(&fx.cfg.drive_dir)
+        .join(format!("atlas-{date}.db.gz"));
+    assert!(main.exists());
+    let digest = sha256_of(&main);
+    fs::write(
+        fx.cfg.root.join("backup-log.md"),
+        format!("{date} | sha256={digest} | OK laptop/r2/drive | size=1\n"),
+    )
+    .unwrap();
+    fs::remove_file(fx.remote.join("fail-secondary")).unwrap();
+    let date = "2026-11-26";
+    let (code, verdict) = run(&fx, date, false);
+    assert_eq!(code, 0, "verdict: {verdict}");
+    assert!(verdict.contains("backupdrive=ok"), "{verdict}");
+    assert!(
+        fx.remote
+            .join(format!(
+                "R2 Migration (2026-12-21)/supabase-backups/atlas/{date}/atlas-{date}.manifest.json"
+            ))
+            .is_file()
+    );
+    let (_, verdict) = run(&fx, "2026-11-27", false);
+    assert!(verdict.contains("UNCHANGED"), "{verdict}");
+    let _ = fs::remove_dir_all(&fx.base);
+}
+
+#[test]
 fn backup_contract_end_to_end() {
     let fx = fixture("e2e");
     let date = "2026-11-25";
@@ -137,7 +165,7 @@ fn backup_contract_end_to_end() {
         "verdict: {verdict}"
     );
     assert!(
-        verdict.contains("laptop=ok r2=ok drive=ok"),
+        verdict.contains("laptop=ok backupdrive=ok drive=ok"),
         "verdict: {verdict}"
     );
     assert!(
@@ -146,14 +174,14 @@ fn backup_contract_end_to_end() {
     );
 
     let local_gz = fx.cfg.root.join(date).join(format!("atlas-{date}.db.gz"));
-    let r2_gz = fx
-        .remote
-        .join(format!("supabase-backups/atlas/{date}/atlas-{date}.db.gz"));
+    let secondary_gz = fx.remote.join(format!(
+        "R2 Migration (2026-12-21)/supabase-backups/atlas/{date}/atlas-{date}.db.gz"
+    ));
     let drive_gz = fx.remote.join(format!(
         "Cloud/cold-store/db-backups/local-atlas/atlas-{date}.db.gz"
     ));
     let digest = sha256_of(&local_gz);
-    assert_eq!(sha256_of(&r2_gz), digest);
+    assert_eq!(sha256_of(&secondary_gz), digest);
     assert_eq!(sha256_of(&drive_gz), digest);
     assert!(
         verdict.contains(&format!("sha256={digest}")),
@@ -182,7 +210,7 @@ fn backup_contract_end_to_end() {
     let log = fs::read_to_string(fx.cfg.root.join("backup-log.md")).unwrap();
     assert!(
         log.contains(&format!(
-            "{date} | sha256={digest} | OK laptop/r2/drive | size="
+            "{date} | sha256={digest} | OK laptop/backupdrive/drive | size="
         )),
         "log: {log}"
     );
@@ -207,7 +235,7 @@ fn backup_contract_end_to_end() {
         let day = format!("2026-10-{d}");
         fs::create_dir_all(fx.cfg.root.join(&day)).unwrap();
         log_text.push_str(&format!(
-            "{day} | sha256=old{d} | OK laptop/r2/drive | size=1 | counts sessions:0,messages:0,chunks:0\n"
+            "{day} | sha256=old{d} | OK laptop/backupdrive/drive | size=1 | counts sessions:0,messages:0,chunks:0\n"
         ));
     }
     // The seeded OK lines end with a different sha, so the next run
@@ -289,12 +317,15 @@ fn extracts_backup_restores_and_verifies_cas_bytes() {
         .root
         .join(date)
         .join(format!("extracts-{date}.tar.gz"));
-    let r2_archive = fx.remote.join(format!(
-        "supabase-backups/atlas/{date}/extracts-{date}.tar.gz"
+    let secondary_archive = fx.remote.join(format!(
+        "R2 Migration (2026-12-21)/supabase-backups/atlas/{date}/extracts-{date}.tar.gz"
     ));
     assert!(archive.is_file(), "missing local archive {archive:?}");
-    assert!(r2_archive.is_file(), "missing R2 archive {r2_archive:?}");
-    assert_eq!(sha256_of(&archive), sha256_of(&r2_archive));
+    assert!(
+        secondary_archive.is_file(),
+        "missing backup Drive archive {secondary_archive:?}"
+    );
+    assert_eq!(sha256_of(&archive), sha256_of(&secondary_archive));
 
     let restored = fx.base.join("restored");
     fs::create_dir_all(&restored).unwrap();
@@ -417,7 +448,7 @@ fn extracts_backup_restores_and_verifies_cas_bytes() {
     );
     assert!(
         fx.remote
-            .join("supabase-backups/atlas/2026-11-26/extracts-2026-11-26.tar.gz")
+            .join("R2 Migration (2026-12-21)/supabase-backups/atlas/2026-11-26/extracts-2026-11-26.tar.gz")
             .is_file()
     );
 

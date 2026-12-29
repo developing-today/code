@@ -31,15 +31,17 @@ fn event_strategy() -> impl Strategy<Value = ColdEvent> {
         10u64..200u64,
         any::<u8>(),
     )
-        .prop_map(|(tenant, graph, predicate, subject, seq, encoded_bytes, h)| ColdEvent {
-            tenant,
-            graph,
-            predicate,
-            subject,
-            seq,
-            encoded_bytes,
-            hash: [h; 32],
-        })
+        .prop_map(
+            |(tenant, graph, predicate, subject, seq, encoded_bytes, h)| ColdEvent {
+                tenant,
+                graph,
+                predicate,
+                subject,
+                seq,
+                encoded_bytes,
+                hash: [h; 32],
+            },
+        )
 }
 
 proptest! {
