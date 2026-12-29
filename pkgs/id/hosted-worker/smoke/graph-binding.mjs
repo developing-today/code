@@ -7,9 +7,8 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
 const require = createRequire(import.meta.url);
-const internal = createRequire(require.resolve("wrangler"));
-const { Miniflare, convertV4MiniflareOptions, Log, LogLevel } = internal("miniflare");
-const { build } = internal("esbuild");
+const { Miniflare, convertV4MiniflareOptions, Log, LogLevel } = require("miniflare");
+const { build } = require("esbuild");
 const random = (bytes = 32) => randomBytes(bytes).toString("hex");
 
 async function bundle(source) {
