@@ -278,6 +278,33 @@ async function exercise() {
     assert.equal(await page.getByLabel("LEDs in a row").inputValue(), "1");
     assert.equal((await records()).result, ledResult);
 
+    // Older activity envelopes lack toolCommand; recover the actual stored
+    // LED calculation from OHMS1, where count was optional and defaulted to 1.
+    const legacyLed = await page.evaluate(async () => {
+      const { WebWasmApp } = await import(new URL("runtime.mjs", location.href).href);
+      const response = await fetch(new URL("apps/ohms-led-divider-web.wasm", location.href));
+      if (!response.ok) throw new Error("Could not load the Ohm calculator fixture.");
+      const guest = await WebWasmApp.instantiate(await response.arrayBuffer(), 1n);
+      guest.update(1, "led supply=5 vf=2 i=20mA");
+      const key = Object.keys(localStorage).find(key => key.startsWith("id-activity/v1/ohms-led-divider"));
+      const prior = JSON.parse(localStorage.getItem(key));
+      delete prior.toolCommand;
+      prior.state = guest.snapshot();
+      const bytes = JSON.stringify(prior);
+      localStorage.setItem(key, bytes);
+      return { key, bytes, records: guest.records() };
+    });
+    await page.reload();
+    await page.waitForSelector('body[data-state="ready"]');
+    assert.equal(await activeJob(), "LED resistor");
+    assert.equal(await page.getByLabel("Supply, volts").inputValue(), "5");
+    assert.equal(await page.getByLabel("LED drop, volts").inputValue(), "2");
+    assert.equal(await page.getByLabel("Current, mA").inputValue(), "20");
+    assert.equal(await page.getByLabel("LEDs in a row").inputValue(), "1");
+    assert.deepEqual(await records(), legacyLed.records, "restoration does not run the command a second time");
+    assert.equal(await page.evaluate(key => localStorage.getItem(key), legacyLed.key), legacyLed.bytes);
+    console.log("OHMS_LEGACY_LED_FORM_OK");
+
     await open("resistor-code");
     // Reset returns to the example without overwriting the saved result or
     // turning an unsubmitted starter value into a new recovery input.
