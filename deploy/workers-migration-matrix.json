@@ -145,7 +145,7 @@
       "protected_environments": ["atlas-search-production"],
       "health_url": "https://atlas-search.developing-today.workers.dev/version",
       "version_expect_field": "version",
-      "last_deployed_commit": "4dde9dd217795018e2ce8992e50f605fb32d89ef",
+      "last_deployed_commit": "520f712191591ab093c7827b281d3272195e12db",
       "baseline_missing": false,
       "secrets_referenced": [
         "ACCESS_CLIENT_ID",
@@ -299,7 +299,7 @@
       "protected_environments": ["desktop-commander-production"],
       "health_url": "https://commander.security.cab/version",
       "version_expect_field": "version",
-      "last_deployed_commit": "a3943561e5020f375c530bdddd621d242c6ee79d",
+      "last_deployed_commit": "520f712191591ab093c7827b281d3272195e12db",
       "baseline_missing": false,
       "secrets_referenced": [
         "BRIDGE_ACCESS_CLIENT_ID",
@@ -700,7 +700,7 @@
       "protected_environments": ["mcpx-production"],
       "health_url": "https://mcpx.security.cab/version",
       "version_expect_field": "version",
-      "last_deployed_commit": "8de09e7aae52ec5ec48623d223a7eec02435567c",
+      "last_deployed_commit": "b79925afe746d881c5069fc535d0f2b880f83b7c",
       "baseline_missing": false,
       "secrets_referenced": [
         "BRIDGE_ACCESS_CLIENT_ID",

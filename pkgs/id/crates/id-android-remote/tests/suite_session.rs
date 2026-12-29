@@ -26,8 +26,8 @@ use id_worlds::shell_contract::{
     CapabilityStatement, SessionSource, ShellContract, ShellSuite, SuiteEntry, check_suite,
 };
 use id_worlds::world::{
-    EmptyWorldProgram, Participant, WorldCore, WorldEvent, WorldEventKind, WorldHandle, WorldLimits,
-    WorldProgram, WorldScopes,
+    EmptyWorldProgram, Participant, WorldCore, WorldEvent, WorldEventKind, WorldHandle,
+    WorldLimits, WorldProgram, WorldScopes,
 };
 use id_worlds::world_net::{WORLD_ALPN, WorldProtocol};
 use id_worlds::world_session::{WorldService, module_hash};
@@ -131,14 +131,19 @@ impl WorldProgram for SuiteForm {
         if let WorldEventKind::System { event } = &event.kind {
             let value: Value = serde_json::from_str(event)?;
             if value["cap"] == "result" && value["id"] == "suite-form" && value["ok"] == true {
-                self.token = value["value"]["presentation_token"].as_str().map(str::to_owned);
+                self.token = value["value"]["presentation_token"]
+                    .as_str()
+                    .map(str::to_owned);
             }
         }
         Ok(())
     }
 
     fn view(&mut self, _viewer: &Participant) -> anyhow::Result<Option<String>> {
-        Ok(self.token.as_deref().map(|token| form(Some(token)).to_string()))
+        Ok(self
+            .token
+            .as_deref()
+            .map(|token| form(Some(token)).to_string()))
     }
 }
 
@@ -263,7 +268,11 @@ async fn record_live_session() -> String {
     // Keep the same joined bridge and its earlier tap, resize, paste, chat
     // and records frames. Change only the local fixture's program.
     world
-        .install_program(module_hash(b"android-suite-form"), 7, Box::<SuiteForm>::default())
+        .install_program(
+            module_hash(b"android-suite-form"),
+            7,
+            Box::<SuiteForm>::default(),
+        )
         .await
         .expect("install the synthetic form program");
     session
@@ -282,10 +291,20 @@ async fn record_live_session() -> String {
     })
     .await
     .expect("the bridge receives the presented form before the deadline");
-    let token = active.form.presentation_token.clone().expect("live form token");
-    let values = json!({"name": "Synthetic tester"}).as_object().unwrap().clone();
+    let token = active
+        .form
+        .presentation_token
+        .clone()
+        .expect("live form token");
+    let values = json!({"name": "Synthetic tester"})
+        .as_object()
+        .unwrap()
+        .clone();
     let answer = form_result_frame(&active.form, "send", values).expect("valid synthetic answer");
-    assert_eq!(session.send_queued_frame(&answer).await.unwrap(), "form_result");
+    assert_eq!(
+        session.send_queued_frame(&answer).await.unwrap(),
+        "form_result"
+    );
     let status = tokio::time::timeout(TIMEOUT, async {
         loop {
             match session.next_update().await.unwrap() {
@@ -321,8 +340,14 @@ async fn record_live_session() -> String {
         recorded.push('\n');
     }
     let recorded = recorded.replace(&token, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
-    assert!(!recorded.contains(capability.expose()), "live join capability was not redacted");
-    assert!(!recorded.contains(&token), "live form token was not redacted");
+    assert!(
+        !recorded.contains(capability.expose()),
+        "live join capability was not redacted"
+    );
+    assert!(
+        !recorded.contains(&token),
+        "live form token was not redacted"
+    );
     if let Some(path) = std::env::var_os("ID_ANDROID_SESSION_WRITE") {
         // Regenerate the committed session after a deliberate change.
         std::fs::write(path, &recorded).unwrap();
