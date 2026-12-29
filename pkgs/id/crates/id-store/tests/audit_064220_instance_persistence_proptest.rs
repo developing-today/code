@@ -210,7 +210,7 @@ proptest! {
             1,
             10,
         ) {
-            return Err(TestCaseError::fail(format!("create_instance failed: {err}"))),
+            return Err(TestCaseError::fail(format!("create_instance failed: {err}")));
         }
         let digest = match src.put_blob(&payload) {
             Ok(d) => d,
