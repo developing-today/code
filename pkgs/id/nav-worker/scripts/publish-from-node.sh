@@ -27,9 +27,9 @@
 #   --dry-run        print the export and upload commands instead of
 #                    running them; still validates every input
 #
-# The caller supplies the upload credentials (wrangler's environment)
-# exactly as publish-snapshot.sh declares; this script never reads or
-# prints a credential.
+# The caller supplies the upload credentials (the cf CLI's
+# environment) exactly as publish-snapshot.sh declares; this script
+# never reads or prints a credential.
 set -euo pipefail
 
 usage() {
