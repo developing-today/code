@@ -234,12 +234,12 @@ jobs:
               dir="pkgs/github-ci/worker"; build=""
               health_url="https://github-ci.developing-today.workers.dev/"
               health_marker="github-ci worker ok"
-              version_url="https://github-ci.developing-today.workers.dev/version" ;;
+              version_url="https://github-ci.developing-today.workers.dev/version"; driver="cf" ;;
             fleet-hosted)
               dir="pkgs/fleet/hosted-worker"; build="npm run typecheck && npm test"
               health_url="https://fleet-hosted.developing-today.workers.dev/health"
               health_marker='"ok"'
-              version_url="https://fleet-hosted.developing-today.workers.dev/version" ;;
+              version_url="https://fleet-hosted.developing-today.workers.dev/version"; driver="cf" ;;
             cold-store-rehydrator)
               dir="pkgs/cold-store-reaper/worker"; build="npm test && npm run build"
               health_url="https://cold-store-rehydrator.developing-today.workers.dev/health"
@@ -249,17 +249,17 @@ jobs:
               dir="infra/github-backup/rehost/worker"; build="npm test"
               health_url="https://git.security.cab/"
               health_marker="fleet-git-rehost"
-              version_url="https://git.security.cab/version" ;;
+              version_url="https://git.security.cab/version"; driver="cf" ;;
             lab-ops-hub)
               dir="pkgs/lab-ops-hub"; build="npm test"
               health_url="https://lab-ops-hub.developing-today.workers.dev/api/health"
               health_marker="lab-ops-hub"
-              version_url="https://lab-ops-hub.developing-today.workers.dev/version" ;;
+              version_url="https://lab-ops-hub.developing-today.workers.dev/version"; driver="cf" ;;
             cf-container-hello)
               dir="pkgs/cf-container-hello"; build="python3 -m pip install -r ../lab-ops-hub/container/requirements.txt && npm test"
               health_url="https://cf-container-hello.developing-today.workers.dev/worker-marker"
               health_marker=""
-              version_url="https://cf-container-hello.developing-today.workers.dev/version" ;;
+              version_url="https://cf-container-hello.developing-today.workers.dev/version"; driver="cf" ;;
             developing-today-backup)
               dir="infra/github-backup/worker"; build="npm test"
               driver="cf"
@@ -275,22 +275,22 @@ jobs:
               dir="pkgs/fleet/conductor-hosted"; build=""
               health_url="https://fleet-conductor-hosted.developing-today.workers.dev/health"
               health_marker='"service":"fleet-conductor-hosted"'
-              version_url="https://fleet-conductor-hosted.developing-today.workers.dev/version" ;;
+              version_url="https://fleet-conductor-hosted.developing-today.workers.dev/version"; driver="cf" ;;
             drive-door)
               dir="pkgs/fleet/drive-door"; build="bun test && bun run typecheck"
               health_url="https://drive-door.developing-today.workers.dev/health"
               health_marker='"service":"drive-door"'
-              version_url="https://drive-door.developing-today.workers.dev/version" ;;
+              version_url="https://drive-door.developing-today.workers.dev/version"; driver="cf" ;;
             pm-notify)
               dir="pm-stack/notify-relay"; build="bun test && bun run typecheck"
               health_url="https://pm-notify.developing-today.workers.dev/status"
               health_marker='"pendingNotify"'
-              version_url="https://pm-notify.developing-today.workers.dev/version" ;;
+              version_url="https://pm-notify.developing-today.workers.dev/version"; driver="cf" ;;
             pm-search-door)
-              dir="pkgs/pm-search/worker"; build="bun test && npm run deploy -- --dry-run"
+              dir="pkgs/pm-search/worker"; build="bun test && ./node_modules/.bin/cf build"
               health_url="https://pm-search-door.developing-today.workers.dev/health"
               health_marker='"ok":true'
-              version_url="https://pm-search-door.developing-today.workers.dev/version" ;;
+              version_url="https://pm-search-door.developing-today.workers.dev/version"; driver="cf" ;;
             *)
               echo "No table row for worker: $WORKER" >&2; exit 1 ;;
           esac

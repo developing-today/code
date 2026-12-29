@@ -87,11 +87,31 @@ function control(field, value, inputId) {
  * Validate filled values for `job`. Returns the first error message + index,
  * or `null` when all required fields are supplied.
  */
-function validateJob(job, values) {
+// Contacts lowercases both tokens in App.roc. Keep the original command intact.
+const contactAddRules = [
+  {
+    hint: "16–128 letters (A–Z) or digits, e.g. abcdefgh12345678.",
+    pattern: /^[A-Za-z0-9]{16,128}$/,
+    message: "Enter a key of 16–128 letters (A–Z) or digits without spaces or punctuation.",
+  },
+  {
+    hint: "Local alias, e.g. sky-blue. Use 1–32 letters (A–Z), digits, hyphens, underscores or dots. No spaces. “all” is reserved.",
+    pattern: /^(?!all$)[a-z0-9._-]{1,32}$/i,
+    message: "Enter a valid local alias without spaces, e.g. sky-blue.",
+  },
+];
+
+function fieldRule(id, job, index) {
+  return id === "contacts" && job.name === "Add" ? contactAddRules[index] : null;
+}
+
+function validateJob(id, job, values) {
   for (let i = 0; i < job.fields.length; i++) {
     const field = job.fields[i];
     if (field.optional || (Array.isArray(field.options) && field.options.length > 0)) continue;
     const raw = safeText(values[i]);
+    const rule = fieldRule(id, job, i);
+    if (rule && !rule.pattern.test(raw.trim())) return { index: i, message: rule.message };
     if (!raw.trim()) {
       return { index: i, message: `Enter ${field.label}.` };
     }
@@ -264,7 +284,9 @@ export function createToolForm(id, send, options = {}) {
     const text = typeof message === "string" ? message.trim() : "";
     for (const el of form.querySelectorAll("[aria-invalid]")) {
       el.removeAttribute("aria-invalid");
-      if (el.getAttribute("aria-describedby") === errorId) el.removeAttribute("aria-describedby");
+      const hint = el.getAttribute("aria-describedby")?.split(" ").filter(id => id !== errorId).join(" ");
+      if (hint) el.setAttribute("aria-describedby", hint);
+      else el.removeAttribute("aria-describedby");
     }
     if (!text) {
       errorBox.textContent = "";
@@ -275,7 +297,8 @@ export function createToolForm(id, send, options = {}) {
     errorBox.hidden = false;
     if (invalidNode) {
       invalidNode.setAttribute("aria-invalid", "true");
-      invalidNode.setAttribute("aria-describedby", errorId);
+      const hint = invalidNode.getAttribute("aria-describedby");
+      invalidNode.setAttribute("aria-describedby", hint ? errorId + " " + hint : errorId);
       invalidNode.focus?.();
     }
   }
@@ -314,6 +337,16 @@ export function createToolForm(id, send, options = {}) {
       node.addEventListener("change", syncValue);
       fieldNodes.push(node);
       label.append(name, node);
+      const rule = fieldRule(resolved.id, job, i);
+      if (rule) {
+        const hint = document.createElement("small");
+        hint.id = inputId + "-hint";
+        hint.textContent = rule.hint;
+        name.id = inputId + "-name";
+        node.setAttribute("aria-labelledby", name.id);
+        node.setAttribute("aria-describedby", hint.id);
+        label.append(hint);
+      }
       return label;
     });
 
@@ -380,7 +413,7 @@ export function createToolForm(id, send, options = {}) {
       if (node) filled[current][i] = node.value;
     });
     const job = jobs[current];
-    const invalid = validateJob(job, filled[current]);
+    const invalid = validateJob(resolved.id, job, filled[current]);
     if (invalid) {
       submitSeq++;
       setError(invalid.message, fieldNodes[invalid.index]);

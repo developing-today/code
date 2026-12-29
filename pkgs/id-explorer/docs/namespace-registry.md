@@ -127,3 +127,22 @@ A successful tick reports only the task and completion bit. When `done` is
 true remove the trigger and activation variable. Further deliveries leave the
 terminal checkpoint in place and perform no D1 query. Private enrollment
 evidence stays inside the account catalog.
+
+### Verify before reporting completion
+
+New maintenance windows finish with a separate verification pass. The
+catalog fixes the public home, observation time and last row of each
+retained source after the last legacy name move. Each tick then checks
+up to 16 rows from one source. It also walks the primary receipts so a
+legacy owner with no remaining sign-in is still checked. The checkpoint
+holds source names, numeric ranges, time and the public home key. It
+contains no list of accounts.
+
+An absent receipt, an invalid signature or a changed home pauses the
+window. Restore the original authority or reconcile the affected account
+through its approved enrollment path. The same page is retried, including
+after restart. A retry never signs for an account as part of verification.
+No D1 access is needed once verification starts. The check does not reopen
+an already completed migration or activate the schedule. Keep the inventory
+quiescent during the pass. Each observation uses the captured bounds and
+expiry time, with no database snapshot held across scheduled ticks.

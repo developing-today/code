@@ -46,7 +46,10 @@ fn offline_replay_idbundle_v1_pack_rejects_unsafe_paths_duplicates_and_controls(
             vec![(bad_path.to_owned(), "text/plain".to_owned(), b"x".to_vec())],
         )
         .expect_err("unsafe path must be rejected");
-        assert!(matches!(err, IdBundleError::UnsafeEntryName(_)), "{bad_path:?}: {err}");
+        assert!(
+            matches!(err, IdBundleError::UnsafeEntryName(_)),
+            "{bad_path:?}: {err}"
+        );
     }
 
     // Duplicate entry names fail closed.
@@ -54,8 +57,16 @@ fn offline_replay_idbundle_v1_pack_rejects_unsafe_paths_duplicates_and_controls(
         "bundle-dup",
         "author-1",
         vec![
-            ("same.txt".to_owned(), "text/plain".to_owned(), b"a".to_vec()),
-            ("same.txt".to_owned(), "text/plain".to_owned(), b"b".to_vec()),
+            (
+                "same.txt".to_owned(),
+                "text/plain".to_owned(),
+                b"a".to_vec(),
+            ),
+            (
+                "same.txt".to_owned(),
+                "text/plain".to_owned(),
+                b"b".to_vec(),
+            ),
         ],
     )
     .expect_err("duplicate entry must fail");

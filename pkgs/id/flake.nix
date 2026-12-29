@@ -1010,12 +1010,15 @@
               };
               # Rebuild all checked-in Roc examples with the pinned compiler, then
               # run the sandbox behavior and fuel-budget tests against them.
+              # Sandbox unit tests share a process-wide compiled-module cache
+              # and include timing-sensitive runtime tests; run serially to
+              # avoid CPU contention and cache eviction (matching rust-counter-wasm).
               roc-examples = mkCheckWith {
                 name = "roc-examples";
                 installWebDeps = false;
                 buildWebAssets = false;
                 checkCommand = ''
-                  cargo test --no-default-features --features sandbox,world --lib sandbox
+                  cargo test --no-default-features --features sandbox,world --lib sandbox -- --test-threads=1
                   cargo test --test toolchain_pin
                   cargo test -p id-worlds --features sandbox-exec --lib host::host_recovery_tests -- --ignored --nocapture
                 '';

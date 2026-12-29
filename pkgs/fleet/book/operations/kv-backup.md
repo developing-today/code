@@ -76,3 +76,7 @@ A `kill -9` in the middle of `fleet kv set` leaves either the old row or
 the whole new row, never a half row. Each committed version has exactly
 one pending outbox intent. `pkgs/fleet/crates/fleet-kv/tests/crash_recovery.rs`
 checks this by killing a real writer process at six points.
+
+## Related documentation
+
+- [Fleet schedule registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of recurring fleet automation, scheduled GitHub Actions workflows, and host timer cadences across the estate.

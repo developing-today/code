@@ -11,8 +11,8 @@ use id_sync::server_profile::{
 };
 
 #[test]
-fn flow_controller_conserves_credits_and_enforces_pause_and_window_cap(
-) -> Result<(), Box<dyn std::error::Error>> {
+fn flow_controller_conserves_credits_and_enforces_pause_and_window_cap()
+-> Result<(), Box<dyn std::error::Error>> {
     // Reject zero max window or initial credit exceeding max window.
     assert!(matches!(
         FlowController::new(7, 0, 0),
@@ -33,7 +33,10 @@ fn flow_controller_conserves_credits_and_enforces_pause_and_window_cap(
     fc.try_consume(300)?;
     assert_eq!(fc.available_credit(), 212);
     assert_eq!(fc.total_consumed(), 300);
-    assert_eq!(fc.total_granted(), fc.total_consumed() + fc.available_credit());
+    assert_eq!(
+        fc.total_granted(),
+        fc.total_consumed() + fc.available_credit()
+    );
 
     // Over-consuming fails with WindowExhausted and leaves state unchanged.
     assert_eq!(
@@ -92,8 +95,8 @@ fn flow_controller_conserves_credits_and_enforces_pause_and_window_cap(
 }
 
 #[test]
-fn gpu_work_commit_verification_tamper_detection_and_monotonic_ledger(
-) -> Result<(), Box<dyn std::error::Error>> {
+fn gpu_work_commit_verification_tamper_detection_and_monotonic_ledger()
+-> Result<(), Box<dyn std::error::Error>> {
     let worker_a = SigningKey::from_bytes(&[31_u8; 32]);
     let worker_b = SigningKey::from_bytes(&[47_u8; 32]);
 

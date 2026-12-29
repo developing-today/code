@@ -74,8 +74,15 @@ host can display a request. Neither the guest nor a catalog entry can
 select the renderer.
 
 For the web use `{ kind: "web", surface }`. On an explicitly provisioned
-private Android host use `{ kind: "android", surface, attach }`. Register
-the listener before initiating native admission. The harness calls
+private Android host use `{ kind: "android", surface, admissionPort }`.
+The host provides a dedicated private channel and binds the native end
+through [PlayerActivity](../../id/android/launchpad/permission-admission.md).
+The control port sends one ticket and cancellation only. Any message
+from the native end retires the reader. It cannot approve a request.
+
+If the host already has an authenticated ticket transport it may supply
+`attach` instead of `admissionPort`. Register the listener before
+initiating native admission. The harness calls
 `attach(ticket, signal)` on the first eligible ask with the exact
 `app`, `publisher`, `buildSha256`, packaged `slug` and fresh 64-hex
 `nonce`. Hand these values to the trusted admission owner through the
@@ -230,8 +237,8 @@ On Fleet with Gradle, JDK 17, Android SDK 35 and Node 24, run
 `bash test/android/reader-wire.sh` in `pkgs/id-explorer`. This runs
 the Launchpad debug unit tests before using the compiled
 Android admission and sheet classes and the JSON library from Gradle.
-The private test reader hands off its ticket, guest bytes and permission
-message. The Java fixture selects a one-use limit. The reader verifies
+The test hands the private reader’s control packet, independently
+admitted identity, guest bytes and permission message to Java. The Java fixture selects a one-use limit. The reader verifies
 the signed grant and the resulting balance for limits on either side
 of the purchase amount. This checks the protocol. WebView dispatch
 and a physical touch still require a device check.

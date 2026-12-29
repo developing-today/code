@@ -3,6 +3,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { digest } from "../graph/pack.mjs";
+import { AccountAdministration } from "../src/account-administration.mjs";
+import { Catalog } from "../src/catalog.mjs";
 import { createTakedownHost } from "../src/account-takedown-host.mjs";
 import { reviewPath, takedownTransport } from "../src/account-takedown-transport.mjs";
 import { formPacket } from "../src/takedown-form.mjs";
@@ -125,6 +127,21 @@ test("account host rejects unbound authority, switched sessions and out-of-scope
   assert.equal((await send(reporter, reviewPath, options)).status, 403);
   assert.deepEqual(await operator.client.call("queue"), []);
   assert.equal(host.policy.inspect({ target: proof(5) }).takedowns.length, 0);
+});
+
+test("the review endpoint only delegates to a writer for its own account catalog", async t => {
+  // Oracle: even the current operator has no administration route until
+  // the server binds the writer to the exact session authority.
+  const { accounts, trust, operator } = await catalog(t);
+  await assert.rejects(operator.client.call("administration", { op: "overview", owner: operator.actor }));
+  const other = catalogDb();
+  t.after(other.close);
+  const foreign = new AccountAdministration(takedownAccounts(other).accounts,
+    new Catalog(other.sql, []), { policies: [] });
+  for (const value of [null, {}, { handle: () => ({}) }, foreign])
+    assert.throws(() => createTakedownHost(accounts, {
+      origin, trust, admit: () => true, bindAdministration: () => value,
+    }), /Mismatched account administration/);
 });
 
 test("public reads share the signed catalog, ignore account privilege and recheck visibility on every request", async t => {

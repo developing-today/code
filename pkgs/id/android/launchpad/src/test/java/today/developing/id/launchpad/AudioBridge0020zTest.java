@@ -22,9 +22,10 @@ public class AudioBridge0020zTest {
         assertEquals(
                 "https://appassets.androidplatform.net",
                 AudioBridge.resolveOrigin(OfflineAssets.ROOT + "index.html"));
+        assertNull(AudioBridge.resolveOrigin(Catalog.ORIGIN + "/"));
         assertEquals(
                 Catalog.ORIGIN,
-                AudioBridge.resolveOrigin(Catalog.ORIGIN + "/"));
+                AudioBridge.resolveOrigin(Catalog.ORIGIN + "/try/player/"));
     }
 
     @Test
