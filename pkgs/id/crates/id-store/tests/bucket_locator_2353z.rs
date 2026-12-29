@@ -14,8 +14,8 @@ fn content_id(seed: u8) -> ContentId {
 }
 
 #[test]
-fn tenant_isolation_and_ciphertext_only_co_tenant_fetch()
--> Result<(), Box<dyn std::error::Error>> {
+fn tenant_isolation_and_ciphertext_only_co_tenant_fetch() -> Result<(), Box<dyn std::error::Error>>
+{
     let mut book = LocatorBook::new();
     book.register_tenant(1, BucketKey::from_bytes([0x11; 32]));
     book.register_tenant(2, BucketKey::from_bytes([0x22; 32]));
@@ -36,7 +36,10 @@ fn tenant_isolation_and_ciphertext_only_co_tenant_fetch()
     assert_eq!(book.resolve(2, &loc_t1), Err(LocatorError::ForeignLocator));
 
     // Owner receives plaintext; co-tenant receives ciphertext only (distinct from plaintext).
-    assert_eq!(book.fetch(1, 1, &cid)?, Fetched::Plaintext(plaintext.to_vec()));
+    assert_eq!(
+        book.fetch(1, 1, &cid)?,
+        Fetched::Plaintext(plaintext.to_vec())
+    );
     let co_tenant = book.fetch(2, 1, &cid)?;
     match co_tenant {
         Fetched::CiphertextOnly(bytes) => {
@@ -49,8 +52,14 @@ fn tenant_isolation_and_ciphertext_only_co_tenant_fetch()
     }
 
     // Unregistered requester or owner returns UnknownTenant.
-    assert_eq!(book.fetch(99, 1, &cid), Err(LocatorError::UnknownTenant(99)));
-    assert_eq!(book.fetch(1, 99, &cid), Err(LocatorError::UnknownTenant(99)));
+    assert_eq!(
+        book.fetch(99, 1, &cid),
+        Err(LocatorError::UnknownTenant(99))
+    );
+    assert_eq!(
+        book.fetch(1, 99, &cid),
+        Err(LocatorError::UnknownTenant(99))
+    );
     Ok(())
 }
 
@@ -84,8 +93,7 @@ fn key_rotation_moves_locators_preserves_content_id_and_decrypts_multi_block()
 }
 
 #[test]
-fn quota_metering_and_remove_clean_up_reverse_locators()
--> Result<(), Box<dyn std::error::Error>> {
+fn quota_metering_and_remove_clean_up_reverse_locators() -> Result<(), Box<dyn std::error::Error>> {
     let mut book = LocatorBook::new();
     book.register_tenant(10, BucketKey::from_bytes([0xaa; 32]));
     book.register_tenant(20, BucketKey::from_bytes([0xbb; 32]));
@@ -111,7 +119,13 @@ fn quota_metering_and_remove_clean_up_reverse_locators()
     assert_eq!(book.tenant_ciphertext_bytes(10)?, 0);
     assert_eq!(book.total_ciphertext_bytes(), 10);
     assert_eq!(book.resolve(10, &loc1), Err(LocatorError::ForeignLocator));
-    assert_eq!(book.locator_for(10, &c1), Err(LocatorError::UnknownContent(c1)));
-    assert_eq!(book.object_count(999), Err(LocatorError::UnknownTenant(999)));
+    assert_eq!(
+        book.locator_for(10, &c1),
+        Err(LocatorError::UnknownContent(c1))
+    );
+    assert_eq!(
+        book.object_count(999),
+        Err(LocatorError::UnknownTenant(999))
+    );
     Ok(())
 }

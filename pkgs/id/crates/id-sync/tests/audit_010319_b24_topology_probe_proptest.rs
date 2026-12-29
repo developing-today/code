@@ -242,8 +242,15 @@ fn config_errors_max_jitter_and_error_labels() {
     let mut self_peers = BTreeMap::new();
     self_peers.insert("peer-a".to_owned(), sk_me.verifying_key());
     assert_eq!(
-        Prober::new("peer-a".to_owned(), sk_me.clone(), "s".to_owned(), cfg, self_peers, 0)
-            .err(),
+        Prober::new(
+            "peer-a".to_owned(),
+            sk_me.clone(),
+            "s".to_owned(),
+            cfg,
+            self_peers,
+            0
+        )
+        .err(),
         Some(ConfigError::SelfProbe)
     );
 
@@ -251,14 +258,28 @@ fn config_errors_max_jitter_and_error_labels() {
     peers.insert("peer-b".to_owned(), sk_peer.verifying_key());
     let zero_timeout = ProbeConfig { timeout: 0, ..cfg };
     assert_eq!(
-        Prober::new("peer-a".to_owned(), sk_me.clone(), "s".to_owned(), zero_timeout, peers.clone(), 0)
-            .err(),
+        Prober::new(
+            "peer-a".to_owned(),
+            sk_me.clone(),
+            "s".to_owned(),
+            zero_timeout,
+            peers.clone(),
+            0
+        )
+        .err(),
         Some(ConfigError::ZeroDuration)
     );
     let zero_ttl = ProbeConfig { ttl: 0, ..cfg };
     assert_eq!(
-        Prober::new("peer-a".to_owned(), sk_me.clone(), "s".to_owned(), zero_ttl, peers.clone(), 0)
-            .err(),
+        Prober::new(
+            "peer-a".to_owned(),
+            sk_me.clone(),
+            "s".to_owned(),
+            zero_ttl,
+            peers.clone(),
+            0
+        )
+        .err(),
         Some(ConfigError::ZeroDuration)
     );
 

@@ -29,7 +29,10 @@ fn sample_properties(outcome_second: PropertyOutcome) -> Vec<PropertyRecord> {
 
 fn sample_source(authorized: bool) -> SourceReference {
     let mut private_fields = BTreeMap::new();
-    private_fields.insert(String::from("owner_email"), String::from("secret@example.org"));
+    private_fields.insert(
+        String::from("owner_email"),
+        String::from("secret@example.org"),
+    );
     SourceReference {
         source_id: String::from("src-doc-99"),
         authorized,

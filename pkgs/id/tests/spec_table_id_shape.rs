@@ -98,7 +98,8 @@ fn spec_table_id_shape_fail_closed_rejections() {
     );
 
     // Policy exclusion rejects AtlasChunkSha256Utf8
-    let atlas = Id::Content(ContentId::of_bytes(HashProfile::AtlasChunkSha256Utf8, b"abc").unwrap());
+    let atlas =
+        Id::Content(ContentId::of_bytes(HashProfile::AtlasChunkSha256Utf8, b"abc").unwrap());
     let only_raw = ParsePolicy::only(HashProfile::RawBlake3_256);
     assert!(matches!(
         Id::parse_bytes_with(&atlas.to_bytes(), only_raw),
@@ -112,7 +113,10 @@ fn spec_table_id_shape_fail_closed_rejections() {
     // Trailing byte on binary encoding rejected as Malformed
     let mut trailing = atlas.to_bytes();
     trailing.push(0x00);
-    assert!(matches!(Id::parse_bytes(&trailing), Err(IdShapeError::Malformed { .. })));
+    assert!(matches!(
+        Id::parse_bytes(&trailing),
+        Err(IdShapeError::Malformed { .. })
+    ));
 
     // Non-UTF-8 Name derived payload rejected
     assert!(matches!(

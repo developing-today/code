@@ -174,7 +174,10 @@ fn spec_table_world_definition_tamper_and_error_classification() {
     let key = sample_signing_key(11);
     let mut tampered_sig = SignedWorldDefinition::sign(sample_definition(), &key).unwrap();
     tampered_sig.signature[0] ^= 0x01;
-    assert_eq!(tampered_sig.verify(), Err(WorldDefinitionError::BadSignature));
+    assert_eq!(
+        tampered_sig.verify(),
+        Err(WorldDefinitionError::BadSignature)
+    );
     assert_eq!(
         tampered_sig.trust_policy_result(true),
         Err(WorldDefinitionError::BadSignature)
@@ -222,9 +225,19 @@ fn spec_table_world_definition_tamper_and_error_classification() {
             false,
             false,
         ),
-        (WorldDefinitionError::BadSignature, "bad_signature", false, true),
+        (
+            WorldDefinitionError::BadSignature,
+            "bad_signature",
+            false,
+            true,
+        ),
         (WorldDefinitionError::BadKey, "bad_key", false, true),
-        (WorldDefinitionError::TrustDenied, "trust_denied", true, false),
+        (
+            WorldDefinitionError::TrustDenied,
+            "trust_denied",
+            true,
+            false,
+        ),
     ];
     for (err, expected_class, is_trust, is_crypto) in err_cases {
         assert_eq!(err.class(), expected_class);
