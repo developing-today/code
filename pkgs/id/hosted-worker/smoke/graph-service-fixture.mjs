@@ -1,6 +1,6 @@
 // Miniflare only. The public Worker sees only the service's two upgrade
 // paths. Only the isolated harness owns a stub to this document's actor.
-import { GraphSessionReceiver } from "../src/graph-session-service.ts";
+import { tenantGraphReceiver } from "../src/graph-session-tenant.ts";
 
 const deny = () => new Response(null, { status: 403 });
 const controller = "https://fixture.invalid/grants";
@@ -24,9 +24,9 @@ function nativeEndpoint(value) {
 
 export class PrivateSession {
   constructor(_state, env) {
-    this.service = new GraphSessionReceiver({
+    this.service = tenantGraphReceiver({
       issuer: env.ISSUER, audience: env.AUDIENCE, secret: new TextEncoder().encode(env.SERVICE_KEY),
-    });
+    }, env.TENANCY_DB);
     this.session = new AbortController();
     this.authority = this.service.authority({
       signal: this.session.signal, current: () => !this.session.signal.aborted,
@@ -38,7 +38,7 @@ export class PrivateSession {
     this.received = 0;
   }
 
-  async open(member, endpoint, signal) {
+  async open(member, endpoint, signal, retirePair) {
     // Native endpoints come from the trusted Rust process. The standalone
     // test echoes at this boundary so it can check both directions by byte.
     let peer;
@@ -55,6 +55,7 @@ export class PrivateSession {
     const close = () => {
       if (!member.streams.delete(close)) return;
       signal.removeEventListener("abort", close);
+      retirePair();
       for (const socket of [server, peer]) {
         try { socket?.close(1000, "Session ended"); } catch { /* Already closed. */ }
       }
@@ -110,9 +111,9 @@ export class PrivateSession {
       data: nativeEndpoint(endpoints.data), control: nativeEndpoint(endpoints.control),
     };
     const pair = this.authority.issue({
-      bindingId: member.bindingId, jurisdiction: member.jurisdiction, signal: member.live.signal,
+      bindingId: member.bindingId, jurisdiction: member.jurisdiction, irohId: member.irohId, signal: member.live.signal,
       current: () => !member.live.signal.aborted && member.generation === generation,
-      open: (channel, signal) => this.open(member, target?.[channel], signal),
+      open: (channel, signal, retirePair) => this.open(member, target?.[channel], signal, retirePair),
     });
     return Response.json({ pair });
   }
