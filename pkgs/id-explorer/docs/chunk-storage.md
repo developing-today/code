@@ -56,3 +56,31 @@ Fleet from `pkgs/id-explorer` with the normal Chromium and Node setup.
 node --experimental-transform-types --test test/*storage*.test.mjs test/graph-chunks.test.mjs
 node --experimental-transform-types test/storage-view-browser.mjs
 ```
+
+## Serving an authorized publication
+
+To connect the private storage service to HTTP, supply
+`resolveFile(actorId, publicationId, action)` when constructing
+`privateStorage` and forward the four exact POST routes below to
+`service.fetch(request)`. Keep the default off until the resolver can
+verify a visible publication, check its closure and admit the transfer.
+It must return a trusted `{ namespace, object, file, current }` for that
+actor and action. The synchronous `current()` must return true only
+while that exact decision is valid. A missing resolver disables all four
+routes. Existing catalog, session and allowance checks still apply.
+
+Pass the graph ID in `x-id-publication` on a same-origin POST with the
+authenticated account cookie. Do not send an owner or descriptor.
+
+- `/private/storage/file/store` accepts the exact bytes as
+  `application/octet-stream`. The descriptor selects flat or chunked storage.
+- `/private/storage/file/serve` takes no body and returns a private,
+  uncached binary attachment. Chunk reads start on demand. Consume to
+  completion and verify the graph identity before accepting the response.
+  A stream error invalidates the result even if the HTTP headers arrived.
+- `/private/storage/file/pin` and `/private/storage/file/replica` take no
+  body and meter accepted requests. They do not assert replication.
+
+Successful writes and requests return 204. There is no removal route,
+byte range selection, public upload or default host grant. Use the
+bound server API above for partial reads.

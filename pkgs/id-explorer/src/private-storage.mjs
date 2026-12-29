@@ -6,6 +6,7 @@ import { readBoundedJson } from "./bounded-body.mjs";
 import { validPersonID } from "./linked-ids.mjs";
 import { canReadNamespace } from "./namespace-policy.mjs";
 import { activeAccount, catalogRoot } from "./namespace-state.mjs";
+import { publicationTransfer } from "./storage-file-transport.mjs";
 import { storageHost } from "./storage-host.mjs";
 
 const check = ok => { if (!ok) throw Error("storage-unavailable"); };
@@ -17,7 +18,7 @@ const reply = (value, status = 200) => Response.json(value, { status, headers: {
 } });
 
 export function privateStorage(storage, { accounts, origin, operator, approve, adminEmails = "",
-  member, authorize, ceiling, classification, transfer, meter, maxChunkBytes, retentionMs, now = Date.now }) {
+  member, authorize, ceiling, classification, transfer, meter, resolveFile, maxChunkBytes, retentionMs, now = Date.now }) {
   check(new URL(origin).origin === origin && origin.startsWith("https://") &&
     [operator, approve, authorize, ceiling, classification, transfer, meter].every(fn => typeof fn === "function"));
   const authority = accounts.namespaces;
@@ -25,7 +26,7 @@ export function privateStorage(storage, { accounts, origin, operator, approve, a
   function actor(session) {
     const live = accounts.links.identity(session.hash);
     check(!session.signal.aborted && live?.id === session.id && live.root === session.id &&
-      activeAccount(authority.sql, session.id));
+      activeAccount(authority.sql, session.id) && (!session.live || session.live()));
     return live.id;
   }
   async function authenticate(request) {
@@ -115,6 +116,10 @@ export function privateStorage(storage, { accounts, origin, operator, approve, a
   }
   async function fetch(request) {
     try {
+      if (typeof resolveFile === "function" && request.url.startsWith(origin + "/private/storage/file/")) {
+        const session = await authenticate(request);
+        return await publicationTransfer(request, { origin, resolveFile, session, host, actor });
+      }
       check(request.url === origin + "/private/storage" &&
         request.headers.get("content-type")?.split(";")[0] === "application/json");
       const session = await authenticate(request);
