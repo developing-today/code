@@ -50,6 +50,8 @@ export async function publicationTransfer(request, { origin, resolveFile, sessio
   check(request.url.startsWith(path) && ["store", "serve", "pin", "replica"].includes(action) &&
     publication && stableId.test(publication) && !request.headers.has("content-encoding") &&
     !request.headers.has("range"));
+  const dependency = request.headers.get("x-id-dependency");
+  check(dependency === null || stableId.test(dependency));
   const store = action === "store";
   if (store) check(request.headers.get("content-type") === "application/octet-stream");
   else if (request.body !== null) {
@@ -58,8 +60,10 @@ export async function publicationTransfer(request, { origin, resolveFile, sessio
     check(length === null || length === "0");
     for await (const part of request.body) check(part.byteLength === 0);
   }
-  const grant = await resolveFile(actor(session), publication, action);
-  check(grant);
+  const grant = await resolveFile(actor(session), publication, action, dependency);
+  // A build-only or older resolver may ignore the extra argument. Never
+  // perform an operation on a different object when a member was requested.
+  check(grant && (dependency === null || grant.object === dependency));
   const { namespace, object, file } = grant;
   check(typeof namespace === "string" && stableId.test(namespace) && file.kind === "file" &&
     descriptor(file) === object && typeof grant.current === "function");

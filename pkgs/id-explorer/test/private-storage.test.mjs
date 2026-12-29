@@ -342,3 +342,63 @@ test("a promotion retires the previous storage resolver even for an identical bu
   const current = await index.storageResolver(next, host, () => true);
   assert.equal(current(next.publisher, next.binding, "serve").object, next.artifact);
 });
+
+test("only reviewed release members share the publisher allowance", async t => {
+  const { builtIn } = await import("./builtin-fixture.mjs");
+  const b = await builtIn(t);
+  const { index, host, first, art, source, platform, demo, wasm } = b;
+  const f = await storageFixture(t, b.db);
+  const a = await session(f, false, first.publisher);
+  await index.promote(first, host, null);
+  const dependencies = [art.id, source.id, demo.id];
+  let revoked = null;
+  const allow = scope => scope.actor === a.id && scope.binding === first.binding &&
+    scope.namespace === a.namespace && scope.object !== revoked;
+  const onlyBuild = await index.storageResolver(first, host, allow);
+  assert.equal(onlyBuild(a.id, first.binding, "store", art.id), null);
+  for (const id of [wasm.id, art.id, first.binding, "invalid"])
+    await assert.rejects(index.storageResolver(first, host, allow, { dependencies: [art.id, id] }));
+  const resolve = await index.storageResolver(first, host, allow, { dependencies });
+  dependencies.push(platform.id);
+  const service = f.open(resolve);
+  const send = (action, dependency, body) => service.fetch(
+    new Request(endpoint + "/file/" + action, { method: "POST", body, headers: {
+      origin, cookie: a.request(null).headers.get("cookie"), "x-id-dependency": dependency,
+      "content-type": "application/octet-stream", "x-id-publication": first.binding,
+    } }));
+  for (const id of [platform.id, first.binding, wasm.id, "", art.id + "," + source.id])
+    assert.equal((await send("store", id, art.bytes)).status, 403);
+  assert.equal((await send("store", art.id, source.bytes)).status, 403);
+  for (const item of [art, source, demo])
+    assert.equal((await send("store", item.id, item.bytes)).status, 204);
+  assert.equal((await send("store", art.id, art.bytes)).status, 204);
+  assert.equal((await send("store", source.id, source.bytes)).status, 403);
+  assert.equal((await send("pin", source.id)).status, 204);
+  assert.equal((await send("replica", demo.id)).status, 204);
+  const prior = resolve(a.id, first.binding, "serve", art.id);
+  revoked = art.id;
+  assert.equal(prior.current(), false);
+  assert.equal((await send("serve", art.id)).status, 403);
+  const result = await send("serve", demo.id);
+  assert.equal(result.status, 200);
+  assert.deepEqual(new Uint8Array(await result.arrayBuffer()), demo.bytes);
+  const usage = { storedBytes: art.bytes.length + source.bytes.length + demo.bytes.length,
+    egressBytes: f.state.bytes, pinRequests: 1, replicaRequests: 1 };
+  const report = await a.call("namespace", a.namespace);
+  assert.deepEqual(report.usage, usage);
+  assert.deepEqual(report.accountUsage, usage);
+  assert.equal(report.rate.uploads, 4);
+  const next = await b.issue("3");
+  await index.promote(next, host, first.binding);
+  assert.equal((await send("serve", demo.id)).status, 403);
+  assert.deepEqual((await a.call("account", a.id)).usage, usage);
+});
+
+test("a legacy resolver cannot substitute the build for a requested dependency", async t => {
+  const f = await storageFixture(t), a = await session(f);
+  const { file, object, bytes } = item(120);
+  const { send } = transport(f, a, file, object);
+  const extra = { "x-id-dependency": item(121).object };
+  assert.equal((await send("store", bytes, { extra })).status, 403);
+  assert.equal((await a.call("account", a.id)).rate.uploads, 0);
+});
