@@ -39,6 +39,7 @@ use serde_json::{Value, json};
 
 const TIC_TAC_TOE: &[u8] = include_bytes!("../../../tests/fixtures/tic-tac-toe-v1.wasm");
 const TIMEOUT: Duration = Duration::from_secs(30);
+const FORM_TRIGGER: &str = "open form";
 
 fn manifest_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -266,7 +267,7 @@ async fn record_live_session() -> String {
         .await
         .expect("install the synthetic form program");
     session
-        .send_text_input_frame(&text_input::text_frame("open form").unwrap())
+        .send_text_input_frame(&text_input::text_frame(FORM_TRIGGER).unwrap())
         .await
         .expect("request the fixture form");
     let tracker = FormTracker::default();
@@ -300,9 +301,26 @@ async fn record_live_session() -> String {
 
     // Retain the structurally valid fixture link between presentation and
     // answer, but never publish the live ephemeral token or join capability.
-    let recorded = session
-        .recorded_session_jsonl()
-        .replace(&token, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+    // The trigger's redundant input echo can arrive before or after form
+    // status. Keep the client paste, presented form, answer and status;
+    // exclude only the synthetic echo whose timing is not part of this
+    // workflow (the first 18 frames already exercise input events).
+    let trigger_data = json!(FORM_TRIGGER.as_bytes());
+    let mut recorded = String::new();
+    for entry in session.recorded_frames() {
+        let frame = &entry["frame"];
+        let kind = &frame["event"]["kind"];
+        if entry["from"] == "server"
+            && frame["type"] == "event"
+            && kind["kind"] == "input"
+            && kind["data"] == trigger_data
+        {
+            continue;
+        }
+        recorded.push_str(&entry.to_string());
+        recorded.push('\n');
+    }
+    let recorded = recorded.replace(&token, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
     assert!(!recorded.contains(capability.expose()), "live join capability was not redacted");
     assert!(!recorded.contains(&token), "live form token was not redacted");
     if let Some(path) = std::env::var_os("ID_ANDROID_SESSION_WRITE") {
@@ -356,7 +374,7 @@ async fn suite_passes_on_the_android_entry() {
         "android suite verdict: {:?}",
         verdicts[0].failures
     );
-    assert_eq!(verdicts[0].frames, 25);
+    assert_eq!(verdicts[0].frames, 24);
 }
 
 #[tokio::test]
