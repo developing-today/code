@@ -111,13 +111,13 @@ fn cut_snapshot_chunk_reassembly_and_replica_load() {
     assert_eq!(snap.objects.len(), 2);
     assert_eq!(snap.manifest().len(), 2);
 
-    // Object 1 has one Present ref (2) and one Placeholder ref (5).
+    // Object 1 has one Direct ref (2) and one Placeholder ref (5).
     let obj1 = snap
         .objects
         .iter()
         .find(|o| o.id == oid(1))
         .expect("object 1 in snapshot");
-    assert!(matches!(obj1.refs[0], DeliveredRef::Present { .. }));
+    assert!(matches!(obj1.refs[0], DeliveredRef::Direct { .. }));
     assert!(matches!(obj1.refs[1], DeliveredRef::Placeholder { .. }));
 
     // Reassemble via ChunkReceiver.

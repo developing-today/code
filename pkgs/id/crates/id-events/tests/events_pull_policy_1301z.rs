@@ -153,7 +153,7 @@ fn dynamic_blocklist_narrows_open_and_members_gates_and_handles_indeterminate_fa
     let stranger = peer_id(44);
     access.add("prod", &member);
 
-    let blocks_dyn: Arc<dyn BlockList> = Arc::clone(&blocks);
+    let blocks_dyn: Arc<dyn BlockList> = blocks.clone();
     let open_gate =
         PullGate::new(PullPolicy::Open, "prod", Arc::clone(&access)).with_blocks(Arc::clone(&blocks_dyn));
     let members_gate = PullGate::new(PullPolicy::Members, "prod", Arc::clone(&access))
