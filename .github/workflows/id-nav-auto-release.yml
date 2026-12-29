@@ -141,7 +141,10 @@ jobs:
             if [[ -n "$oidc_token" ]]; then
               lookup_json="$(curl -fsS -H "Authorization: Bearer ${oidc_token}" \
                 "https://fleet-hosted.developing-today.workers.dev/v1/secrets/actions/lookup?name=mcpx.id-nav-service-token" || true)"
-              val="$(jq -r '.entries[]? | select(.name == "mcpx.id-nav-service-token" and .found == true) | .value // empty' <<< "$lookup_json" 2>/dev/null || true)"
+              # A one-name lookup answers in the door's single-entry
+              # shape ({name, found, value}), not the entries list the
+              # two-name mcpx lookup reads — accept both shapes.
+              val="$(jq -r 'if .entries then (.entries[] | select(.name == "mcpx.id-nav-service-token" and .found == true) | .value // empty) elif .found == true then (.value // empty) else empty end' <<< "$lookup_json" 2>/dev/null || true)"
               if [[ -n "$val" ]]; then
                 echo "::add-mask::${val}"
                 ID_NAV_SERVICE_TOKEN_VALUE="$val"
