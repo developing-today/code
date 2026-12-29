@@ -63,7 +63,7 @@ fn refresh_at_is_deterministic_bounded_before_expiry_and_overflow_safe() {
 }
 
 #[test]
-fn singleflight_coalesces_waiters_in_fifo_order_and_resets_on_land() {
+fn singleflight_coalesces_waiters_in_fifo_order_and_resets_on_land() -> anyhow::Result<()> {
     let mut sf: Singleflight<String> = Singleflight::new();
     assert!(sf.is_empty());
 
@@ -74,8 +74,13 @@ fn singleflight_coalesces_waiters_in_fifo_order_and_resets_on_land() {
 
     let w1 = sf.join(&key);
     let w2 = sf.join(&key);
-    let (Flight::Wait(id1), Flight::Wait(id2)) = (w1, w2) else {
-        panic!("expected Flight::Wait for subsequent joiners");
+    let (id1, id2) = match (w1, w2) {
+        (Flight::Wait(id1), Flight::Wait(id2)) => (id1, id2),
+        _ => {
+            return Err(anyhow::anyhow!(
+                "expected Flight::Wait for subsequent joiners"
+            ));
+        }
     };
     assert!(id2 > id1);
 
@@ -87,6 +92,7 @@ fn singleflight_coalesces_waiters_in_fifo_order_and_resets_on_land() {
     // Landing an absent key is idempotent; a subsequent join becomes the new leader.
     assert!(sf.land(&key).is_empty());
     assert_eq!(sf.join(&key), Flight::Lead);
+    Ok(())
 }
 
 #[test]
