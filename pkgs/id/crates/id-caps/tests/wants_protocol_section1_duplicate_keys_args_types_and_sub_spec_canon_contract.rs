@@ -100,11 +100,17 @@ fn section1_subscription_canonicalization_dedup_and_unknown_fallback() {
 
     assert_eq!(Subscription::parse("players").spec(), "players");
     assert_eq!(Subscription::parse("players").cap(), "players");
-    assert_eq!(Subscription::parse("time.tick:00500").spec(), "time.tick:500");
+    assert_eq!(
+        Subscription::parse("time.tick:00500").spec(),
+        "time.tick:500"
+    );
     assert_eq!(Subscription::parse("time.tick:+500").cap(), "time.tick");
     assert_eq!(Subscription::parse("loc.watch").spec(), "loc.watch:5000");
     assert_eq!(Subscription::parse("loc.watch:+5000").cap(), "loc.watch");
-    assert_eq!(Subscription::parse("loc.watch:4999").cap(), "loc.watch:4999");
+    assert_eq!(
+        Subscription::parse("loc.watch:4999").cap(),
+        "loc.watch:4999"
+    );
 }
 
 #[test]
@@ -112,8 +118,10 @@ fn section1_request_id_control_char_rejection_vs_cap_and_duplicate_id() {
     assert!(parse_wants(r#"{"requests":[{"id":"bad\nid","cap":"time.now"}]}"#).is_err());
     assert!(parse_wants(r#"{"requests":[{"id":"bad\tid","cap":"time.now"}]}"#).is_err());
     assert!(
-        parse_wants(r#"{"requests":[{"id":"dup","cap":"time.now"},{"id":"dup","cap":"random.u64"}]}"#)
-            .is_err()
+        parse_wants(
+            r#"{"requests":[{"id":"dup","cap":"time.now"},{"id":"dup","cap":"random.u64"}]}"#
+        )
+        .is_err()
     );
     assert!(parse_wants(r#"{"subscribe":null}"#).is_err());
     assert!(parse_wants(r#"{"requests":null}"#).is_err());
