@@ -22,12 +22,14 @@ Numbers accept decimal (optionally negative), `0x` hex, `0o` octal and `0b` bina
 
 ## Build and test
 
+From the repository root using the pinned `pkgs/id` Nix development shell:
+
 ```sh
-roc test core/main.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
-printf 'width 8\nset 0x81\nrol 1\n' | ./stdio/calc-prog-stdio
+nix develop ./pkgs/id --command roc test pkgs/id/apps/calc-prog/core/main.roc  # 61 inline expect checks in core/App.roc
+nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/calc-prog && bash program/build.sh'
+nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/calc-prog && bash web/build.sh'
+nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/calc-prog && bash stdio/build.sh'
+printf 'width 8\nset 0x81\nrol 1\n' | ./pkgs/id/apps/calc-prog/stdio/calc-prog-stdio
 ```
 
 ## Challenge mode

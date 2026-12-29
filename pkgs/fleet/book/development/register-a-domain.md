@@ -93,3 +93,7 @@ Help renders the same states without stubbing: domain help is registry data and 
 6. **Capabilities JSON.** Nothing extra to write: `fleet capabilities` is generated from the registry plus `compiled_capabilities()`, so a correctly registered domain appears in it automatically, with its per-domain `state` one of `available`, `not-in-build`, `narrowed-by-name`, `disabled-by-config`. Verify it does, on both a full build and a narrowed build.
 7. **Build and smoke coverage.** A Nix attribute only if the domain needs a new variant (rare — variants are profiles, not domains). Smoke coverage in `pkgs/fleet/smoke.sh` that the domain renders in help on every variant and stubs at 69 where it is unavailable.
 8. **Docs in the same change (DOC-01).** `pkgs/fleet/docs/verbs.md` and this book in the same change — see [Keeping this book current](keeping-this-book-current.md). The DOC-01 machine test (`pmo_operator_docs_match_registered_help_inventory`) ties the README's operator contract to the registered inventory, so a registry entry without its contract docs fails the workspace suite.
+
+## Related documentation
+
+- [Fleet schedule registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of recurring fleet automation, scheduled GitHub Actions workflows, and host timer cadences across the estate.

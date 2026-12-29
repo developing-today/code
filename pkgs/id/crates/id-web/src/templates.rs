@@ -88,7 +88,7 @@ pub fn render_main_page_wrapper(content: &str) -> String {
 
     // Header - same style as editor inline header
     html.push_str("    <header class=\"inline-header flex items-center justify-between px-3 py-1 bg-base-100 border-b border-base-300 text-xs\" id=\"main-header\">\n");
-    html.push_str("        <span class=\"font-bold\"><a href=\"/\" data-nav class=\"crt-bloom\">id</a> <span class=\"text-muted\" id=\"header-subtitle\">// p2p file sharing</span></span>\n");
+    html.push_str("        <span class=\"font-bold flex items-center gap-2\"><img class=\"id-mark\" data-mark-img src=\"/assets/mark-green.png\" alt=\"\" width=\"28\" height=\"28\"><a href=\"/\" data-nav class=\"crt-bloom\">id</a> <span class=\"text-muted\" id=\"header-subtitle\">// p2p file sharing</span></span>\n");
     html.push_str("        <nav class=\"flex items-center gap-3\">\n");
     html.push_str("            <a href=\"/files\" data-nav class=\"crt-glow\">files</a>\n");
     html.push_str("            <a href=\"/peers\" data-nav class=\"crt-glow\">peers</a>\n");
@@ -602,7 +602,7 @@ pub fn render_editor_mode(
     html.push_str("    <div class=\"editor-inline-header\" id=\"editor-header\">\n");
     let _ = write!(
         html,
-        "        <span class=\"font-bold truncate\"><a href=\"/\" data-nav>id</a> // <a href=\"{}\" class=\"hover:text-primary\">{}</a></span>\n",
+        "        <span class=\"font-bold truncate flex items-center gap-2\"><img class=\"id-mark\" data-mark-img src=\"/assets/mark-green.png\" alt=\"\" width=\"28\" height=\"28\"><span class=\"truncate\"><a href=\"/\" data-nav>id</a> // <a href=\"{}\" class=\"hover:text-primary\">{}</a></span></span>\n",
         edit_url, name_escaped
     );
     html.push_str("        <nav class=\"flex items-center gap-3\">\n");
@@ -917,6 +917,30 @@ pub fn render_settings(node_id: &str) -> String {
     html.push_str("            <button class=\"theme-btn theme-choice theme-choice-sneak\" data-theme=\"sneak\" aria-label=\"Sneak theme\" title=\"Sneak theme\"><span class=\"theme-dot\" aria-hidden=\"true\"></span><span class=\"theme-label\">Sneak</span></button>\n");
     html.push_str("            <button class=\"theme-btn theme-choice theme-choice-arch\" data-theme=\"arch\" aria-label=\"Arch theme\" title=\"Arch theme\"><span class=\"theme-dot\" aria-hidden=\"true\"></span><span class=\"theme-label\">Arch</span></button>\n");
     html.push_str("            <button class=\"theme-btn theme-choice theme-choice-mech\" data-theme=\"mech\" aria-label=\"Mech theme\" title=\"Mech theme\"><span class=\"theme-dot\" aria-hidden=\"true\"></span><span class=\"theme-label\">Mech</span></button>\n");
+    html.push_str("        </div>\n");
+    html.push_str("        \n");
+
+    // Mark Color section: the eight ID mark colorways (green default),
+    // wired by the mark-btn delegation in main.ts and persisted by
+    // mark-color.ts in localStorage, the same store as the theme choice.
+    html.push_str("        <h3 class=\"mt-8\">Mark Color</h3>\n");
+    html.push_str("        <p class=\"text-muted mb-4\">Choose the color of the ID mark. Green is the default.</p>\n");
+    html.push_str("        <div class=\"flex gap-4 flex-wrap\">\n");
+    for (color, label) in [
+        ("green", "Green (default)"),
+        ("cyan", "Cyan"),
+        ("orange", "Orange"),
+        ("purple", "Purple"),
+        ("red", "Red"),
+        ("yellow", "Yellow"),
+        ("pink", "Pink"),
+        ("white", "White"),
+    ] {
+        let _ = write!(
+            html,
+            "            <button class=\"mark-btn mark-choice\" data-mark-color=\"{color}\" aria-label=\"{label} mark\" title=\"{label} mark\"><img class=\"mark-choice-img\" src=\"/assets/mark-{color}.png\" alt=\"\" width=\"40\" height=\"40\"><span class=\"mark-label\">{label}</span></button>\n"
+        );
+    }
     html.push_str("        </div>\n");
     html.push_str("        \n");
     html.push_str(r#"
@@ -1653,6 +1677,30 @@ mod tests {
         }
         assert!(html.contains("value=\"custom\""));
         assert!(html.contains("value=\"native\""));
+    }
+
+    #[test]
+    fn test_render_settings_has_mark_color_choices() {
+        // Mark colorways: the settings page carries one choice button per
+        // colorway (green labelled as the default), each pointing at that
+        // colorway's served asset; headers render the mark image with the
+        // green default asset, which mark-color.ts swaps per preference.
+        // Oracle: all eight data-mark-color values and asset paths present.
+        let html = render_settings("node-123");
+        let theme_pos = html.find("Theme").unwrap();
+        let mark_pos = html.find("Mark Color").unwrap();
+        let prefs_pos = html.find("Editor Preferences").unwrap();
+        assert!(theme_pos < mark_pos && mark_pos < prefs_pos);
+        for color in [
+            "green", "cyan", "orange", "purple", "red", "yellow", "pink", "white",
+        ] {
+            assert!(html.contains(&format!("data-mark-color=\"{color}\"")));
+            assert!(html.contains(&format!("/assets/mark-{color}.png")));
+        }
+        assert!(html.contains("Green (default)"));
+        let main = render_main_page_wrapper("");
+        assert!(main.contains("data-mark-img"));
+        assert!(main.contains("/assets/mark-green.png"));
     }
 
     #[test]

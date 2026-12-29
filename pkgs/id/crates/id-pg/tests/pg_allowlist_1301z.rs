@@ -91,7 +91,14 @@ fn validate_rejects_all_reserved_postgrest_directive_column_names() {
 #[test]
 fn validate_rejects_injection_identifiers_duplicates_and_bad_unique_keys() {
     // Injection / non-ASCII / digit-leading schema & relation names
-    for bad in ["", "1schema", "pub lic", "public;drop", "public/v2", "schéma"] {
+    for bad in [
+        "",
+        "1schema",
+        "pub lic",
+        "public;drop",
+        "public/v2",
+        "schéma",
+    ] {
         let mut bad_schema = sample_allowlist();
         bad_schema.schema = bad.to_owned();
         assert!(bad_schema.validate().is_err());

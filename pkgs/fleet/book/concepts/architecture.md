@@ -189,3 +189,11 @@ pools, the Cloudflare leg versus the tailnet fallback, recovery — are in
 6. The caller follows the run with `fleet queue session status|result
 <handle>`; the portable form `OWNER/REPO#RUN_ID` resolves the same run
    without the local store. Full detail: [Placement and remote dispatch](placement.md).
+
+## Scheduled fleet automation
+
+While placement dispatches on-demand runs across GitHub Actions, Blacksmith,
+and codespaces, recurring fleet automation across Muse cron, OpenCode and
+laptop systemd timers, GitHub Actions scheduled workflows, and Cloudflare
+Worker cron triggers is cataloged in the
+[fleet schedule registry](../../../../doc/fleet-schedule-registry.md).

@@ -48,18 +48,30 @@ substitute for checking focus, legibility, and other interface states.
 
 ### Exported API and nominal types
 
+The [package manifest](package.roc) exports [`Contrast`](Contrast.roc) and [`PaletteScale`](PaletteScale.roc) with zero external dependencies.
+
 - **Types**: `Color` (`{ r : U8, g : U8, b : U8 }`), `Report` (`{ ratio_hundredths, aa_normal, aa_large, aaa_normal, aaa_large }`), `Target` (`AaNormal`, `AaLarge`, `AaaNormal`, `AaaLarge`), `Selection` (`NoMatch`, `Chosen(Color)`), `PaletteFailure` (`TooManyCandidates`), `SurfacePaletteFailure` (`EmptyBackgrounds`, `TooManyBackgrounds`, `TooManyCandidates`).
 - **Colors & formatting**: `black` (`#000000`), `white` (`#ffffff`), `rgb(r, g, b)`, `grayscale(level)` (opaque neutral gray with `r = g = b = level`), `invert(color)` (channel-wise sRGB complement `255 - channel`), `to_hex(color)` (`"#rrggbb"`), `to_hex_upper(color)` (`"#RRGGBB"`), `from_hex(text)` (`Try(Color, [InvalidHex])`, 6-digit `#rrggbb` or `rrggbb`), `is_valid_hex(text)` (true when `from_hex` succeeds), `ratio_str(report)` (`"R.CC:1"`).
 - **Luminance & WCAG checks**: `luminance_scaled(color)` (relative luminance × `10^14`), `is_light(color)`, `is_dark(color)`, `best_text_color(background)`, `evaluate(foreground, background)`, `contrast_score(foreground, background)`, `meets_aa(foreground, background, large_text)`, `meets_aaa(foreground, background, large_text)`, `meets_target(foreground, background, target)`, `meets_all(foreground, backgrounds, target)` (true when `foreground` satisfies `target` against every background), `highest_target(foreground, background)` (strongest satisfied tier in `[None, AaLarge, AaNormal, AaaNormal]`), `report_meets_target(report, target)`.
 - **Palette selection (up to 64 candidates)**: `first_meeting`, `first_meeting_all` (1–16 backgrounds), `all_meeting` (returns all passing candidates in caller preference order, or `Err(TooManyCandidates)` over 64), `count_meeting` (count of passing candidates as `Try(U64, PaletteFailure)`), `highest_contrast` (ranked by `contrast_score`), `best_contrast` (ranked by `ratio_hundredths`), and `best_meeting` (highest-contrast candidate passing `target`).
+- **[`PaletteScale`](PaletteScale.roc) (`Rgb` type alias `{ r : U64, g : U64, b : U64 }`)**: `rgb`, `clamp_channel`, `lerp_channel`, `mix`, `tint`, `shade`, `luma_approx`, and `ramp_step` (`Try(Rgb, [InvalidSteps, OutOfRange])`).
 
 ### Palette scales
 
 `PaletteScale` interpolates integer sRGB channels and supports clamped
-colors, tints, shades and bounded ramps. The consumer package includes
-`PaletteScale0808z`, `ColorBoundary1629z` and `ContrastSurface0526z`.
+colors, tints, shades and bounded ramps. The [consumer package](tests/package.roc) includes [`Consumer`](tests/Consumer.roc) (18 `expect` assertions),
+[`PaletteScale0808z`](tests/PaletteScale0808z.roc) (5 `expect` assertions), [`ColorBoundary1629z`](tests/ColorBoundary1629z.roc) (6 `expect` assertions), and [`ContrastSurface0526z`](tests/ContrastSurface0526z.roc) (4 `expect` assertions).
 The contrast report rounds to hundredths. Ranking with `contrast_score`
 multiplies the ratio by 100,000 and truncates the result.
+
+## Testing
+
+Run inline module `expect` checks (37 inline: 27 in [`Contrast.roc`](Contrast.roc) and 10 in [`PaletteScale.roc`](PaletteScale.roc)) and external consumer tests (33 across the 4 modules in [`tests/package.roc`](tests/package.roc); 70 total) from the repository root:
+
+```sh
+roc test pkgs/id/packages/id-color/package.roc
+roc test pkgs/id/packages/id-color/tests/package.roc
+```
 
 ## Scheduled CI & Fleet Registry
 

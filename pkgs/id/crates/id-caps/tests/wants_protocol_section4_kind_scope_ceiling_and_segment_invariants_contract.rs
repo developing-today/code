@@ -129,7 +129,9 @@ fn section4_default_ceiling_sensor_and_required_scope_partitions() {
 #[test]
 fn section4_3_client_segment_assembly_and_registry_uniqueness() {
     assert_eq!(CLIENT_CATALOG_ENTRIES.len(), 2);
-    assert!(CATALOG_ENTRIES.len() >= PRODUCTION_CATALOG_ENTRIES.len() + CLIENT_CATALOG_ENTRIES.len());
+    assert!(
+        CATALOG_ENTRIES.len() >= PRODUCTION_CATALOG_ENTRIES.len() + CLIENT_CATALOG_ENTRIES.len()
+    );
 
     // Host segment comes first, followed immediately by client segment.
     for (idx, host) in PRODUCTION_CATALOG_ENTRIES.iter().enumerate() {

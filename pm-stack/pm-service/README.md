@@ -93,6 +93,15 @@ cron while production collector/refresh adapters remain pending per
   `ingest-failure` finding and never empties another board's pool;
   a board whose rate budget is spent defers with an
   `ingest-deferred` finding.
+- `src/worker.ts` (`handlePmServiceScheduled`) — code-only scheduled
+  entry point gated by two mutually exclusive optional `PmServiceEnv`
+  bindings: `HOSTED_COLLECTOR` (pre-built `CollectorDeps`) or
+  `HOSTED_COLLECTOR_CONFIG` (`HostedCollectorConfiguration`, resolved
+  through central tenancy and the jurisdiction-selected atomic D1
+  binding via `createHostedCollectorComposition`, and required when
+  authoritative events capture is enabled). Setting both throws
+  `"hosted collector composition is ambiguous"`, and omitting both
+  fails closed with `"hosted collector is not configured"`.
 
 Invariants pinned by `test/collector.test.ts`:
 

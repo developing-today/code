@@ -3,6 +3,8 @@
 //! Covers `FLUENT_FORMAT_VERSION`, `MessageCatalog::new`, `validate_overlay`,
 //! `resolve`, `ResolutionStatus`, and `LocalizationError` fail-closed rules.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use std::collections::BTreeSet;
 
 use id_core::localization::{
@@ -131,10 +133,7 @@ fn overlay_validation_and_resolution_fallback_matrix() {
     let fr_msg = catalog
         .resolve("fr", Some(&validated), "farewell", &MessageArguments::new())
         .expect("resolve unsupported locale fallback");
-    assert_eq!(
-        fr_msg.status,
-        ResolutionStatus::UnsupportedLocaleFallback
-    );
+    assert_eq!(fr_msg.status, ResolutionStatus::UnsupportedLocaleFallback);
 
     // Overlay attempting to translate a protected message fails closed.
     let protected_attempt = CommunityOverlay {

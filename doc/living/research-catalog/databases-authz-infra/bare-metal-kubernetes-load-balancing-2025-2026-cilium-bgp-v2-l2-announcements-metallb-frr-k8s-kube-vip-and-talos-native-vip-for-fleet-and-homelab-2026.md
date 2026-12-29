@@ -18,14 +18,14 @@ For `developing-today/code`'s Talos homelab and `fleet` clusters (already runnin
 
 ## 1. Comparative Architecture Matrix (Late 2026)
 
-| Capability | Cilium `1.20` BGP Control Plane v2 | MetalLB `0.16.2` (`FRR-K8s` Default) | Kube-VIP | Talos Native VIP / Native BGP (`v1.14+`) |
-| :--- | :--- | :--- | :--- | :--- |
-| **Control-Plane API VIP** | No (workload/Service VIPs only) | No (workload/Service VIPs only) | Yes (static pod / DaemonSet) | **Yes** — declarative L2 VIP in `controlplane.yaml` |
-| **Service `LoadBalancer` L2 (ARP/NDP)** | Yes (Cilium L2 Announcements) | Yes (`L2Advertisement` + memberlist) | Yes (supports per-service leader election) | No (OS-level routing/VIP, not K8s `Service` IPAM) |
-| **Service `LoadBalancer` BGP / ECMP** | **Yes** (`CiliumBGPClusterConfig` + `CiliumBGPAdvertisement`, `/32` & `/128`) | **Yes** (`FRR-K8s` default, `BGPPeer`, `FRRConfiguration`, extended next-hop) | Yes (basic BGP mode) | **Fabric BGP** (peers with Cilium BGP or MetalLB `FRR-K8s` via VRF) |
-| **Extra DaemonSet / Attack Surface** | Zero (runs inside existing Cilium agent) | Controller + Speaker + `frr-k8s` (distroless, native TLS/RBAC in `0.16+`) | Additional privileged DaemonSet/static pod | Zero (built into Talos OS) |
-| **Multi-Actor FRR Sharing** | No | **Yes** (`FRR-K8s` merges non-conflicting `FRRConfiguration` CRDs) | No | Peers with local workload speakers over `veth-workload` |
-| **Best Fit** | Cilium-native Talos clusters (homelab & `fleet`) | Complex BGP fabrics, multi-tenant FRR, or non-Cilium CNIs | Non-Talos clusters needing unified API+Service L2 VIP | Talos API HA (VIP) and OS-level ToR BGP fabric integration |
+| Capability                              | Cilium `1.20` BGP Control Plane v2                                            | MetalLB `0.16.2` (`FRR-K8s` Default)                                          | Kube-VIP                                              | Talos Native VIP / Native BGP (`v1.14+`)                            |
+| :-------------------------------------- | :---------------------------------------------------------------------------- | :---------------------------------------------------------------------------- | :---------------------------------------------------- | :------------------------------------------------------------------ |
+| **Control-Plane API VIP**               | No (workload/Service VIPs only)                                               | No (workload/Service VIPs only)                                               | Yes (static pod / DaemonSet)                          | **Yes** — declarative L2 VIP in `controlplane.yaml`                 |
+| **Service `LoadBalancer` L2 (ARP/NDP)** | Yes (Cilium L2 Announcements)                                                 | Yes (`L2Advertisement` + memberlist)                                          | Yes (supports per-service leader election)            | No (OS-level routing/VIP, not K8s `Service` IPAM)                   |
+| **Service `LoadBalancer` BGP / ECMP**   | **Yes** (`CiliumBGPClusterConfig` + `CiliumBGPAdvertisement`, `/32` & `/128`) | **Yes** (`FRR-K8s` default, `BGPPeer`, `FRRConfiguration`, extended next-hop) | Yes (basic BGP mode)                                  | **Fabric BGP** (peers with Cilium BGP or MetalLB `FRR-K8s` via VRF) |
+| **Extra DaemonSet / Attack Surface**    | Zero (runs inside existing Cilium agent)                                      | Controller + Speaker + `frr-k8s` (distroless, native TLS/RBAC in `0.16+`)     | Additional privileged DaemonSet/static pod            | Zero (built into Talos OS)                                          |
+| **Multi-Actor FRR Sharing**             | No                                                                            | **Yes** (`FRR-K8s` merges non-conflicting `FRRConfiguration` CRDs)            | No                                                    | Peers with local workload speakers over `veth-workload`             |
+| **Best Fit**                            | Cilium-native Talos clusters (homelab & `fleet`)                              | Complex BGP fabrics, multi-tenant FRR, or non-Cilium CNIs                     | Non-Talos clusters needing unified API+Service L2 VIP | Talos API HA (VIP) and OS-level ToR BGP fabric integration          |
 
 ## 2. Deep Dive: Cilium `1.20` BGP Control Plane v2
 
@@ -37,6 +37,7 @@ Enabled via `bgpControlPlane.enabled=true` in Helm (`cilium/cilium --version 1.2
 - **`CiliumBGPNodeConfigOverride`:** Per-node overrides (such as `routerID` or `localPort`) matched by node name, instance name, and peer name.
 
 ### Operational Caveats
+
 - **Address-Family Coupling:** Cilium BGP Control Plane can only advertise routes for the address family configured on the Cilium Agent (you cannot advertise IPv4 VIPs on an IPv6-only Cilium cluster, or vice versa).
 - **Control Plane Only:** Cilium's BGP Control Plane does **not** program the Linux/eBPF datapath—do not rely on it to establish intra-cluster pod reachability; that remains the responsibility of Cilium's eBPF kube-proxy replacement and Gateway API dataplane (see [`./cilium-118-to-120-and-tetragon-18-2025-2026-ebpf-gateway-api-externalauth-tcproute-multi-pool-ipam-and-stateful-runtime-policies-2026.md`](./cilium-118-to-120-and-tetragon-18-2025-2026-ebpf-gateway-api-externalauth-tcproute-multi-pool-ipam-and-stateful-runtime-policies-2026.md)).
 - **Router ID Allocation:** In `bgpControlPlane.routerIDAllocation.mode=default`, Cilium uses the node's IPv4 address (or the lower 32 bits of the `cilium_host` MAC on IPv6 single-stack). For IPv6-only clusters where MAC collisions or readability matter, switch to `mode=ip-pool` with a dedicated IPv4 CIDR (e.g., `10.0.0.0/24`).

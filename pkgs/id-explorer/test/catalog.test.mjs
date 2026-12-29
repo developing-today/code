@@ -59,7 +59,7 @@ test("oracle: each NFC name has one independent release per authorized namespace
   assert.throws(() => download("absent"), { status: 404 });
   assert.deepEqual(download(id), { bytes: upload(alice.id).bytes, filename: "tool.roc" });
   const replacement = { ...upload(alice.id), bytes: new Uint8Array([7]).buffer, filename: "new.roc" };
-  assert.deepEqual(write(alice, replacement), { id });
+  assert.equal(write(alice, replacement).id, id);
   assert.deepEqual(download(id), { bytes: replacement.bytes, filename: "new.roc" });
   const restored = reopen().read(alice);
   assert.equal(restored.listings.find(row => row.id === id).downloads, 2);
@@ -97,7 +97,7 @@ test("oracle: only a current publisher can replace a group release, only admins 
   write(admin, revoke);
   assert.throws(() => write(alice, upload(namespace)), { status: 403 });
   write(admin, { ...grant, member: bob.id });
-  assert.deepEqual(write(bob, upload(namespace)), { id });
+  assert.equal(write(bob, upload(namespace)).id, id);
   write(admin, { op: "alias", id: "", alias: "Title" });
   const saved = reopen().read(alice);
   assert.equal(saved.aliases.Title, undefined);
@@ -121,7 +121,7 @@ test("oracle: bounded writes reject invalid commands without corrupting the last
   assert.throws(() => write(alice, upload(alice.id, "Title", { pages: "x".repeat(65536) })), { status: 413 });
   for (let n = 1; n < 64; n++) write(alice, upload(alice.id, String(n)));
   assert.throws(() => write(alice, upload(alice.id, "overflow")), { status: 409 });
-  assert.deepEqual(write(alice, upload(alice.id)), { id });
+  assert.equal(write(alice, upload(alice.id)).id, id);
   assert.equal(read().listings.length, 66);
   assert.deepEqual(download(id).bytes, upload(alice.id).bytes);
 });

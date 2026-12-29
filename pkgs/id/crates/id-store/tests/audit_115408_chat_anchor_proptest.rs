@@ -51,9 +51,11 @@ fn valid_selector_strategy() -> impl Strategy<Value = PartSelector> {
                 end: start.saturating_add(delta),
             },
         ),
-        (nfc_ident_with_interior_tilde(), nfc_ident_with_interior_tilde()).prop_map(
-            |(part_id, block_id)| PartSelector::Block { part_id, block_id },
-        ),
+        (
+            nfc_ident_with_interior_tilde(),
+            nfc_ident_with_interior_tilde()
+        )
+            .prop_map(|(part_id, block_id)| PartSelector::Block { part_id, block_id },),
         (
             prop::option::of(nfc_ident_with_interior_tilde()),
             nfc_ident_with_interior_tilde(),

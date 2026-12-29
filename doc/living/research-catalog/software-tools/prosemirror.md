@@ -2,12 +2,13 @@
 
 - **Status**: Active Baseline (Refreshed in Lane 3 `b009`)
 - **Category**: Software & Tools — Rich-Text / Structured Document Editor Toolkit
-- **Last Verified**: 2026-12-20
+- **Last Verified**: 2026-12-29
 - **Repository Usage**: Installed in `pkgs/id-explorer/package.json` (`prosemirror-collab`, `prosemirror-commands`, `prosemirror-history`, `prosemirror-inputrules`, `prosemirror-keymap`, `prosemirror-model`, `prosemirror-schema-basic`, `prosemirror-schema-list`, `prosemirror-state`, `prosemirror-transform`, `prosemirror-view`).
 - **Related Issues**: `#20785`, `#28273`, `#28275`, `#28444`, `#26242`, `#26263`, `#26288`, `#28280`, `#28285`
 - **Related Catalog Entries**:
-  - [Android Kotlin, Jetpack Compose, KMP, and Rust/UniFFI Architecture](../topics-concepts/android-kotlin-compose-kmp-rust-architecture.md)
-  - [Lane 3 Batch 009 Status](../STATUS-lane3-b009.md)
+  - [Compose Multiplatform 1.10–1.13 & Kotlin 2.2.20–2.5.0](../languages-apps-runtimes/compose-multiplatform-110-to-113-and-kotlin-2220-to-250-stable-wasm-nav3-hot-reload-and-android-2026.md)
+  - [KMP Swift Export & UniFFI Rust Core](kmp-swift-export-uniffi-rust-core.md)
+  - [Research Catalog Index](../README.md)
 
 ## Overview
 
