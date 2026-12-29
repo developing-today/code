@@ -44,4 +44,26 @@ describe("Atlas MCP agent authentication", () => {
       await authenticateMcpAgent("Bearer shared-gate-token-123456", "shared-gate-token-123456", "bad-json"),
     ).toBeNull();
   });
+
+  it("rejects prototype-chain agent IDs and whitespace or control characters in configured tokens", () => {
+    for (const raw of [
+      JSON.stringify({ constructor: OPENCLAW }),
+      JSON.stringify({ prototype: OPENCLAW }),
+      JSON.stringify({ toString: OPENCLAW }),
+      JSON.stringify({ openclaw: " ".repeat(24) }),
+      JSON.stringify({ openclaw: ` ${OPENCLAW}` }),
+      JSON.stringify({ openclaw: `${OPENCLAW}\r\n` }),
+      JSON.stringify({ openclaw: "openclaw-token\x001234567890" }),
+    ]) {
+      expect(parseAgentTokenConfig(raw)).toBeNull();
+    }
+  });
+
+  it("rejects whitespace or control characters in presented tokens and legacy gate fallback", async () => {
+    const config = JSON.stringify({ openclaw: OPENCLAW });
+    expect(await authenticateMcpAgent(`Bearer ${OPENCLAW} `, "shared-gate-token-123456", config)).toBeNull();
+    expect(await authenticateMcpAgent(`Bearer ${OPENCLAW}\n`, "shared-gate-token-123456", config)).toBeNull();
+    expect(await authenticateMcpAgent("Bearer                 ", "                ")).toBeNull();
+    expect(await authenticateMcpAgent("Bearer shared-gate-token\n123456", "shared-gate-token\n123456")).toBeNull();
+  });
 });

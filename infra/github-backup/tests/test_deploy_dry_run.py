@@ -121,9 +121,7 @@ check(
 # 4. plain --dry-run still validates without deploying
 proc, calls = run_deploy(["--dry-run"])
 check("dry-run: exit 0", proc.returncode == 0)
-check(
-    "dry-run: cf deploy --dry-run invoked", "cf deploy --dry-run" in calls
-)
+check("dry-run: cf deploy --dry-run invoked", "cf deploy --dry-run" in calls)
 check("dry-run: no deployments create", "deployments create" not in calls)
 
 print(f"\n{sum(1 for _, ok in PASS if ok)}/{len(PASS)} checks passed")

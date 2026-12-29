@@ -39,6 +39,20 @@ import {
 } from "./search.mjs";
 import { isFirstLoadNoticeHidden, setFirstLoadNoticeHidden, showWebNoticeToast } from "../platforms/first-load-notice.mjs";
 import { buildRegistryFallbackNotices, loadNotices, renderNoticesDom } from "../platforms/notices-panel.mjs";
+import {
+  DEFAULT_BOARD_ID,
+  VERIFICATION_TIERS,
+  computeKda,
+  computeWinRate,
+  formatMetricValue,
+  getBoardSpec,
+  isPoolExcludedScope,
+  isValidAppScope,
+  isValidBoardId,
+  isVerifiedTier,
+  listBoardSpecs,
+  normalizeVerificationTier,
+} from "../src/board-specs.mjs";
 
 const $ = selector => document.querySelector(selector);
 $("#theme-prefs")?.addEventListener("click",async()=>{
@@ -1379,6 +1393,41 @@ const REPLAY_EXCLUDED_IDS = new Set([
   "pool", "super-backroom-pool", "backroom-pool", "super-pool",
   "pool-table", "backroom-pool-table", "super-pool-table", "super-backroom-pool-table",
 ]);
+const POOL_DISC_FLAT = new Set([...REPLAY_EXCLUDED_IDS].map(id => id.replace(/-/g, "")));
+const POOL_DISC_FAST_STRIP_RE = /[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u200b-\u200f\u202a-\u202e\u2060-\u2069\u2800\u3164\ufeff\uffa0]+/g;
+const POOL_DISC_STRIP_RE = /[\p{M}\p{Cc}\p{Cf}\u00ad\u061c\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0]+/gu;
+const POOL_DISC_SEP_RE = /[\s_./\\:\-+\p{Pd}\u2043\u2212\u3002\uff61]+/gu;
+function isPoolExcludedDiscoveryId(value) {
+  if (typeof value !== "string") return false;
+  if (typeof value.isWellFormed === "function" && !value.isWellFormed()) return true;
+  const stripDisc = s => s.replace(POOL_DISC_FAST_STRIP_RE, "").replace(POOL_DISC_STRIP_RE, "");
+  const normToken = s =>
+    stripDisc(stripDisc(s.normalize("NFD")).normalize("NFKC"))
+      .trim().toLowerCase().replace(POOL_DISC_SEP_RE, "-").replace(/^-+|-+$/g, "");
+  const matchesToken = norm => REPLAY_EXCLUDED_IDS.has(norm) || POOL_DISC_FLAT.has(norm.replace(/-/g, ""));
+  let text = stripDisc(value);
+  for (let i = 0; i < 16 && text.includes("%"); i++) {
+    try {
+      const decoded = decodeURIComponent(text);
+      if (decoded === text) break;
+      text = stripDisc(decoded);
+    } catch { break; }
+  }
+  if (text.includes("%")) return true;
+  const fullNorm = normToken(text.replace(POOL_DISC_SEP_RE, "-").replace(/^-+|-+$/g, ""));
+  if (matchesToken(fullNorm)) return true;
+  const canonical = stripDisc(stripDisc(text.normalize("NFD")).normalize("NFKC"));
+  if (/[/:\\]/.test(canonical)) {
+    const parts = canonical.split(/[/:\\]+/).filter(Boolean);
+    for (const seg of parts) {
+      if (matchesToken(normToken(seg))) return true;
+    }
+    if (parts.length >= 2 && matchesToken(normToken(parts.slice(1).join("-")))) {
+      return true;
+    }
+  }
+  return false;
+}
 
 function hashDiscoveryStr(str) {
   let h = 2166136261 >>> 0;
@@ -1510,10 +1559,15 @@ function superDeepLink(x) {
 function isReplayCapable(x, extraReplay = false) {
   if (!x || typeof x !== "object" || x.hidden) return false;
   const id = typeof x.id === "string" ? x.id.trim().toLowerCase() : "";
-  if (!id || REPLAY_EXCLUDED_IDS.has(id)) return false;
+  if (!id || REPLAY_EXCLUDED_IDS.has(id) || isPoolExcludedDiscoveryId(x.id)) return false;
   if (isNonAppItem(x)) return false;
   if (x.leaderboardSupport?.excluded === true) return false;
+  const isCartridge =
+    normDiscoveryToken(x.kind) === "cartridge" ||
+    normDiscoveryToken(x.programKind) === "cartridge" ||
+    (typeof x.systemId === "string" && x.systemId.trim() !== "");
   return Boolean(
+    isCartridge ||
     x.hasReplayOverlay === true ||
     x.verified === true ||
     x.leaderboardSupport?.eligible === true ||
@@ -3694,6 +3748,555 @@ export function attachOfflineStore(library) {
   return detach;
 }
 
+let selectedLeaderboard = null;
+
+const STORE_VERIFICATION_TIER_LABELS = Object.freeze({
+  verified_roc: "Verified · Roc",
+  verified_replay: "Verified · Replay",
+  verified_ram_watch: "Verified · RAM Watch",
+  verified_host_abi: "Verified · Host ABI",
+  self_reported: "Self-reported",
+});
+
+function leaderboardPlayerName(row) {
+  for (const candidate of [row?.displayName, row?.name, row?.player]) {
+    if (
+      typeof candidate === "string" &&
+      candidate.trim() &&
+      !/^(?:[ug]-[a-f0-9]+|[a-f0-9]{64})$/i.test(candidate.trim())
+    ) {
+      return candidate.trim().slice(0, 40);
+    }
+  }
+  return "Player";
+}
+
+function metricSpecFromBoard(boardSpec) {
+  const metricKey = boardSpec?.metric || "score";
+  const schemaEntry = boardSpec?.metricsSchema?.[metricKey];
+  if (schemaEntry && typeof schemaEntry.unit === "string") {
+    return schemaEntry;
+  }
+  if (metricKey === "timeMs" || metricKey === "bestLapMs" || metricKey === "ms") return { unit: "ms" };
+  if (metricKey === "completionPct" || metricKey === "pct") return { unit: "pct", precision: 1 };
+  if (metricKey === "kda") return { unit: "kda", precision: 2 };
+  if (metricKey === "elo") return { unit: "elo" };
+  if (metricKey === "winRate" || metricKey === "ratio") return { unit: "ratio" };
+  if (metricKey === "moves") return { unit: "moves" };
+  if (metricKey === "frames") return { unit: "frames" };
+  return { unit: "points" };
+}
+
+function formatLeaderboardDetails(row, boardSpec) {
+  const parts = [];
+  const stats = row?.matchStats && typeof row.matchStats === "object" ? row.matchStats : null;
+  const metrics = row?.metrics && typeof row.metrics === "object" ? row.metrics : null;
+  const combined = { ...(metrics || {}), ...(stats || {}) };
+
+  if (Number.isFinite(combined.wins) || Number.isFinite(combined.losses)) {
+    const w = Number.isFinite(combined.wins) ? combined.wins : 0;
+    const l = Number.isFinite(combined.losses) ? combined.losses : 0;
+    const d = Number.isFinite(combined.draws) ? combined.draws : 0;
+    parts.push(d > 0 ? `${w}W-${l}L-${d}D` : `${w}W-${l}L`);
+  }
+  if (
+    Number.isFinite(combined.kills) &&
+    combined.kills >= 0 &&
+    Number.isFinite(combined.deaths) &&
+    combined.deaths >= 0 &&
+    (combined.assists === undefined || (Number.isFinite(combined.assists) && combined.assists >= 0))
+  ) {
+    const a = Number.isFinite(combined.assists) ? combined.assists : 0;
+    const kda = computeKda(combined.kills, combined.deaths, a);
+    parts.push(`${combined.kills}/${combined.deaths}/${a} · KDA ${Number.isFinite(kda) ? kda.toFixed(2) : "0.00"}`);
+  }
+  if (Number.isFinite(combined.elo) && boardSpec?.metric !== "elo") {
+    parts.push(`Elo ${Math.round(combined.elo)}`);
+  }
+  if (Number.isFinite(combined.laps)) {
+    parts.push(`Laps ${combined.laps}`);
+  }
+  if (Number.isFinite(combined.bestLapMs)) {
+    parts.push(`Best ${formatMetricValue(combined.bestLapMs, { unit: "ms" })}`);
+  }
+  if (combined.level !== undefined && combined.level !== null && combined.level !== "") {
+    parts.push(`Lv ${combined.level}`);
+  } else if (combined.levelReached !== undefined && combined.levelReached !== null && combined.levelReached !== "") {
+    parts.push(`Lv ${combined.levelReached}`);
+  }
+  if (Number.isFinite(combined.completionPct)) {
+    parts.push(`${combined.completionPct}%`);
+  }
+  if (Number.isFinite(combined.deaths) && !Number.isFinite(combined.kills)) {
+    parts.push(`${combined.deaths} deaths`);
+  }
+  if (Number.isFinite(combined.coins)) {
+    parts.push(`${combined.coins} coins`);
+  }
+  return parts.join(" · ");
+}
+
+function renderLeaderboardSection(x, signal) {
+  if (
+    !x ||
+    typeof x.id !== "string" ||
+    !x.id.trim() ||
+    isPoolExcludedScope(x.id) ||
+    isPoolExcludedDiscoveryId(x.id) ||
+    x.leaderboardSupport?.excluded === true ||
+    isNonAppItem(x)
+  ) {
+    return null;
+  }
+
+  const scope = x.id.trim();
+  const section = el("section", null, "leaderboard-panel");
+  section.setAttribute("aria-label", "Leaderboard");
+
+  const header = el("div", null, "lb-header");
+  header.append(el("h2", "Leaderboard"));
+  const dirPill = el("span", "Verified only", "lb-tier-badge");
+  header.append(dirPill);
+  section.append(header);
+
+  const normalizeBoardSpec = entry => {
+    if (typeof entry === "string") {
+      if (!isValidBoardId(entry)) return null;
+      return (
+        getBoardSpec(scope, entry, {
+          systemId: x.systemId,
+          allowDynamic: true,
+          allowCustomBoardId: true,
+        }) || {
+          boardId: entry,
+          label: entry,
+          direction: "desc",
+          metric: "points",
+          category: "score",
+        }
+      );
+    }
+    if (entry && typeof entry === "object" && !Array.isArray(entry)) {
+      const boardId = typeof entry.boardId === "string" ? entry.boardId : "";
+      if (!isValidBoardId(boardId)) return null;
+      const explicitDirection =
+        entry.direction === "asc" || entry.direction === "desc" ? entry.direction : null;
+      const base = getBoardSpec(scope, boardId, {
+        systemId: x.systemId,
+        allowDynamic: true,
+        allowCustomBoardId: true,
+        ...(explicitDirection ? { sortDirection: explicitDirection } : {}),
+      });
+      const direction = explicitDirection || (base?.direction === "asc" ? "asc" : "desc");
+      const label =
+        typeof entry.label === "string" && entry.label.trim()
+          ? entry.label
+          : base?.label || boardId;
+      const category =
+        typeof entry.category === "string" && entry.category.trim()
+          ? entry.category
+          : base?.category || "score";
+      const metric =
+        typeof entry.metric === "string" && entry.metric.trim()
+          ? entry.metric
+          : typeof entry.primaryMetric?.key === "string" && entry.primaryMetric.key.trim()
+            ? entry.primaryMetric.key
+            : base?.metric || base?.primaryMetric?.key || "points";
+      const tiebreakers = Array.isArray(entry.tiebreakers)
+        ? entry.tiebreakers
+        : base?.tiebreakers;
+      const metricsSchema =
+        entry.metricsSchema && typeof entry.metricsSchema === "object"
+          ? entry.metricsSchema
+          : base?.metricsSchema;
+      const primaryMetric =
+        entry.primaryMetric && typeof entry.primaryMetric === "object"
+          ? entry.primaryMetric
+          : base?.primaryMetric;
+      return {
+        ...base,
+        ...entry,
+        boardId,
+        label,
+        direction,
+        category,
+        metric,
+        ...(tiebreakers ? { tiebreakers } : {}),
+        ...(metricsSchema ? { metricsSchema } : {}),
+        ...(primaryMetric ? { primaryMetric } : {}),
+      };
+    }
+    return null;
+  };
+
+  const normalizeBoardList = rawBoards => {
+    const out = [];
+    const seen = new Set();
+    if (Array.isArray(rawBoards)) {
+      for (const entry of rawBoards) {
+        const spec = normalizeBoardSpec(entry);
+        if (!spec || seen.has(spec.boardId)) continue;
+        seen.add(spec.boardId);
+        out.push(spec);
+      }
+    }
+    if (!out.length) {
+      for (const spec of listBoardSpecs(scope, { systemId: x.systemId })) {
+        const normalized = normalizeBoardSpec(spec);
+        if (!normalized || seen.has(normalized.boardId)) continue;
+        seen.add(normalized.boardId);
+        out.push(normalized);
+      }
+    }
+    if (!out.length) {
+      out.push({
+        boardId: DEFAULT_BOARD_ID,
+        label: "High Score",
+        direction: "desc",
+        metric: "points",
+        category: "score",
+      });
+    }
+    return out;
+  };
+
+  const controls = el("div", null, "lb-controls");
+  const initialBoards = normalizeBoardList(x.leaderboardSupport?.boards);
+  let knownBoards = initialBoards;
+  let activeBoardId = initialBoards[0].boardId;
+  let activeBoardSpec = initialBoards[0];
+  let showSelfReported = false;
+  let loadSeq = 0;
+
+  const boardSelect = el("select", null, "lb-board-select");
+  boardSelect.setAttribute("aria-label", "Select leaderboard");
+  const populateBoardSelect = boards => {
+    boardSelect.replaceChildren();
+    const list = normalizeBoardList(boards);
+    knownBoards = list;
+    if (!list.some(b => b.boardId === activeBoardId)) {
+      activeBoardId = list[0].boardId;
+    }
+    for (const b of list) {
+      const opt = el("option", `${b.label || b.boardId} (${b.direction === "asc" ? "ASC" : "DESC"})`);
+      opt.value = b.boardId;
+      if (b.boardId === activeBoardId) opt.selected = true;
+      boardSelect.append(opt);
+    }
+    boardSelect.value = activeBoardId;
+    activeBoardSpec = knownBoards.find(b => b.boardId === activeBoardId) || knownBoards[0];
+  };
+  populateBoardSelect(initialBoards);
+  boardSelect.onchange = () => {
+    const next = boardSelect.value;
+    if (isValidBoardId(next)) {
+      activeBoardId = next;
+      activeBoardSpec =
+        knownBoards.find(b => b.boardId === next) ||
+        normalizeBoardSpec(next) ||
+        knownBoards[0];
+      void loadBoard();
+    }
+  };
+  controls.append(boardSelect);
+
+  const toggleLabel = el("label", null, "lb-optin-toggle");
+  const toggleInput = el("input", null, "lb-self-reported-toggle");
+  toggleInput.type = "checkbox";
+  toggleInput.checked = false;
+  toggleInput.onchange = () => {
+    showSelfReported = Boolean(toggleInput.checked);
+    void loadBoard();
+  };
+  toggleLabel.append(toggleInput, el("span", "Show unverified / self-reported"));
+  controls.append(toggleLabel);
+  section.append(controls);
+
+  const statusLine = el("p", "Loading leaderboard…", "lb-status");
+  statusLine.setAttribute("role", "status");
+  section.append(statusLine);
+
+  const bodyMount = el("div", null, "lb-body");
+  section.append(bodyMount);
+
+  // Option 4: Collapsible personal-best / self-reported logger for ANY non-Pool app or cartridge.
+  const submitDetails = el("details", null, "lb-submit-details");
+  submitDetails.append(el("summary", "Log unverified personal best"));
+  const submitForm = el("form", null, "lb-submit-form");
+  const scoreInput = el("input", null, "lb-input");
+  scoreInput.type = "number";
+  scoreInput.step = "any";
+  scoreInput.placeholder = "Score / Time (ms) / Level";
+  scoreInput.setAttribute("aria-label", "Score or metric value");
+
+  const outcomeSelect = el("select", null, "lb-input");
+  outcomeSelect.setAttribute("aria-label", "Match outcome");
+  for (const [val, lbl] of [["", "No match outcome"], ["win", "Win"], ["loss", "Loss"], ["draw", "Draw"]]) {
+    const o = el("option", lbl);
+    o.value = val;
+    outcomeSelect.append(o);
+  }
+  const killsInput = el("input", null, "lb-input lb-input-compact");
+  killsInput.type = "number";
+  killsInput.min = "0";
+  killsInput.placeholder = "K";
+  killsInput.setAttribute("aria-label", "Kills");
+  const deathsInput = el("input", null, "lb-input lb-input-compact");
+  deathsInput.type = "number";
+  deathsInput.min = "0";
+  deathsInput.placeholder = "D";
+  deathsInput.setAttribute("aria-label", "Deaths");
+  const assistsInput = el("input", null, "lb-input lb-input-compact");
+  assistsInput.type = "number";
+  assistsInput.min = "0";
+  assistsInput.placeholder = "A";
+  assistsInput.setAttribute("aria-label", "Assists");
+
+  const submitBtn = el("button", "Submit unverified entry", "lb-submit-btn");
+  submitBtn.type = "submit";
+  const submitStatus = el("p", "", "lb-submit-status");
+  submitStatus.setAttribute("role", "status");
+
+  submitForm.append(scoreInput, outcomeSelect, killsInput, deathsInput, assistsInput, submitBtn);
+  submitForm.onsubmit = async ev => {
+    ev.preventDefault();
+    const rawScoreText = String(scoreInput.value ?? "").trim();
+    const numericVal = Number(rawScoreText);
+    const isMatchBoard = activeBoardSpec?.category === "match_competitive" && outcomeSelect.value;
+    if (!isMatchBoard && (rawScoreText === "" || !Number.isFinite(numericVal))) {
+      submitStatus.textContent = "Enter a valid numeric score.";
+      return;
+    }
+    const rawMetric = activeBoardSpec?.metric;
+    const normalizedMetric = !rawMetric || rawMetric === "score" ? "points" : rawMetric;
+    const payload = isMatchBoard
+      ? {
+          op: "record_match",
+          boardId: activeBoardId,
+          outcome: outcomeSelect.value,
+          ...(killsInput.value !== "" ? { kills: Number(killsInput.value) } : {}),
+          ...(deathsInput.value !== "" ? { deaths: Number(deathsInput.value) } : {}),
+          ...(assistsInput.value !== "" ? { assists: Number(assistsInput.value) } : {}),
+        }
+      : {
+          op: "submit_self_reported",
+          boardId: activeBoardId,
+          score: numericVal,
+          metric: normalizedMetric,
+          sortDirection: activeBoardSpec?.direction === "asc" ? "asc" : "desc",
+          metrics: {
+            ...(killsInput.value !== "" ? { kills: Number(killsInput.value) } : {}),
+            ...(deathsInput.value !== "" ? { deaths: Number(deathsInput.value) } : {}),
+            ...(assistsInput.value !== "" ? { assists: Number(assistsInput.value) } : {}),
+          },
+        };
+    submitBtn.disabled = true;
+    submitStatus.textContent = "Submitting…";
+    try {
+      const res = await fetch("/try/league/api?scope=" + encodeURIComponent(scope), {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(payload),
+        signal,
+      });
+      if (signal?.aborted) return;
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok || body.ok === false) {
+        submitStatus.textContent = body.error || `Submit failed (HTTP ${res.status}).`;
+      } else {
+        submitStatus.textContent = "Recorded unverified entry.";
+        scoreInput.value = "";
+        if (showSelfReported) void loadBoard();
+      }
+    } catch (err) {
+      if (!signal?.aborted) {
+        submitStatus.textContent = err instanceof Error ? err.message : "Submit failed.";
+      }
+    } finally {
+      submitBtn.disabled = false;
+    }
+  };
+  submitDetails.append(submitForm, submitStatus);
+  section.append(submitDetails);
+
+  const renderRowsTable = (rows, boardSpec, isSelfTable = false) => {
+    const metricSpec = metricSpecFromBoard(boardSpec);
+    const table = el("table", null, "lb-table");
+    const thead = el("thead");
+    const headRow = el("tr");
+    for (const col of ["#", "Player", boardSpec?.label || "Score", "Details", "Tier"]) {
+      headRow.append(el("th", col));
+    }
+    thead.append(headRow);
+    table.append(thead);
+
+    const tbody = el("tbody");
+    rows.forEach((row, idx) => {
+      const tr = el("tr");
+      tr.append(el("td", String(row.rank ?? idx + 1)));
+      tr.append(el("td", leaderboardPlayerName(row)));
+      tr.append(el("td", formatMetricValue(row.score, metricSpec)));
+      tr.append(el("td", formatLeaderboardDetails(row, boardSpec) || "—"));
+      const tierTd = el("td");
+      const tierKey = isSelfTable
+        ? "self_reported"
+        : normalizeVerificationTier(row.verificationTier, row.trust);
+      const badge = el(
+        "span",
+        STORE_VERIFICATION_TIER_LABELS[tierKey] || tierKey,
+        "lb-tier-badge" + (tierKey === "self_reported" ? " is-self-reported" : ""),
+      );
+      tierTd.append(badge);
+      if (typeof row.runId === "string" && /^[A-Za-z0-9_-]{8,128}$/.test(row.runId)) {
+        const replayLink = link("Replay", `/try/runs/${encodeURIComponent(row.runId)}?format=html`);
+        replayLink.className = "lb-replay-link";
+        tierTd.append(el("span", " "), replayLink);
+      }
+      tr.append(tierTd);
+      tbody.append(tr);
+    });
+    table.append(tbody);
+    return table;
+  };
+
+  const loadBoard = async () => {
+    if (signal?.aborted) return;
+    const seq = ++loadSeq;
+    dirPill.textContent = showSelfReported ? "Verified + Self-reported" : "Verified only";
+    statusLine.textContent = "Loading leaderboard…";
+
+    const params = new URLSearchParams();
+    params.set("scope", scope);
+    params.set("boardId", activeBoardId);
+    params.set("trust", "verified_tier");
+    params.set("limit", "25");
+    if (showSelfReported) {
+      params.set("includeSelfReported", "1");
+    }
+
+    try {
+      const res = await fetch("/try/league/api?" + params.toString(), {
+        cache: "no-store",
+        signal,
+      });
+      if (signal?.aborted || seq !== loadSeq) return;
+      if (!res.ok) {
+        bodyMount.replaceChildren();
+        statusLine.textContent = `Leaderboard unavailable (HTTP ${res.status}).`;
+        return;
+      }
+      const body = await res.json();
+      if (signal?.aborted || seq !== loadSeq) return;
+
+      const serverBoardRaw =
+        body.boardSpec && typeof body.boardSpec === "object"
+          ? body.boardSpec
+          : body.board && typeof body.board === "object"
+            ? body.board
+            : null;
+      const normalizedServerBoard = serverBoardRaw ? normalizeBoardSpec(serverBoardRaw) : null;
+      if (Array.isArray(body.boards) && body.boards.length) {
+        populateBoardSelect(body.boards);
+      }
+      if (normalizedServerBoard) {
+        activeBoardId = normalizedServerBoard.boardId;
+        if (!knownBoards.some(b => b.boardId === activeBoardId)) {
+          populateBoardSelect([...knownBoards, normalizedServerBoard]);
+        } else {
+          boardSelect.value = activeBoardId;
+          for (const opt of boardSelect.options) {
+            opt.selected = opt.value === activeBoardId;
+          }
+        }
+        activeBoardSpec = normalizedServerBoard;
+      } else {
+        activeBoardSpec =
+          knownBoards.find(b => b.boardId === activeBoardId) ||
+          normalizeBoardSpec(activeBoardId) ||
+          knownBoards[0];
+      }
+
+      const STORE_VERIFIED_PROVENANCE = new Set([
+        "verified", "audited", "verified_tier",
+        "verified_roc", "verified_replay", "verified_ram_watch", "verified_host_abi",
+      ]);
+      const normProvTok = v => typeof v === "string" ? v.trim().toLowerCase().replace(/[\s-]+/g, "_") : "";
+      const isStrictVerifiedRow = r => {
+        if (!r || typeof r !== "object") return false;
+        const tier = normalizeVerificationTier(r.verificationTier, r.trust);
+        if (!isVerifiedTier(tier)) return false;
+        for (const raw of [r.verificationTier, r.trust, r.tier]) {
+          if (raw !== undefined && raw !== null && raw !== "") {
+            const tok = normProvTok(raw);
+            if (!tok || !STORE_VERIFIED_PROVENANCE.has(tok)) return false;
+          }
+        }
+        return true;
+      };
+
+      const rawRows = Array.isArray(body.rows) ? body.rows : [];
+      const verifiedRows = rawRows.filter(isStrictVerifiedRow);
+
+      const selfRows = [];
+      if (showSelfReported) {
+        const seen = new Set();
+        const pushSelf = r => {
+          if (!r || typeof r !== "object") return;
+          const key = `${r.playerId || r.displayName || r.player || ""}:${r.score}:${r.runId || ""}`;
+          if (seen.has(key)) return;
+          seen.add(key);
+          selfRows.push(r);
+        };
+        if (Array.isArray(body.selfReportedRows)) {
+          for (const r of body.selfReportedRows) pushSelf(r);
+        }
+        if (Array.isArray(body.entries)) {
+          for (const r of body.entries) {
+            const tier = normalizeVerificationTier(r?.verificationTier, r?.trust);
+            if (tier === "self_reported" || normProvTok(r?.trust) === "self_reported") pushSelf(r);
+          }
+        }
+        for (const r of rawRows) {
+          const tier = normalizeVerificationTier(r?.verificationTier, r?.trust);
+          if (tier === "self_reported" || normProvTok(r?.trust) === "self_reported") pushSelf(r);
+        }
+      }
+
+      bodyMount.replaceChildren();
+      statusLine.textContent = verifiedRows.length
+        ? `${verifiedRows.length} verified ${verifiedRows.length === 1 ? "entry" : "entries"}${activeBoardSpec?.direction === "asc" ? " · lower is better" : ""}`
+        : "No verified scores on this board yet.";
+
+      if (verifiedRows.length) {
+        bodyMount.append(renderRowsTable(verifiedRows, activeBoardSpec, false));
+      } else if (!showSelfReported) {
+        bodyMount.append(
+          el("p", "Unverified / self-reported entries are hidden by default. Enable the toggle above to view them.", "lb-empty"),
+        );
+      }
+
+      if (showSelfReported) {
+        const selfWrap = el("div", null, "lb-self-reported-section");
+        selfWrap.append(el("h3", "Unverified / Self-reported"));
+        if (selfRows.length) {
+          selfWrap.append(renderRowsTable(selfRows, activeBoardSpec, true));
+        } else {
+          selfWrap.append(el("p", "No self-reported entries yet.", "lb-empty"));
+        }
+        bodyMount.append(selfWrap);
+      }
+    } catch (err) {
+      if (signal?.aborted || seq !== loadSeq) return;
+      bodyMount.replaceChildren();
+      statusLine.textContent = err instanceof Error ? err.message : "Could not load leaderboard.";
+    }
+  };
+
+  void loadBoard();
+  return section;
+}
+
 function show() {
   closeOffline?.();
   closeOffline = undefined;
@@ -3705,6 +4308,8 @@ function show() {
   }
   selectedRelease?.abort();
   selectedRelease = undefined;
+  selectedLeaderboard?.abort();
+  selectedLeaderboard = null;
   root.replaceChildren();
   if (!x) {
     let message = "No releases match these filters.";
@@ -3878,7 +4483,7 @@ function show() {
       watch.className = "action-link replay-link";
       actions.append(watch);
     }
-    if (!REPLAY_EXCLUDED_IDS.has(String(x.id || "").trim().toLowerCase())) {
+    if (!REPLAY_EXCLUDED_IDS.has(String(x.id || "").trim().toLowerCase()) && !isPoolExcludedDiscoveryId(x.id)) {
       actions.append(button("+ Collection", () => addItemToActiveCollection(x.id), "add-collection"));
     }
   }
@@ -3893,6 +4498,9 @@ function show() {
   usageStrip.setAttribute("aria-label", "Usage statistics");
   usageStrip.append(facts(statRows(x), "stats"), el("small", STATS_FOOTNOTE, "stats-note"));
   body.append(usageStrip);
+  selectedLeaderboard = new AbortController();
+  const lbSection = renderLeaderboardSection(x, selectedLeaderboard.signal);
+  if (lbSection) body.append(lbSection);
   body.append(renderSourceAndLicenseSection(x));
   const review = modeGuide(x);
   if (review) body.append(review);
