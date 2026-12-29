@@ -98,7 +98,13 @@ fn offline_replay_from_slice_rejects_bom_invalid_utf8_and_duplicate_wide_ints() 
     assert!(from_slice_without_duplicate_keys::<WideCounters>(bom_prefixed).is_err());
 
     let invalid_utf8 = b"{\"high\":1,\"delta\":-1,\"note\":\"\xFF\"}";
-    assert!(from_slice_without_duplicate_keys::<WideCounters>(invalid_utf8).is_err());
+    // Current contract (src/json_unique.rs `from_slice_without_duplicate_keys`):
+    // non-UTF-8 bytes are delegated to the typed `serde_json::from_slice`
+    // decode. `WideCounters` has no `note` field, so serde ignores that
+    // string and its invalid byte is never materialized; decode into
+    // `serde_json::Value` (as the sibling invalid-UTF-8 oracle tests do),
+    // which materializes every string and refuses the invalid byte.
+    assert!(from_slice_without_duplicate_keys::<serde_json::Value>(invalid_utf8).is_err());
 
     let valid_wide = br#"{"high":340282366920938463463374607431768211455,"delta":-170141183460469231731687303715884105728}"#;
     let decoded: WideCounters = from_slice_without_duplicate_keys(valid_wide)

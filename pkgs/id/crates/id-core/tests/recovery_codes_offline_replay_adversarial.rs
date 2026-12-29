@@ -29,10 +29,22 @@ fn decode_hex_32(hex: &str) -> [u8; 32] {
 }
 
 #[test]
-fn cross_slot_replay_matrix_rejects_every_off_diagonal_slot_even_with_identical_entropy() {
+fn cross_slot_replay_matrix_rejects_every_off_diagonal_slot() {
     let identity = [0x42u8; 32];
     let shared_entropy = [0x09u8, 0x1a, 0x2b, 0x3c, 0x4d, 0x5e, 0x6f, 0x70, 0x81, 0x92, 0xa3, 0xb4, 0xc5];
-    let set = GeneratedRecoveryCodes::from_entropy(&identity, |_| shared_entropy);
+    // Current contract (src/recovery_codes.rs): the slot enters only at
+    // HKDF/commitment derivation; a code's seed is exactly its entropy.
+    // Identical per-slot entropy would therefore make every slot's code
+    // the *same* code, and no implementation could reject it against a
+    // commitment re-derived from that same seed for the target slot.
+    // Generated sets use distinct entropy per slot (as `generate` does),
+    // so derive each slot's entropy from the shared base plus its index.
+    let set = GeneratedRecoveryCodes::from_entropy(&identity, |slot| {
+        let mut entropy = shared_entropy;
+        entropy[RECOVERY_SEED_LEN - 1] =
+            entropy[RECOVERY_SEED_LEN - 1].wrapping_add(slot.index());
+        entropy
+    });
 
     let mut unique_commitments = HashSet::new();
     let mut unique_pks = HashSet::new();

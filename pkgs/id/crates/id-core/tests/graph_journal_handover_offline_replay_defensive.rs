@@ -9,13 +9,13 @@
 
 use std::collections::BTreeSet;
 
-use ed25519_dalek::{Signer as _, SigningKey};
+use ed25519_dalek::SigningKey;
 use id_core::canonical_cbor::{Value, encode_canonical};
 use id_core::graph::journal::{
     CheckpointTrustPolicy, JournalCheckpoint, JournalCheckpointPolicy, JournalEntry,
     JournalGenesis, JournalHighWater, JournalMode, JournalPayload, JournalScope,
     OpenedJournalCheckpoint, OpenedJournalEntry, OpenedJournalGenesis, WitnessAttestation,
-    WriterSetSpec, advance_chain_acc, genesis_chain_acc, witness_preimage,
+    WriterSetSpec, advance_chain_acc, genesis_chain_acc,
 };
 use id_core::graph::journal_handover::{
     HandoverError, HandoverId, JOURNAL_HANDOVER_WIRE_VERSION, PrefixPrunePayload,
@@ -117,13 +117,12 @@ fn make_checkpoint(
         state_snapshot: None,
         witness_sigs: Vec::new(),
     };
-    let preimage = witness_preimage(&cp.attestation_digest());
+    let digest = cp.attestation_digest();
+    // Public attestation constructor: builds the (now crate-private)
+    // witness preimage internally.
     let mut atts: Vec<WitnessAttestation> = witnesses
         .iter()
-        .map(|w| WitnessAttestation {
-            key: w.verifying_key().to_bytes(),
-            signature: w.sign(&preimage).to_bytes(),
-        })
+        .map(|w| WitnessAttestation::sign(w, &digest))
         .collect();
     atts.sort_by_key(|a| a.key);
     cp.witness_sigs = atts;

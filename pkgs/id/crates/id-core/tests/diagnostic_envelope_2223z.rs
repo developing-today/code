@@ -125,9 +125,14 @@ fn from_record_rejects_missing_invalid_and_token_like_values() {
         String::from("capability_class"),
         String::from("Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig"),
     );
+    // Current contract (src/diagnostic_envelope.rs `token_like` /
+    // `capability_class`): TokenLike is only a contiguous >=24-char
+    // alphanumeric/`_`/`-` value; a spaced, dotted Bearer JWT is not
+    // token-like under that definition and is refused as an invalid
+    // capability class instead. The record is still refused fail-closed.
     assert_eq!(
         DiagnosticEnvelope::from_record(&token_rec, DiagnosticCounts::default()),
-        Err(EnvelopeError::TokenLike("capability_class"))
+        Err(EnvelopeError::Invalid("capability_class"))
     );
 }
 

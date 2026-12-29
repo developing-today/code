@@ -15,7 +15,7 @@ use id_core::canonical_cbor::{Value, encode_canonical};
 use id_core::graph::journal::{
     JournalCheckpoint, JournalCheckpointPolicy, JournalEntry, JournalError, JournalGenesis,
     JournalMode, JournalPayload, JournalScope, WitnessAttestation, WriterSetSpec,
-    advance_chain_acc, genesis_chain_acc, witness_preimage,
+    advance_chain_acc, genesis_chain_acc,
 };
 use id_core::graph::journal_batch::{
     BatchVerifyFailure, BatchVerifyFailureKind, Ed25519BatchItem, validate_ed25519_public_key,
@@ -200,18 +200,19 @@ fn checkpoint_attestations_batch_rejects_unauthorized_duplicate_quorum_and_forge
             state_snapshot: None,
             witness_sigs: Vec::new(),
         };
-        let preimage = witness_preimage(&cp.attestation_digest());
+        let digest = cp.attestation_digest();
         cp.witness_sigs = witnesses
             .iter()
             .map(|(k, custom_msg)| {
-                let msg = if custom_msg.is_empty() {
-                    preimage.as_slice()
+                if custom_msg.is_empty() {
+                    // Public attestation constructor: builds the (now
+                    // crate-private) witness preimage internally.
+                    WitnessAttestation::sign(k, &digest)
                 } else {
-                    *custom_msg
-                };
-                WitnessAttestation {
-                    key: k.verifying_key().to_bytes(),
-                    signature: k.sign(msg).to_bytes(),
+                    WitnessAttestation {
+                        key: k.verifying_key().to_bytes(),
+                        signature: k.sign(custom_msg).to_bytes(),
+                    }
                 }
             })
             .collect();

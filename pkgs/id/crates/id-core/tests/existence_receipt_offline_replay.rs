@@ -134,19 +134,19 @@ fn stored_unverified_never_proves_present_and_coalescing_preserves_present()
     let ev_verified = ExistenceEvidence::Ack(Box::new(verified.clone()));
     assert!(ev_verified.proves_present());
 
-    // NotPresent and Indeterminate stay distinct internally, and both coalesce to NotProven.
+    // NotPresent and Indeterminate stay distinct internally, and both coalesce to NotVerified.
     assert_ne!(ExistenceResult::NotPresent, ExistenceResult::Indeterminate);
     assert_eq!(
         ExistenceResult::NotPresent.coalesced(),
-        CoalescedExistence::NotProven
+        CoalescedExistence::NotVerified
     );
     assert_eq!(
         ExistenceResult::Indeterminate.coalesced(),
-        CoalescedExistence::NotProven
+        CoalescedExistence::NotVerified
     );
     assert_eq!(
         ExistenceResult::Present(verified.clone()).coalesced(),
-        CoalescedExistence::Present(verified)
+        CoalescedExistence::VerifiedPresent(verified)
     );
     Ok(())
 }
