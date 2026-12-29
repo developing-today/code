@@ -87,6 +87,7 @@ test("Resistor projection allows only a canonical old decode or exact old round"
     [old,withStatus(projected.replace(" 3 1 0 3 "," 3 1 1 3 "))],
     [bands,withStatus("bands4 red red orange gold")],
     [bands,withStatus(bands)+"\n#status 1 Extra"],
+    [bands,withStatus(bands)+"\n"],
     [bands,withStatus(bands).replace("#status 1","#status 0")],
     ["encode 2200",withStatus(bands)], ["garbage",withStatus(bands)],
     [bands+"\n",withStatus(bands)],

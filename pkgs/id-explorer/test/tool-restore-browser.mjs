@@ -341,7 +341,9 @@ async function exercise() {
     await page.reload();
     await page.waitForSelector('body[data-state="ready"]');
     assert.equal(await activeJob(), "4 bands");
-    for (const label of ["First","Second","Multiplier"]) assert.equal(await page.getByLabel(label,{exact:true}).inputValue(),"red");
+    const bandsFields = await page.locator(".tool-form form select").evaluateAll(
+      fields => fields.map(field => field.value));
+    assert.deepEqual(bandsFields, ["red","red","red","gold"]);
     assert.ok((await records()).lines.includes("Resistance: 2200 Ω"));
     await sameLegacyBytes(legacyBands);
     const legacyChallenge = await legacyResistor("challenge-state 3 1 0 3 0 1 1 bands4 red red red gold");

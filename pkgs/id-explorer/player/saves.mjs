@@ -149,7 +149,8 @@ export async function stageResistorActivity(snapshot, instantiate) {
   const expected = legacyDecode ? snapshot :
     legacyRound[1] + " 0 " + legacyRound[2] + " 0" + (legacyRound[3] ?? "");
   const marker = expected + "\n#status 1 ";
-  if (!next.startsWith(marker) || !/^[^\r\n]+$/.test(next.slice(marker.length))) throw nope();
+  const status = next.slice(marker.length);
+  if (!next.startsWith(marker) || !status || /[\r\n]/.test(status)) throw nope();
   // Reverse encoding once stored the same text as a forward decode. Do not
   // fabricate the original mode, value formatting or tolerance selection.
   return { candidate, legacyCommand: legacyDecode ? snapshot : "" };
