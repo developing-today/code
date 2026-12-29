@@ -215,7 +215,7 @@ proptest! {
             .map_err(|err| TestCaseError::fail(format!("valid new failed: {err}")))?;
         let dbg = format!("{auth:?}");
         prop_assert!(dbg.contains("LoginAuthorizer"));
-        prop_assert!(dbg.contains(&format!("ttl_secs: {ttl_secs}")));
+        prop_assert!(dbg.contains(&format!("ttl_secs: {ttl_secs}")), "expected the asserted condition to hold");
     }
 
     #[test]
@@ -446,7 +446,7 @@ proptest! {
                 now.saturating_add(1),
             )
             .is_err()
-        );
+        , "expected the asserted condition to hold");
 
         // Even the genuine key cannot reuse the consumed challenge.
         let good_resp = challenge
@@ -489,7 +489,7 @@ proptest! {
                 now,
             )
             .is_err()
-        );
+        , "expected the asserted condition to hold");
         prop_assert!(
             auth.dispatch(
                 LoginRequest::OpaqueLoginStart {
@@ -499,7 +499,7 @@ proptest! {
                 now,
             )
             .is_err()
-        );
+        , "expected the asserted condition to hold");
         prop_assert!(
             auth.dispatch(
                 LoginRequest::OpaqueLoginFinish {
@@ -509,7 +509,7 @@ proptest! {
                 now,
             )
             .is_err()
-        );
+        , "expected the asserted condition to hold");
         prop_assert!(auth.dispatch(LoginRequest::OidcLoginStart, now).is_err());
         prop_assert!(
             auth.dispatch(
@@ -520,7 +520,7 @@ proptest! {
                 now,
             )
             .is_err()
-        );
+        , "expected the asserted condition to hold");
 
         let key = SigningKey::from_bytes(&[23_u8; 32]);
         let signed = SignedBinding::enrol(make_statement(&account, &key, 1), &key)
@@ -534,7 +534,7 @@ proptest! {
                 now,
             )
             .is_err()
-        );
+        , "expected the asserted condition to hold");
 
         let read = auth
             .dispatch(LoginRequest::Read { account }, now)

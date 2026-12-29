@@ -185,24 +185,24 @@ proptest! {
         prop_assert!(matches!(
             parse_command(&format!("accept {bad_hex}")),
             Err(ThreadTextError::Syntax(_))
-        ));
+        ), "expected Err");
         let h = hex::encode(hash_for("ok", seed, 0).as_bytes());
         let a = hex::encode(author_for(seed, 9));
         // Trailing empty `@` hint on decision blob must fail.
         prop_assert!(matches!(
             parse_command(&format!("resolve {h} decision {h}/{a}@")),
             Err(ThreadTextError::Syntax(_))
-        ));
+        ), "expected Err");
         // Missing `/` in object token must fail.
         prop_assert!(matches!(
             parse_command(&format!("resolve {h} edit {h} {h}")),
             Err(ThreadTextError::Syntax(_))
-        ));
+        ), "expected Err");
         // Extra trailing token on `accept` must fail.
         prop_assert!(matches!(
             parse_command(&format!("accept {h} extra")),
             Err(ThreadTextError::Syntax(_))
-        ));
+        ), "expected Err");
     }
 
     /// `render_projection` formats single vs concurrent resolution heads and
@@ -245,11 +245,11 @@ proptest! {
         let rendered = render_projection(&proj, &|_| None);
         let thread_hex = hex::encode(thread.as_bytes());
         if head_count == 1 {
-            prop_assert!(rendered.contains(&format!("thread {thread_hex} resolved:")));
+            prop_assert!(rendered.contains(&format!("thread {thread_hex} resolved:")), "expected the asserted condition to hold");
         } else {
             prop_assert!(rendered.contains(&format!(
                 "thread {thread_hex} has {head_count} concurrent resolutions, none chosen:"
-            )));
+            )), "expected the asserted condition to hold");
         }
 
         if refused.is_empty() {

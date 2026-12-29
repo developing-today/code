@@ -360,7 +360,7 @@ proptest! {
             let extended = format!("{prefix}z");
             prop_assert!(in_prefix_range(&extended, &prefix));
         } else {
-            prop_assert!(prefix.chars().all(|c| c == '\u{10FFFF}'));
+            prop_assert!(prefix.chars().all(|c| c == '\u{10FFFF}'), "expected the asserted condition to hold");
         }
     }
 

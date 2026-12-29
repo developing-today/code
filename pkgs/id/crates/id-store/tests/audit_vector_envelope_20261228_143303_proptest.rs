@@ -312,7 +312,7 @@ proptest! {
 
         prop_assert_eq!(consumer.registered_envelope_count(), 0);
         let pre_reg = consumer.complete(&key, &artifact);
-        prop_assert!(matches!(pre_reg, Err(VectorJobError::InvalidSignature { .. })));
+        prop_assert!(matches!(pre_reg, Err(VectorJobError::InvalidSignature { .. })), "expected Err");
         prop_assert_eq!(consumer.queue().vector_count(), 0);
 
         prop_assert!(consumer.register_envelope(envelope));

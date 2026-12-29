@@ -191,7 +191,7 @@ proptest! {
         prop_assert!(matches!(
             body_res,
             Err(SidecarError::Cbor(CborError::UnknownCriticalField { ref field })) if field == &extra_key
-        ));
+        ), "expected Err");
 
         // 2. Unknown critical field in SidecarEnvelopeV1.
         let Ok(Value::Map(mut env_entries)) = env.to_value() else {
@@ -205,7 +205,7 @@ proptest! {
         prop_assert!(matches!(
             env_res,
             Err(SidecarError::Cbor(CborError::UnknownCriticalField { ref field })) if field == &extra_key
-        ));
+        ), "expected Err");
 
         // 3. Unknown critical field in SidecarHeadV1.
         let Ok(Value::Map(mut head_entries)) = head.to_value() else {
@@ -219,7 +219,7 @@ proptest! {
         prop_assert!(matches!(
             head_res,
             Err(SidecarError::Cbor(CborError::UnknownCriticalField { ref field })) if field == &extra_key
-        ));
+        ), "expected Err");
 
         // 4. Unsupported version in SidecarBodyV1 and SidecarHeadV1.
         let Ok(Value::Map(mut ver_body)) = env.body.to_value() else {
@@ -306,7 +306,7 @@ proptest! {
         prop_assert!(matches!(
             SidecarEnvelopeV1::sign(body.clone(), extended, &key_a),
             Err(SidecarError::PayloadLength { .. })
-        ));
+        ), "expected extended");
 
         // 4. Same-length digest mismatch at sign time.
         let mut flipped = payload.clone();
@@ -372,7 +372,7 @@ proptest! {
         prop_assert!(matches!(
             body.canonical_bytes(),
             Err(SidecarError::Field { field, .. }) if field == expected_field
-        ));
+        ), "expected Err");
     }
 
     #[test]
@@ -460,7 +460,7 @@ proptest! {
         prop_assert!(matches!(
             head2.advance(&env2, &env4_skip, &k2),
             Err(SidecarError::GenerationMismatch { expected: 3, actual: 4 })
-        ));
+        ), "expected the asserted condition to hold");
 
         // Fork / wrong-parent rejection (parent = id0 instead of id2).
         let env3_fork = build_signed_envelope(subj, &ns, &tenant, 3, Some(id0), 4002, &v0, &k2)?;

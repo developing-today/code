@@ -88,7 +88,7 @@ proptest! {
         prop_assert!(matches!(
             BlockId("e\u{0301}".to_owned()).check(),
             Err(BlockError::BlockId(_))
-        ));
+        ), "expected Err");
 
         // Bad heading level.
         let bad_heading = Block {

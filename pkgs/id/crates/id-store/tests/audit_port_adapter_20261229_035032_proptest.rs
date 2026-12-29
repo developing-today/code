@@ -103,7 +103,7 @@ proptest! {
                         capability,
                         ..
                     }) if capability == TXN_WHOLE_DATABASE
-                ));
+                ), "expected Err");
             }
             _ => {
                 prop_assert_eq!(profile.check_commit(scope, condition_met), Ok(()));

@@ -230,7 +230,7 @@ proptest! {
             !graph
                 .contains(&real_id)
                 .map_err(|err| TestCaseError::fail(format!("contains failed: {err}")))?
-        );
+        , "expected the asserted condition to hold");
         let empty = graph
             .page(None, true)
             .map_err(|err| TestCaseError::fail(format!("page failed: {err}")))?;
@@ -246,7 +246,7 @@ proptest! {
             graph
                 .contains(&real_id)
                 .map_err(|err| TestCaseError::fail(format!("contains after put failed: {err}")))?
-        );
+        , "expected the asserted condition to hold");
     }
 
     #[test]
@@ -361,7 +361,7 @@ proptest! {
                     .predecessor(&ev0.id)
                     .map_err(|err| TestCaseError::fail(format!("predecessor(0) failed: {err}")))?
                     .is_none()
-            );
+            , "expected the asserted condition to hold");
 
             // Malformed previous IDs must be rejected on put.
             let bad_prev = make_signed_envelope(
@@ -401,7 +401,7 @@ proptest! {
                 .predecessor(&id0)
                 .map_err(|err| TestCaseError::fail(format!("reopen pred(0) failed: {err}")))?
                 .is_none()
-        );
+        , "expected the asserted condition to hold");
         let Some(edge_after) = reopened
             .predecessor(&id1)
             .map_err(|err| TestCaseError::fail(format!("reopen pred(1) failed: {err}")))?

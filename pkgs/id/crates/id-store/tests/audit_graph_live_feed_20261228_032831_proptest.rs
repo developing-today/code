@@ -354,7 +354,7 @@ proptest! {
                 prop_assert!(got_frames.iter().any(|f| matches!(
                     f,
                     HostFrame::Terminated { sub_id, reason: EndReason::Revoked } if *sub_id == sub1
-                )));
+                )), "expected HostFrame::Terminated");
             }
             None => return Err(TestCaseError::fail("expected Some from revoke_sub(sub1)")),
         }
@@ -367,7 +367,7 @@ proptest! {
                     f,
                     HostFrame::Terminated { sub_id, reason: EndReason::Revoked } if *sub_id == sub2
                 ))
-        }));
+        }), "expected HostFrame::Terminated");
         prop_assert!(adapter.revoke_vis_key(&expected_vk).is_empty());
     }
 

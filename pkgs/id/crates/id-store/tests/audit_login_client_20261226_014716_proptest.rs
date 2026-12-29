@@ -135,10 +135,10 @@ proptest! {
         prop_assert!(LoginHttpClient::new("https://").is_err());
 
         // Queries and fragments are rejected on otherwise valid HTTPS and loopback URLs.
-        prop_assert!(LoginHttpClient::new(&format!("https://{remote_host}/api?k={token}")).is_err());
-        prop_assert!(LoginHttpClient::new(&format!("https://{remote_host}/api#{token}")).is_err());
-        prop_assert!(LoginHttpClient::new(&format!("http://127.0.0.1:8080/api?k={token}")).is_err());
-        prop_assert!(LoginHttpClient::new(&format!("http://127.0.0.1:8080/api#{token}")).is_err());
+        prop_assert!(LoginHttpClient::new(&format!("https://{remote_host}/api?k={token}")).is_err(), "expected the asserted condition to hold");
+        prop_assert!(LoginHttpClient::new(&format!("https://{remote_host}/api#{token}")).is_err(), "expected the asserted condition to hold");
+        prop_assert!(LoginHttpClient::new(&format!("http://127.0.0.1:8080/api?k={token}")).is_err(), "expected the asserted condition to hold");
+        prop_assert!(LoginHttpClient::new(&format!("http://127.0.0.1:8080/api#{token}")).is_err(), "expected the asserted condition to hold");
     }
 }
 

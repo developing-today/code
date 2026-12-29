@@ -235,7 +235,7 @@ proptest! {
                 note,
                 ..
             }) if revision == note_b && note == note_a
-        ));
+        ), "expected Err");
 
         let wrong_pin_from_source = AppliedLink {
             id: tagged_hash(31, 2),
@@ -256,7 +256,7 @@ proptest! {
                 target,
                 ..
             }) if pin == note_a && target == note_b
-        ));
+        ), "expected Err");
 
         let stray_pin = tagged_hash(bad_tag, 7);
         let wrong_pin_stray = AppliedLink {
@@ -278,7 +278,7 @@ proptest! {
                 target,
                 ..
             }) if pin == stray_pin && target == note_b
-        ));
+        ), "expected Err");
     }
 
     #[test]

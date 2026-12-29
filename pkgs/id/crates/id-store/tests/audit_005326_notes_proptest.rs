@@ -123,7 +123,7 @@ proptest! {
         prop_assert!(matches!(
             check_note_op(REVISE_KIND, &create),
             Err(NoteError::KindMismatch { .. })
-        ));
+        ), "expected the asserted condition to hold");
 
         // Valid revise with 1..=MAX_PARENTS distinct parents.
         let parents: Vec<Hash> = (0..parent_count)
@@ -312,7 +312,7 @@ proptest! {
             unk_res,
             Err(NoteFoldError::UnknownParent { revision, parent })
                 if revision == rev_id && parent == missing_parent
-        ));
+        ), "expected Err");
 
         // Self-cycle on revision.
         let cyc_id = Hash::digest(b"rev-self-cycle");
@@ -333,7 +333,7 @@ proptest! {
             cyc_res,
             Err(NoteFoldError::CyclicParent { revision, parent })
                 if revision == cyc_id && parent == cyc_id
-        ));
+        ), "expected Err");
 
         // Unauthorized first policy event signed by non-owner.
         let forged_policy_id = mint_policy_event_id(note_id, intruder, &[], &NoteAccess::Public);
@@ -353,6 +353,6 @@ proptest! {
             unauth_res,
             Err(NoteFoldError::UnauthorizedPolicy { event, note, author })
                 if event == forged_policy_id && note == note_id && author == intruder
-        ));
+        ), "expected Err");
     }
 }

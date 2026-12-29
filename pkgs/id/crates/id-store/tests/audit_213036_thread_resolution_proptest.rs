@@ -77,7 +77,7 @@ proptest! {
         prop_assert!(matches!(
             check_thread_event(CHAT_PROPOSAL_KIND, &event),
             Err(ThreadEventError::KindMismatch { .. })
-        ));
+        ), "expected the asserted condition to hold");
 
         let missing_edit = ChatResolution {
             thread: hash(thread_seed),

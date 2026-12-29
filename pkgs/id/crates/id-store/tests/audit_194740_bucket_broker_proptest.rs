@@ -101,7 +101,7 @@ proptest! {
                 CountingStorage::default()
             ),
             Err(BrokerError::MissingIsolation("bucket_id"))
-        ));
+        ), "expected trust_domain:");
         prop_assert!(matches!(
             BucketBroker::new(
                 BucketRef {
@@ -112,7 +112,7 @@ proptest! {
                 CountingStorage::default()
             ),
             Err(BrokerError::MissingIsolation("trust_domain"))
-        ));
+        ), "expected trust_domain:");
 
         let Ok(mut broker) = BucketBroker::new(bucket_ref(mode), CountingStorage::default()) else {
             return Err(TestCaseError::fail("valid BucketRef must succeed"));

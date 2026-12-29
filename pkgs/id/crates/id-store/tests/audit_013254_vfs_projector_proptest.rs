@@ -97,7 +97,7 @@ proptest! {
             let Ok((fold, changes)) = state.fold_with_diff(rec, &dispatch) else {
                 return Err(TestCaseError::fail("fold_with_diff failed on valid stream"));
             };
-            prop_assert!(matches!(fold, Fold::Applied { .. }));
+            prop_assert!(matches!(fold, Fold::Applied { .. }), "expected Fold::Applied");
             prop_assert!(view.apply(&changes));
             prop_assert_eq!(view.rows(), state.rows());
             prop_assert_eq!(view.len(), state.rows().len());
@@ -148,7 +148,7 @@ proptest! {
         prop_assert!(matches!(
             outcome.rejected,
             Some(ref rej) if matches!(rej.error, ProjectError::BehindCursor { .. })
-        ));
+        ), "expected Some");
         prop_assert_eq!(state.epoch(), Some(EpochKey::snapshot(1)));
 
         // Re-projecting s0 alone is recognized as AlreadyFolded (skipped == 1).

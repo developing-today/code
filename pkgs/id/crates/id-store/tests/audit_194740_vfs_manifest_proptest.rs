@@ -84,13 +84,13 @@ proptest! {
         prop_assert!(matches!(
             EpochKey::parse(&bad_snap),
             Err(ManifestError::Field { field: "epoch", .. })
-        ));
+        ), "expected Err");
         // Invalid rank 2 must be rejected.
         let bad_rank = format!("{:020}.2.{:020}", a.generation, 0u64);
         prop_assert!(matches!(
             EpochKey::parse(&bad_rank),
             Err(ManifestError::Field { field: "epoch", .. })
-        ));
+        ), "expected Err");
     }
 
     #[test]
@@ -220,7 +220,7 @@ proptest! {
         prop_assert!(matches!(
             verify_chain(&[]),
             Err(ManifestError::Chain { position: 0, .. })
-        ));
+        ), "expected Err");
 
         let key = SigningKey::from_bytes(&[seed; 32]);
         let mut chain: Vec<Manifest> = Vec::with_capacity(chain_len);
@@ -247,7 +247,7 @@ proptest! {
             prop_assert!(matches!(
                 verify_chain(&chain[1..]),
                 Err(ManifestError::Chain { position: 0, .. })
-            ));
+            ), "expected Err");
 
             // Tampering with previous.manifest_id at index 1 fails at position 1.
             let mut broken = chain;
@@ -259,7 +259,7 @@ proptest! {
             prop_assert!(matches!(
                 verify_chain(&broken),
                 Err(ManifestError::Chain { position: 1, .. })
-            ));
+            ), "expected Err");
         }
     }
 

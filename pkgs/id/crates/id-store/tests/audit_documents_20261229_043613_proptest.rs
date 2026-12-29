@@ -104,8 +104,8 @@ proptest! {
 
         if let Err(err) = res {
             let rendered = format!("{err}");
-            prop_assert!(rendered.contains(&format!("{actual}")));
-            prop_assert!(rendered.contains(&format!("{named}")));
+            prop_assert!(rendered.contains(&format!("{actual}")), "expected the asserted condition to hold");
+            prop_assert!(rendered.contains(&format!("{named}")), "expected the asserted condition to hold");
         }
     }
 

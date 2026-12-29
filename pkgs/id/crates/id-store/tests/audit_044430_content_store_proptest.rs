@@ -143,7 +143,7 @@ proptest! {
         prop_assert!(matches!(
             lim_err,
             Err(ContentStoreError::Rejected(IdShapeError::ResourceLimit { .. }))
-        ));
+        ), "expected Err");
         if let Err(e) = lim_err {
             prop_assert_eq!(e.class(), "resource_limit");
         }
@@ -152,14 +152,14 @@ proptest! {
 
         // 2. Truncated stream (declared > actual).
         let trunc = block_on(store.ingest(&id, len + 1, Cursor::new(payload.as_slice())));
-        prop_assert!(matches!(trunc, Err(ContentStoreError::Truncated { .. })));
+        prop_assert!(matches!(trunc, Err(ContentStoreError::Truncated { .. })), "expected Err");
         if let Err(e) = trunc {
             prop_assert_eq!(e.class(), "truncated");
         }
 
         // 3. Overlong stream (declared < actual).
         let over = block_on(store.ingest(&id, len - 1, Cursor::new(payload.as_slice())));
-        prop_assert!(matches!(over, Err(ContentStoreError::Overlong { .. })));
+        prop_assert!(matches!(over, Err(ContentStoreError::Overlong { .. })), "expected Err");
         if let Err(e) = over {
             prop_assert_eq!(e.class(), "overlong");
         }
@@ -199,7 +199,7 @@ proptest! {
             ContentStoreConfig::default(),
         );
         let cm_err = block_on(bad_commit.ingest(&id, len, Cursor::new(payload.as_slice())));
-        prop_assert!(matches!(cm_err, Err(ContentStoreError::BackendMismatch { .. })));
+        prop_assert!(matches!(cm_err, Err(ContentStoreError::BackendMismatch { .. })), "expected Err");
 
         let tamper_store = ContentStore::new(
             MemBackend {

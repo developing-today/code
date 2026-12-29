@@ -55,7 +55,7 @@ proptest! {
             prop_assert!(matches!(
                 AccessClass::from_token(&bad),
                 Err(LocationIndexError::Field { field: "access_class", .. })
-            ));
+            ), "expected Err");
         }
 
         for state in [
@@ -70,7 +70,7 @@ proptest! {
             prop_assert!(matches!(
                 LocationState::from_token(&bad),
                 Err(LocationIndexError::Field { field: "state", .. })
-            ));
+            ), "expected Err");
         }
 
         for kind in [TombstoneKind::Stale, TombstoneKind::Delete] {
@@ -80,7 +80,7 @@ proptest! {
             prop_assert!(matches!(
                 TombstoneKind::from_token(&bad),
                 Err(LocationIndexError::Field { field: "kind", .. })
-            ));
+            ), "expected Err");
         }
     }
 

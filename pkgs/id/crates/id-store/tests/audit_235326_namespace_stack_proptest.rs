@@ -96,7 +96,7 @@ proptest! {
         prop_assert!(matches!(
             manifest.insert(diff_target),
             Err(NamespaceStackError::ConflictingPin { .. })
-        ));
+        ), "expected Err");
         let diff_ver = PinnedBuildEntry::new(
             exact_path,
             LogicalObjectId::new([target_a; 32]),
@@ -105,7 +105,7 @@ proptest! {
         prop_assert!(matches!(
             manifest.insert(diff_ver),
             Err(NamespaceStackError::ConflictingPin { .. })
-        ));
+        ), "expected Err");
 
         // Profile mismatch on insert and lookup.
         let wrong_profile = PinnedBuildEntry::new(
@@ -116,18 +116,18 @@ proptest! {
         prop_assert!(matches!(
             manifest.insert(wrong_profile),
             Err(NamespaceStackError::ProfileMismatch { .. })
-        ));
+        ), "expected Err");
         prop_assert!(matches!(
             manifest.get(&fold_path),
             Err(NamespaceStackError::ProfileMismatch { .. })
-        ));
+        ), "expected Err");
 
         // pin_binding rejects mismatched namespace.
         let foreign = sign_binding(1, OTHER_NS, &seg, target_a, None, NOW + 100)?;
         prop_assert!(matches!(
             manifest.pin_binding(&foreign),
             Err(NamespaceStackError::NamespaceMismatch { .. })
-        ));
+        ), "expected Err");
     }
 
     #[test]

@@ -225,7 +225,7 @@ proptest! {
         prop_assert!(matches!(
             res,
             Err(AppGraphSyncError::NamespaceMismatch { expected, .. }) if expected == app_a.prefix()
-        ));
+        ), "expected Err");
     }
 
     #[test]
@@ -246,26 +246,26 @@ proptest! {
         prop_assert!(matches!(
             parse_app_graph_records(app, &two_fields),
             Err(AppGraphSyncError::BadFieldCount { line: 1 })
-        ));
+        ), "expected the asserted condition to hold");
 
         let four_fields = format!("{subj}\t{pred}\t{obj}\textra");
         prop_assert!(matches!(
             parse_app_graph_records(app, &four_fields),
             Err(AppGraphSyncError::BadFieldCount { line: 1 })
-        ));
+        ), "expected the asserted condition to hold");
 
         let empty_pred = format!("{subj}\t\t{obj}");
         prop_assert!(matches!(
             parse_app_graph_records(app, &empty_pred),
             Err(AppGraphSyncError::EmptyField { line: 1 })
-        ));
+        ), "expected the asserted condition to hold");
 
         let ctrl_char = char::from(ctrl_byte);
         let with_ctrl = format!("{subj}\t{pred}{ctrl_char}\t{obj}");
         prop_assert!(matches!(
             parse_app_graph_records(app, &with_ctrl),
             Err(AppGraphSyncError::ControlChar { line: 1 })
-        ));
+        ), "expected the asserted condition to hold");
     }
 
     #[test]
@@ -354,7 +354,7 @@ proptest! {
                 t.subject == c.subject
                     && t.predicate == c.predicate
                     && t.object_json == c.winning_value
-            }));
+            }), "expected the asserted condition to hold");
         }
 
         // 5. Add-wins union for multi-value predicates.

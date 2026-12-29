@@ -211,7 +211,7 @@ proptest! {
         prop_assert!(matches!(
             orphan_err,
             Err(BlobObjectStoreError::ContentPinned { .. })
-        ));
+        ), "expected Err");
 
         // Unpinning succeeds once, then returns false on repeat.
         prop_assert!(
@@ -407,7 +407,7 @@ proptest! {
             pin.blob_id == b1_gc_id
                 && pin.reason == PinHoldReason::ExplicitPin
                 && pin.holder == "retention-lease"
-        }));
+        }), "expected the asserted condition to hold");
         prop_assert!(!gc_pins.iter().any(|pin| pin.blob_id == b2_gc_id));
 
         // Barrier-protected blob must fail closed without mutating storage.
@@ -417,7 +417,7 @@ proptest! {
         prop_assert!(matches!(
             barrier_err,
             Err(BlobObjectStoreError::BlobPinned { .. })
-        ));
+        ), "expected Err");
         prop_assert!(
             store
                 .has_object(&b2.id)

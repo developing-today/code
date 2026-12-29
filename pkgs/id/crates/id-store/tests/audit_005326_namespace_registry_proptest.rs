@@ -68,7 +68,7 @@ proptest! {
             prop_assert!(matches!(
                 err,
                 Err(RegistryStateError::Invalid { field: "mutation", .. })
-            ));
+            ), "expected Err");
         }
     }
 
@@ -89,27 +89,27 @@ proptest! {
         prop_assert!(matches!(
             MutationContext::new("   ", &tenant, &scope),
             Err(RegistryStateError::InvalidContext { field: "principal", .. })
-        ));
+        ), "expected the asserted condition to hold");
         prop_assert!(matches!(
             MutationContext::new(&principal, "", &scope),
             Err(RegistryStateError::InvalidContext { field: "tenant_scope", .. })
-        ));
+        ), "expected the asserted condition to hold");
         prop_assert!(matches!(
             MutationContext::new(&principal, &tenant, "\t"),
             Err(RegistryStateError::InvalidContext { field: "authorization_scope", .. })
-        ));
+        ), "expected the asserted condition to hold");
 
         let with_ctrl = format!("{principal}\n");
         prop_assert!(matches!(
             MutationContext::new(&with_ctrl, &tenant, &scope),
             Err(RegistryStateError::InvalidContext { field: "principal", .. })
-        ));
+        ), "expected the asserted condition to hold");
 
         let oversized = "a".repeat(MAX_CONTEXT_LEN + extra_len);
         prop_assert!(matches!(
             MutationContext::new(&oversized, &tenant, &scope),
             Err(RegistryStateError::InvalidContext { field: "principal", .. })
-        ));
+        ), "expected the asserted condition to hold");
     }
 
     #[test]
@@ -162,7 +162,7 @@ proptest! {
 
         // Unauthorized create must not mutate state.
         let unauth = state.create(&authorizer, &reader_ctx, 0, def1.clone());
-        prop_assert!(matches!(unauth, Err(RegistryStateError::Unauthorized { .. })));
+        prop_assert!(matches!(unauth, Err(RegistryStateError::Unauthorized { .. })), "expected Err");
         prop_assert_eq!(state.generation(), 0);
 
         // Wrong expected generation must not mutate state.
@@ -170,7 +170,7 @@ proptest! {
         prop_assert!(matches!(
             stale,
             Err(RegistryStateError::GenerationConflict { expected: 1, actual: 0 })
-        ));
+        ), "expected Err");
         prop_assert_eq!(state.generation(), 0);
 
         // Authorized create succeeds -> gen 1.
@@ -183,7 +183,7 @@ proptest! {
 
         // Store profile change on update must be rejected without advancing generation.
         let prof_err = state.update(&authorizer, &admin_ctx, g1, bad_profile);
-        prop_assert!(matches!(prof_err, Err(RegistryStateError::StoreProfileChange { .. })));
+        prop_assert!(matches!(prof_err, Err(RegistryStateError::StoreProfileChange { .. })), "expected Err");
         prop_assert_eq!(state.generation(), 1);
 
         // Authorized update -> gen 2.
@@ -197,7 +197,7 @@ proptest! {
         prop_assert!(matches!(
             zero_err,
             Err(RegistryStateError::Invalid { field: "lease_term", .. })
-        ));
+        ), "expected Err");
         prop_assert_eq!(state.generation(), 2);
 
         // Grant lease -> gen 3.
@@ -211,7 +211,7 @@ proptest! {
         prop_assert!(matches!(
             state.resolve_live(&ns_id, first_expiry),
             Err(RegistryStateError::LeaseExpired { .. })
-        ));
+        ), "expected first_expiry");
 
         // Renew while live -> gen 4.
         let Ok(g4) = state.renew_lease(&authorizer, &admin_ctx, g3, &ns_id, now, term_b) else {
@@ -289,7 +289,7 @@ proptest! {
         prop_assert!(matches!(
             cache.validate(&state, &ctx1),
             Err(RegistryStateError::GenerationConflict { expected: 1, actual: 2 })
-        ));
+        ), "expected the asserted condition to hold");
 
         let dropped = cache.invalidate_stale(&state);
         prop_assert_eq!(dropped, 1);

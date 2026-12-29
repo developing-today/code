@@ -248,7 +248,7 @@ proptest! {
         prop_assert!(matches!(
             store.delete_unpinned_orphan_payload(&cid),
             Err(BlobObjectStoreError::ContentPinned { content_id, .. }) if content_id == cid
-        ));
+        ), "expected Err");
 
         // Unpin is exact once, then idempotently false, and removes content from roots.
         let removed_first = store
@@ -484,7 +484,7 @@ proptest! {
             &protected,
             &BTreeSet::new(),
         );
-        prop_assert!(matches!(abort_res, Err(BlobObjectStoreError::BlobPinned { .. })));
+        prop_assert!(matches!(abort_res, Err(BlobObjectStoreError::BlobPinned { .. })), "expected Err");
         prop_assert!(store.has_object(&obj_a.id).map_err(|err| fail_err("a intact", err))?);
         prop_assert!(store.has_object(&obj_b.id).map_err(|err| fail_err("b intact", err))?);
         prop_assert!(store.has_object(&obj_prot.id).map_err(|err| fail_err("prot intact", err))?);

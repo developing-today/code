@@ -157,7 +157,7 @@ proptest! {
             }
             .check(),
             Err(AnchorError::Field(_))
-        ));
+        ), "expected start");
         prop_assert!(matches!(
             PartSelector::Block {
                 part_id: over_id,
@@ -165,7 +165,7 @@ proptest! {
             }
             .check(),
             Err(AnchorError::Field(_))
-        ));
+        ), "expected block_id:");
         prop_assert!(matches!(
             PartSelector::Block {
                 part_id: "~leading".to_owned(),
@@ -173,7 +173,7 @@ proptest! {
             }
             .check(),
             Err(AnchorError::Field(_))
-        ));
+        ), "expected block_id:");
         prop_assert!(matches!(
             PartSelector::Region {
                 part_id: None,
@@ -182,7 +182,7 @@ proptest! {
             }
             .check(),
             Err(AnchorError::Field(_))
-        ));
+        ), "expected selector_type:");
 
         let bad_escape = format!("pa1~b~{}~part%7Eid~blk", hex::encode(rev_bytes));
         prop_assert!(matches!(
@@ -214,7 +214,7 @@ proptest! {
         prop_assert!(matches!(
             check_chat_anchor("chat.message.v1", &valid_anchor),
             Err(AnchorError::KindMismatch { .. })
-        ));
+        ), "expected the asserted condition to hold");
     }
 
     /// `project_anchors` is invariant to delivery order and duplicate deliveries, enforces
