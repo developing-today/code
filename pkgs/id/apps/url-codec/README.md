@@ -26,3 +26,9 @@ See [`roc-world` ABI.md](../../examples/roc-world/ABI.md), [`roc-web-wasm` ABI.m
 - **Core entrypoint & purity:** `core/App.roc` exports `App.program` (`core/App.roc:9-19`) and `App.stdio_program` (`core/App.roc:21-30`) with `wants = |_model| "{}"` (`core/App.roc:159-160`), matching `app.toml` (`purity = "pure"`, `permissions = []`).
 - **Host adapters:** `program/main.roc` (`roc-world`) and `web/main.roc` (`roc-web-wasm`, bundle `web/url-codec-web.wasm`) bind `App.program`; `stdio/main.roc` (`roc-stdio`) binds `App.stdio_program`.
 - **Web & text-protocol routing:** `[interfaces.web]` declares `mode = "adapter"` at `route = "/url-codec"`, and the remaining declared adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) share the same deterministic `semantic` surface (`line_mode = true`).
+
+## Fleet Schedule & CI Governance
+
+- **Fleet schedule registry**: [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and recurring fleet cadences.
+- **ID CI check workflow**: [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) — repository CI workflow covering `pkgs/id` checks.
+- **Patch-series exchange contract**: [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md) — flat `r3` handoff rules for producer patch series.
