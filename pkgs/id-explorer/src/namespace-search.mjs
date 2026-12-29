@@ -11,6 +11,7 @@ import { stableId, verifyActionReceipt } from "./namespace-registry.mjs";
 import { matchesSignalOwner } from "./namespace-signals.mjs";
 import { socialReader } from "./namespace-social.mjs";
 import { catalogRoot } from "./namespace-state.mjs";
+import { TakedownPolicy } from "./takedown-policy.mjs";
 
 const graphId = id => typeof id === "string" && stableId.test(id);
 const printable = (s, size) => typeof s === "string" && s.trim().length > 0 && s.length <= size &&
@@ -99,7 +100,7 @@ async function foreign(entry, facts) {
 // Check every dependency, including runtime reads and effects. A verified
 // root, a byte match or a live mirror alone can never satisfy this gate.
 function closure(trust, base, reader, ceiling, now) {
-  const pending = new Set([base.target]);
+  const pending = new Set([base.target]), hashes = new Set();
   let edges = 0, total = 0, metadata, expires = Number.MAX_SAFE_INTEGER;
   for (const id of pending) {
     const scope = Object.freeze({ ...base, id });
@@ -120,6 +121,7 @@ function closure(trust, base, reader, ceiling, now) {
       if (proof.streamed !== undefined) {
         if (bytes !== undefined || !verifiedTree(proof.streamed, id)) return null;
       } else if (!(bytes instanceof Uint8Array) || bytes.length !== file.size || digest(bytes) !== file.hash) return null;
+      hashes.add(file.hash);
     }
     if (id === base.target) {
       if (!printable(proof.kind, 128) || (proof.signature !== null && !printable(proof.signature, 1024))) return null;
@@ -139,7 +141,7 @@ function closure(trust, base, reader, ceiling, now) {
     }
     if (pending.size > 512) return null;
   }
-  return { metadata, expires };
+  return { metadata, expires, members: [...pending, ...hashes] };
 }
 
 function current(sql, trust, candidate, reader, pin, now) {
@@ -180,10 +182,12 @@ async function candidate(sql, trust, entry, reader, query, context, pin) {
 export class NamespaceSearch {
   #authority;
   #trust;
+  #takedowns;
 
   constructor(authority, trust) {
     this.#authority = authority;
     this.#trust = trust;
+    this.#takedowns = new TakedownPolicy(authority);
   }
 
   async resolve(input, reader, options = {}) {
@@ -266,6 +270,7 @@ export class NamespaceSearch {
       if (scope) check(scope.current(), "stale");
       session?.current();
     }
+    const takedowns = this.#takedowns;
     function admit(item, now) {
       if (!current(sql, trust, item, reader, pin, now)) {
         // Never rank a partial set after a verified ownership era changed.
@@ -276,7 +281,11 @@ export class NamespaceSearch {
       const proof = closure(prepared ?? trust, item.base, reader, before.ceiling, now);
       if (!proof || (query.kind != null && query.kind !== proof.metadata.kind) ||
           (query.signature != null && query.signature !== proof.metadata.signature)) return null;
-      return proof;
+      // Apply local rulings only after the entire proof, visibility and
+      // requested type have passed. A hidden match cannot leave a mark.
+      const marks = takedowns.bindingMarks(item.base, proof.members);
+      return { metadata: proof.metadata, expires: proof.expires, marks,
+        blocked: marks.some(mark => mark.state === "suspended") };
     }
     // Only an admitted, current-era public target can cross into the
     // public event index. Never send the reader or the search text to D1.
@@ -289,18 +298,20 @@ export class NamespaceSearch {
           const { facts, base } = item;
           if (facts.classification !== "public" || facts.canonical || facts.mirror || base.bindingEra !== base.era) continue;
           const proof = admit(item, now);
-          if (proof) offered.push(Object.freeze({ ...base, ...proof.metadata, classification: facts.classification }));
+          if (proof && !proof.blocked) offered.push(Object.freeze({ ...base, ...proof.metadata, classification: facts.classification }));
         }
         return offered;
       });
       interactions = await publicInteractions(activity, reader, scopes, active);
     }
-    const admitted = new Map();
+    const admitted = new Set(), reviewed = [], marks = new Map();
     function recheck() {
       check(same(before, context(trust, query, reader, pin)), "stale");
       const release = Date.now();
-      for (const { item, expires, metadata } of admitted.values()) {
-        check(release < expires && (interactions ? same(admit(item, release)?.metadata, metadata) :
+      // Interaction verification may yield. Recheck excluded candidates
+      // too, since their marks and the choice of fallback are observable.
+      for (const { item, proof } of reviewed) {
+        check(release < proof.expires && (interactions ? same(admit(item, release), proof) :
           current(sql, trust, item, reader, pin, release)), "stale");
       }
     }
@@ -314,7 +325,10 @@ export class NamespaceSearch {
       for (const item of verified) {
         const proof = admit(item, now);
         if (!proof) continue;
-        const { base, record, facts } = item, { metadata, expires } = proof;
+        reviewed.push({ item, proof });
+        for (const mark of proof.marks) marks.set(JSON.stringify(mark), mark);
+        if (proof.blocked) continue;
+        const { base, record, facts } = item, { metadata } = proof;
         const { namespace, target, binding, era, bindingEra, name } = base;
         let social = null;
         if (query.namespace == null && !facts.canonical) {
@@ -329,7 +343,7 @@ export class NamespaceSearch {
         }
         const publicFacts = interactions?.read(binding, metadata);
         if (publicFacts) social = Object.freeze({ ...social, ...publicFacts });
-        admitted.set(binding, { item, expires, metadata });
+        admitted.add(binding);
         if (facts.canonical && !facts.mirror) canonical.add(binding);
         candidates.push({ namespace, era, bindingEra, target, binding, name, ...metadata, version: record.event.version,
           created: record.receipt.event.timestamp, signals: facts, social });
@@ -341,6 +355,7 @@ export class NamespaceSearch {
       });
       recheck();
       const trace = { ...result.trace, policy, pin: pin !== null };
+      if (marks.size) trace.takedowns = Object.freeze([...marks.values()]);
       if (scope && result.winner) {
         const { namespace, home, proof, registration } = scope.root;
         trace.scope = Object.freeze({ namespace, home, proof, registration });
