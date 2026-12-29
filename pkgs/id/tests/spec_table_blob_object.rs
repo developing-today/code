@@ -168,7 +168,7 @@ fn validate_sign_open_and_verify_bytes_table() {
     assert_eq!(bad_len.validate().unwrap_err().class(), "malformed");
 
     let mut bad_profile = make_blob(4, b"a", "text/plain");
-    bad_profile.content_id = ContentId::new(HashProfile::Sha256, [0x11; 32]);
+    bad_profile.content_id = ContentId::new(HashProfile::AtlasChunkSha256Utf8, [0x11; 32]);
     assert_eq!(bad_profile.validate().unwrap_err().class(), "unsupported");
 
     let mut bad_grid = make_blob(5, b"a", "image/png");
