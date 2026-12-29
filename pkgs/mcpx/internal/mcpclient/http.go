@@ -80,6 +80,48 @@ type HTTPOptions struct {
 	Timeout    time.Duration
 }
 
+// HTTPBodyLimitError reports a response that exceeded the configured byte
+// limit before it could be fully decoded or delivered.
+type HTTPBodyLimitError struct {
+	Format string
+	Limit  int64
+}
+
+func (e *HTTPBodyLimitError) Error() string {
+	return fmt.Sprintf("mcpclient: %s exceeded the %d-byte limit", e.Format, e.Limit)
+}
+
+// limitedResponseReader exposes at most limit bytes to its consumer. It reads
+// one additional byte only to distinguish an exactly-boundary body from an
+// oversized one, and never passes that byte to the decoder.
+type limitedResponseReader struct {
+	r      io.Reader
+	format string
+	limit  int64
+	read   int64
+}
+
+func (r *limitedResponseReader) Read(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	if r.read >= r.limit {
+		var extra [1]byte
+		n, err := r.r.Read(extra[:])
+		if n > 0 {
+			return 0, &HTTPBodyLimitError{Format: r.format, Limit: r.limit}
+		}
+		return 0, err
+	}
+	remaining := r.limit - r.read
+	if int64(len(p)) > remaining {
+		p = p[:remaining]
+	}
+	n, err := r.r.Read(p)
+	r.read += int64(n)
+	return n, err
+}
+
 // sameHTTPOrigin compares scheme, host and effective port. Explicit default
 // ports and host casing do not change an HTTP origin.
 func sameHTTPOrigin(a, b *url.URL) bool {
@@ -326,8 +368,12 @@ func (t *HTTPTransport) send(ctx context.Context, msg []byte, admit func(legacyS
 		t.wg.Add(1)
 		go func() {
 			defer t.wg.Done()
-			st := t.readSSE(ctx, resp.Body, reqID)
+			st, err := t.readSSE(ctx, resp.Body, reqID)
 			_ = resp.Body.Close()
+			if err != nil {
+				t.reportError(err)
+				return
+			}
 			if reqID == nil || st.answered || ctx.Err() != nil {
 				return
 			}
@@ -351,9 +397,15 @@ func (t *HTTPTransport) send(ctx context.Context, msg []byte, admit func(legacyS
 		// must never hold a whole non-JSON reply, however large it is.
 		limit := int64(defaults.HTTPBodyLimit)
 		head := &firstValue{max: limit + 1}
-		dec := json.NewDecoder(io.TeeReader(resp.Body, head))
+		limited := &limitedResponseReader{r: resp.Body, format: "JSON response body", limit: limit}
+		dec := json.NewDecoder(io.TeeReader(limited, head))
 		var first json.RawMessage
 		if err := dec.Decode(&first); err != nil {
+			var limitErr *HTTPBodyLimitError
+			if errors.As(err, &limitErr) {
+				_ = resp.Body.Close()
+				return limitErr
+			}
 			// Empty, or not JSON: read at most one byte past the cap and
 			// hand a body under it on whole, as before. A body over it is
 			// refused, not truncated (#4282, design #4375 decision 2): a
@@ -385,7 +437,11 @@ func (t *HTTPTransport) send(ctx context.Context, msg []byte, admit func(legacyS
 			defer func() { _ = resp.Body.Close() }()
 			for {
 				var next json.RawMessage
-				if dec.Decode(&next) != nil {
+				if err := dec.Decode(&next); err != nil {
+					var limitErr *HTTPBodyLimitError
+					if errors.As(err, &limitErr) {
+						t.reportError(limitErr)
+					}
 					return
 				}
 				t.push(next)
@@ -461,17 +517,19 @@ func parseSSERetry(value string) (d time.Duration, ok bool) {
 // related to that request (2025-11-25 transports), and RecvContext hands
 // origin on with it so the answer can be attributed to the call that
 // provoked it rather than inferred from whoever else shares the session.
-func (t *HTTPTransport) readSSE(origin context.Context, r io.Reader, reqID json.RawMessage) sseState {
+func (t *HTTPTransport) readSSE(origin context.Context, r io.Reader, reqID json.RawMessage) (sseState, error) {
 	var st sseState
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 0, 64<<10), maxLine)
 	var data strings.Builder
+	var eventBytes int64
 	flush := func() {
 		if data.Len() == 0 {
 			return
 		}
 		payload := data.String()
 		data.Reset()
+		eventBytes = 0
 		if strings.TrimSpace(payload) == "" {
 			return // a priming event: an id and an empty data field
 		}
@@ -490,10 +548,18 @@ func (t *HTTPTransport) readSSE(origin context.Context, r io.Reader, reqID json.
 		case strings.HasPrefix(line, ":"):
 			// comment / keepalive
 		case field == "data":
+			extra := int64(len(value))
+			if data.Len() > 0 {
+				extra++ // readSSE joins data fields with one newline
+			}
+			if eventBytes+extra > int64(defaults.HTTPBodyLimit) {
+				return st, &HTTPBodyLimitError{Format: "SSE event data", Limit: int64(defaults.HTTPBodyLimit)}
+			}
 			if data.Len() > 0 {
 				data.WriteByte('\n')
 			}
 			data.WriteString(value)
+			eventBytes += extra
 		case field == "id":
 			// An id containing NUL is ignored, per the SSE specification.
 			if !strings.ContainsRune(value, 0) {
@@ -506,7 +572,18 @@ func (t *HTTPTransport) readSSE(origin context.Context, r io.Reader, reqID json.
 		}
 	}
 	flush()
-	return st
+	return st, nil
+}
+
+func (t *HTTPTransport) reportError(err error) {
+	if err == nil {
+		return
+	}
+	select {
+	case t.errCh <- err:
+	case <-t.closed:
+	default:
+	}
 }
 
 // resume reconnects a legacy stream the server closed before the response
@@ -540,8 +617,12 @@ func (t *HTTPTransport) resume(ctx context.Context, reqID json.RawMessage, st ss
 		if err != nil {
 			break
 		}
-		next := t.readSSE(ctx, body, reqID)
+		next, readErr := t.readSSE(ctx, body, reqID)
 		_ = body.Close()
+		if readErr != nil {
+			t.reportError(readErr)
+			return
+		}
 		if next.answered {
 			return
 		}
@@ -651,8 +732,12 @@ func (t *HTTPTransport) listen() {
 				failures++
 			} else {
 				failures = 0
-				next := t.readSSE(context.TODO(), body, nil)
+				next, readErr := t.readSSE(context.TODO(), body, nil)
 				_ = body.Close()
+				if readErr != nil {
+					t.reportError(readErr)
+					return
+				}
 				if next.lastID != "" {
 					st.lastID = next.lastID
 				}
