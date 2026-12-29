@@ -342,6 +342,19 @@
       "lastDeployedCommit": "b441ca0c9814b65da543ec8bd1c9c099f894c95d"
     },
     {
+      "name": "id-nav",
+      "title": "id.nav executor",
+      "group": "id",
+      "path": "pkgs/id/nav-worker",
+      "does": "The hosted executor for the id.nav grant surface (#32882): answers the mcpx caller's POST /v1/nav from the synced snapshot in the id-nav-snapshots R2 bucket (current.json), byte-for-byte with the Rust executor over the same snapshot. Fails closed without the door-provisioned ID_NAV_SERVICE_TOKEN.",
+      "state": "in service",
+      "deploy": "actions",
+      "workflow": "id-nav-auto-release.yml",
+      "address": "https://id-nav.developing-today.workers.dev",
+      "next": "Main pushes under pkgs/id/nav-worker/ run typecheck/tests, upload the merge SHA with the ID_NAV_SERVICE_TOKEN fetched from the Fleet Secrets Door, verify the secret and SNAPSHOTS bindings at 0%, promote only after /version matches, and record the deployed commit. The first deploy is the workflow's confirmed bootstrap operation; manual deploy/rollback is through id-nav-auto-release.yml with explicit confirmation.",
+      "lastDeployedCommit": null
+    },
+    {
       "name": "id-mail",
       "title": "id mail Worker",
       "group": "id",
