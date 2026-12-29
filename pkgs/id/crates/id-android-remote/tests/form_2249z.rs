@@ -110,9 +110,7 @@ fn form_result_frame_validates_answers_and_strips_values_on_cancel() -> Result<(
         )
         .is_err()
     );
-    assert!(
-        form_result_frame(&form, "nonexistent", as_map(json!({"status": "ready"}))?).is_err()
-    );
+    assert!(form_result_frame(&form, "nonexistent", as_map(json!({"status": "ready"}))?).is_err());
 
     // Cancel action clears all collected values.
     let cancel_frame = form_result_frame(
@@ -166,8 +164,11 @@ fn form_tracker_handles_pending_reissue_and_closure() -> Result<()> {
     assert_eq!(reissued.form.presentation_token.as_deref(), Some(TOKEN_2));
 
     // Re-answering under TOKEN_2 and receiving acceptance closes the form.
-    let answer_2 =
-        form_result_frame(&reissued.form, "submit", as_map(json!({"status": "ready"}))?)?;
+    let answer_2 = form_result_frame(
+        &reissued.form,
+        "submit",
+        as_map(json!({"status": "ready"}))?,
+    )?;
     tracker.answered(&answer_2, Some(&surface_1));
     let accepted = FormStatus::from_frame(&json!({
         "type": "form_result_status",

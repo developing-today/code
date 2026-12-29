@@ -105,9 +105,18 @@ fn tenant_jurisdiction_and_public_scopes_isolate_keys_and_releases()
     assert_ne!(k_pub, k_loc);
 
     let mut index = DedupIndex::new(StoreKind::SharedBucket);
-    assert_eq!(index.admit(&scope_a_eu, &blob, &table)?, Admitted::Stored(k_a_eu));
-    assert_eq!(index.admit(&scope_b_eu, &blob, &table)?, Admitted::Stored(k_b_eu));
-    assert_eq!(index.admit(&DedupScope::Public, &blob, &table)?, Admitted::Stored(k_pub));
+    assert_eq!(
+        index.admit(&scope_a_eu, &blob, &table)?,
+        Admitted::Stored(k_a_eu)
+    );
+    assert_eq!(
+        index.admit(&scope_b_eu, &blob, &table)?,
+        Admitted::Stored(k_b_eu)
+    );
+    assert_eq!(
+        index.admit(&DedupScope::Public, &blob, &table)?,
+        Admitted::Stored(k_pub)
+    );
     assert_eq!(index.objects(), 3);
     assert_eq!(index.total_references(), 3);
 

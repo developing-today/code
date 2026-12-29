@@ -9,8 +9,8 @@ use std::collections::BTreeMap;
 
 use ed25519_dalek::{SigningKey, VerifyingKey};
 use id_worlds::world::spill_controller::{
-    AuthenticatedReplayCursor, CursorAuthenticator, SPILL_CURSOR_DOMAIN,
-    SignedCursorAuthenticator, SpillController, SpillDispatchRefusal, sign_cursor_proof,
+    AuthenticatedReplayCursor, CursorAuthenticator, SPILL_CURSOR_DOMAIN, SignedCursorAuthenticator,
+    SpillController, SpillDispatchRefusal, sign_cursor_proof,
 };
 use proptest::prelude::*;
 

@@ -324,12 +324,18 @@ proptest! {
 fn changes_distinguishes_vanished_from_lost_sight() {
     let mut before = PartialTopology::default();
     before.current_observers.insert("peer-a".to_owned());
-    before.links.insert(("peer-a".to_owned(), "peer-b".to_owned()));
-    before.links.insert(("peer-a".to_owned(), "peer-c".to_owned()));
+    before
+        .links
+        .insert(("peer-a".to_owned(), "peer-b".to_owned()));
+    before
+        .links
+        .insert(("peer-a".to_owned(), "peer-c".to_owned()));
 
     let mut after = PartialTopology::default();
     after.current_observers.insert("peer-a".to_owned());
-    after.down.insert(("peer-a".to_owned(), "peer-b".to_owned()));
+    after
+        .down
+        .insert(("peer-a".to_owned(), "peer-b".to_owned()));
 
     let diff = changes(&before, &after);
     assert!(diff.vanished.contains("peer-b"));

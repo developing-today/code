@@ -36,11 +36,7 @@ fn documents_and_document_frames_trim_and_reject_invalid_inputs() -> Result<()> 
 #[test]
 fn documents_page_filters_unsendable_names_and_caps_page_size() -> Result<()> {
     let over_long = "a".repeat(MAX_NAME_BYTES + 1);
-    let mut raw_names = vec![
-        json!("   "),
-        json!("bad\nname.md"),
-        json!(over_long),
-    ];
+    let mut raw_names = vec![json!("   "), json!("bad\nname.md"), json!(over_long)];
     for idx in 0..(MAX_DOCUMENT_NAMES + 5) {
         raw_names.push(json!(format!("doc-{idx:03}.md")));
     }

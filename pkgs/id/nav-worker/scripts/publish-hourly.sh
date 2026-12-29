@@ -21,7 +21,8 @@ id_bin="$store_path/bin/id"
 
 export HOME="$state_dir"
 export PATH="/etc/profiles/per-user/user/bin:/run/current-system/sw/bin:/nix/var/nix/profiles/default/bin:$PATH"
-export CLOUDFLARE_API_TOKEN="$(sudo -u user env HOME=/home/user /home/user/.local/bin/fleet secrets get cloudflare.api-token-account-wide)"
+CLOUDFLARE_API_TOKEN="$(sudo -u user env HOME=/home/user /home/user/.local/bin/fleet secrets get cloudflare.api-token-account-wide)"
+export CLOUDFLARE_API_TOKEN
 
 exec "$state_dir/publish-from-node.sh" \
   --id-bin "$id_bin" \

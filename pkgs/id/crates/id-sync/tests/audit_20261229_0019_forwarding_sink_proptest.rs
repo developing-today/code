@@ -215,9 +215,10 @@ async fn forwarding_sink_builders_debug_and_delivery_counters() {
     );
 
     // Builder flags + boundary denial stops fan-out before spawning tasks.
-    let guarded = ForwardingSink::fanning_out("relay-self", ep, vec![("peer-next".to_owned(), peer_addr)])
-        .with_boundary_gate(Arc::new(DenyRelayBoundary))
-        .with_group_frontier(Arc::new(AllowlistFrontier::default()));
+    let guarded =
+        ForwardingSink::fanning_out("relay-self", ep, vec![("peer-next".to_owned(), peer_addr)])
+            .with_boundary_gate(Arc::new(DenyRelayBoundary))
+            .with_group_frontier(Arc::new(AllowlistFrontier::default()));
     assert!(guarded.has_boundary_gate());
     assert!(guarded.has_group_frontier());
 

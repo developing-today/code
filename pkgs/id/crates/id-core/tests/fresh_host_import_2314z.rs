@@ -123,7 +123,9 @@ fn fresh_host_import_refuses_broken_chain_missing_caps_and_forbidden_hosts() -> 
     // 4. Subdomain of a forbidden host is refused.
     let forbidden_manifest = PortableManifest {
         chain: build_links(&payloads),
-        service_endpoints: vec![String::from("https://api.backstop.central.example:443/sync")],
+        service_endpoints: vec![String::from(
+            "https://api.backstop.central.example:443/sync",
+        )],
         ..PortableManifest::default()
     };
     let forbidden_bundle = pack_bundle(&payloads, &forbidden_manifest)?;
