@@ -345,7 +345,7 @@ mod proptest_invariants {
         #![proptest_config(ProptestConfig::with_cases(64))]
         #[test]
         fn prop_public_and_viewable_document_name_rules(
-            stem in "[a-zA-Z0-9._\-]{0,32}",
+            stem in r"[a-zA-Z0-9._\-]{0,32}",
             ext in prop_oneof![
                 Just(""),
                 Just(".md"),
@@ -390,7 +390,7 @@ mod proptest_invariants {
 
         #[test]
         fn prop_document_names_page_respects_budget_and_cursor(
-            mut names in prop::collection::vec("[a-z0-9\-_]{1,64}", 0..80),
+            mut names in prop::collection::vec(r"[a-z0-9\-_]{1,64}", 0..80),
         ) {
             names.sort();
             names.dedup();

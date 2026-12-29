@@ -654,7 +654,8 @@ mod tests {
                     .lines()
                     .map(|line| serde_json::from_str(line).expect("audit jsonl parses"))
                     .collect();
-                prop_assert_eq!(parsed.as_slice(), log.records().as_slice());
+                let records = log.records();
+                prop_assert_eq!(parsed.as_slice(), records.as_slice());
                 prop_assert_eq!(replay_grants(&parsed), replay_grants(&log.records()));
             }
 

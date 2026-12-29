@@ -1035,6 +1035,7 @@ mod capacity_honesty_proptests {
                     .collect(),
             };
             let result = forecast(&curve, now, &thresholds);
+            let level = result.level();
             prop_assert_eq!(
                 result.status,
                 ForecastStatus::Unavailable {
@@ -1042,7 +1043,7 @@ mod capacity_honesty_proptests {
                     measured_at_unix: None,
                 }
             );
-            prop_assert_eq!(result.level(), None);
+            prop_assert_eq!(level, None);
         }
 
         #[test]
