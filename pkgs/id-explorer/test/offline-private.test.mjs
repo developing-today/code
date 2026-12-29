@@ -126,7 +126,19 @@ test("signed scope binds ranked versions, each approval and withdrawal belongs t
   assert.equal((await query("pack",{ ...pack,...first,installation:b.id },cookie)).status,410);
   assert.equal((await query("pack",{ ...pack,...first,installation:undefined },cookie)).status,400);
   f.state.changed = b.id;
-  assert.equal((await query("catalog",{},cookie)).status,503,"cannot mix cache preferences");
+  const conflict = await query("catalog",{},cookie);
+  assert.equal(conflict.status,409,"cannot mix cache preferences");
+  assert.equal(conflict.headers.get("x-id-offline-conflict"),"cache-policy");
+  assert.match(conflict.headers.get("cache-control"),/private, no-store/);
+  assert.equal(await conflict.text(),"","a conflict discloses no members or policies");
+  const anonymous = await query("catalog");
+  assert.equal(anonymous.status,401);
+  assert.equal(anonymous.headers.has("x-id-offline-conflict"),false);
+  f.state.status = "unavailable";
+  const outage = await query("catalog",{},cookie);
+  assert.equal(outage.status,503);
+  assert.equal(outage.headers.has("x-id-offline-conflict"),false);
+  f.state.status = "active";
   f.state.changed = null;
   f.state.wait = ()=>{ f.state.denied = a.id; };
   assert.equal((await query("pack",{ ...pack,...first },cookie)).status,410);
@@ -390,9 +402,19 @@ for (const withdrawal of ["catalog","takedown","member","progress"]) test("signe
     await authenticator.send("WebAuthn.addVirtualAuthenticator",{ options:{ protocol:"ctap2",transport:"internal",
       hasResidentKey:true,hasUserVerification:true,isUserVerified:true,automaticPresenceSimulation:true } });
     const tap = (page,name)=>page.getByRole("button",{ name,exact:true }).tap();
+    if (grouped) f.state.changed = f.collection.entries[1].id;
     await first.goto(origin+"/login");
     await tap(first,"Create a publisher ID");
     await first.waitForURL(url=>url.pathname==="/try/store/");
+    if (grouped) {
+      const notice = first.locator("[data-offline-status]");
+      await notice.filter({ hasText:/conflicting cache policies/ }).waitFor();
+      assert.match(await notice.textContent(),/separate sets/);
+      assert.equal(await first.getByRole("button",{ name:"Keep offline" }).count(),0);
+      assert.equal(transfers.length,0);
+      f.state.changed = null;
+      await first.reload();
+    }
     const card = first.getByRole("region",{ name:"Offline copy" });
     await card.getByRole("button",{ name:"Keep offline" }).waitFor();
     assert.equal(transfers.length,0);
