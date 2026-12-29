@@ -114,3 +114,7 @@ $ fleet shell targets
 ```
 
 Prints which targets answer from this seat and which one `auto` would pick, with the reason.
+
+## See also
+
+- [Fleet schedule registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of recurring fleet schedules, host timers, and GitHub Actions workflows across laptop, sandbox, and CI surfaces.

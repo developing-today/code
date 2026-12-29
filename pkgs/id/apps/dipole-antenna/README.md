@@ -54,13 +54,13 @@ Declared in `app.toml` (`id = "dipole-antenna"`, `version = "0.1.0"`, `primary_g
 
 ## Build and test
 
-From `pkgs/id`, inside `nix develop`:
+From the repository root:
 
 ```sh
-roc test apps/dipole-antenna/core/main.roc
-bash apps/dipole-antenna/program/build.sh
-bash apps/dipole-antenna/web/build.sh
-bash apps/dipole-antenna/stdio/build.sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/dipole-antenna/core/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/dipole-antenna/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/dipole-antenna/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/dipole-antenna/stdio/build.sh
 ```
 
 The `program/`, `web/` and `stdio/` adapters each wrap `core/App.roc`.
@@ -118,21 +118,21 @@ labels (`[Play]`, `[+]`), either case and aliases (`start`, `clue`,
 
 - **World (`program/main.roc`)**: binds
   [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
-  (`App.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
-  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+  (`App.program`, `core/App.roc:58-68`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  specified in [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol).
 - **Web (`web/main.roc`)**: binds
   [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
-  (`App.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
-  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+  (`App.program`, `core/App.roc:58-68`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  [`../../examples/roc-web-wasm/ABI.md#capability-protocol`](../../examples/roc-web-wasm/ABI.md#capability-protocol).
 - **Stdio (`stdio/main.roc`)**: binds
   [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
-  (`App.stdio_program`) targeting the native `x64musl` 3-callback stdio platform
+  (`App.stdio_program`, `core/App.roc:70-79`) targeting the native `x64musl` 3-callback stdio platform
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
-- **Capabilities & Wants (`WANTS_PROTOCOL.md`)**: `core/App.roc` exports the
+- **Capabilities & Wants (`WANTS_PROTOCOL.md`)**: `core/App.roc:58-68` exports the
   8-field `program` record (`init`, `update`, `view`, `layout`, `records`,
-  `wants`, `snapshot`, `restore`) with `wants = |_model| "{}"` (lines 68,
-  136), matching `purity = "pure"` and `permissions = []` in `app.toml` per
+  `wants`, `snapshot`, `restore`) with `wants = |_model| "{}"` (`core/App.roc:135-136`),
+  matching `purity = "pure"` and `permissions = []` in `app.toml:22-23` per
   [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
   (verified by 64 inline `expect` tests in `core/App.roc`).

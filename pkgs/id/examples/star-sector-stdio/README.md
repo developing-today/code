@@ -56,11 +56,12 @@ SS1 stores ordinary actions only, not a review that hasn't been confirmed.
 
 Implemented in [`main.roc`](main.roc):
 
+- **Initialization**: `init : U64 -> Model` ignores the host `U64` seed/mode code and starts at `hub` with initial reply `Return to hub with 80 credits. Type help to see commands.`.
 - **Frame layout**: Five lines per turn — `STAR SECTOR <hub|mine|garden> milestone=<open|complete>`, ship status (`credits=<c> fuel=<f>/9 ore=<o> food=<fd> hold=<used>/6`), `MARKET ore=<buy>/<sell> food=<buy>/<sell> fuel=<price>`, `ROUTES hub=<d> mine=<d> garden=<d>`, and a status reply line.
 - **Additional commands**: `look` (`Current ship.`), `help` (prints the command summary), and `quit` (`BYE star-sector`). Blank lines leave state unchanged; unrecognized commands reply `Unknown command. Type help.`.
 - **Unit and history bounds**: `read_amount` accepts a single ASCII digit `1`–`9` (`fuel <units>` replies `ERROR enter units 1 through 9.` on invalid input; `buy`/`sell` error replies state `1` through `6` matching the 6-unit hold, and the fuel tank caps at `9`). Single actions refuse at `>= 256` history entries (`Voyage limit reached. Undo or restart.`); `trade` and `review` require three history slots and refuse when history exceeds `253` entries (`Trade needs three voyage slots. Undo or restart.`).
 - **`SS1` checkpoint format**: `save` emits `SS1|-` (empty history) or `SS1|<csv>` of action codes (`j:<port>`, `r:<units>`, `b:<ore|food>:<units>`, `s:<ore|food>:<units>`). `load <token>` and `audit <token>` enforce a `2307`-byte UTF-8 cap on `<token>`, replying `LOADED SS1`, `AUDIT ...`, or `ERROR invalid SS1 checkpoint.`.
-- **Key replies and refusals**: `ARRIVED`, `REFUELED`, `BOUGHT`, `SOLD`, `UNDONE` / `No action to undo.`, `QUOTE ...`, `GAUGES ...` (`empty`, `critical`, `low`, `normal`, `full`), `LEDGER ...`, `Trade review cleared.`, `No reviewed trade to confirm.`, `Trade terms changed. Review again.`, and domain refusals (`Already docked there.`, `Not enough fuel.`, `Not enough credits.`, `Cargo hold is full.`, `Not enough cargo aboard.`, `Fuel would exceed tank capacity.`, `Sale would exceed the credit cap.`, `ERROR units outside bounds.`, `ERROR invalid ship state.`).
+- **Key replies and refusals**: `ARRIVED`, `REFUELED`, `BOUGHT`, `SOLD`, `UNDONE` / `No action to undo.`, `QUOTE ...`, `DEALS: ...` / `No profitable trades from this ship.`, `REVIEW <units> <goods> to <port>: QUOTE ...; type confirm or cancel.`, `TRADED: QUOTE ...`, `GAUGES ...` (`empty`, `critical`, `low`, `normal`, `full`), `LEDGER ...`, `Trade review cleared.`, `No reviewed trade to confirm.`, `Trade terms changed. Review again.`, syntax/runtime errors (`ERROR select hub, mine, or garden.`, `ERROR enter quote <port> <ore|food> <units>.`, `ERROR enter review <port> <ore|food> <units>.`, `ERROR enter trade <port> <ore|food> <units>.`, `ERROR enter buy ore/food and units 1 through 6.`, `ERROR enter sell ore/food and units 1 through 6.`, `ERROR invalid voyage history.`, `ERROR gauges unavailable.`, `ERROR unavailable trade review.`), and domain refusals (`Already docked there.`, `Not enough fuel.`, `Not enough credits.`, `Cargo hold is full.`, `Not enough cargo aboard.`, `Fuel would exceed tank capacity.`, `Sale would exceed the credit cap.`, `ERROR units outside bounds.`, `ERROR invalid ship state.`).
 
 ## Host ABI & Platform Contract
 
@@ -69,6 +70,9 @@ Implemented in [`main.roc`](main.roc):
   `roc_update`, `roc_view`), driven by
   [`../roc-stdio/host/src/stdio_host.zig`](../roc-stdio/host/src/stdio_host.zig)
   (see [`../roc-stdio/README.md`](../roc-stdio/README.md)).
-- Distinct from the Wasm host contracts in
+- Distinct from the 8-callback Wasm host contracts in
   [`../roc-world/ABI.md`](../roc-world/ABI.md) (Plaza ABI v1) and
-  [`../roc-web-wasm/ABI.md`](../roc-web-wasm/ABI.md) (Web Wasm ABI v1).
+  [`../roc-web-wasm/ABI.md`](../roc-web-wasm/ABI.md) (Web Wasm ABI v1):
+  `roc-stdio` omits `layout`, `records`, `wants` (see
+  [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)), `snapshot`,
+  and `restore`.
