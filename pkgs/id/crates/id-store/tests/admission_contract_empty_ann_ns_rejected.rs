@@ -1,4 +1,8 @@
 //! Empty annotation namespace rejection oracle (#10192).
+//! ABI boundary note: this host-side Rust integration test exercises
+//! `id_store::admission::AdmissionPipeline` and `id_core::admission_gate::AdmissionGate`
+//! strictly above the Plaza guest ABI v1 boundary (`pkgs/id/examples/roc-world/ABI.md`,
+//! `pkgs/id/examples/roc-world/platform.roc`); it declares no FFI exports or Roc shims.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 

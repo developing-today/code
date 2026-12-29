@@ -17,6 +17,7 @@
 
 import { sha256Hex } from "../sha256.mjs";
 import { createSaveEnvelope, validateSaveEnvelope } from "../save-envelope.mjs";
+import { createTelemetryCollector } from "../vm-telemetry.mjs";
 import {
   BUILTIN_SYSTEMS,
   assertDescriptorForSystem,
@@ -72,6 +73,7 @@ export const WASM4_ALLOWED_FUNC_IMPORTS = Object.freeze(
     "tracef",
   ])
 );
+export const WASM4_OPTIONAL_TELEMETRY_IMPORT = "id_telemetry_v1";
 
 export const WASM4_BUTTON = Object.freeze({
   BUTTON_1: 1,
@@ -331,7 +333,10 @@ export function validateWasm4Binary(
 
         if (kind === 0) {
           // Function import
-          if (!WASM4_ALLOWED_FUNC_IMPORTS.has(fieldRes.value)) {
+          if (
+            !WASM4_ALLOWED_FUNC_IMPORTS.has(fieldRes.value) &&
+            fieldRes.value !== WASM4_OPTIONAL_TELEMETRY_IMPORT
+          ) {
             return {
               ok: false,
               code: "disallowed_import",
@@ -852,7 +857,12 @@ export function createWasm4Adapter(systemDescriptor = BUILTIN_SYSTEMS[0]) {
         sawMemory = true;
         continue;
       }
-      if (imp.kind === "function" && WASM4_ALLOWED_FUNC_IMPORTS.has(imp.name)) continue;
+      if (
+        imp.kind === "function" &&
+        (WASM4_ALLOWED_FUNC_IMPORTS.has(imp.name) || imp.name === WASM4_OPTIONAL_TELEMETRY_IMPORT)
+      ) {
+        continue;
+      }
       lastErrorCode = "disallowed_import";
       return {
         ok: false,
@@ -860,6 +870,12 @@ export function createWasm4Adapter(systemDescriptor = BUILTIN_SYSTEMS[0]) {
         reason: `disallowed import '${imp.module}.${imp.name}' (${imp.kind})`,
       };
     }
+    const wantsTelemetry = runtimeImports.some(
+      (imp) =>
+        imp.module === "env" &&
+        imp.kind === "function" &&
+        imp.name === WASM4_OPTIONAL_TELEMETRY_IMPORT,
+    );
 
     const exports = WebAssembly.Module.exports(mod);
     const hasStart = exports.some((e) => e.name === "start" && e.kind === "function");
@@ -876,6 +892,7 @@ export function createWasm4Adapter(systemDescriptor = BUILTIN_SYSTEMS[0]) {
     // Build all next runtime state in local staging so a trapping start()
     // or instantiation failure leaves any previously loaded cartridge intact.
     const nextMemory = new WebAssembly.Memory({ initial: 1, maximum: 1 });
+    const telemetry = createTelemetryCollector();
     const nextState = {
       memory: nextMemory,
       memBytes: new Uint8Array(nextMemory.buffer),
@@ -886,9 +903,21 @@ export function createWasm4Adapter(systemDescriptor = BUILTIN_SYSTEMS[0]) {
       prevPalette: new Uint32Array(4),
       audioEvents: [],
       traceEntries: [],
+      telemetry,
       frameCount: 0,
     };
     const nextEnv = createRuntimeEnv(nextState);
+    if (wantsTelemetry) {
+      nextEnv.imports.env[WASM4_OPTIONAL_TELEMETRY_IMPORT] = (
+        kindCode,
+        boardId,
+        valueLo,
+        valueHi = 0,
+        aux1 = 0,
+      ) => {
+        telemetry.pushAbiCall(nextState.frameCount, kindCode, boardId, valueLo, valueHi, aux1, 0, 0);
+      };
+    }
     nextEnv.initDefaultRegisters();
 
     try {
@@ -1217,8 +1246,94 @@ export function createWasm4Adapter(systemDescriptor = BUILTIN_SYSTEMS[0]) {
         activeState ? activeState.audioEvents.map((ev) => Object.freeze({ ...ev })) : []
       ),
     getTraceEntries: () => Object.freeze(activeState ? [...activeState.traceEntries] : []),
+    getTelemetryEvents: () =>
+      activeState && activeState.telemetry ? activeState.telemetry.list() : Object.freeze([]),
     getDiskBuffer: () =>
       activeState ? new Uint8Array(activeState.disk) : new Uint8Array(DISK_BYTES),
+    getDebugState() {
+      if (!loaded || !activeState) {
+        return {
+          pc: 0,
+          registers: {},
+          flags: {},
+          cycleCount: 0,
+          frameCount: 0,
+          memorySize: 0,
+          vramSize: FB_BYTES,
+          regions: [],
+        };
+      }
+      const memSize =
+        activeState.memory && activeState.memory.buffer && !activeState.memory.buffer.detached
+          ? activeState.memory.buffer.byteLength
+          : 0;
+      const sysFlags = activeState.memBytes[SYSTEM_FLAGS_ADDR] ?? 0;
+      return {
+        pc: 0,
+        registers: {
+          DRAW_COLORS: activeState.memView.getUint16(DRAW_COLORS_ADDR, true),
+          GAMEPAD1: activeState.memBytes[GAMEPAD1_ADDR] ?? 0,
+          MOUSE_X: activeState.memView.getInt16(MOUSE_X_ADDR, true),
+          MOUSE_Y: activeState.memView.getInt16(MOUSE_Y_ADDR, true),
+          MOUSE_BTN: activeState.memBytes[MOUSE_BUTTONS_ADDR] ?? 0,
+          SYSTEM_FLAGS: sysFlags,
+        },
+        flags: {
+          preserveFramebuffer: (sysFlags & SYSTEM_PRESERVE_FRAMEBUFFER) !== 0,
+          paused,
+        },
+        cycleCount: 0,
+        frameCount: activeState.frameCount,
+        memorySize: memSize,
+        vramSize: FB_BYTES,
+        regions: [
+          { name: "io_palette", offset: 0x0000, size: Math.min(FB_ADDR, memSize) },
+          { name: "framebuffer", offset: FB_ADDR, size: Math.min(FB_BYTES, Math.max(0, memSize - FB_ADDR)) },
+          {
+            name: "user_ram",
+            offset: FB_ADDR + FB_BYTES,
+            size: Math.max(0, memSize - (FB_ADDR + FB_BYTES)),
+          },
+        ],
+      };
+    },
+    readMemory(offset, length) {
+      if (
+        !loaded ||
+        !activeState ||
+        !activeState.memory ||
+        !activeState.memory.buffer ||
+        activeState.memory.buffer.detached
+      ) {
+        return new Uint8Array(0);
+      }
+      const totalSize = activeState.memory.buffer.byteLength;
+      if (!Number.isFinite(offset) || !Number.isFinite(length) || totalSize <= 0) {
+        return new Uint8Array(0);
+      }
+      const start = Math.trunc(offset);
+      const len = Math.trunc(length);
+      if (start < 0 || len <= 0 || start >= totalSize) {
+        return new Uint8Array(0);
+      }
+      const end = Math.min(totalSize, start + len);
+      return new Uint8Array(activeState.memory.buffer).slice(start, end);
+    },
+    getVramSnapshot() {
+      if (!loaded || !activeState) {
+        return { width: WIDTH, height: HEIGHT, pixels: new Uint8Array(0), palette: [] };
+      }
+      const palette = [];
+      for (let i = 0; i < 4; i++) {
+        palette.push(activeState.memView.getUint32(PALETTE_ADDR + i * 4, true) & 0xffffff);
+      }
+      return {
+        width: WIDTH,
+        height: HEIGHT,
+        pixels: new Uint8Array(rgbaOut),
+        palette,
+      };
+    },
   });
 }
 

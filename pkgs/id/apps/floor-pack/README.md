@@ -63,4 +63,4 @@ This app implements the canonical host ABI contracts documented in
 
 - **Entrypoint bindings:** `program/main.roc` wires `App.program` for `roc-world`, `web/main.roc` wires `App.program` for `roc-web-wasm` (`web/floor-pack-web.wasm`), and `stdio/main.roc` wires `App.stdio_program` for `roc-stdio`.
 - **Manifest contract (`app.toml`):** `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`.
-- **Capability subscription (`wants`):** `core/App.roc` defines `wants = |_model| "{}"` (lines 35–36), requesting no host capabilities and matching the pure manifest declaration.
+- **Capability subscription (`wants`):** conforms to the [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md); `core/App.roc` defines `wants = |_model| "{}"` (lines 35–36), requesting no host capabilities and matching the pure manifest declaration.

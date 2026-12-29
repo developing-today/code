@@ -1829,7 +1829,7 @@ impl WorldClient {
     /// issue #6633 need frames no real host will send. Validation is strict
     /// in the same way for every field — a present field with the wrong
     /// shape is corruption or version skew and errors, never a default.
-    fn parse_module_info_reply(reply: &serde_json::Value) -> Result<WorldModuleInfo> {
+    pub fn parse_module_info_reply(reply: &serde_json::Value) -> Result<WorldModuleInfo> {
         match reply["type"].as_str() {
             Some("module_info") => {
                 let world_id = reply["world_id"]

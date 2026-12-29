@@ -462,7 +462,11 @@ export class BridgeRevocationRegistry {
    */
   status(atMs: number): BridgeRevocationSnapshotStatus {
     if (!Number.isSafeInteger(atMs) || atMs < 0) {
-      throw new FailClosed(400, "bridge_revocation_clock_invalid", "revocation clock must be a nonnegative safe integer");
+      throw new FailClosed(
+        400,
+        "bridge_revocation_clock_invalid",
+        "revocation clock must be a nonnegative safe integer",
+      );
     }
     const { snapshot, byKey } = this.loadIndexed();
     const active = (record: B02BridgeRevocation): boolean =>
@@ -501,7 +505,11 @@ export class BridgeRevocationRegistry {
    */
   activeRecordsAt(atMs: number): B02BridgeRevocation[] {
     if (!Number.isSafeInteger(atMs) || atMs < 0) {
-      throw new FailClosed(400, "bridge_revocation_clock_invalid", "revocation clock must be a nonnegative safe integer");
+      throw new FailClosed(
+        400,
+        "bridge_revocation_clock_invalid",
+        "revocation clock must be a nonnegative safe integer",
+      );
     }
     const { snapshot } = this.loadIndexed();
     return snapshot.records

@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
 # Usage: bash build-release.sh (no arguments). CI builds inputs only, never signs.
-# Atlas search (#31062): the release build points the app's Atlas
-# surface at the pm-search door (a public URL, stated literally)
-# and passes the door's launchpad-scoped app token from the
-# LAUNCHPAD_ATLAS_DOOR_TOKEN environment variable when the build
-# host provides one. Absent the variable the build stays
-# unconfigured — the surface reports not-configured and never
-# calls out. The token is never a literal here.
 set -euo pipefail
+# Atlas uses the Launchpad session. Drop retired inputs even on a legacy
+# build host and pass only an explicit boolean to Gradle (#31062).
+unset LAUNCHPAD_ATLAS_DOOR_TOKEN LAUNCHPAD_ATLAS_DOOR_URL
+unset ORG_GRADLE_PROJECT_launchpadAtlasDoorToken ORG_GRADLE_PROJECT_launchpadAtlasDoorUrl
+atlas_search_enabled=false
+if [[ ${LAUNCHPAD_ATLAS_SEARCH_ENABLED:-} == true ]]; then
+  atlas_search_enabled=true
+fi
+
 if (($#)); then
   echo 'Usage: bash build-release.sh' >&2
   exit 2
@@ -32,13 +34,8 @@ curl --retry 3 -fsSL "$url" -o "$stage/gradle.zip"
 echo "f397b287023acdba1e9f6fc5ea72d22dd63669d59ed4a289a29b1a76eee151c6  $stage/gradle.zip" | sha256sum -c -
 unzip -qo "$stage/gradle.zip" -d "$stage"
 
-atlas_gradle_args=(-PlaunchpadAtlasDoorUrl=https://pm-search-door.developing-today.workers.dev)
-if [[ -n ${LAUNCHPAD_ATLAS_DOOR_TOKEN:-} ]]; then
-  atlas_gradle_args+=(-PlaunchpadAtlasDoorToken="$LAUNCHPAD_ATLAS_DOOR_TOKEN")
-fi
-
 "$stage/gradle-8.11.1/bin/gradle" --no-daemon --max-workers=2 --console=plain \
-  -PlaunchpadUnsignedInputs=true "${atlas_gradle_args[@]}" \
+  -PlaunchpadUnsignedInputs=true "-PlaunchpadAtlasSearchEnabled=$atlas_search_enabled" \
   :launchpad:verifyPrivateOfflineModules \
   :launchpad:testReleaseUnitTest :launchpad:testDebugUnitTest
 

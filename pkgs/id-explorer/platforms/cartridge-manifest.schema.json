@@ -63,7 +63,8 @@
     },
     "upstreamRevision": {
       "type": "string",
-      "minLength": 1
+      "minLength": 1,
+      "pattern": "^(?:original|[0-9a-f]{40})$"
     },
     "sha256": {
       "type": "string",
@@ -107,6 +108,20 @@
       "minLength": 1,
       "maxLength": 512,
       "pattern": "\\S"
+    },
+    "vendorUrl": {
+      "type": "string",
+      "format": "uri",
+      "minLength": 1,
+      "pattern": "^https?://.+/[0-9a-f]{40}(?:/.*)?$"
+    },
+    "vendorRevision": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "licenseState": {
+      "type": "string",
+      "enum": ["declared", "detected", "disagreement", "unknown"]
     }
   }
 }

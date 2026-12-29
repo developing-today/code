@@ -1,0 +1,85 @@
+name: archive retired fleet-queue-backup D1
+
+# One-time manual archive before any separate retirement. Never scheduled.
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_database_id:
+        description: "UUID of exactly the retired fleet-queue-backup D1 database"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  drive-archive:
+    name: Archive retired Fleet queue database to private Drive
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install rclone
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq rclone
+      - name: Export using reads and verify the scratch SQLite restore
+        env:
+          CONFIRM_RETIRED_DATABASE_ID: ${{ inputs.confirm_database_id }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          umask 077
+          python3 infra/fleet-queue-backup/bin/archive_retired_d1_to_file.py "$RUNNER_TEMP/fleet-queue-retired-archive"
+      - name: Verify the dedicated Drive destination and snapshot
+        env:
+          BACKUP_DRIVE_CLIENT_ID: ${{ secrets.BACKUP_DRIVE_CLIENT_ID }}
+          BACKUP_DRIVE_CLIENT_SECRET: ${{ secrets.BACKUP_DRIVE_CLIENT_SECRET }}
+          BACKUP_DRIVE_REFRESH_TOKEN: ${{ secrets.BACKUP_DRIVE_REFRESH_TOKEN }}
+        run: |
+          set -euo pipefail
+          umask 077
+          access_token="$(curl -fsS --max-time 30 -X POST \
+            --data-urlencode "client_id=$BACKUP_DRIVE_CLIENT_ID" \
+            --data-urlencode "client_secret=$BACKUP_DRIVE_CLIENT_SECRET" \
+            --data-urlencode "refresh_token=$BACKUP_DRIVE_REFRESH_TOKEN" \
+            --data 'grant_type=refresh_token' https://oauth2.googleapis.com/token \
+            | jq -er '.access_token')"
+          expiry="$(date -u -d '+3500 seconds' +%Y-%m-%dT%H:%M:%SZ)"
+          export RCLONE_CONFIG_GDRIVE_TYPE=drive
+          export RCLONE_CONFIG_GDRIVE_CLIENT_ID="$BACKUP_DRIVE_CLIENT_ID"
+          export RCLONE_CONFIG_GDRIVE_CLIENT_SECRET="$BACKUP_DRIVE_CLIENT_SECRET"
+          export RCLONE_CONFIG_GDRIVE_SCOPE=drive
+          RCLONE_CONFIG_GDRIVE_TOKEN="$(jq -cn \
+            --arg a "$access_token" --arg r "$BACKUP_DRIVE_REFRESH_TOKEN" --arg e "$expiry" \
+            '{access_token:$a,token_type:"Bearer",refresh_token:$r,expiry:$e}')"
+          export RCLONE_CONFIG_GDRIVE_TOKEN
+          base='gdrive:R2 Migration (2026-12-21)/supabase-backups'
+          # rclone's --stat on a directory can omit the ID; the parent listing includes it.
+          folder="$(rclone lsjson --dirs-only 'gdrive:R2 Migration (2026-12-21)'             | jq -er '[.[] | select(.IsDir and .Name == "supabase-backups")] |
+                select(length == 1) | .[0].ID | select(type == "string" and length > 0)')"             || { echo "::error::Could not resolve a unique backup Drive folder"; exit 1; }
+          permissions="$(curl -fsS --max-time 30 -H "Authorization: Bearer $access_token" \
+            "https://www.googleapis.com/drive/v3/files/$folder/permissions?supportsAllDrives=true&pageSize=100&fields=permissions(type,role),nextPageToken")"
+          jq -e '(.nextPageToken | not) and (.permissions | length > 0) and
+            all(.permissions[]; .type != "anyone" and .type != "domain")' \
+            <<<"$permissions" >/dev/null || { echo "::error::Backup Drive audience could not be verified"; exit 1; }
+          root="$RUNNER_TEMP/fleet-queue-retired-archive"
+          remote="$base/fleet-queue/retired-d1-archives/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          rclone copyto --immutable "$root/queue.sql.gz" "$remote/queue.sql.gz"
+          got="$(rclone cat "$remote/queue.sql.gz" | sha256sum | cut -d' ' -f1)"
+          test "$got" = "$(jq -er .sha256 "$root/verified.json")"
+          rclone copyto --immutable "$root/verified.json" "$remote/verified.json"
+          rclone cat "$remote/verified.json" | cmp -s "$root/verified.json" -
+          printf '%s\n' 'FLEET_QUEUE_RETIRED_DRIVE_ARCHIVE_VERIFIED: Drive readback matched the restored retired database and manifest.'
+      - name: Remove sensitive runner files
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP/fleet-queue-retired-archive"

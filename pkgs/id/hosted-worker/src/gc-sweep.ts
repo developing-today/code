@@ -617,9 +617,7 @@ export class GcSweeper {
       fenced: 0,
       deleted: 0,
     };
-    const rows = this.sql
-      .exec("SELECT state, COUNT(*) AS n FROM gc_candidate GROUP BY state")
-      .toArray();
+    const rows = this.sql.exec("SELECT state, COUNT(*) AS n FROM gc_candidate GROUP BY state").toArray();
     for (const row of rows) {
       const state = String(row.state) as CandidateState;
       if (state in counts) counts[state] = Number(row.n);
@@ -632,10 +630,7 @@ export class GcSweeper {
     const now = opts.now ?? new Date().toISOString();
     const nowIso = new Date(parseTime(now, "now")).toISOString();
     const rows = this.sql
-      .exec(
-        "SELECT COUNT(*) AS n FROM gc_candidate WHERE state = 'candidate' AND grace_until <= ?",
-        nowIso,
-      )
+      .exec("SELECT COUNT(*) AS n FROM gc_candidate WHERE state = 'candidate' AND grace_until <= ?", nowIso)
       .toArray();
     return rows.length > 0 ? Number(rows[0].n) : 0;
   }

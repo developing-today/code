@@ -173,16 +173,16 @@ id output|out [SOURCES]...
 
 Aliases: `output`, `out`.
 
-| Flag               | Argument       | Default  | Meaning                                                                                                                                   |
-| ------------------ | -------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| Flag               | Argument       | Default  | Meaning                                                                                                                                                                                            |
+| ------------------ | -------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `--document-store` | directory path | — (none) | Read one verified ProseMirror checkpoint from an authorized local graph collection (`collab.redb`). Requires `--document-key`; conflicts with `--stdin`, `--hash`, `--name-only` and `--no-relay`. |
-| `--document-key`   | hex public key | — (none) | Pinned 64-character lowercase hex public key of the note owner in this local collection. Requires `--document-store`.                     |
-| `--document-owner` | hex public key | — (none) | Exact signing public key for resolving a bound document name in the local graph collection. Requires `--document-store`.                  |
-| `--document-head`  | revision ID    | — (none) | Pin a specific signed revision. Without a pin, the document must have exactly one head. Requires `--document-store`.                      |
-| `--stdin`          | none (switch)  | off      | Read more sources from stdin, split on newline, tab or comma. Conflicts with `--document-store`.                                          |
-| `--hash`           | none (switch)  | off      | Treat all sources as hashes. Conflicts with `--name-only` and `--document-store`.                                                         |
-| `--name-only`      | none (switch)  | off      | Treat all sources as names only, skipping hash interpretation. Conflicts with `--hash` and `--document-store`.                            |
-| `--no-relay`       | none (switch)  | off      | Disable relay servers for a remote operation. Conflicts with `--document-store`.                                                          |
+| `--document-key`   | hex public key | — (none) | Pinned 64-character lowercase hex public key of the note owner in this local collection. Requires `--document-store`.                                                                              |
+| `--document-owner` | hex public key | — (none) | Exact signing public key for resolving a bound document name in the local graph collection. Requires `--document-store`.                                                                           |
+| `--document-head`  | revision ID    | — (none) | Pin a specific signed revision. Without a pin, the document must have exactly one head. Requires `--document-store`.                                                                               |
+| `--stdin`          | none (switch)  | off      | Read more sources from stdin, split on newline, tab or comma. Conflicts with `--document-store`.                                                                                                   |
+| `--hash`           | none (switch)  | off      | Treat all sources as hashes. Conflicts with `--name-only` and `--document-store`.                                                                                                                  |
+| `--name-only`      | none (switch)  | off      | Treat all sources as names only, skipping hash interpretation. Conflicts with `--hash` and `--document-store`.                                                                                     |
+| `--no-relay`       | none (switch)  | off      | Disable relay servers for a remote operation. Conflicts with `--document-store`.                                                                                                                   |
 
 Behaviour notes:
 

@@ -143,6 +143,7 @@ the current winner), use `Register.merge_checked(current, changes, limit)`
 (hard-capped at 256 changes, returning `Err(TooManyChanges)` or
 `Err(StampReused)`) or `Register.merge_checked_with_limits(current, changes, { changes, text_bytes })`
 (which also bounds scanned UTF-8 payload bytes with `Err(TextBudgetExceeded)`).
+
 - `Cursor`
   - Functions: `inspect`, `contiguous_through`, `contiguous_in_window`, `advance`, `resume`, `replay_window`, `lag`, `is_caught_up`, `needs_snapshot`, `window_len`, `next_expected` (saturating `committed + 1`), `is_in_window` (inclusive `[first, last]` check), `replay_pages` (ceiling replay page count, `0` when caught up or `limit == 0`), `advance_if_next` (advances `committed` only on the immediate next sequence ID), `remaining_after_window` (events left up to `head` after an inclusive replay window), `retained_count` (retained events after `pruned_through` through `head`, saturating at `0`), `is_pruned` (`Bool.True` when a positive sequence ID is `<= pruned_through`), `gap_size` (missing sequence IDs strictly between `committed` and `incoming`), `sync_progress_permille` (overflow-safe `0..=1000` progress of `committed` toward `head`), `clamp_window` (clamps an inclusive replay window so `last <= head`, returning `{ first: 1, last: 0 }` when empty), `is_valid_bounds`, `can_replay`, `is_window_empty`, `shift_window` (saturating forward shift), `is_ahead_of`, `is_retained`, `windows_overlap`, `intersect_windows`, `is_duplicate`, `is_gap`, `merge_windows`, `split_window`.
 - `LogicalClock`
@@ -221,3 +222,18 @@ the current winner), use `Register.merge_checked(current, changes, limit)`
 - `FrontierClock`
   - Types: `State`.
   - Functions: `init`, `unacked_local`, `remote_lag`, `gc_floor`, `is_converged`, `advance_local`, `advance_remote`, `acknowledge`.
+
+## Package export boundary and test entry list
+
+- **Exposed package modules (`package.roc`)**: 27 zero-dependency modules (`LogicalClock`, `Register`, `Cursor`, `Outbox`, `Reconcile`, `OrderedLog`, `Watermark`, `Snapshot`, `VectorClock`, `ConflictPolicy`, `DeltaBatch`, `Tombstone`, `LeaseClock`, `Backpressure`, `RetryWindow`, `BatchCursor`, `CheckpointWindow`, `CompactionPlan`, `QuorumVote`, `EpochFence`, `ReplicaLag`, `AckTracker`, `ChunkProgress`, `DeliveryWindow`, `CausalWindow`, `CreditFlow`, `FrontierClock`).
+- **Test entry list (`tests/package.roc`)**: `package [Consumer, ConvergenceModel, SyncFlow2009z] { sync: "../package.roc" }`.
+- **Static `expect` inventory (306 total)**: `226` inline `expect`s across the 27 modules plus `80` consumer `expect`s ([`tests/Consumer.roc`](tests/Consumer.roc): `73`, [`tests/ConvergenceModel.roc`](tests/ConvergenceModel.roc): `3`, [`tests/SyncFlow2009z.roc`](tests/SyncFlow2009z.roc): `4`).
+
+## Scheduled CI & Fleet Registry
+
+Automated checks and scheduled runs covering `pkgs/id` packages are tracked in
+the repository's central schedule registry and GitHub Actions workflows:
+
+- [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
+- [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC).
+- [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC).

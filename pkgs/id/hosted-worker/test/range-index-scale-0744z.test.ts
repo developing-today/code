@@ -2,11 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { RangeBucket } from "../src/bridge-store.ts";
-import {
-  flightAuthorSpans,
-  LOAD_LIMIT,
-  summarizeRangeBuckets,
-} from "../src/range-index.ts";
+import { flightAuthorSpans, LOAD_LIMIT, summarizeRangeBuckets } from "../src/range-index.ts";
 import type { RangeEntry } from "../src/range.ts";
 
 function authorHex(n: number): string {

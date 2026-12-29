@@ -30,13 +30,13 @@ Transport encryption (such as QUIC and TLS over TCP) hides sequence numbers, ack
 
 ## 3. Explicit Loss Measurement Bits
 
-| Bit | Name | Size / Coupling | Core Algorithm and Formulas |
-| --- | --- | --- | --- |
-| `T` | Round-Trip Loss | 1 bit (+ `S`) | 6-RTT cycle: 2-RTT Generation, 1-RTT Pause, 2-RTT Reflection, 1-RTT Pause. Client generation token cap = `1`. Samples `1/3` to `1/(3 * ppa)` of packets. |
-| `Q` | sQuare Bit | 1 bit (standalone) | Alternate-Marking fixed packet block of power-of-2 size `N >= 64` (default `N = 64`). Upstream loss: `uloss = 1 - avg(p) / N`. Uses Marking Block Threshold `X < N / 2`; burst loss `< 2 * N` detected via `3 * N - measured`. |
-| `L` | Loss Event Bit | 1 bit (standalone) | Sender maintains an Unreported Loss counter incremented per detected lost packet (or fractional TCP segment) and sets `L = 1` while counter > 0. End-to-end loss: `eloss = fraction(L = 1)`. Characterizes loss profiles (random vs. burst). |
-| `R` | Reflection Square Bit | 1 bit (+ `Q`) | Receiver toggles `R` every `M = round(avg(p))` packets using carry `Mr = avg(p) + r_avg; M = round(Mr); r_avg = Mr - M`. Yields total round-trip loss `tqloss = 1 - avg(t) / N`, `eloss_unobserved`, `hrtloss`, and `dloss`. |
-| `E` | ECN-Echo Event Bit | 1+ bits | Mirrors Explicit Congestion Notification (`CE`, or `ECT(0)`/`ECT(1)`/`ECN-CE`) counts back to on-path observers. |
+| Bit | Name                  | Size / Coupling    | Core Algorithm and Formulas                                                                                                                                                                                                                  |
+| --- | --------------------- | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `T` | Round-Trip Loss       | 1 bit (+ `S`)      | 6-RTT cycle: 2-RTT Generation, 1-RTT Pause, 2-RTT Reflection, 1-RTT Pause. Client generation token cap = `1`. Samples `1/3` to `1/(3 * ppa)` of packets.                                                                                     |
+| `Q` | sQuare Bit            | 1 bit (standalone) | Alternate-Marking fixed packet block of power-of-2 size `N >= 64` (default `N = 64`). Upstream loss: `uloss = 1 - avg(p) / N`. Uses Marking Block Threshold `X < N / 2`; burst loss `< 2 * N` detected via `3 * N - measured`.               |
+| `L` | Loss Event Bit        | 1 bit (standalone) | Sender maintains an Unreported Loss counter incremented per detected lost packet (or fractional TCP segment) and sets `L = 1` while counter > 0. End-to-end loss: `eloss = fraction(L = 1)`. Characterizes loss profiles (random vs. burst). |
+| `R` | Reflection Square Bit | 1 bit (+ `Q`)      | Receiver toggles `R` every `M = round(avg(p))` packets using carry `Mr = avg(p) + r_avg; M = round(Mr); r_avg = Mr - M`. Yields total round-trip loss `tqloss = 1 - avg(t) / N`, `eloss_unobserved`, `hrtloss`, and `dloss`.                 |
+| `E` | ECN-Echo Event Bit    | 1+ bits            | Mirrors Explicit Congestion Notification (`CE`, or `ECT(0)`/`ECT(1)`/`ECN-CE`) counts back to on-path observers.                                                                                                                             |
 
 ### 3.1 Combined `L + Q` Loss Decomposition
 

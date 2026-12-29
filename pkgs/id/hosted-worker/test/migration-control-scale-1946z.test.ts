@@ -9,15 +9,18 @@ import {
 
 test("beginMigration validates identity, distinct jurisdictions, and safe routingEpoch bounds", () => {
   assert.throws(
-    () => beginMigration({ activeJurisdiction: "us", routingEpoch: 0 }, { migrationId: "   ", targetJurisdiction: "eu" }),
+    () =>
+      beginMigration({ activeJurisdiction: "us", routingEpoch: 0 }, { migrationId: "   ", targetJurisdiction: "eu" }),
     MigrationTransitionError,
   );
   assert.throws(
-    () => beginMigration({ activeJurisdiction: "us", routingEpoch: 0 }, { migrationId: "m1", targetJurisdiction: "us" }),
+    () =>
+      beginMigration({ activeJurisdiction: "us", routingEpoch: 0 }, { migrationId: "m1", targetJurisdiction: "us" }),
     MigrationTransitionError,
   );
   assert.throws(
-    () => beginMigration({ activeJurisdiction: "us", routingEpoch: -1 }, { migrationId: "m1", targetJurisdiction: "eu" }),
+    () =>
+      beginMigration({ activeJurisdiction: "us", routingEpoch: -1 }, { migrationId: "m1", targetJurisdiction: "eu" }),
     MigrationTransitionError,
   );
   assert.throws(
@@ -46,7 +49,10 @@ test("beginMigration validates identity, distinct jurisdictions, and safe routin
 });
 
 test("transitionMigration enforces strict lifecycle progression and refuses post-switch abort", () => {
-  const s0 = beginMigration({ activeJurisdiction: "eu", routingEpoch: 10 }, { migrationId: "mig-2", targetJurisdiction: "us" });
+  const s0 = beginMigration(
+    { activeJurisdiction: "eu", routingEpoch: 10 },
+    { migrationId: "mig-2", targetJurisdiction: "us" },
+  );
   assert.throws(() => transitionMigration(s0, { type: "snapshot-verified" }), MigrationTransitionError);
   assert.throws(() => transitionMigration(s0, { type: "switch" }), MigrationTransitionError);
   assert.throws(() => transitionMigration(s0, { type: "activate-target" }), MigrationTransitionError);
@@ -75,7 +81,10 @@ test("transitionMigration enforces strict lifecycle progression and refuses post
 });
 
 test("transitionMigration supports pre-switch abort and rejects corrupted phase invariants", () => {
-  const pending = beginMigration({ activeJurisdiction: "us", routingEpoch: 1 }, { migrationId: "mig-3", targetJurisdiction: "eu" });
+  const pending = beginMigration(
+    { activeJurisdiction: "us", routingEpoch: 1 },
+    { migrationId: "mig-3", targetJurisdiction: "eu" },
+  );
   const frozen = transitionMigration(pending, { type: "freeze-acknowledged" });
   const verified = transitionMigration(frozen, { type: "snapshot-verified" });
 

@@ -17,10 +17,18 @@ const CONTENT_B = "b".repeat(64);
 
 function fakeBucket(): WorldBlobBucket {
   return {
-    async get() { return null; },
-    async put() { return undefined; },
-    async delete() { return undefined; },
-    async list() { return { objects: [], truncated: false }; },
+    async get() {
+      return null;
+    },
+    async put() {
+      return undefined;
+    },
+    async delete() {
+      return undefined;
+    },
+    async list() {
+      return { objects: [], truncated: false };
+    },
   };
 }
 
@@ -85,7 +93,14 @@ describe("world-blob-plane scale, jurisdiction isolation & capability verificati
 
     // Cross-world / cross-jurisdiction / cross-object retargeting rejected.
     await assert.rejects(
-      () => verifyWorldBlobReadCapability(SIGNING_KEY, { jurisdiction: "eu", name: "alpha" }, CONTENT_A, cap, "2026-12-25T05:55:00.000Z"),
+      () =>
+        verifyWorldBlobReadCapability(
+          SIGNING_KEY,
+          { jurisdiction: "eu", name: "alpha" },
+          CONTENT_A,
+          cap,
+          "2026-12-25T05:55:00.000Z",
+        ),
       (err: unknown) => err instanceof FailClosed && err.status === 403 && err.code === "capability_wrong_world",
     );
     await assert.rejects(
@@ -96,14 +111,22 @@ describe("world-blob-plane scale, jurisdiction isolation & capability verificati
     // Tampered MAC rejected.
     const flipped = (cap.mac[0] === "0" ? "1" : "0") + cap.mac.slice(1);
     await assert.rejects(
-      () => verifyWorldBlobReadCapability(SIGNING_KEY, world, CONTENT_A, { ...cap, mac: flipped }, "2026-12-25T05:55:00.000Z"),
+      () =>
+        verifyWorldBlobReadCapability(
+          SIGNING_KEY,
+          world,
+          CONTENT_A,
+          { ...cap, mac: flipped },
+          "2026-12-25T05:55:00.000Z",
+        ),
       (err: unknown) => err instanceof FailClosed && err.status === 401 && err.code === "capability_bad_mac",
     );
 
     // Short key (< 32 bytes) and pipe-injected expiry rejected.
     await assert.rejects(
       () => mintWorldBlobReadCapability(new Uint8Array(16), world, CONTENT_A, expiresAt),
-      (err: unknown) => err instanceof FailClosed && err.status === 500 && err.code === "world_blob_capability_unavailable",
+      (err: unknown) =>
+        err instanceof FailClosed && err.status === 500 && err.code === "world_blob_capability_unavailable",
     );
     await assert.rejects(
       () => mintWorldBlobReadCapability(SIGNING_KEY, world, CONTENT_A, `${expiresAt}|extra`),

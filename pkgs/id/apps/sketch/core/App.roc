@@ -112,7 +112,9 @@ stdio_init = |seed| init(seed)
 
 update : Model, U64, Str -> Model
 update = |model, pid, ev|
-    if pid == 0 {
+    if pid != 0 and Line.parse_line(ev).command == "geometry" {
+        { ..model, stdio_reply: practice_reply(ev) }
+    } else if pid == 0 {
         model
     } else {
         match RocJson.decode(ev) {
@@ -297,6 +299,7 @@ stdio_update : Model, Str -> Model
 stdio_update = |model, raw_line| {
     cmd = Line.parse_line(raw_line)
     match cmd.command {
+        "geometry" => { ..model, stdio_reply: practice_reply(raw_line) }
         "" => model
         "quit" => { ..model, stdio_reply: "BYE" }
         "rect" => add_stdio_shape(model, "rect", cmd)
@@ -333,7 +336,7 @@ stdio_update = |model, raw_line| {
 }
 
 help_text : Str
-help_text = "COMMANDS: rect|line|circle|text <id> <x> <y> [label] | undo <id> | copy <new> <old> | challenge | check | hint | next | svg | list | reset | clear | help | usage | quit"
+help_text = "COMMANDS: geometry <round> [number or hint] | rect|line|circle|text <id> <x> <y> [label] | undo <id> | copy <new> <old> | challenge | check | hint | next | svg | list | reset | clear | help | usage | quit"
 
 stdio_view : Model -> Str
 stdio_view = |model| Line.format_line(model.stdio_reply)
@@ -620,6 +623,7 @@ view = |model| {
                 Ui.section("Vector Strokes", [Ui.table("Committed", List.concat([header_row], stroke_rows))]),
                 Ui.section("Tombstones", [Ui.list("unordered", tomb_items)]),
                 Ui.section("Challenge", [Ui.note(challenge_banner(model))]),
+                Ui.section("Geometry", [Ui.note(practice_view(model))]),
                 Ui.section("Buttons", [Ui.note("Buttons: [challenge] [check] [hint] [next] [rect] [line] [circle] [text] [undo] [copy] [svg] [list] [reset]")]),
                 Ui.section("SVG Preview", [Ui.note(svg_render(model))]),
                 Ui.status_bar_text(
@@ -629,6 +633,7 @@ view = |model| {
             ]),
         ]),
         [
+            Ui.action("geometry", "geometry", "geometry"),
             Ui.action("challenge", "challenge", "Challenge"),
             Ui.action("check", "check", "Check"),
             Ui.action("hint", "hint", "Hint"),
@@ -949,3 +954,84 @@ expect {
     and m3.ch_round == 2 and m4.ch_hint
     and Str.contains(stdio_view(m4), "exactly 80,60")
 }
+
+practice_prompt : U64 -> Str
+practice_prompt = |r| match r {
+    1 => "Rect 12x8: perimeter?"
+    2 => "Rect 12x8: area?"
+    3 => "Line (0,0)-(6,8): length?"
+    4 => "Circle r=15: diameter?"
+    5 => "Circle r=15, pi=3: circumference?"
+    6 => "Default rect 40x30: area?"
+    7 => "Line (0,0)-(30,40): length?"
+    _ => "Rect 40x30 perimeter + circle r=15 diameter?"
+}
+
+practice_hint : U64 -> Str
+practice_hint = |r| match r {
+    1 => "perimeter = 2*(w+h)"
+    2 => "area = w*h"
+    3 => "3-4-5 triangle, scaled x2"
+    4 => "diameter = 2*r"
+    5 => "circumference = 2*pi*r, pi=3"
+    6 => "area = 40*30"
+    7 => "3-4-5 triangle, scaled x10"
+    _ => "2*(40+30) plus 2*15"
+}
+
+practice_answer : U64 -> U64
+practice_answer = |r| match r {
+    1 => 2 * (12 + 8)
+    2 => 12 * 8
+    3 => 10
+    4 => 2 * 15
+    5 => 2 * 3 * 15
+    6 => 40 * 30
+    7 => 50
+    _ => 2 * (40 + 30) + 2 * 15
+}
+
+
+practice_reply : Str -> Str
+practice_reply = |line| {
+    parsed = Line.parse_line(line)
+    choice = Line.arg(parsed, 1) ?? ""
+    match U64.from_str(Line.arg(parsed, 0) ?? "1") {
+        Ok(q) if q >= 1 and q <= 8 and (Line.arg(parsed, 2) ?? "") == "" => {
+            prompt = "Practice ${q.to_str()}/8  ${practice_prompt(q)}"
+            if choice == "" { "${prompt}  Try geometry ${q.to_str()} <answer> or geometry ${q.to_str()} hint" }
+            else if choice == "hint" { "${prompt}  Hint: ${practice_hint(q)}" }
+            else {
+                match U64.from_str(choice) {
+                    Ok(guess) if guess == practice_answer(q) =>
+                        if q == 8 { "Practice correct! Final question. Replay with geometry 1" }
+                        else { "Practice correct! Next: geometry ${(q + 1).to_str()}" }
+                    Ok(guess) => if guess < practice_answer(q) { "${prompt}  Too low" } else { "${prompt}  Too high" }
+                    Err(_) => "Practice needs a number or hint"
+                }
+            }
+        }
+        _ => "Practice usage: geometry 1-8 [number or hint]"
+    }
+}
+
+practice_view : Model -> Str
+practice_view = |model|
+    if Str.starts_with(model.stdio_reply, "Practice ") { model.stdio_reply } else { "Practice: geometry 1-8 [number or hint]" }
+
+expect {
+    before = init(0)
+    after = update(before, 1, "geometry 1 hint")
+    Str.contains(view(after), "Hint:") and Str.contains(stdio_view(stdio_update(before, "geometry 0")), "usage")
+    and Str.contains(practice_reply("geometry 1 0"), "Too low")
+    and Str.contains(practice_reply("geometry 1 999"), "Too high")
+    and after.strokes == before.strokes and after.ch_status == before.ch_status
+}
+expect Str.contains(practice_reply("geometry 1 40"), "correct!")
+expect Str.contains(practice_reply("geometry 2 96"), "correct!")
+expect Str.contains(practice_reply("geometry 3 10"), "correct!")
+expect Str.contains(practice_reply("geometry 4 30"), "correct!")
+expect Str.contains(practice_reply("geometry 5 90"), "correct!")
+expect Str.contains(practice_reply("geometry 6 1200"), "correct!")
+expect Str.contains(practice_reply("geometry 7 50"), "correct!")
+expect Str.contains(practice_reply("geometry 8 170"), "correct!")

@@ -54,38 +54,19 @@ test("world caller context rejects tampering, wrong secret, and mismatched audie
 
   assert.equal(await verifyWorldCallerContext(tamperedSig, config, now), null);
   assert.equal(await verifyWorldCallerContext("not.a.valid.jwt.shape", config, now), null);
-  assert.equal(
-    await verifyWorldCallerContext(token, { ...config, secret: makeSecret(0x22) }, now),
-    null,
-  );
-  assert.equal(
-    await verifyWorldCallerContext(token, { ...config, audience: "other-service" }, now),
-    null,
-  );
-  assert.equal(
-    await verifyWorldCallerContext(token, { ...config, issuer: "https://other.example" }, now),
-    null,
-  );
+  assert.equal(await verifyWorldCallerContext(token, { ...config, secret: makeSecret(0x22) }, now), null);
+  assert.equal(await verifyWorldCallerContext(token, { ...config, audience: "other-service" }, now), null);
+  assert.equal(await verifyWorldCallerContext(token, { ...config, issuer: "https://other.example" }, now), null);
 });
 
 test("world caller context enforces minimum secret length and nonnegative integer clocks", async () => {
   const caller = { bindingId: BINDING_ID, jurisdiction: "us" as const };
   await assert.rejects(
-    () =>
-      mintWorldCallerContext(
-        caller,
-        { secret: new Uint8Array(16), issuer: "iss", audience: "aud" },
-        1000,
-      ),
+    () => mintWorldCallerContext(caller, { secret: new Uint8Array(16), issuer: "iss", audience: "aud" }, 1000),
     /at least 32 bytes/,
   );
   await assert.rejects(
-    () =>
-      mintWorldCallerContext(
-        caller,
-        { secret: makeSecret(0x55), issuer: "iss", audience: "aud" },
-        -1,
-      ),
+    () => mintWorldCallerContext(caller, { secret: makeSecret(0x55), issuer: "iss", audience: "aud" }, -1),
     /safe nonnegative integer clock/,
   );
 });

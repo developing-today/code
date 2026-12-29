@@ -1,0 +1,9 @@
+[Unit]
+Description=Publish the id nav snapshot to the id-nav Worker (#34996)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/home/user/id-nav-publish/publish-via-sudo.sh
+TimeoutStartSec=10min

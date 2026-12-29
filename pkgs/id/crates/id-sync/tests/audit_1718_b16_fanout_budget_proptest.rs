@@ -332,9 +332,15 @@ fn scoped_ledger_close_expired_reclaims_headroom_and_handles_u64_max_grace() {
     let id2: ReservationId = [2u8; 32];
     let full = make_vec(&[(Dimension::Work, 100)]);
 
-    assert_eq!(ledger.reserve(id1, full.clone(), vec![Scope::Node], 50, 10), Ok(full.clone()));
+    assert_eq!(
+        ledger.reserve(id1, full.clone(), vec![Scope::Node], 50, 10),
+        Ok(full.clone())
+    );
     // At t=50, id1 is expired so reserving id2 reclaims id1 automatically.
-    assert_eq!(ledger.reserve(id2, full.clone(), vec![Scope::Node], 100, 50), Ok(full));
+    assert_eq!(
+        ledger.reserve(id2, full.clone(), vec![Scope::Node], 100, 50),
+        Ok(full)
+    );
     assert!(!ledger.is_open(&id1));
     assert!(ledger.is_open(&id2));
     // u64::MAX grace does not panic on prune.
@@ -354,4 +360,29 @@ fn child_allocator_with_zero_hops_refuses_forward() {
         alloc.allocate("peer-x", make_vec(&[(Dimension::PeerSlots, 0)]), 50),
         Err(AllocError::NoHopsLeft)
     );
+}
+
+
+// ---- fix-forward r11 content-compare union (published/id-sync-audit-1718-b16-fanout-budget-v1) ----
+// Assertions unique to this generation, composed onto the generation
+// already on main; main's items above are untouched. Provenance:
+// run-2026-12-22-aggregate/compare_cc_r11.json + analyze_cc_r11.json.
+
+#[test]
+fn scoped_ledger_close_expired_reclaims_headroom_and_handles_u64_max_grace_cc11() {
+    let mut limits = BTreeMap::new();
+    limits.insert((Scope::Node, Dimension::Work), 100);
+    let mut ledger = ScopedLedger::new(limits, u64::MAX);
+
+    let id1: ReservationId = [1u8; 32];
+    let id2: ReservationId = [2u8; 32];
+    let full = make_vec(&[(Dimension::Work, 100)]);
+
+    assert_eq!(ledger.reserve(id1, full.clone(), vec![Scope::Node], 50, 10), Ok(full.clone()));
+    // At t=50, id1 is expired so reserving id2 reclaims id1 automatically.
+    assert_eq!(ledger.reserve(id2, full.clone(), vec![Scope::Node], 100, 50), Ok(full));
+    assert!(!ledger.is_open(&id1));
+    assert!(ledger.is_open(&id2));
+    // u64::MAX grace does not panic on prune.
+    assert_eq!(ledger.prune(u64::MAX - 1), 0);
 }

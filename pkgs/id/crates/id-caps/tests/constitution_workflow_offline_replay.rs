@@ -35,8 +35,14 @@ fn appeal_window_exact_boundaries_and_u64_max_saturation() {
     let end = 10_000 + charter.appeal_window_ms;
 
     // Before decision and 1 ms after window close both fail with OutsideWindow.
-    assert_eq!(Appeal::file(&charter, d, 9_999), Err(AppealError::OutsideWindow));
-    assert_eq!(Appeal::file(&charter, d, end + 1), Err(AppealError::OutsideWindow));
+    assert_eq!(
+        Appeal::file(&charter, d, 9_999),
+        Err(AppealError::OutsideWindow)
+    );
+    assert_eq!(
+        Appeal::file(&charter, d, end + 1),
+        Err(AppealError::OutsideWindow)
+    );
 
     // Exact start and exact end both succeed.
     let at_start = Appeal::file(&charter, d, 10_000).unwrap();
@@ -105,7 +111,10 @@ fn terminal_appeal_states_refuse_replayed_decisions() {
 
     // Escalation through final level ends in Upheld; replaying reversal fails.
     let mut a2 = Appeal::file(&charter, community_decision(1_000), 1_000).unwrap();
-    assert_eq!(a2.decide(&charter, false), Ok(AppealStatus::Open { level: 2 }));
+    assert_eq!(
+        a2.decide(&charter, false),
+        Ok(AppealStatus::Open { level: 2 })
+    );
     assert_eq!(a2.decide(&charter, false), Ok(AppealStatus::Upheld));
     assert_eq!(a2.decide(&charter, true), Err(AppealError::AlreadyClosed));
     assert_eq!(a2.status(), AppealStatus::Upheld);

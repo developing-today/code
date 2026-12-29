@@ -35,14 +35,14 @@ Text input (`read ...` and all workspace commands) works as before alongside the
 Declared in `app.toml` (`id = "reading-pace"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/reading-pace"`):
 
 - **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/reading-pace-web.wasm"`).
-- **Purity & wants:** `purity = "pure"`, `permissions = []` (`core/App.roc` returns `wants = |_model| "{}"`).
-- **Build & test:** From `pkgs/id/apps/reading-pace/` inside `nix develop ./pkgs/id`:
+- **Purity & wants:** `purity = "pure"`, `permissions = []` (`core/App.roc:35` returns `wants = |_model| "{}"`, per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)).
+- **Build & test:** From the repository root (remote CI is the supported verification path):
 
 ```sh
-roc test core/main.roc  # 24 inline expect checks in core/App.roc
-bash program/build.sh   # outputs program/reading-pace.wasm
-bash web/build.sh       # outputs web/reading-pace-web.wasm
-bash stdio/build.sh     # outputs stdio/reading-pace-stdio
+nix develop ./pkgs/id --command roc test pkgs/id/apps/reading-pace/core/main.roc  # 24 inline expect checks in core/App.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/reading-pace/program/build.sh   # outputs program/reading-pace.wasm
+nix develop ./pkgs/id --command bash pkgs/id/apps/reading-pace/web/build.sh       # outputs web/reading-pace-web.wasm
+nix develop ./pkgs/id --command bash pkgs/id/apps/reading-pace/stdio/build.sh     # outputs stdio/reading-pace-stdio
 ```
 
 ## Host ABI & Platform Contracts
@@ -61,3 +61,6 @@ bash stdio/build.sh     # outputs stdio/reading-pace-stdio
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Capability protocol (`core/App.roc:35`)**: returns `wants = |_model| "{}"`
+  per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), matching
+  [`app.toml`](app.toml) (`purity = "pure"`, `permissions = []`).

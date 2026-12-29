@@ -97,6 +97,24 @@ async function signClaim(home, key, event) {
   return { schema: "id.namespace.provenance/v1", event, receipt };
 }
 
+// Read only the public verification key. Missing evidence must never
+// trigger key generation or signing during an enrollment inventory.
+export function readPrimaryHome(sql) {
+  const home = sql("SELECT home FROM namespace_signer WHERE slot=1")[0]?.home;
+  return isHome(home) ? home : null;
+}
+
+export async function verifyPrimaryRecord(actor, record, home) {
+  if (!isHome(home)) throw new Error("Restore the original namespace signer");
+  const claim = JSON.parse(record.claim);
+  const genesis = primaryGenesis(home, actor), proof = graphRecord(claim);
+  if (claim.event.actor !== actor || record.id !== genesis.id || proof.id !== record.claim_id ||
+      digest(new Uint8Array(record.genesis)) !== genesis.file.hash || !await verifyPrimaryClaim(claim, home)) {
+    throw new Error("Invalid primary namespace evidence");
+  }
+  return { genesis, proof, claim };
+}
+
 export class NamespaceAuthority {
   constructor(storage) {
     this.sql = (query, ...args) => storage.sql.exec(query, ...args).toArray();
@@ -233,15 +251,7 @@ export class NamespaceAuthority {
       this.#insert(await this.#prepare(actor));
       record = load();
     }
-    const home = this.sql("SELECT home FROM namespace_signer WHERE slot=1")[0]?.home;
-    if (!isHome(home)) throw new Error("Restore the original namespace signer");
-    const claim = JSON.parse(record.claim);
-    const genesis = primaryGenesis(home, actor), proof = graphRecord(claim);
-    if (claim.event.actor !== actor || record.id !== genesis.id || proof.id !== record.claim_id ||
-        digest(new Uint8Array(record.genesis)) !== genesis.file.hash || !await verifyPrimaryClaim(claim, home)) {
-      throw new Error("Invalid primary namespace evidence");
-    }
-    return { genesis, proof, claim };
+    return verifyPrimaryRecord(actor, record, readPrimaryHome(this.sql));
   }
 }
 

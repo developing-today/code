@@ -905,12 +905,15 @@ export function initEditor(
   // Create editor view
   const view = new EditorView(container, {
     state,
-    markViews: surface === "graph" ? {
-      link() {
-        const dom = document.createElement("span");
-        return { dom, contentDOM: dom };
-      },
-    } : undefined,
+    markViews:
+      surface === "graph"
+        ? {
+            link() {
+              const dom = document.createElement("span");
+              return { dom, contentDOM: dom };
+            },
+          }
+        : undefined,
     nodeViews: {
       // Custom nodeView for task_list_item: renders a clickable checkbox
       task_list_item(node, outerView, getPos) {

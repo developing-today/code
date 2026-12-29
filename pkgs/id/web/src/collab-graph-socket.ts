@@ -6,13 +6,19 @@ import { cursorBytes, graphCursor, type GraphCursor, requireGraph } from "./coll
 interface Replica {
   presence?: boolean;
   reserve(header: Uint8Array, signal: AbortSignal): Promise<void>;
-  evidence(sequence: number, signal: AbortSignal): Promise<{
-    batch: GraphUpdate["batch"]; header: Uint8Array;
+  evidence(
+    sequence: number,
+    signal: AbortSignal,
+  ): Promise<{
+    batch: GraphUpdate["batch"];
+    header: Uint8Array;
   }>;
 }
 
-export function graphSocket(socket: WebSocket, replica: Replica):
-    Pick<GraphLink, "signal" | "close" | "send" | "next" | "presence"> {
+export function graphSocket(
+  socket: WebSocket,
+  replica: Replica,
+): Pick<GraphLink, "signal" | "close" | "send" | "next" | "presence"> {
   requireGraph(socket.readyState === WebSocket.OPEN, "socket is not open");
   socket.binaryType = "arraybuffer";
   const controller = new AbortController();
@@ -20,7 +26,8 @@ export function graphSocket(socket: WebSocket, replica: Replica):
   const queue: Uint8Array[] = [];
   const limit = 1 << 20;
   let receive: ((cursor: GraphCursor) => void) | undefined;
-  let bytes = 0, wake: (() => void) | undefined;
+  let bytes = 0,
+    wake: (() => void) | undefined;
   function close() {
     if (signal.aborted) return;
     socket.removeEventListener("close", close);
@@ -49,7 +56,9 @@ export function graphSocket(socket: WebSocket, replica: Replica):
           receive?.(cursor);
           return;
         }
-      } catch { return close(); }
+      } catch {
+        return close();
+      }
     }
     if (queue.length >= 32 || bytes + frame.length > 4 * limit) return close();
     bytes += frame.length;
@@ -60,20 +69,27 @@ export function graphSocket(socket: WebSocket, replica: Replica):
   socket.addEventListener("error", close);
   socket.addEventListener("message", message);
   return {
-    signal, close,
-    presence: replica.presence ? {
-      listen(fn) { if (!signal.aborted) receive = fn; },
-      send(client, head, anchor) {
-        // A busy or offline replica drops presence instead of delaying edits.
-        if (!receive || signal.aborted || socket.readyState !== WebSocket.OPEN ||
-            socket.bufferedAmount > 64 * 1024) return;
-        socket.send(cursorBytes(client, head, anchor));
-      },
-    } : undefined,
+    signal,
+    close,
+    presence: replica.presence
+      ? {
+          listen(fn) {
+            if (!signal.aborted) receive = fn;
+          },
+          send(client, head, anchor) {
+            // A busy or offline replica drops presence instead of delaying edits.
+            if (!receive || signal.aborted || socket.readyState !== WebSocket.OPEN || socket.bufferedAmount > 64 * 1024)
+              return;
+            socket.send(cursorBytes(client, head, anchor));
+          },
+        }
+      : undefined,
     async next(sequence) {
       requireGraph(!wake, "concurrent socket reader");
       if (!signal.aborted && !queue.length) {
-        await new Promise<void>(resolve => { wake = resolve; });
+        await new Promise<void>((resolve) => {
+          wake = resolve;
+        });
         wake = undefined;
       }
       if (signal.aborted) return null;
@@ -84,11 +100,15 @@ export function graphSocket(socket: WebSocket, replica: Replica):
       return { batch, signed: { header, frame } };
     },
     async send({ header, frame }) {
-      requireGraph(!signal.aborted && header.length > 0 && header.length <= limit &&
-        frame.length > 0 && frame.length <= limit, "socket frame");
+      requireGraph(
+        !signal.aborted && header.length > 0 && header.length <= limit && frame.length > 0 && frame.length <= limit,
+        "socket frame",
+      );
       await replica.reserve(header.slice(), signal);
-      requireGraph(!signal.aborted && socket.readyState === WebSocket.OPEN &&
-        socket.bufferedAmount + frame.length <= 4 * limit, "stale socket");
+      requireGraph(
+        !signal.aborted && socket.readyState === WebSocket.OPEN && socket.bufferedAmount + frame.length <= 4 * limit,
+        "stale socket",
+      );
       socket.send(frame.slice());
     },
   };

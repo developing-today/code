@@ -2002,7 +2002,9 @@ mod sel07_tests {
     fn pmo_selection_shadow_live_side_from_production_sql() {
         let lifecycle = include_str!("../turso_queue/lifecycle.rs");
         assert!(
-            lifecycle.contains("ORDER BY (priority IS NULL), priority ASC, created_at ASC LIMIT 1")
+            lifecycle.contains(
+                "ORDER BY (priority IS NULL), priority ASC, created_at ASC, id ASC LIMIT 1"
+            )
         );
         assert!(lifecycle.contains("{pick_predicate}"));
         assert!(lifecycle.contains("PLATFORM_LIMIT_PICK_CLAUSE"));

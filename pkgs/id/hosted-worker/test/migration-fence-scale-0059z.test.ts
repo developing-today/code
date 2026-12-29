@@ -38,7 +38,12 @@ test("isMigrationId, parseFenceRequest, readFence, and readEpochFloor fail close
   assert.equal(readEpochFloor(null), 0);
   assert.equal(readEpochFloor("42"), 42);
 
-  for (const corrupt of ["{not-json", "[]", JSON.stringify({ v: 2 }), JSON.stringify({ v: 1, migration_id: "m", routing_epoch: 0, state: "frozen", frozen_at_ms: 1, watermark: 0 })]) {
+  for (const corrupt of [
+    "{not-json",
+    "[]",
+    JSON.stringify({ v: 2 }),
+    JSON.stringify({ v: 1, migration_id: "m", routing_epoch: 0, state: "frozen", frozen_at_ms: 1, watermark: 0 }),
+  ]) {
     assert.throws(
       () => readFence(corrupt),
       (err: unknown) => err instanceof FailClosed && err.code === "fence_corrupt",

@@ -31,14 +31,14 @@ g replay ghost path        X prior bust marker (id-replay-overlay)
 
 | Command                               | Effect                                                                                                                                              |
 | ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `w/a/s/d/e` / `move <n\|s\|e\|w>`       | Move one cardinal cell (costs 1 trace; uncloaked active `S` costs 3 trace)                                                                          |
-| `pulse` / `f`                               | Expand `id-spatial` FOV scan to radius 6 for this turn (costs 1 trace, no score)                                                                    |
-| `hack` / `x`                                | Interact with adjacent/current target: `V` Core (extract & clear), `I` ICE (disable, +50), `S` Sensor (disable, +25), `R` Relay (+4 net trace, +35) |
-| `cloak` / `z`                               | Engage 2-turn stealth (ignores sensors & ICE detection; 2 charges per vault)                                                                        |
+| `w/a/s/d/e` / `move <n\|s\|e\|w>`     | Move one cardinal cell (costs 1 trace; uncloaked active `S` costs 3 trace)                                                                          |
+| `pulse` / `f`                         | Expand `id-spatial` FOV scan to radius 6 for this turn (costs 1 trace, no score)                                                                    |
+| `hack` / `x`                          | Interact with adjacent/current target: `V` Core (extract & clear), `I` ICE (disable, +50), `S` Sensor (disable, +25), `R` Relay (+4 net trace, +35) |
+| `cloak` / `z`                         | Engage 2-turn stealth (ignores sensors & ICE detection; 2 charges per vault)                                                                        |
 | `wait` / `.`                          | Wait 1 turn while ICE patrols and trace counts down                                                                                                 |
 | `overlay [on\|off\|<tick>]`           | Toggle multi-replay ghost overlay (`g`) and bust markers (`X`), or seek playhead                                                                    |
-| `retry`                               | Record active/failed attempt to `id-replay-overlay` and restart vault with ghosts visible; after a bust, +2 trace relief (cap +6)                    |
-| `next` / `vault <1\|2\|3\|4\|custom>` | Advance only after clearing; vaults unlock in order (locked vaults refuse). Clearing all 4 then `next` starts a tighter-trace cycle                  |
+| `retry`                               | Record active/failed attempt to `id-replay-overlay` and restart vault with ghosts visible; after a bust, +2 trace relief (cap +6)                   |
+| `next` / `vault <1\|2\|3\|4\|custom>` | Advance only after clearing; vaults unlock in order (locked vaults refuse). Clearing all 4 then `next` starts a tighter-trace cycle                 |
 
 Every view ends with a state-aware `Buttons:` row listing exact commands
 the default-controls deck can send verbatim, only actions valid right now
@@ -50,25 +50,25 @@ tape as the equivalent typed command. The header always shows `GOAL:`,
 
 ### Architect Mode (`mode build`)
 
-| Command                                                      | Effect                                                          |
-| ------------------------------------------------------------ | --------------------------------------------------------------- |
-| `mode build` / `build`                                       | Enter Architect Mode to design the custom 11x7 security vault   |
-| `set <x> <y> <wall\|floor\|sensor\|ice\|relay\|core\|entry>` | Place tile or patrol ICE (re-validates via `GridPath.shortest`) |
-| `validate`                                                   | Run `id-pathfinding` solvability check and update `valid_vault` |
+| Command                                                      | Effect                                                                                                                     |
+| ------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------- |
+| `mode build` / `build`                                       | Enter Architect Mode to design the custom 11x7 security vault                                                              |
+| `set <x> <y> <wall\|floor\|sensor\|ice\|relay\|core\|entry>` | Place tile or patrol ICE (re-validates via `GridPath.shortest`)                                                            |
+| `validate`                                                   | Run `id-pathfinding` solvability check and update `valid_vault`                                                            |
 | `publish`                                                    | Publish custom vault (rejected if sealed/unsolvable or trivial: core path < 6 steps; +40 score only on first-ever publish) |
-| `preset <1\|2\|3\|4>`                                        | Copy a preset vault blueprint into Architect Mode               |
-| `mode breach` / `custom`                                     | Return to Breach Mode or launch the published custom vault      |
+| `preset <1\|2\|3\|4>`                                        | Copy a preset vault blueprint into Architect Mode                                                                          |
+| `mode breach` / `custom`                                     | Return to Breach Mode or launch the published custom vault                                                                 |
 
 ### System
 
-| Command          | Effect                                                  |
-| ---------------- | ------------------------------------------------------- |
+| Command          | Effect                                                                                                   |
+| ---------------- | -------------------------------------------------------------------------------------------------------- |
 | `seed <n>`       | Re-initialize deterministically with seed `n % 1000000`; seed shifts ICE patrol phase (`seed % 3` steps) |
-| `graph`          | Toggle `id.vaultbreak/v1:...` graph triples view        |
-| `legend` / `map` | Toggle symbol legend                                    |
-| `records`        | Toggle raw JSON export (`stdio_program` and `view`)     |
-| `reset`          | Reset session for current seed                          |
-| `help` / `?`     | Toggle command help                                     |
+| `graph`          | Toggle `id.vaultbreak/v1:...` graph triples view                                                         |
+| `legend` / `map` | Toggle symbol legend                                                                                     |
+| `records`        | Toggle raw JSON export (`stdio_program` and `view`)                                                      |
+| `reset`          | Reset session for current seed                                                                           |
+| `help` / `?`     | Toggle command help                                                                                      |
 
 ## Presets (4 Escalating Vaults + Custom)
 

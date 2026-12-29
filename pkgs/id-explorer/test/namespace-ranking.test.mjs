@@ -55,7 +55,7 @@ test("typed and generic lookups filter by exact kind, signature and path before 
 test("all weighted facts overlap, explanations add up and scoped user evidence stays private", () => {
   const user = { id: id(200), firstSeen: now - 365 * day, activity: 20 };
   const row = candidate(1);
-  Object.assign(row.signals, { verified: true, claimClass: "verified", freeze: "control", dormant: true,
+  Object.assign(row.signals, { verified: true, claimClass: "verified", freeze: "control", dormant: true, reverts: 2,
     similarity: { lookalikes: 1 }, annotations: ["private-note"] });
   row.social = { own: true, trusted: true, delegated: true, trustedFriend: true, friend: true,
     contact: true, delegateFriend: true, users: [user, user], reverts: 5, comments: 20, links: 20 };
@@ -163,6 +163,14 @@ test("popularity cannot admit inaccessible, altered, lapsed, withheld or stale c
   refused(() => rankNamespaces(query, rows, { ...policy, admit: null }));
 });
 
+test("a scoped host can explicitly withhold the local revert count", () => {
+  const row = candidate(1);
+  row.signals.reverts = 5;
+  row.social.reverts = null;
+  const { winner } = rankNamespaces(query, [row], options({ reverts: -4 }));
+  assert.equal(contribution(winner, "reverts").value, null);
+});
+
 test("foreign facts retain unknown history and cannot confer canonical authority", () => {
   const mirror = candidate(1);
   Object.assign(mirror.signals, {
@@ -171,7 +179,7 @@ test("foreign facts retain unknown history and cannot confer canonical authority
   });
   const policy = options({}, 1);
   const { winner } = rankNamespaces(query, [mirror], policy);
-  for (const key of ["age", "edits", "recentEdits", "recency", "lookalike", "dormant"]) {
+  for (const key of ["age", "edits", "recentEdits", "recency", "reverts", "lookalike", "dormant"]) {
     assert.equal(contribution(winner, key).value, null);
     assert.equal(contribution(winner, key).points, 0);
   }

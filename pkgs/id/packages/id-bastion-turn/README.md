@@ -8,9 +8,10 @@ valves and reach the marked exit before the turn limit. Walls and flooded
 destinations refuse the command without changing your position or consuming a
 turn. Completing a rescue on the final allowed turn still counts.
 
-The rules use only a turn counter and explicit orders. This slice is the pure
-rules package and tests; no terminal, shared replay, or hosted game is
-provided yet.
+The rules use only a turn counter and explicit orders. This package is the pure
+zero-dependency rules core and consumer tests; the companion `roc-stdio`
+terminal host lives in
+[`../../examples/bastion-turn-stdio/README.md`](../../examples/bastion-turn-stdio/README.md).
 
 ## Missions
 
@@ -21,6 +22,8 @@ provided yet.
 | `Tidegate` | `3`      | `12` | `7`, `10` | `2, 5, 8, 11` | `12`       | `[6, 13]`, `[9, 14]`, `[13]`                   |
 
 ## Public API (`Bastion`)
+
+Exported by [`package.roc`](package.roc) (`package [Bastion] {}`) from [`Bastion.roc`](Bastion.roc):
 
 - **Types**:
   - `Mission` — `[Canal, Relay, Tidegate]`.
@@ -62,3 +65,21 @@ provided yet.
   1-based `ordinal` (`Rejected`), with no partial result on refusal. Both a
   completed evacuation and an accepted run ending at the deadline are
   replayable. This does not write a saved game or publish a score.
+
+## Testing
+
+Run with the repository-pinned Roc compiler:
+
+```sh
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-bastion-turn/tests/package.roc
+```
+
+The [package manifest](package.roc) has 0 inline `expect` checks, and the [consumer test manifest](tests/package.roc) (`game: "../package.roc"`) exposes [`tests/Consumer.roc`](tests/Consumer.roc) (17 `expect`s).
+
+## Scheduled CI & Fleet Registry
+
+Recurring `pkgs/id` verification schedules are tracked in the repository
+[fleet schedule registry](../../../../doc/fleet-schedule-registry.md):
+
+- [`id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml): scheduled daily at `17 7 * * *` (UTC).
+- [`id-check.yml`](../../../../.github/workflows/id-check.yml): scheduled daily at `41 8 * * *` (UTC).

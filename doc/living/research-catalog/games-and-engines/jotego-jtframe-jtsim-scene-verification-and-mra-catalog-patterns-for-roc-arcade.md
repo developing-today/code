@@ -18,7 +18,7 @@
 
 ## 1. Executive Summary & Transfer Goal
 
-Maintaining **285+ ROC Arcade games and utilities** across `pkgs/id/apps/`, `pkgs/roc/applications/`, and Launchpad/Super (`doc/roc-arcade-program/REQUIREMENTS.md`, `R1`–`R17`) creates the exact same scaling hazards that **JOTEGO `jtcores`/`JTFRAME`** solved across **1,250+ FPGA arcade titles** ([jotego/jtcores](https://github.com/jotego/jtcores)): catalog drift between manifests and published lists, silent visual/audio/logic regressions across dozens of targets, and inconsistent cabinet/operator controls.
+Maintaining **382 ROC Arcade games and utilities** across `pkgs/id/apps/*/app.toml`, `pkgs/roc/applications/`, and Launchpad/Super (`doc/roc-arcade-program/REQUIREMENTS.md`, `R1`–`R17`) creates the exact same scaling hazards that **JOTEGO `jtcores`/`JTFRAME`** solved across **1,250+ FPGA arcade titles** ([jotego/jtcores](https://github.com/jotego/jtcores)): catalog drift between manifests and published lists, silent visual/audio/logic regressions across dozens of targets, and inconsistent cabinet/operator controls.
 
 This article translates three concrete `JTFRAME` engineering patterns—**source-generated catalogs (`jtbin/game_list`)**, **deterministic scene verification (`jtsim -s <scene>`)**, and **uniform cabinet operator controls**—into an actionable architecture for the ROC Arcade Catalog (`#28437`) without importing FPGA/MRA ROM-loading complexity that does not apply to pure-Roc games.
 
@@ -82,12 +82,12 @@ ROC Arcade spans three host adapters (`web/`, `stdio/`, `program/` per `R4`) plu
 - **Vendor / Maintainer Claims**:
   - `JTFRAME` documentation notes broader FPGA platform support than the subset published in `JTBIN`; actual parity varies per core.
 - **Speculation / Open Engineering Hypotheses**:
-  - Running 298+ `ver/<scene>` fixtures in under 5 seconds in CI assumes parallel `roc test` / compiled test-harness execution and compact (<8 KiB) input traces; exact wall-clock timing must be measured on Fleet CI runners once the first 24 Arcade Room titles (`R11`) adopt `ver/<scene>`.
+  - Running 382 `ver/<scene>` fixtures in under 5 seconds in CI assumes parallel `roc test` / compiled test-harness execution and compact (<8 KiB) input traces; exact wall-clock timing must be measured on Fleet CI runners once the first 24 Arcade Room titles (`R11`) adopt `ver/<scene>`.
 
 ## 6. Concrete Relevance to `id`, Roc, Launchpad, Super & Fleet
 
 - **`id`**: Store player-recorded replay traces (`ver/<scene>`-compatible format) and roguelike attempt ledgers (`R8`) as content-addressed `id` graph records (`R6`) so ghost replays sync cleanly across devices.
-- **Roc**: Embed `ver/<scene>` golden-scene tests directly into the 6 zero-dependency shared packages (`id-rpg-core`, `id-roguelike`, `id-replay-overlay`, `R3`) and all featured ROC Arcade cartridges (`R10`).
+- **Roc**: Embed `ver/<scene>` golden-scene tests directly into the 6 Wave 2 shared pure-Roc packages (`id-rpg-core`, `id-roguelike`, `id-replay-overlay`, and `id-social`, which import `id-foundation` via `package.roc`, plus zero-dependency `id-economy` and `id-utility-kit`, `R3`) and all featured ROC Arcade cartridges (`R10`).
 - **Launchpad**: Generate Launchpad store cards, control-sheet badges, and verified-scene status indicators automatically from `app.toml` via `catalog.py --check` (`R15`), eliminating hand-maintained catalog drift.
 - **Super**: Enforce uniform `F2`/`F3`/`P`/`R`/`Esc` operator controls across all 24 front Arcade Room cabinets and Warehouse cabinets (`R11`–`R14`) without breaking `cabinet-registry.json` immutability (`R12`).
 - **Fleet**: Run `ver/<scene>` golden-scene checks + `roc_app_census.py --check` as a fast PR merge gate on Fleet CI runners, reserving heavier headless Chrome screenshot captures (`capture-app-screenshots.mjs`) for release/nightly builds.

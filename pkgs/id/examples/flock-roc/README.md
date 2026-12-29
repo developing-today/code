@@ -133,7 +133,9 @@ Verified against `core/Flight.roc`, `main.roc`, `web/main.roc`, `build.sh`, and 
   (`Rules`), session callbacks `start`, `advance`, `render`, `snapshot`, `restore`, and
   `as_json`, plus pure helpers `policy(tick, mode)` and `line(tick, mode)`.
 - **Web guest `records` & `wants` (`web/main.roc`)**: `records` calls `Flight.as_json` and
-  returns `{"tick":<u64>,"mode":"<preset>","feedback":1}`; `wants` returns `"{}"`.
+  returns `{"tick":<u64>,"mode":"<preset>","feedback":1}`; `wants` returns `"{}"` (no
+  capabilities requested; see [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
+  and [`ABI.md#capability-protocol`](../roc-world/ABI.md#capability-protocol)).
 - **Checkpoint wire formats (`Flight.snapshot` / `Flight.restore`)**:
   - `flight1:<tick>:<mode>` when no feedback observation is active (`0 <= tick <= 4294967295`,
     `mode` in `migrate|scatter|regroup|glide`).

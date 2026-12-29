@@ -1,11 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {
-  CUSTODY_STATES,
-  custodyReport,
-  isCustodyState,
-  parseCustodyState,
-} from "../src/custody.ts";
+import { CUSTODY_STATES, custodyReport, isCustodyState, parseCustodyState } from "../src/custody.ts";
 
 test("custody vocabulary fails closed on paraphrases and non-strings", () => {
   assert.deepEqual([...CUSTODY_STATES], ["saved", "pending", "accepted", "retained-until"]);
@@ -63,18 +58,12 @@ test("custodyReport enforces retained-until > accepted > pending > saved > null 
   );
 
   assert.deepEqual(
-    custodyReport(
-      { committed: true, pendingDelivery: false, acceptedBy: null, retainedUntil: null },
-      now,
-    ),
+    custodyReport({ committed: true, pendingDelivery: false, acceptedBy: null, retainedUntil: null }, now),
     { state: "saved", accepted_by: null, retained_until: null },
   );
 
   assert.equal(
-    custodyReport(
-      { committed: false, pendingDelivery: false, acceptedBy: null, retainedUntil: null },
-      now,
-    ),
+    custodyReport({ committed: false, pendingDelivery: false, acceptedBy: null, retainedUntil: null }, now),
     null,
   );
 });

@@ -75,7 +75,8 @@ fn intersect_offer_sets_computes_cap_intersection_and_rejects_disallowed_caps() 
     }
 
     let mut bad = CapOfferSet::default();
-    bad.caps.insert(String::from("RegistryProbe"), BTreeMap::new());
+    bad.caps
+        .insert(String::from("RegistryProbe"), BTreeMap::new());
     assert!(matches!(
         intersect_offer_sets(&bad, &b, None, &PROVIDER_REGISTRY),
         Err(SessionSynthError::DisallowedCapability { .. })
@@ -136,7 +137,9 @@ fn synthesize_session_caps_starts_cleanly_and_satisfies_symmetry() {
     };
 
     let mut host_ceiling = CapOfferSet::default();
-    host_ceiling.caps.insert(String::from("Ui"), BTreeMap::new());
+    host_ceiling
+        .caps
+        .insert(String::from("Ui"), BTreeMap::new());
     host_ceiling
         .caps
         .insert(String::from("RocJson"), BTreeMap::new());
@@ -208,7 +211,9 @@ fn synthesize_session_caps_degrades_optional_clause_and_refuses_denied_required_
     };
 
     let mut host_ceiling = CapOfferSet::default();
-    host_ceiling.caps.insert(String::from("Ui"), BTreeMap::new());
+    host_ceiling
+        .caps
+        .insert(String::from("Ui"), BTreeMap::new());
     host_ceiling
         .caps
         .insert(String::from("clipboard.read"), BTreeMap::new());

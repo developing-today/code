@@ -1,5 +1,6 @@
 import kit.Commands
 import kit.Panel
+import lib.RocJson
 import shared.Portions
 import lib.RocText
 
@@ -40,24 +41,34 @@ panel : Model -> Panel.Data
 panel = |model| { app_id, title, lines: lines(model), message: model.message, ok: model.ok }
 
 layout : Model, U64, U64 -> Str
-layout = |model, _w, _h| "${Panel.with_help(panel(model), "Try an example")}\n${buttons(model)}"
+layout = |model, _w, _h| Panel.render(panel(model), semantic_actions(model))
 
 stdio_view : Model -> Str
 stdio_view = |model| "${Panel.text(panel(model))}\n${buttons(model)}"
 
-## Declared controls for the player deck; each label is also a typed command.
-## The row is state-aware: only controls that do something right now appear.
-buttons : Model -> Str
-buttons = |model| if model.level == 0 {
-    "Buttons: [Challenge] [Example] [Reset] [Help]"
-} else if model.status == 1 {
-    hint_part = if model.hints < 3 { " [Hint]" } else { "" }
-    undo_part = if model.undoable { " [Undo]" } else { "" }
-    "Buttons:${hint_part}${undo_part} [Restart] [Giveup] [Score] [Help]"
-} else if model.status == 2 {
-    "Buttons: [Next] [Score] [Reset] [Help]"
+action_tokens : Model -> List(Str)
+action_tokens = |m| if m.level == 0 {
+    ["Challenge", "Example", "Reset", "Help"]
+} else if m.status == 1 {
+    hint = if m.hints < 3 { ["Hint"] } else { [] }
+    undo = if m.undoable { ["Undo"] } else { [] }
+    List.concat(hint, List.concat(undo, ["Restart", "Giveup", "Score", "Help"]))
+} else if m.status == 2 {
+    ["Next", "Score", "Reset", "Help"]
 } else {
-    "Buttons: [Challenge] [Restart] [Score] [Reset] [Help]"
+    ["Challenge", "Restart", "Score", "Reset", "Help"]
+}
+
+semantic_actions : Model -> List(Panel.Action)
+semantic_actions = |m| List.map(action_tokens(m), |label| {
+    command = RocText.lowercase(label)
+    { id: command, action: command, label }
+})
+
+buttons : Model -> Str
+buttons = |m| {
+    labels = List.map(action_tokens(m), |label| "[${label}]")
+    "Buttons: ${Str.join_with(labels, " ")}"
 }
 
 records : Model -> Str
@@ -775,6 +786,20 @@ restore_quest = |words, parts| {
 ## Oracles worked by hand: 10000 * 1.07^10 = 19671.5135..., so $19,671.51;
 ## 72 / 8 = 9.00 and ln 2 / ln 1.08 = 9.006...; contributions at year end:
 ## 1000 -> 1200 -> 1420 -> 1662 at 10% with $100 a year.
+
+semantic_document_ok : Model -> Bool
+semantic_document_ok = |m| {
+    rendered = view(m)
+    match RocJson.decode(rendered) {
+        Ok(doc) => RocJson.get_string_or(doc, "kind", "") == "semantic" and !Str.contains(rendered, "Buttons:")
+        Err(_) => Bool.False
+    }
+}
+
+expect semantic_document_ok(init(0))
+expect semantic_document_ok(example(init(0)))
+expect semantic_document_ok(update(init(0), 1, "challenge"))
+
 expect List.take_first(lines(example(init(0))), 3) == ["$19,671.51 after 10 years", "$10,000.00 put in and $9,671.51 of growth", "Doubles in about 10.24 years (Rule of 72: 10.29)"]
 expect List.drop_first(lines(example(init(0))), 3) == ["Year 1: $10,700.00", "Year 2: $11,449.00", "Year 3: $12,250.43", "Year 4: $13,107.96", "Year 5: $14,025.52", "Year 6: $15,007.30", "Year 7: $16,057.81", "Year 8: $17,181.86", "Year 9: $18,384.59", "Year 10: $19,671.51"]
 expect List.get(lines(update(init(0), 1, "grow 10000 8 9")), 2) == Ok("Doubles in about 9.01 years (Rule of 72: 9.00)")
@@ -816,7 +841,7 @@ expect Str.contains(stdio_view(example(init(0))), "Year 10: $19,671.51")
 # $1,500, ending $2,966.42, in 6 moves within 4%.
 expect update(init(0), 1, "challenge").target == 155256 and update(init(0), 1, "challenge").moves_left == 7 and update(init(0), 1, "challenge").status == 1
 expect update(init(0), 1, "challenge").message == "Level 1 started: reach $1,552.56 in 7 moves. Banked score 0."
-expect Str.contains(view(update(init(0), 1, "challenge")), "Buttons: [Hint] [Restart] [Giveup] [Score] [Help]")
+expect Str.contains(stdio_view(update(init(0), 1, "challenge")), "Buttons: [Hint] [Restart] [Giveup] [Score] [Help]")
 expect Str.contains(view(update(init(0), 1, "challenge")), "Score 250 (banked 0 + up to 250) - moves left 7")
 expect update(update(init(0), 1, "challenge"), 1, "guess 50 5 5").status == 2 and update(update(init(0), 1, "challenge"), 1, "guess 50 5 5").score == 250 and update(update(init(0), 1, "challenge"), 1, "guess 50 5 5").moves_left == 6
 expect update(update(init(0), 1, "challenge"), 1, "guess 50 5 5").message == "You win! $1,552.56 is within 5% of target. Banked 250 points (grade S). Type next."
@@ -850,7 +875,7 @@ expect restore(snapshot(update(example(init(0)), 1, "challenge"))) == update(exa
 # for 6 years from $1,000, ending $2,429.43) and reset preserves the seed.
 expect update(init(1), 1, "challenge").target == 242943 and update(init(1), 1, "challenge").message == "Level 1 started: reach $2,429.43 in 7 moves. Banked score 0."
 expect update(update(update(init(1), 1, "challenge"), 1, "reset"), 1, "challenge").target == 242943 and update(update(init(1), 1, "challenge"), 1, "reset").level == 0 and update(update(init(1), 1, "challenge"), 1, "reset").score == 0
-expect Str.contains(view(init(0)), "Buttons: [Challenge] [Example] [Reset] [Help]") and Str.contains(view(update(update(init(0), 1, "challenge"), 1, "guess 50 5 5")), "Buttons: [Next] [Score] [Reset] [Help]") and Str.contains(view(update(update(init(0), 1, "challenge"), 1, "giveup")), "Buttons: [Challenge] [Restart] [Score] [Reset] [Help]")
+expect Str.contains(stdio_view(init(0)), "Buttons: [Challenge] [Example] [Reset] [Help]") and Str.contains(stdio_view(update(update(init(0), 1, "challenge"), 1, "guess 50 5 5")), "Buttons: [Next] [Score] [Reset] [Help]") and Str.contains(stdio_view(update(update(init(0), 1, "challenge"), 1, "giveup")), "Buttons: [Challenge] [Restart] [Score] [Reset] [Help]")
 expect Str.contains(view(update(init(0), 1, "challenge")), "Goal: reach $1,552.56 from $1,000.00 - level 1")
 expect update(init(0), 1, "CHALLENGE").status == 1 and update(update(init(0), 1, "challenge"), 1, "[Guess] 50 5 5").status == 2 and update(update(init(0), 1, "challenge"), 1, "Give Up").status == 3 and update(update(init(0), 1, "challenge"), 1, "give-up").status == 3
 expect !update(init(0), 1, "").ok and !update(init(0), 1, "reset now").ok and !update(init(0), 1, "help me").ok and !update(init(0), 1, "example please").ok

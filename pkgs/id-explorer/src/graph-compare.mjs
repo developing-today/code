@@ -59,7 +59,7 @@ function delta(a, b) {
 export function compareRevisions(left, right) {
   const a = lines(left), b = lines(right);
   const ids = { left: left.id, right: right.id };
-  if (left.id === right.id) return { ...ids, kind: "identical", edits: [], similarity: 1 };
+  if (a && b && left.id === right.id) return { ...ids, kind: "identical", edits: [], similarity: 1 };
   const edits = a && b && left.file.format === right.file.format ? delta(a, b) : null;
   if (!edits) return { ...ids, kind: "unavailable", edits: null, similarity: null };
   const changes = edits.reduce((n, e) => n + e.removed.length + e.added.length, 0);

@@ -75,28 +75,28 @@ behind an inspect view. Ended runs show a score grade (`S` ≥900, `A`
 attack costs 3, skill 6; guard recovers 12 (MP only in combat, where
 the foe counters), moving 1, ascending refills.
 
-| Command                               | Effect                                                                                        |
-| ------------------------------------- | --------------------------------------------------------------------------------------------- |
-| `n` / `s` / `e` / `w`, `north`…, `up` / `down` / `left` / `right`, `move`/`go <dir>` | Move across the 5x5 spire floor |
-| `attack` / `a` / `fight` / `hit`      | Strike enemy, ghost duel echo, or Spire Sovereign (3 stamina)                                 |
-| `guard` / `g` / `block` / `brace` / `wait` | Raises shield **to** 8 (never stacks past it), `+12` stamina; `+4 MP` only in combat (foe counters; ghost-duel guard deals no damage). Explore guard cannot farm MP/shield |
-| `skill` / `k` / `cast` / `spell`      | Spend `10 MP` + 6 stamina for a 180% (+5% per equipped MAG) heirloom strike                   |
-| `loot` / `t` / `take` / `pray` / `heal` | Open relic cache `$` (armor `+HP` raises max HP), pray at shrine `S`, or bless nearby ghost `G` |
-| `ascend` / `u` / `climb` / `stairs`   | Climb stairs `>` at `(2,0)` once the floor guard is slain; restores stamina/`+6 MP`           |
-| `flee` / `run` / `retreat`            | Escape a foe (it counters once) or break off a ghost duel; the Sovereign bars escape          |
-| `boon`                                | Spend 20 meta currency, once per heir in explore: `+10` max HP and shield                     |
-| `bless` / `commune`, `duel` / `challenge` | Commune with or 1v1 duel an ancestor death-ghost echo (`G`); only the first ghost honored ever pays score/meta/XP (honored ghosts stay honored across heirs, so sacrifice loops cannot farm meta), and bless ATK does not stack |
-| `hint` / `suggest` / `tip`            | State-sensitive next-move suggestion (combat, ghost, shrine, stairs, boss, next heir)         |
-| `status` / `score` / `look` / `goal`  | Read out the goal + score/kills/heat line                                                     |
-| `heir <choice>`                       | Choose crest (`warden`, `duelist`, `mystic`, `firstborn`, `ember`) or fallen ancestor `#1..N` (`heir #1` works; `heir 0` is invalid). Free crest swap only as setup (Floor 1, explore, no score/boon yet); later it sacrifices the heir |
-| `next` / `continue` / `again`         | After a fall/win: next heir keeping lineage (fall: ancestor trait+relic; win: Ember Will + Sovereign Seal at raised heat). Mid-run it only explains — it never sacrifices the heir |
-| `retry` / `newheir`                   | Start the next generation heir (mid-run this sacrifices the current heir)                     |
-| `lineage` / `ghosts` / `overlay`      | Toggle bloodline ledger, death-ghost echoes, or replay overlay view                           |
-| `graph` / `inv` / `legend` / `help`   | Toggle ID-graph triples, equipment/relics, legend, or command help                            |
-| `seed <n>`                            | Re-initialize to deterministic seed `<n>` (wipes lineage, keeps chosen crest)                 |
-| `records`                             | Toggle raw JSON export (`stdio_program` and `view`)                                           |
-| `reset`                               | Restart: wipe bloodline back to Gen 1, keeping seed + chosen crest (Ember/Seal must be re-earned). Use `next` to keep lineage after a run ends |
-| `restart`                             | Explains `next` (keep lineage) vs `reset` (wipe) instead of silently wiping                    |
+| Command                                                                              | Effect                                                                                                                                                                                                                                  |
+| ------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `n` / `s` / `e` / `w`, `north`…, `up` / `down` / `left` / `right`, `move`/`go <dir>` | Move across the 5x5 spire floor                                                                                                                                                                                                         |
+| `attack` / `a` / `fight` / `hit`                                                     | Strike enemy, ghost duel echo, or Spire Sovereign (3 stamina)                                                                                                                                                                           |
+| `guard` / `g` / `block` / `brace` / `wait`                                           | Raises shield **to** 8 (never stacks past it), `+12` stamina; `+4 MP` only in combat (foe counters; ghost-duel guard deals no damage). Explore guard cannot farm MP/shield                                                              |
+| `skill` / `k` / `cast` / `spell`                                                     | Spend `10 MP` + 6 stamina for a 180% (+5% per equipped MAG) heirloom strike                                                                                                                                                             |
+| `loot` / `t` / `take` / `pray` / `heal`                                              | Open relic cache `$` (armor `+HP` raises max HP), pray at shrine `S`, or bless nearby ghost `G`                                                                                                                                         |
+| `ascend` / `u` / `climb` / `stairs`                                                  | Climb stairs `>` at `(2,0)` once the floor guard is slain; restores stamina/`+6 MP`                                                                                                                                                     |
+| `flee` / `run` / `retreat`                                                           | Escape a foe (it counters once) or break off a ghost duel; the Sovereign bars escape                                                                                                                                                    |
+| `boon`                                                                               | Spend 20 meta currency, once per heir in explore: `+10` max HP and shield                                                                                                                                                               |
+| `bless` / `commune`, `duel` / `challenge`                                            | Commune with or 1v1 duel an ancestor death-ghost echo (`G`); only the first ghost honored ever pays score/meta/XP (honored ghosts stay honored across heirs, so sacrifice loops cannot farm meta), and bless ATK does not stack         |
+| `hint` / `suggest` / `tip`                                                           | State-sensitive next-move suggestion (combat, ghost, shrine, stairs, boss, next heir)                                                                                                                                                   |
+| `status` / `score` / `look` / `goal`                                                 | Read out the goal + score/kills/heat line                                                                                                                                                                                               |
+| `heir <choice>`                                                                      | Choose crest (`warden`, `duelist`, `mystic`, `firstborn`, `ember`) or fallen ancestor `#1..N` (`heir #1` works; `heir 0` is invalid). Free crest swap only as setup (Floor 1, explore, no score/boon yet); later it sacrifices the heir |
+| `next` / `continue` / `again`                                                        | After a fall/win: next heir keeping lineage (fall: ancestor trait+relic; win: Ember Will + Sovereign Seal at raised heat). Mid-run it only explains — it never sacrifices the heir                                                      |
+| `retry` / `newheir`                                                                  | Start the next generation heir (mid-run this sacrifices the current heir)                                                                                                                                                               |
+| `lineage` / `ghosts` / `overlay`                                                     | Toggle bloodline ledger, death-ghost echoes, or replay overlay view                                                                                                                                                                     |
+| `graph` / `inv` / `legend` / `help`                                                  | Toggle ID-graph triples, equipment/relics, legend, or command help                                                                                                                                                                      |
+| `seed <n>`                                                                           | Re-initialize to deterministic seed `<n>` (wipes lineage, keeps chosen crest)                                                                                                                                                           |
+| `records`                                                                            | Toggle raw JSON export (`stdio_program` and `view`)                                                                                                                                                                                     |
+| `reset`                                                                              | Restart: wipe bloodline back to Gen 1, keeping seed + chosen crest (Ember/Seal must be re-earned). Use `next` to keep lineage after a run ends                                                                                          |
+| `restart`                                                                            | Explains `next` (keep lineage) vs `reset` (wipe) instead of silently wiping                                                                                                                                                             |
 
 ## Export & Save Schemas
 
@@ -135,3 +135,13 @@ python3 -I pkgs/id/scripts/roc_app_census.py --check --app bloodline-ascent
 - `program/build.sh`, `web/build.sh`, and `stdio/build.sh` each delegate to `pkgs/id/scripts/build-midway.sh`.
 - `roc test pkgs/id/apps/bloodline-ascent/game/main.roc` runs the 57 inline `expect` checks in `game/Game.roc`.
 - `node pkgs/id/apps/bloodline-ascent/test-web.mjs` verifies web WASM movement, canonical `BA1` snapshot taping, and restore across instances against `web/bloodline-ascent-web.wasm`.
+
+## Host ABI & Platform Contracts
+
+Follows the [`roc-world` Host ABI](../../examples/roc-world/ABI.md):
+
+- **`program/main.roc` (`roc-world`):** Binds `../../../examples/roc-world/platform.roc` with `program = Game.program` (`init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore`; `game/Game.roc:138`).
+- **`web/main.roc` (`roc-web-wasm`):** Binds `../../../examples/roc-web-wasm/platform.roc` with `program = Game.program`; built by `web/build.sh` (via `pkgs/id/scripts/build-midway.sh`) to `web/bloodline-ascent-web.wasm`, matching `app.toml` `wasm_bundle`.
+- **`stdio/main.roc` (`roc-stdio`):** Binds `../../../examples/roc-stdio/platform.roc` with `program = Game.stdio_program` (`game/Game.roc:145`).
+- **ABI Callbacks & Capabilities:** `layout` (`game/Game.roc:2078`) delegates to `view(m)`; `wants = |_m| "{}"` (`game/Game.roc:2081`) emits the empty capability envelope while `app.toml` declares `purity = "pure"` and `permissions = ["graph", "graph.read"]` for pure graph-record export via `records` (`game/Game.roc:2496`); `snapshot` (`game/Game.roc:2543`) and `restore` (`game/Game.roc:2552`) implement canonical `BA1` command-log serialization.
+- **Text-Surface Adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`):** Hosted through `program/main.roc` with `default_surface = "text"` and `line_mode = true`.

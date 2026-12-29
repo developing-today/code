@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { verifyPublicPayment } from "../src/payments/public-verification.mjs";
 import { verifyRecording } from "../src/payments/recording.mjs";
 import { commitment, sign } from "../src/payments/signing.mjs";
 import { proposal, signer } from "./payments/conformance.mjs";
@@ -84,4 +85,44 @@ test("#32569 receipt evidence cannot occupy the nonce of any system settlement",
     assert.equal(actor.read("SELECT 1 FROM ledger_nonce WHERE nonce=?", nonce), undefined);
   }
   assert.deepEqual(actor.tip(), prior);
+});
+
+test("#34426 public phase verification follows the exact predecessor from the signed release", async t => {
+  const { owner, currency, funding, object, resolve, release, confirm } = await fixture(t);
+  const first = await release("one", "4");
+  await confirm(funding, first);
+  const prior = await currency.submit(first);
+  const next = await release("two", "5");
+  await confirm(prior, next);
+  const paid = await currency.submit(next);
+  assert.equal(paid.status, "settled");
+  await currency.checkpoint();
+  const reads = [];
+  const verify = previous => verifyPublicPayment({
+    unit: currency.unit, tx_id: paid.tx_id, operator: owner.id,
+    resolveName: async name => (await resolve(name)).binding,
+    readBlob: async id => (await object(id)).bytes,
+    async lookup(unit, id) {
+      assert.equal(unit, currency.unit);
+      reads.push(id);
+      if (id === paid.tx_id) return currency.verify(id);
+      assert.equal(id, prior.tx_id);
+      return previous();
+    },
+  });
+  const result = await verify(() => currency.verify(prior.tx_id));
+  assert.equal(result.verified, true, JSON.stringify(result.elements));
+  assert.deepEqual(reads, [paid.tx_id, prior.tx_id]);
+  for (const [expected, previous] of [
+    ["missing", () => null],
+    ["missing", () => { throw Error("offline"); }],
+    ["broken", () => currency.verify(funding.tx_id)],
+    ["broken", () => currency.verify(paid.tx_id)],
+    ["broken", async () => ({ ...await currency.verify(prior.tx_id), receipts: [] })],
+  ]) {
+    const invalid = await verify(previous);
+    assert.equal(invalid.verified, false);
+    assert.equal(invalid.elements.checkpoint, "verified");
+    assert.equal(invalid.elements.outputs, expected);
+  }
 });

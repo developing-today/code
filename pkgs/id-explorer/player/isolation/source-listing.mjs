@@ -56,8 +56,15 @@ export async function showSourceListing(region, query, host) {
   region.replaceChildren(message);
   try {
     release = await resolveRelease(query, host);
+    // A private host may bind its own Store row to the verified release.
+    // Gate the entire surface, including source, demos and player controls.
+    if (host.acceptListing && host.acceptListing(release) !== true) {
+      clear();
+      return clear;
+    }
   } catch {
-    if (own()) message.textContent = "Release unavailable";
+    if (release) clear();
+    else if (own()) message.textContent = "Release unavailable";
     return clear;
   }
   if (!current()) return clear;
@@ -82,6 +89,10 @@ export async function showSourceListing(region, query, host) {
     ["Admission", route],
     ["Compiled artifact", release.artifact],
     ["Build SHA-256", release.buildSha256],
+    ["Expected download", release.bootBytes ? release.bootBytes.toLocaleString("en-US") +
+      " bytes for the cold boot pack, including the app, demos and packaged dependencies. " +
+      "Excludes source, release metadata and later downloads." : release.compiledBytes.toLocaleString("en-US") +
+      " bytes for the app before compression. Excludes boot packs, additional assets, source, demos and metadata."],
   ]) {
     const dd = element("dd");
     dd.append(element("bdi", value));

@@ -234,8 +234,8 @@ test.describe("File Copy", () => {
 
     // Check file list
     await page.goto("/files");
-    await expect(page.locator(`text=${fileName}`)).toBeVisible({ timeout: 5_000 });
-    await expect(page.locator(`text=${copyName}`)).toBeVisible({ timeout: 5_000 });
+    await expect(page.getByRole("link", { name: fileName, exact: true })).toBeVisible({ timeout: 5_000 });
+    await expect(page.getByRole("link", { name: copyName, exact: true })).toBeVisible({ timeout: 5_000 });
   });
 });
 

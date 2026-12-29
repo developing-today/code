@@ -22,14 +22,16 @@ fn arb_bytes32() -> impl Strategy<Value = [u8; 32]> {
 }
 
 fn arb_bytes64() -> impl Strategy<Value = [u8; 64]> {
-    (prop::array::uniform32(any::<u8>()), prop::array::uniform32(any::<u8>())).prop_map(
-        |(lo, hi)| {
+    (
+        prop::array::uniform32(any::<u8>()),
+        prop::array::uniform32(any::<u8>()),
+    )
+        .prop_map(|(lo, hi)| {
             let mut out = [0u8; 64];
             out[..32].copy_from_slice(&lo);
             out[32..].copy_from_slice(&hi);
             out
-        },
-    )
+        })
 }
 
 fn arb_ingress_path() -> impl Strategy<Value = IngressPath> {

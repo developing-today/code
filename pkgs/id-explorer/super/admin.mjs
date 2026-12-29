@@ -355,6 +355,79 @@ export function openAdminMenu(api, helpers = {}) {
     if (!closed && Array.isArray(res?.members)) renderMembers(res.members)
   }).catch(() => {})
 
+  // --- Warehouse & Arcade ---
+  const whSec = el(root, 'section', '', 'admin-section')
+  el(whSec, 'h3', 'Warehouse & Arcade')
+  const carryRow = el(whSec, 'div', '', 'admin-grid')
+  btn(carryRow, 'Pick up nearest cabinet', () => {
+    if (typeof api.adminWarehouse?.pickupNearest === 'function') {
+      void api.adminWarehouse.pickupNearest()
+      setStatus('Picking up nearest cabinet…')
+      return
+    }
+    setStatus('Stand near a Warehouse cabinet and press G.')
+  })
+  btn(carryRow, 'Drop carried cabinet', () => {
+    if (typeof api.adminWarehouse?.dropCarried === 'function') {
+      void api.adminWarehouse.dropCarried()
+      setStatus('Dropping carried cabinet…')
+      return
+    }
+    setStatus('Not currently carrying a cabinet.')
+  })
+  btn(carryRow, 'Cancel carry', () => {
+    if (typeof api.adminWarehouse?.cancelCarry === 'function') {
+      void api.adminWarehouse.cancelCarry()
+    } else {
+      run({ op: 'cabinet-cancel-carry' }, 'Carry cancelled.')
+    }
+  })
+
+  const syncRow = el(whSec, 'div', '', 'admin-row')
+  const syncLabel = el(syncRow, 'label', 'Cabinet ID ')
+  const syncInput = el(syncLabel, 'input', '', 'admin-input')
+  syncInput.placeholder = 'e.g. bricks'
+  const nearCab = api.adminWarehouse?.nearestCabinet?.()
+  if (nearCab?.game?.id) syncInput.value = nearCab.game.id
+  btn(syncRow, 'Sync Registration', () => {
+    const cabinetId = syncInput.value.trim()
+    if (!cabinetId) { setStatus('Enter a cabinet ID to sync registration.'); return }
+    run({ op: 'cabinet-sync-registration', cabinetId }, res => {
+      const s = res?.placement?.slot
+      return s ? `Synced ${cabinetId} to (${s.x}, ${s.y}) slot #${s.slotIndex}.` : `Synced ${cabinetId}.`
+    })
+  })
+
+  const shuffleRow = el(whSec, 'div', '', 'admin-grid')
+  btn(shuffleRow, 'Shuffle Warehouse (Nudge ×2)', () =>
+    run({ op: 'warehouse-shuffle', mode: 'nudge', cycles: 2 }, res => `Shuffled ${res?.count ?? 0} cabinets (nudge).`))
+  btn(shuffleRow, 'Shuffle Warehouse (Reroll ×1)', () =>
+    run({ op: 'warehouse-shuffle', mode: 'reroll', cycles: 1 }, res => `Rerolled ${res?.count ?? 0} cabinets.`))
+
+  const arcadeRow = el(whSec, 'div', '', 'admin-row')
+  const slotLabel = el(arcadeRow, 'label', 'Arcade slot (0-23) ')
+  const slotInput = el(slotLabel, 'input', '', 'admin-num')
+  slotInput.type = 'number'
+  slotInput.min = '0'
+  slotInput.max = '23'
+  slotInput.value = '0'
+  const gameLabel = el(arcadeRow, 'label', 'Game ID ')
+  const gameInput = el(gameLabel, 'input', '', 'admin-input')
+  gameInput.placeholder = 'e.g. chess'
+  btn(arcadeRow, 'Set Arcade slot', async () => {
+    const slot = Number(slotInput.value)
+    const gid = gameInput.value.trim()
+    if (!Number.isInteger(slot) || slot < 0 || slot >= 24) { setStatus('Slot must be 0..23.'); return }
+    if (!gid) { setStatus('Enter a game ID.'); return }
+    const cur = typeof api.readArcadeLayout === 'function' ? api.readArcadeLayout() : (api.arcadeLayout ?? null)
+    const next = Array.isArray(cur) ? cur.slice(0, 24) : new Array(24).fill(null)
+    while (next.length < 24) next.push(null)
+    next[slot] = gid
+    await run({ op: 'arcade-layout-set', slots: next }, `Arcade slot #${slot} set to ${gid}.`)
+  })
+  btn(arcadeRow, 'Reset Arcade layout', () =>
+    run({ op: 'arcade-layout-set', slots: null }, 'Arcade layout reset to default.'))
+
   if (typeof helpers?.onReady === 'function') helpers.onReady(root)
   return root
 }

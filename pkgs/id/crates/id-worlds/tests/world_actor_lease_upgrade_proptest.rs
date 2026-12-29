@@ -16,7 +16,9 @@ use id_worlds::world::{
 use proptest::prelude::*;
 
 fn holder_strategy() -> impl Strategy<Value = String> {
-    "[a-z][a-z0-9_-]{2,18}".prop_filter("must not collide with DO holder", |h| h != DO_WRITE_LEASE_HOLDER)
+    "[a-z][a-z0-9_-]{2,18}".prop_filter("must not collide with DO holder", |h| {
+        h != DO_WRITE_LEASE_HOLDER
+    })
 }
 
 fn world_id_strategy() -> impl Strategy<Value = String> {

@@ -26,6 +26,10 @@ door: a standalone Worker in the fleet-conductor-hosted shape
 - `GET /v1/files/<id>` — authenticated: one file's metadata.
 - `GET /v1/files/<id>/content` — authenticated: one file's bytes,
   streamed through (`alt=media`), never buffered whole.
+- Error responses (`src/index.ts`): non-`GET` requests to any known
+  route return `405` (`{ error: "method not allowed" }`), unknown
+  paths return `404` (`{ error: "not found" }`), and upstream Drive
+  API failures return `502` (`drive_api_failed`).
 
 ## Auth posture — two fail-closed gates
 

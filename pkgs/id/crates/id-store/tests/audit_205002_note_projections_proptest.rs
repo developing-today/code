@@ -22,8 +22,11 @@ fn hash_from_byte(b: u8) -> Hash {
 }
 
 fn valid_date_strategy() -> impl Strategy<Value = CalendarDate> {
-    (1970u16..=2100u16, 1u8..=12u8, 1u8..=28u8)
-        .prop_map(|(year, month, day)| CalendarDate { year, month, day })
+    (1970u16..=2100u16, 1u8..=12u8, 1u8..=28u8).prop_map(|(year, month, day)| CalendarDate {
+        year,
+        month,
+        day,
+    })
 }
 
 fn make_block(id: &str, text: &str, children: Vec<Block>) -> Block {

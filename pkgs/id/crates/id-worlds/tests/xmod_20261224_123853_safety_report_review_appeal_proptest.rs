@@ -19,9 +19,7 @@ use std::str::FromStr;
 
 use ed25519_dalek::SigningKey;
 use id_worlds::program_bundle::ProgramIdentity;
-use id_worlds::safety_appeal::{
-    AppealError, AppealLog, MAX_APPEAL_DETAIL_BYTES, SignedAppeal,
-};
+use id_worlds::safety_appeal::{AppealError, AppealLog, MAX_APPEAL_DETAIL_BYTES, SignedAppeal};
 use id_worlds::safety_report::{
     MAX_DETAIL_BYTES, OperatorScope, ReportError, ReportLog, ReportReason, ReportTarget,
     SignedReport,

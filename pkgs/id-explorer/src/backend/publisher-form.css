@@ -1,0 +1,77 @@
+.backend-admission {
+  --line: #aeb8c7;
+  --ink: #182e43;
+  --accent: #116054;
+  max-width: 44rem;
+  margin: 0 auto;
+  padding: clamp(1rem, 4vw, 2rem);
+  border: 1px solid var(--line);
+  border-radius: 0.8rem;
+  font:
+    1rem / 1.5 system-ui,
+    sans-serif;
+  background: #ffffff;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+  color-scheme: light;
+}
+.backend-admission h1 {
+  font-size: 1.75rem;
+  line-height: 1.2;
+  margin: 0 0 1rem;
+}
+.backend-admission h2 {
+  margin: 1.5rem 0 0.75rem;
+  font-size: 1.2rem;
+  border-top: 1px solid var(--line);
+  padding-top: 1rem;
+}
+.backend-admission p {
+  margin: 0.6rem 0;
+}
+.backend-admission label {
+  display: block;
+  margin-block: 1rem;
+  min-height: 44px;
+  font-weight: 600;
+}
+.backend-admission :is(input, select, textarea, button) {
+  display: block;
+  box-sizing: border-box;
+  margin-top: 0.4rem;
+  padding: 0.6rem;
+  width: 100%;
+  min-height: 44px;
+  font: inherit;
+  font-weight: 400;
+  border-radius: 0.35rem;
+  border: 1px solid var(--line);
+}
+.backend-admission input[type="checkbox"] {
+  display: inline-block;
+  width: 1.4rem;
+  height: 1.4rem;
+  min-height: 0;
+  margin: 0 0.6rem;
+  vertical-align: middle;
+  accent-color: var(--accent);
+}
+.backend-admission textarea {
+  min-height: 5rem;
+  resize: vertical;
+}
+.backend-admission button {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+  cursor: pointer;
+  font-weight: 600;
+}
+.backend-admission :focus-visible {
+  outline: 3px solid #2265bd;
+  outline-offset: 3px;
+}
+.backend-admission [role="status"] {
+  font-weight: 600;
+  min-height: 1.5em;
+}

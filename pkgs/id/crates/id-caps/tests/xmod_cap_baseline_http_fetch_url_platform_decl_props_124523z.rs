@@ -39,8 +39,8 @@ use id_caps::cap_class::{
 use id_caps::cap_diff::message_set;
 use id_caps::declaration::{ContractVersion, ProviderIdentity};
 use id_caps::http_fetch_url::{
-    HttpFetchSource, http_fetch_entry_admits, http_fetch_source_admits,
-    normalize_http_fetch_host, validate_http_fetch_entry, validate_http_fetch_url,
+    HttpFetchSource, http_fetch_entry_admits, http_fetch_source_admits, normalize_http_fetch_host,
+    validate_http_fetch_entry, validate_http_fetch_url,
 };
 use id_caps::platform_declaration::{
     PLATFORM_FORMAT_VERSION, PlatformDeclaration, PlatformRefusal, RESERVED_EXTENSIONS,

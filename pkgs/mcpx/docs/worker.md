@@ -420,7 +420,7 @@ Each ruling below cites the evidence it rests on; M1 needed no ruling
 - **M5 — the door route lives in `config.json`, not
   `wrangler.toml`. Ruling: recorded in the source table.** The
   `mcpx.security.cab` route exists only in
-  `pkgs/mcpx/worker/config.json:1` (whose `routes` array names the
+  `pkgs/mcpx/worker/worker-config.json:1` (whose `routes` array names the
   door); `wrangler.toml` defines no route — grep for `route` in that
   file is empty. The chapter's source table describes
   `config.json` as "the `cf` tool's view of the same deployment" and

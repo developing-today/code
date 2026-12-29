@@ -32,3 +32,7 @@ behavior.
 
 Tests use fixtures and a fixed registry snapshot only. They do not contact
 GitHub or Turso.
+
+## Related documentation
+
+- [Fleet schedule registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of recurring fleet automation, scheduled GitHub Actions workflows, and host timer cadences across the estate.

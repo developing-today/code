@@ -338,3 +338,37 @@ proptest! {
         }
     }
 }
+
+fn arb_occupancy() -> impl Strategy<Value = Occupancy> {
+    prop_oneof![
+        Just(Occupancy::HasRoom),
+        Just(Occupancy::NearFull),
+        Just(Occupancy::Full),
+    ]
+}
+
+fn build_signed(
+    key: &SigningKey,
+    subject: Subject,
+    visibility: Visibility,
+    occupancy: Occupancy,
+    issued_at: u64,
+    lifetime: u64,
+    seq: u64,
+    facts_hash: Option<[u8; 32]>,
+) -> Option<SignedAnnouncement> {
+    let ann = Announcement {
+        world_id: key.verifying_key().to_bytes(),
+        name: String::from("Listing Prop"),
+        description: String::from("property test listing"),
+        subject,
+        occupancy,
+        tags: Vec::new(),
+        visibility,
+        issued_at,
+        expires_at: issued_at.saturating_add(lifetime),
+        seq,
+        facts_hash,
+    };
+    SignedAnnouncement::sign(key, ann).ok()
+}

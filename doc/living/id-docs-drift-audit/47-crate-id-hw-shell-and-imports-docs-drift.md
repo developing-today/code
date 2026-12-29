@@ -1,0 +1,28 @@
+# ID Docs-vs-Code Drift Audit: Slice 47 (`id-hw-shell`, `id-import-local`, and `id-import-notion` crate module docs)
+
+- **Story:** `developing-today/code#20792` (Refs `#18437`, Epic `#20785`)
+- **Batch:** `20792-b15` (Series 2)
+- **Base SHA:** `965a0f38d27eecbb12f4b4dfb53c9037d9d936e4`
+- **Audited crates:**
+  - `pkgs/id/crates/id-hw-shell/` (`Cargo.toml`, `src/lib.rs`, `src/thin_profile.rs`)
+  - `pkgs/id/crates/id-import-local/` (`Cargo.toml`, `src/lib.rs`, `src/filing.rs`)
+  - `pkgs/id/crates/id-import-notion/` (`Cargo.toml`, `src/lib.rs`, `src/*.rs`)
+- **Summary:** 9 claims checked -- 9 holds, 0 drifted, 0 unverifiable.
+
+## Claim Table
+
+| #   | Source doc                                                      | Claimed behavior / surface                                                                                                                                                                                         | Code / artifact evidence at base SHA                                                                               | Verdict |
+| --- | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------ | ------- |
+| 1   | `id-hw-shell/Cargo.toml`                                        | Transport-free hardware-shell spike (`#10929`); `id-worlds` (`sandbox` feature) is dev-dependency only                                                                                                             | Verified in `pkgs/id/crates/id-hw-shell/Cargo.toml`: runtime deps are only `id` (`world`), `id-wire`, `serde_json` | HOLDS   |
+| 2   | `id-hw-shell/src/lib.rs` & `thin_profile.rs`                    | Speaks F13.1 shell contract (`pkgs/id/contract/shell-contract.v1.json`) and exports `thin_profile` (`ThinError`, `encode_thin_frame`, `decode_thin_frame`, `ThinClient`)                                           | Contract file exists in `HEAD`; `pub mod thin_profile` and all 4 symbols exist in `src/thin_profile.rs`            | HOLDS   |
+| 3   | `id-import-local/Cargo.toml` & `src/lib.rs`                     | Pure metadata-only local text-companion intake manifest; no network or storage crates in runtime deps                                                                                                              | Verified: runtime `[dependencies]` are only `blake3 = "1"` and `serde_json = "1"`                                  | HOLDS   |
+| 4   | `id-import-local/src/lib.rs` & `src/filing.rs`                  | Exposes `ManifestEntry` and `pub mod filing` (`FilingLabel`, `FiledMetadata`, `FilingReceipt`, `FilingBatchConfirmError`, `FilingBatchUndoError`, `FilingUndoPreviewRow`)                                          | Exact match in `src/lib.rs` and `src/filing.rs`                                                                    | HOLDS   |
+| 5   | `id-import-notion/src/lib.rs`                                   | Exports 9 slice modules covering Slices 2-5 (`comments`, `content`, `databases`, `export`, `export_only`, `fidelity`, `harness`, `reimport`, `rows`)                                                               | Exact match: all 9 `pub mod` declarations exist in `src/lib.rs` and every one is documented in the crate header    | HOLDS   |
+| 6   | `id-import-notion/src/content.rs` & `comments.rs`               | Page/block core (`FileFetcher`, `BlockClass`, `classify_block`, `RichSpan`, `TypedReference`, `Externalised`) and comment claims (`CommentsCoverage`, `CommentClaim`, `convert_comments`)                          | All documented symbols exist in `src/content.rs` and `src/comments.rs`                                             | HOLDS   |
+| 7   | `id-import-notion/src/databases.rs` & `rows.rs`                 | Database schema claims (`SchemaClaim`, `DatabaseConversion`, `convert_database`) and row notes/relations (`RowClaimKind`, `PropertyClaim`, `RelationReference`, `ExternalisedRelation`)                            | All documented symbols exist in `src/databases.rs` and `src/rows.rs`                                               | HOLDS   |
+| 8   | `id-import-notion/src/export.rs` & `export_only.rs`             | Export reader (`ExportArchive`, `parse_csv`, `match_export`, `record_export_matches`) and export-only degraded mode (`DegradedKey`, `DegradedIdentity`, `export_only_manifest`, `carry_degraded_identities`)       | All documented symbols exist in `src/export.rs` and `src/export_only.rs`                                           | HOLDS   |
+| 9   | `id-import-notion/src/fidelity.rs`, `reimport.rs`, `harness.rs` | Fidelity report (`FidelityReport`, `generate_report`), re-import diff/move reconciliation (`ReimportPlan`, `plan_reimport`, `rehome_moved_sources`), and acceptance harness (`HarnessOutcome`, `evaluate_harness`) | All documented symbols exist in `src/fidelity.rs`, `src/reimport.rs`, and `src/harness.rs`                         | HOLDS   |
+
+## Drifts to Follow Up
+
+None. All 9 checked claims across `id-hw-shell`, `id-import-local`, and `id-import-notion` hold against `HEAD` at `965a0f38d27eecbb12f4b4dfb53c9037d9d936e4`.

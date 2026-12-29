@@ -47,7 +47,9 @@ export function showTransactionNotifications(region, { user, label, signal, stor
     item.append(" " + text);
     options.set(value, choice);
   }
-  const save = add(controls, "button", "Save preferences");
+  const shared = store?.signed === true;
+  if (shared) add(controls, "p", "A signed choice applies in both ID and PM on refresh.");
+  const save = add(controls, "button", shared ? "Sign and save preferences" : "Save preferences");
   const retry = add(panel, "button", "Reload preferences");
   save.type = retry.type = "button";
   let current;
@@ -62,7 +64,8 @@ export function showTransactionNotifications(region, { user, label, signal, stor
   function edit() {
     if (!active() || !current || enabled.disabled) return;
     classes.disabled = !enabled.checked;
-    save.disabled = enabled.checked === current.enabled && options.get(current.mode).checked;
+    save.disabled = !(shared && current.revision === 0) &&
+      enabled.checked === current.enabled && options.get(current.mode).checked;
     status.textContent = save.disabled ? "" : "Unsaved changes.";
   }
   enabled.onchange = classes.onchange = edit;
@@ -81,7 +84,9 @@ export function showTransactionNotifications(region, { user, label, signal, stor
       options.get(current.mode).checked = true;
       classes.disabled = !current.enabled;
       enabled.disabled = controls.hidden = false;
-      status.textContent = writing ? "Preferences saved." : "";
+      if (shared && current.revision === 0) save.disabled = false;
+      status.textContent = writing ? "Preferences saved." :
+        shared && current.revision === 0 ? "Using this device’s choice until you sign." : "";
     } catch {
       if (!active()) return;
       current = undefined;

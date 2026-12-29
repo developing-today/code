@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
-"""http_json transport retry (#8584): a connection reset must not be
-fatal to a multi-hour export or restore; an HTTP error must not be
-retried (the API answered; it does not heal).
+"""http_json retries transport errors and transient D1 HTTP 429 overload.
+Other HTTP errors are not retried.
 
 Run: python3 -I infra/fleet-queue-backup/tests/test_http_retry.py
 """
@@ -85,6 +84,40 @@ class TestHttpRetry(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             fq_common.http_json("GET", "https://example.invalid/x", "tok")
         self.assertEqual(self.calls, 1)
+
+    def test_http_429_is_retried_then_succeeds(self):
+        def overloaded_then_ok(req, timeout=None):
+            self.calls += 1
+            if self.calls < 3:
+                raise urllib.error.HTTPError(
+                    req.full_url,
+                    429,
+                    "too many requests",
+                    {},
+                    io.BytesIO(b'{"errors":[{"code":7429}]}'),
+                )
+            return FakeResponse(json.dumps({"ok": True}).encode())
+
+        urllib.request.urlopen = overloaded_then_ok
+        out = fq_common.http_json("POST", "https://example.invalid/query", "tok")
+        self.assertEqual(out, {"ok": True})
+        self.assertEqual(self.calls, 3)
+
+    def test_http_429_exhaustion_reports_status_and_body(self):
+        def overloaded(req, timeout=None):
+            self.calls += 1
+            raise urllib.error.HTTPError(
+                req.full_url,
+                429,
+                "too many requests",
+                {},
+                io.BytesIO(b'{"errors":[{"code":7429}]}'),
+            )
+
+        urllib.request.urlopen = overloaded
+        with self.assertRaisesRegex(RuntimeError, "HTTP 429 after 5 attempts.*7429"):
+            fq_common.http_json("POST", "https://example.invalid/query", "tok")
+        self.assertEqual(self.calls, fq_common.HTTP_429_ATTEMPTS)
 
     def test_transport_failure_eventually_raises(self):
         def dead(req, timeout=None):

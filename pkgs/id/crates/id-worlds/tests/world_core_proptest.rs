@@ -11,8 +11,11 @@ fn non_blank_world_id() -> impl Strategy<Value = String> {
 }
 
 fn whitespace_only() -> impl Strategy<Value = String> {
-    proptest::collection::vec(prop_oneof![Just(' '), Just('\t'), Just('\n'), Just('\r')], 0..16)
-        .prop_map(|chars| chars.into_iter().collect())
+    proptest::collection::vec(
+        prop_oneof![Just(' '), Just('\t'), Just('\n'), Just('\r')],
+        0..16,
+    )
+    .prop_map(|chars| chars.into_iter().collect())
 }
 
 proptest! {

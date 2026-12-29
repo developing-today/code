@@ -27,7 +27,9 @@ pub const MAX_LEASE_MS: u64 = 120_000;
 pub const MAX_HINT_BYTES: usize = 2048;
 
 pub(super) fn hash(s: &str) -> bool {
-    s.len() == 64 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    s.len() == 64
+        && s.bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 pub(super) fn graph(s: &str) -> bool {
@@ -61,16 +63,21 @@ struct Hint {
 impl Hint {
     fn check(&self) -> Result<()> {
         ensure!(
-            self.schema == SCHEMA && graph(&self.doc) && hash(&self.host)
-                && self.serial <= SAFE_INTEGER && self.issued_ms < self.expires_ms
+            self.schema == SCHEMA
+                && graph(&self.doc)
+                && hash(&self.host)
+                && self.serial <= SAFE_INTEGER
+                && self.issued_ms < self.expires_ms
                 && self.expires_ms <= SAFE_INTEGER
                 && self.expires_ms - self.issued_ms <= MAX_LEASE_MS,
             "invalid directory entry"
         );
         if let Some(live) = &self.live {
             ensure!(
-                (1..=512).contains(&live.session.len()) && !live.session.chars().any(char::is_control)
-                    && hash(&live.head) && graph(&live.roster),
+                (1..=512).contains(&live.session.len())
+                    && !live.session.chars().any(char::is_control)
+                    && hash(&live.head)
+                    && graph(&live.roster),
                 "invalid session hint"
             );
         }
@@ -110,8 +117,11 @@ impl SignedHint {
         expires_ms: u64,
     ) -> Result<Self> {
         ensure!(
-            session.host == key_hex(key.verifying_key().to_bytes()) && graph(&session.doc)
-                && (1..=512).contains(&session.session.len()) && hash(head) && graph(roster),
+            session.host == key_hex(key.verifying_key().to_bytes())
+                && graph(&session.doc)
+                && (1..=512).contains(&session.session.len())
+                && hash(head)
+                && graph(roster),
             "session host or position mismatch"
         );
         let live = Live {
@@ -154,7 +164,10 @@ impl SignedHint {
         };
         hint.check()?;
         let signature = key.sign(&serde_json::to_vec(&hint)?);
-        let signed = Self { hint, signature: URL_SAFE_NO_PAD.encode(signature.to_bytes()) };
+        let signed = Self {
+            hint,
+            signature: URL_SAFE_NO_PAD.encode(signature.to_bytes()),
+        };
         signed.wire()?;
         Ok(signed)
     }
@@ -167,7 +180,10 @@ impl SignedHint {
     }
 
     fn parse(doc: &str, pin: [u8; 32], bytes: &[u8]) -> Result<Self> {
-        ensure!(bytes.len() <= MAX_HINT_BYTES && graph(doc), "directory input");
+        ensure!(
+            bytes.len() <= MAX_HINT_BYTES && graph(doc),
+            "directory input"
+        );
         let signed: Self = serde_json::from_slice(bytes)?;
         signed.hint.check()?;
         ensure!(
@@ -176,7 +192,8 @@ impl SignedHint {
         );
         let raw = URL_SAFE_NO_PAD.decode(&signed.signature)?;
         let signature = Signature::from_bytes(raw.as_slice().try_into()?);
-        VerifyingKey::from_bytes(&pin)?.verify_strict(&serde_json::to_vec(&signed.hint)?, &signature)?;
+        VerifyingKey::from_bytes(&pin)?
+            .verify_strict(&serde_json::to_vec(&signed.hint)?, &signature)?;
         Ok(signed)
     }
 }
@@ -253,20 +270,16 @@ pub struct Directory {
 
 impl fmt::Debug for Directory {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Directory").field("entries", &self.entries.len()).finish()
+        f.debug_struct("Directory")
+            .field("entries", &self.entries.len())
+            .finish()
     }
 }
 
 impl Directory {
     /// Ingest bytes from either carrier. Exact repeats do not advance the
     /// slot. Conflicts require a new, higher signed serial before use.
-    pub fn ingest(
-        &mut self,
-        doc: &str,
-        pin: [u8; 32],
-        bytes: &[u8],
-        now_ms: u64,
-    ) -> Result<bool> {
+    pub fn ingest(&mut self, doc: &str, pin: [u8; 32], bytes: &[u8], now_ms: u64) -> Result<bool> {
         let signed = SignedHint::parse(doc, pin, bytes)?;
         let next = &signed.hint;
         ensure!(next.fresh(now_ms), "stale directory hint");
@@ -280,12 +293,22 @@ impl Directory {
                 ensure!(!slot.conflict, "conflicting directory hint");
                 return Ok(false);
             }
-            ensure!(prior.serial < next.serial && prior.issued_ms <= next.issued_ms, "directory rollback");
+            ensure!(
+                prior.serial < next.serial && prior.issued_ms <= next.issued_ms,
+                "directory rollback"
+            );
         } else {
-            self.entries.retain(|_, slot| slot.signed.hint.issued_ms + MAX_LEASE_MS > now_ms);
+            self.entries
+                .retain(|_, slot| slot.signed.hint.issued_ms + MAX_LEASE_MS > now_ms);
             ensure!(self.entries.len() < MAX_ENTRIES, "directory full");
         }
-        self.entries.insert(key, Slot { signed, conflict: false });
+        self.entries.insert(
+            key,
+            Slot {
+                signed,
+                conflict: false,
+            },
+        );
         Ok(true)
     }
 
@@ -317,7 +340,11 @@ impl Directory {
             return Lookup::Stale;
         }
         let Some(live) = &hint.live else {
-            return if observed.is_none() { Lookup::NoSession } else { Lookup::Stale };
+            return if observed.is_none() {
+                Lookup::NoSession
+            } else {
+                Lookup::Stale
+            };
         };
         if access == Access::NotMember {
             return Lookup::NotMember;
@@ -329,8 +356,12 @@ impl Directory {
             return Lookup::Stale;
         }
         Lookup::Found(Target {
-            doc: hint.doc.clone(), carrier, host: pin, session: live.session.clone(),
-            head: live.head.clone(), roster: live.roster.clone(),
+            doc: hint.doc.clone(),
+            carrier,
+            host: pin,
+            session: live.session.clone(),
+            head: live.head.clone(),
+            roster: live.roster.clone(),
         })
     }
 }
@@ -360,7 +391,11 @@ fn slot(doc: &str, pin: [u8; 32]) -> Result<Vec<u8>> {
 impl<'a> Replica<'a> {
     /// Bind to the host's existing iroh-docs and blob adapters.
     pub const fn new(replica: &'a Doc, blobs: &'a Store, author: AuthorId) -> Self {
-        Self { replica, blobs, author }
+        Self {
+            replica,
+            blobs,
+            author,
+        }
     }
 
     async fn load(&self, key: &[u8]) -> Result<Option<Vec<u8>>> {
@@ -370,8 +405,10 @@ impl<'a> Replica<'a> {
         };
         let len = entry.content_len();
         ensure!(
-            entry.key() == key && entry.author() == self.author
-                && len > 0 && usize::try_from(len)? <= MAX_HINT_BYTES,
+            entry.key() == key
+                && entry.author() == self.author
+                && len > 0
+                && usize::try_from(len)? <= MAX_HINT_BYTES,
             "wrong directory entry"
         );
         let hash = entry.content_hash();
@@ -408,13 +445,17 @@ impl<'a> Replica<'a> {
                 }
                 let prior = SignedHint::parse(doc, pin, &old)?;
                 ensure!(
-                    prior.hint.serial < next.hint.serial && prior.hint.issued_ms <= next.hint.issued_ms,
+                    prior.hint.serial < next.hint.serial
+                        && prior.hint.issued_ms <= next.hint.issued_ms,
                     "directory conflict or rollback"
                 );
             }
-            self.replica.set_bytes(self.author, key, bytes.to_vec()).await?;
+            self.replica
+                .set_bytes(self.author, key, bytes.to_vec())
+                .await?;
             Ok(true)
-        }).await?
+        })
+        .await?
     }
 
     /// Read at most one local entry. A miss here is never global absence.

@@ -82,11 +82,7 @@
         "reasons": []
       },
       "repetitions": 3,
-      "p95SamplesMs": [
-        0.023708,
-        0.017569,
-        0.014559
-      ],
+      "p95SamplesMs": [0.023708, 0.017569, 0.014559],
       "privacy": {
         "sanitized": true,
         "strippedFieldCount": 0
@@ -172,11 +168,7 @@
         "reasons": []
       },
       "repetitions": 3,
-      "p95SamplesMs": [
-        0.003926,
-        0.002092,
-        0.002111
-      ],
+      "p95SamplesMs": [0.003926, 0.002092, 0.002111],
       "privacy": {
         "sanitized": true,
         "strippedFieldCount": 0
@@ -229,7 +221,7 @@
         "warmFrameMaxMs": 0.010585,
         "guestMs": 0.000827,
         "guestP95Ms": 0.000826,
-        "abiMs": 6.7e-05,
+        "abiMs": 6.7e-5,
         "renderMs": 0.000129,
         "snapshotMs": 0.000901,
         "restoreMs": 0.000163,
@@ -262,13 +254,7 @@
         "reasons": []
       },
       "repetitions": 5,
-      "p95SamplesMs": [
-        0.001266,
-        0.00126,
-        0.001226,
-        0.001207,
-        0.001166
-      ],
+      "p95SamplesMs": [0.001266, 0.00126, 0.001226, 0.001207, 0.001166],
       "privacy": {
         "sanitized": true,
         "strippedFieldCount": 0
@@ -354,13 +340,7 @@
         "reasons": []
       },
       "repetitions": 5,
-      "p95SamplesMs": [
-        0.005068,
-        0.005062,
-        0.005181,
-        0.005322,
-        0.005022
-      ],
+      "p95SamplesMs": [0.005068, 0.005062, 0.005181, 0.005322, 0.005022],
       "privacy": {
         "sanitized": true,
         "strippedFieldCount": 0
@@ -446,11 +426,7 @@
         "reasons": []
       },
       "repetitions": 3,
-      "p95SamplesMs": [
-        2.026776,
-        1.759521,
-        1.845817
-      ],
+      "p95SamplesMs": [2.026776, 1.759521, 1.845817],
       "privacy": {
         "sanitized": true,
         "strippedFieldCount": 0
@@ -536,11 +512,7 @@
         "reasons": []
       },
       "repetitions": 3,
-      "p95SamplesMs": [
-        0.97849,
-        0.81033,
-        0.725141
-      ],
+      "p95SamplesMs": [0.97849, 0.81033, 0.725141],
       "privacy": {
         "sanitized": true,
         "strippedFieldCount": 0
@@ -626,11 +598,7 @@
         "reasons": []
       },
       "repetitions": 3,
-      "p95SamplesMs": [
-        1.943007,
-        3.132057,
-        0.555279
-      ],
+      "p95SamplesMs": [1.943007, 3.132057, 0.555279],
       "privacy": {
         "sanitized": true,
         "strippedFieldCount": 0
@@ -716,11 +684,7 @@
         "reasons": []
       },
       "repetitions": 3,
-      "p95SamplesMs": [
-        3.961055,
-        5.140422,
-        0.448097
-      ],
+      "p95SamplesMs": [3.961055, 5.140422, 0.448097],
       "privacy": {
         "sanitized": true,
         "strippedFieldCount": 0
@@ -806,11 +770,7 @@
         "reasons": []
       },
       "repetitions": 3,
-      "p95SamplesMs": [
-        0.495027,
-        0.439881,
-        3.11147
-      ],
+      "p95SamplesMs": [0.495027, 0.439881, 3.11147],
       "privacy": {
         "sanitized": true,
         "strippedFieldCount": 0
@@ -896,11 +856,7 @@
         "reasons": []
       },
       "repetitions": 3,
-      "p95SamplesMs": [
-        2.694014,
-        4.823391,
-        1.172584
-      ],
+      "p95SamplesMs": [2.694014, 4.823391, 1.172584],
       "privacy": {
         "sanitized": true,
         "strippedFieldCount": 0
@@ -986,11 +942,7 @@
         "reasons": []
       },
       "repetitions": 3,
-      "p95SamplesMs": [
-        3.204278,
-        3.71723,
-        1.894271
-      ],
+      "p95SamplesMs": [3.204278, 3.71723, 1.894271],
       "privacy": {
         "sanitized": true,
         "strippedFieldCount": 0
@@ -1076,11 +1028,7 @@
         "reasons": []
       },
       "repetitions": 3,
-      "p95SamplesMs": [
-        3.918981,
-        5.019705,
-        5.425758
-      ],
+      "p95SamplesMs": [3.918981, 5.019705, 5.425758],
       "privacy": {
         "sanitized": true,
         "strippedFieldCount": 0
@@ -1166,11 +1114,7 @@
         "reasons": []
       },
       "repetitions": 3,
-      "p95SamplesMs": [
-        3.024976,
-        2.924094,
-        2.406105
-      ],
+      "p95SamplesMs": [3.024976, 2.924094, 2.406105],
       "privacy": {
         "sanitized": true,
         "strippedFieldCount": 0
@@ -1256,11 +1200,7 @@
         "reasons": []
       },
       "repetitions": 3,
-      "p95SamplesMs": [
-        1.919059,
-        3.632075,
-        0.722862
-      ],
+      "p95SamplesMs": [1.919059, 3.632075, 0.722862],
       "privacy": {
         "sanitized": true,
         "strippedFieldCount": 0
@@ -1346,11 +1286,7 @@
         "reasons": []
       },
       "repetitions": 3,
-      "p95SamplesMs": [
-        1.018637,
-        0.731087,
-        0.464519
-      ],
+      "p95SamplesMs": [1.018637, 0.731087, 0.464519],
       "privacy": {
         "sanitized": true,
         "strippedFieldCount": 0
@@ -1436,11 +1372,7 @@
         "reasons": []
       },
       "repetitions": 3,
-      "p95SamplesMs": [
-        2.048289,
-        1.005969,
-        1.186501
-      ],
+      "p95SamplesMs": [2.048289, 1.005969, 1.186501],
       "privacy": {
         "sanitized": true,
         "strippedFieldCount": 0
@@ -1526,11 +1458,7 @@
         "reasons": []
       },
       "repetitions": 3,
-      "p95SamplesMs": [
-        5.559299,
-        3.334227,
-        4.521428
-      ],
+      "p95SamplesMs": [5.559299, 3.334227, 4.521428],
       "privacy": {
         "sanitized": true,
         "strippedFieldCount": 0
@@ -1616,11 +1544,7 @@
         "reasons": []
       },
       "repetitions": 3,
-      "p95SamplesMs": [
-        2.988947,
-        1.996172,
-        0.585033
-      ],
+      "p95SamplesMs": [2.988947, 1.996172, 0.585033],
       "privacy": {
         "sanitized": true,
         "strippedFieldCount": 0
@@ -1706,11 +1630,7 @@
         "reasons": []
       },
       "repetitions": 3,
-      "p95SamplesMs": [
-        4.852917,
-        0.878763,
-        1.457983
-      ],
+      "p95SamplesMs": [4.852917, 0.878763, 1.457983],
       "privacy": {
         "sanitized": true,
         "strippedFieldCount": 0
@@ -1796,11 +1716,7 @@
         "reasons": []
       },
       "repetitions": 3,
-      "p95SamplesMs": [
-        9.518722,
-        6.501006,
-        6.480351
-      ],
+      "p95SamplesMs": [9.518722, 6.501006, 6.480351],
       "privacy": {
         "sanitized": true,
         "strippedFieldCount": 0

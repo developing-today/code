@@ -312,6 +312,7 @@ write_ocdb_marker() { date -d "$1" +%s >"$OCDB_MARKER"; }
 write_ocdb_zstd_marker() { date -d "$1" +%s >"$OCDB_ZSTD_MARKER"; }
 run_watchdog_opencode_db() {
   HOME="$HOME_DIR" LAPTOP_BACKUPS_RECORD="$RECORD" WATCHDOG_STUB_TRIGGERS="$TRIG" \
+    OPENCODE_DB_FULL_COPY="${1:-1}" \
     LAPTOP_BACKUPS_OPENCODE_DB_MARKER="$OCDB_MARKER" \
     LAPTOP_BACKUPS_OPENCODE_DB_ZSTD_MARKER="$OCDB_ZSTD_MARKER" \
     PATH="$BIN:$PATH" bash "$SCRIPT" 26 opencode-db >"$TMP_ROOT/out.log" 2>&1
@@ -344,6 +345,12 @@ write_ocdb_zstd_marker "1 hour ago"
 write_ocdb_marker "40 hours ago"
 run_watchdog_opencode_db
 expect_named_failure opencode-db-restic-stale opencode-db-backup
+
+# A stale zstd marker does not gate the normal delta-only schedule.
+write_ocdb_marker "1 hour ago"
+write_ocdb_zstd_marker "40 hours ago"
+run_watchdog_opencode_db 0
+expect_ok opencode-db-delta-fresh-without-zstd
 
 # cold-store job: fresh trigger + success result + fresh ledger -> 0
 set_cs_trigger "1 hour ago"

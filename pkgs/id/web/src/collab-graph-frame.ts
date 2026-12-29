@@ -68,8 +68,12 @@ function reader(frame: Uint8Array) {
       const map: Record<string, unknown> = Object.create(null);
       for (let i = 0; i < n; i++) {
         const key = value(depth + 1);
-        requireGraph(typeof key === "string" && !Object.hasOwn(map, key) &&
-          !["__proto__", "constructor", "prototype"].includes(key), "invalid map key");
+        requireGraph(
+          typeof key === "string" &&
+            !Object.hasOwn(map, key) &&
+            !["__proto__", "constructor", "prototype"].includes(key),
+          "invalid map key",
+        );
         map[key] = value(depth + 1);
       }
       return map;
@@ -79,7 +83,13 @@ function reader(frame: Uint8Array) {
     for (let i = 0; i < n; i++) array.push(value(depth + 1));
     return array;
   }
-  return { array: () => arraySize(u8()), read: () => value(0), get pos() { return pos; } };
+  return {
+    array: () => arraySize(u8()),
+    read: () => value(0),
+    get pos() {
+      return pos;
+    },
+  };
 }
 
 export type GraphCursor =
@@ -88,9 +98,18 @@ export type GraphCursor =
 
 // The same strict MessagePack subset as the recorded step decoder. A
 // presence frame cannot claim evidence, advance a watermark or be signed.
+function hasControlChar(s: string): boolean {
+  for (let i = 0; i < s.length; i++) {
+    const code = s.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+}
+
 export function graphCursor(frame: Uint8Array): GraphCursor | undefined {
   const r = reader(frame);
-  const n = r.array(), tag = r.read();
+  const n = r.array(),
+    tag = r.read();
   if (tag !== 4 && tag !== 6) return;
   requireGraph(frame.length <= 512 && (tag === 6 ? n === 2 : n >= 4 && n <= 6), "cursor shape");
   const id = r.read();
@@ -99,31 +118,46 @@ export function graphCursor(frame: Uint8Array): GraphCursor | undefined {
     requireGraph(r.pos === frame.length, "cursor trailing bytes");
     return { tag, id };
   }
-  const head = r.read(), anchor = r.read();
-  const name = n > 4 ? r.read() : null, idle = n > 5 ? r.read() : null;
-  requireGraph(r.pos === frame.length && index(head) && index(anchor) &&
-    head <= 0x7fffffff && anchor <= 0x7fffffff &&
-    (name === null || (typeof name === "string" && name.length <= 128 && !/[\x00-\x1f\x7f]/.test(name))) &&
-    (idle === null || (index(idle) && idle <= 0xffffffff)), "cursor fields");
+  const head = r.read(),
+    anchor = r.read();
+  const name = n > 4 ? r.read() : null,
+    idle = n > 5 ? r.read() : null;
+  requireGraph(
+    r.pos === frame.length &&
+      index(head) &&
+      index(anchor) &&
+      head <= 0x7fffffff &&
+      anchor <= 0x7fffffff &&
+      (name === null || (typeof name === "string" && name.length <= 128 && !hasControlChar(name))) &&
+      (idle === null || (index(idle) && idle <= 0xffffffff)),
+    "cursor fields",
+  );
   return { tag, id, head, anchor, name: name ?? undefined, idle: idle ?? undefined };
 }
 
 export function cursorBytes(client: number, head: number, anchor: number) {
-  requireGraph(index(client) && index(head) && index(anchor) &&
-    head <= 0x7fffffff && anchor <= 0x7fffffff, "selection");
+  requireGraph(
+    index(client) && index(head) && index(anchor) && head <= 0x7fffffff && anchor <= 0x7fffffff,
+    "selection",
+  );
   return new Uint8Array(wire.pack([4, client, head, anchor]));
 }
 
 function decode(frame: Uint8Array) {
   const r = reader(frame);
   requireGraph(r.array() === 4 && r.read() === 1, "expected steps");
-  const base = r.read(), count = r.array();
+  const base = r.read(),
+    count = r.array();
   requireGraph(index(base) && count > 0 && count <= MAX_STEPS_PER_MESSAGE && index(base + count), "version or count");
   const start = r.pos;
   const entries = [];
   for (let i = 0; i < count; i++) entries.push(r.read());
-  const stepBytes = r.pos - start, clientID = r.read();
-  requireGraph(index(clientID) && stepBytes <= MAX_STEPS_MESSAGE_BYTES && r.pos === frame.length, "step bytes or client");
+  const stepBytes = r.pos - start,
+    clientID = r.read();
+  requireGraph(
+    index(clientID) && stepBytes <= MAX_STEPS_MESSAGE_BYTES && r.pos === frame.length,
+    "step bytes or client",
+  );
   return { base, clientID, stepBytes, entries };
 }
 

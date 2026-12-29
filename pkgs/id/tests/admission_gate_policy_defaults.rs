@@ -1,5 +1,16 @@
 //! `GatePolicy` allowlist and `StaticSignerDirectory` membership oracles
 //! (issue #10192).
+//!
+//! ABI drift audit note (`Refs #20792`, `Refs #20785`): this suite exercises
+//! host-side `id::admission_gate` (backed by
+//! `pkgs/id/crates/id-core/src/admission_gate.rs`: `GatePolicy`,
+//! `StaticSignerDirectory`, `AdmissionGate`, `ScopeBindingAuthorizer`) and
+//! `id_core::signed_envelope` (`SUITE_ED25519`). It runs strictly on the Rust
+//! host layer above the Wasm32 guest ABI defined in
+//! `pkgs/id/examples/roc-world/ABI.md`,
+//! `pkgs/id/examples/roc-world/platform.roc`, and
+//! `pkgs/id/crates/id-worlds/src/sandbox.rs`, with no guest FFI or Roc
+//! platform binding drift.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 

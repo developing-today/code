@@ -319,6 +319,15 @@ async function putPool(items, concurrency, fn) {
   if (hasErr) throw firstErr;
 }
 
+// SQLite adapters can bind a zero-byte ArrayBuffer as SQL NULL, the
+// marker for external storage. Emit an explicit empty BLOB instead.
+function blobTuple(args, hash, bytes) {
+  args.push(hash, bytes.length);
+  if (bytes.length === 0) return "(?,?,zeroblob(0))";
+  args.push(bytes.length > INLINE ? null : bytes.slice().buffer);
+  return "(?,?,?)";
+}
+
 async function saveBlobs(db,bucket,batch,blobs,concurrency=MAX_R2_CONCURRENCY) {
   // pack() and unpack() both verify the digest and exact length. Blobs
   // missing from a metadata-only pack never reserve or poison a hash.
@@ -329,15 +338,19 @@ async function saveBlobs(db,bucket,batch,blobs,concurrency=MAX_R2_CONCURRENCY) {
       bucket.put(key(hash), bytes, { onlyIf: { etagDoesNotMatch: "*" } }));
   }
   for (const [hash, bytes] of entries) {
-    const isExt = bytes.length > INLINE;
-    batch.push(db.prepare("INSERT INTO blobs(hash,size,data) VALUES(?,?,?) ON CONFLICT(hash) DO NOTHING")
-      .bind(hash, bytes.length, isExt ? null : bytes.slice().buffer));
+    const args = [];
+    const tuple = blobTuple(args, hash, bytes);
+    batch.push(db.prepare(`INSERT INTO blobs(hash,size,data) VALUES${tuple} ON CONFLICT(hash) DO NOTHING`)
+      .bind(...args));
   }
 }
 
 async function loadBlob(bucket,obj,row) {
   check(row.size===obj.size,"Content unavailable for this descriptor",404);
-  const value = row.data===null ? await (await bucket.get(key(obj.hash)))?.arrayBuffer() : row.data;
+  // A legacy zero-size blob row can contain SQL NULL. Its presence is
+  // required above, and the ordinary size and content checks still apply.
+  const value = row.data !== null ? row.data : row.size === 0 ? new Uint8Array() :
+    await (await bucket.get(key(obj.hash)))?.arrayBuffer();
   check(value!=null,"Content temporarily unavailable",503);
   const bytes=new Uint8Array(value);
   check(bytes.length===obj.size && digest(bytes)===obj.hash,"Stored content failed verification",503);
@@ -1294,11 +1307,9 @@ export async function putChunkedPack(db, bucket, itemsOrPack, options = {}) {
   for (let i = 0; i < blobEntries.length; i += 30) {
     const slice = blobEntries.slice(i, i + 30);
     const args = [];
-    for (const [hash, bytes] of slice) {
-      args.push(hash, bytes.length, bytes.length > INLINE ? null : bytes.slice().buffer);
-    }
+    const tuples = slice.map(([hash, bytes]) => blobTuple(args, hash, bytes));
     stmts.push(db.prepare(
-      `INSERT INTO blobs(hash,size,data) VALUES ${slice.map(() => "(?,?,?)").join(",")} ON CONFLICT(hash) DO NOTHING`,
+      `INSERT INTO blobs(hash,size,data) VALUES ${tuples.join(",")} ON CONFLICT(hash) DO NOTHING`,
     ).bind(...args));
   }
   const batches = Math.ceil(stmts.length / limitBatch);

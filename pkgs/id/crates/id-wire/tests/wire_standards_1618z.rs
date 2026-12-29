@@ -41,7 +41,9 @@ fn golden_thin_vectors_decode_and_reencode_identically() -> Result<(), String> {
         let reencoded = encode_thin_frame(&frame)
             .map_err(|e| format!("failed to re-encode golden vector {label}: {e:?}"))?;
         if reencoded != raw {
-            return Err(format!("re-encoded bytes drifted for golden vector {label}"));
+            return Err(format!(
+                "re-encoded bytes drifted for golden vector {label}"
+            ));
         }
         if frame.message.room_id() != "lobby" {
             return Err(format!(

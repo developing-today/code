@@ -12,6 +12,7 @@ import {
 } from "../notices-panel.mjs";
 
 const FORBIDDEN_LICENSE_RE = /(?:CC-BY-NC|NC-SA|NC-ND|\b(?:A|L)?GPL(?:-\d|\s|\b)|\bSSPL\b|\bBUSL\b)/i;
+const EXPECTED_NOTICE_COUNT = NOTICE_FILES.length;
 
 function makeMockDocument() {
   const createEl = (tag) => {
@@ -52,8 +53,11 @@ function makeMockDocument() {
   };
 }
 
-test("notices-panel extracts safe attribution fields and excludes raw evidence prose across all 17 verified notice JSONs (oracle: commercial-safe UI credits)", () => {
-  assert.equal(NOTICE_FILES.length, 17);
+test("notices-panel extracts safe attribution fields and excludes raw evidence prose across all verified notice JSONs (oracle: commercial-safe UI credits)", () => {
+  assert.ok(
+    EXPECTED_NOTICE_COUNT >= 22,
+    `expected at least 22 verified notice JSONs, got ${EXPECTED_NOTICE_COUNT}`,
+  );
   const noticesDir = path.resolve(path.dirname(new URL(import.meta.url).pathname), "../notices");
   const entries = NOTICE_FILES.map((file) => {
     const raw = JSON.parse(fs.readFileSync(path.join(noticesDir, file), "utf8"));
@@ -94,7 +98,7 @@ test("notices-panel rejects javascript: URLs and provides non-empty fallback not
   assert.equal("evidence" in safe, false);
 
   const fallback = buildRegistryFallbackNotices();
-  assert.equal(fallback.length, 17);
+  assert.equal(fallback.length, EXPECTED_NOTICE_COUNT);
 });
 
 test("notices-panel validates noticesDocUrl and rejects control chars, backslashes, credentials, and traversal (oracle: R2 XSS & URL hardening)", () => {
@@ -171,7 +175,11 @@ test("notices-panel fails safely on revoked entries Proxy, hostile Array Proxies
   revokeArr();
   const doc1 = makeMockDocument();
   const sec1 = renderNoticesDom(revokedArr, doc1);
-  assert.equal(sec1.children[2].children.length, 17, "revoked entries Proxy must fall back to 17 registry notices");
+  assert.equal(
+    sec1.children[2].children.length,
+    EXPECTED_NOTICE_COUNT,
+    "revoked entries Proxy must fall back to registry notices",
+  );
 
   const throwingLenProxy = new Proxy([1], {
     get(target, prop, receiver) {
@@ -181,7 +189,11 @@ test("notices-panel fails safely on revoked entries Proxy, hostile Array Proxies
   });
   const doc2 = makeMockDocument();
   const sec2 = renderNoticesDom(throwingLenProxy, doc2);
-  assert.equal(sec2.children[2].children.length, 17, "throwing .length Proxy must fall back cleanly");
+  assert.equal(
+    sec2.children[2].children.length,
+    EXPECTED_NOTICE_COUNT,
+    "throwing .length Proxy must fall back cleanly",
+  );
 
   const throwingIterProxy = new Proxy([{ systemId: "wasm4", component: "WASM-4", spdx: "MIT" }], {
     get(target, prop, receiver) {
@@ -197,8 +209,15 @@ test("notices-panel fails safely on revoked entries Proxy, hostile Array Proxies
   revokeItem();
   const doc4 = makeMockDocument();
   const sec4 = renderNoticesDom([null, revokedItem], doc4);
-  assert.equal(sec4.children[2].children.length, 17, "0 valid sanitized items must fall back to registry notices");
-  assert.match(sec4.children[1].textContent, /17 verified cartridge-machine runtime notices/);
+  assert.equal(
+    sec4.children[2].children.length,
+    EXPECTED_NOTICE_COUNT,
+    "0 valid sanitized items must fall back to registry notices",
+  );
+  assert.match(
+    sec4.children[1].textContent,
+    new RegExp(`${EXPECTED_NOTICE_COUNT} verified cartridge-machine runtime notices`),
+  );
 
   for (const badBase of [null, 42, {}, "", "   "]) {
     const requestedUrls = [];
@@ -206,10 +225,94 @@ test("notices-panel fails safely on revoked entries Proxy, hostile Array Proxies
       requestedUrls.push(url);
       return { ok: false };
     });
-    assert.equal(loaded.length, 17);
+    assert.equal(loaded.length, EXPECTED_NOTICE_COUNT);
     assert.ok(
       requestedUrls.every((u) => u.startsWith("/try/platforms/notices/")),
       `expected default /try/platforms/notices/ base for ${String(badBase)}`,
     );
   }
 });
+
+test("notices-panel extracts app/cartridge fields, renders Vendor Mirror directly below True Source, and rejects unsafe vendorUrl (oracle: M2 Interface Contract #1)", () => {
+  const upstreamSha = "761e3ffc63f43e6a849e80714122feff2afca208";
+  const vendorSha = "1111111111111111111111111111111111111111";
+  const upstreamSourceUrl = `https://github.com/JohnEarnest/chip8Archive/tree/${upstreamSha}`;
+  const vendorUrl = `https://github.com/developing-today-vendored/chip8Archive/tree/${vendorSha}`;
+
+  const appEntry = extractSafeNoticeEntry({
+    id: "chip8",
+    title: "CHIP-8",
+    license: "MIT OR Apache-2.0",
+    author: "developing.today LLC & contributors",
+    copyright: "Copyright developing.today LLC & contributors to the project.",
+    sourceUrl: `https://github.com/developing-today/code/tree/${"a".repeat(40)}/pkgs/id/apps/chip8`,
+    upstreamSourceUrl,
+    upstreamRevision: upstreamSha,
+    vendorUrl,
+    vendorRevision: vendorSha,
+    licenseSource: "repo-default",
+  });
+  assert.ok(appEntry);
+  assert.equal(appEntry.systemId, "chip8");
+  assert.equal(appEntry.component, "CHIP-8");
+  assert.equal(appEntry.spdx, "MIT OR Apache-2.0");
+  assert.equal(appEntry.upstreamSourceUrl, upstreamSourceUrl);
+  assert.equal(appEntry.vendorUrl, vendorUrl);
+  assert.equal(appEntry.vendorRevision, vendorSha);
+
+  const doc = makeMockDocument();
+  const section = renderNoticesDom(
+    [{ systemId: "wasm4", component: "WASM-4", spdx: "ISC", upstreamUrl: "https://github.com/aduros/wasm4" }],
+    doc,
+    { appNotice: appEntry },
+  );
+  // Top-level structure preserved
+  assert.equal(section.children[0].tagName, "H2");
+  assert.equal(section.children[1].tagName, "P");
+  assert.equal(section.children[2].tagName, "UL");
+  // appNotice prepended first with data-notice-kind="app"
+  const ul = section.children[2];
+  assert.equal(ul.children.length, 2);
+  const appLi = ul.children[0];
+  assert.equal(appLi.getAttribute("data-notice-kind"), "app");
+
+  const linksBox = appLi.children.find((c) => c.className === "notice-source-links");
+  assert.ok(linksBox, "expected notice-source-links container");
+  assert.equal(linksBox.children.length, 2);
+  assert.equal(linksBox.children[0].className, "notice-true-source");
+  assert.equal(linksBox.children[1].className, "notice-vendor-mirror");
+  const trueLink = linksBox.children[0].children.find((c) => c.tagName === "A");
+  const vendorLink = linksBox.children[1].children.find((c) => c.tagName === "A");
+  assert.equal(trueLink.getAttribute("data-notice-link"), "true-source");
+  assert.equal(trueLink.getAttribute("href"), upstreamSourceUrl);
+  assert.equal(vendorLink.getAttribute("data-notice-link"), "vendor-mirror");
+  assert.equal(vendorLink.getAttribute("href"), vendorUrl);
+
+  // Hostile vendorUrl values rejected
+  for (const badVendorUrl of [
+    "javascript:alert(1)",
+    "data:text/html,evil",
+    "https://user:pass@example.com/mirror",
+    "https://example.com/\u0000mirror",
+    "https://example.com/a\\b",
+  ]) {
+    const safe = extractSafeNoticeEntry({
+      id: "chip8",
+      license: "MIT",
+      vendorUrl: badVendorUrl,
+    });
+    assert.equal(safe.vendorUrl, null, `vendorUrl must reject ${JSON.stringify(badVendorUrl)}`);
+  }
+
+  // Revoked Proxy opts.appNotice fails safely without throwing
+  const { proxy: revokedApp, revoke: revokeApp } = Proxy.revocable({}, {});
+  revokeApp();
+  const doc2 = makeMockDocument();
+  const sec2 = renderNoticesDom(
+    [{ systemId: "wasm4", component: "WASM-4", spdx: "ISC" }],
+    doc2,
+    { appNotice: revokedApp },
+  );
+  assert.equal(sec2.children[2].children.length, 1);
+});
+

@@ -24,7 +24,7 @@ By name, never by value in files or commands. The resolution path is the secrets
 
 **Why did placement pick Blacksmith?**
 
-Placement is a tiered cascade over the surfaces in `fleet-surfaces.json`: free GitHub-hosted Actions capacity first (Tier 1, least-loaded owner first), then Blacksmith (Tier 2) within its monthly budget — Blacksmith is a budgeted fallback, not a default, and a dispatch can require explicit allowance for paid capacity. A `--followup` dispatch sticks to the previous session's surface when that surface still has capacity and its owner's queued count is below the sticky threshold (2 on every shipped surface). See also: why did placement pick _anything_ — it picks from live capacity and local session history, per owner, not per repository whim.
+It no longer can: Blacksmith was disabled on 2026-12-28 (backed out org-wide) — the cascade's Tier 2 is commented out, the surface ships as status `disabled`, and the coordinator refuses Blacksmith claims. Before the disable, placement was a tiered cascade over the surfaces in `fleet-surfaces.json`: free GitHub-hosted Actions capacity first (Tier 1, least-loaded owner first), then Blacksmith (Tier 2) within its monthly budget — a budgeted fallback, not a default, with explicit allowance required for paid capacity. A `--followup` dispatch sticks to the previous session's surface when that surface still has capacity and its owner's queued count is below the sticky threshold (2 on every shipped surface). See also: why did placement pick _anything_ — it picks from live capacity and local session history, per owner, not per repository whim.
 
 **What is an `fp_` handle?**
 

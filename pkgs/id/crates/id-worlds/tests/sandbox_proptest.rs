@@ -209,10 +209,13 @@ proptest! {
             Ok(_) => return Err(TestCaseError::fail("expected GuestProfileRefusal::IncompletePair")),
             Err(e) => e,
         };
-        prop_assert!(matches!(
-            inc_err.downcast_ref::<GuestProfileRefusal>(),
-            Some(GuestProfileRefusal::IncompletePair { .. })
-        ));
+        prop_assert!(
+            matches!(
+                inc_err.downcast_ref::<GuestProfileRefusal>(),
+                Some(GuestProfileRefusal::IncompletePair { .. })
+            ),
+            "expected an incomplete guest profile pair"
+        );
     }
 
     #[test]

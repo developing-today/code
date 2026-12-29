@@ -21,20 +21,20 @@ A live arcade score (100 a run full and right, 10 a filled cell, 50 off a broken
 
 ## Commands
 
-| Command                     | Effect                                       |
-| --------------------------- | -------------------------------------------- |
-| `as p1\|spectator`          | Choose the viewer                            |
-| `set <row> <col> <digit>`   | Fill a white cell with 1 to 9                |
-| `clear <row> <col>`         | Empty a white cell                           |
-| `mark <row> <col> <digits>` | Toggle pencil marks, such as `mark 1 2 357`  |
-| `check`                     | Count right runs and name the broken ones    |
-| `hint`                      | Fill the first empty or wrong cell           |
-| `undo`                      | Take back the last set, clear, mark or hint (never refunds a hint or strike) |
-| `reset` (`restart`)         | Empty the grid; hints/strikes spent stay spent |
-| `giveup` (`give up`, `resign`) | Fail this puzzle now                      |
-| `next`                      | Deal the next puzzle once this one is solved or failed |
-| `new <seed>`                | Start a new match                            |
-| `help`, `quit`              | Show the commands, or end the session        |
+| Command                        | Effect                                                                       |
+| ------------------------------ | ---------------------------------------------------------------------------- |
+| `as p1\|spectator`             | Choose the viewer                                                            |
+| `set <row> <col> <digit>`      | Fill a white cell with 1 to 9                                                |
+| `clear <row> <col>`            | Empty a white cell                                                           |
+| `mark <row> <col> <digits>`    | Toggle pencil marks, such as `mark 1 2 357`                                  |
+| `check`                        | Count right runs and name the broken ones                                    |
+| `hint`                         | Fill the first empty or wrong cell                                           |
+| `undo`                         | Take back the last set, clear, mark or hint (never refunds a hint or strike) |
+| `reset` (`restart`)            | Empty the grid; hints/strikes spent stay spent                               |
+| `giveup` (`give up`, `resign`) | Fail this puzzle now                                                         |
+| `next`                         | Deal the next puzzle once this one is solved or failed                       |
+| `new <seed>`                   | Start a new match                                                            |
+| `help`, `quit`                 | Show the commands, or end the session                                        |
 
 Commands are case-insensitive, button labels work typed verbatim (`[Hint]`, `Give Up`, `Next puzzle`, `New match`), and `place`/`put`, `erase` and `pencil` alias `set`, `clear` and `mark`. Extra arguments, redundant fills and duplicate pencil digits are refused rather than silently ignored. Only `p1` solves or starts a new match; `spectator` only watches.
 

@@ -9,6 +9,12 @@ import lib.Ui
 # implementing the 8-callback Plaza ABI v1 in `../roc-world/ABI.md`
 # (`init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`,
 # `restore`) with semantic `Ui` JSON output and total `restore` fallback.
+# ABI drift-audit note: all 8 callbacks (`init`, `update`, `view`, `layout`,
+# `records`, `wants`, `snapshot`, `restore`) match `pkgs/id/examples/roc-html/platform.roc`
+# and `pkgs/id/examples/roc-world/package.roc` verbatim; sibling ABI contracts live in
+# `pkgs/id/examples/roc-world/ABI.md`, `pkgs/id/examples/roc-world/platform.roc`,
+# `pkgs/id/examples/roc-web-wasm/ABI.md`, `pkgs/id/examples/roc-web-wasm/platform.roc`,
+# and `pkgs/id/examples/roc-stdio/platform.roc` (Refs #20792, Refs #20785).
 
 Model : { count : U64 }
 

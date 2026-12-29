@@ -7,8 +7,7 @@
 
 use ed25519_dalek::SigningKey;
 use id_sync::artifact::{
-    ProfileError, RecordProfile, SignedArtifact, is_friend_request_id, record_profile,
-    signed_bytes,
+    ProfileError, RecordProfile, SignedArtifact, is_friend_request_id, record_profile, signed_bytes,
 };
 use proptest::prelude::*;
 use serde_json::json;

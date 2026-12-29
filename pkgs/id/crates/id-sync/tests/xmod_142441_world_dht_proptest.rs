@@ -41,7 +41,13 @@ impl AnnounceSink for MemSink {
 }
 
 fn valid_addr_strategy() -> impl Strategy<Value = SocketAddrV4> {
-    (1_u8..=223_u8, any::<u8>(), any::<u8>(), 1_u8..=254_u8, 1_u16..=u16::MAX)
+    (
+        1_u8..=223_u8,
+        any::<u8>(),
+        any::<u8>(),
+        1_u8..=254_u8,
+        1_u16..=u16::MAX,
+    )
         .prop_map(|(a, b, c, d, port)| SocketAddrV4::new(Ipv4Addr::new(a, b, c, d), port))
 }
 

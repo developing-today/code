@@ -23,14 +23,14 @@ Declared in `app.toml` (`id = "lora-link-budget"`, `version = "0.1.0"`, `primary
 - **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc` defines `wants = |_model| "{}"`)
 - **Tests:** 34 inline `expect` tests in `core/App.roc` (`roc test core/main.roc`)
 
-From this app's directory inside the `pkgs/id` Nix development shell:
+From the repository root using the pinned `pkgs/id` Nix development shell:
 
 ```sh
-roc test core/main.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
-node test-web.mjs
+nix develop ./pkgs/id --command roc test pkgs/id/apps/lora-link-budget/core/main.roc  # 34 inline expect checks in core/App.roc
+nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/lora-link-budget && bash program/build.sh'
+nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/lora-link-budget && bash web/build.sh'
+nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/lora-link-budget && bash stdio/build.sh'
+nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/lora-link-budget && node test-web.mjs'
 ```
 
 ## Challenge campaign
@@ -42,7 +42,7 @@ each job from its prompt.
 
 - **Goal and buttons:** the view always shows a `GOAL` line and a declared,
   state-aware `Buttons:` row (for example `Buttons: [Answer] [+] [-] [Up]
-  [Down] [Hint] [Score] [Quit] [Reset]` while a job is live). Every label
+[Down] [Hint] [Score] [Quit] [Reset]` while a job is live). Every label
   works verbatim typed in the state where it is shown, case- and
   bracket-insensitively (`[Play]`, `PLAY` and `play` are the same command),
   and the Panel actions send the same words. Aliases (`start`, `clue`,
@@ -82,10 +82,11 @@ each job from its prompt.
   Challenge state cannot be typed in as a command, impossible scores and
   states are rejected, and a malformed save starts fresh with a notice
   instead of failing silently.
+
 ## Host ABI & Platform Contracts
 
-- **Canonical ABI specs:** [`roc-world` ABI](../../examples/roc-world/ABI.md) and [`roc-web-wasm` ABI](../../examples/roc-web-wasm/ABI.md)
-- **Manifest (`app.toml`):** `id = "lora-link-budget"`, `name = "LoRa Link Budget"`, `version = "0.1.0"`, `[program] kind = "roc-world"` (`source = "program/"`), `[interfaces.web] mode = "adapter"` (`route = "/lora-link-budget"`), `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/lora-link-budget-web.wasm"`
+- **Canonical ABI specs:** [`roc-world` ABI](../../examples/roc-world/ABI.md), [`roc-web-wasm` ABI](../../examples/roc-web-wasm/ABI.md), [`roc-stdio` host guide](../../examples/roc-stdio/README.md), and [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
+- **Manifest (`app.toml`):** `id = "lora-link-budget"`, `name = "LoRa Link Budget"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program] kind = "roc-world"` (`source = "program/"`), `[interfaces.web] mode = "adapter"` (`route = "/lora-link-budget"`), `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/lora-link-budget-web.wasm"`
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Target bindings:** `program/main.roc` (`App.program` on `roc-world`), `web/main.roc` (`App.program` on `roc-web-wasm`), and `stdio/main.roc` (`App.stdio_program` on `roc-stdio`)
-- **Purity & host wants:** `purity = "pure"`, `permissions = []`; `core/App.roc:85` declares `wants = |_model| "{}"` (no host capability requests or runtime ABI drift)
+- **Purity & host wants:** `purity = "pure"`, `permissions = []`; `core/App.roc:84-85` declares `wants = |_model| "{}"` under [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) (no host capability requests or runtime ABI drift)

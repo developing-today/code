@@ -471,9 +471,7 @@ export function initCollab(
         try {
           Node.fromJSON(getSchema(mode), docRecord);
         } catch {
-          console.error(
-            "[collab] Dropping malformed Init message: document does not parse against the mode schema",
-          );
+          console.error("[collab] Dropping malformed Init message: document does not parse against the mode schema");
           return;
         }
         documentMode = mode;
@@ -518,9 +516,7 @@ export function initCollab(
             });
             conflictMode = mode;
             stepsInFlight = false;
-            console.error(
-              "[collab] Divergent reconnect, resolve the conflict to resume sync",
-            );
+            console.error("[collab] Divergent reconnect, resolve the conflict to resume sync");
             updateStatus("error");
             if (onConflict) onConflict(conflictState);
             return true;
@@ -535,6 +531,7 @@ export function initCollab(
           // reconnect, so the ProseMirror collab plugin must be re-created to avoid
           // version mismatch errors.
           console.log("[collab] Reconnect: re-initializing editor, server version:", version);
+          const hadFocus = editorInstance.view.hasFocus();
           container.removeEventListener("editor:change", handleEditorChange);
           // The view is about to be destroyed; the image browser overlay
           // would outlive it on document.body (#1381).
@@ -545,6 +542,9 @@ export function initCollab(
           myClientID = editorInstance.clientID;
 
           container.addEventListener("editor:change", handleEditorChange);
+          if (hadFocus) {
+            editorInstance.view.focus();
+          }
 
           // Re-notify that editor is ready (re-enables save button etc.)
           if (onEditorReady) {
@@ -629,9 +629,7 @@ export function initCollab(
               currentWs.close(4001, "Step apply failure");
             }
             if (applyFailureStreak >= MAX_APPLY_FAILURES) {
-              console.error(
-                `[collab] Failed to apply steps ${applyFailureStreak} times in a row; stopping reconnects`,
-              );
+              console.error(`[collab] Failed to apply steps ${applyFailureStreak} times in a row; stopping reconnects`);
               updateStatus("error");
               break;
             }

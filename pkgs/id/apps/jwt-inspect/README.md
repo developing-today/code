@@ -22,7 +22,7 @@ Declared in `app.toml`:
 - **Identity:** `id = "jwt-inspect"`, `name = "JWT Structure Inspector"`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`
 - **Program & web adapter:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/jwt-inspect"`
 - **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/jwt-inspect-web.wasm"`)
-- **Purity & wants:** `purity = "pure"`, `permissions = []` (`core/App.roc:86` declares `wants = |_model| "{}"`; 52 inline `expect` checks in `core/App.roc`)
+- **Purity & wants:** `purity = "pure"`, `permissions = []` (`core/App.roc:86` declares `wants = |_model| "{}"` under [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md); 52 inline `expect` checks in `core/App.roc`)
 - **Build & test:** From the repository root:
 
 ```sh
@@ -49,3 +49,7 @@ node pkgs/id/apps/jwt-inspect/test-web.mjs
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Capability protocol (`core/App.roc:86`)**: `wants = |_model| "{}"` declares
+  zero subscriptions or host capability requests under
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md),
+  matching `purity = "pure"` and `permissions = []` in `app.toml`.

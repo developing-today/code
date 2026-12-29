@@ -9,8 +9,7 @@ use id_sync::wire_frame::carrier::{
     self, CarrierClass, IDBUNDLE_FRAME_ENTRY, IDBUNDLE_FRAME_MEDIA_TYPE,
 };
 use id_sync::wire_frame::{
-    FLAG_COMPRESSED, FLAG_ENCRYPTED, FLAG_FRAGMENTED, FrameError, FrameKind, FrameV1,
-    SCHEMA_MAJOR,
+    FLAG_COMPRESSED, FLAG_ENCRYPTED, FLAG_FRAGMENTED, FrameError, FrameKind, FrameV1, SCHEMA_MAJOR,
 };
 use proptest::prelude::*;
 
@@ -27,8 +26,12 @@ fn arb_frame_kind() -> impl Strategy<Value = FrameKind> {
 }
 
 fn arb_unique_extensions() -> impl Strategy<Value = Vec<(u16, Vec<u8>)>> {
-    prop::collection::btree_map(1_u16..=u16::MAX, prop::collection::vec(any::<u8>(), 0..=24), 0..=4)
-        .prop_map(|entries| entries.into_iter().collect())
+    prop::collection::btree_map(
+        1_u16..=u16::MAX,
+        prop::collection::vec(any::<u8>(), 0..=24),
+        0..=4,
+    )
+    .prop_map(|entries| entries.into_iter().collect())
 }
 
 fn arb_valid_frame() -> impl Strategy<Value = (FrameKind, FrameV1)> {

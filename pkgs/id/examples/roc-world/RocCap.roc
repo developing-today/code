@@ -106,6 +106,31 @@ RocCap := {
 			{ key: "args", value: RocJson.Object([{ key: "text", value: RocJson.String(text) }]) },
 		])
 
+	## Exact graph read. The host checks access and the descriptor binding.
+	graph_request : Str, Str -> RocJson
+	graph_request = |id, ref|
+		RocJson.Object([
+			{ key: "id", value: RocJson.String(id) },
+			{ key: "cap", value: RocJson.String("graph.get") },
+			{ key: "args", value: RocJson.Object([{ key: "ref", value: RocJson.String(ref) }]) },
+		])
+
+	## The result names the content hash even for a descriptor request.
+	graph_text : RocJson -> Try({ ref : Str, text : Str }, [InvalidGraphText])
+	graph_text = |value| {
+		ref = string_field(value, "ref")
+		size = RocJson.get_number_u64_or(value, "size", 45057)
+		match RocJson.get_string(value, "data") {
+			Ok(text) =>
+				if string_field(value, "encoding") == "utf8" and Str.starts_with(ref, "content/raw-blake3-256.") and Str.count_utf8_bytes(ref) == 87 and List.all(List.drop_first(Str.to_utf8(ref), 23), |b| (b >= 48 and b <= 57) or (b >= 97 and b <= 102)) and size <= 45056 and Str.count_utf8_bytes(text) == size {
+					Ok({ ref, text })
+				} else {
+					Err(InvalidGraphText)
+				}
+			Err(_) => Err(InvalidGraphText)
+		}
+	}
+
 	## A `time.now` request document.
 	now_request : Str -> RocJson
 	now_request = |id|

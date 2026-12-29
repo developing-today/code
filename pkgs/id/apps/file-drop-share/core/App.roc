@@ -1385,12 +1385,6 @@ json_u64 = |doc, key| match RocJson.get(doc, key) {
     Err(_) => 0
 }
 
-json_array : RocJson, Str -> List(RocJson)
-json_array = |doc, key| match RocJson.get(doc, key) {
-    Ok(v) => match RocJson.as_array(v) { Ok(items) => items, Err(_) => [] }
-    Err(_) => []
-}
-
 restore_legacy : Str -> Try(Model, [BadSnapshot])
 restore_legacy = |text| {
     rows = Str.split_on(text, "\n")
@@ -1420,14 +1414,14 @@ restore_json = |text| match RocJson.decode_bounded(text, 65536) {
                 Ok(base) => {
                     pinned = json_bool(doc, "pinned")
                     ws_rev = json_u64(doc, "ws_rev")
-                    bundle = List.fold(List.take_first(json_array(doc, "bundle"), max_bundle), [], |acc, item| match RocJson.as_string(item) {
+                    bundle = List.fold(List.take_first(RocJson.get_array_or(doc, "bundle", []), max_bundle), [], |acc, item| match RocJson.as_string(item) {
                         Ok(ticket) => match find(base, ticket) {
                             Ok(_) if !List.any(acc, |t| t == ticket) => List.append(acc, ticket)
                             _ => acc
                         }
                         Err(_) => acc
                     })
-                    presets = List.fold(List.take_first(json_array(doc, "presets"), max_presets), [], |acc, item| {
+                    presets = List.fold(List.take_first(RocJson.get_array_or(doc, "presets", []), max_presets), [], |acc, item| {
                         pname = json_str(item, "name")
                         pcmd = json_str(item, "command")
                         if is_valid_name(pname) and is_preset_command(pcmd) and Str.count_utf8_bytes(pcmd) <= max_command_bytes and !List.any(acc, |p| p.name == pname) {
@@ -1436,7 +1430,7 @@ restore_json = |text| match RocJson.decode_bounded(text, 65536) {
                             acc
                         }
                     })
-                    ws_history = List.fold(List.take_first(json_array(doc, "history"), max_history), [], |acc, item| match RocJson.as_string(item) {
+                    ws_history = List.fold(List.take_first(RocJson.get_array_or(doc, "history", []), max_history), [], |acc, item| match RocJson.as_string(item) {
                         Ok(s) if s != "" and Str.count_utf8_bytes(s) <= max_command_bytes => List.append(acc, s)
                         _ => acc
                     })

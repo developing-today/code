@@ -92,7 +92,11 @@ test("RegistryStampCheck coalesces concurrent reads, respects maxAgeMs, and fenc
   // Malformed stamp fails closed with 400 before touching central read.
   let reads = 0;
   await assert.rejects(
-    () => checker.checkStamp("not-a-stamp", async () => { reads++; return stampA; }),
+    () =>
+      checker.checkStamp("not-a-stamp", async () => {
+        reads++;
+        return stampA;
+      }),
     (err: unknown) => err instanceof FailClosed && err.status === 400 && err.code === "invalid_registry_stamp",
   );
   assert.equal(reads, 0);
@@ -114,12 +118,23 @@ test("RegistryStampCheck coalesces concurrent reads, respects maxAgeMs, and fenc
 
   // Cached hit within maxAgeMs performs zero central reads.
   clock += 5_000;
-  await checker.checkStamp(stampA, async () => { reads++; return stampA; });
+  await checker.checkStamp(stampA, async () => {
+    reads++;
+    return stampA;
+  });
   assert.equal(reads, 1);
 
   // Write on cached route with tighter maxAgeMs (1_000ms) forces reread.
   await assert.rejects(
-    () => checker.checkStamp(stampA, async () => { reads++; return stampB; }, 1_000),
+    () =>
+      checker.checkStamp(
+        stampA,
+        async () => {
+          reads++;
+          return stampB;
+        },
+        1_000,
+      ),
     (err: unknown) => err instanceof FailClosed && err.status === 409 && err.code === "registry_stale",
   );
   assert.equal(reads, 2);
@@ -127,7 +142,10 @@ test("RegistryStampCheck coalesces concurrent reads, respects maxAgeMs, and fenc
   // drop() clears verified stamp and bumps drop counter.
   checker.drop();
   assert.equal(checker.stats().drops, 1);
-  await checker.checkStamp(stampB, async () => { reads++; return stampB; });
+  await checker.checkStamp(stampB, async () => {
+    reads++;
+    return stampB;
+  });
   assert.equal(reads, 3);
 });
 

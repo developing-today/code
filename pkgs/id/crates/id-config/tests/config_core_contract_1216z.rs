@@ -1,9 +1,7 @@
 //! Fail-closed parsing, fixed-gate enforcement, ceiling narrowing, and
 //! deterministic resolution tests for `id_config` (Refs #10178).
 
-use id_config::{
-    CONFIG_SCHEMA_VERSION, ConfigDocument, ConfigError, Mode, SyncScope, Tier,
-};
+use id_config::{CONFIG_SCHEMA_VERSION, ConfigDocument, ConfigError, Mode, SyncScope, Tier};
 
 fn base_config_json(mode: &str, overrides_json: &str, gates_json: &str) -> String {
     format!(
@@ -26,10 +24,13 @@ fn base_config_json(mode: &str, overrides_json: &str, gates_json: &str) -> Strin
 }
 
 #[test]
-fn deterministic_resolution_sorts_protocol_versions_and_applies_mode_defaults() -> Result<(), String> {
+fn deterministic_resolution_sorts_protocol_versions_and_applies_mode_defaults() -> Result<(), String>
+{
     let raw = base_config_json("hosted-tenant", "[]", "{}");
     let doc = ConfigDocument::parse(&raw).map_err(|err| format!("parse failed: {err}"))?;
-    let resolved = doc.resolve().map_err(|err| format!("resolve failed: {err}"))?;
+    let resolved = doc
+        .resolve()
+        .map_err(|err| format!("resolve failed: {err}"))?;
 
     if resolved.mode != Mode::HostedTenant || resolved.mode.as_str() != "hosted-tenant" {
         return Err("mode resolution mismatch".to_owned());
@@ -87,27 +88,33 @@ fn scoped_overrides_may_narrow_ceilings_but_never_widen_them() -> Result<(), Str
         r#"[{"scope":"tenant:beta","ceilings":{"max_hops":7}}]"#,
         "{}",
     );
-    let widen_doc = ConfigDocument::parse(&widen_raw)
-        .map_err(|err| format!("parse widen: {err}"))?;
+    let widen_doc =
+        ConfigDocument::parse(&widen_raw).map_err(|err| format!("parse widen: {err}"))?;
     if !matches!(
         widen_doc.validate(),
-        Err(ConfigError::CeilingWidened { field: "max_hops", .. })
+        Err(ConfigError::CeilingWidened {
+            field: "max_hops",
+            ..
+        })
     ) {
-        return Err("attempting to widen ceiling in scoped override must fail with CeilingWidened".to_owned());
+        return Err(
+            "attempting to widen ceiling in scoped override must fail with CeilingWidened"
+                .to_owned(),
+        );
     }
     Ok(())
 }
 
 #[test]
 fn fixed_gates_unknown_fields_and_bad_schema_version_fail_closed() -> Result<(), String> {
-    let disabled_gate_raw = base_config_json(
-        "single-node",
-        "[]",
-        r#"{"signature_verification":false}"#,
-    );
+    let disabled_gate_raw =
+        base_config_json("single-node", "[]", r#"{"signature_verification":false}"#);
     let disabled_doc = ConfigDocument::parse(&disabled_gate_raw)
         .map_err(|err| format!("parse disabled gate: {err}"))?;
-    if !matches!(disabled_doc.validate(), Err(ConfigError::FixedGateDisabled(_))) {
+    if !matches!(
+        disabled_doc.validate(),
+        Err(ConfigError::FixedGateDisabled(_))
+    ) {
         return Err("disabling a fixed admission gate must fail with FixedGateDisabled".to_owned());
     }
 
@@ -122,7 +129,10 @@ fn fixed_gates_unknown_fields_and_bad_schema_version_fail_closed() -> Result<(),
   "unexpected_knob": true
 }}"#
     );
-    if !matches!(ConfigDocument::parse(&unknown_field_raw), Err(ConfigError::Parse(_))) {
+    if !matches!(
+        ConfigDocument::parse(&unknown_field_raw),
+        Err(ConfigError::Parse(_))
+    ) {
         return Err("unknown top-level field must be rejected fail-closed".to_owned());
     }
 
@@ -137,13 +147,15 @@ fn fixed_gates_unknown_fields_and_bad_schema_version_fail_closed() -> Result<(),
 }}"#,
         CONFIG_SCHEMA_VERSION + 99
     );
-    let bad_ver_doc = ConfigDocument::parse(&bad_ver_raw)
-        .map_err(|err| format!("parse bad version: {err}"))?;
+    let bad_ver_doc =
+        ConfigDocument::parse(&bad_ver_raw).map_err(|err| format!("parse bad version: {err}"))?;
     if !matches!(
         bad_ver_doc.validate(),
         Err(ConfigError::UnsupportedSchemaVersion { .. })
     ) {
-        return Err("unsupported schema_version must fail with UnsupportedSchemaVersion".to_owned());
+        return Err(
+            "unsupported schema_version must fail with UnsupportedSchemaVersion".to_owned(),
+        );
     }
     Ok(())
 }

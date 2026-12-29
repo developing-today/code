@@ -1468,7 +1468,7 @@ expect {
     and n.game_over == 0
     and rounds_total(n.game_level) == 6
     and Str.contains(stdio_view(n), "round=1/6")
-    and Str.contains(stdio_view(n), "tolerance +/-7%")
+    and Str.contains(stdio_view(n), "within +/-7%")
 }
 
 # Nine wrong answers burn three lives (three tries each) and lose;

@@ -277,3 +277,38 @@ test("#32554 marketplace and escrow adapters receive signed proposals and never 
   assert.deepEqual(actions, ["quote", "escrow.open", "escrow.refund", "escrow.release"]);
   assert.equal((await ledger.account(alice.id)).available, "60");
 });
+test("#34629 oracle: no quote field can drift between payer choice and order dispatch", async t => {
+  const { app, host, alice, bob, treasury, authorize, units, binding } = await fixture(t);
+  const listing_id = commitment("listing", "original"), quote_id = commitment("quote", "original");
+  const valid_until = Date.now() + 270_000;
+  const original = { unit, quote_id, listing_id, seller: bob.id, amount: "4", valid_until };
+  let orders = 0;
+  host.marketplace = { purchase() { orders++; return { order_id: commitment("order", orders) }; } };
+  const chain = await authorize("purchase", alice, { conditions: [{ approval: { above: "3" } }] });
+  for (const mode of ["direct", "delegated"]) {
+    for (const [key, value] of Object.entries({
+      unit: "other", quote_id: listing_id, listing_id: quote_id, seller: treasury.id,
+      amount: "5", valid_until: valid_until + 1,
+    })) {
+      let reads = 0;
+      host.marketplace.resolve = () => ++reads === 1 ? original : { ...original, [key]: value };
+      await assert.rejects(app.purchase(request(mode + "-" + key, { quote_id, mode })), refused);
+      assert.equal(reads, 2);
+    }
+  }
+  host.marketplace.resolve = () => original;
+  const approve = host.confirm;
+  host.confirm = async (...args) => {
+    const proof = await approve(...args);
+    units[unit].revoked_grants.push(chain[0].grant.id);
+    return proof;
+  };
+  await assert.rejects(app.purchase(request("withdrawn", { quote_id, mode: "delegated" })), refused);
+  host.confirm = async (...args) => {
+    const proof = await approve(...args);
+    binding.active = false;
+    return proof;
+  };
+  await assert.rejects(app.purchase(request("unavailable", { quote_id, mode: "direct" })), refused);
+  assert.equal(orders, 0);
+});

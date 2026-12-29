@@ -193,3 +193,11 @@ validator, the system `openssl` as an independent implementation
 gates, §5.4 clamping, and §7.1 tamper rejection. A PQ-policy
 negative test proves a classical leaf is rejected under PQ-only
 trust while an all-ML-DSA path validates.
+
+## Related operational schedules
+
+`fleet cert` certificate issuance, validation, and inventory commands run on
+demand rather than as a dedicated background timer. Fleet-wide recurring
+automation across Muse cron, OpenCode and laptop systemd timers, GitHub
+Actions workflows, and Cloudflare Workers is cataloged in the
+[fleet schedule registry](../../../../doc/fleet-schedule-registry.md).

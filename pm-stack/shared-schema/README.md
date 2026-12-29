@@ -230,6 +230,17 @@ tables. The orchestration writer is dual-key during the window: a
 document's user tier may arrive under `needsDrew` or `needsUser` and
 is stored as `needsUser`.
 
+`migrations/20261213_0001_force_rls.up.sql` applies `FORCE ROW LEVEL
+SECURITY` across all 23 shared-schema tables on PostgreSQL after first
+verifying inside a guarded `DO` block that every target table exists,
+has row-level security enabled, and is owned by a superuser or
+`BYPASSRLS` role so table-owner access is not broken. Its paired
+`.down.sql` restores `NO FORCE ROW LEVEL SECURITY` while leaving RLS
+enabled. The PostgreSQL-only guard block is tagged
+`-- turso: omit-postgres-only-block`, so the SQLite/Turso translator
+omits the migration cleanly (pinned by the empty golden file
+`golden/20261213_0001_force_rls.sqlite.sql`).
+
 Each paired `.down.sql` refuses to drop a non-empty table; the #6815 down
 migration drops its tables in reverse dependency order. The refusal is
 deliberate protection against an accidental data-loss rollback.

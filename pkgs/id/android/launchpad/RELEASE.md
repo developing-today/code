@@ -4,6 +4,10 @@ Change both values in [release.properties](release.properties) in the release PR
 
 Publishing a stable GitHub release named `id-launchpad-vX.Y.Z` on a merged commit with matching properties also starts the workflow. Leave room for the generated files. The publisher never replaces numbered files. Releases for other products, prereleases, unrelated tags and already packaged releases are ignored.
 
+[Atlas search](atlas-search.md) defaults to disabled. The release build reads only
+the non-secret `LAUNCHPAD_ATLAS_SEARCH_ENABLED` switch. Keep search door
+credentials on the server.
+
 ## Where updates land
 
 - [Android updates](https://github.com/developing-today/code/releases/tag/id-launchpad-android) links to the current signed APK. The fixed address for [latest.json](https://github.com/developing-today/code/releases/download/id-launchpad-android/latest.json) serves `schema` (`1`), `package` (`today.developing.id.launchpad`), `versionCode`, `versionName`, `commit` (40-hex), and the signed APK's `sha256` digest (64-hex) and `size` in bytes. Before clobbering `latest.json`, `publish.py` writes the prior channel manifest to `previous.json` as an interrupted-update fallback.

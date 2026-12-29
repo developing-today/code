@@ -10,14 +10,13 @@
 use std::collections::BTreeMap;
 
 use id_caps::http_fetch_url::{
-    HttpFetchSource, http_fetch_entry_admits, http_fetch_source_admits,
-    normalize_http_fetch_host, validate_http_fetch_entry, validate_http_fetch_url,
+    HttpFetchSource, http_fetch_entry_admits, http_fetch_source_admits, normalize_http_fetch_host,
+    validate_http_fetch_entry, validate_http_fetch_url,
 };
 use id_caps::http_request::{
-    HostHeaderBinding, HttpMethod, MAX_HTTP_RESPONSE_HEADER_VALUE_BYTES,
-    MAX_HTTP_RESPONSE_HEADERS, SAFE_REQUEST_HEADERS, SAFE_RESPONSE_HEADERS, bindings_for,
-    filter_response_headers, http_request_result_value, validate_host_header_bindings,
-    validate_http_request,
+    HostHeaderBinding, HttpMethod, MAX_HTTP_RESPONSE_HEADER_VALUE_BYTES, MAX_HTTP_RESPONSE_HEADERS,
+    SAFE_REQUEST_HEADERS, SAFE_RESPONSE_HEADERS, bindings_for, filter_response_headers,
+    http_request_result_value, validate_host_header_bindings, validate_http_request,
 };
 use proptest::prelude::*;
 

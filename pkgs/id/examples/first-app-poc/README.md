@@ -78,4 +78,11 @@ claims converge, then checks:
 - Distinct from the guest host contracts in
   [`../roc-world/ABI.md`](../roc-world/ABI.md) (Plaza ABI v1),
   [`../roc-web-wasm/ABI.md`](../roc-web-wasm/ABI.md) (Web Wasm ABI v1), and
-  [`../roc-stdio/README.md`](../roc-stdio/README.md) (native `x64musl` stdio).
+  [`../roc-stdio/README.md`](../roc-stdio/README.md) (native `x64musl` stdio),
+  and omits guest capability `wants` negotiation (`plaza_wants` / `web_wants`;
+  see [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and
+  [`ABI.md#capability-protocol`](../roc-world/ABI.md#capability-protocol)).
+
+## Scheduled CI coverage
+
+Scheduled validation for `pkgs/id` (including the `first_app_poc` Rust integration test) is tracked in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) and runs via [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`id`, daily at `08:41 UTC` via `41 8 * * *`, plus `workflow_dispatch`, with `5`–`60` minute per-job timeouts).

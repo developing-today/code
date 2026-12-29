@@ -170,3 +170,11 @@ with). Their difference is exactly the narrowing applied by the invocation
 name and the host config. On a full build both lists are the same 28
 capabilities and every domain is `available`. The Quickstart chapter,
 [Quickstart](quickstart.md), walks through what to do with this output.
+
+## Scheduled jobs on installed hosts
+
+Once `fleet` is installed on a Nix host or bootstrapped into a sandbox seat,
+the recurring Muse cron jobs, laptop systemd timers, Mac launchd jobs,
+GitHub Actions workflows, and Cloudflare Worker cron triggers that operate
+across the fleet are tracked in the
+[fleet schedule registry](../../../../doc/fleet-schedule-registry.md).

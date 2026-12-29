@@ -21,7 +21,7 @@ function seedFromIndex(index: number): Uint8Array {
   seed[2] = (index >>> 8) & 0xff;
   seed[3] = index & 0xff;
   for (let i = 4; i < 32; i += 1) {
-    seed[i] = ((index * 31 + i * 17) & 0xff);
+    seed[i] = (index * 31 + i * 17) & 0xff;
   }
   return seed;
 }
@@ -133,9 +133,7 @@ test("verifyEd25519 LRU cache stays bounded at MAX_VERIFY_KEY_CACHE_ENTRIES unde
 
 test("verifyEd25519 handles concurrent verification bursts across shared and distinct keys", async () => {
   clearVerifyKeyCache();
-  const keys = await Promise.all(
-    Array.from({ length: 16 }, (_, idx) => importIdKey(seedFromIndex(5000 + idx))),
-  );
+  const keys = await Promise.all(Array.from({ length: 16 }, (_, idx) => importIdKey(seedFromIndex(5000 + idx))));
   const payloads = keys.map((_, idx) => new TextEncoder().encode(`burst-message-${idx}`));
   const signatures = await Promise.all(keys.map((k, idx) => k.sign(payloads[idx])));
 

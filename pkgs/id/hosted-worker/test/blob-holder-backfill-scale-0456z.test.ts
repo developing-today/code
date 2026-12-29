@@ -2,11 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
-import {
-  holderTick,
-  type HolderDriverEnv,
-  type UserStubFor,
-} from "../src/blob-holder-backfill.ts";
+import { holderTick, type HolderDriverEnv, type UserStubFor } from "../src/blob-holder-backfill.ts";
 import type { TenancyDatabase } from "../src/tenancy-registry.ts";
 
 function bindingId(i: number): string {
@@ -60,11 +56,7 @@ function makeTenancyDb(count: number) {
   return { db, handle };
 }
 
-function makeShardNamespace(opts: {
-  failBackfillShard?: string;
-  failSweepShard?: string;
-  mode?: "dry" | "live";
-} = {}) {
+function makeShardNamespace(opts: { failBackfillShard?: string; failSweepShard?: string; mode?: "dry" | "live" } = {}) {
   const calls: Array<{ shard: string; route: string }> = [];
   const ns = {
     jurisdiction() {
@@ -93,10 +85,9 @@ function makeShardNamespace(opts: {
             if (opts.failSweepShard && shard.endsWith(opts.failSweepShard)) {
               return new Response("boom", { status: 500 });
             }
-            return new Response(
-              JSON.stringify({ mode: opts.mode ?? "dry", marked: 2, due: 1, deleted: ["b1"] }),
-              { status: 200 },
-            );
+            return new Response(JSON.stringify({ mode: opts.mode ?? "dry", marked: 2, due: 1, deleted: ["b1"] }), {
+              status: 200,
+            });
           }
           return new Response("not found", { status: 404 });
         },

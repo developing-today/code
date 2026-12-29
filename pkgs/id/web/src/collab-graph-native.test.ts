@@ -7,8 +7,17 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { afterEach, expect, it, vi } from "vitest";
 // @ts-expect-error The browser graph pack is plain JavaScript.
 import { descriptor, digest } from "../../../id-explorer/graph/pack.mjs";
-import { type Batch, type Descriptor, type GraphHost, type GraphOptions, type Snapshot,
-  createGraphDocument, graphDocumentId, openGraphEditor, savedPM } from "./collab-graph";
+import {
+  type Batch,
+  type Descriptor,
+  type GraphHost,
+  type GraphOptions,
+  type Snapshot,
+  createGraphDocument,
+  graphDocumentId,
+  openGraphEditor,
+  savedPM,
+} from "./collab-graph";
 import { applyGraphFrame, graphFrame } from "./collab-graph-frame";
 import { type EditorInstance, getSendableSteps, getVersion, initEditor } from "./editor";
 import corpus from "./test-fixtures/prosemirror-step-corpus.json";
@@ -17,8 +26,11 @@ const write = process.env.ID_GRAPH_EDITOR_WRITE;
 const read = process.env.ID_GRAPH_EDITOR_READ;
 const key = (n: number) => ("0" + n).repeat(32);
 const prefix = "content/raw-blake3-256.";
-const options: GraphOptions = { owner: { kind: "namespace", id: prefix + key(2) },
-  classification: "private", build: prefix + key(3) };
+const options: GraphOptions = {
+  owner: { kind: "namespace", id: prefix + key(2) },
+  classification: "private",
+  build: prefix + key(3),
+};
 const editors: EditorInstance[] = [];
 
 interface NativeEvidence {
@@ -65,8 +77,15 @@ function seed() {
   const folded = applyGraphFrame("rich", pm, initialVersion, frame);
   expect(folded.steps).toHaveLength(2);
   expect(folded.pm).toEqual(instance.view.state.doc.toJSON());
-  return { owner: options.owner, editor: { schema: "richSchema", build: options.build },
-    classification: options.classification, mode: "rich", pm, frame: [...frame], initialVersion };
+  return {
+    owner: options.owner,
+    editor: { schema: "richSchema", build: options.build },
+    classification: options.classification,
+    mode: "rich",
+    pm,
+    frame: [...frame],
+    initialVersion,
+  };
 }
 
 it("produces a repeatable tag-1 frame directly from a two-step ProseMirror edit", () => {
@@ -82,8 +101,14 @@ it.skipIf(!read)("creates, confirms, checkpoints and replays the signed native e
   const input = seed();
   expect(d.origin).toMatch(/^[a-f0-9]{64}$/);
   expect(d.origin).not.toBe(key(1));
-  expect(d).toEqual({ schema: "id.collab.descriptor/v1", origin: initial.head, owner: input.owner,
-    mode: input.mode, editor: input.editor, classification: input.classification });
+  expect(d).toEqual({
+    schema: "id.collab.descriptor/v1",
+    origin: initial.head,
+    owner: input.owner,
+    mode: input.mode,
+    editor: input.editor,
+    classification: input.classification,
+  });
   expect(opening).toMatchObject({ session: "fixture", host: key(4), initialHead: d.origin, initialVersion: 0 });
   expect(initial.head).toBe(opening.initialHead);
   expect(checkpoint.head).toMatch(/^[a-f0-9]{64}$/);
@@ -92,24 +117,41 @@ it.skipIf(!read)("creates, confirms, checkpoints and replays the signed native e
   expect(checkpoint.parents).toEqual([d.origin]);
   expect(frame).toEqual(input.frame);
   expect(header.length).toBeGreaterThan(64);
-  expect(header.every(n => Number.isInteger(n) && n >= 0 && n <= 255)).toBe(true);
+  expect(header.every((n) => Number.isInteger(n) && n >= 0 && n <= 255)).toBe(true);
   const committed = new Uint8Array(frame);
   expect(digest(new Uint8Array(header))).toBe(prefix + batch.operation);
   expect(digest(committed)).toBe(prefix + batch.bodyHash);
-  expect(batch).toMatchObject({ authority: prefix + key(5), doc: initial.doc, authorSequence: 0,
-    backlink: null, baseVersion: 0, sequence: 0, previousBatch: null, steps: 2 });
+  expect(batch).toMatchObject({
+    authority: prefix + key(5),
+    doc: initial.doc,
+    authorSequence: 0,
+    backlink: null,
+    baseVersion: 0,
+    sequence: 0,
+    previousBatch: null,
+    steps: 2,
+  });
   expect(initial.snapshot).toBe(digest(savedPM(input.pm)));
   expect(checkpoint.snapshot).toBe(digest(savedPM(pm)));
   const host: GraphHost = {
-    enabled: true, author: batch.author, build: options.build, digest, descriptor,
+    enabled: true,
+    author: batch.author,
+    build: options.build,
+    digest,
+    descriptor,
     async create(request) {
       const { frame: _frame, initialVersion: _version, ...create } = input;
       expect(request).toEqual({ ...create, snapshot: initial.snapshot });
       return { descriptor: d, snapshot: initial, newVersion: initial.snapshot.slice(prefix.length) };
     },
     async checkpoint(request) {
-      expect(request).toEqual({ doc: initial.doc, parent: initial.head,
-        through: checkpoint.through, pm, snapshot: checkpoint.snapshot });
+      expect(request).toEqual({
+        doc: initial.doc,
+        parent: initial.head,
+        through: checkpoint.through,
+        pm,
+        snapshot: checkpoint.snapshot,
+      });
       return { snapshot: checkpoint, newVersion: checkpoint.snapshot.slice(prefix.length) };
     },
     async verifySnapshot(saved, bytes) {
@@ -119,8 +161,15 @@ it.skipIf(!read)("creates, confirms, checkpoints and replays the signed native e
     },
     async prepare(request) {
       expect([...request.frame]).toEqual(frame);
-      expect(request).toMatchObject({ doc: initial.doc, host: opening.host, session: opening.session,
-        sequence: 0, previousBatch: null, baseVersion: 0, pm });
+      expect(request).toMatchObject({
+        doc: initial.doc,
+        host: opening.host,
+        session: opening.session,
+        sequence: 0,
+        previousBatch: null,
+        baseVersion: 0,
+        pm,
+      });
       return { author: batch.author, operation: batch.operation, submit: async () => batch };
     },
     async verify(projection, body) {
@@ -128,7 +177,8 @@ it.skipIf(!read)("creates, confirms, checkpoints and replays the signed native e
       return digest(body) === prefix + batch.bodyHash;
     },
   };
-  const source = editor(), remote = editor();
+  const source = editor(),
+    remote = editor();
   const receipt = await createGraphDocument(source, options, host);
   expect(receipt.snapshot.doc).toBe(graphDocumentId(d, host));
   const writer = await openGraphEditor(source, receipt, opening, host);
@@ -154,12 +204,16 @@ it.skipIf(!read)("creates, confirms, checkpoints and replays the signed native e
   // its delivery receipt. Catch-up must confirm the local prefix only once.
   const recovering = editor();
   const reconnect = await openGraphEditor(recovering, receipt, opening, {
-    ...host, async prepare(request) {
+    ...host,
+    async prepare(request) {
       const signed = await host.prepare(request);
-      return { ...signed, async submit() {
-        await signed.submit();
-        throw Error("lost acknowledgement");
-      } };
+      return {
+        ...signed,
+        async submit() {
+          await signed.submit();
+          throw Error("lost acknowledgement");
+        },
+      };
     },
   });
   edit(recovering);

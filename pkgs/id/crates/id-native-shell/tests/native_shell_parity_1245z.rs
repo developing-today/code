@@ -11,7 +11,9 @@ use serde_json::json;
 #[test]
 fn shell_config_and_frame_builders_match_contract_shapes() -> Result<(), String> {
     if CONTRACT_NAME != "shell" || CONTRACT_VERSION != 1 {
-        return Err(format!("unexpected contract identity {CONTRACT_NAME} v{CONTRACT_VERSION}"));
+        return Err(format!(
+            "unexpected contract identity {CONTRACT_NAME} v{CONTRACT_VERSION}"
+        ));
     }
 
     let cfg = ShellConfig::new("super-world");
@@ -35,12 +37,14 @@ fn shell_config_and_frame_builders_match_contract_shapes() -> Result<(), String>
     }
 
     let join = agent_join_frame("cap-token", Some(99));
-    if join != json!({
-        "type": "join",
-        "capability": "cap-token",
-        "after": 99,
-        "agent_profile": true,
-    }) {
+    if join
+        != json!({
+            "type": "join",
+            "capability": "cap-token",
+            "after": 99,
+            "agent_profile": true,
+        })
+    {
         return Err(format!("unexpected agent_join_frame: {join}"));
     }
 
@@ -94,7 +98,12 @@ fn paste_and_resize_frames_enforce_exact_contract_bounds() -> Result<(), String>
         (MAX_RESIZE_WIDTH + 1, 24),
         (80, MAX_RESIZE_HEIGHT + 1),
     ] {
-        if resize_frame(w, h) != Err(FrameError::ResizeOutOfRange { width: w, height: h }) {
+        if resize_frame(w, h)
+            != Err(FrameError::ResizeOutOfRange {
+                width: w,
+                height: h,
+            })
+        {
             return Err(format!("resize ({w}, {h}) must fail with ResizeOutOfRange"));
         }
     }

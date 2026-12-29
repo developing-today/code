@@ -10,10 +10,7 @@ use id_render::translatability::{
 fn catalogue_validates_and_matches_declared_dimensions() {
     assert_eq!(validate_catalogue(), Ok(()));
     assert_eq!(CATALOGUE.len(), PORTABLE_KIND_COUNT);
-    assert_eq!(
-        CATALOGUE.len() * PlatformFamily::COUNT,
-        TOTAL_CELL_COUNT
-    );
+    assert_eq!(CATALOGUE.len() * PlatformFamily::COUNT, TOTAL_CELL_COUNT);
 }
 
 #[test]
@@ -23,7 +20,10 @@ fn platform_family_round_trips_str_display_and_index() {
         let name = platform.as_str();
         assert_eq!(platform.to_string(), name);
         assert_eq!(PlatformFamily::parse(name), Some(platform));
-        assert_eq!(PlatformFamily::parse(&format!("  {name}  ")), Some(platform));
+        assert_eq!(
+            PlatformFamily::parse(&format!("  {name}  ")),
+            Some(platform)
+        );
     }
     assert_eq!(PlatformFamily::parse("unknown-platform"), None);
 }
@@ -45,7 +45,8 @@ fn per_platform_summaries_and_degradation_contracts_are_consistent() {
             assert_eq!(cell.platform, platform);
             assert!(cell.grade.requires_degradation_contract());
             assert!(
-                cell.degradation_contract.is_some_and(|c| !c.trim().is_empty()),
+                cell.degradation_contract
+                    .is_some_and(|c| !c.trim().is_empty()),
                 "degraded cell ({kind}, {platform}) must carry a non-empty contract"
             );
         }

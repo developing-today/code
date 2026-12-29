@@ -25,18 +25,18 @@ Commands are case-insensitive word aliases, normalized before anything is record
 
 — works verbatim as typed commands (in any case) from the text box or the terminal, driving the same commands as the semantic-UI actions.
 
-| Command             | Effect                                                        |
-| ------------------- | ------------------------------------------------------------- |
-| `set <three cards>` | Claim a set; `s`, `claim` and `guess` are aliases             |
-| `hint`              | Name a card in a set not yet found (capped, escalating cost)  |
-| `undo`              | Take back the last set found                                  |
-| `next` (`skip`)     | Next puzzle; after a solve this raises the level              |
-| `new [seed]`        | Puzzle 1 to 1000000 (level/total preserved), or the next one  |
-| `rematch` (`again`, `retry`) | Retry the same puzzle, level/total preserved         |
-| `restart`, `reset`  | Restart the same puzzle, level/total preserved                |
-| `giveup` (`concede`)| Concede the puzzle as a loss                                  |
-| `help` (`?`), `usage` | Show the commands                                           |
-| `quit` (`q`, `exit`)| End the session                                               |
+| Command                      | Effect                                                       |
+| ---------------------------- | ------------------------------------------------------------ |
+| `set <three cards>`          | Claim a set; `s`, `claim` and `guess` are aliases            |
+| `hint`                       | Name a card in a set not yet found (capped, escalating cost) |
+| `undo`                       | Take back the last set found                                 |
+| `next` (`skip`)              | Next puzzle; after a solve this raises the level             |
+| `new [seed]`                 | Puzzle 1 to 1000000 (level/total preserved), or the next one |
+| `rematch` (`again`, `retry`) | Retry the same puzzle, level/total preserved                 |
+| `restart`, `reset`           | Restart the same puzzle, level/total preserved               |
+| `giveup` (`concede`)         | Concede the puzzle as a loss                                 |
+| `help` (`?`), `usage`        | Show the commands                                            |
+| `quit` (`q`, `exit`)         | End the session                                              |
 
 Cards can be named in either case, with spaces or commas or neither: `set A C F`, `set A,C,F` and `s acf` are the same guess. Empty input, unknown commands, stray arguments and invalid seeds/cards all answer with an `ERROR:` notice and change nothing else.
 

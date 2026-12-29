@@ -11,7 +11,7 @@ import { boardGames, boardHints } from "../player/boards.mjs";
 import { classics } from "../player/club/classics.mjs";
 import { WebWasmApp } from "./runtime.mjs";
 import { accountDialog, manageIDs, signOut, approveAndroid, approveSameMachineLink, openSameMachineApprovalListener } from "./account.mjs";
-import { GENRE_CATALOG, publishForm, putRelease } from "./publish.mjs";
+import { GENRE_CATALOG, publicationUsage, publishForm, putRelease } from "./publish.mjs";
 import { revealCovers, showScreens } from "./showcase.mjs";
 import { getSharedAudio } from "../community/audio.mjs";
 import {
@@ -37,6 +37,22 @@ import {
   search as runCatalogSearch,
   suggest as suggestCatalog,
 } from "./search.mjs";
+import { isFirstLoadNoticeHidden, setFirstLoadNoticeHidden, showWebNoticeToast } from "../platforms/first-load-notice.mjs";
+import { buildRegistryFallbackNotices, loadNotices, renderNoticesDom } from "../platforms/notices-panel.mjs";
+import {
+  DEFAULT_BOARD_ID,
+  VERIFICATION_TIERS,
+  computeKda,
+  computeWinRate,
+  formatMetricValue,
+  getBoardSpec,
+  isPoolExcludedScope,
+  isValidAppScope,
+  isValidBoardId,
+  isVerifiedTier,
+  listBoardSpecs,
+  normalizeVerificationTier,
+} from "../src/board-specs.mjs";
 
 const $ = selector => document.querySelector(selector);
 $("#theme-prefs")?.addEventListener("click",async()=>{
@@ -140,8 +156,11 @@ function report(error) {
 }
 const community = new URL(location.href).searchParams.get("community") === "1";
 let accounts = false, hasCommunity = false;
-async function api(command, signal) {
-  const res = await fetch(community ? "./api?community=1" : "./api", command ? {
+async function api(command, signal, query = windowQuery) {
+  const params = new URLSearchParams(!command && data?.window ? query : {});
+  if (community) params.set("community", "1");
+  const url = params.size ? "./api?" + params : "./api";
+  const res = await fetch(url, command ? {
     method:"POST", referrerPolicy:"same-origin", headers:{"content-type":"application/json"}, body:JSON.stringify(command),
     keepalive:command.op === "leave" || command.op === "open",
   } : {cache:"no-store",signal});
@@ -152,7 +171,30 @@ async function api(command, signal) {
     const detail = await res.json().catch(()=>null);
     throw Object.assign(new Error(detail?.error || "Store unavailable"),{retryAfterMs:retryAfter(res)});
   }
-  return command?.op === "download" ? res.blob() : res.json();
+  if (command?.op === "download") return res.blob();
+  const response = await res.json();
+  if (!command && res.headers.get("x-private-publication-allowances") === "1") {
+    response.privateAllowances = true;
+  }
+  if (!command && res.headers.get("x-launchpad-publication-allowances") === "1") {
+    response.publicAllowances = true;
+  }
+  return response;
+}
+async function apiGet(params, signal) {
+  const search = new URLSearchParams();
+  if (community) search.set("community", "1");
+  for (const [k, v] of Object.entries(params || {})) {
+    if (v != null && v !== "") search.set(k, String(v));
+  }
+  const qs = search.toString();
+  const res = await fetch(qs ? "./api?" + qs : "./api", { cache: "no-store", signal });
+  signal?.throwIfAborted();
+  if (!res.ok) {
+    const detail = await res.json().catch(() => null);
+    throw Object.assign(new Error(detail?.error || "Store unavailable"), { retryAfterMs: retryAfter(res) });
+  }
+  return res.json();
 }
 let app, data, visible, tab = "all", session;
 let saved = new Set();
@@ -1323,7 +1365,7 @@ function scanCopies() {
   } catch { /* Storage is optional. */ }
 }
 // BEGIN_DISCOVERY_HELPERS
-const SUPER_LAUNCH_RE = /^\/try\/(?:(?:player|reach|live|haven|realms|sprites|services|platforms|tables|crew|signal|flight|graph|peers)\/|#[a-z0-9-]+$|$)/;
+const SUPER_LAUNCH_RE = /^\/try\/(?:(?:player|reach|live|haven|realms|sprites|services|platforms|tables|crew|signal|flight|graph|peers|warehouse-sim)\/|#[a-z0-9-]+$|$)/;
 const normDiscoveryToken = v => (typeof v === "string" ? v.trim().toLowerCase().replace(/[\s_]+/g, "-") : "");
 const asArray = v => (Array.isArray(v) ? v : []);
 const safeNum = v => {
@@ -1351,6 +1393,41 @@ const REPLAY_EXCLUDED_IDS = new Set([
   "pool", "super-backroom-pool", "backroom-pool", "super-pool",
   "pool-table", "backroom-pool-table", "super-pool-table", "super-backroom-pool-table",
 ]);
+const POOL_DISC_FLAT = new Set([...REPLAY_EXCLUDED_IDS].map(id => id.replace(/-/g, "")));
+const POOL_DISC_FAST_STRIP_RE = /[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u200b-\u200f\u202a-\u202e\u2060-\u2069\u2800\u3164\ufeff\uffa0]+/g;
+const POOL_DISC_STRIP_RE = /[\p{M}\p{Cc}\p{Cf}\u00ad\u061c\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0]+/gu;
+const POOL_DISC_SEP_RE = /[\s_./\\:\-+\p{Pd}\u2043\u2212\u3002\uff61]+/gu;
+function isPoolExcludedDiscoveryId(value) {
+  if (typeof value !== "string") return false;
+  if (typeof value.isWellFormed === "function" && !value.isWellFormed()) return true;
+  const stripDisc = s => s.replace(POOL_DISC_FAST_STRIP_RE, "").replace(POOL_DISC_STRIP_RE, "");
+  const normToken = s =>
+    stripDisc(stripDisc(s.normalize("NFD")).normalize("NFKC"))
+      .trim().toLowerCase().replace(POOL_DISC_SEP_RE, "-").replace(/^-+|-+$/g, "");
+  const matchesToken = norm => REPLAY_EXCLUDED_IDS.has(norm) || POOL_DISC_FLAT.has(norm.replace(/-/g, ""));
+  let text = stripDisc(value);
+  for (let i = 0; i < 16 && text.includes("%"); i++) {
+    try {
+      const decoded = decodeURIComponent(text);
+      if (decoded === text) break;
+      text = stripDisc(decoded);
+    } catch { break; }
+  }
+  if (text.includes("%")) return true;
+  const fullNorm = normToken(text.replace(POOL_DISC_SEP_RE, "-").replace(/^-+|-+$/g, ""));
+  if (matchesToken(fullNorm)) return true;
+  const canonical = stripDisc(stripDisc(text.normalize("NFD")).normalize("NFKC"));
+  if (/[/:\\]/.test(canonical)) {
+    const parts = canonical.split(/[/:\\]+/).filter(Boolean);
+    for (const seg of parts) {
+      if (matchesToken(normToken(seg))) return true;
+    }
+    if (parts.length >= 2 && matchesToken(normToken(parts.slice(1).join("-")))) {
+      return true;
+    }
+  }
+  return false;
+}
 
 function hashDiscoveryStr(str) {
   let h = 2166136261 >>> 0;
@@ -1367,10 +1444,69 @@ function pickRandomApp(list, currentId = "") {
   return src[Math.floor(Math.random() * src.length)];
 }
 
+const UNSAFE_LAUNCH_CHARS_RE = /[\s\u0000-\u001f\u007f\\]/;
+const USERINFO_AUTHORITY_RE = /^https?:\/\/[^/?#]*@/i;
+
+function isSafeExternalLaunch(launch) {
+  if (typeof launch !== "string" || !launch || launch.length > 2048) return false;
+  if (UNSAFE_LAUNCH_CHARS_RE.test(launch)) return false;
+  if (launch.startsWith("//") || USERINFO_AUTHORITY_RE.test(launch)) return false;
+  if (!/^https:\/\//i.test(launch)) return false;
+  try {
+    const parsed = new URL(launch);
+    return (
+      parsed.protocol === "https:" &&
+      Boolean(parsed.hostname) &&
+      !parsed.username &&
+      !parsed.password
+    );
+  } catch {
+    return false;
+  }
+}
+
+function isSafeSameOriginLaunch(raw) {
+  if (typeof raw !== "string" || !raw || raw.length > 2048) return false;
+  if (UNSAFE_LAUNCH_CHARS_RE.test(raw)) return false;
+  if (!raw.startsWith("/") || raw.startsWith("//") || raw.includes("..")) return false;
+  const rawPath = raw.split(/[?#]/, 1)[0];
+  let decodedRaw = rawPath;
+  for (let pass = 0; pass < 2; pass++) {
+    let next;
+    try {
+      next = decodeURIComponent(decodedRaw);
+    } catch {
+      return false;
+    }
+    if (next.includes("..") || UNSAFE_LAUNCH_CHARS_RE.test(next) || next.includes("//")) {
+      return false;
+    }
+    if (next === decodedRaw) break;
+    decodedRaw = next;
+  }
+  let parsed;
+  try {
+    parsed = new URL(raw, "https://example.invalid");
+  } catch {
+    return false;
+  }
+  if (parsed.origin !== "https://example.invalid" || parsed.username || parsed.password) return false;
+  let decoded;
+  try {
+    decoded = decodeURIComponent(parsed.pathname);
+  } catch {
+    return false;
+  }
+  if (decoded.includes("..") || UNSAFE_LAUNCH_CHARS_RE.test(decoded) || !SUPER_LAUNCH_RE.test(decoded)) {
+    return false;
+  }
+  return SUPER_LAUNCH_RE.test(parsed.pathname) && SUPER_LAUNCH_RE.test(raw);
+}
+
 function isSuperHosted(x) {
   if (!x || typeof x !== "object" || x.hidden) return false;
   const id = typeof x.id === "string" ? x.id.trim() : "";
-  if (!id || x.namespace !== "id" || isNonAppItem(x) || id.toLowerCase() === "super") return false;
+  if (!id || isNonAppItem(x) || id.toLowerCase() === "super") return false;
   if (
     [
       "tool", "utility", "tools", "finance", "home-everyday",
@@ -1380,22 +1516,58 @@ function isSuperHosted(x) {
     x.playStyle === "tool"
   ) return false;
   if (id === "rally" || id === "lanterns") return true;
-  return SUPER_LAUNCH_RE.test(typeof x.launch === "string" ? x.launch : "");
+  const rawLaunch = typeof x.launch === "string" ? x.launch : "";
+  if (rawLaunch) {
+    if (UNSAFE_LAUNCH_CHARS_RE.test(rawLaunch)) return false;
+    if (isSafeSameOriginLaunch(rawLaunch)) return true;
+    const ns = typeof x.namespace === "string" ? x.namespace.trim() : "";
+    if (ns && ns !== "id" && isSafeExternalLaunch(rawLaunch)) return true;
+    return false;
+  }
+  const hasPlacement = Boolean(
+    x.cabinetPlacement?.slot &&
+    Number.isFinite(Number(x.cabinetPlacement.slot.x)) &&
+    Number.isFinite(Number(x.cabinetPlacement.slot.y)),
+  );
+  if (hasPlacement) return true;
+  const ns = typeof x.namespace === "string" ? x.namespace.trim() : "";
+  const kindToken = normDiscoveryToken(x.kind);
+  if (ns && ns !== "id") {
+    return kindToken === "app" || kindToken === "cartridge" || Boolean(x.systemId) || Boolean(x.sha256);
+  }
+  return false;
 }
 
 function superDeepLink(x) {
   if (!isSuperHosted(x)) return "";
   const id = typeof x.id === "string" ? x.id.trim() : "";
-  return "/try/super/?goto=" + encodeURIComponent(id);
+  let url = "/try/super/?goto=" + encodeURIComponent(id);
+  const slot = x.cabinetPlacement?.slot;
+  if (slot && Number.isFinite(Number(slot.x)) && Number.isFinite(Number(slot.y))) {
+    url += "&sx=" + encodeURIComponent(String(Number(slot.x))) + "&sy=" + encodeURIComponent(String(Number(slot.y)));
+    if (slot.slotIndex != null && slot.slotIndex !== "" && Number.isInteger(Number(slot.slotIndex))) {
+      url += "&slot=" + encodeURIComponent(String(Number(slot.slotIndex)));
+    }
+  }
+  const worldPos = x.cabinetPlacement?.worldPos;
+  if (worldPos && Number.isFinite(Number(worldPos.x)) && Number.isFinite(Number(worldPos.y))) {
+    url += "&wx=" + encodeURIComponent(String(Number(worldPos.x))) + "&wy=" + encodeURIComponent(String(Number(worldPos.y)));
+  }
+  return url;
 }
 
 function isReplayCapable(x, extraReplay = false) {
   if (!x || typeof x !== "object" || x.hidden) return false;
   const id = typeof x.id === "string" ? x.id.trim().toLowerCase() : "";
-  if (!id || REPLAY_EXCLUDED_IDS.has(id)) return false;
+  if (!id || REPLAY_EXCLUDED_IDS.has(id) || isPoolExcludedDiscoveryId(x.id)) return false;
   if (isNonAppItem(x)) return false;
   if (x.leaderboardSupport?.excluded === true) return false;
+  const isCartridge =
+    normDiscoveryToken(x.kind) === "cartridge" ||
+    normDiscoveryToken(x.programKind) === "cartridge" ||
+    (typeof x.systemId === "string" && x.systemId.trim() !== "");
   return Boolean(
+    isCartridge ||
     x.hasReplayOverlay === true ||
     x.verified === true ||
     x.leaderboardSupport?.eligible === true ||
@@ -2392,6 +2564,10 @@ if ($("#directory-tag")) {
 $("#directory-close").onclick = ()=>directory.close();
 
 function filterPublisher(namespace) {
+  if (data.window) {
+    visitWindow(namespace ? {mode:"publisher",publisher:namespace} : {}).catch(report);
+    return;
+  }
   publisher = namespace;
   tab = "all";
   activeMood = "";
@@ -2554,6 +2730,7 @@ function setupHome() {
                     $("#open-id"),$("#manage"),$("#publish"),social,...(data.actor.guest?[]:[$("#account")])]) {
     if(item) tray.append(item);
   }
+  tray.append(buildStoreNoticeControls());
   const footer=$("main footer");
   footer.before(tray);
   const dialog=el("dialog",null,"store-sheet");
@@ -2578,6 +2755,186 @@ function setupHome() {
   filters.addEventListener("keydown",e=>{
     if(e.key==="Escape"){filters.open=false;summary.focus()}
   });
+}
+
+const STORE_REPO_DEFAULT_LICENSE = "MIT OR Apache-2.0";
+const STORE_REPO_DEFAULT_AUTHOR = "developing.today LLC & contributors";
+const STORE_REPO_DEFAULT_COPYRIGHT = "Copyright developing.today LLC & contributors to the project.";
+const STORE_COMMIT_SHA_RE = /^[0-9a-f]{40}$/;
+const STORE_DEFAULT_COMMIT = "cf1e57b238dff7da2bb4ef33a8fcd92c9882cfd2";
+let storeNoticeShown = false;
+let storeNoticesDialog = null;
+
+function syncStoreNoticeToggle() {
+  const cb = $("#hide-first-load-notice");
+  if (cb) cb.checked = isFirstLoadNoticeHidden();
+}
+
+function resolveStoreSourceCommit() {
+  for (const item of entries()) {
+    if (typeof item?.sourceCommit === "string" && STORE_COMMIT_SHA_RE.test(item.sourceCommit)) {
+      return item.sourceCommit;
+    }
+  }
+  return STORE_DEFAULT_COMMIT;
+}
+
+function resolveListingProvenance(x) {
+  const license = x?.license || STORE_REPO_DEFAULT_LICENSE;
+  const licenseSource = x?.licenseSource || (x?.license ? "app-toml" : "repo-default");
+  const author = x?.author || STORE_REPO_DEFAULT_AUTHOR;
+  const copyright = x?.copyright || STORE_REPO_DEFAULT_COPYRIGHT;
+  const sourceCommit =
+    typeof x?.sourceCommit === "string" && STORE_COMMIT_SHA_RE.test(x.sourceCommit)
+      ? x.sourceCommit
+      : resolveStoreSourceCommit();
+  const sourcePath = x?.sourcePath || (x?.id ? `pkgs/id/apps/${x.id}` : "pkgs/id-explorer/store");
+  const sourceUrl =
+    x?.sourceUrl ||
+    (x?.namespace === "id"
+      ? `https://github.com/developing-today/code/tree/${sourceCommit}/${sourcePath}`
+      : null);
+  return {
+    license,
+    licenseSource,
+    author,
+    copyright,
+    sourceCommit,
+    sourcePath,
+    sourceUrl,
+    upstreamSourceUrl: x?.upstreamSourceUrl || null,
+    upstreamRevision: x?.upstreamRevision || null,
+    vendorUrl: x?.vendorUrl || null,
+    vendorRevision: x?.vendorRevision || null,
+  };
+}
+
+function renderSourceAndLicenseSection(x) {
+  const p = resolveListingProvenance(x);
+  const section = el("section", null, "source-license-info");
+  section.setAttribute("data-source-license", "");
+  section.setAttribute("aria-label", "License and source code");
+  section.append(
+    facts(
+      [
+        ["License", p.license + (p.licenseSource === "repo-default" ? " (repo default)" : "")],
+        ["Author", p.author],
+        ["Copyright", p.copyright],
+      ],
+      "license-facts",
+    ),
+  );
+  const safeUpstreamUrl = safeHttpUrl(p.upstreamSourceUrl)?.href || null;
+  const repoUrl = safeHttpUrl(p.sourceUrl)?.href || null;
+  const trueSourceUrl = safeUpstreamUrl || repoUrl;
+  const vendorUrl = safeHttpUrl(p.vendorUrl)?.href || null;
+  if (trueSourceUrl || vendorUrl) {
+    const linksBox = el("div", null, "source-links");
+    linksBox.setAttribute("data-source-links", "");
+    linksBox.style.display = "flex";
+    linksBox.style.flexDirection = "column";
+    linksBox.style.gap = "4px";
+    if (trueSourceUrl) {
+      const row = el("p");
+      row.setAttribute("data-link-role", "true-source");
+      row.append(document.createTextNode("True Source: "));
+      const a = link(
+        safeUpstreamUrl ? "Upstream source directory ↗" : "Source code directory ↗",
+        trueSourceUrl,
+      );
+      if (a) {
+        a.setAttribute("data-notice-link", "true-source");
+        a.setAttribute("data-commit-sha", safeUpstreamUrl ? (p.upstreamRevision || p.sourceCommit || "") : (p.sourceCommit || ""));
+        row.append(a);
+      }
+      linksBox.append(row);
+    }
+    if (vendorUrl) {
+      const row = el("p");
+      row.setAttribute("data-link-role", "vendor-mirror");
+      row.append(document.createTextNode("Vendor Mirror: "));
+      const a = link("Vendor mirror (commit-pinned) ↗", vendorUrl);
+      if (a) {
+        a.setAttribute("data-notice-link", "vendor-mirror");
+        a.setAttribute("data-commit-sha", p.vendorRevision || "");
+        row.append(a);
+      }
+      linksBox.append(row);
+    }
+    if (safeUpstreamUrl && repoUrl && repoUrl !== trueSourceUrl) {
+      const row = el("p");
+      row.setAttribute("data-link-role", "repo-integration");
+      row.append(document.createTextNode("In-repo integration: "));
+      const a = link("Repository directory ↗", repoUrl);
+      if (a) {
+        a.setAttribute("data-commit-sha", p.sourceCommit || "");
+        row.append(a);
+      }
+      linksBox.append(row);
+    }
+    section.append(linksBox);
+  }
+  return section;
+}
+
+function openStoreNoticesDialog(appListing) {
+  if (!storeNoticesDialog) {
+    storeNoticesDialog = el("dialog", null, "store-notices-dialog");
+    storeNoticesDialog.id = "store-notices-dialog";
+    storeNoticesDialog.setAttribute("aria-label", "Third-Party Credits and License Notices");
+    const closeBtn = button("Close", () => storeNoticesDialog.close());
+    const mount = el("div", null, "store-notices-mount");
+    storeNoticesDialog.append(closeBtn, mount);
+    document.body.append(storeNoticesDialog);
+  }
+  const mount = storeNoticesDialog.querySelector(".store-notices-mount");
+  const p = appListing ? resolveListingProvenance(appListing) : null;
+  const noticeOpts = appListing
+    ? {
+        appNotice: {
+          id: appListing.id,
+          title: appListing.title || appListing.id,
+          license: p.license,
+          author: p.author,
+          copyright: p.copyright,
+          sourceUrl: p.sourceUrl,
+          upstreamSourceUrl: p.upstreamSourceUrl,
+          upstreamRevision: p.upstreamRevision,
+          sourceCommit: p.sourceCommit,
+          vendorUrl: p.vendorUrl,
+          vendorRevision: p.vendorRevision,
+          licenseSource: p.licenseSource,
+        },
+      }
+    : {};
+  if (mount) {
+    mount.replaceChildren(renderNoticesDom(buildRegistryFallbackNotices(), document, noticeOpts));
+    void loadNotices("/try/platforms/notices/")
+      .then((list) => {
+        if (mount.isConnected) {
+          mount.replaceChildren(renderNoticesDom(list, document, noticeOpts));
+        }
+      })
+      .catch(() => {});
+  }
+  if (!storeNoticesDialog.open) {
+    storeNoticesDialog.showModal?.();
+  }
+}
+
+function buildStoreNoticeControls() {
+  const wrap = el("div", null, "store-notice-controls");
+  const label = el("label", null, "notice-pref-toggle");
+  label.setAttribute("data-first-load-notice-toggle", "");
+  const cb = document.createElement("input");
+  cb.type = "checkbox";
+  cb.id = "hide-first-load-notice";
+  cb.checked = isFirstLoadNoticeHidden();
+  cb.addEventListener("change", () => setFirstLoadNoticeHidden(cb.checked));
+  label.append(cb, document.createTextNode(" Hide first-load notices"));
+  const creditsBtn = button("Credits & Licenses", () => openStoreNoticesDialog(selected()), "store-credits-btn");
+  wrap.append(label, creditsBtn);
+  return wrap;
 }
 
 function updateStoreFiltersSummary() {
@@ -3091,7 +3448,8 @@ function browse(prefer = app.snapshot()) {
   send("clear");
   for (const x of visible) send("add\t" + x.id + "\t" + String(x.title ?? "").replace(/[\t\r\n]/g," "));
   if (visible.some(x=>x.id === prefer)) send("select\t"+prefer);
-  $("#all-apps").textContent = "All apps · "+entries().length;
+  $("#all-apps").textContent = data.window ? "Apps on this page" : "All apps · "+entries().length;
+  windowStatus?.();
   $("#all-apps").disabled = $("#games").disabled = false;
   if ($("#random-app")) $("#random-app").disabled = visible.length === 0;
   $("#count").hidden = visible.length === entries().length;
@@ -3104,7 +3462,8 @@ function browse(prefer = app.snapshot()) {
     const art = artwork(x,true);
     if (isFeatured) art.append(el("span",null,"preview-strip"));
     const label = el("span", null, "card-label");
-    const caption = x.namespace !== "id" ? (x.launch ? "Publisher site" : "Download only") :
+    const caption = privateRelease(x) ? "Private preview" :
+      x.namespace !== "id" ? (x.launch ? "Publisher site" : "Download only") :
       isOfficialPlatformListing(x) ? "Browser platform" :
       isOfficialCartridgeMachineListing(x) ? "Cartridge machine" :
       isOfficialFixtureSubsetListing(x) ? "Fixture preview" : category(x);
@@ -3255,7 +3614,35 @@ function modeGuide(x) {
   return panel;
 }
 
-function launchGuide(x) {
+// Only a separately provisioned top-level host imports the private player.
+// Nothing in the URL, listing or API response supplies a connection.
+const checklistHost = document.body.hasAttribute("data-private-checklist");
+const approvedHost = document.body.hasAttribute("data-private-approved");
+const privateStoreHost = checklistHost !== approvedHost &&
+  window === top && !community && !hasOverride(new URL(location.href).searchParams);
+let releaseStage, selectedRelease;
+function privateRelease(x) {
+  return releaseStage && x.namespace !== "id" && !data.actor.guest && !x.hidden &&
+    releaseStage.reader === data.actor.id && releaseStage.matches(x);
+}
+export function attachPrivateRelease(stage) {
+  if (!privateStoreHost || releaseStage || stage.mode !== (approvedHost ? "approved" : "checklist") ||
+      !(stage.signal instanceof AbortSignal) ||
+      stage.signal.aborted) throw Error("private-store-required");
+  releaseStage = stage;
+  const detach = () => {
+    if (releaseStage !== stage) return;
+    stage.signal.removeEventListener("abort",detach);
+    releaseStage = undefined;
+    selectedRelease?.abort();
+    if (app && data && visible) browse();
+  };
+  stage.signal.addEventListener("abort",detach,{ once:true });
+  if (app && data && visible) browse();
+  return detach;
+}
+
+function launchGuide(x, privatePreview) {
   const panel = el("section",null,"launch-guide");
   panel.setAttribute("aria-label","How to run");
   const builtIn = x.namespace==="id";
@@ -3267,6 +3654,11 @@ function launchGuide(x) {
   const cartridgeMachine = isOfficialCartridgeMachineListing(x);
   const fixturePreview = isOfficialFixtureSubsetListing(x);
   const launchUrl = !builtIn ? safeHttpUrl(x.launch) : null;
+  if (privatePreview) {
+    panel.append(el("strong",approvedHost ? "Private app preview" : "Private Checklist preview","edition"),
+      el("p","Open the signed build here while connected. The downloaded file runs separately."));
+    return panel;
+  }
   const edition = !builtIn ? (launchUrl ? "Publisher website" : "Download only") :
     presenter ? "Browser platform" :
     cartridgeMachine ? "Cartridge machine runtime" :
@@ -3337,13 +3729,587 @@ function launchGuide(x) {
   return panel;
 }
 
+// Only a trusted, separately provisioned top-level Store can attach
+// private offline controls. No catalog response or URL can enable this.
+let offlineLibrary, closeOffline;
+export function attachOfflineStore(library) {
+  if (window !== top || !document.body.hasAttribute("data-private-offline") ||
+      offlineLibrary || !(library.signal instanceof AbortSignal) || library.signal.aborted)
+    throw Error("private-store-required");
+  offlineLibrary = library;
+  const detach = () => {
+    if (offlineLibrary !== library) return;
+    offlineLibrary = undefined;
+    closeOffline?.();
+    closeOffline = undefined;
+  };
+  library.signal.addEventListener("abort",detach,{ once:true });
+  if (app && data && visible) show();
+  return detach;
+}
+
+let selectedLeaderboard = null;
+
+const STORE_VERIFICATION_TIER_LABELS = Object.freeze({
+  verified_roc: "Verified · Roc",
+  verified_replay: "Verified · Replay",
+  verified_ram_watch: "Verified · RAM Watch",
+  verified_host_abi: "Verified · Host ABI",
+  self_reported: "Self-reported",
+});
+
+function leaderboardPlayerName(row) {
+  for (const candidate of [row?.displayName, row?.name, row?.player]) {
+    if (
+      typeof candidate === "string" &&
+      candidate.trim() &&
+      !/^(?:[ug]-[a-f0-9]+|[a-f0-9]{64})$/i.test(candidate.trim())
+    ) {
+      return candidate.trim().slice(0, 40);
+    }
+  }
+  return "Player";
+}
+
+function metricSpecFromBoard(boardSpec) {
+  const metricKey = boardSpec?.metric || "score";
+  const schemaEntry = boardSpec?.metricsSchema?.[metricKey];
+  if (schemaEntry && typeof schemaEntry.unit === "string") {
+    return schemaEntry;
+  }
+  if (metricKey === "timeMs" || metricKey === "bestLapMs" || metricKey === "ms") return { unit: "ms" };
+  if (metricKey === "completionPct" || metricKey === "pct") return { unit: "pct", precision: 1 };
+  if (metricKey === "kda") return { unit: "kda", precision: 2 };
+  if (metricKey === "elo") return { unit: "elo" };
+  if (metricKey === "winRate" || metricKey === "ratio") return { unit: "ratio" };
+  if (metricKey === "moves") return { unit: "moves" };
+  if (metricKey === "frames") return { unit: "frames" };
+  return { unit: "points" };
+}
+
+function formatLeaderboardDetails(row, boardSpec) {
+  const parts = [];
+  const stats = row?.matchStats && typeof row.matchStats === "object" ? row.matchStats : null;
+  const metrics = row?.metrics && typeof row.metrics === "object" ? row.metrics : null;
+  const combined = { ...(metrics || {}), ...(stats || {}) };
+
+  if (Number.isFinite(combined.wins) || Number.isFinite(combined.losses)) {
+    const w = Number.isFinite(combined.wins) ? combined.wins : 0;
+    const l = Number.isFinite(combined.losses) ? combined.losses : 0;
+    const d = Number.isFinite(combined.draws) ? combined.draws : 0;
+    parts.push(d > 0 ? `${w}W-${l}L-${d}D` : `${w}W-${l}L`);
+  }
+  if (
+    Number.isFinite(combined.kills) &&
+    combined.kills >= 0 &&
+    Number.isFinite(combined.deaths) &&
+    combined.deaths >= 0 &&
+    (combined.assists === undefined || (Number.isFinite(combined.assists) && combined.assists >= 0))
+  ) {
+    const a = Number.isFinite(combined.assists) ? combined.assists : 0;
+    const kda = computeKda(combined.kills, combined.deaths, a);
+    parts.push(`${combined.kills}/${combined.deaths}/${a} · KDA ${Number.isFinite(kda) ? kda.toFixed(2) : "0.00"}`);
+  }
+  if (Number.isFinite(combined.elo) && boardSpec?.metric !== "elo") {
+    parts.push(`Elo ${Math.round(combined.elo)}`);
+  }
+  if (Number.isFinite(combined.laps)) {
+    parts.push(`Laps ${combined.laps}`);
+  }
+  if (Number.isFinite(combined.bestLapMs)) {
+    parts.push(`Best ${formatMetricValue(combined.bestLapMs, { unit: "ms" })}`);
+  }
+  if (combined.level !== undefined && combined.level !== null && combined.level !== "") {
+    parts.push(`Lv ${combined.level}`);
+  } else if (combined.levelReached !== undefined && combined.levelReached !== null && combined.levelReached !== "") {
+    parts.push(`Lv ${combined.levelReached}`);
+  }
+  if (Number.isFinite(combined.completionPct)) {
+    parts.push(`${combined.completionPct}%`);
+  }
+  if (Number.isFinite(combined.deaths) && !Number.isFinite(combined.kills)) {
+    parts.push(`${combined.deaths} deaths`);
+  }
+  if (Number.isFinite(combined.coins)) {
+    parts.push(`${combined.coins} coins`);
+  }
+  return parts.join(" · ");
+}
+
+function renderLeaderboardSection(x, signal) {
+  if (
+    !x ||
+    typeof x.id !== "string" ||
+    !x.id.trim() ||
+    isPoolExcludedScope(x.id) ||
+    isPoolExcludedDiscoveryId(x.id) ||
+    x.leaderboardSupport?.excluded === true ||
+    isNonAppItem(x)
+  ) {
+    return null;
+  }
+
+  const scope = x.id.trim();
+  const section = el("section", null, "leaderboard-panel");
+  section.setAttribute("aria-label", "Leaderboard");
+
+  const header = el("div", null, "lb-header");
+  header.append(el("h2", "Leaderboard"));
+  const dirPill = el("span", "Verified only", "lb-tier-badge");
+  header.append(dirPill);
+  section.append(header);
+
+  const normalizeBoardSpec = entry => {
+    if (typeof entry === "string") {
+      if (!isValidBoardId(entry)) return null;
+      return (
+        getBoardSpec(scope, entry, {
+          systemId: x.systemId,
+          allowDynamic: true,
+          allowCustomBoardId: true,
+        }) || {
+          boardId: entry,
+          label: entry,
+          direction: "desc",
+          metric: "points",
+          category: "score",
+        }
+      );
+    }
+    if (entry && typeof entry === "object" && !Array.isArray(entry)) {
+      const boardId = typeof entry.boardId === "string" ? entry.boardId : "";
+      if (!isValidBoardId(boardId)) return null;
+      const explicitDirection =
+        entry.direction === "asc" || entry.direction === "desc" ? entry.direction : null;
+      const base = getBoardSpec(scope, boardId, {
+        systemId: x.systemId,
+        allowDynamic: true,
+        allowCustomBoardId: true,
+        ...(explicitDirection ? { sortDirection: explicitDirection } : {}),
+      });
+      const direction = explicitDirection || (base?.direction === "asc" ? "asc" : "desc");
+      const label =
+        typeof entry.label === "string" && entry.label.trim()
+          ? entry.label
+          : base?.label || boardId;
+      const category =
+        typeof entry.category === "string" && entry.category.trim()
+          ? entry.category
+          : base?.category || "score";
+      const metric =
+        typeof entry.metric === "string" && entry.metric.trim()
+          ? entry.metric
+          : typeof entry.primaryMetric?.key === "string" && entry.primaryMetric.key.trim()
+            ? entry.primaryMetric.key
+            : base?.metric || base?.primaryMetric?.key || "points";
+      const tiebreakers = Array.isArray(entry.tiebreakers)
+        ? entry.tiebreakers
+        : base?.tiebreakers;
+      const metricsSchema =
+        entry.metricsSchema && typeof entry.metricsSchema === "object"
+          ? entry.metricsSchema
+          : base?.metricsSchema;
+      const primaryMetric =
+        entry.primaryMetric && typeof entry.primaryMetric === "object"
+          ? entry.primaryMetric
+          : base?.primaryMetric;
+      return {
+        ...base,
+        ...entry,
+        boardId,
+        label,
+        direction,
+        category,
+        metric,
+        ...(tiebreakers ? { tiebreakers } : {}),
+        ...(metricsSchema ? { metricsSchema } : {}),
+        ...(primaryMetric ? { primaryMetric } : {}),
+      };
+    }
+    return null;
+  };
+
+  const normalizeBoardList = rawBoards => {
+    const out = [];
+    const seen = new Set();
+    if (Array.isArray(rawBoards)) {
+      for (const entry of rawBoards) {
+        const spec = normalizeBoardSpec(entry);
+        if (!spec || seen.has(spec.boardId)) continue;
+        seen.add(spec.boardId);
+        out.push(spec);
+      }
+    }
+    if (!out.length) {
+      for (const spec of listBoardSpecs(scope, { systemId: x.systemId })) {
+        const normalized = normalizeBoardSpec(spec);
+        if (!normalized || seen.has(normalized.boardId)) continue;
+        seen.add(normalized.boardId);
+        out.push(normalized);
+      }
+    }
+    if (!out.length) {
+      out.push({
+        boardId: DEFAULT_BOARD_ID,
+        label: "High Score",
+        direction: "desc",
+        metric: "points",
+        category: "score",
+      });
+    }
+    return out;
+  };
+
+  const controls = el("div", null, "lb-controls");
+  const initialBoards = normalizeBoardList(x.leaderboardSupport?.boards);
+  let knownBoards = initialBoards;
+  let activeBoardId = initialBoards[0].boardId;
+  let activeBoardSpec = initialBoards[0];
+  let showSelfReported = false;
+  let loadSeq = 0;
+
+  const boardSelect = el("select", null, "lb-board-select");
+  boardSelect.setAttribute("aria-label", "Select leaderboard");
+  const populateBoardSelect = boards => {
+    boardSelect.replaceChildren();
+    const list = normalizeBoardList(boards);
+    knownBoards = list;
+    if (!list.some(b => b.boardId === activeBoardId)) {
+      activeBoardId = list[0].boardId;
+    }
+    for (const b of list) {
+      const opt = el("option", `${b.label || b.boardId} (${b.direction === "asc" ? "ASC" : "DESC"})`);
+      opt.value = b.boardId;
+      if (b.boardId === activeBoardId) opt.selected = true;
+      boardSelect.append(opt);
+    }
+    boardSelect.value = activeBoardId;
+    activeBoardSpec = knownBoards.find(b => b.boardId === activeBoardId) || knownBoards[0];
+  };
+  populateBoardSelect(initialBoards);
+  boardSelect.onchange = () => {
+    const next = boardSelect.value;
+    if (isValidBoardId(next)) {
+      activeBoardId = next;
+      activeBoardSpec =
+        knownBoards.find(b => b.boardId === next) ||
+        normalizeBoardSpec(next) ||
+        knownBoards[0];
+      void loadBoard();
+    }
+  };
+  controls.append(boardSelect);
+
+  const toggleLabel = el("label", null, "lb-optin-toggle");
+  const toggleInput = el("input", null, "lb-self-reported-toggle");
+  toggleInput.type = "checkbox";
+  toggleInput.checked = false;
+  toggleInput.onchange = () => {
+    showSelfReported = Boolean(toggleInput.checked);
+    void loadBoard();
+  };
+  toggleLabel.append(toggleInput, el("span", "Show unverified / self-reported"));
+  controls.append(toggleLabel);
+  section.append(controls);
+
+  const statusLine = el("p", "Loading leaderboard…", "lb-status");
+  statusLine.setAttribute("role", "status");
+  section.append(statusLine);
+
+  const bodyMount = el("div", null, "lb-body");
+  section.append(bodyMount);
+
+  // Option 4: Collapsible personal-best / self-reported logger for ANY non-Pool app or cartridge.
+  const submitDetails = el("details", null, "lb-submit-details");
+  submitDetails.append(el("summary", "Log unverified personal best"));
+  const submitForm = el("form", null, "lb-submit-form");
+  const scoreInput = el("input", null, "lb-input");
+  scoreInput.type = "number";
+  scoreInput.step = "any";
+  scoreInput.placeholder = "Score / Time (ms) / Level";
+  scoreInput.setAttribute("aria-label", "Score or metric value");
+
+  const outcomeSelect = el("select", null, "lb-input");
+  outcomeSelect.setAttribute("aria-label", "Match outcome");
+  for (const [val, lbl] of [["", "No match outcome"], ["win", "Win"], ["loss", "Loss"], ["draw", "Draw"]]) {
+    const o = el("option", lbl);
+    o.value = val;
+    outcomeSelect.append(o);
+  }
+  const killsInput = el("input", null, "lb-input lb-input-compact");
+  killsInput.type = "number";
+  killsInput.min = "0";
+  killsInput.placeholder = "K";
+  killsInput.setAttribute("aria-label", "Kills");
+  const deathsInput = el("input", null, "lb-input lb-input-compact");
+  deathsInput.type = "number";
+  deathsInput.min = "0";
+  deathsInput.placeholder = "D";
+  deathsInput.setAttribute("aria-label", "Deaths");
+  const assistsInput = el("input", null, "lb-input lb-input-compact");
+  assistsInput.type = "number";
+  assistsInput.min = "0";
+  assistsInput.placeholder = "A";
+  assistsInput.setAttribute("aria-label", "Assists");
+
+  const submitBtn = el("button", "Submit unverified entry", "lb-submit-btn");
+  submitBtn.type = "submit";
+  const submitStatus = el("p", "", "lb-submit-status");
+  submitStatus.setAttribute("role", "status");
+
+  submitForm.append(scoreInput, outcomeSelect, killsInput, deathsInput, assistsInput, submitBtn);
+  submitForm.onsubmit = async ev => {
+    ev.preventDefault();
+    const rawScoreText = String(scoreInput.value ?? "").trim();
+    const numericVal = Number(rawScoreText);
+    const isMatchBoard = activeBoardSpec?.category === "match_competitive" && outcomeSelect.value;
+    if (!isMatchBoard && (rawScoreText === "" || !Number.isFinite(numericVal))) {
+      submitStatus.textContent = "Enter a valid numeric score.";
+      return;
+    }
+    const rawMetric = activeBoardSpec?.metric;
+    const normalizedMetric = !rawMetric || rawMetric === "score" ? "points" : rawMetric;
+    const payload = isMatchBoard
+      ? {
+          op: "record_match",
+          boardId: activeBoardId,
+          outcome: outcomeSelect.value,
+          ...(killsInput.value !== "" ? { kills: Number(killsInput.value) } : {}),
+          ...(deathsInput.value !== "" ? { deaths: Number(deathsInput.value) } : {}),
+          ...(assistsInput.value !== "" ? { assists: Number(assistsInput.value) } : {}),
+        }
+      : {
+          op: "submit_self_reported",
+          boardId: activeBoardId,
+          score: numericVal,
+          metric: normalizedMetric,
+          sortDirection: activeBoardSpec?.direction === "asc" ? "asc" : "desc",
+          metrics: {
+            ...(killsInput.value !== "" ? { kills: Number(killsInput.value) } : {}),
+            ...(deathsInput.value !== "" ? { deaths: Number(deathsInput.value) } : {}),
+            ...(assistsInput.value !== "" ? { assists: Number(assistsInput.value) } : {}),
+          },
+        };
+    submitBtn.disabled = true;
+    submitStatus.textContent = "Submitting…";
+    try {
+      const res = await fetch("/try/league/api?scope=" + encodeURIComponent(scope), {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(payload),
+        signal,
+      });
+      if (signal?.aborted) return;
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok || body.ok === false) {
+        submitStatus.textContent = body.error || `Submit failed (HTTP ${res.status}).`;
+      } else {
+        submitStatus.textContent = "Recorded unverified entry.";
+        scoreInput.value = "";
+        if (showSelfReported) void loadBoard();
+      }
+    } catch (err) {
+      if (!signal?.aborted) {
+        submitStatus.textContent = err instanceof Error ? err.message : "Submit failed.";
+      }
+    } finally {
+      submitBtn.disabled = false;
+    }
+  };
+  submitDetails.append(submitForm, submitStatus);
+  section.append(submitDetails);
+
+  const renderRowsTable = (rows, boardSpec, isSelfTable = false) => {
+    const metricSpec = metricSpecFromBoard(boardSpec);
+    const table = el("table", null, "lb-table");
+    const thead = el("thead");
+    const headRow = el("tr");
+    for (const col of ["#", "Player", boardSpec?.label || "Score", "Details", "Tier"]) {
+      headRow.append(el("th", col));
+    }
+    thead.append(headRow);
+    table.append(thead);
+
+    const tbody = el("tbody");
+    rows.forEach((row, idx) => {
+      const tr = el("tr");
+      tr.append(el("td", String(row.rank ?? idx + 1)));
+      tr.append(el("td", leaderboardPlayerName(row)));
+      tr.append(el("td", formatMetricValue(row.score, metricSpec)));
+      tr.append(el("td", formatLeaderboardDetails(row, boardSpec) || "—"));
+      const tierTd = el("td");
+      const tierKey = isSelfTable
+        ? "self_reported"
+        : normalizeVerificationTier(row.verificationTier, row.trust);
+      const badge = el(
+        "span",
+        STORE_VERIFICATION_TIER_LABELS[tierKey] || tierKey,
+        "lb-tier-badge" + (tierKey === "self_reported" ? " is-self-reported" : ""),
+      );
+      tierTd.append(badge);
+      if (typeof row.runId === "string" && /^[A-Za-z0-9_-]{8,128}$/.test(row.runId)) {
+        const replayLink = link("Replay", `/try/runs/${encodeURIComponent(row.runId)}?format=html`);
+        replayLink.className = "lb-replay-link";
+        tierTd.append(el("span", " "), replayLink);
+      }
+      tr.append(tierTd);
+      tbody.append(tr);
+    });
+    table.append(tbody);
+    return table;
+  };
+
+  const loadBoard = async () => {
+    if (signal?.aborted) return;
+    const seq = ++loadSeq;
+    dirPill.textContent = showSelfReported ? "Verified + Self-reported" : "Verified only";
+    statusLine.textContent = "Loading leaderboard…";
+
+    const params = new URLSearchParams();
+    params.set("scope", scope);
+    params.set("boardId", activeBoardId);
+    params.set("trust", "verified_tier");
+    params.set("limit", "25");
+    if (showSelfReported) {
+      params.set("includeSelfReported", "1");
+    }
+
+    try {
+      const res = await fetch("/try/league/api?" + params.toString(), {
+        cache: "no-store",
+        signal,
+      });
+      if (signal?.aborted || seq !== loadSeq) return;
+      if (!res.ok) {
+        bodyMount.replaceChildren();
+        statusLine.textContent = `Leaderboard unavailable (HTTP ${res.status}).`;
+        return;
+      }
+      const body = await res.json();
+      if (signal?.aborted || seq !== loadSeq) return;
+
+      const serverBoardRaw =
+        body.boardSpec && typeof body.boardSpec === "object"
+          ? body.boardSpec
+          : body.board && typeof body.board === "object"
+            ? body.board
+            : null;
+      const normalizedServerBoard = serverBoardRaw ? normalizeBoardSpec(serverBoardRaw) : null;
+      if (Array.isArray(body.boards) && body.boards.length) {
+        populateBoardSelect(body.boards);
+      }
+      if (normalizedServerBoard) {
+        activeBoardId = normalizedServerBoard.boardId;
+        if (!knownBoards.some(b => b.boardId === activeBoardId)) {
+          populateBoardSelect([...knownBoards, normalizedServerBoard]);
+        } else {
+          boardSelect.value = activeBoardId;
+          for (const opt of boardSelect.options) {
+            opt.selected = opt.value === activeBoardId;
+          }
+        }
+        activeBoardSpec = normalizedServerBoard;
+      } else {
+        activeBoardSpec =
+          knownBoards.find(b => b.boardId === activeBoardId) ||
+          normalizeBoardSpec(activeBoardId) ||
+          knownBoards[0];
+      }
+
+      const STORE_VERIFIED_PROVENANCE = new Set([
+        "verified", "audited", "verified_tier",
+        "verified_roc", "verified_replay", "verified_ram_watch", "verified_host_abi",
+      ]);
+      const normProvTok = v => typeof v === "string" ? v.trim().toLowerCase().replace(/[\s-]+/g, "_") : "";
+      const isStrictVerifiedRow = r => {
+        if (!r || typeof r !== "object") return false;
+        const tier = normalizeVerificationTier(r.verificationTier, r.trust);
+        if (!isVerifiedTier(tier)) return false;
+        for (const raw of [r.verificationTier, r.trust, r.tier]) {
+          if (raw !== undefined && raw !== null && raw !== "") {
+            const tok = normProvTok(raw);
+            if (!tok || !STORE_VERIFIED_PROVENANCE.has(tok)) return false;
+          }
+        }
+        return true;
+      };
+
+      const rawRows = Array.isArray(body.rows) ? body.rows : [];
+      const verifiedRows = rawRows.filter(isStrictVerifiedRow);
+
+      const selfRows = [];
+      if (showSelfReported) {
+        const seen = new Set();
+        const pushSelf = r => {
+          if (!r || typeof r !== "object") return;
+          const key = `${r.playerId || r.displayName || r.player || ""}:${r.score}:${r.runId || ""}`;
+          if (seen.has(key)) return;
+          seen.add(key);
+          selfRows.push(r);
+        };
+        if (Array.isArray(body.selfReportedRows)) {
+          for (const r of body.selfReportedRows) pushSelf(r);
+        }
+        if (Array.isArray(body.entries)) {
+          for (const r of body.entries) {
+            const tier = normalizeVerificationTier(r?.verificationTier, r?.trust);
+            if (tier === "self_reported" || normProvTok(r?.trust) === "self_reported") pushSelf(r);
+          }
+        }
+        for (const r of rawRows) {
+          const tier = normalizeVerificationTier(r?.verificationTier, r?.trust);
+          if (tier === "self_reported" || normProvTok(r?.trust) === "self_reported") pushSelf(r);
+        }
+      }
+
+      bodyMount.replaceChildren();
+      statusLine.textContent = verifiedRows.length
+        ? `${verifiedRows.length} verified ${verifiedRows.length === 1 ? "entry" : "entries"}${activeBoardSpec?.direction === "asc" ? " · lower is better" : ""}`
+        : "No verified scores on this board yet.";
+
+      if (verifiedRows.length) {
+        bodyMount.append(renderRowsTable(verifiedRows, activeBoardSpec, false));
+      } else if (!showSelfReported) {
+        bodyMount.append(
+          el("p", "Unverified / self-reported entries are hidden by default. Enable the toggle above to view them.", "lb-empty"),
+        );
+      }
+
+      if (showSelfReported) {
+        const selfWrap = el("div", null, "lb-self-reported-section");
+        selfWrap.append(el("h3", "Unverified / Self-reported"));
+        if (selfRows.length) {
+          selfWrap.append(renderRowsTable(selfRows, activeBoardSpec, true));
+        } else {
+          selfWrap.append(el("p", "No self-reported entries yet.", "lb-empty"));
+        }
+        bodyMount.append(selfWrap);
+      }
+    } catch (err) {
+      if (signal?.aborted || seq !== loadSeq) return;
+      bodyMount.replaceChildren();
+      statusLine.textContent = err instanceof Error ? err.message : "Could not load leaderboard.";
+    }
+  };
+
+  void loadBoard();
+  return section;
+}
+
 function show() {
+  closeOffline?.();
+  closeOffline = undefined;
   const x = selected(), root = $("#detail");
   for (const b of $("#cards").children) {
     const current = b.dataset.id === x?.id;
     b.setAttribute("aria-current",String(current));
     b.tabIndex = current ? 0 : -1;
   }
+  selectedRelease?.abort();
+  selectedRelease = undefined;
+  selectedLeaderboard?.abort();
+  selectedLeaderboard = null;
   root.replaceChildren();
   if (!x) {
     let message = "No releases match these filters.";
@@ -3397,6 +4363,7 @@ function show() {
     meta.append(badge);
   }
   meta.append(el("span",builtIn ? category(x) : x.kind));
+  meta.append(el("span",resolveListingProvenance(x).license,"license-badge"));
   if (compact) {
     const heading = el("div",null,"app-heading");
     heading.append(artwork(x,true),meta,title);
@@ -3482,11 +4449,12 @@ function show() {
     });
     actions.append(collection);
   }
+  const privatePreview = privateRelease(x);
   const fileLabel = offlineFile(x)===x.filename ? "↓ Offline HTML" :
     x.namespace==="id" && x.filename?.endsWith(".wasm") ? "↓ WASM module" : "↓ Download";
   if (x.filename && !x.hidden) {
     const downloads = builtIn && validLaunch && x.filename.endsWith(".wasm") ? tools : actions;
-    downloads.append(button(fileLabel,()=>download(x),"download",validLaunch ? "" : "primary"));
+    downloads.append(button(fileLabel,()=>download(x),"download",validLaunch || privatePreview ? "" : "primary"));
   }
   if (!builtIn && !validLaunch && !data.actor.guest && !x.hidden) actions.append(button("Check in",()=>launch(x,shard.valueAsNumber),"launch"));
   if (!x.hidden) {
@@ -3515,15 +4483,25 @@ function show() {
       watch.className = "action-link replay-link";
       actions.append(watch);
     }
-    if (!REPLAY_EXCLUDED_IDS.has(String(x.id || "").trim().toLowerCase())) {
+    if (!REPLAY_EXCLUDED_IDS.has(String(x.id || "").trim().toLowerCase()) && !isPoolExcludedDiscoveryId(x.id)) {
       actions.append(button("+ Collection", () => addItemToActiveCollection(x.id), "add-collection"));
     }
   }
   body.append(actions);
+  if (privatePreview) {
+    selectedRelease = new AbortController();
+    const preview = el("div");
+    body.append(preview);
+    releaseStage.listing(preview,selectedRelease.signal);
+  }
   const usageStrip = el("section", null, "usage-stats");
   usageStrip.setAttribute("aria-label", "Usage statistics");
   usageStrip.append(facts(statRows(x), "stats"), el("small", STATS_FOOTNOTE, "stats-note"));
   body.append(usageStrip);
+  selectedLeaderboard = new AbortController();
+  const lbSection = renderLeaderboardSection(x, selectedLeaderboard.signal);
+  if (lbSection) body.append(lbSection);
+  body.append(renderSourceAndLicenseSection(x));
   const review = modeGuide(x);
   if (review) body.append(review);
   const guide = el("details",null,"game-guide");
@@ -3612,7 +4590,7 @@ function show() {
     };
     body.insertBefore(form,actions);
   }
-  if (!x.hidden && !named) body.append(launchGuide(x));
+  if (!x.hidden && !named) body.append(launchGuide(x,privatePreview));
   body.append(social);
   info.append(names);
   info.append(el("h2","Compatibility"));
@@ -3672,21 +4650,118 @@ function show() {
   }
   if (data.namespaces.includes(x.namespace)) body.append(button("Publish new version",()=>publish(x)));
   if (data.actor.admin) (builtIn ? info : body).append(curation(x));
+  const privateCopy = offlineLibrary && !community && !data.actor.guest &&
+    offlineLibrary.owner === data.actor.id && !x.hidden && x.sha256 ? el("div") : null;
+  if (privateCopy) actions.after(privateCopy);
   if (compact) root.append(body);
   else {
     const poster = artwork(x);
     root.append(poster,body);
     if (isGame(x)) showScreens(x,poster,meta,guide);
   }
+  if (privateCopy) {
+    try {
+      closeOffline = offlineLibrary.listing(privateCopy,{ id:x.id, sha256:x.sha256, version:x.version });
+    } catch { privateCopy.remove(); }
+  }
 }
 
 let updates, refreshing = 0;
-async function refresh(id = app.snapshot()) {
+// The selected host supplies the window. Keep community curation on its
+// own binding throughout paging, refreshing and publication.
+let windowQuery = {}, windowBack = [], windowStatus;
+function installCatalogWindow() {
+  if (!data.window) return;
+  const bar = el("section", null, "catalog-window");
+  bar.setAttribute("aria-label","Server catalog");
+  const controls = el("form");
+  const words = el("input");
+  words.type = "search";
+  words.placeholder = "Up to six exact words";
+  words.maxLength = 128;
+  words.setAttribute("aria-label","Search all published listings");
+  const field = (label, choices) => {
+    const input = el("input"), options = el("datalist");
+    input.placeholder = label;
+    input.setAttribute("aria-label",label);
+    input.maxLength = 64;
+    input.pattern = "[a-z0-9][a-z0-9\\-]{0,63}";
+    options.id = "catalog-" + label.toLowerCase();
+    input.setAttribute("list",options.id);
+    for (const value of choices) options.append(new Option(value,value));
+    controls.append(input,options);
+    return input;
+  };
+  controls.append(words);
+  const genre = field("Genre",GENRE_CATALOG);
+  const categories = new Set(data.listings.map(x=>x.category));
+  categories.add("community");
+  const category = field("Category",[...categories].sort());
+  const search = el("button","Search server");
+  search.type = "submit";
+  controls.append(search);
+  const back = button("Previous page",()=>visitWindow(windowBack.at(-1),windowBack.slice(0,-1)));
+  const next = button("Next page",()=>visitWindow(
+    { ...windowQuery, cursor:data.window.nextCursor },[...windowBack,windowQuery].slice(-64)));
+  const reset = button("Catalog home",()=>{
+    words.value = genre.value = category.value = "";
+    return visitWindow({});
+  });
+  controls.append(back,next,reset);
+  if (!data.actor.guest) controls.append(button("My bookmarks",()=>visitWindow({mode:"saved"})),
+    button("My publications",()=>visitWindow({mode:"publisher",publisher:data.actor.id})));
+  if (data.actor.admin) controls.append(button("Moderate releases",()=>visitWindow({mode:"moderate"})));
+  controls.onsubmit = event => {
+    event.preventDefault();
+    visitWindow({q:words.value.trim(),category:category.value,genre:genre.value}).catch(report);
+  };
+  const status = el("small");
+  status.role = "status";
+  bar.append(controls,status);
+  $(".tools").before(bar);
+  $("#search").placeholder = "Filter this page or enter id:";
+  $("#search").setAttribute("aria-label","Filter current catalog page");
+  $("#directory-title").textContent = "Apps on this page";
+  windowStatus = () => {
+    const { counts, mode, nextCursor } = data.window;
+    back.hidden = !windowBack.length;
+    next.hidden = !nextCursor;
+    if (counts) {
+      const { apps, versions, variants } = counts.atLeast;
+      const query = Object.entries(counts.query).filter(([,v])=>v).map(([k,v])=>k+"="+v).join(", ");
+      status.textContent = "This server · " + (query || "all published listings") + " · at least " +
+        apps + " published apps, " + versions + " versions, " + variants + " variants as of " +
+        counts.observedAt + ". Filters and library tabs below apply to this page.";
+    } else {
+      status.textContent = (mode === "moderate" ? "Admin view including hidden releases." : "Your visible bookmarks.") +
+        " Filters below apply to this page.";
+    }
+    if (!data.listings.length && nextCursor) status.textContent += " No matches here. Continue to the next page.";
+  };
+  windowStatus();
+}
+
+async function visitWindow(query, history = []) {
+  if (!data.window || !query) return;
+  await refresh(null,query,()=>{
+    windowBack = history;
+    publisher = query.publisher || "";
+    tab = "all";
+    activeMood = activeGenre = activeTopic = activeTag = activeMechanic = "";
+    $("#search").value = $("#platform").value = "";
+    for (const selector of ["#directory-genre","#directory-topic","#directory-tag"]) {
+      if ($(selector)) $(selector).value = "";
+    }
+    syncTaxonomyUrl();
+  });
+}
+
+async function refresh(id = app.snapshot(), query = windowQuery, onApply) {
   updates?.defer();
   const request = ++generation;
   refreshing++;
   let latest;
-  try { latest = await api(); }
+  try { latest = await api(undefined,undefined,query); }
   finally { refreshing--; }
   if (generation !== request) return;
   if (latest.actor.id !== data.actor.id || latest.actor.admin !== data.actor.admin) {
@@ -3694,6 +4769,8 @@ async function refresh(id = app.snapshot()) {
     return;
   }
   data = latest;
+  windowQuery = query;
+  onApply?.();
   cancelSemanticSearch();
   libraryState();
   platformOptions();
@@ -3711,8 +4788,377 @@ async function refresh(id = app.snapshot()) {
 }
 async function curate(command) {
   await api(command);
-  await refresh();
+  if (data.window && command.op === "hide") {
+    const query = command.hidden ? { mode:"moderate", id:command.id } : { id:command.id };
+    await refresh(command.id,query,()=>{ windowBack = []; });
+  } else await refresh();
 }
+// BEGIN_ADMIN_UI_HELPERS
+const ARCADE_SLOT_COUNT = 24;
+
+function isSafeAccentColor(color) {
+  return typeof color === "string" && /^#[0-9a-fA-F]{3,8}$/.test(color.trim());
+}
+
+function normalizeArcadeSlots(rawSlots, total = ARCADE_SLOT_COUNT) {
+  const count = Number.isInteger(total) && total > 0 ? total : ARCADE_SLOT_COUNT;
+  const out = Array(count).fill(null);
+  if (!Array.isArray(rawSlots)) return out;
+  for (let i = 0; i < count && i < rawSlots.length; i++) {
+    const val = typeof rawSlots[i] === "string" ? rawSlots[i].trim() : "";
+    out[i] = val || null;
+  }
+  return out;
+}
+
+function moveArcadeSlot(slots, index, delta) {
+  const next = normalizeArcadeSlots(slots, Array.isArray(slots) && slots.length ? slots.length : ARCADE_SLOT_COUNT);
+  const target = index + delta;
+  if (!Number.isInteger(index) || !Number.isInteger(target)) return next;
+  if (index < 0 || index >= next.length || target < 0 || target >= next.length) return next;
+  const tmp = next[index];
+  next[index] = next[target];
+  next[target] = tmp;
+  return next;
+}
+
+function parseOptionalFiniteNumber(raw) {
+  if (raw == null || String(raw).trim() === "") return null;
+  const num = Number(raw);
+  return Number.isFinite(num) ? num : NaN;
+}
+
+function buildCabinetMovePayload(id, { mode = "world", slotX, slotY, slotIndex, worldX, worldY, reason = "admin-move" } = {}) {
+  const cleanId = typeof id === "string" ? id.trim() : "";
+  if (!cleanId) throw new Error("Cabinet ID is required.");
+  const payload = {
+    op: "cabinet_move",
+    id: cleanId,
+    reason: typeof reason === "string" && reason.trim() ? reason.trim() : "admin-move",
+  };
+  const includeSlot = mode === "slot" || mode === "both";
+  const includeWorld = mode === "world" || mode === "both";
+  if (includeSlot) {
+    const sx = parseOptionalFiniteNumber(slotX);
+    const sy = parseOptionalFiniteNumber(slotY);
+    const si = parseOptionalFiniteNumber(slotIndex);
+    if (sx == null || sy == null || si == null || Number.isNaN(sx) || Number.isNaN(sy) || Number.isNaN(si)) {
+      throw new Error("Station X, Station Y, and Slot # must be finite numbers.");
+    }
+    if (!Number.isInteger(sx) || !Number.isInteger(sy) || !Number.isInteger(si) || si < 0) {
+      throw new Error("Slot coordinates must be integers with Slot # >= 0.");
+    }
+    payload.slot = { x: sx, y: sy, slotIndex: si };
+  }
+  if (includeWorld) {
+    const wx = parseOptionalFiniteNumber(worldX);
+    const wy = parseOptionalFiniteNumber(worldY);
+    if (wx == null || wy == null || Number.isNaN(wx) || Number.isNaN(wy)) {
+      throw new Error("World X and World Y must be finite numbers.");
+    }
+    payload.worldPos = { x: wx, y: wy };
+  }
+  if (!payload.slot && !payload.worldPos) {
+    throw new Error("Provide slot coordinates or world coordinates.");
+  }
+  return payload;
+}
+
+function buildCabinetShufflePayload({ mode = "nudge", cycles = 2, seed = "" } = {}) {
+  const cleanMode = mode === "reroll" ? "reroll" : "nudge";
+  const parsedCycles = Math.round(Number(cycles));
+  const cleanCycles = Number.isFinite(parsedCycles) ? Math.min(3, Math.max(1, parsedCycles)) : 2;
+  const cleanSeed = typeof seed === "string" ? seed.trim() : "";
+  const payload = { op: "cabinet_shuffle", mode: cleanMode, cycles: cleanCycles };
+  if (cleanSeed) payload.seed = cleanSeed;
+  return payload;
+}
+
+function buildCabinetRerollPayload({ seed = "" } = {}) {
+  const cleanSeed = typeof seed === "string" ? seed.trim() : "";
+  const payload = { op: "cabinet_reroll", includeSeeds: true };
+  if (cleanSeed) payload.seed = cleanSeed;
+  return payload;
+}
+
+function formatPointPair(pt, xKey = "x", yKey = "y") {
+  if (!pt || typeof pt !== "object") return "—";
+  const x = Number(pt[xKey]);
+  const y = Number(pt[yKey]);
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return "—";
+  return `(${x}, ${y})`;
+}
+
+function formatSlotCoord(slot) {
+  if (!slot || typeof slot !== "object") return "—";
+  const x = Number(slot.x);
+  const y = Number(slot.y);
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return "—";
+  const idx = Number.isInteger(Number(slot.slotIndex)) && slot.slotIndex != null && slot.slotIndex !== ""
+    ? ` · #${Number(slot.slotIndex)}`
+    : "";
+  return `(${x}, ${y})${idx}`;
+}
+
+function formatCabinetPlacementSummary(placement) {
+  if (!placement || typeof placement !== "object") {
+    return {
+      placed: false,
+      slotText: "Not placed",
+      worldText: "—",
+      offsetText: "—",
+      accent: "",
+      familyText: "—",
+    };
+  }
+  const familyParts = [placement.kind, placement.vmFamily, placement.origin].filter(Boolean);
+  return {
+    placed: true,
+    slotText: formatSlotCoord(placement.slot),
+    worldText: formatPointPair(placement.worldPos, "x", "y"),
+    offsetText: formatPointPair(placement.slotOffset, "dx", "dy"),
+    accent: isSafeAccentColor(placement.familyAccent) ? placement.familyAccent.trim() : "",
+    familyText: familyParts.length ? familyParts.join(" · ") : "—",
+  };
+}
+
+function formatCabinetHistoryEntry(entry) {
+  if (!entry || typeof entry !== "object") {
+    return {
+      seqLabel: "#?",
+      reason: "unknown",
+      timestamp: "",
+      actor: "system",
+      slotTransition: "— → —",
+      worldTransition: "— → —",
+      offsetTransition: "— → —",
+      telemetryText: "",
+    };
+  }
+  const seqLabel = Number.isFinite(Number(entry.seq)) ? `#${Number(entry.seq)}` : "#?";
+  const reason = typeof entry.reason === "string" && entry.reason.trim() ? entry.reason.trim() : "unknown";
+  const timestamp = typeof entry.timestamp === "string" ? entry.timestamp : "";
+  const actor = typeof entry.actor === "string" && entry.actor.trim() ? entry.actor.trim() : "system";
+  const slotTransition = `${formatSlotCoord(entry.prevSlot)} → ${formatSlotCoord(entry.nextSlot)}`;
+  const worldTransition = `${formatPointPair(entry.prevWorldPos, "x", "y")} → ${formatPointPair(entry.nextWorldPos, "x", "y")}`;
+  const offsetTransition = `${formatPointPair(entry.prevSlotOffset, "dx", "dy")} → ${formatPointPair(entry.nextSlotOffset, "dx", "dy")}`;
+  const telemetry = entry.telemetry && typeof entry.telemetry === "object" ? entry.telemetry : null;
+  const telemetryParts = [];
+  if (telemetry?.mode) telemetryParts.push(`mode=${telemetry.mode}`);
+  if (telemetry?.clusterId != null && telemetry.clusterId !== "") telemetryParts.push(`cluster=${telemetry.clusterId}`);
+  if (telemetry?.seed != null && telemetry.seed !== "") telemetryParts.push(`seed=${telemetry.seed}`);
+  if (Array.isArray(telemetry?.epicenters)) telemetryParts.push(`epicenters=${telemetry.epicenters.length}`);
+  return {
+    seqLabel,
+    reason,
+    timestamp,
+    actor,
+    slotTransition,
+    worldTransition,
+    offsetTransition,
+    telemetryText: telemetryParts.join(" · "),
+  };
+}
+// END_ADMIN_UI_HELPERS
+
+function cabinetLocationEditor(x) {
+  const details = el("details", null, "admin-cabinet-editor");
+  details.open = true;
+  details.append(el("summary", "Warehouse cabinet location"));
+
+  const summaryBox = el("div", null, "cabinet-placement-summary");
+  const status = el("p", "", "admin-status");
+  status.role = "status";
+
+  let currentPlacement = x.cabinetPlacement || null;
+
+  const modeSelect = el("select");
+  modeSelect.id = "cabinet-move-mode";
+  modeSelect.setAttribute("aria-label", "Coordinate edit mode");
+  for (const [val, labelText] of [
+    ["world", "World coordinates (x, y)"],
+    ["slot", "Slot coordinates (station x, y, slot #)"],
+    ["both", "Both slot and world coordinates"],
+  ]) {
+    const opt = el("option", labelText);
+    opt.value = val;
+    modeSelect.append(opt);
+  }
+
+  const makeNumberInput = (id, labelText, value, { step = "1", min = null, max = null } = {}) => {
+    const wrap = el("label", labelText, "admin-field");
+    const input = el("input");
+    input.id = id;
+    input.type = "number";
+    input.step = step;
+    if (min != null) input.min = String(min);
+    if (max != null) input.max = String(max);
+    if (value != null && Number.isFinite(Number(value))) input.value = String(Number(value));
+    wrap.append(input);
+    return { wrap, input };
+  };
+
+  const slotXField = makeNumberInput("cabinet-slot-x", "Station X", currentPlacement?.slot?.x, { step: "1" });
+  const slotYField = makeNumberInput("cabinet-slot-y", "Station Y", currentPlacement?.slot?.y, { step: "1" });
+  const slotIdxField = makeNumberInput("cabinet-slot-index", "Slot #", currentPlacement?.slot?.slotIndex, { step: "1", min: 0, max: 23 });
+  const worldXField = makeNumberInput("cabinet-world-x", "World X", currentPlacement?.worldPos?.x, { step: "any" });
+  const worldYField = makeNumberInput("cabinet-world-y", "World Y", currentPlacement?.worldPos?.y, { step: "any" });
+
+  const reasonWrap = el("label", "Reason", "admin-field");
+  const reasonInput = el("input");
+  reasonInput.id = "cabinet-move-reason";
+  reasonInput.type = "text";
+  reasonInput.value = "admin-move";
+  reasonInput.maxLength = 64;
+  reasonWrap.append(reasonInput);
+
+  const slotGroup = el("div", null, "admin-field-grid");
+  slotGroup.append(slotXField.wrap, slotYField.wrap, slotIdxField.wrap);
+  const worldGroup = el("div", null, "admin-field-grid");
+  worldGroup.append(worldXField.wrap, worldYField.wrap, reasonWrap);
+
+  function syncModeVisibility() {
+    const m = modeSelect.value;
+    slotGroup.hidden = m === "world";
+    worldGroup.hidden = m === "slot";
+  }
+  modeSelect.onchange = syncModeVisibility;
+
+  function renderPlacement(placement) {
+    currentPlacement = placement || null;
+    const info = formatCabinetPlacementSummary(currentPlacement);
+    summaryBox.replaceChildren();
+    const row = el("div", null, "cabinet-summary-row");
+    if (info.accent) {
+      const swatch = el("span", "", "cabinet-accent-swatch");
+      swatch.style.backgroundColor = info.accent;
+      swatch.setAttribute("aria-label", "Family accent " + info.accent);
+      row.append(swatch);
+    }
+    const accentLabel = info.accent ? `Accent ${info.accent}` : "Accent —";
+    row.append(
+      el("span", `Slot: ${info.slotText}`, "cabinet-meta-chip"),
+      el("span", `World: ${info.worldText}`, "cabinet-meta-chip"),
+      el("span", `Offset: ${info.offsetText}`, "cabinet-meta-chip"),
+      el("span", accentLabel, "cabinet-meta-chip"),
+    );
+    if (info.familyText !== "—") {
+      row.append(el("span", info.familyText, "cabinet-meta-chip"));
+    }
+    summaryBox.append(row);
+
+    if (currentPlacement?.slot) {
+      if (Number.isFinite(Number(currentPlacement.slot.x))) slotXField.input.value = String(Number(currentPlacement.slot.x));
+      if (Number.isFinite(Number(currentPlacement.slot.y))) slotYField.input.value = String(Number(currentPlacement.slot.y));
+      if (Number.isInteger(Number(currentPlacement.slot.slotIndex))) slotIdxField.input.value = String(Number(currentPlacement.slot.slotIndex));
+    }
+    if (currentPlacement?.worldPos) {
+      if (Number.isFinite(Number(currentPlacement.worldPos.x))) worldXField.input.value = String(Number(currentPlacement.worldPos.x));
+      if (Number.isFinite(Number(currentPlacement.worldPos.y))) worldYField.input.value = String(Number(currentPlacement.worldPos.y));
+    }
+  }
+
+  renderPlacement(currentPlacement);
+  syncModeVisibility();
+
+  if (!currentPlacement) {
+    apiGet({ placements: "1" }).then(res => {
+      const list = Array.isArray(res?.placements) ? res.placements : [];
+      const found = list.find(p => p && p.id === x.id);
+      if (found) renderPlacement(found);
+    }).catch(() => {});
+  }
+
+  const modeLabel = el("label", "Edit mode", "admin-field");
+  modeLabel.append(modeSelect);
+
+  const actions = el("div", null, "admin-actions");
+  actions.append(
+    button("Save location", async () => {
+      const payload = buildCabinetMovePayload(x.id, {
+        mode: modeSelect.value,
+        slotX: slotXField.input.value,
+        slotY: slotYField.input.value,
+        slotIndex: slotIdxField.input.value,
+        worldX: worldXField.input.value,
+        worldY: worldYField.input.value,
+        reason: reasonInput.value,
+      });
+      status.textContent = "Saving cabinet location…";
+      const result = await api(payload);
+      if (result?.placement) renderPlacement(result.placement);
+      status.textContent = "Cabinet location saved.";
+      await refresh(x.id);
+    }, "cabinet-save-location", "primary"),
+    button("Sync Registration", async () => {
+      status.textContent = "Syncing slot registration…";
+      const result = await api({ op: "cabinet_sync", id: x.id });
+      if (result?.placement) renderPlacement(result.placement);
+      status.textContent = "Registration synced to closest unselected slot.";
+      await refresh(x.id);
+    }, "cabinet-sync-registration"),
+  );
+
+  details.append(summaryBox, modeLabel, slotGroup, worldGroup, actions, status);
+  return details;
+}
+
+function cabinetHistoryViewer(x) {
+  const details = el("details", null, "admin-cabinet-history");
+  details.append(el("summary", "Cabinet location history"));
+
+  const status = el("p", "", "admin-status");
+  status.role = "status";
+  const list = el("ol", null, "cabinet-history-list");
+  let loaded = false;
+
+  async function loadHistory() {
+    status.textContent = "Loading cabinet location history…";
+    try {
+      const res = await apiGet({ cabinet_history: x.id });
+      const entries = Array.isArray(res?.history) ? res.history : [];
+      loaded = true;
+      list.replaceChildren();
+      if (!entries.length) {
+        status.textContent = "No location history recorded yet.";
+        return;
+      }
+      status.textContent = `${entries.length} location ${entries.length === 1 ? "entry" : "entries"} recorded.`;
+      for (const raw of entries) {
+        const formatted = formatCabinetHistoryEntry(raw);
+        const li = el("li", null, "cabinet-history-item");
+        const head = el("div", null, "cabinet-history-head");
+        head.append(
+          el("strong", formatted.seqLabel),
+          el("span", formatted.reason, "cabinet-history-reason"),
+          el("span", formatted.actor, "cabinet-history-actor"),
+        );
+        if (formatted.timestamp) head.append(el("small", formatted.timestamp, "cabinet-history-time"));
+        li.append(head);
+        li.append(
+          el("div", `Slot: ${formatted.slotTransition}`, "cabinet-history-line"),
+          el("div", `World: ${formatted.worldTransition} · Offset: ${formatted.offsetTransition}`, "cabinet-history-line"),
+        );
+        if (formatted.telemetryText) {
+          li.append(el("small", `Telemetry: ${formatted.telemetryText}`, "cabinet-history-telemetry"));
+        }
+        list.append(li);
+      }
+    } catch (error) {
+      status.textContent = error.message || "Failed to load location history.";
+    }
+  }
+
+  details.addEventListener("toggle", () => {
+    if (details.open && !loaded) loadHistory();
+  });
+
+  const controls = el("div", null, "admin-actions");
+  controls.append(button("Refresh history", loadHistory, "cabinet-history-refresh"));
+  details.append(controls, status, list);
+  return details;
+}
+
 // A feature change or catalog refresh may redraw this listing while
 // the administrator is typing. Keep only the alias for this release.
 let aliasDraft;
@@ -3725,35 +5171,333 @@ function curation(x) {
   input.maxLength = 256;
   input.setAttribute("aria-label","Default alias");
   const assign = button("Set default",()=>curate({op:"alias",alias:input.value,id:x.id}),"assign");
-  section.append(el("h2","Store admin"),
+  const topControls = el("div", null, "curation-controls");
+  topControls.append(
     button(x.featured ? "Unfeature" : "Feature",()=>curate({op:"feature",id:x.id,featured:!x.featured}),"feature"),
-    input,assign);
-  if (x.namespace !== "id") section.append(button(x.hidden ? "Restore release" : "Hide release",
+    input,
+    assign,
+  );
+  if (x.namespace !== "id") topControls.append(button(x.hidden ? "Restore release" : "Hide release",
     ()=>curate({op:"hide",id:x.id,hidden:!x.hidden}),"hide-release"));
-  for (const alias of aliases(x)) section.append(button("Remove · "+alias,()=>curate({op:"alias",alias,id:""})));
+  for (const alias of aliases(x)) topControls.append(button("Remove · "+alias,()=>curate({op:"alias",alias,id:""})));
+  topControls.append(button("Arcade & Warehouse Admin", () => groups("arcade"), "open-warehouse-admin"));
+  section.append(
+    el("h2","Store admin"),
+    topControls,
+    cabinetLocationEditor(x),
+    cabinetHistoryViewer(x),
+  );
   return section;
 }
 
-function groups() {
-  const box = $("#form"), group = el("input"), member = el("input");
-  group.id = "group"; member.id = "member";
-  group.placeholder = "g-studio"; member.placeholder = "u-…";
-  const error = el("p"); error.id = "form-error"; error.role = "alert";
-  const change = async (op,namespace,member)=>{
-    await curate({op,namespace,member});
-    groups();
+function allowanceEditor() {
+  const section = el("section"), namespace = el("input");
+  const label = el("label", "Personal or group namespace");
+  namespace.value = data.actor.id;
+  label.append(namespace);
+  const usage = el("p"), fields = el("fieldset");
+  usage.role = "status";
+  const inputs = {};
+  for (const [key, caption] of [["apps", "Listings"], ["storageBytes", "Package bytes"],
+    ["uploadsPerMinute", "Uploads per minute"]]) {
+    const field = el("label", caption), input = el("input");
+    input.type = "number";
+    input.min = "0";
+    input.step = "1";
+    input.required = true;
+    inputs[key] = input;
+    field.append(input);
+    fields.append(field);
+  }
+  let revision = 0;
+  fields.disabled = true;
+  namespace.oninput = () => {
+    revision++;
+    fields.disabled = true;
+    usage.textContent = "";
   };
-  const a = el("label","Group namespace"), b = el("label","Publisher ID");
-  a.append(group); b.append(member);
-  box.replaceChildren(el("h2","Group publishers"),
-    el("p","Grant an ID permission to publish and update all releases in a group. Removing access leaves existing releases available."),
-    a,b,button("Grant access",()=>change("grant",group.value.trim(),member.value.trim()),"grant","primary"),error);
-  for (const team of data.groups) {
-    box.append(el("h3",team.namespace));
-    for (const id of team.members) {
-      const who = el("small",null,"path");
-      who.append(publisherName(id,true));
-      box.append(who,button("Revoke",()=>change("revoke",team.namespace,id)));
+  async function request(change) {
+    const current = ++revision;
+    const target = namespace.value.trim();
+    fields.disabled = true;
+    usage.textContent = "Checking publication limits…";
+    try {
+      const result = await api({ namespace: target, ...change });
+      if (current !== revision) return;
+      for (const [key, input] of Object.entries(inputs)) input.value = String(result.limits[key]);
+      usage.textContent = (result.overridden ? "Custom limits. " : "Default limits. ") + publicationUsage(result);
+      fields.disabled = false;
+    } catch (error) {
+      if (current === revision) usage.textContent = error.message;
+    }
+  }
+  fields.append(button("Save limits", () => {
+    const limits = {};
+    for (const [key, input] of Object.entries(inputs)) {
+      if (!input.reportValidity()) return;
+      limits[key] = input.valueAsNumber;
+    }
+    return request({ op: "set_allowance", limits });
+  }), button("Restore defaults", () => request({ op: "set_allowance", limits: null })));
+  section.append(el("h3", "Publication limits"), label,
+    button("Load limits", () => request({ op: "allowance" })), usage, fields);
+  return section;
+}
+
+function arcadeLayoutEditor() {
+  const section = el("section", null, "admin-arcade-section");
+  const status = el("p", "Loading Arcade Room 24-slot layout…", "admin-status");
+  status.role = "status";
+  const list = el("ol", null, "arcade-slots-list");
+  let slots = normalizeArcadeSlots([], ARCADE_SLOT_COUNT);
+
+  const eligibleListings = asArray(data?.listings)
+    .filter(item => item && !item.hidden && typeof item.id === "string" && item.id.trim())
+    .slice()
+    .sort((a, b) => String(a.title || a.id).localeCompare(String(b.title || b.id)));
+  const listingIds = new Set(eligibleListings.map(item => item.id));
+
+  function renderRows() {
+    list.replaceChildren();
+    for (let i = 0; i < ARCADE_SLOT_COUNT; i++) {
+      const currentVal = slots[i] || "";
+      const row = el("li", null, "arcade-slot-row");
+      const slotLabel = el("span", `Slot ${i + 1}`, "arcade-slot-label");
+      const select = el("select");
+      select.id = `arcade-slot-${i}`;
+      select.setAttribute("aria-label", `Arcade slot ${i + 1}`);
+
+      const emptyOpt = el("option", "— Empty slot —");
+      emptyOpt.value = "";
+      select.append(emptyOpt);
+
+      if (currentVal && !listingIds.has(currentVal)) {
+        const extraOpt = el("option", `${currentVal} (current)`);
+        extraOpt.value = currentVal;
+        select.append(extraOpt);
+      }
+      for (const item of eligibleListings) {
+        const opt = el("option", `${item.title || item.id} (${item.id})`);
+        opt.value = item.id;
+        select.append(opt);
+      }
+      select.value = currentVal;
+      select.onchange = () => {
+        slots[i] = select.value.trim() || null;
+      };
+
+      const upBtn = button("↑", () => {
+        slots = moveArcadeSlot(slots, i, -1);
+        renderRows();
+      }, `arcade-slot-up-${i}`, "arcade-slot-btn");
+      upBtn.setAttribute("aria-label", `Move slot ${i + 1} up`);
+      upBtn.disabled = i === 0;
+
+      const downBtn = button("↓", () => {
+        slots = moveArcadeSlot(slots, i, 1);
+        renderRows();
+      }, `arcade-slot-down-${i}`, "arcade-slot-btn");
+      downBtn.setAttribute("aria-label", `Move slot ${i + 1} down`);
+      downBtn.disabled = i === ARCADE_SLOT_COUNT - 1;
+
+      const clearBtn = button("Clear", () => {
+        slots[i] = null;
+        renderRows();
+      }, `arcade-slot-clear-${i}`, "arcade-slot-btn");
+      clearBtn.setAttribute("aria-label", `Clear slot ${i + 1}`);
+
+      row.append(slotLabel, select, upBtn, downBtn, clearBtn);
+      list.append(row);
+    }
+  }
+
+  async function loadLayout() {
+    status.textContent = "Loading Arcade Room 24-slot layout…";
+    try {
+      const res = await apiGet({ arcade_layout: "1" });
+      slots = normalizeArcadeSlots(res?.slots, ARCADE_SLOT_COUNT);
+      renderRows();
+      const filled = slots.filter(Boolean).length;
+      status.textContent = `Loaded 24 Arcade slots (${filled} assigned).`;
+    } catch (error) {
+      renderRows();
+      status.textContent = error.message || "Failed to load Arcade layout.";
+    }
+  }
+
+  const actions = el("div", null, "admin-actions");
+  actions.append(
+    button("Save Arcade Layout", async () => {
+      status.textContent = "Saving Arcade Room layout…";
+      const normalized = normalizeArcadeSlots(slots, ARCADE_SLOT_COUNT);
+      const res = await api({ op: "arcade_layout", slots: normalized });
+      slots = normalizeArcadeSlots(res?.slots || normalized, ARCADE_SLOT_COUNT);
+      renderRows();
+      status.textContent = "Arcade Room layout saved (24 slots).";
+    }, "arcade-layout-save", "primary"),
+    button("Reload slots", loadLayout, "arcade-layout-reload"),
+  );
+
+  section.append(
+    el("h2", "Arcade Room (24 Slots)"),
+    el("p", "Choose which apps occupy the 24 Super Arcade Room cabinets and rearrange their order."),
+    actions,
+    status,
+    list,
+  );
+  loadLayout();
+  return section;
+}
+
+function warehouseControlsPanel() {
+  const section = el("section", null, "admin-warehouse-section");
+  const status = el("p", "", "admin-status");
+  status.role = "status";
+
+  const modeSelect = el("select");
+  modeSelect.id = "warehouse-shuffle-mode";
+  modeSelect.setAttribute("aria-label", "Shuffle mode");
+  for (const [val, text] of [
+    ["nudge", "Nudge (relative to initial placement)"],
+    ["reroll", "Reroll (1-by-1 full replacement cycles)"],
+  ]) {
+    const opt = el("option", text);
+    opt.value = val;
+    modeSelect.append(opt);
+  }
+  const modeLabel = el("label", "Shuffle mode", "admin-field");
+  modeLabel.append(modeSelect);
+
+  const cyclesInput = el("input");
+  cyclesInput.id = "warehouse-shuffle-cycles";
+  cyclesInput.type = "number";
+  cyclesInput.min = "1";
+  cyclesInput.max = "3";
+  cyclesInput.step = "1";
+  cyclesInput.value = "2";
+  const cyclesLabel = el("label", "Cycles (1–3)", "admin-field");
+  cyclesLabel.append(cyclesInput);
+
+  const shuffleSeedInput = el("input");
+  shuffleSeedInput.id = "warehouse-shuffle-seed";
+  shuffleSeedInput.type = "text";
+  shuffleSeedInput.placeholder = "Optional deterministic seed";
+  const shuffleSeedLabel = el("label", "Shuffle seed", "admin-field");
+  shuffleSeedLabel.append(shuffleSeedInput);
+
+  const shuffleGrid = el("div", null, "admin-field-grid");
+  shuffleGrid.append(modeLabel, cyclesLabel, shuffleSeedLabel);
+
+  const shuffleActions = el("div", null, "admin-actions");
+  shuffleActions.append(
+    button("Shuffle Warehouse", async () => {
+      const payload = buildCabinetShufflePayload({
+        mode: modeSelect.value,
+        cycles: cyclesInput.value,
+        seed: shuffleSeedInput.value,
+      });
+      status.textContent = `Running warehouse shuffle (${payload.mode}, ${payload.cycles} cycles)…`;
+      const res = await api(payload);
+      const moved = Array.isArray(res?.placements) ? res.placements.length : (res?.count ?? "");
+      status.textContent = moved !== "" ? `Warehouse shuffle complete (${moved} cabinets updated).` : "Warehouse shuffle complete.";
+      await refresh();
+    }, "warehouse-shuffle-run", "primary"),
+  );
+
+  const rerollSeedInput = el("input");
+  rerollSeedInput.id = "warehouse-reroll-seed";
+  rerollSeedInput.type = "text";
+  rerollSeedInput.placeholder = "Optional migration seed";
+  const rerollSeedLabel = el("label", "Migration reroll seed", "admin-field");
+  rerollSeedLabel.append(rerollSeedInput);
+
+  const rerollActions = el("div", null, "admin-actions");
+  rerollActions.append(
+    button("Migration Reroll", async () => {
+      const payload = buildCabinetRerollPayload({ seed: rerollSeedInput.value });
+      status.textContent = "Running warehouse migration reroll…";
+      const res = await api(payload);
+      const count = Array.isArray(res?.placements) ? res.placements.length : (res?.count ?? "");
+      status.textContent = count !== "" ? `Migration reroll complete (${count} cabinets placed).` : "Migration reroll complete.";
+      await refresh();
+    }, "warehouse-reroll-run"),
+  );
+
+  const simLink = link("Open Warehouse Placement Simulator ↗", "/try/warehouse-sim/");
+  simLink.id = "warehouse-sim-link";
+  simLink.className = "action-link";
+
+  section.append(
+    el("h2", "Warehouse Controls"),
+    el("p", "Run multi-cycle shuffles, trigger a full migration reroll, or preview placement dynamics in the interactive map simulator."),
+    el("h3", "Shuffle Warehouse"),
+    shuffleGrid,
+    shuffleActions,
+    el("h3", "Migration Reroll"),
+    rerollSeedLabel,
+    rerollActions,
+    el("p", null, "admin-sim-row"),
+    status,
+  );
+  section.querySelector(".admin-sim-row").append(simLink);
+  return section;
+}
+
+function groups(initialTabOrPage = "groups", pageArg = data) {
+  const isPageObj = initialTabOrPage && typeof initialTabOrPage === "object";
+  const activeTab = !isPageObj && ["groups", "arcade", "warehouse"].includes(initialTabOrPage)
+    ? initialTabOrPage
+    : "groups";
+  const page = isPageObj ? initialTabOrPage : pageArg;
+  const box = $("#form");
+  const error = el("p"); error.id = "form-error"; error.role = "alert";
+
+  const tabBar = el("div", null, "admin-modal-tabs");
+  tabBar.setAttribute("role", "tablist");
+  for (const [key, labelText] of [
+    ["groups", "Groups & Limits"],
+    ["arcade", "Arcade Room (24 Slots)"],
+    ["warehouse", "Warehouse Controls"],
+  ]) {
+    const tabBtn = button(labelText, () => groups(key), `admin-tab-${key}`, "admin-tab-btn");
+    tabBtn.setAttribute("role", "tab");
+    tabBtn.setAttribute("aria-selected", String(activeTab === key));
+    tabBtn.setAttribute("aria-pressed", String(activeTab === key));
+    tabBar.append(tabBtn);
+  }
+
+  box.replaceChildren(tabBar, error);
+
+  if (activeTab === "arcade") {
+    box.append(arcadeLayoutEditor());
+  } else if (activeTab === "warehouse") {
+    box.append(warehouseControlsPanel());
+  } else {
+    const group = el("input"), member = el("input");
+    group.id = "group"; member.id = "member";
+    group.placeholder = "g-studio"; member.placeholder = "u-…";
+    const change = async (op,namespace,member)=>{
+      await curate({op,namespace,member});
+      groups("groups", data);
+    };
+    const a = el("label","Group namespace"), b = el("label","Publisher ID");
+    a.append(group); b.append(member);
+    box.append(el("h2","Group publishers"),
+      el("p","Grant an ID permission to publish and update all releases in a group. Removing access leaves existing releases available."),
+      a,b,button("Grant access",()=>change("grant",group.value.trim(),member.value.trim()),"grant","primary"));
+    if ((data.privateAllowances || data.publicAllowances) && data.actor.admin) box.append(allowanceEditor());
+    if (page !== data) box.append(button("First grants", () => groups("groups", data)));
+    if (page.grantCursor) box.append(button("Next grants", async () => {
+      const result = await api({ op: "publisher_grants", cursor: page.grantCursor });
+      if (box.contains(group) && $("#modal").open) groups("groups", result);
+    }));
+    for (const team of (page.groups || [])) {
+      box.append(el("h3",team.namespace));
+      for (const id of team.members) {
+        const who = el("small",null,"path");
+        who.append(publisherName(id,true));
+        box.append(who,button("Revoke",()=>change("revoke",team.namespace,id)));
+      }
     }
   }
   if (!$("#modal").open) $("#modal").showModal();
@@ -3779,7 +5523,8 @@ function publish(existing) {
     $("#search").value = $("#platform").value = "";
     syncTaxonomyUrl();
     $("#modal").close();
-    await refresh(id);
+    if (data.window) await refresh(id,{id},()=>{ windowBack = []; });
+    else await refresh(id);
     $("#title")?.scrollIntoView({block:"center"});
   },existing,async (command)=>{
     const result = await api(command);
@@ -3925,6 +5670,16 @@ async function start() {
     const provider=await import("./device-id.mjs");
     if (await provider.openDeviceSession()) data=await api();
   }
+  if (data.window) {
+    const focus = ["id","namespace","name","alias"].filter(key=>params.has(key));
+    if (focus.length) windowQuery = Object.fromEntries(focus.map(key=>[key,params.get(key)]));
+    else if (params.has("publisher")) windowQuery = { mode:"publisher",publisher:params.get("publisher") };
+    if (Object.keys(windowQuery).length) {
+      try { data = await api(); }
+      catch (error) { windowQuery = {}; report(error); }
+    }
+    installCatalogWindow();
+  }
   libraryState();
   window.addEventListener("id-saves-restored",({detail})=>{
     if (detail?.kind!=="app") return;
@@ -3969,7 +5724,8 @@ async function start() {
     catch { $("#copy").textContent = "Clipboard unavailable"; }
   };
   $("#manage").hidden = !data.actor.admin;
-  $("#manage").onclick = groups;
+  if (data.actor.admin) $("#manage").textContent = "Admin";
+  $("#manage").onclick = () => groups();
   const sharedAudio = getSharedAudio();
   const audioButton = $("#audio-prefs");
   if (audioButton) {
@@ -4027,6 +5783,10 @@ async function start() {
     scope.append(community ? "Public store · Releases are visible to everyone. " : "Private store · ",swap);
   }
   setupHome();
+  if (!$("#hide-first-load-notice")) {
+    const fallbackHost = $("main footer") || document.body;
+    fallbackHost?.append(buildStoreNoticeControls());
+  }
   const showID = installIDLinks({
     listings:entries, actor:()=>data.actor,
     people:document.body.hasAttribute("data-people") && !hasOverride(params),
@@ -4126,6 +5886,22 @@ async function start() {
   });
   platformOptions();
   browse(id ?? (accounts || publisher || data.actor.guest ? undefined : "irc"));
+  if (!storeNoticeShown) {
+    storeNoticeShown = true;
+    const cur = selected();
+    const p = resolveListingProvenance(cur);
+    showWebNoticeToast({
+      container: document.body,
+      title: cur?.title || "ID Launchpad",
+      license: p.license,
+      author: p.author,
+      copyright: p.copyright,
+      sourceUrl: safeHttpUrl(p.upstreamSourceUrl)?.href || safeHttpUrl(p.sourceUrl)?.href || undefined,
+      vendorUrl: safeHttpUrl(p.vendorUrl)?.href || undefined,
+      onHideChange: () => syncStoreNoticeToggle(),
+      onOpenNotices: () => openStoreNoticesDialog(selected()),
+    });
+  }
   if (accounts && !data.actor.guest) {
     openSameMachineApprovalListener(data.actor.id);
   }
@@ -4203,7 +5979,7 @@ async function start() {
       const revisions = catalog => catalog.listings
         .filter(item=>pins.has(item.id) || data.following.includes(item.namespace))
         .map(item=>[item.id,item.version,item.sha256,item.hidden]);
-      if (resume || JSON.stringify(snapshot.following) !== JSON.stringify(data.following) ||
+      if (resume || data.window || JSON.stringify(snapshot.following) !== JSON.stringify(data.following) ||
           JSON.stringify(snapshot.library) !== JSON.stringify(data.library) ||
           JSON.stringify(revisions(snapshot)) !== JSON.stringify(revisions(data))) {
         const id = app.snapshot();
@@ -4231,7 +6007,7 @@ async function start() {
     },
   });
   if (
-    "serviceWorker" in navigator &&
+    !privateStoreHost && "serviceWorker" in navigator &&
     /^https?:$/.test(location.protocol) &&
     !hasOverride(new URLSearchParams(location.search))
   ) {

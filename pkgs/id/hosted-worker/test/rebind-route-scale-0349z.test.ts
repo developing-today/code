@@ -3,11 +3,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import {
-  getRebindRouteStats,
-  handleRebindRequest,
-  resetRebindRouteStats,
-} from "../src/rebind-route.ts";
+import { getRebindRouteStats, handleRebindRequest, resetRebindRouteStats } from "../src/rebind-route.ts";
 
 const VALID_KEY_HEX = "b".repeat(64);
 const BASE_RECORD = {
@@ -21,10 +17,7 @@ const BASE_RECORD = {
   new_key_countersignature: "0".repeat(128),
 };
 
-function makeReq(
-  url: string,
-  init: RequestInit = {},
-): Request {
+function makeReq(url: string, init: RequestInit = {}): Request {
   return new Request(url, init);
 }
 
@@ -32,10 +25,9 @@ test("handleRebindRequest enforces path, method, and content-type boundaries wit
   resetRebindRouteStats();
 
   // Paths outside /v1/internal/bindings/ return 404 without incrementing requestsTotal.
-  const outside = await handleRebindRequest(
-    makeReq("https://hosted.example/v1/other", { method: "POST" }),
-    { REBIND_SERVICE_PUBLIC_KEY: VALID_KEY_HEX },
-  );
+  const outside = await handleRebindRequest(makeReq("https://hosted.example/v1/other", { method: "POST" }), {
+    REBIND_SERVICE_PUBLIC_KEY: VALID_KEY_HEX,
+  });
   assert.equal(outside.status, 404);
   assert.equal(getRebindRouteStats().requestsTotal, 0);
 
@@ -48,10 +40,9 @@ test("handleRebindRequest enforces path, method, and content-type boundaries wit
 
   // Non-POST methods fail closed with 405.
   for (const method of ["GET", "PUT", "DELETE"]) {
-    const res = await handleRebindRequest(
-      makeReq("https://hosted.example/v1/internal/bindings/rebind", { method }),
-      { REBIND_SERVICE_PUBLIC_KEY: VALID_KEY_HEX },
-    );
+    const res = await handleRebindRequest(makeReq("https://hosted.example/v1/internal/bindings/rebind", { method }), {
+      REBIND_SERVICE_PUBLIC_KEY: VALID_KEY_HEX,
+    });
     assert.equal(res.status, 405);
   }
 

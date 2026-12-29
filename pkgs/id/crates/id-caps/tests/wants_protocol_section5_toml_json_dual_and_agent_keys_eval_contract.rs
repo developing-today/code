@@ -13,7 +13,8 @@ use id_caps::admission_lock::{
 
 #[test]
 fn section5_canonical_toml_serializes_to_exact_json_and_rejects_raw_json_input() {
-    let toml_doc = "[lock.speak]\nall-of = [{ role = \"member\" }, { not = { tag = \"muted\" } }]\n";
+    let toml_doc =
+        "[lock.speak]\nall-of = [{ role = \"member\" }, { not = { tag = \"muted\" } }]\n";
     let parsed = parse_lock_doc(toml_doc);
     assert!(parsed.is_ok());
 

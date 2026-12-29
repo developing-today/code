@@ -123,3 +123,9 @@ Properties that matter:
 fleet-build-lock -- nix build .#fleet
 fleet-build-lock -- cargo test --workspace
 ```
+
+## Schedule registry
+
+Scheduled CI build and release workflows (including `fleet-static-release.yml`
+on Surface 4) and companion host timers (Surface 2) are indexed in the
+canonical [fleet schedule registry](../../../../doc/fleet-schedule-registry.md).

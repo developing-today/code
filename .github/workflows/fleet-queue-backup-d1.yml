@@ -1,7 +1,7 @@
 name: fleet-queue D1 backup
 
-# #32787: Drive is the backup destination. Daily file snapshot; additional
-# slots check the Drive commit manifest without querying or writing D1.
+# #32787: Drive is the backup destination. Freshness slots only catch up
+# after a missed daily publish and a positive committed-backup integrity check.
 on:
   schedule:
     - cron: "15 2 * * *"
@@ -31,7 +31,8 @@ jobs:
   drive-snapshot:
     name: Verify Fleet queue file backup on Drive
     env:
-      CREATE_DRIVE_SNAPSHOT: ${{ (github.event_name == 'schedule' && github.event.schedule == '15 2 * * *') || (github.event_name == 'workflow_dispatch' && inputs.drive_snapshot && inputs.verify_only) }}
+      MANUAL_DRIVE_SNAPSHOT: ${{ github.event_name == 'workflow_dispatch' && inputs.drive_snapshot && inputs.verify_only }}
+      DRIVE_SCHEDULE_MODE: ${{ github.event_name == 'schedule' && (github.event.schedule == '15 2 * * *' && 'daily' || 'catch-up') || 'verify' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -45,16 +46,10 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq rclone
-      - name: Export using reads and verify the scratch SQLite restore
-        if: env.CREATE_DRIVE_SNAPSHOT == 'true'
+      - name: Verify the dedicated Drive destination and snapshot
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: |
-          umask 077
-          python3 infra/fleet-queue-backup/bin/export_queue_snapshot_to_file.py "$RUNNER_TEMP/fleet-queue-snapshot"
-      - name: Verify the dedicated Drive destination and snapshot
-        env:
           BACKUP_DRIVE_CLIENT_ID: ${{ secrets.BACKUP_DRIVE_CLIENT_ID }}
           BACKUP_DRIVE_CLIENT_SECRET: ${{ secrets.BACKUP_DRIVE_CLIENT_SECRET }}
           BACKUP_DRIVE_REFRESH_TOKEN: ${{ secrets.BACKUP_DRIVE_REFRESH_TOKEN }}
@@ -85,18 +80,25 @@ jobs:
           jq -e '(.nextPageToken | not) and (.permissions | length > 0) and
             all(.permissions[]; .type != "anyone" and .type != "domain")' \
             <<<"$permissions" >/dev/null || { echo "::error::Backup Drive audience could not be verified"; exit 1; }
-          if [[ "$CREATE_DRIVE_SNAPSHOT" != true ]]; then
-            bash infra/fleet-queue-backup/bin/verify_queue_drive_freshness.sh "$base/fleet-queue/d1-snapshots"
-            exit 0
+          if [[ "$MANUAL_DRIVE_SNAPSHOT" != true ]]; then
+            result=0
+            env -u CLOUDFLARE_API_TOKEN -u CLOUDFLARE_ACCOUNT_ID \
+              bash infra/fleet-queue-backup/bin/verify_queue_drive_freshness.sh \
+              "$base/fleet-queue/d1-snapshots" "$DRIVE_SCHEDULE_MODE" || result=$?
+            case "$result" in
+              0) exit 0 ;;
+              42) [[ "$DRIVE_SCHEDULE_MODE" == daily || "$DRIVE_SCHEDULE_MODE" == catch-up ]] ;;
+              *) exit "$result" ;;
+            esac
           fi
-          root="$RUNNER_TEMP/fleet-queue-snapshot"
-          remote="$base/fleet-queue/d1-snapshots/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-          rclone copyto --immutable "$root/queue.sql.gz" "$remote/queue.sql.gz"
-          got="$(rclone cat "$remote/queue.sql.gz" | sha256sum | cut -d' ' -f1)"
-          test "$got" = "$(jq -er .sha256 "$root/verified.json")"
-          rclone copyto --immutable "$root/verified.json" "$remote/verified.json"
-          rclone cat "$remote/verified.json" | cmp -s "$root/verified.json" -
-          printf 'FLEET_QUEUE_DRIVE_SNAPSHOT_VERIFIED: Drive readback matched the restored file and manifest.\n'
+          env -u BACKUP_DRIVE_CLIENT_ID -u BACKUP_DRIVE_CLIENT_SECRET \
+            -u BACKUP_DRIVE_REFRESH_TOKEN -u RCLONE_CONFIG_GDRIVE_CLIENT_ID \
+            -u RCLONE_CONFIG_GDRIVE_CLIENT_SECRET -u RCLONE_CONFIG_GDRIVE_TOKEN \
+            python3 infra/fleet-queue-backup/bin/export_queue_snapshot_to_file.py "$RUNNER_TEMP/fleet-queue-snapshot"
+          unset CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID
+          python3 infra/fleet-queue-backup/bin/queue_drive_delta.py publish \
+            "$RUNNER_TEMP/fleet-queue-snapshot" "$base/fleet-queue/d1-snapshots" \
+            "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
       - name: Remove sensitive runner files
-        if: always() && env.CREATE_DRIVE_SNAPSHOT == 'true'
+        if: always()
         run: rm -rf -- "$RUNNER_TEMP/fleet-queue-snapshot"

@@ -23,13 +23,13 @@ Declared in `app.toml` (`id = "compass-flip"`, `version = "0.1.0"`, `primary_gen
 - **Purity & permissions:** `purity = "pure"`, `permissions = []` (`game/Game.roc` returns `"{}"` from `wants`)
 - **Tests:** 12 inline `expect` tests in `game/Game.roc` (`roc test game/main.roc`), including full win and lose playthroughs
 
-From this app's directory inside the `pkgs/id` Nix development shell:
+From the repository root:
 
 ```sh
-roc test game/main.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/compass-flip/game/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/compass-flip/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/compass-flip/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/compass-flip/stdio/build.sh
 ```
 
 Lane SF: `[<] [>] [Play] [Hint] [Auto] [Undo]` button row (left/right/enter/space aliases), hint points at the Hard-rated move, undo replays all but the last turn, `[Next]` after a match deals seed+1 keeping humans/level, reset keeps humans/level, selected-move flip count shown.
@@ -56,3 +56,11 @@ Lane SF: `[<] [>] [Play] [Hint] [Auto] [Undo]` button row (left/right/enter/spac
   matching `purity = "pure"` and `permissions = []` in `app.toml` per
   [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
   (verified by 12 inline `expect` tests in `game/Game.roc`).
+
+## Scheduled CI & Fleet Registry
+
+Recurring `pkgs/id` verification schedules are tracked in the repository
+[fleet schedule registry](../../../../doc/fleet-schedule-registry.md):
+
+- [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml): scheduled daily at `17 7 * * *` (UTC).
+- [id-check.yml](../../../../.github/workflows/id-check.yml): scheduled daily at `41 8 * * *` (UTC).

@@ -124,8 +124,8 @@ Run `id --help` for command list, `id <command> --help` for options. See `crates
 
 ```
 src/                           # Root facade crate (`id`): main.rs, lib.rs re-exports, fileops.rs, graph/, groups/
-crates/                        # 32 workspace crates (e.g., id-cli, id-core, id-caps, id-store, id-events,
-│                              #   id-groups, id-sync, id-worlds, id-directory, id-web, id-render,
+crates/                        # 33 workspace crates (e.g., id-cli, id-core, id-caps, id-store, id-store-postgres,
+│                              #   id-events, id-groups, id-sync, id-worlds, id-directory, id-web, id-render,
 │                              #   id-platform-{html,gopher,gemini}, id-client, id-config, id-grants,
 │                              #   id-native-shell, id-hw-shell, id-tui-shell, importers, bridges)
 tests/cli_integration.rs       # Integration tests

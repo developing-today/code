@@ -8,12 +8,12 @@ The `id` server binary has no tag-and-publish release process of its own. Native
 
 The server packages and native shell executables live in the `packages` set of `pkgs/id/flake.nix`. The server packages are version `0.1.0`; the two native shells are separate outputs so the default `id` package does not acquire their UI dependencies.
 
-| Package           | Executable        | Notes                                                                                                       |
-| ----------------- | ----------------- | ----------------------------------------------------------------------------------------------------------- |
-| `id-web`          | `id`              | The primary product and the flake's `default` package. It builds the web assets and Roc platform Wasm host. |
-| `id-lib`          | `id`              | Library variant with no web UI, Bun, or `ssh`; see [Building and testing](building.md).                     |
+| Package           | Executable        | Notes                                                                                                               |
+| ----------------- | ----------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `id-web`          | `id`              | The primary product and the flake's `default` package. It builds the web assets and Roc platform Wasm host.         |
+| `id-lib`          | `id`              | Library variant with no web UI, Bun, or `ssh`; see [Building and testing](building.md).                             |
 | `id-native-shell` | `id-native-shell` | Separate Linux and Apple Silicon macOS (`aarch64-darwin`) Bevy shell package; not part of the default `id` package. |
-| `id-tui-shell`    | `id-tui-shell`    | Separate Linux terminal shell package; not part of the default `id` package.                                |
+| `id-tui-shell`    | `id-tui-shell`    | Separate Linux terminal shell package; not part of the default `id` package.                                        |
 
 Build either package from `pkgs/id/`:
 
@@ -35,8 +35,8 @@ Both packages run their test phase under the `ci-check` profile, with the `serve
 Merges land on `main` first and are verified there. The workflow `.github/workflows/id-check.yml` (workflow name `id`) is the gate. It runs on its nightly schedule (`41 8 * * *` UTC) and on manual `workflow_dispatch`; the repository's CI policy (`.github/ci-policy.md`) has no push or pull-request triggers. Fleet-wide CI schedules are inventoried in `doc/fleet-schedule-registry.md` (Surface 4).
 
 - A guard job checks the fast-check list in `.github/scripts/id-pr-checks.txt` against the flake first: a new flake check that is neither listed nor explicitly excluded fails the guard by name.
-- The workflow also runs the native arm64 snapshot determinism test (on scheduled runs), the no-world build, and the full `nix flake check` for `pkgs/id`: the complete check set in [Building and testing](building.md), in the Nix sandbox.
-- The Playwright browser tests and the NixOS VM tests run in `.github/workflows/id-e2e-nightly.yml`, nightly (`23 7 * * *` UTC) and on manual `workflow_dispatch`.
+- The workflow also runs the guard, the native arm64 snapshot determinism test (on scheduled runs), the no-world build, a fast preflight, and parallel execution over all 47 checks in `.github/scripts/id-pr-checks.txt` (`lint-and-static` batching 15 fast checks plus `check-matrix` running 29 parallel checks, with `full-flake-check` retained as a lightweight aggregator job rather than a monolithic serial `nix flake check ./pkgs/id/`).
+- The 8 heavy checks excluded from `.github/scripts/id-pr-checks.txt` (`test-e2e`, `planted-bug-check`, `nixos-serve`, `nixos-world-host`, `nixos-e2e`, `nixos-playwright-e2e-chromium`, `nixos-playwright-e2e-firefox`, `nixos-integration`) run in parallel in `.github/workflows/id-e2e-nightly.yml` after a `warmup` job, nightly (`23 7 * * *` UTC) and on manual `workflow_dispatch`.
 - The clean-distro Linux installation oracle runs in `.github/workflows/id-install-oracle.yml` (nightly `41 8 * * *` UTC and manual `workflow_dispatch`, `#23089`), packing `pkgs/id` via `pkgs/id/scripts/linux-install-oracle.sh` and verifying it in stock distribution images with no Nix and no network.
 
 A build that is red on `main` is not a release candidate. There is no second channel — no beta or stable branch — between `main` and a deployed node.

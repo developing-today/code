@@ -27,6 +27,7 @@ members = [
   "crates/id-config",
   "crates/id-caps",
   "crates/id-store",
+  "crates/id-store-postgres",
   "crates/id-events",
   "crates/id-groups",
   "crates/id-sync",
@@ -126,6 +127,9 @@ currency-poc-tb = ["dep:tigerbeetle"]
 # Explicitly opt in to the durable currency-registry Postgres adapter.
 # Ordinary `id` builds keep Postgres out of their dependency graph.
 currency-registry-postgres = ["id-currency-registry/postgres"]
+# Explicit opt-in to the V4 Postgres record-store capability profile (#10175).
+# Deployment config must select this feature; ordinary builds omit the profile.
+postgres-profile = ["dep:id-store-postgres"]
 
 [dependencies]
 num-bigint = { version = "0.5.1", optional = true }
@@ -139,6 +143,9 @@ id-caps = { path = "crates/id-caps", default-features = false }
 # Store-family modules extracted in step 2a of the crate split (#4405).
 # Re-exported at their historical crate:: paths in src/lib.rs.
 id-store = { path = "crates/id-store", default-features = false }
+# V4 candidate Postgres record-store profile (#10175). Optional so only an
+# explicitly selected deployment carries this capability declaration.
+id-store-postgres = { path = "crates/id-store-postgres", optional = true }
 # Events-family modules extracted in step 2b of the crate split (#4405).
 # Re-exported at their historical crate:: paths in src/lib.rs.
 id-events = { path = "crates/id-events", default-features = false }
@@ -363,6 +370,11 @@ required-features = ["world-state"]
 [[test]]
 name = "world_dht_testnet"
 required-features = ["dht"]
+
+# The V4 Postgres profile is deliberately opt-in and has no Postgres client.
+[[test]]
+name = "postgres_conformance"
+required-features = ["postgres-profile"]
 
 # =============================================================================
 # Lints Configuration

@@ -42,6 +42,23 @@ matching digits.
 Implemented in [`main.roc`](main.roc) with [`build.sh`](build.sh) and
 [`smoke.py`](smoke.py).
 
+## Output Frame and Replies
+
+Implemented in [`main.roc`](main.roc):
+
+- `init : U64 -> Model` ignores the host `U64` seed/mode code and starts on
+  `harbor` with initial reply `Arrange four flags, using digits 1 through 6 or names from palette.`.
+- `view : Model -> Str` emits escape-free newline-delimited frames:
+  `FESTIVAL <round>`, the `Mastermind.show` board, an optional
+  `Flags were <digits>` line once the round is revealed, and the current reply
+  line (or `FESTIVAL <round>` followed by `Round unavailable.` if the round
+  state is unavailable).
+- Guess and hint replies: accepted guesses reply `Flags placed.`, malformed
+  guesses reply `Use four digits from 1 through 6, or four names from palette.`,
+  guesses after a finished round reply `Round finished. Choose another or restart.`,
+  and `hint` replies `Try <digits>: consistent with the clues so far.`,
+  `Hints are only available during a round.`, or `No hint is available.`.
+
 ## Host ABI & Platform Contract
 
 - Targets the native `x64musl` 3-callback stdio platform in
@@ -49,6 +66,14 @@ Implemented in [`main.roc`](main.roc) with [`build.sh`](build.sh) and
   `roc_update`, `roc_view`), driven by
   [`../roc-stdio/host/src/stdio_host.zig`](../roc-stdio/host/src/stdio_host.zig)
   (see [`../roc-stdio/README.md`](../roc-stdio/README.md)).
-- Distinct from the Wasm host contracts in
+- Distinct from the 8-callback Wasm host contracts in
   [`../roc-world/ABI.md`](../roc-world/ABI.md) (Plaza ABI v1) and
-  [`../roc-web-wasm/ABI.md`](../roc-web-wasm/ABI.md) (Web Wasm ABI v1).
+  [`../roc-web-wasm/ABI.md`](../roc-web-wasm/ABI.md) (Web Wasm ABI v1):
+  `roc-stdio` omits `layout`, `records`, `wants` (see
+  [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)), `snapshot`,
+  and `restore`.
+## Schedule & CI Governance
+
+- Fleet schedule registry: [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)
+- Workspace CI check workflow: [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml)
+- Patch-series exchange contract: [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md)

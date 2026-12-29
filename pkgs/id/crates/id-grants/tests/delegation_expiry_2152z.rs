@@ -7,7 +7,12 @@ use id_grants::{
     Requester, Scope, Subject,
 };
 
-fn base_root_grant(id: &str, subject: Subject, duration: Duration, delegation: Delegation) -> Grant {
+fn base_root_grant(
+    id: &str,
+    subject: Subject,
+    duration: Duration,
+    delegation: Delegation,
+) -> Grant {
     Grant {
         id: GrantId(id.to_owned()),
         issuer: "owner".to_owned(),
@@ -41,7 +46,10 @@ fn grant_validate_enforces_structural_and_public_safety_invariants() {
         Delegation::default(),
     );
     bad_snap.operations = BTreeSet::from([Operation::Read, Operation::Write]);
-    assert_eq!(bad_snap.validate(), Err(GrantError::SnapshotOnceNotReadOnly));
+    assert_eq!(
+        bad_snap.validate(),
+        Err(GrantError::SnapshotOnceNotReadOnly)
+    );
 
     let mut bad_pub_write = base_root_grant(
         "g-pub-w",
@@ -64,7 +72,10 @@ fn grant_validate_enforces_structural_and_public_safety_invariants() {
             may_redelegate: false,
         },
     );
-    assert_eq!(bad_pub_delegate.validate(), Err(GrantError::PublicDelegation));
+    assert_eq!(
+        bad_pub_delegate.validate(),
+        Err(GrantError::PublicDelegation)
+    );
 
     let bad_redelegate = base_root_grant(
         "g-redel",
@@ -149,7 +160,10 @@ fn delegation_attenuation_expiry_boundaries_and_revocation_cascade() {
         set.authorize_rooted_in(&req_at_900, "owner"),
         Decision::Allow(GrantId("child-bob".to_owned()))
     );
-    assert_eq!(set.authorize_rooted_in(&req_at_900, "other-owner"), Decision::Deny);
+    assert_eq!(
+        set.authorize_rooted_in(&req_at_900, "other-owner"),
+        Decision::Deny
+    );
 
     let req_at_901 = AccessRequest {
         now: 901,
@@ -186,7 +200,10 @@ fn snapshot_once_grant_authorizes_until_consumed_and_then_denies() {
         operation: Operation::Read,
         now: 100,
     };
-    assert_eq!(set.authorize(&req), Decision::Allow(GrantId("snap-1".to_owned())));
+    assert_eq!(
+        set.authorize(&req),
+        Decision::Allow(GrantId("snap-1".to_owned()))
+    );
     assert!(set.consume_snapshot(&GrantId("snap-1".to_owned())));
     assert_eq!(set.consumed_count(), 1);
     assert_eq!(set.authorize(&req), Decision::Deny);

@@ -962,15 +962,7 @@ mod proptests {
             .insert("extra_field".to_owned(), serde_json::json!(true));
         assert!(serde_json::from_value::<HostAttestation>(val).is_err());
 
-        let frame = CrossWorldFrame::sign(
-            &key,
-            att,
-            "world-b",
-            "alice",
-            1,
-            vec![1, 2, 3],
-        )
-        .unwrap();
+        let frame = CrossWorldFrame::sign(&key, att, "world-b", "alice", 1, vec![1, 2, 3]).unwrap();
         let mut val = serde_json::to_value(&frame).unwrap();
         assert_eq!(
             serde_json::from_value::<CrossWorldFrame>(val.clone()).unwrap(),

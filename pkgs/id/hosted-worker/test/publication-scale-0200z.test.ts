@@ -150,12 +150,19 @@ test("constructor fails closed on non-public DB, partition mismatch, and invalid
     500,
   );
   await assertRejectsCode(
-    () => new PublicationService(fakeSql(), { publicDb, adapter: usAdapter, capabilityKey: KEY, capabilityTtlSeconds: 0 }),
+    () =>
+      new PublicationService(fakeSql(), { publicDb, adapter: usAdapter, capabilityKey: KEY, capabilityTtlSeconds: 0 }),
     "invalid_publication_ttl",
     500,
   );
   await assertRejectsCode(
-    () => new PublicationService(fakeSql(), { publicDb, adapter: usAdapter, capabilityKey: KEY, cdnPathTtlSeconds: Number.NaN }),
+    () =>
+      new PublicationService(fakeSql(), {
+        publicDb,
+        adapter: usAdapter,
+        capabilityKey: KEY,
+        cdnPathTtlSeconds: Number.NaN,
+      }),
     "invalid_publication_ttl",
     500,
   );

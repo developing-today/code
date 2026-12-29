@@ -33,7 +33,7 @@ Declared in `app.toml`:
 - **Identity:** `id = "rogue-fov-dungeon"`, `name = "Rogue FOV Dungeon"`, `version = "0.1.0"`, `primary_genre = "roguelike"`, `genres = ["roguelike", "adventure"]`
 - **Program & web adapter:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/rogue-fov-dungeon"`
 - **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (`default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/rogue-fov-dungeon-web.wasm"`)
-- **Purity & wants:** `purity = "pure"`, `permissions = []` (`game/Game.roc:1383` declares `wants = |_m| "{}"`; 48 inline `expect` checks in `game/Game.roc`)
+- **Purity & wants:** `purity = "pure"`, `permissions = []` (`app.toml:22-23`; `game/Game.roc:1382-1383` declares `wants = |_m| "{}"`; 49 inline `expect` checks in `game/Game.roc`)
 - **Build & test:** `program/build.sh`, `web/build.sh`, and `stdio/build.sh` delegate to `pkgs/id/scripts/build-midway.sh`. From the repository root:
 
 ```sh
@@ -60,3 +60,10 @@ node pkgs/id/apps/rogue-fov-dungeon/test-web.mjs
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Wants & capability parity**: `app.toml:22-23` declares `purity = "pure"` and
+  `permissions = []`, matching `game/Game.roc:1382-1383` (`wants = |_m| "{}"`,
+  wired into `Game.program` at `game/Game.roc:73-83`) per
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md),
+  [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol),
+  and [`../../examples/roc-web-wasm/ABI.md#capability-protocol`](../../examples/roc-web-wasm/ABI.md#capability-protocol)
+  — no host capability requests or runtime subscriptions.

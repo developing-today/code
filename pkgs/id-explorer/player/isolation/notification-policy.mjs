@@ -2,6 +2,7 @@ import { browserPreferenceStore } from "./preference-store.mjs";
 // Private harness preferences (#32438). Never pass this account, adapter
 // or session to a guest. No transaction payload, delivery or signing here.
 const schema = "id.host.transaction-notifications/v1";
+export { schema as transactionPreferenceSchema };
 const modes = ["all", "failures", "multi-stage", "offline-party"];
 
 function validate({ enabled, mode }) {
@@ -35,7 +36,12 @@ export function transactionNotifications({ user, signal, store = browserNotifica
     live();
     // Only an absent row gets defaults. A damaged record or failed read
     // cannot silently turn notifications back on.
-    if (row === undefined) return snapshot({ enabled: true, mode: "all", revision: 0 });
+    if (row === undefined) {
+      const initial = store.initial ? await store.initial(user, signal) : { enabled: true, mode: "all" };
+      live();
+      validate(initial);
+      return snapshot({ ...initial, revision: 0 });
+    }
     if (row?.schema !== schema || row.user !== user || !Number.isSafeInteger(row.revision) || row.revision < 1)
       throw Error("notification-record");
     validate(row);

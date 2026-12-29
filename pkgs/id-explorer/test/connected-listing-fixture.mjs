@@ -1,7 +1,7 @@
 import { MessageChannel } from "node:worker_threads";
 import { openConnectedRelease } from "../player/isolation/release-client.mjs";
 import { PublisherAccounts } from "../src/identity.mjs";
-import { serveRelease } from "../src/release-service.mjs";
+import { serveAdmittedRelease, serveRelease } from "../src/release-service.mjs";
 import { owner, setup, sha } from "./release-fixture.mjs";
 
 export async function fixture(t, route = "reviewed", backing = false, owned) {
@@ -33,10 +33,11 @@ export async function fixture(t, route = "reviewed", backing = false, owned) {
   };
   function pair(options = {}) {
     const { port1, port2 } = new MessageChannel();
-    const service = serveRelease(port1, options.request ?? request, {
+    const serve = Object.hasOwn(options, "appRelease") ? serveAdmittedRelease : serveRelease;
+    const service = serve(port1, options.request ?? request, {
       storage: db, accounts, home: host.home, authority: host.authority,
       pins: host.pins, archive, policy, signal: options.signal,
-    });
+    }, options.appRelease);
     t.after(() => { service.disconnect(); port2.close(); });
     return { service, server: port1, client: port2 };
   }
@@ -46,5 +47,5 @@ export async function fixture(t, route = "reviewed", backing = false, owned) {
     t.after(release.disconnect);
     return { service, release, server, client };
   }
-  return { ...f, runtime, session, policy, receipts, readers, archive, pair, open };
+  return { ...f, runtime, session, accounts, request, policy, receipts, readers, archive, pair, open };
 }

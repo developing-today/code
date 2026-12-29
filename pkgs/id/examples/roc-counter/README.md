@@ -4,8 +4,14 @@ A tiny pure Roc world program used by `id`'s multiplayer service. The host
 owns the authoritative state; guests send `inc` (`main.roc` trims incoming event
 text via `RocText.trim`, so `" inc "` also matches), and every participant sees
 the `count=N` boxed `Screen` JSON presentation (20×3 via `view`, or 30×3 via
-`layout` when `width >= 30`) over either Iroh or WebSocket. It also demonstrates
-the `records` export (structured data mirroring).
+`layout` when `width >= 30`) over either Iroh or WebSocket. Across the 8-callback
+`../roc-world/platform.roc` contract (`init`, `update`, `view`, `layout`,
+`records`, `wants`, `snapshot`, `restore`), it also demonstrates structured
+`records` mirroring (`{"count": N}`), returns `"{}"` from `wants` (declaring
+no host capabilities under
+[`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)), and implements a
+total `utf8-text-v1` `I64` decimal round-trip in `snapshot`/`restore` (falling
+back to `0` on parse error).
 
 ## Build
 

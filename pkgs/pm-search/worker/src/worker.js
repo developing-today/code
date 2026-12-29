@@ -9,19 +9,12 @@
 // table scoped "pm:search". Absent/empty table -> 503 (fail closed);
 // bad or under-scoped token -> 401.
 //
-// Launchpad scope (#30921): a token scoped "launchpad:search" is
-// the ID Launchpad app's door credential. Such a caller must state
-// `launchpad_user` (the signed-in user's graph identity) on every
-// search; only the atlas-live group answers, with the user passed
-// through to the atlas-search Worker, which enforces the Launchpad
-// classification policy (public GitHub + graph-internal + that
-// user's own data) in the Atlas search path itself. The door's
-// other groups are operator surfaces (the ledger, the patch
-// exchange, operator GitHub search) and are never part of a
-// Launchpad answer. A pm-scoped token stating a launchpad_user —
-// or a launchpad-scoped token omitting one — is refused, never
-// silently widened or unscoped.
-//
+// Launchpad search (#30921, #31062) is available only to the ID
+// server via the named LaunchpadSearch binding. Its scoped server
+// credential is a second requirement. A public request cannot select
+// this entrypoint by setting a header, host, path, or body field.
+// Only atlas-live participates, with both scope echoes checked.
+
 // Sources — two distinct Atlas corpora, each its own source of
 // truth (Drew's correction, 2026-12-24); neither is a copy or a
 // fallback of the other:
@@ -78,7 +71,11 @@ async function sha256Hex(text) {
 async function gate(env, req) {
   let table = env.CALLER_TOKEN_SHA256;
   if (typeof table === "string") {
-    try { table = JSON.parse(table); } catch { table = null; }
+    try {
+      table = JSON.parse(table);
+    } catch {
+      table = null;
+    }
   }
   if (!table || typeof table !== "object" || Object.keys(table).length === 0) {
     return { response: json({ error: "caller_table_not_configured" }, 503) };
@@ -105,7 +102,11 @@ async function fetchJson(url, opts = {}, timeoutMs = SOURCE_TIMEOUT_MS) {
     const res = await fetch(url, { ...opts, signal: ctrl.signal });
     const text = await res.text();
     let body = null;
-    try { body = JSON.parse(text); } catch { /* keep null */ }
+    try {
+      body = JSON.parse(text);
+    } catch {
+      /* keep null */
+    }
     if (!res.ok) throw new Error(`upstream ${res.status}: ${text.slice(0, 160)}`);
     return body;
   } finally {
@@ -114,7 +115,9 @@ async function fetchJson(url, opts = {}, timeoutMs = SOURCE_TIMEOUT_MS) {
 }
 
 function excerpt(text, n = 280) {
-  const flat = String(text ?? "").replace(/\s+/g, " ").trim();
+  const flat = String(text ?? "")
+    .replace(/\s+/g, " ")
+    .trim();
   return flat.length > n ? flat.slice(0, n - 1) + "…" : flat;
 }
 
@@ -140,7 +143,11 @@ async function searchAtlasLive(env, query, perSource, launchpadUser) {
         signal: ctrl.signal,
       });
       const text = await res.text();
-      try { body = JSON.parse(text); } catch { body = null; }
+      try {
+        body = JSON.parse(text);
+      } catch {
+        body = null;
+      }
       if (!res.ok) throw new Error(`atlas-search ${res.status}: ${text.slice(0, 160)}`);
     } finally {
       clearTimeout(timer);
@@ -157,6 +164,7 @@ async function searchAtlasLive(env, query, perSource, launchpadUser) {
     // atlas-core envelope names the user it ran for. Anything
     // else — an older Worker, a scope dropped on the way — is
     // refused here rather than served as if it were scoped.
+    if (!Array.isArray(result.envelope?.results)) throw new Error("incomplete scoped response");
     if (result.envelope?.launchpad?.user !== launchpadUser) {
       throw new Error("atlas-search did not honor the launchpad scope");
     }
@@ -184,7 +192,7 @@ async function searchAtlasLedger(env, query, perSource) {
       method: "POST",
       headers: { Authorization: `Bearer ${env.CF_API_TOKEN}`, "Content-Type": "application/json" },
       body: JSON.stringify({ query, max_num_results: perSource }),
-    }
+    },
   );
   if (!body?.success) throw new Error(`ai-search error: ${JSON.stringify(body?.errors ?? []).slice(0, 160)}`);
   const chunks = (body.result?.chunks ?? []).slice(0, perSource);
@@ -208,10 +216,17 @@ async function driveFetchJson(env, path, headers, timeoutMs = SOURCE_TIMEOUT_MS)
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);
     try {
-      const res = await env.DRIVE_DOOR_SVC.fetch(`https://drive-door.internal${path}`, { headers, signal: ctrl.signal });
+      const res = await env.DRIVE_DOOR_SVC.fetch(`https://drive-door.internal${path}`, {
+        headers,
+        signal: ctrl.signal,
+      });
       const text = await res.text();
       let body = null;
-      try { body = JSON.parse(text); } catch { /* keep null */ }
+      try {
+        body = JSON.parse(text);
+      } catch {
+        /* keep null */
+      }
       if (!res.ok) throw new Error(`drive-door ${res.status}: ${text.slice(0, 160)}`);
       return body;
     } finally {
@@ -253,7 +268,7 @@ async function buildDriveListings(env) {
     roots.map(async (root) => {
       const body = await driveFetchJson(env, `/v1/folders/${root.id}/children`, headers, 30000);
       return { root: { id: root.id, key: root.key }, files: (body?.files ?? []).map(slimFile) };
-    })
+    }),
   );
 }
 
@@ -278,7 +293,9 @@ async function driveRootListings(env, ctx) {
         }
         return snap.listings;
       }
-    } catch { /* fall through to a rebuild */ }
+    } catch {
+      /* fall through to a rebuild */
+    }
   }
   // No snapshot yet: build it in this request (parallel roots), store.
   return refreshDriveSnapshot(env);
@@ -323,11 +340,11 @@ async function searchGithub(env, query, perSource) {
   const [issues, code] = await Promise.allSettled([
     fetchJson(
       `https://api.github.com/search/issues?q=${encodeURIComponent(`repo:${GITHUB_REPO} ${query} is:issue`)}&per_page=${perSource}`,
-      { headers }
+      { headers },
     ),
     fetchJson(
       `https://api.github.com/search/code?q=${encodeURIComponent(`repo:${GITHUB_REPO} ${query}`)}&per_page=${perSource}`,
-      { headers }
+      { headers },
     ),
   ]);
   const results = [];
@@ -401,20 +418,33 @@ const SOURCES = [
 
 const LAUNCHPAD_USER_SHAPE = /^[A-Za-z0-9._:-]{1,128}$/;
 
-async function handleSearch(env, req, ctx) {
+export async function launchpadSearch(env, req, ctx) {
+  if (new URL(req.url).pathname !== "/search") return json({ error: "not found" }, 404);
+  if (req.method !== "POST") return json({ error: "method not allowed" }, 405);
+  const response = await handleSearch(env, req, ctx, true);
+  response.headers.set("cache-control", "private, no-store");
+  return response;
+}
+
+async function handleSearch(env, req, ctx, bound = false) {
   const gated = await gate(env, req);
   if (gated.response) return gated.response;
+  const launchpadScoped = gated.record.routes.includes(LAUNCHPAD_ROUTE);
+  // The public PM route and the private ID route never share a grant.
+  if (launchpadScoped !== bound || (bound && gated.record.routes.length !== 1)) {
+    return json({ error: "unauthorized" }, 401);
+  }
   let body;
-  try { body = await req.json(); } catch { return json({ error: "invalid json" }, 400); }
+  try {
+    body = await req.json();
+  } catch {
+    return json({ error: "invalid json" }, 400);
+  }
   const query = String(body?.query ?? "").trim();
   if (!query) return json({ error: "query required" }, 400);
   const perSource = Math.min(Math.max(Number(body?.perSource) || 8, 1), 25);
 
-  // Launchpad scope (#30921): decided by the caller's token
-  // routes, never by the body alone. A launchpad-scoped caller
-  // must state the user and gets only the scoped Atlas group; a
-  // pm-scoped caller must not state one.
-  const launchpadScoped = gated.record.routes.includes(LAUNCHPAD_ROUTE);
+  // Only the bound ID server can supply an authenticated active ID.
   const launchpadUser = typeof body?.launchpad_user === "string" ? body.launchpad_user : null;
   if (launchpadScoped) {
     if (!launchpadUser || !LAUNCHPAD_USER_SHAPE.test(launchpadUser)) {
@@ -449,11 +479,13 @@ async function handleSearch(env, req, ctx) {
           source: source.id,
           label: source.label,
           status: "error",
-          note: `${source.note ? source.note + " · " : ""}search failed: ${String(err?.message ?? err).slice(0, 200)}`,
+          note: launchpadScoped
+            ? "Atlas search unavailable"
+            : `${source.note ? source.note + " · " : ""}search failed: ${String(err?.message ?? err).slice(0, 200)}`,
           results: [],
         };
       }
-    })
+    }),
   );
   return json({
     query,

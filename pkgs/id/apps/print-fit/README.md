@@ -24,7 +24,7 @@ Type `challenge` for six escalating rounds of print math: fit resolution, fitted
 
 ## Platforms and build
 
-`app.toml` (`id = "print-fit"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, web adapter route `/print-fit`) declares all eight platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`) with `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/print-fit-web.wasm"`, `purity = "pure"`, and `permissions = []` (`core/App.roc` implements `wants = |_model| "{}"` and defines 32 inline `expect` checks).
+`app.toml` (`id = "print-fit"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, web adapter route `/print-fit`) declares all eight platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`) with `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/print-fit-web.wasm"`, `purity = "pure"`, and `permissions = []` (`core/App.roc:34-35` implements `wants = |_model| "{}"` — see [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) — and defines 32 inline `expect` checks).
 
 Run these commands in the pinned ID build environment, starting in this app's directory:
 
@@ -39,15 +39,19 @@ bash stdio/build.sh
 
 - **World (`program/main.roc`)**: binds
   [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
-  (`App.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  (`App.program` at `core/App.roc:20`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
   specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
 - **Web (`web/main.roc`)**: binds
   [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
-  (`App.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  (`App.program` at `core/App.roc:20`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
   [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
 - **Stdio (`stdio/main.roc`)**: binds
   [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
-  (`App.stdio_program`) targeting the native `x64musl` 3-callback stdio platform
+  (`App.stdio_program` at `core/App.roc:27`) targeting the native `x64musl` 3-callback stdio platform
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Wants & capability parity (`app.toml` vs `core/App.roc`)**: conforms to
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md);
+  `app.toml` declares `purity = "pure"` and `permissions = []`, matching
+  `wants = |_model| "{}"` at `core/App.roc:34-35` (32 inline `expect` checks total).

@@ -44,3 +44,10 @@ Buttons: [< Tilt] [^ Thrust] [v Coast] [> Tilt] [Level] [Next] [Reset]. Text inp
   - `stdio/main.roc` wraps `Game.program` with `Inspect.stdio_full(Game.program, "lunar-lander")` from `../../packages/id-midway-kit/package.roc` against `../../examples/roc-stdio/platform.roc`.
 - **Capability Wants:** `game/Game.roc` (lines 411–412) emits `{"v":1,"subscribe":["time.tick:100"],"requests":[]}` while `model.outcome == "flying"`, and `"{}"` otherwise, matching `permissions = ["time.tick"]` in `app.toml`.
 - **Build Scripts:** `program/build.sh`, `web/build.sh`, and `stdio/build.sh` accept no arguments (exiting with status `2` on unexpected arguments) and delegate to `../../scripts/build-midway.sh`.
+
+## Scheduled CI & Fleet Registry
+
+- **Canonical schedule registry:** [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)
+- **Scheduled `pkgs/id` workflows:**
+  - [`id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *`)
+  - [`id-check.yml`](../../../../.github/workflows/id-check.yml) (`41 8 * * *`)

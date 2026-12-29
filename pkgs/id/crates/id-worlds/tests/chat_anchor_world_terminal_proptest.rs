@@ -92,7 +92,8 @@ proptest! {
             return Ok(());
         }
 
-        let header = rendered.expect("non-unbound state renders header");
+        let header = rendered
+            .ok_or_else(|| TestCaseError::fail("non-unbound state renders header"))?;
         prop_assert!(!header.chars().any(char::is_control));
 
         let expected_ref = match fragment.as_deref() {

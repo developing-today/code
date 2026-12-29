@@ -12,7 +12,9 @@ function requireDemo(value, reason = "demo-input") {
   if (!value) throw Error(reason);
 }
 
-function script(seed, actions) {
+function script(seed, actions, clock) {
+  requireDemo(clock === undefined || clock === "recorded");
+  let elapsed = 0;
   requireDemo(typeof seed === "string" && /^(0|[1-9][0-9]{0,19})$/.test(seed) &&
     BigInt(seed) <= 0xffffffffffffffffn);
   requireDemo(Array.isArray(actions) && actions.length > 0 && actions.length <= 1024);
@@ -20,6 +22,15 @@ function script(seed, actions) {
   const steps = [];
   for (const action of actions) {
     const { op, text, participant } = action ?? {};
+    if (clock === "recorded" && op === "tick") {
+      const { interval, now } = action;
+      requireDemo(Number.isSafeInteger(interval) && interval > 0 && interval <= 999999999 &&
+        now === elapsed + interval && Object.keys(action).length === 3 &&
+        ["op", "interval", "now"].every(key => Object.hasOwn(action, key)));
+      elapsed = now;
+      steps.push({ op, interval, now });
+      continue;
+    }
     requireDemo((op === "input" || op === "touch") && typeof text === "string" &&
       text.length <= remaining && Number.isSafeInteger(participant) &&
       participant > 0 && participant <= 0xffffffff && Object.keys(action).length === 3);
@@ -28,6 +39,7 @@ function script(seed, actions) {
     steps.push({ op, text, participant });
   }
   const result = { seed, actions: steps };
+  if (clock === "recorded") result.clock = clock;
   requireDemo(encode(result).length <= limit, "demo-size");
   return result;
 }
@@ -68,9 +80,21 @@ async function exercise(release, host, demo, expected) {
   if (expected) requireDemo(JSON.stringify(pin) === JSON.stringify(expected.release), "demo-release");
   const fixed = { record, signature: new Uint8Array(signature), bytes: new Uint8Array(bytes),
     seed: BigInt(demo.seed), replay: [] };
-  // Force offline effects and app-self authority even for grants held by
-  // the viewer. Each pass rechecks admission and runs on a fresh worker.
-  const policy = { ...host, grants: new Set(), publicGraph: undefined, acceptRelease: undefined };
+  // A tape cannot grant itself a clock. Only a private, opted-in host
+  // and a matching signed first-party launch can allow explicit elapsed
+  // inputs. The worker still checks each subscription and budget. Keep
+  // ordinary demos grant-free, even when the viewer has live grants.
+  const recorded = demo.clock === "recorded";
+  const clockAllowed = () => recorded && pin.route === "first-party" &&
+    host.recordedDemoClock === true && host.grants?.has("time.tick") === true;
+  if (recorded) requireDemo(clockAllowed() &&
+    pin.priv?.askedFor?.some(scope => scope.op === "time.tick"), "capability");
+  const grants = recorded ? {
+    has: key => key === "time.tick" && clockAllowed(),
+    maxUses: key => key === "time.tick" ? host.grants?.maxUses?.(key) : undefined,
+  } : new Set();
+  const policy = { ...host, grants, publicGraph: undefined, acceptRelease: undefined,
+    openPermissions: undefined, escalation: undefined };
   let scope;
   async function pass(demoPass, actions) {
     // Let the same best-effort receipt hook record refusals too. Neither
@@ -84,6 +108,7 @@ async function exercise(release, host, demo, expected) {
       },
     });
     requireDemo(result.ok, result.reason);
+    if (recorded) requireDemo(clockAllowed(), "capability");
     requireDemo(!result.events.length && result.metering.bandwidthBytes === 0, "demo-effects");
     return result;
   }
@@ -106,8 +131,8 @@ async function exercise(release, host, demo, expected) {
   return { object, summary, metering: [run.metering, reload.metering, replay.metering] };
 }
 
-export function captureDemo(release, host, { seed, actions }) {
-  return exercise(release, host, script(seed, actions));
+export function captureDemo(release, host, { seed, actions, clock }) {
+  return exercise(release, host, script(seed, actions, clock));
 }
 
 export async function verifyDemo(release, host, pinnedId, raw) {
@@ -116,7 +141,7 @@ export async function verifyDemo(release, host, pinnedId, raw) {
   requireDemo(asset(bytes).id === pinnedId, "demo-identity");
   const decoded = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
   requireDemo(decoded?.schema === label && decoded.release && typeof decoded.output === "string");
-  const verified = await exercise(release, host, script(decoded.seed, decoded.actions), decoded);
+  const verified = await exercise(release, host, script(decoded.seed, decoded.actions, decoded.clock), decoded);
   requireDemo(verified.object.id === pinnedId, "demo-identity");
   return verified;
 }

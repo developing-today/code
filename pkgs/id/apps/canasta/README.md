@@ -48,7 +48,7 @@ joker. Commands are not case sensitive. `stdio/main.roc` exposes
 
 ## State, Wants, Records, and Snapshots
 
-- **`wants`**: `wants = |_model| "{}"` at `game/Game.roc:749` (pure; no host clock or capability requests).
+- **`wants`**: `wants = |_model| "{}"` at `game/Game.roc:748-749` (pure; no host clock or capability requests).
 - **`records`**: Emits JSON with `app_id` (`"canasta"`), `seed`, `game`
   (string), `hand`, `dealer`, `turn`, `phase` (`"draw"`, `"play"`, `"over"`,
   `"done"`), `viewer`, `scores`, `red_threes`, `melds`, `hand_sizes`, `stock`,
@@ -70,18 +70,22 @@ joker. Commands are not case sensitive. `stdio/main.roc` exposes
 Declared in `app.toml`:
 
 - **App ID / Route**: `canasta` (`name = "Canasta"`, `version = "0.1.0"`,
-  `primary_genre = "indie"`, `genres = ["indie", "strategy"]`,
+  `primary_genre = "card"`, `genres = ["card", "tabletop"]`,
   `[program] kind = "roc-world"`, `source = "program/"`,
   `[interfaces.web] mode = "adapter"`, `route = "/canasta"`,
   `wasm_bundle = "web/canasta-web.wasm"`).
 - **Platforms**: `["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
   (`default_surface = "text"`, `line_mode = true`, `layout` delegates directly to `view`).
-- **Purity & Permissions**: `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` at `game/Game.roc:749`).
+- **Purity & Permissions**: `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` at `game/Game.roc:748-749`).
 
 From the repository root (remote CI is the supported verification path):
 
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/canasta/game/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/canasta/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/canasta/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/canasta/stdio/main.roc
+python3 -I pkgs/id/scripts/roc_app_census.py --check --app canasta
 nix develop ./pkgs/id --command bash pkgs/id/apps/canasta/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/canasta/stdio/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/canasta/program/build.sh
@@ -104,7 +108,7 @@ node pkgs/id/apps/canasta/test-web.mjs
 
 - **World (`program/main.roc`)**: binds
   [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
-  (`Game.program`, 8-field record at `game/Game.roc:61`) targeting the Wasm32
+  (`Game.program`, 8-field record at `game/Game.roc:51-61`) targeting the Wasm32
   8-callback Plaza ABI v1 (`plaza_*`, v1) specified in
   [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
 - **Web (`web/main.roc`)**: binds
@@ -114,12 +118,13 @@ node pkgs/id/apps/canasta/test-web.mjs
   [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
 - **Stdio (`stdio/main.roc`)**: binds
   [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
-  (`Game.stdio_program` at `game/Game.roc:67`) targeting the native `x64musl`
+  (`Game.stdio_program` at `game/Game.roc:62-67`) targeting the native `x64musl`
   3-callback stdio platform (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
-- **Capabilities (`wants`)**: `game/Game.roc:749` returns `"{}"` (no live host
+- **Capabilities (`wants`)**: `game/Game.roc:748-749` returns `"{}"` (no live host
   subscriptions or requests), matching `purity = "pure"` and `permissions = []`
-  in `app.toml` under the host capability contract in
+  in [`app.toml`](app.toml) (`app.toml:22-23`) under the host capability contract in
   [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
+  and [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)
   (14 inline `expect` checks in `game/Game.roc`).

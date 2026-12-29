@@ -49,7 +49,13 @@ fn paste_and_resize_frames_enforce_exact_boundaries_and_error_variants() -> Resu
         (10, MAX_RESIZE_HEIGHT + 1),
     ] {
         let err = resize_frame(w, h);
-        assert_eq!(err, Err(FrameError::ResizeOutOfRange { width: w, height: h }));
+        assert_eq!(
+            err,
+            Err(FrameError::ResizeOutOfRange {
+                width: w,
+                height: h
+            })
+        );
         if let Err(e) = err {
             assert!(e.to_string().contains(&format!("{w}x{h}")));
         }

@@ -106,20 +106,15 @@ test("D1 tenants fail closed with binding_is_credential before invoking the toke
   seedTenant(db, "acct-d1", binding, "d1", null);
 
   let signerCalls = 0;
-  const res = await issueCredential(
-    sql,
-    { accountId: "acct-d1", bindingId: binding, live: true },
-    "readwrite",
-    {
-      now: () => AT,
-      issuer: {
-        async issue() {
-          signerCalls += 1;
-          return "must-never-mint";
-        },
+  const res = await issueCredential(sql, { accountId: "acct-d1", bindingId: binding, live: true }, "readwrite", {
+    now: () => AT,
+    issuer: {
+      async issue() {
+        signerCalls += 1;
+        return "must-never-mint";
       },
     },
-  );
+  });
   assert.deepEqual(res, { ok: false, reason: "binding_is_credential" });
   assert.equal(signerCalls, 0);
 });
@@ -141,27 +136,22 @@ test("SQL persistence failure revokes minted jti and preserves original SQL erro
   const revoked: string[] = [];
   await assert.rejects(
     () =>
-      issueCredential(
-        failingSql,
-        { accountId: "acct-fault", bindingId: binding, live: true },
-        "read",
-        {
-          now: () => AT,
-          newId: (() => {
-            let n = 0;
-            return () => `fault-${++n}`;
-          })(),
-          issuer: {
-            async issue() {
-              return "ephemeral-token";
-            },
-            async revoke(jti: string) {
-              revoked.push(jti);
-              throw new Error("secondary_revoke_failure");
-            },
+      issueCredential(failingSql, { accountId: "acct-fault", bindingId: binding, live: true }, "read", {
+        now: () => AT,
+        newId: (() => {
+          let n = 0;
+          return () => `fault-${++n}`;
+        })(),
+        issuer: {
+          async issue() {
+            return "ephemeral-token";
+          },
+          async revoke(jti: string) {
+            revoked.push(jti);
+            throw new Error("secondary_revoke_failure");
           },
         },
-      ),
+      }),
     /simulated_sql_disk_full/,
   );
   assert.deepEqual(revoked, ["fault-2"]);

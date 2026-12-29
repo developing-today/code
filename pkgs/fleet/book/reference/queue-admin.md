@@ -534,3 +534,7 @@ These variables configure broker-side endpoints, secrets lookup, and sweep input
 | `FLEET_CLOSURE_LOG`                 | `<fleet state dir>/closure-records.jsonl`                      | Path to the JSONL closure log read by the closed-bound sweep (`closed_bound::closure_log_text()`). Non-empty values override the default path; a missing file is treated as an empty log.                                                              |
 | `FLEET_ACTIONS_EXEC_APPLY_KEY_NAME` | `pm-aggregator.actions-exec-apply-key`                         | `fleet-secrets` key name for the HMAC applier key used to verify signed `/actions-exec-extend-decide` envelopes (600 s replay window, 60 s future clock-skew allowance). Non-empty values override the default secret name for key rotation.           |
 | `FLEET_ACTIONS_EXEC_JWKS_URL`       | `https://token.actions.githubusercontent.com/.well-known/jwks` | Override for the GitHub Actions OIDC JWKS endpoint cached by the broker (600 s TTL) when verifying Actions OIDC tokens.                                                                                                                                |
+
+## Related: scheduled sweeps and registry
+
+Recurring `fleet queue` stewardship sweeps (such as `staleness`, `needs-user`, and closed-bound log checks) and cross-surface fleet automations are catalogued in the [fleet schedule registry](../../../../doc/fleet-schedule-registry.md). Keep schedule entries synchronized with that registry whenever adding, retiming, or retiring automated queue jobs.

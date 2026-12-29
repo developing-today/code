@@ -80,13 +80,41 @@ function contentId(bytes) {
   return "content/raw-blake3-256." + Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
 }
 
+// A wire copy cannot establish which hashes the creator actually held.
+// Keep that evidence only on a trusted local request, never on the wire.
+// The batch and delivery paths consume the original handle once.
+const observations = new WeakMap();
+
+export function takeBloomObservation(summary) {
+  const original = observations.get(summary);
+  if (!original) return;
+  observations.delete(summary);
+  if (digest(summary) !== original.commitment) return;
+  return async trials => {
+    try {
+      const { ctx, inventory, bits } = original;
+      await ctx.check();
+      let probes = 0, falseHits = 0;
+      for (const [hash, suggested] of trials) {
+        if (inventory.has(hash) || !await ctx.visible(hash)) continue;
+        // An ignored hint or an unexpected omission is not a filter trial.
+        if (probe(bits, hash, false) !== suggested) return;
+        probes++;
+        if (suggested) falseHits++;
+      }
+      await ctx.check();
+      if (probes) return { probes, falseHits };
+    } catch { /* No observation after a scope loss or failed classification. */ }
+  };
+}
+
 /**
  * held is the trusted local inventory of verified payload hashes. Complete
  * sets are suggestions, resolved locally and accepted only if every member
  * occurs in that inventory under the target tier. Return the whole wire
  * value, including header, set commitments and checksum.
  */
-export async function createCacheSummary({ held, sets = [], ...options }) {
+export async function createCacheSummary({ held, sets = [], measureBloom = false, ...options }) {
   const ctx = context(options);
   valid(Array.isArray(held) && Array.isArray(sets));
   budget(held.length <= maxMembers && sets.length <= maxSets);
@@ -123,6 +151,8 @@ export async function createCacheSummary({ held, sets = [], ...options }) {
   else for (const hash of rest) probe(payload, hash, true);
   wire.set(hashBytes(digest(wire.subarray(0, -32))), size - 32);
   await ctx.check();
+  if (mode === "bloom" && measureBloom === true)
+    observations.set(wire, { ctx, inventory, bits: new Uint8Array(payload), commitment: digest(wire) });
   return wire;
 }
 

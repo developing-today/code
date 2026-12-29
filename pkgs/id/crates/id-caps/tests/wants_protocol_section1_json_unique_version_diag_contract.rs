@@ -27,10 +27,7 @@ fn unicode_escaped_duplicate_keys_are_rejected_at_every_depth() -> Result<(), Bo
             r#"{"v":1,"requests":[{"id":"r0","cap":"chat.say","args":{"items":[{"x":1,"\u0078":2}]}}]}"#,
             "x",
         ),
-        (
-            r#"{"v":1,"ignored":{"nested":{"a":1,"\u0061":2}}}"#,
-            "a",
-        ),
+        (r#"{"v":1,"ignored":{"nested":{"a":1,"\u0061":2}}}"#, "a"),
     ];
 
     for (doc, repeated_key) in cases {
@@ -111,10 +108,9 @@ fn request_args_type_mismatch_reports_exact_rejected_kind() -> Result<(), Box<dy
     for (doc, expected_fragment) in cases {
         let err = match parse_wants(doc) {
             Ok(_) => {
-                return Err(format!(
-                    "expected non-object args ({expected_fragment}) to fail"
-                )
-                .into());
+                return Err(
+                    format!("expected non-object args ({expected_fragment}) to fail").into(),
+                );
             }
             Err(err) => err,
         };

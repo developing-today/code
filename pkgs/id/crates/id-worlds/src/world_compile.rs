@@ -1174,6 +1174,9 @@ async fn compile_uncached(
             .env_clear()
             .env("HOME", &job_dir)
             .env("XDG_CACHE_HOME", job_dir.join("cache"))
+            // A warm native Roc cache can change even the .text bytes.
+            // Make the fresh-job cache contract explicit for Roc itself.
+            .env("ROC_CACHE_DIR", job_dir.join("cache/roc"))
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped());

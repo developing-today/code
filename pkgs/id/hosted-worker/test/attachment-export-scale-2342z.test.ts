@@ -1,11 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { AttachmentSource } from "../src/attachment-availability.ts";
-import {
-  MAX_EXPORT_BYTES,
-  exportAttachmentPage,
-  exportAttachmentPageWithMetrics,
-} from "../src/attachment-export.ts";
+import { MAX_EXPORT_BYTES, exportAttachmentPage, exportAttachmentPageWithMetrics } from "../src/attachment-export.ts";
 import { sha256Hex, type ObjectReadCapability, type Partition } from "../src/object-plane.ts";
 import { FailClosed } from "../src/routing.ts";
 

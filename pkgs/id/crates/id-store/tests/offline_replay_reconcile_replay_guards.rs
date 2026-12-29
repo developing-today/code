@@ -26,9 +26,7 @@ use id_core::graph::journal_reconcile::{
 };
 use id_core::id_shape::{ContentId, HashProfile};
 use id_core::signed_envelope::{EnvelopeId, LogicalGraphId};
-use id_store::graph_journal_maintenance::{
-    GraphJournalMaintenanceStore, JournalMaintenanceError,
-};
+use id_store::graph_journal_maintenance::{GraphJournalMaintenanceStore, JournalMaintenanceError};
 use id_store::graph_journal_store::GraphJournalStore;
 use tempfile::tempdir;
 
@@ -70,7 +68,12 @@ fn make_genesis(
             witness_keys,
         },
     }
-    .sign(LogicalGraphId::new([0x11; 32]), "test/genesis", "owner", writers[0])
+    .sign(
+        LogicalGraphId::new([0x11; 32]),
+        "test/genesis",
+        "owner",
+        writers[0],
+    )
     .unwrap()
 }
 
@@ -92,7 +95,12 @@ fn sign_entry(
         writer_set_epoch: epoch,
         payload,
     }
-    .sign(LogicalGraphId::new([0x22; 32]), "test/entry", "writer", writer)
+    .sign(
+        LogicalGraphId::new([0x22; 32]),
+        "test/entry",
+        "writer",
+        writer,
+    )
     .unwrap()
 }
 
@@ -114,7 +122,11 @@ fn inspect_fork_rejects_unforked_linear_journal() {
         .open_journal(&genesis.id, None, CheckpointTrustPolicy::FullChainOnly)
         .unwrap();
     assert!(matches!(replay.status, JournalStatus::Clean { .. }));
-    assert!(!maint.is_writer_fenced(&genesis.id, &writer.verifying_key().to_bytes()).unwrap());
+    assert!(
+        !maint
+            .is_writer_fenced(&genesis.id, &writer.verifying_key().to_bytes())
+            .unwrap()
+    );
     assert!(maint.list_fork_resolutions(&genesis.id).unwrap().is_empty());
     assert!(maint.inspect_fork(&genesis.id).is_err());
 }
@@ -220,7 +232,10 @@ fn equivocating_strict_chain_freezes_and_reconcile_fences_and_archives_losing_br
     );
     assert_eq!(maint.list_writer_fences(&genesis.id).unwrap().len(), 1);
     assert_eq!(maint.list_fork_resolutions(&genesis.id).unwrap().len(), 1);
-    assert_eq!(maint.list_archived_fork_entries(&genesis.id).unwrap().len(), 1);
+    assert_eq!(
+        maint.list_archived_fork_entries(&genesis.id).unwrap().len(),
+        1
+    );
     let _ = outcome;
 
     let unfrozen = store

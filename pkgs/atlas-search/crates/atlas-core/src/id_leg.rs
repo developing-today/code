@@ -51,9 +51,12 @@ use crate::error::{Error, Result};
 use crate::shards::Tier;
 use crate::sweep::{
     CandidateFacts, EnvelopeLine, Measurements, RunOutcome, RunRequest, RunStatus, SourceClass,
-    load_state,
+    load_state, run_once_with_landing,
 };
-use crate::sweep_adapters::{DiscoveredItem, run_once_with_staging};
+use crate::sweep_adapters::DiscoveredItem;
+
+mod ownership;
+pub use ownership::staged_owner_labels;
 
 /// The #6019 class this leg runs under (design §3: ID is a session-log
 /// source, so a staged event must be final and carry substance).
@@ -165,7 +168,7 @@ impl IdFeed {
     /// # Errors
     ///
     /// Returns an error naming the line when a line does not parse, or
-    /// when an author's chain is listed twice.
+    /// when an author's chain or event position is listed twice.
     pub fn from_jsonl(text: &str) -> Result<Self> {
         let mut feed = IdFeed::default();
         let mut seen = BTreeSet::new();
@@ -187,7 +190,13 @@ impl IdFeed {
                     feed.chains.push(chain);
                 }
                 FeedLine::Event(event) => {
-                    feed.events.insert((event.author.clone(), event.seq), event);
+                    let key = (event.author.clone(), event.seq);
+                    if feed.events.insert(key, event).is_some() {
+                        return Err(Error::backend(format!(
+                            "id leg: feed line {}: duplicate event position",
+                            index + 1
+                        )));
+                    }
                 }
             }
         }
@@ -384,6 +393,16 @@ pub fn plan(
     state: &IdCursorState,
     at: &str,
 ) -> Result<IdPlan> {
+    plan_with_owners(source, gate, state, at, |_, _| {})
+}
+
+fn plan_with_owners(
+    source: &dyn IdEventSource,
+    gate: &IdGate,
+    state: &IdCursorState,
+    at: &str,
+    mut stamp: impl FnMut(&str, &str),
+) -> Result<IdPlan> {
     let mut out = IdPlan {
         next: state.clone(),
         ..IdPlan::default()
@@ -403,6 +422,9 @@ pub fn plan(
             held_now.insert((event.author.clone(), event.seq));
         }
         let staged = !held && item.facts.has_substance;
+        if staged && ownership::graph_key(&event.author) {
+            stamp(&item.facts.source_ref, &event.author);
+        }
         out.items.push(item);
         if staged {
             for blob in &event.blobs {
@@ -427,10 +449,25 @@ pub fn plan(
         }
     };
 
+    // The source supplies the signed log (or a trusted export). Never
+    // credit a response to another chain or a different cursor position.
+    let read = |author: &str, seq: u64| -> Result<Option<IdEvent>> {
+        let event = source.event(author, seq)?;
+        if event
+            .as_ref()
+            .is_some_and(|e| e.author != author || e.seq != seq)
+        {
+            return Err(Error::backend(
+                "id leg: event does not match chain position",
+            ));
+        }
+        Ok(event)
+    };
+
     // Held positions first, so a re-offered event lands in the same
     // batch order every time.
     for (author, seq) in &state.held {
-        if let Some(event) = source.event(author, *seq)? {
+        if let Some(event) = read(author, *seq)? {
             take(event, &mut out, &mut held_now);
         }
     }
@@ -450,7 +487,7 @@ pub fn plan(
         }
         let mut missing_from: Option<u64> = None;
         while seq < chain.next_seq {
-            match source.event(&chain.author, seq)? {
+            match read(&chain.author, seq)? {
                 Some(event) => {
                     if let Some(from) = missing_from.take() {
                         out.new_gaps.push(IdGap {
@@ -613,7 +650,10 @@ pub fn run_and_stage(
     envelope: Vec<EnvelopeLine>,
 ) -> Result<RunOutcome> {
     let state = load_cursor_state(state_dir, host)?;
-    let plan = plan(source, gate, &state, at)?;
+    let mut owners = BTreeMap::new();
+    let plan = plan_with_owners(source, gate, &state, at, |key, author| {
+        owners.insert(key.to_owned(), author.to_owned());
+    })?;
     let req = build_run_request(
         &plan,
         run_id,
@@ -624,7 +664,39 @@ pub fn run_and_stage(
         measurements,
         envelope,
     );
-    let outcome = run_once_with_staging(state_dir, &req, &plan.items, conn, unit_id)?;
+    let items: BTreeMap<_, _> = plan
+        .items
+        .iter()
+        .map(|item| (item.facts.source_ref.as_str(), item))
+        .collect();
+    // Never choose the first or last body for an ambiguous source key.
+    // Reject before any item lands or the sweep advances a cursor.
+    if items.len() != plan.items.len() {
+        return Err(Error::backend("id leg: duplicate source in plan"));
+    }
+    let outcome = run_once_with_landing(state_dir, &req, |facts| {
+        let key = facts.source_ref.as_str();
+        let item = items
+            .get(key)
+            .filter(|item| item.facts.content_address == facts.content_address)
+            .ok_or_else(|| Error::fatal("id leg: missing accepted item"))?;
+        let address = facts
+            .content_address
+            .as_deref()
+            .ok_or_else(|| Error::fatal("id leg: accepted item without content address"))?;
+        crate::stage::stage_sweep_item_with_owner(
+            conn,
+            unit_id,
+            req.source_class.name(),
+            key,
+            address,
+            &item.text,
+            item.sensitivity,
+            at,
+            owners.get(key).map(String::as_str),
+        )?;
+        Ok(())
+    })?;
     if outcome.status == RunStatus::Completed {
         commit_plan(state_dir, host, batch_id, &plan)?;
     }

@@ -38,10 +38,7 @@ fn arb_terminal_profile() -> impl Strategy<Value = TerminalProfile> {
             any::<bool>(),
             any::<bool>(),
         ),
-        (
-            any::<bool>(),
-            proptest::option::of((1u16..=64, 1u16..=64)),
-        ),
+        (any::<bool>(), proptest::option::of((1u16..=64, 1u16..=64))),
     )
         .prop_map(
             |(

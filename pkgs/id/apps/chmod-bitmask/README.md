@@ -24,14 +24,14 @@ Invalid entries leave the previous mode intact. Saves use `Workspace.encode_line
 
 Use `example` to try it and `reset` to start over (setup-preserving, above). Each host uses the same pure Roc program and requests no permissions. `stdio` supports `records`, `snapshot`, `restore <text>`, `view`, and `quit`/`exit` with zero ANSI ESC bytes.
 
-Run these commands in the pinned ID build environment on a Fleet runner, starting in this app's directory.
+Run these commands from the repository root (remote CI is the supported verification path):
 
 ```sh
-roc test core/main.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
-node test-web.mjs
+nix develop ./pkgs/id --command roc test pkgs/id/apps/chmod-bitmask/core/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/chmod-bitmask/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/chmod-bitmask/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/chmod-bitmask/stdio/build.sh
+nix develop ./pkgs/id --command node pkgs/id/apps/chmod-bitmask/test-web.mjs
 ```
 
 ### Declared Manifest (`app.toml`)
@@ -44,6 +44,6 @@ node test-web.mjs
 
 ## Host ABI & Platform Contracts
 
-- **Host ABI specifications:** `program/main.roc` (`line 10`: `program = App.program`) targets `roc-world` ([`ABI.md`](../../examples/roc-world/ABI.md)); `web/main.roc` (`line 10`: `program = App.program`) targets `roc-web-wasm` ([`ABI.md`](../../examples/roc-web-wasm/ABI.md)); `stdio/main.roc` (`lines 12-19`: `program = Inspect.stdio_full(..., "chmod-bitmask")` with `App.stdio_program.view`) wraps `App.program` for `roc-stdio`.
+- **Host ABI specifications:** `program/main.roc` (`line 10`: `program = App.program`) targets `roc-world` ([`ABI.md`](../../examples/roc-world/ABI.md)); `web/main.roc` (`line 10`: `program = App.program`) targets `roc-web-wasm` ([`ABI.md`](../../examples/roc-web-wasm/ABI.md)); `stdio/main.roc` (`lines 12-19`: `program = Inspect.stdio_full(..., "chmod-bitmask")` with `App.stdio_program.view`) wraps `App.program` (`core/App.roc:22`) for `roc-stdio` ([`roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
 - **Capability wants contract:** [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) — `core/App.roc:36-37` returns `"{}"` (`wants = |_model| "{}"`), matching `purity = "pure"` and `permissions = []` in `app.toml`.
 - **Build pipelines:** `program/build.sh`, `web/build.sh`, and `stdio/build.sh` are zero-argument scripts (exiting with status `2` on unexpected arguments): `program/build.sh` and `web/build.sh` build `program/chmod-bitmask.wasm` and `web/chmod-bitmask-web.wasm` via `roc build --target=wasm32 --wasm-memory=8454144`, `wasm-opt -Os --all-features`, and `wasm-tools strip`/`validate` (with `web/build.sh` also enforcing `wasm_size_budget`), while `stdio/build.sh` builds `stdio/chmod-bitmask-stdio` via `--target=x64musl`.

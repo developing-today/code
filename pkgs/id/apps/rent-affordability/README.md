@@ -43,3 +43,9 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/rent-affordability/stdio/build
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Capabilities & Callbacks (`core/App.roc`)**: declares `wants = |_model| "{}"`
+  (`core/App.roc:86-87`), matching `purity = "pure"` and `permissions = []`
+  in `app.toml` per [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
+  and [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol);
+  exports `program` (`L22`), `stdio_program` (`L29`), `layout` (`L121-122`),
+  `records` (`L127-128`), `snapshot` (`L502-503`), and `restore` (`L526-527`).

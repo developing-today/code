@@ -73,8 +73,14 @@ test("routing predicates and R2 blob diagnostics fail closed on invalid inputs",
 
   assert.equal(parseBindingId(BINDING_ID), BINDING_ID);
   assert.equal(parseJurisdiction("eu"), "eu");
-  assert.throws(() => parseBindingId(""), (err) => isFailClosed(err) && err.status === 401);
-  assert.throws(() => parseJurisdiction("ap"), (err) => isFailClosed(err) && err.status === 403);
+  assert.throws(
+    () => parseBindingId(""),
+    (err) => isFailClosed(err) && err.status === 401,
+  );
+  assert.throws(
+    () => parseJurisdiction("ap"),
+    (err) => isFailClosed(err) && err.status === 403,
+  );
 
   const env = { BLOBS_US: makeBucket(), BLOBS_EU: makeBucket() };
   assert.equal(blobsBindingFor(env, "us"), env.BLOBS_US);
@@ -140,11 +146,7 @@ test("tenantWorkerStub fails closed when namespace is missing or database id is 
     (err) => isFailClosed(err) && err.status === 503,
   );
   assert.throws(
-    () =>
-      tenantWorkerStub(
-        { get: () => ({ fetch: async () => new Response("ok") }) },
-        "not-a-valid-uuid",
-      ),
+    () => tenantWorkerStub({ get: () => ({ fetch: async () => new Response("ok") }) }, "not-a-valid-uuid"),
     (err) => isFailClosed(err) && err.code === "invalid_tenant_database_id",
   );
 });

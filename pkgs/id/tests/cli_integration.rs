@@ -3442,6 +3442,13 @@ mod serve_tests {
                         Some(Ok(line)) => {
                             text.push_str(&line);
                             text.push('\n');
+                            if line.contains("\"type\":\"error\"")
+                                && line.contains("\"message\":\"join denied\"")
+                            {
+                                drop(stdin);
+                                let _ = child.wait();
+                                return Err(format!("join denied through tunnel:\n{text}"));
+                            }
                             if line.contains("count=1") {
                                 break;
                             }
@@ -6696,6 +6703,85 @@ mod structured_logging_tests {
     }
 }
 
+#[test]
+fn test_graph_document_merge_requires_host_pins_and_distinct_modes() {
+    let root = TempDir::new().unwrap();
+    let help = run_cmd_success_stdout(&["graph", "document-merge", "--help"], root.path());
+    let mut args = vec![
+        "graph",
+        "--store",
+        "private",
+        "document-merge",
+        "doc",
+        "left",
+        "right",
+    ];
+    let required = [
+        "--note-owner",
+        "--editor-build",
+        "--authority",
+        "--home",
+        "--actor",
+        "--era",
+        "--signer",
+        "--authorization",
+        "--catalog",
+        "--node",
+        "--editor",
+        "--editor-pin",
+    ];
+    for flag in required {
+        assert!(help.contains(flag));
+        args.extend([flag, "approved"]);
+    }
+    let missing = run_cmd(&args[..args.len() - 2], root.path());
+    assert_eq!(missing.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("--editor-pin"));
+    args.extend(["--review", "approval", "--verify", "head"]);
+    let mixed = run_cmd(&args, root.path());
+    assert_eq!(mixed.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&mixed.stderr).contains("--verify"));
+    assert!(!root.path().join("private").exists());
+    assert!(!root.path().join(id_core::KEY_FILE).exists());
+}
+
+#[test]
+fn test_graph_document_history_requires_authority_without_creating_a_store() {
+    let root = TempDir::new().unwrap();
+    let help = run_cmd_success_stdout(&["graph", "document-history", "--help"], root.path());
+    for flag in ["--note-owner", "--editor-build", "--authority"] {
+        assert!(help.contains(flag));
+    }
+    let args = [
+        "graph",
+        "--store",
+        "missing",
+        "document-history",
+        "doc",
+        "--note-owner",
+        "key",
+        "--editor-build",
+        "build",
+    ];
+    let missing = run_cmd(&args, root.path());
+    assert_eq!(missing.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("--authority"));
+    assert!(!root.path().join("missing").exists());
+    assert!(!root.path().join(id_core::KEY_FILE).exists());
+}
+
+#[test]
+fn test_graph_fetch_pin_option() {
+    let root = TempDir::new().unwrap();
+    let help = run_cmd_success_stdout(&["graph", "fetch", "--help"], root.path());
+    assert!(help.contains("--expect-pin"));
+    assert!(help.contains("--operator-relay"));
+    let offer = run_cmd_success_stdout(&["graph", "offer", "--help"], root.path());
+    assert!(offer.contains("--operator-relay"));
+    assert!(help.contains("--from"));
+    assert!(help.contains("--max-bytes"));
+}
+
 /// Exercise the real binary, the SQLite collection and the device signer.
 /// The expected bytes, choices and bindings are independent of CLI output.
 #[test]
@@ -6755,6 +6841,17 @@ fn test_graph_fork_cli() {
         json!([{"start":1,"end":2,"before":"left\n","after":"right\n"}])
     );
     assert_eq!(diff["leftProof"], a["proof"]);
+    assert_eq!(diff["rightProof"], b["proof"]);
+    // The first of two lines is shared. Identical verified text scores 1.
+    assert_eq!(diff["similarity"], json!(0.5));
+    assert_eq!(fork(&["compare", left, left])["similarity"], json!(1.0));
+    // Identical bytes in an independent descriptor confer no signed lineage.
+    let copy = graph(&["add", "left", "--format", "text"]);
+    assert_ne!(copy.trim(), left);
+    let unknown = fork(&["compare", left, copy.trim()]);
+    assert_eq!(unknown["comparison"], "unknown");
+    assert_eq!(unknown.get("similarity"), Some(&Value::Null));
+    assert_eq!(unknown.get("edits"), Some(&Value::Null));
     assert_eq!(
         fork(&["compare", left, &cid(b"unknown")])["comparison"],
         "unknown"

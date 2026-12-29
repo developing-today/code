@@ -18,16 +18,17 @@ const TW = 32000,
   TH = 51200,
   BALL = 640,
   BUMP = 1440,
-  VMAX = 608;
+  VMAX = 608,
+  PLUNGER_WALL = 28800;
 const WALLS = [
   [0, 4800, 0, 41600],
   [0, 4800, 4800, 0],
   [4800, 0, 27200, 0],
   [27200, 0, 32000, 4800],
   [32000, 4800, 32000, 51200],
-  [28800, 11200, 28800, 51200],
+  [PLUNGER_WALL, 11200, PLUNGER_WALL, 51200],
   [0, 41600, 8960, 46080],
-  [28800, 41600, 23040, 46080],
+  [PLUNGER_WALL, 41600, 23040, 46080],
   [24000, 20000, 28000, 18400],
 ];
 const LTIPS = [
@@ -172,9 +173,12 @@ class Table {
         this.score += 500 * this.mult;
         Object.assign(b, { x: 2400, y: 8000, vx: 96, vy: 0 });
       }
+      // Once a launched ball reaches the field, even a later drain down
+      // the plunger lane costs a ball. Released multiballs start in play.
+      if (b.x < PLUNGER_WALL) b.inPlunger = false;
       if ((b.x - LOCK[0]) ** 2 + (b.y - LOCK[1]) ** 2 <= LOCK[2] ** 2)
         gone.push([b, "lock"]);
-      else if (b.y > TH) gone.push([b, "drain"]);
+      else if (b.y > TH) gone.push([b, b.inPlunger ? "return" : "drain"]);
     }
     for (const [b, why] of gone) {
       this.balls = this.balls.filter((o) => o !== b);
@@ -188,6 +192,7 @@ class Table {
         ].forEach(([vx, vy], k) =>
           this.balls.push({
             id: this.nextBall++,
+            inPlunger: false,
             x: LOCK[0] + (k + 1) * 3 * BALL,
             y: LOCK[1] - 2 * BALL,
             vx,
@@ -216,6 +221,7 @@ class Table {
       const spin = (roll(this.seed, this.nextBall) % 65) - 32;
       this.balls.push({
         id: this.nextBall++,
+        inPlunger: true,
         x: PLUNGER[0],
         y: PLUNGER[1],
         vx: spin,
@@ -363,6 +369,45 @@ for (const seed of [0, 1, 3, 5, 8]) {
   }
 }
 assert.ok(multiball > 0, "the bot games should reach multiball");
+
+// The same weak plunge costs a ball only under the original save rules.
+// Seed 0, power 1: a launch and 71 idle ticks return to the plunger.
+{
+  const game = await WebWasmApp.instantiate(bytes, 0n);
+  const t = new Table(0);
+  for (let k = 0; k < 72; k++) {
+    const a = k === 0 ? 4 : 0;
+    send(game, a, k);
+    t.act(a);
+    ticks++;
+    same(game, t, `weak plunge tick ${k}`);
+  }
+  assert.equal(t.phase, "serve");
+  assert.equal(t.ballsLeft, 3);
+  assert.match(game.records().notice, /Too weak/);
+  const saved = game.snapshot();
+  const copy = await WebWasmApp.instantiate(bytes, 99n);
+  copy.restore(saved);
+  assert.deepEqual(copy.records(), game.records(), "current free return");
+  send(copy, 12, 0);
+  t.act(12);
+  ticks++;
+  same(copy, t, "full-power retry after free return");
+
+  const legacy = {
+    version: 1,
+    seed: 0,
+    actions: "a" + "0".repeat(71),
+    tick: 72,
+    score: 0,
+  };
+  assert.equal(JSON.parse(saved).actions, legacy.actions);
+  copy.restore(JSON.stringify(legacy));
+  const old = copy.records();
+  assert.equal(old.tick, 72);
+  assert.equal(old.phase, "serve");
+  assert.equal(old.balls_left, 2);
+}
 
 // Seeded random input, clicks included.
 const click = (button, x, y) =>

@@ -8,6 +8,11 @@
 //!   `MAX_ANNOTATIONS_TOTAL` (64) (lines 75-83)
 //! - `AdmissionPipeline::{register_prepare, register_outbox}` (lines 877-889)
 //! - `AdmissionPipeline::{run_async, run, check_annotations, retry_outbox}` (lines 905-1383)
+//!
+//! ABI.md drift audit (20261228-031324, base `12400e873ebd`, Refs #20792, Refs #20785):
+//! Verified pure safe Rust with zero `unsafe` blocks, zero `extern "C"` or
+//! `#[no_mangle]` FFI exports, and zero Roc host ABI shims; no drift against
+//! `pkgs/id/examples/roc-world/ABI.md` or `pkgs/id/examples/roc-web-wasm/ABI.md`.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 

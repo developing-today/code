@@ -17,7 +17,9 @@ use id_store::bucket_broker::{
     BrokerError, BrokerRequest, BucketBroker, BucketOp, BucketRef, MemoryStorage, ObjectKey,
     TrustMode,
 };
-use id_store::bucket_locator::{BucketKey, ContentId, Fetched, LocatorBook, LocatorError, TenantId};
+use id_store::bucket_locator::{
+    BucketKey, ContentId, Fetched, LocatorBook, LocatorError, TenantId,
+};
 use proptest::prelude::*;
 
 fn content_id(tag: u8, salt: u8) -> ContentId {

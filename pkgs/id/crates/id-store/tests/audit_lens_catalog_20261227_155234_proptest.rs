@@ -77,13 +77,16 @@ impl BlobBackend for MemBackend {
 }
 
 fn schema_id(tag: u32) -> Result<ContentId, TestCaseError> {
-    ContentId::of_bytes(HashProfile::RawBlake3_256, format!("schema-{tag}").as_bytes())
-        .map_err(|_| TestCaseError::fail("failed to build ContentId"))
+    ContentId::of_bytes(
+        HashProfile::RawBlake3_256,
+        format!("schema-{tag}").as_bytes(),
+    )
+    .map_err(|_| TestCaseError::fail("failed to build ContentId"))
 }
 
 fn rename_plan(from: &str, to: &str) -> Result<SchemaPlan, TestCaseError> {
-    let lens = RenameLens::new(from, to)
-        .map_err(|_| TestCaseError::fail("failed to build RenameLens"))?;
+    let lens =
+        RenameLens::new(from, to).map_err(|_| TestCaseError::fail("failed to build RenameLens"))?;
     SchemaPlan::new(vec![SchemaStep::Rename(lens)])
         .map_err(|_| TestCaseError::fail("failed to build SchemaPlan"))
 }

@@ -123,9 +123,8 @@ fn read_mode_strategy() -> impl Strategy<Value = ReadMode> {
 fn freshness_strategy() -> impl Strategy<Value = FreshnessContract> {
     prop_oneof![
         Just(FreshnessContract::ServeAndName),
-        (0u64..=10_000u64).prop_map(|max_age_ms| FreshnessContract::RequireFreshProof {
-            max_age_ms,
-        }),
+        (0u64..=10_000u64)
+            .prop_map(|max_age_ms| FreshnessContract::RequireFreshProof { max_age_ms }),
     ]
 }
 
@@ -166,14 +165,14 @@ fn all_shipped_cap_names() -> Vec<&'static str> {
         .collect()
 }
 
-fn shipped_subset_strategy(min_len: usize, max_len: usize) -> impl Strategy<Value = BTreeSet<String>> {
+fn shipped_subset_strategy(
+    min_len: usize,
+    max_len: usize,
+) -> impl Strategy<Value = BTreeSet<String>> {
     let names = all_shipped_cap_names();
     let count = names.len();
-    prop::collection::vec(0..count, min_len..=max_len).prop_map(move |idxs| {
-        idxs.into_iter()
-            .map(|idx| names[idx].to_owned())
-            .collect()
-    })
+    prop::collection::vec(0..count, min_len..=max_len)
+        .prop_map(move |idxs| idxs.into_iter().map(|idx| names[idx].to_owned()).collect())
 }
 
 fn derive_certified_for_caps(caps: &BTreeSet<String>) -> Result<UsedCaps, TestCaseError> {
@@ -191,10 +190,16 @@ fn derive_certified_for_caps(caps: &BTreeSet<String>) -> Result<UsedCaps, TestCa
          wants = |_model| \"{{}}\"\n"
     );
     let files = BTreeMap::from([
-        (PathBuf::from("/fx/pf/platform.roc"), MINIMAL_PLATFORM.to_owned()),
+        (
+            PathBuf::from("/fx/pf/platform.roc"),
+            MINIMAL_PLATFORM.to_owned(),
+        ),
         (PathBuf::from("/fx/pf/Json.roc"), MINIMAL_JSON.to_owned()),
         (PathBuf::from("/fx/pf/Cap.roc"), MINIMAL_CAP.to_owned()),
-        (PathBuf::from("/fx/app/main.roc"), format!("{APP_HEADER}{app_body}")),
+        (
+            PathBuf::from("/fx/app/main.roc"),
+            format!("{APP_HEADER}{app_body}"),
+        ),
     ]);
     derive_used_caps(&files, Path::new("/fx/app/main.roc"), None)
         .map_err(|err| TestCaseError::fail(format!("derive_used_caps failed: {err}")))

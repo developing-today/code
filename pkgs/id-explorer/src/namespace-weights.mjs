@@ -129,8 +129,9 @@ export class NamespaceWeights {
 
   // Prepare once before the host's resolution. Re-read synchronously
   // inside its final eligibility check, including key and policy changes.
-  async prepare(reader, kind = null) {
+  async prepare(reader, kind = null, guard = () => {}) {
     check((reader === null || validPersonID(reader)) && objectKind(kind));
+    guard();
     const scopes = ["operator", ...(reader ? [reader] : [])]
       .flatMap(who => (kind === null ? [null] : [null, kind]).map(k => [who, k]));
     const capture = () => scopes.map(([who, k]) => ({ row: this.#latest(who, k), issuer: this.#issuer(who) }));
@@ -146,10 +147,13 @@ export class NamespaceWeights {
     const values = vector(selected), { document, version } = publicRecord(kind, values);
     const weights = Object.freeze({ version, values });
     const current = (who, k) => {
+      guard();
       check(who === reader && k === kind && equal(capture(), before) && this.published(version));
       return weights;
     };
     return this.#authority.atomic(() => {
+      // Permission can change while a signed overlay is being verified.
+      guard();
       this.#authority.sql("INSERT OR IGNORE INTO ranking_public_weights VALUES(?,?)", version, JSON.stringify(document));
       current(reader, kind);
       return current;
@@ -159,19 +163,71 @@ export class NamespaceWeights {
   // By-ID public lookup. Never accepts a subject or exposes private
   // policy records. Historical traces retain the same immutable vector.
   published(version) {
-    if (!graphId(version)) return null;
-    const row = this.#authority.sql("SELECT document FROM ranking_public_weights WHERE id=?", version)[0];
-    if (!row) return null;
-    const { kind, values } = JSON.parse(row.document);
-    check(objectKind(kind));
-    const result = publicRecord(kind, vector(values));
-    check(result.version === version && JSON.stringify(result.document) === row.document);
-    return Object.freeze(result.document);
+    return published(this.#authority, version);
   }
 
   response(version) {
-    const doc = this.published(version);
-    if (!doc) return new Response(null, { status: 404 });
-    return Response.json(doc, { headers: { "Cache-Control": "public, max-age=31536000, immutable" } });
+    return publicResponse(this.published(version));
+  }
+}
+
+// A version is an immutable graph ID, never an account selector. Only the
+// prepared vector can leave the catalog, including on an authenticated read.
+export const weightsPath = "/try/graph/weights/";
+const miss = () => new Response(null, { status: 404, headers: { "Cache-Control": "no-store" } });
+
+export function weightVersion(url) {
+  if (url.search || !url.pathname.startsWith(weightsPath)) return null;
+  const version = url.pathname.slice(weightsPath.length);
+  return graphId(version) ? version : null;
+}
+
+export function checkWeightRequest(request) {
+  if (request.method !== "GET" && request.method !== "HEAD")
+    return new Response(null, { status: 405, headers: { Allow: "GET, HEAD", "Cache-Control": "no-store" } });
+  return weightVersion(new URL(request.url)) ? null : miss();
+}
+
+// Both the catalog and independent readers check the complete published
+// vector, including the exact canonical bytes of the graph record.
+export function verifyPublishedWeights(text, version, expectedKind) {
+  const { kind, values } = JSON.parse(text);
+  check(objectKind(kind) && (expectedKind === undefined || kind === expectedKind));
+  const result = publicRecord(kind, vector(values));
+  check(Object.keys(result.document.values).length === RANK_SIGNALS.length &&
+    result.version === version && JSON.stringify(result.document) === text);
+  return Object.freeze(result.document);
+}
+
+function published(authority, version) {
+  if (!graphId(version)) return null;
+  const row = authority.sql("SELECT document FROM ranking_public_weights WHERE id=?", version)[0];
+  if (!row) return null;
+  return verifyPublishedWeights(row.document, version);
+}
+
+function publicResponse(doc, head = false) {
+  if (!doc) return miss();
+  const headers = {
+    "Content-Type": "application/json",
+    "Cache-Control": "public, max-age=31536000, immutable",
+    "X-Content-Type-Options": "nosniff",
+    "Access-Control-Allow-Origin": "*",
+  };
+  return new Response(head ? null : JSON.stringify(doc), { headers });
+}
+
+export function readPublishedWeights(request, authority) {
+  const error = checkWeightRequest(request);
+  if (error) return error;
+  try {
+    // A new catalog may not have prepared any ranking yet. A public
+    // lookup must never create a table or synthesize an override.
+    if (!authority.sql("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='ranking_public_weights'").length)
+      return miss();
+    const version = weightVersion(new URL(request.url));
+    return publicResponse(published(authority, version), request.method === "HEAD");
+  } catch {
+    return new Response(null, { status: 503, headers: { "Cache-Control": "no-store" } });
   }
 }

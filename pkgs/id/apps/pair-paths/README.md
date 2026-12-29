@@ -18,14 +18,14 @@ A deal starts from a path that snakes through every cell, shuffles it with backb
 
 ## Controls
 
-| Surface | Control                                                                                                                                |
-| ------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| Text    | `draw <letter> <row,col> ...` replaces that letter's path, starting at one of its endpoints (aliases: `path`, `route`, `line`; the colour may also be its number, `draw 1 ...`) |
-| Text    | `clear <letter>` (aliases: `erase`, `remove`), `reset` (alias: `restart`), `new <seed> [5\|6\|7\|8]`, `help`                          |
+| Surface | Control                                                                                                                                                                                                    |
+| ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Text    | `draw <letter> <row,col> ...` replaces that letter's path, starting at one of its endpoints (aliases: `path`, `route`, `line`; the colour may also be its number, `draw 1 ...`)                            |
+| Text    | `clear <letter>` (aliases: `erase`, `remove`), `reset` (alias: `restart`), `new <seed> [5\|6\|7\|8]`, `help`                                                                                               |
 | Text    | `up`/`down`/`left`/`right` extend the active path one step from its tip; also `north`/`south`/`east`/`west`, `arrowup` etc., `↑↓←→`, `w`/`a`/`s`/`d`, `n`/`e`, and `extend`/`step`/`go`/`move <direction>` |
-| Text    | `hint` (alias: `?`), `undo` (alias: `back`), `next` (alias: `continue`, after a win or a loss)                                        |
-| Pointer | Tap an endpoint to start its path, tap next to the tip to extend it, tap a path cell to cut back to it, tap the far endpoint to finish |
-| Pointer | A secondary tap clears the path under it                                                                                               |
+| Text    | `hint` (alias: `?`), `undo` (alias: `back`), `next` (alias: `continue`, after a win or a loss)                                                                                                             |
+| Pointer | Tap an endpoint to start its path, tap next to the tip to extend it, tap a path cell to cut back to it, tap the far endpoint to finish                                                                     |
+| Pointer | A secondary tap clears the path under it                                                                                                                                                                   |
 
 Rows and columns are numbered from 1, so `draw a 1,1 1,2 2,2` runs from the top-left corner. Commands are case-insensitive and tabs count as spaces; the text box and the Quake-style terminal take exactly the same commands. The view footer carries a state-aware `Buttons:` row — for example `Buttons: [Hint] [Help]` on a fresh board, `Buttons: [Hint] [Undo] [Reset] [Help]` mid-game, `Buttons: [Next] [Undo] [Reset] [Help]` after a win — listing only labels that work right now, and each label works typed exactly as shown. Aliases and direction words are canonicalised to `draw`/`clear` (with the colour as a letter) before they are recorded, so the move history only ever holds canonical moves.
 
@@ -57,18 +57,18 @@ Declared in `app.toml` (`id = "pair-paths"`, `name = "Pair Paths"`, `version = "
 - Supported platforms: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - Surface & input: `default_surface = "text"`, `line_mode = true`
 - Web WASM bundle: `web/pair-paths-web.wasm`
-- Purity & permissions: `purity = "pure"`, `permissions = []` (`wants` returns `"{}"`)
+- Purity & permissions: `purity = "pure"`, `permissions = []` (`game/Game.roc:908` `wants = |_model| "{}"`; see [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md))
 
 ## Build and test
 
-From `pkgs/id`, inside `nix develop`:
+From the repository root using the pinned `pkgs/id` Nix development shell:
 
 ```sh
-roc test apps/pair-paths/game/main.roc        # 37 expect checks in game/Game.roc
-bash apps/pair-paths/program/build.sh         # builds program/pair-paths.wasm
-bash apps/pair-paths/web/build.sh             # builds web/pair-paths-web.wasm
-bash apps/pair-paths/stdio/build.sh           # builds stdio/pair-paths-stdio
-node apps/pair-paths/test-web.mjs
+nix develop ./pkgs/id --command roc test pkgs/id/apps/pair-paths/game/main.roc        # 37 expect checks in game/Game.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/pair-paths/program/build.sh         # builds program/pair-paths.wasm
+nix develop ./pkgs/id --command bash pkgs/id/apps/pair-paths/web/build.sh             # builds web/pair-paths-web.wasm
+nix develop ./pkgs/id --command bash pkgs/id/apps/pair-paths/stdio/build.sh           # builds stdio/pair-paths-stdio
+node pkgs/id/apps/pair-paths/test-web.mjs
 ```
 
 ## Host ABI & Platform Contracts
@@ -79,4 +79,4 @@ This app implements the canonical host ABI contracts documented in
 
 - **Entrypoint bindings:** `program/main.roc` wires `Game.program` for `roc-world`, `web/main.roc` wires `Game.program` for `roc-web-wasm` (`web/pair-paths-web.wasm`), and `stdio/main.roc` wires `Game.stdio_program` for `roc-stdio`.
 - **Manifest contract (`app.toml`):** `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`.
-- **Capability subscription (`wants`):** `game/Game.roc` defines `wants = |_model| "{}"` (lines 907–908), requesting no host capabilities and matching the pure manifest declaration.
+- **Capability subscription (`wants`, `game/Game.roc:908`):** defines `wants = |_model| "{}"`, requesting no host capabilities under [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and matching `purity = "pure"`, `permissions = []` in `app.toml`.

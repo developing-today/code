@@ -4,6 +4,8 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -15,6 +17,57 @@ import verify_offline
 
 SHA = "a" * 40
 HERE = Path(__file__).resolve().parent
+
+
+class AtlasReleaseTests(unittest.TestCase):
+    def test_workflow_only_selects_the_reader(self):
+        workflow = (HERE.parents[3] / ".github/workflows/id-explorer-deploy.yml").read_text()
+        self.assertIn("LAUNCHPAD_ATLAS_SEARCH_ENABLED: ${{ vars.LAUNCHPAD_ATLAS_SEARCH_ENABLED || 'false' }}", workflow)
+        self.assertNotIn("LAUNCHPAD_ATLAS_DOOR", workflow)
+        self.assertNotIn("secrets.LAUNCHPAD_ATLAS_", workflow)
+
+    def test_release_passes_one_boolean_and_drops_legacy_door_inputs(self):
+        # Exercise the real wrapper on a private PATH. No SDK, network or Gradle.
+        bash = shutil.which("bash")
+        self.assertIsNotNone(bash)
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            launchpad = root / "launchpad"
+            launchpad.mkdir()
+            wrapper = launchpad / "build-release.sh"
+            shutil.copyfile(HERE / wrapper.name, wrapper)
+            gradle = re.search(r'\$stage/(gradle-[\d.]+/bin/gradle)"', wrapper.read_text()).group(1)
+
+            def stub(name, body=":"):
+                target = root / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(f"#!{bash}\n{body}\n")
+                target.chmod(0o755)
+
+            for tool in ("java", "git", "curl", "unzip", "tar", "python3", "rm"):
+                stub(tool)
+            stub("dirname", 'echo "$ANDROID_HOME/launchpad"')
+            stub("mktemp", 'echo "$ANDROID_HOME"')
+            stub("sha256sum", 'read -r checksum')
+            retired = ("LAUNCHPAD_ATLAS_DOOR_TOKEN", "LAUNCHPAD_ATLAS_DOOR_URL",
+                       "ORG_GRADLE_PROJECT_launchpadAtlasDoorToken", "ORG_GRADLE_PROJECT_launchpadAtlasDoorUrl")
+            # Stop before any packaging. Only synthetic values enter this process.
+            stub(gradle, "for name in " + " ".join(retired) + '; do [[ ! -v $name ]] || exit 72; done\n'
+                 + 'printf "%s\\n" "$@"\nexit 73')
+            for value in (None, "", "true", "false", "TRUE", "1", "true -Pextra=true"):
+                with self.subTest(value=value):
+                    env = dict.fromkeys(retired, "retired-fixture")
+                    env.update(PATH=temp, ANDROID_HOME=temp)
+                    if value is not None:
+                        env["LAUNCHPAD_ATLAS_SEARCH_ENABLED"] = value
+                    result = subprocess.run([bash, wrapper], cwd=temp, env=env, capture_output=True, text=True)
+                    self.assertEqual(result.returncode, 73, result.stderr)
+                    args = result.stdout.splitlines()
+                    expected = "true" if value == "true" else "false"
+                    self.assertEqual([arg for arg in args if arg.startswith("-PlaunchpadAtlas")],
+                                     ["-PlaunchpadAtlasSearchEnabled=" + expected])
+                    self.assertIn("-PlaunchpadUnsignedInputs=true", args)
+                    self.assertNotIn("retired-fixture", result.stdout)
 
 
 class ArtifactPaginationTests(unittest.TestCase):

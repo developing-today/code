@@ -1,9 +1,10 @@
-// PlazaGuest: a TypeScript host for plaza_* ABI guests (pkgs/id/src/sandbox.rs
+// PlazaGuest: a TypeScript host for Plaza ABI v1 (`plaza_*`) guests
+// (pkgs/id/examples/roc-world/ABI.md; pkgs/id/crates/id-worlds/src/sandbox.rs
 // is the native reference). The guest receives NO imports; the host drives
-// only the plaza_* exports and keeps the model pointer inside guest memory,
-// exactly like the native WorldInstance.
+// a 9-export subset of the `plaza_*` exports plus `memory` and keeps the
+// model pointer inside guest memory, matching the native WorldInstance.
 //
-// ABI (sandbox.rs:3-7, 199-235):
+// Bound exports (6 required + 3 optional, plus linear `memory`):
 //   plaza_init(i64) -> i32                      model ptr
 //   plaza_update(i32, i32, i32, i32) -> i32     (model, participant, event ptr, event len)
 //   plaza_view(i32) -> i32                      output ptr; length via plaza_out_len()
@@ -11,6 +12,9 @@
 //   plaza_snapshot(i32) -> i32                  optional, paired with restore
 //   plaza_restore(i32, i32) -> i32              (snapshot ptr, len) -> model
 //   plaza_alloc(i32) -> i32 / plaza_free(i32, i32)
+// Intentionally unbound in this PoC driver: `plaza_abi_version`,
+// `plaza_compiler_dialect_version`, `plaza_state_codec_version`,
+// `plaza_layout`, `plaza_wants`, `plaza_error_ptr`, and `plaza_error_len`.
 // Input discipline mirrors copy_input/free_input: allocate max(len, 1),
 // pass the logical length, free with the allocation length.
 

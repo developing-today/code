@@ -468,4 +468,40 @@ describe("full OAuth flow", () => {
     expect(location.searchParams.get("code")).toBeNull();
     expect(location.searchParams.get("state")).toBe("state-123");
   });
+
+  it("rejects redirect_uris with fragments or embedded userinfo", async () => {
+    for (const badUri of [
+      "https://client.example/callback#fragment",
+      "https://user:pass@client.example/callback",
+      "http://localhost:8080/callback#frag",
+    ]) {
+      const res = await worker.fetch(
+        new Request("https://commander.security.cab/register", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            client_name: "Bad Redirect Client",
+            redirect_uris: [badUri],
+          }),
+        }),
+        env,
+      );
+      expect(res.status).toBe(400);
+      expect(((await res.json()) as { error: string }).error).toBe("invalid_redirect_uri");
+    }
+  });
+
+  it("rejects Cloudflare Access JWTs whose nbf is in the future", async () => {
+    stubFetch();
+    const clientId = await registerTestClient();
+    const { challenge } = await pkcePair();
+    const futureNbfJwt = await accessJwt({ nbf: Math.floor(Date.now() / 1000) + 300 });
+    const page = await worker.fetch(
+      new Request(authorizeUrl(clientId, challenge), {
+        headers: { "cf-access-jwt-assertion": futureNbfJwt },
+      }),
+      env,
+    );
+    expect(page.status).toBe(403);
+  });
 });

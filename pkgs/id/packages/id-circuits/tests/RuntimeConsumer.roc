@@ -1,3 +1,11 @@
+# ABI boundary note (Refs #20792, #20785):
+# Pure Roc consumer expect-test module exercising `circuits.Runtime`
+# (`minutes`, `energy_for`, `load_for`, and `Runtime.Failure`).
+# Platform-agnostic with no FFI exports or Wasm32 guest ABI bindings
+# (`pkgs/id/examples/roc-world/ABI.md`, `pkgs/id/examples/roc-world/platform.roc`,
+# `pkgs/id/examples/roc-web-wasm/ABI.md`, `pkgs/id/examples/roc-web-wasm/platform.roc`,
+# `pkgs/id/examples/roc-stdio/platform.roc`).
+
 import circuits.Runtime
 
 RuntimeConsumer := {}.{}

@@ -2,15 +2,15 @@
 
 Carry five people from the pickup pontoon `P` to high ground `H` before the river floods. The ferry `@` starts tied up above `P`. Press **X twice on separate beats** to board two people. Choose a route around either end of the island `#`, line up directly below `H`, then press **X** to land everyone aboard.
 
-| Input           | Effect on the next beat                             |
-| --------------- | --------------------------------------------------- |
-| `w` `a` `s` `d` | Row one cell north, west, south or east             |
-| `x`             | Board one at pickup or land everyone at high ground |
-| `z`             | Drop anchor to stay in place for one beat           |
+| Input           | Effect on the next beat                                               |
+| --------------- | --------------------------------------------------------------------- |
+| `w` `a` `s` `d` | Row one cell north, west, south or east                               |
+| `x`             | Board one at pickup or land everyone at high ground                   |
+| `z`             | Drop anchor to stay in place for one beat                             |
 | `.` / `wait`    | Clear any queued order and drift for one beat (also starts the clock) |
-| `tick`          | Advance one beat on a host without a clock          |
-| `reset`         | Start over with the same seed and level             |
-| `next`          | Start seed+1 at the next, harder level (see below)  |
+| `tick`          | Advance one beat on a host without a clock                            |
+| `reset`         | Start over with the same seed and level                               |
+| `next`          | Start seed+1 at the next, harder level (see below)                    |
 
 Word, arrow, symbol and capital spellings (`Up`, `ArrowLeft`, `DOWN`, `>`, `Dock`, `Anchor`, `Restart`, `Next`, …) are accepted and canonicalised to the tape tokens above, so saves and replay are identical however an order was entered. The view declares its controls verbatim — `Buttons: [Left] [Up] [Down] [Right] [Dock] [Anchor] [Wait] [Reset] [Next]` while playing, shrinking to `Buttons: [Reset] [Next]` once the run ends — and every label works typed exactly in the text box / terminal as well as tapped. Unknown orders, orders after the run ends, taps off the Buttons row, blocked strokes, failed docks and dockings with nobody to serve all explain themselves on the `NOTICE:` line (free; a spent beat is still spent where noted). The view also carries `GOAL:` and `DANGER:` lines and a live grade (pending, then S/A/B/C for saving all five by score, D for 3–4 safe, F otherwise). After a win or loss, `next` sails the following seed (wrapping after seed 15) at the next level and `reset` replays the current seed at the current level.
 
@@ -52,10 +52,10 @@ Build each target from `pkgs/id` using `bash apps/night-ferryman/program/build.s
 
 `night-ferryman` targets the host ABIs defined in [`roc-world/ABI.md`](../../examples/roc-world/ABI.md) and [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md) across three thin Roc entrypoints backed by `game/Game.roc`:
 
-| Target | Entrypoint | Platform | Program Export |
-| --- | --- | --- | --- |
-| `roc-world` | `program/main.roc` | `../../../examples/roc-world/platform.roc` | `Game.program` |
-| `roc-web-wasm` | `web/main.roc` | `../../../examples/roc-web-wasm/platform.roc` | `Game.program` |
-| [`roc-stdio`](../../examples/roc-stdio/README.md) | `stdio/main.roc` | `../../../examples/roc-stdio/platform.roc` | `Inspect.stdio(Game.program)` (`id-midway-kit`) |
+| Target                                            | Entrypoint         | Platform                                      | Program Export                                  |
+| ------------------------------------------------- | ------------------ | --------------------------------------------- | ----------------------------------------------- |
+| `roc-world`                                       | `program/main.roc` | `../../../examples/roc-world/platform.roc`    | `Game.program`                                  |
+| `roc-web-wasm`                                    | `web/main.roc`     | `../../../examples/roc-web-wasm/platform.roc` | `Game.program`                                  |
+| [`roc-stdio`](../../examples/roc-stdio/README.md) | `stdio/main.roc`   | `../../../examples/roc-stdio/platform.roc`    | `Inspect.stdio(Game.program)` (`id-midway-kit`) |
 
 - **Manifest & runtime parity:** `app.toml` (`purity = "impure"`, `permissions = ["time.tick"]`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/night-ferryman-web.wasm"`) matches [`game/Game.roc`](game/Game.roc) (lines 374–380: `wants` emits `{"v":1,"subscribe":["time.tick:500"],"requests":[]}` while `m.phase == "in_progress"` and `"{}"` otherwise per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)), with zero runtime ABI drift.

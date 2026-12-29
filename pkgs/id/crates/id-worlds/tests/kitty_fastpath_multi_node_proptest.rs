@@ -7,9 +7,7 @@ use id_worlds::kitty_fastpath::{
     FastpathError, FrameRect, PixelFormat, PlaceholderSupport, ShmTransfer, encode_compose,
     encode_frame, encode_placeholder_query, encode_virtual_placement, parse_placeholder_reply,
 };
-use id_worlds::multi_node_session::{
-    CrossHostTrustError, CrossWorldFrame, HostAttestation,
-};
+use id_worlds::multi_node_session::{CrossHostTrustError, CrossWorldFrame, HostAttestation};
 use proptest::prelude::*;
 
 fn pixel_format_strategy() -> impl Strategy<Value = PixelFormat> {
@@ -21,13 +19,11 @@ fn pixel_format_strategy() -> impl Strategy<Value = PixelFormat> {
 }
 
 fn valid_shm_name_strategy() -> impl Strategy<Value = String> {
-    (any::<bool>(), "[a-zA-Z0-9._-]{1,40}").prop_map(|(lead, body)| {
-        if lead {
-            format!("/{body}")
-        } else {
-            body
-        }
-    })
+    (any::<bool>(), "[a-zA-Z0-9._-]{1,40}").prop_map(
+        |(lead, body)| {
+            if lead { format!("/{body}") } else { body }
+        },
+    )
 }
 
 fn world_id_strategy() -> impl Strategy<Value = String> {

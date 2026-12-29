@@ -68,7 +68,11 @@ export async function mintWorldCallerContext(
   ) {
     throw new Error("world caller context requires issuer and audience");
   }
-  if (!Number.isSafeInteger(nowSeconds) || nowSeconds < 0 || !Number.isSafeInteger(nowSeconds + WORLD_CALLER_CONTEXT_TTL_SECONDS)) {
+  if (
+    !Number.isSafeInteger(nowSeconds) ||
+    nowSeconds < 0 ||
+    !Number.isSafeInteger(nowSeconds + WORLD_CALLER_CONTEXT_TTL_SECONDS)
+  ) {
     throw new Error("world caller context requires a safe nonnegative integer clock");
   }
   const bindingId = parseBindingId(caller.bindingId);

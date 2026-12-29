@@ -298,11 +298,21 @@ canvas {
 #pixelPad[hidden] {
   display: none;
 }
-#cursorUp { grid-area: up; }
-#cursorLeft { grid-area: left; }
-#cursorAct { grid-area: act; }
-#cursorRight { grid-area: right; }
-#cursorDown { grid-area: down; }
+#cursorUp {
+  grid-area: up;
+}
+#cursorLeft {
+  grid-area: left;
+}
+#cursorAct {
+  grid-area: act;
+}
+#cursorRight {
+  grid-area: right;
+}
+#cursorDown {
+  grid-area: down;
+}
 #pixelPad button {
   min-width: 44px;
   min-height: 44px;

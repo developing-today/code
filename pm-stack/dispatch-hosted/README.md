@@ -11,9 +11,9 @@ hosted plane records and tracks — it never launches.
 
 ## What it does
 
-- `GET /health` (unauthenticated) — the Worker's version (the
+- `GET /health` (alias `GET /`, unauthenticated) — the Worker's version (the
   `VERSION` var the release workflow stamps per deploy, #15793; else
-  the CF version-metadata id) and the D1 store's reachability, probed
+  `CF_VERSION_METADATA.id` from `[version_metadata]`, or `"unknown"`) and the D1 store's reachability, probed
   live on every request. Answers 503 with `store.reachable: false`
   when the store does not answer.
 - `GET /version` (unauthenticated) — `{ ok, service, version }`.
@@ -47,6 +47,10 @@ hosted plane records and tracks — it never launches.
   the observed-holder wake state. Every tick also writes the
   heartbeat row into `dispatch_hosted_meta`. Registered in
   `doc/fleet-schedule-registry.md` (Surface 7).
+- Error responses (`src/index.ts`): wrong methods on known routes
+  return `405` (`{ error: "method not allowed" }`), unknown paths
+  (and missing job IDs on `GET /jobs/<id>`) return `404`, and
+  upstream `D1GW` store failures return `502`.
 
 The laptop programme is one fallback claimant among others: it
 claims the same lease through the driver door and resumes from the

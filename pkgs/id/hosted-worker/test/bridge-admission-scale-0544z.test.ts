@@ -61,7 +61,16 @@ test("parseB02SnapshotWire enforces size cap, version, TTL, duplicate IDs, and c
   assertFailClosed(
     () =>
       parseB02SnapshotWire(
-        enc.encode(JSON.stringify({ version: 2, binding_id: "b1", sequence: 1, issued_at_ms: 10, expires_at_ms: 20, records: [] })),
+        enc.encode(
+          JSON.stringify({
+            version: 2,
+            binding_id: "b1",
+            sequence: 1,
+            issued_at_ms: 10,
+            expires_at_ms: 20,
+            records: [],
+          }),
+        ),
       ),
     400,
     "invalid_bridge_revocation_snapshot",
@@ -98,8 +107,22 @@ test("parseB02SnapshotWire enforces size cap, version, TTL, duplicate IDs, and c
             issued_at_ms: 1000,
             expires_at_ms: 5000,
             records: [
-              { record_id: "dup", subject: { kind: "peer", value: "p1" }, effective_from_ms: 100, effective_until_ms: null, reason: "peer_compromise", recorded_at_ms: 100 },
-              { record_id: "dup", subject: { kind: "key", value: "k1" }, effective_from_ms: 100, effective_until_ms: null, reason: "key_compromise", recorded_at_ms: 100 },
+              {
+                record_id: "dup",
+                subject: { kind: "peer", value: "p1" },
+                effective_from_ms: 100,
+                effective_until_ms: null,
+                reason: "peer_compromise",
+                recorded_at_ms: 100,
+              },
+              {
+                record_id: "dup",
+                subject: { kind: "key", value: "k1" },
+                effective_from_ms: 100,
+                effective_until_ms: null,
+                reason: "key_compromise",
+                recorded_at_ms: 100,
+              },
             ],
           }),
         ),
@@ -118,13 +141,30 @@ test("parseB02SnapshotWire enforces size cap, version, TTL, duplicate IDs, and c
         issued_at_ms: 1000,
         expires_at_ms: 1000 + B02_SNAPSHOT_MAX_TTL_MS,
         records: [
-          { record_id: "r-z", subject: { kind: "peer", value: "p-z" }, effective_from_ms: 500, effective_until_ms: null, reason: "peer_compromise", recorded_at_ms: 500 },
-          { record_id: "r-a", subject: { kind: "key", value: "k-a" }, effective_from_ms: 400, effective_until_ms: 9000, reason: "key_compromise", recorded_at_ms: 400 },
+          {
+            record_id: "r-z",
+            subject: { kind: "peer", value: "p-z" },
+            effective_from_ms: 500,
+            effective_until_ms: null,
+            reason: "peer_compromise",
+            recorded_at_ms: 500,
+          },
+          {
+            record_id: "r-a",
+            subject: { kind: "key", value: "k-a" },
+            effective_from_ms: 400,
+            effective_until_ms: 9000,
+            reason: "key_compromise",
+            recorded_at_ms: 400,
+          },
         ],
       }),
     ),
   );
-  assert.deepEqual(parsed.records.map((r) => r.recordId), ["r-a", "r-z"]);
+  assert.deepEqual(
+    parsed.records.map((r) => r.recordId),
+    ["r-a", "r-z"],
+  );
 });
 
 test("BridgeRevocationRegistry.install enforces tenant binding, clock skew, monotonicity, and non-dropping", () => {
@@ -143,7 +183,16 @@ test("BridgeRevocationRegistry.install enforces tenant binding, clock skew, mono
   assertFailClosed(() => reg.install(snap1, "other-bind", now), 403, "bridge_revocation_snapshot_foreign");
   // Issued too far in future -> 400.
   assertFailClosed(
-    () => reg.install({ ...snap1, issuedAtMs: now + B02_SNAPSHOT_MAX_SKEW_MS + 1, expiresAtMs: now + B02_SNAPSHOT_MAX_SKEW_MS + 10_000 }, "bind-0544z", now),
+    () =>
+      reg.install(
+        {
+          ...snap1,
+          issuedAtMs: now + B02_SNAPSHOT_MAX_SKEW_MS + 1,
+          expiresAtMs: now + B02_SNAPSHOT_MAX_SKEW_MS + 10_000,
+        },
+        "bind-0544z",
+        now,
+      ),
     400,
     "invalid_bridge_revocation_snapshot",
   );
@@ -170,7 +219,10 @@ test("BridgeRevocationRegistry.install enforces tenant binding, clock skew, mono
   );
 
   // Sequence 2 keeping r1 and adding r2 succeeds; sequence 1 afterwards -> 409 superseded.
-  assert.deepEqual(reg.install({ ...snap1, sequence: 2, records: [r1, r2] }, "bind-0544z", now), { installed: true, sequence: 2 });
+  assert.deepEqual(reg.install({ ...snap1, sequence: 2, records: [r1, r2] }, "bind-0544z", now), {
+    installed: true,
+    sequence: 2,
+  });
   assertFailClosed(() => reg.install(snap1, "bind-0544z", now), 409, "bridge_revocation_snapshot_superseded");
 });
 

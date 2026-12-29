@@ -48,6 +48,19 @@ test("overflow and large sessions publish only committed bodies, prune replaced 
   assert.equal(bodies.size,0);
   assert.equal(await open().read(),null);
 });
+test("a device draft cannot open or prune a signed-in profile's large recovery body",async()=>{
+  const {open,local,body,bodies}=memory();
+  const owner="u-"+"a".repeat(64);
+  const saved=deviceSlot("vault/"+owner,()=>local,body);
+  await saved.read();
+  await saved.write("x".repeat(100000));
+  const slot=open();
+  local.setItem(slot.key,local.getItem(saved.key));
+  await assert.rejects(slot.read(),/Cannot reopen/);
+  slot.remove();
+  assert.equal(bodies.size,1);
+  assert.equal(await saved.read(),"x".repeat(100000));
+});
 test("a slow write cannot resurrect a reset or discard the most recent copy",async()=>{
   const {open,bodies}=memory(), a=open(), b=open();
   await a.read();

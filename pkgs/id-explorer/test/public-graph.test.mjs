@@ -6,6 +6,7 @@ import { createRequire } from "node:module";
 import test from "node:test";
 import { build } from "esbuild";
 
+import { publicInteractions } from "../src/namespace-public-interactions.mjs";
 import { actionsFor, publishAction, pullBytes, pullObject, referencePack } from "../community/objects.mjs";
 import { descriptor, digest, pack, unpack } from "../graph/pack.mjs";
 import { adjacencyQuery, feedQuery, readFeed } from "../src/graph.mjs";
@@ -359,6 +360,14 @@ test("public comments, quotes and pictures preserve source and object across app
   assert.equal(await publish(alice,{...comment,imageData}),id);
   const other=await publish(alice,{...comment,category:"tips",imageData});
   assert.notEqual(other,id);
+  // A prior pack upload, the target's own publication and nonce retries
+  // never inflate the direct interactions indexed by real D1.
+  const interactions = await publicInteractions({
+    db: await mf.getD1Database("GRAPH"), permitted: () => true, visibility: () => "public",
+  }, alice.actor, [{ target, binding: id, classification: "public", kind: "text", signature: null }], () => {});
+  const metrics = interactions.read(id, { kind: "text", signature: null });
+  assert.deepEqual([metrics.users.length, metrics.comments, metrics.links], [2, 2, 3]);
+  await interactions.verify();
   const raster=await ok(query({image:card.image}));
   assert.equal(raster.headers.get("content-type"),"image/png");
   assert.equal(raster.headers.get("x-content-type-options"),"nosniff");

@@ -4,6 +4,17 @@
 //! Verifies ingress-path parity across all 5 `IngressPath` variants, Ed25519
 //! scalar malleability rejection, payload-digest tamper detection, exact
 //! freshness/future-skew/`u64::MAX` boundaries, and replay/equivocation guards.
+//!
+//! ABI drift-audit boundary (`Refs #20792`, `Refs #20785`): this Rust
+//! integration test suite exercises in-process B32 universal ingest gate
+//! replay/equivocation guards
+//! (`pkgs/id/crates/id-sync/src/federation/slices/b32_ingest_gate.rs`) with
+//! zero `extern "C"`, `#[no_mangle]`, or `roc_fx_*` FFI exports; Roc host ABI
+//! contracts remain governed by `pkgs/id/examples/roc-world/ABI.md`,
+//! `pkgs/id/examples/roc-world/platform.roc`,
+//! `pkgs/id/examples/roc-web-wasm/ABI.md`,
+//! `pkgs/id/examples/roc-web-wasm/platform.roc`, and
+//! `pkgs/id/examples/roc-stdio/platform.roc`.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 

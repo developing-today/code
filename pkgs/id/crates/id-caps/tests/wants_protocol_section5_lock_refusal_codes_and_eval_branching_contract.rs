@@ -21,11 +21,26 @@ fn admission_lock_constants_verbs_and_scopes_match_section5() {
     assert_eq!(MAX_LOCK_DOC_BYTES, 16_384);
 
     assert_eq!(Verb::ALL.len(), 5);
-    assert_eq!(Verb::from_name("enter").map(Verb::scope), Some(WorldScopes::JOIN));
-    assert_eq!(Verb::from_name("use").map(Verb::scope), Some(WorldScopes::INPUT));
-    assert_eq!(Verb::from_name("speak").map(Verb::scope), Some(WorldScopes::CHAT));
-    assert_eq!(Verb::from_name("build").map(Verb::scope), Some(WorldScopes::BUILDER));
-    assert_eq!(Verb::from_name("delegate").map(Verb::scope), Some(WorldScopes::DELEGATE));
+    assert_eq!(
+        Verb::from_name("enter").map(Verb::scope),
+        Some(WorldScopes::JOIN)
+    );
+    assert_eq!(
+        Verb::from_name("use").map(Verb::scope),
+        Some(WorldScopes::INPUT)
+    );
+    assert_eq!(
+        Verb::from_name("speak").map(Verb::scope),
+        Some(WorldScopes::CHAT)
+    );
+    assert_eq!(
+        Verb::from_name("build").map(Verb::scope),
+        Some(WorldScopes::BUILDER)
+    );
+    assert_eq!(
+        Verb::from_name("delegate").map(Verb::scope),
+        Some(WorldScopes::DELEGATE)
+    );
     assert_eq!(Verb::from_name("unknown"), None);
 
     for (name, expected) in [
@@ -64,7 +79,10 @@ fn admission_lock_all_eleven_stable_refusal_codes() {
         deep = LockExpr::Not(Box::new(deep));
     }
     assert_eq!(deep.depth(), MAX_LOCK_DEPTH + 1);
-    assert_eq!(validate_lock(&deep).err().map(|e| e.code()), Some("lock.too_deep"));
+    assert_eq!(
+        validate_lock(&deep).err().map(|e| e.code()),
+        Some("lock.too_deep")
+    );
 
     let wide = LockExpr::AllOf(vec![LockExpr::Const(true); MAX_LOCK_NODES]);
     assert_eq!(wide.node_count(), MAX_LOCK_NODES + 1);
@@ -154,28 +172,23 @@ fn admission_lock_empty_combinators_and_branching_eval_semantics() {
 
     assert!(!evaluate(&LockExpr::Role("unknown-role".to_owned()), &facts, &NoLocks).admitted);
     assert!(!evaluate(&LockExpr::Tag("unknown-tag".to_owned()), &facts, &NoLocks).admitted);
-    assert!(
-        !evaluate(
-            &LockExpr::Member("0".repeat(64)),
-            &facts,
-            &NoLocks
-        )
-        .admitted
-    );
+    assert!(!evaluate(&LockExpr::Member("0".repeat(64)), &facts, &NoLocks).admitted);
 
     let missing_ref = LockExpr::Lock(LockRef {
         domain: "missing-room".to_owned(),
         verb: Verb::Speak,
     });
-    assert!(validate_references(
-        &LockRef {
-            domain: "world".to_owned(),
-            verb: Verb::Speak,
-        },
-        &missing_ref,
-        &NoLocks
-    )
-    .is_ok());
+    assert!(
+        validate_references(
+            &LockRef {
+                domain: "world".to_owned(),
+                verb: Verb::Speak,
+            },
+            &missing_ref,
+            &NoLocks
+        )
+        .is_ok()
+    );
     assert!(!evaluate(&missing_ref, &facts, &NoLocks).admitted);
 
     let any_with_fallback = LockExpr::AnyOf(vec![missing_ref, LockExpr::Const(true)]);

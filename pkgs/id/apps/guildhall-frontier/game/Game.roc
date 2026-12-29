@@ -1,3 +1,4 @@
+import lib.RocApart
 import lib.RocText
 import lib.RocJson
 import rpg.Health
@@ -87,6 +88,7 @@ TeamReport : {
 }
 
 Model : {
+    local_only : Bool,
     seed : U64,
     tick : U64,
     clock_ms : U64,
@@ -631,10 +633,15 @@ player_to_combatant = |p| {
 
 # --- Initialization ---
 
+offline_seed : U64
+offline_seed = 18446744073709551615
+
 init : U64 -> Model
 init = |seed| {
-    norm_seed = seed % 1000000
+    local_only = seed == offline_seed
+    norm_seed = if local_only { 0 } else { seed % 1000000 }
     {
+        local_only,
         seed: norm_seed,
         tick: 1,
         clock_ms: 1000,
@@ -669,31 +676,37 @@ update = |m, seat, raw_line| {
     tokens = split_words(line)
     cmd = ascii_lower_str(List.get(tokens, 0) ?? "")
     args = List.drop_first(tokens, 1)
-    if bad_arity(cmd, args) {
+    if m.local_only and seat == 0 {
+        m
+    } else if bad_arity(cmd, args) {
         { ..recorded, notice: "Rejected: '${line}' has missing or extra arguments - nothing was done. Try: help" }
     } else {
+    # Keep the large trade, combat and group handlers out of one
+    # inlined Wasm function. Each branch still receives the exact
+    # command recorded above, including when replaying a GF1 save.
+    apart = |step| RocApart.run(recorded.clock_ms == 1200, recorded, step)
     match cmd {
         "register" => cmd_register(recorded, seat, args)
         "travel" => cmd_travel(recorded, seat, args)
         "talk" => cmd_talk(recorded, seat, args)
-        "buy" => cmd_buy(recorded, seat, args)
-        "quest" => cmd_quest(recorded, seat, args)
-        "quests" => cmd_quest(recorded, seat, ["list"])
+        "buy" => apart(|state| cmd_buy(state, seat, args))
+        "quest" => apart(|state| cmd_quest(state, seat, args))
+        "quests" => apart(|state| cmd_quest(state, seat, ["list"]))
         "inv" => cmd_inv(recorded, seat)
         "use" => cmd_use(recorded, seat, args)
         "equip" => cmd_equip(recorded, seat, args)
         "unequip" => cmd_unequip(recorded, seat, args)
-        "trade" => cmd_trade(recorded, seat, args)
-        "ah" => cmd_ah(recorded, seat, args)
-        "boss" => cmd_boss(recorded, seat, args)
-        "duel" => cmd_duel(recorded, seat, args)
-        "team" => cmd_team(recorded, seat, args)
-        "guild" => cmd_group(recorded, seat, Guild, args)
-        "party" => cmd_group(recorded, seat, Party, args)
+        "trade" => apart(|state| cmd_trade(state, seat, args))
+        "ah" => apart(|state| cmd_ah(state, seat, args))
+        "boss" => apart(|state| cmd_boss(state, seat, args))
+        "duel" => apart(|state| cmd_duel(state, seat, args))
+        "team" => apart(|state| cmd_team(state, seat, args))
+        "guild" => apart(|state| cmd_group(state, seat, Guild, args))
+        "party" => apart(|state| cmd_group(state, seat, Party, args))
         "say" => cmd_say(recorded, seat, args)
         "dm" => cmd_dm(recorded, seat, args)
-        "chat" => cmd_chat_view(recorded, seat, args)
-        "tick" => cmd_tick(recorded, seat, args)
+        "chat" => apart(|state| cmd_chat_view(state, seat, args))
+        "tick" => apart(|state| cmd_tick(state, seat, args))
         "status" => cmd_status(recorded, seat)
         "hint" => cmd_hint(recorded, seat)
         "next" => cmd_next(recorded, seat)
@@ -889,7 +902,7 @@ cmd_restart = |m, seat| match find_player_by_seat(m.players, seat) {
             update(acc, p.seat, "register ${p.profile.handle} ${ascii_lower_str(Identity.archetype_label(p.profile.archetype))}")
         })
         names = Str.join_with(List.map(m.players, |p| "@${p.profile.handle}"), ", ")
-        { ..replayed, history: m.history, notice: "Restarted: world reset to Tier 1 with setup preserved (${names}). GOAL: quest accept frontier_welcome, gear up, slay the Ashen Colossus. Run hint." }
+        { ..replayed, local_only: m.local_only, history: m.history, notice: "Restarted: world reset to Tier 1 with setup preserved (${names}). GOAL: quest accept frontier_welcome, gear up, slay the Ashen Colossus. Run hint." }
         }
     }
 }
@@ -2553,7 +2566,12 @@ layout : Model, U64, U64 -> Str
 layout = |m, _w, _h| view(m)
 
 wants : Model -> Str
-wants = |_m| "{\"v\":1,\"subscribe\":[\"players\",\"chat\"],\"requests\":[]}"
+wants = |m|
+    if m.local_only {
+        "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+    } else {
+        "{\"v\":1,\"subscribe\":[\"players\",\"chat\"],\"requests\":[]}"
+    }
 
 records : Model -> Str
 records = |m| {
@@ -2606,7 +2624,10 @@ snapshot : Model -> Str
 snapshot = |m| {
     entries = List.map(m.history, |h| "${U64.to_str(h.seat)}:${encode_snap_cmd(h.cmd)}")
     body = Str.join_with(entries, ";")
-    "GF1|${U64.to_str(m.seed)}|${body}"
+    # Ordinary GF1 seeds are normalized below one million. Preserve the
+    # reserved launch value so command replay also starts offline.
+    saved_seed = if m.local_only { offline_seed } else { m.seed }
+    "GF1|${U64.to_str(saved_seed)}|${body}"
 }
 
 restore : Str -> Model
@@ -3496,4 +3517,26 @@ expect {
             Ok(p) => p.profile.handle == "alice" and p.health.hp == p.health.max_hp
             Err(_) => Bool.False
         })
+}
+
+# The reserved launch uses the normal seed-zero rules without live inputs.
+expect {
+    live_start = init(0)
+    local_start = init(18446744073709551615)
+    join_event = "{\"cap\":\"players\",\"event\":\"joined\",\"participant\":{\"id\":7,\"name\":\"Ann\"}}"
+    played = update(local_start, 1, "register hero mage")
+    saved = snapshot(played)
+    loaded = restore(saved)
+    local_start == { ..live_start, local_only: Bool.True }
+    and wants(live_start) == "{\"v\":1,\"subscribe\":[\"players\",\"chat\"],\"requests\":[]}"
+    and wants(restore(snapshot(live_start))) == wants(live_start)
+    and snapshot(live_start) == "GF1|0|"
+    and update(loaded, 1, "restart").local_only
+    and wants(local_start) == "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+    and update(local_start, 0, join_event) == local_start
+    and wants(played) == wants(local_start)
+    and wants(loaded) == wants(local_start)
+    and snapshot(loaded) == saved
+    and records(loaded) == records(played)
+    and List.len(loaded.players) == 1
 }

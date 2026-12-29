@@ -15,12 +15,12 @@ Commands work the same on every host, and the view ends with a state-aware butto
 `challenge` starts a five-round game (it clears the lab dice; `lab` returns to free play at any time). Each round fixes a dice pool and a target total:
 
 | Round | Pool | Target |
-| --- | --- | --- |
-| 1 | 4d6 | 13 |
-| 2 | 3d8 | 14 |
-| 3 | 5d6 | 17 |
-| 4 | 2d20 | 15 |
-| 5 | 6d6 | 20 |
+| ----- | ---- | ------ |
+| 1     | 4d6  | 13     |
+| 2     | 3d8  | 14     |
+| 3     | 5d6  | 17     |
+| 4     | 2d20 | 15     |
+| 5     | 6d6  | 20     |
 
 Enter any keep/drop notation for the round's pool (no modifier — `4d6`, `4d6kh3` and `4d6kl2` are all legal in round 1, `2d20+5` is not), read its exact odds in the table, then `roll`. You get three attempts per round and may change notation between attempts, but the seeded generator runs on, so changing notation never replays the same dice. A round banks its best attempt:
 
@@ -73,3 +73,8 @@ node pkgs/id/apps/dice-notation-lab/test-web.mjs
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Capabilities & `wants` protocol (`core/App.roc:34-35`)**: defines
+  `wants = |_model| "{}"` under
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
+  (no host subscriptions or capability requests), matching `purity = "pure"`
+  and `permissions = []` in `app.toml`.

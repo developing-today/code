@@ -19,9 +19,7 @@ use id_caps::mcp_gateway::{
     ATTACH_TOOL, DETACH_TOOL, McpEndpointClient, McpGateway, McpUpstreamError, PROTOCOL_VERSIONS,
     STATUS_TOOL, alias_for,
 };
-use id_caps::world_caps::{
-    CATALOG, MAX_SCHEDULE_HORIZON_MS, default_ceiling_names,
-};
+use id_caps::world_caps::{CATALOG, MAX_SCHEDULE_HORIZON_MS, default_ceiling_names};
 use id_caps::world_limits::WorldExecutionProfile;
 use id_caps::world_manifest::{
     WorldManifest, WorldState, apply, check_schedule_horizon, diff, fold_reported_ceiling, plan,

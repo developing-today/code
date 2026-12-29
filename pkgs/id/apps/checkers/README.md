@@ -24,7 +24,7 @@ same `update` that completes the human's turn, and its randomness
 comes from a xorshift PRNG carried in the model, so the journal
 replays a game exactly. `update` routes host events by their JSON
 `cap` field and everything else through `Key.parse`. The game
-is turn-based and subscribes only to `players`: `wants` is
+is turn-based. Its default subscription is
 `{"v":1,"subscribe":["players"],"requests":[]}`.
 
 Controls: arrow keys or WASD move the cursor (brackets; green marks
@@ -80,13 +80,27 @@ outcome, summary}`), so `id world records` and
 `id world mirror` show the game state and can replicate it
 peer-to-peer. Snapshots are the whole model as one JSON object;
 campaign fields are appended only when non-default, so a
-default-campaign snapshot is byte-identical to the legacy form and
+default-campaign snapshot in ordinary play is byte-identical to the legacy form and
 legacy snapshots restore exactly as before. `restore` bounds forged
 fields to reachable values (campaign consistency, capture counts
 against the pieces actually missing, a board the rules could
 produce, a phase the board supports) and rejects an out-of-bounds
 snapshot to a fresh game instead of trapping. `SetBoard` setup is
 host-only; a participant cannot forge a board.
+
+## Local replay
+
+For a game driven entirely by recorded participant inputs, start with
+the unsigned seed `18446744073709551615` (`18446744073709551615n` in
+JavaScript). This preset requests no subscriptions and ignores host
+events. Participant inputs claim seats under the usual turn rules.
+Only local snapshots include `"local_only":1`. Restoring a local save
+or starting another game in that session keeps the preset. All other
+launch seeds and legacy saves retain the `players` subscription.
+
+For a two-seat capture, participant 1 plays `a3b4`, participant 2
+plays `d6c5`, then participant 1 jumps with `b4d6`. Without a host
+roster, coordinate moves wait for the other participant.
 
 ## Two players
 
@@ -131,7 +145,7 @@ A later slice of #14862 adds the three-machine demonstration.
 (`default_surface = "screen"`, `line_mode = true`, `purity = "impure"`,
 `permissions = ["players"]`).
 
-- **Source & WANTS contract:** `game/Game.roc` (111 inline `expect` checks) implements `wants = |_model| "{\"v\":1,\"subscribe\":[\"players\"],\"requests\":[]}"` at `game/Game.roc:1659`, conforming to the [`roc-world` ABI](../../examples/roc-world/ABI.md) and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md).
+- `game/Game.roc` implements the [`roc-world` ABI](../../examples/roc-world/ABI.md) and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md).
 - **Host adapters:**
   - `program/main.roc` (`roc-world`): binds `Game.program`
   - `web/main.roc` (`roc-web-wasm`, bundle `web/checkers-web.wasm`): binds `Game.program`
@@ -139,7 +153,7 @@ A later slice of #14862 adds the three-machine demonstration.
 
 ## Build and test
 
-From the repository root (remote CI is the supported verification path; all 111 inline `expect` unit tests live in `game/Game.roc`):
+From the repository root (remote CI is the supported verification path; all inline `expect` unit tests live in `game/Game.roc`):
 
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/checkers/game/main.roc
@@ -160,15 +174,14 @@ id world join HOST_NODE --capability TOKEN       # then: arrows/WASD, Enter to s
 
 All game logic lives in the platform-agnostic Roc package `game/` (`game/Game.roc`,
 exporting the 8-field `program = { init, update, view, layout, records, wants, snapshot, restore }`
-record with 111 inline `expect` tests), shared across `program/main.roc` (`roc-world`
+record with inline `expect` tests), shared across `program/main.roc` (`roc-world`
 for `id` CLI/server), `web/main.roc` (`roc-web-wasm`, `web/checkers-web.wasm`), and
 `stdio/main.roc` (`roc-stdio`, `stdio/build.sh`). With `line_mode = true`
 (`default_surface = "screen"`, `purity = "impure"`, `permissions = ["players"]`),
 `app.toml` also declares `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`,
 and `roc-ssh`. The program conforms to the
 [`roc-world` ABI](../../examples/roc-world/ABI.md) and
-[WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md), emitting
-`wants = |_model| "{\"v\":1,\"subscribe\":[\"players\"],\"requests\":[]}"`:
+[WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md).
 
 ```sh
 # Unit tests and host builds from the repository root (remote CI is the supported verification path):

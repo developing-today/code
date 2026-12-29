@@ -515,3 +515,7 @@ fleet gh repo view developing-today/fleet --json hasIssuesEnabled,issues
 For each newly surfaced high-priority issue, inspect its current `blockedBy` and `blocking` edges in the GraphQL result, query the issue timeline for cross-referenced PRs, read each PR state, and check the matching queue task (if any) with `fleet queue show <task-id> --json`.
 
 Partition rows carrying `epic/pm-stack` within `#9196–#9520` into `pm-orchestration`; all other union rows remain Fleet Platform. `MAPPED` means present in the prior live snapshot; `NEW` means first present in this snapshot. The code graph was checked with Kahn's topological sort and had zero cycles. Newly surfaced high-priority issues were checked for current cross-referenced PR state, active queue task, and native blocker state as summarized above.
+
+## Related documentation
+
+- [Fleet schedule registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of recurring fleet automation, scheduled GitHub Actions workflows, and host timer cadences across the estate.

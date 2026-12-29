@@ -82,7 +82,7 @@ pub struct FileJournal {
     /// compaction, so locking its inode would not protect the path lifetime.
     /// Keep this last so the journal file is closed before ownership is
     /// released.
-    _lock: File,
+    _lock: JournalLock,
 }
 
 /// Run `op` under the worker-parking guard the first #557 fix
@@ -139,7 +139,27 @@ fn sync_journal_file(file: &mut File) -> std::io::Result<()> {
     in_durability_guard(|| file.sync_data())
 }
 
-fn acquire_journal_lock(path: &Path) -> Result<File> {
+/// Owns the exclusive sibling-file lock for successful opens and every
+/// early return after acquisition.
+#[derive(Debug)]
+struct JournalLock {
+    _file: File,
+}
+
+#[cfg(unix)]
+impl Drop for JournalLock {
+    fn drop(&mut self) {
+        // Closing this descriptor alone leaves the lock held if another
+        // descriptor still refers to the same open file description (e.g.
+        // during a concurrent subprocess spawn). The journal owner is done:
+        // release ownership before closing our descriptor.
+        if let Err(error) = self._file.unlock() {
+            tracing::warn!(%error, "could not explicitly release world journal lock");
+        }
+    }
+}
+
+fn acquire_journal_lock(path: &Path) -> Result<JournalLock> {
     let mut lock_path = path.as_os_str().to_owned();
     lock_path.push(".lock");
     let lock_path = PathBuf::from(lock_path);
@@ -152,7 +172,7 @@ fn acquire_journal_lock(path: &Path) -> Result<File> {
         .open(&lock_path)
         .with_context(|| format!("open world journal lock {}", lock_path.display()))?;
     match lock.try_lock() {
-        Ok(()) => Ok(lock),
+        Ok(()) => Ok(JournalLock { _file: lock }),
         Err(std::fs::TryLockError::WouldBlock) => {
             bail!(
                 "world journal {} is already open by another handle (lock {})",
@@ -973,6 +993,26 @@ impl WorldJournal for FileJournal {
 mod journal_io_proptests {
     use super::*;
     use proptest::prelude::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn journal_lock_release_does_not_wait_for_a_duplicated_descriptor() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("journal.jsonl");
+        let (journal, _) = FileJournal::open(&path, "w").unwrap();
+        let duplicate = journal._lock._file.try_clone().unwrap();
+
+        // The live owner still excludes any independently opened writer.
+        assert!(FileJournal::open(&path, "w").is_err());
+        drop(journal);
+        // The duplicate represents a descriptor briefly retained at spawn.
+        // It is still open when a fresh writer acquires the same path.
+        let (reopened, _) = FileJournal::open(&path, "w").unwrap();
+        drop(duplicate);
+        assert!(FileJournal::open(&path, "w").is_err());
+        drop(reopened);
+        FileJournal::open(&path, "w").unwrap();
+    }
 
     fn arb_revoked_entry() -> impl Strategy<Value = JournalEntry> {
         (any::<u64>(), proptest::option::of(any::<u64>())).prop_map(|(participant_id, by)| {

@@ -101,14 +101,18 @@ fn arb_side() -> impl Strategy<Value = Option<Side>> {
 }
 
 fn arb_disagreement() -> impl Strategy<Value = Disagreement> {
-    ("[a-z0-9._\n\r\t-]{1,40}", any::<bool>(), arb_disagreement_kind(), arb_side()).prop_map(
-        |(subject, is_component, kind, present_on)| Disagreement {
+    (
+        "[a-z0-9._\n\r\t-]{1,40}",
+        any::<bool>(),
+        arb_disagreement_kind(),
+        arb_side(),
+    )
+        .prop_map(|(subject, is_component, kind, present_on)| Disagreement {
             subject,
             is_component,
             kind,
             present_on,
-        },
-    )
+        })
 }
 
 proptest! {

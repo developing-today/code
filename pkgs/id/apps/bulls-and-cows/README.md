@@ -8,7 +8,7 @@ Each guess is scored with **bulls** (right digit, right position, marked `X`) an
 
 | Tier      | Digits | Max Guesses     | Par             | Hints | Base Score (unique / repeats) |
 | --------- | ------ | --------------- | --------------- | ----- | ----------------------------- |
-| `classic` | 4      | 9 (+1 repeats) | 6 (+1 repeats)  | 2     | 1000 / 1200                   |
+| `classic` | 4      | 9 (+1 repeats)  | 6 (+1 repeats)  | 2     | 1000 / 1200                   |
 | `hard`    | 5      | 11 (+1 repeats) | 8 (+1 repeats)  | 3     | 1500 / 1750                   |
 | `master`  | 6      | 13 (+1 repeats) | 10 (+1 repeats) | 4     | 2200 / 2500                   |
 
@@ -67,6 +67,7 @@ bash stdio/build.sh
 
 ## Host ABI & Platform Contracts
 
+`app.toml` declares `id = "bulls-and-cows"` (`version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/bulls-and-cows"`) and supports `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/bulls-and-cows-web.wasm"`. `game/Game.roc` emits `wants = |_m| "{}"` and contains 48 inline `expect` tests.
 - **World (`program/main.roc`)**: binds
   [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
   (`Game.program`, 8-field record at `game/Game.roc:72`) targeting the Wasm32
@@ -86,5 +87,5 @@ bash stdio/build.sh
 - **Capabilities (`wants`)**: `game/Game.roc:744` returns `"{}"` (no live host
   subscriptions or requests), matching `purity = "pure"` and `permissions = []`
   in `app.toml` under the host capability contract in
-  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
+  [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)
   (59 inline `expect` checks in `game/Game.roc`).

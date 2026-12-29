@@ -92,9 +92,7 @@ fn numeric_parameter_ceilings_take_strict_minimum() {
     let ba = intersect_offer_sets(&set_b, &set_a, None, &PROVIDER_REGISTRY).unwrap();
     assert_eq!(ab, ba);
     assert_eq!(
-        ab.caps
-            .get(&known)
-            .and_then(|m| m.get("max_timers")),
+        ab.caps.get(&known).and_then(|m| m.get("max_timers")),
         Some(&ParamVal::Int(25))
     );
 }

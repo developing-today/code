@@ -51,6 +51,7 @@ targets
 **/.history
 *.exe
 **/*.exe
+!pkgs/id-explorer/platforms/fixtures/psx/*.exe
 *.iso
 **/*.iso
 badger/*

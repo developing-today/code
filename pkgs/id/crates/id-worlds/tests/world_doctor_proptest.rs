@@ -11,7 +11,11 @@ use id_worlds::world_limits::WorldExecutionProfile;
 use proptest::prelude::*;
 
 fn arb_severity() -> impl Strategy<Value = Severity> {
-    prop_oneof![Just(Severity::Ok), Just(Severity::Warn), Just(Severity::Fail)]
+    prop_oneof![
+        Just(Severity::Ok),
+        Just(Severity::Warn),
+        Just(Severity::Fail)
+    ]
 }
 
 fn arb_finding() -> impl Strategy<Value = Finding> {

@@ -54,11 +54,11 @@ test("system.mjs verifyShaPrefix fails closed when digest is unavailable or mism
   assert.equal(verifyShaPrefix("78b7f0cf3159d52e", "78b7f0cf").ok, false);
 });
 
-test("system.mjs catalog selectors resolve all 40 CHIP-8 carts and fail closed on unknown slugs (oracle: C2 #5 full catalog & unknown-slug fail-closed)", () => {
+test("system.mjs catalog selectors resolve all 76 CHIP-8 carts and fail closed on unknown slugs (oracle: C2 #5 full catalog & unknown-slug fail-closed)", () => {
   const archiveJson = JSON.parse(
     fs.readFileSync(path.join(platformsDir, "notices/chip8-archive.json"), "utf8"),
   );
-  assert.equal(archiveJson.cartridges.length, 40);
+  assert.equal(archiveJson.cartridges.length, 76);
 
   // Cart #13 ("chip8/fuse") beyond index 11 must resolve cleanly and appear in displayedCarts.
   const fuseSel = selectChip8CatalogEntry(archiveJson.cartridges, "fuse", 12);
@@ -66,7 +66,7 @@ test("system.mjs catalog selectors resolve all 40 CHIP-8 carts and fail closed o
   assert.equal(fuseSel.matched?.cartridgeId, "chip8/fuse");
   assert.ok(fuseSel.displayedCarts.some((c) => c.cartridgeId === "chip8/fuse"));
 
-  // Every one of the 40 verified CHIP-8 cartridges resolves by slug and matches its sha256 prefix.
+  // Every one of the 76 verified CHIP-8 cartridges resolves by slug and matches its sha256 prefix.
   for (const cart of archiveJson.cartridges) {
     const slug = cart.cartridgeId.split("/")[1];
     const sel = selectChip8CatalogEntry(archiveJson.cartridges, slug, 12);
@@ -170,7 +170,7 @@ test("system/index.html uses same-origin favicon (zero data: URI CSP violations 
   assert.equal(fs.existsSync(path.resolve(here, "../../store/icon.svg")), true);
 });
 
-test("CHIP-8 staged fixtures manifest, 3 smoke ROMs, and 40 archive ROMs match exact SHA-256 digests and resolveChip8RomUrl paths (oracle: R3 C2 #2 live CHIP-8 staging)", () => {
+test("CHIP-8 staged fixtures manifest, 3 smoke ROMs, and 76 archive ROMs match exact SHA-256 digests and resolveChip8RomUrl paths (oracle: R3 C2 #2 live CHIP-8 staging)", () => {
   const chip8FixturesDir = path.join(platformsDir, "fixtures/chip8");
   const smokeManifest = JSON.parse(fs.readFileSync(path.join(chip8FixturesDir, "manifest.json"), "utf8"));
   assert.equal(Array.isArray(smokeManifest), true);
@@ -192,7 +192,7 @@ test("CHIP-8 staged fixtures manifest, 3 smoke ROMs, and 40 archive ROMs match e
   const archiveJson = JSON.parse(
     fs.readFileSync(path.join(platformsDir, "notices/chip8-archive.json"), "utf8"),
   );
-  assert.equal(archiveJson.cartridges.length, 40);
+  assert.equal(archiveJson.cartridges.length, 76);
   for (const cart of archiveJson.cartridges) {
     const romUrl = resolveChip8RomUrl(cart);
     assert.ok(romUrl && romUrl.startsWith("/try/platforms/fixtures/chip8/roms/"), `bad URL for ${cart.cartridgeId}`);
@@ -356,11 +356,11 @@ test("system.mjs verifyPinnedEntrySha256 and verifyShaPrefix fail closed on empt
   }
 });
 
-test("all 64 bundled cartridges across all 20 systems carry valid 64-hex sha256 pins that pass verifyPinnedEntrySha256 (oracle: R6 20/20 zero regression)", () => {
+test("all 105 bundled cartridges across all 25 systems carry valid 64-hex sha256 pins that pass verifyPinnedEntrySha256 (oracle: R6 25/25 zero regression)", () => {
   const shaRe = /^[0-9a-f]{64}$/;
   const seenCarts = new Set();
 
-  // 3 CHIP-8 family smoke fixtures + 40 CC0-1.0 archive cartridges = 43.
+  // 3 CHIP-8 family smoke fixtures + 76 CC0-1.0 archive cartridges = 79.
   const chip8Manifest = JSON.parse(
     fs.readFileSync(path.join(platformsDir, "fixtures/chip8/manifest.json"), "utf8"),
   );
@@ -378,7 +378,7 @@ test("all 64 bundled cartridges across all 20 systems carry valid 64-hex sha256 
     seenCarts.add(entry.cartridgeId);
   }
 
-  // 21 standard console positive fixtures across the remaining 17 systems.
+  // 26 standard console positive fixtures across the remaining 22 systems.
   const stdDirs = [
     "wasm4",
     "tic80",
@@ -396,6 +396,11 @@ test("all 64 bundled cartridges across all 20 systems carry valid 64-hex sha256 
     "nes",
     "gb",
     "gba",
+    "dos",
+    "snes",
+    "genesis",
+    "psx",
+    "n64",
   ];
   let stdCount = 0;
   for (const dir of stdDirs) {
@@ -410,11 +415,11 @@ test("all 64 bundled cartridges across all 20 systems carry valid 64-hex sha256 
       stdCount += 1;
     }
   }
-  assert.equal(stdCount, 21, "expected 21 positive standard console fixtures");
-  assert.equal(seenCarts.size, 64, "expected 64/64 bundled verified cartridges with valid sha256 pins");
+  assert.equal(stdCount, 26, "expected 26 positive standard console fixtures");
+  assert.equal(seenCarts.size, 105, "expected 105/105 bundled verified cartridges with valid sha256 pins");
 });
 
-test("system.mjs formatRuntimeClassification renders honest cartridge-machine badges, upstream names, tiers, and #21467 disclosure across all 20 systems (oracle: #32083 system console honesty)", () => {
+test("system.mjs formatRuntimeClassification renders honest cartridge-machine badges, upstream names, tiers, and #21467 disclosure across all 25 systems (oracle: #32083 system console honesty)", () => {
   const html = fs.readFileSync(path.resolve(here, "../../system/index.html"), "utf8");
   assert.match(html, /id="runtime-classification"/);
   assert.match(html, /id="classification-badge"/);

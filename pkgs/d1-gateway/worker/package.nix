@@ -5,8 +5,8 @@
 }:
 
 # The d1-gateway Worker tree as a flake package. Plain ESM with no npm
-# dependencies, so the package is the source tree; wrangler bundles it
-# at deploy time (deploy.sh). The tests run in checkPhase against a D1
+# dependencies, so the package is the source tree; cf bundles it
+# at deploy time (deploy.sh, cf). The tests run in checkPhase against a D1
 # stand-in built on node:sqlite.
 stdenvNoCC.mkDerivation {
   pname = "d1-gateway-worker";
@@ -18,6 +18,8 @@ stdenvNoCC.mkDerivation {
       ./test
       ./package.json
       ./wrangler.jsonc
+      ./cloudflare.config.ts
+      ./vite.config.ts
     ];
   };
   nativeCheckInputs = [ nodejs ];
@@ -32,7 +34,7 @@ stdenvNoCC.mkDerivation {
   installPhase = ''
     runHook preInstall
     mkdir -p $out
-    cp -r src package.json wrangler.jsonc $out/
+    cp -r src package.json wrangler.jsonc cloudflare.config.ts vite.config.ts $out/
     runHook postInstall
   '';
   meta = {

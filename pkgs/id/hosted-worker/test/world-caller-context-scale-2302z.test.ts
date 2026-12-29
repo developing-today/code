@@ -21,13 +21,9 @@ async function verifyHs256(token: string, secret: Uint8Array): Promise<boolean> 
   const parts = token.split(".");
   assert.equal(parts.length, 3);
   const [headerPart, payloadPart, sigPart] = parts as [string, string, string];
-  const key = await crypto.subtle.importKey(
-    "raw",
-    new Uint8Array(secret),
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["verify"],
-  );
+  const key = await crypto.subtle.importKey("raw", new Uint8Array(secret), { name: "HMAC", hash: "SHA-256" }, false, [
+    "verify",
+  ]);
   const sigBytes = Buffer.from(sigPart, "base64url");
   const signingInput = new TextEncoder().encode(`${headerPart}.${payloadPart}`);
   return crypto.subtle.verify("HMAC", key, sigBytes, signingInput);

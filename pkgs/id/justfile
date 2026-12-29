@@ -308,11 +308,7 @@ alias test-lib := test-unit
 # root-package integration shards (#10329).
 [group('test')]
 test-crate-integration:
-    cargo nextest run --all-features -p id-caps --test roc_import_policy
-    cargo nextest run --all-features -p id-cli --test aliases
-    cargo nextest run --all-features -p id-core --test probe_petname_load
-    cargo nextest run --all-features -p id-store --test store_traits
-    cargo nextest run --all-features -p id-web --test web_router_security
+    cargo nextest run --all-features -p id-caps -p id-cli -p id-core -p id-store -p id-web --test roc_import_policy --test aliases --test probe_petname_load --test store_traits --test web_router_security
 
 # Run the id-native-shell unit + contract transcript tests (#5582): non-default workspace member, so the default-member test recipes never run it.
 [group('test')]
@@ -500,25 +496,25 @@ coverage-summary:
 # Build with web UI (default) [bun]
 [group('build')]
 build:
-    ./scripts/build.sh web debug
+    bash ./scripts/build.sh web debug
 alias build-web := build
 
 # Build library only (no web/bun required)
 [group('build')]
 build-lib:
-    ./scripts/build.sh lib debug
+    bash ./scripts/build.sh lib debug
 
 # Build release with web UI [bun]
 [group('build')]
 release:
-    ./scripts/build.sh web release
+    bash ./scripts/build.sh web release
 alias build-release := release
 alias build-web-release := release
 
 # Build release binary without web UI
 [group('build')]
 release-lib:
-    ./scripts/build.sh lib release
+    bash ./scripts/build.sh lib release
 alias build-lib-release := release-lib
 
 # Force rebuild debug binary with web UI [bun]
@@ -545,7 +541,7 @@ release-lib-force: release-lib-cargo mark-variant-release-lib
 # defaulted cargo build already enables.
 [group('build')]
 build-web-cargo:
-    cargo build --features "$(./scripts/variant-features.sh web --minus-defaults)"
+    cargo build --features "$(bash ./scripts/variant-features.sh web --minus-defaults)"
 alias build-cargo := build-web-cargo
 
 # Run cargo build with the lib variant's feature set (debug): plain
@@ -557,7 +553,7 @@ build-lib-cargo:
 # Run cargo build with the web variant's feature set (release)
 [group('build')]
 release-web-cargo:
-    cargo build --release --features "$(./scripts/variant-features.sh web --minus-defaults)"
+    cargo build --release --features "$(bash ./scripts/variant-features.sh web --minus-defaults)"
 
 # Run cargo build with the lib variant's feature set (release)
 [group('build')]
@@ -598,7 +594,7 @@ alias web-build := web
 # [bun] Build web frontend assets (via build script)
 [group('web')]
 web-assets:
-    ./scripts/build.sh assets
+    bash ./scripts/build.sh assets
 alias assets := web-assets
 
 # [bun] Force rebuild web assets (bypass freshness checks)
@@ -776,22 +772,22 @@ _nixpkgs-inputs ref="":
 # Update all direct NixOS/nixpkgs inputs (any branch)
 [group('flake')]
 update-nixpkgs-all:
-    ./scripts/update-nixpkgs-inputs.sh
+    bash ./scripts/update-nixpkgs-inputs.sh
 
 # Update NixOS/nixpkgs inputs on master (or no explicit branch)
 [group('flake')]
 update-nixpkgs-master:
-    ./scripts/update-nixpkgs-inputs.sh master
+    bash ./scripts/update-nixpkgs-inputs.sh master
 
 # Update NixOS/nixpkgs inputs on nixos-unstable branch
 [group('flake')]
 update-nixpkgs-unstable:
-    ./scripts/update-nixpkgs-inputs.sh nixos-unstable
+    bash ./scripts/update-nixpkgs-inputs.sh nixos-unstable
 
 # Update all NixOS/nixpkgs inputs by branch category (master then unstable, combined summary)
 [group('flake')]
 update-nixpkgs:
-    ./scripts/update-nixpkgs-inputs.sh master nixos-unstable
+    bash ./scripts/update-nixpkgs-inputs.sh master nixos-unstable
 
 # Update all NixOS/nixpkgs inputs by name only (no URL discovery, just pass names through)
 [group('flake')]

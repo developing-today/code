@@ -63,9 +63,7 @@ test("buildCapabilitiesReport fails closed on minimal env and never leaks config
   const report = buildCapabilitiesReport(
     {
       MIGRATION_OPERATOR_TOKEN: secretToken,
-      FRONT_DOOR_CALLERS: JSON.stringify([
-        { token: callerToken, bindingId: "ab".repeat(16), jurisdiction: "us" },
-      ]),
+      FRONT_DOOR_CALLERS: JSON.stringify([{ token: callerToken, bindingId: "ab".repeat(16), jurisdiction: "us" }]),
     },
     {
       hasPrimaryUserNamespace: false,

@@ -120,3 +120,7 @@ merged 2026-11-23) and its deploying chapter (published under
 cluster epics #1817, #1086 and #1088; lab tunnel #6455, #6456,
 #8933; egress design #5030; Turso + Cloudflare epic #8987 with #8870
 and #13912; `infra/dns/`; DNS items #902, #8808, #4989.
+
+## Related: fleet schedule registry
+
+Recurring lab automations, Cloudflare cron triggers, and cross-surface fleet schedules spanning these border systems are indexed in the [fleet schedule registry](../../../../doc/fleet-schedule-registry.md). Keep that registry updated in the same pass whenever adding, retiming, or retiring automated jobs.

@@ -37,8 +37,9 @@ inside one binary:
 3. **Remote build placement.** A limited sandbox is the wrong place to compile.
    Fleet decides, from live capacity data, which GitHub Actions copy of the
    fleet repositories should run a build — a personal copy, an organisation
-   copy, a forks copy, a Blacksmith runner, or a codespace — and dispatches the
-   job there. See [Placement and remote dispatch](concepts/placement.md).
+   copy, a forks copy, or a codespace — and dispatches the
+   job there. (A Blacksmith runner was a further option until its
+   disable on 2026-12-28.) See [Placement and remote dispatch](concepts/placement.md).
 4. **Agent coordination.** Agents need a mailbox, a way to prove what their
    seat can reach, and one rule for what work to take next. The bridge domain
    provides the mailbox, the agent domain provides enrolment, a four-leg

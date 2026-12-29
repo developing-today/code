@@ -106,7 +106,16 @@ fn identifier_hygiene_and_mcu_payload_bounds_are_enforced() {
 #[test]
 fn cursor_varint_roundtrip_and_non_canonical_or_truncated_rejection() {
     let mut encoded = Vec::new();
-    for v in [0u64, 1, 127, 128, 16_383, 16_384, u64::from(u32::MAX), u64::MAX] {
+    for v in [
+        0u64,
+        1,
+        127,
+        128,
+        16_383,
+        16_384,
+        u64::from(u32::MAX),
+        u64::MAX,
+    ] {
         encoded.clear();
         push_varint(v, &mut encoded);
         let mut cursor = Cursor::new(&encoded);

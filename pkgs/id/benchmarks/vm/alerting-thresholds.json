@@ -46,9 +46,5 @@
     "networkMs": 150.0,
     "wallVsCpuNote": "Wall time includes queue, network, DO serialization, and D1 I/O waits. Never equate wall time with CPU time; unmeasured local runs emit state='unknown' and null phase values."
   },
-  "physicalPendingTargets": [
-    "android-webview-midrange",
-    "android-webview-lowend",
-    "desktop-arm64"
-  ]
+  "physicalPendingTargets": ["android-webview-midrange", "android-webview-lowend", "desktop-arm64"]
 }

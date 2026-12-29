@@ -159,7 +159,10 @@ test("any account can name any object, move the name and keep its history", asyn
   await bind(ann, { name: longest, target: red.id });
   assert.equal((await read({ name: byId })).ref, red.file.hash);
   assert.equal((await get({ name: byId, history: "1" })).items[0].name, longest);
-  await assert.rejects(read({ name: ann.actor + "/art/nothing" }), error => error.code === "not_found");
+  const unknown = ann.actor + "/art/nothing";
+  assert.equal((await get({ name: unknown }, 404)).error, "Unknown graph name");
+  // An absolute upstream outside the player's same-origin resolver is a peer.
+  await assert.rejects(read({ name: unknown }), error => error.code === "unavailable");
   // Gallery searches by sprite name still work.
   await get({ room: "sprites", name: "hero/scout" });
 });

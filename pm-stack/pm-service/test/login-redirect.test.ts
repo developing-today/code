@@ -95,8 +95,7 @@ async function signedIdToken(nonce: string) {
     alg: "RS256",
     use: "sig",
   };
-  const enc = (obj: unknown) =>
-    btoa(JSON.stringify(obj)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+  const enc = (obj: unknown) => btoa(JSON.stringify(obj)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
   const payload = {
     iss: "https://id.example.test",
     aud: "pm-service",
@@ -112,7 +111,10 @@ async function signedIdToken(nonce: string) {
   const sig = new Uint8Array(
     await crypto.subtle.sign("RSASSA-PKCS1-v1_5", pair.privateKey, new TextEncoder().encode(signingInput)),
   );
-  const sigB64 = btoa(String.fromCharCode(...sig)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+  const sigB64 = btoa(String.fromCharCode(...sig))
+    .replaceAll("+", "-")
+    .replaceAll("/", "_")
+    .replace(/=+$/, "");
   return { idToken: `${signingInput}.${sigB64}`, jwks: { keys: [publicJwk] } };
 }
 

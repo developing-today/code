@@ -40,7 +40,67 @@ recompute the graph ID with `graphRecord(document).id`. The public object
 has no user ID, signer, preference history, friends, query or target.
 A rare combination of custom weights can still be recognizable to someone
 who already knows it. Keep personalized resolution traces private.
-The handler is tested privately and has no production route yet.
+
+The public Launchpad Worker advertises `rankingWeights` in
+`/.well-known/id-graph`. Append the exact `trace.weights` graph ID
+to that URL, preserving its slash. For example, request
+`GET /try/graph/weights/content/raw-blake3-256.<64 lowercase hex digits>`.
+`HEAD` checks availability. The catalog serves only immutable vectors
+already published by `prepare`. No login is required. A missing version
+returns 404 and a failed integrity check returns 503. No query selector
+can choose a reader, enumerate policies or initiate a search.
+
+Validate the returned document with `graphRecord(document).id` against
+the exact trace version. A historical vector explains the recorded
+decision. It does not report the latest settings or grant access to
+the underlying objects. Test locally with
+`node --test test/namespace-weight-route.test.mjs`.
+
+## Ranked search in the private browser
+
+On a private account host, supply `ranking: { operator, userKey, allow }`
+to `privateGraphBrowser`. Use the same operator pin and account key reader
+as the signing catalog. The public lookup must serve the same catalog.
+Set `trust.socialOrigin` to the private HTTPS origin and supply the
+[session permissions and evidence](namespace-search.md). A synchronous
+`allow(reader, query)` must approve the name, kind and disclosure of the
+effective vector for this session. Limit publication to supported kinds.
+The host checks permission before publication and again during resolution.
+
+For exact local paths the host can set `trust.index` to
+`localNameIndex(authority, discover)` from `src/namespace-search.mjs`.
+Return all permitted namespace IDs for this lookup from
+`discover(query, reader)`. The existing binding index supplies the current
+signed head or the specified historical binding. The resolver checks the
+type, target, classification and full evidence. Hosts with aliases or
+mirrors must also supply the verified mappings and foreign records
+described in the search guide. Never truncate the permitted set.
+
+On the private page, call `mountGraphBrowser(panel, { signal, weightsOrigin })`.
+Use the login's abort signal and pin the public HTTPS origin independently
+of search results. Leave Namespace empty to request a ranked search.
+Entering a namespace still opens it directly. Without the optional server
+and page settings the browser retains its original explicit lookup.
+
+The same-origin POST body is `{ method: "search", query: { name, kind, signature } }`.
+Only name is required. A reader, pin, namespace, policy or weight selector
+is refused. The private response includes the decision and its display
+lifetime. On logout or account switch, abort the signal to clear the view.
+
+The browser calls `verifyRanking(weightsOrigin, query, decision, { signal })`
+from `src/namespace-ranking-reader.mjs`. It reads the exact graph ID
+without credentials, redirects or a referrer. It checks the canonical
+document, requested kind, signal weights, contributions, totals, ordering,
+ties and winner before showing results. Opening a ranked revision pins
+the exact binding and target and requires independent read authorization.
+A server selection takes precedence and has no weighted score.
+Verification confirms the arithmetic of the reported measurements.
+Only the private host can establish eligibility, relationships and custody.
+
+An independent reader with just the origin, version and requested kind
+can call `fetchPublishedWeights(origin, version, kind)`. Use null for a
+generic request. A version can be recognizable, so only contact the
+trusted public host. Never send the private trace to that endpoint.
 
 ## Federation
 

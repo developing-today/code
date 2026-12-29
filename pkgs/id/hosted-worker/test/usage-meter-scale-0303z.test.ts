@@ -27,28 +27,16 @@ test("usage-meter validation, totals, deltas, and dominant plane tie-breakers", 
   assert.deepEqual(usagePlaneShares(EMPTY_USAGE_METER), { kv: 0, blobs: 0, bridge: 0 });
   assert.deepEqual(planeByteShares(EMPTY_USAGE_METER), { kv: 0, blobs: 0, bridge: 0 });
 
-  assert.equal(
-    isValidUsageMeter({ kvCount: -1, kvBytes: 0, blobCount: 0, blobBytes: 0, bridgeBytes: 0 }),
-    false,
-  );
-  assert.equal(
-    isValidUsageMeter({ kvCount: 1, kvBytes: 1.5, blobCount: 0, blobBytes: 0, bridgeBytes: 0 }),
-    false,
-  );
+  assert.equal(isValidUsageMeter({ kvCount: -1, kvBytes: 0, blobCount: 0, blobBytes: 0, bridgeBytes: 0 }), false);
+  assert.equal(isValidUsageMeter({ kvCount: 1, kvBytes: 1.5, blobCount: 0, blobBytes: 0, bridgeBytes: 0 }), false);
 
   // Tie-break order: blobs > kv > bridge.
   assert.equal(
     dominantUsagePlane({ kvCount: 1, kvBytes: 100, blobCount: 1, blobBytes: 100, bridgeBytes: 100 }),
     "blobs",
   );
-  assert.equal(
-    dominantUsagePlane({ kvCount: 1, kvBytes: 100, blobCount: 0, blobBytes: 50, bridgeBytes: 100 }),
-    "kv",
-  );
-  assert.equal(
-    dominantUsagePlane({ kvCount: 1, kvBytes: 10, blobCount: 0, blobBytes: 20, bridgeBytes: 30 }),
-    "bridge",
-  );
+  assert.equal(dominantUsagePlane({ kvCount: 1, kvBytes: 100, blobCount: 0, blobBytes: 50, bridgeBytes: 100 }), "kv");
+  assert.equal(dominantUsagePlane({ kvCount: 1, kvBytes: 10, blobCount: 0, blobBytes: 20, bridgeBytes: 30 }), "bridge");
 
   const before: UsageMeter = { kvCount: 2, kvBytes: 100, blobCount: 1, blobBytes: 500, bridgeBytes: 400 };
   const after: UsageMeter = { kvCount: 5, kvBytes: 350, blobCount: 1, blobBytes: 400, bridgeBytes: 450 };
@@ -107,10 +95,13 @@ test("aggregateUsageMeters scales across 200 tenants and rejects overflow or inv
     blobBytes: 800_000,
     bridgeBytes: 100_000,
   });
-  assert.deepEqual(
-    addUsageMeters(fleet[0], fleet[1]),
-    { kvCount: 6, kvBytes: 2_000, blobCount: 4, blobBytes: 8_000, bridgeBytes: 1_000 },
-  );
+  assert.deepEqual(addUsageMeters(fleet[0], fleet[1]), {
+    kvCount: 6,
+    kvBytes: 2_000,
+    blobCount: 4,
+    blobBytes: 8_000,
+    bridgeBytes: 1_000,
+  });
 
   assert.throws(
     () =>
@@ -121,10 +112,7 @@ test("aggregateUsageMeters scales across 200 tenants and rejects overflow or inv
     RangeError,
   );
   assert.throws(
-    () =>
-      aggregateUsageMeters([
-        { kvCount: 1, kvBytes: -10, blobCount: 0, blobBytes: 0, bridgeBytes: 0 },
-      ]),
+    () => aggregateUsageMeters([{ kvCount: 1, kvBytes: -10, blobCount: 0, blobBytes: 0, bridgeBytes: 0 }]),
     RangeError,
   );
 });

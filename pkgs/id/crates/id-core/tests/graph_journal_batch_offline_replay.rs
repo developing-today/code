@@ -97,7 +97,9 @@ fn offline_replay_rejects_small_order_r_point_in_signature() {
 fn offline_replay_bisection_reports_exact_first_failing_index_deterministically() {
     let keys: Vec<SigningKey> = (1u8..=8).map(key_from_seed).collect();
     let pks: Vec<[u8; 32]> = keys.iter().map(|k| k.verifying_key().to_bytes()).collect();
-    let msgs: Vec<Vec<u8>> = (0..8).map(|i| format!("entry-seq-{i}").into_bytes()).collect();
+    let msgs: Vec<Vec<u8>> = (0..8)
+        .map(|i| format!("entry-seq-{i}").into_bytes())
+        .collect();
     let mut sigs: Vec<[u8; 64]> = keys
         .iter()
         .zip(msgs.iter())
@@ -132,7 +134,9 @@ fn offline_replay_bisection_reports_exact_first_failing_index_deterministically(
 fn offline_replay_valid_batch_passes_across_chunk_size_clamping() {
     let keys: Vec<SigningKey> = (10u8..=19).map(key_from_seed).collect();
     let pks: Vec<[u8; 32]> = keys.iter().map(|k| k.verifying_key().to_bytes()).collect();
-    let msgs: Vec<Vec<u8>> = (0..10).map(|i| format!("valid-msg-{i}").into_bytes()).collect();
+    let msgs: Vec<Vec<u8>> = (0..10)
+        .map(|i| format!("valid-msg-{i}").into_bytes())
+        .collect();
     let sigs: Vec<[u8; 64]> = keys
         .iter()
         .zip(msgs.iter())
