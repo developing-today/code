@@ -166,8 +166,8 @@ The [consumer suite](tests/package.roc) exposes seven test modules:
 Run inline module `expect` checks (109 inline across [`Rle.roc`](Rle.roc) [39], [`Varint.roc`](Varint.roc) [35], [`FrameDelta.roc`](FrameDelta.roc) [14], [`ByteHeader.roc`](ByteHeader.roc) [12], and [`Checksum.roc`](Checksum.roc) [9]) and external consumer tests (103 across the 7 modules in [`tests/package.roc`](tests/package.roc); 212 total) from the repository root:
 
 ```sh
-roc test pkgs/id/packages/id-codec/package.roc
-roc test pkgs/id/packages/id-codec/tests/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-codec/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-codec/tests/package.roc
 ```
 
 ## Host ABI & Platform Contract
