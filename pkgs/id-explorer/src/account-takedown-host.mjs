@@ -115,6 +115,7 @@ export function createTakedownHost(accounts, { origin, trust, admit, admitPublic
   // Server callbacks only. Neither the account dispatcher nor a public
   // reader can create events, supply message bodies or assert delivery.
   return Object.freeze({ handle, policy,
+    prepareAccountDisposition: intake.prepareAccountDisposition.bind(intake),
     ...(circles && { indexCirclePost: circles.indexPost(intake.notifications) }),
     ...(typeof trust.notificationSource === "function" && { recordSource: ref => intake.notifications.recordSource(ref) }),
   });

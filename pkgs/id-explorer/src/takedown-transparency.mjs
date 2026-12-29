@@ -170,10 +170,47 @@ const alias = value => typeof value === "string" && /^[A-Za-z][A-Za-z0-9_.-]{0,6
 // A case's internal ceiling is not authority to expose an internal target.
 // The host must independently resolve the exact reference as public.
 function publicTarget(sql, trust, target, owner) {
+  if (target.scope === "user" || target.scope === "ip") {
+    if (!target.approved) return null;
+    const report = sql("SELECT signed FROM account_reports WHERE id=? AND report IS NULL", target.report)[0];
+    if (!report) return null;
+    const account = JSON.parse(report.signed).event.data.target;
+    const { caseId, scope, id, event, action } = target;
+    const row = trust.publicAccountDecision?.({ caseId, scope, id, account, event, action });
+    if (row?.classification !== "public" || row.caseId !== caseId || row.scope !== scope ||
+        row.id !== id || row.account !== account || row.event !== event || row.action !== action) return null;
+    return { username: scope === "user" ? row.username : null };
+  }
   if (target.namespace && catalogRoot(sql, target.namespace)?.classification !== "public") return null;
   const row = trust.publicTarget?.(target, owner);
   return row?.classification === "public" && row.scope === target.scope && row.id === target.id &&
     row.namespace === target.namespace ? row : null;
+}
+
+// The private signed report contributes an unpredictable commitment.
+// No network reference, user ID or free text goes into the public
+// projection. The private target retains the exact report link.
+export function logAccountDisposition(sql, trust, event, signed) {
+  const { operation, data } = signed.event;
+  const { caseId, report, rationale } = data.disposition;
+  const scope = data.kind;
+  const table = operation === "set-profile-visibility" ? "account_profile_visibility" :
+    operation === "set-response-access" ? "account_response_access" : "account_login_decisions";
+  check(sql("SELECT signed FROM " + table + " WHERE id=?", event)[0]?.signed === JSON.stringify(signed));
+  const id = graphRecord({ schema: "id.takedown.account-item/v1", caseId, report, scope, subject: data.id }).id;
+  if (!(data.blocked ?? data.hidden)) {
+    const prior = sql("SELECT target FROM takedown_log WHERE case_id=? AND event=?", caseId, data.prior)[0];
+    check(prior?.target && JSON.parse(prior.target).id === id);
+  }
+  const action = operation === "set-profile-visibility" ? (data.hidden ? "profile-hide" : "profile-restore") :
+    operation === "set-response-access" ? (data.blocked ? "response-block" : "response-restore") :
+      !data.blocked ? "login-restore" : data.until === null ? "login-block" : "login-timeout";
+  const target = { caseId, report, scope, id, event, action, approved: true };
+  const row = sql("SELECT classification FROM takedown_cases WHERE id=?", caseId)[0];
+  check(row);
+  const projected = row.classification === "internal" && publicTarget(sql, trust, target);
+  target.approved = !!projected;
+  append(sql, event, caseId, Date.now(), action, target, rationale, "stands", alias(projected?.username));
 }
 
 export function logDecision(sql, trust, id, signed, review, at) {
@@ -270,7 +307,7 @@ export function transparency(sql, trust, { after = null, caseId = null, limit = 
       if (target) {
         event.scope = target.scope;
         event.hash = target.id;
-        if (target.scope !== "object") event.namespace = target.namespace;
+        if (target.namespace) event.namespace = target.namespace;
         // A renamed or withdrawn alias must not be reissued, and a new
         // owner must not inherit a decision made against an earlier one.
         if (row.username && row.username === alias(current.username) && !usernameHidden(sql, key))
