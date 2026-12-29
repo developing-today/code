@@ -1,5 +1,10 @@
 //! Property-based tests for `world_hub` name validation, cross-world access,
 //! directory JSON serialization, and error/limit invariants (Refs #20785).
+//! ABI drift audit (2026-12-28T19:29:20Z, base 98ec133e3449): pure Rust
+//! property-based test suite exercising pkgs/id/crates/id-worlds/src/world_hub.rs
+//! with zero FFI symbols, host shims, or Roc platform bindings; no drift against
+//! pkgs/id/examples/roc-world/ABI.md, pkgs/id/examples/roc-web-wasm/ABI.md, or
+//! pkgs/id/examples/roc-stdio/platform.roc. (Refs #20792, Refs #20785)
 
 #![allow(missing_docs)]
 
