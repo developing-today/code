@@ -549,11 +549,28 @@ jobs:
               deploy_args+=(--secrets-file "$secret_file")
             fi
             if [ "$DRIVER" = "cf" ]; then
-              "$CF_BIN" "${deploy_args[@]}" | tee "$deploy_log"
+              # cf prints its deploy report on stderr; merge it into
+              # the log the version-id scrape reads.
+              "$CF_BIN" "${deploy_args[@]}" 2>&1 | tee "$deploy_log"
             else
               "$WRANGLER_BIN" "${deploy_args[@]}" | tee "$deploy_log"
             fi
             version_id="$(grep -oE '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}' "$deploy_log" | tail -n 1 || true)"
+            if [ -z "$version_id" ] && [ "$DRIVER" = "cf" ]; then
+              # The version cf just deployed is the worker's newest.
+              version_id="$("$CF_BIN" workers versions get latest --worker "$WORKER" 2>/dev/null \
+                | python3 -c '
+          import json, sys
+          try:
+              payload = json.load(sys.stdin)
+          except ValueError:
+              payload = None
+          version = payload if isinstance(payload, dict) else {}
+          if isinstance(version.get("result"), dict):
+              version = version["result"]
+          print(version.get("id", "") if isinstance(version, dict) else "")
+          ' 2>/dev/null || true)"
+            fi
             if [ -z "$version_id" ]; then
               echo "deploy printed no version id" >&2
               exit 1
