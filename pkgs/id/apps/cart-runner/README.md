@@ -26,15 +26,17 @@ Uppercase W, UP, S and R work, as do the displayed buttons `[JUMP]`, `[SLIDE]`, 
 From the repository root inside the `pkgs/id` Nix development shell:
 
 ```sh
-nix develop ./pkgs/id --command roc test pkgs/id/apps/cart-runner/game/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/cart-runner/game/Game.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/cart-runner/game/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/cart-runner/program/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/cart-runner/web/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/cart-runner/stdio/main.roc
+nix develop ./pkgs/id --command roc test pkgs/id/apps/cart-runner/game/main.roc
+nix develop ./pkgs/id --command python3 -I pkgs/id/scripts/roc_app_census.py --check --app cart-runner
 nix develop ./pkgs/id --command bash pkgs/id/apps/cart-runner/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/cart-runner/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/cart-runner/stdio/build.sh
 nix develop ./pkgs/id --command node pkgs/id/apps/cart-runner/test-web.mjs
-python3 -I pkgs/id/scripts/roc_app_census.py --check --app cart-runner
 ```
 
 ## Host ABI & Platform Contracts
@@ -54,3 +56,4 @@ Automated checks and scheduled runs covering `pkgs/id` components are tracked in
 - [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
 - [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC).
 - [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC).
+- [Patch-Series Exchange Contract](../../../../doc/living/patch-series-exchange.md) — flat `r3` exchange contract for manifest drift series.

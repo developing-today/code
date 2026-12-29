@@ -194,6 +194,7 @@ boundaries are rounded before subtraction.
 Run both the package and consumer test suites from the repository root with the pinned Roc compiler:
 
 ```sh
+nix develop ./pkgs/id --command roc check pkgs/id/packages/id-audio-mml/package.roc
 nix develop ./pkgs/id --command roc test pkgs/id/packages/id-audio-mml/package.roc
 nix develop ./pkgs/id --command roc test pkgs/id/packages/id-audio-mml/tests/package.roc
 ```
