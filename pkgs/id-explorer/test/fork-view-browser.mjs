@@ -207,8 +207,10 @@ try {
   await heading("Related posts").waitFor();
   await click("Compare " + short(binary.id));
   await page.getByText(/^Line comparison unavailable/).waitFor();
+  assert.equal(await page.locator(".gf-similarity").count(), 0);
   assert.equal(await page.locator("pre.gf-add").count(), 0);
   await click("Compare " + short(left.id));
+  await wait("60% shared lines");
   await page.locator("pre.gf-add").first().waitFor();
   assert.ok((await page.locator("pre.gf-remove").allTextContents()).join("").includes("Before"));
   await click("Open " + short(left.id));
