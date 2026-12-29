@@ -28,14 +28,14 @@ lists every command in-game.
 
 ### Movement & Actions (1 tick per move)
 
-| Command | Aliases                    | Effect                                                        |
-| ------- | -------------------------- | ------------------------------------------------------------- |
-| `left`  | `l`, `a`, `<`, `west`      | Move left 1 cell                                              |
-| `right` | `r`, `d`, `>`, `east`      | Move right 1 cell                                             |
-| `up`    | `u`, `w`, `jump`, `^`, `north` | Move up 1 cell                                            |
-| `down`  | `s`, `v`, `south`          | Move down 1 cell                                              |
-| `dash`  | `space`                    | Dash up to 2 cells in facing direction (consumes dash charge) |
-| `wait`  | `.`                        | Hold position for 1 tick while saws & lasers advance          |
+| Command | Aliases                        | Effect                                                        |
+| ------- | ------------------------------ | ------------------------------------------------------------- |
+| `left`  | `l`, `a`, `<`, `west`          | Move left 1 cell                                              |
+| `right` | `r`, `d`, `>`, `east`          | Move right 1 cell                                             |
+| `up`    | `u`, `w`, `jump`, `^`, `north` | Move up 1 cell                                                |
+| `down`  | `s`, `v`, `south`              | Move down 1 cell                                              |
+| `dash`  | `space`                        | Dash up to 2 cells in facing direction (consumes dash charge) |
+| `wait`  | `.`                            | Hold position for 1 tick while saws & lasers advance          |
 
 Bumping a wall still spends the tick (hazards move), and one attempt lasts at most
 **99 ticks**—still being alive at the cap times the attempt out as a death. Moving
@@ -43,16 +43,16 @@ after clearing a room starts a replay attempt in that room (progress kept) and s
 
 ### Course Navigation
 
-| Command          | Effect                                                                                    |
-| ---------------- | ----------------------------------------------------------------------------------------- |
-| `room <1-12>`    | Jump to an **unlocked** room (rooms unlock in order; locked rooms explain what to clear first; each room keeps its own replay timeline) |
+| Command                       | Effect                                                                                                                                                                                                                                                        |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `room <1-12>`                 | Jump to an **unlocked** room (rooms unlock in order; locked rooms explain what to clear first; each room keeps its own replay timeline)                                                                                                                       |
 | `retry` / `reset` / `restart` | Restart the current room at `@` with full dash & crystals. Cleared rooms, bests, ghosts and the seed are preserved. Abandoning a live attempt records it as a failed ghost and costs 5 score, so retrying a tick before a hazard cannot farm a flawless grade |
-| `next`           | Advance to the next room if unlocked; after a win or game over, start the next (harder) run |
-| `rematch` / `again` | After a win or game over only: start the next run (seed advances, death penalty escalates—Run 2 deaths cost 20, Run 3 cost 30, …). Mid-run it explains itself and changes nothing |
-| `hint` (`?`)     | Exit direction/distance, par and tick, dash state, neighbouring hazards, and the safest next step. Costs 5 score, capped at 24 per run, and is recorded so restoring a save cannot refund it |
-| `score` / `status` | Run, score, grade, lives, deaths/aborts/hints and their costs                              |
-| `help` / `commands` | Every command and its exact form                                                        |
-| `wipe confirm`   | The only full erase: fresh Run 1, seed preserved. Bare `wipe` only warns and erases nothing. After game over, `retry`/`reset` instead starts a fresh same-seed run at the same run number |
+| `next`                        | Advance to the next room if unlocked; after a win or game over, start the next (harder) run                                                                                                                                                                   |
+| `rematch` / `again`           | After a win or game over only: start the next run (seed advances, death penalty escalates—Run 2 deaths cost 20, Run 3 cost 30, …). Mid-run it explains itself and changes nothing                                                                             |
+| `hint` (`?`)                  | Exit direction/distance, par and tick, dash state, neighbouring hazards, and the safest next step. Costs 5 score, capped at 24 per run, and is recorded so restoring a save cannot refund it                                                                  |
+| `score` / `status`            | Run, score, grade, lives, deaths/aborts/hints and their costs                                                                                                                                                                                                 |
+| `help` / `commands`           | Every command and its exact form                                                                                                                                                                                                                              |
+| `wipe confirm`                | The only full erase: fresh Run 1, seed preserved. Bare `wipe` only warns and erases nothing. After game over, `retry`/`reset` instead starts a fresh same-seed run at the same run number                                                                     |
 
 ## Goal, Scoring & Grades
 
@@ -68,16 +68,16 @@ after clearing a room starts a replay attempt in that room (progress kept) and s
 
 ### Simultaneous Multi-Replay Overlay Playback
 
-| Command                                    | Effect                                                                 |
-| ------------------------------------------ | ---------------------------------------------------------------------- |
-| `overlay`                                  | Toggle simultaneous multi-ghost overlay view on/off                    |
-| `play`                                     | Start/resume overlay playback and show overlay view                    |
-| `pause`                                    | Pause overlay playback at the current playhead tick                    |
-| `speed <25\|50\|100\|200\|400\|800\|1600>` | Set playback speed in hundredths (`25` = `0.25x` .. `1600` = `16.00x`) |
-| `step <n>`                                 | Step playhead by signed integer ticks (e.g. `step 1`, `step -2`)       |
-| `scrub <tick>`                             | Jump playhead directly to `<tick>` clamped to `[0, duration]`          |
-| `filter <all\|last25\|winners\|failures>`  | Filter displayed ghosts and failure markers                            |
-| `loop <on\|off>`                           | Toggle looping playback when reaching timeline duration                |
+| Command                                    | Effect                                                                  |
+| ------------------------------------------ | ----------------------------------------------------------------------- |
+| `overlay`                                  | Toggle simultaneous multi-ghost overlay view on/off                     |
+| `play`                                     | Start/resume overlay playback and show overlay view                     |
+| `pause`                                    | Pause overlay playback at the current playhead tick                     |
+| `speed <25\|50\|100\|200\|400\|800\|1600>` | Set playback speed in hundredths (`25` = `0.25x` .. `1600` = `16.00x`)  |
+| `step <n>`                                 | Step playhead by signed integer ticks (e.g. `step 1`, `step -2`)        |
+| `scrub <tick>`                             | Jump playhead directly to `<tick>` clamped to `[0, duration]`           |
+| `filter <all\|last25\|winners\|failures>`  | Filter displayed ghosts and failure markers                             |
+| `loop <on\|off>`                           | Toggle looping playback when reaching timeline duration                 |
 | `tick`                                     | Advance a playing overlay by one step (explains itself when off/paused) |
 
 Overlay commands report empty timelines, already-playing/paused state, and any

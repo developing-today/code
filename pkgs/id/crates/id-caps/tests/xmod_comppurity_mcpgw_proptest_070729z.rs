@@ -27,7 +27,9 @@ use serde_json::{Value, json};
 struct NoopResolver;
 impl McpPublicationResolver for NoopResolver {
     fn resolve(&self, _target: &str) -> McpResolution {
-        McpResolution::Unresolved { reason: "noop".to_owned() }
+        McpResolution::Unresolved {
+            reason: "noop".to_owned(),
+        }
     }
 }
 

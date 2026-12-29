@@ -17,7 +17,7 @@ related_items:
 
 ## Executive Summary & Epistemic Classification
 
-Running a personal or homelab **AT Protocol Personal Data Server (PDS)** on NixOS requires minimal hardware (`1 GB RAM`, `1 vCPU`, `20 GB SSD` for 1–20 users), but **credible exit**—the ability to migrate your identity and data even if your PDS host is compromised, offline, or hostile—depends on two disciplined controls configured *before* an incident: (1) registering a user-held, offline **`did:plc` rotation key** at **index 0** (highest priority, enabling a **72-hour override** of any lower-priority PDS key); and (2) automating verified **`.car` repository exports** (`com.atproto.sync.getRepo`) alongside blob and private-preference backups.
+Running a personal or homelab **AT Protocol Personal Data Server (PDS)** on NixOS requires minimal hardware (`1 GB RAM`, `1 vCPU`, `20 GB SSD` for 1–20 users), but **credible exit**—the ability to migrate your identity and data even if your PDS host is compromised, offline, or hostile—depends on two disciplined controls configured _before_ an incident: (1) registering a user-held, offline **`did:plc` rotation key** at **index 0** (highest priority, enabling a **72-hour override** of any lower-priority PDS key); and (2) automating verified **`.car` repository exports** (`com.atproto.sync.getRepo`) alongside blob and private-preference backups.
 
 ### Separation of Verified Facts, Vendor/Author Claims, and Speculation
 
@@ -50,7 +50,7 @@ Running a personal or homelab **AT Protocol Personal Data Server (PDS)** on NixO
 ### Offline `did:plc` Rotation Key & 72-Hour Override Workflow
 
 1. **Generate & Store Offline**: Generate a `k256` or `p256` keypair (`goat key generate`) on an air-gapped or hardware-backed workstation; store the private key in a hardware-backed password manager + offline paper/metal backup.
-2. **Register at Index 0 (`--first`)**: Run `goat account plc add-rotation-key --first --token <TOKEN> did:key:<PUBKEY>` so your offline key sits strictly *above* the PDS's rotation key. Verify via `https://plc.directory/{did}/log/audit`.
+2. **Register at Index 0 (`--first`)**: Run `goat account plc add-rotation-key --first --token <TOKEN> did:key:<PUBKEY>` so your offline key sits strictly _above_ the PDS's rotation key. Verify via `https://plc.directory/{did}/log/audit`.
 3. **Watchdog Monitoring**: Poll `plc.directory/{did}/log/audit` hourly; if a compromised PDS signs an unauthorized rotation or tombstone, you have exactly **72 hours** to submit a superseding operation signed by your index-0 key that points your DID to a fresh PDS, installs a new `#atproto` signing key, and strips the compromised PDS's rotation key.
 4. **Watch Out for Key-Order Footgun During Migration**: When running `goat plc update --add-rotation-key "$RECOMMENDED_ROTATION_KEY"` for a new PDS, `--add-rotation-key` prepends the new PDS key to index 0—you **must** manually reorder `plc_operation.json` before signing so your offline recovery key remains at index 0 ([Adversarial ATProto PDS Migration](https://www.da.vidbuchanan.co.uk/blog/adversarial-pds-migration.html)).
 
@@ -63,15 +63,15 @@ A `.car` export alone does **not** include media blobs (images/video) or private
 
 ## Comparison: ATProto `did:plc` Credible Exit vs. `did:web` & Local-First `id`
 
-| Property | Self-Hosted ATProto PDS (`did:plc`) | ATProto (`did:web`) | `id` (Local-First `iroh` + Keyhive) |
-| :--- | :--- | :--- | :--- |
-| **Root of Trust** | Hash-chained `plc.directory` log + index-0 rotation key | HTTPS + DNS domain control | User device/proxy public keys (no central directory) |
-| **Host Compromise Recovery** | 72-hour override via offline index-0 rotation key | Immediate if DNS registrar intact; lost forever if domain lost | Local-first copies + `Keyline` revocation / `BeeKEM` rotation |
-| **Data Portability Format** | `.car` (MST + signed commits) + CID blobs + prefs | `.car` + CID blobs + prefs | Content-addressed `BLAKE3` blobs + CRDT logs |
-| **Privacy Model** | Public repo by design; DMs not E2EE | Public repo by design | E2EE spaces by default; relay-only cloud sync |
-| **Minimum Homelab Footprint** | `1 GB RAM`, `1 vCPU`, `20 GB SSD` | `1 GB RAM`, `1 vCPU`, `20 GB SSD` | Embedded binary on desktop/mobile/homelab node |
+| Property                      | Self-Hosted ATProto PDS (`did:plc`)                     | ATProto (`did:web`)                                            | `id` (Local-First `iroh` + Keyhive)                           |
+| :---------------------------- | :------------------------------------------------------ | :------------------------------------------------------------- | :------------------------------------------------------------ |
+| **Root of Trust**             | Hash-chained `plc.directory` log + index-0 rotation key | HTTPS + DNS domain control                                     | User device/proxy public keys (no central directory)          |
+| **Host Compromise Recovery**  | 72-hour override via offline index-0 rotation key       | Immediate if DNS registrar intact; lost forever if domain lost | Local-first copies + `Keyline` revocation / `BeeKEM` rotation |
+| **Data Portability Format**   | `.car` (MST + signed commits) + CID blobs + prefs       | `.car` + CID blobs + prefs                                     | Content-addressed `BLAKE3` blobs + CRDT logs                  |
+| **Privacy Model**             | Public repo by design; DMs not E2EE                     | Public repo by design                                          | E2EE spaces by default; relay-only cloud sync                 |
+| **Minimum Homelab Footprint** | `1 GB RAM`, `1 vCPU`, `20 GB SSD`                       | `1 GB RAM`, `1 vCPU`, `20 GB SSD`                              | Embedded binary on desktop/mobile/homelab node                |
 
-*Source grounding*: [ATProto Account Recovery](https://atproto.com/guides/account-recovery), [Safeguard.sh PDS Guide](https://safeguard.sh/resources/blog/at-protocol-explained-self-hosting-a-bluesky-personal-data-server-pds), [ATProto Sync Spec](https://atproto.com/specs/sync).
+_Source grounding_: [ATProto Account Recovery](https://atproto.com/guides/account-recovery), [Safeguard.sh PDS Guide](https://safeguard.sh/resources/blog/at-protocol-explained-self-hosting-a-bluesky-personal-data-server-pds), [ATProto Sync Spec](https://atproto.com/specs/sync).
 
 ## Trade-Offs, Failure Modes & Mitigations
 

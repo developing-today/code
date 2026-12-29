@@ -2,8 +2,10 @@
 
 This document specifies the byte-level boundary between an `id` world host and
 a Roc world compiled for Wasm32. Version 1 is the interface implemented by
-[`host/src/host.zig`](host/src/host.zig), [`platform.roc`](platform.roc) (and its
-capability-free `wasm32`-only sibling [`platform-pure.roc`](platform-pure.roc)),
+[`host/src/host.zig`](host/src/host.zig), [`platform.roc`](platform.roc) (its
+capability-free `wasm32`-only sibling [`platform-pure.roc`](platform-pure.roc),
+and the `#5957` negative-test fixture [`platform-no-caps.roc`](platform-no-caps.roc)
+which implements the v1 ABI without `RocCap`, `Term`, `Ui`, or `Line`),
 and the import-free guest runner in [`../../crates/id-worlds/src/sandbox.rs`](../../crates/id-worlds/src/sandbox.rs).
 The Roc platform's module-level functions are described in the
 [world-platform README](README.md).
@@ -180,6 +182,16 @@ events; refused subscriptions use a `cap: "subscription"` event with `spec`,
 string. Host events are journaled when the program accepts them, so replay
 feeds the same events back through `plaza_update`.
 
+On hosts advertising `graph.get`, `RocCap.graph_request(id, ref)` asks
+for one exact public file by content hash or file descriptor ID. The
+host checks the declared permission and the applicable access policy.
+A successful scalar answer has `value: {ref, size, encoding, data}`.
+The returned reference is always the content hash. The input limit
+is 44 KiB. The host uses UTF-8 when the escaped text fits, otherwise
+base64. `RocCap.graph_text(value)` accepts only the UTF-8 form with an
+exact byte count. The event belongs to participant zero. On replay,
+the original request and answer are checked without fetching again.
+
 Core runtime providers in the v1 capability protocol include (see [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and [`../../crates/id-caps/src/world_caps/catalog.rs`](../../crates/id-caps/src/world_caps/catalog.rs) for the full catalog, including additional host-dispatched providers such as `kv.{get,set,delete}`, `blob.{put,get,delete}`, `http.{fetch,request}`, `ws.{connect,send,close}`, `net.{connect,send,close}`, `notify`, `device.info`, `form.{present,result,cancel}`, `loc.position`, and the `loc.watch` subscription):
 
 | Capability        | Behavior                                                                                                                                                                                                                                                                                 |
@@ -237,9 +249,9 @@ Plaza ABI v1 governs **ID/Roc app execution platforms** running ordinary
 compiled Roc/Rust/Zig catalog guests (`init`/`update`/`view`, `records`,
 `wants`, `snapshot`/`restore`). Fixed-capability **cartridge machine
 adapters** under `pkgs/id-explorer/platforms/` (Contract #3, documented in
-`pkgs/id-explorer/platforms/vm-abi-v1.md`) and their declarations under
-`pkgs/id/platforms/fantasy-console/` (`kind = "cartridge-machine"`,
+[`pkgs/id-explorer/platforms/vm-abi-v1.md`](../../../id-explorer/platforms/vm-abi-v1.md)) and their declarations under
+[`pkgs/id/platforms/fantasy-console/`](../../platforms/fantasy-console/README.md) (`kind = "cartridge-machine"`,
 `roc_app_platform = false`) sit beside Plaza ABI v1 to execute
 machine-specific cartridges, stories, and ROMs; they are not ID/Roc app
 platforms unless separately promoted through `#21467`
-(`id-platform-conformance`).
+([`id-platform-conformance`](../../crates/id-caps/src/conformance_kit.rs)).

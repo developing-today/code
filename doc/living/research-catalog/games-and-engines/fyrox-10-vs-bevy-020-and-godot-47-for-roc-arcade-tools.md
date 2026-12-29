@@ -23,14 +23,14 @@
 
 ## 2. Mechanics, Hot-Reloading & Export Pipelines
 
-| Dimension | Fyrox `1.0.0` | Bevy `0.20` + Subsecond | Godot `4.7` |
-| :--- | :--- | :--- | :--- |
-| **Core Paradigm** | Typed Node Scene Graph + Reflection (Rust) | Archetype ECS (Rust) | Node Scene Tree (C++ + GDScript / C# / GDExtension) |
-| **Visual Editor** | Built-in native **`FyroxEd`** | None built-in (inspector/BSN ecosystem) | Built-in mature **Godot Editor** |
-| **Hot-Reload Mechanism** | Dynamic plugin (`.so`/`.dll`) reload inside `FyroxEd` | In-place assembly patching via `dx serve --hot-patch` (**Subsecond**) | Instant GDScript reload; C#/GDExtension requires rebuild |
+| Dimension                     | Fyrox `1.0.0`                                                | Bevy `0.20` + Subsecond                                                            | Godot `4.7`                                                   |
+| :---------------------------- | :----------------------------------------------------------- | :--------------------------------------------------------------------------------- | :------------------------------------------------------------ |
+| **Core Paradigm**             | Typed Node Scene Graph + Reflection (Rust)                   | Archetype ECS (Rust)                                                               | Node Scene Tree (C++ + GDScript / C# / GDExtension)           |
+| **Visual Editor**             | Built-in native **`FyroxEd`**                                | None built-in (inspector/BSN ecosystem)                                            | Built-in mature **Godot Editor**                              |
+| **Hot-Reload Mechanism**      | Dynamic plugin (`.so`/`.dll`) reload inside `FyroxEd`        | In-place assembly patching via `dx serve --hot-patch` (**Subsecond**)              | Instant GDScript reload; C#/GDExtension requires rebuild      |
 | **Workspace / Cargo Support** | Multi-crate Cargo workspace (`game`, `editor`, `export-cli`) | **Single topmost binary only** (Subsecond does not support `lib.rs` or workspaces) | Godot project + optional external Cargo crate for GDExtension |
-| **CLI Headless Export** | Native `export-cli` (`pc`, `wasm`, `android`) | Standard `cargo build` / `trunk` / `cargo-ndk` scripts | Native `godot --headless --export-release` |
-| **License & Governance** | MIT; concentrated lead-maintainer bus factor | MIT / Apache-2.0; broad Foundation/community | MIT; Godot Foundation + large global contributor base |
+| **CLI Headless Export**       | Native `export-cli` (`pc`, `wasm`, `android`)                | Standard `cargo build` / `trunk` / `cargo-ndk` scripts                             | Native `godot --headless --export-release`                    |
+| **License & Governance**      | MIT; concentrated lead-maintainer bus factor                 | MIT / Apache-2.0; broad Foundation/community                                       | MIT; Godot Foundation + large global contributor base         |
 
 ### Hot-Reload Reliability on Linux / Nix: Fyrox vs. Bevy + Subsecond
 
@@ -44,6 +44,7 @@
 ### Fyrox `1.0` `export-cli` Pipeline
 
 Fyrox `1.0.0` ships a dedicated `export-cli` package supporting `--target_platform <pc/wasm/android>` and `--build_target` (`wasm32-unknown-unknown`, `aarch64-linux-android`, `armv7-linux-androideabi`), plus:
+
 - `--convert_assets` (enabled by default): converts ASCII scenes/UIs to compact binary shipping formats.
 - `--enable_optimization` (enabled by default): applies release build optimizations.
 - `--include_used_assets` (opt-in, default off): scans asset cross-links to prune dangling files, with an explicit caveat that manually code-loaded assets bypassing the resource manager will be dropped ([Fyrox 1.0.0 Release Post](https://fyrox.rs/blog/post/fyrox-game-engine-1-0-0/)).
@@ -58,7 +59,7 @@ Fyrox `1.0.0` ships a dedicated `export-cli` package supporting `--target_platfo
 
 ## 4. Failure Modes & Bus-Factor Risk Analysis
 
-1. **Single-Maintainer Bus Factor (Fyrox)**: Although Fyrox has ~150 historical contributors, core architectural stewardship remains heavily concentrated around its creator. **Risk assessment for internal tooling**: If Fyrox is used *strictly as an internal level/scene authoring tool* that exports clean, engine-agnostic JSON/glTF/RON data consumed by `ROC Arcade` runtimes, bus-factor risk is **low and bounded** (the pinned Nix flake continues running indefinitely even if upstream stalls). If adopted as the *shipping runtime* for dozens of games, bus-factor risk becomes **high** (renderer, Android NDK, and WebGPU/WebGL maintenance would fall on our team).
+1. **Single-Maintainer Bus Factor (Fyrox)**: Although Fyrox has ~150 historical contributors, core architectural stewardship remains heavily concentrated around its creator. **Risk assessment for internal tooling**: If Fyrox is used _strictly as an internal level/scene authoring tool_ that exports clean, engine-agnostic JSON/glTF/RON data consumed by `ROC Arcade` runtimes, bus-factor risk is **low and bounded** (the pinned Nix flake continues running indefinitely even if upstream stalls). If adopted as the _shipping runtime_ for dozens of games, bus-factor risk becomes **high** (renderer, Android NDK, and WebGPU/WebGL maintenance would fall on our team).
 2. **Subsecond Monorepo Friction (Bevy)**: Because Subsecond rejects `lib.rs` and Cargo workspaces ([`bevy_simple_subsecond_system`](https://github.com/TheBevyFlock/bevy_simple_subsecond_system)), adopting it inside `developing-today/code` requires awkward standalone scratch binaries that diverge from shared workspace crates.
 3. **Asset Pruning Traps (Fyrox `export-cli`)**: Enabling `--include_used_assets` silently omits procedurally or string-path-loaded resources that bypass Fyrox's resource manager ([Fyrox 1.0.0 Release Post](https://fyrox.rs/blog/post/fyrox-game-engine-1-0-0/)).
 4. **Dual-Language Split (Godot)**: Keeping game/tool logic in GDScript forces duplicating schemas, physics constants, or validation rules that already live in Rust for `Roc` and `id`.

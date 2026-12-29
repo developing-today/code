@@ -108,14 +108,25 @@ to writing to both Turso and this Worker.
 Initial database provisioning and the webhook secret remain operator setup:
 
 ```sh
-# Token by name, piped — never on disk/argv (fleet wrangler pattern):
+# Token by name, piped — never on disk/argv (fleet cf pattern):
 fleet secrets get cloudflare.api-token-day-to-day | \
-  python3 ~/tools/cloudflare/wrangler-authed.py d1 create decision-events
-# put the returned database_id in wrangler.toml, then:
+  python3 ~/tools/cloudflare/cf-authed.py d1 create --name decision-events
+# put the returned database_id in wrangler.toml + cloudflare.config.ts, then
+# apply the schema. cf d1 query takes the database id (not the name) and
+# has no --file input; full-line -- comments are stripped first because
+# cf's --sql parser rejects them (the nix-cache workaround):
 fleet secrets get cloudflare.api-token-day-to-day | \
-  python3 ~/tools/cloudflare/wrangler-authed.py d1 execute decision-events --remote --file schema.sql
-fleet secrets get cloudflare.decision-events.webhook-secret | \
-  python3 ~/tools/cloudflare/wrangler-secret.py  # or: wrangler secret put WEBHOOK_SECRET
+  python3 ~/tools/cloudflare/cf-authed.py d1 query 68ade85e-6835-46a8-af6a-a9f2f2d966ae \
+    --sql "$(grep -v '^[[:space:]]*--' schema.sql)"
+# Webhook secret: the value travels via a 0600 temp file and cf's @file
+# input — never argv, no trailing newline added:
+tmp=$(mktemp -d)
+fleet secrets get cloudflare.decision-events.webhook-secret > "$tmp/value"
+chmod 600 "$tmp/value"
+fleet secrets get cloudflare.api-token-day-to-day | \
+  python3 ~/tools/cloudflare/cf-authed.py workers secrets update WEBHOOK_SECRET \
+    --worker decision-events --text @"$tmp/value"
+shred -u "$tmp/value"; rmdir "$tmp"
 ```
 
 ## Schedule / cron & CI posture

@@ -115,7 +115,10 @@ fn deny_by_default_distinguishes_sensor_consent_from_plain_denial() {
         ledger.decide("speech.capture"),
         Decision::Deny(CapError::consent_required())
     );
-    assert_eq!(ledger.decide("time.now"), Decision::Deny(CapError::denied()));
+    assert_eq!(
+        ledger.decide("time.now"),
+        Decision::Deny(CapError::denied())
+    );
     assert!(ledger.granted().is_empty());
     assert_eq!(
         ledger.usage().get("speech.capture"),

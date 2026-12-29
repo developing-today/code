@@ -1,5 +1,6 @@
 import kit.Commands
 import kit.Panel
+import lib.RocJson
 import shared.Portions
 import util.Workspace
 import util.WorkspaceView
@@ -65,12 +66,16 @@ layout = |model, _w, _h| {
             { id: "reset", action: "reset", label: "Reset" },
         ]
     }
-    body = Panel.render(panel(model), buttons)
-    "${body}\n${footer(model)}"
+    guidance = if model.challenge_phase == 1 {
+        "Goal: enter the exact total each round before your lives run out. Enter answer <total>; the calculator is locked mid-round."
+    } else {
+        "Goal: clear all 5 challenge rounds by entering each exact total. Calculator: sale <price> <discount%> <tax%>."
+    }
+    Panel.render(Panel.append_line(panel(model), guidance), buttons)
 }
 
-## Verbatim state-aware command row, shared by the deck layout and the
-## line-based (stdio/terminal) view so every host lists the exact tokens
+## Verbatim state-aware command row for the line-based terminal view.
+## It lists the exact tokens
 ## valid right now, including the argument commands answer and sale.
 footer : Model -> Str
 footer = |model| if model.challenge_phase == 1 {
@@ -930,6 +935,20 @@ expect lines(update(example(init(0)), 1, "sale 0")) == []
 expect restore(snapshot(example(init(0)))) == example(init(0))
 expect restore("trip 300 30 3.5 2") == init(0)
 expect snapshot(update(example(init(0)), 1, "reset")) == ""
+semantic_view_ok : Model, Str -> Bool
+semantic_view_ok = |m, expected| {
+    rendered = view(m)
+    match RocJson.decode(rendered) {
+        Ok(doc) => RocJson.get_string_or(doc, "kind", "") == "semantic" and Str.contains(rendered, expected) and !Str.contains(rendered, "Buttons:")
+        Err(_) => Bool.False
+    }
+}
+
+expect semantic_view_ok(init(0), "Calculator: sale")
+expect semantic_view_ok(example(init(0)), "Goal: clear all 5 challenge rounds")
+expect semantic_view_ok(update(init(0), 1, "challenge"), "the calculator is locked mid-round")
+expect Str.contains(stdio_view(update(init(0), 1, "challenge")), "Buttons: answer")
+
 expect Str.contains(view(example(init(0))), "Sale Price")
 expect Str.contains(records(example(init(0))), "$56.70")
 
@@ -1127,9 +1146,9 @@ expect {
 ## score and round, and no round answer appears in the playing view.
 expect {
     m = update(init(0), 1, "challenge")
-    Str.contains(view(init(0)), "Buttons: challenge | sale <price> <discount%> <tax%> | example | help | reset")
+    Str.contains(stdio_view(init(0)), "Buttons: challenge | sale <price> <discount%> <tax%> | example | help | reset")
     and Str.contains(view(init(0)), "Goal: clear all 5 challenge rounds")
-    and Str.contains(view(m), "Buttons: answer <total> | hint | quit | help | reset")
+    and Str.contains(stdio_view(m), "Buttons: answer <total> | hint | quit | help | reset")
     and Str.contains(view(m), "Challenge round 1/5")
     and !Str.contains(view(m), "63.30")
     and Str.contains(records(m), "Score 0")
@@ -1218,7 +1237,7 @@ expect {
     and ended.challenge_phase == 4
     and Str.contains(Commands.arg(lines(ended), 0), "CHALLENGE ENDED")
     and Str.contains(Commands.arg(lines(ended), 0), "Grade F")
-    and Str.contains(view(ended), "Buttons: next | challenge | sale <price> <discount%> <tax%> | example | help | reset")
+    and Str.contains(stdio_view(ended), "Buttons: next | challenge | sale <price> <discount%> <tax%> | example | help | reset")
     and retried.challenge_phase == 1
     and retried.challenge_debt == 25
     and retried.challenge_score == 0

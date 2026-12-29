@@ -22,10 +22,16 @@ import re
 import stat
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 
 PINNED_REPO = "https://github.com/JohnEarnest/chip8Archive"
 PINNED_REVISION = "761e3ffc63f43e6a849e80714122feff2afca208"
+PINNED_TREE_URL = f"{PINNED_REPO}/tree/{PINNED_REVISION}"
+VENDOR_REPO = "https://github.com/developing-today-vendored/chip8Archive"
+VENDOR_REVISION = PINNED_REVISION
+VENDOR_TREE_URL = f"{VENDOR_REPO}/tree/{VENDOR_REVISION}"
+VENDOR_BLOB_PREFIX = f"{VENDOR_REPO}/blob/{VENDOR_REVISION}/roms/"
 EXPECTED_RAW_PREFIX = (
     f"https://raw.githubusercontent.com/JohnEarnest/chip8Archive/{PINNED_REVISION}/roms/"
 )
@@ -38,8 +44,8 @@ NOTICE_COMPONENT = "chip8-archive-base-roms"
 NOTICE_ATTRIBUTION = "JohnEarnest/chip8Archive contributors (CC0-1.0)"
 NOTICE_EVIDENCE = (
     f"JohnEarnest/chip8Archive Readme.md (blob {ARCHIVE_README_BLOB_SHA1}) places all archive "
-    f"contents under CC0-1.0; programs.json blob {PROGRAMS_JSON_BLOB_SHA1}. All 40 shipped base "
-    "CHIP-8 ROMs are verified by byte size, Git blob SHA-1, and SHA-256. "
+    f"contents under CC0-1.0; programs.json blob {PROGRAMS_JSON_BLOB_SHA1}. All 76 shipped "
+    "CHIP-8, Super-CHIP, and XO-CHIP ROMs are verified by byte size, Git blob SHA-1, and SHA-256. "
     "chip-8/chip-8-database (MIT schemas/quirks only; no database/programs.json prose copied)."
 )
 
@@ -64,17 +70,45 @@ M1_MANIFEST_REQUIRED_KEYS = frozenset(
         "deepLink",
     }
 )
+M1_MANIFEST_OPTIONAL_KEYS = frozenset(
+    {
+        "runtimeKind",
+        "rocAppPlatform",
+        "compatibilityScope",
+        "vendorUrl",
+        "vendorRevision",
+        "licenseState",
+    }
+)
+M1_MANIFEST_ALLOWED_KEYS = M1_MANIFEST_REQUIRED_KEYS | M1_MANIFEST_OPTIONAL_KEYS
+ALLOWED_LICENSE_STATES = frozenset({"declared", "detected", "disagreement", "unknown"})
+SHIPPABLE_LICENSE_STATES = frozenset({"declared", "detected"})
 
 MAX_BASE_CHIP8_ROM_BYTES = 3584
+MAX_ROM_BYTES_BY_PROFILE = {
+    "chip8": 3584,
+    "superchip": 3584,
+    "xochip": 65024,
+}
+MAX_ANY_CHIP8_ROM_BYTES = 65024
+PLATFORM_TO_PROFILE = {
+    "chip8": "chip8",
+    "schip": "superchip",
+    "xochip": "xochip",
+}
+VERDICT_TO_PLATFORM = {
+    "ALLOW_BASE_CHIP8": "chip8",
+    "ALLOW_AFTER_31680_SCHIP": "schip",
+    "ALLOW_AFTER_31680_XOCHIP": "xochip",
+}
 APPROVED_BASE_VERDICT = "ALLOW_BASE_CHIP8"
+APPROVED_VERDICTS = frozenset(VERDICT_TO_PLATFORM.keys())
 APPROVED_BASE_SPDX = "CC0-1.0"
 APPROVED_SPDX = frozenset(
     {"CC0-1.0", "MIT", "BSD-2-Clause", "BSD-3-Clause", "Apache-2.0", "ISC", "Unlicense"}
 )
 FORBIDDEN_VERDICTS = frozenset(
     {
-        "ALLOW_AFTER_31680_SCHIP",
-        "ALLOW_AFTER_31680_XOCHIP",
         "HOLD_MISSING_LICENSE",
         "EXCLUDE_NC_OR_GPL",
         "EXCLUDE_TRADEMARK_CLONE",
@@ -413,14 +447,19 @@ def validate_inventory(inventory: object) -> list[str]:
             continue
         counts[verdict] += 1
         errors.extend(f"{eid}: {msg}" for msg in validate_license_field(entry.get("spdx"), entry.get("licenseEvidence")))
-        if verdict == APPROVED_BASE_VERDICT:
-            if entry.get("platform") != "chip8":
-                errors.append(f"{eid}: ALLOW_BASE_CHIP8 entry must have platform 'chip8', got {entry.get('platform')!r}")
-            if isinstance(size, int) and size > MAX_BASE_CHIP8_ROM_BYTES:
-                errors.append(f"{eid}: base chip8 ROM exceeds {MAX_BASE_CHIP8_ROM_BYTES} bytes ({size})")
+        if verdict in APPROVED_VERDICTS:
+            expected_plat = VERDICT_TO_PLATFORM[verdict]
+            if entry.get("platform") != expected_plat:
+                errors.append(
+                    f"{eid}: {verdict} entry must have platform {expected_plat!r}, got {entry.get('platform')!r}"
+                )
+            profile = PLATFORM_TO_PROFILE.get(expected_plat, "chip8")
+            max_bytes = MAX_ROM_BYTES_BY_PROFILE[profile]
+            if isinstance(size, int) and size > max_bytes:
+                errors.append(f"{eid}: {profile} ROM exceeds {max_bytes} bytes ({size})")
             desc = entry.get("description")
             if not isinstance(desc, str) or not desc.strip():
-                errors.append(f"{eid}: ALLOW_BASE_CHIP8 entry must have non-empty original description")
+                errors.append(f"{eid}: {verdict} entry must have non-empty original description")
     if counts != EXPECTED_COUNTS:
         errors.append(f"inventory verdict counts mismatch: expected {EXPECTED_COUNTS}, got {counts}")
     if inventory.get("counts") != counts:
@@ -450,19 +489,34 @@ def validate_manifest_entry(
     if not isinstance(entry, dict):
         return ["manifest entry must be a JSON object"]
 
-    if "verdict" in entry and entry.get("verdict") != APPROVED_BASE_VERDICT:
+    if "verdict" in entry and entry.get("verdict") not in APPROVED_VERDICTS:
         errors.append(
-            f"verdict {entry.get('verdict')!r} is forbidden in manifest.json (must be {APPROVED_BASE_VERDICT!r} if present)"
+            f"verdict {entry.get('verdict')!r} is forbidden in manifest.json (must be one of {sorted(APPROVED_VERDICTS)})"
         )
 
     missing_keys = sorted(M1_MANIFEST_REQUIRED_KEYS - set(entry.keys()))
-    extra_keys = sorted(set(entry.keys()) - M1_MANIFEST_REQUIRED_KEYS)
+    extra_keys = sorted(set(entry.keys()) - M1_MANIFEST_ALLOWED_KEYS)
     if missing_keys:
         errors.append(f"missing required id.cartridge-manifest/v1 keys: {missing_keys}")
     if extra_keys:
         errors.append(f"unexpected extra keys (additionalProperties=false): {extra_keys}")
 
+    profile_id = entry.get("profileId")
+    system_id = entry.get("systemId")
+    if profile_id not in MAX_ROM_BYTES_BY_PROFILE:
+        errors.append(
+            f"profileId must be one of {sorted(MAX_ROM_BYTES_BY_PROFILE)}, got {profile_id!r}"
+        )
+    if system_id != profile_id:
+        errors.append(
+            f"systemId must match profileId ({profile_id!r}), got {system_id!r}"
+        )
+    effective_sys = system_id if isinstance(system_id, str) and system_id in MAX_ROM_BYTES_BY_PROFILE else "chip8"
+
+    control_char_re = re.compile(r"[\x00-\x1f\x7f]")
     upstream_url = entry.get("upstreamUrl")
+    if isinstance(upstream_url, str) and control_char_re.search(upstream_url):
+        errors.append("upstreamUrl must not contain control characters")
     eid = extract_upstream_id(upstream_url)
     if eid is None:
         errors.append(
@@ -474,22 +528,85 @@ def validate_manifest_entry(
         expected_slug = to_kebab_slug(eid)
         if not KEBAB_SLUG_RE.fullmatch(expected_slug):
             errors.append(f"{label}: derived kebab-case slug is invalid: {expected_slug!r}")
-        if entry.get("cartridgeId") != f"chip8/{expected_slug}":
+        if entry.get("cartridgeId") != f"{effective_sys}/{expected_slug}":
             errors.append(
-                f"{label}: cartridgeId must equal 'chip8/{expected_slug}', got {entry.get('cartridgeId')!r}"
+                f"{label}: cartridgeId must equal '{effective_sys}/{expected_slug}', got {entry.get('cartridgeId')!r}"
             )
 
     if entry.get("schema") != "id.cartridge-manifest/v1":
         errors.append(f"{label}: schema must be 'id.cartridge-manifest/v1'")
-    if entry.get("systemId") != "chip8":
-        errors.append(f"{label}: systemId must be 'chip8'")
-    if entry.get("profileId") != "chip8":
-        errors.append(f"{label}: profileId must be 'chip8' before #31680")
-    if entry.get("upstreamRevision") != PINNED_REVISION:
+    upstream_rev = entry.get("upstreamRevision")
+    if isinstance(upstream_rev, str) and control_char_re.search(upstream_rev):
+        errors.append(f"{label}: upstreamRevision must not contain control characters")
+    if upstream_rev != PINNED_REVISION:
         errors.append(f"{label}: upstreamRevision must equal pinned commit {PINNED_REVISION}")
     if not is_valid_release_date(entry.get("releaseDate")):
         errors.append(
             f"{label}: releaseDate must be a valid YYYY-MM-DD date, got {entry.get('releaseDate')!r}"
+        )
+
+    if "vendorRevision" in entry:
+        vrev = entry.get("vendorRevision")
+        if isinstance(vrev, str) and control_char_re.search(vrev):
+            errors.append(f"{label}: vendorRevision must not contain control characters")
+        if not isinstance(vrev, str) or not SHA1_RE.fullmatch(vrev):
+            errors.append(f"{label}: vendorRevision must be a 40-char lowercase hex commit SHA")
+    if "vendorUrl" in entry:
+        vurl = entry.get("vendorUrl")
+        vrev = entry.get("vendorRevision")
+        if not isinstance(vrev, str) or not SHA1_RE.fullmatch(vrev):
+            errors.append(f"{label}: vendorUrl requires a matching 40-char lowercase hex vendorRevision")
+        if not isinstance(vurl, str) or not vurl.startswith(("https://", "http://")):
+            errors.append(f"{label}: vendorUrl must be an http/https URL")
+        elif control_char_re.search(vurl):
+            errors.append(f"{label}: vendorUrl must not contain control characters")
+        else:
+            parsed_vurl = urllib.parse.urlparse(vurl)
+            vhost = (parsed_vurl.hostname or "").lower()
+            has_unsafe_seg = False
+            for seg in parsed_vurl.path.split("/"):
+                decoded = urllib.parse.unquote(seg)
+                decoded_twice = urllib.parse.unquote(decoded)
+                for candidate in (seg, decoded, decoded_twice):
+                    if (
+                        candidate in (".", "..")
+                        or "/" in candidate
+                        or "\\" in candidate
+                        or any(ord(c) < 0x20 or ord(c) == 0x7F for c in candidate)
+                    ):
+                        has_unsafe_seg = True
+                        break
+                if has_unsafe_seg:
+                    break
+            if parsed_vurl.username is not None or parsed_vurl.password is not None or "@" in parsed_vurl.netloc:
+                errors.append(f"{label}: vendorUrl must not contain userinfo")
+            elif not vhost or vhost.endswith("."):
+                errors.append(f"{label}: vendorUrl hostname must not end with a trailing dot")
+            elif has_unsafe_seg:
+                errors.append(f"{label}: vendorUrl must not contain dot or encoded separator path segments")
+            elif "/refs/heads/" in parsed_vurl.path or "/refs/tags/" in parsed_vurl.path:
+                errors.append(f"{label}: vendorUrl must be pinned to a 40-char lowercase hex commit SHA")
+            elif vhost in ("github.com", "www.github.com"):
+                m = re.fullmatch(r"/[^/]+/[^/]+/(?:tree|blob|commit)/([0-9a-f]{40})(?:/.*)?", parsed_vurl.path)
+                if not m:
+                    errors.append(f"{label}: vendorUrl must be pinned to a 40-char lowercase hex commit SHA")
+                elif isinstance(vrev, str) and SHA1_RE.fullmatch(vrev) and m.group(1) != vrev:
+                    errors.append(f"{label}: vendorUrl commit SHA does not match vendorRevision {vrev}")
+            elif vhost == "raw.githubusercontent.com":
+                m = re.fullmatch(r"/[^/]+/[^/]+/([0-9a-f]{40})/.+", parsed_vurl.path)
+                if not m:
+                    errors.append(f"{label}: vendorUrl raw GitHub URL must be pinned to a 40-char lowercase hex commit SHA")
+                elif isinstance(vrev, str) and SHA1_RE.fullmatch(vrev) and m.group(1) != vrev:
+                    errors.append(f"{label}: vendorUrl commit SHA does not match vendorRevision {vrev}")
+            else:
+                m = re.search(r"/([0-9a-f]{40})(?:/|$)", parsed_vurl.path)
+                if not m:
+                    errors.append(f"{label}: vendorUrl must be pinned to a 40-char lowercase hex commit SHA")
+                elif isinstance(vrev, str) and SHA1_RE.fullmatch(vrev) and m.group(1) != vrev:
+                    errors.append(f"{label}: vendorUrl commit SHA does not match vendorRevision {vrev}")
+    if "licenseState" in entry and entry.get("licenseState") not in SHIPPABLE_LICENSE_STATES:
+        errors.append(
+            f"{label}: licenseState must be shippable ({sorted(SHIPPABLE_LICENSE_STATES)}), got {entry.get('licenseState')!r}"
         )
 
     errors.extend(
@@ -511,11 +628,12 @@ def validate_manifest_entry(
     ):
         errors.append(f"{label}: keyMap must be a JSON object mapping strings to strings")
 
+    max_rom_bytes = MAX_ROM_BYTES_BY_PROFILE.get(effective_sys, MAX_BASE_CHIP8_ROM_BYTES)
     if len(rom_bytes) == 0:
         errors.append(f"{label}: ROM binary is empty (0 bytes)")
-    if len(rom_bytes) > MAX_BASE_CHIP8_ROM_BYTES:
+    if len(rom_bytes) > max_rom_bytes:
         errors.append(
-            f"{label}: ROM exceeds max base CHIP-8 size ({len(rom_bytes)} > {MAX_BASE_CHIP8_ROM_BYTES})"
+            f"{label}: ROM exceeds max {effective_sys} size ({len(rom_bytes)} > {max_rom_bytes})"
         )
     declared_size = entry.get("sizeBytes")
     if (
@@ -537,7 +655,7 @@ def validate_manifest_entry(
         )
 
     if eid is not None:
-        expected_link = f"/try/system/chip8/cart/{to_kebab_slug(eid)}/?sha256={actual_sha256[:12]}"
+        expected_link = f"/try/system/{effective_sys}/cart/{to_kebab_slug(eid)}/?sha256={actual_sha256[:12]}"
         if entry.get("deepLink") != expected_link:
             errors.append(
                 f"{label}: deepLink mismatch (expected {expected_link!r}, got {entry.get('deepLink')!r})"
@@ -549,13 +667,14 @@ def validate_manifest_entry(
             errors.append(f"{eid}: not present in inventory.json")
         else:
             actual_blob = git_blob_sha1(rom_bytes)
-            if inv.get("verdict") != APPROVED_BASE_VERDICT:
+            if inv.get("verdict") not in APPROVED_VERDICTS:
                 errors.append(
-                    f"{eid}: inventory verdict is {inv.get('verdict')!r}, not {APPROVED_BASE_VERDICT}"
+                    f"{eid}: inventory verdict is {inv.get('verdict')!r}, not in {sorted(APPROVED_VERDICTS)}"
                 )
-            if inv.get("platform") != "chip8":
+            expected_prof = PLATFORM_TO_PROFILE.get(inv.get("platform", ""))
+            if expected_prof != entry.get("profileId"):
                 errors.append(
-                    f"{eid}: inventory platform mismatch ({inv.get('platform')!r} != 'chip8')"
+                    f"{eid}: inventory platform mismatch ({inv.get('platform')!r} -> {expected_prof!r} != {entry.get('profileId')!r})"
                 )
             if inv.get("gitBlobSha1") != actual_blob:
                 errors.append(
@@ -570,7 +689,7 @@ def validate_manifest_entry(
     return errors
 
 
-def fetch_url(url: str) -> bytes:
+def fetch_url(url: str, max_bytes: int = MAX_ANY_CHIP8_ROM_BYTES) -> bytes:
     if not url.startswith(EXPECTED_RAW_PREFIX):
         raise ValueError(f"refusing to fetch URL outside pinned roms prefix: {url!r}")
     req = urllib.request.Request(
@@ -579,10 +698,10 @@ def fetch_url(url: str) -> bytes:
     with urllib.request.urlopen(req, timeout=30) as resp:
         if resp.status != 200:
             raise OSError(f"HTTP {resp.status} fetching {url}")
-        data = resp.read(MAX_BASE_CHIP8_ROM_BYTES + 1)
-        if len(data) > MAX_BASE_CHIP8_ROM_BYTES:
+        data = resp.read(max_bytes + 1)
+        if len(data) > max_bytes:
             raise OSError(
-                f"remote ROM exceeded {MAX_BASE_CHIP8_ROM_BYTES} bytes before buffering: {url}"
+                f"remote ROM exceeded {max_bytes} bytes before buffering: {url}"
             )
         return data
 
@@ -600,13 +719,15 @@ def cmd_fetch_base(inventory_path: Path, roms_dir: Path, emit_json: bool) -> int
     if inv_errors:
         return emit_result(False, inv_errors, {"mode": "fetch-base"}, emit_json, code=1)
 
-    approved = [e for e in inventory["entries"] if e["verdict"] == APPROVED_BASE_VERDICT]
+    approved = [e for e in inventory["entries"] if e["verdict"] in APPROVED_VERDICTS]
     roms_dir.mkdir(parents=True, exist_ok=True)
     fetched = 0
     reused = 0
     total_bytes = 0
     for entry in approved:
         eid = entry["id"]
+        profile = PLATFORM_TO_PROFILE[entry["platform"]]
+        max_bytes = MAX_ROM_BYTES_BY_PROFILE[profile]
         dest = roms_dir / f"{eid}.ch8"
         if dest.is_symlink():
             print(f"error: refusing to touch symlink ROM path: {dest}", file=sys.stderr)
@@ -623,14 +744,14 @@ def cmd_fetch_base(inventory_path: Path, roms_dir: Path, emit_json: bool) -> int
                 continue
         url = entry["upstreamUrl"]
         try:
-            data = fetch_url(url)
+            data = fetch_url(url, max_bytes=max_bytes)
         except (OSError, ValueError, urllib.error.URLError) as exc:
             print(f"error: failed to fetch {eid} from {url}: {exc}", file=sys.stderr)
             return 2
-        if len(data) == 0 or len(data) > MAX_BASE_CHIP8_ROM_BYTES:
+        if len(data) == 0 or len(data) > max_bytes:
             return emit_result(
                 False,
-                [f"{eid}: fetched ROM size {len(data)} outside 1..{MAX_BASE_CHIP8_ROM_BYTES}"],
+                [f"{eid}: fetched ROM size {len(data)} outside 1..{max_bytes}"],
                 {"mode": "fetch-base"},
                 emit_json,
                 code=1,
@@ -684,6 +805,8 @@ def render_notices_markdown(cartridges: list[dict], cc0_text: str) -> str:
         "",
         f"- **Archive**: `{PINNED_REPO}`",
         f"- **Pinned Commit**: `{PINNED_REVISION}`",
+        f"- **Vendor Mirror**: `{VENDOR_TREE_URL}`",
+        f"- **Vendor Revision**: `{VENDOR_REVISION}`",
         f"- **`programs.json` Blob SHA-1**: `{PROGRAMS_JSON_BLOB_SHA1}`",
         f"- **`Readme.md` Blob SHA-1**: `{ARCHIVE_README_BLOB_SHA1}`",
         "- **License**: `CC0-1.0` (Creative Commons Zero v1.0 Universal)",
@@ -698,7 +821,7 @@ def render_notices_markdown(cartridges: list[dict], cc0_text: str) -> str:
     lines.extend(
         [
             "",
-            "## Shipped Base CHIP-8 ROMs (40 Verified Entries)",
+            f"## Shipped CHIP-8 / Super-CHIP / XO-CHIP ROMs ({len(cartridges)} Verified Entries)",
             "",
             "| Cartridge ID | Title | Creator | Release | License | Bytes | SHA-256 | Upstream URL |",
             "|---|---|---|---|---|---:|---|---|",
@@ -752,8 +875,8 @@ def build_artifacts(inventory: dict, roms_dir: Path, cc0_text: str) -> tuple[dic
         return {}, {}, "", errors
 
     approved = sorted(
-        (e for e in inventory["entries"] if e["verdict"] == APPROVED_BASE_VERDICT),
-        key=lambda e: to_kebab_slug(e["id"]),
+        (e for e in inventory["entries"] if e["verdict"] in APPROVED_VERDICTS),
+        key=lambda e: (PLATFORM_TO_PROFILE[e["platform"]], to_kebab_slug(e["id"])),
     )
     inv_by_id = {e["id"]: e for e in inventory["entries"]}
     cartridges: list[dict] = []
@@ -762,6 +885,8 @@ def build_artifacts(inventory: dict, roms_dir: Path, cc0_text: str) -> tuple[dic
     for entry in approved:
         eid = entry["id"]
         slug = to_kebab_slug(eid)
+        profile_id = PLATFORM_TO_PROFILE[entry["platform"]]
+        system_id = profile_id
         rom_file = roms_dir / f"{eid}.ch8"
         try:
             data = read_regular_bytes(rom_file)
@@ -769,24 +894,28 @@ def build_artifacts(inventory: dict, roms_dir: Path, cc0_text: str) -> tuple[dic
             errors.append(f"{eid}: cannot read ROM file: {exc}")
             continue
         digest = sha256_hex(data)
+        vendor_url = f"{VENDOR_BLOB_PREFIX}{eid}.ch8"
         record = {
             "schema": "id.cartridge-manifest/v1",
-            "cartridgeId": f"chip8/{slug}",
-            "systemId": "chip8",
-            "profileId": "chip8",
+            "cartridgeId": f"{system_id}/{slug}",
+            "systemId": system_id,
+            "profileId": profile_id,
             "title": entry["title"],
             "creator": entry["creator"],
             "releaseDate": entry["releaseDate"],
             "spdx": entry["spdx"],
+            "licenseState": "declared",
             "upstreamUrl": entry["upstreamUrl"],
             "upstreamRevision": entry["upstreamRevision"],
+            "vendorUrl": vendor_url,
+            "vendorRevision": VENDOR_REVISION,
             "sha256": digest,
             "sizeBytes": len(data),
             "description": entry["description"],
             "licenseEvidence": entry["licenseEvidence"],
             "quirks": entry.get("quirks", {}),
             "keyMap": entry.get("keyMap", {}),
-            "deepLink": f"/try/system/chip8/cart/{slug}/?sha256={digest[:12]}",
+            "deepLink": f"/try/system/{system_id}/cart/{slug}/?sha256={digest[:12]}",
         }
         entry_errors = validate_manifest_entry(record, data, inv_by_id)
         if entry_errors:
@@ -796,12 +925,17 @@ def build_artifacts(inventory: dict, roms_dir: Path, cc0_text: str) -> tuple[dic
         notice_items.append(
             {
                 "cartridgeId": record["cartridgeId"],
+                "systemId": record["systemId"],
+                "profileId": record["profileId"],
                 "title": record["title"],
                 "creator": record["creator"],
                 "spdx": record["spdx"],
+                "licenseState": record["licenseState"],
                 "sha256": record["sha256"],
                 "sizeBytes": record["sizeBytes"],
                 "upstreamUrl": record["upstreamUrl"],
+                "vendorUrl": record["vendorUrl"],
+                "vendorRevision": record["vendorRevision"],
             }
         )
 
@@ -809,9 +943,14 @@ def build_artifacts(inventory: dict, roms_dir: Path, cc0_text: str) -> tuple[dic
         "schema": "id.cartridge-manifest/v1",
         "systemId": "chip8",
         "profileId": "chip8",
+        "profiles": ["chip8", "superchip", "xochip"],
         "sourceRepo": PINNED_REPO,
         "upstreamRevision": PINNED_REVISION,
+        "vendorRepo": VENDOR_REPO,
+        "vendorUrl": VENDOR_TREE_URL,
+        "vendorRevision": VENDOR_REVISION,
         "spdx": APPROVED_BASE_SPDX,
+        "licenseState": "declared",
         "policy": {
             "noNC": True,
             "noGPL": True,
@@ -826,15 +965,18 @@ def build_artifacts(inventory: dict, roms_dir: Path, cc0_text: str) -> tuple[dic
         "systemId": NOTICE_SYSTEM_ID,
         "component": NOTICE_COMPONENT,
         "spdx": APPROVED_BASE_SPDX,
-        "upstreamUrl": PINNED_REPO,
+        "licenseState": "declared",
+        "upstreamUrl": PINNED_TREE_URL,
         "revision": PINNED_REVISION,
+        "vendorUrl": VENDOR_TREE_URL,
+        "vendorRevision": VENDOR_REVISION,
         "attribution": NOTICE_ATTRIBUTION,
         "evidence": NOTICE_EVIDENCE,
         "commercialUse": True,
         "copyleftFamily": "none",
         "licenseText": cc0_text.strip(),
         "id": "chip8-archive",
-        "title": "CHIP-8 Community Archive (Base CHIP-8 Subset)",
+        "title": "CHIP-8 Community Archive (CHIP-8, Super-CHIP & XO-CHIP)",
         "archiveUrl": PINNED_REPO,
         "upstreamRevision": PINNED_REVISION,
         "programsJsonBlobSha1": PROGRAMS_JSON_BLOB_SHA1,
@@ -915,7 +1057,7 @@ def cmd_verify(
         return emit_result(False, errors, {"mode": "verify"}, emit_json, code=1)
 
     inv_by_id = {e["id"]: e for e in inventory["entries"]}
-    expected_ids = {e["id"] for e in inventory["entries"] if e["verdict"] == APPROVED_BASE_VERDICT}
+    expected_ids = {e["id"] for e in inventory["entries"] if e["verdict"] in APPROVED_VERDICTS}
 
     if not isinstance(manifest, dict):
         errors.append("manifest.json must be a JSON object")
@@ -1015,8 +1157,11 @@ def cmd_verify(
             "systemId": NOTICE_SYSTEM_ID,
             "component": NOTICE_COMPONENT,
             "spdx": APPROVED_BASE_SPDX,
-            "upstreamUrl": PINNED_REPO,
+            "licenseState": "declared",
+            "upstreamUrl": PINNED_TREE_URL,
             "revision": PINNED_REVISION,
+            "vendorUrl": VENDOR_TREE_URL,
+            "vendorRevision": VENDOR_REVISION,
             "attribution": NOTICE_ATTRIBUTION,
             "evidence": NOTICE_EVIDENCE,
             "commercialUse": True,

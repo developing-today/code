@@ -30,7 +30,7 @@ expect {
         [0, 0, 0, 1],
         [1, 2, 3, 4, 5, 6, 7],
         [0, 15, 16, 127, 128, 254, 255],
-        List.map_with_index(List.repeat(0.U8, 32), |_, i| Num.to_u8(i * 7 + 3)),
+        List.map_with_index(List.repeat(0.U8, 32), |_, i| U64.to_u8_wrap(i * 7 + 3)),
     ]
     List.all(vectors, round_trip_all)
 }

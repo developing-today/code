@@ -30,12 +30,12 @@ For a miss subset S, let P(S) be the sum of size times expected ratio
 and n(S) the number of items. Times are computed before rounding. The
 selected byte estimate rounds the aggregate up to a whole byte.
 
-| Strategy | Estimated bytes | Estimated milliseconds |
-| --- | --- | --- |
-| Individual for S | P(S) | ceil(n(S) / parallel) × latencyMs + P(S) / bandwidth + n(S) × overheadMs |
-| Reusable | bundleBytes + P(residual) | latencyMs + bundleBytes / selectedBandwidth + individual time for residual |
-| Custom | total × bundleRatio | latencyMs + total × bundleRatio / bandwidth + assemblyMs |
-| Partial | diffBytes | latencyMs + diffBytes / bandwidth |
+| Strategy         | Estimated bytes           | Estimated milliseconds                                                     |
+| ---------------- | ------------------------- | -------------------------------------------------------------------------- |
+| Individual for S | P(S)                      | ceil(n(S) / parallel) × latencyMs + P(S) / bandwidth + n(S) × overheadMs   |
+| Reusable         | bundleBytes + P(residual) | latencyMs + bundleBytes / selectedBandwidth + individual time for residual |
+| Custom           | total × bundleRatio       | latencyMs + total × bundleRatio / bandwidth + assemblyMs                   |
+| Partial          | diffBytes                 | latencyMs + diffBytes / bandwidth                                          |
 
 Only the container part of a hot reusable transfer uses edge bandwidth.
 The residual items always use the ordinary link.

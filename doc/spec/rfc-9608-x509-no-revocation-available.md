@@ -2,18 +2,18 @@
 
 ## Document Metadata
 
-| Field | Value |
-| --- | --- |
-| RFC Number | RFC 9608 |
-| Title | No Revocation Available for X.509 Public Key Certificates |
-| Category | Standards Track (Proposed Standard) |
-| Published | June 2024 |
-| Updates | RFC 5280 |
-| Authors | R. Housley (Vigil Security), T. Okubo (DigiCert), J. Mandel (AKAYLA) |
-| Working Group / Area | LAMPS / Security (SEC) |
-| Stream | IETF |
-| DOI | 10.17487/RFC9608 |
-| Canonical URL | https://www.rfc-editor.org/info/rfc9608/ |
+| Field                | Value                                                                |
+| -------------------- | -------------------------------------------------------------------- |
+| RFC Number           | RFC 9608                                                             |
+| Title                | No Revocation Available for X.509 Public Key Certificates            |
+| Category             | Standards Track (Proposed Standard)                                  |
+| Published            | June 2024                                                            |
+| Updates              | RFC 5280                                                             |
+| Authors              | R. Housley (Vigil Security), T. Okubo (DigiCert), J. Mandel (AKAYLA) |
+| Working Group / Area | LAMPS / Security (SEC)                                               |
+| Stream               | IETF                                                                 |
+| DOI                  | 10.17487/RFC9608                                                     |
+| Canonical URL        | https://www.rfc-editor.org/info/rfc9608/                             |
 
 ## 1. Overview and Scope
 
@@ -28,14 +28,14 @@ The extension targets two primary operational profiles where revocation checking
 
 The `noRevAvail` extension is identified by OID `id-ce-noRevAvail` under the standard X.509 `id-ce` arc (`2.5.29`):
 
-| Parameter | Normative Value |
-| --- | --- |
-| Extension Name | `noRevAvail` |
-| ASN.1 Identifier | `id-ce-noRevAvail OBJECT IDENTIFIER ::= { id-ce 56 }` |
-| Dotted OID | `2.5.29.56` |
-| ASN.1 Syntax | `NoRevAvail ::= NULL` |
-| DER `extnValue` Payload | `0500`H (2-byte DER encoding of ASN.1 `NULL`) |
-| Criticality | MUST be non-critical (`FALSE`) |
+| Parameter               | Normative Value                                       |
+| ----------------------- | ----------------------------------------------------- |
+| Extension Name          | `noRevAvail`                                          |
+| ASN.1 Identifier        | `id-ce-noRevAvail OBJECT IDENTIFIER ::= { id-ce 56 }` |
+| Dotted OID              | `2.5.29.56`                                           |
+| ASN.1 Syntax            | `NoRevAvail ::= NULL`                                 |
+| DER `extnValue` Payload | `0500`H (2-byte DER encoding of ASN.1 `NULL`)         |
+| Criticality             | MUST be non-critical (`FALSE`)                        |
 
 Because criticality MUST be `FALSE`, legacy relying parties that do not recognize `id-ce-noRevAvail` ignore the extension without failing basic certificate parsing, while RFC 9608-aware validators skip revocation lookups for the certificate.
 
@@ -72,9 +72,9 @@ RFC 9608 explicitly clarifies that `noRevAvail` is NOT a substitute for `id-pkix
 
 RFC 9608 registers one ASN.1 module identifier in the IANA `SMI Security for PKIX Module Identifier` registry (`1.3.6.1.5.5.7.0`):
 
-| Decimal | Description | Reference |
-| --- | --- | --- |
-| `110` | `id-mod-noRevAvail` | RFC 9608 |
+| Decimal | Description         | Reference |
+| ------- | ------------------- | --------- |
+| `110`   | `id-mod-noRevAvail` | RFC 9608  |
 
 ## 7. Implementation Checklist
 

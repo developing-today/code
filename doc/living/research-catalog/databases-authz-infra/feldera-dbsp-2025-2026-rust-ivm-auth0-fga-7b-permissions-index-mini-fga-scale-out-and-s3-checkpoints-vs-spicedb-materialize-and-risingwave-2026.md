@@ -56,14 +56,14 @@ Okta's Auth0 FGA team built the **Permissions Index** (Early Access, modeled con
 
 Published production benchmark figures from a **single Feldera pipeline** (isolated Kubernetes pod) in the Auth0 FGA deployment ([Auth0 and Feldera](https://www.feldera.com/blog/auth0-and-feldera-incrementally-computing-7-billion-permission-checks)):
 
-| Metric | Observed Production Value | Architectural Significance |
-| --- | --- | --- |
-| Directly assigned relations | `4.5B+` | Base tuple table ingested into Feldera |
-| Derived relations | `5.4B+` | Recursively expanded transitive memberships |
-| Total permissions index size | `7.1B+` | Materialized `(user, relation, object)` pairs |
-| End-to-end index update latency | `194.57 ms` avg / `5.46 s` max | Near-real-time delta propagation after tuple mutations |
-| Max used memory (RAM) | `58 GB` | Confirms ~200:1 disk-to-RAM ratio via `rkyv`/LSM spilling |
-| Max used storage (NVMe/disk) | `11.8 TB` | Larger-than-RAM state on a single Kubernetes pod |
+| Metric                          | Observed Production Value      | Architectural Significance                                |
+| ------------------------------- | ------------------------------ | --------------------------------------------------------- |
+| Directly assigned relations     | `4.5B+`                        | Base tuple table ingested into Feldera                    |
+| Derived relations               | `5.4B+`                        | Recursively expanded transitive memberships               |
+| Total permissions index size    | `7.1B+`                        | Materialized `(user, relation, object)` pairs             |
+| End-to-end index update latency | `194.57 ms` avg / `5.46 s` max | Near-real-time delta propagation after tuple mutations    |
+| Max used memory (RAM)           | `58 GB`                        | Confirms ~200:1 disk-to-RAM ratio via `rkyv`/LSM spilling |
+| Max used storage (NVMe/disk)    | `11.8 TB`                      | Larger-than-RAM state on a single Kubernetes pod          |
 
 To prevent stale reads from violating security invariants (the Zanzibar "new enemy" problem), Auth0 FGA annotates materialized outputs with **freshness markers**: hot-path checks query the precomputed index when its watermark is at or beyond the required consistency token, and transparently fall back to live FGA graph evaluation when an update is still in flight.
 
@@ -78,15 +78,15 @@ Released December 16, 2026, [`feldera/mini-fga`](https://github.com/feldera/mini
 
 ## 3. Comparative Matrix: Feldera vs. SpiceDB Materialize, OpenFGA & RisingWave
 
-| Dimension | Feldera (OSS + Enterprise) | SpiceDB + Materialize | OpenFGA (Standalone) | RisingWave (`v2.8`–`v3.2-rc.1`) |
-| --- | --- | --- | --- | --- |
-| Core Engine | Rust DBSP IVM, shared-nothing `rkyv` LSM | Go Zanzibar engine + Materialize add-on | Go ReBAC graph evaluator (PostgreSQL/MySQL/SQLite) | Rust streaming SQL, Hummock S3 LSM + DataFusion |
-| Recursion & ReBAC | Native `DECLARE RECURSIVE VIEW` + `but not` (`EXCEPT`) | Native Zanzibar schema + precomputed Leopard-like index | Native OpenFGA DSL; read-time graph traversal | Limited recursive IVM; optimized for streaming SQL/OLAP |
-| Bulk RAG / Search Filtering | Single `MGET` via Redis/Valkey sink or Kafka delta stream | Dedicated Materialize lookup APIs | `ListObjects` caps at 1,000 objects / 3 s by default | SQL materialized views queried via Postgres wire protocol |
-| Larger-Than-RAM Footprint | Proven `11.8 TB` state in `58 GB` RAM on 1 pod | Distributed datastore + Materialize cluster | Bound by relational DB indexes & traversal fan-out | Object-store-first Hummock LSM; multi-component cluster |
-| Multi-Node Scale-Out | **Enterprise** (`Scale-Out` via Transactions, Oct 2026) | Commercial / Enterprise Materialize | Horizontal stateless API replicas over shared DB | Open-source distributed compute + meta + compactor |
-| Core License | `MIT OR Apache-2.0` (core); Enterprise for Scale-Out | Apache-2.0 (SpiceDB core); commercial Materialize | Apache-2.0 | Apache-2.0 (open-core boundary for enterprise features) |
-| Best Fit in `developing-today/code` | Single-pod Rust IVM sidecar for `id`/`atlas` bulk AuthZ + Valkey sink | Primary source-of-truth ReBAC when full Zanzibar semantics & Check API needed | Lightweight ReBAC for smaller tenant graphs | Multi-source streaming SQL pipelines & Iceberg v3 lakehouse sync |
+| Dimension                           | Feldera (OSS + Enterprise)                                            | SpiceDB + Materialize                                                         | OpenFGA (Standalone)                                 | RisingWave (`v2.8`–`v3.2-rc.1`)                                  |
+| ----------------------------------- | --------------------------------------------------------------------- | ----------------------------------------------------------------------------- | ---------------------------------------------------- | ---------------------------------------------------------------- |
+| Core Engine                         | Rust DBSP IVM, shared-nothing `rkyv` LSM                              | Go Zanzibar engine + Materialize add-on                                       | Go ReBAC graph evaluator (PostgreSQL/MySQL/SQLite)   | Rust streaming SQL, Hummock S3 LSM + DataFusion                  |
+| Recursion & ReBAC                   | Native `DECLARE RECURSIVE VIEW` + `but not` (`EXCEPT`)                | Native Zanzibar schema + precomputed Leopard-like index                       | Native OpenFGA DSL; read-time graph traversal        | Limited recursive IVM; optimized for streaming SQL/OLAP          |
+| Bulk RAG / Search Filtering         | Single `MGET` via Redis/Valkey sink or Kafka delta stream             | Dedicated Materialize lookup APIs                                             | `ListObjects` caps at 1,000 objects / 3 s by default | SQL materialized views queried via Postgres wire protocol        |
+| Larger-Than-RAM Footprint           | Proven `11.8 TB` state in `58 GB` RAM on 1 pod                        | Distributed datastore + Materialize cluster                                   | Bound by relational DB indexes & traversal fan-out   | Object-store-first Hummock LSM; multi-component cluster          |
+| Multi-Node Scale-Out                | **Enterprise** (`Scale-Out` via Transactions, Oct 2026)               | Commercial / Enterprise Materialize                                           | Horizontal stateless API replicas over shared DB     | Open-source distributed compute + meta + compactor               |
+| Core License                        | `MIT OR Apache-2.0` (core); Enterprise for Scale-Out                  | Apache-2.0 (SpiceDB core); commercial Materialize                             | Apache-2.0                                           | Apache-2.0 (open-core boundary for enterprise features)          |
+| Best Fit in `developing-today/code` | Single-pod Rust IVM sidecar for `id`/`atlas` bulk AuthZ + Valkey sink | Primary source-of-truth ReBAC when full Zanzibar semantics & Check API needed | Lightweight ReBAC for smaller tenant graphs          | Multi-source streaming SQL pipelines & Iceberg v3 lakehouse sync |
 
 ## 4. Relevance & Integration Blueprint for `developing-today/code`
 
@@ -106,11 +106,11 @@ Released December 16, 2026, [`feldera/mini-fga`](https://github.com/feldera/mini
 
 ## 6. Primary Sources
 
-1. Tyler Nix (Okta) & Will Vedder, *[Auth0 and Feldera: Incrementally Computing 7 Billion+ Permission Checks](https://www.feldera.com/blog/auth0-and-feldera-incrementally-computing-7-billion-permission-checks)*, Feldera Blog, Sep 18, 2026.
-2. Feldera Engineering, *[Build your own fine-grained authorization for AI agents with Feldera](https://www.feldera.com/blog/fine-grained-authorization-for-ai-agents)* & [`feldera/mini-fga`](https://github.com/feldera/mini-fga), Dec 16, 2026.
-3. Ben Pfaff, *[Introducing Feldera Scale-Out: Get to Real Time in Half the Time](https://www.feldera.com/blog/feldera-scale-out)*, Feldera Blog, Oct 20, 2026.
-4. Leonid Ryzhyk, *[Fine-Grained Authorization with Recursive SQL](https://www.feldera.com/blog/fine-grained-authorization)*, Feldera Blog, Jun 2, 2026.
-5. Lalith Suresh, *[Feldera in 2025: Building the Future of Incremental Compute](https://www.feldera.com/blog/feldera-in-2025-building-the-future-of-incremental-compute)*, Feldera Blog, Dec 19, 2025.
-6. Feldera Engineering, *[Your streaming analytics needs more state than you think](https://www.feldera.com/blog/streaming-needs-storage)*, Feldera Blog, Jul 11, 2024.
+1. Tyler Nix (Okta) & Will Vedder, _[Auth0 and Feldera: Incrementally Computing 7 Billion+ Permission Checks](https://www.feldera.com/blog/auth0-and-feldera-incrementally-computing-7-billion-permission-checks)_, Feldera Blog, Sep 18, 2026.
+2. Feldera Engineering, _[Build your own fine-grained authorization for AI agents with Feldera](https://www.feldera.com/blog/fine-grained-authorization-for-ai-agents)_ & [`feldera/mini-fga`](https://github.com/feldera/mini-fga), Dec 16, 2026.
+3. Ben Pfaff, _[Introducing Feldera Scale-Out: Get to Real Time in Half the Time](https://www.feldera.com/blog/feldera-scale-out)_, Feldera Blog, Oct 20, 2026.
+4. Leonid Ryzhyk, _[Fine-Grained Authorization with Recursive SQL](https://www.feldera.com/blog/fine-grained-authorization)_, Feldera Blog, Jun 2, 2026.
+5. Lalith Suresh, _[Feldera in 2025: Building the Future of Incremental Compute](https://www.feldera.com/blog/feldera-in-2025-building-the-future-of-incremental-compute)_, Feldera Blog, Dec 19, 2025.
+6. Feldera Engineering, _[Your streaming analytics needs more state than you think](https://www.feldera.com/blog/streaming-needs-storage)_, Feldera Blog, Jul 11, 2024.
 7. Feldera Repository Licensing: [`feldera/feldera/Cargo.toml`](https://github.com/feldera/feldera/blob/main/Cargo.toml) & [`LICENSE`](https://github.com/feldera/feldera/blob/main/LICENSE) (`MIT OR Apache-2.0`).
-8. *[Fixing the Fixpoint: A Formal Theory of Convergence Detection for Differential Dataflow](https://arxiv.org/html/2610.00530v1)*, arXiv:2610.00530, Sep 30, 2026.
+8. _[Fixing the Fixpoint: A Formal Theory of Convergence Detection for Differential Dataflow](https://arxiv.org/html/2610.00530v1)_, arXiv:2610.00530, Sep 30, 2026.

@@ -2,17 +2,17 @@
 
 ## Document Metadata
 
-| Field | Value |
-| --- | --- |
-| RFC Number | RFC 9729 |
-| Title | The Concealed HTTP Authentication Scheme |
-| Category | Standards Track (Proposed Standard) |
-| Published | February 2025 |
-| Authors | D. Schinazi (Google), D. Oliver (Guardian Project), J. Hoyland (Cloudflare) |
-| Working Group / Area | HTTP (HTTPBIS) / Web and Internet Transport (WIT) |
-| Stream | IETF |
-| DOI | 10.17487/RFC9729 |
-| Canonical URL | https://www.rfc-editor.org/info/rfc9729/ |
+| Field                | Value                                                                       |
+| -------------------- | --------------------------------------------------------------------------- |
+| RFC Number           | RFC 9729                                                                    |
+| Title                | The Concealed HTTP Authentication Scheme                                    |
+| Category             | Standards Track (Proposed Standard)                                         |
+| Published            | February 2025                                                               |
+| Authors              | D. Schinazi (Google), D. Oliver (Guardian Project), J. Hoyland (Cloudflare) |
+| Working Group / Area | HTTP (HTTPBIS) / Web and Internet Transport (WIT)                           |
+| Stream               | IETF                                                                        |
+| DOI                  | 10.17487/RFC9729                                                            |
+| Canonical URL        | https://www.rfc-editor.org/info/rfc9729/                                    |
 
 ## 1. Overview and Scope
 
@@ -69,13 +69,13 @@ Following the TLS 1.3 `CertificateVerify` domain-separation pattern (RFC 8446 Se
 
 All five parameters are **REQUIRED** under the `Concealed` scheme. Byte sequences use **base64url without quotes and without padding** (`*( ALPHA / DIGIT / "-" / "_" )`); integers use base-10 digits without leading zeroes except `"0"` (`%x31-39 1*4( DIGIT ) / "0"`).
 
-| Parameter | Encoding | Purpose |
-| --- | --- | --- |
-| `k` | base64url byte sequence | Key ID pointing to the backend's authorized public-key database entry |
-| `a` | base64url byte sequence | Client public key (prevents key-confusion attacks) |
-| `s` | integer (`0`..`65535`) | IANA TLS `SignatureScheme` code point (e.g., `2055` for Ed25519) |
-| `v` | base64url byte sequence | 16-byte `Verification` value from the TLS exporter output |
-| `p` | base64url byte sequence | Cryptographic signature (proof) computed over the prefixed Signature Input |
+| Parameter | Encoding                | Purpose                                                                    |
+| --------- | ----------------------- | -------------------------------------------------------------------------- |
+| `k`       | base64url byte sequence | Key ID pointing to the backend's authorized public-key database entry      |
+| `a`       | base64url byte sequence | Client public key (prevents key-confusion attacks)                         |
+| `s`       | integer (`0`..`65535`)  | IANA TLS `SignatureScheme` code point (e.g., `2055` for Ed25519)           |
+| `v`       | base64url byte sequence | 16-byte `Verification` value from the TLS exporter output                  |
+| `p`       | base64url byte sequence | Cryptographic signature (proof) computed over the prefixed Signature Input |
 
 ## 4. Split Frontend / Backend Server Architecture
 
@@ -97,17 +97,17 @@ RFC 9729 explicitly supports both monolithic origins and split deployments where
 - **Mandatory TLS session binding**: Clients MUST NOT use `Concealed` unless either:
   1. TLS version is **1.3 or higher** (RFC 8446), or
   2. TLS version is **1.2** with the **Extended Master Secret** extension negotiated (RFC 7627).
-  Servers receiving `Concealed` on non-compliant connections MUST treat authentication as absent.
+     Servers receiving `Concealed` on non-compliant connections MUST treat authentication as absent.
 - **Freshness and multiplexing**: Proofs are bound to the TLS connection rather than individual HTTP requests (improving HPACK/QPACK compression). Servers needing tighter freshness can trigger connection rotation (e.g., HTTP/3 `GOAWAY`). Clients multiplexing distinct security contexts on one connection MUST isolate header visibility.
 - **Key hygiene**: Asymmetric keys used for `Concealed` MUST NOT be reused in other protocols; origin-specific keys prevent cross-origin request linkability.
 
 ## 6. IANA Registrations
 
-| Registry | Registered Entry | Details |
-| --- | --- | --- |
-| HTTP Authentication Schemes | `Concealed` | Reference: RFC 9729 |
-| TLS Exporter Labels | `EXPORTER-HTTP-Concealed-Authentication` | `DTLS-OK: N`, `Recommended: Y` |
-| HTTP Field Name Registry | `Concealed-Auth-Export` | Status: `permanent`, Structured Type: `Item` |
+| Registry                    | Registered Entry                         | Details                                      |
+| --------------------------- | ---------------------------------------- | -------------------------------------------- |
+| HTTP Authentication Schemes | `Concealed`                              | Reference: RFC 9729                          |
+| TLS Exporter Labels         | `EXPORTER-HTTP-Concealed-Authentication` | `DTLS-OK: N`, `Recommended: Y`               |
+| HTTP Field Name Registry    | `Concealed-Auth-Export`                  | Status: `permanent`, Structured Type: `Item` |
 
 ## 7. Implementation Guidance
 

@@ -30,7 +30,7 @@ RFC 9812 updates Section 2.3, paragraph 1 of RFC 7249 by adding the explicit req
 
 ## 5. Historical Stream Clarification (RFC 1881)
 
-RFC 9812 also clarifies that RFC 1881 (*IPv6 Address Allocation Management*) belongs to the IETF Stream (per RFC 8729) rather than being misclassified as `"Legacy"`.
+RFC 9812 also clarifies that RFC 1881 (_IPv6 Address Allocation Management_) belongs to the IETF Stream (per RFC 8729) rather than being misclassified as `"Legacy"`.
 
 ## 6. IANA Considerations
 

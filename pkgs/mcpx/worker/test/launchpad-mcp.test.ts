@@ -1,9 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import {
-  LAUNCHPAD_CATALOG_SCOPE,
-  LAUNCHPAD_CATALOG_TOOL,
-  searchLaunchpadCatalog,
-} from "../src/launchpad-mcp";
+import { LAUNCHPAD_CATALOG_SCOPE, LAUNCHPAD_CATALOG_TOOL, searchLaunchpadCatalog } from "../src/launchpad-mcp";
 
 const owner = {
   ownerVerified: true,
@@ -43,8 +39,15 @@ describe("private Launchpad catalog provider", () => {
   it("rejects input outside the query/limit schema without fetching", async () => {
     const fetchCatalog = vi.fn();
     for (const args of [
-      null, [], { url: "https://example.test" }, { cookie: "value" }, { limit: 13 },
-      { limit: 0 }, { limit: 1.2 }, { query: "x".repeat(97) }, { query: 1 },
+      null,
+      [],
+      { url: "https://example.test" },
+      { cookie: "value" },
+      { limit: 13 },
+      { limit: 0 },
+      { limit: 1.2 },
+      { query: "x".repeat(97) },
+      { query: 1 },
     ]) {
       expect(await searchLaunchpadCatalog(owner, args, fetchCatalog)).toEqual({
         ok: false,
@@ -55,26 +58,30 @@ describe("private Launchpad catalog provider", () => {
   });
 
   it("uses one fixed GET and projects bounded public fields with a canonical launch path", async () => {
-    const fetchCatalog = vi.fn(async (_url: string, _init: RequestInit) => fixtureResponse([
-      { ...seed, id: "private-demo", visibility: "private" },
-      { ...seed, id: "hidden-demo", hidden: true },
-      { ...seed, id: "internal-demo", service: true },
-      { ...seed, id: "../strange" },
-      { ...seed, id: "x?side=effect" },
-      { ...seed, id: "unknown-kind", service: undefined },
-      { ...seed, launch: "https://example.test/private", owner_id: "account", permissions: ["hidden"] },
-      { ...seed, description: "duplicate" },
-      { ...seed, id: "other-game", title: "Other Game", description: "Not a match", primaryGenre: "racing" },
-    ]));
+    const fetchCatalog = vi.fn(async (_url: string, _init: RequestInit) =>
+      fixtureResponse([
+        { ...seed, id: "private-demo", visibility: "private" },
+        { ...seed, id: "hidden-demo", hidden: true },
+        { ...seed, id: "internal-demo", service: true },
+        { ...seed, id: "../strange" },
+        { ...seed, id: "x?side=effect" },
+        { ...seed, id: "unknown-kind", service: undefined },
+        { ...seed, launch: "https://example.test/private", owner_id: "account", permissions: ["hidden"] },
+        { ...seed, description: "duplicate" },
+        { ...seed, id: "other-game", title: "Other Game", description: "Not a match", primaryGenre: "racing" },
+      ]),
+    );
     expect(await searchLaunchpadCatalog(owner, { query: "RoGuElIkE", limit: 4 }, fetchCatalog)).toEqual({
       ok: true,
-      results: [{
-        id: "abyss-ledger",
-        title: "Abyss Ledger",
-        description: "Persistent roguelike",
-        primary_genre: "roguelike",
-        launch_path: "/try/player/?app=abyss-ledger",
-      }],
+      results: [
+        {
+          id: "abyss-ledger",
+          title: "Abyss Ledger",
+          description: "Persistent roguelike",
+          primary_genre: "roguelike",
+          launch_path: "/try/player/?app=abyss-ledger",
+        },
+      ],
     });
     expect(fetchCatalog).toHaveBeenCalledOnce();
     const [url, init] = fetchCatalog.mock.calls[0]!;
@@ -88,10 +95,16 @@ describe("private Launchpad catalog provider", () => {
   });
 
   it("limits results and cleans upstream display values without exposing other fields", async () => {
-    const fetchCatalog = async () => fixtureResponse(Array.from({ length: 20 }, (_, j) => ({
-      ...seed, id: "game-" + j, title: "\u202e" + "z".repeat(103), description: "d".repeat(330),
-      primaryGenre: "genre\nname",
-    })));
+    const fetchCatalog = async () =>
+      fixtureResponse(
+        Array.from({ length: 20 }, (_, j) => ({
+          ...seed,
+          id: "game-" + j,
+          title: "\u202e" + "z".repeat(103),
+          description: "d".repeat(330),
+          primaryGenre: "genre\nname",
+        })),
+      );
     const result = await searchLaunchpadCatalog(owner, { limit: 12 }, fetchCatalog);
     expect(result.ok).toBe(true);
     if (!result.ok) return;

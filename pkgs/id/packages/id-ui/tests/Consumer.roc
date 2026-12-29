@@ -1,4 +1,5 @@
 import layout.Layout
+import ui.FocusTrap
 import ui.EmbedSlot
 import ui.FocusRing
 import ui.Viewport
@@ -81,3 +82,15 @@ expect Viewport.classify_width(360) == Compact
 
 ## SplitPane: one public behaviour each, through the package.
 expect SplitPane.layout_mode({ total_extent: 1000, divider_extent: 4, min_primary: 240, min_secondary: 360, primary_extent: 300, collapsed: Bool.False }) == SplitPane
+
+# Wrapping inside a dialog preserves the outside focus target on release.
+expect match FocusTrap.create(2) {
+    Ok(trap) => {
+        opened = FocusTrap.activate(trap, 7)
+        wrapped = FocusTrap.step_next(FocusTrap.step_next(opened))
+        released = FocusTrap.deactivate(wrapped)
+        wrapped.current_slot == 0 and !released.state.active and released.restore_slot == 7
+    }
+    Err(_) => Bool.False
+}
+expect FocusTrap.create(0) == Err(ZeroSlots)

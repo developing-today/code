@@ -110,6 +110,14 @@ interface ControlRow {
 export interface QueryOutcome {
   outcome: "hit" | "miss";
   result: Record<string, unknown>;
+  /**
+   * The vector this fill used, present only when the fill called
+   * the embed door or read a stored one for a not-yet-complete
+   * entry (#34352): the Worker feeds it to the hot list's
+   * admission path. `executeSearch` strips it from the response
+   * envelope — it is internal bookkeeping, never an answer.
+   */
+  fill_embedding?: number[];
   meta: {
     created_at: string;
     searched_at: string;
@@ -118,6 +126,17 @@ export interface QueryOutcome {
     search_ms: number | null;
     dims: number;
     model: string;
+    /**
+     * Where this fill's embedding came from (#34352):
+     * "hot-list" (the Worker's hot list supplied it; no embed
+     * call and no shard lookup happened), "stored" (the entry
+     * already held it — an earlier fill embedded it, or the
+     * shard tier answered the service's own cache), or "service"
+     * (this fill called the embed door). Absent on a result hit:
+     * no fill ran. The Worker feeds it to the hot list's
+     * admission counter; it is evidence, not an answer.
+     */
+    embed_source?: "hot-list" | "stored" | "service";
     /** The bounded-cache decision (#10166); absent on the legacy path. */
     cache_policy?: {
       decision: "serve" | BypassReason;
@@ -223,19 +242,47 @@ export class QueryCache {
         if (typeof body !== "object" || body === null || Array.isArray(body)) {
           return badQueryBody("body must be a JSON object");
         }
-        const { query, k, ceiling, context, corpora, no_cache, realtime, tenant, authorized_epoch, launchpad_user } =
-          body as {
-            query?: unknown;
-            k?: unknown;
-            ceiling?: unknown;
-            context?: unknown;
-            corpora?: unknown;
-            no_cache?: unknown;
-            realtime?: unknown;
-            tenant?: unknown;
-            authorized_epoch?: unknown;
-            launchpad_user?: unknown;
-          };
+        const {
+          query,
+          k,
+          ceiling,
+          context,
+          corpora,
+          no_cache,
+          realtime,
+          tenant,
+          authorized_epoch,
+          launchpad_user,
+          embedding,
+        } = body as {
+          query?: unknown;
+          k?: unknown;
+          ceiling?: unknown;
+          context?: unknown;
+          corpora?: unknown;
+          no_cache?: unknown;
+          realtime?: unknown;
+          tenant?: unknown;
+          authorized_epoch?: unknown;
+          launchpad_user?: unknown;
+          embedding?: unknown;
+        };
+        // A hot-list embedding (#34352) rides optionally: present
+        // must be a full-width finite vector in the pinned space —
+        // validated exactly like a service embed response, refused
+        // before anything is stored, never defaulted. Absent keeps
+        // the embed path below byte-identical.
+        let hotEmbedding: number[] | undefined;
+        if (embedding !== undefined) {
+          if (
+            !Array.isArray(embedding) ||
+            embedding.length !== EMBED_DIMS ||
+            !embedding.every((x) => typeof x === "number" && Number.isFinite(x))
+          ) {
+            return badQueryBody(`embedding must be a ${EMBED_DIMS}-element array of finite numbers`);
+          }
+          hotEmbedding = embedding as number[];
+        }
         // Tenant/epoch threading (#20619): the pair is optional for
         // pre-threading callers, but when either half is present
         // both must be well-formed — a stated tenant without a
@@ -308,7 +355,7 @@ export class QueryCache {
         // absent = unscoped; present must be a well-formed
         // identity, refused before anything is stored, never
         // resolved to a default. The DO is addressed by a key
-        // that already binds the user (key.ts schema 6), so the
+        // that already binds the user (key.ts schema 9), so the
         // entry this body creates can only ever answer the same
         // user's same query.
         let resolvedLaunchpadUser: string | undefined;
@@ -333,11 +380,21 @@ export class QueryCache {
                 authorizedEpoch: authorized_epoch,
               },
               resolvedLaunchpadUser,
+              hotEmbedding,
             ),
           );
         }
         return Response.json(
-          await this.query(query, k, resolvedCeiling, resolvedContext, resolvedCorpora, flags, resolvedLaunchpadUser),
+          await this.query(
+            query,
+            k,
+            resolvedCeiling,
+            resolvedContext,
+            resolvedCorpora,
+            flags,
+            resolvedLaunchpadUser,
+            hotEmbedding,
+          ),
         );
       }
       if (url.pathname === "/control") {
@@ -393,6 +450,7 @@ export class QueryCache {
     corpora?: readonly string[],
     flags?: { noCache?: boolean; realtime?: boolean },
     launchpadUser?: string,
+    hotEmbedding?: number[],
   ): Promise<QueryOutcome> {
     let row = this.row();
     // Cache flags (design #9092 s5.3): `no_cache` never reads the
@@ -413,7 +471,10 @@ export class QueryCache {
       return {
         outcome: "hit",
         result: JSON.parse(stored),
-        meta: this.meta(row),
+        // Hits also report the stored embedding (#34352): every
+        // served repeat is a hot-list sighting in the Worker.
+        meta: { ...this.meta(row), embed_source: "stored" as const },
+        fill_embedding: row.embedding_json ? (JSON.parse(row.embedding_json) as number[]) : undefined,
       };
     }
 
@@ -425,14 +486,27 @@ export class QueryCache {
 
     // Embed first, and persist it before any searching: the DO
     // is born holding the query's embedding (Drew's spec), even
-    // if the fan-out below then fails.
+    // if the fan-out below then fails. A hot-list embedding
+    // (#34352) is stored in the same step and the embed door is
+    // never called — that is the entire point of the hot list.
+    let embedSource: "hot-list" | "stored" | "service" = "stored";
     if (!row.embedding_json) {
-      const { embed, ms } = await embedQuery(this.env, query);
-      this.state.storage.sql.exec(
-        "UPDATE entry SET embedding_json = ?, embed_ms = ? WHERE id = 1",
-        JSON.stringify(embed.vector),
-        ms,
-      );
+      if (hotEmbedding !== undefined) {
+        this.state.storage.sql.exec(
+          "UPDATE entry SET embedding_json = ?, embed_ms = ? WHERE id = 1",
+          JSON.stringify(hotEmbedding),
+          0,
+        );
+        embedSource = "hot-list";
+      } else {
+        const { embed, ms } = await embedQuery(this.env, query);
+        this.state.storage.sql.exec(
+          "UPDATE entry SET embedding_json = ?, embed_ms = ? WHERE id = 1",
+          JSON.stringify(embed.vector),
+          ms,
+        );
+        embedSource = "service";
+      }
       row = this.row()!;
     }
 
@@ -452,7 +526,12 @@ export class QueryCache {
       stamp?.watermark ?? null,
     );
     row = this.row()!;
-    return { outcome: "miss", result, meta: this.meta(row) };
+    return {
+      outcome: "miss",
+      result,
+      meta: { ...this.meta(row), embed_source: embedSource },
+      fill_embedding: row.embedding_json ? (JSON.parse(row.embedding_json) as number[]) : undefined,
+    };
   }
 
   /**
@@ -469,6 +548,7 @@ export class QueryCache {
     flags: { noCache: boolean; realtime: boolean },
     authorization: CacheAuthorization,
     launchpadUser?: string,
+    hotEmbedding?: number[],
   ): Promise<QueryOutcome> {
     const now = Date.now();
     let row = this.row();
@@ -492,7 +572,12 @@ export class QueryCache {
       return {
         outcome: "hit",
         result: JSON.parse(stored),
-        meta: { ...this.meta(row), cache_policy: { decision: "serve", stored: false, evicted: false } },
+        meta: {
+          ...this.meta(row),
+          cache_policy: { decision: "serve", stored: false, evicted: false },
+          embed_source: "stored" as const,
+        },
+        fill_embedding: row.embedding_json ? (JSON.parse(row.embedding_json) as number[]) : undefined,
       };
     }
     const reason: BypassReason = decision.action === "bypass" ? decision.reason : "miss";
@@ -516,13 +601,24 @@ export class QueryCache {
       );
     }
     row = this.row()!;
+    let embedSource: "hot-list" | "stored" | "service" = "stored";
     if (!row.embedding_json) {
-      const { embed, ms } = await embedQuery(this.env, query);
-      this.state.storage.sql.exec(
-        "UPDATE entry SET embedding_json = ?, embed_ms = ? WHERE id = 1",
-        JSON.stringify(embed.vector),
-        ms,
-      );
+      if (hotEmbedding !== undefined) {
+        this.state.storage.sql.exec(
+          "UPDATE entry SET embedding_json = ?, embed_ms = ? WHERE id = 1",
+          JSON.stringify(hotEmbedding),
+          0,
+        );
+        embedSource = "hot-list";
+      } else {
+        const { embed, ms } = await embedQuery(this.env, query);
+        this.state.storage.sql.exec(
+          "UPDATE entry SET embedding_json = ?, embed_ms = ? WHERE id = 1",
+          JSON.stringify(embed.vector),
+          ms,
+        );
+        embedSource = "service";
+      }
     }
 
     const { result, ms } = await searchService(this.env, query, k, ceiling, context, corpora, launchpadUser);
@@ -557,8 +653,10 @@ export class QueryCache {
         ...this.meta(row),
         searched_at: searchedAt,
         search_ms: ms,
+        embed_source: embedSource,
         cache_policy: { decision: reason, stored, evicted },
       },
+      fill_embedding: row.embedding_json ? (JSON.parse(row.embedding_json) as number[]) : undefined,
     };
   }
 

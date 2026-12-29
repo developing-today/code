@@ -1,10 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import worker, { RESERVED_TOOL_PREFIXES, mergeToolLists, type Env } from "../src/index";
-import {
-  MCP_TOOLS_CAPABILITY,
-  handleFleetInitialize,
-  negotiateProtocolVersion,
-} from "../src/fleet-mcp";
+import { MCP_TOOLS_CAPABILITY, handleFleetInitialize, negotiateProtocolVersion } from "../src/fleet-mcp";
 import { MANAGED_RESOURCE, type PmManagedAuthorityBinding } from "../src/managed-mcp";
 import type { TokenRecord } from "../src/oauth";
 import { MemoryKV } from "./memory-kv";
@@ -197,7 +193,12 @@ describe("M4 front-door hardening (#32388)", () => {
           authorization: `Bearer ${token}`,
           "content-type": "application/json",
         },
-        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "mcpx_search", arguments: {} } }),
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "mcpx_search", arguments: {} },
+        }),
       }),
       env,
     );
@@ -221,7 +222,15 @@ describe("M4 front-door hardening (#32388)", () => {
     expect(listBody.result.tools.map((t) => t.name)).toEqual(["id.nav"]);
 
     const callRes = await worker.fetch(
-      mcpPost({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "id.nav", arguments: { op: "neighbors", id: "abc" } } }, token),
+      mcpPost(
+        {
+          jsonrpc: "2.0",
+          id: 2,
+          method: "tools/call",
+          params: { name: "id.nav", arguments: { op: "neighbors", id: "abc" } },
+        },
+        token,
+      ),
       env,
     );
     expect(callRes.status).toBe(503);

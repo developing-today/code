@@ -79,6 +79,11 @@ fn collect(source: &A11yNode, nodes: &mut Vec<(NodeId, Node)>) -> NodeId {
     let children: Vec<_> = source
         .children
         .iter()
+        // An unnamed leaf image has no spoken content, like HTML alt="".
+        // Keep the visual artifact intact and preserve meaningful siblings.
+        .filter(|child| {
+            !(child.kind == "image" && child.name.trim().is_empty() && child.children.is_empty())
+        })
         .map(|child| collect(child, nodes))
         .collect();
     nodes[index].1.set_children(children);
@@ -157,9 +162,25 @@ mod tests {
                     },
                     A11yNode {
                         path: "/0/3".to_string(),
+                        kind: "image".to_string(),
+                        role: "img".to_string(),
+                        name: " \t ".to_string(),
+                        heading_level: None,
+                        children: Vec::new(),
+                    },
+                    A11yNode {
+                        path: "/0/4".to_string(),
                         kind: "button".to_string(),
                         role: "button".to_string(),
                         name: "Sync now".to_string(),
+                        heading_level: None,
+                        children: Vec::new(),
+                    },
+                    A11yNode {
+                        path: "/0/5".to_string(),
+                        kind: "image".to_string(),
+                        role: "img".to_string(),
+                        name: "Connection trend chart".to_string(),
                         heading_level: None,
                         children: Vec::new(),
                     },
@@ -168,7 +189,8 @@ mod tests {
         };
 
         let update = initial_tree(&artifact);
-        assert_eq!(node_count(&update), 5);
+        assert_eq!(node_count(&update), 6);
+        assert_eq!(artifact.a11y.children.len(), 6);
         assert_eq!(update.focus, NodeId(0));
         assert_eq!(update.nodes[0].1.role(), Role::Group);
         assert_eq!(update.nodes[1].1.role(), Role::Heading);
@@ -179,5 +201,7 @@ mod tests {
         assert_eq!(update.nodes[3].1.value(), Some("Ready"));
         assert_eq!(update.nodes[4].1.role(), Role::Button);
         assert_eq!(update.nodes[4].1.label(), Some("Sync now"));
+        assert_eq!(update.nodes[5].1.role(), Role::Image);
+        assert_eq!(update.nodes[5].1.label(), Some("Connection trend chart"));
     }
 }

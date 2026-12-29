@@ -2,17 +2,17 @@
 
 ## Document Metadata
 
-| Field | Value |
-| --- | --- |
-| RFC Number | RFC 9728 |
-| Title | OAuth 2.0 Protected Resource Metadata |
-| Category | Standards Track (Proposed Standard) |
-| Published | April 2025 |
-| Authors | M.B. Jones, P. Hunt, A. Parecki |
-| Working Group / Area | OAUTH / Security (SEC) |
-| Stream | IETF |
-| DOI | 10.17487/RFC9728 |
-| Canonical URL | https://www.rfc-editor.org/info/rfc9728/ |
+| Field                | Value                                    |
+| -------------------- | ---------------------------------------- |
+| RFC Number           | RFC 9728                                 |
+| Title                | OAuth 2.0 Protected Resource Metadata    |
+| Category             | Standards Track (Proposed Standard)      |
+| Published            | April 2025                               |
+| Authors              | M.B. Jones, P. Hunt, A. Parecki          |
+| Working Group / Area | OAUTH / Security (SEC)                   |
+| Stream               | IETF                                     |
+| DOI                  | 10.17487/RFC9728                         |
+| Canonical URL        | https://www.rfc-editor.org/info/rfc9728/ |
 
 ## 1. Overview and Scope
 
@@ -40,23 +40,23 @@ When a protected resource rejects an unauthenticated or insufficient request (fo
 
 RFC 9728 establishes the IANA **OAuth Protected Resource Metadata** registry (Specification Required, expert review via `oauth-ext-review@ietf.org`) and registers 15 initial parameters:
 
-| Parameter | Requirement | Type / Semantics |
-| --- | --- | --- |
-| `resource` | REQUIRED | Protected resource's `https` Resource Identifier URI |
-| `authorization_servers` | OPTIONAL | JSON array of OAuth Authorization Server issuer identifiers (RFC 8414) trusted by this resource |
-| `jwks_uri` | OPTIONAL | `https` URL of the resource's JWK Set; keys MUST include `use` if both signing and encryption keys are present |
-| `scopes_supported` | RECOMMENDED | JSON array of OAuth 2.0 `scope` values understood by the resource |
-| `bearer_methods_supported` | OPTIONAL | Subset of `["header", "body", "query"]` (or `[]` if bearer tokens are not supported) |
-| `resource_signing_alg_values_supported` | OPTIONAL | JWS `alg` values supported for signing resource responses; `"none"` MUST NOT be used |
-| `resource_name` | RECOMMENDED | Human-readable display name; supports BCP 47 `#lang` tag variants (e.g., `resource_name#en`) |
-| `resource_documentation` | OPTIONAL | URL of developer documentation for the protected resource (supports `#lang`) |
-| `resource_policy_uri` | OPTIONAL | URL of the resource's data/privacy policy (supports `#lang`) |
-| `resource_tos_uri` | OPTIONAL | URL of the resource's terms of service (supports `#lang`) |
-| `tls_client_certificate_bound_access_tokens` | OPTIONAL | Boolean (default `false`); indicates support for mTLS certificate-bound tokens (RFC 8705) |
-| `authorization_details_types_supported` | OPTIONAL | JSON array of Rich Authorization Requests `type` values (RFC 9396) |
-| `dpop_signing_alg_values_supported` | OPTIONAL | JWS `alg` values supported for DPoP proofs (RFC 9449) |
-| `dpop_bound_access_tokens_required` | OPTIONAL | Boolean (default `false`); true if resource requires DPoP-bound access tokens |
-| `signed_metadata` | OPTIONAL | JWS Compact Serialization JWT containing signed metadata claims and `iss` |
+| Parameter                                    | Requirement | Type / Semantics                                                                                               |
+| -------------------------------------------- | ----------- | -------------------------------------------------------------------------------------------------------------- |
+| `resource`                                   | REQUIRED    | Protected resource's `https` Resource Identifier URI                                                           |
+| `authorization_servers`                      | OPTIONAL    | JSON array of OAuth Authorization Server issuer identifiers (RFC 8414) trusted by this resource                |
+| `jwks_uri`                                   | OPTIONAL    | `https` URL of the resource's JWK Set; keys MUST include `use` if both signing and encryption keys are present |
+| `scopes_supported`                           | RECOMMENDED | JSON array of OAuth 2.0 `scope` values understood by the resource                                              |
+| `bearer_methods_supported`                   | OPTIONAL    | Subset of `["header", "body", "query"]` (or `[]` if bearer tokens are not supported)                           |
+| `resource_signing_alg_values_supported`      | OPTIONAL    | JWS `alg` values supported for signing resource responses; `"none"` MUST NOT be used                           |
+| `resource_name`                              | RECOMMENDED | Human-readable display name; supports BCP 47 `#lang` tag variants (e.g., `resource_name#en`)                   |
+| `resource_documentation`                     | OPTIONAL    | URL of developer documentation for the protected resource (supports `#lang`)                                   |
+| `resource_policy_uri`                        | OPTIONAL    | URL of the resource's data/privacy policy (supports `#lang`)                                                   |
+| `resource_tos_uri`                           | OPTIONAL    | URL of the resource's terms of service (supports `#lang`)                                                      |
+| `tls_client_certificate_bound_access_tokens` | OPTIONAL    | Boolean (default `false`); indicates support for mTLS certificate-bound tokens (RFC 8705)                      |
+| `authorization_details_types_supported`      | OPTIONAL    | JSON array of Rich Authorization Requests `type` values (RFC 9396)                                             |
+| `dpop_signing_alg_values_supported`          | OPTIONAL    | JWS `alg` values supported for DPoP proofs (RFC 9449)                                                          |
+| `dpop_bound_access_tokens_required`          | OPTIONAL    | Boolean (default `false`); true if resource requires DPoP-bound access tokens                                  |
+| `signed_metadata`                            | OPTIONAL    | JWS Compact Serialization JWT containing signed metadata claims and `iss`                                      |
 
 RFC 9728 also registers `protected_resources` in the existing IANA **OAuth Authorization Server Metadata** registry (RFC 8414), allowing an authorization server to advertise the protected resources it serves.
 

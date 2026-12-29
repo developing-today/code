@@ -1035,7 +1035,8 @@ def publish_repo(
             tip_set = set(current_tip_oids)
             base_covers = set(packs[0].get("covers_oids") or [])
             has_covering_full = any(
-                p["kind"] == "full" and tip_set.issubset(set(p.get("covers_oids") or []))
+                p["kind"] == "full"
+                and tip_set.issubset(set(p.get("covers_oids") or []))
                 for p in packs
             )
             if not tip_set.issubset(base_covers) and not has_covering_full:

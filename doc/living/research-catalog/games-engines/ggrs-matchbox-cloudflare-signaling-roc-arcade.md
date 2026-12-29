@@ -33,18 +33,19 @@ Hosting the WebSocket signaling room for [`GGRS` + `Matchbox` WebRTC rollback ne
 
 ### Signaling & Relay Cost Model Comparison
 
-| Component | Free Tier Allowance | Paid Plan Rate | `ROC Arcade` 60 Hz Netplay Profile |
-| :--- | :--- | :--- | :--- |
-| **Durable Objects (Requests)** | `100,000` req/day (Free plan, SQLite DO) | `1M`/mo included + `$0.15/M` (`$5/mo` Workers Paid base); **20:1 ratio** on incoming WS messages, `$0` outgoing | ~15–30 incoming WS messages per 2-player match setup (~1 billable request per match) |
-| **Durable Objects (Duration)** | `13,000` GB-s/day | `400,000` GB-s/mo included + `$12.50/M` GB-s (128 MB floor; **$0 while hibernating**) | Near-zero active duration once WebRTC DataChannels establish |
-| **Cloudflare Realtime TURN** | **`1,000 GB/month` free** (shared across SFU, TURN & WS adapter) | **`$0.05/GB`** outbound egress (free if paired with Realtime SFU) | Tiny GGRS input frames (~20–60 B @ 60 Hz ≈ 1.2–3.6 KB/s per player) |
-| **Self-Hosted `matchbox_server` + `coturn`** | `$0` software license | `$5–$20/mo` per regional VPS + bandwidth + TLS/cert ops | Higher latency outside single VPS region; manual failover |
+| Component                                    | Free Tier Allowance                                              | Paid Plan Rate                                                                                                  | `ROC Arcade` 60 Hz Netplay Profile                                                   |
+| :------------------------------------------- | :--------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------- | :----------------------------------------------------------------------------------- |
+| **Durable Objects (Requests)**               | `100,000` req/day (Free plan, SQLite DO)                         | `1M`/mo included + `$0.15/M` (`$5/mo` Workers Paid base); **20:1 ratio** on incoming WS messages, `$0` outgoing | ~15–30 incoming WS messages per 2-player match setup (~1 billable request per match) |
+| **Durable Objects (Duration)**               | `13,000` GB-s/day                                                | `400,000` GB-s/mo included + `$12.50/M` GB-s (128 MB floor; **$0 while hibernating**)                           | Near-zero active duration once WebRTC DataChannels establish                         |
+| **Cloudflare Realtime TURN**                 | **`1,000 GB/month` free** (shared across SFU, TURN & WS adapter) | **`$0.05/GB`** outbound egress (free if paired with Realtime SFU)                                               | Tiny GGRS input frames (~20–60 B @ 60 Hz ≈ 1.2–3.6 KB/s per player)                  |
+| **Self-Hosted `matchbox_server` + `coturn`** | `$0` software license                                            | `$5–$20/mo` per regional VPS + bandwidth + TLS/cert ops                                                         | Higher latency outside single VPS region; manual failover                            |
 
-*Sources*: [Cloudflare Durable Objects Pricing](https://developers.cloudflare.com/durable-objects/platform/pricing/), [Cloudflare Workers Pricing](https://developers.cloudflare.com/workers/platform/pricing/), [Cloudflare Realtime TURN FAQ](https://developers.cloudflare.com/realtime/turn/faq/), and [Cloudflare Realtime Pricing](https://developers.cloudflare.com/realtime/sfu/platform/pricing/).
+_Sources_: [Cloudflare Durable Objects Pricing](https://developers.cloudflare.com/durable-objects/platform/pricing/), [Cloudflare Workers Pricing](https://developers.cloudflare.com/workers/platform/pricing/), [Cloudflare Realtime TURN FAQ](https://developers.cloudflare.com/realtime/turn/faq/), and [Cloudflare Realtime Pricing](https://developers.cloudflare.com/realtime/sfu/platform/pricing/).
 
 ## 3. TURN Fallback Budget Math (Symmetric NAT & 5G Mobile)
 
 Assuming a worst-case 2-player `GGRS` rollback match running at 60 Hz where **100% of traffic** falls back through Cloudflare Realtime TURN (e.g., both players behind symmetric CGNAT on 5G mobile) with 120-byte UDP/DTLS/SCTP framed packets per input tick:
+
 - Per-player outbound rate: `120 B * 60 Hz = 7.2 KB/s` (`~25.9 MB/hour` per direction, `~51.8 MB/hour` total egress for a 2-player match).
 - Against Cloudflare Realtime TURN's **`1,000 GB/month` free tier**, that supports roughly **`~19,300` full 2-player relayed match-hours/month at `$0`** before `$0.05/GB` billing begins (and real-world symmetric-NAT fallback rates are typically only 10–25% of matches, stretching the free tier well past 75,000 match-hours/month).
 

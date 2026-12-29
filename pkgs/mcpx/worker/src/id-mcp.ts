@@ -13,13 +13,7 @@
 
 export const ID_NAV_TOOL = "id.nav";
 export const ID_NAV_SCOPE = "id:nav:read";
-export const ID_NAV_OPS = [
-  "neighbors",
-  "backlinks",
-  "threads-for-object",
-  "history-for-object",
-  "path",
-] as const;
+export const ID_NAV_OPS = ["neighbors", "backlinks", "threads-for-object", "history-for-object", "path"] as const;
 
 export type IdNavOp = (typeof ID_NAV_OPS)[number];
 
@@ -89,9 +83,13 @@ export function isIdNavConfigured(env: IdNavEnv): boolean {
 }
 
 async function boundedJson(response: Response): Promise<unknown> {
-  if ((response.status >= 300 && response.status < 400) || !response.ok || response.redirected ||
-      response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() !== "application/json" ||
-      !response.body) {
+  if (
+    (response.status >= 300 && response.status < 400) ||
+    !response.ok ||
+    response.redirected ||
+    response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() !== "application/json" ||
+    !response.body
+  ) {
     throw new Error("unavailable");
   }
   const length = response.headers.get("content-length");
@@ -127,8 +125,11 @@ export async function callIdNav(
   env: IdNavEnv,
   fetchNav: FetchNav = (url, init) => fetch(url, init),
 ): Promise<IdNavResult> {
-  if (caller?.ownerVerified !== true || !caller.scopes.includes(ID_NAV_SCOPE) ||
-      !caller.capabilities.includes(ID_NAV_TOOL)) {
+  if (
+    caller?.ownerVerified !== true ||
+    !caller.scopes.includes(ID_NAV_SCOPE) ||
+    !caller.capabilities.includes(ID_NAV_TOOL)
+  ) {
     return { ok: false, error: "forbidden_capability" };
   }
   if (!record(args) || Object.keys(args).some((key) => !ALLOWED_ARG_KEYS.has(key))) {
@@ -136,8 +137,7 @@ export async function callIdNav(
   }
   const op = args.op;
   const id = args.id;
-  if (typeof op !== "string" || !OP_SET.has(op) ||
-      typeof id !== "string" || !id.trim() || id.length > MAX_ID_LENGTH) {
+  if (typeof op !== "string" || !OP_SET.has(op) || typeof id !== "string" || !id.trim() || id.length > MAX_ID_LENGTH) {
     return { ok: false, error: "invalid_args" };
   }
   const payload: Record<string, unknown> = { op, id: id.trim() };
@@ -156,8 +156,12 @@ export async function callIdNav(
     payload.limit = args.limit;
   }
   if (args.max_depth !== undefined) {
-    if (typeof args.max_depth !== "number" || !Number.isInteger(args.max_depth) ||
-        args.max_depth < 1 || args.max_depth > MAX_DEPTH) {
+    if (
+      typeof args.max_depth !== "number" ||
+      !Number.isInteger(args.max_depth) ||
+      args.max_depth < 1 ||
+      args.max_depth > MAX_DEPTH
+    ) {
       return { ok: false, error: "invalid_args" };
     }
     payload.max_depth = args.max_depth;

@@ -41,7 +41,9 @@ fn shuffle_claims(claims: &[Claim], seed: u64) -> Vec<Claim> {
     let mut out = claims.to_vec();
     let mut state = seed.wrapping_add(0x9E37_79B9_7F4A_7C15);
     for i in (1..out.len()).rev() {
-        state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1);
         let j = usize::try_from(state % u64::try_from(i + 1).unwrap()).unwrap();
         out.swap(i, j);
     }

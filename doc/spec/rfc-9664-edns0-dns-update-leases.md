@@ -2,17 +2,17 @@
 
 ## Document Metadata
 
-| Field | Value |
-| --- | --- |
-| RFC Number | RFC 9664 |
-| Title | An EDNS(0) Option to Negotiate Leases on DNS Updates |
-| Category | Standards Track (Proposed Standard) |
-| Published | June 2025 |
-| Authors | S. Cheshire, T. Lemon (Apple Inc.) |
+| Field                | Value                                                                       |
+| -------------------- | --------------------------------------------------------------------------- |
+| RFC Number           | RFC 9664                                                                    |
+| Title                | An EDNS(0) Option to Negotiate Leases on DNS Updates                        |
+| Category             | Standards Track (Proposed Standard)                                         |
+| Published            | June 2025                                                                   |
+| Authors              | S. Cheshire, T. Lemon (Apple Inc.)                                          |
 | Working Group / Area | Extensions for Scalable DNS Service Discovery (DNSSD) / Internet Area (INT) |
-| Stream | IETF |
-| DOI | 10.17487/RFC9664 |
-| Canonical URL | https://www.rfc-editor.org/info/rfc9664/ |
+| Stream               | IETF                                                                        |
+| DOI                  | 10.17487/RFC9664                                                            |
+| Canonical URL        | https://www.rfc-editor.org/info/rfc9664/                                    |
 
 ## 1. Overview and Scope
 
@@ -24,12 +24,12 @@ This mechanism is a core building block of the DNS-SD Service Registration Proto
 
 Carried inside the EDNS(0) `OPT` pseudo-RR (RFC 6891) of a DNS Update Request or Response:
 
-| Field | Type | Description |
-| --- | --- | --- |
-| `OPTION-CODE` | `u_int16_t` | `UPDATE-LEASE` (`2`) |
-| `OPTION-LENGTH` | `u_int16_t` | `4` (`LEASE` only) or `8` (`LEASE` + `KEY-LEASE`) |
-| `LEASE` | `u_int32_t` | Big-endian lease duration in seconds (desired in Request; granted in Response) |
-| `KEY-LEASE` | `u_int32_t` | Optional big-endian lease duration in seconds for `KEY` RRs (8-byte variant only) |
+| Field           | Type        | Description                                                                       |
+| --------------- | ----------- | --------------------------------------------------------------------------------- |
+| `OPTION-CODE`   | `u_int16_t` | `UPDATE-LEASE` (`2`)                                                              |
+| `OPTION-LENGTH` | `u_int16_t` | `4` (`LEASE` only) or `8` (`LEASE` + `KEY-LEASE`)                                 |
+| `LEASE`         | `u_int32_t` | Big-endian lease duration in seconds (desired in Request; granted in Response)    |
+| `KEY-LEASE`     | `u_int32_t` | Optional big-endian lease duration in seconds for `KEY` RRs (8-byte variant only) |
 
 - **4-byte variant**: `LEASE` governs all RRs in the Update section (including `KEY` RRs).
 - **8-byte variant**: `LEASE` governs non-`KEY` RRs, while `KEY-LEASE` governs `KEY` RRs (allowing SRP clients to reserve names longer than active service records).

@@ -35,14 +35,14 @@ Google Cloud Spanner added native Approximate Nearest Neighbor (ANN) search powe
 
 ## 2. Mechanics, Protocols & State Models
 
-| Dimension | CockroachDB `C-SPANN` | Google Cloud Spanner `ScaNN` | PostgreSQL + `pgvector` |
-| :--- | :--- | :--- | :--- |
-| **Index Structure** | Disk-backed hierarchical posting lists (`C-SPANN`) + `RaBitQ` | Distributed 2- or 3-level quantized tree (`ScaNN`) | In-memory `HNSW` graph or `IVFFlat` (single-node / sharded) |
-| **Tree / Hop Depth** | 3 levels at 1M vectors; 5 levels at 10B vectors | 2 levels (small/medium) or 3 levels (10B+ scale) | Logarithmic graph hops in RAM (`HNSW`) |
-| **Tenant Isolation** | Native **prefix columns**: `VECTOR INDEX (user_id, embedding)` (and `crdb_region`) | Non-embedding **key columns** + `STORING`/`INCLUDE` leaf-level filtering | Partitioned tables (`PARTITION BY LIST/HASH`) or filtered HNSW + RLS |
-| **Incremental Writes** | Real-time incremental inserts/deletes; dynamic splits/merges | Fresh reads immediately; docs recommend periodic index rebuilds after bulk growth | Real-time inserts; `HNSW` graph degrades slightly over heavy deletes/updates |
-| **Query Tuning** | `SET vector_search_beam_size = 16` | Query-time `num_leaves_to_search` option | `hnsw.ef_search` / `ivfflat.probes` |
-| **License & Cloud Model** | Source-available / Enterprise; Cockroach Continuum Cloud | Proprietary managed GCP service (GCP-credit eligible) | **Open Source (PostgreSQL License)**; self-host anywhere |
+| Dimension                 | CockroachDB `C-SPANN`                                                              | Google Cloud Spanner `ScaNN`                                                      | PostgreSQL + `pgvector`                                                      |
+| :------------------------ | :--------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------- | :--------------------------------------------------------------------------- |
+| **Index Structure**       | Disk-backed hierarchical posting lists (`C-SPANN`) + `RaBitQ`                      | Distributed 2- or 3-level quantized tree (`ScaNN`)                                | In-memory `HNSW` graph or `IVFFlat` (single-node / sharded)                  |
+| **Tree / Hop Depth**      | 3 levels at 1M vectors; 5 levels at 10B vectors                                    | 2 levels (small/medium) or 3 levels (10B+ scale)                                  | Logarithmic graph hops in RAM (`HNSW`)                                       |
+| **Tenant Isolation**      | Native **prefix columns**: `VECTOR INDEX (user_id, embedding)` (and `crdb_region`) | Non-embedding **key columns** + `STORING`/`INCLUDE` leaf-level filtering          | Partitioned tables (`PARTITION BY LIST/HASH`) or filtered HNSW + RLS         |
+| **Incremental Writes**    | Real-time incremental inserts/deletes; dynamic splits/merges                       | Fresh reads immediately; docs recommend periodic index rebuilds after bulk growth | Real-time inserts; `HNSW` graph degrades slightly over heavy deletes/updates |
+| **Query Tuning**          | `SET vector_search_beam_size = 16`                                                 | Query-time `num_leaves_to_search` option                                          | `hnsw.ef_search` / `ivfflat.probes`                                          |
+| **License & Cloud Model** | Source-available / Enterprise; Cockroach Continuum Cloud                           | Proprietary managed GCP service (GCP-credit eligible)                             | **Open Source (PostgreSQL License)**; self-host anywhere                     |
 
 ### Prefix-Column Isolation & Sparse-Tenant Recall Mechanics
 
@@ -52,25 +52,26 @@ Google Cloud Spanner added native Approximate Nearest Neighbor (ANN) search powe
 
 ## 3. Benchmarks, Sizing & Cost Floor
 
-| Option | License Cost | Entry / Small-Scale Monthly Floor | ~10M Vectors (768-dim) Cost Profile | 100M+ Vectors Scaling Behavior |
-| :--- | :--- | :--- | :--- | :--- |
-| **Self-Hosted Postgres + `pgvector`** | `$0` (OSS) | `$0` on existing homelab/VPS (or ~`$50/mo` managed DB) | ~`$120/mo` unquantized RDS; far lower with binary/`halfvec` quantization | RAM-bound (`$700+/mo` unquantized HNSW) unless quantized or sharded |
-| **Google Cloud Spanner `ScaNN`** | Managed GCP | Scales down to fractional Processing Units; **100% offsettable by GCP credits** | Billed by compute (PU/nodes) + storage; no separate vector DB cluster | Disk-backed tree scales cleanly to 10B+ vectors with zero RAM graph blowup |
+| Option                                | License Cost     | Entry / Small-Scale Monthly Floor                                                          | ~10M Vectors (768-dim) Cost Profile                                        | 100M+ Vectors Scaling Behavior                                                        |
+| :------------------------------------ | :--------------- | :----------------------------------------------------------------------------------------- | :------------------------------------------------------------------------- | :------------------------------------------------------------------------------------ |
+| **Self-Hosted Postgres + `pgvector`** | `$0` (OSS)       | `$0` on existing homelab/VPS (or ~`$50/mo` managed DB)                                     | ~`$120/mo` unquantized RDS; far lower with binary/`halfvec` quantization   | RAM-bound (`$700+/mo` unquantized HNSW) unless quantized or sharded                   |
+| **Google Cloud Spanner `ScaNN`**      | Managed GCP      | Scales down to fractional Processing Units; **100% offsettable by GCP credits**            | Billed by compute (PU/nodes) + storage; no separate vector DB cluster      | Disk-backed tree scales cleanly to 10B+ vectors with zero RAM graph blowup            |
 | **CockroachDB Continuum (`C-SPANN`)** | Source-available | `$400` 30-day trial; Standard from `$0.057–$0.092/vCPU-hr` (~`$203/mo` at 2 vCPU / 100 GB) | Provisioned vCPU + usage-based storage; CDC add-on `$0.006–$0.023/vCPU-hr` | Near-linear KV range scaling to 10B+ vectors; Mission Critical ~`$1,528/mo` (12 vCPU) |
 
-*Pricing sources*: [Cockroach Labs Pricing (Continuum, Sep 2026)](https://www.cockroachlabs.com/pricing/), [Vector Database Pricing 2026](https://spendark.com/blog/vector-database-pricing/), and [Spanner ANN Blog](https://cloud.google.com/blog/products/databases/spanner-now-supports-approximate-nearest-neighbor-search).
+_Pricing sources_: [Cockroach Labs Pricing (Continuum, Sep 2026)](https://www.cockroachlabs.com/pricing/), [Vector Database Pricing 2026](https://spendark.com/blog/vector-database-pricing/), and [Spanner ANN Blog](https://cloud.google.com/blog/products/databases/spanner-now-supports-approximate-nearest-neighbor-search).
 
 ## 4. Failure Modes & Operational Gotchas
 
 1. **Write Blocking During Non-Empty Index Backfill (CockroachDB)**: Creating a `C-SPANN` vector index on a non-empty CockroachDB table requires disabling `sql_safe_updates` and **blocks table writes during backfill** to guarantee index consistency ([CockroachDB Vector Indexes Docs](https://docs.cockroachlabs.com/docs/stable/vector-indexes)). Schema migrations on live `Fleet`/`Super` tables must therefore create the vector index on an empty shadow table or schedule a maintenance window.
 2. **Silent Index Bypass on Prefix Mismatch (CockroachDB)**: Any query omitting a leading prefix column or applying an inequality predicate (`>=`, `LIKE`) silently falls off the `C-SPANN` index onto a full scan ([CockroachDB Vector Indexes Docs](https://docs.cockroachlabs.com/docs/stable/vector-indexes)).
-3. **Periodic Index Rebuilds After Drift (Spanner)**: Google's Spanner documentation explicitly recommends creating ScaNN indexes *after* bulk loading embeddings and periodically rebuilding them as new data shifts centroid distributions ([Spanner Vector Indexes Docs](https://docs.cloud.google.com/spanner/docs/vector-indexes)).
+3. **Periodic Index Rebuilds After Drift (Spanner)**: Google's Spanner documentation explicitly recommends creating ScaNN indexes _after_ bulk loading embeddings and periodically rebuilding them as new data shifts centroid distributions ([Spanner Vector Indexes Docs](https://docs.cloud.google.com/spanner/docs/vector-indexes)).
 4. **Spanner Query-Shape Constraints**: Spanner ANN queries require matching `IS NOT NULL` predicates, matching distance functions (`APPROX_COSINE_DISTANCE`, etc.), a `LIMIT` clause, and the distance expression as the sole `ORDER BY` key ([Spanner ANN Blog](https://cloud.google.com/blog/products/databases/spanner-now-supports-approximate-nearest-neighbor-search)).
 5. **RAM Cliff in `pgvector` HNSW**: Leaving 1,536-dim `float32` vectors unquantized in HNSW consumes ~6+ KB/vector plus graph edges in RAM, rapidly outgrowing small Postgres nodes unless `halfvec` or binary quantization is enabled early ([Vector Database Pricing 2026](https://spendark.com/blog/vector-database-pricing/)).
 
 ## 5. Cross-Platform, Wasm & Android Implications
 
 All three systems are server-side transactional databases (`pgwire` or GoogleSQL/gRPC) with no direct Wasm or Android embedded runtime:
+
 - **Client Integration**: `id`, `Launchpad`, and Android clients talk to `Fleet`/`Super` APIs (not directly to the vector database), while local-first offline embeddings on desktop/Android/Wasm belong in embedded engines (`LadybugDB`, `SQLite-vec`, or `LanceDB`) synced against the server store.
 - **Wire Protocol Portability**: Both CockroachDB (`C-SPANN`) and Spanner (PostgreSQL interface) intentionally mirror `pgvector` SQL idioms (`<->` / `USING scann`), reducing application-layer SQL lock-in if `Fleet` starts on self-hosted PostgreSQL and later promotes high-scale tenants to Spanner.
 

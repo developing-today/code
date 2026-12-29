@@ -2,18 +2,18 @@
 
 ## Document Metadata
 
-| Field | Value |
-| --- | --- |
-| RFC Number | RFC 9775 |
-| Title | IRTF Code of Conduct |
-| Category | Informational |
-| Published | March 2025 |
-| Authors | C. S. Perkins (University of Glasgow) |
-| Research Group / Stream | IRTF Open Meeting (IRTFOPEN) / IRTF |
-| Consensus | Internet Research Steering Group (IRSG) |
-| DOI | 10.17487/RFC9775 |
-| IANA Actions | None |
-| Canonical URL | https://www.rfc-editor.org/info/rfc9775/ |
+| Field                   | Value                                    |
+| ----------------------- | ---------------------------------------- |
+| RFC Number              | RFC 9775                                 |
+| Title                   | IRTF Code of Conduct                     |
+| Category                | Informational                            |
+| Published               | March 2025                               |
+| Authors                 | C. S. Perkins (University of Glasgow)    |
+| Research Group / Stream | IRTF Open Meeting (IRTFOPEN) / IRTF      |
+| Consensus               | Internet Research Steering Group (IRSG)  |
+| DOI                     | 10.17487/RFC9775                         |
+| IANA Actions            | None                                     |
+| Canonical URL           | https://www.rfc-editor.org/info/rfc9775/ |
 
 ## 1. Overview and Rationale
 

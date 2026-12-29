@@ -17,7 +17,7 @@ RFC 9727 defines the `api-catalog` well-known URI (`/.well-known/api-catalog`) a
 
 - **Primary Goal**: Allow external (or authorized internal) machine clients to discover a Publisher's public API endpoints and associated metadata (purpose, usage policies, version details, OpenAPI specifications, status endpoints, and human-readable documentation) via a standardized discovery entry point.
 - **Non-Goals**: RFC 9727 does not mandate specific URI path hierarchies for API endpoints (APIs need not live under `/.well-known/api-catalog/` or on the same host), nor does it govern domain name registration or replace existing API management portals.
-- **Key Terms**: A *Publisher* is an organization, company, or individual publishing one or more APIs. Requirement keywords (`MUST`, `SHALL`, `SHOULD`, `RECOMMENDED`, `MAY`) follow BCP 14 (RFC 2119, RFC 8174). HTTPS/TLS is recommended throughout.
+- **Key Terms**: A _Publisher_ is an organization, company, or individual publishing one or more APIs. Requirement keywords (`MUST`, `SHALL`, `SHOULD`, `RECOMMENDED`, `MAY`) follow BCP 14 (RFC 2119, RFC 8174). HTTPS/TLS is recommended throughout.
 
 ## 2. The `api-catalog` Well-Known URI
 
@@ -73,11 +73,11 @@ RFC 9727 registers the `api-catalog` link relation (RFC 8288), identifying a tar
 
 ## 6. IANA Considerations
 
-| Registry | Identifier | Key Fields | Reference |
-| --- | --- | --- | --- |
-| Well-Known URIs (RFC 8615) | `api-catalog` | Status: `permanent`; Change Controller: `IETF` | RFC 9727 Section 7.1 |
-| Link Relation Types (RFC 8288) | `api-catalog` | Description: Refers to a list of APIs available from the Publisher of the link context | RFC 9727 Section 7.2 |
-| Profile URIs (RFC 7284) | `https://www.rfc-editor.org/info/rfc9727` | Common Name: `API catalog`; Description: Profile URI to request or signal a Linkset representing an API catalog | RFC 9727 Section 7.3 |
+| Registry                       | Identifier                                | Key Fields                                                                                                      | Reference            |
+| ------------------------------ | ----------------------------------------- | --------------------------------------------------------------------------------------------------------------- | -------------------- |
+| Well-Known URIs (RFC 8615)     | `api-catalog`                             | Status: `permanent`; Change Controller: `IETF`                                                                  | RFC 9727 Section 7.1 |
+| Link Relation Types (RFC 8288) | `api-catalog`                             | Description: Refers to a list of APIs available from the Publisher of the link context                          | RFC 9727 Section 7.2 |
+| Profile URIs (RFC 7284)        | `https://www.rfc-editor.org/info/rfc9727` | Common Name: `API catalog`; Description: Profile URI to request or signal a Linkset representing an API catalog | RFC 9727 Section 7.3 |
 
 ## 7. Security Considerations
 

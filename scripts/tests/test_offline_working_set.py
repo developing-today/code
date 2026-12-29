@@ -38,10 +38,74 @@ class T(unittest.TestCase):
         states = {r["id"]: r["state"] for r in plan["rows"]}
         self.assertEqual(states["c"], "over-budget")
 
+    def test_budgets_must_be_positive_integers(self):
+        for field in ("byte_budget", "item_budget"):
+            for invalid in (0, -1, False, True, 0.5, None, "1"):
+                with self.subTest(field=field, invalid=invalid):
+                    with self.assertRaisesRegex(WorkingSetError, "positive integers"):
+                        ws(**{field: invalid})
+        changed = ws()
+        changed.byte_budget = True
+        with self.assertRaisesRegex(WorkingSetError, "positive integers"):
+            plan_readiness(changed, 1000)
+
+    def test_authorized_size_must_be_a_nonnegative_integer(self):
+        for invalid in (-1, False, True, 0.5, None, "1"):
+            with self.subTest(invalid=invalid):
+                w = WorkingSet([Member("opaque", invalid)], 1, 1, 2000)
+                with self.assertRaisesRegex(WorkingSetError, "nonnegative integer"):
+                    plan_readiness(w, 1000)
+
+    def test_denied_metadata_is_ignored_and_zero_bytes_is_valid(self):
+        w = WorkingSet(
+            [Member("denied", None, authorized=False), Member("empty", 0)], 1, 1, 2000
+        )
+        plan = plan_readiness(w, 1000)
+        self.assertEqual(plan["rows"][0], {"id": "denied", "state": "denied"})
+        self.assertEqual(plan["rows"][1]["state"], "missing")
+        self.assertEqual((plan["used_bytes"], plan["used_items"]), (0, 1))
+
     def test_expiry(self):
         plan = plan_readiness(ws(), 2000)
         self.assertTrue(plan["expired"])
         self.assertEqual(plan["rows"][0]["state"], "missing")
+
+    def test_readiness_requires_integer_epoch_timestamps(self):
+        for value in (None, True, "2000", 2000.5, float("nan")):
+            with self.subTest(value=value):
+                w = ws()
+                with self.assertRaisesRegex(WorkingSetError, "integer epoch seconds"):
+                    plan_readiness(w, value)
+                w.expires_at = value
+                with self.assertRaisesRegex(WorkingSetError, "integer epoch seconds"):
+                    plan_readiness(w, 1000)
+
+    def test_only_explicit_flags_can_make_a_member_ready(self):
+        w = WorkingSet(
+            [
+                Member(
+                    "unknown",
+                    None,
+                    authorized="false",
+                    present_locally=True,
+                    verified=True,
+                ),
+                Member("missing", 1, present_locally="false", verified=True),
+                Member("unverified", 1, present_locally=True, verified=1),
+                Member("ready", 1, present_locally=True, verified=True),
+            ],
+            byte_budget=10,
+            item_budget=4,
+            expires_at=2000,
+        )
+        for value in (w, apply_eviction(w, [])):
+            plan = plan_readiness(value, 1000)
+            self.assertEqual(plan["rows"][0], {"id": "unknown", "state": "denied"})
+            self.assertEqual(
+                [row["state"] for row in plan["rows"]],
+                ["denied", "missing", "missing", "ready"],
+            )
+            self.assertEqual((plan["used_items"], plan["ready"]), (3, 1))
 
     def test_eviction_deterministic(self):
         evicted = apply_eviction(ws(), ["a"])

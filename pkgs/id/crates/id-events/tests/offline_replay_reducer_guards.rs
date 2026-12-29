@@ -10,9 +10,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use id_events::attestation::v1::V1MatchState;
-use id_events::attestation::v1::reducer::{
-    Basis, Evidence, Finality, ForkProof, Signed, reduce,
-};
+use id_events::attestation::v1::reducer::{Basis, Evidence, Finality, ForkProof, Signed, reduce};
 use id_events::attestation::{GenesisAgreement, PlayerId, ResultClaim};
 use p2panda_core::Hash;
 

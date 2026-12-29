@@ -35,14 +35,16 @@ fn claim_spec_strategy() -> impl Strategy<Value = ClaimSpec> {
         ],
         any::<bool>(),
     )
-        .prop_map(|(id_seed, author_seed, subject_seed, name, value, local)| ClaimSpec {
-            id_seed,
-            author_seed,
-            subject_seed,
-            name,
-            value,
-            local,
-        })
+        .prop_map(
+            |(id_seed, author_seed, subject_seed, name, value, local)| ClaimSpec {
+                id_seed,
+                author_seed,
+                subject_seed,
+                name,
+                value,
+                local,
+            },
+        )
 }
 
 fn materialize_unique_claims(specs: &[ClaimSpec]) -> Vec<Claim> {

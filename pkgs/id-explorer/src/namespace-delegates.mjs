@@ -6,6 +6,7 @@ import { canReadNamespace } from "./namespace-policy.mjs";
 import { graphRecord, stableId, verifyActionReceipt } from "./namespace-registry.mjs";
 import { snapshotNamespaceAction, verifyNamespaceAction } from "./namespace-signatures.mjs";
 import { attenuates, permits, MAX_DELEGATION_DEPTH } from "./meadowcap.mjs";
+import { TakedownPolicy } from "./takedown-policy.mjs";
 import { versionRank, splitName } from "./graph-names.mjs";
 
 const hexKey = key => typeof key === "string" && /^[0-9a-f]{64}$/.test(key);
@@ -54,8 +55,11 @@ export function initializeNamespaceActions(sql) {
 }
 
 export class NamespaceDelegates {
+  #takedowns;
+
   constructor(authority, trust) {
     this.authority = authority;
+    this.#takedowns = new TakedownPolicy(authority);
     this.trust = trust;
     initializeNamespaceActions(authority.sql);
   }
@@ -86,7 +90,7 @@ export class NamespaceDelegates {
 
   // Re-evaluate the whole path, including revocation and classification,
   // again in the insertion transaction after every asynchronous check.
-  #review(event) {
+  #review(event, draft = false, binding) {
     const { namespace, owner, era, actor, grant, operation } = event;
     const { sql } = this.authority;
     const current = this.#principal(namespace);
@@ -97,7 +101,12 @@ export class NamespaceDelegates {
     check(activeAccount(sql, actor) && hexKey(home) && hexKey(key) && current.owner === owner && current.era === era &&
       canReadNamespace(current.classification, ceiling) && event.at <= at);
     check(!sql("SELECT 1 FROM namespace_actions WHERE actor=? AND nonce=?", actor, event.nonce).length);
-    if (operation === "publish") check(this.trust.exists(event.target, current.classification) === true);
+    // Control operations and unpublished drafts do not resolve a name.
+    // A prior binding's restriction does not govern a replacement binding.
+    if (operation === "publish" && !draft) {
+      check(this.trust.exists(event.target, current.classification) === true);
+      check(!this.#takedowns.bindingMarks({ ...event, binding }).some(mark => mark.state === "suspended"));
+    }
     if (operation === "grant") check(event.area.end > at && event.area.start >= event.at);
     const target = operation === "revoke" ? this.#grant(event.target, event).event.area : null;
     const lineage = [];
@@ -134,6 +143,41 @@ export class NamespaceDelegates {
     return { home, key, member, disputed: current.freeze === "control", classification: current.classification, ids, at, lineage };
   }
 
+  async #verifyLineage({ home, ids, lineage }) {
+    for (const [index, row] of lineage.entries()) {
+      const evidence = row.receipt.event;
+      check(evidence.action === actionId(row.signed) && evidence.chain === chainId(ids.slice(0, index)) &&
+        await verifyActionReceipt(row.receipt, home));
+      await verifyActor(evidence.key, row.signed);
+    }
+  }
+
+  // Eligibility for a private draft, never a namespace binding. A real
+  // publication still requires the signed action and existing target.
+  // The submitting actor must hold BOTH current group authority and a
+  // non-empty delegated path. Recheck synchronously at the package write.
+  async publisherScope({ namespace, grant, actor, path }) {
+    const { owner, era } = this.#principal(namespace);
+    check(owner.startsWith("group:") && graphId(grant) && graphId(era) && graphId(namespace));
+    const event = { actor, namespace, owner, era, grant, path, operation: "publish",
+      at: Date.now(), nonce: crypto.randomUUID() };
+    const membership = () => this.trust.membership(owner, actor, "publish", namespace, era);
+    const member = membership();
+    check(graphId(member));
+    const before = this.#review(event, true);
+    await this.#verifyLineage(before);
+    const lineage = chainId(before.ids);
+    const current = () => {
+      const live = this.#review(event, true);
+      check(live.key === before.key && live.home === before.home && live.at >= before.at &&
+        live.classification === before.classification && live.disputed === before.disputed &&
+        chainId(live.ids) === lineage && membership() === member);
+      return true;
+    };
+    current();
+    return Object.freeze({ actor, owner, era, namespace, path, member, grant, lineage, current });
+  }
+
   async commit(input) {
     const signed = snapshotNamespaceAction(input);
     const { event } = signed;
@@ -143,12 +187,7 @@ export class NamespaceDelegates {
     const before = atomic(() => this.#review(event));
     check(before.key === key);
     const { home, classification, ids, member, at, disputed } = before;
-    for (const [index, row] of before.lineage.entries()) {
-      const evidence = row.receipt.event;
-      check(evidence.action === actionId(row.signed) && evidence.chain === chainId(ids.slice(0, index)) &&
-        await verifyActionReceipt(row.receipt, home));
-      await verifyActor(evidence.key, row.signed);
-    }
+    await this.#verifyLineage(before);
     const receipt = await this.authority.attestAction(actionId(signed), chainId(ids), member, classification, key, at, disputed);
     const attested = receipt.event;
     check(Boolean(attested.underDispute) === disputed && attested.action === actionId(signed) && attested.chain === chainId(ids) &&
@@ -157,7 +196,7 @@ export class NamespaceDelegates {
     const record = { signed, receipt, chain: ids };
     const id = recordId(record);
     return atomic(() => {
-      const final = this.#review(event);
+      const final = this.#review(event, false, id);
       check(final.disputed === disputed && final.at >= at && final.home === home && final.key === key && final.member === member &&
         final.classification === classification && chainId(final.ids) === receipt.event.chain);
       const row = sql(`INSERT INTO namespace_actions(id,namespace,classification,actor,nonce,record,path,rank,revoked)

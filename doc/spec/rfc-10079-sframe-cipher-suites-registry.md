@@ -27,6 +27,7 @@ The 256-bit compound AEAD follows the exact construction in RFC 9605 Section 4.5
 ### 3.1 Added Registry Columns (Section 4.1)
 
 Placed between `Name` and `Recommended` (`R`):
+
 - **`Nh`:** Hash function output size in bytes.
 - **`Nka`:** Underlying encryption key size in bytes for RFC 9605 Section 4.5.1 compound AEAD suites; `"n/a"` for single-primitive AEADs (such as AES-GCM).
 - **`Nk`:** Total key size in bytes for the AEAD algorithm.
@@ -35,18 +36,18 @@ Placed between `Name` and `Recommended` (`R`):
 
 ### 3.2 Complete Registry Table (Tables 1 and 2)
 
-| Value | Name | Nh | Nka | Nk | Nn | Nt | R | Reference |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `0x0000` | Reserved | - | - | - | - | - | - | RFC 9605 |
-| `0x0001` | `AES_128_CTR_HMAC_SHA256_80` | 32 | 16 | 48 | 12 | 10 | Y | RFC 9605, RFC 10079 |
-| `0x0002` | `AES_128_CTR_HMAC_SHA256_64` | 32 | 16 | 48 | 12 | 8 | Y | RFC 9605, RFC 10079 |
-| `0x0003` | `AES_128_CTR_HMAC_SHA256_32` | 32 | 16 | 48 | 12 | 4 | Y | RFC 9605, RFC 10079 |
-| `0x0004` | `AES_128_GCM_SHA256_128` | 32 | n/a | 16 | 12 | 16 | Y | RFC 9605, RFC 10079 |
-| `0x0005` | `AES_256_GCM_SHA512_128` | 64 | n/a | 32 | 12 | 16 | Y | RFC 9605, RFC 10079 |
-| `0x0006` | `AES_256_CTR_HMAC_SHA512_80` | 64 | 32 | 96 | 12 | 10 | Y | RFC 10079 |
-| `0x0007` | `AES_256_CTR_HMAC_SHA512_64` | 64 | 32 | 96 | 12 | 8 | Y | RFC 10079 |
-| `0x0008` | `AES_256_CTR_HMAC_SHA512_32` | 64 | 32 | 96 | 12 | 4 | Y | RFC 10079 |
-| `0xF000-0xFFFF` | Reserved for Private Use | - | - | - | - | - | - | RFC 9605 |
+| Value           | Name                         | Nh  | Nka | Nk  | Nn  | Nt  | R   | Reference           |
+| --------------- | ---------------------------- | --- | --- | --- | --- | --- | --- | ------------------- |
+| `0x0000`        | Reserved                     | -   | -   | -   | -   | -   | -   | RFC 9605            |
+| `0x0001`        | `AES_128_CTR_HMAC_SHA256_80` | 32  | 16  | 48  | 12  | 10  | Y   | RFC 9605, RFC 10079 |
+| `0x0002`        | `AES_128_CTR_HMAC_SHA256_64` | 32  | 16  | 48  | 12  | 8   | Y   | RFC 9605, RFC 10079 |
+| `0x0003`        | `AES_128_CTR_HMAC_SHA256_32` | 32  | 16  | 48  | 12  | 4   | Y   | RFC 9605, RFC 10079 |
+| `0x0004`        | `AES_128_GCM_SHA256_128`     | 32  | n/a | 16  | 12  | 16  | Y   | RFC 9605, RFC 10079 |
+| `0x0005`        | `AES_256_GCM_SHA512_128`     | 64  | n/a | 32  | 12  | 16  | Y   | RFC 9605, RFC 10079 |
+| `0x0006`        | `AES_256_CTR_HMAC_SHA512_80` | 64  | 32  | 96  | 12  | 10  | Y   | RFC 10079           |
+| `0x0007`        | `AES_256_CTR_HMAC_SHA512_64` | 64  | 32  | 96  | 12  | 8   | Y   | RFC 10079           |
+| `0x0008`        | `AES_256_CTR_HMAC_SHA512_32` | 64  | 32  | 96  | 12  | 4   | Y   | RFC 10079           |
+| `0xF000-0xFFFF` | Reserved for Private Use     | -   | -   | -   | -   | -   | -   | RFC 9605            |
 
 Registration procedures from RFC 9605 Section 8.1 remain unchanged; Change Controller is `IETF`.
 

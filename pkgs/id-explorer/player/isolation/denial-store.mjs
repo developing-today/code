@@ -1,6 +1,9 @@
 // Private wallet adapter (#32571, #32793). An authenticated decision can
 // suppress a future prompt. Nothing loaded here can authorize an effect.
 import { descriptor, digest } from "../../graph/pack.mjs";
+import { paymentOp, paymentScope } from "./currency-scope.mjs";
+import { keyOf } from "./scopes.mjs";
+import { verifyPermission } from "./escalation-capability.mjs";
 import { escalationState } from "./escalation.mjs";
 import { verifyDecision } from "./launch.mjs";
 
@@ -17,6 +20,7 @@ function check(value) {
 }
 
 function scopeKey(scope) {
+  if (paymentOp(scope?.op)) return keyOf(paymentScope(scope));
   if (exact(scope, ["op"]) && scope.op === "time.tick") return scope.op;
   check(exact(scope, ["op", "ref"]) && scope.op === "graph.get" && ref(scope.ref));
   return scope.ref;
@@ -24,7 +28,7 @@ function scopeKey(scope) {
 
 // Rebuild the exact descriptor and verify a private copy of the signed
 // bytes. Reject additional fields, including app-supplied free text.
-async function verified(item, publicKey) {
+export async function readEscalation(item, publicKey) {
   check(item?.bytes instanceof Uint8Array && item.bytes.length > 0 && item.bytes.length <= 4096);
   const bytes = new Uint8Array(item.bytes);
   const file = { kind: "file", format: "record", label: schema, hash: digest(bytes), size: bytes.length, sources: [] };
@@ -37,7 +41,8 @@ async function verified(item, publicKey) {
   const proof = { record, signature: Uint8Array.from(signature.match(/../g), pair => parseInt(pair, 16)) };
   check(await verifyDecision(publicKey, proof));
   const event = JSON.parse(record);
-  check(exact(event, ["schema", "actor", "appKey", "app", "publisher", "buildSha256", "admission",
+  const delegated = Object.hasOwn(event, "delegation");
+  check(exact(event, [...(delegated ? ["delegation"] : []), "schema", "actor", "appKey", "app", "publisher", "buildSha256", "admission",
     "session", "at", "nonce", "scope", "requested", "outOfCeiling", "decision", "grant"]) &&
     record === JSON.stringify(event) && event.schema === schema && hex(event.appKey) && hex(event.buildSha256) &&
     ref(event.admission) && token(event.session) && positive(event.at) && typeof event.nonce === "string" &&
@@ -46,6 +51,7 @@ async function verified(item, publicKey) {
     positive(event.requested.expires) && positive(event.requested.maxUses) &&
     (event.decision === "grant" ? !!event.grant :
       (event.decision === "never" || event.decision === "deny") && event.grant === null));
+  if (delegated) await verifyPermission(event, publicKey);
   return { item: { id, file, bytes }, event, key: scopeKey(event.scope) };
 }
 
@@ -86,7 +92,7 @@ export function denialJournal({ actor, publicKey, signal, store = browserDenialS
       const saved = await store.read(name, live);
       live.throwIfAborted();
       if (saved === null) return state.denials.get(name) === "never";
-      const decision = await verified(saved, publicKey);
+      const decision = await readEscalation(saved, publicKey);
       // Suppression spans builds, app key rotation and new run sessions.
       check(ours(decision.event) && decision.key === key && decision.event.decision === "never");
       live.throwIfAborted();
@@ -125,7 +131,7 @@ export function denialJournal({ actor, publicKey, signal, store = browserDenialS
       const live = AbortSignal.any([signal, run]);
       try {
         live.throwIfAborted();
-        const { item, event, key } = await verified(input, publicKey);
+        const { item, event, key } = await readEscalation(input, publicKey);
         check(ours(event) && event.appKey === appKey);
         live.throwIfAborted();
         if (event.decision === "never") {
@@ -154,14 +160,16 @@ export function denialJournal({ actor, publicKey, signal, store = browserDenialS
     const blocked = new Set();
     try {
       for (const scope of priv.askedFor) {
-        const key = scopeKey(scope);
+        const key = keyOf(scope);
         if (await suppressed(key, live)) blocked.add(key);
       }
       live.throwIfAborted();
       return blocked;
     } catch { return failed(live); }
   }
-  return Object.freeze(Object.assign(bind, { launchBlocks }));
+  const blocked = (publisher, app, key, run) =>
+    release(publisher, app).suppressed(key, AbortSignal.any([signal, run]));
+  return Object.freeze(Object.assign(bind, { launchBlocks, blocked }));
 }
 
 // One append-only key per signed receipt. An indexed lookup takes just one

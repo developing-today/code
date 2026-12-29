@@ -33,13 +33,7 @@
         "firstPlayableMs": 6.811634,
         "cpuWallRatio": null
       },
-      "p95SamplesMs": [
-        0.001266,
-        0.00126,
-        0.001226,
-        0.001207,
-        0.001166
-      ]
+      "p95SamplesMs": [0.001266, 0.00126, 0.001226, 0.001207, 0.001166]
     },
     "wasmi": {
       "runtimeVersion": "wasmi-2.0.6-interpreter",
@@ -68,13 +62,7 @@
         "firstPlayableMs": 0.343249,
         "cpuWallRatio": null
       },
-      "p95SamplesMs": [
-        0.005068,
-        0.005062,
-        0.005181,
-        0.005322,
-        0.005022
-      ]
+      "p95SamplesMs": [0.005068, 0.005062, 0.005181, 0.005322, 0.005022]
     }
   },
   "v8Reference": {

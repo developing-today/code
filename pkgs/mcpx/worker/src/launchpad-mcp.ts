@@ -50,13 +50,23 @@ function record(x: unknown): x is Record<string, unknown> {
 
 function clean(x: unknown, max: number): string {
   if (typeof x !== "string") return "";
-  return x.replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/gu, " ")
-    .replace(/\s+/gu, " ").trim().slice(0, max).trimEnd();
+  return x
+    .replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/gu, " ")
+    .replace(/\s+/gu, " ")
+    .trim()
+    .slice(0, max)
+    .trimEnd();
 }
 
 function project(row: unknown): LaunchpadCatalogEntry | undefined {
-  if (!record(row) || row.service !== false || row.hidden === true || row.private === true ||
-      (row.visibility !== undefined && row.visibility !== "public")) return undefined;
+  if (
+    !record(row) ||
+    row.service !== false ||
+    row.hidden === true ||
+    row.private === true ||
+    (row.visibility !== undefined && row.visibility !== "public")
+  )
+    return undefined;
   const id = row.id;
   if (typeof id !== "string" || id.length > 80 || !SLUG.test(id)) return undefined;
   const title = clean(row.title, 100);
@@ -74,9 +84,14 @@ function project(row: unknown): LaunchpadCatalogEntry | undefined {
 }
 
 async function boundedCatalog(response: Response): Promise<unknown> {
-  if ((response.status >= 300 && response.status < 400) || !response.ok || response.redirected ||
-      response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() !== "application/json" ||
-      !response.body) throw new Error("unavailable");
+  if (
+    (response.status >= 300 && response.status < 400) ||
+    !response.ok ||
+    response.redirected ||
+    response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() !== "application/json" ||
+    !response.body
+  )
+    throw new Error("unavailable");
   const length = response.headers.get("content-length");
   if (length !== null && (!/^[0-9]+$/u.test(length) || Number(length) > MAX_CATALOG_BYTES)) {
     await response.body.cancel();
@@ -109,17 +124,26 @@ export async function searchLaunchpadCatalog(
   args: unknown,
   fetchCatalog: FetchCatalog = (url, init) => fetch(url, init),
 ): Promise<LaunchpadCatalogResult> {
-  if (caller?.ownerVerified !== true || !caller.scopes.includes(LAUNCHPAD_CATALOG_SCOPE) ||
-      !caller.capabilities.includes(LAUNCHPAD_CATALOG_TOOL)) {
+  if (
+    caller?.ownerVerified !== true ||
+    !caller.scopes.includes(LAUNCHPAD_CATALOG_SCOPE) ||
+    !caller.capabilities.includes(LAUNCHPAD_CATALOG_TOOL)
+  ) {
     return { ok: false, error: "forbidden_capability" };
   }
-  if (!record(args) || Object.keys(args).some(key => key !== "query" && key !== "limit")) {
+  if (!record(args) || Object.keys(args).some((key) => key !== "query" && key !== "limit")) {
     return { ok: false, error: "invalid_args" };
   }
   const query = args.query === undefined ? "" : args.query;
   const limit = args.limit === undefined ? 8 : args.limit;
-  if (typeof query !== "string" || query.length > MAX_QUERY ||
-      typeof limit !== "number" || !Number.isInteger(limit) || limit < 1 || limit > MAX_RESULTS) {
+  if (
+    typeof query !== "string" ||
+    query.length > MAX_QUERY ||
+    typeof limit !== "number" ||
+    !Number.isInteger(limit) ||
+    limit < 1 ||
+    limit > MAX_RESULTS
+  ) {
     return { ok: false, error: "invalid_args" };
   }
   const needle = query.trim().normalize("NFKC").toLowerCase();
@@ -148,7 +172,9 @@ export async function searchLaunchpadCatalog(
       if (!entry || seen.has(entry.id)) continue;
       seen.add(entry.id);
       const searchable = [entry.id, entry.title, entry.description, entry.primary_genre ?? ""]
-        .join(" ").normalize("NFKC").toLowerCase();
+        .join(" ")
+        .normalize("NFKC")
+        .toLowerCase();
       if (needle && !searchable.includes(needle)) continue;
       results.push(entry);
       if (results.length === limit) break;

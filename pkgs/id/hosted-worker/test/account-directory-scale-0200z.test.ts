@@ -121,7 +121,11 @@ test("legacy inventory enforces mutual exclusion with validated accounts and for
     "legacy_subject_already_registered",
     409,
   );
-  assertFailClosed(() => createHostedAccountRecord({ subjectKey: "   ", bindingId: bindingHex(1), jurisdiction: "us" }), "invalid_subject", 400);
+  assertFailClosed(
+    () => createHostedAccountRecord({ subjectKey: "   ", bindingId: bindingHex(1), jurisdiction: "us" }),
+    "invalid_subject",
+    400,
+  );
 });
 
 test("profile updates reject jurisdiction mutations and preserve record immutability", () => {

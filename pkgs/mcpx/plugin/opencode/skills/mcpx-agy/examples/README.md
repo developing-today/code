@@ -13,6 +13,7 @@ rather than the file inside a checkout of mcpx.
 
 Both exit 2 with a usage line when called without arguments, like the
 `mcpx-basics` examples.
+
 ## Related CI Schedules & Registry
 
 Nightly test validation for `pkgs/mcpx` runs via

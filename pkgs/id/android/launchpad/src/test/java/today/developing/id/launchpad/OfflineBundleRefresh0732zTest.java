@@ -32,13 +32,13 @@ public final class OfflineBundleRefresh0732zTest {
         assertTrue(OfflineBundleRefresh.parseCatalogDigests("").isEmpty());
         assertTrue(OfflineBundleRefresh.parseCatalogDigests("[]").isEmpty());
         assertTrue(OfflineBundleRefresh.parseCatalogDigests("{}").isEmpty());
-        assertTrue(OfflineBundleRefresh.parseCatalogDigests("[{"id":"broken"").isEmpty());
+        assertTrue(OfflineBundleRefresh.parseCatalogDigests("[{\"id\":\"broken\"").isEmpty());
 
         String json = "["
-                + "{"id":"zeta","sha256":"" + DIGEST_B + ""},"
-                + "{"id":"alpha","sha256":"" + DIGEST_B + "","wasmSha256":"" + DIGEST_A + ""},"
-                + "{"id":"BAD_ID","sha256":"" + DIGEST_A + ""},"
-                + "{"id":"short-hash","wasmSha256":"deadbeef"}"
+                + "{\"id\":\"zeta\",\"sha256\":\"" + DIGEST_B + "\"},"
+                + "{\"id\":\"alpha\",\"sha256\":\"" + DIGEST_B + "\",\"wasmSha256\":\"" + DIGEST_A + "\"},"
+                + "{\"id\":\"BAD_ID\",\"sha256\":\"" + DIGEST_A + "\"},"
+                + "{\"id\":\"short-hash\",\"wasmSha256\":\"deadbeef\"}"
                 + "]";
         Map<String, String> parsed = OfflineBundleRefresh.parseCatalogDigests(json);
         assertEquals(2, parsed.size());

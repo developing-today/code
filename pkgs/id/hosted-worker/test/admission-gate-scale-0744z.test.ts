@@ -1,11 +1,7 @@
 // Context boundary and rejection-class invariants for admission-gate (#5199, #10275).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import {
-  admissionContext,
-  AdmissionRejection,
-  MAX_CONTEXT_BYTES,
-} from "../src/admission-gate.ts";
+import { admissionContext, AdmissionRejection, MAX_CONTEXT_BYTES } from "../src/admission-gate.ts";
 
 test("admissionContext accepts 1..255 visible ASCII characters and rejects control, whitespace, and oversized fields", () => {
   const maxVisible = "a".repeat(MAX_CONTEXT_BYTES);

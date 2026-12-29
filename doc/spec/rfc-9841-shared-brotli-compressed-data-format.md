@@ -37,14 +37,14 @@ When no shared dictionary is configured, decoding is identical to RFC 7932. A sh
 
 ### 2.2 Serialized Shared Dictionary Stream (Section 5)
 
-| Offset / Type | Field | Constraints |
-| --- | --- | --- |
-| 2 bytes | Signature | `0x91 0x00` (bytes 91 and 0) |
-| varint | `LZ77_DICTIONARY_LENGTH` | `0` if none; bounded by max sliding window |
-| N bytes | LZ77 dictionary bytes | Raw prefix bytes |
-| 1 byte | `NUM_CUSTOM_WORD_LISTS` | `0..64`, followed by each 28-byte `SIZE_BITS_BY_LENGTH` + word bytes |
-| 1 byte | `NUM_CUSTOM_TRANSFORM_LISTS` | `0..64`, followed by `PREFIX_SUFFIX_LENGTH` (>= 1), stringlets, `NTRANSFORMS` triplets, optional 2-byte `Shift*` params |
-| Conditional | `NUM_DICTIONARIES`, `DICTIONARY_MAP`, `CONTEXT_ENABLED`, `CONTEXT_MAP` | Present when custom word or transform lists > 0 |
+| Offset / Type | Field                                                                  | Constraints                                                                                                             |
+| ------------- | ---------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| 2 bytes       | Signature                                                              | `0x91 0x00` (bytes 91 and 0)                                                                                            |
+| varint        | `LZ77_DICTIONARY_LENGTH`                                               | `0` if none; bounded by max sliding window                                                                              |
+| N bytes       | LZ77 dictionary bytes                                                  | Raw prefix bytes                                                                                                        |
+| 1 byte        | `NUM_CUSTOM_WORD_LISTS`                                                | `0..64`, followed by each 28-byte `SIZE_BITS_BY_LENGTH` + word bytes                                                    |
+| 1 byte        | `NUM_CUSTOM_TRANSFORM_LISTS`                                           | `0..64`, followed by `PREFIX_SUFFIX_LENGTH` (>= 1), stringlets, `NTRANSFORMS` triplets, optional 2-byte `Shift*` params |
+| Conditional   | `NUM_DICTIONARIES`, `DICTIONARY_MAP`, `CONTEXT_ENABLED`, `CONTEXT_MAP` | Present when custom word or transform lists > 0                                                                         |
 
 ## 3. Large Window Brotli (Section 6)
 
@@ -65,19 +65,19 @@ When no shared dictionary is configured, decoding is identical to RFC 7932. A sh
 
 Each chunk starts with a `varint` length (excluding itself; length `0` is a 1-byte padding chunk with omitted type byte) and a 1-byte `CHUNK_TYPE`:
 
-| Type | Name | Notes |
-| --- | --- | --- |
-| 0 | Padding chunk | All body bytes MUST be `0x00`. |
-| 1 | Metadata chunk | Immediately precedes its resource; lowercase fields `id` (UTF-8 path, `/` separator) and `mt` (8-byte LE signed microseconds since epoch); uppercase 2-char fields for custom metadata. |
-| 2 | Data chunk | Flags bit 0 = dictionary-only (do not extract); bit 1 = 256-bit HighwayHash (type `3`, 32 bytes) present; bits `2..7` MUST be `0`. |
-| 3 | First partial data chunk | Bit 1 MUST be `0` (no hash). |
-| 4 | Middle partial data chunk | Bits `0..1` MUST be `0`. |
-| 5 | Last partial data chunk | Bit 0 MUST be `0`; optional hash covers full concatenated resource. |
-| 6 | Footer metadata chunk | Immediately follows resource; uppercase custom fields only. |
-| 7 | Global metadata chunk | Applies to whole container; uppercase custom fields only. |
-| 8 | Repeat metadata chunk | Extra 1-byte repeated chunk type; must be self-contained for decompression without reading data chunks. |
-| 9 | Central directory chunk | Always uncompressed (no codec byte); pointer to repeat metadata + `(offset, header_len, header_copy)` per chunk. |
-| 10 | Final footer chunk | Always uncompressed; two **reversed varints** (total file size or `0`, central directory pointer or `0`) parsed from EOF backward. |
+| Type | Name                      | Notes                                                                                                                                                                                   |
+| ---- | ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0    | Padding chunk             | All body bytes MUST be `0x00`.                                                                                                                                                          |
+| 1    | Metadata chunk            | Immediately precedes its resource; lowercase fields `id` (UTF-8 path, `/` separator) and `mt` (8-byte LE signed microseconds since epoch); uppercase 2-char fields for custom metadata. |
+| 2    | Data chunk                | Flags bit 0 = dictionary-only (do not extract); bit 1 = 256-bit HighwayHash (type `3`, 32 bytes) present; bits `2..7` MUST be `0`.                                                      |
+| 3    | First partial data chunk  | Bit 1 MUST be `0` (no hash).                                                                                                                                                            |
+| 4    | Middle partial data chunk | Bits `0..1` MUST be `0`.                                                                                                                                                                |
+| 5    | Last partial data chunk   | Bit 0 MUST be `0`; optional hash covers full concatenated resource.                                                                                                                     |
+| 6    | Footer metadata chunk     | Immediately follows resource; uppercase custom fields only.                                                                                                                             |
+| 7    | Global metadata chunk     | Applies to whole container; uppercase custom fields only.                                                                                                                               |
+| 8    | Repeat metadata chunk     | Extra 1-byte repeated chunk type; must be self-contained for decompression without reading data chunks.                                                                                 |
+| 9    | Central directory chunk   | Always uncompressed (no codec byte); pointer to repeat metadata + `(offset, header_len, header_copy)` per chunk.                                                                        |
+| 10   | Final footer chunk        | Always uncompressed; two **reversed varints** (total file size or `0`, central directory pointer or `0`) parsed from EOF backward.                                                      |
 
 **Codecs** (present on all chunks except types 0, 9, 10): `0` = uncompressed, `1` = keep decoder (resume prior chunk's decoder state), `2` = brotli (RFC 7932), `3` = shared brotli (followed by dictionary reference count: at most 1 serialized dictionary + 15 prefix dictionaries; no circular references; source `00` = internal resource pointer, `01` = internal single-chunk pointer, `10` = external 256-bit HighwayHash type `3`).
 

@@ -2,18 +2,18 @@
 
 ## Document Metadata
 
-| Field | Value |
-| --- | --- |
-| RFC Number | RFC 9629 |
-| Title | Using Key Encapsulation Mechanism (KEM) Algorithms in the Cryptographic Message Syntax (CMS) |
-| Category | Standards Track (Proposed Standard) |
-| Published | August 2024 |
-| Updates | RFC 5652 |
-| Authors | R. Housley (Vigil Security), J. Gray (Entrust), T. Okubo (Penguin Securities) |
-| Working Group / Area | LAMPS / Security (SEC) |
-| Stream | IETF |
-| DOI | 10.17487/RFC9629 |
-| Canonical URL | https://www.rfc-editor.org/info/rfc9629/ |
+| Field                | Value                                                                                        |
+| -------------------- | -------------------------------------------------------------------------------------------- |
+| RFC Number           | RFC 9629                                                                                     |
+| Title                | Using Key Encapsulation Mechanism (KEM) Algorithms in the Cryptographic Message Syntax (CMS) |
+| Category             | Standards Track (Proposed Standard)                                                          |
+| Published            | August 2024                                                                                  |
+| Updates              | RFC 5652                                                                                     |
+| Authors              | R. Housley (Vigil Security), J. Gray (Entrust), T. Okubo (Penguin Securities)                |
+| Working Group / Area | LAMPS / Security (SEC)                                                                       |
+| Stream               | IETF                                                                                         |
+| DOI                  | 10.17487/RFC9629                                                                             |
+| Canonical URL        | https://www.rfc-editor.org/info/rfc9629/                                                     |
 
 ## 1. Overview and Scope
 
@@ -89,8 +89,8 @@ CMSORIforKEMOtherInfo ::= SEQUENCE {
 
 RFC 9629 defines two ASN.1 modules (`KEMAlgorithmInformation-2023` with `EXPLICIT TAGS` defining `KEM-ALGORITHM` CLASS, and `CMS-KEMRecipientInfo-2023` with `IMPLICIT TAGS`) and registers three IANA OIDs:
 
-| IANA Registry | Base OID | Decimal | Identifier |
-| --- | --- | --- | --- |
-| SMI Security for S/MIME Other Recipient Info Identifiers | `1.2.840.113549.1.9.16.13` | `3` | `id-ori-kem` |
-| SMI Security for PKIX Module Identifier | `1.3.6.1.5.5.7.0` | `109` | `id-mod-kemAlgorithmInformation-2023` |
-| SMI Security for S/MIME Module Identifier | `1.2.840.113549.1.9.16.0` | `77` | `id-mod-cms-kemri-2023` |
+| IANA Registry                                            | Base OID                   | Decimal | Identifier                            |
+| -------------------------------------------------------- | -------------------------- | ------- | ------------------------------------- |
+| SMI Security for S/MIME Other Recipient Info Identifiers | `1.2.840.113549.1.9.16.13` | `3`     | `id-ori-kem`                          |
+| SMI Security for PKIX Module Identifier                  | `1.3.6.1.5.5.7.0`          | `109`   | `id-mod-kemAlgorithmInformation-2023` |
+| SMI Security for S/MIME Module Identifier                | `1.2.840.113549.1.9.16.0`  | `77`    | `id-mod-cms-kemri-2023`               |

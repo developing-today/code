@@ -104,7 +104,8 @@ export const TEST_PROFILES: Readonly<Record<string, TestProfileDef>> = {
 export const GIT_READ_SOURCE = {
   type: "string",
   enum: ["auto", "github", "mirror"],
-  description: "auto: prefer GitHub, fall back to the read-only mirror when unavailable; github or mirror: use only that source.",
+  description:
+    "auto: prefer GitHub, fall back to the read-only mirror when unavailable; github or mirror: use only that source.",
 } as const;
 const MIRROR_CURSOR = {
   type: "string",
@@ -416,7 +417,8 @@ const FLEET_TOOLS: readonly FleetToolDef[] = [
   },
   {
     name: "fleet.queue.claim",
-    description: "Claim a task from the durable Fleet D1 queue for an authorized repository (idempotency_key required).",
+    description:
+      "Claim a task from the durable Fleet D1 queue for an authorized repository (idempotency_key required).",
     scope: "fleet:queue",
     mutating: true,
     requiresRepo: true,
@@ -1127,8 +1129,13 @@ function readGitSource(args: Record<string, unknown>): GitReadSource {
 function readMirrorCursor(args: Record<string, unknown>, source: GitReadSource): string | undefined {
   const cursor = args["cursor"];
   if (cursor === undefined) return undefined;
-  if (source !== "mirror" || typeof cursor !== "string" || !cursor.trim() ||
-      cursor.length > 512 || args["page"] !== undefined) {
+  if (
+    source !== "mirror" ||
+    typeof cursor !== "string" ||
+    !cursor.trim() ||
+    cursor.length > 512 ||
+    args["page"] !== undefined
+  ) {
     throw new FailClosed(400, "invalid_args", "args.cursor requires source=mirror and cannot be combined with page");
   }
   return cursor;
@@ -1151,8 +1158,13 @@ async function gitReadWithSource(
   try {
     return await github();
   } catch (err) {
-    if (source === "github" || !mirrorCanAnswer || !isGitHubUnavailableError(err) ||
-        (err instanceof FailClosed && err.code === "github_not_configured")) throw err;
+    if (
+      source === "github" ||
+      !mirrorCanAnswer ||
+      !isGitHubUnavailableError(err) ||
+      (err instanceof FailClosed && err.code === "github_not_configured")
+    )
+      throw err;
     const out = await mirror();
     if (out) return out;
     throw err;
@@ -1502,64 +1514,69 @@ async function executeTool(
       const source = readGitSource(args);
       const cursor = readMirrorCursor(args, source);
       const page = optInt(args, "page");
-      return gitReadWithSource(source, async () => {
-        const gh = requireGitHubMcp(deps);
-        const res = await gh.listBranches(repo!, {
-          page,
-          perPage: optInt(args, "per_page"),
-          limit: optInt(args, "limit"),
-        });
-        return buildEnvelope({
-          ok: true,
-          tool,
-          caller,
-          source: res.meta.source,
-          stale: res.meta.stale,
-          generatedAt: res.meta.generatedAt,
-          readOnlyMode: false,
-          rateLimit: formatRateLimit(res.meta.rateLimit),
-          identity: identityFromGitHub(res.meta.identity),
-          etag: res.meta.etag,
-          data: {
-            repo,
-            branches: res.items,
-            page: res.page,
-            per_page: res.perPage,
-            has_next: res.hasNext,
-          },
-        });
-      }, async () => {
-        const mirror = await rehost.getRefs(repo!, {
-          prefix: "refs/heads/",
-          cursor,
-          limit: optInt(args, "limit") ?? optInt(args, "per_page") ?? 30,
-        });
-        if (!mirror.available) return null;
-        return buildEnvelope({
-          ok: true,
-          tool,
-          caller,
-          source: "rehost_mirror",
-          stale: mirror.stale,
-          generatedAt: mirror.generated_at ?? nowIso,
-          readOnlyMode: true,
-          rateLimit: null,
-          identity: mirrorIdentity(),
-          result: "degraded",
-          data: {
-            repo,
-            branches: mirror.refs.map((r) => ({
-              name: r.name.replace(/^refs\/heads\//, ""),
-              sha: r.oid,
-              protected: null, // Mirror refs do not describe GitHub branch protection.
-            })),
-            page: 1,
-            per_page: mirror.refs.length,
-            has_next: mirror.next_cursor !== null,
-            next_cursor: mirror.next_cursor,
-          },
-        });
-      }, page === undefined || page === 1);
+      return gitReadWithSource(
+        source,
+        async () => {
+          const gh = requireGitHubMcp(deps);
+          const res = await gh.listBranches(repo!, {
+            page,
+            perPage: optInt(args, "per_page"),
+            limit: optInt(args, "limit"),
+          });
+          return buildEnvelope({
+            ok: true,
+            tool,
+            caller,
+            source: res.meta.source,
+            stale: res.meta.stale,
+            generatedAt: res.meta.generatedAt,
+            readOnlyMode: false,
+            rateLimit: formatRateLimit(res.meta.rateLimit),
+            identity: identityFromGitHub(res.meta.identity),
+            etag: res.meta.etag,
+            data: {
+              repo,
+              branches: res.items,
+              page: res.page,
+              per_page: res.perPage,
+              has_next: res.hasNext,
+            },
+          });
+        },
+        async () => {
+          const mirror = await rehost.getRefs(repo!, {
+            prefix: "refs/heads/",
+            cursor,
+            limit: optInt(args, "limit") ?? optInt(args, "per_page") ?? 30,
+          });
+          if (!mirror.available) return null;
+          return buildEnvelope({
+            ok: true,
+            tool,
+            caller,
+            source: "rehost_mirror",
+            stale: mirror.stale,
+            generatedAt: mirror.generated_at ?? nowIso,
+            readOnlyMode: true,
+            rateLimit: null,
+            identity: mirrorIdentity(),
+            result: "degraded",
+            data: {
+              repo,
+              branches: mirror.refs.map((r) => ({
+                name: r.name.replace(/^refs\/heads\//, ""),
+                sha: r.oid,
+                protected: null, // Mirror refs do not describe GitHub branch protection.
+              })),
+              page: 1,
+              per_page: mirror.refs.length,
+              has_next: mirror.next_cursor !== null,
+              next_cursor: mirror.next_cursor,
+            },
+          });
+        },
+        page === undefined || page === 1,
+      );
     }
 
     case "fleet.repo.commits.list": {
@@ -1643,102 +1660,111 @@ async function executeTool(
       const cursor = readMirrorCursor(args, source);
       const page = optInt(args, "page");
       const state = optState(args);
-      return gitReadWithSource(source, async () => {
-        const gh = requireGitHubMcp(deps);
-        const res = await gh.listPullRequests(repo!, {
-          state,
-          page,
-          perPage: optInt(args, "per_page"),
-          limit: optInt(args, "limit"),
-        });
-        return buildEnvelope({
-          ok: true,
-          tool,
-          caller,
-          source: res.meta.source,
-          stale: res.meta.stale,
-          generatedAt: res.meta.generatedAt,
-          readOnlyMode: false,
-          rateLimit: formatRateLimit(res.meta.rateLimit),
-          identity: identityFromGitHub(res.meta.identity),
-          etag: res.meta.etag,
-          data: {
-            repo,
-            pulls: res.items,
-            page: res.page,
-            per_page: res.perPage,
-            has_next: res.hasNext,
-          },
-        });
-      }, async () => {
-        const mirror = await rehost.getPulls(repo!, {
-          state,
-          cursor,
-          limit: optInt(args, "limit") ?? optInt(args, "per_page") ?? 30,
-        });
-        if (!mirror.available) return null;
-        return buildEnvelope({
-          ok: true,
-          tool,
-          caller,
-          source: "rehost_mirror",
-          stale: mirror.stale,
-          generatedAt: mirror.generated_at ?? nowIso,
-          readOnlyMode: true,
-          rateLimit: null,
-          identity: mirrorIdentity(),
-          result: "degraded",
-          data: {
-            repo,
-            pulls: mirror.pulls,
-            page: 1,
-            per_page: mirror.pulls.length,
-            has_next: mirror.next_cursor !== null,
-            next_cursor: mirror.next_cursor,
-          },
-        });
-      }, page === undefined || page === 1);
+      return gitReadWithSource(
+        source,
+        async () => {
+          const gh = requireGitHubMcp(deps);
+          const res = await gh.listPullRequests(repo!, {
+            state,
+            page,
+            perPage: optInt(args, "per_page"),
+            limit: optInt(args, "limit"),
+          });
+          return buildEnvelope({
+            ok: true,
+            tool,
+            caller,
+            source: res.meta.source,
+            stale: res.meta.stale,
+            generatedAt: res.meta.generatedAt,
+            readOnlyMode: false,
+            rateLimit: formatRateLimit(res.meta.rateLimit),
+            identity: identityFromGitHub(res.meta.identity),
+            etag: res.meta.etag,
+            data: {
+              repo,
+              pulls: res.items,
+              page: res.page,
+              per_page: res.perPage,
+              has_next: res.hasNext,
+            },
+          });
+        },
+        async () => {
+          const mirror = await rehost.getPulls(repo!, {
+            state,
+            cursor,
+            limit: optInt(args, "limit") ?? optInt(args, "per_page") ?? 30,
+          });
+          if (!mirror.available) return null;
+          return buildEnvelope({
+            ok: true,
+            tool,
+            caller,
+            source: "rehost_mirror",
+            stale: mirror.stale,
+            generatedAt: mirror.generated_at ?? nowIso,
+            readOnlyMode: true,
+            rateLimit: null,
+            identity: mirrorIdentity(),
+            result: "degraded",
+            data: {
+              repo,
+              pulls: mirror.pulls,
+              page: 1,
+              per_page: mirror.pulls.length,
+              has_next: mirror.next_cursor !== null,
+              next_cursor: mirror.next_cursor,
+            },
+          });
+        },
+        page === undefined || page === 1,
+      );
     }
 
     case "fleet.repo.pulls.get": {
       const source = readGitSource(args);
       const number = requirePositiveInt(args, "number");
-      return gitReadWithSource(source, async () => {
-        const gh = requireGitHubMcp(deps);
-        const res = await gh.getPullRequest(repo!, number);
-        if (!res.data) throw new FailClosed(404, "pr_not_found", `PR ${repo}#${number} not found`);
-        return buildEnvelope({
-          ok: true,
-          tool,
-          caller,
-          source: res.meta.source,
-          stale: res.meta.stale,
-          generatedAt: res.meta.generatedAt,
-          readOnlyMode: false,
-          rateLimit: formatRateLimit(res.meta.rateLimit),
-          identity: identityFromGitHub(res.meta.identity),
-          etag: res.meta.etag,
-          headSha: res.data.headSha,
-          data: res.data,
-        });
-      }, async () => {
-        const mirror = await rehost.getPull(repo!, number);
-        if (!mirror.available || !mirror.pull || mirror.pull.number !== number) return null;
-        return buildEnvelope({
-          ok: true,
-          tool,
-          caller,
-          source: "rehost_mirror",
-          stale: mirror.stale,
-          generatedAt: mirror.generated_at ?? nowIso,
-          readOnlyMode: true,
-          rateLimit: null,
-          identity: mirrorIdentity(),
-          headSha: mirror.pull.head_sha,
-          result: "degraded",
-          data: mirror.pull,
-        });
-      });
+      return gitReadWithSource(
+        source,
+        async () => {
+          const gh = requireGitHubMcp(deps);
+          const res = await gh.getPullRequest(repo!, number);
+          if (!res.data) throw new FailClosed(404, "pr_not_found", `PR ${repo}#${number} not found`);
+          return buildEnvelope({
+            ok: true,
+            tool,
+            caller,
+            source: res.meta.source,
+            stale: res.meta.stale,
+            generatedAt: res.meta.generatedAt,
+            readOnlyMode: false,
+            rateLimit: formatRateLimit(res.meta.rateLimit),
+            identity: identityFromGitHub(res.meta.identity),
+            etag: res.meta.etag,
+            headSha: res.data.headSha,
+            data: res.data,
+          });
+        },
+        async () => {
+          const mirror = await rehost.getPull(repo!, number);
+          if (!mirror.available || !mirror.pull || mirror.pull.number !== number) return null;
+          return buildEnvelope({
+            ok: true,
+            tool,
+            caller,
+            source: "rehost_mirror",
+            stale: mirror.stale,
+            generatedAt: mirror.generated_at ?? nowIso,
+            readOnlyMode: true,
+            rateLimit: null,
+            identity: mirrorIdentity(),
+            headSha: mirror.pull.head_sha,
+            result: "degraded",
+            data: mirror.pull,
+          });
+        },
+      );
     }
 
     case "fleet.repo.pulls.diff": {
@@ -1766,63 +1792,68 @@ async function executeTool(
       const cursor = readMirrorCursor(args, source);
       const page = optInt(args, "page");
       const number = requirePositiveInt(args, "number");
-      return gitReadWithSource(source, async () => {
-        const gh = requireGitHubMcp(deps);
-        const res = await gh.listPullRequestComments(repo!, number, {
-          page,
-          perPage: optInt(args, "per_page"),
-          limit: optInt(args, "limit"),
-        });
-        return buildEnvelope({
-          ok: true,
-          tool,
-          caller,
-          source: res.meta.source,
-          stale: res.meta.stale,
-          generatedAt: res.meta.generatedAt,
-          readOnlyMode: false,
-          rateLimit: formatRateLimit(res.meta.rateLimit),
-          identity: identityFromGitHub(res.meta.identity),
-          etag: res.meta.etag,
-          data: {
-            repo,
-            number,
-            comments: res.items,
-            page: res.page,
-            per_page: res.perPage,
-            has_next: res.hasNext,
-          },
-        });
-      }, async () => {
-        const mirror = await rehost.getPullComments(repo!, number, {
-          kind: "review",
-          cursor,
-          limit: optInt(args, "limit") ?? optInt(args, "per_page") ?? 50,
-        });
-        if (!mirror.available) return null;
-        return buildEnvelope({
-          ok: true,
-          tool,
-          caller,
-          source: "rehost_mirror",
-          stale: mirror.stale,
-          generatedAt: mirror.generated_at ?? nowIso,
-          readOnlyMode: true,
-          rateLimit: null,
-          identity: mirrorIdentity(),
-          result: "degraded",
-          data: {
-            repo,
-            number,
-            comments: mirror.comments,
-            completeness: mirror.completeness,
-            page: 1,
-            per_page: mirror.comments.length,
-            has_next: mirror.next_cursor !== null,
-            next_cursor: mirror.next_cursor,
-          },
-        });
-      }, page === undefined || page === 1);
+      return gitReadWithSource(
+        source,
+        async () => {
+          const gh = requireGitHubMcp(deps);
+          const res = await gh.listPullRequestComments(repo!, number, {
+            page,
+            perPage: optInt(args, "per_page"),
+            limit: optInt(args, "limit"),
+          });
+          return buildEnvelope({
+            ok: true,
+            tool,
+            caller,
+            source: res.meta.source,
+            stale: res.meta.stale,
+            generatedAt: res.meta.generatedAt,
+            readOnlyMode: false,
+            rateLimit: formatRateLimit(res.meta.rateLimit),
+            identity: identityFromGitHub(res.meta.identity),
+            etag: res.meta.etag,
+            data: {
+              repo,
+              number,
+              comments: res.items,
+              page: res.page,
+              per_page: res.perPage,
+              has_next: res.hasNext,
+            },
+          });
+        },
+        async () => {
+          const mirror = await rehost.getPullComments(repo!, number, {
+            kind: "review",
+            cursor,
+            limit: optInt(args, "limit") ?? optInt(args, "per_page") ?? 50,
+          });
+          if (!mirror.available) return null;
+          return buildEnvelope({
+            ok: true,
+            tool,
+            caller,
+            source: "rehost_mirror",
+            stale: mirror.stale,
+            generatedAt: mirror.generated_at ?? nowIso,
+            readOnlyMode: true,
+            rateLimit: null,
+            identity: mirrorIdentity(),
+            result: "degraded",
+            data: {
+              repo,
+              number,
+              comments: mirror.comments,
+              completeness: mirror.completeness,
+              page: 1,
+              per_page: mirror.comments.length,
+              has_next: mirror.next_cursor !== null,
+              next_cursor: mirror.next_cursor,
+            },
+          });
+        },
+        page === undefined || page === 1,
+      );
     }
 
     case "fleet.repo.pulls.reviews.list": {
@@ -1830,62 +1861,67 @@ async function executeTool(
       const cursor = readMirrorCursor(args, source);
       const page = optInt(args, "page");
       const number = requirePositiveInt(args, "number");
-      return gitReadWithSource(source, async () => {
-        const gh = requireGitHubMcp(deps);
-        const res = await gh.listPullRequestReviews(repo!, number, {
-          page,
-          perPage: optInt(args, "per_page"),
-          limit: optInt(args, "limit"),
-        });
-        return buildEnvelope({
-          ok: true,
-          tool,
-          caller,
-          source: res.meta.source,
-          stale: res.meta.stale,
-          generatedAt: res.meta.generatedAt,
-          readOnlyMode: false,
-          rateLimit: formatRateLimit(res.meta.rateLimit),
-          identity: identityFromGitHub(res.meta.identity),
-          etag: res.meta.etag,
-          data: {
-            repo,
-            number,
-            reviews: res.items,
-            page: res.page,
-            per_page: res.perPage,
-            has_next: res.hasNext,
-          },
-        });
-      }, async () => {
-        const mirror = await rehost.getPullReviews(repo!, number, {
-          cursor,
-          limit: optInt(args, "limit") ?? optInt(args, "per_page") ?? 50,
-        });
-        if (!mirror.available) return null;
-        return buildEnvelope({
-          ok: true,
-          tool,
-          caller,
-          source: "rehost_mirror",
-          stale: mirror.stale,
-          generatedAt: mirror.generated_at ?? nowIso,
-          readOnlyMode: true,
-          rateLimit: null,
-          identity: mirrorIdentity(),
-          result: "degraded",
-          data: {
-            repo,
-            number,
-            reviews: mirror.reviews,
-            completeness: mirror.completeness,
-            page: 1,
-            per_page: mirror.reviews.length,
-            has_next: mirror.next_cursor !== null,
-            next_cursor: mirror.next_cursor,
-          },
-        });
-      }, page === undefined || page === 1);
+      return gitReadWithSource(
+        source,
+        async () => {
+          const gh = requireGitHubMcp(deps);
+          const res = await gh.listPullRequestReviews(repo!, number, {
+            page,
+            perPage: optInt(args, "per_page"),
+            limit: optInt(args, "limit"),
+          });
+          return buildEnvelope({
+            ok: true,
+            tool,
+            caller,
+            source: res.meta.source,
+            stale: res.meta.stale,
+            generatedAt: res.meta.generatedAt,
+            readOnlyMode: false,
+            rateLimit: formatRateLimit(res.meta.rateLimit),
+            identity: identityFromGitHub(res.meta.identity),
+            etag: res.meta.etag,
+            data: {
+              repo,
+              number,
+              reviews: res.items,
+              page: res.page,
+              per_page: res.perPage,
+              has_next: res.hasNext,
+            },
+          });
+        },
+        async () => {
+          const mirror = await rehost.getPullReviews(repo!, number, {
+            cursor,
+            limit: optInt(args, "limit") ?? optInt(args, "per_page") ?? 50,
+          });
+          if (!mirror.available) return null;
+          return buildEnvelope({
+            ok: true,
+            tool,
+            caller,
+            source: "rehost_mirror",
+            stale: mirror.stale,
+            generatedAt: mirror.generated_at ?? nowIso,
+            readOnlyMode: true,
+            rateLimit: null,
+            identity: mirrorIdentity(),
+            result: "degraded",
+            data: {
+              repo,
+              number,
+              reviews: mirror.reviews,
+              completeness: mirror.completeness,
+              page: 1,
+              per_page: mirror.reviews.length,
+              has_next: mirror.next_cursor !== null,
+              next_cursor: mirror.next_cursor,
+            },
+          });
+        },
+        page === undefined || page === 1,
+      );
     }
 
     case "fleet.repo.checks.list": {
@@ -2091,12 +2127,9 @@ async function executeTool(
         depProbe: deps.queueDepProbe ?? NO_DEP_PROBE,
         bindingId: caller.bindingId,
       };
-      const worker = typeof args["worker"] === "string" && args["worker"].trim()
-        ? args["worker"].trim()
-        : caller.agentId;
-      const lane = typeof args["lane"] === "string" && args["lane"].trim()
-        ? args["lane"].trim()
-        : caller.seat;
+      const worker =
+        typeof args["worker"] === "string" && args["worker"].trim() ? args["worker"].trim() : caller.agentId;
+      const lane = typeof args["lane"] === "string" && args["lane"].trim() ? args["lane"].trim() : caller.seat;
       const claimReq: JsonObject = {
         worker,
         lane,
@@ -2139,9 +2172,10 @@ async function executeTool(
         }
       }
       let readback: JsonObject | null = null;
-      const singleId = claimedRows.length === 1 && typeof claimedRows[0]!["id"] === "number"
-        ? (claimedRows[0]!["id"] as number)
-        : undefined;
+      const singleId =
+        claimedRows.length === 1 && typeof claimedRows[0]!["id"] === "number"
+          ? (claimedRows[0]!["id"] as number)
+          : undefined;
       if (singleId !== undefined) {
         readback = await executeQueueVerb(deps.queueStore, "show", { task_id: singleId }, env);
       }
@@ -2315,7 +2349,11 @@ async function executeTool(
         }
         profileDef = TEST_PROFILES[profileName]!;
         if (!profileDef.allowedRefPattern.test(ref)) {
-          throw new FailClosed(400, "invalid_args", `args.ref does not match allowed pattern for profile ${profileName}`);
+          throw new FailClosed(
+            400,
+            "invalid_args",
+            `args.ref does not match allowed pattern for profile ${profileName}`,
+          );
         }
         if (args["workflow_id"] !== undefined && args["workflow_id"] !== profileDef.workflowId) {
           throw new FailClosed(

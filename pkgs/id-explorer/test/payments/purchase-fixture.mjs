@@ -27,10 +27,11 @@ function graphDb(sqlite) {
   } };
 }
 
-export async function purchaseFixture(t) {
+export async function purchaseFixture(t, { amount = "30", trusted = [], windows = {}, commerce = () => false,
+  journalFile } = {}) {
   const now = Date.now();
   const [owner, authority, buyer] = await Promise.all(Array.from({ length: 3 }, signer));
-  const sqlite = new DatabaseSync(":memory:"), catalog = catalogDb(), journal = catalogDb();
+  const sqlite = new DatabaseSync(":memory:"), catalog = catalogDb(), journal = catalogDb(journalFile);
   t.after(() => { sqlite.close(); catalog.close(); journal.close(); });
   const names = new NamespaceAuthority(catalog), actors = new Map();
   const { genesis, proof } = await names.primary("u-" + owner.id);
@@ -39,7 +40,7 @@ export async function purchaseFixture(t) {
     platform: trueUnit, treasury: () => null });
   const pin = { namespace, owner: owner.id, provisional: unit, currency: trueUnit };
   const policyRecord = { ...pin, label: "Pending credits", currencyLabel: "Credits", transferable: false,
-    windows: { steam: windowMs }, trusted: [] };
+    windows: { steam: windowMs, ...windows }, trusted };
   const policy = await verifyProvisionalPolicy({ record: policyRecord,
     signature: await sign(owner.key, "provisional-policy", policyRecord) }, pin);
   const env = {
@@ -84,7 +85,7 @@ export async function purchaseFixture(t) {
   // The only substituted service is the external publisher API. No
   // request leaves the fixture, including the authenticated return path.
   const state = { status: "Init", captures: 0, url: "https://store.steampowered.com/checkout/test/" };
-  const product = { amount: "30", price: "299", currency: "USD", minor_units: 2,
+  const product = { amount, price: "299", currency: "USD", minor_units: 2,
     itemId: 121, description: "Test credits" };
   const steamId = "76561198000001123", transid = "18446744073709551598";
   const steam = createSteamMethod({ storage: journal, appId: 212, publisherKey: "a".repeat(32),
@@ -104,6 +105,7 @@ export async function purchaseFixture(t) {
           state.orderid = orderid;
           return ok({ orderid, transid, steamurl: state.url });
         case "QueryTxn":
+          await state.onQuery?.();
           if (state.queryError) throw Error("query unavailable");
           assert.equal(orderid, state.orderid);
           return ok({ orderid, transid, steamid: steamId, currency: product.currency, status: state.status,
@@ -121,14 +123,15 @@ export async function purchaseFixture(t) {
       }
     },
   });
+  const hostOptions = () => ({ env, policy, methods: { steam },
+    catalog: (method, sku) => method === "steam" && sku === "pack" && product,
+    async sign(key, domain, record) {
+      assert.equal(key, owner.id);
+      return sign(owner.key, domain, record);
+    },
+    object, resolve, commerce, entitlements: row => state.entitlements?.(row) ?? [] });
   const restart = () => {
-    const host = purchaseHost(journal, { env, policy, methods: { steam },
-      catalog: (method, sku) => method === "steam" && sku === "pack" && product,
-      async sign(key, domain, record) {
-        assert.equal(key, owner.id);
-        return sign(owner.key, domain, record);
-      },
-      object, resolve, commerce: () => false, entitlements: row => state.entitlements?.(row) ?? [] });
+    const host = purchaseHost(journal, hostOptions());
     env.PROVISIONAL_UNITS[unit] = host.projection;
     return host;
   };
@@ -138,6 +141,6 @@ export async function purchaseFixture(t) {
       idempotency_key: "first", valid_until: Date.now() + 300_000 });
     return host.service.start({ record, signature: await sign(buyer.key, "purchase-intent", record) });
   }
-  return { state, host, restart, begin, steam, buyer, owner, ledger, currency, journal, object,
+  return { state, host, hostOptions, restart, begin, steam, buyer, owner, ledger, currency, journal, object,
     authority, steamId, transid, windowMs, env, actors, names, policy, registry, catalog, resolve };
 }

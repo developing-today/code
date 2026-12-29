@@ -14,21 +14,14 @@ requests for a private folder.
 ```js
 const rideAlong = rideAlongPolicy({
   user,
-  attributes: ({ publisher, app, buildSha256, op, ref }) =>
-    inventory.lookup(publisher, app, buildSha256, op, ref),
+  attributes: ({ publisher, app, buildSha256, op, ref }) => inventory.lookup(publisher, app, buildSha256, op, ref),
   rules: [
-    { effect: "share", when: { all: [
-      { field: "op", is: "graph.get" },
-      { field: "namespace", is: "studio" },
-      { field: "path", like: "art/**" },
-      { field: "maxUses", lte: 3 },
-      { not: { field: "purpose", is: "export" } },
-    ] } },
+    { effect: "share", when: { all: [{ field: "op", is: "graph.get" }, { field: "namespace", is: "studio" }, { field: "path", like: "art/**" }, { field: "maxUses", lte: 3 }, { not: { field: "purpose", is: "export" } }] } },
     { effect: "separate", when: { field: "path", like: "art/drafts/**" } },
     { effect: "block", when: { field: "path", like: "art/private/**" } },
   ],
-})
-const wallet = createLaunchPolicy({ user, keys, prompt, append, rideAlong })
+});
+const wallet = createLaunchPolicy({ user, keys, prompt, append, rideAlong });
 ```
 
 Only a policy compiled for the same user may be supplied. The launch
@@ -45,16 +38,16 @@ Each rule contains `effect` and `when`. Compose predicates with
 most 64 entries, expressions have at most eight levels and all rules
 together can contain up to 256 predicate nodes.
 
-| Filter input | Source and comparison |
-| --- | --- |
-| `app`, `publisher` | Verified admission identity |
-| `op`, `ref` | Parsed operation class and optional exact graph reference |
-| `maxUses`, `expires` | Requested use count and absolute Unix milliseconds |
+| Filter input                   | Source and comparison                                             |
+| ------------------------------ | ----------------------------------------------------------------- |
+| `app`, `publisher`             | Verified admission identity                                       |
+| `op`, `ref`                    | Parsed operation class and optional exact graph reference         |
+| `maxUses`, `expires`           | Requested use count and absolute Unix milliseconds                |
 | `namespace`, `path`, `purpose` | Trusted canonical attributes, with slash-separated relative paths |
-| `currency`, `rateType` | Trusted currency ID and rate metadata |
-| `cap`, `cumulativeCap` | Per-transaction and cumulative integer minor units |
-| `rateLimit`, `rateWindowMs` | Maximum count and positive interval, supplied together |
-| `capabilities` | Verified capability names, matching any member of the list |
+| `currency`, `rateType`         | Trusted currency ID and rate metadata                             |
+| `cap`, `cumulativeCap`         | Per-transaction and cumulative integer minor units                |
+| `rateLimit`, `rateWindowMs`    | Maximum count and positive interval, supplied together            |
+| `capabilities`                 | Verified capability names, matching any member of the list        |
 
 Use `is` for equality and `lte` or `gte` for inclusive numeric bounds.
 Numbers are nonnegative safe integers. Currency quantities also accept

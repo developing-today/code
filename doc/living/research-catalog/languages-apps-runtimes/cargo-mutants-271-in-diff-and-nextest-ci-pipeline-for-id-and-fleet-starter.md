@@ -42,16 +42,17 @@ Pairing **`cargo-mutants` `27.1`** (`--in-diff`, `--test-tool=nextest`, `--profi
 
 ### Tier 2: Nightly Sharded Sweep (`--sharding=slice` + Reflinks)
 
-| Sharding Mode | Distribution Rule | Trade-Off for Multi-Crate Workspaces |
-| :--- | :--- | :--- |
-| **`--sharding=slice`** (default) | First `n/k` mutants to shard `0`, next `n/k` to shard `1`, etc. | **Best incremental Cargo cache locality** because adjacent mutants touch the same crate/module |
-| **`--sharding=round-robin`** | Mutant `i` assigned to shard `i % n` | **Most even wall-clock finish times** across shards, at the cost of rebuilding more crates per shard |
+| Sharding Mode                    | Distribution Rule                                               | Trade-Off for Multi-Crate Workspaces                                                                 |
+| :------------------------------- | :-------------------------------------------------------------- | :--------------------------------------------------------------------------------------------------- |
+| **`--sharding=slice`** (default) | First `n/k` mutants to shard `0`, next `n/k` to shard `1`, etc. | **Best incremental Cargo cache locality** because adjacent mutants touch the same crate/module       |
+| **`--sharding=round-robin`**     | Mutant `i` assigned to shard `i % n`                            | **Most even wall-clock finish times** across shards, at the cost of rebuilding more crates per shard |
 
 `cargo-mutants` models total sharded cost as `N_SHARDS * (SHARD_STARTUP + CLEAN_BUILD + TEST) + N_MUTANTS * (INCREMENTAL_BUILD + TEST)` ([Sharding Docs](https://mutants.rs/shards.html)). Setting `N_SHARDS` too high causes clean-build overhead to dominate; for our homelab Btrfs/XFS builders, 2–4 shards using `--sharding=slice` plus `--baseline=skip` (and `--shard 1/20` sampling for smoke benchmarks) maximizes throughput without starving other CI jobs.
 
 ### Minimal Skip Policy (`#[mutants::skip]` & `.cargo/mutants.toml`)
 
 To keep missed-mutant alerts actionable without hiding real logic bugs:
+
 - **Prefer `.cargo/mutants.toml` `skip_calls` over scattered attributes**: `cargo-mutants` already skips `with_capacity` arguments by default and lets teams add non-semantic logging/tracing calls (`skip_calls = ["tracing::debug", "tracing::trace"]`) centrally ([`cargo-mutants` Changelog](https://mutants.rs/changelog.html)).
 - **Restrict `#[mutants::skip]`** strictly to pure `fmt::Display` / `fmt::Debug` formatting, CLI help text, or intentionally non-deterministic telemetry counters—never on AuthZ predicates, state transitions, or wire parsers.
 - **Do not annotate `#[test]` helpers**: Functions with attributes whose path ends in `test` are already skipped automatically ([`cargo-mutants` Changelog](https://mutants.rs/changelog.html)).

@@ -42,6 +42,28 @@ test('Authority oracle • signed turn must end naturally, hold the lease and sh
   }
 })
 
+test('Rally authority keeps the same score across 50–600 ms of fixed packet delay',()=>{
+  const start=1000
+  const batches=[]
+  const expected=court((packet,state)=>batches.push({packet,state,arrival:start+Math.round(state.tick*1000/60)}))
+  assert.ok(batches.length>10)
+  for(const delay of [50,150,300,600]) {
+    let turn=startTurn(room,start)
+    for(const {packet,state,arrival} of batches) {
+      const at=arrival+delay
+      turn=applyBatch(turn,room,actor,packet,at)
+      assert.ok(turn,`accepted packet at ${delay} ms delay and tick ${packet.tick}`)
+      assert.equal(turn.last,at)
+      assert.deepEqual(turn.state,state)
+      assert.equal(turn.eligible,true)
+    }
+    const settled=finishTurn(turn,room,player,actor,turn.last)
+    assert.equal(settled.best?.points,expected.score)
+    assert.equal(settled.value.a,expected.score)
+    assert.equal(settled.value.round,1)
+  }
+})
+
 test('Stream oracle • stale, malformed, spectator, duplicate, premature and expired batches fail closed',()=>{
   const s=startTurn(room,1000)
   const apply=(m,at=1250,id=actor)=>applyBatch(s,room,id,m,at)

@@ -209,6 +209,7 @@ test(
         repoPath("pkgs/id/benchmarks/vm/baselines.json"),
         "--thresholds",
         repoPath("pkgs/id/benchmarks/vm/alerting-thresholds.json"),
+        "--strict-budgets",
       ]);
       assert.equal(
         regRes.status,
@@ -295,37 +296,93 @@ test(
 test(
   oracleName(
     "ORA-PERF-31724",
-    "run_vm_bench.mjs --adapter executes all 16 standalone Contract #3 adapter modules",
+    "run_vm_bench.mjs --adapter executes all 16 standalone Contract #3 adapter modules under check_regression.py --strict-budgets",
   ),
   () => {
     const failures = [];
+    const tmpDir = makeTrackedTempDir("e2e-t3-adapters-strict-");
+    const baselinePath = repoPath("pkgs/id/benchmarks/vm/baselines.json");
+    const thresholdsPath = repoPath("pkgs/id/benchmarks/vm/alerting-thresholds.json");
+    const checkScript = repoPath("pkgs/id/benchmarks/vm/check_regression.py");
 
-    for (const rel of STANDALONE_ADAPTER_MODULES) {
-      const res = runCli(process.execPath, [
-        repoPath("pkgs/id/benchmarks/vm/run_vm_bench.mjs"),
-        "--adapter",
-        repoPath(rel),
-        "--frames",
-        "35",
-        "--reps",
-        "2",
-      ]);
-      if (res.status !== 0) {
-        failures.push(`${rel}: exit=${res.status} (${(res.stderr || res.stdout).trim()})`);
-        continue;
+    try {
+      for (const rel of STANDALONE_ADAPTER_MODULES) {
+        const sys = path.basename(rel, ".mjs");
+        const outPath = path.join(tmpDir, `${sys}.json`);
+        const res = runCli(process.execPath, [
+          repoPath("pkgs/id/benchmarks/vm/run_vm_bench.mjs"),
+          "--adapter",
+          repoPath(rel),
+          "--frames",
+          "35",
+          "--reps",
+          "2",
+          "--out",
+          outPath,
+        ]);
+        if (res.status !== 0) {
+          failures.push(`${rel}: exit=${res.status} (${(res.stderr || res.stdout).trim()})`);
+          continue;
+        }
+        const suite = JSON.parse(readFileSync(outPath, "utf8"));
+        if (!suite?.results?.[0] || suite.results[0].status !== "ok") {
+          failures.push(`${rel}: unexpected suite status ${JSON.stringify(suite?.results?.[0]?.status)}`);
+          continue;
+        }
+        if (suite.results[0].budget?.passed !== true) {
+          failures.push(`${rel}: budget failed (${JSON.stringify(suite.results[0].budget)})`);
+          continue;
+        }
+
+        const regRes = runPythonIsolated([
+          checkScript,
+          "--results",
+          outPath,
+          "--baseline",
+          baselinePath,
+          "--thresholds",
+          thresholdsPath,
+          "--strict-budgets",
+        ]);
+        if (regRes.status !== 0) {
+          failures.push(
+            `${rel}: strict-budget gate failed (exit=${regRes.status}): ${(regRes.stderr || regRes.stdout).trim()}`,
+          );
+        }
       }
-      const suite = JSON.parse(res.stdout);
-      if (!suite?.results?.[0] || suite.results[0].status !== "ok") {
-        failures.push(`${rel}: unexpected suite status ${JSON.stringify(suite?.results?.[0]?.status)}`);
-      } else if (suite.results[0].budget?.passed !== true) {
-        failures.push(`${rel}: budget failed (${JSON.stringify(suite.results[0].budget)})`);
+
+      // Also verify all 16 committed 120-frame adapter evidence files pass --strict-budgets
+      // against baselines.json with 0 failures and 0 NO-BASELINE notices.
+      for (const rel of STANDALONE_ADAPTER_MODULES) {
+        const sys = path.basename(rel, ".mjs");
+        const evidencePath = repoPath(`pkgs/id/benchmarks/vm/evidence/31893/adapters/${sys}.json`);
+        const regRes = runPythonIsolated([
+          checkScript,
+          "--results",
+          evidencePath,
+          "--baseline",
+          baselinePath,
+          "--thresholds",
+          thresholdsPath,
+          "--strict-budgets",
+        ]);
+        const combined = `${regRes.stdout}\n${regRes.stderr}`;
+        if (regRes.status !== 0) {
+          failures.push(`${sys} evidence: strict-budget gate failed (exit=${regRes.status}): ${combined.trim()}`);
+        } else if (combined.includes("NO-BASELINE")) {
+          failures.push(`${sys} evidence: unexpected NO-BASELINE notice: ${combined.trim()}`);
+        } else if (combined.includes("INCOMPARABLE")) {
+          failures.push(`${sys} evidence: unexpected INCOMPARABLE notice: ${combined.trim()}`);
+        }
       }
+    } finally {
+      removeTrackedTempDir(tmpDir);
     }
 
     assert.deepEqual(
       failures,
       [],
-      `run_vm_bench.mjs --adapter Contract #3 bridge failures:\n${failures.join("\n")}`,
+      `run_vm_bench.mjs --adapter Contract #3 strict-budget failures:\n${failures.join("\n")}`,
     );
   },
 );

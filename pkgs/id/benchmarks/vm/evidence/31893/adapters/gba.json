@@ -1,7 +1,7 @@
 {
   "schema": "id.vm-bench-suite/v1",
   "schemaVersion": 1,
-  "generatedAtUtc": "2026-12-27T10:53:36Z",
+  "generatedAtUtc": "2026-12-27T16:29:53Z",
   "results": [
     {
       "schema": "id.vm-bench-result/v1",
@@ -36,31 +36,31 @@
         "memoryBytes": 16788353024,
         "osKernel": "Linux 6.18.65 x64",
         "runnerVersion": "node v22.23.5",
-        "gitRevision": "333cfc95c",
-        "startTimeUtc": "2026-12-27T10:53:36Z"
+        "gitRevision": "9b5c41b4b",
+        "startTimeUtc": "2026-12-27T16:29:53Z"
       },
       "timings": {
-        "coldLaunchMs": 5.283359,
-        "validateMs": 0.326778,
+        "coldLaunchMs": 3.285721,
+        "validateMs": 0.243512,
         "compileMs": 0,
-        "warmFrameP50Ms": 0.671611,
-        "warmFrameP95Ms": 1.001819,
-        "warmFrameP99Ms": 2.663456,
-        "warmFrameMaxMs": 4.952915,
-        "guestMs": 0.658935,
-        "guestP95Ms": 0.871496,
-        "abiMs": 0.004943,
-        "renderMs": 0.070995,
-        "snapshotMs": 51.495243,
-        "restoreMs": 18.542598,
-        "inputToVisibleMs": 0.735982,
+        "warmFrameP50Ms": 0.637098,
+        "warmFrameP95Ms": 0.879775,
+        "warmFrameP99Ms": 1.110646,
+        "warmFrameMaxMs": 3.841802,
+        "guestMs": 0.605364,
+        "guestP95Ms": 0.708772,
+        "abiMs": 0.002111,
+        "renderMs": 0.073842,
+        "snapshotMs": 9.057114,
+        "restoreMs": 6.36962,
+        "inputToVisibleMs": 0.682321,
         "audioUnderruns": 0,
         "frameDeadlineMisses": 0,
         "peakMemoryBytes": 4194304,
         "fuelUsed": 8862,
         "fuelLimit": 400000,
         "artifactBytes": 868,
-        "firstPlayableMs": 10.125109,
+        "firstPlayableMs": 7.127523,
         "cpuWallRatio": null
       },
       "remotePhases": {
@@ -82,11 +82,7 @@
         "reasons": []
       },
       "repetitions": 3,
-      "p95SamplesMs": [
-        1.001819,
-        1.142397,
-        0.895034
-      ],
+      "p95SamplesMs": [0.97849, 0.81033, 0.725141],
       "privacy": {
         "sanitized": true,
         "strippedFieldCount": 0

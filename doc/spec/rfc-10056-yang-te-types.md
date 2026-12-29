@@ -11,9 +11,9 @@
 
 RFC 10056 defines reusable YANG 1.1 data types, identities, and groupings for Traffic Engineering (TE) models, obsoleting RFC 8776 to align with newer IETF TE, PCEP, and YANG Push conventions. It ships two standalone modules, both carrying revision date `2026-11-17`:
 
-| Module | XML Namespace | Prefix | Primary Role |
-| :--- | :--- | :--- | :--- |
-| `ietf-te-types` | `urn:ietf:params:xml:ns:yang:ietf-te-types` | `te-types` | Technology-agnostic TE identities, typedefs, and groupings |
+| Module                 | XML Namespace                                      | Prefix            | Primary Role                                                      |
+| :--------------------- | :------------------------------------------------- | :---------------- | :---------------------------------------------------------------- |
+| `ietf-te-types`        | `urn:ietf:params:xml:ns:yang:ietf-te-types`        | `te-types`        | Technology-agnostic TE identities, typedefs, and groupings        |
 | `ietf-te-packet-types` | `urn:ietf:params:xml:ns:yang:ietf-te-packet-types` | `te-packet-types` | Packet-specific bandwidth profiles, delay, loss, and IPPM metrics |
 
 `ietf-te-types` imports `ietf-inet-types`, `ietf-yang-types` (RFC 9911), `ietf-routing-types` (RFC 8294), and `ietf-network` / `ietf-network-topology` (RFC 8345). Neither module defines top-level data nodes; both are consumed by TE tunnel, topology, and service models such as `ietf-te` (RFC 10057).

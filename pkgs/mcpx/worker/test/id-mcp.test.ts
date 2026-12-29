@@ -1,10 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import {
-  ID_NAV_SCOPE,
-  ID_NAV_TOOL,
-  callIdNav,
-  type IdNavEnv,
-} from "../src/id-mcp";
+import { ID_NAV_SCOPE, ID_NAV_TOOL, callIdNav, type IdNavEnv } from "../src/id-mcp";
 
 const owner = {
   ownerVerified: true,
@@ -77,10 +72,11 @@ describe("private read-only id.nav adapter", () => {
   });
 
   it("POSTs to /v1/nav with redirect: manual, bearer token, and bounded JSON response", async () => {
-    const fetchNav = vi.fn(async (_url: string, _init: RequestInit) =>
-      new Response(JSON.stringify({ nodes: ["obj-2"] }), {
-        headers: { "content-type": "application/json; charset=utf-8" },
-      }),
+    const fetchNav = vi.fn(
+      async (_url: string, _init: RequestInit) =>
+        new Response(JSON.stringify({ nodes: ["obj-2"] }), {
+          headers: { "content-type": "application/json; charset=utf-8" },
+        }),
     );
     const result = await callIdNav(
       owner,

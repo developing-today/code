@@ -43,14 +43,14 @@ LINSTOR's native **snapshot shipping** replicates thin-provisioned LVM (`thin-se
 
 ### DR Transport & Cost Trade-Off Comparison
 
-| Mechanism | RPO / RTO Profile | Egress Cost on Restore (1 TB) | Protects Against Logical Corruption? | Operational Complexity |
-| :--- | :--- | :--- | :--- | :--- |
-| **DRBD 9 Synchronous HA** | RPO `0`; RTO seconds | `$0` (LAN) | **No** (corrupt writes replicate immediately) | Low inside local cluster |
-| **LINSTOR -> Cloudflare R2 S3 Shipping** | RPO = schedule interval (e.g. 1–24h); RTO = WAN download + stream apply | **`$0` egress** (R2 Standard `$0.0185/GB-mo` starting Jan/Mar 2027) | **Yes** (point-in-time snapshots) | Medium (passphrase unlock + schedule hygiene) |
-| **LINSTOR -> AWS S3 Shipping** | Same as R2 | `~$90/TB` AWS internet egress | **Yes** | Low (native virtual-host S3) |
-| **LINSTOR -> Remote LINSTOR Cluster** | RPO = schedule interval; RTO minutes (warm DR) | `$0` (self-hosted WAN) | **Yes** | High (requires second bare-metal site) |
+| Mechanism                                | RPO / RTO Profile                                                       | Egress Cost on Restore (1 TB)                                       | Protects Against Logical Corruption?          | Operational Complexity                        |
+| :--------------------------------------- | :---------------------------------------------------------------------- | :------------------------------------------------------------------ | :-------------------------------------------- | :-------------------------------------------- |
+| **DRBD 9 Synchronous HA**                | RPO `0`; RTO seconds                                                    | `$0` (LAN)                                                          | **No** (corrupt writes replicate immediately) | Low inside local cluster                      |
+| **LINSTOR -> Cloudflare R2 S3 Shipping** | RPO = schedule interval (e.g. 1–24h); RTO = WAN download + stream apply | **`$0` egress** (R2 Standard `$0.0185/GB-mo` starting Jan/Mar 2027) | **Yes** (point-in-time snapshots)             | Medium (passphrase unlock + schedule hygiene) |
+| **LINSTOR -> AWS S3 Shipping**           | Same as R2                                                              | `~$90/TB` AWS internet egress                                       | **Yes**                                       | Low (native virtual-host S3)                  |
+| **LINSTOR -> Remote LINSTOR Cluster**    | RPO = schedule interval; RTO minutes (warm DR)                          | `$0` (self-hosted WAN)                                              | **Yes**                                       | High (requires second bare-metal site)        |
 
-*Pricing reference*: [Cloudflare Workers & R2 Pricing (Dec 20, 2026)](https://developers.cloudflare.com/workers/platform/pricing/) notes R2 Standard storage moving to `$0.0185/GB-month` on Jan 1, 2027 (`Mar 15, 2027` for existing PAYG), `10 GB-mo` free storage, `1M` Class A / `10M` Class B free ops, Class A `$4.50/M`, Class B `$0.36/M`, and `$0` egress.
+_Pricing reference_: [Cloudflare Workers & R2 Pricing (Dec 20, 2026)](https://developers.cloudflare.com/workers/platform/pricing/) notes R2 Standard storage moving to `$0.0185/GB-month` on Jan 1, 2027 (`Mar 15, 2027` for existing PAYG), `10 GB-mo` free storage, `1M` Class A / `10M` Class B free ops, Class A `$4.50/M`, Class B `$0.36/M`, and `$0` egress.
 
 ## 4. Failure Modes & Operational Gotchas
 

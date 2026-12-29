@@ -132,8 +132,19 @@ push_history : List(Str), Str -> List(Str)
 push_history = |hist, item|
     if List.len(hist) >= max_history_len { hist } else { List.append(hist, item) }
 
+canonical_input : Str -> Str
+canonical_input = |raw|
+    if raw == "W" or raw == "UP" or raw == "JUMP" or raw == "Jump" or raw == "[JUMP]" or raw == "[Jump]" { "jump" }
+    else if raw == "S" or raw == "DOWN" or raw == "SLIDE" or raw == "Slide" or raw == "[SLIDE]" or raw == "[Slide]" { "slide" }
+    else if raw == "R" or raw == "RESET" or raw == "Reset" or raw == "RST" or raw == "RESTART" or raw == "NEXT" or raw == "[RESET]" or raw == "[RST]" { "reset" }
+    else if raw == "HELP" or raw == "Help" or raw == "[HELP]" { "help" }
+    else if raw == "PAUSE" or raw == "Pause" { "pause" }
+    else if raw == "RESUME" or raw == "Resume" or raw == "[RESUME]" { "resume" }
+    else { raw }
+
 input : Model, Str -> Model
-input = |model, event|
+input = |model, raw_event| {
+    event = canonical_input(raw_event)
     if event == "reset" or event == "restart" or event == "r" or event == "next" {
         run_total = model.score + model.coins * 10
         best = if run_total > model.best_score { run_total } else { model.best_score }
@@ -161,6 +172,7 @@ input = |model, event|
     } else {
         model
     }
+}
 
 tick : Model -> Model
 tick = |model|
@@ -446,9 +458,20 @@ wants = |model|
     if model.phase == "playing" and !model.paused { "{\"v\":1,\"subscribe\":[\"time.tick:${tick_ms(model).to_str()}\"],\"requests\":[]}" }
     else { "{}" }
 
+# The compact journal records accepted commands. A JSON restore never
+# re-executes the inputs. The v1 state hash stays unchanged for legacy saves.
+history_text : List(Str) -> Str
+history_text = |items|
+    Str.join_with(List.map(items, |item| if item == "jump" { "j" } else if item == "slide" { "s" } else { "t" }), "")
+
+save_hash : Model, Str -> Str
+save_hash = |m, tape|
+    List.fold(Str.to_utf8(tape), compute_hash(m), |acc, b| Rng.step(U64.bitwise_xor(acc, b.to_u64()))).to_str()
+
 snapshot : Model -> Str
 snapshot = |model| {
-    h_s = compute_hash(model).to_str()
+    tape = history_text(model.history)
+    h_s = save_hash(model, tape)
     base = [
         "{\"v\":1",
         "\"seed\":${model.seed.to_str()}",
@@ -469,7 +492,8 @@ snapshot = |model| {
         "\"phase\":${Line.json_quote(model.phase)}",
     ]
     with_pause = if model.paused { List.append(base, "\"paused\":true") } else { base }
-    Str.join_with(List.append(with_pause, "\"h\":${Line.json_quote(h_s)}}"), ",")
+    with_history = if tape == "" { with_pause } else { List.append(with_pause, Str.join_with(["\"inputs\":", Line.json_quote(tape)], "")) }
+    Str.join_with(List.append(with_history, "\"h\":${Line.json_quote(h_s)}}"), ",")
 }
 
 read_i64 : RocJson, Str, I64 -> I64
@@ -490,6 +514,13 @@ restore = |text|
                     Ok(_) => Bool.True
                     Err(_) => Bool.False
                 }
+                tape = RocJson.get_string_or(doc, "inputs", "")
+                tape_ok = !RocJson.has_key(doc, "inputs") or (tape != "" and Str.count_utf8_bytes(tape) <= max_history_len)
+                inputs = if tape_ok {
+                    List.map(Str.to_utf8(tape), |b| if b == 106 { "jump" } else if b == 115 { "slide" } else { "tick" })
+                } else {
+                    []
+                }
                 candidate = {
                     seed: RocJson.get_number_u64_or(doc, "seed", 0),
                     rng: RocJson.get_number_u64_or(doc, "rng", 1),
@@ -507,7 +538,7 @@ restore = |text|
                     score: RocJson.get_number_u64_or(doc, "score", 0),
                     best_score: RocJson.get_number_u64_or(doc, "best_score", 0),
                     phase: RocJson.get_string_or(doc, "phase", "playing"),
-                    history: [],
+                    history: inputs,
                     paused: RocJson.get_bool_or(doc, "paused", Bool.False),
                     show_help: Bool.False,
                 }
@@ -535,7 +566,7 @@ restore = |text|
                     and (candidate.phase == "playing" or candidate.phase == "lost")
                     and paused_ok
                     and (!candidate.paused or candidate.phase == "playing")
-                if saved_h != "" and valid_bounds and saved_h == compute_hash(candidate).to_str() {
+                if tape_ok and history_text(inputs) == tape and saved_h != "" and valid_bounds and saved_h == save_hash(candidate, tape) {
                     candidate
                 } else {
                     init(0)
@@ -568,7 +599,23 @@ expect {
     at_checkpoint = List.fold(first, init(77), |model, event| input(model, event))
     direct = List.fold(rest, at_checkpoint, |model, event| input(model, event))
     resumed = List.fold(rest, restore(snapshot(at_checkpoint)), |model, event| input(model, event))
-    snapshot(direct) == snapshot(resumed)
+    snapshot(direct) == snapshot(resumed) and records(direct) == records(resumed)
+}
+
+# Oracle: preserve command history and reject damage. Older saves lacking
+# a journal still load without inventing missing inputs.
+expect {
+    start = replay(42)
+    saved = snapshot(start)
+    loaded = restore(saved)
+    legacy = { ..start, history: [] }
+    full = { ..start, history: List.repeat("tick", max_history_len) }
+    loaded.history == start.history and records(loaded) == records(start)
+        and restore(snapshot(legacy)) == legacy
+        and restore(snapshot(full)) == full
+        and restore(Str.replace_first(saved, "ttj", "tts")) == init(0)
+        and restore(Str.replace_first(saved, "ttj", "ttx")) == init(0)
+        and restore(Str.replace_first(snapshot(full), "\"inputs\":\"", "\"inputs\":\"s")) == init(0)
 }
 
 # Collision oracle: a low obstacle is fatal on the ground and jump clears it.
@@ -759,4 +806,16 @@ expect {
         and Str.contains(view(ph), "PAUSED")
         and view(ph) != view(p0)
         and Str.contains(view(init(42)), "Controls:W/S/P/?/R")
+}
+
+# Oracle: advertised uppercase keys and button labels canonicalise.
+expect {
+    m0 = init(42)
+    input(m0, "W") == input(m0, "jump") and
+        input(m0, "[JUMP]") == input(m0, "jump") and
+        input(m0, "S") == input(m0, "slide") and
+        input(m0, "[SLIDE]") == input(m0, "slide") and
+        input(m0, "R") == input(m0, "reset") and
+        input(m0, "[RESET]") == input(m0, "reset") and
+        input(m0, "UP") == input(m0, "jump")
 }

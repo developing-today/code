@@ -14,13 +14,13 @@ RFC 10082 specifies conventions for using the 18 Composite Module-Lattice-Based 
 
 All 18 Composite ML-DSA OIDs reside under the arc `1.3.6.1.5.5.7.6.{37..54}`. Composite ML-DSA supports **pre-hash mode only**; every OID binds a fixed pre-hash digest algorithm.
 
-| OID Arc Suffix | Composite Family | Paired CMS `digestAlgorithm` |
-| --- | --- | --- |
-| `37`, `38`, `40` | `id-MLDSA44-*` (3 of 4 ML-DSA-44 variants) | `id-sha256` |
-| `39` | `id-MLDSA44-*` (remaining ML-DSA-44 variant) | `id-sha512` |
-| `41`..`48` | `id-MLDSA65-*` (8 variants: RSA-PSS, RSA-PKCS1-v1.5, ECDSA P-256/P-384/brainpoolP256r1/brainpoolP384r1, Ed25519) | `id-sha512` |
-| `49`, `50`, `52`, `53`, `54` | `id-MLDSA87-*` (RSA, ECDSA P-384/P-521/brainpoolP384r1 variants) | `id-sha512` |
-| `51` | `id-MLDSA87-Ed448-SHAKE256` | `id-shake256` (64-byte digest output) |
+| OID Arc Suffix               | Composite Family                                                                                                 | Paired CMS `digestAlgorithm`          |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------------------- | ------------------------------------- |
+| `37`, `38`, `40`             | `id-MLDSA44-*` (3 of 4 ML-DSA-44 variants)                                                                       | `id-sha256`                           |
+| `39`                         | `id-MLDSA44-*` (remaining ML-DSA-44 variant)                                                                     | `id-sha512`                           |
+| `41`..`48`                   | `id-MLDSA65-*` (8 variants: RSA-PSS, RSA-PKCS1-v1.5, ECDSA P-256/P-384/brainpoolP256r1/brainpoolP384r1, Ed25519) | `id-sha512`                           |
+| `49`, `50`, `52`, `53`, `54` | `id-MLDSA87-*` (RSA, ECDSA P-384/P-521/brainpoolP384r1 variants)                                                 | `id-sha512`                           |
+| `51`                         | `id-MLDSA87-Ed448-SHAKE256`                                                                                      | `id-shake256` (64-byte digest output) |
 
 ### AlgorithmIdentifier Encoding Rules
 

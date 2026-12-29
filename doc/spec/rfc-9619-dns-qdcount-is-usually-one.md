@@ -2,18 +2,18 @@
 
 ## Document Metadata
 
-| Field | Value |
-| --- | --- |
-| RFC Number | RFC 9619 |
-| Title | In the DNS, QDCOUNT Is (Usually) One |
-| Category | Standards Track (Proposed Standard) |
-| Published | July 2024 |
-| Updates | RFC 1035 |
-| Authors | R. Bellis (ISC), J. Abley (Cloudflare) |
-| Working Group / Area | DNSOP / Operations and Management (OPS) |
-| Stream | IETF |
-| DOI | 10.17487/RFC9619 |
-| Canonical URL | https://www.rfc-editor.org/info/rfc9619/ |
+| Field                | Value                                    |
+| -------------------- | ---------------------------------------- |
+| RFC Number           | RFC 9619                                 |
+| Title                | In the DNS, QDCOUNT Is (Usually) One     |
+| Category             | Standards Track (Proposed Standard)      |
+| Published            | July 2024                                |
+| Updates              | RFC 1035                                 |
+| Authors              | R. Bellis (ISC), J. Abley (Cloudflare)   |
+| Working Group / Area | DNSOP / Operations and Management (OPS)  |
+| Stream               | IETF                                     |
+| DOI                  | 10.17487/RFC9619                         |
+| Canonical URL        | https://www.rfc-editor.org/info/rfc9619/ |
 
 ## 1. Overview and Scope
 
@@ -42,15 +42,15 @@ RFC 9619 documents valid `OPCODE = 0` uses where `QDCOUNT = 0` MUST remain permi
 
 RFC 9619 scopes its normative updates strictly to `OPCODE = 0` (`QUERY`) and summarizes how other assigned OPCODEs handle section counts:
 
-| OPCODE | Name | Reference | Question / Zone Section Count Rule |
-| --- | --- | --- | --- |
-| `0` | `QUERY` | RFC 1035, RFC 9619 | `QDCOUNT` MUST NOT exceed `1` (`0` or `1` valid; `> 1` yields `FORMERR`) |
-| `1` | `IQUERY` | RFC 3425 | Obsoleted |
-| `2` | `STATUS` | RFC 1035 | Unspecified |
-| `3` | Unassigned | -- | Reserved |
-| `4` | `NOTIFY` | RFC 1996 | `QDCOUNT > 0` in grammar, singular question in prose |
-| `5` | `UPDATE` | RFC 2136 | `ZOCOUNT = 1` (Question section repurposed as Zone section) |
-| `6` | `DSO` | RFC 8490 | All four header counts (`QDCOUNT`, `ANCOUNT`, `NSCOUNT`, `ARCOUNT`) are `0` |
+| OPCODE | Name       | Reference          | Question / Zone Section Count Rule                                          |
+| ------ | ---------- | ------------------ | --------------------------------------------------------------------------- |
+| `0`    | `QUERY`    | RFC 1035, RFC 9619 | `QDCOUNT` MUST NOT exceed `1` (`0` or `1` valid; `> 1` yields `FORMERR`)    |
+| `1`    | `IQUERY`   | RFC 3425           | Obsoleted                                                                   |
+| `2`    | `STATUS`   | RFC 1035           | Unspecified                                                                 |
+| `3`    | Unassigned | --                 | Reserved                                                                    |
+| `4`    | `NOTIFY`   | RFC 1996           | `QDCOUNT > 0` in grammar, singular question in prose                        |
+| `5`    | `UPDATE`   | RFC 2136           | `ZOCOUNT = 1` (Question section repurposed as Zone section)                 |
+| `6`    | `DSO`      | RFC 8490           | All four header counts (`QDCOUNT`, `ANCOUNT`, `NSCOUNT`, `ARCOUNT`) are `0` |
 
 ## 5. Security and Interoperability Considerations
 

@@ -13,9 +13,7 @@ use id_core::graph::live_sub::{DeltaOp, EndReason, HostConfig, Row, SubEvent};
 use id_core::graph::query::{DisclosureProfile, GraphReadPolicy};
 use id_core::signed_envelope::LogicalGraphId;
 use id_store::graph_index::{AssertionKey, GraphIndex, IndexedTriple, Pattern};
-use id_store::graph_live_sub::{
-    BridgeError, GraphLiveSubBridge, TripleTerms, decode_row_triple,
-};
+use id_store::graph_live_sub::{BridgeError, GraphLiveSubBridge, TripleTerms, decode_row_triple};
 use id_store::graph_query_ir::GraphQueryIR;
 use proptest::prelude::*;
 use tempfile::tempdir;
@@ -116,13 +114,15 @@ fn drain_view(
                 for op in &batch.ops {
                     match op {
                         DeltaOp::Insert { key, .. } => {
-                            let terms: TripleTerms = postcard::from_bytes(key)
-                                .map_err(|err| TestCaseError::fail(format!("delta insert decode: {err}")))?;
+                            let terms: TripleTerms = postcard::from_bytes(key).map_err(|err| {
+                                TestCaseError::fail(format!("delta insert decode: {err}"))
+                            })?;
                             state.insert(terms);
                         }
                         DeltaOp::Retract { key, .. } => {
-                            let terms: TripleTerms = postcard::from_bytes(key)
-                                .map_err(|err| TestCaseError::fail(format!("delta retract decode: {err}")))?;
+                            let terms: TripleTerms = postcard::from_bytes(key).map_err(|err| {
+                                TestCaseError::fail(format!("delta retract decode: {err}"))
+                            })?;
                             state.remove(&terms);
                         }
                         DeltaOp::Update { .. } => {}
@@ -141,9 +141,7 @@ fn drain_view(
                     .grant_credits(sub_id, 16)
                     .map_err(|err| TestCaseError::fail(format!("grant_credits failed: {err}")))?;
             }
-            SubEvent::Heartbeat { .. }
-            | SubEvent::Resumed { .. }
-            | SubEvent::Terminated { .. } => {
+            SubEvent::Heartbeat { .. } | SubEvent::Resumed { .. } | SubEvent::Terminated { .. } => {
                 return Ok(saw_gap_reset);
             }
         }

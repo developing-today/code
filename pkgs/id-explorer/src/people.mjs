@@ -107,7 +107,9 @@ const changed=()=>problem("Your active ID changed. Reopen the profile.",409);
 // The public D1 feed contains only published events. Never use subject as
 // authority over private data. After D1, recheck the live session, then
 // perform all membership tests and private projections in the same turn.
-async function activity(request,storage,accounts,graph,viewer,subject){
+async function activity(request,storage,accounts,graph,viewer,subject,visible){
+  const withheld=()=>reply({viewer,items:[],publicUnavailable:true});
+  if (!visible(subject)) return withheld();
   const items=[];
   let publicUnavailable=!graph;
   if(graph){
@@ -122,6 +124,7 @@ async function activity(request,storage,accounts,graph,viewer,subject){
     } catch {publicUnavailable=true;}
   }
   if(viewerFor(await accounts.actor(request))!==viewer)return changed();
+  if (!visible(subject)) return withheld();
   const sql=(q,...args)=>storage.sql.exec(q,...args).toArray();
   if(viewer && sql("SELECT 1 FROM sqlite_master WHERE type='table' AND name='circle_posts'").length){
     sql("CREATE INDEX IF NOT EXISTS circle_profile ON circle_posts(circle,actor,created)");
@@ -141,7 +144,7 @@ async function activity(request,storage,accounts,graph,viewer,subject){
 
 // The current session supplies the viewer. Linked accounts never inherit
 // names, colors or private nicknames. Graph objects only store canonical IDs.
-export async function peopleResponse(request,storage,accounts,admit,graph=null,notify=null) {
+export async function peopleResponse(request,storage,accounts,admit,graph=null,notify=null,profileVisible=null) {
   if (request.method!=="POST") return problem("Use POST.",405);
   if (request.headers.get("origin")!==new URL(request.url).origin ||
       request.headers.get("content-type")?.split(";")[0]!=="application/json")
@@ -167,9 +170,12 @@ export async function peopleResponse(request,storage,accounts,admit,graph=null,n
   // Resolve the short-lived session after reading the entire command. SQL below
   // runs without awaiting any other I/O between authorization and persistence.
   const viewer=viewerFor(await accounts.actor(request));
+  // The private host can suppress discovery without destroying profile
+  // data, the owner's own editor or a viewer's private nicknames.
+  const visible = id => id===viewer || profileVisible===null || profileVisible(id)===true;
   if (op==="activity") {
     if (owner!==viewer) return changed();
-    return activity(request,storage,accounts,graph,viewer,subject);
+    return activity(request,storage,accounts,graph,viewer,subject,visible);
   }
   if (op!=="lookup" && (!viewer || owner!==viewer)) return changed();
   if (op==="social") return contactResponse(storage,viewer,admit,data,reply,problem,notify);
@@ -272,6 +278,7 @@ export async function peopleResponse(request,storage,accounts,admit,graph=null,n
   const privateNames=viewer ? new Map(sql("SELECT subject,pet FROM private_names WHERE owner=? AND subject IN ("+where+")",
     viewer,...targets).map(r=>[r.subject,r.pet])) : new Map();
   return reply({viewer,people:targets.map(id=>{
+    if (!visible(id)) return {id,alias:"",hue:null,...(privateNames.has(id)?{pet:privateNames.get(id)}:{})};
     const identity=identities.get(id);
     const nicknames=identity?parseJsonField(identity.nicknames,[]):[];
     const defaultNickname=identity?.default_nickname||"";

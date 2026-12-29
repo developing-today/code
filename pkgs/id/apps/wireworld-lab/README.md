@@ -1,7 +1,8 @@
 # Wireworld Lab
 
 A deterministic circuit lab on the Wireworld rules for Plaza on `roc-world`,
-`roc-web-wasm`, and line-oriented `roc-stdio`. The board is 24 by 12 cells.
+`roc-web-wasm`, line-oriented `roc-stdio`, and the gateway targets `roc-html`,
+`roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`. The board is 24 by 12 cells.
 Each cell is empty (`.`), a conductor (`#`), an electron head (`H`) or an
 electron tail (`t`). On every tick a head becomes a tail, a tail becomes a
 conductor, and a conductor becomes a head when one or two of its eight
@@ -92,7 +93,7 @@ The rules use no randomness, so the seed and the command list fix every later st
 
 ## State, wants, and records
 
-- **Manifest & wants:** `app.toml` (`id = "wireworld-lab"`, `name = "Wireworld Lab"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`, `[program] kind = "roc-world"`, `source = "program/"`) declares `roc-world`, `roc-web-wasm` (`[interfaces.web]` `mode = "adapter"`, route `/wireworld-lab`, bundle `web/wireworld-lab-web.wasm`), `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, and `permissions = []`. `wants` returns `"{}"`.
+- **Manifest & wants:** `app.toml` (`id = "wireworld-lab"`, `name = "Wireworld Lab"`, `version = "0.1.0"`, `primary_genre = "simulation"`, `genres = ["simulation", "sandbox"]`, `[program] kind = "roc-world"`, `source = "program/"`) declares `roc-world`, `roc-web-wasm` (`[interfaces.web]` `mode = "adapter"`, route `/wireworld-lab`, bundle `web/wireworld-lab-web.wasm`), `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, and `permissions = []`. `wants` returns `"{}"`.
 - **Snapshot & restore:** `snapshot` emits JSON with `version` (`3`), `seed`,
   `history`, `tick`, `board`, `hash`, `legacy`, and `notice` (a code from the
   fixed notice list, never free text, since a rejected command leaves no
@@ -123,10 +124,14 @@ From the repository root (remote CI is the supported verification path):
 
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/wireworld-lab/game/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/wireworld-lab/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/wireworld-lab/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/wireworld-lab/stdio/main.roc
 nix develop ./pkgs/id --command bash pkgs/id/apps/wireworld-lab/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/wireworld-lab/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/wireworld-lab/stdio/build.sh
 node pkgs/id/apps/wireworld-lab/test-web.mjs
+python3 -I pkgs/id/scripts/roc_app_census.py --check --app wireworld-lab
 ```
 
 - `program/build.sh` outputs `program/wireworld-lab.wasm`.
@@ -151,7 +156,7 @@ replay and restores.
 ## Manifest & Platforms
 
 `app.toml` declares `[app]` (`id = "wireworld-lab"`, `name = "Wireworld Lab"`,
-`version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`),
+`version = "0.1.0"`, `primary_genre = "simulation"`, `genres = ["simulation", "sandbox"]`),
 `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]`
 (`mode = "adapter"`, `route = "/wireworld-lab"`), and `[platforms]`
 (`supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher",
@@ -176,3 +181,12 @@ build scripts (`program/build.sh`, `web/build.sh`, `stdio/build.sh`) are standal
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Wants & Capabilities ([`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md))**:
+  [`game/Game.roc`](game/Game.roc) (lines 626–627) implements `wants = |_model| "{}"`,
+  matching `purity = "pure"` and `permissions = []` in [`app.toml`](app.toml).
+
+## Fleet Schedule & CI Governance
+
+- **Fleet schedule registry**: [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and recurring fleet cadences.
+- **ID CI check workflow**: [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) — repository CI workflow covering `pkgs/id` checks.
+- **Patch-series exchange contract**: [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md) — flat `r3` handoff rules for producer patch series.

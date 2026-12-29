@@ -4,9 +4,12 @@
 **Live queue database:** D1 `fleet-queue`. The former live Turso `fleet-queue`
 database was deleted on 2026-12-24 and is not a fallback.
 
-The GitHub Actions workflow `fleet-queue-backup-d1.yml` creates the daily
-Drive archive at 02:15 UTC. At 10:45, 16:45 and 22:45 UTC it only checks
-freshness. Its filename is historical; no backup database is written.
+The GitHub Actions workflow `.github/workflows/fleet-queue-backup-d1.yml`
+(`15 2 * * *` daily export at 02:15 UTC, `45 10,16,22 * * *` freshness checks
+at 10:45, 16:45 and 22:45 UTC, plus `workflow_dispatch`; 45-minute timeout;
+see [doc/fleet-schedule-registry.md](../../../doc/fleet-schedule-registry.md))
+creates the daily Drive archive and verifies freshness. Its filename is
+historical; no backup database is written.
 
 ### Check without exporting
 

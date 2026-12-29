@@ -10,7 +10,10 @@ These routes extend the IC-1 contract (`#32234`) without giving
 ## Endpoints
 
 All endpoints are read-only (`GET` only; other methods return `405`). Invalid
-paths, cursors, limits, or SHAs return `400` with `cache-control: no-store`.
+paths, cursors, limits, kinds, or SHAs return `400` with `cache-control: no-store`
+and `error` set to `invalid_repo`, `invalid_pull_number`, `invalid_limit`,
+`invalid_cursor`, `invalid_kind`, or `invalid_head_sha`; unknown repos or routes
+return `404` (`repo_not_found`, `pull_not_found`, or `not_found`).
 
 ### 1. Pull request detail
 
@@ -20,15 +23,18 @@ GET /api/v1/<owner>/<repo>/pulls/<number>
 
 Normalized PR payload now includes:
 
-| Field | Type | Notes |
-|-------|------|-------|
-| `body` | `string \| null` | PR description (public repos only; `null` if unavailable) |
-| `body_available` | `boolean` | Explicit indicator distinguishing empty string `""` from absent body |
-| `visibility` | `"public" \| string \| null` | Repository visibility from manifest |
+| Field            | Type                         | Notes                                                                |
+| ---------------- | ---------------------------- | -------------------------------------------------------------------- |
+| `body`           | `string \| null`             | PR description (public repos only; `null` if unavailable)            |
+| `body_available` | `boolean`                    | Explicit indicator distinguishing empty string `""` from absent body |
+| `visibility`     | `"public" \| string \| null` | Repository visibility from manifest                                  |
 
-Non-public PRs (`visibility !== "public"`, `private: true`, or
-`is_private_fork: true`) are omitted from `GET /api/v1/<owner>/<repo>/pulls`
-and return `404` with `cache-control: no-store` on single-PR lookups.
+Successful responses return `200` with `ok`, `repo`, the normalized PR fields,
+`stale`, `generated_at`, and `source_provenance`. Missing or non-public PRs
+(`visibility !== "public"`, `private: true`, or `is_private_fork: true`) are
+omitted from `GET /api/v1/<owner>/<repo>/pulls` and return `404` with
+`cache-control: no-store` and `{ok: false, error: "pull_not_found", stale,
+generated_at, source_provenance}` on single-PR lookups.
 
 ### 2. Comments (issue + inline review comments)
 
@@ -72,16 +78,25 @@ GET /api/v1/<owner>/<repo>/pulls/<number>/reviews?cursor=&limit=
 GET /api/v1/<owner>/<repo>/pulls/<number>/checks?head_sha=<sha>&cursor=&limit=
 ```
 
-- `head_sha`: optional 7–40 hex commit SHA.
-- Checks are bound strictly to the mirrored `head_sha`.
-- When a caller requests a `head_sha` that differs from the mirrored `head_sha`
-  (or when mirrored `head_sha` is missing), the API returns:
+- `head_sha`: optional 7–40 hex commit SHA (matched case-insensitively as an
+  exact match or prefix of the mirrored `head_sha`).
+- Checks are bound strictly to the mirrored `head_sha`: deleted entries and
+  entries whose `head_sha` differs from the mirrored `head_sha` are excluded,
+  and remaining checks are sorted deterministically by `source:name` ASC then
+  `id` ASC.
+- When `pulls-meta/<number>.json` is absent or unreadable, the API returns
+  `completeness: "unavailable"`, `source: "unavailable"`, `stale: true`,
+  `head_sha: null`, `requested_head_sha`, `head_sha_mismatch: false`,
+  `checks: []`, and `next_cursor: null`.
+- When `pulls-meta/<number>.json` is present and the caller requests a
+  `head_sha` that does not match the mirrored `head_sha` (or the manifest's
+  `head_sha` is `null`/empty), the API returns:
   - `head_sha_mismatch: true`
   - `head_sha`: mirrored SHA (or `null`)
   - `requested_head_sha`: requested SHA (lowercased)
   - `checks: []`
   - `next_cursor: null`
-  This prevents check results for SHA A from ever being presented as SHA B.
+    This prevents check results for SHA A from ever being presented as SHA B.
 - Check entries normalize both `check_run` and commit `status` sources:
   `id`, `source`, `name`, `app_slug`, `status`, `conclusion`, `summary`,
   `details_url`, `started_at`, `completed_at`, `updated_at`, `head_sha`.

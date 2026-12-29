@@ -2,17 +2,17 @@
 
 ## Document Metadata
 
-| Field | Value |
-| --- | --- |
-| RFC Number | RFC 9711 |
-| Title | The Entity Attestation Token (EAT) |
-| Category | Standards Track (Proposed Standard) |
-| Published | April 2025 |
-| Authors | L. Lundblade, G. Mandyam, J. O'Donoghue, C. Wallace |
-| Working Group / Area | RATS / Security (SEC) |
-| Stream | IETF |
-| DOI | 10.17487/RFC9711 |
-| Canonical URL | https://www.rfc-editor.org/info/rfc9711/ |
+| Field                | Value                                               |
+| -------------------- | --------------------------------------------------- |
+| RFC Number           | RFC 9711                                            |
+| Title                | The Entity Attestation Token (EAT)                  |
+| Category             | Standards Track (Proposed Standard)                 |
+| Published            | April 2025                                          |
+| Authors              | L. Lundblade, G. Mandyam, J. O'Donoghue, C. Wallace |
+| Working Group / Area | RATS / Security (SEC)                               |
+| Stream               | IETF                                                |
+| DOI                  | 10.17487/RFC9711                                    |
+| Canonical URL        | https://www.rfc-editor.org/info/rfc9711/            |
 
 ## 1. Overview and Scope
 
@@ -31,29 +31,29 @@ EAT is specified in both CBOR Web Token (CWT, RFC 8392) over COSE (RFC 9052) and
 
 RFC 9711 registers 21 claims across both the IANA CWT Claims and JWT Claims registries:
 
-| Claim Name | CWT Key | Type / Constraints | Dependencies and Normative Rules |
-| --- | --- | --- | --- |
-| `eat_nonce` | 10 | bstr (8..64B CBOR; 8..88B JSON) or array `[2* nonce-type]` | Minimum 64 bits of entropy; provides freshness against replay |
-| `ueid` | 256 | bstr (7..33B opaque) | First byte is type: `0x01` RAND (128/192/256-bit), `0x02` IEEE EUI-48/60/64, `0x03` 14-digit IMEI |
-| `sueids` | 257 | map `{ + tstr => ueid-type }` | Semi-permanent UEIDs labeled by text key for multi-identity or lifecycle-bound entities |
-| `oemid` | 258 | int (IANA PEN), 3B bstr (IEEE MA-L/M/S/CID), or 16B random bstr | Identifies hardware manufacturer; required anchor for hardware-scoped claims |
-| `hwmodel` | 259 | bstr (1..32B opaque) | Requires `oemid` to be present in the same scope |
-| `hwversion` | 260 | `[version, ?scheme]` (CoSWID RFC 9393 version scheme) | Requires `hwmodel` (and transitively `oemid`) |
-| `uptime` | 261 | uint (seconds since last boot) | Monotonic count of seconds elapsed since entity boot |
-| `oemboot` | 262 | bool | True if entity booted via OEM-authorized secure boot; requires `oemid` |
-| `dbgstat` | 263 | uint enum (`0`..`4`) | `0` enabled, `1` disabled, `2` disabled-since-boot, `3` disabled-permanently (requires `oemid`), `4` disabled-fully-and-permanently; never inherited by submodules |
-| `location` | 264 | map (W3C Geolocation / WGS84) | `latitude` and `longitude` required; optional altitude, accuracy, heading, speed, timestamp, age |
-| `eat_profile` | 265 | URI (tstr) or absolute OID (bstr) | Identifies a full EAT profile; partial profiles MUST NOT be named here |
-| `submods` | 266 | map `{ + tstr => submod }` | Supports Claims-Set, Nested-Token, or Detached-Submodule-Digest; supports CBOR-in-JSON via `JSON-Selector` (`["JWT"|"CBOR"|"BUNDLE"|"DIGEST", ...]`) and JSON-in-CBOR |
-| `bootcount` | 267 | uint | Persistent count of boots across entity lifetime |
-| `bootseed` | 268 | bstr | Public random value freshly generated at each boot; MUST NOT be treated as a secret |
-| `dloas` | 269 | array of `[registrar_uri, platform_label, ?app_label]` | Digital Letters of Approval referencing certification records |
-| `swname` | 270 | tstr | Human-readable or canonical software component name |
-| `swversion` | 271 | `[version, ?scheme]` | Software version tuple; requires `swname` |
-| `manifests` | 272 | array of `[content_format, payload]` | CoAP Content-Format ID paired with manifest payload (e.g., CoSWID, SUIT) |
-| `measurements` | 273 | array of `[content_format, payload]` | Evidence measurements (e.g., CoSWID RFC 9393) |
-| `measres` | 274 | int enum (`1`..`4`) | Attestation result summary: `1` success, `2` fail, `3` not-run, `4` absent |
-| `intuse` | 275 | uint enum (IANA EAT Intended Uses) | `1` Generic, `2` Registration, `3` Provisioning, `4` Certificate Issuance, `5` Proof of Possession |
+| Claim Name     | CWT Key | Type / Constraints                                              | Dependencies and Normative Rules                                                                                                                                   |
+| -------------- | ------- | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `eat_nonce`    | 10      | bstr (8..64B CBOR; 8..88B JSON) or array `[2* nonce-type]`      | Minimum 64 bits of entropy; provides freshness against replay                                                                                                      |
+| `ueid`         | 256     | bstr (7..33B opaque)                                            | First byte is type: `0x01` RAND (128/192/256-bit), `0x02` IEEE EUI-48/60/64, `0x03` 14-digit IMEI                                                                  |
+| `sueids`       | 257     | map `{ + tstr => ueid-type }`                                   | Semi-permanent UEIDs labeled by text key for multi-identity or lifecycle-bound entities                                                                            |
+| `oemid`        | 258     | int (IANA PEN), 3B bstr (IEEE MA-L/M/S/CID), or 16B random bstr | Identifies hardware manufacturer; required anchor for hardware-scoped claims                                                                                       |
+| `hwmodel`      | 259     | bstr (1..32B opaque)                                            | Requires `oemid` to be present in the same scope                                                                                                                   |
+| `hwversion`    | 260     | `[version, ?scheme]` (CoSWID RFC 9393 version scheme)           | Requires `hwmodel` (and transitively `oemid`)                                                                                                                      |
+| `uptime`       | 261     | uint (seconds since last boot)                                  | Monotonic count of seconds elapsed since entity boot                                                                                                               |
+| `oemboot`      | 262     | bool                                                            | True if entity booted via OEM-authorized secure boot; requires `oemid`                                                                                             |
+| `dbgstat`      | 263     | uint enum (`0`..`4`)                                            | `0` enabled, `1` disabled, `2` disabled-since-boot, `3` disabled-permanently (requires `oemid`), `4` disabled-fully-and-permanently; never inherited by submodules |
+| `location`     | 264     | map (W3C Geolocation / WGS84)                                   | `latitude` and `longitude` required; optional altitude, accuracy, heading, speed, timestamp, age                                                                   |
+| `eat_profile`  | 265     | URI (tstr) or absolute OID (bstr)                               | Identifies a full EAT profile; partial profiles MUST NOT be named here                                                                                             |
+| `submods`      | 266     | map `{ + tstr => submod }`                                      | Supports Claims-Set, Nested-Token, or Detached-Submodule-Digest; supports CBOR-in-JSON via `JSON-Selector` (`["JWT"                                                | "CBOR" | "BUNDLE" | "DIGEST", ...]`) and JSON-in-CBOR |
+| `bootcount`    | 267     | uint                                                            | Persistent count of boots across entity lifetime                                                                                                                   |
+| `bootseed`     | 268     | bstr                                                            | Public random value freshly generated at each boot; MUST NOT be treated as a secret                                                                                |
+| `dloas`        | 269     | array of `[registrar_uri, platform_label, ?app_label]`          | Digital Letters of Approval referencing certification records                                                                                                      |
+| `swname`       | 270     | tstr                                                            | Human-readable or canonical software component name                                                                                                                |
+| `swversion`    | 271     | `[version, ?scheme]`                                            | Software version tuple; requires `swname`                                                                                                                          |
+| `manifests`    | 272     | array of `[content_format, payload]`                            | CoAP Content-Format ID paired with manifest payload (e.g., CoSWID, SUIT)                                                                                           |
+| `measurements` | 273     | array of `[content_format, payload]`                            | Evidence measurements (e.g., CoSWID RFC 9393)                                                                                                                      |
+| `measres`      | 274     | int enum (`1`..`4`)                                             | Attestation result summary: `1` success, `2` fail, `3` not-run, `4` absent                                                                                         |
+| `intuse`       | 275     | uint enum (IANA EAT Intended Uses)                              | `1` Generic, `2` Registration, `3` Provisioning, `4` Certificate Issuance, `5` Proof of Possession                                                                 |
 
 ## 4. Submodules and Cross-Format Nesting
 

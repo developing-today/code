@@ -21,7 +21,7 @@ ChunkCoord := {}.{
         if size == 0 {
             Err(InvalidChunkSize)
         } else {
-            s = I64.from_u64_wrap(size)
+            s = U64.to_i64_wrap(size)
             q = coord / s
             r = coord % s
             if r < 0 {
@@ -38,10 +38,10 @@ ChunkCoord := {}.{
         if size == 0 {
             Err(InvalidChunkSize)
         } else {
-            s = I64.from_u64_wrap(size)
+            s = U64.to_i64_wrap(size)
             r = coord % s
             adjusted = if r < 0 { r + s } else { r }
-            Ok(U64.from_i64_wrap(adjusted))
+            Ok(I64.to_u64_wrap(adjusted))
         }
     }
 
@@ -75,7 +75,7 @@ ChunkCoord := {}.{
         if chunk_size == 0 {
             Err(InvalidChunkSize)
         } else {
-            s = I64.from_u64_wrap(chunk_size)
+            s = U64.to_i64_wrap(chunk_size)
             Ok({ tx: chunk.cx * s, ty: chunk.cy * s })
         }
     }

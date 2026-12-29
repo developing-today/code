@@ -1304,4 +1304,3 @@ describe("PR metadata replication (#32402)", () => {
     expect(sql).toContain("INSERT INTO github_mirror_check_summaries");
   });
 });
-

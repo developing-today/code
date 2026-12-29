@@ -295,7 +295,10 @@ test(
 
     const lookup = await get(ALLOWED_REPO, 91);
     assert.equal(lookup.status, 200);
-    const envelope = (await lookup.json()) as { source: string; data: { kind: string; body: string; labels: string[] } };
+    const envelope = (await lookup.json()) as {
+      source: string;
+      data: { kind: string; body: string; labels: string[] };
+    };
     assert.equal(envelope.source, "github_live");
     assert.equal(envelope.data.kind, "issue");
     assert.equal(envelope.data.body, issue.body);
@@ -315,8 +318,12 @@ test(
     const { deps, gh } = await makeMcpEnv(d1);
     const mirrorCalls: URL[] = [];
     const pull = {
-      number: 101, title: "Replicated issue-free PR", state: "open",
-      head_ref: "feat/read", head_sha: "b".repeat(40), base_ref: "main",
+      number: 101,
+      title: "Replicated issue-free PR",
+      state: "open",
+      head_ref: "feat/read",
+      head_sha: "b".repeat(40),
+      base_ref: "main",
       html_url: `https://github.com/${ALLOWED_REPO}/pull/101`,
     };
     const mirrorRehost = new HttpRehostClient("https://git.security.cab", {
@@ -326,7 +333,8 @@ test(
         const meta = { ok: true, repo: ALLOWED_REPO, generated_at: "2026-12-26T03:00:00Z", stale: true };
         if (target.pathname.endsWith("/refs")) {
           return Response.json({
-            ...meta, generation_id: "test-generation",
+            ...meta,
+            generation_id: "test-generation",
             refs: [{ name: "refs/heads/main", oid: "b".repeat(40), kind: "head" }],
             next_cursor: "next-ref-page",
           });
@@ -343,14 +351,16 @@ test(
     const branches = "fleet.repo.branches.list";
     const github = await call(branches, { source: "github" });
     assert.equal(github.status, 200);
-    assert.equal((await github.json() as { source: string }).source, "github_live");
+    assert.equal(((await github.json()) as { source: string }).source, "github_live");
     assert.equal(mirrorCalls.length, 0);
 
     const offlineReader: AuthDeps = { ...reader, githubMcp: undefined };
     const m = await call(branches, { source: "mirror", cursor: "ref-position" }, offlineReader);
     assert.equal(m.status, 200);
-    const refs = await m.json() as {
-      source: string; stale: boolean; read_only_mode: boolean;
+    const refs = (await m.json()) as {
+      source: string;
+      stale: boolean;
+      read_only_mode: boolean;
       data: { branches: Array<{ protected: boolean | null }>; next_cursor: string };
     };
     assert.equal(refs.source, "rehost_mirror");
@@ -360,15 +370,19 @@ test(
     assert.equal(refs.data.next_cursor, "next-ref-page");
     assert.equal(mirrorCalls[0]?.searchParams.get("cursor"), "ref-position");
 
-    const list = await call("fleet.repo.pulls.list", { source: "mirror", state: "open", cursor: "pull-position" }, offlineReader);
+    const list = await call(
+      "fleet.repo.pulls.list",
+      { source: "mirror", state: "open", cursor: "pull-position" },
+      offlineReader,
+    );
     assert.equal(list.status, 200);
-    const listed = await list.json() as { data: { pulls: Array<{ number: number }>; next_cursor: string } };
+    const listed = (await list.json()) as { data: { pulls: Array<{ number: number }>; next_cursor: string } };
     assert.equal(listed.data.pulls[0]?.number, 101);
     assert.equal(listed.data.next_cursor, "next-pr-page");
     assert.equal(mirrorCalls[1]?.searchParams.get("cursor"), "pull-position");
     const detail = await call("fleet.repo.pulls.get", { source: "mirror", number: 101 }, offlineReader);
     assert.equal(detail.status, 200);
-    assert.equal((await detail.json() as { source: string }).source, "rehost_mirror");
+    assert.equal(((await detail.json()) as { source: string }).source, "rehost_mirror");
 
     const before = mirrorCalls.length;
     for (const [args, status] of [
@@ -376,13 +390,21 @@ test(
       [{ source: "auto", cursor: "wrong-source" }, 400],
       [{ source: "mirror", page: 2 }, 400],
       [{ source: "mirror", repo: "other/account" }, 403],
-    ] as const) assert.equal((await call(branches, args)).status, status);
-    const failGh = (status: number) => ({
-      ...gh, listBranches: async () => { throw new FailClosed(status, "github_test_refusal", "refused"); },
-    }) as unknown as FixtureGitHubWriter;
+    ] as const)
+      assert.equal((await call(branches, args)).status, status);
+    const failGh = (status: number) =>
+      ({
+        ...gh,
+        listBranches: async () => {
+          throw new FailClosed(status, "github_test_refusal", "refused");
+        },
+      }) as unknown as FixtureGitHubWriter;
     assert.equal((await call(branches, { source: "github" }, { ...reader, githubMcp: failGh(429) })).status, 429);
     assert.equal((await call(branches, { source: "auto" }, { ...reader, githubMcp: failGh(403) })).status, 403);
-    assert.equal((await call(branches, { source: "auto", page: 2 }, { ...reader, githubMcp: failGh(429) })).status, 429);
+    assert.equal(
+      (await call(branches, { source: "auto", page: 2 }, { ...reader, githubMcp: failGh(429) })).status,
+      429,
+    );
     assert.equal((await call("fleet.pr.create", { source: "mirror", title: "do not write" })).status, 400);
     assert.equal(mirrorCalls.length, before);
   }),
@@ -1221,11 +1243,12 @@ test(
     });
     deps.rehostClient = mirrorClient;
 
-    const call = async (tool: string, args: Record<string, unknown>, idempotency_key?: string, caller = M3B_FULL_CALLER) =>
-      dispatch(
-        callReq({ tool, args, caller, ...(idempotency_key ? { idempotency_key } : {}) }),
-        deps,
-      );
+    const call = async (
+      tool: string,
+      args: Record<string, unknown>,
+      idempotency_key?: string,
+      caller = M3B_FULL_CALLER,
+    ) => dispatch(callReq({ tool, args, caller, ...(idempotency_key ? { idempotency_key } : {}) }), deps);
 
     // 1. Issue create + comment + update (with expected_state guard)
     const createdIssueRes = await call(
@@ -1396,10 +1419,7 @@ test(
   withDb(async (d1) => {
     const { deps } = await makeMcpEnv(d1);
     const call = async (tool: string, args: Record<string, unknown>, idempotency_key?: string) =>
-      dispatch(
-        callReq({ tool, args, caller: M3B_FULL_CALLER, ...(idempotency_key ? { idempotency_key } : {}) }),
-        deps,
-      );
+      dispatch(callReq({ tool, args, caller: M3B_FULL_CALLER, ...(idempotency_key ? { idempotency_key } : {}) }), deps);
 
     // Enqueue one authorized task
     const enq = await call(
@@ -1438,7 +1458,11 @@ test(
     assert.ok(typeof taskId === "number" && taskId > 0);
 
     // Missing idempotency_key on claim -> 400
-    const noIdem = await call("fleet.queue.claim", { repo: ALLOWED_REPO, queue: "repo-health-code-pilot", task_id: taskId });
+    const noIdem = await call("fleet.queue.claim", {
+      repo: ALLOWED_REPO,
+      queue: "repo-health-code-pilot",
+      task_id: taskId,
+    });
     assert.equal(noIdem.status, 400);
 
     // Valid claim returns broker receipt + receipt_readback + trustworthy queue_d1 envelope
@@ -1453,7 +1477,11 @@ test(
       source: string;
       result: string;
       identity: { kind: string; actor: string };
-      data: { ok: boolean; row: { id: number; status: string }; receipt_readback: { ok: boolean; row: { id: number } } };
+      data: {
+        ok: boolean;
+        row: { id: number; status: string };
+        receipt_readback: { ok: boolean; row: { id: number } };
+      };
     };
     assert.equal(claimBody.ok, true);
     assert.equal(claimBody.source, "queue_d1");
@@ -1477,10 +1505,7 @@ test(
   withDb(async (d1) => {
     const { deps, gh } = await makeMcpEnv(d1);
     const call = async (args: Record<string, unknown>, idempotency_key: string) =>
-      dispatch(
-        callReq({ tool: "fleet.test.dispatch", args, caller: M3B_FULL_CALLER, idempotency_key }),
-        deps,
-      );
+      dispatch(callReq({ tool: "fleet.test.dispatch", args, caller: M3B_FULL_CALLER, idempotency_key }), deps);
 
     // Unknown profile -> 400
     assert.equal(
@@ -1489,12 +1514,22 @@ test(
     );
     // Secret input key -> 400
     assert.equal(
-      (await call({ repo: ALLOWED_REPO, profile: "hosted-worker-tests", ref: "main", inputs: { api_token: "x" } }, "tp-bad-2")).status,
+      (
+        await call(
+          { repo: ALLOWED_REPO, profile: "hosted-worker-tests", ref: "main", inputs: { api_token: "x" } },
+          "tp-bad-2",
+        )
+      ).status,
       400,
     );
     // Disallowed input key for profile -> 400
     assert.equal(
-      (await call({ repo: ALLOWED_REPO, profile: "hosted-worker-tests", ref: "main", inputs: { extra: "x" } }, "tp-bad-3")).status,
+      (
+        await call(
+          { repo: ALLOWED_REPO, profile: "hosted-worker-tests", ref: "main", inputs: { extra: "x" } },
+          "tp-bad-3",
+        )
+      ).status,
       400,
     );
     // Shell metacharacters in ref -> 400
@@ -1504,7 +1539,12 @@ test(
     );
     // Conflicting workflow_id -> 400
     assert.equal(
-      (await call({ repo: ALLOWED_REPO, profile: "hosted-worker-tests", workflow_id: "mcpx-worker-tests.yml", ref: "main" }, "tp-bad-5")).status,
+      (
+        await call(
+          { repo: ALLOWED_REPO, profile: "hosted-worker-tests", workflow_id: "mcpx-worker-tests.yml", ref: "main" },
+          "tp-bad-5",
+        )
+      ).status,
       400,
     );
 
@@ -1527,7 +1567,13 @@ test(
     assert.equal(matchedRes.status, 200);
     const matchedBody = (await matchedRes.json()) as {
       freshness: { head_sha: string | null };
-      data: { profile: string; run_id: number | null; job_ids: number[]; head_sha: string | null; run_pending: boolean };
+      data: {
+        profile: string;
+        run_id: number | null;
+        job_ids: number[];
+        head_sha: string | null;
+        run_pending: boolean;
+      };
     };
     assert.equal(matchedBody.data.profile, "hosted-worker-tests");
     assert.equal(matchedBody.data.run_id, 987654);

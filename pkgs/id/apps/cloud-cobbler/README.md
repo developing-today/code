@@ -18,7 +18,7 @@ All hosts use one pure Roc game. Snapshots are replay-canonical and legacy shape
 
 ## Platforms & Capabilities
 
-Declared in `app.toml` (`id = "cloud-cobbler"`, `name = "Cloud Cobbler"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`, `[program]` `kind = "roc-world"`, `source = "program/"`) and `game/Game.roc` (78 inline `expect` checks):
+Declared in `app.toml` (`id = "cloud-cobbler"`, `name = "Cloud Cobbler"`, `version = "0.1.0"`, `primary_genre = "platformer"`, `genres = ["platformer", "puzzle"]`, `[program]` `kind = "roc-world"`, `source = "program/"`) and `game/Game.roc` (78 inline `expect` checks):
 
 - **Route:** `/cloud-cobbler` (`[interfaces.web]`, `mode = "adapter"`)
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
@@ -26,6 +26,15 @@ Declared in `app.toml` (`id = "cloud-cobbler"`, `name = "Cloud Cobbler"`, `versi
 - **Web WASM bundle:** `web/cloud-cobbler-web.wasm`
 - **Capabilities:** `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` at `game/Game.roc:630`)
 - **Build scripts:** `program/build.sh`, `web/build.sh`, `stdio/build.sh`
+
+Run tests and platform builds from the repository root:
+
+```sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/cloud-cobbler/game/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/cloud-cobbler/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/cloud-cobbler/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/cloud-cobbler/stdio/build.sh
+```
 
 ## Host ABI & Platform Contracts
 
@@ -43,3 +52,6 @@ Declared in `app.toml` (`id = "cloud-cobbler"`, `name = "Cloud Cobbler"`, `versi
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Wants & Capabilities ([`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), [`roc-world` Capability Protocol](../../examples/roc-world/ABI.md#capability-protocol))**:
+  [`game/Game.roc`](game/Game.roc) (lines 629–630) implements `wants = |_model| "{}"`,
+  matching `purity = "pure"` and `permissions = []` in [`app.toml`](app.toml).

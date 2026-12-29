@@ -84,8 +84,11 @@ fn offline_replay_priority_skips_unauthorized_and_preserves_first_upstream_colli
         if let Ok(Some(matched)) = resolved {
             assert_eq!(matched.authority, "guild");
             assert_eq!(matched.candidates.len(), 2);
-            let targets: BTreeSet<&[u8]> =
-                matched.candidates.iter().map(NameCandidate::target).collect();
+            let targets: BTreeSet<&[u8]> = matched
+                .candidates
+                .iter()
+                .map(NameCandidate::target)
+                .collect();
             assert!(targets.contains(&b"target-alpha"[..]));
             assert!(targets.contains(&b"target-beta"[..]));
             assert!(!targets.contains(&b"target-gamma"[..]));

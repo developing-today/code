@@ -263,7 +263,7 @@ describe("bounded tenant-safe QueryCache (#10166)", () => {
     ]);
     expect(new Set(keys).size).toBe(keys.length);
     // The unthreaded material is unchanged, so legacy keys stay put.
-    expect(JSON.parse(keyMaterial(base)).v).toBe(4);
+    expect(JSON.parse(keyMaterial(base)).v).toBe(7);
     expect(() => keyMaterial({ ...base, tenant: "tenant-a" })).toThrow();
     expect(() => keyMaterial({ ...base, policyEpoch: 1 })).toThrow();
   });

@@ -14,10 +14,10 @@ RFC 10085 defines a policy-based forwarding action for BGP Flow Specification (R
 
 Two transitive extended communities carry the Redirect-to-IP target address and copy flag:
 
-| Address Family | Community Format | Type / Sub-Type | Global Administrator | Local Administrator (2 octets) |
-| --- | --- | --- | --- | --- |
-| IPv4 | IPv4-Address-Specific Transitive Extended Community | Sub-Type `0x0c` | 4-octet IPv4 target address | 15 reserved zero bits + LSB `C` (copy) bit |
-| IPv6 | IPv6-Address-Specific Transitive Extended Community (RFC 5701) | Type `0x000c` | 16-octet IPv6 target address | 15 reserved zero bits + LSB `C` (copy) bit |
+| Address Family | Community Format                                               | Type / Sub-Type | Global Administrator         | Local Administrator (2 octets)             |
+| -------------- | -------------------------------------------------------------- | --------------- | ---------------------------- | ------------------------------------------ |
+| IPv4           | IPv4-Address-Specific Transitive Extended Community            | Sub-Type `0x0c` | 4-octet IPv4 target address  | 15 reserved zero bits + LSB `C` (copy) bit |
+| IPv6           | IPv6-Address-Specific Transitive Extended Community (RFC 5701) | Type `0x000c`   | 16-octet IPv6 target address | 15 reserved zero bits + LSB `C` (copy) bit |
 
 ### Flag Semantics
 

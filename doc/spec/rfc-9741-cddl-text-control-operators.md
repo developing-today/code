@@ -19,22 +19,22 @@ In CDDL control expressions `target .op controller`, `t` denotes the left-hand-s
 
 ## 2. Summary of Registered Control Operators
 
-| Operator | Target (`t`) | Controller (`c`) | Purpose / Reference |
-| --- | --- | --- | --- |
-| `.b64u` | `text` | `bytes` | Base64url, no padding (RFC 4648 Section 5) |
-| `.b64u-sloppy` | `text` | `bytes` | Base64url, no padding, sloppy trailing bits (RFC 4648 Section 5) |
-| `.b64c` | `text` | `bytes` | Base64 classic, with padding (RFC 4648 Section 4) |
-| `.b64c-sloppy` | `text` | `bytes` | Base64 classic, with padding, sloppy trailing bits (RFC 4648 Section 4) |
-| `.b32` | `text` | `bytes` | Base32, no padding (RFC 4648 Section 6) |
-| `.h32` | `text` | `bytes` | Base32 with Extended Hex alphabet, no padding (RFC 4648 Section 7) |
-| `.hex` | `text` | `bytes` | Base16 (hex), either case (RFC 4648 Section 8) |
-| `.hexlc` | `text` | `bytes` | Base16 (hex), lowercase only (RFC 4648 Section 8) |
-| `.hexuc` | `text` | `bytes` | Base16 (hex), uppercase only (RFC 4648 Section 8) |
-| `.b45` | `text` | `bytes` | Base45 encoding (RFC 9285) |
-| `.base10` | `text` | `int` | Base-10 (decimal) integer without leading zeros |
-| `.printf` | `text` | `array` | C23 printf-style formatted text representation |
-| `.json` | `text` | `any` | Embedded JSON text (STD 90 / RFC 8259) |
-| `.join` | `text` or `bytes` | `array` | Concatenate array of string components |
+| Operator       | Target (`t`)      | Controller (`c`) | Purpose / Reference                                                     |
+| -------------- | ----------------- | ---------------- | ----------------------------------------------------------------------- |
+| `.b64u`        | `text`            | `bytes`          | Base64url, no padding (RFC 4648 Section 5)                              |
+| `.b64u-sloppy` | `text`            | `bytes`          | Base64url, no padding, sloppy trailing bits (RFC 4648 Section 5)        |
+| `.b64c`        | `text`            | `bytes`          | Base64 classic, with padding (RFC 4648 Section 4)                       |
+| `.b64c-sloppy` | `text`            | `bytes`          | Base64 classic, with padding, sloppy trailing bits (RFC 4648 Section 4) |
+| `.b32`         | `text`            | `bytes`          | Base32, no padding (RFC 4648 Section 6)                                 |
+| `.h32`         | `text`            | `bytes`          | Base32 with Extended Hex alphabet, no padding (RFC 4648 Section 7)      |
+| `.hex`         | `text`            | `bytes`          | Base16 (hex), either case (RFC 4648 Section 8)                          |
+| `.hexlc`       | `text`            | `bytes`          | Base16 (hex), lowercase only (RFC 4648 Section 8)                       |
+| `.hexuc`       | `text`            | `bytes`          | Base16 (hex), uppercase only (RFC 4648 Section 8)                       |
+| `.b45`         | `text`            | `bytes`          | Base45 encoding (RFC 9285)                                              |
+| `.base10`      | `text`            | `int`            | Base-10 (decimal) integer without leading zeros                         |
+| `.printf`      | `text`            | `array`          | C23 printf-style formatted text representation                          |
+| `.json`        | `text`            | `any`            | Embedded JSON text (STD 90 / RFC 8259)                                  |
+| `.join`        | `text` or `bytes` | `array`          | Concatenate array of string components                                  |
 
 ## 3. Text Conversion Operators
 

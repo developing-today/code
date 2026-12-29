@@ -20,12 +20,12 @@ Each trusted entry has `unit`, `account` (signer public key), `role`,
 are trusted host inputs pending the currency library and registry. No
 request attribute can select another account.
 
-* An `admin` must be the configured operator with an active
+- An `admin` must be the configured operator with an active
   `operator_capability`. A separately provisioned admin matching the
   configured issuer can only submit direct issuance operations, and
   only if its `capability_id` matches the unit's explicit, active
   `issuance_capability`. A separate issuer reads through the library.
-* A `library` caller's token references its signed Meadowcap `chain`
+- A `library` caller's token references its signed Meadowcap `chain`
   in that entry. The root signer is the account itself. The leaf must be
   the unit's pinned `library` key. Every link signs its `grant` with
   domain `grant`. Use the existing payment chain format with path
@@ -33,7 +33,7 @@ request attribute can select another account.
   fields. The verifier walks the whole chain for issuer, unit, key status,
   revocation, signature, path, kinds, expiry and delegation depth.
   Spending requires its own authorization on the signed operation.
-* All other access fails closed. A missing binding or key never falls
+- All other access fails closed. A missing binding or key never falls
   back to an anonymous principal.
 
 ## Requests
@@ -43,16 +43,16 @@ Paths are relative to `/payments/<unit>/`. A POST needs an
 account-scoped idempotency key space. An identical, authenticated retry
 returns its prior result. A failed signature cannot consume a fresh key.
 
-| Method and path | Scope | Result |
-| --- | --- | --- |
-| GET account | account | Caller balance, held balance and current freeze reference |
-| GET statement | statement | Owner's transactions with their legs, counterparty public IDs and posting details |
-| GET hold/&lt;id&gt; | hold-read | Hold terms for the owner or beneficiary |
-| GET verify/&lt;encoded ID&gt; | public | Signed settled output record, digest, receipt policy, signatures, contestations and rulings |
-| POST submit | submit | Proposal, authorization and settlement in one serialized ledger call |
-| POST after | after | Result acknowledgment event |
-| POST contest | contest | Affected party's signed contestation |
-| POST appeal | appeal | Operator's signed decision on a specific contestation |
+| Method and path               | Scope     | Result                                                                                      |
+| ----------------------------- | --------- | ------------------------------------------------------------------------------------------- |
+| GET account                   | account   | Caller balance, held balance and current freeze reference                                   |
+| GET statement                 | statement | Owner's transactions with their legs, counterparty public IDs and posting details           |
+| GET hold/&lt;id&gt;           | hold-read | Hold terms for the owner or beneficiary                                                     |
+| GET verify/&lt;encoded ID&gt; | public    | Signed settled output record, digest, receipt policy, signatures, contestations and rulings |
+| POST submit                   | submit    | Proposal, authorization and settlement in one serialized ledger call                        |
+| POST after                    | after     | Result acknowledgment event                                                                 |
+| POST contest                  | contest   | Affected party's signed contestation                                                        |
+| POST appeal                   | appeal    | Operator's signed decision on a specific contestation                                       |
 
 The statement accepts `after` (initially 0) and `limit` (1–100, default 25).
 Continue with `next` until it is null. Authentication failures cannot create
@@ -79,14 +79,14 @@ domain. Every record binds `unit`, `account`, `tx_id`, `digest`,
 The ledger verifies the account's signature and the digest against the
 actual settled transaction before appending a signed journal entry.
 
-* Class A signatures are voluntary acknowledgments after settlement.
+- Class A signatures are voluntary acknowledgments after settlement.
   Unsigned receipts become absent at the signed deadline. The unit's
   `receipt_ms` determines that deadline, defaulting to 24 hours. Late
   signatures append evidence marked late. Settlement never waits.
-* Class B escrow holds additionally require the `next_intent` commitment
+- Class B escrow holds additionally require the `next_intent` commitment
   on the confirming signature. The authority stores the exact evidence.
   Order and phase authorization belong to #32540 and #32569.
-* Class C unilateral instruments expect no counter-signature. A party
+- Class C unilateral instruments expect no counter-signature. A party
   can sign a contestation with a `rationale` class on any settled result.
 
 An appeal decision adds `contest_id` (the contest event hash), `admin_id`,

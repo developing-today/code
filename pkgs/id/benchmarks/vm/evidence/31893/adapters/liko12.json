@@ -1,7 +1,7 @@
 {
   "schema": "id.vm-bench-suite/v1",
   "schemaVersion": 1,
-  "generatedAtUtc": "2026-12-27T10:53:38Z",
+  "generatedAtUtc": "2026-12-27T16:23:44Z",
   "results": [
     {
       "schema": "id.vm-bench-result/v1",
@@ -36,31 +36,31 @@
         "memoryBytes": 16788353024,
         "osKernel": "Linux 6.18.65 x64",
         "runnerVersion": "node v22.23.5",
-        "gitRevision": "333cfc95c",
-        "startTimeUtc": "2026-12-27T10:53:38Z"
+        "gitRevision": "9b5c41b4b",
+        "startTimeUtc": "2026-12-27T16:23:44Z"
       },
       "timings": {
-        "coldLaunchMs": 8.507256,
-        "validateMs": 3.458351,
+        "coldLaunchMs": 8.948467,
+        "validateMs": 5.938793,
         "compileMs": 0,
-        "warmFrameP50Ms": 0.360899,
-        "warmFrameP95Ms": 4.39222,
-        "warmFrameP99Ms": 10.700467,
-        "warmFrameMaxMs": 16.855899,
-        "guestMs": 0.290465,
-        "guestP95Ms": 1.372893,
-        "abiMs": 0.001499,
-        "renderMs": 0.499774,
-        "snapshotMs": 5.172107,
-        "restoreMs": 4.477743,
-        "inputToVisibleMs": 0.792791,
+        "warmFrameP50Ms": 0.336242,
+        "warmFrameP95Ms": 2.36186,
+        "warmFrameP99Ms": 8.451778,
+        "warmFrameMaxMs": 13.970903,
+        "guestMs": 0.310003,
+        "guestP95Ms": 1.450752,
+        "abiMs": 0.001508,
+        "renderMs": 0.371731,
+        "snapshotMs": 4.291645,
+        "restoreMs": 2.591694,
+        "inputToVisibleMs": 0.684199,
         "audioUnderruns": 0,
-        "frameDeadlineMisses": 1,
+        "frameDeadlineMisses": 0,
         "peakMemoryBytes": 28672,
         "fuelUsed": 540,
         "fuelLimit": 250000,
         "artifactBytes": 742,
-        "firstPlayableMs": 22.932963,
+        "firstPlayableMs": 17.400245,
         "cpuWallRatio": null
       },
       "remotePhases": {
@@ -82,11 +82,7 @@
         "reasons": []
       },
       "repetitions": 3,
-      "p95SamplesMs": [
-        4.422793,
-        4.444159,
-        0.520475
-      ],
+      "p95SamplesMs": [3.961055, 5.140422, 0.448097],
       "privacy": {
         "sanitized": true,
         "strippedFieldCount": 0

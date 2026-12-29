@@ -15,7 +15,16 @@ test("admissionContext enforces 1..255 visible ASCII boundary on all fields", ()
   assert.equal(ctx.tenantScope, "tenant/us-1");
   assert.equal(ctx.authorizationScope, "scope:write");
 
-  const invalidValues = ["", " ".repeat(1), "has space", "a\tb", "a\nb", "a\x7fb", "café", "x".repeat(MAX_CONTEXT_BYTES + 1)];
+  const invalidValues = [
+    "",
+    " ".repeat(1),
+    "has space",
+    "a\tb",
+    "a\nb",
+    "a\x7fb",
+    "café",
+    "x".repeat(MAX_CONTEXT_BYTES + 1),
+  ];
   for (const bad of invalidValues) {
     assert.throws(
       () => admissionContext(bad, "tenant", "scope"),
