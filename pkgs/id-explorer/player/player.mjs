@@ -1320,6 +1320,27 @@ function syncWindowTaxLevel(view) {
   if (level) level.disabled = !view.includes("V level before play");
 }
 
+const castleActions = {
+  hint:"Hint −50", tick:"Tick", pause:"Pause", resume:"Resume", undo:"Undo",
+  solo:"Solo", classic:"Classic", clockwork:"Clockwork", master:"Master",
+};
+
+// The guest lists available commands on each paint, including spent limits.
+function syncCastleControls(view) {
+  const rows = view.split("\n").filter(line => line.includes("Buttons:")).join("");
+  const solo = view.includes("BLUE: CPU");
+  for (const button of keyPad.querySelectorAll("button[data-key]")) {
+    const key = button.dataset.key;
+    if (key === "reset") continue;
+    if (key.length === 1) {
+      button.hidden = !rows.includes("[left]") || (solo && "jklmi".includes(key));
+    } else {
+      button.hidden = !rows.includes(`[${key}]`);
+      if (key === "solo") button.textContent = solo ? "Two players" : "Solo";
+    }
+  }
+}
+
 // Re-parse the actions the game declares in its own text on every paint
 // and rebuild just the declared buttons when the set changes — a game
 // that only mentions "Press F to fire" after the blaster pickup gets its
@@ -1385,6 +1406,7 @@ function controls(kind) {
   const deck = defaultDeck({ adapted, kind, utility: isDedicatedUtility || shouldHideCommandLine(id), text: viewText });
   const deckLabels = new Map((deck?.keys ?? []).map(({key,label,name,group})=>[key,{label,name,group}]));
   const keys = pad ? pad.keys.map(([key])=>key) : Object.hasOwn(buttons,id) ? buttons[id] : deck ? deck.keys.map(({key})=>key) : kind === "screen" ? screenKeys : [];
+  if (id === "crank-castle") keys.push(...Object.keys(castleActions));
   const needsResetButton = Boolean(game) && !keys.includes("reset") && !keys.includes("restart");
   const allKeys = needsResetButton ? [...keys, "reset"] : keys;
   if (id==="abyss-ledger") {
@@ -1481,7 +1503,7 @@ function controls(kind) {
     const isAddedReset = needsResetButton && i === allKeys.length - 1;
     const b = document.createElement("button");
     b.dataset.key = key;
-    b.textContent = isAddedReset ? "Reset" : (pad?.keys[i][1] || touchLabels[id]?.[i] || deckLabels.get(key)?.label || controlLabels[key] || key);
+    b.textContent = isAddedReset ? "Reset" : (pad?.keys[i]?.[1] || (id === "crank-castle" && castleActions[key]) || touchLabels[id]?.[i] || deckLabels.get(key)?.label || controlLabels[key] || key);
     if (deckLabels.has(key)) {
       b.setAttribute("aria-label", deckLabels.get(key).name);
       b.classList.add("default-deck-key");
@@ -1491,7 +1513,7 @@ function controls(kind) {
     if (id === "connect-four" && !isAddedReset && /^[0-6]$/.test(key)) {
       b.setAttribute("aria-label", "Column " + (Number(key) + 1));
     }
-    if (game?.family && !isAddedReset) b.dataset.bind=key.toUpperCase();
+    if (game?.family && !isAddedReset && !(id === "crank-castle" && Object.hasOwn(castleActions,key))) b.dataset.bind=key.toUpperCase();
     const shortcut = key === " " ? "Space" : key;
     if (screenKeys.includes(key) || /^[a-z0-9]$/i.test(key)) b.setAttribute("aria-keyshortcuts",shortcut);
     if (matchMedia("(hover: hover)").matches && !matchMedia("(any-pointer: coarse)").matches) b.title = shortcut;
@@ -2047,7 +2069,8 @@ function input(text,repeating=false,computerSeat) {
     }
     join();
     if (game) {
-      const key = id==="glass-orchard" && /^(?:[1-9]|1[0-2])[xz](?:[0-9]|1[0-9]|2[0-4])$/.test(text)
+      const key = id === "crank-castle" && Object.hasOwn(castleActions,text) ? text
+        : id==="glass-orchard" && /^(?:[1-9]|1[0-2])[xz](?:[0-9]|1[0-9]|2[0-4])$/.test(text)
         ? text : id === "loomdeep" && /^[FMBGSPCJH?NOVD]{12}$/i.test(text)
           ? text.toUpperCase() : id === "loomdeep" && /^slot (?:[0-9]|1[01])$/.test(text)
             ? text : id==="cave-copter" && (text==="thrust-on" || text==="thrust-off") ? text : gameKey(text);
@@ -2594,6 +2617,7 @@ function paint(preserve = false, steering = false) {
   }
   surface.dataset.kind = kind;
   if (id==="window-tax" || id==="river-crossing") syncWindowTaxLevel(view);
+  if (id === "crank-castle") syncCastleControls(view);
   if (id==="domino-docks") syncDominoHint(view);
   syncDeclaredDeck(view);
   quakeTerminal?.note(parsed.text || view);
