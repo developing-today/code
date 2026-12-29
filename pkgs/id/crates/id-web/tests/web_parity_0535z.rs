@@ -25,9 +25,9 @@ fn content_mode_metadata_invariants_across_all_variants() {
     assert!(!ContentMode::Binary.has_toolbar());
 
     let media_cases = [
-        (MediaType::Image, "image/"),
-        (MediaType::Video, "video/"),
-        (MediaType::Audio, "audio/"),
+        (MediaType::Image, "image"),
+        (MediaType::Video, "video"),
+        (MediaType::Audio, "audio"),
         (MediaType::Pdf, "application/pdf"),
     ];
     for (media, expected_prefix) in media_cases {
