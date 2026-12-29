@@ -21,6 +21,17 @@ Restore refuses unknown versions, overflow, invalid field widths, or
 inconsistent upgrade and production counts. A snapshot is not proof of
 how the player obtained that state.
 
+## Package Manifest & Testing
+
+- **Package manifest ([`package.roc`](package.roc))**: `package [Engine] {}` ([`Engine.roc`](Engine.roc), 0 inline `expect`s).
+- **Consumer test manifest ([`tests/package.roc`](tests/package.roc))**: `package [Consumer] { ember: "../package.roc" }` running [`tests/Consumer.roc`](tests/Consumer.roc) (30 `expect`s).
+
+From the repository root with the pinned Roc toolchain:
+
+```sh
+roc test pkgs/id/packages/id-ember-engine/tests/package.roc
+```
+
 ## Fleet Schedule & CI References
 
 Automated checks and scheduled runs covering `pkgs/id` components are tracked in the repository's central schedule registry and GitHub Actions workflows:
