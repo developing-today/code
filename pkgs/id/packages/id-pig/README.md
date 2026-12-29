@@ -29,11 +29,11 @@ Exported by [`package.roc`](package.roc) (`package [Pig, PigText] {}`):
 
 ## Testing
 
-From the repository root with the pinned Roc toolchain:
+Run both the package and consumer test suites from the repository root with the pinned Roc compiler:
 
 ```sh
-roc test pkgs/id/packages/id-pig/package.roc
-roc test pkgs/id/packages/id-pig/tests/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-pig/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-pig/tests/package.roc
 ```
 
 The [package manifest](package.roc) includes 17 inline `expect` checks (10 in [`Pig.roc`](Pig.roc) and 7 in [`PigText.roc`](PigText.roc)), and the [consumer suite](tests/package.roc) (`pig: "../package.roc"`) exposes 2 test modules totaling 6 `expect`s (23 total): [`tests/Consumer.roc`](tests/Consumer.roc) (5 `expect`s) and [`tests/TextConsumer.roc`](tests/TextConsumer.roc) (1 `expect`).
