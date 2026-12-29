@@ -20,6 +20,7 @@ function panel(root, host, signal, heading) {
   signal.throwIfAborted();
   if (window !== window.top) throw Error("Top-level account required");
   const actor = host.account();
+  if (!actor) throw Error("Account required");
   const shell = element("section"), status = element("p"), content = element("div");
   shell.className = "backend-admission";
   status.setAttribute("role", "status");
@@ -58,7 +59,7 @@ function panel(root, host, signal, heading) {
     const control = element("button", title);
     control.type = "button";
     control.addEventListener("click", event => {
-      if (event.isTrusted) void run(action);
+      if (event.isTrusted && content.contains(control)) void run(action);
     });
     return control;
   }
@@ -69,7 +70,9 @@ const line = (title, text) => {
   p.append(element("strong", title + " "), element("bdi", text));
   return p;
 };
-function privileges(area, { effects, pins, callers, interval }) {
+function privileges(area, { effects, pins, callers, interval, protocol }) {
+  if (protocol) area.append(line("Command protocol", protocol.name), line("Allowed commands", protocol.commands.join(", ")),
+    element("p", "Joined clients share one model and can read its view. Only commands advance the model."));
   area.append(element("h2", "Server access"), line("Requested access", effects.join(", ") || "None"));
   if (interval !== null) area.append(line("Unattended interval", interval + " ms"));
   for (const row of pins) area.append(line("Dependency " + row.id, row.sha256));
@@ -78,12 +81,14 @@ function privileges(area, { effects, pins, callers, interval }) {
 
 export function mountBackendSubmission(root, { host, project, signal }) {
   const { content, call, run, button } = panel(root, host, signal, "Submit a shared backend");
-  const { backend, route, artifact, clients, callers, stepMs, maxSteps, idle, intervalMs } = structuredClone(project);
-  const scope = { backend, route, abi: "id.backend/v1", artifact, clients, callers, stepMs, maxSteps, idle, intervalMs };
+  const { backend, route, artifact, clients, callers, stepMs, maxSteps, idle, intervalMs, protocol } = structuredClone(project);
+  const scope = { backend, route, abi: "id.backend/v1", artifact, clients, callers, stepMs, maxSteps, idle, intervalMs,
+    ...(protocol !== undefined && { protocol }) };
   return run(async () => {
     const disclosure = await call("describe", scope);
     content.append(line("Backend", backend), line("Server ABI", scope.abi), line("Artifact", artifact),
-      line("Idle behavior", idle === "pure" ? "Bounded catch-up" : "Freeze while empty"));
+      line("Idle behavior", idle === "pure" ? "Bounded catch-up" : "Freeze while empty"),
+      line("Maximum steps", maxSteps), line("Step duration", stepMs + " ms"));
     for (const client of clients) content.append(line("Client", client));
     privileges(content, disclosure);
     let justification, confirm;
@@ -153,7 +158,7 @@ export function mountBackendDecision(root, { host, version, signal }) {
     for (const id of m.clients) content.append(line("Client", id));
     for (const [metric, amount] of Object.entries(m.budget)) content.append(line(metric, amount));
     privileges(content, { effects: m.effects, pins: m.origin.libraries, callers: m.callers,
-      interval: m.schedule?.intervalMs ?? null });
+      interval: m.schedule?.intervalMs ?? null, protocol: m.protocol });
     content.append(element("h2", "Source and rights"));
     for (const [key, label] of Object.entries({ source: "Source", sourceLicense: "Source license",
       license: "Build license", ownership: "Rights", whyWasm: "Direct Wasm", whyLicense: "License rationale",
@@ -177,4 +182,57 @@ export function mountBackendDecision(root, { host, version, signal }) {
       return "Request " + result.status + ".";
     }));
   });
+}
+
+// The player host is bound to one authenticated client and world. Neither
+// the guest nor a URL supplies the effects, version, caller or destination.
+export function mountBackendJoin(root, { host, signal }) {
+  const { content, call, run, button } = panel(root, host, signal, "Join a shared world");
+  const descriptions = {
+    clock: "The server uses simulated time supplied by the host.",
+    dependency: "The server uses libraries pinned to approved versions.",
+    "backend-call": "Other approved backends can send commands to this world.",
+    interval: "The server can run on a schedule while nobody is connected.",
+  };
+
+  async function review(changed) {
+    content.replaceChildren();
+    const { backend, version, effects, intervalMs } = await call("reviewJoin");
+    if (typeof backend !== "string" || !/^[a-z][a-z0-9_-]{0,47}$/.test(backend) ||
+        typeof version !== "string" || !/^[a-f0-9]{64}$/.test(version) ||
+        !Array.isArray(effects) || effects.length > 32 ||
+        !effects.every(effect => typeof effect === "string" && Object.hasOwn(descriptions, effect)) ||
+        (intervalMs !== null && (!Number.isSafeInteger(intervalMs) || intervalMs < 1000 || intervalMs > 86400000)) ||
+        effects.includes("interval") !== (intervalMs !== null)) throw Error("Invalid server disclosure");
+    content.append(line("Backend", backend), line("Version", version), element("h2", "Server access"));
+    if (!effects.length) content.append(element("p", "This version requests no privileged access."));
+    for (const effect of effects) content.append(element("p", descriptions[effect]));
+    if (intervalMs !== null) content.append(line("Scheduled interval", intervalMs + " ms"));
+
+    const confirm = effects.length ? field(content, "I reviewed this version’s server access", "checkbox") : null;
+    const decline = button("Decline", () => {
+      content.replaceChildren();
+      return "You did not join this world.";
+    });
+    const join = button("Join this version", async () => {
+      if (confirm && !confirm.checked) return "Confirm you reviewed the server access first.";
+      const result = await call("join", version);
+      if (result.status === "disclose") return review(true);
+      if (result.status === "catch-up") {
+        join.textContent = "Continue joining";
+        return "The world is catching up. Continue to process the next batch.";
+      }
+      if (result.status === "capacity" || result.status === "backpressure") {
+        join.textContent = "Retry joining";
+        return "The server is busy. Try again later.";
+      }
+      if (result.status !== "join") throw Error("Join refused");
+      content.replaceChildren(line("Backend", backend), line("Version", version));
+      return "You joined this world.";
+    });
+    content.append(join, decline);
+    return changed ? "The server version changed. Review its access before joining." :
+      "Review this version before joining.";
+  }
+  return run(() => review(false));
 }

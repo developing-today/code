@@ -69,7 +69,7 @@ The object's SQLite `journal` table is the source of truth, created in the const
 
 The schema is unversioned — there is no schema-version constant in this package, unlike the hosted Worker's `UserDO` (see [Data stores and schemas](data-stores.md), which also lists this journal). Restoring takes the latest row's snapshot and hands it to the guest's `plaza_restore`.
 
-The guest driver (`src/guest.ts`, class `PlazaGuest`) drives only the `plaza_*` exports, with the native host's alloc/free and output discipline, and receives no imports. The manifest baked into `src/worker.ts` is `{name: "roc-counter", portability: "portable"}` with seed `0`.
+The guest driver (`src/guest.ts`, class `PlazaGuest`) drives a 9-export subset of the [Plaza ABI v1](../../examples/roc-world/ABI.md) (`memory` plus 6 required exports: `plaza_alloc`, `plaza_free`, `plaza_init`, `plaza_update`, `plaza_view`, `plaza_out_len`, and 3 optional exports: `plaza_records` plus paired `plaza_snapshot`/`plaza_restore`), with the native host's alloc/free and output discipline (`DEFAULT_LIMITS.messageBytes = 1024 * 1024`, `participant` clamped to `i32::MAX`, `outputPtr >>> 0` unsigned normalization), and receives no imports. Because this PoC predates the later v1 extensions, `PlazaGuest` leaves the three v1 startup getters (`plaza_abi_version`, `plaza_compiler_dialect_version`, `plaza_state_codec_version`), `plaza_layout`, `plaza_wants`, `plaza_error_ptr`, and `plaza_error_len` unbound. The manifest baked into `src/worker.ts` is `{name: "roc-counter", portability: "portable"}` with seed `0`.
 
 The hosted loader (`src/manifest.ts`) enforces the two up-front refusals, each throwing an error that names the manifest and the reason:
 

@@ -44,7 +44,8 @@ test("private catalog pages enforce host, member, token, limit and cursor bounda
   const next = await (await api("page=1&limit=2&cursor=" + data.nextCursor)).json();
   assert.equal(next.listings.length, 2);
   assert.equal(new Set([...data.listings, ...next.listings].map(row => row.id)).size, 4);
-  assert.equal((await api("page=1", member, false)).status, 403);
+  assert.equal((await api("page=1", member, false)).status, 200);
+  assert.equal((await api("page=1", { ...member, guest: true }, false)).status, 200);
   assert.equal((await api("page=1", { ...member, guest: true })).status, 403);
   assert.equal((await api("page=1", { ...member, apiToken: true, scopes: ["publish"] })).status, 403);
   for (const invalid of ["page=2", "page=1&page=1", "page=1&limit=0", "page=1&limit=41",
@@ -200,9 +201,14 @@ test("private windows bound normal and discovery reads, deep links and publisher
   assert.equal(discovery.appCount,8);
   assert.match(discovery.appCountScope,/this page/);
   assert.deepEqual(discovery.apps.map(row=>row.id).sort(),ids.slice(40));
-  const legacy = await (await api({},member,false)).json();
-  assert.equal(legacy.window,undefined);
-  assert.equal(published(legacy).length,48);
+  const guest = { ...member, guest:true };
+  const landing = await (await api({},guest,false)).json();
+  assert.deepEqual(landing.window,first.window);
+  assert.deepEqual(published(landing),published(first));
+  const continuation = await (await api({cursor:landing.window.nextCursor},guest,false)).json();
+  assert.deepEqual(published(continuation),ids.slice(40));
+  assert.equal((await api({mode:"saved"},guest,false)).status,403);
+  assert.equal((await api({mode:"moderate"},guest,false)).status,403);
   for (const query of [{mode:"other"},{mode:"publisher",publisher:"!"},{cursor:"@"},
     {cursor:first.window.nextCursor,q:"other"},{mode:"saved",cursor:byPublisher.window.nextCursor},
     {mode:"moderate",discovery:"1"}]) {
@@ -266,4 +272,59 @@ test("pre-publisher indexes upgrade atomically without reviving hidden apps or c
   }
   write({op:"hide",id:hidden,hidden:false});
   assert.equal(db.transactionSync(read).window.counts.atLeast.apps,3);
+});
+
+test("public migration commits atomically and typed windows use the visible release set", async t => {
+  const db = catalogDb();
+  t.after(db.close);
+  const legacy = new Catalog(db.sql, []);
+  const req = (query = {}, actor = { ...member, guest:true }) => storeResponse(
+    new Request("https://host.test/try/store/api?" + new URLSearchParams(query)), db, actor);
+  const get = async (query, actor) => {
+    const response = await req(query, actor);
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  const ids = db.transactionSync(() => Array.from({length:43}, (_,i) => {
+    const command = upload("Legacy " + i, "1");
+    Object.assign(command.listing, { kind:"cartridge", systemId:"chip8" });
+    return legacy.publish(member, command).id;
+  })).sort();
+  const hidden = ids.splice(3,1)[0];
+  db.transactionSync(() => legacy.write(admin, {op:"hide",id:hidden,hidden:true}));
+  const exec = db.sql.exec.bind(db.sql);
+  db.sql.exec = (sql,...args) => {
+    if (sql.includes("CREATE TABLE IF NOT EXISTS publication_allowances")) throw Error("interrupt");
+    return exec(sql,...args);
+  };
+  assert.equal((await req()).status,500);
+  db.sql.exec = exec;
+  assert.equal(legacy.one("SELECT 1 FROM sqlite_master WHERE name='catalog_hits'"),undefined);
+  const landing = await get();
+  assert.equal(landing.listings.some(row => row.id === hidden),false);
+  assert.equal((await get({ id:hidden },admin)).listings.some(row => row.id === hidden),false);
+  assert.ok((await get({mode:"moderate"},admin)).listings.some(row => row.id === hidden));
+  // Simulate the earlier index format without type postings. Interleave
+  // a write before first use, then verify no double counts or hidden hits.
+  db.transactionSync(() => {
+    legacy.rows("DELETE FROM catalog_index_features WHERE feature='kind-system'");
+    for (const table of ["catalog_tallies", "catalog_hits"])
+      legacy.rows(`DELETE FROM ${table} WHERE term GLOB 'kind:*' OR term GLOB 'systemId:*'`);
+    const updated = upload("Legacy 42", "2");
+    Object.assign(updated.listing, { kind:"cartridge", systemId:"chip8" });
+    legacy.publish(member, updated);
+  });
+  const filter = {kind:"cartridge",systemId:"chip8"};
+  const first = await get(filter);
+  assert.equal(first.listings.length,40);
+  assert.ok(first.window.nextCursor);
+  const next = await get({...filter,cursor:first.window.nextCursor});
+  assert.equal(next.window.nextCursor,null);
+  assert.deepEqual([...first.listings,...next.listings].map(row=>row.id),ids);
+  assert.equal((await get({systemId:"chip8"})).window.counts.atLeast.listings,42);
+  assert.equal((await req({...filter,systemId:"nes",cursor:first.window.nextCursor})).status,400);
+  db.transactionSync(() => legacy.write(admin, {op:"hide",id:ids[41],hidden:true}));
+  const after = await get({...filter,cursor:first.window.nextCursor});
+  assert.deepEqual(after.listings.map(row=>row.id),[ids[40]]);
+  assert.equal((await get({systemId:"chip8"})).window.counts.atLeast.listings,41);
 });

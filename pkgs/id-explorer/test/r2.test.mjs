@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { digest } from "../graph/pack.mjs";
 import { Catalog } from "../src/catalog.mjs";
-import { storeResponse } from "../src/store.mjs";
+import { storeCatalog, storeResponse } from "../src/store.mjs";
 import { sweepPackages } from "../src/r2.mjs";
 import { catalogDb } from "./catalog-db.mjs";
 
@@ -149,7 +149,12 @@ test("R2 does not deliver or count a read across suspension, even after immediat
 
 test("oracle: inline and streamed versions preserve listing identity and round-trip verified bytes",async t=>{
   const {call,put,start,objects,db} = setup(t);
-  const {id} = await (await call(small)).json();
+  const first = await (await call(small)).json();
+  const {id} = first;
+  const catalog = storeCatalog(db);
+  const placement = catalog.getPlacement(id);
+  assert.equal(placement.id,id);
+  assert.deepEqual(first,{id,placement});
   const download = {op:"download",id};
   const upload = await start();
   assert.ok(await db.getAlarm());
@@ -159,7 +164,7 @@ test("oracle: inline and streamed versions preserve listing identity and round-t
   assert.equal((await put(upload,bob)).status,409);
   assert.equal((await put(upload,alice,file,"https://other.test")).status,403);
   assert.equal((await put(upload,alice,file.subarray(3))).status,400);
-  assert.deepEqual(await (await put(upload)).json(),{id});
+  assert.deepEqual(await (await put(upload)).json(),first);
   assert.equal((await put(upload)).status,409);
   const response = await call(download,guest);
   assert.equal(response.headers.get("content-type"),"application/octet-stream");
@@ -171,9 +176,12 @@ test("oracle: inline and streamed versions preserve listing identity and round-t
   assert.equal(row.size,file.length);
   assert.equal(row.sha256,sha256);
   assert.equal(row.downloads,2);
+  assert.deepEqual(row.cabinetPlacement,placement);
   assert.ok(!JSON.stringify(data).includes(upload));
   assert.equal(objects.size,1);
-  assert.deepEqual(await (await call(small)).json(),{id});
+  assert.deepEqual(await (await call(small)).json(),first);
+  assert.deepEqual(catalog.getPlacement(id),placement);
+  assert.equal(catalog.cabinetHistory(id).history.length,1);
   assert.equal(objects.size,0);
   assert.equal(await (await call(download)).text(),"abc");
 });

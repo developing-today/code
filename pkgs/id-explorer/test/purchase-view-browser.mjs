@@ -247,6 +247,7 @@ try {
   console.log("PASS private hosted purchase notice, buyer proof, safe redirect, retry and receipt recovery");
   await privateCheckoutBrowser(browser);
   await privateCheckoutBrowser(browser, { marketplace: true });
+  await privateCheckoutBrowser(browser, { marketplace: true, interrupted: true });
 } finally {
   await browser.close();
   for (const fn of cleanup.reverse()) await fn();

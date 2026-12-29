@@ -9,7 +9,12 @@ import { join } from "node:path";
 import { chromium } from "playwright-core";
 import { starterResponse } from "../src/starter.ts";
 
-const base = "https://id.test/try/player/";
+const args = process.argv.slice(2);
+const published = args[1];
+if (args.length && (args.length !== 2 || args[0] !== "--published" || !/^[a-f0-9]{40}$/.test(published)))
+  throw Error("Usage: node test/tool-restore-browser.mjs [--published FULL_RELEASE_SHA]");
+const origin = published ? "https://id-launchpad.developing-today.workers.dev" : "https://id.test";
+const base = origin + "/try/player/";
 const ids = ["subnet-cidr", "resistor-code", "ohms-led-divider"];
 async function stagePlayer() {
   await mkdir("built", { recursive: true });
@@ -46,7 +51,29 @@ async function stagePlayer() {
   await writeFile(join(player, "catalog.json"), JSON.stringify(catalog));
   return stage;
 }
-const root = await stagePlayer();
+// Explicit public mode makes anonymous static GETs only. No retained
+// sessions, service workers, graph writes or score submissions.
+async function checkedRevision() {
+  const response = await fetch(origin + "/version", { credentials: "omit", cache: "no-store",
+    redirect: "error", signal: AbortSignal.timeout(20000) });
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).version, published, "Published revision changed");
+}
+const seen = new Set(), pins = new Map();
+if (published) {
+  await checkedRevision();
+  const response = await fetch(base + "catalog.json", { credentials: "omit", cache: "no-store",
+    redirect: "error", signal: AbortSignal.timeout(20000) });
+  assert.equal(response.status, 200);
+  const entries = await response.json();
+  for (const id of ids) {
+    const matches = entries.filter(row => row.id === id && row.service === false);
+    assert.equal(matches.length, 1);
+    assert.match(matches[0].wasmSha256, /^[0-9a-f]{64}$/);
+    pins.set("/try/player/apps/" + id + "-web.wasm", matches[0].wasmSha256);
+  }
+}
+const root = published ? null : await stagePlayer();
 const mime = { html: "text/html", mjs: "text/javascript", css: "text/css", wasm: "application/wasm", json: "application/json" };
 const assets = {
   async fetch(req) {
@@ -63,16 +90,56 @@ const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN |
 async function exercise() {
   // A separate context has a clean local activity store and no starter-list
   // cleanup script, so reload exercises the actual committed recovery path.
-  const page = await browser.newPage({ viewport: { width: 1363, height: 900 } });
+  const page = await browser.newPage({ viewport: { width: 1363, height: 900 },
+    ...(published && { serviceWorkers: "block" }) });
+  if (published) await page.context().routeWebSocket("**/*", socket => socket.close());
   page.setDefaultTimeout(15000);
   const errors = [];
+  // Keep the published test anonymous and local. Chromium reports a console
+  // error for each fetch intentionally taken offline by the route below.
+  // Match that exact diagnostic against an actual, earlier intervention.
+  const offline = new Set(["GET /try/player/profile", "GET /try/runs",
+    "POST /try/store/save-session", "POST /try/player/progress"]);
+  const blocked = new Map();
+  let isolated = 0;
   page.on("pageerror", error => errors.push(error.message));
   page.on("console", message => {
-    if (message.type() === "error") errors.push("console · " + message.text());
+    if (message.type() !== "error") return;
+    const url = message.location().url;
+    if (published && message.text() === "Failed to load resource: net::ERR_INTERNET_DISCONNECTED" &&
+        blocked.get(url) > 0) {
+      blocked.set(url, blocked.get(url) - 1);
+      return;
+    }
+    errors.push("console · " + message.text());
   });
-  await page.route("**/*", async route => {
-    const url = route.request().url();
+  await page.context().route("**/*", async route => {
+    const url = new URL(route.request().url());
     try {
+      if (published) {
+        const path = url.pathname, request = route.request();
+        if (url.origin === origin && request.resourceType() === "fetch" &&
+            offline.has(request.method() + " " + path)) {
+          blocked.set(url.href, (blocked.get(url.href) ?? 0) + 1);
+          isolated++;
+          return route.abort("internetdisconnected");
+        }
+        // Fail closed on anything but the selected page and static assets.
+        if (url.origin !== origin || route.request().method() !== "GET" ||
+            !(path === "/try/player/" || (path.startsWith("/try/") &&
+              /[.](?:mjs|js|css|json|svg|webmanifest|webp|jpg|png|woff2|ico|ftl|wasm)$/.test(path))) ||
+            (path.endsWith(".wasm") && !pins.has(path))) {
+          errors.push("Unexpected request · " + request.method() + " " + path);
+          return route.abort();
+        }
+        const response = await route.fetch({ maxRedirects: 0, timeout: 20000 });
+        assert.equal(response.status(), 200, path);
+        if (pins.has(path)) {
+          assert.equal(createHash("sha256").update(await response.body()).digest("hex"), pins.get(path), path);
+          seen.add(path);
+        }
+        return route.fulfill({ response });
+      }
       const response = await starterResponse(new Request(url), assets);
       await route.fulfill({
         status: response.status,
@@ -80,7 +147,8 @@ async function exercise() {
         body: Buffer.from(await response.arrayBuffer()),
       });
     } catch (error) {
-      errors.push(url + " · " + error.message);
+      errors.push(url.pathname + " · " + error.message);
+      if (published) console.error(url.pathname, error.message);
       await route.abort();
     }
   });
@@ -110,12 +178,17 @@ async function exercise() {
         { id, command },
       );
     } catch (error) {
-      const entries = await page.evaluate(() => Object.entries(localStorage)
-        .filter(([key]) => key.startsWith("id-activity/v1/"))
-        .map(([key, text]) => ({ key, text: text.slice(0, 2000) })));
-      console.log("TOOL_ACTIVITY_DEBUG", JSON.stringify(entries));
-      console.log("TOOL_RECORD_DEBUG", JSON.stringify(await records()));
-      throw error;
+      // Inspect the actual restored form without dumping local storage.
+      if (published && id === "subnet-cidr" && command === "cidr 192.0.2.129/26") {
+        await page.reload();
+        await page.waitForSelector('body[data-state="ready"]');
+        await checkedRevision();
+        const field = await page.getByLabel("Address and prefix").inputValue();
+        const sameNetwork = (await records()).lines.includes("Network: 192.0.2.128/26");
+        assert.deepEqual({ field, sameNetwork }, { field: "192.0.2.129/26", sameNetwork: true },
+          "Published subnet form and restored result disagree on " + published);
+      }
+      throw new Error(id + " did not save its submitted tool command", { cause: error });
     }
   };
 
@@ -205,6 +278,33 @@ async function exercise() {
     assert.equal(await page.getByLabel("LEDs in a row").inputValue(), "1");
     assert.equal((await records()).result, ledResult);
 
+    // Older activity envelopes lack toolCommand; recover the actual stored
+    // LED calculation from OHMS1, where count was optional and defaulted to 1.
+    const legacyLed = await page.evaluate(async () => {
+      const { WebWasmApp } = await import(new URL("runtime.mjs", location.href).href);
+      const response = await fetch(new URL("apps/ohms-led-divider-web.wasm", location.href));
+      if (!response.ok) throw new Error("Could not load the Ohm calculator fixture.");
+      const guest = await WebWasmApp.instantiate(await response.arrayBuffer(), 1n);
+      guest.update(1, "led supply=5 vf=2 i=20mA");
+      const key = Object.keys(localStorage).find(key => key.startsWith("id-activity/v1/ohms-led-divider"));
+      const prior = JSON.parse(localStorage.getItem(key));
+      delete prior.toolCommand;
+      prior.state = guest.snapshot();
+      const bytes = JSON.stringify(prior);
+      localStorage.setItem(key, bytes);
+      return { key, bytes, records: guest.records() };
+    });
+    await page.reload();
+    await page.waitForSelector('body[data-state="ready"]');
+    assert.equal(await activeJob(), "LED resistor");
+    assert.equal(await page.getByLabel("Supply, volts").inputValue(), "5");
+    assert.equal(await page.getByLabel("LED drop, volts").inputValue(), "2");
+    assert.equal(await page.getByLabel("Current, mA").inputValue(), "20");
+    assert.equal(await page.getByLabel("LEDs in a row").inputValue(), "1");
+    assert.deepEqual(await records(), legacyLed.records, "restoration does not run the command a second time");
+    assert.equal(await page.evaluate(key => localStorage.getItem(key), legacyLed.key), legacyLed.bytes);
+    console.log("OHMS_LEGACY_LED_FORM_OK");
+
     await open("resistor-code");
     // Reset returns to the example without overwriting the saved result or
     // turning an unsubmitted starter value into a new recovery input.
@@ -224,7 +324,95 @@ async function exercise() {
     assert.equal(await activeJob(), "Value to colours");
     assert.equal(await page.getByLabel("Ohms").inputValue(), "2200");
     assert.deepEqual((await records()).lines, resistorResult);
+    // These bytes were generated by the older 7d4ac713 guest, not
+    // authored using the current restore implementation (Fleet 52427083023).
+    const legacyResistor = async state => page.evaluate(state => {
+      const key = Object.keys(localStorage).find(key => key.startsWith("id-activity/v1/resistor-code"));
+      const prior = JSON.parse(localStorage.getItem(key));
+      delete prior.toolCommand;
+      prior.state = state;
+      const bytes = JSON.stringify(prior);
+      localStorage.setItem(key, bytes);
+      return { key, bytes };
+    }, state);
+    const sameLegacyBytes = async value => assert.equal(
+      await page.evaluate(key => localStorage.getItem(key), value.key), value.bytes);
+    const legacyBands = await legacyResistor("bands4 red red red gold");
+    await page.reload();
+    await page.waitForSelector('body[data-state="ready"]');
+    assert.equal(await activeJob(), "4 bands");
+    const bandsFields = await page.locator(".tool-form form select").evaluateAll(
+      fields => fields.map(field => field.value));
+    assert.deepEqual(bandsFields, ["red","red","red","gold"]);
+    assert.ok((await records()).lines.includes("Resistance: 2200 Ω"));
+    await sameLegacyBytes(legacyBands);
+    const legacyChallenge = await legacyResistor("challenge-state 3 1 0 3 0 1 1 bands4 red red red gold");
+    await page.reload();
+    await page.waitForSelector('body[data-state="ready"]');
+    assert.ok((await records()).lines.includes("Decode: 4-band violet brown orange gold"));
+    assert.ok((await records()).lines.some(line=>line.includes("Round: 1/9  Lives: 3")));
+    assert.ok(!(await records()).lines.includes("Resistance: 2200 Ω"), "live round must not leak decode answer");
+    await sameLegacyBytes(legacyChallenge);
+    console.log("RESISTOR_LEGACY_ACTIVITY_OK");
+    for (const [id,label,value,cmd] of [
+      ["resistor-code","Ohms","2200","encode 2200"],
+      ["ohms-led-divider","Supply, volts","5","led supply=5 vf=2 i=20mA count=1"],
+    ]) {
+      await open(id);
+      const damaged=await page.evaluate(id=>{
+        const key=Object.keys(localStorage).find(k=>k.startsWith("id-activity/v1/"+id) && !k.includes("-recovery-"));
+        const save=JSON.parse(localStorage.getItem(key));
+        save.state="incompatible-old-state";
+        const bytes=JSON.stringify(save);
+        localStorage.setItem(key,bytes);
+        return {key,bytes};
+      },id);
+      await page.reload();
+      await page.waitForSelector('body[data-state="ready"]');
+      await page.waitForFunction(()=>!document.querySelector("#activity-original").hidden);
+      const showSaves = async () => {
+        const summary=page.locator("#recovery summary");
+        if(!await summary.isVisible()){
+          const options=page.locator("#cabinet-tools[aria-expanded=false]");
+          if(await options.isVisible())await options.click();
+          const saves=page.locator("#session-tabs [data-session-tab=saves]");
+          if(await saves.isVisible())await saves.click();
+        }
+        if(!await page.locator("#recovery").evaluate(el=>el.open))await summary.click();
+      };
+      await showSaves();
+      await Promise.all([
+        page.waitForURL(url=>url.searchParams.get("local")?.startsWith(id+"-recovery-")),
+        page.getByRole("button",{name:"Start separate local session",exact:true}).click(),
+      ]);
+      await page.waitForSelector('body[data-state="ready"]');
+      await page.getByRole("button",{name:id==="resistor-code"?"Value to colours":"LED resistor",exact:true}).click();
+      await page.getByLabel(label).fill(value);
+      await submit();
+      await waitForToolCommand(id,cmd);
+      await sameLegacyBytes(damaged);
+      await page.reload();
+      await page.waitForSelector('body[data-state="ready"]');
+      assert.equal(await page.getByLabel(label).inputValue(),value);
+      await showSaves();
+      await Promise.all([
+        page.waitForURL(url=>!url.searchParams.has("local")),
+        page.getByRole("link",{name:"Return to the original session",exact:true}).click(),
+      ]);
+      await page.waitForFunction(()=>!document.querySelector("#activity-original").hidden);
+      await sameLegacyBytes(damaged);
+      console.log("CALCULATOR_SEPARATE_SESSION_OK",id);
+    }
+    if (published) {
+      // Let the final platform notices and request diagnostics settle
+      // before checking errors or disposing the browser request context.
+      await page.waitForLoadState("networkidle");
+      assert.deepEqual(seen, new Set(pins.keys()));
+      await checkedRevision();
+    }
     assert.deepEqual(errors, []);
+    if (published) console.log("Verified player, forms and all three published modules on", published,
+      "with local-only requests blocked", isolated);
     console.log("TOOL_RESTORE_OK subnet-cidr/resistor-code/ohms-led-divider · inputs, modes, results, reset and invalid input");
   } finally {
     await page.close();
@@ -235,5 +423,5 @@ try {
   await exercise();
 } finally {
   await browser.close();
-  await rm(root, { recursive: true, force: true });
+  if (root) await rm(root, { recursive: true, force: true });
 }

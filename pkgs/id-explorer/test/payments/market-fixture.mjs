@@ -40,10 +40,22 @@ export async function marketFixture(t, { passkey = false } = {}) {
   const propose = async (nonce, amount) => listings.offer(await seller("market-offer", {
     ...fields, listing: listing.id, actor: owner.id, buyer: buyer.id, nonce, amount }));
   const offer = await propose("sell", fields.amount);
+  async function cancelOrder(orders, order) {
+    return orders.commit(await seller("market-order", {
+      order: order.id, previous: order.head, action: "cancel", actor: owner.id,
+      evidence: order.terms, at: Date.now() }));
+  }
   function shop() {
     const source = new MarketListings(catalog, config);
     const market = marketHost(catalog, { env, actor: name => actors.get(name), operator: owner.id,
-      sign: (domain, body) => sign(owner.key, domain, body), active: order => source.active(order),
+      sign(domain, body) {
+        if (domain === "market-order" && state.interruptMarket === body.action) {
+          state.interruptMarket = null;
+          throw Error("interrupted order event");
+        }
+        return sign(owner.key, domain, body);
+      },
+      active: order => source.active(order),
       eligible: grant => grant.object === gear.id && !state.hidden && !state.removed });
     env.MARKET_ORDERS = market.orders;
     state.entitlements = market.grants.entitlements;
@@ -51,5 +63,6 @@ export async function marketFixture(t, { passkey = false } = {}) {
       walletFor: id => id === (passkey ? state.registered : f.publisher) && state.wallet });
     return { ...market, fetch: endpoint.fetch };
   }
-  return { ...f, list, propose, listings, listing, seller, proposal: offer, gear, shop, home: claim.event.home };
+  return { ...f, list, propose, listings, listing, seller, proposal: offer, gear, shop, cancelOrder,
+    home: claim.event.home };
 }

@@ -45,7 +45,12 @@ function configuration(policy) {
     check(!over(budget.base, budget.hard) && !over(budget.hard, p.capacity));
   }
   for (const slot of p.slots) {
-    exact(slot, ["instance", "backend", "shard", "host", "ceiling", "tags"]);
+    const fields = ["instance", "backend", "shard", "host", "ceiling", "tags"];
+    if (Object.hasOwn(slot, "region")) {
+      check(tag(slot.region));
+      fields.push("region");
+    }
+    exact(slot, fields);
     check([slot.instance, slot.backend, slot.shard, slot.host].every(tag) &&
       !slots.has(slot.instance) && names.has(slot.backend));
     slots.add(slot.instance);
@@ -221,7 +226,7 @@ export function backendCapacity({ storage, policy, allowed, now = Date.now }) {
       check(row.pending && row.sequence === sequence);
       const sample = receipt && runObservation(slot.tags, receipt);
       let charged = row.pending;
-      if (sample && !sample.partial) {
+      if (sample && sample.outcome === "complete" && !sample.partial) {
         const actual = { timeMs: Math.ceil(sample.elapsedMs), fuel: sample.fuel,
           memoryBytes: sample.memoryBytes, bandwidthBytes: sample.bandwidthBytes };
         check(metrics.every(key => natural(actual[key])) && !over(actual, row.pending));
@@ -246,13 +251,39 @@ export function backendCapacity({ storage, policy, allowed, now = Date.now }) {
     });
   }
 
+  // Reopening a metered world for a remote snapshot must not advance
+  // the pool's clock beyond the collector's cutoff or change a budget.
+  function placement(instance) {
+    const slot = lookup(instance);
+    permit("reconcile", slot);
+    const [{ policy: pinned, state: text }] = sql("SELECT * FROM backend_pool WHERE id=1");
+    const at = now();
+    check(pinned === policyText && natural(at) && at >= JSON.parse(text).at && at <= Number.MAX_SAFE_INTEGER - 86400000);
+    permit("reconcile", slot);
+    return { backend: slot.backend, shard: slot.shard, region: slot.region };
+  }
+
   // Recovery is a separate host privilege. Expose only the selected
   // binding, its current generation and the in-flight sequence fence.
   function reservation(instance) {
     return commit("reconcile", instance, (state, slot, row, app) => ({
       backend: slot.backend, shard: slot.shard, host: slot.host,
+      ...(slot.region !== undefined && { region: slot.region }),
       sequence: row.sequence, pending: !!row.pending, pause: app.pause,
     }));
+  }
+
+  // A roster lookup must not roll over the budget window, grant activity
+  // credit or require the authority to reconcile unsettled reservations.
+  function meter(instance, through) {
+    const slot = lookup(instance);
+    permit("meter", slot);
+    const [{ policy: pinned, state: text }] = sql("SELECT * FROM backend_pool WHERE id=1");
+    const state = JSON.parse(text), at = now();
+    check(pinned === policyText && natural(at) && natural(through) && state.at <= through && through <= at);
+    const app = state.apps[p.budgets.findIndex(row => row.backend === slot.backend)];
+    permit("meter", slot);
+    return app.pause ? null : slot.tags;
   }
 
   function report() {
@@ -260,5 +291,5 @@ export function backendCapacity({ storage, policy, allowed, now = Date.now }) {
       at: state.at, window: state.window, backends: summarize(state), history: state.history,
     }));
   }
-  return Object.freeze({ pulse, demand, reserve, settle, recover, reservation, report });
+  return Object.freeze({ pulse, demand, reserve, settle, recover, reservation, placement, meter, report });
 }

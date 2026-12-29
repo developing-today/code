@@ -11,7 +11,28 @@ import {
   buildSystemRoute,
   parseConsoleRoute,
 } from "../platforms/console-switcher.mjs";
-import { createMemorySaveStore } from "../platforms/save-envelope.mjs";
+import {
+  buildPersonalBestKey,
+  createMemoryPersonalBestStore,
+  createMemorySaveStore,
+  createPersonalBestEnvelope,
+  upsertPersonalBestRecord,
+  validatePersonalBestEnvelope,
+} from "../platforms/save-envelope.mjs";
+import {
+  createRecordedAdapter,
+  encodeVmReplayToRunFrames,
+} from "../platforms/vm-replay.mjs";
+import { findWatchDescriptor } from "../platforms/vm-watch.mjs";
+import {
+  computeKda,
+  formatMetricValue,
+  getBoardSpec,
+  isPoolExcludedScope,
+  isVerifiedTier,
+  listBoardSpecs,
+  normalizeVerificationTier,
+} from "../src/board-specs.mjs";
 import {
   CHIP8_PROFILES,
   extractCartridgeSlug,
@@ -84,6 +105,20 @@ const CORE_WASM_PATHS = Object.freeze({
   genesis: { url: "/try/platforms/fixtures/genesis/core/genesis_core.wasm", optionKey: "coreWasmBytes" },
   psx: { url: "/try/platforms/fixtures/psx/core/psx_core.wasm", optionKey: "coreWasmBytes" },
   n64: { url: "/try/platforms/fixtures/n64/core/n64_core.wasm", optionKey: "coreWasmBytes" },
+  uxn: { url: "/try/platforms/fixtures/uxn/core/uxn_core.wasm", optionKey: "coreWasmBytes" },
+  vircon32: { url: "/try/platforms/fixtures/vircon32/core/vircon32_core.wasm", optionKey: "coreWasmBytes" },
+  zmachine: { url: "/try/platforms/fixtures/zmachine/core/zmachine_core.wasm", optionKey: "coreWasmBytes" },
+  glulx: { url: "/try/platforms/fixtures/glulx/core/glulx_core.wasm", optionKey: "coreWasmBytes" },
+  chip8: { url: "/try/platforms/fixtures/chip8/core/chip8_core.wasm", optionKey: "coreWasmBytes" },
+  superchip: { url: "/try/platforms/fixtures/chip8/core/chip8_core.wasm", optionKey: "coreWasmBytes" },
+  xochip: { url: "/try/platforms/fixtures/chip8/core/chip8_core.wasm", optionKey: "coreWasmBytes" },
+  zzt: { url: "/try/platforms/fixtures/zzt/core/zzt_core.wasm", optionKey: "coreWasmBytes" },
+  "makecode-arcade": { url: "/try/platforms/fixtures/makecode-arcade/core/makecode_arcade_core.wasm", optionKey: "coreWasmBytes" },
+  "lowres-nx": { url: "/try/platforms/fixtures/lowres-nx/core/lowres_nx_core.wasm", optionKey: "coreWasmBytes" },
+  tic80: { url: "/try/platforms/fixtures/tic80/core/tic80_core.wasm", optionKey: "coreWasmBytes" },
+  pico8: { url: "/try/platforms/fixtures/pico8/core/pico8_core.wasm", optionKey: "coreWasmBytes" },
+  liko12: { url: "/try/platforms/fixtures/liko12/core/liko12_core.wasm", optionKey: "coreWasmBytes" },
+  pyxel: { url: "/try/platforms/fixtures/pyxel/core/pyxel_core.wasm", optionKey: "coreWasmBytes" },
 });
 
 const CHIP8_SMOKE_FIXTURES = Object.freeze({
@@ -130,24 +165,58 @@ const adapterModuleCache = new Map();
 const coreBytesCache = new Map();
 const publishedCartsCache = new Map();
 const saveStore = createMemorySaveStore({ maxEntries: 128 });
+const pbStore = createMemoryPersonalBestStore({ maxEntries: 256 });
 const debuggerController = createDebuggerController({ open: false, pageSize: 256, throttleMs: 100 });
 
 export const FIRST_LOAD_NOTICE_STORAGE_KEY = "id.hideFirstLoadNotice";
 const CART_SLUG_QUERY_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const APP_ID_QUERY_RE = /^[a-zA-Z0-9._:/-]{1,128}$/;
+const UNSAFE_URL_CONTROL_RE = /[\u0000-\u001f\u007f]/;
+const BRANCH_OR_TAG_REF_RE = /\/(?:blob|tree|raw)\/(?:main|master|refs\/heads|refs\/tags)(?:\/|$)/i;
+const GITHUB_COMMIT_PIN_RE = /^\/[^/]+\/[^/]+\/(?:blob|tree|raw)\/[0-9a-f]{40}(?:\/|$)/;
+const RAW_GITHUB_COMMIT_PIN_RE = /^\/[^/]+\/[^/]+\/[0-9a-f]{40}\//;
+const CHIP8_KEY_MAP = Object.freeze({
+  "1": "1", "2": "2", "3": "3", "4": "c",
+  q: "4", w: "5", e: "6", r: "d",
+  a: "7", s: "8", d: "9", f: "e",
+  z: "a", x: "0", c: "b", v: "f",
+  "0": "0", "5": "5", "6": "6", "7": "7", "8": "8", "9": "9",
+  b: "b",
+  ArrowUp: "2", ArrowDown: "8", ArrowLeft: "4", ArrowRight: "6",
+});
+const SYSTEM_VERIFICATION_TIER_LABELS = Object.freeze(
+  Object.assign(Object.create(null), {
+    verified_roc: "Verified · Roc",
+    verified_replay: "Verified · Replay",
+    verified_ram_watch: "Verified · RAM Watch",
+    verified_host_abi: "Verified · Host ABI",
+    self_reported: "Self-reported",
+  }),
+);
 
+let vendoredCartsPromise = null;
 let activeSystem = null;
+let rawActiveAdapter = null;
 let activeAdapter = null;
+let activeCoreWasmSha256 = null;
+let activeWatchDescriptor = null;
+let activeReplayBoardId = "main";
 let activeCartEntry = null;
 let activeCartDigest = null;
+let activeCartBytes = null;
 let activeCatalogState = {
   sys: null,
   builtIn: [],
   published: [],
+  vendored: [],
   framingParams: null,
   onLoadEntry: null,
 };
 let runningTimer = null;
+let keyboardWired = false;
+const pressedKeys = new Set();
+let scrubberDragging = false;
+let leaderboardAbort = null;
 let supportMode = "supported";
 let degradedReason = null;
 let lastColdLaunchMs = null;
@@ -367,24 +436,7 @@ export function extractPublishedCartridgesFromStore(payload, systemId) {
         ? rawSha.trim().toLowerCase()
         : null;
     const rawRomUrl = item.romUrl || item.cartridgeUrl || item.url || null;
-    let safeRomUrl = null;
-    if (typeof rawRomUrl === "string") {
-      const trimmedUrl = rawRomUrl.trim();
-      if (trimmedUrl && !/[\u0000-\u001f\u007f]/.test(trimmedUrl)) {
-        if (trimmedUrl.startsWith("/") && !trimmedUrl.startsWith("//")) {
-          safeRomUrl = trimmedUrl;
-        } else {
-          try {
-            const parsedRom = new URL(trimmedUrl);
-            if (parsedRom.protocol === "https:" && !parsedRom.username && !parsedRom.password) {
-              safeRomUrl = parsedRom.href;
-            }
-          } catch {
-            safeRomUrl = null;
-          }
-        }
-      }
-    }
+    const safeRomUrl = sanitizeCartridgeRomUrl(rawRomUrl);
     out.push({
       slug: safeSlug,
       cartridgeId,
@@ -400,8 +452,8 @@ export function extractPublishedCartridgesFromStore(payload, systemId) {
       appUrl: `/try/store/?id=${encodeURIComponent(appId)}`,
       isPublished: true,
       source: "published",
-      upstreamUrl: item.upstreamUrl || item.upstreamSourceUrl || null,
-      vendorUrl: item.vendorUrl || null,
+      upstreamUrl: sanitizeCommitPinnedUrl(item.upstreamUrl || item.upstreamSourceUrl),
+      vendorUrl: sanitizeCommitPinnedUrl(item.vendorUrl),
     });
   }
   return out;
@@ -452,11 +504,245 @@ export async function fetchCartridgeBytes(entry, fetchImpl = fetch) {
   return new Uint8Array(await res.arrayBuffer());
 }
 
+function hasUnsafePathTraversal(str) {
+  if (typeof str !== "string" || !str) return true;
+  if (UNSAFE_URL_CONTROL_RE.test(str)) return true;
+  if (str.includes("\\") || str.includes("//") || str.includes("..")) return true;
+  if (/%2e/i.test(str)) return true;
+  let decoded = str;
+  for (let i = 0; i < 8 && decoded.includes("%"); i++) {
+    try {
+      const next = decodeURIComponent(decoded);
+      if (next === decoded) break;
+      decoded = next;
+    } catch {
+      return true;
+    }
+    if (
+      UNSAFE_URL_CONTROL_RE.test(decoded) ||
+      decoded.includes("\\") ||
+      decoded.includes("//") ||
+      decoded.includes("..") ||
+      /%2e/i.test(decoded)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
- * Merge built-in/vendored cartridges and Launchpad-published cartridges,
- * deduplicating by `cartridgeId` and filtering by live search query.
+ * Strictly sanitize a same-origin Launchpad store URL (`/try/store/...`),
+ * falling back to `/try/store/?id=<fallbackAppId>` when unsafe or non-matching.
  */
-export function mergeAndFilterCartridges({ builtIn = [], published = [], query = "" } = {}) {
+export function sanitizeSameOriginAppUrl(rawUrl, fallbackAppId = null) {
+  const fallback =
+    typeof fallbackAppId === "string" && fallbackAppId.trim()
+      ? `/try/store/?id=${encodeURIComponent(fallbackAppId.trim())}`
+      : null;
+  if (typeof rawUrl !== "string") return fallback;
+  if (UNSAFE_URL_CONTROL_RE.test(rawUrl)) return fallback;
+  const trimmed = rawUrl.trim();
+  if (!trimmed || !trimmed.startsWith("/try/store/") || hasUnsafePathTraversal(trimmed)) {
+    return fallback;
+  }
+  return trimmed;
+}
+
+function sanitizeCartridgeRomUrl(rawRomUrl) {
+  if (typeof rawRomUrl !== "string") return null;
+  if (UNSAFE_URL_CONTROL_RE.test(rawRomUrl)) return null;
+  const trimmedUrl = rawRomUrl.trim();
+  if (!trimmedUrl) return null;
+  if (trimmedUrl.startsWith("/") && !trimmedUrl.startsWith("//")) {
+    return hasUnsafePathTraversal(trimmedUrl) ? null : trimmedUrl;
+  }
+  try {
+    const parsedRom = new URL(trimmedUrl);
+    if (
+      parsedRom.protocol === "https:" &&
+      !parsedRom.username &&
+      !parsedRom.password &&
+      !parsedRom.hostname.endsWith(".")
+    ) {
+      return parsedRom.href;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+/**
+ * Strictly sanitize an external source or vendor mirror URL.
+ * Requires https:, no credentials or control characters (checked before trim),
+ * rejects trailing-dot FQDNs, rejects branch/tag refs (main/master/refs/heads/refs/tags),
+ * and requires a commit-anchored 40-hex SHA on github.com / www.github.com / raw.githubusercontent.com.
+ */
+export function sanitizeCommitPinnedUrl(rawUrl) {
+  if (typeof rawUrl !== "string") return null;
+  if (UNSAFE_URL_CONTROL_RE.test(rawUrl)) return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+  let parsed;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== "https:") return null;
+  if (parsed.username || parsed.password) return null;
+  if (parsed.hostname.endsWith(".")) return null;
+  if (BRANCH_OR_TAG_REF_RE.test(parsed.pathname)) return null;
+  const host = parsed.hostname.toLowerCase();
+  if (
+    (host === "github.com" || host === "www.github.com") &&
+    /\/(?:blob|tree|raw)\//i.test(parsed.pathname) &&
+    !GITHUB_COMMIT_PIN_RE.test(parsed.pathname)
+  ) {
+    return null;
+  }
+  if (host === "raw.githubusercontent.com" && !RAW_GITHUB_COMMIT_PIN_RE.test(parsed.pathname)) {
+    return null;
+  }
+  return parsed.href;
+}
+
+/**
+ * Normalize a single entry from `vendored-cartridges.json` while stripping
+ * unsafe or branch-pinned URLs.
+ */
+export function normalizeVendoredCartridgeEntry(raw, systemId = null) {
+  if (!raw || typeof raw !== "object") return null;
+  const entrySystemId =
+    typeof raw.systemId === "string" && raw.systemId.trim()
+      ? raw.systemId.trim().toLowerCase()
+      : null;
+  if (systemId && entrySystemId && entrySystemId !== systemId.toLowerCase()) {
+    return null;
+  }
+  const cartridgeId =
+    typeof raw.cartridgeId === "string" && raw.cartridgeId.trim()
+      ? raw.cartridgeId.trim()
+      : null;
+  const rawSlug =
+    typeof raw.slug === "string" && raw.slug.trim()
+      ? raw.slug.trim()
+      : cartridgeId
+        ? extractCartridgeSlug(cartridgeId)
+        : sanitizeLocalFilenameToSlug(raw.relPath || raw.title || "cart");
+  const key = cartridgeId || (entrySystemId ? `${entrySystemId}/${rawSlug}` : rawSlug);
+  if (!key) return null;
+  const sha =
+    typeof raw.sha256 === "string" && SHA256_RE.test(raw.sha256.trim().toLowerCase())
+      ? raw.sha256.trim().toLowerCase()
+      : null;
+  const safeSameOriginUrl =
+    typeof raw.url === "string" &&
+    raw.url.startsWith("/try/") &&
+    !hasUnsafePathTraversal(raw.url)
+      ? raw.url
+      : null;
+  return {
+    cartridgeId: key,
+    systemId: entrySystemId || systemId || null,
+    slug: rawSlug,
+    title: typeof raw.title === "string" && raw.title.trim() ? raw.title.trim() : rawSlug,
+    author: typeof raw.author === "string" && raw.author.trim() ? raw.author.trim() : null,
+    spdx: typeof raw.spdx === "string" && raw.spdx.trim() ? raw.spdx.trim() : null,
+    sha256: sha,
+    sourceId: typeof raw.sourceId === "string" && raw.sourceId.trim() ? raw.sourceId.trim() : null,
+    relPath: typeof raw.relPath === "string" && raw.relPath.trim() ? raw.relPath.trim() : null,
+    ext: typeof raw.ext === "string" && raw.ext.trim() ? raw.ext.trim() : null,
+    mirrored: raw.mirrored === true,
+    upstreamUrl: sanitizeCommitPinnedUrl(raw.upstreamUrl),
+    vendorUrl: sanitizeCommitPinnedUrl(raw.vendorUrl),
+    url: safeSameOriginUrl,
+    isVendored: true,
+    isPublished: false,
+    source: "vendored",
+  };
+}
+
+/**
+ * Fetch and normalize vendored cartridges from `/try/src/vendored-cartridges.json`.
+ */
+export async function fetchVendoredCartridges(systemId = null, fetchImpl = fetch) {
+  const loadAll = async () => {
+    try {
+      const resp = await fetchImpl("/try/src/vendored-cartridges.json");
+      if (!resp || !resp.ok) return [];
+      const doc = await resp.json();
+      const list = Array.isArray(doc)
+        ? doc
+        : Array.isArray(doc?.cartridges)
+          ? doc.cartridges
+          : [];
+      const out = [];
+      for (const item of list) {
+        const norm = normalizeVendoredCartridgeEntry(item, null);
+        if (norm) out.push(norm);
+      }
+      return out;
+    } catch {
+      return [];
+    }
+  };
+
+  let all;
+  if (fetchImpl === fetch) {
+    if (!vendoredCartsPromise) {
+      vendoredCartsPromise = loadAll();
+    }
+    all = await vendoredCartsPromise;
+  } else {
+    all = await loadAll();
+  }
+  if (!systemId) return all;
+  const target = String(systemId).trim().toLowerCase();
+  return all.filter((entry) => !entry.systemId || entry.systemId === target);
+}
+
+/**
+ * Determine whether a DOM event target is an editable text/form control.
+ */
+export function isEditableTarget(target) {
+  if (!target || typeof target !== "object") return false;
+  const tag = typeof target.tagName === "string" ? target.tagName.toUpperCase() : "";
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
+  if (target.isContentEditable === true) return true;
+  if (typeof target.getAttribute === "function") {
+    const ce = target.getAttribute("contenteditable");
+    if (ce === "" || ce === "true") return true;
+  }
+  return false;
+}
+
+/**
+ * Map a browser KeyboardEvent to the active VM adapter's key identifier.
+ */
+export function mapKeyboardEventToAdapterKey(ev, systemId) {
+  if (!ev || typeof ev !== "object") return null;
+  const rawKey = typeof ev.key === "string" ? ev.key : "";
+  if (CHIP8_SYSTEMS.has(systemId)) {
+    if (CHIP8_KEY_MAP[rawKey]) return CHIP8_KEY_MAP[rawKey];
+    const lower = rawKey.toLowerCase();
+    if (CHIP8_KEY_MAP[lower]) return CHIP8_KEY_MAP[lower];
+    return null;
+  }
+  return rawKey || (typeof ev.code === "string" ? ev.code : null);
+}
+
+/**
+ * Merge built-in, published, and vendored cartridges, deduplicating by
+ * `cartridgeId`, sanitizing source/vendor URLs, and filtering by live search query.
+ */
+export function mergeAndFilterCartridges({
+  builtIn = [],
+  published = [],
+  vendored = [],
+  query = "",
+} = {}) {
   const byId = new Map();
   const order = [];
 
@@ -464,7 +750,17 @@ export function mergeAndFilterCartridges({ builtIn = [], published = [], query =
     if (!entry || typeof entry !== "object") continue;
     const key = entry.cartridgeId || entry.slug;
     if (!key) continue;
-    const normalized = { ...entry, isPublished: Boolean(entry.isPublished) };
+    const normalized = {
+      ...entry,
+      ...(entry.url !== undefined ? { url: sanitizeCartridgeRomUrl(entry.url) } : {}),
+      upstreamUrl: sanitizeCommitPinnedUrl(entry.upstreamUrl),
+      vendorUrl: sanitizeCommitPinnedUrl(entry.vendorUrl),
+      ...(entry.appUrl !== undefined || entry.appId
+        ? { appUrl: sanitizeSameOriginAppUrl(entry.appUrl, entry.appId || null) }
+        : {}),
+      isPublished: Boolean(entry.isPublished),
+      isVendored: Boolean(entry.isVendored),
+    };
     if (!byId.has(key)) {
       byId.set(key, normalized);
       order.push(key);
@@ -475,19 +771,58 @@ export function mergeAndFilterCartridges({ builtIn = [], published = [], query =
     if (!entry || typeof entry !== "object") continue;
     const key = entry.cartridgeId || entry.slug;
     if (!key) continue;
+    const safeUrl = sanitizeCartridgeRomUrl(entry.url);
+    const safeUpstream = sanitizeCommitPinnedUrl(entry.upstreamUrl);
+    const safeVendor = sanitizeCommitPinnedUrl(entry.vendorUrl);
+    if (byId.has(key)) {
+      const prev = byId.get(key);
+      const resolvedAppId = entry.appId || prev.appId || null;
+      byId.set(key, {
+        ...prev,
+        ...entry,
+        url: safeUrl || prev.url || null,
+        sha256: entry.sha256 || prev.sha256 || null,
+        upstreamUrl: safeUpstream || prev.upstreamUrl || null,
+        vendorUrl: safeVendor || prev.vendorUrl || null,
+        isPublished: true,
+        appId: resolvedAppId,
+        appUrl: sanitizeSameOriginAppUrl(entry.appUrl ?? prev.appUrl, resolvedAppId),
+      });
+    } else {
+      const resolvedAppId = entry.appId || null;
+      byId.set(key, {
+        ...entry,
+        url: safeUrl,
+        upstreamUrl: safeUpstream,
+        vendorUrl: safeVendor,
+        appId: resolvedAppId,
+        appUrl: sanitizeSameOriginAppUrl(entry.appUrl, resolvedAppId),
+        isPublished: true,
+      });
+      order.push(key);
+    }
+  }
+
+  for (const rawEntry of Array.isArray(vendored) ? vendored : []) {
+    const norm = normalizeVendoredCartridgeEntry(rawEntry, null);
+    if (!norm) continue;
+    const key = norm.cartridgeId || norm.slug;
+    if (!key) continue;
     if (byId.has(key)) {
       const prev = byId.get(key);
       byId.set(key, {
         ...prev,
-        ...entry,
-        url: entry.url || prev.url || null,
-        sha256: entry.sha256 || prev.sha256 || null,
-        isPublished: true,
-        appId: entry.appId || prev.appId || null,
-        appUrl: entry.appUrl || prev.appUrl || null,
+        isVendored: true,
+        upstreamUrl: prev.upstreamUrl || norm.upstreamUrl || null,
+        vendorUrl: prev.vendorUrl || norm.vendorUrl || null,
+        author: prev.author || norm.author || null,
+        spdx: prev.spdx || norm.spdx || null,
+        sha256: prev.sha256 || norm.sha256 || null,
+        sourceId: prev.sourceId || norm.sourceId || null,
+        relPath: prev.relPath || norm.relPath || null,
       });
     } else {
-      byId.set(key, { ...entry, isPublished: true });
+      byId.set(key, norm);
       order.push(key);
     }
   }
@@ -505,6 +840,9 @@ export function mergeAndFilterCartridges({ builtIn = [], published = [], query =
       entry.description,
       entry.spdx,
       entry.appId,
+      entry.sourceId,
+      entry.systemId,
+      entry.relPath,
     ]
       .filter((v) => typeof v === "string" && v.length > 0)
       .join(" ")
@@ -1120,19 +1458,37 @@ async function fetchCoreBytes(systemId) {
   return { ...(spec.extra || {}), [spec.optionKey]: bytes };
 }
 
-async function fetchPublishedCartridges(systemId) {
+export async function fetchPublishedCartridges(systemId, requestedAppId, fetchImpl = fetch) {
+  const first = await firstPublishedCartridges(systemId, fetchImpl);
+  if (!requestedAppId) return first;
+  const selected = first.find(item => item.appId === requestedAppId);
+  if (selected) return [...first.filter(item => item !== selected), selected];
+  // A typed window can stop before this exact published cartridge. Resolve
+  // just its visible ID and never accumulate traversed pages or link targets.
+  try {
+    const res = await fetchImpl("/try/store/api?id=" + encodeURIComponent(requestedAppId));
+    if (res.ok) {
+      const entry = extractPublishedCartridgesFromStore(await res.json(), systemId)
+        .find(item => item.appId === requestedAppId);
+      if (entry) return [...first, entry];
+    }
+  } catch { /* An unavailable listing grants no fallback access. */ }
+  return first;
+}
+
+async function firstPublishedCartridges(systemId, fetchImpl) {
   if (!systemId) return [];
   if (publishedCartsCache.has(systemId)) {
     return publishedCartsCache.get(systemId);
   }
   let entries = [];
   try {
-    const resp = await fetch(`/try/store/api?kind=cartridge&systemId=${encodeURIComponent(systemId)}`);
+    const resp = await fetchImpl(`/try/store/api?kind=cartridge&systemId=${encodeURIComponent(systemId)}`);
     if (resp.ok) {
       const json = await resp.json();
       entries = extractPublishedCartridgesFromStore(json, systemId);
     } else {
-      const fallback = await fetch("/try/store/api");
+      const fallback = await fetchImpl("/try/store/api");
       if (fallback.ok) {
         const json = await fallback.json();
         entries = extractPublishedCartridgesFromStore(json, systemId);
@@ -1151,9 +1507,14 @@ function updateActiveAppBanner(entry) {
   const link = $("active-app-link");
   if (!banner || !label || !link) return;
   if (entry && entry.isPublished && entry.appId) {
+    const safeHref = sanitizeSameOriginAppUrl(entry.appUrl, entry.appId);
     label.textContent = `Published Launchpad cartridge: ${entry.title || entry.appId}`;
-    link.setAttribute("href", entry.appUrl || `/try/store/?id=${encodeURIComponent(entry.appId)}`);
-    banner.hidden = false;
+    if (safeHref) {
+      link.setAttribute("href", safeHref);
+      banner.hidden = false;
+    } else {
+      banner.hidden = true;
+    }
   } else {
     banner.hidden = true;
   }
@@ -1235,6 +1596,568 @@ function refreshDebuggerPanel(force = false) {
   mount.replaceChildren(dom);
 }
 
+function resolveSystemLeaderboardScope() {
+  if (activeCartEntry?.appId && typeof activeCartEntry.appId === "string") {
+    return activeCartEntry.appId.trim();
+  }
+  if (activeCartEntry?.cartridgeId && typeof activeCartEntry.cartridgeId === "string") {
+    return activeCartEntry.cartridgeId.trim();
+  }
+  if (activeSystem?.systemId) return activeSystem.systemId;
+  return null;
+}
+
+function wrapAdapterForCartridge(rawAdapter, { sys, entry, romSha256, coreWasmSha256 = null }) {
+  if (!rawAdapter || !sys) return rawAdapter;
+  const watchDescriptor =
+    findWatchDescriptor({
+      systemId: sys.systemId,
+      cartridgeSha256: romSha256 || null,
+      cartridgeId: entry?.cartridgeId || null,
+    }) || null;
+  activeWatchDescriptor = watchDescriptor;
+  const wrapped = createRecordedAdapter(rawAdapter, {
+    systemId: sys.systemId,
+    profileId: sys.profileId,
+    cartridgeId: entry?.cartridgeId || `${sys.systemId}/${entry?.slug || "local"}`,
+    cartridgeSha256: romSha256 || null,
+    coreWasmSha256: coreWasmSha256 || activeCoreWasmSha256 || null,
+    watchDescriptor,
+    enableTelemetry: false,
+  });
+  activeAdapter = wrapped;
+  return wrapped;
+}
+
+function metricUnitFromKey(metric) {
+  if (metric === "timeMs" || metric === "bestLapMs" || metric === "ms") return "ms";
+  if (metric === "completionPct" || metric === "pct") return "pct";
+  if (metric === "winRate" || metric === "ratio") return "ratio";
+  if (metric === "kda") return "kda";
+  if (metric === "elo") return "elo";
+  if (metric === "frames") return "frames";
+  if (metric === "moves") return "moves";
+  return "points";
+}
+
+function refreshWatchHud() {
+  const hudSection = $("ram-watch-hud");
+  const badgeEl = $("watch-hud-badge");
+  const metricsEl = $("watch-hud-metrics");
+  if (!hudSection || !badgeEl || !metricsEl) return;
+  metricsEl.replaceChildren();
+
+  const hud =
+    activeAdapter && typeof activeAdapter.getLiveWatchHud === "function"
+      ? activeAdapter.getLiveWatchHud()
+      : null;
+
+  if (!hud) {
+    hudSection.hidden = !activeCartEntry;
+    badgeEl.textContent = "No RAM-watch descriptor (automatic replay & local PB active)";
+    return;
+  }
+
+  hudSection.hidden = false;
+  badgeEl.textContent = `${hud.descriptorId} · ${hud.valid ? "Valid" : `Invalid (${hud.violationsCount})`} · F${hud.frameIndex}`;
+
+  const addItem = (labelText, valueText) => {
+    const wrap = document.createElement("div");
+    wrap.className = "watch-hud-item";
+    const dt = document.createElement("dt");
+    dt.textContent = labelText;
+    const dd = document.createElement("dd");
+    dd.textContent = String(valueText);
+    wrap.appendChild(dt);
+    wrap.appendChild(dd);
+    metricsEl.appendChild(wrap);
+  };
+
+  if (hud.primaryBoard) {
+    const pb = hud.primaryBoard;
+    addItem(
+      pb.label || pb.boardId || "Score",
+      formatMetricValue(pb.value, { unit: metricUnitFromKey(pb.metric) }),
+    );
+  }
+  if (Array.isArray(hud.boards)) {
+    for (const board of hud.boards.slice(1, 5)) {
+      addItem(
+        board.label || board.boardId,
+        formatMetricValue(board.value, { unit: metricUnitFromKey(board.metric) }),
+      );
+    }
+  }
+  if (hud.currentLevel !== null && hud.currentLevel !== undefined) {
+    addItem("Level", String(hud.currentLevel));
+  }
+  if (hud.combat && typeof hud.combat === "object") {
+    const c = hud.combat;
+    if (Number.isFinite(c.wins) || Number.isFinite(c.losses)) {
+      const w = Number.isFinite(c.wins) ? c.wins : 0;
+      const l = Number.isFinite(c.losses) ? c.losses : 0;
+      const d = Number.isFinite(c.draws) ? c.draws : 0;
+      addItem("W-L-D", `${w}-${l}-${d}`);
+    }
+    if (Number.isFinite(c.kills) || Number.isFinite(c.deaths) || Number.isFinite(c.assists)) {
+      const k = Number.isFinite(c.kills) ? c.kills : 0;
+      const d = Number.isFinite(c.deaths) ? c.deaths : 0;
+      const a = Number.isFinite(c.assists) ? c.assists : 0;
+      if (k >= 0 && d >= 0 && a >= 0) {
+        const kda = computeKda(k, d, a);
+        addItem("KDA", `${k}/${d}/${a} (${Number.isFinite(kda) ? kda.toFixed(2) : "0.00"})`);
+      }
+    }
+  }
+  if (hud.fields && typeof hud.fields === "object") {
+    let extraCount = 0;
+    for (const [k, v] of Object.entries(hud.fields)) {
+      if (extraCount >= 6) break;
+      if (v === null || v === undefined) continue;
+      addItem(k, String(v));
+      extraCount += 1;
+    }
+  }
+}
+
+function refreshReplayUi() {
+  const statusEl = $("replay-status");
+  const scrubber = $("replay-scrubber");
+  const frameLabel = $("replay-frame-label");
+  const cpWrap = $("replay-checkpoints");
+
+  const cps =
+    activeAdapter && typeof activeAdapter.listCheckpoints === "function"
+      ? activeAdapter.listCheckpoints()
+      : [];
+  const stats =
+    activeAdapter && typeof activeAdapter.getKeyframeStats === "function"
+      ? activeAdapter.getKeyframeStats()
+      : null;
+  const diag =
+    activeAdapter && typeof activeAdapter.getDiagnostics === "function"
+      ? activeAdapter.getDiagnostics() || {}
+      : {};
+  const totalFrames = Number.isInteger(diag.frameCount) && diag.frameCount >= 0 ? diag.frameCount : 0;
+  const maxFrame = Math.max(totalFrames, cps.length ? cps[cps.length - 1].frame : 0);
+
+  if (statusEl) {
+    statusEl.textContent = `REC · ${totalFrames} frames · ${cps.length} checkpoints${stats?.tier ? ` (Tier ${stats.tier})` : ""}`;
+  }
+  if (scrubber) {
+    scrubber.max = String(maxFrame);
+    if (!scrubberDragging) {
+      scrubber.value = String(Math.min(totalFrames, maxFrame));
+    }
+  }
+  if (frameLabel) {
+    frameLabel.textContent = `Frame ${totalFrames} / ${maxFrame}`;
+  }
+  if (cpWrap) {
+    cpWrap.replaceChildren();
+    const recentCps = cps.slice(-12);
+    for (const cp of recentCps) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "dbg-match-pill";
+      btn.textContent = `F${cp.frame}${cp.hasKeyframe ? " ★" : ""}`;
+      btn.addEventListener("click", async () => {
+        stopRunLoop();
+        if (typeof activeAdapter?.seekToFrame !== "function") return;
+        const seekRes = await activeAdapter.seekToFrame(cp.frame);
+        renderFrameToDom();
+        refreshReplayAndWatchUi();
+        refreshDebuggerPanel(true);
+        if (seekRes && seekRes.ok === false) {
+          setStatus(`Seek failed: ${seekRes.reason || seekRes.code}`, "degraded");
+        } else {
+          setStatus(`Seeked to checkpoint frame ${cp.frame}.`, supportMode);
+        }
+      });
+      cpWrap.appendChild(btn);
+    }
+  }
+}
+
+function refreshReplayAndWatchUi() {
+  refreshWatchHud();
+  refreshReplayUi();
+}
+
+export function loadLocalPersonalBest(sys, cartEntry, cartDigest) {
+  const identity = resolveSaveLookupIdentity({
+    adapter: activeAdapter,
+    activeSystem: sys || activeSystem,
+    activeCartDigest: cartDigest ?? activeCartDigest,
+    activeCartEntry: cartEntry ?? activeCartEntry,
+  });
+  if (!identity.systemId || !identity.profileId || !identity.sha256) return null;
+
+  try {
+    const inMem = pbStore.get(identity.systemId, identity.profileId, identity.sha256);
+    if (inMem) return inMem;
+  } catch {
+    // ignore memory lookup error
+  }
+  try {
+    if (typeof localStorage !== "undefined" && typeof localStorage.getItem === "function") {
+      const key = buildPersonalBestKey({
+        systemId: identity.systemId,
+        profileId: identity.profileId,
+        cartDigestSha256: identity.sha256,
+      });
+      const raw = localStorage.getItem(key);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        const val = validatePersonalBestEnvelope(parsed, {
+          systemId: identity.systemId,
+          profileId: identity.profileId,
+          sha256: identity.sha256,
+        });
+        if (val.ok) {
+          pbStore.put(val.value);
+          return val.value;
+        }
+      }
+    }
+  } catch {
+    // ignore storage read error
+  }
+  return null;
+}
+
+const SYSTEM_POOL_STRIP_RE = /[\p{M}\p{Cc}\p{Cf}\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u200b-\u200f\u202a-\u202e\u2060-\u2069\u2800\u3164\ufeff\uffa0]+/gu;
+
+function isSystemPoolExcluded(val) {
+  if (typeof val !== "string" || !val) return false;
+  if (isPoolExcludedScope(val)) return true;
+  if (typeof val.isWellFormed === "function" && !val.isWellFormed()) return true;
+  let text = val.replace(SYSTEM_POOL_STRIP_RE, "");
+  for (let i = 0; i < 16 && text.includes("%"); i++) {
+    try {
+      const next = decodeURIComponent(text);
+      if (next === text) break;
+      text = next.replace(SYSTEM_POOL_STRIP_RE, "");
+    } catch {
+      return true;
+    }
+  }
+  if (text.includes("%")) return true;
+  const canonical = text
+    .normalize("NFD")
+    .replace(SYSTEM_POOL_STRIP_RE, "")
+    .normalize("NFKC")
+    .replace(SYSTEM_POOL_STRIP_RE, "");
+  if (isPoolExcludedScope(canonical)) return true;
+  if (/[/:\\]/.test(canonical)) {
+    for (const seg of canonical.split(/[/:\\]+/).filter(Boolean)) {
+      if (isPoolExcludedScope(seg)) return true;
+    }
+  }
+  return false;
+}
+
+export function saveLocalPersonalBestRecord(sys, cartEntry, cartDigest, record) {
+  const effSys = sys || activeSystem;
+  const effCart = cartEntry ?? activeCartEntry;
+  if (
+    isSystemPoolExcluded(effCart?.cartridgeId) ||
+    isSystemPoolExcluded(effCart?.appId) ||
+    isSystemPoolExcluded(effCart?.slug) ||
+    isSystemPoolExcluded(effSys?.systemId) ||
+    (effSys?.systemId && effCart?.slug && isSystemPoolExcluded(`${effSys.systemId}/${effCart.slug}`))
+  ) {
+    return { ok: false, code: "pool_excluded", reason: "Pool has no personal bests." };
+  }
+  const identity = resolveSaveLookupIdentity({
+    adapter: activeAdapter,
+    activeSystem: effSys,
+    activeCartDigest: cartDigest ?? activeCartDigest,
+    activeCartEntry: effCart,
+  });
+  if (!identity.systemId || !identity.profileId || !identity.sha256) {
+    return { ok: false, code: "missing_identity", reason: "No loaded cartridge SHA-256." };
+  }
+  const existing = loadLocalPersonalBest(sys, cartEntry, cartDigest);
+  const baseEnv =
+    existing ||
+    createPersonalBestEnvelope({
+      systemId: identity.systemId,
+      profileId: identity.profileId,
+      cartId: (cartEntry || activeCartEntry)?.cartridgeId || `${identity.systemId}/local`,
+      sha256: identity.sha256,
+      records: [],
+      updatedAt: Date.now(),
+    });
+  const res = upsertPersonalBestRecord(baseEnv, {
+    ...record,
+    trust: "self_reported",
+    recordedAt: Date.now(),
+  });
+  if (!res.ok) return res;
+  pbStore.put(res.envelope);
+  try {
+    if (typeof localStorage !== "undefined" && typeof localStorage.setItem === "function") {
+      const key = buildPersonalBestKey({
+        systemId: identity.systemId,
+        profileId: identity.profileId,
+        cartDigestSha256: identity.sha256,
+      });
+      localStorage.setItem(key, JSON.stringify(res.envelope));
+    }
+  } catch {
+    // ignore quota / private mode
+  }
+  return res;
+}
+
+function refreshPersonalBestUi() {
+  const listEl = $("pb-list");
+  const badgeEl = $("pb-count-badge");
+  if (!listEl) return;
+  listEl.replaceChildren();
+  const env = loadLocalPersonalBest(activeSystem, activeCartEntry, activeCartDigest);
+  const records = Array.isArray(env?.records) ? env.records : [];
+  if (badgeEl) badgeEl.textContent = `${records.length} PBs`;
+  if (!records.length) {
+    const li = document.createElement("li");
+    li.className = "pb-row";
+    li.textContent = "No local personal bests recorded for this cartridge yet.";
+    listEl.appendChild(li);
+    return;
+  }
+  for (const rec of records) {
+    const li = document.createElement("li");
+    li.className = "pb-row";
+    const head = document.createElement("strong");
+    const valStr = formatMetricValue(rec.value, { unit: metricUnitFromKey(rec.metric) });
+    head.textContent = `${rec.boardId} · ${valStr}`;
+    li.appendChild(head);
+    const meta = document.createElement("span");
+    const parts = ["Unverified · Local PB"];
+    if (rec.levelId) parts.push(`Level ${rec.levelId}`);
+    if (rec.combat) {
+      const c = rec.combat;
+      if (Number.isFinite(c.wins) || Number.isFinite(c.losses)) {
+        parts.push(`${c.wins ?? 0}W-${c.losses ?? 0}L`);
+      }
+      if (Number.isFinite(c.kills) || Number.isFinite(c.deaths)) {
+        const k = Number.isFinite(c.kills) ? c.kills : 0;
+        const d = Number.isFinite(c.deaths) ? c.deaths : 0;
+        const a = Number.isFinite(c.assists) ? c.assists : 0;
+        if (k >= 0 && d >= 0 && a >= 0) {
+          parts.push(`${k}/${d}/${a} (KDA ${computeKda(k, d, a).toFixed(2)})`);
+        }
+      }
+    }
+    meta.textContent = parts.join(" · ");
+    li.appendChild(meta);
+    listEl.appendChild(li);
+  }
+}
+
+async function refreshLeaderboardDrawer() {
+  const mount = $("leaderboard-mount");
+  const select = $("leaderboard-board-select");
+  const toggle = $("leaderboard-show-self-reported");
+  const badge = $("leaderboard-tier-badge");
+  if (!mount) return;
+
+  const scope = resolveSystemLeaderboardScope();
+  if (!scope || isSystemPoolExcluded(scope)) {
+    mount.replaceChildren();
+    const p = document.createElement("p");
+    p.className = "dbg-muted";
+    p.textContent = isSystemPoolExcluded(scope)
+      ? "Pool has no leaderboard."
+      : "Select a cartridge to view leaderboards.";
+    mount.appendChild(p);
+    return;
+  }
+
+  leaderboardAbort?.abort();
+  leaderboardAbort = typeof AbortController === "function" ? new AbortController() : null;
+  const signal = leaderboardAbort?.signal;
+
+  const SYSTEM_VERIFIED_PROVENANCE = new Set([
+    "verified", "audited", "verified_tier",
+    "verified_roc", "verified_replay", "verified_ram_watch", "verified_host_abi",
+  ]);
+  const normSystemProv = (v) =>
+    typeof v === "string" ? v.trim().toLowerCase().replace(/[\s-]+/g, "_") : "";
+  const isStrictVerifiedSystemRow = (r) => {
+    if (!r || typeof r !== "object") return false;
+    const tier = normalizeVerificationTier(r.verificationTier, r.trust);
+    if (!isVerifiedTier(tier)) return false;
+    for (const raw of [r.verificationTier, r.trust, r.tier]) {
+      if (raw !== undefined && raw !== null && raw !== "") {
+        const tok = normSystemProv(raw);
+        if (!tok || !SYSTEM_VERIFIED_PROVENANCE.has(tok)) return false;
+      }
+    }
+    return true;
+  };
+  const systemPlayerName = (row) => {
+    for (const candidate of [row?.displayName, row?.name, row?.player]) {
+      if (
+        typeof candidate === "string" &&
+        candidate.trim() &&
+        !/^(?:[ug]-[a-f0-9]+|[a-f0-9]{64})$/i.test(candidate.trim())
+      ) {
+        return candidate.trim().slice(0, 40);
+      }
+    }
+    return "Player";
+  };
+
+  const showSelf = Boolean(toggle?.checked);
+  const selectedBoard = select?.value || activeReplayBoardId || "main";
+  activeReplayBoardId = selectedBoard;
+  if (badge) badge.textContent = showSelf ? "Verified + Unverified" : "Verified";
+
+  const params = new URLSearchParams();
+  params.set("scope", scope);
+  params.set("boardId", selectedBoard);
+  params.set("trust", "verified_tier");
+  if (showSelf) params.set("includeSelfReported", "1");
+
+  mount.replaceChildren();
+  const loading = document.createElement("p");
+  loading.className = "dbg-muted";
+  loading.textContent = "Loading leaderboard…";
+  mount.appendChild(loading);
+
+  try {
+    const resp = await fetch(`/try/league/api?${params.toString()}`, {
+      cache: "no-store",
+      ...(signal ? { signal } : {}),
+    });
+    if (signal?.aborted) return;
+    if (!resp.ok) {
+      mount.replaceChildren();
+      const errP = document.createElement("p");
+      errP.className = "dbg-muted";
+      errP.textContent = `Leaderboard unavailable (HTTP ${resp.status}).`;
+      mount.appendChild(errP);
+      return;
+    }
+    const body = await resp.json();
+    if (signal?.aborted) return;
+
+    const boardsList =
+      Array.isArray(body.boards) && body.boards.length
+        ? body.boards
+        : listBoardSpecs(scope, { systemId: activeSystem?.systemId });
+    if (select && boardsList.length) {
+      select.replaceChildren();
+      for (const b of boardsList) {
+        const opt = document.createElement("option");
+        opt.value = b.boardId;
+        opt.textContent = `${b.label || b.boardId} (${b.direction === "asc" ? "ASC" : "DESC"})`;
+        if (b.boardId === selectedBoard) opt.selected = true;
+        select.appendChild(opt);
+      }
+    }
+
+    const boardSpec = body.boardSpec || boardsList.find((b) => b.boardId === selectedBoard) || null;
+    const metricUnit = metricUnitFromKey(boardSpec?.metric || "points");
+
+    const rawRows = Array.isArray(body.rows) ? body.rows : [];
+    const selfRows = showSelf && Array.isArray(body.selfReportedRows) ? body.selfReportedRows : [];
+    const verifiedRows = rawRows.filter(isStrictVerifiedSystemRow);
+    const combined = [];
+    if (showSelf) {
+      const seen = new Set();
+      const pushDedup = (r, forcedTier = null) => {
+        if (!r || typeof r !== "object") return;
+        const tierKey = forcedTier || normalizeVerificationTier(r.verificationTier, r.trust);
+        const actor = r.playerId || r.displayName || r.name || r.player || "";
+        const dedupKey = `${actor}:${r.score}:${r.runId || ""}:${tierKey}`;
+        if (seen.has(dedupKey)) return;
+        seen.add(dedupKey);
+        combined.push(r);
+      };
+      for (const r of verifiedRows) pushDedup(r);
+      for (const r of rawRows) {
+        if (!isStrictVerifiedSystemRow(r)) pushDedup(r);
+      }
+      for (const r of selfRows) pushDedup(r, "self_reported");
+    } else {
+      combined.push(...verifiedRows);
+    }
+
+    mount.replaceChildren();
+    if (!combined.length) {
+      const empty = document.createElement("p");
+      empty.className = "dbg-muted";
+      empty.textContent = showSelf
+        ? "No self-reported entries on this board yet."
+        : "No verified scores on this board yet.";
+      mount.appendChild(empty);
+      return;
+    }
+
+    const table = document.createElement("table");
+    table.className = "leaderboard-table";
+    const thead = document.createElement("thead");
+    const hr = document.createElement("tr");
+    for (const h of ["#", "Player", "Value", "Tier"]) {
+      const th = document.createElement("th");
+      th.textContent = h;
+      hr.appendChild(th);
+    }
+    thead.appendChild(hr);
+    table.appendChild(thead);
+
+    const tbody = document.createElement("tbody");
+    combined.slice(0, 25).forEach((row, idx) => {
+      const tr = document.createElement("tr");
+      const tdRank = document.createElement("td");
+      tdRank.textContent = String(row.rank ?? idx + 1);
+      const tdName = document.createElement("td");
+      tdName.textContent = systemPlayerName(row);
+      const tdVal = document.createElement("td");
+      const valText = formatMetricValue(row.score, { unit: metricUnit });
+      const stats = row.matchStats || row.metrics;
+      let extra = "";
+      if (
+        stats &&
+        Number.isFinite(stats.kills) &&
+        stats.kills >= 0 &&
+        Number.isFinite(stats.deaths) &&
+        stats.deaths >= 0 &&
+        (stats.assists === undefined || (Number.isFinite(stats.assists) && stats.assists >= 0))
+      ) {
+        const a = Number.isFinite(stats.assists) ? stats.assists : 0;
+        extra = ` · ${stats.kills}/${stats.deaths}/${a} (KDA ${computeKda(stats.kills, stats.deaths, a).toFixed(2)})`;
+      }
+      tdVal.textContent = `${valText}${extra}`;
+      const tdTier = document.createElement("td");
+      const tierSpan = document.createElement("span");
+      tierSpan.className = "tier-badge";
+      const tierKey = normalizeVerificationTier(row.verificationTier, row.trust);
+      tierSpan.textContent = Object.hasOwn(SYSTEM_VERIFICATION_TIER_LABELS, tierKey)
+        ? SYSTEM_VERIFICATION_TIER_LABELS[tierKey]
+        : tierKey;
+      tdTier.appendChild(tierSpan);
+      tr.appendChild(tdRank);
+      tr.appendChild(tdName);
+      tr.appendChild(tdVal);
+      tr.appendChild(tdTier);
+      tbody.appendChild(tr);
+    });
+    table.appendChild(tbody);
+    mount.appendChild(table);
+  } catch (err) {
+    if (signal?.aborted) return;
+    mount.replaceChildren();
+    const errP = document.createElement("p");
+    errP.className = "dbg-muted";
+    errP.textContent = `Failed to load leaderboard: ${err instanceof Error ? err.message : "network error"}`;
+    mount.appendChild(errP);
+  }
+}
+
 function renderCartridgeList(sys, entries, framingParams, onLoadEntry, totalCount = null) {
   const listEl = $("cartridge-list");
   const countEl = $("cartridge-count");
@@ -1242,12 +2165,22 @@ function renderCartridgeList(sys, entries, framingParams, onLoadEntry, totalCoun
   listEl.replaceChildren();
 
   const shown = Array.isArray(entries) ? entries.length : 0;
+  const searchInput = $("cartridge-search");
+  const hasQuery = Boolean(searchInput && searchInput.value.trim());
+  const displayCap = hasQuery ? shown : Math.min(shown, 60);
+  const visibleEntries = Array.isArray(entries) ? entries.slice(0, displayCap) : [];
+
   if (countEl) {
     const total = Number.isInteger(totalCount) ? totalCount : shown;
-    countEl.textContent = shown === total ? `${shown} cartridges` : `${shown} of ${total} cartridges`;
+    countEl.textContent =
+      displayCap < shown
+        ? `Showing ${displayCap} of ${total} cartridges`
+        : shown === total
+          ? `${shown} cartridges`
+          : `${shown} of ${total} cartridges`;
   }
 
-  if (!entries || entries.length === 0) {
+  if (!visibleEntries.length) {
     const li = document.createElement("li");
     li.className = "cart-item";
     li.textContent = "No matching cartridges found for this console.";
@@ -1255,7 +2188,7 @@ function renderCartridgeList(sys, entries, framingParams, onLoadEntry, totalCoun
     return;
   }
 
-  for (const entry of entries) {
+  for (const entry of visibleEntries) {
     const li = document.createElement("li");
     li.className = "cart-item";
 
@@ -1268,8 +2201,10 @@ function renderCartridgeList(sys, entries, framingParams, onLoadEntry, totalCoun
 
     const kindBadge = document.createElement("span");
     kindBadge.className = "cart-badge";
-    kindBadge.setAttribute("data-kind", entry.isPublished ? "published" : "builtin");
-    kindBadge.textContent = entry.isPublished ? "Published" : "Built-in";
+    const badgeKind = entry.isPublished ? "published" : entry.isVendored ? "vendored" : "builtin";
+    kindBadge.setAttribute("data-kind", badgeKind);
+    kindBadge.textContent =
+      badgeKind === "published" ? "Published" : badgeKind === "vendored" ? "Vendored" : "Built-in";
     meta.appendChild(kindBadge);
 
     if (entry.spdx) {
@@ -1277,6 +2212,32 @@ function renderCartridgeList(sys, entries, framingParams, onLoadEntry, totalCoun
       spdxBadge.className = "cart-badge";
       spdxBadge.textContent = entry.spdx;
       meta.appendChild(spdxBadge);
+    }
+
+    const safeUpstream = sanitizeCommitPinnedUrl(entry.upstreamUrl);
+    const safeVendor = sanitizeCommitPinnedUrl(entry.vendorUrl);
+    if (safeUpstream || safeVendor) {
+      const linksStack = document.createElement("div");
+      linksStack.className = "cart-links-stack";
+      if (safeUpstream) {
+        const srcLink = document.createElement("a");
+        srcLink.className = "cart-source-link";
+        srcLink.setAttribute("href", safeUpstream);
+        srcLink.setAttribute("target", "_blank");
+        srcLink.setAttribute("rel", "noopener noreferrer");
+        srcLink.textContent = "Source";
+        linksStack.appendChild(srcLink);
+      }
+      if (safeVendor) {
+        const vendorLink = document.createElement("a");
+        vendorLink.className = "cart-vendor-link";
+        vendorLink.setAttribute("href", safeVendor);
+        vendorLink.setAttribute("target", "_blank");
+        vendorLink.setAttribute("rel", "noopener noreferrer");
+        vendorLink.textContent = "Vendor Mirror";
+        linksStack.appendChild(vendorLink);
+      }
+      meta.appendChild(linksStack);
     }
 
     li.appendChild(meta);
@@ -1291,12 +2252,20 @@ function renderCartridgeList(sys, entries, framingParams, onLoadEntry, totalCoun
     const deepLink = appendFraming(buildCartRoute(sys.systemId, slug, shaPrefix), framingParams);
 
     if (entry.isPublished && entry.appId) {
-      const appLink = document.createElement("a");
-      appLink.className = "cart-app-link";
-      appLink.setAttribute("href", entry.appUrl || `/try/store/?id=${encodeURIComponent(entry.appId)}`);
-      appLink.textContent = "Go to App →";
-      actions.appendChild(appLink);
+      const safeAppHref = sanitizeSameOriginAppUrl(entry.appUrl, entry.appId);
+      if (safeAppHref) {
+        const appLink = document.createElement("a");
+        appLink.className = "cart-app-link";
+        appLink.setAttribute("href", safeAppHref);
+        appLink.textContent = "Go to App →";
+        actions.appendChild(appLink);
+      }
     }
+
+    const canLoad =
+      Boolean(entry.url) ||
+      Boolean(entry.isPublished) ||
+      (CHIP8_SYSTEMS.has(sys.systemId) && Boolean(resolveChip8RomUrl(entry)));
 
     const a = document.createElement("a");
     a.className = "cart-link";
@@ -1306,11 +2275,11 @@ function renderCartridgeList(sys, entries, framingParams, onLoadEntry, totalCoun
       if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey || ev.button !== 0) return;
       ev.preventDefault();
       history.pushState(null, "", deepLink);
-      if (onLoadEntry) void onLoadEntry(entry);
+      if (onLoadEntry && canLoad) void onLoadEntry(entry);
     });
     actions.appendChild(a);
 
-    if (onLoadEntry) {
+    if (onLoadEntry && canLoad) {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.textContent = "Load";
@@ -1333,12 +2302,14 @@ function rerenderActiveCartridgeCatalog() {
   const allMerged = mergeAndFilterCartridges({
     builtIn: activeCatalogState.builtIn,
     published: activeCatalogState.published,
+    vendored: activeCatalogState.vendored,
     query: "",
   });
   const filtered = query
     ? mergeAndFilterCartridges({
         builtIn: activeCatalogState.builtIn,
         published: activeCatalogState.published,
+        vendored: activeCatalogState.vendored,
         query,
       })
     : allMerged;
@@ -1352,7 +2323,7 @@ function rerenderActiveCartridgeCatalog() {
 }
 
 async function loadLocalFile(bytes, filename) {
-  if (!activeSystem || !activeAdapter) {
+  if (!activeSystem || !rawActiveAdapter) {
     setStatus("Console adapter is not ready yet.", "degraded");
     return;
   }
@@ -1364,6 +2335,18 @@ async function loadLocalFile(bytes, filename) {
   debuggerController.clearHit();
   const loadId = (activeLoadSeq += 1);
   const loadStart = performance.now();
+
+  const localDigest = sha256Hex(bytes);
+  const localSlug = sanitizeLocalFilenameToSlug(filename);
+  wrapAdapterForCartridge(rawActiveAdapter, {
+    sys: activeSystem,
+    entry: {
+      slug: localSlug,
+      cartridgeId: `${activeSystem.systemId}/${localSlug}`,
+    },
+    romSha256: localDigest,
+    coreWasmSha256: activeCoreWasmSha256,
+  });
 
   const res = await loadLocalCartridgeWithAdapter({
     adapter: activeAdapter,
@@ -1377,6 +2360,7 @@ async function loadLocalFile(bytes, filename) {
     degradedReason = `local upload failed: ${res.reason}`;
     setStatus(`Local cartridge rejected: ${res.reason}`, "degraded");
     renderDiagnostics();
+    refreshReplayAndWatchUi();
     refreshDebuggerPanel(true);
     return;
   }
@@ -1399,6 +2383,7 @@ async function loadLocalFile(bytes, filename) {
 
   activeCartEntry = res.entry;
   activeCartDigest = res.digest;
+  activeCartBytes = bytes instanceof Uint8Array ? bytes.slice() : new Uint8Array(bytes);
   supportMode = "supported";
   degradedReason = null;
 
@@ -1410,6 +2395,8 @@ async function loadLocalFile(bytes, filename) {
     "supported",
   );
   renderDiagnostics();
+  refreshReplayAndWatchUi();
+  refreshPersonalBestUi();
   refreshDebuggerPanel(true);
 }
 
@@ -1493,21 +2480,49 @@ async function activateChip8Family(sys, requestedSlug, requestedShaPrefix, frami
   const hostRes = await tryInitChip8Host();
   if (seq !== switchSeq) return;
 
+  let coreOpts = null;
+  if (!hostRes.ok) {
+    try {
+      coreOpts = await fetchCoreBytes(sys.systemId);
+    } catch {
+      coreOpts = null;
+    }
+    if (seq !== switchSeq) return;
+  }
+
+  const hasBackend = hostRes.ok || Boolean(coreOpts?.coreWasmBytes);
+  activeCoreWasmSha256 = coreOpts?.coreWasmBytes ? sha256Hex(coreOpts.coreWasmBytes) : null;
   const profileSpec = CHIP8_PROFILES.find((p) => p.id === sys.profileId) || CHIP8_PROFILES[0];
-  const adapter = mod.createAdapter({
-    profileId: profileSpec.id,
-    host: hostRes.ok ? hostRes.host : null,
-    executionTier: hostRes.ok ? "roc-wasm" : "degraded-preview",
-  });
+  const adapter = hostRes.ok
+    ? mod.createAdapter({
+        profileId: profileSpec.id,
+        host: hostRes.host,
+        executionTier: "roc-wasm",
+      })
+    : coreOpts?.coreWasmBytes
+      ? mod.createAdapter({
+          profileId: profileSpec.id,
+          coreWasmBytes: coreOpts.coreWasmBytes,
+        })
+      : mod.createAdapter({
+          profileId: profileSpec.id,
+          host: null,
+          executionTier: "degraded-preview",
+        });
+  rawActiveAdapter = adapter;
   activeAdapter = adapter;
 
-  const publishedCarts = await fetchPublishedCartridges(sys.systemId);
+  const [publishedCarts, vendoredCarts] = await Promise.all([
+    fetchPublishedCartridges(sys.systemId, requestedAppId),
+    fetchVendoredCartridges(sys.systemId),
+  ]);
   if (seq !== switchSeq) return;
 
   const builtInCatalogCarts = smokeEntry ? [smokeEntry, ...allArchiveCarts] : allArchiveCarts;
   const allCatalogCarts = mergeAndFilterCartridges({
     builtIn: builtInCatalogCarts,
     published: publishedCarts,
+    vendored: vendoredCarts,
     query: "",
   });
   let matchedByAppId = null;
@@ -1519,15 +2534,15 @@ async function activateChip8Family(sys, requestedSlug, requestedShaPrefix, frami
     matchedByAppId ? null : requestedSlug,
     allCatalogCarts.length || 12,
   );
-  const matched = matchedByAppId || slugMatched;
-  const notFound = matchedByAppId ? false : slugNotFound;
+  const matched = requestedAppId ? matchedByAppId : slugMatched;
+  const notFound = requestedAppId ? !matchedByAppId : slugNotFound;
 
   const loadChip8Cart = async (entry, expectedShaPrefix = null) => {
     stopRunLoop();
     const loadId = (activeLoadSeq += 1);
     const loadStart = performance.now();
 
-    if (!hostRes.ok) {
+    if (!hasBackend) {
       activeCartEntry = entry;
       activeCartDigest =
         typeof entry?.sha256 === "string" && SHA256_RE.test(entry.sha256.toLowerCase())
@@ -1540,6 +2555,8 @@ async function activateChip8Family(sys, requestedSlug, requestedShaPrefix, frami
         "degraded",
       );
       renderDiagnostics();
+      refreshReplayAndWatchUi();
+      refreshPersonalBestUi();
       return;
     }
 
@@ -1614,7 +2631,13 @@ async function activateChip8Family(sys, requestedSlug, requestedShaPrefix, frami
       return;
     }
 
-    const loadRes = adapter.load(romBytes, {
+    const recorded = wrapAdapterForCartridge(adapter, {
+      sys,
+      entry,
+      romSha256: validatedDigest || bytesDigest,
+      coreWasmSha256: activeCoreWasmSha256,
+    });
+    const loadRes = recorded.load(romBytes, {
       cartId: entry.cartridgeId,
       profileId: sys.profileId,
     });
@@ -1629,15 +2652,16 @@ async function activateChip8Family(sys, requestedSlug, requestedShaPrefix, frami
     }
 
     const tGuest0 = performance.now();
-    if (sys.systemId === "superchip" && romBytes.byteLength <= 128 && typeof adapter.step === "function") {
-      adapter.step(10);
+    if (sys.systemId === "superchip" && romBytes.byteLength <= 128 && typeof recorded.step === "function") {
+      recorded.step(10);
     } else {
-      adapter.runFrame({ force: true });
+      recorded.runFrame({ force: true });
     }
     lastGuestMs = performance.now() - tGuest0;
     lastColdLaunchMs = performance.now() - loadStart;
 
     activeCartEntry = entry;
+    activeCartBytes = romBytes instanceof Uint8Array ? romBytes.slice() : new Uint8Array(romBytes);
     const loadedDigest =
       typeof loadRes.digest === "string" && SHA256_RE.test(loadRes.digest.toLowerCase())
         ? loadRes.digest.toLowerCase()
@@ -1658,6 +2682,8 @@ async function activateChip8Family(sys, requestedSlug, requestedShaPrefix, frami
       "supported",
     );
     renderDiagnostics();
+    refreshReplayAndWatchUi();
+    refreshPersonalBestUi();
     refreshDebuggerPanel(true);
   };
 
@@ -1666,6 +2692,7 @@ async function activateChip8Family(sys, requestedSlug, requestedShaPrefix, frami
     sys,
     builtIn: builtInCatalogCarts,
     published: publishedCarts,
+    vendored: vendoredCarts,
     framingParams,
     onLoadEntry: onLoadChip8Entry,
   };
@@ -1698,7 +2725,7 @@ async function activateChip8Family(sys, requestedSlug, requestedShaPrefix, frami
     }
   }
 
-  if (!hostRes.ok) {
+  if (!hasBackend) {
     activeCartEntry = matched;
     activeCartDigest =
       typeof matched?.sha256 === "string" && SHA256_RE.test(matched.sha256.toLowerCase())
@@ -1762,10 +2789,14 @@ async function activateStandardSystem(sys, requestedSlug, requestedShaPrefix, fr
     };
   });
 
-  const publishedCarts = await fetchPublishedCartridges(sys.systemId);
+  const [publishedCarts, vendoredCarts] = await Promise.all([
+    fetchPublishedCartridges(sys.systemId, requestedAppId),
+    fetchVendoredCartridges(sys.systemId),
+  ]);
   const cartEntries = mergeAndFilterCartridges({
     builtIn: builtInEntries,
     published: publishedCarts,
+    vendored: vendoredCarts,
     query: "",
   });
 
@@ -1775,7 +2806,12 @@ async function activateStandardSystem(sys, requestedSlug, requestedShaPrefix, fr
   const coreOpts = await fetchCoreBytes(sys.systemId);
   if (seq !== switchSeq) return;
 
+  const coreSpec = CORE_WASM_PATHS[sys.systemId];
+  const coreBytes = coreOpts && coreSpec ? coreOpts[coreSpec.optionKey] : null;
+  activeCoreWasmSha256 = coreBytes instanceof Uint8Array ? sha256Hex(coreBytes) : null;
+
   const adapter = coreOpts ? mod.createAdapter(coreOpts) : mod.createAdapter();
+  rawActiveAdapter = adapter;
   activeAdapter = adapter;
 
   const loadCart = async (entry, expectedShaPrefix = null) => {
@@ -1827,7 +2863,13 @@ async function activateStandardSystem(sys, requestedSlug, requestedShaPrefix, fr
       renderDiagnostics();
       return;
     }
-    const loadRes = await adapter.load(romBytes, {
+    const recorded = wrapAdapterForCartridge(adapter, {
+      sys,
+      entry,
+      romSha256: validatedDigest || bytesDigest,
+      coreWasmSha256: activeCoreWasmSha256,
+    });
+    const loadRes = await recorded.load(romBytes, {
       cartId: entry.cartridgeId,
       profileId: sys.profileId,
     });
@@ -1842,14 +2884,15 @@ async function activateStandardSystem(sys, requestedSlug, requestedShaPrefix, fr
 
     // Warm up cold-boot LCD-off frame on GB/GBC if Frame 0 reports completed === false.
     const tGuest0 = performance.now();
-    let frameRes = adapter.runFrame();
+    let frameRes = recorded.runFrame();
     if (frameRes && frameRes.ok === true && frameRes.completed === false) {
-      frameRes = adapter.runFrame();
+      frameRes = recorded.runFrame();
     }
     lastGuestMs = performance.now() - tGuest0;
     lastColdLaunchMs = performance.now() - loadStart;
     lastFrameMs = lastGuestMs;
     activeCartEntry = entry;
+    activeCartBytes = romBytes instanceof Uint8Array ? romBytes.slice() : new Uint8Array(romBytes);
     const loadedDigest =
       typeof loadRes?.digest === "string" && SHA256_RE.test(loadRes.digest.toLowerCase())
         ? loadRes.digest.toLowerCase()
@@ -1870,6 +2913,8 @@ async function activateStandardSystem(sys, requestedSlug, requestedShaPrefix, fr
       "supported",
     );
     renderDiagnostics();
+    refreshReplayAndWatchUi();
+    refreshPersonalBestUi();
     refreshDebuggerPanel(true);
   };
 
@@ -1878,6 +2923,7 @@ async function activateStandardSystem(sys, requestedSlug, requestedShaPrefix, fr
     sys,
     builtIn: builtInEntries,
     published: publishedCarts,
+    vendored: vendoredCarts,
     framingParams,
     onLoadEntry: onLoadStandardEntry,
   };
@@ -1890,8 +2936,8 @@ async function activateStandardSystem(sys, requestedSlug, requestedShaPrefix, fr
     cartEntries,
     matchedByAppId ? null : requestedSlug,
   );
-  const initialCart = matchedByAppId || slugCart;
-  const notFound = matchedByAppId ? false : slugNotFound;
+  const initialCart = requestedAppId ? matchedByAppId : slugCart;
+  const notFound = requestedAppId ? !matchedByAppId : slugNotFound;
   if (notFound) {
     activeCartEntry = null;
     activeCartDigest = null;
@@ -2015,24 +3061,39 @@ async function activateSystem(systemId, requestedSlug, requestedShaPrefix, frami
     return;
   }
 
-  // Persist save for outgoing console before tearing down.
-  if (activeAdapter && activeSystem?.capabilities?.save) {
-    try {
-      const snap = activeAdapter.snapshot();
-      if (snap && snap.ok && snap.envelope) {
-        saveStore.put(snap.envelope);
+  // Persist save (if supported) and unconditionally tear down outgoing adapter on system switch.
+  pressedKeys.clear();
+  if (activeAdapter) {
+    if (activeSystem?.capabilities?.save && typeof activeAdapter.snapshot === "function") {
+      try {
+        const snap = activeAdapter.snapshot();
+        if (snap && snap.ok && snap.envelope) {
+          saveStore.put(snap.envelope);
+        }
+      } catch {
+        // Ignore snapshot errors when switching consoles.
       }
-      activeAdapter.pause();
-      activeAdapter.eject();
+    }
+    try {
+      activeAdapter.pause?.();
+      activeAdapter.eject?.();
+      activeAdapter.dispose?.();
     } catch {
       // Ignore teardown errors when switching consoles.
     }
   }
 
   activeSystem = sys;
+  rawActiveAdapter = null;
   activeAdapter = null;
+  activeCoreWasmSha256 = null;
+  activeWatchDescriptor = null;
+  activeReplayBoardId = "main";
   activeCartEntry = null;
   activeCartDigest = null;
+  activeCartBytes = null;
+  const lbBoardSelect = $("leaderboard-board-select");
+  if (lbBoardSelect) lbBoardSelect.replaceChildren();
   supportMode = "supported";
   degradedReason = null;
   lastColdLaunchMs = null;
@@ -2078,6 +3139,8 @@ async function activateSystem(systemId, requestedSlug, requestedShaPrefix, frami
   updateSwitcherSelection(sys.systemId);
   setStatus(`Loading ${sys.displayName}…`, "supported");
   renderDiagnostics();
+  refreshReplayAndWatchUi();
+  refreshPersonalBestUi();
   refreshDebuggerPanel(true);
 
   try {
@@ -2093,6 +3156,7 @@ async function activateSystem(systemId, requestedSlug, requestedShaPrefix, frami
     setStatus(`${sys.displayName} degraded mode: ${degradedReason}`, "degraded");
     renderFrameToDom();
     renderDiagnostics();
+    refreshReplayAndWatchUi();
     refreshDebuggerPanel(true);
   }
 }
@@ -2124,6 +3188,7 @@ function stepOnce() {
     );
   }
   renderDiagnostics();
+  refreshReplayAndWatchUi();
   refreshDebuggerPanel(true);
 }
 
@@ -2182,6 +3247,7 @@ function wireControls() {
       }
 
       renderDiagnostics();
+      refreshReplayAndWatchUi();
       refreshDebuggerPanel(false);
     }, Math.round(1000 / hz));
     setStatus(`Running ${activeSystem?.displayName || "console"} at ${hz} Hz.`, supportMode);
@@ -2195,6 +3261,7 @@ function wireControls() {
     }
     setStatus(`Paused ${activeSystem?.displayName || "console"}.`, supportMode);
     renderDiagnostics();
+    refreshReplayAndWatchUi();
     refreshDebuggerPanel(true);
   });
 
@@ -2229,6 +3296,7 @@ function wireControls() {
       setStatus(`Reset ${activeCartEntry?.title || activeSystem?.displayName} (same ROM).`, supportMode);
     }
     renderDiagnostics();
+    refreshReplayAndWatchUi();
     refreshDebuggerPanel(true);
   });
 
@@ -2289,27 +3357,393 @@ function wireControls() {
       setStatus("Restored saved state.", supportMode);
     }
     renderDiagnostics();
+    refreshReplayAndWatchUi();
     refreshDebuggerPanel(true);
   });
 
   $("btn-eject")?.addEventListener("click", () => {
     stopRunLoop();
+    pressedKeys.clear();
     debuggerController.clearHit();
     if (activeAdapter && typeof activeAdapter.eject === "function") {
       activeAdapter.eject();
     }
     activeCartEntry = null;
     activeCartDigest = null;
+    activeCartBytes = null;
+    activeWatchDescriptor = null;
     updateActiveAppBanner(null);
     renderFrameToDom();
     setStatus(`Ejected cartridge from ${activeSystem?.displayName || "console"}.`, supportMode);
     renderDiagnostics();
+    refreshReplayAndWatchUi();
+    refreshPersonalBestUi();
     refreshDebuggerPanel(true);
   });
 
   $("btn-toggle-debugger")?.addEventListener("click", () => {
     debuggerController.toggleOpen();
     refreshDebuggerPanel(true);
+  });
+
+  // Gap 2: Global interactive keyboard + canvas pointer input binding routed through activeAdapter.
+  if (!keyboardWired && typeof window !== "undefined") {
+    keyboardWired = true;
+    window.addEventListener("keydown", (ev) => {
+      if (!activeAdapter || !activeSystem) return;
+      if (ev.repeat) return;
+      if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+      if (isEditableTarget(ev.target)) return;
+      if (activeSystem.capabilities?.display === "text-stream") return;
+      const mapped = mapKeyboardEventToAdapterKey(ev, activeSystem.systemId);
+      if (!mapped) return;
+      let handled = false;
+      if (typeof activeAdapter.keyDown === "function") {
+        const res = activeAdapter.keyDown(mapped);
+        handled = res !== false && res?.ok !== false;
+        if (!handled && typeof ev.code === "string" && ev.code && ev.code !== mapped) {
+          const fallbackRes = activeAdapter.keyDown(ev.code);
+          handled = fallbackRes !== false && fallbackRes?.ok !== false;
+          if (handled) pressedKeys.add(ev.code);
+        } else if (handled) {
+          pressedKeys.add(mapped);
+        }
+      }
+      if (handled && (ev.key === " " || String(ev.key || "").startsWith("Arrow"))) {
+        ev.preventDefault?.();
+      }
+    });
+
+    window.addEventListener("keyup", (ev) => {
+      if (!activeAdapter || !activeSystem) return;
+      if (isEditableTarget(ev.target)) return;
+      const mapped = mapKeyboardEventToAdapterKey(ev, activeSystem.systemId);
+      if (typeof activeAdapter.keyUp === "function") {
+        if (mapped) {
+          activeAdapter.keyUp(mapped);
+          pressedKeys.delete(mapped);
+        }
+        if (typeof ev.code === "string" && ev.code && ev.code !== mapped) {
+          activeAdapter.keyUp(ev.code);
+          pressedKeys.delete(ev.code);
+        }
+      }
+    });
+
+    window.addEventListener("blur", () => {
+      if (!activeAdapter || typeof activeAdapter.keyUp !== "function") {
+        pressedKeys.clear();
+        return;
+      }
+      for (const k of pressedKeys) {
+        try {
+          activeAdapter.keyUp(k);
+        } catch {
+          // ignore blur key release errors
+        }
+      }
+      pressedKeys.clear();
+    });
+
+    const screenCanvas = $("vm-screen");
+    if (screenCanvas) {
+      const forwardPointer = (ev) => {
+        if (!activeAdapter || !activeSystem) return;
+        const inputs = activeSystem.capabilities?.input;
+        if (!Array.isArray(inputs) || !inputs.includes("mouse")) return;
+        if (typeof activeAdapter.setInput !== "function") return;
+        const rect =
+          typeof screenCanvas.getBoundingClientRect === "function"
+            ? screenCanvas.getBoundingClientRect()
+            : { left: 0, top: 0, width: screenCanvas.width || 160, height: screenCanvas.height || 160 };
+        const scaleX = rect.width > 0 ? (screenCanvas.width || 160) / rect.width : 1;
+        const scaleY = rect.height > 0 ? (screenCanvas.height || 160) / rect.height : 1;
+        const mouseX = Math.max(0, Math.round(((ev.clientX ?? 0) - rect.left) * scaleX));
+        const mouseY = Math.max(0, Math.round(((ev.clientY ?? 0) - rect.top) * scaleY));
+        const mouseButtons = typeof ev.buttons === "number" ? ev.buttons & 0x7 : 0;
+        activeAdapter.setInput({ mouseX, mouseY, mouseButtons });
+      };
+      screenCanvas.addEventListener("pointermove", forwardPointer);
+      screenCanvas.addEventListener("pointerdown", forwardPointer);
+      screenCanvas.addEventListener("pointerup", forwardPointer);
+    }
+  }
+
+  // Option 2: Replay timeline scrubber, export JSON, and Save & Verify Replay upload.
+  const scrubber = $("replay-scrubber");
+  if (scrubber) {
+    const onScrub = async () => {
+      scrubberDragging = true;
+      stopRunLoop();
+      const target = Number(scrubber.value);
+      if (Number.isInteger(target) && typeof activeAdapter?.seekToFrame === "function") {
+        const res = await activeAdapter.seekToFrame(target);
+        renderFrameToDom();
+        if (res && res.ok === false) {
+          setStatus(`Scrub failed: ${res.reason || res.code}`, "degraded");
+        }
+      }
+      scrubberDragging = false;
+      refreshReplayAndWatchUi();
+      refreshDebuggerPanel(true);
+    };
+    scrubber.addEventListener("input", () => {
+      void onScrub();
+    });
+    scrubber.addEventListener("change", () => {
+      void onScrub();
+    });
+  }
+
+  $("btn-export-replay")?.addEventListener("click", () => {
+    if (!activeAdapter || typeof activeAdapter.exportReplayJson !== "function") {
+      setStatus("No active recorded replay to export.", "degraded");
+      return;
+    }
+    const json = activeAdapter.exportReplayJson();
+    if (typeof Blob === "function" && typeof URL?.createObjectURL === "function") {
+      const blob = new Blob([json], { type: "application/json" });
+      const href = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.setAttribute("href", href);
+      a.setAttribute("download", `${activeCartEntry?.slug || activeSystem?.systemId || "vm"}-replay.json`);
+      a.click?.();
+      setTimeout(() => URL.revokeObjectURL?.(href), 1000);
+    }
+    setStatus(`Exported replay JSON (${json.length} bytes).`, supportMode);
+  });
+
+  const bytesToBase64 = (bytes) => {
+    if (!(bytes instanceof Uint8Array) || bytes.byteLength === 0) return "";
+    if (typeof btoa === "function") {
+      const CHUNK = 8192;
+      let binary = "";
+      for (let i = 0; i < bytes.byteLength; i += CHUNK) {
+        const slice = bytes.subarray(i, Math.min(i + CHUNK, bytes.byteLength));
+        binary += String.fromCharCode.apply(null, slice);
+      }
+      return btoa(binary);
+    }
+    if (typeof Buffer !== "undefined") {
+      return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64");
+    }
+    return "";
+  };
+
+  $("btn-submit-replay")?.addEventListener("click", async () => {
+    if (!activeAdapter || typeof activeAdapter.getReplayRecording !== "function") {
+      setStatus("No active recorded replay to verify.", "degraded");
+      return;
+    }
+    const appScope = resolveSystemLeaderboardScope();
+    if (!appScope || isSystemPoolExcluded(appScope)) {
+      setStatus("Pool cartridges cannot submit leaderboard replays.", "degraded");
+      return;
+    }
+    try {
+      const recording = activeAdapter.getReplayRecording();
+      const boardId = activeReplayBoardId || "main";
+      const { header, frames } = encodeVmReplayToRunFrames(recording, {
+        appId: appScope,
+        modeRoot: "system",
+        boardId,
+        startedAt: Date.now(),
+        consent: { privateArchive: true, publicGraph: true },
+      });
+      setStatus("Uploading replay for server verification…", supportMode);
+      const startRes = await fetch("/try/runs/start", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ header }),
+      });
+      if (!startRes.ok) {
+        setStatus(`Replay start rejected (HTTP ${startRes.status}).`, "degraded");
+        return;
+      }
+      const FRAME_CHUNK_SIZE = 512;
+      for (let offset = 0; offset < frames.length; offset += FRAME_CHUNK_SIZE) {
+        const chunk = frames.slice(offset, offset + FRAME_CHUNK_SIZE);
+        const framesRes = await fetch(`/try/runs/${encodeURIComponent(header.runId)}/frames`, {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ frames: chunk }),
+        });
+        if (!framesRes.ok) {
+          setStatus(`Replay frames upload failed (HTTP ${framesRes.status}).`, "degraded");
+          return;
+        }
+      }
+      const verifyBodyPayload = {
+        boardId,
+        ...(activeCartBytes && activeCartBytes.byteLength > 0 && activeCartBytes.byteLength <= 4 * 1024 * 1024
+          ? { romBase64: bytesToBase64(activeCartBytes) }
+          : {}),
+      };
+      const verifyRes = await fetch(`/try/runs/${encodeURIComponent(header.runId)}/verify`, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(verifyBodyPayload),
+      });
+      const verifyBody = await verifyRes.json().catch(() => ({}));
+      if (!verifyRes.ok || verifyBody.ok === false) {
+        setStatus(
+          `Replay verification failed: ${verifyBody.reason || verifyBody.error || `HTTP ${verifyRes.status}`}`,
+          "degraded",
+        );
+        return;
+      }
+      const tier = verifyBody.verificationTier || "verified_replay";
+      setStatus(
+        `Replay verified (${Object.hasOwn(SYSTEM_VERIFICATION_TIER_LABELS, tier) ? SYSTEM_VERIFICATION_TIER_LABELS[tier] : tier}${typeof verifyBody.score === "number" && Number.isFinite(verifyBody.score) ? ` · score ${verifyBody.score}` : ""}).`,
+        "supported",
+      );
+      if ($("leaderboard-panel")?.open) {
+        void refreshLeaderboardDrawer();
+      }
+    } catch (err) {
+      setStatus(
+        `Replay submission failed: ${err instanceof Error ? err.message : "network error"}`,
+        "degraded",
+      );
+    }
+  });
+
+  // Leaderboard drawer controls (verified_tier default; opt-in self-reported toggle).
+  $("leaderboard-panel")?.addEventListener("toggle", () => {
+    if ($("leaderboard-panel")?.open) {
+      void refreshLeaderboardDrawer();
+    }
+  });
+  $("leaderboard-board-select")?.addEventListener("change", () => {
+    void refreshLeaderboardDrawer();
+  });
+  $("leaderboard-show-self-reported")?.addEventListener("change", () => {
+    void refreshLeaderboardDrawer();
+  });
+  $("btn-refresh-leaderboard")?.addEventListener("click", () => {
+    void refreshLeaderboardDrawer();
+  });
+
+  // Option 4: Local personal bests (isolated id.vm-pb/v1) + optional unverified board submit.
+  const readPbFormRecord = () => {
+    const boardId = $("pb-board-id")?.value || "main";
+    const metric = $("pb-metric")?.value || "points";
+    const sort = metric === "timeMs" ? "asc" : "desc";
+    const value = Number($("pb-value")?.value);
+    if (!Number.isFinite(value)) return null;
+    const levelId = $("pb-level")?.value?.trim() || undefined;
+    const parseOptInt = (id) => {
+      const raw = $(id)?.value?.trim();
+      if (!raw) return undefined;
+      const n = Number(raw);
+      return Number.isInteger(n) && n >= 0 ? n : undefined;
+    };
+    const wins = parseOptInt("pb-wins");
+    const losses = parseOptInt("pb-losses");
+    const kills = parseOptInt("pb-kills");
+    const deaths = parseOptInt("pb-deaths");
+    const assists = parseOptInt("pb-assists");
+    const hasCombat =
+      wins !== undefined || losses !== undefined || kills !== undefined || deaths !== undefined || assists !== undefined;
+    const combat = hasCombat
+      ? {
+          ...(wins !== undefined ? { wins } : {}),
+          ...(losses !== undefined ? { losses } : {}),
+          ...(kills !== undefined ? { kills } : {}),
+          ...(deaths !== undefined ? { deaths } : {}),
+          ...(assists !== undefined ? { assists } : {}),
+          ...(kills !== undefined && deaths !== undefined
+            ? { kda: Number(computeKda(kills, deaths, assists ?? 0).toFixed(2)) }
+            : {}),
+        }
+      : undefined;
+    return {
+      boardId,
+      metric,
+      sort,
+      value,
+      ...(levelId ? { levelId } : {}),
+      ...(combat ? { combat } : {}),
+    };
+  };
+
+  $("pb-form")?.addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    const pbStatus = $("pb-status");
+    const rec = readPbFormRecord();
+    if (!rec) {
+      if (pbStatus) pbStatus.textContent = "Enter a valid numeric value.";
+      return;
+    }
+    const res = saveLocalPersonalBestRecord(activeSystem, activeCartEntry, activeCartDigest, rec);
+    if (!res.ok) {
+      if (pbStatus) pbStatus.textContent = `Could not save local PB: ${res.reason || res.code}`;
+      return;
+    }
+    if (pbStatus) {
+      pbStatus.textContent = res.improved
+        ? `Saved new local PB for ${rec.boardId} (isolated from save states).`
+        : `Recorded local entry for ${rec.boardId} (existing PB remains higher).`;
+    }
+    refreshPersonalBestUi();
+  });
+
+  $("btn-submit-self-reported")?.addEventListener("click", async () => {
+    const pbStatus = $("pb-status");
+    const scope = resolveSystemLeaderboardScope();
+    if (!scope || isSystemPoolExcluded(scope)) {
+      if (pbStatus) pbStatus.textContent = "Pool cannot submit leaderboard scores.";
+      return;
+    }
+    const rec = readPbFormRecord();
+    if (!rec) {
+      if (pbStatus) pbStatus.textContent = "Enter a valid numeric value first.";
+      return;
+    }
+    const registeredBoard = getBoardSpec(scope, rec.boardId, { systemId: activeSystem?.systemId });
+    const normalizedMetric = !rec.metric || rec.metric === "score" ? "points" : rec.metric;
+    const levelMetrics = {};
+    if (rec.levelId) {
+      if (/^\d+$/.test(rec.levelId) && Number(rec.levelId) <= 10000) {
+        levelMetrics.level = Number(rec.levelId);
+      } else {
+        levelMetrics.levelName = rec.levelId;
+      }
+    }
+    try {
+      const resp = await fetch(`/try/league/api?scope=${encodeURIComponent(scope)}`, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          op: "submit_self_reported",
+          boardId: rec.boardId,
+          score: rec.value,
+          metric: normalizedMetric,
+          ...(registeredBoard ? {} : { sortDirection: rec.sort }),
+          metrics: {
+            ...levelMetrics,
+            ...(rec.combat || {}),
+          },
+        }),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok || data.ok === false) {
+        if (pbStatus) {
+          pbStatus.textContent = `Submit failed: ${data.error || `HTTP ${resp.status}`}`;
+        }
+        return;
+      }
+      if (pbStatus) pbStatus.textContent = `Submitted unverified score to ${rec.boardId}.`;
+      if ($("leaderboard-panel")?.open) void refreshLeaderboardDrawer();
+    } catch (err) {
+      if (pbStatus) {
+        pbStatus.textContent = `Submit error: ${err instanceof Error ? err.message : "network error"}`;
+      }
+    }
   });
 
   $("cartridge-search")?.addEventListener("input", () => {
@@ -2381,6 +3815,7 @@ function wireControls() {
       setStatus(`Command failed: ${res.reason || res.code}`, "degraded");
     }
     renderDiagnostics();
+    refreshReplayAndWatchUi();
     refreshDebuggerPanel(true);
   });
 }

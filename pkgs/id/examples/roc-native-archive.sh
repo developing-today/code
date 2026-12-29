@@ -12,7 +12,10 @@ roc_native_archive() (
   trap 'rm -rf "${tmp}"' EXIT
   cd "${tmp}"
   "${tool}" ar t "${archive}" >members
-  [[ -s members ]] || { echo "No objects in ${archive}" >&2; exit 1; }
+  [[ -s members ]] || {
+    echo "No objects in ${archive}" >&2
+    exit 1
+  }
   local -a entries=() files=()
   local -A counts=()
   while IFS= read -r entry; do
@@ -22,7 +25,7 @@ roc_native_archive() (
       exit 1
     }
     entries+=("${entry}")
-    counts[${name}]=$(( ${counts[${name}]:-0} + 1 ))
+    counts[${name}]=$((${counts[${name}]:-0} + 1))
   done <members
   "${tool}" ar x "${archive}"
   for i in "${!entries[@]}"; do

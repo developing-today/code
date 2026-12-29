@@ -150,10 +150,15 @@ export function initEditorChrome(page: HTMLElement, options: EditorChromeOptions
   }
 
   const chromeEls = Array.from(page.querySelectorAll<HTMLElement>(".editor-inline-header, .editor-inline-footer"));
+  const isInsideChrome = (target: EventTarget | null): boolean =>
+    target instanceof Node && chromeEls.some((el) => el.contains(target));
   const onPointerEnter = () => handle("pointer-enter");
   const onPointerLeave = () => handle("pointer-leave");
   const onFocusIn = () => handle("focus-in");
-  const onFocusOut = () => handle("focus-out");
+  const onFocusOut = (event: FocusEvent) => {
+    if (isInsideChrome(event.relatedTarget)) return;
+    handle("focus-out");
+  };
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.altKey && (event.key === "h" || event.key === "H")) {
       event.preventDefault();
@@ -164,9 +169,9 @@ export function initEditorChrome(page: HTMLElement, options: EditorChromeOptions
   for (const el of chromeEls) {
     el.addEventListener("pointerenter", onPointerEnter);
     el.addEventListener("pointerleave", onPointerLeave);
+    el.addEventListener("focusin", onFocusIn);
+    el.addEventListener("focusout", onFocusOut);
   }
-  page.addEventListener("focusin", onFocusIn);
-  page.addEventListener("focusout", onFocusOut);
   page.addEventListener("keydown", onKeyDown);
 
   apply();
@@ -182,9 +187,9 @@ export function initEditorChrome(page: HTMLElement, options: EditorChromeOptions
       for (const el of chromeEls) {
         el.removeEventListener("pointerenter", onPointerEnter);
         el.removeEventListener("pointerleave", onPointerLeave);
+        el.removeEventListener("focusin", onFocusIn);
+        el.removeEventListener("focusout", onFocusOut);
       }
-      page.removeEventListener("focusin", onFocusIn);
-      page.removeEventListener("focusout", onFocusOut);
       page.removeEventListener("keydown", onKeyDown);
       delete (page as unknown as { __editorChrome?: EditorChromeController }).__editorChrome;
     },

@@ -31,6 +31,17 @@ test("workerd: shared reservations, measured refunds, hard limits and interrupte
   assert.equal((await send("report", [], 1000)).backends[0].used.fuel, 25);
   const lost = { source: "backend", elapsedMs: 1, partial: true, outcome: "worker" };
   assert.deepEqual(await send("settle", ["a2", 1, lost], 1000), { charged: cost(25) });
+  // Fuel and guest traps may supply complete counters. Neither represents
+  // successful work or releases room in the shared backend window.
+  for (const [index, outcome] of ["fuel", "guest"].entries()) {
+    const seq = index + 2;
+    assert.equal((await send("reserve", ["a1", seq, all(30)], 1000)).ok, true);
+    const trap = { ...receipt(all(1)), outcome };
+    assert.deepEqual(await send("settle", ["a1", seq, trap], 1000), { charged: all(30) });
+  }
+  await restart();
+  assert.equal((await send("reserve", ["a2", 2, all(1)], 1000)).reason, "hard");
+  assert.equal((await send("report", [], 1000)).backends[0].used.fuel, 85);
   assert.equal(await send("report", [], 999), "refused");
   assert.equal(await send("report", [], 1000, { policy: { ...policy(), maxPlayers: 32 } }), "refused");
 });

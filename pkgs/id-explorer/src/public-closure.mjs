@@ -4,9 +4,10 @@
 import { descriptor, digest, MAX_PACK, pack, unpack } from "../graph/pack.mjs";
 import { graphId, natural } from "../graph/read-pull.mjs";
 import { checkedGraphFile, observeGraphFile, reviewObservations } from "./graph-provenance.mjs";
-import { isNamedRelease, releaseBindingEvidence } from "./named-release.mjs";
+import { isNamedRelease, publicationGuard, releaseBindingEvidence } from "./named-release.mjs";
 import { digest as sha256 } from "./run-evidence.mjs";
-import { privateChunks, retainTree, verifyTree } from "./closure-tree.mjs";
+import { defaultBudget } from "../player/isolation/sandbox.mjs";
+import { privateChunks, readBuild, retainBuild, retainTree, verifyTree } from "./closure-tree.mjs";
 
 const schema = "id.graph.public-closure/v1";
 const decode = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
@@ -23,6 +24,19 @@ function document(value) {
   return { id: descriptor(file), file, bytes };
 }
 
+// Only executable roots selected by the approved release or rank plan can
+// use the module storage budget. A host listing extra roles is insufficient.
+function moduleLimit(roles, ceiling) {
+  return roles.includes("build") || roles.includes("validator") ? ceiling : 0;
+}
+
+// Keep the flat pack ceiling intact, including its descriptor header.
+function buildStorage(id, file, buildLimit) {
+  requireProof(natural(buildLimit) && file.format === "bytes" && file.label !== "id.chunked/v1" &&
+    file.size <= Math.min(buildLimit, defaultBudget.moduleBytes), "closure-budget");
+  return file.size + pack({ objects: new Map([[id, file]]) }).length > MAX_PACK;
+}
+
 // Single-file packs retain the exact descriptor as well as the payload.
 // An absent pack differs from a malformed or inaccessible one. Never
 // overwrite the latter, or substitute bytes from a transient cache.
@@ -32,7 +46,7 @@ export function closureArchive(bucket, scope) {
     requireProof(graphId(id), "closure-object");
     return "id-private/closure/v1/" + scope.slice(-64) + "/" + id.slice(-64);
   }
-  async function read(id) {
+  async function read(id, { buildLimit = 0, fresh = () => {} } = {}) {
     const row = await bucket.get(key(id));
     if (row === null) return null;
     requireProof(natural(row?.size) && row.size > 0 && row.size <= MAX_PACK, "closure-archive");
@@ -40,13 +54,21 @@ export function closureArchive(bucket, scope) {
     requireProof(bytes.length === row.size, "closure-archive");
     const { objects, blobs } = unpack(bytes);
     const file = objects.get(id);
-    requireProof(objects.size === 1 && file?.kind === "file", "closure-archive");
+    requireProof(file?.kind === "file", "closure-archive");
+    if (objects.size === 2 && !blobs.size) {
+      requireProof(buildStorage(id, file, buildLimit), "closure-archive");
+      objects.delete(id);
+      fresh();
+      const tree = objects.values().next().value;
+      return { id, file, bytes: await readBuild(file, tree, bucket, scope, fresh) };
+    }
+    requireProof(objects.size === 1, "closure-archive");
     if (file.label === "id.chunked/v1" && !blobs.size)
       return { id, file, chunks: privateChunks(bucket, scope, () => {}) };
     requireProof(blobs.size === 1, "closure-archive");
     return checkedGraphFile(id, { file, bytes: blobs.get(file.hash) }, MAX_PACK);
   }
-  return Object.freeze({ scope, read, async retain(item, fresh) {
+  return Object.freeze({ scope, read, async retain(item, fresh, buildLimit = 0) {
     if (item.streamed) {
       await retainTree(item, bucket, scope, fresh);
       const data = pack({ objects: new Map([[item.id, item.file]]), blobs: new Map() });
@@ -54,8 +76,19 @@ export function closureArchive(bucket, scope) {
       await bucket.put(key(item.id), data, { onlyIf: { etagDoesNotMatch: "*" } });
       return;
     }
-    const { id, file, bytes } = checkedGraphFile(item.id, item, MAX_PACK);
-    const data = pack({ objects: new Map([[id, file]]), blobs: new Map([[file.hash, bytes]]) }, true);
+    const { id, file, bytes } = checkedGraphFile(item.id, item,
+      buildLimit ? Math.min(buildLimit, defaultBudget.moduleBytes) : MAX_PACK);
+    const objects = new Map([[id, file]]);
+    if (buildLimit && buildStorage(id, file, buildLimit)) {
+      // Commit the root only after reading every chunk back. The ordinary
+      // verifier then reopens that root independently before signing a hold.
+      const tree = await retainBuild({ file, bytes }, bucket, scope, fresh);
+      objects.set(tree.id, tree.file);
+      fresh();
+      await bucket.put(key(id), pack({ objects }), { onlyIf: { etagDoesNotMatch: "*" } });
+      return;
+    }
+    const data = pack({ objects, blobs: new Map([[file.hash, bytes]]) }, true);
     await bucket.put(key(id), data, { onlyIf: { etagDoesNotMatch: "*" } });
   } });
 }
@@ -85,14 +118,15 @@ function roots(release, plan) {
 // The policy projection is taken from the trusted host. It includes
 // verified dynamic effect roots and transitive dependency edges. Its
 // revision covers all eligibility, trust, retention and delegation changes.
-async function walk(release, host, restore) {
+async function walk(release, host, restore, retained) {
   const { archive, store, policy, signer } = host;
   requireProof(isNamedRelease(release) && release.current(), "closure-release");
   const { scope } = store;
   requireProof(graphId(scope) && archive.scope === scope && signer.scope === scope && host.verifier.scope === scope, "closure-scope");
   const plan = structuredClone(host.plan(release));
   const start = roots(release, plan);
-  const current = () => release.current() && host.current(plan.policy) === true;
+  let permitted = () => true;
+  const current = () => release.current() && host.current(plan.policy) === true && permitted();
   const fresh = () => requireProof(current(), "closure-stale");
   fresh();
   const pin = { binding: release.binding, target: release.manifest };
@@ -138,6 +172,12 @@ async function walk(release, host, restore) {
       ...release.builtIn.shared.map(item => item.object)].every(root => dependencies.includes(root)),
     "closure-built-in");
   }
+  // All roles and transitive edges are now authorized. Apply the local
+  // catalog veto before demo execution, transfers or retained object reads.
+  permitted = publicationGuard(release, Array.from(rows, ([target, row]) => ({
+    target, file: row.decision.file,
+  })));
+  fresh();
   if (release.builtIn && !restore) {
     // A listed demo is only a proposal until the actual admitted app
     // restores and replays it. This route requires first-party admission.
@@ -156,7 +196,10 @@ async function walk(release, host, restore) {
   const members = new Map();
   for (const [id, { decision, roles, dependencies, upload }] of rows) {
     fresh();
-    let item = await archive.read(id);
+    if (restore) requireProof(restore.has(id), "closure-history");
+    const ceiling = Math.min(remaining, policy.maxBytes);
+    const buildLimit = moduleLimit(roles, ceiling);
+    let item = await archive.read(id, { buildLimit, fresh });
     fresh();
     const absent = item === null;
     if (absent && !restore) {
@@ -166,8 +209,8 @@ async function walk(release, host, restore) {
     }
     requireProof(item && item.status !== "missing", "closure-missing");
     requireProof(!item.status, item.status === "denied" ? "closure-denied" : "closure-unavailable");
+    if (restore) requireProof(item.file?.size === restore.get(id).size, "closure-history");
     requireProof(item.file?.size <= remaining, "closure-budget");
-    const ceiling = Math.min(remaining, policy.maxBytes);
     requireProof(Boolean(item.chunks) === (item.file.label === "id.chunked/v1"), "closure-format");
     if (item.chunks) requireProof(roles.every(role => ["dependency", "effect"].includes(role)) &&
       item.file.label === "id.chunked/v1", "closure-stream-role");
@@ -207,20 +250,21 @@ async function walk(release, host, restore) {
     if (roles.includes("build")) requireProof(sha === release.buildSha256, "closure-build");
     if (roles.includes("validator")) requireProof(sha === plan.validatorSha256, "closure-validator");
     fresh();
-    if (absent) await archive.retain(exact, fresh);
+    if (absent) await archive.retain(exact, fresh, buildLimit);
     fresh();
     // Reopen through the actual verifier adapter even after a successful
     // write. A signed hold never substitutes for this independent read.
-    const verified = await host.verifier.read(id);
+    const verified = await host.verifier.read(id, { buildLimit, fresh });
     fresh();
     requireProof(verified, "closure-unavailable");
+    requireProof(verified.file?.size === size, "closure-history");
     requireProof(Boolean(verified.chunks) === Boolean(exact.streamed), "closure-format");
     const held = verified.chunks ? await verifyTree(id, verified, ceiling, fresh) :
       checkedGraphFile(id, verified, ceiling);
     if (roles.includes("art") || roles.includes("code")) members.set(id, held.file);
     let hold;
     if (restore) {
-      hold = restore.get(id);
+      hold = restore.get(id).hold;
       requireProof(graphId(hold), "closure-history");
       const proof = await reviewObservations(subject, [hold], store, policy);
       const custody = proof.observations?.[0];
@@ -233,6 +277,9 @@ async function walk(release, host, restore) {
       hold = await store.retain(note, subject, policy);
     }
     fresh();
+    // The search host keeps the independently verified value for this
+    // query only. A streamed value carries its proof, never the body.
+    if (retained) retained.set(id, { file: held.file, bytes: held.bytes, streamed: held.streamed });
     objects.push({ id, roles, hash, size, sha256: sha, dependencies, upload, hold });
   }
   if (boot) requireProof(boot.bundle && objects.some(row => row.id === boot.bundle && row.hash === boot.bytes),
@@ -255,6 +302,18 @@ export async function stageClosure(release, host) {
 }
 
 export async function verifyClosure(release, id, host) {
+  return verify(release, id, host);
+}
+
+// Internal ranking path. Consume the receipt and each logical member once
+// per candidate. The archive and verifier still read independently. No
+// evidence escapes until the reconstructed document and live lease agree.
+export async function verifySearchClosure(release, id, host, remaining) {
+  requireProof(natural(remaining) && remaining > 0 && remaining <= 64 << 20, "release-search-budget");
+  return verify(release, id, host, remaining);
+}
+
+async function verify(release, id, host, remaining) {
   requireProof(isNamedRelease(release) && release.current() && graphId(id) &&
     host.verifier.scope === host.store.scope, "closure-release");
   const record = await host.verifier.read(id);
@@ -265,11 +324,30 @@ export async function verifyClosure(release, id, host) {
     doc.binding === release.binding && Array.isArray(doc.objects) && doc.objects.length <= limit,
   "closure-history");
   requireProof(doc.purpose === host.plan(release).purpose, "closure-purpose");
-  const restore = new Map(doc.objects.map(row => [row.id, row.hold]));
-  const { result, current, fresh, members } = await walk(release, host, restore);
+  const retained = remaining === undefined ? null : new Map();
+  if (retained) {
+    requireProof(exact.bytes.length <= remaining, "release-search-budget");
+    remaining -= exact.bytes.length;
+    for (const row of doc.objects) {
+      requireProof(natural(row?.size) && row.size <= remaining, "release-search-budget");
+      remaining -= row.size;
+    }
+  }
+  const restore = new Map(doc.objects.map(row => [row.id, row]));
+  requireProof(restore.size === doc.objects.length, "closure-history");
+  const { result, current, fresh, members } = await walk(release, host, restore, retained);
   requireProof(result.id === id, "closure-history");
   fresh();
-  return Object.freeze({ id, purpose: doc.purpose, policy: doc.policy, current,
+  if (retained) return { current, doc, remaining, retained };
+  // Expose only the already reverified rank roots. Never trust an unrelated
+  // plan supplied later by a caller, or promote a publication into rank evidence.
+  const rank = doc.purpose === "rank" ? Object.freeze({
+    validatorSha256: doc.objects.find(row => row.roles.includes("validator")).sha256,
+    ledger: doc.objects.find(row => row.roles.includes("ledger")).id,
+    effects: Object.freeze(doc.objects.filter(row => row.roles.includes("effect"))
+      .map(row => Object.freeze({ object: row.id, ref: row.hash }))),
+  }) : null;
+  return Object.freeze({ id, purpose: doc.purpose, policy: doc.policy, current, rank,
     member(object) {
       fresh();
       requireProof(members.has(object), "closure-denied");
@@ -278,7 +356,9 @@ export async function verifyClosure(release, id, host) {
     async read(object) {
       fresh();
       requireProof(restore.has(object), "closure-denied");
-      const item = await host.verifier.read(object);
+      const row = restore.get(object);
+      const buildLimit = moduleLimit(row.roles, Math.min(row.size, host.policy.maxBytes));
+      const item = await host.verifier.read(object, { buildLimit, fresh });
       fresh();
       requireProof(item, "closure-missing");
       if (item.chunks) return verifyTree(object, item, host.policy.maxBytes, fresh);

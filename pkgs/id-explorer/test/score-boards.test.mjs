@@ -5,6 +5,8 @@ import { canonicalRunJson, RunSession, sha256HexSync } from "../../id/examples/r
 import { WebWasmApp } from "../../id/examples/roc-web-wasm/web/runtime.mjs";
 import { descriptor, digest } from "../graph/pack.mjs";
 import { scoreBoards } from "../src/score-boards.mjs";
+import { rankCustody } from "../src/rank-custody.mjs";
+import { scenario } from "./closure-fixture.mjs";
 import { advanceWitness, beginWitness, verifyScore } from "../src/score-verifier.mjs";
 import { buildSyntheticRocWasmBytes } from "./roc-wasm-fixture.mjs";
 
@@ -38,7 +40,7 @@ function game(version, score, args) {
   const profile = { release, input: keyboard, rules: "standard/v1", mode: "solo", protection,
     defaults: { appVersion }, primary: version === 2, publishedDefault: true, compatibility: adapter,
     graph: args ? [{ role: "level", args, ref: digest(encode("standard")) }] : [] };
-  return { module, profile, env: { ...issuer, RUN_VALIDATORS: { [appId]: { ...release, module } } } };
+  return { bytes, module, profile, env: { ...issuer, RUN_VALIDATORS: { [appId]: { ...release, module } } } };
 }
 
 function graph(data, binding = "first") {
@@ -232,4 +234,100 @@ test("a withdrawn higher result no longer hides an owner's eligible lower score"
   assert.deepEqual((await board.standings(issuer, receipts, appId)).rows.map(r => r.score), [20]);
   denied(await attempt(next, board));
   await assert.rejects(board.standings(issuer, Array(513).fill(receipts[0]), appId));
+});
+
+async function retained(t) {
+  const g = game(1, 20);
+  g.profile.primary = true;
+  const f = await scenario(t, undefined, "reviewed", { bytes: g.bytes });
+  const { release, host, plan, wasm } = f;
+  const pin = { app: release.app, manifest: release.manifest, binding: release.binding,
+    policy: plan.policy, scope: host.store.scope };
+  g.profile.custody = pin;
+  f.rows.get(wasm.id).roles.push("validator");
+  Object.assign(plan, { validator: wasm.id, validatorSha256: g.profile.release.validatorSha256, effects: [] });
+  const state = { opens: 0 };
+  const custody = rankCustody(async ({ closure, ledger, owner, runId }) => {
+    state.opens++;
+    if (!state.id && !closure) {
+      assert.equal(owner, alice);
+      assert.equal(runId, "example");
+      assert.match(new TextDecoder().decode(ledger.bytes), /^[0-9a-f]{64}$/);
+      await f.add(ledger, ["ledger"]);
+      plan.ledger = ledger.id;
+      state.id = (await f.stage()).id;
+      host.obtain = () => assert.fail("no original peer");
+    }
+    return { id: state.id, host, publication: release };
+  });
+  const options = { profiles: [g.profile], current: allow, custody };
+  return { f, g, pin, state, options, board: scoreBoards(options) };
+}
+
+test("ranked receipts require the exact server-held ledger, validator and fresh signed holds", async t => {
+  const { g, board, f, state, options } = await retained(t);
+  assert.throws(() => scoreBoards({ ...options, custody: undefined }));
+  const original = receipt(await attempt(g, board));
+  assert.equal(original.board.closure, state.id);
+  assert.equal(state.opens, 2);
+  const rank = async () => (await board.standings(issuer, [original], appId)).rows.length;
+  assert.equal(await rank(), 1);
+  assert.equal(state.opens, 3);
+  denied(await attempt(g, board, { id: "other" }));
+  denied(await attempt(g, board, { owner: bob }));
+  const row = f.rows.get(f.shared.id);
+  row.state = "retracted";
+  assert.equal(await rank(), 0);
+  row.state = "active";
+  assert.equal(await rank(), 1);
+  const held = [...f.bucket.data.keys()].find(k => k.includes("/closure/") && k.endsWith(f.shared.id.slice(-64)));
+  assert.ok(held);
+  f.bucket.data.delete(held);
+  assert.equal(await rank(), 0);
+  denied(await attempt(g, board));
+});
+
+test("withdrawal during signing leaves no usable score receipt", async t => {
+  const { f, g, board } = await retained(t);
+  let calls = 0;
+  g.env.signRunReceipt = text => {
+    calls++;
+    const signed = issuer.signRunReceipt(text);
+    f.hide();
+    return signed;
+  };
+  denied(await attempt(g, board));
+  assert.equal(calls, 1);
+});
+
+test("publication purpose, mismatched validator or extra effect cannot support a score", async t => {
+  for (const kind of ["publish", "validator", "extra", "scope", "binding", "version"]) {
+    const { f, g, pin, options } = await retained(t);
+    if (kind === "publish") f.plan.purpose = "publish";
+    if (kind === "validator") Object.assign(f.plan, { validator: f.verifierFile.id,
+      validatorSha256: sha256HexSync(f.verifierFile.bytes) });
+    if (kind === "extra") f.plan.effects = [f.effect.id];
+    if (kind === "scope" || kind === "binding") pin[kind] = f.shared.id;
+    if (kind === "version") {
+      g.profile.release.appVersion = g.profile.defaults.appVersion = "3";
+      g.env.RUN_VALIDATORS[appId].appVersion = "3";
+    }
+    denied(await attempt(g, scoreBoards(options)));
+  }
+});
+
+test("effect coverage binds each role to exact retained bytes and descriptor when requested", async t => {
+  const { f, g, pin, options } = await retained(t);
+  const { id, file } = f.effect;
+  f.plan.effects = [id];
+  const facts = { pin, release: g.profile.release, claims: { playerId: alice, runId: "example",
+    board: { effects: [{ role: "level", object: id, ref: file.hash }] } } };
+  const proof = await options.custody(facts);
+  assert.equal(proof.purpose, "rank");
+  const changed = structuredClone(facts);
+  changed.claims.board.effects[0].object = f.shared.id;
+  await assert.rejects(options.custody(changed));
+  const wrong = await retained(t);
+  wrong.f.plan.effects = [wrong.f.effect.id];
+  await assert.rejects(wrong.options.custody({ ...changed, pin: wrong.pin }));
 });

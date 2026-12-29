@@ -181,3 +181,35 @@ test("#32543 allowance writes roll back with a publisher change and stale or cop
   assert.throws(() => usage.apply(input, wrong.admit));
   assert.equal(usage.apply(input, limits.admit).delta.pinRequests, 1);
 });
+
+test("#32543 namespace, account and rate counters use one report cutoff", async t => {
+  const { configure, limits, state, hit } = await fixture(t);
+  await configure(null, defaults);
+  hit(personal, "pin");
+  state.now += 60_000;
+  hit(personal, "replica");
+  let next = state.now + 59_999;
+  Object.defineProperty(state, "now", { get: () => next++ });
+  const before = limits.namespace(alice, personal);
+  assert.equal(before.asOf, 1_119_999);
+  assert.equal(before.usage.pinRequests, 1);
+  assert.deepEqual(before.usage, before.accountUsage);
+  assert.equal(before.rate.requests, 1);
+  const after = limits.namespace(alice, personal);
+  assert.equal(after.asOf, 1_120_000);
+  assert.equal(after.usage.pinRequests, 0);
+  assert.equal(after.usage.replicaRequests, 1);
+  assert.deepEqual(after.usage, after.accountUsage);
+  assert.equal(after.rate.requests, 0);
+});
+
+test("#32543 account access must still cover the namespace report at delivery", async t => {
+  const { configure, options, db } = await fixture(t);
+  await configure(null, defaults);
+  let checks = 0;
+  const limits = new StorageAllowances(db, { ...options, access(session, account, namespace) {
+    if (namespace === null && ++checks > 1) return null;
+    return options.access(session, account, namespace);
+  } });
+  assert.throws(() => limits.namespace(alice, personal), { code: "storage-allowance" });
+});

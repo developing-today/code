@@ -1,8 +1,17 @@
 // SQL and all mutations stay synchronous. The owning Durable Object wraps
 // each write or download in storage.transactionSync, including quota checks.
 import { preparePageIndex, refreshPageIndex, selectPage } from "./catalog-pages.mjs";
-import { PublicationAllowances } from "./publication-allowances.mjs";
+import { DEFAULT_ALLOWANCE, PublicationAllowances } from "./publication-allowances.mjs";
 import { DEFAULT_ALIASES } from "./default-aliases.mjs";
+import {
+  computeClusterOverlay,
+  createPlacementState,
+  moveCabinetManual,
+  placeNextCabinet,
+  rerollAllCabinets,
+  shuffleWarehouse,
+  syncCabinetRegistration,
+} from "../super/warehouse-placement.mjs";
 
 const PERSONAL = /^u-[a-f0-9]{64}$/;
 const GROUP = /^g-[a-z0-9][a-z0-9-]{0,62}$/;
@@ -131,6 +140,8 @@ export class Catalog {
   #localPackageDecision;
   #counted = false;
   #allowances;
+  #drafts = new WeakSet();
+  #publicPages = false;
   #retiredKeys;
   #replaysRefreshed = null;
 
@@ -195,6 +206,19 @@ export class Catalog {
       started INTEGER NOT NULL, revision INTEGER, PRIMARY KEY(id, actor))`);
     this.rows("CREATE INDEX IF NOT EXISTS closed_visits ON visit_order(started) WHERE revision IS NULL");
     this.#counted = countedTables(this.rows);
+    this.#ensureStoreTables();
+  }
+
+  #ensureStoreTables() {
+    // A reopened SQL handle already has these tables and indexes. Check
+    // their presence once instead of attempting eleven individual CREATEs.
+    // A fresh or partially migrated catalog still runs every idempotent DDL.
+    const existing = this.one(`SELECT count(*) AS n FROM sqlite_master
+      WHERE (type = 'table' AND name IN ('release_history', 'publisher_tokens',
+        'app_usage', 'replay_counts', 'cabinet_placements', 'cabinet_location_history', 'arcade_layout'))
+      OR (type = 'index' AND name IN ('release_history_lookup', 'publisher_tokens_actor',
+        'cabinet_placements_station', 'cabinet_history_lookup'))`);
+    if (existing?.n === 11) return;
     this.rows(`CREATE TABLE IF NOT EXISTS release_history (
       seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL, namespace TEXT NOT NULL,
       name TEXT NOT NULL, version TEXT NOT NULL, manifest TEXT NOT NULL,
@@ -217,6 +241,51 @@ export class Catalog {
       id TEXT PRIMARY KEY,
       replays INTEGER NOT NULL DEFAULT 0,
       refreshed INTEGER NOT NULL DEFAULT 0)`);
+    // Persistent Super Warehouse cabinet placements (first location preserved across updates/hides).
+    this.rows(`CREATE TABLE IF NOT EXISTS cabinet_placements (
+      id TEXT PRIMARY KEY,
+      title TEXT NOT NULL DEFAULT '',
+      slot_x INTEGER NOT NULL,
+      slot_y INTEGER NOT NULL,
+      slot_index INTEGER NOT NULL,
+      world_x REAL NOT NULL,
+      world_y REAL NOT NULL,
+      slot_dx REAL NOT NULL DEFAULT 0,
+      slot_dy REAL NOT NULL DEFAULT 0,
+      family_accent TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      vm_family TEXT,
+      origin TEXT NOT NULL,
+      is_vm_host INTEGER NOT NULL DEFAULT 0,
+      placed_at TEXT NOT NULL,
+      seed TEXT NOT NULL,
+      telemetry TEXT,
+      updated_at TEXT NOT NULL,
+      UNIQUE(slot_x, slot_y, slot_index))`);
+    this.rows("CREATE INDEX IF NOT EXISTS cabinet_placements_station ON cabinet_placements(slot_x, slot_y)");
+    // Append-only forever cabinet location history (NEVER DELETE or UPDATE rows).
+    this.rows(`CREATE TABLE IF NOT EXISTS cabinet_location_history (
+      entry_id INTEGER PRIMARY KEY AUTOINCREMENT,
+      id TEXT NOT NULL,
+      seq INTEGER NOT NULL,
+      timestamp TEXT NOT NULL,
+      actor TEXT NOT NULL,
+      reason TEXT NOT NULL,
+      prev_slot TEXT,
+      next_slot TEXT NOT NULL,
+      prev_world_pos TEXT,
+      next_world_pos TEXT NOT NULL,
+      prev_slot_offset TEXT,
+      next_slot_offset TEXT NOT NULL,
+      telemetry TEXT,
+      UNIQUE(id, seq))`);
+    this.rows("CREATE INDEX IF NOT EXISTS cabinet_history_lookup ON cabinet_location_history(id, seq DESC)");
+    // Custom 24-slot Arcade room cabinet arrangement (slot 0..23).
+    this.rows(`CREATE TABLE IF NOT EXISTS arcade_layout (
+      slot INTEGER PRIMARY KEY CHECK(slot >= 0 AND slot < 24),
+      id TEXT NOT NULL,
+      updated_at INTEGER NOT NULL,
+      updated_by TEXT NOT NULL)`);
   }
 
   #account(actor) {
@@ -275,6 +344,10 @@ export class Catalog {
       if (!live.has(id)) live.set(id, {});
       live.get(id)[shard] = n;
     }
+    const placements = new Map();
+    for (const row of this.rows(`SELECT * FROM cabinet_placements${subset}`, ...args)) {
+      placements.set(row.id, this.#placementFromRow(row));
+    }
     const seeds = ids ? ids.map(id => this.seeds.get(id)).filter(Boolean) : this.seeds.values();
     const listings = [...seeds, ...releases].map(listing => {
       const { id } = listing;
@@ -293,6 +366,7 @@ export class Catalog {
         replays: replays.get(id) ?? 0,
         active: Object.values(activeByShard).reduce((sum, n) => sum + n, 0),
         activeByShard, peak: stats?.peak ?? 0, shardPeak: stats?.shardPeak ?? 0,
+        cabinetPlacement: placements.get(id) ?? null,
       };
     });
     const available = new Set(listings.map(row => row.id));
@@ -322,7 +396,7 @@ export class Catalog {
   // wraps this in transactionSync for consistent counts and first-use setup.
   page(actor, query = {}, now = Date.now()) {
     checkActor(actor);
-    requireValue(!actor.guest, "Sign in to browse the private catalog.", 403);
+    requireValue(this.#publicPages || !actor.guest, "Sign in to browse the private catalog.", 403);
     const { ids, ...page } = selectPage(this, query, visiblePackage, now);
     const view = this.#projection(false, now, ids);
     const byId = new Map(view.listings.map(row => [row.id, row]));
@@ -338,18 +412,20 @@ export class Catalog {
   // Subsequent pages and filtered results each contain at most 40 rows.
   storeWindow(actor, query = {}, now = Date.now()) {
     checkActor(actor);
-    requireValue(!actor.guest, "Sign in to browse the private catalog.", 403);
-    const { q, category, genre, cursor, mode = "catalog", publisher = "" } = query;
-    const landing = mode === "catalog" && !q && !category && !genre && !cursor;
+    requireValue(this.#publicPages || !actor.guest, "Sign in to browse the private catalog.", 403);
+    const { q, category, genre, kind, systemId, cursor, mode = "catalog", publisher = "" } = query;
+    const filters = { q, category, genre, kind, systemId, cursor, limit: 40 };
+    const landing = mode === "catalog" && !q && !category && !genre && !kind && !systemId && !cursor;
     const admin = mode === "moderate";
-    requireValue(!admin || actor.admin === true, "Administrator required.", 403);
+    requireValue(!admin || (actor.admin === true && !actor.guest && !actor.apiToken), "Administrator required.", 403);
+    requireValue(mode !== "saved" || (!actor.guest && !actor.apiToken), "Sign in to view bookmarks.", 403);
     requireValue(!publisher || mode === "publisher", "Invalid catalog view.");
     let page;
     if (mode === "publisher") {
       requireValue(personal(publisher) || GROUP.test(publisher) || publisher === "id", "Invalid publisher.");
-      page = selectPage(this, { q, category, genre, cursor, publisher, limit: 40 }, visiblePackage, now);
+      page = selectPage(this, { ...filters, publisher }, visiblePackage, now);
     } else if (mode === "catalog") {
-      page = selectPage(this, { q, category, genre, cursor, limit: 40 }, visiblePackage, now, landing);
+      page = selectPage(this, filters, visiblePackage, now, landing);
       // A link, newly published listing or saved selection may lie outside
       // the first release window. Resolve just that target, through the
       // same visibility filter. Never change the window's continuation.
@@ -367,7 +443,7 @@ export class Catalog {
         if (typeof id === "string" && id.length <= 256 && id && !page.ids.includes(id)) page.ids.push(id);
       }
     } else {
-      requireValue(!q && !category && !genre, "Invalid catalog view.");
+      requireValue(!q && !category && !genre && !kind && !systemId, "Invalid catalog view.");
       requireValue(admin || mode === "saved", "Invalid catalog view.");
       const encode = value => btoa(encodeURIComponent(JSON.stringify([mode, publisher, value])));
       let key = "";
@@ -381,6 +457,12 @@ export class Catalog {
         "SELECT id, id AS key FROM library WHERE actor=? AND id>? ORDER BY id LIMIT 41", actor.id, key
       ) : this.rows("SELECT id, id AS key FROM releases WHERE id>? ORDER BY id LIMIT 41", key);
       page = { ids: rows.slice(0,40).map(row => row.id), nextCursor: rows.length > 40 ? encode(rows[39].key) : null };
+      // Keep a newly hidden item available for restoration. Only this
+      // authorized moderation view can include an off-page hidden target.
+      if (admin && !cursor && typeof query.id === "string" && query.id.length <= 256 &&
+          !page.ids.includes(query.id) && this.one("SELECT 1 FROM releases WHERE id=?", query.id)) {
+        page.ids.push(query.id);
+      }
     }
     const { ids, ...metadata } = page;
     const view = this.#projection(admin, now, ids);
@@ -397,22 +479,41 @@ export class Catalog {
   read(actor, now = Date.now()) {
     const account = this.#account(actor);
     const view = this.#projection(account.actor.admin, now);
-    return { ...account, aliases:view.aliases, listings:view.listings, ...this.#preferences(actor, view) };
+    const arcadeSlots = this.getArcadeLayout().slots;
+    return {
+      ...account,
+      aliases: view.aliases,
+      listings: view.listings,
+      arcadeSlots,
+      arcadeLineup: arcadeSlots,
+      ...this.#preferences(actor, view),
+    };
   }
 
   // Only the HTTP read path reuses serialized public fields. Build and consume
   // the snapshot synchronously, outside write transactions. Serialize every
   // component with JSON.stringify so untrusted values never become JSON syntax.
   responseBody(actor, maxPackageBytes, now = Date.now()) {
-    if (actor?.admin === true) return JSON.stringify({ ...this.read(actor, now), maxPackageBytes });
+    if (!this.#publicPages && actor?.admin === true) return JSON.stringify({ ...this.read(actor, now), maxPackageBytes });
     const account = this.#account(actor);
     let view = shared.get(this.#sql);
     if (view?.catalog !== this || now < view.since || now >= view.expires) {
-      const { aliases, listings, ...index } = this.#projection(false, now);
-      view = { ...index, catalog:this, since:now, fields:JSON.stringify({ aliases, listings }).slice(1, -1) };
+      // Reuse just the public landing window across viewers. A cached
+      // floor retains the time of its observation, even on a later hit.
+      const { ids, ...page } = this.#publicPages
+        ? selectPage(this, { limit: 40 }, visiblePackage, now, true) : {};
+      const { aliases, listings, ...index } = this.#projection(false, now, ids);
+      const arcadeSlots = this.getArcadeLayout().slots;
+      const fields = { aliases, listings, arcadeSlots, arcadeLineup: arcadeSlots };
+      if (ids) {
+        const byId = new Map(listings.map(row => [row.id, row]));
+        fields.listings = ids.map(id => byId.get(id)).filter(Boolean);
+        fields.window = { mode: "catalog", publisher: "", ...page };
+      }
+      view = { ...index, catalog: this, since: now, fields: JSON.stringify(fields).slice(1, -1) };
       shared.set(this.#sql, view);
     }
-    const tail = { ...this.#preferences(actor, view), maxPackageBytes };
+    const tail = { ...this.#preferences(actor, view, this.#publicPages), maxPackageBytes };
     return JSON.stringify(account).slice(0, -1) + "," + view.fields + "," + JSON.stringify(tail).slice(1);
   }
 
@@ -503,17 +604,26 @@ export class Catalog {
     });
   }
 
-  // Enabled only by the trusted private store host, never a request field.
+  // Configured once by the trusted host, never selected by a request field.
   enablePrivateAllowances() {
-    if (this.#allowances) return;
+    this.enableStorePages(false);
+  }
+
+  enableStorePages(publicPages) {
+    if (this.#allowances) {
+      requireValue(this.#publicPages === publicPages, "Store binding changed.", 403);
+      return;
+    }
     preparePageIndex(this, visiblePackage);
-    this.#allowances = new PublicationAllowances(this);
+    this.#allowances = new PublicationAllowances(this, publicPages);
+    this.#publicPages = publicPages;
+    shared.delete(this.#sql);
   }
 
   publisherGrants(actor, cursor = "") {
     checkActor(actor);
     requireValue(this.#allowances && actor.admin === true && !actor.guest && !actor.apiToken,
-      "Private administrator required.", 403);
+      "Administrator required.", 403);
     let namespace = "", member = "";
     if (cursor !== "") {
       requireValue(typeof cursor === "string" && cursor.length <= 256, "Invalid grants cursor.");
@@ -530,28 +640,19 @@ export class Catalog {
     };
   }
 
-  // In the indexed private store only namespace metadata consumes the
-  // scoped budget. No other publisher's releases enter this admission.
+  // Never count another namespace's releases or manifest bytes. Standalone
+  // catalogs without a configured host retain the default per-owner limit.
   #checkManifestBudget(namespace, id, size) {
-    if (this.#allowances) {
-      const usage = this.one(`SELECT coalesce(sum(length(CAST(manifest AS BLOB))), 0) AS bytes
-        FROM releases WHERE namespace = ? AND id != ?`, namespace, id);
-      requireValue(usage.bytes + size <= 524288, "Namespace manifest capacity reached.", 409);
-      return;
-    }
-    // The separately governed public store still serves a full snapshot.
-    const usage = this.one(`SELECT count(*) AS total, count(*) FILTER(WHERE namespace = ?) AS owned,
-      coalesce(sum(length(CAST(manifest AS BLOB))), 0) AS bytes,
-      coalesce(sum(length(CAST(manifest AS BLOB))) FILTER(WHERE namespace = ?), 0) AS ownedBytes
-      FROM releases WHERE id != ?`, namespace, namespace, id);
-    requireValue(usage.total < 256 && usage.owned < 64 && usage.ownedBytes + size <= 524288 &&
-      usage.bytes + size <= 4194304, "Catalog capacity reached.", 409);
+    const usage = this.one(`SELECT count(*) AS owned, coalesce(sum(length(CAST(manifest AS BLOB))), 0) AS bytes
+      FROM releases WHERE namespace = ? AND id != ?`, namespace, id);
+    requireValue(this.#allowances || usage.owned < DEFAULT_ALLOWANCE.apps, "Publication count allowance reached.", 409);
+    requireValue(usage.bytes + size <= 524288, "Namespace manifest capacity reached.", 409);
   }
 
   publicationAllowance(actor, command, now = Date.now()) {
     checkActor(actor);
     const { namespace, op, limits } = command;
-    requireValue(this.#allowances && !actor.guest && !actor.apiToken, "Private membership required.", 403);
+    requireValue(this.#allowances && !actor.guest && !actor.apiToken, "Publisher membership required.", 403);
     requireValue(typeof namespace === "string" && (personal(namespace) || GROUP.test(namespace)),
       "Choose a personal or group namespace.");
     if (op === "set_allowance") {
@@ -585,10 +686,38 @@ export class Catalog {
     return { name, namespace };
   }
 
+  // Internal only. Give the compiler a stable app ID without inserting a
+  // downloadable placeholder, reserving a name or granting publication.
+  // A draft is local to this Catalog and cannot be supplied in a command.
+  planPublication(actor, listing) {
+    const { namespace, name } = this.checkPublisher(actor, listing);
+    this.publicationAllowance(actor, { op: "allowance", namespace });
+    const metadata = JSON.stringify(listing);
+    requireValue(new TextEncoder().encode(metadata).length <= 65536, "Manifest exceeds 64 KiB.", 413);
+    const draft = Object.freeze({ id: crypto.randomUUID(), actor: actor.id,
+      namespace, name, shards: listing.shards, metadata });
+    this.#drafts.add(draft);
+    this.checkDraft(actor, draft);
+    return draft;
+  }
+
+  checkDraft(actor, draft, token) {
+    requireValue(this.#drafts.has(draft) && this.#allowances && !actor.apiToken && actor.id === draft.actor,
+      "Invalid publication draft.", 403);
+    this.checkPublisher(actor, draft, token);
+    requireValue(!this.one("SELECT 1 FROM releases WHERE namespace=? AND name=?", draft.namespace, draft.name),
+      "Listing already exists.", 409);
+  }
+
   // The optional third argument comes only from the completed R2 transfer,
-  // never from a field on the client's command.
-  publish(actor, { listing, bytes, sha256, filename }, token, now = Date.now()) {
+  // and a draft only from the private host. Neither comes from a command.
+  publish(actor, { listing, bytes, sha256, filename }, token, now = Date.now(), draft, beforeCommit) {
     const { name, namespace } = this.checkPublisher(actor, listing, token);
+    if (draft !== undefined) {
+      this.checkDraft(actor, draft, token);
+      requireValue(namespace === draft.namespace && name === draft.name && listing.shards === draft.shards,
+        "Publication draft changed.", 409);
+    }
     let totalSize = bytes instanceof ArrayBuffer ? bytes.byteLength : 0;
     if (token) {
       const obj = this.one(`SELECT size FROM package_objects WHERE token = ? AND actor = ?
@@ -608,14 +737,19 @@ export class Catalog {
     // Only bundled apps may reference a same-origin asset.
     const data = { ...listing, name };
     for (const key of ["id", "asset", "featured", "downloads", "users", "opens", "playHours", "replays",
-      "active", "activeByShard", "peak", "shardPeak", "sha256", "filename", "bytes"]) delete data[key];
+      "active", "activeByShard", "peak", "shardPeak", "sha256", "filename", "bytes", "cabinetPlacement"]) delete data[key];
     const manifest = JSON.stringify(data);
     const size = new TextEncoder().encode(manifest).length;
     requireValue(size <= 65536, "Manifest exceeds 64 KiB.", 413);
     const existing = this.one("SELECT id, sha256 FROM releases WHERE namespace = ? AND name = ?", namespace, name);
-    const id = existing?.id ?? crypto.randomUUID();
+    const id = existing?.id ?? draft?.id ?? crypto.randomUUID();
     this.#checkManifestBudget(namespace, id, size);
     this.#allowances?.admit(namespace, name, totalSize, now, !token);
+    // Private first releases by groups always need a grant guard. The
+    // private review host also guards updates, including identical bytes.
+    // No guard or callback comes from the serialized command.
+    if (beforeCommit || (draft && namespace !== actor.id))
+      requireValue(beforeCommit?.(draft, listing, sha256, token) === true, "Missing group promotion grant.", 403);
     // Invalidate before writing. A rollback costs one cold read, never an
     // uncommitted view. Both inline publication and finalized R2 uploads pass here.
     shared.delete(this.#sql);
@@ -636,8 +770,24 @@ export class Catalog {
       this.rows("DELETE FROM single_occupancy WHERE id = ?", id);
     }
     refreshPageIndex(this, id, visiblePackage);
-    if (existing?.sha256 !== sha256) this.#publicationChanged(id);
-    return { id };
+    if (beforeCommit || existing?.sha256 !== sha256) this.#publicationChanged(id);
+    const existingPlacement = this.one("SELECT * FROM cabinet_placements WHERE id = ?", id);
+    let placement;
+    if (existingPlacement) {
+      placement = this.#placementFromRow(existingPlacement);
+    } else {
+      const state = this.#loadPlacementState();
+      const descriptor = this.#cabinetDescriptor({ ...data, id, namespace, name });
+      const placed = placeNextCabinet(state, descriptor, {
+        reason: "auto",
+        actor: actor.id,
+        timestamp: new Date(now).toISOString(),
+      });
+      this.#insertPlacement(placed.placement, placed.placement.placedAt);
+      this.#insertHistoryEntry(placed.historyEntry);
+      placement = placed.placement;
+    }
+    return { id, placement };
   }
 
   #checkPackage(sha256) {
@@ -894,19 +1044,24 @@ export class Catalog {
       return {id, saved:true, version, digest};
     }
     if (op === "publish") return this.publish(actor, command, undefined, now);
-    if (["grant", "revoke", "feature", "alias", "hide"].includes(op)) {
+    if ([
+      "grant", "revoke", "feature", "alias", "hide",
+      "cabinet_move", "cabinet_sync", "cabinet_shuffle", "warehouse_shuffle", "cabinet_reroll", "arcade_layout",
+    ].includes(op)) {
       requireValue(actor.admin === true, "Administrator required.", 403);
     }
+    if (op === "cabinet_move") return this.moveCabinet(actor, command, now);
+    if (op === "cabinet_sync") return this.syncCabinet(actor, command, now);
+    if (op === "cabinet_shuffle" || op === "warehouse_shuffle") return this.shuffleCabinets(actor, command, now);
+    if (op === "cabinet_reroll") return this.rerollCabinets(actor, command, now);
+    if (op === "arcade_layout") return this.setArcadeLayout(actor, command, now);
     if (op === "grant" || op === "revoke") {
       requireValue(typeof namespace === "string" && GROUP.test(namespace) && personal(member),
         "Use a g- group name and a valid personal ID.");
       if (op === "grant") {
         this.rows("INSERT OR IGNORE INTO publishers(namespace, member) VALUES (?, ?)", namespace, member);
-        // The private store pages grants. Keep each ID's namespace list
-        // bounded independently of every other member's eligibility.
-        const grants = this.#allowances ?
-          this.one("SELECT count(*) AS n FROM publishers WHERE member = ?", member) :
-          this.one("SELECT count(*) AS n FROM publishers");
+        // Each member's namespace list has its own budget.
+        const grants = this.one("SELECT count(*) AS n FROM publishers WHERE member = ?", member);
         requireValue(grants.n <= 4096, "Grant capacity reached.", 409);
       } else {
         this.rows("DELETE FROM publishers WHERE namespace = ? AND member = ?", namespace, member);
@@ -1099,5 +1254,399 @@ export class Catalog {
     this.rows(`INSERT INTO counters(id, downloads) VALUES (?, 1)
       ON CONFLICT(id) DO UPDATE SET downloads = downloads + 1`, id);
     return file;
+  }
+
+  #placementFromRow(row) {
+    if (!row) return null;
+    return {
+      id: row.id,
+      title: row.title,
+      slot: { x: row.slot_x, y: row.slot_y, slotIndex: row.slot_index },
+      worldPos: { x: row.world_x, y: row.world_y },
+      slotOffset: { dx: row.slot_dx, dy: row.slot_dy },
+      familyAccent: row.family_accent,
+      kind: row.kind,
+      vmFamily: row.vm_family ?? null,
+      origin: row.origin,
+      isVmHost: Boolean(row.is_vm_host),
+      placedAt: row.placed_at,
+      seed: row.seed,
+      telemetry: row.telemetry ? JSON.parse(row.telemetry) : null,
+    };
+  }
+
+  #historyFromRow(row) {
+    return {
+      id: row.id,
+      seq: row.seq,
+      timestamp: row.timestamp,
+      actor: row.actor,
+      reason: row.reason,
+      prevSlot: row.prev_slot ? JSON.parse(row.prev_slot) : null,
+      nextSlot: JSON.parse(row.next_slot),
+      prevWorldPos: row.prev_world_pos ? JSON.parse(row.prev_world_pos) : null,
+      nextWorldPos: JSON.parse(row.next_world_pos),
+      prevSlotOffset: row.prev_slot_offset ? JSON.parse(row.prev_slot_offset) : null,
+      nextSlotOffset: JSON.parse(row.next_slot_offset),
+      telemetry: row.telemetry ? JSON.parse(row.telemetry) : null,
+    };
+  }
+
+  #insertPlacement(p, updatedAt = p.placedAt) {
+    this.rows(
+      `INSERT INTO cabinet_placements(
+        id, title, slot_x, slot_y, slot_index, world_x, world_y, slot_dx, slot_dy,
+        family_accent, kind, vm_family, origin, is_vm_host, placed_at, seed, telemetry, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      p.id,
+      p.title ?? "",
+      p.slot.x,
+      p.slot.y,
+      p.slot.slotIndex,
+      p.worldPos.x,
+      p.worldPos.y,
+      p.slotOffset?.dx ?? 0,
+      p.slotOffset?.dy ?? 0,
+      p.familyAccent,
+      p.kind,
+      p.vmFamily ?? null,
+      p.origin,
+      p.isVmHost ? 1 : 0,
+      p.placedAt,
+      p.seed,
+      p.telemetry ? JSON.stringify(p.telemetry) : null,
+      updatedAt,
+    );
+  }
+
+  #insertHistoryEntry(e) {
+    this.rows(
+      `INSERT INTO cabinet_location_history(
+        id, seq, timestamp, actor, reason,
+        prev_slot, next_slot, prev_world_pos, next_world_pos,
+        prev_slot_offset, next_slot_offset, telemetry
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      e.id,
+      e.seq,
+      e.timestamp,
+      e.actor,
+      e.reason,
+      e.prevSlot ? JSON.stringify(e.prevSlot) : null,
+      JSON.stringify(e.nextSlot),
+      e.prevWorldPos ? JSON.stringify(e.prevWorldPos) : null,
+      JSON.stringify(e.nextWorldPos),
+      e.prevSlotOffset ? JSON.stringify(e.prevSlotOffset) : null,
+      JSON.stringify(e.nextSlotOffset),
+      e.telemetry ? JSON.stringify(e.telemetry) : null,
+    );
+  }
+
+  #cabinetDescriptor(listing) {
+    const origin = listing.namespace === "id" ? "repo" : "web";
+    const isVmHost = listing.kind === "cartridge-machine";
+    let kind;
+    if (isVmHost) {
+      kind = typeof listing.programKind === "string" && listing.programKind.startsWith("roc")
+        ? "roc"
+        : "custom-wasm";
+    } else if (listing.kind === "cartridge") {
+      kind = "cartridge";
+    } else if (
+      listing.programKind === "roc-world" ||
+      listing.programKind === "roc-web-wasm" ||
+      listing.programKind === "roc-stdio" ||
+      (!listing.programKind && origin === "web")
+    ) {
+      kind = "roc";
+    } else {
+      kind = "custom-wasm";
+    }
+    const vmFamily = kind === "cartridge" ? (listing.systemId || null) : null;
+    return {
+      id: listing.id,
+      kind,
+      vmFamily,
+      origin,
+      isVmHost,
+      title: listing.title || listing.name || listing.id,
+    };
+  }
+
+  #loadPlacementState() {
+    const state = createPlacementState();
+    const rows = this.rows("SELECT * FROM cabinet_placements ORDER BY placed_at ASC, id ASC");
+    for (const row of rows) {
+      const p = this.#placementFromRow(row);
+      state.placements[p.id] = p;
+      state.placementOrder.push(p.id);
+      state.occupiedSlots[`${p.slot.x},${p.slot.y},${p.slot.slotIndex}`] = p.id;
+      const stKey = `${p.slot.x},${p.slot.y}`;
+      if (!state.stationOccupancy[stKey]) state.stationOccupancy[stKey] = [];
+      state.stationOccupancy[stKey].push(p.id);
+    }
+    for (const row of this.rows("SELECT id, max(seq) AS max_seq FROM cabinet_location_history GROUP BY id")) {
+      state.seqByCabinet[row.id] = row.max_seq;
+    }
+    return state;
+  }
+
+  listPlacements({ includeOverlay = false } = {}) {
+    const state = this.#loadPlacementState();
+    const placements = state.placementOrder.map((id) => state.placements[id]);
+    return includeOverlay
+      ? { placements, overlay: computeClusterOverlay(state) }
+      : { placements };
+  }
+
+  getPlacement(id) {
+    requireValue(typeof id === "string" && id.length > 0 && id.length <= 256, "Invalid listing ID.");
+    return this.#placementFromRow(this.one("SELECT * FROM cabinet_placements WHERE id = ?", id));
+  }
+
+  cabinetHistory(id, { limit = 200 } = {}) {
+    requireValue(typeof id === "string" && id.length > 0 && id.length <= 256, "Invalid listing ID.");
+    const safeLimit = Math.max(1, Math.min(500, Number.isSafeInteger(limit) ? limit : 200));
+    const rows = this.rows(
+      "SELECT * FROM cabinet_location_history WHERE id = ? ORDER BY seq ASC LIMIT ?",
+      id,
+      safeLimit,
+    );
+    return { id, history: rows.map((row) => this.#historyFromRow(row)) };
+  }
+
+  getArcadeLayout() {
+    const slots = new Array(24).fill(null);
+    for (const row of this.rows("SELECT slot, id FROM arcade_layout ORDER BY slot ASC")) {
+      if (row.slot >= 0 && row.slot < 24) slots[row.slot] = row.id;
+    }
+    return { slots };
+  }
+
+  moveCabinet(actor, command, now = Date.now()) {
+    checkActor(actor);
+    requireValue(!actor.guest && actor.admin === true, "Administrator required.", 403);
+    const { id, worldPos, slot, reason } = command ?? {};
+    const listing = this.#lookup(id, true);
+    requireValue(worldPos !== undefined || slot !== undefined, "Specify worldPos or slot.");
+    const timestamp = new Date(now).toISOString();
+    let state = this.#loadPlacementState();
+    let placed = null;
+    if (!Object.hasOwn(state.placements, id)) {
+      placed = placeNextCabinet(state, this.#cabinetDescriptor({ ...listing, id }), {
+        reason: "auto",
+        actor: actor.id,
+        timestamp,
+      });
+      state = placed.state;
+    }
+    let moved;
+    try {
+      moved = moveCabinetManual(state, id, {
+        ...(worldPos !== undefined ? { worldPos } : {}),
+        ...(slot !== undefined ? { slot } : {}),
+        actor: actor.id,
+        reason: reason === "admin-pickup-drop" ? "admin-pickup-drop" : "admin-move",
+        timestamp,
+      });
+    } catch (error) {
+      const msg = error?.message || "Invalid cabinet move.";
+      throw Object.assign(new Error(msg), { status: msg.includes("already occupied") ? 409 : 400 });
+    }
+    shared.delete(this.#sql);
+    if (placed) {
+      this.#insertPlacement(placed.placement, timestamp);
+      this.#insertHistoryEntry(placed.historyEntry);
+    }
+    this.rows(
+      `UPDATE cabinet_placements SET
+        slot_x = ?, slot_y = ?, slot_index = ?,
+        world_x = ?, world_y = ?, slot_dx = ?, slot_dy = ?, updated_at = ?
+      WHERE id = ?`,
+      moved.placement.slot.x,
+      moved.placement.slot.y,
+      moved.placement.slot.slotIndex,
+      moved.placement.worldPos.x,
+      moved.placement.worldPos.y,
+      moved.placement.slotOffset.dx,
+      moved.placement.slotOffset.dy,
+      timestamp,
+      id,
+    );
+    this.#insertHistoryEntry(moved.historyEntry);
+    return { ok: true, placement: moved.placement, historyEntry: moved.historyEntry };
+  }
+
+  syncCabinet(actor, command, now = Date.now()) {
+    checkActor(actor);
+    requireValue(!actor.guest && actor.admin === true, "Administrator required.", 403);
+    const { id } = command ?? {};
+    requireValue(typeof id === "string" && id.length > 0 && id.length <= 256, "Invalid listing ID.");
+    const state = this.#loadPlacementState();
+    requireValue(Object.hasOwn(state.placements, id), "Cabinet has no placement.", 404);
+    const timestamp = new Date(now).toISOString();
+    let synced;
+    try {
+      synced = syncCabinetRegistration(state, id, { actor: actor.id, timestamp });
+    } catch (error) {
+      const msg = error?.message || "Failed to sync cabinet registration.";
+      throw Object.assign(new Error(msg), { status: 400 });
+    }
+    shared.delete(this.#sql);
+    this.rows(
+      `UPDATE cabinet_placements SET
+        slot_x = ?, slot_y = ?, slot_index = ?,
+        slot_dx = ?, slot_dy = ?, updated_at = ?
+      WHERE id = ?`,
+      synced.placement.slot.x,
+      synced.placement.slot.y,
+      synced.placement.slot.slotIndex,
+      synced.placement.slotOffset.dx,
+      synced.placement.slotOffset.dy,
+      timestamp,
+      id,
+    );
+    this.#insertHistoryEntry(synced.historyEntry);
+    return { ok: true, placement: synced.placement, historyEntry: synced.historyEntry };
+  }
+
+  shuffleCabinets(actor, command, now = Date.now()) {
+    checkActor(actor);
+    requireValue(!actor.guest && actor.admin === true, "Administrator required.", 403);
+    const mode = command?.mode ?? "nudge";
+    const cycles = command?.cycles ?? 1;
+    requireValue(mode === "nudge" || mode === "reroll", "Invalid shuffle mode.");
+    requireValue(Number.isInteger(cycles) && cycles >= 1 && cycles <= 3, "Shuffle cycles must be 1, 2, or 3.");
+    const state = this.#loadPlacementState();
+    if (state.placementOrder.length === 0) {
+      return { ok: true, count: 0, placements: [], historyCount: 0 };
+    }
+    const timestamp = new Date(now).toISOString();
+    const extraOpts = command?.options && typeof command.options === "object" ? command.options : {};
+    const shuffled = shuffleWarehouse(state, {
+      ...extraOpts,
+      mode,
+      cycles,
+      ...(command?.seed !== undefined ? { seed: command.seed } : {}),
+      actor: actor.id,
+      timestamp,
+    });
+    shared.delete(this.#sql);
+    this.rows("DELETE FROM cabinet_placements");
+    for (const p of shuffled.placements) {
+      this.#insertPlacement(p, timestamp);
+    }
+    for (const entry of shuffled.history) {
+      this.#insertHistoryEntry(entry);
+    }
+    return {
+      ok: true,
+      count: shuffled.placements.length,
+      placements: shuffled.placements,
+      historyCount: shuffled.history.length,
+    };
+  }
+
+  rerollCabinets(actor, command, now = Date.now()) {
+    checkActor(actor);
+    requireValue(!actor.guest && actor.admin === true, "Administrator required.", 403);
+    const includeSeeds = command?.includeSeeds !== false;
+    const descriptors = [];
+    const seenIds = new Set();
+    if (includeSeeds) {
+      for (const seed of this.seeds.values()) {
+        seenIds.add(seed.id);
+        descriptors.push(this.#cabinetDescriptor(seed));
+      }
+    }
+    for (const row of this.rows(
+      `SELECT r.id, r.namespace, r.name, r.manifest FROM releases r ORDER BY r.namespace, r.name`,
+    )) {
+      if (seenIds.has(row.id)) continue;
+      seenIds.add(row.id);
+      const manifest = JSON.parse(row.manifest);
+      descriptors.push(this.#cabinetDescriptor({ ...manifest, id: row.id, namespace: row.namespace, name: row.name }));
+    }
+    const prevMap = new Map();
+    for (const row of this.rows("SELECT * FROM cabinet_placements")) {
+      prevMap.set(row.id, this.#placementFromRow(row));
+    }
+    const seqMap = new Map();
+    for (const row of this.rows("SELECT id, max(seq) AS max_seq FROM cabinet_location_history GROUP BY id")) {
+      seqMap.set(row.id, row.max_seq);
+    }
+    const timestamp = new Date(now).toISOString();
+    const extraOpts = command?.options && typeof command.options === "object" ? command.options : {};
+    const reason = typeof extraOpts.reason === "string" && extraOpts.reason ? extraOpts.reason : "reroll";
+    const rerolled = rerollAllCabinets(descriptors, {
+      ...extraOpts,
+      ...(command?.seed !== undefined ? { seed: command.seed } : {}),
+      reason,
+      actor: actor.id,
+      timestamp,
+    });
+    shared.delete(this.#sql);
+    this.rows("DELETE FROM cabinet_placements");
+    for (const p of rerolled.placements) {
+      this.#insertPlacement(p, timestamp);
+    }
+    for (const entry of rerolled.history) {
+      const nextSeq = (seqMap.get(entry.id) ?? 0) + 1;
+      seqMap.set(entry.id, nextSeq);
+      const prev = prevMap.get(entry.id) ?? null;
+      this.#insertHistoryEntry({
+        ...entry,
+        seq: nextSeq,
+        prevSlot: prev?.slot ?? entry.prevSlot ?? null,
+        prevWorldPos: prev?.worldPos ?? entry.prevWorldPos ?? null,
+        prevSlotOffset: prev?.slotOffset ?? entry.prevSlotOffset ?? null,
+      });
+    }
+    return {
+      ok: true,
+      count: rerolled.placements.length,
+      placements: rerolled.placements,
+      historyCount: rerolled.history.length,
+    };
+  }
+
+  setArcadeLayout(actor, command, now = Date.now()) {
+    checkActor(actor);
+    requireValue(!actor.guest && actor.admin === true, "Administrator required.", 403);
+    const rawSlots = command?.slots;
+    if (rawSlots !== null) {
+      requireValue(Array.isArray(rawSlots) && rawSlots.length <= 24, "Arcade layout accepts up to 24 slots.");
+    }
+    const seen = new Set();
+    const normalized = new Array(24).fill(null);
+    if (Array.isArray(rawSlots)) {
+      for (let i = 0; i < rawSlots.length; i++) {
+        const val = rawSlots[i];
+        if (val === null || val === undefined || val === "") continue;
+        requireValue(typeof val === "string" && val.length > 0 && val.length <= 256, "Invalid arcade slot listing ID.");
+        requireValue(!seen.has(val), `Duplicate listing "${val}" in arcade layout.`);
+        try {
+          this.#lookup(val, true);
+        } catch (err) {
+          if (err?.status === 404) requireValue(false, `Unknown listing "${val}" in arcade layout.`, 400);
+          throw err;
+        }
+        seen.add(val);
+        normalized[i] = val;
+      }
+    }
+    shared.delete(this.#sql);
+    this.rows("DELETE FROM arcade_layout");
+    for (let i = 0; i < 24; i++) {
+      if (normalized[i] !== null) {
+        this.rows(
+          "INSERT INTO arcade_layout(slot, id, updated_at, updated_by) VALUES (?, ?, ?, ?)",
+          i,
+          normalized[i],
+          now,
+          actor.id,
+        );
+      }
+    }
+    return { ok: true, slots: normalized };
   }
 }

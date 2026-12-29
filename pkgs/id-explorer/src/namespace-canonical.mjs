@@ -7,6 +7,7 @@ import { actionId, chainId, decode, initializeNamespaceActions, recordId, verify
 import { canReadNamespace, RESERVED_NAMESPACES } from "./namespace-policy.mjs";
 import { graphRecord, primaryGenesis, stableId, verifyActionReceipt } from "./namespace-registry.mjs";
 import { snapshotNamespaceAction } from "./namespace-signatures.mjs";
+import { TakedownPolicy } from "./takedown-policy.mjs";
 import { activeAccount, initializeNames } from "./namespace-state.mjs";
 
 const via = "server-canonical";
@@ -39,10 +40,12 @@ export class CanonicalNamespaces {
   #normalize;
   #key;
   #exists;
+  #takedowns;
 
   constructor(authority, { operator, key, normalize, exists }) {
     check(validPersonID(operator) && [key, normalize, exists].every(fn => typeof fn === "function"));
     this.#authority = authority;
+    this.#takedowns = new TakedownPolicy(authority);
     this.#operator = operator;
     this.#normalize = normalize;
     this.#key = key;
@@ -101,12 +104,13 @@ export class CanonicalNamespaces {
       classification: "public", via };
   }
 
-  #review(event, key) {
+  #review(event, key, binding) {
     const { sql } = this.#authority;
     const root = this.namespace(event.namespace);
     direct(event, root);
     check(activeAccount(sql, root.owner) && this.#key(root.owner) === key &&
       this.#exists(event.target, root.classification) === true &&
+      !this.#takedowns.bindingMarks({ ...event, binding }).some(mark => mark.state === "suspended") &&
       !sql("SELECT 1 FROM namespace_actions WHERE actor=? AND nonce=?", root.owner, event.nonce).length);
     const at = Date.now();
     check(event.at <= at);
@@ -126,12 +130,12 @@ export class CanonicalNamespaces {
     check(stamp.action === action && stamp.chain === chainId(chain) && stamp.member === null &&
       stamp.classification === "public" && !stamp.underDispute && stamp.key === key && stamp.timestamp === at &&
       await verifyActionReceipt(receipt, root.home));
-    const record = { signed, receipt, chain };
+    const record = { signed, receipt, chain }, id = recordId(record);
     return atomic(() => {
-      const final = this.#review(event, key);
+      const final = this.#review(event, key, id);
       check(final.root.home === root.home && final.at >= at);
       const row = sql(`INSERT INTO namespace_actions(id,namespace,classification,actor,nonce,record,path,rank,revoked)
-        VALUES(?,?,'public',?,?,?,?,?,NULL) RETURNING *`, recordId(record), root.namespace,
+        VALUES(?,?,'public',?,?,?,?,?,NULL) RETURNING *`, id, root.namespace,
         root.owner, event.nonce, JSON.stringify(record), event.path, versionRank(event.version))[0];
       return binding(root, decode(row), row.seq, "publish");
     });
@@ -171,7 +175,11 @@ export class CanonicalNamespaces {
     // Do not return a superseded result if a repoint raced verification.
     check(this.namespace(key).namespace === root.namespace && select()?.id === record.id &&
       this.#exists(record.event.target, "public") === true);
-    return binding(root, record, row.seq, rank === null ? "newest" : "version");
+    const result = binding(root, record, row.seq, rank === null ? "newest" : "version");
+    const marks = this.#takedowns.bindingMarks({ ...record.event, binding: record.id });
+    check(!marks.some(mark => mark.state === "suspended"));
+    if (marks.length) result.trace.takedowns = marks;
+    return result;
   }
 
   async history(key, path, ceiling, before = Number.MAX_SAFE_INTEGER) {

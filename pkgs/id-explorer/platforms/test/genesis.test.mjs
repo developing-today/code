@@ -111,7 +111,12 @@ test("Genesis descriptor, Contract #3 factory parity, and cartridge manifest are
   assert.equal(manifest.length, 1);
   const mRes = validateCartridgeManifest(manifest[0]);
   assert.equal(mRes.ok, true, mRes.errors?.join("; "));
+  assert.equal(manifest[0].sizeBytes, HOMEBREW_MD.byteLength);
   assert.equal(manifest[0].sha256, sha256Hex(HOMEBREW_MD));
+  assert.deepEqual(TRUNCATED_MD, HOMEBREW_MD.slice(0, 256));
+  for (const bad of [BAD_BOUNDS_MD, BAD_MAGIC_MD, BAD_VECTOR_MD]) {
+    assert.equal(bad.byteLength, HOMEBREW_MD.byteLength);
+  }
 });
 
 test("Genesis adapter enforces zero ambient Node/browser/nondeterminism APIs", () => {

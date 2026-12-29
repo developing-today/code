@@ -58,3 +58,34 @@ The online scorebook sends a fresh random challenge on each standings read. An e
 The scorebook displays server ranks across compatible releases. The optional Board ID field selects altered or non-primary settings explicitly. Navigation replaces a signed page so a previously withdrawn result does not survive in appended rows. Eligible offline runs use the same verified tier with an offline replay label. They cannot receive live trust. The public display offers no link to private replay evidence.
 
 Set `ID_BOARD_BROWSER=1` with Playwright Chromium available and run `node --experimental-transform-types --test test/score-host.test.mjs` for the mobile-width scorebook integration.
+
+## Retaining the evidence behind a signed board
+
+A competition using the graph archive sets `profile.custody` to the operator's
+pinned `{ app, manifest, binding, scope, policy }`. The app is the catalog
+UUID of the exact named release. These pins are part of the signed scoring
+policy. Use `custody: rankCustody(resolve)` from `src/rank-custody.mjs` in
+the trusted `scoreBoards` configuration. A profile with pins requires the
+adapter. A competition without pins stays private and supplies no proof of
+durable graph storage.
+
+The operator supplies `resolve({ owner, runId, release, ledger, effects, closure })`.
+Return `{ id, publication, host }` for an approved named release and its
+existing rank-purpose archive. Resolve the exact owner and run on the
+server. Only the first call, with no closure ID, may stage a new record.
+Check consent and eligibility for every object before retaining it. Use
+the ledger descriptor and bytes supplied by the adapter for the signed
+upload. They commit to the claims before signing, including the transcript
+digest, result, release, policy, attestation and effect positions. Keep the
+original transcript in its separate authorized store. No raw input is
+included in the 64-byte commitment.
+
+Use the public closure verifier's existing `rank` plan, with the approved
+validator digest and every consumed effect descriptor. The server resolves
+the recorded binding independently. An unrelated object with a different
+descriptor cannot replace a requested file. A supplied closure ID requires
+read-only lookup. Never rebuild missing evidence from a player or peer on
+that path. Both signature completion and each standings read reopen
+the exact retained record. The host must invalidate the policy revision on
+access or availability changes, including during an asynchronous operation.
+An unverified result cannot suppress another eligible score.

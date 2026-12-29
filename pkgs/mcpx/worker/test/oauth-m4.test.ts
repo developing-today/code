@@ -25,6 +25,7 @@ import {
 } from "../src/oauth";
 import { MemoryKV } from "./memory-kv";
 import { LAUNCHPAD_CATALOG_SCOPE, LAUNCHPAD_CATALOG_TOOL } from "../src/launchpad-mcp";
+import { ID_NAV_SCOPE, ID_NAV_TOOL } from "../src/id-mcp";
 
 const TEAM_DOMAIN = "team.example.com";
 const AUD = "authorize-app-aud";
@@ -998,6 +999,121 @@ describe("private Launchpad catalog enrollment and routing", () => {
     const tokenBody = (await tokens.json()) as { access_token: string };
     expect((await worker.fetch(mcpPost("/mcp", tokenBody.access_token, call), env)).status).toBe(200);
     expect(catalogCalls).toHaveLength(1);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// #32882: id.nav owner grant minting — the id counterpart of the Launchpad
+// catalog grant above. Oracle: the id-mcp.ts grant contract — a token may
+// carry id_owner_grant only when the owner explicitly approved the exact
+// pair (scope id:nav:read + capability id.nav) through the Access-verified
+// /authorize flow or an owner bootstrap mint; partial pairs are refused,
+// and a refresh that drops the pair drops the grant.
+describe("private id.nav owner grant enrollment (#32882)", () => {
+  it("oracle(id grant): mints id_owner_grant for the explicitly approved exact pair", async () => {
+    const { env } = makeTestEnv();
+    stubFetch();
+    const { tokenRes } = await authorizeAndExchange(env, {
+      scope: ID_NAV_SCOPE,
+      capabilities: ID_NAV_TOOL,
+    });
+    expect(tokenRes.status).toBe(200);
+    const { access_token } = (await tokenRes.json()) as { access_token: string };
+    const auth = await authenticateAccessToken(mcpPost("/mcp", access_token), env);
+    expect(auth.ok && auth.token.id_owner_grant).toBe(true);
+    expect(auth.ok && auth.token.launchpad_owner_grant).toBeUndefined();
+  });
+
+  it("oracle(id grant): rejects partial id.nav approval requests", async () => {
+    const { env } = makeTestEnv();
+    stubFetch();
+    const clientId = await registerClient(env);
+    const pkce = await pkcePair();
+    const jwt = await accessJwt();
+    for (const extra of [
+      { scope: ID_NAV_SCOPE, capabilities: "" },
+      { scope: "mcpx", capabilities: ID_NAV_TOOL },
+      { scope: ID_NAV_SCOPE, capabilities: "id.*" },
+    ]) {
+      const page = await worker.fetch(
+        new Request(buildAuthorizeUrl(clientId, pkce.challenge, extra), {
+          headers: { "cf-access-jwt-assertion": jwt },
+        }),
+        env,
+      );
+      expect(page.status).toBe(400);
+    }
+  });
+
+  it("oracle(id grant): drops the grant when a refresh downscopes away from the pair", async () => {
+    const { env } = makeTestEnv();
+    stubFetch();
+    const { clientId, tokenRes } = await authorizeAndExchange(env, {
+      scope: "mcpx " + ID_NAV_SCOPE,
+      capabilities: "mcpx:discovery," + ID_NAV_TOOL,
+    });
+    expect(tokenRes.status).toBe(200);
+    const tokens = (await tokenRes.json()) as { access_token: string; refresh_token: string };
+    const narrowed = await worker.fetch(
+      new Request("https://mcpx.security.cab/token", {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          grant_type: "refresh_token",
+          refresh_token: tokens.refresh_token,
+          client_id: clientId,
+          scope: "mcpx",
+        }),
+      }),
+      env,
+    );
+    expect(narrowed.status).toBe(200);
+    const after = (await narrowed.json()) as { access_token: string };
+    const auth = await authenticateAccessToken(mcpPost("/mcp", after.access_token), env);
+    expect(auth.ok && auth.token.id_owner_grant).toBeUndefined();
+  });
+
+  it("oracle(id grant): bootstrap mint issues the grant and binds the exchange to its client", async () => {
+    const { env } = makeTestEnv();
+    stubFetch();
+    const mint = (jwt: string, extra: Record<string, unknown> = {}) =>
+      worker.fetch(
+        new Request("https://mcpx.security.cab/oauth/bootstrap/mint", {
+          method: "POST",
+          headers: { "content-type": "application/json", "cf-access-jwt-assertion": jwt },
+          body: JSON.stringify({
+            seat: "idnav-fixture",
+            client_id: "fixture-cli",
+            scope: ID_NAV_SCOPE,
+            capabilities: [ID_NAV_TOOL],
+            ...extra,
+          }),
+        }),
+        env,
+      );
+    const exchange = (bootstrap_token: string, client_id: string) =>
+      worker.fetch(
+        new Request("https://mcpx.security.cab/oauth/bootstrap/exchange", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ bootstrap_token, client_id }),
+        }),
+        env,
+      );
+    const jwt = await accessJwt();
+    expect((await mint(jwt, { capabilities: [] })).status).toBe(400);
+    const wrongClientMint = await mint(jwt);
+    expect(wrongClientMint.status).toBe(201);
+    const wrongClient = (await wrongClientMint.json()) as { bootstrap_token: string };
+    expect((await exchange(wrongClient.bootstrap_token, "different-cli")).status).toBe(400);
+    const validMint = await mint(jwt);
+    expect(validMint.status).toBe(201);
+    const valid = (await validMint.json()) as { bootstrap_token: string };
+    const tokens = await exchange(valid.bootstrap_token, "fixture-cli");
+    expect(tokens.status).toBe(200);
+    const { access_token } = (await tokens.json()) as { access_token: string };
+    const auth = await authenticateAccessToken(mcpPost("/mcp", access_token), env);
+    expect(auth.ok && auth.token.id_owner_grant).toBe(true);
   });
 });
 

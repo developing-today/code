@@ -103,8 +103,13 @@ cd pkgs/id/packages/id-sim-sdk
 roc test tests/package.roc
 ```
 
-The [consumer suite](tests/package.roc) includes `Fixed0014z` for fixed-point
-bounds, rounding, checked arithmetic and invalid input handling.
+The [consumer suite](tests/package.roc) exposes 20 test modules (`Consumer`,
+`ComponentConsumer`, `DenseConsumer`, `EntitiesConsumer`, `FixedConsumer`,
+`KinematicsConsumer`, `MotionConsumer`, `SimSnapshotConsumer`, `SparseConsumer`,
+`DistanceConsumer`, `FixedSqrtConsumer`, `MagnitudeConsumer`, `DotConsumer`,
+`CrossConsumer`, `LerpConsumer`, `RadiusConsumer`, `CircleBoxConsumer`,
+`FirstMovesConsumer`, `KinematicsVecOpsConsumer`, and `Fixed0014z`, covering
+fixed-point bounds, rounding, checked arithmetic, and invalid input handling).
 
 ## Scheduled CI & Fleet Registry
 

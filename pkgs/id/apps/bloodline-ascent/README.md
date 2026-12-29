@@ -135,3 +135,13 @@ python3 -I pkgs/id/scripts/roc_app_census.py --check --app bloodline-ascent
 - `program/build.sh`, `web/build.sh`, and `stdio/build.sh` each delegate to `pkgs/id/scripts/build-midway.sh`.
 - `roc test pkgs/id/apps/bloodline-ascent/game/main.roc` runs the 57 inline `expect` checks in `game/Game.roc`.
 - `node pkgs/id/apps/bloodline-ascent/test-web.mjs` verifies web WASM movement, canonical `BA1` snapshot taping, and restore across instances against `web/bloodline-ascent-web.wasm`.
+
+## Host ABI & Platform Contracts
+
+Follows the [`roc-world` Host ABI](../../examples/roc-world/ABI.md):
+
+- **`program/main.roc` (`roc-world`):** Binds `../../../examples/roc-world/platform.roc` with `program = Game.program` (`init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore`; `game/Game.roc:138`).
+- **`web/main.roc` (`roc-web-wasm`):** Binds `../../../examples/roc-web-wasm/platform.roc` with `program = Game.program`; built by `web/build.sh` (via `pkgs/id/scripts/build-midway.sh`) to `web/bloodline-ascent-web.wasm`, matching `app.toml` `wasm_bundle`.
+- **`stdio/main.roc` (`roc-stdio`):** Binds `../../../examples/roc-stdio/platform.roc` with `program = Game.stdio_program` (`game/Game.roc:145`).
+- **ABI Callbacks & Capabilities:** `layout` (`game/Game.roc:2078`) delegates to `view(m)`; `wants = |_m| "{}"` (`game/Game.roc:2081`) emits the empty capability envelope while `app.toml` declares `purity = "pure"` and `permissions = ["graph", "graph.read"]` for pure graph-record export via `records` (`game/Game.roc:2496`); `snapshot` (`game/Game.roc:2543`) and `restore` (`game/Game.roc:2552`) implement canonical `BA1` command-log serialization.
+- **Text-Surface Adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`):** Hosted through `program/main.roc` with `default_surface = "text"` and `line_mode = true`.

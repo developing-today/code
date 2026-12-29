@@ -10,10 +10,11 @@ import { GraphForks, verifyFork } from "../src/graph-forks.mjs";
 import { mergeRevisions } from "../src/graph-compare.mjs";
 import { signControl } from "../src/namespace-control-signatures.mjs";
 import { NamespaceDelegates } from "../src/namespace-delegates.mjs";
-import { NamespaceAuthority } from "../src/namespace-registry.mjs";
+import { graphRecord, NamespaceAuthority } from "../src/namespace-registry.mjs";
 import { rankNamespaces, RANK_SIGNALS } from "../src/namespace-ranking.mjs";
 import { NamespaceSignals } from "../src/namespace-signals.mjs";
 import { signNamespaceAction } from "../src/namespace-signatures.mjs";
+import { exerciseOwner } from "./owner-browser-proof.mjs";
 import { catalogDb } from "./catalog-db.mjs";
 
 const [alice, bob] = ["a", "b"].map(c => "u-" + c.repeat(64));
@@ -51,7 +52,7 @@ async function fixture(storage) {
   const trust = {
     active: actor => actor === alice && state.active,
     key: actor => keys.get(actor).publicKey, ceiling: () => "private",
-    object: target => originals.get(target), canRead: target => known.has(target),
+    object: target => originals.get(target), canRead: target => known.has(target) && target !== state.hidden,
     authorize: () => id(5), bindings: target => bindings.filter(row => row.target === target),
     merge: mergeRevisions, policy: () => id(6), eligible: () => true, exists: target => known.has(target),
     normalize: raw => ({ raw, normalized: raw.toLowerCase(), skeleton: raw.toLowerCase() }),
@@ -108,8 +109,9 @@ async function fixture(storage) {
     const input = process.env.ID_GRAPH_DOCUMENT_INPUT;
     documents = documentFork(alice, input ? JSON.parse(await readFile(input, "utf8")) : undefined);
     documents.authority = { home, actor: alice, ...roots.get(alice),
-      signer: keys.get(alice).publicKey, classification: "private" };
+      signer: keys.get(alice).publicKey, classification: "private", authorization: id(5) };
     trust.documentMerge = documents.documentMerge;
+    trust.documentRevision = documents.documentRevision;
     const { base, left, right } = documents;
     originals.set(base.id, { ...base, proof: id(21) });
     known.add(base.id);
@@ -123,6 +125,15 @@ async function fixture(storage) {
   const journal = selection();
   async function host(operation, value) {
     if (operation === "view") return encode(await forks.view(value, alice));
+    if (operation === "decision") {
+      const record = await forks.documentDecision(value.target, value.expected, alice);
+      if (process.env.ID_GRAPH_DOCUMENT_OUTPUT) {
+        await writeFile(process.env.ID_GRAPH_DOCUMENT_OUTPUT,
+          JSON.stringify({ record, decision: JSON.stringify(record), authority: documents.authority }), { flag: "wx", mode: 0o600 });
+      }
+      state.prepared = record.id;
+      return record.id;
+    }
     if (operation === "similar") return value === base.id ? [similar.id, binary.id] : [];
     if (operation === "preview") {
       state.previews++;
@@ -136,13 +147,16 @@ async function fixture(storage) {
     }
     if (operation === "resolve") return journal.resolve(value.parent, value.options);
     if (operation === "choices") return journal.choices(value);
+    if (operation === "replayChoice") return journal.replayChoice(value.parent, value.ledger);
+    if (operation === "currentChoices") return journal.currentChoices(value);
     if (operation === "remember") return journal.remember(value);
     throw Error("Unknown host call");
   }
-  return { host, state, documents, base, left, right, similar, binary, hidden, selection, commits, forks, bindings };
+  const sign = event => signControl(keys.get(alice).secret, event);
+  return { host, state, bind, trust, documents, base, left, right, similar, binary, hidden, selection, commits, forks, bindings, sign };
 }
 
-const storage = catalogDb();
+const storage = catalogDb(process.env.ID_GRAPH_DOCUMENT_CATALOG);
 const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN || undefined });
 try {
   const f = await fixture(storage);
@@ -150,7 +164,7 @@ try {
   page.setDefaultTimeout(6000);
   const errors = [];
   page.on("pageerror", e => errors.push(String(e)));
-  const modules = ["src/graph-fork-view", "src/graph-compare", "src/namespace-registry",
+  const modules = ["src/graph-browser", "src/graph-fork-view", "src/graph-compare", "src/namespace-registry",
     "src/namespace-state", "src/linked-ids", "graph/pack", "graph/blake3"];
   const files = new Map(await Promise.all(modules.map(async module => ["/" + module + ".mjs",
     await readFile(new URL("../" + module + ".mjs", import.meta.url), "utf8")])));
@@ -169,11 +183,18 @@ try {
     const decode = json => JSON.parse(json, (key, data) => key === "bytes" ? Uint8Array.from(data) : data);
     window.session = new AbortController();
     window.ui = mountForkView(document.querySelector("main"), {
-      signal: session.signal, query, view: async id => decode(await catalog("view", id)),
+      signal: session.signal, query, view: async id => {
+        const view = decode(await catalog("view", id));
+        if (window.hold === id) await new Promise(resolve => { window.resume = resolve; });
+        return view;
+      },
       preview: async input => decode(await catalog("preview", input)),
       commit: ({ operation, data, output }) => catalog("commit", { operation, data, output: { ...output, bytes: [...output.bytes] } }),
       resolve: (parent, options) => catalog("resolve", { parent, options }),
-      remember: record => catalog("remember", record), choices: parent => catalog("choices", parent),
+      remember: record => catalog("remember", record), currentChoices: parent => catalog("currentChoices", parent),
+      choices: parent => catalog("choices", parent),
+      replayChoice: (parent, ledger) => catalog("replayChoice", { parent, ledger }),
+      prepareDocument: (target, expected) => catalog("decision", { target, expected }),
       similar: parent => catalog("similar", parent),
     });
     await ui.open(base);
@@ -192,8 +213,10 @@ try {
   await heading("Related posts").waitFor();
   await click("Compare " + short(binary.id));
   await page.getByText(/^Line comparison unavailable/).waitFor();
+  assert.equal(await page.locator(".gf-similarity").count(), 0);
   assert.equal(await page.locator("pre.gf-add").count(), 0);
   await click("Compare " + short(left.id));
+  await wait("60% shared lines");
   await page.locator("pre.gf-add").first().waitFor();
   assert.ok((await page.locator("pre.gf-remove").allTextContents()).join("").includes("Before"));
   await click("Open " + short(left.id));
@@ -224,6 +247,18 @@ try {
   assert.equal(saved[2].trace.policy, id(6));
   assert.notEqual(saved[1].trace.winner, saved[2].trace.winner);
   assert.deepEqual(await reopened.replay(saved[1].ledger), saved[1]);
+  await click("Review decisions");
+  const receipts = page.getByRole("region", { name: "Decision history" });
+  await receipts.getByLabel("Recent decision").selectOption(saved[1].ledger);
+  await click("Replay decision");
+  await heading("Recorded ranked choice").waitFor();
+  for (const expected of [saved[1].ledger, left.id, saved[1].trace.winner, id(6), id(7), "live"])
+    await receipts.getByText(expected, { exact: true }).waitFor();
+  await click("Open recorded child");
+  await wait(left.id);
+  await click("Back");
+  await button("Open ranked").waitFor();
+  assert.deepEqual(await reopened.choices(base.id), saved);
   assert.equal(f.state.rankings, rankings);
   f.state.active = false;
   await assert.rejects(reopened.replay(saved[1].ledger), /Fork selection unavailable/);
@@ -233,6 +268,45 @@ try {
   await click("Open pinned");
   await wait(left.id);
   await open(base.id);
+
+  // After withdrawal, both former choices remain readable but neither is current.
+  await click("Pin " + short(right.id));
+  await wait("Saved exact pin · " + short(right.id));
+  f.state.hidden = right.id;
+  assert.ok(await open(base.id));
+  assert.equal(await button("Open pinned").count(), 0);
+  assert.equal(await button("Open ranked").count(), 0);
+  f.state.hidden = null;
+  assert.ok(await open(base.id));
+  await click("Pin " + short(left.id));
+  await wait("Saved exact pin · " + short(left.id));
+  for (let i = 0; i < 32; i++) {
+    const { target, rule, trace } = await reopened.resolve(base.id, { query });
+    await reopened.remember({ parent: base.id, target, rule, trace });
+  }
+  const afterFollows = f.state.rankings;
+  await click("Review decisions");
+  await receipts.getByLabel("Decision ledger ID").waitFor();
+  assert.equal(await receipts.locator("option").count(), 32);
+  await receipts.getByLabel("Decision ledger ID").fill(saved[0].ledger);
+  await click("Replay decision");
+  await heading("Recorded pin").waitFor();
+  // Visibility can be withdrawn between inspecting the receipt and opening the child.
+  f.state.hidden = left.id;
+  await click("Open recorded child");
+  await wait("Decision unavailable. Reopen the history to try again.");
+  assert.equal(await receipts.locator("code").count(), 0);
+  assert.equal(await button("Open recorded child").count(), 0);
+  f.state.hidden = null;
+  await click("Refresh");
+  await click("Open pinned");
+  await wait(left.id);
+  assert.equal(f.state.rankings, afterFollows);
+  await open(base.id);
+  await click("Open ranked");
+  await wait(right.id);
+  await open(base.id);
+  console.log("PASS current pin survives 32 ranked choices and withdrawn choices do not restore older children");
 
   await click("Review merge");
   await heading("Three-way merge").waitFor();
@@ -291,6 +365,119 @@ try {
   await wait("text · private · Personal edit");
   assert.equal(f.commits[2].signed.event.data.classification, "private");
   assert.equal(f.commits[2].signed.event.data.nominated, false);
+
+  // The same original bytes reached through different parents or
+  // operations must retain three distinct signed histories.
+  const restored = new Set([base.id]);
+  for (const [parent, operation] of [[left.id, "update"], [right.id, "update"], [left.id, "fork"]]) {
+    assert.ok(await open(parent));
+    await click("Create " + operation);
+    await textInput.fill(new TextDecoder().decode(base.bytes));
+    await click("Review " + operation);
+    const input = graphRecord({ schema: "id.fork.edit/v1", parent, operation }).id;
+    const target = descriptor({ ...base.file, sources: [input] });
+    await wait(target);
+    await click("Publish " + operation);
+    await wait("text · public · Personal edit");
+    const revision = await f.forks.view(target, alice);
+    assert.equal(revision.revision.signed.event.operation, operation);
+    assert.deepEqual(revision.parents, [parent]);
+    assert.deepEqual(revision.object.bytes, base.bytes);
+    assert.equal(revision.bindings.length, 0);
+    restored.add(target);
+  }
+  assert.equal(restored.size, 4);
+  const ancestor = await f.forks.view(base.id, alice);
+  assert.equal(ancestor.revision, null);
+  assert.deepEqual(ancestor.object.file, base.file);
+  assert.deepEqual(ancestor.object.bytes, base.bytes);
+  assert.equal(f.bindings.length, 4);
+  console.log("PASS reverts and convergent edits keep their own signed parents and leave the ancestor untouched");
+
+  // An update on each fork should be selectable without turning
+  // the sibling, earlier merge or a related post into a new base.
+  async function advance(parent, text) {
+    const child = revision(text);
+    await f.host("commit", { operation: "update", data: {
+      target: child.id, base: parent, parents: [parent], classification: "public", nominated: false,
+    }, output: { file: child.file, bytes: [...child.bytes] } });
+    return child.id;
+  }
+  const original = new TextDecoder().decode(base.bytes);
+  const a = await advance(left.id, original.replace("Before", "Edited left"));
+  const b = await advance(right.id, original.replace("Original", "Edited right"));
+  const choose = async (side, target) => {
+    await click("Advance " + side.toLowerCase());
+    await page.getByLabel(side + " revision").selectOption(target);
+  };
+  const review = async () => {
+    await choose("Left", a);
+    await choose("Right", b);
+    assert.equal(await button("Pin " + short(a)).count(), 0);
+    await click("Review merge");
+    await heading("Resolved preview").waitFor();
+    for (const expected of ["Base · " + short(base.id), "Left · " + short(a), "Right · " + short(b)])
+      await wait(expected);
+  };
+  await open(base.id);
+  await review();
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await click("Undo left");
+  await button("Undo left").waitFor({ state: "detached" });
+  assert.equal(await button("Publish merge").count(), 0);
+  assert.equal(await page.getByLabel("Left revision").inputValue(), left.id);
+  assert.equal(await page.getByLabel("Right revision").inputValue(), b);
+  await click("Undo right");
+  await button("Undo right").waitFor({ state: "detached" });
+  assert.equal(await page.getByLabel("Right revision").inputValue(), right.id);
+  await review();
+  const count = f.commits.length;
+  f.state.hidden = left.id;
+  await click("Publish merge");
+  await button("Reload branches").waitFor();
+  assert.equal(f.commits.length, count);
+  assert.equal(await page.locator("pre, select").count(), 0);
+  assert.equal(await button("Publish merge").count(), 0);
+  f.state.hidden = null;
+  await click("Reload branches");
+  await review();
+  await click("Publish merge");
+  await wait("text · public · Personal edit");
+  const joined = f.commits.at(-1).signed.event.data;
+  assert.equal(joined.base, base.id);
+  assert.deepEqual(joined.parents, [a, b]);
+  assert.equal(new TextDecoder().decode((await f.forks.view(joined.target, alice)).object.bytes),
+    original.replace("Before", "Edited left").replace("Original", "Edited right"));
+
+  const chain = [a];
+  for (let depth = 3; depth <= 8; depth++)
+    chain.push(await advance(chain.at(-1), "Depth " + depth + "\n"));
+  await open(base.id);
+  for (const tip of chain) await choose("Left", tip);
+  await wait("Depth limit reached");
+  assert.equal(await button("Advance left").count(), 0);
+  assert.equal(await button("Undo left").count(), 1);
+  await click("Undo left");
+  await button("Advance left").waitFor();
+  assert.equal(await page.getByLabel("Left revision").inputValue(), chain.at(-2));
+
+  // A delayed selection must not repaint the newer revision or clear
+  // its controls after a navigation.
+  await open(base.id);
+  await page.evaluate(id => { window.hold = id; }, left.id);
+  await click("Advance left");
+  await page.waitForFunction(() => typeof window.resume === "function");
+  assert.ok(await open(similar.id));
+  await page.evaluate(() => {
+    delete window.hold;
+    window.resume();
+    return new Promise(requestAnimationFrame);
+  });
+  await wait(similar.id);
+  assert.equal(await button("Undo left").count(), 0);
+  assert.equal(await button("Reload branches").count(), 0);
+  console.log("PASS scoped descendant merge, independent undo, depth bound, stale navigation and access withdrawal");
+
   await open(binary.id);
   assert.equal(await button("Create update").count(), 0);
   await wait("Preview unavailable for this format or size.");
@@ -323,16 +510,81 @@ try {
     assert.deepEqual(saved.parents, [left.id, right.id]);
     const pm = JSON.parse(new TextDecoder().decode(saved.object.bytes));
     assert.equal(pm.content[0].content[0].text, "a blue cat!");
-    if (process.env.ID_GRAPH_DOCUMENT_OUTPUT) {
-      await writeFile(process.env.ID_GRAPH_DOCUMENT_OUTPUT,
-        JSON.stringify({ record, authority: f.documents.authority }), { flag: "wx", mode: 0o600 });
-    }
+    const prepare = button("Prepare signed decision");
+    await prepare.evaluate(node => node.click());
+    assert.equal(f.state.prepared, undefined);
+    await prepare.tap();
+    await heading("Decision ready for owner review").waitFor();
+    assert.equal(f.state.prepared, record.id);
+    const decision = () => f.forks.documentDecision(saved.object.id, record.id, alice);
+    await assert.rejects(f.forks.documentDecision(saved.object.id, record.id, bob));
+    await assert.rejects(f.forks.documentDecision(saved.object.id, id(88), alice));
+    f.state.active = false;
+    await assert.rejects(decision());
+    f.state.active = true;
+    assert.deepEqual(await decision(), record);
     f.documents.revoke();
+    await assert.rejects(decision());
     await assert.rejects(f.forks.preview({ base: base.id, left: left.id, right: right.id }, alice));
     console.log("PASS signed private document fork, explicit step choice and independent edit");
   }
+  if (!f.documents) {
+    const { intakeFor } = await import("./takedown-accounts.mjs");
+    const binding = f.bindings.find(b => b.target === left.id && b.current);
+    const report = await intakeFor({ db: storage, query: binding });
+    const bytes = await report(left.file.hash);
+    const rule = await report(binding.binding, "binding");
+    const name = await report(digest(new TextEncoder().encode(query.name)), "name");
+    const show = () => page.getByText("Provenance and bindings", { exact: true }).click();
+    await open(left.id);
+    await show();
+    for (const scope of ["object", "binding", "name"]) await wait(scope + " · under takedown review · abusive-content");
+    const marks = page.locator(".gf-review");
+    assert.equal(await marks.count(), 3);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    assert.equal((await page.locator("main").textContent()).includes("Private report"), false);
+    f.state.preferred = left.id;
+    const follow = () => f.forks.resolve(base.id, alice, { query });
+    assert.equal((await follow()).target, left.id);
+    await rule.suspend();
+    await click("Refresh");
+    await show();
+    await wait("binding · suspended · abusive-content");
+    assert.equal((await follow()).target, right.id);
+    assert.equal((await f.forks.resolve(base.id, alice, { pin: left.id })).target, left.id);
+    await name.suspend();
+    await rule.clear();
+    assert.equal((await follow()).target, right.id);
+    await name.clear();
+    assert.equal((await follow()).target, left.id);
+    await bytes.suspend();
+    await click("Refresh");
+    await wait("Revision unavailable for this reader.");
+    assert.equal(await marks.count(), 0);
+    assert.equal(await f.forks.view(left.id, alice), null);
+    assert.equal(await f.forks.resolve(base.id, alice, { pin: left.id }), null);
+    assert.equal((await follow()).target, right.id);
+    const renamed = { ...left.file, label: "Another title" };
+    const republish = () => f.host("commit", { operation: "fork", data: {
+      target: descriptor(renamed), base: base.id, parents: [base.id], classification: "public", nominated: true,
+    }, output: { file: renamed, bytes: [...left.bytes] } });
+    await assert.rejects(republish());
+    await bytes.clear();
+    await republish();
+    assert.ok(await open(left.id));
+    await show();
+    assert.equal(await marks.count(), 0);
+    assert.equal((await follow()).target, left.id);
+    console.log("PASS current signed object and binding review, scoped withdrawal, exact pin and restoration");
+  }
   await page.evaluate(() => session.abort());
   assert.equal(await page.getByRole("region", { name: "Revision explorer" }).count(), 0);
+  if (!f.documents) {
+    const privateStore = catalogDb();
+    try {
+      await exerciseOwner(browser, files, privateStore, await fixture(privateStore), { alice, bob, query });
+    } finally { privateStore.close(); }
+  }
   assert.deepEqual(errors, []);
   console.log("PASS signed siblings, provenance, binding history, similarity vs links, binary diff refusal, pin vs changing rank, signed journal replay, two conflicts, private fork and nominated update");
 } finally {

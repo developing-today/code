@@ -61,7 +61,7 @@ Each seed shifts fault starting positions and quake schedules deterministically 
 
 ## Records, Wants, and Snapshots
 
-- **`wants`**: Returns `{"v":1,"subscribe":[],"requests":[]}` (pure, zero host clock or capability requests).
+- **`wants`**: Returns `"{}"` unconditionally (`game/Game.roc:983-984`; pure, zero host clock or capability requests per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)).
 - **`records`**: Emits JSON with `air`, `saved`, `turns`, `stage`, `stages_cleared`, `braces`, `braces_used`, `par_braces`, `integrity`, `blocked`, `collapses`, `hints`, `medal` (`"Gold" | "Silver" | "Bronze" | "none"`), `quake_in`, `quake_vec` (`"<dir>@c<col>r<row>"`), and `app_result` (`app_id: "faultline"`, `result_kind: "completion"`, `players: ["guide"]`, `outcome` in `"in_progress" | "rescued" | "crushed" | "out_of_air"`, `score`, `summary`).
 - **Snapshots** (`max_path_bytes = 180`, path bytes limited to `w`, `a`, `s`, `d`, `x`, `b`, `u`, plus `h` for a paid hint; legacy saves without `h` restore exactly as before):
   - `F1<shift:2><path>` (`4..=184` bytes, `shift` `00..=12`): classic Stage 1 replay snapshot (used when `stage == 1` and `cleared == 0`).
@@ -78,21 +78,33 @@ Declared in `app.toml`:
 - **Platforms**: `["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]` (`default_surface = "text"`, `line_mode = true`, `layout` switches from stacked `view` to a side-by-side status panel at `width >= 76`).
 - **Purity & Permissions**: `purity = "pure"`, `permissions = []`.
 
-Build and test commands (from `pkgs/id/`):
+Build and test commands (from the repository root):
 
-- `roc test apps/faultline/game/main.roc` — runs the 84 inline `expect` tests in `game/Game.roc` covering classic evacuation, cascade determinism, live brace interception, undo locking, campaign progression, medals, responsive layout, F1/F2 round-trips, declared buttons, goal/danger/feedback lines, paid hints, and next-after-loss/new-cycle progression.
-- `apps/faultline/program/build.sh` — builds the `roc-world` target.
-- `apps/faultline/web/build.sh` — builds `web/faultline-web.wasm`.
-- `apps/faultline/stdio/build.sh` — builds the `roc-stdio` binary.
+- `nix develop ./pkgs/id --command roc test pkgs/id/apps/faultline/game/main.roc` — runs the 85 inline `expect` tests in `game/Game.roc` covering classic evacuation, cascade determinism, live brace interception, undo locking, campaign progression, medals, responsive layout, F1/F2 round-trips, declared buttons, goal/danger/feedback lines, paid hints, and next-after-loss/new-cycle progression.
+- `nix develop ./pkgs/id --command roc check pkgs/id/apps/faultline/program/main.roc` — type-checks the `roc-world` entrypoint.
+- `nix develop ./pkgs/id --command roc check pkgs/id/apps/faultline/web/main.roc` — type-checks the `roc-web-wasm` entrypoint.
+- `nix develop ./pkgs/id --command roc check pkgs/id/apps/faultline/stdio/main.roc` — type-checks the `roc-stdio` entrypoint.
+- `nix develop ./pkgs/id --command bash pkgs/id/apps/faultline/program/build.sh` — builds the `roc-world` target.
+- `nix develop ./pkgs/id --command bash pkgs/id/apps/faultline/web/build.sh` — builds `web/faultline-web.wasm`.
+- `nix develop ./pkgs/id --command bash pkgs/id/apps/faultline/stdio/build.sh` — builds the `roc-stdio` binary.
+- `python3 -I pkgs/id/scripts/roc_app_census.py --check --app faultline` — validates manifest and platform census metadata.
 
 ## Host ABI & Platform Contracts
 
-- **Canonical ABI specs**: [roc-world/ABI.md](../../examples/roc-world/ABI.md) (native `roc-world` host ABI) and [roc-web-wasm/ABI.md](../../examples/roc-web-wasm/ABI.md) (browser WASM host ABI).
+- **Canonical ABI & capability specs**: [`roc-world/ABI.md`](../../examples/roc-world/ABI.md) (and [`roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)), [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md) (browser WASM host ABI), [`roc-stdio/README.md`](../../examples/roc-stdio/README.md) & [`stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig) (`roc-stdio` line host), and [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md).
 - **Platform bindings**:
-  - `program/main.roc` — binds `Game.program` to the `roc-world` platform.
-  - `web/main.roc` — binds `Game.program` to the `roc-web-wasm` platform (`wasm_bundle = "web/faultline-web.wasm"`).
-  - `stdio/main.roc` — binds `Inspect.stdio(Game.program)` (via `id-midway-kit`) to the `roc-stdio` platform.
+  - `program/main.roc` — binds `Game.program` (`game/Game.roc:78-88`) to [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc).
+  - `web/main.roc` — binds `Game.program` (`game/Game.roc:78-88`) to [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) (`wasm_bundle = "web/faultline-web.wasm"`).
+  - `stdio/main.roc:12` — wraps `Game.program` via `Inspect.stdio(Game.program)` from [`../../packages/id-midway-kit/package.roc`](../../packages/id-midway-kit/package.roc) against [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc).
 - **Manifest & capability parity (`app.toml` vs `game/Game.roc`)**:
   - `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`.
-  - `purity = "pure"`, `permissions = []`.
-  - `wants` (`game/Game.roc:753-754`) returns `"{}"` unconditionally (`wants = |_m| "{}"`), matching `purity = "pure"` and `permissions = []` with zero runtime ABI drift.
+  - `app.toml:22-23` declares `purity = "pure"`, `permissions = []`.
+  - `wants` (`game/Game.roc:983-984`) returns `"{}"` unconditionally (`wants = |_m| "{}"`), matching `purity = "pure"` and `permissions = []` with zero runtime ABI drift.
+
+## Fleet Schedule & CI References
+
+Automated checks and scheduled runs covering `pkgs/id` components are tracked in the repository's central schedule registry and GitHub Actions workflows:
+
+- [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
+- [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC).
+- [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC).

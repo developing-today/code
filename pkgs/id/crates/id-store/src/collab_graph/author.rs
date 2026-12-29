@@ -211,7 +211,7 @@ impl SignedBatch {
                 && (header.seq_num == 0) == header.backlink.is_none()
                 && (1..=1000).contains(&x.steps)
                 && x.base_version <= MAX_INDEX - x.steps
-                && (1..=wire::STEP_BYTES as u64).contains(&x.step_bytes)
+                && (x.steps..=wire::STEP_BYTES as u64).contains(&x.step_bytes)
                 && x.step_bytes < frame_bytes,
             "invalid signed batch"
         );

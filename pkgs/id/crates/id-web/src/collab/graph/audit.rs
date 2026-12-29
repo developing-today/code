@@ -4,8 +4,10 @@ use id_core::hex::hex_encode;
 use id_store::collab_graph::audit::{Pins, Recording};
 use serde::Serialize;
 
-use super::{Access, Batch, GraphHost, SignedBatch, View, advance, canonical, fold_frame,
-    mode, permitted_author, snapshot_bytes};
+use super::{
+    Access, Batch, GraphHost, SignedBatch, View, advance, canonical, fold_frame, mode,
+    permitted_author, snapshot_bytes,
+};
 
 /// Independent custody evidence. A failed lookup establishes neither state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -85,15 +87,22 @@ pub struct Reader {
 }
 
 fn missing(gaps: &mut Vec<Gap>, batch: &Batch, status: Availability) {
-    if let Some(last) = gaps.last_mut().filter(|g| g.author == batch.author
-        && g.availability == status && g.last.checked_add(1) == Some(batch.author_sequence)
-        && g.end.checked_add(1) == Some(batch.sequence)) {
+    if let Some(last) = gaps.last_mut().filter(|g| {
+        g.author == batch.author
+            && g.availability == status
+            && g.last.checked_add(1) == Some(batch.author_sequence)
+            && g.end.checked_add(1) == Some(batch.sequence)
+    }) {
         last.last = batch.author_sequence;
         last.end = batch.sequence;
     } else {
         gaps.push(Gap {
-            author: batch.author.clone(), first: batch.author_sequence, last: batch.author_sequence,
-            start: batch.sequence, end: batch.sequence, availability: status,
+            author: batch.author.clone(),
+            first: batch.author_sequence,
+            last: batch.author_sequence,
+            start: batch.sequence,
+            end: batch.sequence,
+            availability: status,
         });
     }
 }
@@ -102,29 +111,39 @@ fn missing(gaps: &mut Vec<Gap>, batch: &Batch, status: Availability) {
 /// each step through the first missing body. Malformed data or unknown
 /// authority is always a verification failure.
 pub fn replay(
-    host: &dyn GraphHost, evidence: &Recording, pins: Pins<'_>, reader: Reader,
-    predecessor: impl Fn(&Batch) -> bool, custody: impl Fn(&Batch) -> Option<Availability>,
+    host: &dyn GraphHost,
+    evidence: &Recording,
+    pins: Pins<'_>,
+    reader: Reader,
+    predecessor: impl Fn(&Batch) -> bool,
+    custody: impl Fn(&Batch) -> Option<Availability>,
 ) -> Result<Outcome> {
     let d = &evidence.descriptor;
     let opening = pins.opening;
-    let allowed = || reader.owner.is_none_or(|o| o == reader.viewer)
-        && d.id().is_ok_and(|doc| doc == opening.doc)
-        && host.authorize(d, Access::Open(opening, pins.initial, pins.initial))
-        && host.authorize(d, Access::Read(opening, &reader.viewer));
+    let allowed = || {
+        reader.owner.is_none_or(|o| o == reader.viewer)
+            && d.id().is_ok_and(|doc| doc == opening.doc)
+            && host.authorize(d, Access::Open(opening, pins.initial, pins.initial))
+            && host.authorize(d, Access::Read(opening, &reader.viewer))
+    };
     ensure!(allowed(), "read denied");
     let batches = evidence.verify(pins, predecessor)?;
     let editor = mode(d)?;
     let mut state = View {
-        checkpoint: pins.initial.clone(), pm: serde_json::from_slice(&evidence.bytes)?,
-        version: opening.initial_version, through: None,
+        checkpoint: pins.initial.clone(),
+        pm: serde_json::from_slice(&evidence.bytes)?,
+        version: opening.initial_version,
+        through: None,
     };
     canonical(host, d, &state.pm)?;
     let mut gaps = Vec::new();
     for (op, batch) in evidence.operations.iter().zip(&batches) {
         let i = batch.sequence;
-        ensure!(permitted_author(reader.owner, batch)
-            && host.authorize(d, Access::Replay(opening, batch)),
-            "batch {i}: historical authority missing");
+        ensure!(
+            permitted_author(reader.owner, batch)
+                && host.authorize(d, Access::Replay(opening, batch)),
+            "batch {i}: historical authority missing"
+        );
         match &op.frame {
             None => {
                 let availability = custody(batch)
@@ -132,7 +151,10 @@ pub fn replay(
                 missing(&mut gaps, batch, availability);
             }
             Some(frame) if gaps.is_empty() => {
-                let signed = SignedBatch { header: op.header.clone(), frame: frame.clone() };
+                let signed = SignedBatch {
+                    header: op.header.clone(),
+                    frame: frame.clone(),
+                };
                 let (_, steps, _) = signed.decode()?;
                 let pm = fold_frame(host, d, editor, &state, batch, &steps, frame)
                     .with_context(|| format!("batch {i}: editor fold failed"))?;
@@ -141,14 +163,22 @@ pub fn replay(
             Some(_) => {} // Body commitment verified, predecessor unavailable.
         }
     }
-    let class = if gaps.is_empty() { Class::Deterministic }
-        else if gaps.iter().any(|g| g.availability == Availability::Lost) { Class::Unrepeatable }
-        else { Class::Approximation };
+    let class = if gaps.is_empty() {
+        Class::Deterministic
+    } else if gaps.iter().any(|g| g.availability == Availability::Lost) {
+        Class::Unrepeatable
+    } else {
+        Class::Approximation
+    };
     let display = class != Class::Unrepeatable;
     let bytes = display.then(|| snapshot_bytes(&state.pm)).transpose()?;
     ensure!(allowed(), "read withdrawn");
     let report = Report {
-        class, gaps, host: opening.host.clone(), served_by: hex_encode(&reader.served_by), batches,
+        class,
+        gaps,
+        host: opening.host.clone(),
+        served_by: hex_encode(&reader.served_by),
+        batches,
         version: display.then_some(state.version),
     };
     Ok(Outcome { report, bytes })

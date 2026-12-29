@@ -4,6 +4,7 @@
 import { exportRunJson } from "../../id/examples/roc-web-wasm/web/live-session.mjs";
 import { digest } from "../graph/pack.mjs";
 import { MAX_ANSWER, validGraphRequest } from "../player/graph-read.mjs";
+import { pageArgs } from "../player/graph-pages.mjs";
 import { historicalPlayer } from "./historical-play.mjs";
 
 const hosts = new WeakMap();
@@ -16,11 +17,14 @@ const requireThat = (ok, reason) => {
   if (!ok) throw Object.assign(Error(reason), { reason });
 };
 
-export function privateHistoryHost({ issuer, accounts, authorize, recorded, allow, adapter, current, descriptors = [] }) {
+export function privateHistoryHost({ issuer, accounts, authorize, recorded, allow, retainedPages,
+  adapter, current, descriptors = [] }) {
   if (new URL(issuer).origin !== issuer || typeof accounts?.sessionInfo !== "function" ||
+      (retainedPages !== undefined && typeof retainedPages !== "function") ||
       ![authorize, recorded, allow].every(fn => typeof fn === "function")) throw Error("Invalid private history host");
   const token = Object.freeze({});
-  hosts.set(token, { issuer, accounts, authorize, recorded, allow, adapter, current, descriptors, seats: new Map() });
+  hosts.set(token, { issuer, accounts, authorize, recorded, allow, retainedPages,
+    adapter, current, descriptors, seats: new Map() });
   return token;
 }
 
@@ -28,7 +32,9 @@ function command(body) {
   if (!body || typeof body !== "object" || Array.isArray(body)) return false;
   const fields = (...keys) => Object.keys(body).length === keys.length + 1 &&
     keys.every(k => Object.hasOwn(body, k));
-  if (["start", "exact"].includes(body.action)) return fields();
+  if (["start", "exact"].includes(body.action))
+    return fields() || (fields("generation") && typeof body.generation === "string" &&
+      /^[a-f0-9-]{36}$/.test(body.generation));
   if (typeof body.playId !== "string" || !Number.isSafeInteger(body.step) || body.step < 1) return false;
   if (["cancel", "end"].includes(body.action)) return fields("playId", "step");
   if (body.action === "input") return fields("playId", "step", "text") && typeof body.text === "string";
@@ -45,6 +51,19 @@ function select(index, source) {
   requireThat(Object.isFrozen(entry) && Object.isFrozen(entry.evidence) &&
     entry.evidence.schema === "id.score.history/v1", "invalid-release");
   return entry;
+}
+
+// Only advertise an installed, eligible entry to its signed-in owner.
+// Re-authorize on every actual use, including after any list refresh.
+export function historyAvailable(env, owner, source) {
+  const host = hosts.get(env.PRIVATE_HISTORY);
+  if (!host || host.issuer !== env.RUN_ISSUER || !source.historyGeneration ||
+      source.owner !== owner || source.totalBytes > limit || source.frameCount > 4096) return false;
+  try {
+    const entry = select(env.RUN_VALIDATOR_HISTORY, source);
+    const status = verdict(host, { owner, sourceId: source.runId, release: entry.evidence, read: null });
+    return status === "active" || status === "retracted" || status === "quarantined";
+  } catch { return false; }
 }
 
 // Look up a locally held observation by its original position. Do not
@@ -69,8 +88,44 @@ function verdict(host, scope) {
   return result === "active" ? result : "withheld";
 }
 
-function playerFor(host, seat) {
+// A run ID can be reused after deletion. Require an independent local
+// binding to the exact retained generation, export and admitted release.
+function ownerPages(host, seat, { source, release }) {
+  const { owner, generation, sourceId: runId } = seat;
+  requireThat(source.runId === runId, "source-changed");
+  const pin = Object.freeze({ owner, generation, runId, sha256: source.sha256, releaseSha256: release.releaseSha256 });
+  const held = host.retainedPages({ pin, release });
+  if (held === null) return null;
+  const { replayRef, policy, admission, budget, stillAuthorized, resolve } = held;
+  const { expires, publisher } = admission;
+  const snapshots = new Set();
+  requireThat(typeof stillAuthorized === "function" && Number.isSafeInteger(expires) &&
+    Number.isSafeInteger(budget.effects) && Number.isSafeInteger(budget.outputBytes), "withheld");
+  // stillAuthorized() checks the retained journal, policy and all memberships as
+  // one local grant, including after the final asynchronous session check.
+  seat.pagesCurrent = () => Object.keys(pin).every(key => held.pin?.[key] === pin[key]) &&
+    held.replayRef === replayRef && held.policy === policy && admission.expires === expires &&
+    held.admission === admission && admission.publisher === publisher && admission.app === release.appId &&
+    admission.buildSha256 === release.buildSha256 && Date.now() < expires && stillAuthorized() === true &&
+    [...snapshots].every(ref => admission.allowed.includes(ref) && held.active(ref) === true);
+  requireThat(seat.pagesCurrent(), "withheld");
+  return {
+    ...held,
+    budget: { ...budget, bandwidthBytes: 0, effects: Math.min(128, budget.effects),
+      outputBytes: Math.min(limit, budget.outputBytes) },
+    async resolve(binding, signal) {
+      snapshots.add(binding.snapshot);
+      const snapshot = await resolve(binding, signal);
+      await seat.check();
+      requireThat(seat.pagesCurrent(), "withheld");
+      return snapshot;
+    },
+  };
+}
+
+function playerFor(host, seat, exact) {
   const { owner, sourceId, entry } = seat;
+  const retainedPages = exact && host.retainedPages ? context => ownerPages(host, seat, context) : undefined;
   const reader = provided => provided && {
     id: provided.id,
     async read(args, release) {
@@ -80,14 +135,18 @@ function playerFor(host, seat) {
     },
   };
   return historicalPlayer({
-    archive: [entry], descriptors: host.descriptors, maxBytes: limit, beforeRead: () => seat.check(),
+    archive: [entry], retainedPages, descriptors: host.descriptors, maxBytes: limit, beforeRead: () => seat.check(),
     local(context) {
       const status = verdict(host, { owner, sourceId, ...context });
       if (status !== "active") return status;
+      if (!context.read && seat.pagesCurrent && !seat.pagesCurrent()) return "withheld";
       // New-run answers are either the already checked original or a
       // fresh server reader's result. Never ask it to refill an old gap.
       if (context.source.runId === sourceId && context.read?.issue !== undefined) {
-        if (!matchesHeld(host, owner, context)) return "withheld";
+        // exact() checks the entire ordered page journal together. Keep
+        // per-read authorization here and reserve recorded() for scalars.
+        if (pageArgs(context.read.request.args) ? !retainedPages : !matchesHeld(host, owner, context))
+          return "withheld";
         seat.observed.set(context.read.issue, context);
       }
       return "active";
@@ -105,7 +164,7 @@ async function step(host, seat, body, fetchSource) {
     requireThat(row.generation === seat.generation && row.private_archive && row.status === "ended" &&
       header.runId === seat.sourceId && header.buildSha256 === seat.entry.evidence.buildSha256, "source-changed");
     const text = exportRunJson({ header, frames });
-    const player = playerFor(host, seat);
+    const player = playerFor(host, seat, action === "exact");
     if (action === "exact") return player.exact(text);
     const seed = crypto.getRandomValues(new BigUint64Array(1))[0];
     seat.run = await player.play(text, seed);
@@ -154,7 +213,7 @@ export async function ownerHistory(request, env, owner, sourceId, body, fetchSou
         hosts.get(env.PRIVATE_HISTORY) === host && env.RUN_ISSUER === host.issuer, "session-changed");
       const entry = select(env.RUN_VALIDATOR_HISTORY, source);
       seat.entry ??= entry;
-      seat.generation ??= source.generation;
+      seat.generation ??= body.generation ?? source.generation;
       requireThat(seat.entry === entry && seat.generation === source.generation &&
         source.totalBytes <= limit && source.frameCount <= 4096, "source-changed");
       const state = verdict(host, { owner, sourceId, release: entry.evidence, read: null });
@@ -166,8 +225,10 @@ export async function ownerHistory(request, env, owner, sourceId, body, fetchSou
     for (const context of seat.observed.values()) {
       const status = verdict(host, { owner, sourceId, ...context });
       requireThat(status === "active", status);
-      requireThat(matchesHeld(host, owner, context), "withheld");
+      if (!pageArgs(context.read.request.args)) requireThat(matchesHeld(host, owner, context), "withheld");
     }
+    if (body.action === "exact" && result.status === "exact" && seat.pagesCurrent)
+      requireThat(seat.pagesCurrent(), "withheld");
     seat.run?.recheck();
     if (body.action === "exact") return reply(result);
     const playId = seat.run.runId;

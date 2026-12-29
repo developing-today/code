@@ -57,10 +57,14 @@ Run these commands in the pinned ID build environment, starting in this app's di
 
 ```sh
 roc test game/main.roc
+roc check program/main.roc
+roc check web/main.roc
+roc check stdio/main.roc
 bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh
 node test-web.mjs
+python3 -I ../../scripts/roc_app_census.py --check --app twinstick-arena
 ```
 
 ## Host ABI & Platform Contracts
@@ -68,7 +72,7 @@ node test-web.mjs
 - **World (`program/main.roc`)**: binds
   [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
   (`Game.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
-  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md) ([`#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)).
 - **Web (`web/main.roc`)**: binds
   [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
   (`Game.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
@@ -79,3 +83,12 @@ node test-web.mjs
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Wants & capability parity**: `game/Game.roc:974-975` returns `"{}"` when
+  `finished(model) or model.paused` and `"{\"v\":1,\"subscribe\":[\"time.tick:50\"],\"requests\":[]}"`
+  while active (50 ms `time.tick` subscription per
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)),
+  matching `app.toml` (`purity = "impure"`, `permissions = ["time.tick"]`;
+  `Game.program` at `game/Game.roc:79`, 59 inline `expect` checks).
+## Scheduled CI coverage
+
+Automated CI verification and scheduled checks for `pkgs/id/` apps are cataloged in [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md) and enforced by [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) and [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml).

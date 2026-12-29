@@ -30,8 +30,10 @@ misses can contribute to the cost input arrays.
   from #32487, its receipt, pinned `trust`, `edgeHot` and, for a hot edge,
   `edgeBandwidth`. The index must fit entirely inside the authorized public
   request. Coverage uses miss bytes and waste uses the compressed lengths
-  of already-held members. The container comes from `bytes` or lazy
-  `load(hash, signal)` only when selected. Delivery checks the index against
+  of already-held members. An optional host-owned `edge: { cache, key }`
+  performs a read-only lookup on selection. Without a cache, or on an
+  explicit miss, delivery uses `bytes` or lazy `load(hash, signal)`.
+  Delivery checks the index against
   the pinned bytes, serves and extracts the signed bundle and sends the
   uncovered remainder through the same batch path.
 - Custom delivery fetches only missing items and uses #32487 assembly
@@ -59,4 +61,6 @@ the original outcome intact and calls `onMeasurementFailure` when supplied.
 On a transfer error the adapter records the bytes released so far with
 `completed` false, then propagates that error. Invalid requests rejected
 before a strategy is selected have no decision. Routine observations omit
-names, object hashes, scope identities, receipts and payloads.
+names, private hashes, scope identities, receipts and payloads. The
+[transfer meter](transfer-meter.md) describes the separate public
+digest allowlist and opt-in network observations.

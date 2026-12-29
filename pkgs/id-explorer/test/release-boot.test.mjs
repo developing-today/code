@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { serveBootPack } from "../graph/boot.mjs";
+import { orderedReads, retainedMedia } from "../graph/ordered-reads.mjs";
 import { bootReader, prepareBootRelease } from "../src/release-boot.mjs";
+import { releaseSessionMeter } from "../src/release-session.mjs";
 import { key, setup } from "./release-fixture.mjs";
 
 async function packed(t, route = "reviewed", owned) {
@@ -126,6 +128,65 @@ test("one signed opening reports measured sizes, boot, worker phases and all thr
   assert.equal(joined.length,3);
 });
 
+test("the dashboard accounts for each verified delivery once and keeps partial caches separate", async t => {
+  const { host, status, open, openBoot, wasm, demo, reports, store, pack } = await packed(t);
+  const access = new AbortController(), samples = [];
+  const sessionMeter = releaseSessionMeter({ record: status.packet.record, budget: host.budget, demo: demo.id,
+    signal: access.signal, allowed: () => true, publish(tags, row) {
+      samples.push({ tags, row });
+      throw Error("offline");
+    } });
+  for (const cache of ["cold", "warm", "partial"]) {
+    if (cache === "partial") store.delete(wasm.file.hash);
+    const release = await open({}, { openBoot, sessionMeter });
+    const observed = reports.at(-1);
+    for (let i = 0; i < 2; ++i) assert.ok((await release.checkDemo(demo.id)).summary.replayed);
+    const report = sessionMeter[cache]();
+    assert.equal(report.n, 3);
+    assert.equal(report.tags.variantHash, pack.plan.variant.variantHash);
+    assert.equal(report.tags.cache, cache);
+    assert.equal(report.totals.requests, observed.requests);
+    assert.equal(report.totals.transferredBytes, observed.transferredBytes);
+    assert.equal(report.totals.cacheHits, observed.cacheHits);
+    assert.equal(report.metrics.bootMs.n, 1);
+    assert.equal(report.metrics.verificationMs.n, 3);
+    assert.equal(report.metrics.packVerificationMs.n, Number(cache !== "warm"));
+    assert.equal(report.metrics.firstInteractiveMs.n, 0);
+    const rows = samples.filter(v => v.tags.cache === cache).map(v => v.row);
+    assert.deepEqual(rows.map(r => r.demoPass), ["run", "reload", "replay"]);
+    assert.equal(rows[0].bootPackBytes, observed.bootPackBytes);
+    assert.ok(rows[0].bootMs >= (rows[0].fetchMs ?? 0));
+    for (const { demoPass } of rows) {
+      const summary = report.demo[demoPass];
+      assert.equal(summary.n, 1);
+      assert.equal(summary.metrics.requests.n, Number(demoPass === "run"));
+      assert.equal(summary.metrics.bootMs.n, Number(demoPass === "run"));
+    }
+  }
+  assert.doesNotMatch(JSON.stringify(samples), /left|signature|secret|content\//);
+  access.abort();
+  assert.throws(() => sessionMeter.cold());
+  assert.ok((await (await open({}, { openBoot, sessionMeter })).checkDemo(demo.id)).summary.restored);
+  assert.equal(samples.length, 9);
+});
+
+test("a release meter cannot mix scripts, variants, budget sources or withdrawn writes", async t => {
+  const { status, host, open, openBoot, demo, wasm } = await packed(t);
+  const controls = { record: status.packet.record, budget: host.budget, demo: demo.id, allowed: () => true,
+    signal: new AbortController().signal };
+  for (const override of [{ demo: wasm.id }, { settingsHash: "e".repeat(64) },
+    { budget: { source: "other" } }, { allowed: action => action === "aggregate" }]) {
+    const sessionMeter = releaseSessionMeter({ ...controls, ...override });
+    const release = await open({}, { openBoot, sessionMeter });
+    assert.ok((await release.checkDemo(demo.id)).summary.restored);
+    for (const cache of ["cold", "warm", "partial"]) assert.equal(sessionMeter[cache]().n, 0);
+  }
+  const sessionMeter = releaseSessionMeter({ ...controls, allowed: action => action === "write" });
+  const release = await open({}, { openBoot, sessionMeter });
+  assert.ok((await release.checkDemo(demo.id)).summary.restored);
+  assert.throws(() => sessionMeter.warm());
+});
+
 test("a missing source inventory stays missing and telemetry failures cannot refuse a verified demo", async t => {
   const { open, openBoot, demo, pin } = await packed(t);
   const done = Promise.withResolvers();
@@ -167,4 +228,45 @@ test("session measurement cannot cross a changed variant, failed demo or revoked
   pending.resolve([1]);
   await new Promise(resolve=>setImmediate(resolve));
   assert.deepEqual(events,[]);
+});
+
+test("a signed boot supplies eligible demo bytes by object and content hash under the original lease", async t => {
+  const f = await packed(t);
+  const { openBoot, pack, wasm, demo, source, access } = f;
+  let current = true, network = 0;
+  const delivery = await openBoot({ id: pack.id, variant: pack.plan.variant, artifact: wasm.id,
+    demos: [demo.id], source: source.id, approved: () => current });
+  const held = retainedMedia(delivery, pack.plan.rows.filter(row => row.object === demo.id));
+  const cache = new Map();
+  const read = orderedReads({ scope: "account-1", policy: "private-v1", cache, held,
+    node: "here", current: () => current, authorize: () => true, canForward: () => true,
+    authority: () => "home", verify: () => false, upstreams: [{ id: "home", send() {
+      network++;
+      throw Error("no transport during this read");
+    } }] });
+  assert.equal(f.requests.length, 1);
+  for (const ref of [demo.id, demo.file.hash]) {
+    const a = await read({ ref });
+    assert.equal(a.status, "ok");
+    assert.equal(a.from, "boot");
+    assert.equal(a.value.ref, demo.file.hash);
+    assert.equal(a.evidence.object, demo.id);
+    assert.equal(a.evidence.hash, demo.file.hash);
+    assert.equal(a.evidence.policy, "private-v1");
+    assert.equal(a.evidence.args.ref, ref);
+    assert.deepEqual(new TextEncoder().encode(a.value.data), demo.bytes);
+  }
+  assert.equal(cache.size, 0);
+  access.allowed = false;
+  assert.equal((await read({ ref: demo.id })).status, "unavailable");
+  access.allowed = true;
+  const broken = demo.bytes.slice();
+  broken[0] ^= 1;
+  f.store.set(demo.file.hash, broken);
+  assert.equal((await read({ ref: demo.file.hash })).status, "unavailable");
+  current = false;
+  assert.equal((await read({ ref: demo.id })).status, "denied-by-classification");
+  assert.equal(network, 0);
+  assert.equal(cache.size, 0);
+  assert.equal(f.requests.length, 1);
 });

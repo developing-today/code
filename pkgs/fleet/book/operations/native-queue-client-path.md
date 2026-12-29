@@ -24,3 +24,7 @@ parity, claim/lease acceptance, event-drain route verification, or completion
 of the overall cutover. The configured native endpoint is also recorded in the
 [consumer inventory](fleet-queue-consumer-inventory.md); the deploy and
 one-cycle rollback posture remains the one in #22556.
+
+## Related documentation
+
+- [Fleet schedule registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of recurring fleet automation, scheduled GitHub Actions workflows, and host timer cadences across the estate.

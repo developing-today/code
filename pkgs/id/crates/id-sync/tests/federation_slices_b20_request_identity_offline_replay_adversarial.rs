@@ -4,6 +4,13 @@
 //! Covers binding tampering, origin-nonce replay persistence across grace windows,
 //! duplicate in-flight and completed outcome immutability, expiry boundary tombstoning,
 //! grant-chain cycle rejection, capacity fail-closed behavior, and saturating grace arithmetic.
+//!
+//! ABI boundary note (Refs #20792, #20785): Host-side Rust adversarial tests
+//! for `id_sync::federation::slices::b20_request_identity` (`DedupLedger`,
+//! `RequestIdentity`, `QueryBinding`, `Classification`, `DedupError`).
+//! Exposes no `extern "C"` FFI symbols or Wasm32 guest ABI shims; operates
+//! strictly above `pkgs/id/examples/roc-world/ABI.md` and
+//! `pkgs/id/examples/roc-world/platform.roc`.
 
 use id_sync::federation::slices::b20_request_identity::{
     Classification, DedupError, DedupLedger, DedupLedgerSnapshot, OutcomeId, PeerKey, QueryBinding,

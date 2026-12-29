@@ -11,7 +11,13 @@ globalThis.fetch = async (url, options) => {
   if (!url.startsWith("/try/graph/api?blob=") || options.credentials !== "omit" ||
       options.redirect !== "error" || !workerData.blob) throw Error("unexpected fetch");
   const range = /^bytes=0-(\d+)$/.exec(options.headers.Range);
-  if (!range || workerData.ignoreRange) return new Response(workerData.blob);
+  // graph.mjs returns 416 for any byte range against a zero-byte file.
+  if (workerData.unsatisfied || (range && !workerData.blob.length))
+    return new Response("unsatisfied", { status: 416, headers: { "Content-Range": "bytes */0" } });
+  if (!range && workerData.undeclared) return new Response(workerData.blob);
+  if (!range || workerData.ignoreRange) return new Response(workerData.blob, { headers: {
+    "Content-Length": workerData.declaredEmpty ? "0" : String(workerData.blob.length),
+  } });
   const total = workerData.blob.length, length = Math.min(total, Number(range[1]) + 1);
   const body = workerData.blob.slice(0, workerData.truncate ? length - 1 : length);
   return new Response(body, { status: 206, headers: {

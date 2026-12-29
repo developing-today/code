@@ -21,6 +21,8 @@ must match the direct active identity. The host supplies these bindings.
   its own pinned administrator key and classification.
 - The web host supplies `administration`, `signPolicy` and an authenticated
   `administration` command adapter, alongside the existing review signer.
+  The [shared account handler](account-takedown-host.md#share-administration-with-the-review-panel)
+  can serve this command and the review inbox on both private origins.
   Abort the view on account, role or surface changes.
 
 Featured and hide/show edits use `Catalog.write` and commit a signed audit
@@ -34,6 +36,26 @@ rules. It preserves the other strategy settings and uses the verified
 `OverridePolicies` head for that context. The initial strategy is the
 signed-record ladder. The resolver continues to enforce all privilege
 and eligibility checks.
+
+## Storage
+
+In either private account host, enable `host.storage` only when the
+same-origin `/private/storage` handler uses the authenticated catalog.
+The handler verifies the session, role and current operator. The panel
+compares that identity with the active review account before opening a
+report. The navigation flag never grants permission. Abort the host signal
+when changing identities or leaving the account surface.
+
+Publishers can read their own limits and select a group they publish for.
+Open the group before reading one of its namespaces. Every request checks
+current membership. **View account** returns to personal usage. Operators
+can review differences before signing an override or restoring defaults.
+A service restart requires opening a new view. Leaving storage closes the
+view and cancels pending requests.
+
+Run `node --experimental-transform-types test/storage-view-browser.mjs`
+with the private Fleet Chromium setup. This uses two isolated device
+accounts and signed allowances without changing a deployed policy.
 
 ## Verification
 
@@ -67,7 +89,16 @@ argument to `PublisherAccounts.handle`. The source is checked at entry,
 and source and verified account are checked again immediately before
 granting a session. A missing or malformed source fails closed in this host.
 The fixture uses two synthetic sources and the real ID sign-in flow.
-No public caller opts in. This gate covers new sign-ins only. It leaves
+The public Launchpad sign-in endpoint checks committed **user** decisions
+in the same account catalog after authentication and before issuing a
+web or paired Android session. A catalog with no administration journal
+continues to accept ordinary sign-ins. The endpoint creates no tables or
+administration grants and returns only the generic sign-in failure.
+An explicit signed restoration permits a new sign-in immediately.
+
+The public edge has a rotating rate-limit bucket. It cannot identify the
+stable network subject required for an IP block. Only hosts with a trusted
+source binding apply the separate network gate. The sign-in gates leave
 existing sessions, account visibility and appeals unchanged.
 
 ## Connected execution
@@ -132,8 +163,23 @@ Only a directly authenticated administrator with the `recordings` role
 and private clearance can see these requests. The trusted host supplies
 `recordingRequests(actor)` for the actor's eligible transfers. It must
 verify the authoritative transfer, unit and output digest and decide
-which requests the actor may review. The private fixture supplies this
-projection. No production host supplies it.
+which requests the actor may review. A trusted ledger host can derive
+this projection with `recordingRequest(ledger, id)` from
+[recording-review.mjs](../src/payments/recording-review.mjs). It checks
+the settled output signature and original intent and excludes reversals,
+batches and transfers already in the publication journal. The host
+chooses the eligible requests. No production host enables this path.
+
+For a private exercise, pass `reviewedVisibility` a trusted `review`
+binding to `AccountAdministration.recordingApproval` and a separate
+operator approval callback. The binding returns only a receipt ID,
+after verifying the stored decision, signer, role, scope, namespace era
+and current request. The operator signs just the transaction-specific
+visibility record. Both the decision and the transfer are checked again
+after signing. A changed authority signature invalidates the review even
+if the output body is unchanged. Publication during approval also ends
+the review. This proof is for private verification only. The public
+journal and lookup do not consume it.
 
 Each request contains exactly `kind` (`transfer`), `unit`, `operator`,
 `tx_id`, `digest` and the requested `visibility` (`withheld`). The panel
@@ -149,6 +195,9 @@ as the separate operator signature in the [recording format](../src/payments/rec
 No review changes a ledger output, creates a redacted lookup, enables
 the withheld format or alters the default visibility. The in-memory
 ledger test checks the same signed outputs before and after a review.
+The isolated browser test uses two registered-currency transfers, signs
+opposite decisions in PM and ID, and verifies both public graph recordings
+against the operator namespace after checkpoint publication.
 
 ## Operator notice outbox
 
@@ -198,3 +247,95 @@ panel supplies no public endpoint or policy enabling disclosure.
 Run `node --experimental-transform-types --test test/account-case-review.test.mjs`
 and the Chromium exercise in [account-notifications.md](account-notifications.md)
 in Fleet.
+
+## Private responses to takedown decisions
+
+A delivered notice lets an individual owner authorize one active ID
+account to act for them on that exact decision. The owner signs the
+account ID and a private reason. They can revoke access at any time.
+The representative opens **Owner notices** with their own account and
+signs with their own key. They get the owner projection for that ruling,
+never the operator's history, contact, evidence or other notices.
+
+An owner or authorized representative can sign a private plea or apology.
+It appears in **Counter review** with its own signer. It does not start
+a dispute, change a deadline, lift a suspension or add another appeal.
+Counters and appeals still use the same dispute machinery and evidence rules.
+
+An accounts administrator with private clearance can sign a reasoned
+restriction on pleas and appeals for one user. The default is open.
+Restrictions apply to responses by the signer or on behalf of a restricted
+owner. Reading a delivered notice, revoking a representative, reporting
+abuse and signing in remain independent. Login restrictions do not impose
+this restriction. All controls use the same private SQLite catalog.
+
+## Stage metrics in private PM and ID
+
+Set `host.stageMetrics` to true in an authenticated review mount to
+offer **Stage metrics**. This page uses the existing same-origin
+administration POST. The request carries only `op` set to `stages`
+and `owner` set to the current account. Keep the response uncached.
+Abort the mount on account, role, assignment or surface changes.
+
+The service requires the direct operator, private clearance and a
+separate `metrics` permission before collecting and again at delivery.
+A runtime editor or PM site operator has no metrics access by default.
+The metrics role grants no edits. The trusted `stagePlan(actor)` binding
+returns the options for one [approved comparison](run-admin-stages.md).
+The service must fix membership, filters, retention, read cadence and
+the access signal. Every partition and the administrator must still
+authorize the read. A denied refresh clears the previous result.
+
+Both apps display the same redacted stage costs, transfer percentiles,
+window and loss warning. Site selection identifies the scope of the
+comparison without exposing deployment or instance IDs. Browsers have
+no controls over the measured group or cutoff. The private fixture
+uses a fixed clock and two synthetic contributions. No public route,
+live assignment or PM offline cache is configured.
+
+For Fleet verification, run the following from `pkgs/id-explorer`
+with Chromium available.
+
+```sh
+node --experimental-transform-types --test test/account-administration.test.mjs test/run-admin-stages.test.mjs
+node --experimental-transform-types test/account-review-browser.mjs
+node test/run-dashboard-browser.mjs
+```
+
+## Link an access decision to a mixed case
+
+An operator can open a signed **Referred for account action** report
+and choose **Review access for this case**. The PM and ID views offer
+the same separate controls for sign-in, profile visibility and responses.
+The operator chooses a rationale class and signs the exact target,
+case, report, referral, prior decision and private reason. Filing or
+referring a report alone has no effect on access. An ordinary access
+change outside this view carries no case link.
+
+In the same trusted catalog, set the administration trust callback
+`prepareAccountDisposition` to the function of the same name returned
+by `createTakedownHost`. Enable `host.caseDispositions` on the shared
+review panel when both services are connected. Each linked action requires
+an existing graph case matching the attested matter. The catalog verifies
+both report signatures and home receipts, current private review rights
+and the corresponding administrator role. A restoration must reference
+the same case item. A failed case write rolls back the access change.
+
+- The intake service requires a synchronous
+  `reportConnection({ actor, account, caseId, report, connection })`
+  for network decisions. Return the stable graph proof of the exact
+  connection assignment at review and commit. No request header or raw
+  address supplies that proof.
+- Public visibility requires an internal case and an explicit
+  `publicAccountDecision({ caseId, scope, id, account, event, action })` projection
+  both at decision and on each read. Return those exact fields plus
+  `classification: "public"` and the current eligible account alias as
+  `username`. The ID is a scoped commitment to the private report and
+  subject. Network events omit all aliases. Current case anonymization
+  and alias changes suppress user names. The projection excludes IPs,
+  connection tokens, account IDs, private reports and operator notes.
+  These events cannot authorize a peer notice or graph suspension.
+
+Run the account report, administration and case review tests alongside
+the shared Chromium review exercise. The fixtures use temporary account
+catalogs and synthetic network projections.

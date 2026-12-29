@@ -4,6 +4,7 @@
     "includes": [
       "**/*.ts",
       "pkgs/id-explorer/store/sw.js",
+      "pkgs/pm-search/worker/**/*.js",
       "**/*.css",
       "**/*.json",
       "!**/dist",

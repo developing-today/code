@@ -2,7 +2,7 @@
 # Contract (#3352): no arguments. Requires the pinned Roc and Zig on PATH
 # or as absolute ROC and ZIG paths. Never writes repository targets.
 set -euo pipefail
-if (( $# )); then
+if (($#)); then
   printf 'test_rebuild_native.sh: unexpected argument %q (takes no arguments)\n' "$1" >&2
   exit 2
 fi

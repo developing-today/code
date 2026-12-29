@@ -217,6 +217,23 @@ export async function prepareCompetition(board, input, header, frames, release, 
   }
 }
 
+// The operator pins the release and storage policy in the profile. A
+// stored receipt cannot opt itself into or out of this requirement.
+async function custody(registry, profile, claims, issue = false) {
+  if (profile.custody === undefined) {
+    check(claims.board.closure === undefined);
+    return null;
+  }
+  const { closure, ...board } = claims.board;
+  check(issue ? closure === undefined : content(closure));
+  const proof = await registry.custody(copy({
+    pin: profile.custody, release: profile.release, claims: { ...claims, board },
+    ...(issue ? {} : { closure }),
+  }));
+  check(content(proof.id) && (issue || closure === proof.id) && proof.current() === true);
+  return proof;
+}
+
 // Keep competition receipts disjoint from legacy scores. No replication
 // or public row is written here, even on success.
 export async function finishCompetition(plan, details, env) {
@@ -236,8 +253,15 @@ export async function finishCompetition(plan, details, env) {
       board.attestation = await registry.strengthen(copy(claims));
       check(hex(board.attestation) && eligible(registry, profile, claims, env));
     }
+    if (profile.custody !== undefined) {
+      const proof = await custody(registry, profile, claims, true);
+      check(eligible(registry, profile, claims, env));
+      board.closure = proof.id;
+    }
     const signed = { ...claims, resultId: hash(claims) };
     const signature = await env.signRunReceipt(text(signed));
+    // A withdrawal or lost object during the signature must suppress the response.
+    if (profile.custody !== undefined) await custody(registry, profile, claims);
     check(signature?.algorithm === "Ed25519" && hex(signature.keyId) &&
       /^[0-9a-f]{128}$/.test(signature.signature) && eligible(registry, profile, claims, env));
     return { statusCode: 200, result: { ok: true, verified: true, replayed: true, status: "verified",
@@ -272,12 +296,17 @@ async function candidate(registry, env, receipt, appId, id) {
   }
 }
 
-export function scoreBoards({ profiles, current, read, strengthen }) {
+export function scoreBoards({ profiles, current, read, strengthen, custody: verifyCustody }) {
   check(Array.isArray(profiles) && profiles.length > 0 && profiles.length <= 64 && typeof current === "function");
-  const registry = { profiles: new Map(), current, read, strengthen, designated: new Set(), featured: new Set() };
+  const registry = { profiles: new Map(), current, read, strengthen, custody: verifyCustody, designated: new Set(), featured: new Set() };
   const defaults = new Map();
   for (const row of profiles) {
     const profile = profileFor(copy(row)), key = releaseKey(profile.release);
+    if (profile.custody !== undefined) {
+      const pin = profile.custody;
+      check(typeof verifyCustody === "function" && pin && typeof pin.app === "string" && pin.app.length > 0 &&
+        [pin.manifest, pin.binding, pin.scope, pin.policy].every(content));
+    }
     check(!registry.profiles.has(key));
     registry.profiles.set(key, profile);
     const { designated, featured, publisherRequested, approved } = profile.protection;
@@ -302,8 +331,10 @@ export function scoreBoards({ profiles, current, read, strengthen }) {
         if (!row) continue;
         try {
           const archived = selectedHistory(env, row.claims);
-          if (eligible(registry, row.profile, row.claims, env) && await historyAvailable(env, archived, history))
-            accepted.push({ ...row, archived });
+          if (eligible(registry, row.profile, row.claims, env) && await historyAvailable(env, archived, history)) {
+            const proof = await custody(registry, row.profile, row.claims);
+            accepted.push({ ...row, archived, proof });
+          }
         } catch { /* Missing authority or validator. */ }
       }
       // Recheck eligibility after the last asynchronous signature check.
@@ -311,9 +342,9 @@ export function scoreBoards({ profiles, current, read, strengthen }) {
       // that suppresses a lower, still eligible score from the same player.
       const best = new Map();
       let included = false;
-      for (const { claims, profile, resultId, archived } of accepted) {
+      for (const { claims, profile, resultId, archived, proof } of accepted) {
         try {
-          if (selectedHistory(env, claims) !== archived ||
+          if ((proof && proof.current() !== true) || selectedHistory(env, claims) !== archived ||
               archived && env.allowHistoricalScore?.(copy(archived)) !== true ||
               !eligible(registry, profile, claims, env)) continue;
         } catch { continue; }

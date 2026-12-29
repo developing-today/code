@@ -318,3 +318,71 @@ print("OK")
   const out = execFileSync("python3", ["-I", "-c", pyCode], { encoding: "utf8" });
   assert.equal(out.trim(), "OK");
 });
+
+test("catalog.py --provenance-json emits deduplicated repo license files, Repo/GitHubRepo/DtRepo/GitCommit metadata, and enforces strict #3352 CLI flags (oracle: F15 & F16 catalog provenance)", async () => {
+  const { spawnSync } = await import("node:child_process");
+  const catalogScript = path.join(EXPLORER_DIR, "catalog.py");
+  const dtUrl = "https://git.security.cab/developing-today/code.git";
+
+  const run = spawnSync("python3", [catalogScript, "--provenance-json", "--dt-repo-url", dtUrl], {
+    cwd: EXPLORER_DIR,
+    encoding: "utf8",
+  });
+  assert.equal(run.status, 0, `catalog.py --provenance-json failed:\n${run.stderr}`);
+  const prov = JSON.parse(run.stdout);
+
+  assert.equal(prov.schema, "id.catalog-provenance/v1");
+  assert.equal(prov.spdxExpression, "MIT OR Apache-2.0");
+  assert.deepEqual(prov.spdxIds, ["MIT", "Apache-2.0"]);
+
+  const mit = prov.licenseFiles.find((f) => f.path === "LICENSE-MIT");
+  const notice = prov.licenseFiles.find((f) => f.path === "NOTICE");
+  const apache = prov.licenseFiles.find((f) => f.path === "LICENSE-APACHE-2.0");
+  assert.ok(mit && notice && apache, "expected LICENSE-MIT, NOTICE, and LICENSE-APACHE-2.0 in provenance");
+  assert.equal(mit.sha256, notice.sha256, "LICENSE-MIT and NOTICE must deduplicate to the same SHA-256");
+  assert.equal(mit.size, notice.size);
+  assert.equal(mit.spdxId, "MIT");
+  assert.equal(notice.spdxId, "MIT");
+  assert.equal(apache.spdxId, "Apache-2.0");
+  assert.notEqual(mit.sha256, apache.sha256);
+
+  assert.equal(prov.repo.fullName, "developing-today/code");
+  assert.equal(prov.githubRepo.url, "https://github.com/developing-today/code");
+  assert.equal(prov.dtRepo.url, dtUrl);
+  assert.equal(prov.dtRepo.host, "git.security.cab");
+  assert.equal(prov.dtRepo.provider, "cloudflare-r2");
+  assert.match(prov.gitCommit.sha, SHA40_RE);
+  assert.equal(prov.gitCommit.url, `https://github.com/developing-today/code/commit/${prov.gitCommit.sha}`);
+
+  // Strict #3352 CLI rejection tests
+  for (const badArgs of [
+    ["--unknown-flag"],
+    ["--provenance-json", "--dt-repo-url"],
+    ["--provenance-json", "--dt-repo-url", ""],
+    ["--provenance-json", "--dt-repo-url", "http://git.security.cab/developing-today/code.git"],
+    ["--provenance-json", "--dt-repo-url", "https://git.security.cab/../evil"],
+    ["--provenance-json", "--dt-repo-url", "https://git.security.cab/org/.."],
+    ["--provenance-json", "--dt-repo-url", "https://git.security.cab/./repo"],
+    ["--provenance-json", "--dt-repo-url", "https://git.security.cab/%2e%2e/evil"],
+    ["--provenance-json", "--dt-repo-url", "https://git.security.cab/%252e%252e/evil"],
+    ["--provenance-json", "--dt-repo-url", "https://git.security.cab\\..\\evil"],
+    ["--provenance-json", "--dt-repo-url", "https://git.security.cab/..%2f.."],
+    ["--provenance-json", "--dt-repo-url", "https://git.security.cab/%2e%2e%2fevil"],
+    ["--provenance-json", "--dt-repo-url", "https://git.security.cab/..%5cevil"],
+    ["--provenance-json", "--dt-repo-url", "https://git.security.cab/%252e%252e%252fevil"],
+    ["--provenance-json", "--dt-repo-url", "https://git.security.cab/..%255cevil"],
+    ["--provenance-json", "--dt-repo-url", "https://git.security.cab/org/repo/..%2f.."],
+    ["--provenance-json", "--dt-repo-url", "https://git.security.cab/org/repo/%2e%2e%2fevil"],
+    ["--provenance-json", "--dt-repo-url", "https://git.security.cab/org/repo/..%5cevil"],
+    ["--provenance-json", "--dt-repo-url", "https://git.security.cab/org/repo/%252e%252e%252fevil"],
+    ["--provenance-json", "--dt-repo-url", "https://git.security.cab/org/repo/..%255cevil"],
+    ["--check", "--dt-repo-url", dtUrl],
+  ]) {
+    const bad = spawnSync("python3", [catalogScript, ...badArgs], {
+      cwd: EXPLORER_DIR,
+      encoding: "utf8",
+    });
+    assert.notEqual(bad.status, 0, `expected non-zero exit for args: ${badArgs.join(" ")}`);
+  }
+});
+

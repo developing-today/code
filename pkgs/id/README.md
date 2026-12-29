@@ -321,7 +321,7 @@ it is — a valid world capability, minted by the host's admin with
 | `walk`          |                                | The #9106 walking skeleton, driven by hand                     |
 | `host`          |                                | Host mode: run a data root of worlds and operate it            |
 | `mcp`           |                                | Serve ID's general MCP gateway over stdio                      |
-| `group`         |                                | Groups: create, policy, add, remove, roles, join               |
+| `group`         |                                | Groups: create, policy, add, remove, roles, list               |
 | `delegate`      |                                | Grant a delegate a scope in a group                            |
 | `revoke`        |                                | Revoke a delegation by its grant event ID                      |
 | `doc`           |                                | Publish documents; list events/frontier/history                |
@@ -332,6 +332,7 @@ it is — a valid world capability, minted by the host's admin with
 | `instance`      |                                | Manage persistent game/utility instances and replays           |
 | `graph`         |                                | Evaluate app plans, query and share portable graph collections |
 | `nav`           |                                | Navigate the typed object graph (links, threads, paths)        |
+| `nav-export`    |                                | Export the note graph as a stamped nav snapshot envelope       |
 | `talk`          |                                | Talk pages: post on and list an object's discussion            |
 | `hosted`        |                                | Push to and pull from a hosted instance over the bridge        |
 | `atlas`         |                                | Search Atlas, the hosted cross-database search surface         |

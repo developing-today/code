@@ -11,12 +11,13 @@ import { proposal, signer } from "./payments/conformance.mjs";
 const unit = "platform", amount = "710332255188";
 const direct = key => ({ signer: key.id, principal: key.id, mode: "direct" });
 
-async function fixture(t) {
+async function fixture(t, fees) {
   const { ctx, db } = makeSuperWorldCtx();
   t.after(() => db.close());
   const [operator, authority, buyer, seller, app] = await Promise.all(Array.from({ length: 5 }, signer));
   const policy = { issuer: operator.id, operator: operator.id, authority: authority.id,
-    operator_capability: "admin-1", revocation: "operator", apps: { [app.id]: operator.id }, receipt_ms: 60_000 };
+    operator_capability: "admin-1", revocation: "operator", apps: { [app.id]: operator.id }, receipt_ms: 60_000,
+    ...(fees && { fees }) };
   ctx.id = unit;
   ctx.storage.getAlarm = async () => 1;
   const env = {
@@ -163,6 +164,34 @@ test("#32538 independently diagnose broken bytes, false trust, missing evidence 
     .countersignatures, "missing");
   await proof(seller, "contest", "contest", { rationale: "disputed" });
   assert.equal((await change(p => { p.contests[0].record.detail.record.rationale = "edited"; })).contests, "broken");
+});
+
+test("#32538 a signed display must reconcile each gross amount and fee with the original outputs", async t => {
+  const { buyer, seller, operator, authority, prepare } = await fixture(t, { bps: 1000, flat: "0" });
+  const transfer = (from, to, amount, fee) =>
+    ({ kind: "transfer", from: from.id, to: to.id, amount, fee, actor: direct(from) });
+  const request = await proposal(unit, "split-test",
+    [transfer(buyer, seller, "20", "2"), transfer(seller, operator, "10", "1")], [buyer, seller, operator]);
+  const { signed, object, options, tx, proof } = await prepare(request);
+  await proof(buyer, "after", "received");
+  assert.equal((await verifyRecording(object, options)).verified, true);
+  const current = await options.lookup(unit, tx.tx_id);
+  for (const change of [
+    legs => { legs[0].amount = "21"; legs[1].amount = "9"; },
+    legs => { legs[0].fee = "1"; legs[1].fee = "2"; },
+    legs => { delete legs[0].fee; },
+    legs => { legs[1].fee = "11"; },
+  ]) {
+    const record = structuredClone(signed.record);
+    change(record.legs);
+    const altered = recordingObject({ record, signature: await sign(authority.key, "recording", record) });
+    const report = await verifyRecording(altered, { ...options, lookup: () => ({ ...current, recording: altered.id }) });
+    assert.equal(report.verified, false);
+    assert.equal(report.elements.amounts, "broken");
+    for (const field of ["authority", "lookup", "checkpoint", "outputs", "countersignatures"])
+      assert.equal(report.elements[field], "verified", field);
+    assert.doesNotMatch(JSON.stringify(report), /split-test|idempotency_key|submission_id/);
+  }
 });
 
 test("#32538 an authority cannot project a mismatched intent, signed entry or checkpoint", async t => {

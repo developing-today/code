@@ -5,8 +5,10 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use super::super::{EventStore, EventStoreStorage, compaction, ingest};
-use super::{AuthId, GroupEvent, GroupRole, Hash, StoreError, author_of,
-    bridge_action, corrupt, load, resolve, role_of};
+use super::{
+    AuthId, GroupEvent, GroupRole, Hash, StoreError, author_of, bridge_action, corrupt, load,
+    resolve, role_of,
+};
 use crate::groups::{Body, Outcome, Policy, event, fold};
 use id_core::membership::body::{TAG, decode_body};
 
@@ -58,7 +60,10 @@ impl<B: EventStoreStorage> EventStore<B> {
                 // exact body here. An actions-table entry alone can also come
                 // from ingest_with_action, which is not proof of authorship.
                 if item.action.is_none() {
-                    if ext.kind != TAG && ext.kind != event::TAG && event.header.payload_hash.is_none() {
+                    if ext.kind != TAG
+                        && ext.kind != event::TAG
+                        && event.header.payload_hash.is_none()
+                    {
                         continue;
                     }
                     // A withheld payload could conceal a pending removal.
@@ -67,7 +72,8 @@ impl<B: EventStoreStorage> EventStore<B> {
                     if author_of(event) != admin {
                         let mut after = ext.after.clone();
                         after.extend(event.header.backlink);
-                        let authority = layer.access_at_position(&after, *group, author_of(event))
+                        let authority = layer
+                            .access_at_position(&after, *group, author_of(event))
                             .map_err(|err| corrupt(err.to_string()))?;
                         if !authority.is_some_and(|role| role.is_manage()) {
                             continue;
@@ -92,20 +98,36 @@ impl<B: EventStoreStorage> EventStore<B> {
                         }
                         continue;
                     }
-                    let Ok(wire) = event::decode(&body) else { return Ok(None) };
+                    let Ok(wire) = event::decode(&body) else {
+                        return Ok(None);
+                    };
                     let event::EventBody::Group(Body::Policy(policy)) = wire.body else {
                         continue;
                     };
-                    if wire.author != admin || wire.group != Some(*group) || ext.after != wire.after
-                        || wire.after.is_empty() || selected.len() == MAX_EVENTS
-                        || policy != (Policy { scheme: policy.scheme.clone(), ..Policy::default() })
+                    if wire.author != admin
+                        || wire.group != Some(*group)
+                        || ext.after != wire.after
+                        || wire.after.is_empty()
+                        || selected.len() == MAX_EVENTS
+                        || policy
+                            != (Policy {
+                                scheme: policy.scheme.clone(),
+                                ..Policy::default()
+                            })
                     {
                         return Ok(None);
                     }
-                    selected.insert(event.id, GroupEvent {
-                        id: event.id, author: admin, group: Some(*group),
-                        after: Vec::new(), at: wire.at, body: Body::Policy(policy),
-                    });
+                    selected.insert(
+                        event.id,
+                        GroupEvent {
+                            id: event.id,
+                            author: admin,
+                            group: Some(*group),
+                            after: Vec::new(),
+                            at: wire.at,
+                            body: Body::Policy(policy),
+                        },
+                    );
                     continue;
                 }
                 let Some(action) = action else {
@@ -117,36 +139,53 @@ impl<B: EventStoreStorage> EventStore<B> {
                 if selected.len() == MAX_EVENTS || !layer.is_effective(&event.id) {
                     return Ok(None);
                 }
-                let Some(mapped) = bridge_action(event.id, author_of(event), ext.group, &action) else {
+                let Some(mapped) = bridge_action(event.id, author_of(event), ext.group, &action)
+                else {
                     return Ok(None);
                 };
                 selected.insert(event.id, mapped);
             }
             let mut parents = HashMap::new();
             for event in stored.iter().map(|s| &s.event).chain(headers.iter()) {
-                parents.insert(event.id, (event.header.extensions.after.as_slice(), event.header.backlink));
+                parents.insert(
+                    event.id,
+                    (
+                        event.header.extensions.after.as_slice(),
+                        event.header.backlink,
+                    ),
+                );
             }
             for item in &residue {
                 parents.insert(item.id, (item.after.as_slice(), item.backlink));
             }
-            let Some(events) = ordered(&parents, selected) else { return Ok(None) };
-            let Ok(settled) = fold(&events) else { return Ok(None) };
-            let Some(projected) = settled.group(group) else { return Ok(None) };
+            let Some(events) = ordered(&parents, selected) else {
+                return Ok(None);
+            };
+            let Ok(settled) = fold(&events) else {
+                return Ok(None);
+            };
+            let Some(projected) = settled.group(group) else {
+                return Ok(None);
+            };
             let mut expected = view.clone();
             expected.policy.scheme.clone_from(&projected.policy.scheme);
             if projected != &expected
-                || events.iter().any(|e| settled.outcome(&e.id) != Some(&Outcome::Applied))
+                || events
+                    .iter()
+                    .any(|e| settled.outcome(&e.id) != Some(&Outcome::Applied))
             {
                 return Ok(None);
             }
             let members = layer.members(*group);
-            let agrees = members.len() == view.members.len() && members.iter().all(|(id, access)| {
-                let AuthId::Key(key) = id else { return false };
-                let role = role_of(access);
-                view.members.get(key).is_some_and(|actual| {
-                    *actual == role || (*actual == GroupRole::Admin && role == GroupRole::Manage)
-                })
-            });
+            let agrees = members.len() == view.members.len()
+                && members.iter().all(|(id, access)| {
+                    let AuthId::Key(key) = id else { return false };
+                    let role = role_of(access);
+                    view.members.get(key).is_some_and(|actual| {
+                        *actual == role
+                            || (*actual == GroupRole::Admin && role == GroupRole::Manage)
+                    })
+                });
             Ok(agrees.then_some(events))
         })
     }
@@ -179,9 +218,9 @@ fn ordered(
     }
     let mut events = Vec::with_capacity(pending.len());
     while !pending.is_empty() {
-        let (&id, _) = pending.iter().find(|(_, event)| {
-            event.after.iter().all(|id| !pending.contains_key(id))
-        })?;
+        let (&id, _) = pending
+            .iter()
+            .find(|(_, event)| event.after.iter().all(|id| !pending.contains_key(id)))?;
         events.push(pending.remove(&id)?);
     }
     Some(events)

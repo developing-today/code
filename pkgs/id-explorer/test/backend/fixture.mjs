@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 
 const require = createRequire(import.meta.url);
-const { Miniflare, convertV4MiniflareOptions } = createRequire(require.resolve("wrangler"))("miniflare");
+const { Miniflare, convertV4MiniflareOptions } = require("miniflare");
 export const tag = n => n.toString(16).padStart(64, "0");
 export const cost = (fuel, memoryBytes = 1, bandwidthBytes = 1, timeMs = 1) =>
   ({ fuel, timeMs, memoryBytes, bandwidthBytes });
@@ -28,15 +28,16 @@ export function policy() {
 export const receipt = ({ fuel, timeMs, memoryBytes, bandwidthBytes }) =>
   ({ source: "backend", elapsedMs: timeMs, outcome: "complete", partial: false, fuel, memoryBytes, bandwidthBytes });
 
-export async function fixture(t, config = policy(), extra = "", dispatch = "", methods = "") {
+export async function fixture(t, config = policy(), extra = "", dispatch = "", methods = "", serviceBindings = {}) {
   const { outputFiles } = await build({
     stdin: { resolveDir: fileURLToPath(new URL("../../", import.meta.url)), contents: `
       import { backendCapacity } from "./src/backend/capacity.mjs";
       ${extra}
       export class Operator {
-        constructor(ctx) { this.ctx = ctx; }
+        constructor(ctx, env) { this.ctx = ctx; this.env = env; }
         ${methods}
         async fetch(request) {
+          if (this.player && new URL(request.url).origin === "https://player.test") return this.player(request);
           const { action, args, at, policy, deny, interrupt, fault } = await request.json();
           try {
             const storage = this.ctx.storage;
@@ -65,7 +66,7 @@ export async function fixture(t, config = policy(), extra = "", dispatch = "", m
     await runtime?.dispose();
     const options = { cf: {}, resourcePersistencePath: path, isolatedResourcePersistencePath: path,
       durableObjectsPersist: path, workers: [{
-        name: "backend-fixture", compatibilityDate: "2026-10-01", compatibilityFlags: ["nodejs_compat"],
+        name: "backend-fixture", serviceBindings, compatibilityDate: "2026-10-01", compatibilityFlags: ["nodejs_compat"],
         modules: [{ type: "ESModule", path: "backend.mjs", contents: outputFiles[0].text }],
         durableObjects: { POOL: { className: "Operator", useSQLite: true } },
       }] };
@@ -80,5 +81,5 @@ export async function fixture(t, config = policy(), extra = "", dispatch = "", m
     assert.equal(response.status, 200);
     return response.json();
   };
-  return { send, restart };
+  return { send, restart, fetch: (url, init) => runtime.dispatchFetch(url, init) };
 }

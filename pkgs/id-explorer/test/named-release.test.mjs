@@ -336,3 +336,37 @@ test("a new manifest and admission cannot replace the privilege declaration in t
   await publish(releaseManifest({ ...payload, record: replacement.record, demos: [object.id] }));
   await assert.rejects(open(), /release-unavailable/);
 });
+
+test("only exact, current service versions can back a signed named release", async t => {
+  const { open, payload, manifest, publish, status } = await setup(t);
+  const version = digest(encode("prepared server"));
+  const other = digest(encode("replacement"));
+  assert.equal(releaseManifest({ ...payload, services: [] }).id, manifest.id);
+  for (const invalid of [[version, version], ["not a version"], null,
+    Array.from({ length: 33 }, (_, i) => digest(encode("service" + i)))])
+    assert.throws(() => releaseManifest({ ...payload, services: invalid }), /release-unavailable/);
+  const pinned = releaseManifest({ ...payload, services: [version] });
+  assert.notEqual(pinned.id, manifest.id);
+  assert.notEqual(pinned.id, releaseManifest({ ...payload, services: [other] }).id);
+  await publish(pinned);
+  await assert.rejects(open(), /release-unavailable/);
+  await assert.rejects(open({}, { servicesCurrent: async () => true }), /release-unavailable/);
+  const { app, publisher, buildSha256 } = JSON.parse(payload.record);
+  let active = version;
+  const policy = { servicesCurrent(target, client, pins) {
+    assert.equal(target, pinned.id);
+    assert.deepEqual(client, { app, publisher, buildSha256 });
+    return pins.length === 1 && pins[0] === active;
+  } };
+  const release = await open({}, policy);
+  assert.deepEqual(release.services, [version]);
+  assert.ok(Object.isFrozen(release.services));
+  assert.equal((await release.run({ actions: [{ op: "view" }] })).ok, true);
+  active = other;
+  const before = status.workers;
+  assert.equal(release.current(), false);
+  assert.equal(release.signal.aborted, true);
+  await assert.rejects(release.run(), /release-unavailable/);
+  await assert.rejects(open({}, policy), /release-unavailable/);
+  assert.equal(status.workers, before);
+});

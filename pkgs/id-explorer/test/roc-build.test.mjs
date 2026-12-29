@@ -5,69 +5,26 @@ import test from "node:test";
 import { rocReleaseArchive } from "../src/roc-release-archive.mjs";
 import { Worker } from "node:worker_threads";
 import { descriptor, digest, unpack } from "../graph/pack.mjs";
+import { buildOrReuseAuthorized } from "../scripts/roc-builder.mjs";
 import { runIsolated } from "../player/isolation/sandbox.mjs";
-import { admitRocBuild, buildStatement, prepareRocBuild } from "../src/roc-build.mjs";
+import {
+  ROC_PLATFORM_PROFILES,
+  admitRocBuild,
+  buildStatement,
+  createRocSourcePlan,
+  isSafeRocPath,
+  prepareRocAppBuild,
+  prepareRocBuild,
+  resolveRocPlatformProfile,
+} from "../src/roc-build.mjs";
+import { compilerInputs, fixtureArchive, installRebuild, receipt } from "./roc-supervisor-reproduction.mjs";
+import { fixture } from "./roc-build-fixture.mjs";
 import { buildSyntheticRocWasmBytes } from "./roc-wasm-fixture.mjs";
 
 const encode = text => new TextEncoder().encode(text);
 const hex = buffer => Buffer.from(buffer).toString("hex");
 const sha = bytes => createHash("sha256").update(bytes).digest("hex");
 const pair = () => crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]);
-
-// Protocol vectors only. The ephemeral test signer authenticates a fixed
-// ABI fixture. This test does not claim the source was compiled.
-async function fixture() {
-  const builder = await pair(), admission = await pair();
-  const files = new Map(), cache = new Map(), visits = [], lookups = [];
-  function file(label, data, dependencies = [], library = null) {
-    const bytes = typeof data === "string" ? encode(data) : data;
-    const value = { kind: "file", format: label.endsWith(".roc") ? "text" : "bytes",
-      label, size: bytes.length, hash: digest(bytes), sources: [] };
-    const id = descriptor(value);
-    files.set(id, { file: value, bytes, dependencies, library, allowed: true,
-      evidence: digest(encode("authorization " + id)), expires: Date.now() + 60_000 });
-    return id;
-  }
-  const platform = file("examples/roc-web-wasm/platform.roc",
-    await readFile(new URL("../../id/examples/roc-web-wasm/platform.roc", import.meta.url)));
-  const host = file("examples/roc-web-wasm/targets/wasm32/host.wasm", Uint8Array.of(0,97,115,109,1,0,0,0));
-  const privileged = file("packages/clock/main.roc", "package [Clock] {}", [], "clock");
-  const dep = file("apps/checklist/core/main.roc", "package [App] {}", [privileged]);
-  const source = file("apps/checklist/web/main.roc",
-    await readFile(new URL("../../id/apps/checklist/web/main.roc", import.meta.url)), [dep, platform]);
-  const pins = new Map([["clock", sha(files.get(privileged).bytes)]]);
-  const service = {
-    app: "checklist", publisher: "author", scope: digest(encode("private-1")),
-    compiler: sha("pinned-compiler"), platform, host, isolate: sha("sealed-image"),
-    builder: hex(await crypto.subtle.exportKey("raw", builder.publicKey)), admissionKey: admission.privateKey,
-    pins, budget: { timeMs: 1000, work: 5000, memoryBytes: 8 << 20, outputBytes: 256 << 10 },
-    authorizedFile({ id }) { visits.push(id); return files.get(id); },
-    status: () => "active",
-    archive: {
-      get(key) {
-        lookups.push(key);
-        const stored = cache.get(key);
-        return stored && { size: stored.length, arrayBuffer: () => stored.slice().buffer };
-      },
-      put(key, data, options) {
-        assert.deepEqual(options, { onlyIf: { etagDoesNotMatch: "*" } });
-        if (!cache.has(key)) cache.set(key, data.slice());
-      },
-    },
-  };
-  const wasm = buildSyntheticRocWasmBytes({}, { wants: "{}" });
-  async function attest(bytes = wasm, key = builder.privateKey, counters = {}) {
-    const { recipe } = await prepareRocBuild(source, service);
-    const used = { timeMs: 85, work: 350, memoryBytes: 32768, outputBytes: bytes.length };
-    const statement = JSON.parse(await buildStatement(recipe, bytes, Date.now(), used));
-    // Exercise the verifier even if an authentic signer reports overuse.
-    Object.assign(statement.used, counters);
-    const record = JSON.stringify(statement);
-    const signature = hex(await crypto.subtle.sign("Ed25519", key, encode(record)));
-    return { bytes, record, signature };
-  }
-  return { source, service, files, file, cache, visits, lookups, privileged, dep, attest, wasm, admission };
-}
 
 test("a connected build projection reauthorizes the cache and separates source, proof and artifact", async () => {
   const { source, service, files, cache, privileged, attest, wasm } = await fixture();
@@ -276,6 +233,147 @@ test("a catalog UUID preserves the exact signed source graph and cannot borrow a
   await assert.rejects(admitRocBuild(source, service), /isolated-build-required/);
 });
 
+test("oracle: ROC_PLATFORM_PROFILES and prepareRocAppBuild support roc-world-wasm and arbitrary src/core layouts", async () => {
+  assert.deepEqual(
+    Object.keys(ROC_PLATFORM_PROFILES).sort(),
+    ["roc-stdio", "roc-web-wasm", "roc-world-wasm"],
+  );
+  const { service, file, files, wasm } = await fixture();
+  const builder = await pair();
+  const worldPlatform = file("examples/roc-world/platform.roc", "platform \"world\"\n  requires {} { main : Str }\n  exposes []\n  packages {}\n  imports []\n  provides [main]");
+  const helper = file("src/helper.roc", "module [greet]\ngreet = \"hi\"");
+  const srcMain = file(
+    "src/main.roc",
+    'app [main] { pf: platform "../examples/roc-world/platform.roc" }\nmain = "ok"',
+    [helper, worldPlatform],
+  );
+  const coreMain = file(
+    "core/main.roc",
+    'app [init, update, view] { pf: platform "../examples/roc-world/platform.roc" }\ninit = 0',
+    [worldPlatform],
+  );
+  const worldService = {
+    ...service,
+    profile: "roc-world-wasm",
+    platform: worldPlatform,
+    host: null,
+    entryPath: "src/main.roc",
+    builder: hex(await crypto.subtle.exportKey("raw", builder.publicKey)),
+  };
+
+  const plan = await prepareRocAppBuild(srcMain, worldService);
+  assert.equal(plan.recipe.profile, "roc-world-wasm");
+  assert.equal(plan.recipe.abi, "id.roc-world-wasm/v1");
+  assert.equal(plan.recipe.host, null);
+  assert.equal(plan.recipe.entryPath, "src/main.roc");
+  assert.ok(plan.recipe.inputs.some(i => i.path === "src/helper.roc"));
+
+  // Missing proof must fail closed without spawning any compiler.
+  await assert.rejects(admitRocBuild(srcMain, worldService), /isolated-build-required/);
+
+  // Valid signed isolated-builder proof is admitted with the profile's ABI.
+  const used = { timeMs: 40, work: 200, memoryBytes: 16384, outputBytes: wasm.length };
+  const record = await buildStatement(plan.recipe, wasm, Date.now(), used);
+  const signature = hex(await crypto.subtle.sign("Ed25519", builder.privateKey, encode(record)));
+  const admitted = await admitRocBuild(srcMain, worldService, { bytes: wasm, record, signature });
+  assert.equal(JSON.parse(admitted.record).abi, "id.roc-world-wasm/v1");
+
+  // core/main.roc layout also works cleanly.
+  const corePlan = await prepareRocAppBuild(coreMain, { ...worldService, entryPath: "core/main.roc" });
+  assert.equal(corePlan.recipe.entryPath, "core/main.roc");
+  assert.notEqual(corePlan.key, plan.key);
+
+  // Tampered signature must fail closed.
+  const badSig = "0".repeat(128);
+  await assert.rejects(
+    admitRocBuild(coreMain, { ...worldService, entryPath: "core/main.roc" }, { bytes: wasm, record, signature: badSig }),
+    /builder-proof/,
+  );
+  assert.ok(files.size > 0);
+});
+
+test("oracle: custom service-registered Roc platform profile supports non-WASM bytes output and rejects invalid profiles", async () => {
+  const { service, file } = await fixture();
+  const builder = await pair();
+  const customProfile = {
+    id: "custom-cli-v1",
+    abi: "id.custom-cli/v1",
+    platformPath: "platforms/custom/main.roc",
+    hostRequired: false,
+    entryMode: "any-roc",
+    target: "native",
+    outputFormat: "bytes",
+  };
+  const customPlat = file("platforms/custom/main.roc", "platform \"custom\"\n  requires {} { main : Str }\n  exposes []\n  packages {}\n  imports []\n  provides [main]");
+  const entry = file("src/cli.roc", 'app [main] { pf: platform "../platforms/custom/main.roc" }\nmain = "hello"', [customPlat]);
+  const customService = {
+    ...service,
+    profile: customProfile,
+    platform: customPlat,
+    host: null,
+    entryPath: "src/cli.roc",
+    builder: hex(await crypto.subtle.exportKey("raw", builder.publicKey)),
+  };
+  const plan = await prepareRocAppBuild(entry, customService);
+  assert.equal(plan.recipe.profile, "custom-cli-v1");
+  assert.equal(plan.recipe.outputFormat, "bytes");
+
+  const binBytes = encode("CUSTOM-BINARY-OUTPUT");
+  const used = { timeMs: 12, work: 50, memoryBytes: 4096, outputBytes: binBytes.length };
+  const record = await buildStatement(plan.recipe, binBytes, Date.now(), used);
+  const signature = hex(await crypto.subtle.sign("Ed25519", builder.privateKey, encode(record)));
+  const admitted = await admitRocBuild(entry, customService, { bytes: binBytes, record, signature });
+  assert.deepEqual(admitted.bytes, binBytes);
+  assert.equal(JSON.parse(admitted.record).abi, "id.custom-cli/v1");
+
+  // Invalid custom profiles fail closed.
+  assert.throws(() => resolveRocPlatformProfile("nonexistent-profile"), /roc-profile/);
+  assert.throws(() => resolveRocPlatformProfile({ id: "bad", abi: "not-an-abi", platformPath: "p.roc" }), /roc-profile/);
+  assert.throws(() => resolveRocPlatformProfile({ id: "bad", abi: "id.ok/v1", platformPath: "../escape.roc" }), /roc-profile/);
+  assert.throws(() => resolveRocPlatformProfile({ id: "bad", abi: "id.ok/v1", platformPath: "p.roc", hostRequired: true, hostPath: null }), /roc-profile/);
+});
+
+test("oracle: generalized Roc builds and createRocSourcePlan reject traversal, NUL, spoofed headers, and oversized trees", async () => {
+  for (const bad of ["", "/abs.roc", "../escape.roc", "src/../escape.roc", "src/./a.roc", "a\\b.roc", "a\0b.roc", "src//a.roc"]) {
+    assert.equal(isSafeRocPath(bad), false, `expected unsafe path: ${JSON.stringify(bad)}`);
+  }
+  assert.equal(isSafeRocPath("src/main.roc"), true);
+
+  const { service, file } = await fixture();
+  const worldPlatform = file("examples/roc-world/platform.roc", "platform \"world\"");
+  const worldService = { ...service, profile: "roc-world-wasm", platform: worldPlatform, host: null };
+
+  for (const badEntry of ["../escape.roc", "/etc/passwd.roc", "src/a\0b.roc", "examples/roc-world/evil.roc", "src/main.txt"]) {
+    const src = file("src/main.roc", 'app [main] { pf: platform "../examples/roc-world/platform.roc" }', [worldPlatform]);
+    await assert.rejects(prepareRocAppBuild(src, { ...worldService, entryPath: badEntry }), /roc-entry/);
+  }
+
+  for (const spoofed of [
+    '# pf: platform "../examples/roc-world/platform.roc"\napp [main] {}',
+    'app [main] { pf: platform "../examples/roc-world/platform.roc", alt: platform "other.roc" }',
+    'app [main] { pf: platform "../examples/other/platform.roc" }',
+  ]) {
+    const src = file("src/main.roc", spoofed, [worldPlatform]);
+    await assert.rejects(prepareRocAppBuild(src, { ...worldService, entryPath: "src/main.roc" }), /roc-entry/);
+  }
+
+  // createRocSourcePlan determinism & validation
+  const files = [
+    { path: "src/util.roc", content: "module [x]\nx = 1" },
+    { path: "src/main.roc", content: 'app [main] { pf: platform "../examples/roc-world/platform.roc" }\nmain = 1' },
+  ];
+  const p1 = await createRocSourcePlan({ files, profile: "roc-world-wasm", app: "demo-app" });
+  const p2 = await createRocSourcePlan({ files: [...files].reverse(), profile: "roc-world-wasm", app: "demo-app" });
+  assert.equal(p1.schema, "id.roc.source-plan/v1");
+  assert.equal(p1.entry, "src/main.roc");
+  assert.equal(p1.planKey, p2.planKey);
+  assert.deepEqual(p1.files, p2.files);
+
+  await assert.rejects(createRocSourcePlan({ files: [{ path: "../evil.roc", content: "x" }], profile: "roc-world-wasm" }), /source-path/);
+  await assert.rejects(createRocSourcePlan({ files: [{ path: "src/main.roc", content: "app [main] { pf: platform \"x.roc\", b: platform \"y.roc\" }" }], profile: "roc-world-wasm" }), /roc-entry/);
+  await assert.rejects(createRocSourcePlan({ files: [{ path: "src/main.roc", bytes: new Uint8Array((6 << 20) + 1) }], profile: "roc-world-wasm" }), /closure-size/);
+});
+
 test("the signed builder recipe and admission commit to identical privilege zones on fresh and cached runs", async () => {
   const { source, service, attest, admission } = await fixture();
   const initial = await prepareRocBuild(source, service);
@@ -304,4 +402,105 @@ test("the signed builder recipe and admission commit to identical privilege zone
   }
   service.priv.canAskFor = [{ op: "time.tick" }];
   await assert.rejects(prepareRocBuild(source, service), /duplicate-scope/);
+});
+
+test("oracle: independent receipts must reproduce every compiler input without sharing cache authority", async () => {
+  async function job(publisher) {
+    const { service, source, attest, cache } = await fixture();
+    Object.assign(service, { publisher, app: crypto.randomUUID(), sourceRoot: "checklist",
+      scope: digest(encode(publisher)) });
+    const proof = await attest();
+    const hit = await admitRocBuild(source, service, proof);
+    return { service, source, proof, item: receipt({ proof, cache, hit }) };
+  }
+  const sender = await job("sender");
+  const { service, source, proof, item: fresh } = await job("receiver");
+  const makeService = (authority, cache) => ({ ...sender.service, ...authority,
+    admissionKey: service.admissionKey, archive: fixtureArchive(cache) });
+  const restore = change => installRebuild({
+    source, makeService, fresh, proof, previous: { ...sender.item, ...change },
+  });
+  const installed = await restore({});
+  assert.equal(installed.build, sender.item.build);
+  assert.notEqual(installed.build, fresh.build);
+  assert.deepEqual(installed.bytes, proof.bytes);
+  for (const [change, refusal] of [
+    [{ host: sha("other host") }, /different platform host/],
+    [{ inputs: sha("other input") }, /different isolated compiler inputs/],
+    [{ result: { ...fresh.result, sha256: sha("other result") } }, /non-reproducible/],
+    [{ key: fresh.key }, /expected separate authorized recipes/],
+    [{ key: sha("other key") }, /original authorized recipe/],
+    [{ statement: sha("other statement") }, /original builder statement/],
+    [{ signature: fresh.signature }, /builder-proof/],
+    [{ archive: sha("other archive") }, /original graph pack/],
+  ]) await assert.rejects(restore(change), refusal);
+
+  const { recipe } = JSON.parse(proof.record);
+  assert.equal(compilerInputs(recipe), sender.item.inputs);
+  for (const edit of [
+    item => item.options.splice(1, 1),
+    item => item.compiler = sha("other compiler"),
+    item => item.host = item.platform,
+    item => item.inputs[0].dependencies.push(source),
+    item => item.inputs[0].evidence = digest(encode("new authority")),
+    item => item.isolation.isolate = sha("other supervisor"),
+    item => ++item.isolation.budget.work,
+  ]) {
+    const changed = structuredClone(recipe);
+    edit(changed);
+    assert.notEqual(compilerInputs(changed), sender.item.inputs);
+  }
+});
+
+test("oracle: the private builder opens only a verified cache hit and signs a new admission", async () => {
+  const { source, service, files, privileged, cache, visits, lookups, attest, admission } = await fixture();
+  const first = await admitRocBuild(source, service, await attest());
+  const next = await pair();
+  const runner = { get compiler() { assert.fail("a cache hit must not touch the compiler"); } };
+  const build = change => buildOrReuseAuthorized(source, { ...service, admissionKey: next.privateKey, ...change }, runner);
+  visits.length = lookups.length = 0;
+  const { packet, cacheHit, candidate } = await build();
+  assert.equal(cacheHit, true);
+  assert.equal(candidate, undefined);
+  assert.equal(lookups.length, 1);
+  assert.deepEqual(new Set(visits), new Set(files.keys()));
+  assert.equal(packet.artifact, first.artifact);
+  assert.equal(packet.build, first.build);
+  assert.deepEqual(packet.bytes, first.bytes);
+  const verify = key => crypto.subtle.verify("Ed25519", key, packet.signature, encode(packet.record));
+  assert.equal(await verify(next.publicKey), true);
+  assert.equal(await verify(admission.publicKey), false);
+  files.get(privileged).allowed = false;
+  await assert.rejects(build(), /dependency-denied/);
+  assert.equal(lookups.length, 1);
+  files.get(privileged).allowed = true;
+  await assert.rejects(build({ status: () => "revoked" }), /build-inactive/);
+  const packed = cache.values().next().value;
+  packed[packed.length - 1] ^= 1;
+  await assert.rejects(build(), /damaged content/);
+  assert.equal(cache.size, 1);
+});
+
+test("oracle: only an actual authorized miss can reach the isolated runner", async () => {
+  const { source, service, files, dep, cache, lookups } = await fixture();
+  let starts = 0;
+  const runner = { get compiler() { ++starts; throw Error("attempted-compiler"); } };
+  const read = get => buildOrReuseAuthorized(source, { ...service, archive: { get } }, runner);
+  await assert.rejects(read(() => { throw Error("isolated-build-required"); }), /isolated-build-required/);
+  for (const invalid of [false, 0, "", {}, { size: -1 }])
+    await assert.rejects(read(() => invalid), /build-archive/);
+  await assert.rejects(read(() => {
+    files.get(dep).evidence = digest(encode("new authorization after lookup"));
+    return null;
+  }), /dependency-denied/);
+  assert.equal(starts, 0);
+  await assert.rejects(buildOrReuseAuthorized(source, service), /builder-configuration/);
+  await assert.rejects(buildOrReuseAuthorized(source, service, runner), /attempted-compiler/);
+  await assert.rejects(buildOrReuseAuthorized(source, { ...service, scope: digest(encode("different")) }, runner),
+    /attempted-compiler/);
+  assert.equal(starts, 2);
+  assert.equal(lookups.length, 3);
+  assert.equal(lookups[0], lookups[1]);
+  assert.notEqual(lookups[1], lookups[2]);
+  assert.equal(cache.size, 0);
 });

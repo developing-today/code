@@ -27,7 +27,9 @@ export function privateMarket({ env, market, listings, accounts, origin, walletF
       if (pages.size >= 128) pages.delete(pages.keys().next().value);
       pages.set(next, { session, after: result.next });
     }
-    return { listings: result.listings, next };
+    // This checkout issues entitlements. A currency listing requires
+    // the paired exchange service and signatures over both legs.
+    return { listings: result.listings.filter(item => item.record.purpose !== "currency"), next };
   }
 
   async function review(id, buyer) {
@@ -67,8 +69,9 @@ export function privateMarket({ env, market, listings, accounts, origin, walletF
     check(await orders.verify(id));
     const listing = await listings.history(order.listing_id, buyer);
     check(orders.current(order) && listing.id === order.listing_id);
-    return { order: id, listing: listing.id, state: order.state, tx_id: order.settlement,
-      objects: order.objects };
+    const tx_id = ["open", "funded", "delivered"].includes(order.state) ?
+      market.posted(order) : order.settlement;
+    return { order: id, listing: listing.id, state: order.state, tx_id, objects: order.objects };
   }
 
   async function fetch(request) {
@@ -89,6 +92,16 @@ export function privateMarket({ env, market, listings, accounts, origin, walletF
           break;
         }
         case "receipt": result = await receipt(input, buyer); break;
+        case "recover": {
+          fields(input, ["order", "tx_id"]);
+          const { order, tx_id } = input;
+          const prior = await receipt(order, buyer);
+          check(graphId(tx_id) && prior.tx_id === tx_id && current());
+          await market.recover(order, tx_id, current);
+          result = await receipt(order, buyer);
+          check(result.state === "completed" && result.tx_id === tx_id);
+          break;
+        }
         case "access": {
           fields(input, ["order", "object"]);
           const order = owned(input.order, buyer);

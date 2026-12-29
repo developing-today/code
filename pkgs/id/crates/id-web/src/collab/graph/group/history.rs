@@ -22,7 +22,7 @@ pub struct AccessHistory {
     pub projection: Projection,
 }
 
-fn rebuild(
+pub(super) fn rebuild(
     d: &Descriptor,
     group: Hash,
     verified: &[Event],

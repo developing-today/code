@@ -1,14 +1,16 @@
 // Admission selectors can narrow an exact operation, never select a new
 // object by name. Guest requests still carry just the operation and ref.
+import { paymentOp, paymentScope, paymentKey, paymentTerms } from "./currency-scope.mjs";
 import { scopePattern } from "./conditions.mjs";
 import { check } from "./instrument.mjs";
 
 const own = (object, names) => object && Object.getPrototypeOf(object) === Object.prototype &&
   Object.keys(object).length === names.length && names.every(key => Object.hasOwn(object, key));
 const positive = n => Number.isSafeInteger(n) && n > 0;
-export const keyOf = scope => scope.op === "graph.get" ? scope.ref : scope.op;
+export const keyOf = scope => paymentOp(scope.op) ? paymentKey(scope) : scope.op === "graph.get" ? scope.ref : scope.op;
 
 function canonical(scope) {
+  if (paymentOp(scope?.op)) return paymentScope(scope);
   const graph = scope?.op === "graph.get";
   check(graph ? typeof scope.ref === "string" && /^content\/raw-blake3-256\.[a-f0-9]{64}$/.test(scope.ref)
     : scope?.op === "time.tick", "capability");
@@ -70,6 +72,7 @@ export function ceiling(scope) {
 }
 
 export function scopeText(scope, period = "run") {
+  if (paymentOp(scope.op)) return paymentTerms(scope);
   return [
     scope.namespace && "Namespace " + scope.namespace + ", path " + scope.path,
     scope.maxUses && "At most " + scope.maxUses + (scope.maxUses === 1 ? " use per " : " uses per ") + period,

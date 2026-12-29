@@ -108,14 +108,18 @@ test("R2 reservations book growth and new names, charge once and recheck before 
   assert.equal(get(namespace).usage.storageBytes,5 * MiB);
 });
 
-test("private host exposes usage to its form and refuses public, guest and token overrides", async t => {
+test("private and public hosts scope allowances separately and refuse guest and token overrides", async t => {
   const db = catalogDb();
   t.after(db.close);
   const call = (actor, body, privatePages = true) => storeResponse(new Request("https://demo.test/try/store/api",
     body ? { method:"POST",headers:{origin:"https://demo.test","content-type":"application/json"},
       body:JSON.stringify(body) } : {}), db,actor,null,null,{privatePages});
   const op = { op:"set_allowance", namespace:alice.id, limits:{ ...defaults, apps:1 } };
-  assert.equal((await call(admin, op, false)).status, 403);
+  assert.equal((await call(alice, op, false)).status, 403);
+  const fromPublic = await call(alice, null, false);
+  assert.equal(fromPublic.headers.get("x-private-publication-allowances"), null);
+  assert.equal(fromPublic.headers.get("x-launchpad-publication-allowances"), "1");
+  assert.equal((await call(admin, { ...op, limits: { ...defaults, apps: 2 } }, false)).status, 200);
   assert.equal((await call({ ...admin, guest:true }, op)).status, 403);
   assert.equal((await call({ ...admin, apiToken:true, scopes:["publish"] },op)).status,403);
   assert.equal((await call(alice, op)).status,403);
@@ -124,6 +128,9 @@ test("private host exposes usage to its form and refuses public, guest and token
   const publish = name => call(alice,{ op:"publish", filename:"app.bin", listing:listing(alice.id,name),base64:"YWJj" });
   assert.equal((await publish("Canvas")).status,200);
   assert.equal((await publish("Other")).status,409);
+  const other = await (await call(alice,{op:"allowance",namespace:alice.id},false)).json();
+  assert.equal(other.limits.apps,2);
+  assert.equal(other.usage.uploadsPerMinute,0);
   const report = await (await call(alice,{op:"allowance",namespace:alice.id})).json();
   assert.match(publicationUsage(report), /1 of 1 listings.*3 of 134217728 package bytes.*1 of 60 uploads/);
   assert.equal((await call(admin,{ ...op,limits:null })).status,200);
@@ -154,7 +161,7 @@ test("an admin can raise the default, freeze a namespace and restore defaults wi
   assert.equal(get(alice.id).overridden,false);
 });
 
-test("private HTTP publication crosses both shared ceilings while public admission stays bounded", async t => {
+test("independent HTTP publishers cross the former metadata and count ceilings on both stores", async t => {
   const db = catalogDb();
   t.after(db.close);
   const api = (actor, body, privatePages = true) => storeResponse(new Request("https://demo.test/try/store/api",
@@ -189,11 +196,15 @@ test("private HTTP publication crosses both shared ceilings while public admissi
   const indexed = await storeResponse(new Request("https://demo.test/try/store/api?page=1&q=independent"),
     db,alice,null,null,{privatePages:true});
   assert.equal((await indexed.json()).listings[0].id,id);
-  // Even a reused test storage handle must never carry the private switch
-  // into a public request. The production bindings remain separate.
-  db.sql.exec = exec;
-  assert.equal((await api(bob,body(bob,"Public"),false)).status,409);
+  const published = await api(bob,body(bob,"Public"),false);
+  assert.equal(published.status,200);
+  const publicId = (await published.json()).id;
+  assert.equal((await (await api(bob,body(bob,"Public"),false)).json()).id,publicId);
   assert.equal((await api(bob,body(bob,"Private"))).status,200);
+  const publicWindow = await (await api(bob, null, false)).json();
+  assert.equal(publicWindow.listings.filter(row => row.namespace !== "id").length,40);
+  assert.ok(publicWindow.window.nextCursor);
+  db.sql.exec = exec;
 });
 
 test("scoped metadata and rollback stay bounded after removing the shared app limit", t => {
@@ -246,7 +257,8 @@ test("private grants page safely beyond 4096 total memberships and bound each in
   }
   assert.equal(members.size,4098);
   assert.equal((await call(alice,first.grantCursor)).status,403);
-  assert.equal((await call(admin,first.grantCursor,false)).status,403);
+  assert.equal((await call(admin,first.grantCursor,false)).status,200);
+  assert.equal((await call(alice,first.grantCursor,false)).status,403);
   assert.equal((await call({...admin,guest:true},first.grantCursor)).status,403);
   assert.equal((await call({...admin,apiToken:true},first.grantCursor)).status,403);
   assert.equal((await call(admin,"!")).status,400);

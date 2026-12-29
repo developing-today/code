@@ -28,6 +28,23 @@ the same sequence and payload digest returns its original turn reference.
 Different bytes, a skipped sequence, missing authority and stale results
 are refused. No raw input goes into the audit or replay ledger.
 
+The trusted operator sets `clientLeaseMs` between one second and one hour.
+The private host defaults to five minutes. A successful player join, input
+or view starts a lease for that account and client artifact on that shard.
+A returning authenticated client can join again. Explicit leave ends the
+lease immediately. Retries of committed inputs, pure catch-up chunks,
+alarms, other shards and backend callers never extend an idle lease.
+
+On the next request, expired clients stop counting toward the 128-seat
+limit and the freeze policy. An abandoned input gives up its reserved
+place without applying its bytes. The next committed turn records the
+expiry without publishing account identities. No extra timer wakes the
+world. Persisted deadlines survive restarts. Earlier checkpoints without
+client deadlines require a fresh join, preserving the model and input
+sequences. A worker reply that outlives the lease is metered and discarded.
+These slots are separate from the pool's shorter, deduplicated accounting
+pulses. A retained seat cannot earn additional activity credits by itself.
+
 The actor reserves one bounded turn before execution. Its one in-flight
 sequence prevents simultaneous use of a slot. A stopped or crashed
 executor incurs the full reservation and preserves the previous state.
@@ -119,5 +136,75 @@ A caller leaving the world releases its position. Pause, revocation and
 replacement also clear a pending position. To prevent an abandoned input
 from indefinitely delaying other users, the private host defaults to a
 30-second retry lease, configurable up to five minutes. A retry never
-extends it. Expiry releases the position without executing the abandoned
-input. Its caller can submit the still-unused sequence as a new request.
+extends it. A stricter policy after restart may shorten the deadline,
+measured from the original input time. Both player and backend replies must
+arrive before expiry, including the final catch-up chunk. Late work is
+metered but cannot advance the checkpoint or consume the input sequence.
+The caller can submit the still-unused sequence as a new request.
+
+## Private execution regions
+
+A capacity slot may also specify a fixed `region` token. This is the
+operator's placement label for an executor. It is independent of the
+logical shard, the publisher and any player location. Leave it absent on
+existing unscoped installations. Changing a region requires the same
+drained roster migration as moving any other slot. A caller cannot select
+a region and a regional move never resets an entitlement.
+
+For a regional slot the trusted world authority supplies
+`region(instance)` from its current deployment roster. Its answer must
+agree with the policy and stored world before execution and before
+accepting a worker result. An authorized operator may still pause,
+cancel or revoke a world when a placement becomes unavailable. Both ends of a backend call must name
+their exact regions. The operator-only inspection includes the placement.
+The aggregate report, player replies and views omit it.
+
+Pass the local `edgeRegion` to `placedExecutor`. For remote placements,
+`route(action, scope)` receives the pinned region and must return that
+region with its authenticated binding. Configure the receiving
+`backendOperator` with its own trusted `region`. A mismatch refuses the
+transition or drain, with no fallback. The private service-binding tests
+exercise these logical placement checks. Physical placement and gateway
+authentication remain the operator's responsibility.
+
+## Private execution placement
+
+Use `placedExecutor` as the world's executor for an operator-backed slot.
+The pool supplies `edge` or `operator`, the instance, shard and unique
+reservation sequence. Edge execution stays local. Operator execution
+sends one bounded transition to the configured private Fetcher. A failed
+remote call cannot fall back to local execution. The host resolves an
+authenticated binding and stable, opaque placement grant for each exact
+version and target. Keep the grant and its sequence store stable across
+restarts. Replacing a binding requires draining its outstanding work first.
+
+The receiver uses `backendOperator` behind an authenticated channel.
+Supply the sender from the trusted service binding or authenticated tunnel
+gateway, independently of request parameters. The receiver authorizes
+the exact scope and resolves its own current manifest and executable.
+Both sides bind a turn to the grant, instance, shard, installation generation,
+version, capacity sequence, manifest digest and exact transition digest.
+Digests correlate messages. The channel authenticates its endpoints.
+Never expose this receiver as a public origin or provide a Fetcher to
+the guest. The private transport carries the checkpoint and current event,
+so keep request bodies out of logs and only use authorized operator hosts.
+
+The controller retains player and backend call authority, SQL checkpoints,
+replay order and pooled limits. The remote endpoint keeps one high-water
+mark per admitted slot. It retains neither input text nor the new state.
+A completed transition charges at least the serialized round trip. A
+missing, late, oversized or mismatched response leaves the full reservation
+pending across restart and accounting windows. Other slots share that
+charge. Invoke `drain(instance)` through an independently authorized
+operator action. A drain arriving before a delayed request fences that
+sequence permanently. A busy executor stays fenced until it finishes.
+If the operator process died, supply `stopped(ticket)` only with independent
+proof that this exact execution was terminated. Losing a connection or
+waiting for the deadline is insufficient. A successful drain retains the
+full cost without advancing the world or the caller's sequence.
+
+The private workerd tests cross a Miniflare service binding into a separate
+host with its own SQLite receipts. The [Checklist backend proof](backend-admission.md)
+also sends the real isolated model across that boundary and compares its
+recovered checkpoint and user-visible view against continuous execution.
+No production route, tunnel configuration or credential is installed.
