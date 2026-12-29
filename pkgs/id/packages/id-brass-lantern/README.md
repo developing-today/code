@@ -59,13 +59,13 @@ goal states (`UnreachableState`):
 
 ## Testing
 
-From `pkgs/id` with the pinned Roc toolchain:
+From the repository root with the pinned Roc toolchain:
 
 ```sh
-roc test packages/id-brass-lantern/tests/package.roc
+roc test pkgs/id/packages/id-brass-lantern/tests/package.roc
 ```
 
-The [consumer test manifest](tests/package.roc) exposes three test modules: `Consumer`, `FloodgateConsumer`, and `FloodgateCheckpointConsumer`.
+The [package manifest](package.roc) has 0 inline `expect` checks, and the [consumer test manifest](tests/package.roc) (`brass: "../package.roc"`) exposes three test modules totaling 28 `expect`s: [`tests/Consumer.roc`](tests/Consumer.roc) (15 `expect`s), [`tests/FloodgateConsumer.roc`](tests/FloodgateConsumer.roc) (7 `expect`s), and [`tests/FloodgateCheckpointConsumer.roc`](tests/FloodgateCheckpointConsumer.roc) (6 `expect`s).
 
 This package exports three pure chapters (`Episode`, `Harbor`, and `Floodgate`) plus their local checkpoints (`Checkpoint` for `BL1`, `Harbor.snapshot`/`Harbor.restore` for `BL2`, and `FloodgateCheckpoint` for `BL3`); see [`../../examples/brass-lantern-stdio/README.md`](../../examples/brass-lantern-stdio/README.md) for the companion `roc-stdio` host.
 
