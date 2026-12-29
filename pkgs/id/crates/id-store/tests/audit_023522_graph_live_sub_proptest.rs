@@ -63,6 +63,10 @@ proptest! {
         prop_assume!(graph_a != graph_b);
         let dir = TempDir::new().unwrap();
         let index = GraphIndex::open(&dir.path().join("idx.redb")).unwrap();
+        // A fresh index has no tables until rebuild runs (GraphIndex::open
+        // docs); subscribe_pattern reads full index state, so initialize
+        // the empty index first (the audit_114201 sibling pattern).
+        index.rebuild(std::iter::empty()).unwrap();
         let mut bridge = GraphLiveSubBridge::new(HostConfig { store_epoch: 1, retention: 16, ring_cap: 8 });
         let vis_key = vis_bytes;
 

@@ -72,6 +72,10 @@ proptest! {
     ) {
         let dir = TempDir::new().unwrap();
         let index = GraphIndex::open(&dir.path().join("idx.redb")).unwrap();
+        // A fresh index has no tables until rebuild runs (GraphIndex::open
+        // docs); scan reads full index state, so initialize the empty
+        // index first (the audit_114201 sibling pattern).
+        index.rebuild(std::iter::empty()).unwrap();
         let query = GraphQueryIR::new(Pattern {
             graph,
             subject: None,

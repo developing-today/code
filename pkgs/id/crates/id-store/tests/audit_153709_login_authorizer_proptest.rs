@@ -149,7 +149,9 @@ proptest! {
             prop_assert!(false, "expected LoginResponse::Binding");
             return Ok(());
         };
-        prop_assert_eq!(stored.statement.account, account.clone());
+        // By reference: `stored` is moved into CurrentBinding below, and
+        // prop_assert_eq! on the field would partially move it (E0382).
+        prop_assert_eq!(&stored.statement.account, &account);
         prop_assert_eq!(
             auth.dispatch(
                 LoginRequest::Read {
