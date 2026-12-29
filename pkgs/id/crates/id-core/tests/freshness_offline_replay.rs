@@ -1,3 +1,5 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 //! Defensive offline-replay verification tests for `id_core::freshness` (#13094).
 //!
 //! Covers canonical CBOR round-trip and malformed token rejection, silent
