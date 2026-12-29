@@ -27,11 +27,17 @@ ensures `../roc-web-wasm/targets/wasm32/host.wasm` is built via
 `wasm-opt -Os --all-features` and `wasm-tools strip`, and validates
 `rules.wasm` with `wasm-tools validate`.
 
-Fleet verification from the ID starter toolchain runs the following commands
-from this directory.
+Run the `6` inline `expect` assertions in [`main.roc`](main.roc) from the repository root with the pinned Roc compiler:
 
 ```sh
-roc test main.roc
+nix develop ./pkgs/id --command roc test pkgs/id/examples/bloom-commons/main.roc
+```
+
+Fleet verification from the ID starter toolchain runs the following commands
+from this directory:
+
+```sh
+nix develop ../../ --command roc test main.roc
 bash build.sh
 node ../../../id-explorer/test/garden-roc.mjs
 ```
