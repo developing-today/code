@@ -131,7 +131,7 @@ const metrics = Object.freeze({
     }
     return scale(recent, 10);
   },
-  reverts: ({ social }) => scale(social.reverts, 5),
+  reverts: ({ facts, social }) => scale(Object.hasOwn(social, "reverts") ? social.reverts : facts.reverts, 5),
   comments: ({ social }) => scale(social.comments, 20),
   links: ({ social }) => scale(social.links, 20),
   version: ({ version }) => version,
