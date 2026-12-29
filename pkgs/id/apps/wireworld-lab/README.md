@@ -1,7 +1,8 @@
 # Wireworld Lab
 
 A deterministic circuit lab on the Wireworld rules for Plaza on `roc-world`,
-`roc-web-wasm`, and line-oriented `roc-stdio`. The board is 24 by 12 cells.
+`roc-web-wasm`, line-oriented `roc-stdio`, and the gateway targets `roc-html`,
+`roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`. The board is 24 by 12 cells.
 Each cell is empty (`.`), a conductor (`#`), an electron head (`H`) or an
 electron tail (`t`). On every tick a head becomes a tail, a tail becomes a
 conductor, and a conductor becomes a head when one or two of its eight
