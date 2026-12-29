@@ -59,12 +59,14 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/cistern-keep/stdio/build.sh
 ## Host ABI & Platform Contracts
 
 This app implements the canonical host ABI contracts documented in
-[`roc-world/ABI.md`](../../examples/roc-world/ABI.md) and
-[`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md):
+[`roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol),
+[`roc-web-wasm/ABI.md#capability-protocol`](../../examples/roc-web-wasm/ABI.md#capability-protocol),
+[`roc-stdio/README.md`](../../examples/roc-stdio/README.md), and
+[`roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig):
 
-- **Entrypoint bindings:** `program/main.roc` wires `Game.program` for `roc-world`, `web/main.roc` wires `Game.program` for `roc-web-wasm` (`web/cistern-keep-web.wasm`), and `stdio/main.roc` wires `Inspect.stdio(Game.program)` for `roc-stdio`.
-- **Manifest contract (`app.toml`):** `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`.
-- **Capability subscription (`wants`):** `game/Game.roc` defines `wants = |_m| "{}"` (lines 510–511), requesting no host capabilities under the [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md) and matching the pure manifest declaration.
+- **Entrypoint bindings:** `program/main.roc` wires `Game.program` (`game/Game.roc:49-59`) against [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc) for `roc-world`, `web/main.roc` wires `Game.program` (`game/Game.roc:49-59`) against [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) for `roc-web-wasm` (`web/cistern-keep-web.wasm`), and `stdio/main.roc` wires `Inspect.stdio(Game.program)` against [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) for `roc-stdio`, driven by [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig).
+- **Manifest contract (`app.toml`):** `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, and `app.toml:22-23` (`purity = "pure"`, `permissions = []`).
+- **Capability subscription (`wants`):** `game/Game.roc:510-511` defines `wants = |_m| "{}"`, requesting no host capabilities under the [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md) and matching `app.toml:22-23` (46 inline `expect` checks in `game/Game.roc`).
 
 ## Scheduled Checks & Fleet Registry
 

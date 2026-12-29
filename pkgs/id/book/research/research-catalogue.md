@@ -42,7 +42,7 @@ fleet queue dispatch --repo developing-today/code --ref "$ref" \
   --command "$command" --dispatch --json
 ```
 
-Save the returned [Fleet run](../../../fleet/doc/agents/remote-build-and-test.md)
+Save the returned Fleet run (see `pkgs/fleet/doc/agents/remote-build-and-test.md`)
 and read its JSON report. Added, removed, reordered, or changed providers
 are review findings, not automatic changes to the CSV. A successful run
 means the comparison was valid, not that drift was absent. The comparison

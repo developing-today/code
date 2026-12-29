@@ -40,3 +40,7 @@ Git operations (fetch/push) under a chosen token use the fleet-first credential 
 ## What to record
 
 On the incident/programme issue: which tiers failed and how (refused / timed out / HTTP status), which source finally answered, and the observed timings. Names only — a record that contains a token value is itself an incident.
+
+## Related: fleet schedule registry
+
+Scheduled GitHub Actions workflows and recurring fleet automations that may be affected during a multi-tier GitHub access incident are listed in the [fleet schedule registry](../../../doc/fleet-schedule-registry.md). Cross-check that registry when pausing, retiming, or auditing scheduled jobs after recovery.

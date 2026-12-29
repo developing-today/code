@@ -30,7 +30,7 @@ class IdNavAutoReleaseContractTest(unittest.TestCase):
         self.assertIn("environment: mcpx-production", workflow)
         self.assertIn("npm run typecheck", workflow)
         self.assertIn("npm test", workflow)
-        self.assertIn('--worker id-nav', workflow)
+        self.assertIn("--worker id-nav", workflow)
         self.assertIn('--commit "$GITHUB_SHA"', workflow)
         self.assertIn('--secrets-file "$secrets_file"', workflow)
         self.assertIn("--version-checker", workflow)
@@ -47,6 +47,29 @@ class IdNavAutoReleaseContractTest(unittest.TestCase):
         self.assertIn("name=mcpx.id-nav-service-token", workflow)
         self.assertIn("audience=fleet-secrets-turso-admin", workflow)
         self.assertIn("refusing to release an id-nav version", workflow)
+        # A one-name lookup answers in the door's single-entry shape
+        # ({name, found, value}); the extraction must read that shape
+        # as well as the entries list, or a granted, found token still
+        # extracts as empty (the first bootstrap runs' failure).
+        self.assertIn("elif .found == true", workflow)
+
+    def test_bucket_step_runs_r2_under_the_door_cf_token(self):
+        workflow = WORKFLOW.read_text()
+        # The staged CLOUDFLARE_API_TOKEN is Workers-scoped and cannot
+        # see R2 (run 52434639284 died on bucket create with a
+        # Cloudflare authentication error), so the bucket-ensure must
+        # fetch the door-granted account token and run the R2
+        # commands under it — never under the staged token directly.
+        self.assertIn("name=cloudflare.api-token-account-wide", workflow)
+        self.assertIn('bucket_token="$CLOUDFLARE_API_TOKEN"', workflow)
+        self.assertIn(
+            'CLOUDFLARE_API_TOKEN="$bucket_token" "$WRANGLER_BIN" r2 bucket list',
+            workflow,
+        )
+        self.assertIn(
+            'CLOUDFLARE_API_TOKEN="$bucket_token" "$WRANGLER_BIN" r2 bucket create id-nav-snapshots',
+            workflow,
+        )
 
     def test_bootstrap_is_explicit_and_first_deploy_only(self):
         workflow = WORKFLOW.read_text()

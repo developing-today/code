@@ -18,7 +18,14 @@ Every robot you get rid of earns 50 points, leaving a room with no robots left a
 - **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick"]`
 - **Host capability subscription (`wants`):** `game/Game.roc` calls `RocCap.beat_subscription(m.path != "" and m.phase == "in_progress" and !m.paused, 250)`, subscribing to `time.tick:250` after the first input while `m.phase == "in_progress"` and not paused (26 inline `expect` checks in `game/Game.roc`).
 
-Build each target from `pkgs/id` using `bash apps/berzerk-rooms/program/build.sh`, `bash apps/berzerk-rooms/web/build.sh`, and `bash apps/berzerk-rooms/stdio/build.sh`.
+From the repository root (remote CI is the supported verification path):
+
+```sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/berzerk-rooms/game/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/berzerk-rooms/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/berzerk-rooms/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/berzerk-rooms/stdio/build.sh
+```
 
 ## Host ABI & Platform Contracts
 
@@ -43,4 +50,5 @@ Build each target from `pkgs/id` using `bash apps/berzerk-rooms/program/build.sh
   subscribing to `time.tick:250` while active, matching `purity = "impure"` and
   `permissions = ["time.tick"]` in `app.toml` under
   [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
-  (26 inline `expect` checks in `game/Game.roc`).
+  (26 inline `expect` checks in `game/Game.roc`, including `wants` assertions
+  at lines 540 and 556).

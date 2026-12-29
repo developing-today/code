@@ -35,9 +35,13 @@ only public door.
 The mcpx daemon listens on loopback only and is unauthenticated —
 it trusts its only caller, the local bridge proxy. This door is the
 security boundary: it exposes `/mcp` (and its bare-path twin `/`)
-only, behind OAuth/machine-bearer auth (plus unauthenticated `/version`
-and `/healthz` probes). The daemon's `/v1/*` API is never proxied and
-has no public path.
+only, behind OAuth/machine-bearer auth (plus unauthenticated `/version`,
+which reports the `VERSION` var stamped per deploy or `"unknown"` when
+unset, and `/healthz` probes). Upstream `/mcp` proxying targets
+`BRIDGE_BASE` (`https://mcpx-link.security.cab` in `wrangler.toml`)
+with `ACCESS_CLIENT_ID` and `ACCESS_CLIENT_SECRET` and fails closed
+when any of the three is missing. The daemon's `/v1/*` API is never
+proxied and has no public path.
 
 Alongside the laptop bridge upstream, `/mcp` also serves direct private
 MCP adapters in `src/index.ts` gated by token scope and capabilities

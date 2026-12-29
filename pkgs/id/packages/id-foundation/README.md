@@ -104,8 +104,8 @@ expect Duration.format(3661) == "1:01:01"
 - **FixedPoint** provides deterministic unsigned `scaled / scale` fixed-point arithmetic without floating-point drift (`init`, `from_whole`, `whole_part`, `frac_part`, `add`, `sub`, `mul_int`, `div_int`, `rescale_up`).
 - **SpanWindow** provides deterministic half-open `[start, end)` unsigned span overlap, intersection, and clamping arithmetic (`init`, `from_len`, `len`, `is_empty`, `contains`, `overlaps`, `intersect`, `shift_forward`, `clamp_to`).
 
-Run `roc test tests/package.roc` from this directory. The consumer suite includes
-`RangeChunk0400z`, which checks empty byte ranges, clamping, splitting, chunk
+Run `roc test tests/package.roc` from this directory. The
+[consumer suite](tests/package.roc) runs `Consumer` and `RangeChunk0400z`, which checks empty byte ranges, clamping, splitting, chunk
 bounds, offset lookup and completion.
 
 `Duration.parse_compact` accepts the output of `format_compact`: below

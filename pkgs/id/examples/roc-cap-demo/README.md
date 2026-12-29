@@ -47,9 +47,12 @@ just that it fails.
 
 - Targets the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1: `init`, `update`,
   `view`, `layout`, `records`, `wants`, `snapshot`, `restore`) and its
-  capability protocol (`pid == 0` host `{"cap":"result",...}` delivery)
-  specified in [`../roc-world/ABI.md`](../roc-world/ABI.md) via
-  [`../roc-world/platform.roc`](../roc-world/platform.roc).
+  capability protocol (`pid == 0` host `{"cap":"result",...}` delivery and
+  `wants` `{"v":1,"requests":[...]}` emission in `lib/Greeter.roc:62-67` /
+  `main.roc:60-62`) specified in
+  [`../roc-world/ABI.md#capability-protocol`](../roc-world/ABI.md#capability-protocol)
+  and [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
+  via [`../roc-world/platform.roc`](../roc-world/platform.roc).
 - Distinct from the Web Wasm contract in
   [`../roc-web-wasm/ABI.md`](../roc-web-wasm/ABI.md) (`web_*`, v1) and the
   native `x64musl` 3-callback stdio platform in

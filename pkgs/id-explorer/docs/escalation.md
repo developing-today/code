@@ -29,10 +29,12 @@ a classifier each request has its own decision. A policy can also return
 The host's pause operation suspends the guest and returns a resume
 function. The web adapter belongs in the trusted top-level document above
 an isolated frame. The host owns the 60-second timeout, the admission
-and session abort signals and the choice controls. Call `close` when a
-run ends. A standing grant requires an explicit choice. Every accepted
-decision goes to private storage as a signed graph record including a
-commitment to the admission and no free text from the app. Return its
+and session abort signals and the choice controls. The whole dialog closes
+at the earliest of the host timeout, admission expiry or any visible
+request's expiry. Late replies cannot grant access or record a permanent
+refusal. Call `close` when a run ends. A standing grant requires an explicit
+choice. The host stores each accepted decision privately as a signed graph
+record with a commitment to the admission and no app text. Return its
 descriptor ID from `retain` only after durable storage. Treat the returned
 grant as evidence for host-side enforcement. A guest echoing its contents
 has no authority.

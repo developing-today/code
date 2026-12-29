@@ -56,6 +56,7 @@
 //!   instance     Manage persistent game and utility instances (policies, auto-saves, deterministic replays)
 //!   graph        Evaluate app plans and share portable graph collections
 //!   nav          Navigate the typed object graph (neighbors, backlinks, threads, history, path)
+//!   nav-export   Export this node's note graph as a stamped nav snapshot envelope
 //!   talk         Talk pages: post on and list an object's discussion
 //!   hosted       Push to, pull from and read heads of a hosted instance over the bridge
 //!   atlas        Search Atlas, the hosted cross-database search surface, with the operator scope

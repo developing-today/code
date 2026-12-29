@@ -28,7 +28,11 @@ AI client
 ```
 
 `workers_dev` is off; `commander.security.cab` (a Worker route) is
-the only public door. The Worker admits requests only when the URL origin
+the only public door. Upstream `/mcp` proxying targets `BRIDGE_BASE`
+(`https://commander-link.security.cab` in `wrangler.toml`) using
+`ACCESS_CLIENT_ID` and `ACCESS_CLIENT_SECRET`, and `GET /version`
+reports the deploy-stamped `VERSION` var (falling back to `"unknown"`
+when unset or blank; `#15793`). The Worker admits requests only when the URL origin
 is exactly the HTTPS OAuth issuer (`https://commander.security.cab`);
 other hosts, schemes and ports receive a non-redirecting 421 before route,
 KV or upstream handling. Forwarded and Host headers do not select the door.

@@ -40,10 +40,17 @@ Try `x` then `z` to open on the canonical fruit layout. Rematches advance the la
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`
 - **Surface & input mode:** `default_surface = "text"`, `line_mode = true`
 - **WebAssembly bundle:** `web/glass-orchard-web.wasm`
-- **Purity & permissions:** `purity = "impure"`, `permissions = ["players"]`
-- The default `wants` response subscribes to `players`. Inline `expect` tests in `game/Game.roc` cover ordinary play and local replay.
+- **Purity & permissions:** `purity = "impure"`, `permissions = ["players"]` (`app.toml:22-23`)
+- The default `wants` response (`game/Game.roc:463-469`, wired into `Game.program` at `game/Game.roc:27-37`) subscribes to `["players"]` (or `[]` when `local_only` is active). 41 inline `expect` tests in `game/Game.roc` cover ordinary play and local replay.
 
-Build each target from `pkgs/id` using `bash apps/glass-orchard/program/build.sh`, `bash apps/glass-orchard/web/build.sh`, and `bash apps/glass-orchard/stdio/build.sh`.
+From the repository root, run the inline `expect` suite and build each platform target via:
+
+```sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/glass-orchard/game/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/glass-orchard/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/glass-orchard/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/glass-orchard/stdio/build.sh
+```
 
 ## Host ABI & Platform Contracts
 
@@ -61,4 +68,4 @@ Build each target from `pkgs/id` using `bash apps/glass-orchard/program/build.sh
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
-- **Wants and capability parity** — The default `players` subscription follows the [host protocol](../../crates/id-caps/WANTS_PROTOCOL.md) and the permissions in `app.toml`.
+- **Wants and capability parity** — `app.toml:22-23` declares `purity = "impure"` and `permissions = ["players"]`, matching `game/Game.roc:463-469` (`wants = |m| ...`, wired into `Game.program` at `game/Game.roc:27-37`, subscribing to `["players"]` by default and `[]` in `local_only` replay) per [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol), and [`../../examples/roc-web-wasm/ABI.md#capability-protocol`](../../examples/roc-web-wasm/ABI.md#capability-protocol).

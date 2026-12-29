@@ -9,8 +9,8 @@ import { hex, verifies } from "../src/payments/signing.mjs";
 import { signer } from "./payments/conformance.mjs";
 import { defaults, endpoint, item, origin, storageFixture } from "./private-storage-fixture.mjs";
 
-async function session(f, operator = false) {
-  const pair = await signer(), id = "u-" + pair.id;
+async function session(f, operator = false, publisher) {
+  const pair = await signer(), id = publisher ?? "u-" + pair.id;
   const cookie = "__Host-launchpad=" + hex(crypto.getRandomValues(new Uint8Array(32)));
   const request = (body, extra = {}, signal) => new Request(endpoint, { method: "POST",
     headers: { origin, cookie, "content-type": "application/json", ...extra }, body: JSON.stringify(body), signal });
@@ -281,4 +281,64 @@ test("chunk transport checks each pull, reconciles cancellation and discards a r
   const paused = (await send("serve")).body.getReader();
   a.remove();
   await assert.rejects(paused.read(), /storage-unavailable/);
+});
+
+test("a promoted built-in supplies the exact metered file and stops delivery on withdrawal", async t => {
+  const { builtIn } = await import("./builtin-fixture.mjs");
+  const b = await builtIn(t);
+  const f = await storageFixture(t, b.db);
+  const a = await session(f, false, b.first.publisher);
+  assert.equal(a.namespace, b.first.namespace);
+  const { index, host, first } = b;
+  let permitted = true;
+  const allow = scope => permitted && scope.actor === a.id && scope.object === b.wasm.id &&
+    scope.binding === first.binding && scope.namespace === a.namespace && scope.action !== "replica";
+  await assert.rejects(index.storageResolver(first, host, allow), /builtin-unknown/);
+  await index.promote(first, host, null);
+  const resolve = await index.storageResolver(first, host, allow);
+  const service = f.open(resolve);
+  const send = (action, body, publication = first.binding) => service.fetch(
+    new Request(endpoint + "/file/" + action, { method: "POST", body, headers: {
+      origin, cookie: a.request(null).headers.get("cookie"),
+      "content-type": "application/octet-stream", "x-id-publication": publication,
+    } }));
+  for (const wrong of [b.wasm.id, first.manifest, b.art.id])
+    assert.equal((await send("store", b.wasm.bytes, wrong)).status, 403);
+  assert.equal((await send("store", b.wasm.bytes)).status, 204);
+  assert.equal((await send("replica")).status, 403);
+  assert.equal((await send("pin")).status, 204);
+  const prior = resolve(a.id, first.binding, "pin");
+  permitted = false;
+  assert.equal(prior.current(), false);
+  assert.equal((await send("serve")).status, 403);
+  permitted = true;
+  const read = await send("serve");
+  assert.equal(read.status, 200);
+  assert.deepEqual(new Uint8Array(await read.arrayBuffer()), b.wasm.bytes);
+  const before = f.state.bytes;
+  f.state.onBytes = b.stop;
+  assert.equal((await send("serve")).status, 403);
+  assert.ok(f.state.bytes > before);
+  assert.equal((await send("pin")).status, 403);
+  const { usage } = await a.call("namespace", a.namespace);
+  assert.deepEqual(usage, { storedBytes: b.wasm.bytes.length, egressBytes: f.state.bytes,
+    pinRequests: 1, replicaRequests: 0 });
+});
+
+test("a promotion retires the previous storage resolver even for an identical build", async t => {
+  const { builtIn } = await import("./builtin-fixture.mjs");
+  const b = await builtIn(t);
+  const { index, host, first } = b;
+  await index.promote(first, host, null);
+  const resolve = await index.storageResolver(first, host, () => true);
+  const grant = resolve(first.publisher, first.binding, "serve");
+  assert.ok(grant.current());
+  const next = await b.issue("3");
+  await index.promote(next, host, first.binding);
+  assert.equal(grant.current(), false);
+  assert.equal(resolve(first.publisher, first.binding, "serve"), null);
+  assert.equal(resolve(first.publisher, next.binding, "serve"), null);
+  await assert.rejects(index.storageResolver(first, host, () => true), /builtin-unknown/);
+  const current = await index.storageResolver(next, host, () => true);
+  assert.equal(current(next.publisher, next.binding, "serve").object, next.artifact);
 });

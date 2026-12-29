@@ -118,3 +118,9 @@ python3 -I pkgs/id/scripts/roc_app_census.py --check --app ember-engine-idle
   even though all `id.ember-engine-idle/v1:` triples are emitted passively inside
   `records` JSON (`game/Game.roc:1780`, checked at `game/Game.roc:2223`) without
   runtime host requests (53 inline `expect` checks in `game/Game.roc`).
+
+## Fleet Schedule & CI Governance
+
+- **Fleet schedule registry**: [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and recurring fleet cadences.
+- **ID CI check workflow**: [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) — repository CI workflow covering `pkgs/id` checks.
+- **Patch-series exchange contract**: [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md) — flat `r3` handoff rules for producer patch series.
