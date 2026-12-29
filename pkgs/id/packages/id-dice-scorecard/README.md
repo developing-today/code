@@ -11,7 +11,7 @@ package consumer using the pinned Roc compiler:
 
 ```sh
 python3 -B scripts/roc-kit.py list --all --package id-dice-scorecard TurnsText.resume_bounded
-roc test packages/id-dice-scorecard/tests/package.roc
+nix develop . --command roc test packages/id-dice-scorecard/tests/package.roc
 ```
 
 ## Public API
@@ -126,6 +126,7 @@ establish identity, host trust, or a leaderboard publication policy.
 Run both the package and consumer test suites from the repository root:
 
 ```sh
+nix develop ./pkgs/id --command roc check pkgs/id/packages/id-dice-scorecard/package.roc
 nix develop ./pkgs/id --command roc test pkgs/id/packages/id-dice-scorecard/package.roc
 nix develop ./pkgs/id --command roc test pkgs/id/packages/id-dice-scorecard/tests/package.roc
 ```
