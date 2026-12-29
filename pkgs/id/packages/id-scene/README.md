@@ -63,5 +63,18 @@ Each extent is bounded to U32 (larger values return `ExtentTooLarge`); use `View
 
 ## Package export boundary and test entry list
 
-- **Exposed package modules (`package.roc`)**: `package [Viewport, Camera, Grid, StepClock, Animation, SpringEase] { foundation: "../id-foundation/package.roc" }` (`StepClock.roc` imports `foundation.Ascii`; all other five modules have zero imports).
-- **Consumer test modules (`tests/package.roc`)**: `package [Consumer, ContainConsumer, AnimationDurationConsumer, CameraEase0110z, SceneClock2009z, ViewportParity0400z] { scene: "../package.roc" }` ([`tests/package.roc`](tests/package.roc); 84 `expect` assertions across consumer test modules plus 49 inline in package modules).
+- **Exposed package modules ([`package.roc`](package.roc))**: `package [Viewport, Camera, Grid, StepClock, Animation, SpringEase] { foundation: "../id-foundation/package.roc" }` (`StepClock.roc` imports `foundation.Ascii`; all other five modules have zero imports).
+- **Consumer test modules ([`tests/package.roc`](tests/package.roc))**: mounts `scene: "../package.roc"` and runs 84 `expect` assertions across six modules (plus 49 inline in package modules):
+  - [`tests/Consumer.roc`](tests/Consumer.roc) (60 `expect`s)
+  - [`tests/ContainConsumer.roc`](tests/ContainConsumer.roc) (6 `expect`s)
+  - [`tests/AnimationDurationConsumer.roc`](tests/AnimationDurationConsumer.roc) (4 `expect`s)
+  - [`tests/CameraEase0110z.roc`](tests/CameraEase0110z.roc) (5 `expect`s)
+  - [`tests/SceneClock2009z.roc`](tests/SceneClock2009z.roc) (5 `expect`s)
+  - [`tests/ViewportParity0400z.roc`](tests/ViewportParity0400z.roc) (4 `expect`s)
+
+## Scheduled CI & Fleet Registry
+
+Recurring `pkgs/id` verification schedules are tracked in [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md):
+
+- [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml): scheduled daily at `17 7 * * *` (UTC).
+- [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml): scheduled daily at `41 8 * * *` (UTC).
