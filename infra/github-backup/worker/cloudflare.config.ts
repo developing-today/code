@@ -10,6 +10,10 @@ export default defineConfig({
       GHB_EVENTS: bindings.kv({
         id: "46b1fe46e6434c5fa509556ed3a53ea2",
       }),
+      // The release health gate compares /version against the merge
+      // SHA; cf has no --var, so the config stamps it from the
+      // environment at upload time (the atlas-search pattern).
+      VERSION: bindings.text(process.env.GITHUB_SHA ?? "unknown"),
     },
   },
 });
