@@ -20,6 +20,7 @@ import { NamespaceSearch } from "../src/namespace-search.mjs";
 import { signNamespaceAction } from "../src/namespace-signatures.mjs";
 import { NamespaceSignals } from "../src/namespace-signals.mjs";
 import { catalogDb } from "./catalog-db.mjs";
+import { intakeFor } from "./takedown-accounts.mjs";
 
 const [alice, bob, operator] = ["a", "b", "c"].map(c => "u-" + c.repeat(64));
 const id = n => digest(Uint8Array.of(n));
@@ -88,7 +89,7 @@ async function fixture(t) {
     return { entry, result };
   }
   return { authority, keys, pins, objects, clock, trust, search, primary, put, publish, index, denied, names, weights,
-    storage, accounts, delegates };
+    storage, accounts, delegates, canonical };
 }
 
 test("typed and generic rankings use actual local bindings, approved aliases and scoped social facts", async t => {
@@ -734,7 +735,7 @@ async function interactionDirectory(t) {
       } }),
       async batch(statements) {
         state.queries++;
-        state.beforeRead?.();
+        await state.beforeRead?.();
         return statements.map(statement => ({ success: true, results: statement() }));
       },
     },
@@ -803,4 +804,134 @@ test("an oversized public reference history never contributes a partial count", 
     assert.equal(contribution.value, null);
     assert.equal(contribution.points, 0);
   }
+});
+
+test("a signed binding hold removes only that candidate, never retargets a pin or exposes a hidden match", async t => {
+  const { storage, put, publish, search, primary, trust, denied, delegates } = await fixture(t);
+  const old = put("first"), alternative = put("another owner"), replacement = put("corrected");
+  const { entry } = await publish(alice, old);
+  await publish(bob, alternative);
+  const resolve = () => search.resolve(query, alice);
+  const exact = () => search.resolve({ ...query, namespace: primary }, alice,
+    { pin: { binding: entry.binding, target: old } });
+  assert.equal((await resolve()).winner.target, old);
+  // Install intake on the same catalog after both services have opened.
+  const report = await intakeFor({ db: storage, query: { namespace: primary } });
+  const decision = await report(entry.binding, "binding");
+  const annotated = await resolve();
+  assert.equal(annotated.winner.target, old);
+  assert.deepEqual(annotated.trace.takedowns, [{ scope: "binding", state: "annotated",
+    rationale: "abusive-content", label: "under takedown review" }]);
+  await decision.suspend();
+  const social = trust.social;
+  trust.social = scope => {
+    assert.notEqual(scope.binding, entry.binding);
+    return social(scope);
+  };
+  const fallback = await resolve();
+  assert.deepEqual(fallback.ranked.map(row => row.target), [alternative]);
+  assert.deepEqual(fallback.trace.takedowns, [{ scope: "binding", state: "suspended", rationale: "abusive-content" }]);
+  for (const secret of [entry.binding, old, "Private decision", "Private report"])
+    assert.equal(JSON.stringify(fallback).includes(secret), false);
+  denied.add(primary);
+  assert.equal((await resolve()).trace.takedowns, undefined);
+  denied.clear();
+  assert.equal((await search.resolve({ ...query, kind: "data" }, alice)).trace.takedowns, undefined);
+  await publish(alice, replacement);
+  assert.equal((await resolve()).winner.target, replacement);
+  assert.equal((await exact()).winner, null);
+  assert.deepEqual(delegates.history(primary, query.name, "public").map(row => row.event.target), [replacement, old]);
+  await decision.clear();
+  assert.equal((await exact()).winner.target, old);
+  assert.equal((await resolve()).winner.target, replacement);
+});
+
+test("signed path and namespace suspensions compose without freezing grants, revocations or other publishers", async t => {
+  const { storage, put, publish, search, primary, names, keys, authority, delegates } = await fixture(t);
+  const target = put("one shared object");
+  const { entry } = await publish(alice, target);
+  names.set(entry.binding, "alias");
+  const resolve = () => search.resolve({ name: "alias", namespace: primary }, alice);
+  const report = await intakeFor({ db: storage, query: { namespace: primary } });
+  const path = await report(digest(new TextEncoder().encode(query.name)), "name");
+  await path.suspend();
+  assert.equal((await resolve()).winner, null);
+  await assert.rejects(publish(alice, target), /Namespace action refused/);
+  await publish(bob, target);
+  await publish(alice, target, "another-path");
+  const root = await report(primary, "namespace-resolution");
+  await root.suspend();
+  await path.clear();
+  assert.equal((await resolve()).winner, null);
+  await assert.rejects(publish(alice, target, "another-path"), /Namespace action refused/);
+  const { proof } = await authority.primary(alice);
+  const control = async fields => delegates.commit(await signNamespaceAction(keys.get(alice), {
+    schema: "id.namespace.action/v1", namespace: primary, owner: alice, actor: alice, era: proof.id,
+    grant: null, nonce: crypto.randomUUID(), at: Date.now(), ...fields,
+  }));
+  const grant = await control({ operation: "grant", area: {
+    namespace: primary, role: "publish", recipient: bob, prefix: "another-path",
+    start: Date.now(), end: Date.now() + 1000,
+  } });
+  await control({ operation: "revoke", target: grant.id });
+  await root.clear();
+  assert.equal((await resolve()).winner.target, target);
+  await publish(alice, target, "another-path");
+});
+
+test("object decisions cover server answers and the publication transaction after countersigning", async t => {
+  const { storage, put, publish, search, primary, canonical, authority, delegates } = await fixture(t);
+  const target = put("server answer"), other = put("available");
+  await publish(alice, other);
+  const official = await publish(operator, target);
+  const resolve = () => canonical.resolve(query.name, "today", "public");
+  const report = await intakeFor({ db: storage, query: { namespace: primary } });
+  const object = await report(target);
+  assert.equal((await resolve()).trace.takedowns[0].state, "annotated");
+  const attest = authority.attestAction.bind(authority);
+  authority.attestAction = async (...args) => {
+    authority.attestAction = attest;
+    const receipt = await attest(...args);
+    await object.suspend();
+    return receipt;
+  };
+  await assert.rejects(publish(alice, target), /Namespace action refused/);
+  assert.deepEqual(delegates.history(primary, query.name, "public").map(row => row.event.target), [other]);
+  await assert.rejects(publish(operator, target), /Canonical namespace refused/);
+  await assert.rejects(resolve(), /Canonical namespace refused/);
+  assert.equal((await search.resolve(query, alice)).winner.target, other);
+  assert.equal((await canonical.history(query.name, "today", "public"))[0].id, official.entry.binding);
+  await object.clear();
+  assert.equal((await resolve()).id, official.entry.binding);
+  await publish(alice, target);
+});
+
+test("an indirect byte hold removes the entire verified candidate only after the type and evidence match", async t => {
+  const { storage, put, publish, search, primary, objects } = await fixture(t);
+  const dep = put("dependency"), target = put("root", { dependencies: [dep] });
+  await publish(alice, target);
+  const report = await intakeFor({ db: storage, query: { namespace: primary } });
+  const bytes = await report(objects.get(dep).file.hash);
+  await bytes.suspend();
+  const answer = await search.resolve(query, alice);
+  assert.equal(answer.winner, null);
+  assert.deepEqual(answer.trace.takedowns, [{ scope: "object", state: "suspended", rationale: "abusive-content" }]);
+  objects.get(dep).classification = "private";
+  assert.equal((await search.resolve(query, alice)).trace.takedowns, undefined);
+  objects.get(dep).classification = "public";
+  await bytes.clear();
+  assert.equal((await search.resolve(query, alice)).winner.target, target);
+});
+
+test("public interaction reads skip withheld candidates and reject a ruling during the last read", async t => {
+  const { storage, primary, target, lookup, state } = await interactionDirectory(t);
+  const report = await intakeFor({ db: storage, query: { namespace: primary } });
+  const decision = await report(target);
+  state.beforeRead = async () => { if (state.queries === 2) await decision.suspend(); };
+  await assert.rejects(lookup(operator), { code: "stale" });
+  assert.equal(state.queries, 2);
+  assert.equal((await lookup(operator)).winner, null);
+  assert.equal(state.queries, 2);
+  await decision.clear();
+  assert.equal((await lookup(operator)).winner.target, target);
 });
