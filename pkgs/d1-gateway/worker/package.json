@@ -6,5 +6,9 @@
   "description": "Cloudflare Worker: Turso/libSQL-compatible Hrana HTTP endpoint over D1",
   "scripts": {
     "test": "node --experimental-sqlite --test test/*.test.mjs"
+  },
+  "devDependencies": {
+    "@cloudflare/vite-plugin": "^2.2.3",
+    "cf": "1.3.0"
   }
 }

@@ -181,6 +181,56 @@ export function mountAccountReview(root, { app, host, signal }) {
     }
   }
 
+  async function showMail(item) {
+    const { id, ref } = item;
+    const { bytes, parts, extraction, ambiguous } = await call("mail-summary", { id });
+    if (!Number.isSafeInteger(bytes) || bytes < 0 || !Number.isSafeInteger(parts) || parts < 0 || parts > 32 ||
+        !["complete", "manual"].includes(extraction) || typeof ambiguous !== "boolean" ||
+        host.mailEvidence !== true) throw Error("Invalid delivery");
+    const heading = element("h2", "Retained email");
+    heading.tabIndex = -1;
+    detail.append(heading, element("p", bytes + " bytes · " + parts + " extracted " + (parts === 1 ? "part" : "parts")));
+    if (ambiguous) detail.append(element("p", "Mailbox history changed. Check for an earlier copy before acting."));
+    if (extraction === "manual") detail.append(element("p", "Extraction incomplete. Review the original email manually."));
+    detail.append(element("p", "This email is awaiting review. It does not establish a complete claim."),
+      element("p", "Parts may include message text or attachments. Open downloaded files only in an isolated viewer."));
+    const actions = element("div", undefined, "actions");
+    detail.append(actions);
+
+    async function checkAccess() {
+      const active = await notify({ op: "resolve", id });
+      if (host.mailEvidence !== true || !detail.contains(actions) || active.id !== id ||
+          active.ref !== ref || active.kind !== "dmca-email" || active.destination !== "priority")
+        throw Error("Delivery unavailable");
+    }
+    async function save(part) {
+      await checkAccess();
+      const file = await host.downloadMail(id, part, signal);
+      live();
+      if (!(file instanceof Blob) || file.type !== "application/octet-stream" ||
+          (part === null && file.size !== bytes)) throw Error("Invalid evidence");
+      await checkAccess();
+      live();
+      const link = element("a");
+      const url = URL.createObjectURL(file);
+      link.href = url;
+      link.download = part === null ? "original-email.bin" : "email-part-" + (part + 1) + ".bin";
+      const revoke = () => {
+        URL.revokeObjectURL(url);
+        signal.removeEventListener("abort", revoke);
+      };
+      signal.addEventListener("abort", revoke, { once: true });
+      setTimeout(revoke, 1000);
+      link.click();
+      return "Download requested.";
+    }
+    actions.append(button("Download original email", () => save(null)));
+    for (let i = 0; i < parts; i++)
+      actions.append(button("Download part " + (i + 1), () => save(i)));
+    heading.focus();
+    return "Showing the retained delivery.";
+  }
+
   function receiptHost(item) {
     const receipts = host.transactions?.receipts;
     if (wallet && item.destination === "transaction" && item.outcome === "settled" &&
@@ -259,6 +309,8 @@ export function mountAccountReview(root, { app, host, signal }) {
         dialog.showModal();
         return "Showing the selected circle post.";
       }
+      if (host.mailEvidence === true && active.kind === "dmca-email" && active.destination === "priority")
+        return showMail(active);
       await host.open(active, signal);
       live();
       return "Opened the selected record.";

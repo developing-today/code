@@ -18,8 +18,16 @@
   e2eTestRunner,
   playwrightBrowsers,
   signedWorldFixture,
+  browser ? "all",
 }:
+assert builtins.elem browser [
+  "all"
+  "chromium"
+  "firefox"
+];
 let
+  includeChromium = browser == "all" || browser == "chromium";
+  includeFirefox = browser == "all" || browser == "firefox";
   # Additional disposable signed worlds: never replace the existing file/iroh
   # lobby services. Browser consent/matrix wiring is a separate slice (#19744).
   signedFixtureService = port: host: {
@@ -155,121 +163,124 @@ let
   ++ worldExtraArgs;
 in
 {
-  name = "id-playwright-e2e";
+  name = if browser == "all" then "id-playwright-e2e" else "id-playwright-e2e-${browser}";
 
-  # ── Server nodes: each runs two isolated id service instances ────────────
-  nodes.chromium_server =
-    { ... }:
-    {
-      imports = [ ../id-module.nix ];
+  # ── Server & client nodes (optionally filtered by browser) ───────────────
+  nodes =
+    (if includeChromium then {
+      chromium_server =
+        { ... }:
+        {
+          imports = [ ../id-module.nix ];
 
-      environment.etc."id-e2e/roc-screen.wasm".source = worldModule;
-      systemd.services.signed-world-primary = signedFixtureService 4183 "chromium_server";
-      systemd.services.signed-world-secondary = signedFixtureService 4185 "chromium_server";
-      networking.firewall.allowedTCPPorts = [
-        4183
-        4185
-      ];
+          environment.etc."id-e2e/roc-screen.wasm".source = worldModule;
+          systemd.services.signed-world-primary = signedFixtureService 4183 "chromium_server";
+          systemd.services.signed-world-secondary = signedFixtureService 4185 "chromium_server";
+          networking.firewall.allowedTCPPorts = [
+            4183
+            4185
+          ];
 
-      services.id = {
-        package = idPackage;
-        instances.primary = {
-          enable = true;
-          web = true;
-          port = 4173;
-          ephemeral = true;
-          noRelay = true;
-          noGossip = true;
-          noMdns = true;
-          openFirewall = true;
-          extraArgs = serverExtraArgs;
+          services.id = {
+            package = idPackage;
+            instances.primary = {
+              enable = true;
+              web = true;
+              port = 4173;
+              ephemeral = true;
+              noRelay = true;
+              noGossip = true;
+              noMdns = true;
+              openFirewall = true;
+              extraArgs = serverExtraArgs;
+            };
+            instances.secondary = {
+              enable = true;
+              web = true;
+              port = 4175;
+              ephemeral = true;
+              noRelay = true;
+              noGossip = true;
+              noMdns = true;
+              openFirewall = true;
+              extraArgs = serverExtraArgs;
+            };
+          };
         };
-        instances.secondary = {
-          enable = true;
-          web = true;
-          port = 4175;
-          ephemeral = true;
-          noRelay = true;
-          noGossip = true;
-          noMdns = true;
-          openFirewall = true;
-          extraArgs = serverExtraArgs;
+
+      chromium_client =
+        { pkgs, ... }:
+        {
+          environment.systemPackages = [
+            pkgs.nodejs
+            pkgs.curl
+          ];
+
+          systemd.services.signed-world-loopback-primary = signedLoopbackProxy pkgs 4183 "chromium_server";
+          systemd.services.signed-world-loopback-secondary = signedLoopbackProxy pkgs 4185 "chromium_server";
+
+          # Chromium needs resources for rendering
+          virtualisation.memorySize = 4096;
+          virtualisation.cores = 2;
         };
-      };
-    };
+    } else { })
+    // (if includeFirefox then {
+      firefox_server =
+        { ... }:
+        {
+          imports = [ ../id-module.nix ];
 
-  nodes.firefox_server =
-    { ... }:
-    {
-      imports = [ ../id-module.nix ];
+          environment.etc."id-e2e/roc-screen.wasm".source = worldModule;
+          systemd.services.signed-world-primary = signedFixtureService 4184 "firefox_server";
+          systemd.services.signed-world-secondary = signedFixtureService 4186 "firefox_server";
+          networking.firewall.allowedTCPPorts = [
+            4184
+            4186
+          ];
 
-      environment.etc."id-e2e/roc-screen.wasm".source = worldModule;
-      systemd.services.signed-world-primary = signedFixtureService 4184 "firefox_server";
-      systemd.services.signed-world-secondary = signedFixtureService 4186 "firefox_server";
-      networking.firewall.allowedTCPPorts = [
-        4184
-        4186
-      ];
-
-      services.id = {
-        package = idPackage;
-        instances.primary = {
-          enable = true;
-          web = true;
-          port = 4174;
-          ephemeral = true;
-          noRelay = true;
-          noGossip = true;
-          noMdns = true;
-          openFirewall = true;
-          extraArgs = serverExtraArgs;
+          services.id = {
+            package = idPackage;
+            instances.primary = {
+              enable = true;
+              web = true;
+              port = 4174;
+              ephemeral = true;
+              noRelay = true;
+              noGossip = true;
+              noMdns = true;
+              openFirewall = true;
+              extraArgs = serverExtraArgs;
+            };
+            instances.secondary = {
+              enable = true;
+              web = true;
+              port = 4176;
+              ephemeral = true;
+              noRelay = true;
+              noGossip = true;
+              noMdns = true;
+              openFirewall = true;
+              extraArgs = serverExtraArgs;
+            };
+          };
         };
-        instances.secondary = {
-          enable = true;
-          web = true;
-          port = 4176;
-          ephemeral = true;
-          noRelay = true;
-          noGossip = true;
-          noMdns = true;
-          openFirewall = true;
-          extraArgs = serverExtraArgs;
+
+      firefox_client =
+        { pkgs, ... }:
+        {
+          environment.systemPackages = [
+            pkgs.nodejs
+            pkgs.curl
+          ];
+
+          systemd.services.signed-world-loopback-primary = signedLoopbackProxy pkgs 4184 "firefox_server";
+          systemd.services.signed-world-loopback-secondary = signedLoopbackProxy pkgs 4186 "firefox_server";
+
+          # Firefox needs resources for rendering
+          virtualisation.memorySize = 4096;
+          virtualisation.cores = 2;
         };
-      };
-    };
-
-  # ── Client nodes: Playwright + browser, tests run here ──────────────────
-  nodes.chromium_client =
-    { pkgs, ... }:
-    {
-      environment.systemPackages = [
-        pkgs.nodejs
-        pkgs.curl
-      ];
-
-      systemd.services.signed-world-loopback-primary = signedLoopbackProxy pkgs 4183 "chromium_server";
-      systemd.services.signed-world-loopback-secondary = signedLoopbackProxy pkgs 4185 "chromium_server";
-
-      # Chromium needs resources for rendering
-      virtualisation.memorySize = 4096;
-      virtualisation.cores = 2;
-    };
-
-  nodes.firefox_client =
-    { pkgs, ... }:
-    {
-      environment.systemPackages = [
-        pkgs.nodejs
-        pkgs.curl
-      ];
-
-      systemd.services.signed-world-loopback-primary = signedLoopbackProxy pkgs 4184 "firefox_server";
-      systemd.services.signed-world-loopback-secondary = signedLoopbackProxy pkgs 4186 "firefox_server";
-
-      # Firefox needs resources for rendering
-      virtualisation.memorySize = 4096;
-      virtualisation.cores = 2;
-    };
+    } else { });
 
   globalTimeout = 3600; # 60 minutes: 4 lobby Playwright runs plus 4 signed world-surface runs (#19744)
 
@@ -280,14 +291,18 @@ in
     # ── Wait for all server instances ──────────────────────────────────────
     start_all()
 
+    ${if includeChromium then ''
     chromium_server.wait_for_unit("id-primary.service")
     chromium_server.wait_for_unit("id-secondary.service")
     chromium_server.wait_for_open_port(4173)
     chromium_server.wait_for_open_port(4175)
+    '' else ""}
+    ${if includeFirefox then ''
     firefox_server.wait_for_unit("id-primary.service")
     firefox_server.wait_for_unit("id-secondary.service")
     firefox_server.wait_for_open_port(4174)
     firefox_server.wait_for_open_port(4176)
+    '' else ""}
 
     # ── Verify all servers reachable from client VMs ───────────────────────
     # wait_for_open_port above runs on the SERVER VMs (local check); the first
@@ -341,6 +356,7 @@ in
                 f"{unit_journal}"
             )
 
+    ${if includeChromium then ''
     wait_for_cross_vm_server(
         chromium_client,
         chromium_server,
@@ -353,6 +369,8 @@ in
         "http://chromium_server:4175/",
         "id-secondary.service",
     )
+    '' else ""}
+    ${if includeFirefox then ''
     wait_for_cross_vm_server(
         firefox_client,
         firefox_server,
@@ -365,13 +383,14 @@ in
         "http://firefox_server:4176/",
         "id-secondary.service",
     )
+    '' else ""}
 
     # Signed fixture startup is checked from the separate browser VMs, not
     # inside the build sandbox. Each process installs its own freshly signed
     # bundle/trust key before serving. This is HTTP smoke, not consent proof.
     for client, server, host, ports in [
-        (chromium_client, chromium_server, "chromium_server", [4183, 4185]),
-        (firefox_client, firefox_server, "firefox_server", [4184, 4186]),
+        ${if includeChromium then ''(chromium_client, chromium_server, "chromium_server", [4183, 4185]),'' else ""}
+        ${if includeFirefox then ''(firefox_client, firefox_server, "firefox_server", [4184, 4186]),'' else ""}
     ]:
         for suffix, port in zip(["primary", "secondary"], ports):
             unit = f"signed-world-{suffix}.service"
@@ -486,6 +505,7 @@ in
             )
 
     # ── Run Chromium tests against both server instances ───────────────────
+    ${if includeChromium then ''
     run_playwright(
         chromium_client, chromium_server, "id-primary.service", 4173, "chromium",
         "CHROMIUM_BASE_URL", "http://chromium_server:4173",
@@ -496,8 +516,10 @@ in
         "CHROMIUM_BASE_URL", "http://chromium_server:4175",
         "chromium-secondary"
     )
+    '' else ""}
 
     # ── Run Firefox tests against both server instances ────────────────────
+    ${if includeFirefox then ''
     run_playwright(
         firefox_client, firefox_server, "id-primary.service", 4174, "firefox",
         "FIREFOX_BASE_URL", "http://firefox_server:4174",
@@ -508,6 +530,7 @@ in
         "FIREFOX_BASE_URL", "http://firefox_server:4176",
         "firefox-secondary"
     )
+    '' else ""}
 
     # ── Signed world surface (#19744) ──────────────────────────────────────
     # The five world-surface cases (screen grid, keypress, paste, records
@@ -531,17 +554,21 @@ in
             f"signed-world/world-surface.spec.ts 2>&1"
         )
 
+    ${if includeChromium then ''
     run_signed_playwright(
         chromium_client, "chromium", "http://127.0.0.1:4183", "chromium-primary"
     )
     run_signed_playwright(
         chromium_client, "chromium", "http://127.0.0.1:4185", "chromium-secondary"
     )
+    '' else ""}
+    ${if includeFirefox then ''
     run_signed_playwright(
         firefox_client, "firefox", "http://127.0.0.1:4184", "firefox-primary"
     )
     run_signed_playwright(
         firefox_client, "firefox", "http://127.0.0.1:4186", "firefox-secondary"
     )
+    '' else ""}
   '';
 }

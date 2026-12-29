@@ -14,6 +14,7 @@ import { signNamespaceAction, verifyNamespaceAction } from "../src/namespace-sig
 import { approveHome } from "../src/namespace-global.mjs";
 import { signControl } from "../src/namespace-control-signatures.mjs";
 import { graphRecord, primaryGenesis, verifyActionReceipt } from "../src/namespace-registry.mjs";
+import { verifyRanking } from "../src/namespace-ranking-reader.mjs";
 import { origin, signIn } from "./launchpad-fixture.mjs";
 
 const require = createRequire(import.meta.url);
@@ -44,7 +45,7 @@ async function fixture(t, federationConfig = null) {
       import launchpad from "./src/public.ts";
       import { NamespaceOverrides } from "./src/namespace-overrides.mjs";
       import { OverridePolicies, signOverridePolicy } from "./src/namespace-override-policy.mjs";
-      import { NamespaceSearch } from "./src/namespace-search.mjs";
+      import { NamespaceSearch, localNameIndex } from "./src/namespace-search.mjs";
       import { privateGraphBrowser } from "./src/private-graph-browser.mjs";
       import { GraphForks } from "./src/graph-forks.mjs";
       import { rankClaims } from "./src/namespace-collisions.mjs";
@@ -132,6 +133,13 @@ async function fixture(t, federationConfig = null) {
                   policy: () => digest(Uint8Array.of(20)),
                   index(query, reader, pin) {
                     const { namespace, name } = query;
+                    if (namespace == null) {
+                      const local = localNameIndex(authority, () => authority.sql(
+                        "SELECT DISTINCT namespace FROM namespace_actions WHERE classification='public' AND path=?",
+                        name).map(row => row.namespace));
+                      const remote = config.publication.signed.event.namespace;
+                      return [...local(query, reader, pin), ...trust.index({ ...query, namespace: remote }, reader, null)];
+                    }
                     const row = authority.sql("SELECT id FROM namespace_actions WHERE namespace=? AND path=? AND (? IS NULL OR id=?) ORDER BY rank DESC,seq DESC LIMIT 1",
                       namespace, name, pin?.binding ?? null, pin?.binding ?? null)[0];
                     if (row) return [{ namespace, path: name, binding: row.id }];
@@ -152,7 +160,10 @@ async function fixture(t, federationConfig = null) {
                   },
                 };
                 if (browsing) {
-                  this.browser ??= privateGraphBrowser({ accounts: this.accounts, origin: "${origin}", trust });
+                  this.browser ??= privateGraphBrowser({ accounts: this.accounts, origin: "${origin}",
+                    trust: { ...trust, socialOrigin: "${origin}", personalize: () => true },
+                    ranking: { operator: config.operators[0], userKey: actor => actor.slice(2),
+                      allow: (reader, query) => query.name === "today" && query.kind === "text" } });
                   return this.browser.fetch(request);
                 }
                 if (op === "fed-fork") {
@@ -506,6 +517,19 @@ test("two workerd homes keep collisions distinct and never make a withdrawn mirr
     body: JSON.stringify(input),
   });
   const open = reference => ({ method: "open", reference, query: { name: "today", kind: "text" }, pin: null });
+  const query = open("delta").query;
+  const search = await sendRead(owner, { method: "search", query });
+  assert.equal(search.status, 200);
+  assert.match(search.headers.get("cache-control"), /private, no-store/);
+  const decision = await search.json();
+  const verified = await verifyRanking(origin, query, decision, {
+    fetcher: request => runtime.dispatchFetch(request.url),
+  });
+  assert.equal(verified.trace.via, "ranked");
+  assert.equal(verified.winner.target, quotes[1].id);
+  assert.deepEqual(verified.ranked.map(row => row.binding), [localWrite.id, publication.id]);
+  assert.ok(verified.winner.contributions.find(row => row.signal === "own").points > 0);
+  assert.equal(verified.ranked[1].contributions.find(row => row.signal === "own").value, null);
   const opened = await sendRead(owner, open("delta"));
   assert.equal(opened.status, 200);
   assert.match(opened.headers.get("cache-control"), /private, no-store/);
@@ -518,6 +542,8 @@ test("two workerd homes keep collisions distinct and never make a withdrawn mirr
     assert.deepEqual(await denied.json(), { error: "revision-unavailable" });
   };
   await refused(sendRead(visitor, read(handle.target)));
+  await refused(sendRead(owner, { method: "search", query: { ...query, namespace: native.id } }));
+  await refused(sendRead(owner, { method: "search", query }, "https://other.test"));
   await refused(sendRead(owner, open("delta"), "https://other.test"));
   await refused(sendRead(owner, { ...open("delta"), reader: owner.actor }));
   await refused(sendRead(owner, read(edits[0].id)));
@@ -585,6 +611,8 @@ test("two workerd homes keep collisions distinct and never make a withdrawn mirr
   assert.equal((await sendRead(owner, read(changed.target, changed.view))).status, 200);
   assert.equal((await sendRead(owner, read(pin.target, pin.view))).status, 200);
   const cold = await local.restart();
+  const replay = await verifyRanking(origin, query, decision, { fetcher: request => cold.dispatchFetch(request.url) });
+  assert.deepEqual(replay.document, verified.document);
   await refused(cold.dispatchFetch(origin + "/private/graph-browser", {
     method: "POST", headers: { cookie: owner.cookie, origin, "content-type": "application/json" },
     body: JSON.stringify(read(pin.target, pin.view)),
@@ -618,9 +646,16 @@ async function browserProof(runtime, owner, remote, advance, handle, visitor) {
       if (request.url() === origin + "/")
         return route.fulfill({ contentType: "text/html", body:
           '<!doctype html><meta charset=utf-8><main></main><script src="/browser.js"></script>' +
-          '<script>GraphBrowser.mountGraphBrowser(document.querySelector("main"))</script>' });
+          '<script>GraphBrowser.mountGraphBrowser(document.querySelector("main"),' +
+          '{ weightsOrigin: location.origin, signal: new AbortController().signal })</script>' });
       if (request.url() === origin + "/browser.js")
         return route.fulfill({ contentType: "text/javascript", body: outputFiles[0].text });
+      if (request.url().startsWith(origin + "/try/graph/weights/")) {
+        const headers = await request.allHeaders();
+        for (const name of ["cookie", "authorization", "referer"]) assert.equal(headers[name], undefined);
+        const vector = await runtime.dispatchFetch(request.url());
+        return route.fulfill({ status: vector.status, body: await vector.text(), contentType: "application/json" });
+      }
       if (request.url() !== origin + "/private/graph-browser") return route.abort();
       const headers = await request.allHeaders();
       const input = request.postDataJSON();
@@ -640,9 +675,16 @@ async function browserProof(runtime, owner, remote, advance, handle, visitor) {
     await page.goto(origin);
     const button = name => page.getByRole("button", { name, exact: true });
     const text = value => page.getByText(value, { exact: true }).first().waitFor();
-    await page.getByLabel("Namespace", { exact: true }).fill("delta");
     await page.getByLabel("Name", { exact: true }).fill("today");
     await page.getByLabel("Kind (optional)").fill("text");
+    await button("Find ranked matches").click();
+    await text("Published weights and scores verified.");
+    assert.equal(await button("Open exact revision").count(), 2);
+    await button("Open exact revision").first().click();
+    await text("Today 2");
+    assert.deepEqual(calls.find(row => row.method === "open").pin,
+      { binding: handle.binding, target: handle.target });
+    await page.getByLabel("Namespace", { exact: true }).fill("delta");
     await button("Open revision").click();
     await text("Today 2");
     const similarId = edits[1].id.split(".")[1].slice(0, 10);

@@ -47,7 +47,15 @@ fn share_frame_validates_unicode_length_bounds_and_expiry_math() -> anyhow::Resu
     assert!(share_frame(ShareKind::Watch, "Ada\rLovelace", 1, 0).is_err());
     assert!(share_frame(ShareKind::Watch, "Ada\tLovelace", 1, 0).is_err());
     assert!(share_frame(ShareKind::Watch, "Ada\0", 1, 0).is_err());
-    assert!(share_frame(ShareKind::Watch, &"é".repeat(MAX_FRIEND_NAME_CHARS + 1), 1, 0).is_err());
+    assert!(
+        share_frame(
+            ShareKind::Watch,
+            &"é".repeat(MAX_FRIEND_NAME_CHARS + 1),
+            1,
+            0
+        )
+        .is_err()
+    );
 
     // Invalid lifetimes and u64 expiry overflow.
     assert!(share_frame(ShareKind::Play, "Ada", 0, 0).is_err());

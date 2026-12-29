@@ -71,11 +71,22 @@ fn offline_replay_frontier_walks_through_non_auth_and_other_group_hops() {
     index.insert(d2, vec![h1], None).expect("d2");
 
     // Walking from d2 for group_g skips d2, h1 (different group), and d1 to find g1.
-    assert_eq!(index.frontier(&[d2], group_g).expect("frontier G"), vec![g1]);
+    assert_eq!(
+        index.frontier(&[d2], group_g).expect("frontier G"),
+        vec![g1]
+    );
     // Walking from d2 for group_h stops at h1.
-    assert_eq!(index.frontier(&[d2], group_h).expect("frontier H"), vec![h1]);
+    assert_eq!(
+        index.frontier(&[d2], group_h).expect("frontier H"),
+        vec![h1]
+    );
     // Unrelated group_k has an empty frontier.
-    assert!(index.frontier(&[d2], group_k).expect("frontier K").is_empty());
+    assert!(
+        index
+            .frontier(&[d2], group_k)
+            .expect("frontier K")
+            .is_empty()
+    );
 }
 
 #[test]
@@ -125,14 +136,18 @@ fn offline_replay_frontier_is_invariant_across_topological_insertion_orders() {
     idx_a.insert(g2, vec![g1], Some(group_g)).expect("a g2");
     idx_a.insert(g3, vec![g1], Some(group_g)).expect("a g3");
     idx_a.insert(d_merge, vec![g2, g3], None).expect("a merge");
-    idx_a.insert(g4, vec![d_merge], Some(group_g)).expect("a g4");
+    idx_a
+        .insert(g4, vec![d_merge], Some(group_g))
+        .expect("a g4");
 
     let mut idx_b = CausalIndex::new();
     idx_b.insert(g1, Vec::new(), Some(group_g)).expect("b g1");
     idx_b.insert(g3, vec![g1], Some(group_g)).expect("b g3");
     idx_b.insert(g2, vec![g1], Some(group_g)).expect("b g2");
     idx_b.insert(d_merge, vec![g3, g2], None).expect("b merge");
-    idx_b.insert(g4, vec![d_merge], Some(group_g)).expect("b g4");
+    idx_b
+        .insert(g4, vec![d_merge], Some(group_g))
+        .expect("b g4");
 
     assert_eq!(
         idx_a.frontier(&[d_merge], group_g).expect("a d_merge"),

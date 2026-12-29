@@ -130,3 +130,21 @@ outside the source report the source page count.
 - `Pdf.pdf_escape : Str -> Str` — escapes a string for PDF literal text `(...)`, keeping printable ASCII (`0x20..0x7E`) verbatim, escaping `\`, `(`, and `)`, normalizing tabs to spaces, stripping control bytes, emitting supported WinAnsi glyphs as three-digit octal escapes, and mapping unsupported non-ASCII UTF-8 to `?`.
 - `Pdf.normalized_glyph_count : List(U8) -> U64` — counts glyphs after normalization to ASCII and recognized two- or three-byte WinAnsi sequences.
 - `Pdf.extended_winansi : List(U8), U64 -> Try({ code : U8, width : U64 }, [Unsupported])` — looks up a supported multi-byte UTF-8 sequence starting at the given byte index against PDF Reference 1.7 Appendix D WinAnsi (Windows code page 1252).
+
+## Testing
+
+Run the consumer test suite from the repository root:
+
+```sh
+roc test pkgs/id/packages/id-pdf/tests/package.roc
+```
+
+- [tests/package.roc](tests/package.roc) imports this package via the `pdf` alias (`package [Consumer] { pdf: "../package.roc" }`).
+- [tests/Consumer.roc](tests/Consumer.roc) exercises the `Pdf` API with 31 `expect` assertions.
+
+## Scheduled CI & Fleet Registry
+
+Package checks and game-suite schedules are tracked in [doc/fleet-schedule-registry.md](../../../../doc/fleet-schedule-registry.md):
+
+- [.github/workflows/id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` UTC.
+- [.github/workflows/id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` UTC.

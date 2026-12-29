@@ -117,6 +117,49 @@ authorization check. The viewer must treat bytes as untrusted and never
 fetch embedded resources. The browser never receives a signing key or an
 execution handle. Abort and clear the page when the identity changes.
 
+### Private account access to a world
+
+A trusted host can mount `privateBackendPlayer` from
+`src/backend/private-player.mjs` beside its custody actor. Supply the real
+`accounts` catalog, the approved HTTPS account-page `origin`, one pinned
+client `artifact` and the usual `hostedWorld` options. Keep the instance,
+executor, build resolver, interval policy and placement on the host.
+Use one adapter per approved client and world. Keep the same adapter
+across requests while the actor is resident.
+
+The adapter serves only a same-origin POST to `/private/backend-player`.
+It derives the app principal from the live primary account and configured
+artifact. The host must enforce its independent access policy through
+`authority.allowed(grant)` including current client, release and world
+rights. Keep account state and permission checks synchronously available
+to the transaction. The service checks the cookie, identity, active
+ownership and session lifetime again before committing asynchronous work.
+A withdrawal during execution still charges completed work.
+
+In the trusted account page, create the host with
+`await backendPlayerClient({ account, signal })` from
+`src/backend/player-client.mjs`. Pass this host to `mountBackendJoin`.
+The token expires at session expiry or ten minutes, whichever comes first.
+The adapter retains at most 256 tokens. After expiry, eviction or actor
+restart, open a fresh host and repeat review and join. This keeps the
+existing per-account command sequence and world checkpoint.
+
+After a committed join, call `host.call("call", [sequence, payload])`
+for an input, `host.call("view")` for a supported shared command view,
+or `host.call("leave")` to end the lease and close this token. Retry
+an interrupted input with the same sequence and payload. A committed
+retry returns the original turn number. An ambiguous remote execution
+can require an operator drain before retry. Treat view text as untrusted.
+Keep this host and credentials out of the guest. No operator, scheduler,
+publisher, inspection or backend caller operation is available here.
+This adapter is private and adds no deployed route.
+
+Run `node --experimental-transform-types --test test/backend-player.test.mjs`.
+The private workerd test signs in two devices and sends bounded inputs
+through a separate operator binding. The Checklist compiler exercise below
+uses the same account path and compares the restored result against
+continuous execution of the admitted guest.
+
 ### Player review before joining
 
 Mount `mountBackendJoin(root, { host, signal })` from

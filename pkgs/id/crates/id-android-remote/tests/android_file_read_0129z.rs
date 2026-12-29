@@ -5,8 +5,8 @@ use serde_json::{Value, json};
 use id_android_remote::file_read::{
     CLIENT_FILE_READ, FileReadAsk, FileReadProvider, FileReadStep, MAX_FILE_READ_BYTES,
     MAX_PATH_NAMES, REFUSAL_BUSY, REFUSAL_EXPIRED, REFUSAL_INVALID_PATH, REFUSAL_IO,
-    REFUSAL_MALFORMED, REFUSAL_NOT_A_FILE, REFUSAL_NOT_FOUND, REFUSAL_NOT_GRANTED,
-    REFUSAL_REVOKED, REFUSAL_TOO_LARGE, path_names,
+    REFUSAL_MALFORMED, REFUSAL_NOT_A_FILE, REFUSAL_NOT_FOUND, REFUSAL_NOT_GRANTED, REFUSAL_REVOKED,
+    REFUSAL_TOO_LARGE, path_names,
 };
 
 fn req(nonce: &str, path: &str, deadline_ms: u64) -> Value {
@@ -150,7 +150,10 @@ fn provider_complete_deadline_size_cap_and_refusal_code_normalization() {
             "error": REFUSAL_BUSY,
         }))
     );
-    assert_eq!(provider.complete("wrong-nonce", Ok(vec![0xAB]), 1_200), None);
+    assert_eq!(
+        provider.complete("wrong-nonce", Ok(vec![0xAB]), 1_200),
+        None
+    );
     assert_eq!(provider.expire(1_500), None);
     assert_eq!(
         provider.complete("d1", Ok(vec![0x00, 0x0A, 0xFF]), 1_500),

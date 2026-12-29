@@ -409,7 +409,8 @@ class CfVersionReleaseFixtureTest(unittest.TestCase):
             " payload = deployments if shape == 'bare' else ({'success': True, 'result': deployments} if shape == 'envelope' else {'deployments': deployments})\n"
             " print(json.dumps(payload))\n"
             "elif args[:3] == ['workers', 'versions', 'create']:\n"
-            " print(json.dumps({'id': '" + CANDIDATE_VERSION + "'}))\n"
+            " if os.environ.get('CF_CREATE_SHAPE') != 'no-id':\n"
+            "  print('Worker Version ID: " + CANDIDATE_VERSION + "', file=sys.stderr)\n"
             "elif args[:3] == ['workers', 'versions', 'get']:\n"
             " mode = os.environ.get('CURL_MODE')\n"
             " if mode == 'view-failure':\n"
@@ -422,7 +423,8 @@ class CfVersionReleaseFixtureTest(unittest.TestCase):
             "{'name':'GITHUB_WEBHOOK_SECRET','type':'secret_text'}]\n"
             " if mode == 'missing-secret': bindings.pop()\n"
             " if mode == 'wrong-kv': bindings[0]['namespace_id'] = 'wrong'\n"
-            " print(json.dumps({'id': args[3], 'resources': {'bindings': bindings}}))\n"
+            " vid = args[3] if args[3] != 'latest' else '" + CANDIDATE_VERSION + "'\n"
+            " print(json.dumps({'id': vid, 'resources': {'bindings': bindings}}))\n"
             "elif args[:3] == ['workers', 'deployments', 'create']:\n"
             " print(json.dumps({'id': 'd-candidate'}))\n"
             "else:\n"
@@ -551,6 +553,24 @@ class CfVersionReleaseFixtureTest(unittest.TestCase):
             [{"version_id": CANDIDATE_VERSION, "percentage": 100}], creates
         )
 
+    def test_upload_without_printed_id_falls_back_to_latest_version(self):
+        # cf's upload report is human output on stderr; if a cf build
+        # ever stops printing the version id, the driver resolves the
+        # candidate through `versions get latest` instead of failing.
+        result = self.run_helper(extra_env={"CF_CREATE_SHAPE": "no-id"})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        calls = self.cf_calls()
+        self.assertTrue(
+            any(
+                call["args"][:4] == ["workers", "versions", "get", "latest"]
+                for call in calls
+            )
+        )
+        self.assertIn(
+            [{"version_id": CANDIDATE_VERSION, "percentage": 100}],
+            self.deployment_creates(),
+        )
+
     def test_post_promotion_mismatch_rolls_back(self):
         result = self.run_helper(mode="post-promote-mismatch")
         self.assertNotEqual(result.returncode, 0, result.stdout)
@@ -585,9 +605,7 @@ class CfVersionReleaseFixtureTest(unittest.TestCase):
         )
 
     def test_version_checker_gate_and_cf_diagnostics(self):
-        checker = (
-            ROOT / "infra" / "github-backup" / "worker" / "release-version.mjs"
-        )
+        checker = ROOT / "infra" / "github-backup" / "worker" / "release-version.mjs"
         result = self.run_helper(extra_args=("--version-checker", str(checker)))
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         calls = self.cf_calls()
@@ -678,7 +696,7 @@ class ReleaseWorkflowWiringTest(unittest.TestCase):
             'bash "$GITHUB_WORKSPACE/.github/scripts/cf-worker-version-release.sh"',
             release_step,
         )
-        self.assertIn('--wrangler-bin "$PWD/node_modules/.bin/wrangler"', release_step)
+        self.assertIn('--cf-bin "$PWD/node_modules/.bin/cf"', release_step)
 
     def test_pm_dispatch_keeps_its_owned_release_path(self):
         generic = GENERIC_WORKFLOW.read_text()
