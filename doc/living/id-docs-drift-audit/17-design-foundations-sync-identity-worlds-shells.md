@@ -5,6 +5,8 @@
 - **Tracking**: Refs #20792, Refs #18437, Refs #20785
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`)
 
+> **Status update (`71f72900f288`, 2026-12-28 UTC):** Re-audited statically against `71f72900f288e66e57440e8045f37cb25319039e` (`compiled_by_producer: false`). All 4 prior drifts (`DCO-01`, `DCO-05`, `DCO-06`, `DCO-07`) remain resolved in the book docs: `pkgs/id/book/design/foundations.md:61` matches `pkgs/id/Cargo.toml:23-62` (**38** workspace members, **33** under `crates/` including `id-store-postgres` at `Cargo.toml:30`, **25** `default-members`, **39** packages total); `pkgs/id/book/design/worlds-runtime.md:109` documents `default = ["world-state", "sandbox-exec"]` (`Cargo.toml:102`); and both `worlds-runtime.md:76,84` and `shells-surfaces.md:9,18,114` match `pkgs/id/contract/shell-contract.v1.json:3-4` (`version: 1`, `revision: 30`) and `shell-suite.v1.json` (6 shells: `terminal`, `browser`, `native`, `hardware`, `tui`, `android`). `DCO-02` (`FORMAT = b"id.events.store.v9"` at `id-events/src/event_store/mod.rs:319`), `DCO-03`, `DCO-04`, and `DCO-08` (`crates/id-native-shell` in `members`, excluded from `default-members`) still hold.
+
 ## Coverage Statement
 
 - **Audited docs**: `pkgs/id/book/design/foundations.md`, `pkgs/id/book/design/sync-fileops.md`, `pkgs/id/book/design/identity-directory-groups.md`, `pkgs/id/book/design/worlds-runtime.md`, `pkgs/id/book/design/shells-surfaces.md`

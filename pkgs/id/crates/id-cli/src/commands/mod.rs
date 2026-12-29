@@ -42,7 +42,7 @@
 //!
 //! # Examples
 //!
-//! ```rust,ignore
+//! ```text
 //! use id_cli::commands::{cmd_put_local_file, cmd_get_local, cmd_list};
 //!
 //! // Store a file
@@ -55,6 +55,7 @@
 //! cmd_get_local("my-data", "./output.txt").await?;
 //! ```
 
+pub mod atlas;
 pub mod backup;
 pub mod claim;
 pub mod client;
@@ -101,6 +102,7 @@ pub mod walk;
 pub mod world;
 pub mod writer_set;
 
+pub use atlas::cmd_atlas;
 pub use backup::{cmd_backup, cmd_instance, cmd_restore};
 pub use claim::cmd_claim;
 pub use client::{create_local_client_endpoint, create_local_operator_endpoint};
@@ -125,7 +127,7 @@ pub use login::cmd_login;
 pub use match_audit::cmd_match_audit;
 pub use mcp::{cmd_mcp, cmd_mcp_with};
 pub use moderation::cmd_moderation;
-pub use nav::{NavExtend, cmd_nav, cmd_nav_with};
+pub use nav::{NavExtend, cmd_nav, cmd_nav_export, cmd_nav_with, snapshot_of};
 pub use peers::{PeersOptions, cmd_peers};
 pub use petname::cmd_petname;
 pub use publish::{cmd_publications, cmd_publish, cmd_unpublish};

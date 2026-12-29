@@ -160,6 +160,36 @@ impl SceneModel {
             _ => None,
         }
     }
+
+    /// Number of scene nodes in this render model.
+    #[must_use]
+    pub fn node_count(&self) -> usize {
+        self.nodes.len()
+    }
+
+    /// Whether this render model carries no scene nodes.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.nodes.is_empty()
+    }
+
+    /// Look up a rendered scene node by its contract `id`.
+    #[must_use]
+    pub fn node_by_id(&self, id: &str) -> Option<&SceneNodeModel> {
+        self.nodes.iter().find(|node| node.id == id)
+    }
+
+    /// Count how many nodes in this scene use `shape`.
+    #[must_use]
+    pub fn count_by_shape(&self, shape: SceneShape) -> usize {
+        self.nodes.iter().filter(|node| node.shape == shape).count()
+    }
+
+    /// Distance between the framed camera position and its target centroid.
+    #[must_use]
+    pub fn camera_distance(&self) -> f32 {
+        self.camera_position.distance(self.camera_target)
+    }
 }
 
 /// The deterministic example world's scene.
@@ -476,5 +506,21 @@ mod tests {
         let surface = WorldSurface::Scene(example_scene());
         let grid = ScreenGrid::from_surface(&surface);
         assert_eq!(grid.text_projection(), example_scene().text_projection());
+    }
+
+    #[test]
+    fn scene_model_query_helpers_inspect_nodes_shapes_and_camera() {
+        let model = SceneModel::from_surface(&example_scene());
+        assert_eq!(model.node_count(), 4);
+        assert!(!model.is_empty());
+        assert_eq!(model.count_by_shape(SceneShape::Plane), 1);
+        assert_eq!(model.count_by_shape(SceneShape::Box), 1);
+        assert_eq!(model.count_by_shape(SceneShape::Sphere), 1);
+        assert_eq!(model.count_by_shape(SceneShape::Point), 1);
+
+        let buoy = model.node_by_id("buoy").unwrap();
+        assert_eq!(buoy.shape, SceneShape::Sphere);
+        assert!(model.node_by_id("missing").is_none());
+        assert!(model.camera_distance() > 0.0);
     }
 }

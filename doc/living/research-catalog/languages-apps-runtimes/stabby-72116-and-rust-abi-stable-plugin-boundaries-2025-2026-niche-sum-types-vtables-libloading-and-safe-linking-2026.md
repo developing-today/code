@@ -19,25 +19,25 @@ Rust's default `extern "Rust"` ABI and `#[repr(Rust)]` layout remain intentional
 
 1. **Compact Sum-Types via Associated-Type Layout Proofs (`IStable`)**:
    - Standard `#[repr(C)]` enums inflate size because C unions cannot exploit Rust's niche optimizations (e.g., `Option<&T>` or `Result<NonNull<T>, E>`).
-   - `#[stabby::stabby]` implements `stabby::abi::IStable`, encoding type layout *and* unused bit-niches as Rust associated types so enums stay compact across `.so`/`.dll` boundaries without waiting for `generic_const_exprs` ([stabby 72.1.16 Docs.rs](https://docs.rs/stabby/latest/stabby/)).
+   - `#[stabby::stabby]` implements `stabby::abi::IStable`, encoding type layout _and_ unused bit-niches as Rust associated types so enums stay compact across `.so`/`.dll` boundaries without waiting for `generic_const_exprs` ([stabby 72.1.16 Docs.rs](https://docs.rs/stabby/latest/stabby/)).
 2. **ABI-Stable Trait Objects & Async Patterns**:
    - Annotating a trait with `#[stabby::stabby]` synthesizes a stable vtable struct (`&'a dyn Traits` → `DynRef<'a, vtable!(Traits)>`).
    - While native `async fn` in traits is not yet directly supported, `stabby` ships `DynFuture<'a, T>` and `SliceMut<'a, [u8]>` so async plugin traits (like `AsyncRead`) cross DLL boundaries cleanly over `extern "C"`.
 3. **Runtime ABI Verification (`StabbyLibrary` + `libloading`)**:
    - `stabby` optionally integrates with `libloading` (`>=0.7.3, <0.10`) via `StabbyLibrary`, attaching compile-time type-layout reports to exported symbols so the host verifies exact ABI compatibility at `dlopen` time rather than silently invoking UB on a mismatched symbol.
 4. **SemVer Prime Versioning**:
-   - `stabby` encodes both API and ABI compatibility into a single version number (`2^(api) * 3^(abi)`, hence major `72` = $2^3 	imes 3^2$), making breaking ABI shifts explicit in `Cargo.lock`.
+   - `stabby` encodes both API and ABI compatibility into a single version number (`2^(api) * 3^(abi)`, hence major `72` = $2^3 imes 3^2$), making breaking ABI shifts explicit in `Cargo.lock`.
 
 ## Comparison: Native DLL ABI Options vs. Wasm Plugins
 
-| Approach | Cross-Language | Niche Enums & Traits | Memory / Crash Isolation | Best Fit for `id`, `fleet`, `roc` |
-| :--- | :--- | :--- | :--- | :--- |
-| **Hand-written `extern "C"` / `diplomat`** | Excellent (C, Zig, Kotlin, Roc) | Manual / opaque handles | None (in-process) | Cross-language boundaries (Roc host ↔ Rust/Zig, Android JNI) |
-| **`stabby 72.1.16` + `libloading`** | Rust-to-Rust primary (`no_std`) | **Yes** (`IStable` niches, vtables, `DynFuture`) | None (in-process; host trusts plugin) | Trusted native high-throughput Rust plugins (like Zenoh `zenohd`) |
-| **Rust Safe Linking (`2025h1` goal / `#[export]`)** | Future Rust-first | Planned | None (in-process) | Watchlist only — RFC unmerged as of late 2026 |
-| **Wasmtime WIT / Extism / Hyperlight** | Excellent (any Wasm language) | WIT records/variants | **Full sandbox** (linear memory / micro-VM) | Untrusted third-party plugins & ROC Arcade cartridges |
+| Approach                                            | Cross-Language                  | Niche Enums & Traits                             | Memory / Crash Isolation                    | Best Fit for `id`, `fleet`, `roc`                                 |
+| :-------------------------------------------------- | :------------------------------ | :----------------------------------------------- | :------------------------------------------ | :---------------------------------------------------------------- |
+| **Hand-written `extern "C"` / `diplomat`**          | Excellent (C, Zig, Kotlin, Roc) | Manual / opaque handles                          | None (in-process)                           | Cross-language boundaries (Roc host ↔ Rust/Zig, Android JNI)      |
+| **`stabby 72.1.16` + `libloading`**                 | Rust-to-Rust primary (`no_std`) | **Yes** (`IStable` niches, vtables, `DynFuture`) | None (in-process; host trusts plugin)       | Trusted native high-throughput Rust plugins (like Zenoh `zenohd`) |
+| **Rust Safe Linking (`2025h1` goal / `#[export]`)** | Future Rust-first               | Planned                                          | None (in-process)                           | Watchlist only — RFC unmerged as of late 2026                     |
+| **Wasmtime WIT / Extism / Hyperlight**              | Excellent (any Wasm language)   | WIT records/variants                             | **Full sandbox** (linear memory / micro-VM) | Untrusted third-party plugins & ROC Arcade cartridges             |
 
-*Cross-reference: See [`diplomat` 0.12–0.15](./diplomat-012-to-015-2025-2026-zero-idl-rust-c-abi-ffi-lifetimes-kotlin-cpp-wasm-and-icu4x-2026.md), [`rust-bindgen` & `cbindgen`](./rust-bindgen-071-to-0732-and-cbindgen-028-to-0293-2025-2026-rust-2024-c23-abi-and-dll-ffi-soundness-2026.md), and [Extism vs. Wasmtime WIT & Hyperlight](./extism-vs-wasmtime-wit-and-hyperlight-wasm-for-id-fleet-and-roc-plugins-2026.md).*
+_Cross-reference: See [`diplomat` 0.12–0.15](./diplomat-012-to-015-2025-2026-zero-idl-rust-c-abi-ffi-lifetimes-kotlin-cpp-wasm-and-icu4x-2026.md), [`rust-bindgen` & `cbindgen`](./rust-bindgen-071-to-0732-and-cbindgen-028-to-0293-2025-2026-rust-2024-c23-abi-and-dll-ffi-soundness-2026.md), and [Extism vs. Wasmtime WIT & Hyperlight](./extism-vs-wasmtime-wit-and-hyperlight-wasm-for-id-fleet-and-roc-plugins-2026.md)._
 
 ## Failure Modes & Operational Trade-Offs
 

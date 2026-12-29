@@ -532,8 +532,9 @@ test("D1 event residency keeps KV, usage detail, and export state on UserDO SQLi
   assert.equal(kvRows[0].key, "prefs.theme");
   assert.equal(kvRows[0].value, "dark");
 
-  const d1Tables = (await tenantDb.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all<{ name: string }>())
-    .results.map((row) => row.name);
+  const d1Tables = (
+    await tenantDb.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all<{ name: string }>()
+  ).results.map((row) => row.name);
   assert.ok(d1Tables.includes("bridge_events"), "the D1 database owns the signed event log");
   for (const table of ["kv", "meta", "usage", "exports"]) {
     assert.equal(d1Tables.includes(table), false, `${table} remains out of tenant D1`);
@@ -733,4 +734,48 @@ test("a paged export refuses a bad cursor, a bad limit and a blob the store does
   assert.equal((await exportCall(doA, key, "/v1/bridge/export/blob/xyz")).status, 400);
   // No proof, no page.
   assert.equal((await doA.fetch(routed("/v1/bridge/export/objects", key.publicHex))).status, 401);
+});
+
+test("a paged export page reads only the blobs its objects cite, once their BLAKE3 is known (#29950)", async () => {
+  const { doA, sql, bucket, key, blobHashes } = await seedStore();
+  // Uncited blobs the store holds besides.
+  for (let i = 0; i < 5; i++) {
+    const bytes = new TextEncoder().encode(`an uncited blob ${i} `.repeat(50));
+    assert.equal((await doA.fetch(routed("/v1/blobs", null, { method: "PUT", body: bytes as BodyInit }))).status, 200);
+  }
+  const unknown = () => Number(sql.exec("SELECT n FROM blob_content_unknown").toArray()[0].n);
+  assert.equal(unknown(), 7, "no blob's BLAKE3 is known yet");
+  const reads: string[] = [];
+  const get = bucket.get.bind(bucket);
+  bucket.get = async (k: string) => {
+    reads.push(k);
+    return get(k);
+  };
+  // The first page reads every blob whose BLAKE3 it does not know.
+  assert.equal((await exportCall(doA, key, "/v1/bridge/export/objects?limit=1")).status, 200);
+  assert.equal(reads.length, 7);
+  assert.equal(unknown(), 0);
+  // Later pages read no blob bytes and no list of every blob.
+  reads.length = 0;
+  const queries: string[] = [];
+  const exec = sql.exec.bind(sql);
+  sql.exec = ((query: string, ...params: unknown[]) => {
+    queries.push(query);
+    return exec(query, ...params);
+  }) as typeof sql.exec;
+  let after: string | null = null;
+  for (;;) {
+    const res = await exportCall(doA, key, `/v1/bridge/export/objects?limit=1${after ? `&after=${after}` : ""}`);
+    assert.equal(res.status, 200);
+    const page = (await res.json()) as { next: string | null };
+    if (page.next === null) break;
+    after = page.next;
+  }
+  assert.equal(reads.length, 0);
+  assert.ok(!queries.some((q) => /SELECT hash FROM blobs ORDER BY hash/.test(q)), "no page lists every blob");
+  assert.ok(
+    !queries.some((q) => /NOT EXISTS \(SELECT 1 FROM blob_content c WHERE c\.hash = b\.hash\)\s*$/.test(q.trim())),
+    "nor looks for unknown blobs once there are none",
+  );
+  assert.ok(Object.values(blobHashes).length > 0);
 });

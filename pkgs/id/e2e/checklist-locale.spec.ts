@@ -184,7 +184,9 @@ test("Checklist browser switches the packaged guest locale and preserves identit
       last_msg: "EDITED task-2 superseded=1",
     });
   const afterEdit = await records(page, "checklist-primary");
-  expect(afterEdit.tasks).toEqual([
+  // Records also carry each task's author and conflicts; identity is the
+  // id, text and done state, item for item.
+  expect(afterEdit.tasks).toMatchObject([
     { id: "task-1", text: "Morning plan", done: true },
     { id: "task-2", text: "Afternoon plan, revised", done: false },
   ]);

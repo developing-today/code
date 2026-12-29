@@ -156,18 +156,18 @@ export const midway = new Map([
   ["morris-mill", clubGame("boards","Hotseat","Morris Mill",
     "Take turns placing three stones each. Then select your stone and slide one step along a track. Three in a row wins.",
     [["w","Up"],["a","Left"],["s","Down"],["d","Right"],["x","Play"],["z","Cancel"]])],
-  ["pebble-sow", clubGame("boards","Hotseat","Pebble Sow",
-    "Select a pool in your row and sow its pebbles. Land in your bank to play again, or finish in an empty pool on your side to take the pebbles opposite.",
-    [["a","Left"],["d","Right"],["x","Sow"]])],
+  ["pebble-sow", clubGame("boards","Solo","Pebble Sow",
+    "Sow from the bottom row against the CPU. End in your bank to go again or in an empty pit on your side to capture the opposite pebbles. Next raises the CPU level.",
+    [["a","Left"],["d","Right"],["x","Sow"],["hint","Hint −2"],["next","Next"]])],
   ["lantern-boxes", clubGame("boards","Hotseat","Lantern Boxes",
     "Cycle through open edges and light one at a time. Close the fourth side of a square to claim it and play again. One edge can earn two lanterns.",
     [["a","Prev"],["d","Next"],["x","Light"]])],
   ["twelve-bridges", clubGame("boards","Hotseat","Twelve Bridges",
     "Draw a colour, then cross a bridge of that colour, or any bridge when none matches. The bridge burns behind you, and the rival's island is off limits. A player with no bridge left loses before the next draw.",
     [["a","Prev"],["d","Next"],["x","Cross"]])],
-  ["crown-crossing", clubGame("boards","Hotseat","Crown Crossing",
-    "Move the cursor to your pawn. Walk straight into an empty square or capture one step diagonally forward. Reach the far rank or block every rival pawn to win.",
-    [["w","Up"],["a","Left"],["s","Down"],["d","Right"],["x","Walk"],["z","Take L"],["f","Take R"]])],
+  ["crown-crossing", clubGame("boards","Solo","Crown Crossing",
+    "Move A up the court against the CPU. Walk straight or capture diagonally. Reach the far rank or block every rival pawn to win, then choose Next for a harder court.",
+    [["w","Up"],["a","Left"],["s","Down"],["d","Right"],["x","Walk"],["z","Take L"],["f","Take R"],["hint","Hint −15"],["next","Next"]])],
   ["orchard-eights", clubGame("cards","Solo","Orchard Eights",
     "Match the centre card by rank or active suit. Choose the next suit before playing a wild eight. Draw or pass only when blocked.",
     [["a","Left"],["d","Right"],["w","Suit"],["x","Play"],["z","Draw"]])],
@@ -178,14 +178,14 @@ export const midway = new Map([
     "Reveal two cards. Matching pairs score and earn another turn. After a miss, both players can study the cards before pressing Flip to hand over.",
     [["a","Left"],["d","Right"],["w","Up"],["s","Down"],["x","Flip"]])],
   ["crest-tricks", clubGame("cards","Solo","Crest Tricks",
-    "Play one card per trick. Follow suit whenever possible. Hearts are trump and aces are high. The winner leads next.",
-    [["a","Left"],["d","Right"],["x","Play"]])],
+    "Follow suit if you can. Hearts are trump. Take five of eight tricks to win the first match, then choose Next for a new deal.",
+    [["a","Left"],["d","Right"],["x","Play"],["h","Hint −10"],["n","Next"]])],
   ["shutter-nine", clubGame("dice","Solo","Shutter Nine",
     "Move along the shutters and pick open numbers that add up to the roll. Shut the set to roll again. Closing 7, 8 and 9 switches to one die.",
     [["a","Left"],["d","Right"],["x","Pick"],["z","Shut"]])],
-  ["pig-picnic", clubGame("dice","Hotseat","Pig Picnic",
-    "Roll to grow your basket or pack it to score and pass the die. A one costs the basket and ends your turn. Reach 30 to pack automatically and win.",
-    [["x","Roll"],["z","Pack"]])],
+  ["pig-picnic", clubGame("dice","Hotseat or CPU","Pig Picnic",
+    "Share the die or pick a CPU before rolling. Pack your basket to bank points or spend an acorn to shield it. Win two rounds, choosing Next between targets of 30, 35 and 40.",
+    [["x","Roll"],["z","Pack"],["a","Shield"],["n","Next"],["h","Hotseat"],["c","Cautious"],["g","Greedy"],["d","Adaptive"]])],
   ["summit-dice", clubGame("dice","Solo","Summit Dice",
     "Choose the left or right die to climb its trail. Doubles climb twice. Spend a rope to use both dice on a split roll. Finished trails waste steps.",
     [["a","Left"],["d","Right"],["x","Rope"]])],
@@ -220,8 +220,8 @@ export const midway = new Map([
     "A and D wind for Amber, J and L for Blue. Queue X or M to catch your color's ring after the floor moves. Catch both to climb, and clear five floors before beat 45 ends.",
     [["a","A Left"],["d","A Right"],["x","A Hook"],["j","B Left"],["l","B Right"],["m","B Hook"]], ["time.tick"])],
   ["glimmer-otter", clubGame("console","Solo","Glimmer Otter",
-    "Move with WASD. Water costs air and arrows sweep you one more tile. Brace with X before moving to resist a current for one extra air. Surface on land and bring all three pearls to H.",
-    [["w","North"],["a","West"],["s","South"],["d","East"],["x","Brace"]])],
+    "Bring three pearls to H in each of three rivers. Brace against currents. Press Z to dive under logs and Z again to surface. Rest on land to refill air.",
+    [["w","North"],["a","West"],["s","South"],["d","East"],["x","Brace"],["z","Dive"],["wait","Wait"],["h","Hint −25"],["u","Undo"],["n","Next"]])],
   ["night-ferryman", game("Night Ferryman",
     "Board one passenger per beat at P. Row against the current, then press X to land everyone at H. Rescue five before the river floods.",
     [...arrows,["x","Ferry"],["z","Anchor"]], ["time.tick"])],
@@ -274,9 +274,9 @@ export const midway = new Map([
   ["tide-lines", game("Tide Lines",
     "Connect four after the row shifts. Use one anchor to skip the shift. Share the controls or have each player reserve a different seat before play.",
     [...arrows,["x","Drift"],["z","Anchor"],["p","Reserve seat"]], ["players"],["X · P1","O · P2"])],
-  ["cairn", game("Cairn",
-    "Take turns building. Capture an adjacent rival from a pile at least as high. Control a row or column for two bonus points.",
-    [...arrows,["x","Build"],["z","Double"]])],
+  ["cairn", {...game("Cairn",
+    "Play X against the CPU or toggle CPU off before building to share the board. Capture from a pile at least as high. Control a row or column for two bonus points.",
+    [...arrows,["x","Build"],["z","Double"],["c","Toggle CPU"],["h","Hint −1"],["u","Undo"],["next","Next"]]), mode:"Solo or hotseat"}],
   ["rogue-fov-dungeon", game("Rogue FOV Dungeon",
     "Explore five shadowed floors with integer shadowcast sightlines. Bump foes to fight, drink potions with Z, read reveal scrolls with F, descend stairs with X, and claim the Floor 5 Amulet *.",
     [...arrows,["x","Wait / Stairs"],["z","Potion"],["f","Scroll"],["v","Difficulty"]])],
@@ -295,6 +295,12 @@ export const midway = new Map([
   ["snake-arena", game("Snake Arena",
     "Outmaneuver a deterministic 2-ply AI rival on a simultaneous-move 8x8 grid with tail-vacation collisions and multi-round match progression.",
     [["w","North"],["d","East"],["s","South"],["a","West"],["tick","Tick"],["x","Next round"]])],
+  ["hex-tactics", game("Hex Tactics",
+    "Radius-3 axial hex skirmish for two sides or a deterministic AI bot. Move infantry, archers and riders across seeded shrine, hill and forest terrain; hold the shrine three rounds or eliminate the rival squad.",
+    [["end","End turn"],["bot","Computer plays B"],["reset","New match"]])],
+  ["cart-runner", game("Cart Runner",
+    "Fantasy-console fixed-tick endless runner with jump and slide physics, coin and boost pickups, double obstacles, speed progression, best score tracking and replay hash verification.",
+    [["jump","Jump"],["slide","Slide"],["reset","Restart"]], ["time.tick"])],
 ]);
 
 export function gameKey(key) {
@@ -302,7 +308,9 @@ export function gameKey(key) {
   if (key === " " || key === "Enter") return "x";
   const arrow = ["ArrowLeft","ArrowUp","ArrowDown","ArrowRight"].indexOf(key);
   if (arrow >= 0) return arrows[arrow][0];
-  if (key === "reset" || key === "tick") return key;
+  // Word commands that a touch button sends as is. No keyboard event's key is
+  // spelled in lower case like these, so they never shadow a typed key.
+  if (["reset","tick","end","bot","jump","slide","next","hint","wait"].includes(key)) return key;
   return /^[a-z]$/i.test(key) ? key.toLowerCase() : null;
 }
 

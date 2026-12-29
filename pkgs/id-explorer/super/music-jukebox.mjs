@@ -508,7 +508,9 @@ function playSchedule(schedule, onStop) {
   const AudioCtx = globalThis.AudioContext || globalThis.webkitAudioContext
   if (!AudioCtx || !schedule.length) return () => {}
   const ctx = new AudioCtx()
+  ctx.resume?.().catch?.(() => {})
   const base = ctx.currentTime + 0.02
+  let maxEndSec = 0
   for (const ev of schedule) {
     const osc = ctx.createOscillator()
     const gain = ctx.createGain()
@@ -521,11 +523,22 @@ function playSchedule(schedule, onStop) {
     gain.connect(ctx.destination)
     osc.start(base + ev.timeSec)
     osc.stop(base + ev.timeSec + ev.durationSec + 0.02)
+    maxEndSec = Math.max(maxEndSec, ev.timeSec + ev.durationSec + 0.05)
   }
-  return () => {
+  let stopped = false
+  let doneTimer = null
+  const stop = () => {
+    if (stopped) return
+    stopped = true
+    if (doneTimer !== null) { clearTimeout(doneTimer); doneTimer = null }
     try { ctx.close?.() } catch {}
     onStop?.()
   }
+  if (typeof setTimeout === 'function' && maxEndSec > 0) {
+    doneTimer = setTimeout(stop, Math.ceil((maxEndSec + 0.05) * 1000))
+    doneTimer?.unref?.()
+  }
+  return stop
 }
 
 export function renderMusicJukebox(api, options = {}) {

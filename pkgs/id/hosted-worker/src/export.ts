@@ -248,10 +248,7 @@ export async function produceExportSets(
           const hash = toRead[nextIndex++]!;
           const bytes = await fetchBlob(hash);
           if (bytes === null) {
-            throw new ExportProductionError(
-              hash,
-              `blob ${hash} is referenced by this store but R2 cannot produce it`,
-            );
+            throw new ExportProductionError(hash, `blob ${hash} is referenced by this store but R2 cannot produce it`);
           }
           const actual = await sha256Hex(bytes);
           if (actual !== hash) {

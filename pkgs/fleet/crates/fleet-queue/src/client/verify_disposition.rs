@@ -13,21 +13,56 @@ fn gh_api(gh: &GhRunner, path: String) -> Result<Value, String> {
 /// (`9400`, `#9400`) or a GitHub issue URL. Only issues in the same
 /// repository are accepted: their `Refs #n` links are only
 /// meaningful there.
+fn is_valid_repo_slug(repo: &str) -> bool {
+    let mut parts = repo.split('/');
+    match (parts.next(), parts.next(), parts.next()) {
+        (Some(owner), Some(name), None) => {
+            !owner.is_empty()
+                && !name.is_empty()
+                && !repo.contains("..")
+                && !repo.chars().any(|c| c.is_whitespace() || c.is_control())
+        }
+        _ => false,
+    }
+}
+
 fn follow_up_issue_number(raw: &str, repo: &str) -> Result<i64, String> {
     let t = raw.trim();
-    if let Ok(n) = t.trim_start_matches('#').parse::<i64>() {
-        return Ok(n);
+    if let Ok(n) = t.strip_prefix('#').unwrap_or(t).parse::<i64>() {
+        if n > 0 {
+            return Ok(n);
+        }
+        return Err(format!(
+            "argument --follow-up-issue: issue number must be positive, got {raw:?}"
+        ));
     }
-    let marker = format!("github.com/{repo}/issues/");
-    match t.find(&marker) {
-        Some(idx) => {
-            let digits: String = t[idx + marker.len()..]
-                .chars()
-                .take_while(|c| c.is_ascii_digit())
-                .collect();
-            digits
+    let rest = t
+        .strip_prefix("https://github.com/")
+        .or_else(|| t.strip_prefix("http://github.com/"))
+        .or_else(|| t.strip_prefix("github.com/"));
+    let prefix = format!("{repo}/issues/");
+    match rest.and_then(|s| s.strip_prefix(&prefix)) {
+        Some(after) => {
+            let digits: String = after.chars().take_while(|c| c.is_ascii_digit()).collect();
+            let tail = &after[digits.len()..];
+            let clean_tail = tail.is_empty()
+                || tail.starts_with('/')
+                || tail.starts_with('?')
+                || tail.starts_with('#');
+            if !clean_tail {
+                return Err(format!(
+                    "argument --follow-up-issue: trailing characters after issue number in {raw:?}"
+                ));
+            }
+            let n = digits
                 .parse::<i64>()
-                .map_err(|_| format!("argument --follow-up-issue: no issue number in {raw:?}"))
+                .map_err(|_| format!("argument --follow-up-issue: no issue number in {raw:?}"))?;
+            if n <= 0 {
+                return Err(format!(
+                    "argument --follow-up-issue: issue number must be positive, got {raw:?}"
+                ));
+            }
+            Ok(n)
         }
         None => Err(format!(
             "argument --follow-up-issue: {raw:?} is not an issue number or an issue URL in {repo}"
@@ -59,13 +94,25 @@ pub(super) fn cmd_verify_disposition(rest: &[String]) -> i32 {
     );
     reject_extra_pos("verify-disposition", &args, 1);
     let issue = args.pos_i64(0, "issue");
-    let repo = args.get("repo").unwrap_or_else(|| {
+    if issue <= 0 {
+        die(2, "verify-disposition: issue number must be positive");
+    }
+    let repo = args
+        .get("repo")
+        .map(|r| r.trim().to_string())
+        .unwrap_or_else(|| {
+            die(
+                2,
+                "verify-disposition: --repo owner/name is required (the readback \
+                 is only meaningful against a named repository)",
+            )
+        });
+    if !is_valid_repo_slug(&repo) {
         die(
             2,
-            "verify-disposition: --repo owner/name is required (the readback \
-             is only meaningful against a named repository)",
-        )
-    });
+            &format!("verify-disposition: --repo must be in owner/name form, got {repo:?}"),
+        );
+    }
     let staleness = args
         .get_i64("staleness-seconds")
         .unwrap_or(crate::disposition::DEFAULT_STALENESS_SECONDS);
@@ -83,9 +130,16 @@ pub(super) fn cmd_verify_disposition(rest: &[String]) -> i32 {
                 continue;
             }
             let n = part
-                .trim_start_matches('#')
+                .strip_prefix('#')
+                .unwrap_or(part)
                 .parse::<i64>()
                 .unwrap_or_else(|_| die(2, &format!("argument --pr: invalid PR number {part:?}")));
+            if n <= 0 {
+                die(
+                    2,
+                    &format!("argument --pr: PR number must be positive, got {part:?}"),
+                );
+            }
             if !linked.contains(&n) {
                 linked.push(n);
             }
@@ -153,15 +207,24 @@ pub(super) fn cmd_verify_disposition(rest: &[String]) -> i32 {
         }
     }
     let successor = args.get("follow-up-pr").map(|raw| {
-        raw.trim()
-            .trim_start_matches('#')
+        let t = raw.trim();
+        let n = t
+            .strip_prefix('#')
+            .unwrap_or(t)
             .parse::<i64>()
             .unwrap_or_else(|_| {
                 die(
                     2,
                     &format!("argument --follow-up-pr: invalid PR number {raw:?}"),
                 )
-            })
+            });
+        if n <= 0 {
+            die(
+                2,
+                &format!("argument --follow-up-pr: PR number must be positive, got {raw:?}"),
+            );
+        }
+        n
     });
     // A named successor must be read back like any linked PR.
     let mut wanted = linked.clone();
@@ -197,20 +260,29 @@ pub(super) fn cmd_verify_disposition(rest: &[String]) -> i32 {
     }
     let prs_json = Value::Array(prs);
 
-    let reason = args.get("reason");
+    let reason = args
+        .get("reason")
+        .map(|r| r.trim().to_string())
+        .filter(|r| !r.is_empty());
     let any_target = args.get("follow-up-task").is_some()
         || args.get("follow-up-issue").is_some()
         || successor.is_some();
     if any_target && reason.is_none() {
         die(
             2,
-            "verify-disposition: a follow-up needs --reason (why the remainder \
+            "verify-disposition: a follow-up needs a non-blank --reason (why the remainder \
              belongs there)",
         );
     }
     let mut follow_up = Map::new();
     if let Some(raw) = args.get("follow-up-issue") {
         let n = follow_up_issue_number(&raw, &repo).unwrap_or_else(|e| die(2, &e));
+        if n == issue {
+            die(
+                2,
+                &format!("argument --follow-up-issue: issue #{n} cannot be its own follow-up"),
+            );
+        }
         let readback = gh_api(&gh, format!("repos/{repo}/issues/{n}")).unwrap_or_else(|e| {
             die(
                 1,
@@ -225,10 +297,14 @@ pub(super) fn cmd_verify_disposition(rest: &[String]) -> i32 {
         }
     }
     if let Some(task) = args.get("follow-up-task") {
-        match task.parse::<i64>() {
-            Ok(n) => {
+        match task.trim().parse::<i64>() {
+            Ok(n) if n > 0 => {
                 follow_up.insert("task_id".to_string(), json!(n));
             }
+            Ok(_) => die(
+                2,
+                &format!("argument --follow-up-task: task id must be positive, got {task:?}"),
+            ),
             Err(_) => die(
                 2,
                 &format!("argument --follow-up-task: invalid int value {task:?}"),
@@ -334,7 +410,7 @@ pub(super) fn cmd_verify_disposition(rest: &[String]) -> i32 {
 
 #[cfg(test)]
 mod tests {
-    use super::follow_up_issue_number;
+    use super::{follow_up_issue_number, is_valid_repo_slug};
 
     #[test]
     fn follow_up_issue_is_a_number_or_a_same_repo_url() {
@@ -345,5 +421,31 @@ mod tests {
             Ok(9400)
         );
         assert!(follow_up_issue_number("https://github.com/x/y/issues/9400", "o/r").is_err());
+    }
+
+    #[test]
+    fn follow_up_issue_rejects_non_positive_spoofed_host_and_trailing_junk() {
+        assert!(follow_up_issue_number("0", "o/r").is_err());
+        assert!(follow_up_issue_number("-5", "o/r").is_err());
+        assert!(follow_up_issue_number("##9400", "o/r").is_err());
+        assert!(
+            follow_up_issue_number("https://evil.example/github.com/o/r/issues/9400", "o/r")
+                .is_err()
+        );
+        assert!(follow_up_issue_number("https://github.com/o/r/issues/9400junk", "o/r").is_err());
+        assert_eq!(
+            follow_up_issue_number("https://github.com/o/r/issues/9400#issuecomment-1", "o/r"),
+            Ok(9400)
+        );
+    }
+
+    #[test]
+    fn repo_slug_rejects_traversal_and_malformed_inputs() {
+        assert!(is_valid_repo_slug("developing-today/code"));
+        assert!(!is_valid_repo_slug(""));
+        assert!(!is_valid_repo_slug("onlyowner"));
+        assert!(!is_valid_repo_slug("a/b/c"));
+        assert!(!is_valid_repo_slug("../code"));
+        assert!(!is_valid_repo_slug("owner/repo name"));
     }
 }

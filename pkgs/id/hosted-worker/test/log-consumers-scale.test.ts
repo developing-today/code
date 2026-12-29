@@ -45,7 +45,12 @@ function fakeLog(total: number, ready = true): CommitOrderReader {
 test("renew extends an active lease and rejects expired or mismatched leases", async () => {
   let clock = 1_000_000;
   let seq = 0;
-  const consumers = new LogConsumers(durableConsumerSql(fakeSqlite()), fakeLog(20), () => clock, () => `lease-${++seq}`);
+  const consumers = new LogConsumers(
+    durableConsumerSql(fakeSqlite()),
+    fakeLog(20),
+    () => clock,
+    () => `lease-${++seq}`,
+  );
   await consumers.ensureSchema();
   await consumers.create("search-index", 0);
 
@@ -60,7 +65,9 @@ test("renew extends an active lease and rejects expired or mismatched leases", a
   // Wrong member or wrong leaseId fails closed with lease_lost.
   assert.deepEqual(await consumers.renew("search-index", "worker-b", polled.leaseId, 5_000), { status: "lease_lost" });
   assert.deepEqual(await consumers.renew("search-index", "worker-a", "wrong-id", 5_000), { status: "lease_lost" });
-  assert.deepEqual(await consumers.renew("missing-group", "worker-a", polled.leaseId, 5_000), { status: "unknown_group" });
+  assert.deepEqual(await consumers.renew("missing-group", "worker-a", polled.leaseId, 5_000), {
+    status: "unknown_group",
+  });
 
   // Invalid leaseMs throws ConsumerError("invalid_lease").
   await assert.rejects(
@@ -76,7 +83,12 @@ test("renew extends an active lease and rejects expired or mismatched leases", a
 test("release frees a live lease immediately for another worker", async () => {
   let clock = 2_000_000;
   let seq = 0;
-  const consumers = new LogConsumers(durableConsumerSql(fakeSqlite()), fakeLog(15), () => clock, () => `lease-${++seq}`);
+  const consumers = new LogConsumers(
+    durableConsumerSql(fakeSqlite()),
+    fakeLog(15),
+    () => clock,
+    () => `lease-${++seq}`,
+  );
   await consumers.ensureSchema();
   await consumers.create("webhook-fanout", 0);
 

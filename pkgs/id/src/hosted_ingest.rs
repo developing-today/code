@@ -63,6 +63,35 @@ pub enum EntryOutcome {
     },
 }
 
+impl EntryOutcome {
+    /// Whether the entry was newly applied to the target.
+    #[must_use]
+    pub const fn is_applied(&self) -> bool {
+        matches!(self, Self::Applied)
+    }
+
+    /// Whether the entry was already present in the target.
+    #[must_use]
+    pub const fn is_already_present(&self) -> bool {
+        matches!(self, Self::AlreadyPresent)
+    }
+
+    /// Whether the entry was refused.
+    #[must_use]
+    pub const fn is_refused(&self) -> bool {
+        matches!(self, Self::Refused { .. })
+    }
+
+    /// The refusal rule when this outcome is [`Self::Refused`].
+    #[must_use]
+    pub fn refusal_rule(&self) -> Option<&str> {
+        match self {
+            Self::Refused { rule } => Some(rule.as_str()),
+            Self::Applied | Self::AlreadyPresent => None,
+        }
+    }
+}
+
 /// One object's line in an [`ImportReport`], named by its export
 /// hash (SHA-256 of its bytes, hex).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -137,6 +166,18 @@ impl ImportReport {
     #[must_use]
     pub fn is_complete(&self) -> bool {
         self.refused() == 0 && self.pending_state_watermark.is_none()
+    }
+
+    /// Total object and blob entries accounted for in this report.
+    #[must_use]
+    pub fn total_entries(&self) -> usize {
+        self.objects.len().saturating_add(self.blobs.len())
+    }
+
+    /// Whether a signed UserDO state watermark still awaits replay.
+    #[must_use]
+    pub const fn has_pending_state(&self) -> bool {
+        self.pending_state_watermark.is_some()
     }
 
     fn count_where(&self, wanted: EntryOutcome) -> usize {
@@ -221,6 +262,18 @@ impl MemoryStateSink {
     #[must_use]
     pub fn get(&self, binding_id: &str) -> Option<&ExportState> {
         self.states.get(binding_id)
+    }
+
+    /// Number of bindings currently stored in this sink.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.states.len()
+    }
+
+    /// Whether this sink currently holds no binding states.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.states.is_empty()
     }
 }
 
@@ -463,6 +516,15 @@ async fn place_blob(blobs: &BlobStore, blob: &ExportBlob) -> EntryOutcome {
 
 /// Ingest a verified export into the target node (§6.2 step 4).
 ///
+/// Crate-private (#23011, P-ING-05): the only supported ingress is
+/// [`crate::hosted_export::HostedImportAdmission::admit_import`],
+/// whose commit closure receives the verified token and whose
+/// `AdmissionReceipt` is minted only after that commit succeeds —
+/// so a receipt can never be an input here. Restricting visibility
+/// removes the external direct-caller bypass where a raw
+/// `verify_import` token alone authorized ingestion; in-crate
+/// callers are the admission commit path and this module's tests.
+///
 /// `verified` is the token [`crate::hosted_export::verify_import`]
 /// minted for this export: it must name the export's binding, key,
 /// entry counts, §7 client-side-encryption choice, and its
@@ -480,7 +542,7 @@ async fn place_blob(blobs: &BlobStore, blob: &ExportBlob) -> EntryOutcome {
 /// [`ImportError::Store`] when the event store itself fails. A
 /// refusal of an individual entry is reported in the returned
 /// [`ImportReport`], never as an error.
-pub async fn ingest_import(
+pub(crate) async fn ingest_import(
     store: &mut EventStore,
     blobs: &BlobStore,
     export: &HostedExport,
@@ -498,7 +560,7 @@ pub async fn ingest_import(
 /// # Errors
 ///
 /// As [`ingest_import`]; a sink refusal is a report line, not an error.
-pub async fn ingest_import_with_state(
+pub(crate) async fn ingest_import_with_state(
     store: &mut EventStore,
     blobs: &BlobStore,
     export: &HostedExport,
@@ -1441,5 +1503,44 @@ mod tests {
             })
             .count();
         assert_eq!(leftovers, 0);
+    }
+
+    #[test]
+    fn outcome_report_and_memory_sink_query_helpers_reflect_state() {
+        assert!(EntryOutcome::Applied.is_applied());
+        assert!(!EntryOutcome::Applied.is_refused());
+        assert_eq!(EntryOutcome::Applied.refusal_rule(), None);
+
+        assert!(EntryOutcome::AlreadyPresent.is_already_present());
+        let refused = EntryOutcome::Refused {
+            rule: "malformed".to_owned(),
+        };
+        assert!(refused.is_refused());
+        assert_eq!(refused.refusal_rule(), Some("malformed"));
+
+        let report = ImportReport {
+            binding_id: "b-1".to_owned(),
+            objects: vec![ObjectEntry {
+                hash: "h1".to_owned(),
+                outcome: EntryOutcome::Applied,
+            }],
+            blobs: vec![BlobEntry {
+                hash: "h2".to_owned(),
+                outcome: EntryOutcome::AlreadyPresent,
+            }],
+            pending_state_watermark: Some(7),
+            state: None,
+        };
+        assert_eq!(report.total_entries(), 2);
+        assert!(report.has_pending_state());
+        assert!(!report.is_complete());
+
+        let mut sink = MemoryStateSink::default();
+        assert!(sink.is_empty());
+        assert_eq!(sink.len(), 0);
+        let export = make_state_export(vec![kv("k", "v")]);
+        assert!(apply_state(&mut sink, "b-1", export.state.as_ref().unwrap()).is_applied());
+        assert!(!sink.is_empty());
+        assert_eq!(sink.len(), 1);
     }
 }

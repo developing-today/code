@@ -40,7 +40,11 @@ export type ExportWithMetricsResult =
   | Checked<{ export: AttachmentExport; metrics: AttachmentExportMetrics }>
   | { ok: false; refusal: { kind: "attachment"; reason: "denied" | "byte_limit" | "no_verified_copy" } };
 
-function grantMatchesTarget(grant: ObjectReadCapability | null, contentId: string, partition: Partition): grant is ObjectReadCapability {
+function grantMatchesTarget(
+  grant: ObjectReadCapability | null,
+  contentId: string,
+  partition: Partition,
+): grant is ObjectReadCapability {
   return (
     grant !== null &&
     grant.contentId === contentId &&
@@ -108,7 +112,8 @@ export async function exportAttachmentPageWithMetrics(
       objects.push({ contentId, bytes, servedFromReplica: head.servedFromReplica });
     } catch (error) {
       if (error instanceof FailClosed) {
-        if (error.code === "object_too_large") return { ok: false, refusal: { kind: "attachment", reason: "byte_limit" } };
+        if (error.code === "object_too_large")
+          return { ok: false, refusal: { kind: "attachment", reason: "byte_limit" } };
         if (error.code === "object_not_found") {
           return { ok: false, refusal: { kind: "attachment", reason: "no_verified_copy" } };
         }

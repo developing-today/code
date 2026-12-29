@@ -39,3 +39,11 @@ At umbrella revision `45ad3e42`, the policy and submodule declarations contained
 A proposed release manifest identifies the intended Fleet source tree, immutable static asset and SHA-256, bootstrap pin, required capabilities and book revision. Require one observation per deployed broker and operator seat, including service identity, generation, observable source revision, probe time and transition receipt. A channel may deliberately lag with a named owner, reason and next probe. Render unknown when a component cannot be reached. The book receipt should include the built chapter set, CLI surface diff, warning count and the Pages deployment revision. Generate pin text from this manifest where possible; make expired or unsupported pins visible in the currentness check. A runtime feature probe remains useful for mixed-version seats. [Publish script](https://github.com/developing-today/code/blob/1f9bc15391ca/scripts/muse/publish-fleet.sh) · [Registry deployment](https://github.com/developing-today/code/blob/1f9bc15391ca/pkgs/deploy/deploy.py) · [Release follow-up](https://github.com/developing-today/code/issues/13307)
 
 Stage promotion as publish and verify, change the bootstrap pin, canary a registered generation, exercise cross-seat probes, then verify the book build at the corresponding revision. A rollback selects the preceding registered generation and appends its outcome. Acceptance fixtures include a wrong asset digest, a missing generation directory, a seat without the required verb, a stale documentation build and a pass with a previously declared exception. Report the observed difference for each component so that a single successful canary cannot certify the fleet.
+
+## Schedule registry
+
+Scheduled GitHub Actions release and verification workflows (including
+`fleet-static-release.yml`, `41 5 * * *` daily at 05:41 UTC on Surface 4)
+and companion host timers (Surface 2) are tracked in
+[`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md).
+Update that registry in the same pass whenever a scheduled workflow or timer changes.

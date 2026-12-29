@@ -101,6 +101,18 @@ pub struct SiteMetadata {
 }
 
 impl SiteMetadata {
+    /// Whether this metadata declares an Atom feed URL.
+    #[must_use]
+    pub const fn has_atom_feed(&self) -> bool {
+        self.atom_feed_url.is_some()
+    }
+
+    /// Effective OpenGraph object type, defaulting to `"website"` when unset.
+    #[must_use]
+    pub fn effective_og_type(&self) -> &str {
+        self.og_type.as_deref().unwrap_or("website")
+    }
+
     /// Render the `<head>` lines for this metadata: `<title>`, the
     /// description and canonical link, the OpenGraph properties, and
     /// the Atom alternate link. Every value is escaped; URLs are
@@ -144,7 +156,7 @@ impl SiteMetadata {
                 escape_html(canonical)
             ));
         }
-        let og_type = escape_html(self.og_type.as_deref().unwrap_or("website"));
+        let og_type = escape_html(self.effective_og_type());
         out.push_str(&format!(
             "\n<meta property=\"og:title\" content=\"{title}\">"
         ));
@@ -244,6 +256,18 @@ impl AnonymousAccess {
     #[must_use]
     pub const fn is_enabled(&self) -> bool {
         self.spectator
+    }
+
+    /// Number of declared spectator read routes.
+    #[must_use]
+    pub fn route_count(&self) -> usize {
+        self.read_routes.len()
+    }
+
+    /// Whether anonymous reads are permitted for `route`.
+    #[must_use]
+    pub fn allows_read_route(&self, route: &str) -> bool {
+        self.spectator && self.read_routes.contains(route)
     }
 
     /// Decide one unauthenticated request, server-side. Admitted
@@ -363,5 +387,31 @@ mod tests {
                 .class(),
             "route_not_declared"
         );
+    }
+
+    #[test]
+    fn site_metadata_and_anonymous_access_query_helpers() {
+        let mut meta = metadata();
+        // The shared fixture carries an atom feed (head_emits test); this
+        // helper test starts from the no-feed state.
+        meta.atom_feed_url = None;
+        assert!(!meta.has_atom_feed());
+        assert_eq!(meta.effective_og_type(), "website");
+
+        meta.og_type = Some("article".to_owned());
+        meta.atom_feed_url = Some("/feed.xml".to_owned());
+        assert!(meta.has_atom_feed());
+        assert_eq!(meta.effective_og_type(), "article");
+
+        let closed = AnonymousAccess::default();
+        assert_eq!(closed.route_count(), 0);
+        assert!(!closed.allows_read_route("/native/weather"));
+
+        let open =
+            AnonymousAccess::spectator(["/native/weather".to_owned(), "/native/status".to_owned()]);
+        assert_eq!(open.route_count(), 2);
+        assert!(open.allows_read_route("/native/weather"));
+        assert!(open.allows_read_route("/native/status"));
+        assert!(!open.allows_read_route("/native/admin"));
     }
 }

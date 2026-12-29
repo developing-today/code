@@ -35,3 +35,4 @@ RFC 7615 extracts and standardizes the **`Authentication-Info`** and **`Proxy-Au
   2. Verify `Authentication-Info` is bound strictly to the authentication scheme sent in the request's `Authorization` header (and ignored/rejected if no matching auth scheme was used).
   3. Verify `Proxy-Authentication-Info` is stripped/consumed at the authenticating proxy hop and never leaked downstream to an origin server or upstream across unrelated hops.
   4. Verify duplicate `Authentication-Info` header lines combine cleanly via comma-separated list rules (`#auth-param`) without corrupting quoted strings containing commas.
+- **Primary Source**: J. Reschke, _HTTP Authentication-Info and Proxy-Authentication-Info Response Header Fields_, RFC 7615 -- https://www.rfc-editor.org/rfc/rfc7615

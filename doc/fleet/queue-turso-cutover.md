@@ -1,11 +1,15 @@
 # Queue core on Turso — cutover runbook (#6741)
 
-**Status:** CUTOVER EXECUTED 2026-11-07T05:10Z (2026-11-06 23:10
-CST). The production queue broker runs the Turso backend against
-`fleet-queue`; the backup load, live proofs, fallback guard,
-failover switch, and outbox backfill are all verified below. The
-Postgres gap backfill is a later manual follow-up (§ After
-cutover), never a gate (Drew, 2026-11-06 21:52 CST).
+**Status:** historical Turso cutover record from 2026-11-07. The live
+queue source is now D1 `fleet-queue`
+(`c17186b0-e27f-4b0b-9429-54c1ecf2f4fb`), reached by native clients at
+`https://d1-gateway.developing-today.workers.dev/db/fleet-queue`. The
+former live Turso `fleet-queue` database was deleted on 2026-12-24 after
+writes were blocked and verified stopped. The Turso
+proofs and rollback text below describe the old deployment and are not
+current operating instructions. Current backup and D1 restore steps are
+in [`infra/fleet-queue-backup/docs/RUNBOOK.md`](../../infra/fleet-queue-backup/docs/RUNBOOK.md);
+the cutover record and remaining acceptance are tracked in #22556.
 
 **Why:** the queue core (`agent.tasks`, `leases`, `lanes`,
 `workers`, `checkpoints`, `repo_task_lane_ledger`) was the one
@@ -463,3 +467,11 @@ the fake timer":
   by one auditable migration (event kind
   `handoff_status_migration`); rows carrying a genuine wait
   stayed `parked`.
+
+## Schedule-registry cross-reference
+
+Current schedules and retirement states for the queue backup, sweeper, and legacy export jobs referenced in this historical cutover record are maintained in [doc/fleet-schedule-registry.md](../fleet-schedule-registry.md):
+
+- **Surface 4 (GitHub Actions schedules):** `fleet-queue-backup-d1.yml` (`15 2 * * *` Drive snapshot export + `45 10,16,22 * * *` read-only Drive freshness check + `workflow_dispatch`; active, `#32787`).
+- **Surface 2 (laptop systemd timers):** `fleet-queue-sweeper.timer` (`OnCalendar=*-*-* 05:17:00` + `RandomizedDelaySec=10m`, installed and enabled — daily fleet-queue prune and park revalidation, `#6803`); legacy laptop `fleet-queue-backup-*` timers are retired per the 2026-12-27 Drive-only cutover note.
+- **Surface 1 (Muse cron):** `runtime-db-export` (historical Supabase runtime DB export entry tracked in Surface 1).

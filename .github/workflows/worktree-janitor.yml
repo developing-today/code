@@ -26,3 +26,5 @@ jobs:
         run: |
           test -f infra/worktree-janitor/tests/test_worktree_janitor.py
           python3 infra/worktree-janitor/tests/test_worktree_janitor.py
+          test -f infra/worktree-janitor/tests/test_worktree_inventory.py
+          python3 infra/worktree-janitor/tests/test_worktree_inventory.py

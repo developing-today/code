@@ -1,1 +1,1 @@
-package [Consumer] { foundation: "../package.roc" }
+package [Consumer, RangeChunk0400z] { foundation: "../package.roc" }

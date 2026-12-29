@@ -26,8 +26,9 @@
 //!   window — defaults to no acceptance and no send.
 //! - No class grants query relay, completeness authority, or
 //!   cross-tenant access by itself: relay requires a separate,
-//!   explicit relay grant recorded on the policy, and the other two
-//!   are never granted by a peer class.
+//!   explicit relay grant recorded on a policy that permits outbound
+//!   operations. Completeness and cross-tenant access are never granted
+//!   by a peer class.
 //!
 //! Class changes are versioned per peer ([`PeerPolicy::policy_version`]);
 //! this matrix evaluates one policy snapshot at one instant, so a
@@ -53,6 +54,19 @@ pub enum PeerClass {
     /// No configured trust. The restrictive default for any peer the
     /// local node has no policy for.
     Unknown,
+}
+
+impl PeerClass {
+    /// Stable snake_case label matching the design wire vocabulary.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::FullyTrusted => "fully_trusted",
+            Self::SendOnly => "send_only",
+            Self::AcceptSignedFrom => "accept_signed_from",
+            Self::Unknown => "unknown",
+        }
+    }
 }
 
 /// The direction an operation moves data, relative to the local node.
@@ -84,6 +98,18 @@ pub enum Operation {
 }
 
 impl Operation {
+    /// Stable snake_case label for metrics and structured policy logs.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::AcceptData => "accept_data",
+            Self::SendData => "send_data",
+            Self::QueryRelay => "query_relay",
+            Self::CompletenessAuthority => "completeness_authority",
+            Self::CrossTenantAccess => "cross_tenant_access",
+        }
+    }
+
     /// The only direction in which this operation is meaningful.
     #[must_use]
     pub const fn direction(self) -> Direction {
@@ -130,6 +156,15 @@ impl GateEvidence {
             && self.signer_authorized
             && self.semantically_valid
             && self.scope_authorized
+    }
+
+    /// Number of gate checks that failed (`0` when [`Self::passed`] is true).
+    #[must_use]
+    pub const fn failed_count(&self) -> usize {
+        (!self.signature_valid as usize)
+            + (!self.signer_authorized as usize)
+            + (!self.semantically_valid as usize)
+            + (!self.scope_authorized as usize)
     }
 }
 
@@ -187,6 +222,23 @@ pub enum Decision {
     Deny(DenyReason),
 }
 
+impl Decision {
+    /// Whether the policy matrix allowed the operation.
+    #[must_use]
+    pub const fn is_allowed(self) -> bool {
+        matches!(self, Self::Allow)
+    }
+
+    /// The structured denial reason, or `None` when allowed.
+    #[must_use]
+    pub const fn deny_reason(self) -> Option<DenyReason> {
+        match self {
+            Self::Allow => None,
+            Self::Deny(reason) => Some(reason),
+        }
+    }
+}
+
 /// Why the matrix denied an operation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DenyReason {
@@ -208,6 +260,21 @@ pub enum DenyReason {
     NotGrantedByClass,
     /// The operation was evaluated in a direction it does not have.
     WrongDirection,
+}
+
+impl DenyReason {
+    /// Stable snake_case label for metrics and structured policy logs.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::UnknownPeer => "unknown_peer",
+            Self::NotConfigured => "not_configured",
+            Self::ClassForbids => "class_forbids",
+            Self::GateNotPassed => "gate_not_passed",
+            Self::NotGrantedByClass => "not_granted_by_class",
+            Self::WrongDirection => "wrong_direction",
+        }
+    }
 }
 
 /// Decide one operation for one peer.
@@ -240,7 +307,14 @@ pub fn decide(
         Operation::AcceptData => decide_accept(policy, gate),
         Operation::SendData => decide_send(policy),
         Operation::QueryRelay => {
-            if policy.relay_granted {
+            // The class gate precedes the relay grant: a class that
+            // forbids outbound operations (`accept_signed_from`) may
+            // not query relay however the grant is recorded — the
+            // grant enables relay for classes whose direction permits
+            // it, it does not lift a class prohibition.
+            if policy.class == PeerClass::AcceptSignedFrom {
+                Decision::Deny(DenyReason::ClassForbids)
+            } else if policy.relay_granted {
                 Decision::Allow
             } else {
                 Decision::Deny(DenyReason::NotGrantedByClass)
@@ -283,5 +357,54 @@ fn decide_send(policy: &PeerPolicy) -> Decision {
                 Decision::Deny(DenyReason::NotConfigured)
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn peer_class_operation_deny_reason_and_gate_helpers() {
+        assert_eq!(PeerClass::FullyTrusted.as_str(), "fully_trusted");
+        assert_eq!(PeerClass::SendOnly.as_str(), "send_only");
+        assert_eq!(PeerClass::AcceptSignedFrom.as_str(), "accept_signed_from");
+        assert_eq!(PeerClass::Unknown.as_str(), "unknown");
+
+        assert_eq!(Operation::AcceptData.as_str(), "accept_data");
+        assert_eq!(Operation::SendData.as_str(), "send_data");
+        assert_eq!(Operation::QueryRelay.as_str(), "query_relay");
+        assert_eq!(
+            Operation::CompletenessAuthority.as_str(),
+            "completeness_authority"
+        );
+        assert_eq!(Operation::CrossTenantAccess.as_str(), "cross_tenant_access");
+
+        assert_eq!(GateEvidence::all_pass().failed_count(), 0);
+        assert_eq!(GateEvidence::default().failed_count(), 4);
+        let partial = GateEvidence {
+            signature_valid: true,
+            signer_authorized: false,
+            semantically_valid: true,
+            scope_authorized: false,
+        };
+        assert_eq!(partial.failed_count(), 2);
+
+        let allow = Decision::Allow;
+        assert!(allow.is_allowed());
+        assert_eq!(allow.deny_reason(), None);
+
+        let deny = decide(
+            None,
+            Operation::AcceptData,
+            Direction::Inbound,
+            &GateEvidence::all_pass(),
+            100,
+        );
+        assert!(!deny.is_allowed());
+        assert_eq!(deny.deny_reason(), Some(DenyReason::UnknownPeer));
+        assert_eq!(DenyReason::UnknownPeer.as_str(), "unknown_peer");
+        assert_eq!(DenyReason::GateNotPassed.as_str(), "gate_not_passed");
+        assert_eq!(DenyReason::WrongDirection.as_str(), "wrong_direction");
     }
 }

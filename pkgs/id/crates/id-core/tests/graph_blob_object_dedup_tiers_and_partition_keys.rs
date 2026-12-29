@@ -24,7 +24,7 @@ fn make_blob(enc: BlobEncryptionProfile, residency: BlobResidencyScope) -> BlobO
 #[test]
 fn deduplication_tiers_enforce_encryption_and_residency_rules() {
     let scoped_eu = BlobResidencyScope::Scoped {
-        jurisdictions: ["eu-west".to_owned()].into_iter().collect::<BTreeSet<_>>(),
+        jurisdictions: std::iter::once("eu-west".to_owned()).collect::<BTreeSet<_>>(),
     };
     let plain_unscoped = make_blob(
         BlobEncryptionProfile::Plaintext,

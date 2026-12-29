@@ -55,3 +55,4 @@ Java shipped `SecurityManager` in 1995 to sandbox untrusted applets using **stac
 - **S4.** NeWS (Network extensible Window System) architecture and history: <https://en.wikipedia.org/wiki/NeWS>
 - **S5.** Java security architecture and `SecurityManager` stack-inspection overview: <https://en.wikipedia.org/wiki/Java_security>
 - **Repo primary:** `doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md` (§4.1–4.4).
+- **Lesson for ID's semantic UI projections (`Track D §1`):** Shipping _declarative semantic component trees and bounded pure reducers_ (ID's model) captures NeWS's local-interaction latency win without exposing the client renderer to arbitrary Turing-complete code execution or shared-heap crashes.

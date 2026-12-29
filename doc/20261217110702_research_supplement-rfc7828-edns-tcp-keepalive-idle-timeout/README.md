@@ -27,3 +27,7 @@ UDP DNS minimizes server state but suffers from truncation, TCP retry overhead, 
 Refs #21513
 Refs #18437
 Refs #20785
+
+## Follow-up
+
+- [SPEC.md](SPEC.md) -- edns-tcp-keepalive pool spec (#27244).

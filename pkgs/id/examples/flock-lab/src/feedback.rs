@@ -1,5 +1,9 @@
 //! The live controller and the handoff harness reduce the entire host.
 //! Stable-ID validation belongs to the loader. Host keeps that set immutable.
+//! Pure host-side reducer: exports no Wasm ABI symbols directly.
+//! `Sample::command` formats the UTF-8 `observe:...` command passed by
+//! `pilot.rs` into `../../roc-egui/src/guest.rs` (`Guest::update`), which
+//! crosses `web_alloc`/`web_update`/`web_free` under `../../roc-web-wasm/ABI.md`.
 use crate::hosts::Host;
 use crate::model::CELL;
 

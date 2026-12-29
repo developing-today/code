@@ -1,0 +1,48 @@
+[
+  {
+    "schema": "id.cartridge-manifest/v1",
+    "cartridgeId": "glulx/beacon-ulx",
+    "systemId": "glulx",
+    "profileId": "glulx-v3",
+    "title": "Beacon Observatory (.ulx)",
+    "creator": "developing.today",
+    "releaseDate": "2026-12-25",
+    "spdx": "MIT",
+    "upstreamUrl": "https://github.com/developing-today/code",
+    "upstreamRevision": "original",
+    "sha256": "0595a66550a750282f416ccc4838e3a5abd316c3a546ae4609bde2a2cb69fdc8",
+    "sizeBytes": 1280,
+    "description": "Original clean-room Glulx v3 interactive story exercising Glk window, line input, E0/E2 strings, state branching, default-deny Glk selector probing, and glk_exit.",
+    "licenseEvidence": "pkgs/id-explorer/platforms/notices/glulx.json",
+    "quirks": {
+      "container": "ulx"
+    },
+    "keyMap": {
+      "Enter": "Submit command (look, take, go, probe, quit)"
+    },
+    "deepLink": "/try/system/glulx/cart/beacon-ulx/?sha256=0595a66550a7"
+  },
+  {
+    "schema": "id.cartridge-manifest/v1",
+    "cartridgeId": "glulx/beacon-gblorb",
+    "systemId": "glulx",
+    "profileId": "glulx-v3",
+    "title": "Beacon Observatory (.gblorb)",
+    "creator": "developing.today",
+    "releaseDate": "2026-12-25",
+    "spdx": "MIT",
+    "upstreamUrl": "https://github.com/developing-today/code",
+    "upstreamRevision": "original",
+    "sha256": "7decd6d5724b513335c17daf6a055a8ea6657e28e5411730928387d0fb3f89bd",
+    "sizeBytes": 1300,
+    "description": "Beacon Observatory wrapped in a strictly bounded Blorb FORM...IFRS container with GLUL chunk.",
+    "licenseEvidence": "pkgs/id-explorer/platforms/notices/glulx.json",
+    "quirks": {
+      "container": "gblorb"
+    },
+    "keyMap": {
+      "Enter": "Submit command (look, take, go, probe, quit)"
+    },
+    "deepLink": "/try/system/glulx/cart/beacon-gblorb/?sha256=7decd6d5724b"
+  }
+]

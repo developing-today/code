@@ -75,3 +75,10 @@ To build solvable consensus, protocols relax either the **timing model** or
   https://tropars.github.io/downloads/lectures/DS/DS-5-consensus.pdf
 - Half a Century of Distributed Byzantine Fault-Tolerant Consensus (arXiv 2407.19863v3):
   https://arxiv.org/html/2407.19863v3
+  | Consensus Property | Definition | Status Under Pure Asynchrony + 1 Crash |
+  | --- | --- | --- |
+  | **Agreement (Safety)** | No two correct processes decide different values | Preserved by Raft/Paxos/PBFT even during arbitrary network delays |
+  | **Validity (Safety)** | Any decided value was proposed by some process | Preserved regardless of timing |
+  | **Termination (Liveness)** | Every correct process eventually decides | Cannot be guaranteed deterministically alongside Agreement + Validity in pure asynchrony |
+  preserve **Safety (Agreement + Validity)** at _all_ times (even before GST
+  _designed_ to stall rather than violate safety. Design clients with bounded

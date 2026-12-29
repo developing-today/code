@@ -54,7 +54,7 @@ try{
     games.push(garden)
   }
   let passed=0,playerFrames=0,gardenLivePlot=0,hostedShells=0
-  const hostedPaths=['/try/live/','/try/reach/','/try/haven/','/try/realms/','/try/tables/','/try/flight/','/try/crew/','/try/signal/']
+  const hostedPaths=['/try/live/','/try/live/races/','/try/reach/','/try/haven/','/try/realms/','/try/tables/','/try/flight/','/try/crew/','/try/signal/']
   for(const game of games){
     const page=await context.newPage()
     page.setDefaultTimeout(18000)
@@ -76,7 +76,7 @@ try{
     assert.equal(url.origin,origin)
     const player=url.pathname==='/try/player/'
     if(player)assert.equal(url.searchParams.get('app'),game.id)
-    else assert.ok(hostedPaths.includes(url.pathname))
+    else assert.ok(hostedPaths.includes(url.pathname),game.id+" "+url.pathname)
     try{
       await page.goto(home)
       await page.evaluate(src=>{

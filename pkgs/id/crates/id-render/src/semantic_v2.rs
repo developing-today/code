@@ -675,6 +675,10 @@ fn degrade_tree_item(
 }
 
 #[cfg(test)]
+#[expect(
+    clippy::panic,
+    reason = "invalid test fixtures or unexpected variants must fail the test"
+)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;

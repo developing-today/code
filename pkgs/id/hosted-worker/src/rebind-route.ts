@@ -2,11 +2,7 @@
 // The service signature and new-key countersignature are the caller
 // credentials; the pinned public key is configured by the Worker operator.
 
-import {
-  TenancyRegistry,
-  type SignedRebindRecord,
-  type TenancyDatabase,
-} from "./tenancy-registry.ts";
+import { TenancyRegistry, type SignedRebindRecord, type TenancyDatabase } from "./tenancy-registry.ts";
 import { FailClosed } from "./routing.ts";
 import { hexToBytes } from "./ed25519.ts";
 
@@ -161,6 +157,7 @@ function exactRecord(body: Record<string, unknown>): SignedRebindRecord {
   }
   const fields = RECORD_KEYS.map((key) => body[key]);
   if (fields.some((value) => typeof value !== "string")) {
+    routeStats.invalidBodyRejections++;
     throw new FailClosed(400, "invalid_rebind_record", "all Rust RebindRecord fields must be strings");
   }
   return {

@@ -17,7 +17,10 @@ Each input line is trimmed and produces a five-line frame: a header
 `B:`, `C:`), and a status/reply line.
 
 - `ab`, `ac`, `ba`, `bc`, `ca`, `cb` — move the top disk between pegs
-  (`MOVED`, `SOLVED`, or an error reply).
+  (`MOVED`, `SOLVED <stars> score=<score> turns=<t>/<target>. <next>` where
+  `<stars>` is `***` at optimal target, `**` within `target + target / 2`, or
+  `*` above that and `score = max(100, disks * 300 - over * 10)`, or an error
+  reply).
 - `3`, `4`, `5` — start a fresh puzzle with that disk count and clear undo
   history.
 - `restart` — restart the current disk count at turn 0 and clear undo history.
@@ -64,3 +67,24 @@ missing and compiles `main.roc` with `--target=x64musl --output=tower-shift`.
 (`ID_TOWER_SHIFT_NATIVE_OK`), `moves` (`ID_TOWER_SHIFT_MOVES_OK`),
 `checkpoint`/`load` (`ID_TOWER_SHIFT_CHECKPOINT_OK`), `undo`
 (`ID_TOWER_SHIFT_UNDO_OK`), and `hint` (`ID_TOWER_SHIFT_HINT_OK`).
+
+### Host ABI & Platform Contract
+
+- Targets the native `x64musl` 3-callback stdio platform in
+  [`../roc-stdio/platform.roc`](../roc-stdio/platform.roc) (`roc_init`,
+  `roc_update`, `roc_view`), driven by
+  [`../roc-stdio/host/src/stdio_host.zig`](../roc-stdio/host/src/stdio_host.zig)
+  (see [`../roc-stdio/README.md`](../roc-stdio/README.md)).
+- Pure guest (`program = { init, update, view }`) ignoring the host `U64`
+  seed/mode code and emitting plain-text frames from `view`.
+- Distinct from the Wasm host contracts in
+  [`../roc-world/ABI.md`](../roc-world/ABI.md) (Plaza ABI v1) and
+  [`../roc-web-wasm/ABI.md`](../roc-web-wasm/ABI.md) (Web Wasm ABI v1);
+  ships no `app.toml` manifest and omits guest capability `wants` negotiation
+  (`plaza_wants` / `web_wants`; see
+  [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and
+  [`ABI.md#capability-protocol`](../roc-world/ABI.md#capability-protocol)).
+
+### Scheduled CI coverage
+
+Scheduled validation for `pkgs/id` is tracked in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) and runs via [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`id`, daily at `08:41 UTC` via `41 8 * * *`, plus `workflow_dispatch`, with `5`–`60` minute per-job timeouts).

@@ -74,6 +74,12 @@ pub struct JsonTraceIds<T> {
     inner: Format<Json, T>,
 }
 
+impl<T> std::fmt::Debug for JsonTraceIds<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("JsonTraceIds").finish_non_exhaustive()
+    }
+}
+
 impl<T: FormatTime> JsonTraceIds<T> {
     /// Build a JSON formatter with the existing timestamp and span context.
     pub fn new(timer: T) -> Self {
@@ -149,12 +155,10 @@ pub enum LogFormat {
 impl LogFormat {
     /// Parse the `ID_LOG_FORMAT` value; anything unrecognized is `Text`.
     pub fn parse(raw: Option<&str>) -> Self {
-        match raw
-            .map(|value| value.trim().to_ascii_lowercase())
-            .as_deref()
-        {
-            Some("json") => Self::Json,
-            _ => Self::Text,
+        if raw.is_some_and(|value| value.trim().eq_ignore_ascii_case("json")) {
+            Self::Json
+        } else {
+            Self::Text
         }
     }
 }
@@ -309,8 +313,10 @@ impl LogConfig {
         Self {
             format: LogFormat::parse(format),
             format_fell_back: format.is_some_and(|value| {
-                let value = value.trim().to_ascii_lowercase();
-                !value.is_empty() && value != "text" && value != "json"
+                let trimmed = value.trim();
+                !trimmed.is_empty()
+                    && !trimmed.eq_ignore_ascii_case("text")
+                    && !trimmed.eq_ignore_ascii_case("json")
             }),
             file: file
                 .map(str::trim)
@@ -467,14 +473,14 @@ impl Drop for SharedFileWriter {
 impl io::Write for SharedFileWriter {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         self.pending.extend_from_slice(buf);
-        while let Some(end) = self.pending.iter().position(|byte| *byte == b'\n') {
-            let line: Vec<_> = self.pending.drain(..=end).collect();
+        if let Some(last_newline) = self.pending.iter().rposition(|byte| *byte == b'\n') {
             let mut state = self
                 .inner
                 .lock()
                 .map_err(|_| io::Error::other("log file lock poisoned"))?;
             Self::reopen_if_rotated(&mut state)?;
-            state.file.write_all(&line)?;
+            state.file.write_all(&self.pending[..=last_newline])?;
+            self.pending.drain(..=last_newline);
         }
         Ok(buf.len())
     }
@@ -485,8 +491,10 @@ impl io::Write for SharedFileWriter {
             .lock()
             .map_err(|_| io::Error::other("log file lock poisoned"))?;
         Self::reopen_if_rotated(&mut state)?;
-        state.file.write_all(&self.pending)?;
-        self.pending.clear();
+        if !self.pending.is_empty() {
+            state.file.write_all(&self.pending)?;
+            self.pending.clear();
+        }
         state.file.flush()
     }
 }
@@ -910,6 +918,33 @@ mod tests {
             !file_text.contains('\u{1b}'),
             "file output must not contain ANSI escapes: {file_text:?}"
         );
+    }
+
+    #[test]
+    fn shared_file_writer_batches_multiline_writes_and_retains_partial_tail() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("batched.log");
+        let mut writer = SharedFileWriter::open(&path).expect("open shared log");
+        writer
+            .write_all(b"line-1\nline-2\nline-3\npartial")
+            .expect("write multiline batch");
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("read after batch"),
+            "line-1\nline-2\nline-3\n"
+        );
+        writer.write_all(b"-tail\n").expect("complete partial tail");
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("read after tail"),
+            "line-1\nline-2\nline-3\npartial-tail\n"
+        );
+        writer.flush().expect("empty flush succeeds");
+    }
+
+    #[test]
+    fn json_trace_ids_implements_debug() {
+        let formatter = JsonTraceIds::new(Rfc3339TzTimer { zone: LogZone::Utc });
+        let rendered = format!("{formatter:?}");
+        assert!(rendered.contains("JsonTraceIds"), "got {rendered}");
     }
 
     /// Minimal `io::Write` over a shared byte buffer, for the JSON

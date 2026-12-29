@@ -27,3 +27,5 @@ While a Pod remains gated, controllers may **tighten** (never loosen) its placem
 
 - **Metric**: `scheduler_pending_pods{queue="gated"}` separates intentionally gated Pods from unschedulable Pods in the backoff/unschedulable queues.
 - **Primary use cases**: External dynamic quota managers (queuing Pods instead of rejecting creation like `ResourceQuota`), gang/all-or-nothing batch schedulers, and multi-cluster placement controllers.
+  - Kubernetes Concepts, _Pod Scheduling Readiness_ (Stable since Kubernetes v1.30): https://kubernetes.io/docs/concepts/scheduling-eviction/pod-scheduling-readiness/
+  - Kubernetes API Reference, _Pod v1_ (`spec.schedulingGates`): https://kubernetes.io/docs/reference/kubernetes-api/core/pod-v1/

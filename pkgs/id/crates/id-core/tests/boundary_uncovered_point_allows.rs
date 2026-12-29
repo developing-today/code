@@ -30,7 +30,7 @@ fn declaration_covering_account_creation_does_not_activate_login() {
             minimum_assurance: BoundaryAssurance::ProviderVerified,
             accepted_sources: BTreeSet::new(),
         },
-        enforcement: [EnforcementPoint::AccountCreation].into_iter().collect(),
+        enforcement: std::iter::once(EnforcementPoint::AccountCreation).collect(),
         failure: FailureBehaviour::Deny,
         data_ref: None,
         enabled: true,

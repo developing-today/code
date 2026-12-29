@@ -172,6 +172,7 @@ impl std::error::Error for InvocationRefusal {}
 mod tests {
     use super::*;
     use id_caps::library_attach::LibraryVersion;
+    use proptest::prelude::*;
 
     fn caps(names: &[&str]) -> BTreeSet<String> {
         names.iter().map(|name| (*name).to_string()).collect()
@@ -373,5 +374,150 @@ mod tests {
                 library_id: "lib-hash-1".to_string(),
             })
         );
+    }
+
+    proptest! {
+        #[test]
+        fn prop_staged_attach_invisible_until_begin_tick_then_resolves(
+            entity_id in "[a-z0-9-]{1,16}",
+            library_id in "[a-z0-9-]{1,16}",
+            major in 0_u32..100,
+            minor in 0_u32..100,
+            patch in 0_u32..100,
+        ) {
+            let mut attach_capable = BTreeMap::new();
+            attach_capable.insert("genre".to_string(), caps(&["author-a"]));
+            let mut dispatch =
+                AttachmentDispatch::new(caps(&["chat.say", "records.read"]), attach_capable);
+            dispatch.register_entity(EntityRecord {
+                entity_id: entity_id.clone(),
+                class: "genre".to_string(),
+                owner: "owner-1".to_string(),
+                held_caps: caps(&["chat.say", "records.read"]),
+            });
+
+            let ver_str = format!("{major}.{minor}.{patch}");
+            let version = LibraryVersion::parse(&ver_str).unwrap();
+            let offer = LibraryOffer {
+                library_id: library_id.clone(),
+                version: version.clone(),
+                requirements: caps(&["chat.say"]),
+                declares_migration: false,
+            };
+
+            dispatch.attach("owner-1", &entity_id, offer).unwrap();
+            prop_assert!(!dispatch.is_attached(&entity_id, &library_id));
+            prop_assert!(dispatch.resolve(&entity_id, &library_id).is_none());
+            prop_assert_eq!(
+                dispatch.resolve_invocation(&entity_id, &library_id),
+                Err(InvocationRefusal::NotAttached {
+                    entity_id: entity_id.clone(),
+                    library_id: library_id.clone(),
+                })
+            );
+
+            dispatch.begin_tick();
+            prop_assert!(dispatch.is_attached(&entity_id, &library_id));
+            let active = dispatch.resolve_invocation(&entity_id, &library_id).unwrap();
+            prop_assert_eq!(&active.version, &version);
+        }
+
+        #[test]
+        fn prop_in_flight_snapshot_survives_detach_across_tick_boundary(
+            entity_id in "[a-z0-9-]{1,16}",
+            library_id in "[a-z0-9-]{1,16}",
+        ) {
+            let mut attach_capable = BTreeMap::new();
+            attach_capable.insert("genre".to_string(), caps(&["author-a"]));
+            let mut dispatch = AttachmentDispatch::new(caps(&["chat.say"]), attach_capable);
+            dispatch.register_entity(EntityRecord {
+                entity_id: entity_id.clone(),
+                class: "genre".to_string(),
+                owner: "owner-1".to_string(),
+                held_caps: caps(&["chat.say"]),
+            });
+            let offer = LibraryOffer {
+                library_id: library_id.clone(),
+                version: LibraryVersion::parse("1.0.0").unwrap(),
+                requirements: caps(&["chat.say"]),
+                declares_migration: false,
+            };
+            dispatch.attach("owner-1", &entity_id, offer).unwrap();
+            dispatch.begin_tick();
+
+            let in_flight = dispatch.snapshot().clone();
+            dispatch.detach("owner-1", &entity_id, &library_id).unwrap();
+            prop_assert!(dispatch.is_attached(&entity_id, &library_id));
+
+            dispatch.begin_tick();
+            prop_assert!(in_flight.is_attached(&entity_id, &library_id));
+            prop_assert!(in_flight.resolve(&entity_id, &library_id).is_some());
+            prop_assert!(!dispatch.is_attached(&entity_id, &library_id));
+            prop_assert_eq!(
+                dispatch.resolve_invocation(&entity_id, &library_id),
+                Err(InvocationRefusal::NotAttached {
+                    entity_id,
+                    library_id,
+                })
+            );
+        }
+
+        #[test]
+        fn prop_unauthorized_actor_and_above_ceiling_cap_fail_closed(
+            stranger in "stranger-[a-z0-9]{1,12}",
+            extra_cap in r"forbidden\.[a-z]{1,8}",
+            library_id in "[a-z0-9-]{1,16}",
+        ) {
+            let mut attach_capable = BTreeMap::new();
+            attach_capable.insert("genre".to_string(), caps(&["author-a"]));
+            let mut dispatch = AttachmentDispatch::new(caps(&["chat.say"]), attach_capable);
+            let mut held = caps(&["chat.say"]);
+            held.insert(extra_cap.clone());
+            dispatch.register_entity(EntityRecord {
+                entity_id: "entity-1".to_string(),
+                class: "genre".to_string(),
+                owner: "owner-1".to_string(),
+                held_caps: held,
+            });
+
+            let ok_offer = LibraryOffer {
+                library_id: library_id.clone(),
+                version: LibraryVersion::parse("1.0.0").unwrap(),
+                requirements: caps(&["chat.say"]),
+                declares_migration: false,
+            };
+            prop_assert_eq!(
+                dispatch.attach(&stranger, "entity-1", ok_offer),
+                Err(AttachRefusal::NotAuthorized { actor: stranger })
+            );
+
+            let mut wide_reqs = BTreeSet::new();
+            wide_reqs.insert(extra_cap);
+            let wide_offer = LibraryOffer {
+                library_id: library_id.clone(),
+                version: LibraryVersion::parse("1.0.0").unwrap(),
+                requirements: wide_reqs,
+                declares_migration: false,
+            };
+            prop_assert!(dispatch.attach("owner-1", "entity-1", wide_offer).is_err());
+
+            dispatch.begin_tick();
+            prop_assert!(!dispatch.is_attached("entity-1", &library_id));
+            prop_assert!(dispatch.resolve_invocation("entity-1", &library_id).is_err());
+        }
+
+        #[test]
+        fn prop_invocation_refusal_display_names_entity_and_library(
+            entity_id in "[a-z0-9_-]{1,24}",
+            library_id in "[a-z0-9_-]{1,24}",
+        ) {
+            let refusal = InvocationRefusal::NotAttached {
+                entity_id: entity_id.clone(),
+                library_id: library_id.clone(),
+            };
+            let rendered = refusal.to_string();
+            prop_assert!(rendered.contains(&entity_id));
+            prop_assert!(rendered.contains(&library_id));
+        }
     }
 }

@@ -471,6 +471,25 @@ proptest! {
         let rebuilt = rebuild(&turso_bucket, NAMESPACE, TENANT, None, &dispatch()).unwrap();
         prop_assert_eq!(rebuilt.rows, mem_state.rows());
         prop_assert_eq!(rebuilt.chain.len(), 2);
+
+        // One pass that catches up on both batches ends in the same place (#29406).
+        let mut once_bucket = BTreeMap::new();
+        let mut once_store = MemoryStore::new();
+        publish_all(&mut once_bucket, &recs_one);
+        publish_all(&mut once_bucket, &recs_two);
+        let once = reconcile(
+            &mut once_store,
+            &mut once_bucket,
+            NAMESPACE,
+            TENANT,
+            cfg,
+            &dispatch(),
+            SIGNER,
+            &key(),
+        )
+        .unwrap();
+        prop_assert!(once.behind_cursor.is_empty());
+        prop_assert_eq!(once_store.load().unwrap().rows(), mem_state.rows());
     }
 
     #[test]

@@ -36,3 +36,10 @@ The `k8s.{container,pod}.{cpu,memory}.node.utilization` metrics are deprecated b
 - **Size DaemonSet Limits for Peak Nodes**: Each scrape decodes the entire `/stats/summary` JSON payload on the node, so Collector CPU and memory scale with pod/container density on the largest node, not the cluster average.
 - **Avoid Unneeded `/pods` and API Lookups**: Enable `extra_metadata_labels` and `k8s_api_config` only when downstream dashboards explicitly require container request/limit ratios or PV metadata.
 - **Bound Network Cardinality**: Keep `collect_all_network_interfaces: false` unless multi-NIC CNI visibility is required, and tune `collection_interval` to balance scrape freshness against kubelet API load.
+  | Configuration Knob | Default / Valid Values | Endpoint & RBAC Impact |
+  | --- | --- | --- |
+  | `metric_groups` | Default: `container`, `pod`, `node` (valid: `container`, `pod`, `node`, `volume`) | Controls which `/stats/summary` entity tiers are converted into metrics. |
+  | `extra_metadata_labels` | Empty by default | Triggers additional queries to the kubelet `/pods` endpoint to enrich resource attributes (also required for `{request,limit}_utilization` metrics). |
+  | `k8s_api_config` | Unset by default | Enables direct Kubernetes API lookups for persistent-volume metadata and legacy node-capacity calculations; requires matching RBAC permissions. |
+  | `collect_all_network_interfaces` | `false` | When `false`, scrapes only the default network interface; setting `true` adds the `interface` attribute and increases cardinality proportionally. |
+  | `metrics` / `resource_attributes` | Receiver-defined defaults | Fine-grained per-metric and per-resource-attribute enable/disable switches. |

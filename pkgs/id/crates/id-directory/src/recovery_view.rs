@@ -14,6 +14,7 @@
 //! it.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fmt;
 
 use anyhow::{Context, Result, bail};
 
@@ -33,6 +34,51 @@ pub enum Status {
     Moot,
     /// Still open at the pinned head.
     Open(Progress),
+}
+
+impl Status {
+    /// Returns a stable lowercase label (`"completed"`, `"moot"`, or `"open"`).
+    #[must_use]
+    pub const fn as_str(&self) -> &'static str {
+        match self {
+            Self::Completed => "completed",
+            Self::Moot => "moot",
+            Self::Open(_) => "open",
+        }
+    }
+
+    /// Returns `true` when the recovery rotation has completed.
+    #[must_use]
+    pub const fn is_completed(&self) -> bool {
+        matches!(self, Self::Completed)
+    }
+
+    /// Returns `true` when the request is moot because the keyset head advanced.
+    #[must_use]
+    pub const fn is_moot(&self) -> bool {
+        matches!(self, Self::Moot)
+    }
+
+    /// Returns `true` when the recovery request is still open.
+    #[must_use]
+    pub const fn is_open(&self) -> bool {
+        matches!(self, Self::Open(_))
+    }
+
+    /// Returns the inner [`Progress`] when this status is [`Self::Open`].
+    #[must_use]
+    pub const fn progress(&self) -> Option<&Progress> {
+        match self {
+            Self::Open(progress) => Some(progress),
+            Self::Completed | Self::Moot => None,
+        }
+    }
+}
+
+impl fmt::Display for Status {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
 }
 
 /// An identity's keyset and recovery evidence as one relay holds them.
@@ -92,6 +138,30 @@ impl<'a> RelayView<'a> {
             guardian_folds,
             keyset_first_seen,
         })
+    }
+
+    /// The identity ID (genesis admin key) this view inspects.
+    #[must_use]
+    pub fn identity(&self) -> &str {
+        &self.identity
+    }
+
+    /// The genesis record hash anchoring this identity's keyset chain.
+    #[must_use]
+    pub fn genesis(&self) -> &str {
+        &self.genesis
+    }
+
+    /// Number of annex records observed by the relay for this identity.
+    #[must_use]
+    pub fn annex_len(&self) -> usize {
+        self.annex.len()
+    }
+
+    /// Number of folded guardian identities available in this relay view.
+    #[must_use]
+    pub fn guardian_count(&self) -> usize {
+        self.guardian_folds.len()
     }
 
     /// The recovery evidence the relay holds for this identity.
@@ -208,4 +278,28 @@ fn geneses(log: &Log) -> BTreeMap<String, Vec<String>> {
         }
     }
     roots
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn status_predicates_and_display() {
+        let completed = Status::Completed;
+        assert_eq!(completed.as_str(), "completed");
+        assert_eq!(completed.to_string(), "completed");
+        assert!(completed.is_completed());
+        assert!(!completed.is_moot());
+        assert!(!completed.is_open());
+        assert!(completed.progress().is_none());
+
+        let moot = Status::Moot;
+        assert_eq!(moot.as_str(), "moot");
+        assert_eq!(moot.to_string(), "moot");
+        assert!(!moot.is_completed());
+        assert!(moot.is_moot());
+        assert!(!moot.is_open());
+        assert!(moot.progress().is_none());
+    }
 }

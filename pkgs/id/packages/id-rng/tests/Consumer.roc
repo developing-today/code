@@ -292,3 +292,12 @@ expect {
         _ => Bool.False
     }
 }
+
+## park_miller_sample matches park_miller_draw and keeps going on a refusal.
+expect {
+    drawn = Rng.park_miller_draw(7, 6) ?? { state: 0, index: 99 }
+    one = Rng.park_miller_sample(7, 6)
+    one.rng == drawn.state and one.index == drawn.index
+        and Rng.park_miller_sample(7, 0) == { rng: 7, index: 0 }
+        and Rng.park_miller_sample(0, 6) == { rng: 0, index: 0 }
+}

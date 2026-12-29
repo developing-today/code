@@ -42,3 +42,31 @@ roster is returned. An empty batch is a no-op.
   - Functions: `start`, `status`, `ticks_until`, `spend`, `spend_batch`,
     `advance`, and read-only queries `ability_count`, `has_ability`, `can_spend`,
     `ready_ids`, and `all_full`.
+
+## Testing
+
+```sh
+cd pkgs/id/packages/id-skill-cooldown
+roc test tests/package.roc
+```
+
+Or from the repository root:
+
+```sh
+roc test pkgs/id/packages/id-skill-cooldown/tests/package.roc
+```
+
+- [package.roc](package.roc) exports `[Cooldown, Roster]` with zero package dependencies.
+- [tests/package.roc](tests/package.roc) imports this package via the `skill` alias (`package [Consumer, RosterConsumer, ForecastConsumer, RosterForecastConsumer] { skill: "../package.roc" }`).
+- Consumer test modules (25 `expect` assertions total):
+  - [tests/Consumer.roc](tests/Consumer.roc) — 8 `expect` assertions.
+  - [tests/RosterConsumer.roc](tests/RosterConsumer.roc) — 9 `expect` assertions.
+  - [tests/ForecastConsumer.roc](tests/ForecastConsumer.roc) — 5 `expect` assertions.
+  - [tests/RosterForecastConsumer.roc](tests/RosterForecastConsumer.roc) — 3 `expect` assertions.
+
+## Scheduled CI & Fleet Registry
+
+Package checks and game-suite schedules are tracked in [doc/fleet-schedule-registry.md](../../../../doc/fleet-schedule-registry.md):
+
+- [.github/workflows/id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` UTC.
+- [.github/workflows/id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` UTC.

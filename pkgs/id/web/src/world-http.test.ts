@@ -237,12 +237,9 @@ describe("fetchWorldRequest", () => {
           init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
         }),
     ) as unknown as typeof fetch;
-    const error = await fetchWorldRequest(
-      fetcher,
-      "/api/world/invite",
-      { method: "POST", body: "{}" },
-      25,
-    ).catch((e: unknown) => e);
+    const error = await fetchWorldRequest(fetcher, "/api/world/invite", { method: "POST", body: "{}" }, 25).catch(
+      (e: unknown) => e,
+    );
     expect(error).toBeInstanceOf(WorldRequestTimeoutError);
     expect((error as WorldRequestTimeoutError).url).toBe("/api/world/invite");
     expect((error as WorldRequestTimeoutError).timeoutMs).toBe(25);
@@ -461,6 +458,16 @@ describe("current release proof", () => {
     manifest.capability_release.table_version = 99;
     build.release_manifest = JSON.stringify(manifest);
     await expect(verifyCurrentReleasePayload(unsupported, moduleBytes)).rejects.toThrow(/unsupported/);
+
+    // Even excluded console providers are part of the signed platform bound.
+    const stale = structuredClone(proof) as Record<string, any>;
+    const staleBuild = stale.active_module_provenance.build;
+    const staleManifest = JSON.parse(staleBuild.release_manifest);
+    const release = staleManifest.capability_release;
+    expect(release.platform_bound).toContain("storage.snapshot");
+    release.platform_bound = release.platform_bound.filter((name: string) => name !== "storage.snapshot");
+    staleBuild.release_manifest = JSON.stringify(staleManifest);
+    await expect(verifyCurrentReleasePayload(stale, moduleBytes)).rejects.toThrow(/message set/);
 
     const underdeclared = structuredClone(proof) as Record<string, any>;
     const underdeclaredManifest = JSON.parse(underdeclared.active_module_provenance.build.release_manifest);

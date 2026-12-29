@@ -127,7 +127,11 @@ test("user B cannot read user A's blob by hash; dedup grants B its own reference
   const getB = await doB.fetch(routed("/v1/blobs/" + hash, B));
   assert.equal(getB.status, 200, "B's own reference makes the blob readable for B");
   const putB2 = await doB.fetch(routed("/v1/blobs", B, { method: "PUT", body: bytes }));
-  assert.equal(((await putB2.json()) as { deduped: boolean }).deduped, true, "B's own repeat upload reports deduped=true");
+  assert.equal(
+    ((await putB2.json()) as { deduped: boolean }).deduped,
+    true,
+    "B's own repeat upload reports deduped=true",
+  );
 });
 
 test("delete removes only the caller's reference; shared bytes survive", async () => {

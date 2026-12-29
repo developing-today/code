@@ -52,3 +52,9 @@ Kubernetes native sidecar containers -- enabled by default in v1.29 and
 
 - Kubernetes Documentation -- Sidecar Containers (Stable since v1.33):
   https://kubernetes.io/docs/concepts/workloads/pods/sidecar-containers/
+  | Lifecycle Phase | Legacy `spec.containers` Sidecar | Native Sidecar (`initContainers` + `restartPolicy: Always`) |
+  | --- | --- | --- |
+  | **Pod Startup** | Starts concurrently with main app (network/proxy race conditions) | Starts strictly **before** main app and subsequent init containers (gated by `startupProbe`) |
+  | **Pod Readiness** | Contributes to Pod Ready state | Optional `readinessProbe` on the sidecar also gates overall Pod Ready state |
+  | **Pod Termination** | Receives `SIGTERM` simultaneously with main app (dropped outbound requests) | Kubelet **postpones** sidecar termination until all main containers have fully stopped, then shuts sidecars down in **reverse declaration order** |
+  | **Kubernetes `Job` Completion** | Sidecar keeps Pod running indefinitely unless killed by wrapper scripts | Native sidecars **do not block `Job` completion**; kubelet terminates them automatically once main containers exit |

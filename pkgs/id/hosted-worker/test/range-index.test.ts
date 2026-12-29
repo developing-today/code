@@ -238,3 +238,22 @@ test("the asynchronous indexed party reconciles exactly, reading a few batches a
   assert.deepEqual([...learnedPlain].sort(), diff);
   assert.ok(maxReads <= 3, `a flight read ${maxReads} batches`);
 });
+
+test("the DO rebuild in SQL matches a recomputation with forks, waiting and superseded headers", async () => {
+  const { sql, store } = freshStore();
+  const a = await importIdKey(new Uint8Array(32).fill(41));
+  const chain = await chainOf(a, 300);
+  for (let i = 0; i < chain.length; i += 100) store.ingestBatch(chain.slice(i, i + 100), 1_000);
+  const rivals = await Promise.all(
+    ["p", "q", "r"].map((t) =>
+      signEvent(a, { seq: 299, backlink: chain[298].idBytes, kind: "message", body: new TextEncoder().encode(t) }),
+    ),
+  );
+  for (const r of rivals) store.ingestBatch([r], 1_000);
+  store.ingestBatch([await signEvent(a, { seq: 500, backlink: new Uint8Array(32).fill(9), kind: "message" })], 1_000);
+  sql.exec("DELETE FROM bridge_range_index_state");
+  sql.exec("UPDATE bridge_range_buckets SET count = count + 3, fa = 7");
+  store.rebuildRangeIndex();
+  assert.deepEqual(store.checkRangeIndex(), []);
+  assert.deepEqual(store.rangeBuckets(), computeRangeBuckets(store.syncEntries()));
+});

@@ -1,5 +1,12 @@
 # Cloudflare — `cf` / API first, Wrangler configured as fallback — Setup Cycle
 
+> **Superseded in part (Drew's ruling, 2026-12-28): wrangler shouldn't be used at all for anything — only `cf`.**
+> The "wrangler configured as fallback" standing rule below is retired. Wrangler remains only where the
+> wrangler-ban census records a cf gap exception, until that gap closes. Census, cf equivalent map, and
+> conversion order: [#35124](https://github.com/developing-today/code/issues/35124). The cf install/auth
+> material below stands; the wrangler install and helper sections are kept only as the record of what is
+> being retired.
+
 Verified 2026-10-21: `cf` 1.0.0-beta.20 at `~/tools/bin/cf`; wrangler 4.147.0 at `~/tools/bin/wrangler`. Account: "Developing.today.llc.domains.0@gmail.com's Account" (account id truncated as `234b866b…` in notes).
 
 **Standing rule (Drew's direction, verbatim intent): ward to only ever use `cf` — but make wrangler configured.**
