@@ -63,7 +63,7 @@ fn frame_codec_roundtrip_and_wire_error_table() {
     assert!(matches!(ClientFrame::decode(&[]), Err(WireError::Empty)));
     assert!(matches!(
         ClientFrame::decode(&[WIRE_VERSION + 1, 0]),
-        Err(WireError::UnsupportedVersion(_))
+        Err(WireError::Version(_))
     ));
     assert!(matches!(HostFrame::decode(&[]), Err(WireError::Empty)));
 }
@@ -96,7 +96,7 @@ fn host_session_and_client_mirror_end_to_end_table() {
     assert!(matches!(
         denied.as_slice(),
         [HostFrame::Refused {
-            reason: Refusal::Unavailable,
+            refusal: Refusal::Unavailable,
             ..
         }]
     ));
@@ -116,7 +116,7 @@ fn host_session_and_client_mirror_end_to_end_table() {
     assert!(matches!(
         malformed.as_slice(),
         [HostFrame::Refused {
-            reason: Refusal::Malformed,
+            refusal: Refusal::Malformed,
             ..
         }]
     ));
@@ -149,7 +149,7 @@ fn host_session_and_client_mirror_end_to_end_table() {
     assert!(mirror.rows().is_empty());
 
     // Foreign sub_id frame rejected by ClientMirror
-    let foreign = HostFrame::Ended {
+    let foreign = HostFrame::Terminated {
         sub_id: sub_id + 999,
         reason: EndReason::Cancelled,
     };
@@ -160,7 +160,7 @@ fn host_session_and_client_mirror_end_to_end_table() {
 
     // Commit change on host, pump session, and apply to mirror
     host.commit(
-        &vis,
+        vis,
         vec![Change::Assert {
             key: b"k".to_vec(),
             value: b"v".to_vec(),
