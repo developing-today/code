@@ -162,6 +162,8 @@ const css = `
 .gf summary,.gf label {cursor:pointer;font-weight:600}
 .gf label {display:block;margin:9px 0}
 .gf select,.gf textarea {display:block;margin-top:5px}
+.gf .gf-ledger {display:block;width:100%;margin-top:5px;font:13px/1.55 ui-monospace,monospace;
+  border:1px solid #9eb8b2;border-radius:6px;padding:10px}
 .gf textarea {width:100%;min-height:120px;resize:vertical;border:1px solid #9eb8b2;border-radius:6px;padding:10px}
 .gf code,.gf pre,.gf textarea {font:13px/1.55 ui-monospace,monospace;unicode-bidi:plaintext}
 .gf code {display:block;overflow-wrap:anywhere;color:#385454}
@@ -203,7 +205,7 @@ export function mountForkView(root, host) {
     return view;
   }
 
-  async function open(id, push = true) {
+  async function open(id, push = true, expected = null) {
     check(!closed && exact(id));
     const turn = ++generation;
     const live = () => !closed && turn === generation;
@@ -213,8 +215,10 @@ export function mountForkView(root, host) {
     header.append(notice);
     panel.replaceChildren(style, header);
     let view;
-    try { view = await read(id); }
-    catch {
+    try {
+      view = await read(id);
+      if (expected) check(view.revision?.id === expected.revision && view.parents.includes(expected.parent));
+    } catch {
       if (live()) notice.textContent = "Revision unavailable for this reader.";
       return false;
     }
@@ -325,6 +329,86 @@ export function mountForkView(root, host) {
 
     const childIds = children.map(row => row.signed.event.data.target);
     const decisions = box("Saved choices");
+    function decisionEvidence(selected) {
+      const info = el("details");
+      info.append(el("summary", "Decision evidence"), evidence("Selected revision", selected.target),
+        evidence("Decision ledger", selected.ledger));
+      if (selected.revision) info.append(evidence("Signed child proof", selected.revision));
+      for (const [label, key] of [["Policy", "policy"], ["Weights", "weights"], ["Winning binding", "winner"],
+        ["Selection rule", "via"], ["Determinism", "mode"]])
+        if (selected.trace[key]) info.append(evidence(label, selected.trace[key]));
+      return info;
+    }
+
+    // A replay checks one signed decision. It never calls the live ranker,
+    // saves a new choice, or treats the newest visible receipt as current.
+    async function reviewHistory() {
+      const board = box("Decision history"), result = el("div");
+      board.setAttribute("aria-label", "Decision history");
+      board.append(el("p", "Review a saved decision without changing your pin or ranked choice.", "gf-meta"));
+      const field = el("label", "Decision ledger ID"), input = el("input", null, "gf-ledger");
+      input.autocomplete = "off";
+      input.spellcheck = false;
+      input.maxLength = 256;
+      input.placeholder = "Paste a saved ledger ID";
+      field.append(input);
+      if (host.choices) {
+        const rows = await host.choices(id);
+        if (!live()) return;
+        check(Array.isArray(rows) && rows.length <= 32);
+        const recent = el("label", "Recent decision"), list = el("select");
+        for (const row of rows.slice().reverse()) {
+          if (row.parent !== id || !exact(row.ledger) || !childIds.includes(row.target) ||
+              !["pin-exact", "float-ranked"].includes(row.rule)) continue;
+          const label = row.rule === "pin-exact" ? "Pin" : "Ranked";
+          const option = el("option", label + " · " + short(row.target) + " · " + short(row.ledger));
+          option.value = row.ledger;
+          list.append(option);
+        }
+        if (list.length) {
+          list.addEventListener("change", () => { input.value = list.value; result.replaceChildren(); });
+          input.addEventListener("input", () => { list.value = input.value; });
+          input.value = list.value;
+          recent.append(list);
+          board.append(recent);
+        }
+      }
+      input.addEventListener("input", () => result.replaceChildren());
+      async function verified(ledger) {
+        try {
+          const item = await host.replayChoice(id, ledger);
+          if (!live()) return null;
+          const child = children.find(row => row.id === item?.revision && row.signed.event.data.target === item?.target);
+          check(child && item.parent === id && item.ledger === ledger && item.trace?.target === item.target &&
+            (item.rule === "pin-exact" ? item.trace.revision === child.id :
+              item.rule === "float-ranked" && child.signed.event.data.nominated === true &&
+              exact(item.trace.winner) && exact(item.trace.policy) && exact(item.trace.weights)));
+          return item;
+        } catch (error) {
+          if (live()) board.replaceChildren(el("p", "Decision unavailable. Reopen the history to try again."));
+          throw error;
+        }
+      }
+      board.append(field, action("Replay decision", async () => {
+        result.replaceChildren();
+        const ledger = input.value;
+        check(exact(ledger));
+        const item = await verified(ledger);
+        if (!live() || input.value !== ledger) return;
+        const info = decisionEvidence(item);
+        info.open = true;
+        const label = item.rule === "pin-exact" ? "Recorded pin" : "Recorded ranked choice";
+        result.append(el("h4", label), info, action("Open recorded child", async () => {
+          result.replaceChildren();
+          const current = await verified(ledger);
+          if (!live()) return;
+          check(current.target === item.target && current.revision === item.revision);
+          await open(item.target, true, item);
+        }));
+      }, true), result);
+      show(board);
+    }
+
     const refreshChoices = () => {
       const saved = choices.get(id) ?? {};
       const visible = item => item && childIds.includes(item.target) ? item : null;
@@ -334,12 +418,7 @@ export function mountForkView(root, host) {
       for (const selected of [pin, ranked]) {
         if (!selected) continue;
         const pinned = selected === pin;
-        const info = el("details");
-        info.append(el("summary", "Decision evidence"), evidence("Selected revision", selected.target),
-          evidence("Decision ledger", selected.ledger));
-        for (const [label, key] of [["Policy", "policy"], ["Weights", "weights"], ["Winning binding", "winner"],
-          ["Selection rule", "via"], ["Determinism", "mode"]])
-          if (selected.trace[key]) info.append(evidence(label, selected.trace[key]));
+        const info = decisionEvidence(selected);
         decisions.append(el("h4", pinned ? "Exact pin" : "Ranked choice"));
         if (!pinned && previous && previous.target !== selected.target)
           decisions.append(el("p", short(previous.target) + " → " + short(selected.target)));
@@ -349,6 +428,7 @@ export function mountForkView(root, host) {
       }
       if (childIds.length && host.query && host.resolve && host.remember)
         decisions.append(line(action("Follow ranked", event => event.isTrusted && choose({ query: host.query }))));
+      if (host.replayChoice) decisions.append(line(action("Review decisions", reviewHistory)));
     };
     async function choose(options) {
       const result = await host.resolve(id, options);
@@ -402,7 +482,8 @@ export function mountForkView(root, host) {
       lineage.append(node);
     }
     side.append(lineage);
-    if (childIds.length && (host.currentChoices || (host.resolve && host.remember))) side.append(decisions);
+    if (childIds.length && (host.replayChoice || host.currentChoices || (host.resolve && host.remember)))
+      side.append(decisions);
     const links = box("Related posts");
     links.append(el("p", "Explicit links only. These do not establish ancestry.", "gf-meta"));
     for (const link of related) {

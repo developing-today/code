@@ -1,6 +1,7 @@
 // #32529–31. Construct once in the account catalog. Nothing in the
 // browser selects an authority, signs as the home or sets a clearance.
 import { BoundedBodyError, readBoundedJson } from "./bounded-body.mjs";
+import { CircleActivity } from "./circle-activity.mjs";
 import { PublisherAccounts } from "./identity.mjs";
 import { formPaths, submitTakedownForm } from "./takedown-form.mjs";
 import { TakedownIntake } from "./takedown-intake.mjs";
@@ -15,7 +16,12 @@ const fields = (value, names) => value && typeof value === "object" && !Array.is
 
 // Never dispatch arbitrary method names. In particular, peer ingestion,
 // activity sources and policy queries are not account commands.
-function dispatch(intake, request, op, value) {
+function dispatch(intake, circles, request, op, value) {
+  if (circles) {
+    if (op === "circle-choices") return circles.choices(request, value);
+    if (op === "circle-topics") return circles.topics(request, value);
+    if (op === "circle-open") return circles.open(request, intake.notifications, value);
+  }
   switch (op) {
     case "notifications": return intake.notifications.handle(request, value);
     case "queue": return intake.queue(request, value);
@@ -38,8 +44,10 @@ function dispatch(intake, request, op, value) {
   }
 }
 
-export function createTakedownHost(accounts, { origin, trust, admit, admitPublicLog = null }) {
+export function createTakedownHost(accounts, { origin, trust, admit, admitPublicLog = null, circleFollows = false }) {
   if (!(accounts instanceof PublisherAccounts) || typeof admit !== "function" ||
+    typeof circleFollows !== "boolean" || (circleFollows &&
+      (typeof trust?.canFollow !== "function" || typeof trust?.canReadActivity !== "function")) ||
     (admitPublicLog !== null && (typeof admitPublicLog !== "function" || typeof trust?.publicTarget !== "function")) ||
     new URL(origin).origin !== origin || new URL(origin).protocol !== "https:" ||
     !["key", "operator", "ceiling", "goodStanding", "subject", "evidence", "assess", "objectOwner",
@@ -50,8 +58,17 @@ export function createTakedownHost(accounts, { origin, trust, admit, admitPublic
   // instances may handle several accounts while signatures are pending.
   // Intake rechecks the active identity, authority and policy at commit.
   const sessions = new WeakMap();
-  const intake = new TakedownIntake({ namespaces: accounts.namespaces, links: accounts.links,
-    sessionInfo: request => sessions.get(request) ?? null }, trust);
+  const bound = { namespaces: accounts.namespaces, links: accounts.links,
+    sessionInfo: request => sessions.get(request) ?? null };
+  // In Circles mode only an actual post can produce community activity.
+  // Retained review receipts still use the independent trusted resolver.
+  const circles = circleFollows ? new CircleActivity(bound, {
+    ceiling: actor => trust.ceiling(actor),
+    canFollow: (actor, kind, ref) => trust.canFollow(actor, kind, ref),
+    canReadActivity: (actor, ref) => trust.canReadActivity(actor, ref),
+    reviewSource: ref => trust.notificationSource?.(ref),
+  }) : null;
+  const intake = new TakedownIntake(bound, trust, circles?.bindings());
   const policy = new TakedownPolicy(accounts.namespaces);
   async function handle(request) {
     const url = new URL(request.url);
@@ -87,7 +104,7 @@ export function createTakedownHost(accounts, { origin, trust, admit, admitPublic
       if (!current()) return refuse(403);
       sessions.set(request, session);
       const result = await (form ? submitTakedownForm(intake, request, packet) :
-        dispatch(intake, request, packet.op, packet.value));
+        dispatch(intake, circles, request, packet.op, packet.value));
       return current() ? Response.json(result, { headers }) : refuse(403);
     } catch (error) {
       return refuse(error instanceof BoundedBodyError ? error.status : 403);
@@ -95,5 +112,10 @@ export function createTakedownHost(accounts, { origin, trust, admit, admitPublic
       sessions.delete(request);
     }
   }
-  return Object.freeze({ handle, policy });
+  // Server callbacks only. Neither the account dispatcher nor a public
+  // reader can create events, supply message bodies or assert delivery.
+  return Object.freeze({ handle, policy,
+    ...(circles && { indexCirclePost: circles.indexPost(intake.notifications) }),
+    ...(typeof trust.notificationSource === "function" && { recordSource: ref => intake.notifications.recordSource(ref) }),
+  });
 }

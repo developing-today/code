@@ -198,6 +198,9 @@ reading and temporary binding pins only.
    `resolve`, `remember`, `currentChoices` and the host's fixed global
    `query` for durable child pins and ranked follow. The binding lookup
    and the typed query for nominated children can use different names.
+   Pass the session journal's `replayChoice(parent, ledger)` to inspect a
+   signed historical receipt, and `choices(parent)` to list recent ones.
+   These callbacks use the same private bridge and current access checks.
 3. On the trusted side of that bridge call
    `await browser.ownerScope(request, view)` for each operation. Pass the
    current authenticated same-origin JSON POST and opaque view token.

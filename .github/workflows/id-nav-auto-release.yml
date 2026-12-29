@@ -165,13 +165,41 @@ jobs:
             };
             writeFileSync(process.argv[1], JSON.stringify(secrets), { mode: 0o600 });
           ' "$secrets_file"
+          # The staged CLOUDFLARE_API_TOKEN is Workers-scoped: it
+          # cannot see R2, so a bucket check under it reads an empty
+          # list forever and the create dies with a Cloudflare
+          # authentication error (#34996, run 52434639284). Fetch the
+          # account token the Secrets Door grants this workflow
+          # (cloudflare.api-token-account-wide) and run the R2
+          # commands under it; when the door yields nothing the
+          # staged token stays in charge, exactly as before. The
+          # deploy itself keeps the staged token throughout.
+          bucket_token="$CLOUDFLARE_API_TOKEN"
+          if [[ -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" && -n "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ]]; then
+            cf_oidc_response="$(curl -fsS -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
+              "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=fleet-secrets-turso-admin" || true)"
+            cf_oidc_token="$(jq -er '.value | strings | select(length > 0)' <<< "$cf_oidc_response" 2>/dev/null || true)"
+            if [[ -n "$cf_oidc_token" ]]; then
+              cf_lookup_json="$(curl -fsS -H "Authorization: Bearer ${cf_oidc_token}" \
+                "https://fleet-hosted.developing-today.workers.dev/v1/secrets/actions/lookup?name=cloudflare.api-token-account-wide" || true)"
+              # Same door, same one-name lookup: accept both the
+              # single-entry shape and the entries list.
+              cf_val="$(jq -r 'if .entries then (.entries[] | select(.name == "cloudflare.api-token-account-wide" and .found == true) | .value // empty) elif .found == true then (.value // empty) else empty end' <<< "$cf_lookup_json" 2>/dev/null || true)"
+              if [[ -n "$cf_val" ]]; then
+                echo "::add-mask::${cf_val}"
+                bucket_token="$cf_val"
+              fi
+              unset cf_oidc_response cf_oidc_token cf_lookup_json cf_val
+            fi
+          fi
           # The SNAPSHOTS binding is dead weight without its bucket:
           # create the bucket when missing (idempotent) so both the
           # bootstrap and the gated path land on a Worker that can
           # actually load a snapshot.
-          if ! "$WRANGLER_BIN" r2 bucket list 2>/dev/null | grep -q "id-nav-snapshots"; then
-            "$WRANGLER_BIN" r2 bucket create id-nav-snapshots
+          if ! CLOUDFLARE_API_TOKEN="$bucket_token" "$WRANGLER_BIN" r2 bucket list 2>/dev/null | grep -q "id-nav-snapshots"; then
+            CLOUDFLARE_API_TOKEN="$bucket_token" "$WRANGLER_BIN" r2 bucket create id-nav-snapshots
           fi
+          unset bucket_token
           operation="$OPERATION"
           if [[ "$GH_EVENT" == "push" ]]; then
             operation="deploy"

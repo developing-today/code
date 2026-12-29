@@ -43,7 +43,7 @@ export class TakedownIntake {
   #authority;
   #trust;
 
-  constructor(accounts, trust) {
+  constructor(accounts, trust, activity = trust) {
     this.#accounts = accounts;
     this.#authority = accounts.namespaces;
     this.#trust = trust;
@@ -65,7 +65,7 @@ export class TakedownIntake {
     initializeTransparency(sql);
     initializePeerNotices(sql);
     initializeCopyright(sql);
-    this.notifications = new AccountNotifications(accounts, trust);
+    this.notifications = new AccountNotifications(accounts, trust, activity);
   }
 
   #session(session) {
