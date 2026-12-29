@@ -299,3 +299,41 @@ node --experimental-transform-types --test test/account-administration.test.mjs 
 node --experimental-transform-types test/account-review-browser.mjs
 node test/run-dashboard-browser.mjs
 ```
+
+## Link an access decision to a mixed case
+
+An operator can open a signed **Referred for account action** report
+and choose **Review access for this case**. The PM and ID views offer
+the same separate controls for sign-in, profile visibility and responses.
+The operator chooses a rationale class and signs the exact target,
+case, report, referral, prior decision and private reason. Filing or
+referring a report alone has no effect on access. An ordinary access
+change outside this view carries no case link.
+
+In the same trusted catalog, set the administration trust callback
+`prepareAccountDisposition` to the function of the same name returned
+by `createTakedownHost`. Enable `host.caseDispositions` on the shared
+review panel when both services are connected. Each linked action requires
+an existing graph case matching the attested matter. The catalog verifies
+both report signatures and home receipts, current private review rights
+and the corresponding administrator role. A restoration must reference
+the same case item. A failed case write rolls back the access change.
+
+- The intake service requires a synchronous
+  `reportConnection({ actor, account, caseId, report, connection })`
+  for network decisions. Return the stable graph proof of the exact
+  connection assignment at review and commit. No request header or raw
+  address supplies that proof.
+- Public visibility requires an internal case and an explicit
+  `publicAccountDecision({ caseId, scope, id, account, event, action })` projection
+  both at decision and on each read. Return those exact fields plus
+  `classification: "public"` and the current eligible account alias as
+  `username`. The ID is a scoped commitment to the private report and
+  subject. Network events omit all aliases. Current case anonymization
+  and alias changes suppress user names. The projection excludes IPs,
+  connection tokens, account IDs, private reports and operator notes.
+  These events cannot authorize a peer notice or graph suspension.
+
+Run the account report, administration and case review tests alongside
+the shared Chromium review exercise. The fixtures use temporary account
+catalogs and synthetic network projections.
