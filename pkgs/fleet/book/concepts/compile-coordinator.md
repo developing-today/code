@@ -60,6 +60,11 @@ named proof in the issue's proof bar:
    fleet-wide and atomically: reserve at claim, settle at completion.
    _Proof:_ reservations past the fleet-wide free-minute budget are
    refused; settle converts a reservation to actual use.
+   _Clarified 2026-12-28:_ Blacksmith was disabled that day (backed
+   out org-wide); the coordinator now refuses Blacksmith claims
+   outright (reason `blacksmith-disabled`), so the reserve half of
+   this design is inert — the settle half still runs for claims
+   taken out before the disable.
 4. **Cross-seat visibility and queueing.** Sessions become visible to
    every seat natively, and when all pools saturate, jobs wait in a
    real queue with fairness — FIFO per owner — instead of every seat
@@ -72,10 +77,12 @@ via singular handling, and the output reports the fallback.
 
 ## What it coordinates: the three tables
 
-The coordinator's home is the queue broker's store — the
-`fleet-queue` Turso database, already the fleet's coordination point,
-where `placement_sessions` (#13146) already lives as a best-effort
-visibility mirror. The design adds three tables there, named in the
+The coordinator's home is the queue broker's store — Cloudflare D1
+`fleet-queue` (`c17186b0-e27f-4b0b-9429-54c1ecf2f4fb`), reached via
+`d1-gateway` over Hrana/libSQL (`TursoBackend`), replacing the former live
+Turso `fleet-queue` deleted 2026-12-24 — already the fleet's coordination
+point, where `placement_sessions` (#13146) already lives as a
+best-effort visibility mirror. The design adds three tables there, named in the
 #13844 Turso audit as "designed to be added to" that store:
 
 | Table                   | What it holds                                                                                                                                                                                                                                                 |
@@ -88,7 +95,8 @@ Admission is the house atomicity pattern — the single conditional
 UPDATE whose affected-row count decides the winner, the same pattern
 as task claim in `turso_queue/claim.rs` — applied to the owner
 counter in `placement_owner_state`, with the Blacksmith budget
-reservation taken in the same flow.
+reservation taken in the same flow (pre-2026-12-28 claims; see the
+clarification under Global budgets above).
 
 ## The verbs and the sweep
 

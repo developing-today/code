@@ -2,7 +2,6 @@ package today.developing.id.launchpad;
 
 import org.json.JSONException;
 import org.json.JSONObject;
-
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -11,8 +10,9 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-
 import javax.net.ssl.HttpsURLConnection;
+
+
 
 /** Only the first-party Worker receives the Google credential. No redirects or browser cookies. */
 final class GoogleExchange {
@@ -24,12 +24,10 @@ final class GoogleExchange {
             "__Host-launchpad=[0-9a-f]{64}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=604800");
     private static final Pattern HEX = Pattern.compile("[0-9a-f]{64}");
     private static final Pattern USER_ID = Pattern.compile("u-[0-9a-f]{64}");
-
     static String session(String cookies) {
         Matcher match = SESSION.matcher(cookies == null ? "" : cookies);
         return match.find() ? match.group(1) : "";
     }
-
     static final class Challenge {
         final String ticket, nonce;
 
@@ -44,7 +42,6 @@ final class GoogleExchange {
             }
         }
     }
-
     static final class Login {
         final String id, cookie;
 
@@ -57,18 +54,15 @@ final class GoogleExchange {
             cookie = header;
         }
     }
-
     static Challenge start() throws IOException, JSONException {
         return post(new JSONObject().put("op", "google"), (body, header) -> new Challenge(body));
     }
-
     static Login finish(Challenge challenge, String token) throws IOException, JSONException {
         if (challenge == null || challenge.ticket == null) throw new JSONException("Invalid Google challenge");
-        if (token == null || token.isEmpty() || token.length() > 16384) throw new JSONException("Invalid token");
+        if (token == null || token.isEmpty() || token.length() > MAX_TOKEN_LENGTH) throw new JSONException("Invalid token");
         return post(new JSONObject().put("op", "finish").put("ticket", challenge.ticket)
                 .put("response", new JSONObject().put("id", token)), Login::new);
     }
-
     static final class Rejected extends IOException {
         final boolean needsPairing;
 
@@ -77,7 +71,6 @@ final class GoogleExchange {
             needsPairing = "google_client".equals(code);
         }
     }
-
     static String messageFor(String code) {
         if (code == null) return "Launchpad couldn’t verify this sign-in. Try again or use Google in your browser.";
         switch (code) {
@@ -88,11 +81,9 @@ final class GoogleExchange {
             default: return "Launchpad couldn’t verify this sign-in. Try again or use Google in your browser.";
         }
     }
-
     private interface Reply<T> {
         T parse(JSONObject body, String header) throws JSONException, Rejected;
     }
-
     private static <T> T post(JSONObject command, Reply<T> reply) throws IOException, JSONException {
         HttpsURLConnection request = (HttpsURLConnection) new URL(Catalog.STORE + "auth").openConnection();
         try {
@@ -130,6 +121,19 @@ final class GoogleExchange {
             request.disconnect();
         }
     }
-
     private GoogleExchange() {}
+    static final int MAX_TOKEN_LENGTH = 16384;
+    static final int MAX_REPLY_BYTES = 8192;
+    static boolean isValidHexToken(String value) {
+        return value != null && HEX.matcher(value).matches();
+    }
+    static boolean isValidUserId(String id) {
+        return id != null && USER_ID.matcher(id).matches();
+    }
+    static boolean isValidSessionCookie(String header) {
+        return header != null && COOKIE.matcher(header).matches();
+    }
+    static boolean isRetryableError(String code) {
+        return "google_keys".equals(code) || "google_time".equals(code) || "google_nonce".equals(code);
+    }
 }

@@ -16,11 +16,11 @@ The unstable `rustc` flag `-Z small-data-threshold=<bytes>` configures that maxi
 
 ## 2. Operational Semantics and Use Cases
 
-| Setting | Effect |
-| --- | --- |
-| `-Z small-data-threshold=0` | Disables small-data section placement, keeping all statics in standard `.data`/`.bss` sections (critical for kernels, bootloaders, or bare-metal code where the global pointer register is not initialized or cannot be relied upon). |
-| `-Z small-data-threshold=<N>` | Places static objects of size `<= N` bytes into `.sdata`/`.sbss` when supported by the target specification (`small-data-threshold-support`). |
-| Target-Unsupported Architecture | Targets without small-data section support ignore or reject the option per `rustc_target` target spec configuration. |
+| Setting                         | Effect                                                                                                                                                                                                                                |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `-Z small-data-threshold=0`     | Disables small-data section placement, keeping all statics in standard `.data`/`.bss` sections (critical for kernels, bootloaders, or bare-metal code where the global pointer register is not initialized or cannot be relied upon). |
+| `-Z small-data-threshold=<N>`   | Places static objects of size `<= N` bytes into `.sdata`/`.sbss` when supported by the target specification (`small-data-threshold-support`).                                                                                         |
+| Target-Unsupported Architecture | Targets without small-data section support ignore or reject the option per `rustc_target` target spec configuration.                                                                                                                  |
 
 ## 3. Linker and Cross-Crate Consistency Caveats
 

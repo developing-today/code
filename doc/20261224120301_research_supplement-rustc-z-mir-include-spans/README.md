@@ -11,11 +11,11 @@ When inspecting Rust's Mid-level Intermediate Representation (MIR) via `-Z dump-
 
 `-Z mir-include-spans=<val>` configures `rustc_session::config::MirIncludeSpans`, an internal 1-byte enum with three variants:
 
-| Variant (`-Z mir-include-spans=`) | Behavior |
-| --- | --- |
-| `nll` (Default) | Emits extra span comments only during Non-Lexical Lifetimes (NLL) MIR dump passes; treated as `Off` in all other MIR passes. |
-| `on` | Includes extra span comments in MIR pretty-printing across all MIR dump passes. |
-| `off` | Disables extra span comments everywhere, including NLL MIR dumps. |
+| Variant (`-Z mir-include-spans=`) | Behavior                                                                                                                     |
+| --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `nll` (Default)                   | Emits extra span comments only during Non-Lexical Lifetimes (NLL) MIR dump passes; treated as `Off` in all other MIR passes. |
+| `on`                              | Includes extra span comments in MIR pretty-printing across all MIR dump passes.                                              |
+| `off`                             | Disables extra span comments everywhere, including NLL MIR dumps.                                                            |
 
 ## 2. Compiler Workflow Usage
 

@@ -22,6 +22,7 @@ the line carries a ``build-profile-audit: allow diagnostic`` marker,
 and flags same-line soft-float/hard-float contradictions. Research
 notes under doc/ are skipped.
 """
+
 import re
 import sys
 from pathlib import Path

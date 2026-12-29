@@ -12,28 +12,41 @@ no baseline is `no-baseline`, also never a pass. The overall gate
 fails on any regression and is `unknown` when nothing regressed but
 some metric could not be judged.
 """
+
 import statistics
 
-VERDICTS = frozenset({"pass", "regression", "improvement",
-                      "insufficient-data", "no-baseline"})
+VERDICTS = frozenset(
+    {"pass", "regression", "improvement", "insufficient-data", "no-baseline"}
+)
 
 
 def _median(samples):
     return statistics.median(samples)
 
 
-def evaluate_metric(baseline, current, tolerance_pct=5.0,
-                    min_samples=5, noise_floor=0.0,
-                    lower_is_better=True):
+def evaluate_metric(
+    baseline,
+    current,
+    tolerance_pct=5.0,
+    min_samples=5,
+    noise_floor=0.0,
+    lower_is_better=True,
+):
     """Verdict dict for one interface metric's sample lists."""
     if not baseline:
-        return {"verdict": "no-baseline", "baseline_median": None,
-                "current_median": _median(current) if current else None}
+        return {
+            "verdict": "no-baseline",
+            "baseline_median": None,
+            "current_median": _median(current) if current else None,
+        }
     if len(baseline) < min_samples or len(current) < min_samples:
-        return {"verdict": "insufficient-data",
-                "baseline_median": _median(baseline),
-                "current_median": _median(current) if current else None,
-                "baseline_n": len(baseline), "current_n": len(current)}
+        return {
+            "verdict": "insufficient-data",
+            "baseline_median": _median(baseline),
+            "current_median": _median(current) if current else None,
+            "baseline_n": len(baseline),
+            "current_n": len(current),
+        }
     base = _median(baseline)
     cur = _median(current)
     delta = cur - base
@@ -45,9 +58,12 @@ def evaluate_metric(baseline, current, tolerance_pct=5.0,
         verdict = "improvement"
     else:
         verdict = "pass"
-    return {"verdict": verdict, "baseline_median": base,
-            "current_median": cur,
-            "delta_pct": (delta / abs(base) * 100.0) if base else None}
+    return {
+        "verdict": verdict,
+        "baseline_median": base,
+        "current_median": cur,
+        "delta_pct": (delta / abs(base) * 100.0) if base else None,
+    }
 
 
 def evaluate_gate(baselines, currents, **kw):
@@ -61,7 +77,8 @@ def evaluate_gate(baselines, currents, **kw):
     per_metric = {}
     for name in sorted(set(baselines) | set(currents)):
         per_metric[name] = evaluate_metric(
-            baselines.get(name) or [], currents.get(name) or [], **kw)
+            baselines.get(name) or [], currents.get(name) or [], **kw
+        )
     verdicts = {v["verdict"] for v in per_metric.values()}
     if "regression" in verdicts:
         gate = "fail"

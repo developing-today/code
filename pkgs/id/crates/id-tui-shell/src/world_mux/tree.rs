@@ -331,13 +331,7 @@ mod tests {
     use id_core::layout::{TabBarPos, TabSpec};
 
     fn empty_leaf(slot_id: &str) -> LayoutNode {
-        LayoutNode::Leaf(make_leaf(
-            slot_id.to_owned(),
-            "",
-            "",
-            "",
-            EmbedMode::Embed,
-        ))
+        LayoutNode::Leaf(make_leaf(slot_id.to_owned(), "", "", "", EmbedMode::Embed))
     }
 
     #[test]
@@ -385,7 +379,14 @@ mod tests {
             children: vec![empty_leaf("a"), empty_leaf("b")],
         };
 
-        bind_leaf(&mut tree, "a", "files", "sess-1", "Files", EmbedMode::Integrate);
+        bind_leaf(
+            &mut tree,
+            "a",
+            "files",
+            "sess-1",
+            "Files",
+            EmbedMode::Integrate,
+        );
         bind_leaf(&mut tree, "b", "notes", "sess-2", "Notes", EmbedMode::Embed);
 
         let a = find_leaf(&tree, "a").unwrap();

@@ -27,3 +27,9 @@ The `#[deprecated]` attribute marks an item as deprecated so `rustc` emits lint 
 ## 4. Verification Boundary
 
 This supplement is docs-only (`compiled_by_producer: false`). It documents upstream Rust Reference `#[deprecated]` semantics for API lifecycle management without modifying repository code or claiming compiled verification.
+
+| Form                        | Example                                                    | Behavior                                                                              |
+| :-------------------------- | :--------------------------------------------------------- | :------------------------------------------------------------------------------------ |
+| Bare path                   | `#[deprecated]`                                            | Emits a generic deprecation warning without version or replacement text.              |
+| Name-value string           | `#[deprecated = "use bar instead"]`                        | Includes the given string directly in the deprecation message (shorthand for `note`). |
+| Meta-list (`since`, `note`) | `#[deprecated(since = "5.2.0", note = "use bar instead")]` | Supplies optional `since` version string and `note` migration guidance.               |

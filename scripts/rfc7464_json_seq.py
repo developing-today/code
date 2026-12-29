@@ -10,6 +10,7 @@ or loses a newline. The parser is the RFC 7464 tolerant reader: bytes
 before the first RS are ignored, a final frame without LF is still
 attempted, and bad frames are reported, not fatal.
 """
+
 from __future__ import annotations
 
 import json
@@ -38,26 +39,30 @@ def parse_stream(data: bytes) -> tuple[list, list[dict]]:
     first = data.find(RS)
     if first < 0:
         if data.strip():
-            errors.append({"offset": 0, "frame": data[:64],
-                           "reason": "no record separator"})
+            errors.append(
+                {"offset": 0, "frame": data[:64], "reason": "no record separator"}
+            )
         return records, errors
     if data[:first].strip():
-        errors.append({"offset": 0, "frame": data[:first][:64],
-                       "reason": "garbage before first RS"})
+        errors.append(
+            {
+                "offset": 0,
+                "frame": data[:first][:64],
+                "reason": "garbage before first RS",
+            }
+        )
     pos = first
     while pos < len(data):
         nxt = data.find(RS, pos + 1)
-        frame = data[pos + 1: nxt if nxt >= 0 else len(data)]
+        frame = data[pos + 1 : nxt if nxt >= 0 else len(data)]
         body = frame[:-1] if frame.endswith(LF) else frame
         if body.strip():
             try:
                 records.append(json.loads(body.decode("utf-8")))
             except (ValueError, UnicodeDecodeError) as exc:
-                errors.append({"offset": pos, "frame": frame[:64],
-                               "reason": str(exc)})
+                errors.append({"offset": pos, "frame": frame[:64], "reason": str(exc)})
         elif frame:
-            errors.append({"offset": pos, "frame": frame[:64],
-                           "reason": "empty frame"})
+            errors.append({"offset": pos, "frame": frame[:64], "reason": "empty frame"})
         if nxt < 0:
             break
         pos = nxt
@@ -72,8 +77,7 @@ def parse_ndjson(data: bytes) -> tuple[list, list[dict]]:
         try:
             records.append(json.loads(line.decode("utf-8")))
         except (ValueError, UnicodeDecodeError) as exc:
-            errors.append({"offset": lineno, "frame": line[:64],
-                           "reason": str(exc)})
+            errors.append({"offset": lineno, "frame": line[:64], "reason": str(exc)})
     return records, errors
 
 

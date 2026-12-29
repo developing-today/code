@@ -202,9 +202,7 @@ impl Attestation {
                 }
                 "tag" => {
                     if val.is_empty()
-                        || val
-                            .bytes()
-                            .any(|b| b <= 0x20 || b == 0x7f)
+                        || val.bytes().any(|b| b <= 0x20 || b == 0x7f)
                         || unit_tags.iter().any(|existing| existing == val)
                     {
                         return None;

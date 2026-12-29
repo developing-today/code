@@ -498,10 +498,8 @@ pub fn verify(
     // reconverges must not cut the comparison short.
     let mut first_run = CollectingReplay::new(runner, seed, fixture, allow_partial)?;
     let mut second_run = CollectingReplay::new(runner, seed, fixture, allow_partial)?;
-    let (steps, divergence) = compare_snapshot_streams(
-        || first_run.next_snapshot(),
-        || second_run.next_snapshot(),
-    )?;
+    let (steps, divergence) =
+        compare_snapshot_streams(|| first_run.next_snapshot(), || second_run.next_snapshot())?;
     let first = first_run.finish()?;
     let second = second_run.finish()?;
     Ok(Verification {
@@ -1280,9 +1278,8 @@ mod tests {
         let produced_first = Cell::new(0u64);
         let produced_second = Cell::new(0u64);
         let max_skew = Cell::new(0u64);
-        let make = |sequence: u64, plays: u64| {
-            snapshot(sequence, &format!(r#"{{"plays":{plays}}}"#))
-        };
+        let make =
+            |sequence: u64, plays: u64| snapshot(sequence, &format!(r#"{{"plays":{plays}}}"#));
         let (steps, divergence) = compare_snapshot_streams(
             || {
                 let next = produced_first.get() + 1;
@@ -1304,7 +1301,11 @@ mod tests {
                 }
                 produced_second.set(next);
                 // Diverge early (step 3), reconverge, diverge again late.
-                let plays = if next == 3 || next == N { next + 100 } else { next };
+                let plays = if next == 3 || next == N {
+                    next + 100
+                } else {
+                    next
+                };
                 Ok(Some(make(next, plays)))
             },
         )
@@ -1445,7 +1446,7 @@ mod tests {
         }
 
         #[test]
-        fn checked_in_session_snapshot_hashes_are_stable() {
+        fn checked_in_legacy_session_snapshot_hashes_are_stable() {
             const EXPECTED_SNAPSHOTS: &[(u64, &str)] = &[
                 (
                     3,
@@ -1471,9 +1472,32 @@ mod tests {
 
             let fixture_text =
                 include_str!("../../../tests/fixtures/tic-tac-toe-determinism.jsonl");
+            // The historical replay is bound to the exact module that recorded it.
+            let legacy = include_bytes!("../../../tests/fixtures/tic-tac-toe-v1.wasm");
+            check_snapshots(legacy, fixture_text, EXPECTED_SNAPSHOTS);
+        }
+
+        #[test]
+        fn checked_in_session_snapshot_hashes_are_stable() {
+            // The same five moves in duo mode. Pin board, score, round, starter and mode.
+            let snapshots = [
+                (3, "T2X--------0001XD"),
+                (4, "T2X--O-----0001XD"),
+                (5, "T2XX-O-----0001XD"),
+                (6, "T2XX-OO----0001XD"),
+                (7, "T2XXXOO----1001XD"),
+            ];
+            let hashes =
+                snapshots.map(|(seq, bytes)| (seq, blake3::hash(bytes.as_bytes()).to_hex()));
+            let expected = hashes.each_ref().map(|(seq, hash)| (*seq, hash.as_str()));
+            let fixture_text = include_str!("../../../tests/fixtures/tic-tac-toe-duo.jsonl");
+            check_snapshots(TIC_TAC_TOE, fixture_text, &expected);
+        }
+
+        fn check_snapshots(module: &[u8], fixture_text: &str, expected_snapshots: &[(u64, &str)]) {
             let fixture = decode(fixture_text).unwrap();
-            check_module(&fixture.header, TIC_TAC_TOE).unwrap();
-            let runner = Sandbox::compile(TIC_TAC_TOE, SandboxLimits::default()).unwrap();
+            check_module(&fixture.header, module).unwrap();
+            let runner = Sandbox::compile(module, SandboxLimits::default()).unwrap();
             let segments = segments(&fixture.events).unwrap();
             let mut world = runner.instantiate(7).unwrap();
 
@@ -1489,7 +1513,7 @@ mod tests {
                     WorldProgram::update(&mut world, &world_event).unwrap();
                     let snapshot = world.snapshot().unwrap().unwrap();
                     let actual = blake3::hash(&snapshot).to_hex().to_string();
-                    let Some(expected) = EXPECTED_SNAPSHOTS.get(snapshots) else {
+                    let Some(expected) = expected_snapshots.get(snapshots) else {
                         panic!(
                             "snapshot digest mismatch at sequence {}: expected no further snapshot, actual {}",
                             world_event.sequence, actual
@@ -1507,7 +1531,7 @@ mod tests {
                     snapshots += 1;
                 }
             }
-            if let Some((sequence, expected)) = EXPECTED_SNAPSHOTS.get(snapshots) {
+            if let Some((sequence, expected)) = expected_snapshots.get(snapshots) {
                 panic!(
                     "snapshot digest mismatch at sequence {sequence}: expected {expected}, actual <missing>"
                 );

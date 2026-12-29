@@ -75,7 +75,9 @@ fn bitmask_layout_presets_and_wire_names_contract() -> Result<(), String> {
     assert_eq!(GovernanceScopes::ROLES, &["moderator"]);
     for &role in GovernanceScopes::ROLES {
         let Some(preset) = GovernanceScopes::from_role(role) else {
-            return Err(format!("GovernanceScopes::from_role({role:?}) returned None"));
+            return Err(format!(
+                "GovernanceScopes::from_role({role:?}) returned None"
+            ));
         };
         assert!(!preset.is_successor());
         assert!(!preset.implied().is_successor());
@@ -84,7 +86,14 @@ fn bitmask_layout_presets_and_wire_names_contract() -> Result<(), String> {
         GovernanceScopes::from_role("moderator"),
         Some(GovernanceScopes::MODERATION)
     );
-    for invalid_role in ["", "MODERATOR", " moderator ", "admin", "owner", "successor"] {
+    for invalid_role in [
+        "",
+        "MODERATOR",
+        " moderator ",
+        "admin",
+        "owner",
+        "successor",
+    ] {
         assert_eq!(GovernanceScopes::from_role(invalid_role), None);
     }
 

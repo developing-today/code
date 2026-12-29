@@ -1,4 +1,5 @@
 """RFC 1995 IXFR framing tests (#27445)."""
+
 import importlib.util
 import sys
 import unittest
@@ -18,12 +19,10 @@ TXT = R("www.example.com.", "TXT")
 
 class IxfrTest(unittest.TestCase):
     def test_axfr_fallback(self):
-        self.assertEqual(mod.classify_transfer([SOA_NEW, A, TXT, SOA_NEW]),
-                         "axfr")
+        self.assertEqual(mod.classify_transfer([SOA_NEW, A, TXT, SOA_NEW]), "axfr")
 
     def test_ixfr_incremental_chunks(self):
-        records = [SOA_NEW, SOA_OLD, A, SOA_NEW, TXT,
-                   SOA_OLD, TXT, SOA_NEW, A, SOA_NEW]
+        records = [SOA_NEW, SOA_OLD, A, SOA_NEW, TXT, SOA_OLD, TXT, SOA_NEW, A, SOA_NEW]
         self.assertEqual(mod.classify_transfer(records), "ixfr")
 
     def test_nscount_and_tc_enforced(self):

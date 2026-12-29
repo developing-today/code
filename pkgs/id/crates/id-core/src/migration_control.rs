@@ -8,7 +8,7 @@
 //! (#3399) persists [`MigrationRecord`], the routing guards (#3400) ask
 //! [`MigrationRecord::admit_write`] before admitting a mutation, and the
 //! migration worker (#3402) drives the phases through
-//! [`MigrationRecord::apply`]. Later integrations — WebSockets, alarms, RPC
+//! [`MigrationRecord::apply`]. Later integrations — `WebSockets`, alarms, RPC
 //! and bridges — all consult this same decision, so no path can honour a
 //! weaker fence than another.
 //!
@@ -94,7 +94,7 @@ pub enum MigrationPhase {
 
 impl MigrationPhase {
     /// Terminal phases admit no further transitions.
-    pub fn is_terminal(self) -> bool {
+    pub const fn is_terminal(self) -> bool {
         matches!(self, Self::Switched | Self::Aborted)
     }
 }
@@ -170,7 +170,7 @@ pub enum WriteDecision {
 
 impl WriteDecision {
     /// Whether the write may proceed.
-    pub fn is_allowed(&self) -> bool {
+    pub const fn is_allowed(&self) -> bool {
         matches!(self, Self::Allowed)
     }
 }
@@ -179,6 +179,7 @@ impl WriteDecision {
 /// that proves it. A token is issued once, ever, per record — see
 /// [`MigrationRecord::acquire_lease`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Lease {
     /// The operator (seat, session or worker) holding the lease.
     pub holder: String,
@@ -191,7 +192,7 @@ pub struct Lease {
 
 impl Lease {
     /// Whether the lease is still live at `now_ms`.
-    pub fn is_live(&self, now_ms: u64) -> bool {
+    pub const fn is_live(&self, now_ms: u64) -> bool {
         now_ms < self.expires_at_ms
     }
 
@@ -230,6 +231,7 @@ impl Lease {
 /// The last transition applied to a record, kept so an ambiguous CAS retry
 /// can be told apart from a conflicting transition.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct LastTransition {
     id: TransitionId,
     transition: Transition,
@@ -317,9 +319,12 @@ pub enum MigrationError {
 }
 
 /// The durable control-plane record for one account's jurisdiction
-/// migration. Persisted by the directory; reconstructed verbatim on resume,
+/// migration.
+///
+/// Persisted by the directory; reconstructed verbatim on resume,
 /// including the fencing-token counter, so no token is ever reissued.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct MigrationRecord {
     id: MigrationId,
     account: String,
@@ -364,19 +369,19 @@ impl MigrationRecord {
             return Err(MigrationError::EmptyJurisdiction);
         }
         if source == target {
-            return Err(MigrationError::SameJurisdiction(source.0.clone()));
+            return Err(MigrationError::SameJurisdiction(source.0));
         }
         if lease_ttl_ms == 0 {
             return Err(MigrationError::ZeroLeaseTtl);
         }
         let lease = Lease {
-            holder: holder.to_string(),
+            holder: holder.to_owned(),
             fencing_token: 1,
             expires_at_ms: now_ms.saturating_add(lease_ttl_ms),
         };
         Ok(Self {
             id,
-            account: account.to_string(),
+            account: account.to_owned(),
             source,
             target,
             phase: MigrationPhase::Pending,
@@ -415,7 +420,7 @@ impl MigrationRecord {
     }
 
     /// The durable migration id.
-    pub fn id(&self) -> &MigrationId {
+    pub const fn id(&self) -> &MigrationId {
         &self.id
     }
 
@@ -425,46 +430,46 @@ impl MigrationRecord {
     }
 
     /// The jurisdiction being left.
-    pub fn source(&self) -> &Jurisdiction {
+    pub const fn source(&self) -> &Jurisdiction {
         &self.source
     }
 
     /// The jurisdiction being moved to.
-    pub fn target(&self) -> &Jurisdiction {
+    pub const fn target(&self) -> &Jurisdiction {
         &self.target
     }
 
     /// The current phase.
-    pub fn phase(&self) -> MigrationPhase {
+    pub const fn phase(&self) -> MigrationPhase {
         self.phase
     }
 
     /// The CAS version. Every applied mutation increases it by exactly one.
-    pub fn version(&self) -> u64 {
+    pub const fn version(&self) -> u64 {
         self.version
     }
 
     /// The current routing epoch. Writers present the epoch they read; the
     /// record admits only this one.
-    pub fn routing_epoch(&self) -> u64 {
+    pub const fn routing_epoch(&self) -> u64 {
         self.routing_epoch
     }
 
     /// The current lease, if one is recorded (live or expired).
-    pub fn lease(&self) -> Option<&Lease> {
+    pub const fn lease(&self) -> Option<&Lease> {
         self.lease.as_ref()
     }
 
     /// Whether the source's freeze acknowledgement has been recorded — the
     /// fact the export gate stands on.
-    pub fn freeze_acknowledged(&self) -> bool {
+    pub const fn freeze_acknowledged(&self) -> bool {
         self.freeze_acknowledged
     }
 
     /// The side currently serving writes, if any. During the freeze window
     /// (freeze requested through activation) neither side serves: that gap
     /// is what makes the switch safe.
-    pub fn serving_side(&self) -> Option<WriteSide> {
+    pub const fn serving_side(&self) -> Option<WriteSide> {
         match self.phase {
             MigrationPhase::Pending | MigrationPhase::Aborted => Some(WriteSide::Source),
             MigrationPhase::Switched => Some(WriteSide::Target),
@@ -479,7 +484,7 @@ impl MigrationRecord {
     /// Decide whether a write on `side` presenting `presented_epoch` may
     /// proceed. The epoch is checked first: a writer holding a pre-freeze or
     /// pre-switch epoch is fenced before any phase logic runs.
-    pub fn admit_write(&self, side: WriteSide, presented_epoch: u64) -> WriteDecision {
+    pub const fn admit_write(&self, side: WriteSide, presented_epoch: u64) -> WriteDecision {
         if presented_epoch != self.routing_epoch {
             return WriteDecision::Denied(WriteDeny::StaleEpoch {
                 presented: presented_epoch,
@@ -487,24 +492,21 @@ impl MigrationRecord {
             });
         }
         match (self.phase, side) {
-            (MigrationPhase::Pending, WriteSide::Source)
-            | (MigrationPhase::Aborted, WriteSide::Source)
+            (MigrationPhase::Pending | MigrationPhase::Aborted, WriteSide::Source)
             | (MigrationPhase::Switched, WriteSide::Target) => WriteDecision::Allowed,
-            (MigrationPhase::Pending, WriteSide::Target)
-            | (MigrationPhase::Aborted, WriteSide::Target) => {
-                WriteDecision::Denied(WriteDeny::NotServing)
-            }
+            (
+                MigrationPhase::Pending
+                | MigrationPhase::Aborted
+                | MigrationPhase::Frozen
+                | MigrationPhase::Exporting
+                | MigrationPhase::Activating,
+                WriteSide::Target,
+            ) => WriteDecision::Denied(WriteDeny::NotServing),
             (MigrationPhase::Freezing, _)
-            | (MigrationPhase::Frozen, WriteSide::Source)
-            | (MigrationPhase::Exporting, WriteSide::Source)
-            | (MigrationPhase::Activating, WriteSide::Source) => {
-                WriteDecision::Denied(WriteDeny::Frozen)
-            }
-            (MigrationPhase::Frozen, WriteSide::Target)
-            | (MigrationPhase::Exporting, WriteSide::Target)
-            | (MigrationPhase::Activating, WriteSide::Target) => {
-                WriteDecision::Denied(WriteDeny::NotServing)
-            }
+            | (
+                MigrationPhase::Frozen | MigrationPhase::Exporting | MigrationPhase::Activating,
+                WriteSide::Source,
+            ) => WriteDecision::Denied(WriteDeny::Frozen),
             (MigrationPhase::Maintenance, _) => WriteDecision::Denied(WriteDeny::Maintenance),
             (MigrationPhase::Switched, WriteSide::Source) => {
                 WriteDecision::Denied(WriteDeny::NoLongerServing)
@@ -533,16 +535,17 @@ impl MigrationRecord {
         if lease_ttl_ms == 0 {
             return Err(MigrationError::ZeroLeaseTtl);
         }
-        if let Some(lease) = &self.lease {
-            if lease.is_live(now_ms) && lease.holder != holder {
-                return Err(MigrationError::LeaseHeld {
-                    holder: lease.holder.clone(),
-                    expires_at_ms: lease.expires_at_ms,
-                });
-            }
+        if let Some(lease) = &self.lease
+            && lease.is_live(now_ms)
+            && lease.holder != holder
+        {
+            return Err(MigrationError::LeaseHeld {
+                holder: lease.holder.clone(),
+                expires_at_ms: lease.expires_at_ms,
+            });
         }
         let lease = Lease {
-            holder: holder.to_string(),
+            holder: holder.to_owned(),
             fencing_token: self.next_fencing_token,
             expires_at_ms: now_ms.saturating_add(lease_ttl_ms),
         };
@@ -595,13 +598,13 @@ impl MigrationRecord {
         fencing_token: u64,
         now_ms: u64,
     ) -> Result<ApplyOutcome, MigrationError> {
-        if let Some(last) = &self.last_transition {
-            if last.id == *transition_id {
-                if last.transition == transition && last.from_version == expected_version {
-                    return Ok(ApplyOutcome::AlreadyApplied);
-                }
-                return Err(MigrationError::TransitionIdReuse(transition_id.0.clone()));
+        if let Some(last) = &self.last_transition
+            && last.id == *transition_id
+        {
+            if last.transition == transition && last.from_version == expected_version {
+                return Ok(ApplyOutcome::AlreadyApplied);
             }
+            return Err(MigrationError::TransitionIdReuse(transition_id.0.clone()));
         }
         if expected_version != self.version {
             return Err(MigrationError::StaleVersion {
@@ -663,22 +666,26 @@ impl MigrationRecord {
             (MigrationPhase::Activating, Transition::CompleteSwitch) => {
                 Ok(MigrationPhase::Switched)
             }
-            (MigrationPhase::Pending, Transition::Abort)
-            | (MigrationPhase::Freezing, Transition::Abort)
-            | (MigrationPhase::Frozen, Transition::Abort)
-            | (MigrationPhase::Exporting, Transition::Abort)
-            | (MigrationPhase::Activating, Transition::Abort) => Ok(MigrationPhase::Aborted),
-            (MigrationPhase::Maintenance, Transition::Abort) => Ok(MigrationPhase::Aborted),
+            (
+                MigrationPhase::Pending
+                | MigrationPhase::Freezing
+                | MigrationPhase::Frozen
+                | MigrationPhase::Exporting
+                | MigrationPhase::Activating
+                | MigrationPhase::Maintenance,
+                Transition::Abort,
+            ) => Ok(MigrationPhase::Aborted),
             (MigrationPhase::Maintenance, Transition::ExitMaintenance) => {
                 self.phase_before_maintenance.ok_or_else(illegal)
             }
-            (MigrationPhase::Pending, Transition::EnterMaintenance)
-            | (MigrationPhase::Freezing, Transition::EnterMaintenance)
-            | (MigrationPhase::Frozen, Transition::EnterMaintenance)
-            | (MigrationPhase::Exporting, Transition::EnterMaintenance)
-            | (MigrationPhase::Activating, Transition::EnterMaintenance) => {
-                Ok(MigrationPhase::Maintenance)
-            }
+            (
+                MigrationPhase::Pending
+                | MigrationPhase::Freezing
+                | MigrationPhase::Frozen
+                | MigrationPhase::Exporting
+                | MigrationPhase::Activating,
+                Transition::EnterMaintenance,
+            ) => Ok(MigrationPhase::Maintenance),
             _ => Err(illegal()),
         }
     }
@@ -692,12 +699,12 @@ mod tests {
     const TTL: u64 = 10_000;
 
     fn jurisdiction(label: &str) -> Jurisdiction {
-        Jurisdiction(label.to_string())
+        Jurisdiction(label.to_owned())
     }
 
     fn record() -> MigrationRecord {
         MigrationRecord::begin(
-            MigrationId("mig-1".to_string()),
+            MigrationId("mig-1".to_owned()),
             "acct-1",
             jurisdiction("eu"),
             jurisdiction("us"),
@@ -723,7 +730,7 @@ mod tests {
         record
             .apply(
                 transition,
-                &TransitionId(id.to_string()),
+                &TransitionId(id.to_owned()),
                 version,
                 fencing,
                 now_ms,
@@ -786,7 +793,7 @@ mod tests {
         let first = rec
             .apply(
                 Transition::RequestFreeze,
-                &TransitionId("t-freeze".to_string()),
+                &TransitionId("t-freeze".to_owned()),
                 version_before,
                 fencing,
                 1_100,
@@ -799,7 +806,7 @@ mod tests {
         let retry = rec
             .apply(
                 Transition::RequestFreeze,
-                &TransitionId("t-freeze".to_string()),
+                &TransitionId("t-freeze".to_owned()),
                 version_before,
                 fencing,
                 1_100,
@@ -819,7 +826,7 @@ mod tests {
         let err = rec
             .apply(
                 Transition::Abort,
-                &TransitionId("t-abort".to_string()),
+                &TransitionId("t-abort".to_owned()),
                 0,
                 token(&rec),
                 1_200,
@@ -842,13 +849,13 @@ mod tests {
         let err = rec
             .apply(
                 Transition::Abort,
-                &TransitionId("t-1".to_string()),
+                &TransitionId("t-1".to_owned()),
                 0,
                 token(&rec),
                 1_200,
             )
             .unwrap_err();
-        assert_eq!(err, MigrationError::TransitionIdReuse("t-1".to_string()));
+        assert_eq!(err, MigrationError::TransitionIdReuse("t-1".to_owned()));
     }
 
     #[test]
@@ -946,7 +953,7 @@ mod tests {
         let err = rec
             .apply(
                 Transition::BeginExport,
-                &TransitionId("t-export".to_string()),
+                &TransitionId("t-export".to_owned()),
                 rec.version(),
                 token(&rec),
                 1_100,
@@ -963,7 +970,7 @@ mod tests {
         let err = rec
             .apply(
                 Transition::BeginExport,
-                &TransitionId("t-export".to_string()),
+                &TransitionId("t-export".to_owned()),
                 rec.version(),
                 token(&rec),
                 1_200,
@@ -995,7 +1002,7 @@ mod tests {
         let err = rec
             .apply(
                 Transition::RequestFreeze,
-                &TransitionId("t-freeze".to_string()),
+                &TransitionId("t-freeze".to_owned()),
                 rec.version(),
                 stale_token,
                 1_000 + TTL,
@@ -1016,7 +1023,7 @@ mod tests {
         assert_eq!(
             err,
             MigrationError::LeaseHeld {
-                holder: "op-a".to_string(),
+                holder: "op-a".to_owned(),
                 expires_at_ms: 1_000 + TTL
             }
         );
@@ -1035,7 +1042,7 @@ mod tests {
         let err = rec
             .apply(
                 Transition::RequestFreeze,
-                &TransitionId("t-freeze".to_string()),
+                &TransitionId("t-freeze".to_owned()),
                 rec.version(),
                 token(&rec),
                 1_000 + TTL,
@@ -1059,7 +1066,7 @@ mod tests {
         let err = rec
             .apply(
                 Transition::RequestFreeze,
-                &TransitionId("t-freeze".to_string()),
+                &TransitionId("t-freeze".to_owned()),
                 rec.version(),
                 first,
                 1_100,
@@ -1112,11 +1119,11 @@ mod tests {
             // Oracle: the adapter's remaining duration is exactly the
             // saturating difference; no absolute clock crosses the boundary.
             let lease = Lease {
-                holder: "op".to_string(),
+                holder: "op".to_owned(),
                 fencing_token: 7,
                 expires_at_ms,
             };
-            let wire = lease.wire_form(&MigrationId("migration".to_string()), "account", now_ms);
+            let wire = lease.wire_form(&MigrationId("migration".to_owned()), "account", now_ms);
             proptest::prop_assert_eq!(wire.granted_ttl_ms, expires_at_ms.saturating_sub(now_ms));
         }
     }
@@ -1157,7 +1164,7 @@ mod tests {
         let err = rec
             .apply(
                 Transition::AcknowledgeFreeze,
-                &TransitionId("t-ack".to_string()),
+                &TransitionId("t-ack".to_owned()),
                 rec.version(),
                 token(&rec),
                 1_300,
@@ -1203,7 +1210,7 @@ mod tests {
         let err = rec
             .apply(
                 Transition::Abort,
-                &TransitionId("t-abort".to_string()),
+                &TransitionId("t-abort".to_owned()),
                 rec.version(),
                 token(&rec),
                 2_000,
@@ -1222,7 +1229,7 @@ mod tests {
             WriteDecision::Denied(WriteDeny::NoLongerServing)
         );
         let reverse = rec
-            .reverse_of(MigrationId("mig-2".to_string()), "op-a", 3_000, TTL)
+            .reverse_of(MigrationId("mig-2".to_owned()), "op-a", 3_000, TTL)
             .unwrap();
         assert_eq!(reverse.phase(), MigrationPhase::Pending);
         assert_eq!(reverse.source(), &jurisdiction("us"));
@@ -1232,7 +1239,7 @@ mod tests {
         let pending = record();
         assert_eq!(
             pending
-                .reverse_of(MigrationId("mig-3".to_string()), "op-a", 3_000, TTL)
+                .reverse_of(MigrationId("mig-3".to_owned()), "op-a", 3_000, TTL)
                 .unwrap_err(),
             MigrationError::NotSwitched
         );
@@ -1255,7 +1262,7 @@ mod tests {
         );
         assert_eq!(
             MigrationRecord::begin(
-                MigrationId("mig-1".to_string()),
+                MigrationId("mig-1".to_owned()),
                 "acct-1",
                 jurisdiction("eu"),
                 jurisdiction("eu"),
@@ -1264,11 +1271,11 @@ mod tests {
                 TTL
             )
             .unwrap_err(),
-            MigrationError::SameJurisdiction("eu".to_string())
+            MigrationError::SameJurisdiction("eu".to_owned())
         );
         assert_eq!(
             MigrationRecord::begin(
-                MigrationId("mig-1".to_string()),
+                MigrationId("mig-1".to_owned()),
                 "acct-1",
                 jurisdiction("eu"),
                 jurisdiction("us"),
@@ -1278,6 +1285,80 @@ mod tests {
             )
             .unwrap_err(),
             MigrationError::ZeroLeaseTtl
+        );
+    }
+
+    #[test]
+    fn migration_control_serde_types_reject_unknown_fields() {
+        let lease = Lease {
+            holder: "op-a".to_owned(),
+            fencing_token: 1,
+            expires_at_ms: 60,
+        };
+        let mut lease_val = serde_json::to_value(&lease).expect("serialize Lease");
+        assert_eq!(
+            serde_json::from_value::<Lease>(lease_val.clone()).expect("roundtrip Lease"),
+            lease
+        );
+        lease_val
+            .as_object_mut()
+            .expect("json object")
+            .insert("unexpected_extra".to_owned(), serde_json::json!(true));
+        let err = serde_json::from_value::<Lease>(lease_val)
+            .expect_err("Lease must reject unknown fields");
+        assert!(
+            err.to_string().contains("unknown field"),
+            "unexpected error: {err}"
+        );
+
+        let last_tx = LastTransition {
+            id: TransitionId("tx-1".to_owned()),
+            transition: Transition::RequestFreeze,
+            from_version: 0,
+            to_version: 1,
+        };
+        let mut tx_val = serde_json::to_value(&last_tx).expect("serialize LastTransition");
+        assert_eq!(
+            serde_json::from_value::<LastTransition>(tx_val.clone())
+                .expect("roundtrip LastTransition"),
+            last_tx
+        );
+        tx_val
+            .as_object_mut()
+            .expect("json object")
+            .insert("unexpected_extra".to_owned(), serde_json::json!(true));
+        let err = serde_json::from_value::<LastTransition>(tx_val)
+            .expect_err("LastTransition must reject unknown fields");
+        assert!(
+            err.to_string().contains("unknown field"),
+            "unexpected error: {err}"
+        );
+
+        let record = MigrationRecord::begin(
+            MigrationId("mig-serde".to_owned()),
+            "acct-1",
+            jurisdiction("eu"),
+            jurisdiction("us"),
+            "op-a",
+            0,
+            60,
+        )
+        .expect("begin");
+        let mut rec_val = serde_json::to_value(&record).expect("serialize MigrationRecord");
+        assert_eq!(
+            serde_json::from_value::<MigrationRecord>(rec_val.clone())
+                .expect("roundtrip MigrationRecord"),
+            record
+        );
+        rec_val
+            .as_object_mut()
+            .expect("json object")
+            .insert("unexpected_extra".to_owned(), serde_json::json!(true));
+        let err = serde_json::from_value::<MigrationRecord>(rec_val)
+            .expect_err("MigrationRecord must reject unknown fields");
+        assert!(
+            err.to_string().contains("unknown field"),
+            "unexpected error: {err}"
         );
     }
 }

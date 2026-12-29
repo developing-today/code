@@ -183,8 +183,8 @@ mod tests {
 
     use id::commands::world::TicketRelease;
 
-    use crate::frames::ModuleIdentity;
     use super::{ReleaseError, VerifiedRelease, verify_module_info, verify_ticket};
+    use crate::frames::ModuleIdentity;
 
     const HASH: &str = "ab";
 

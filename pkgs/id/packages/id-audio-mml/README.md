@@ -136,6 +136,32 @@ the half-open tick range, keeping absolute tick positions. It retains
 explicit equal-tempo boundaries, rejects malformed maps even for an
 empty range, and does not play or rewrite the score.
 
+### Helper queries and constants
+
+- `Track`: `duration_ticks(length)` returns exact tick duration for a supported
+  length; `empty` is the zero-event, zero-tick timeline; `is_empty`,
+  `event_count`, `active_ticks`, and `silence_ticks` inspect a lowered
+  `Timeline`; `midi_pitch(octave, pitch_class)` converts validated `0..=8` and
+  `0..=11` values into MIDI pitch; `pitch_range(timeline)` returns
+  `Try({ low : U64, high : U64 }, [Empty])`.
+- `Source`: `max_bytes` (`512`), `max_tokens` (`128`), `min_bpm` (`20`), and
+  `max_bpm` (`400`) expose parser bounds; `remaining_bytes(text)` returns
+  remaining UTF-8 byte budget (saturating at `0`); `is_valid_bpm(bpm)` checks
+  `20..=400`; `is_valid_source(text)` checks constant-tempo MML validity;
+  `tempo_count(score)` counts tempo-map entries on a parsed `Score`.
+- `Midi`: `ticks_per_quarter` (`16`) and `header_size` (`22`, 14-byte `MThd` +
+  8-byte `MTrk` prefix) expose SMF constants; `microseconds_per_quarter(bpm)`
+  converts `20..=400` BPM via `60000000 / bpm` (else `BadTempo`); `vlq_len(ticks)`
+  returns `1` for `< 128` and `2` otherwise; `track_data_size(smf)` validates
+  the `MThd`/`MTrk` header and total byte length, returning the `MTrk` payload
+  byte count (or `BadTimeline`).
+- `Arrangement`: `concat(first, second, gap)` joins two validated timelines
+  with an optional silent gap (enforcing `12,288` ticks and `128` events);
+  `max_repeats(phrase, gap)` computes the maximum valid repeat count in
+  `0..=128` (returning `0` on invalid input); `transpose_headroom(phrase)`
+  returns `Try({ up : U64, down : U64 }, Failure)` before hitting MIDI `0..=127`
+  (`{ up: 127, down: 127 }` for a valid silent phrase).
+
 ### Time a selection without editing the score
 
 Use `TempoMap.spans` to draw the tempo boundaries in a selection, and
@@ -156,9 +182,29 @@ boundaries are rounded before subtraction.
 
 ## Exported Module Surface
 
-- **`Track`** (types: `Length`, `Tone`, `Token`, `NoteEvent`, `Timeline`, `Failure`): `lower`, `duration_ticks`, `max_tokens`, `is_empty`, `event_count`, `active_ticks`, `silence_ticks`, `midi_pitch`, `pitch_range` (`Empty`), `note_at_tick` (`Silent`), `transpose_up` (`OutOfRange`), `transpose_down` (`OutOfRange`).
-- **`Tempo`** (type: `Failure`): `at`, `span`, `is_valid_bpm`, `micros_per_quarter`, `micros_per_tick`, `beats_to_ticks`.
+- **`Track`** (types: `Length`, `Tone`, `Token`, `NoteEvent`, `Timeline`, `Failure`): `lower`, `duration_ticks`, `empty`, `max_tokens`, `is_empty`, `event_count`, `active_ticks`, `silence_ticks`, `midi_pitch`, `pitch_range` (`Empty`), `end_tick`, `note_at_tick` (`Silent`), `transpose_up` (`OutOfRange`), `transpose_down` (`OutOfRange`).
+- **`Tempo`** (type: `Failure`): `min_bpm` (`20`), `max_bpm` (`400`), `ticks_per_beat` (`16`), `max_tick` (`12_288`), `at`, `span`, `is_valid_bpm`, `micros_per_quarter`, `micros_per_tick`, `beats_to_ticks`, `beat_microseconds` (`U64 -> Try(U64, Failure)`), `measure_microseconds` (`U64, U64 -> Try(U64, Failure)`, returning `InvalidTempo` or `OutsideTrackLimit`).
 - **`Source`** (types: `Failure`, `TempoFailure`, `Score`): `parse`, `parse_with_tempos`, `max_bytes`, `max_tokens`, `min_bpm`, `max_bpm`, `remaining_bytes`, `is_valid_bpm`, `is_valid_source`, `tempo_count`.
 - **`Midi`** (type: `Failure`): `encode`, `encode_with_tempos`, `ticks_per_quarter`, `header_size`, `max_ticks`, `max_events`, `is_valid_bpm`, `is_valid_smf`, `encoded_size`, `microseconds_per_quarter`, `vlq_len`, `track_data_size`.
-- **`TempoMap`** (types: `Change`, `Failure`, `Span`): `at`, `span`, `bpm_at`, `tick_at` (`Outside`), `spans`.
+- **`TempoMap`** (types: `Change`, `Failure`, `Span`): `at`, `span`, `bpm_at`, `tick_at` (`Outside`), `spans`, `is_valid`, `change_count`, `constant`.
 - **`Arrangement`** (types: `Failure`, `Direction`, `TransposeFailure`, `ClipFailure`, `StretchFailure`, `Score`, `TempoFailure`, `ClipScoreFailure`, `StretchScoreFailure`, `PitchBounds`): `repeat`, `repeat_with_tempos`, `max_repeats`, `transpose`, `transpose_headroom`, `stretch`, `stretch_with_tempos`, `max_stretch`, `concat`, `concat_with_tempos`, `clip`, `clip_with_tempos`, `retrograde`, `retrograde_with_tempos`, `is_silent`, `note_count`, `sounding_ticks`, `pitch_bounds`.
+
+## Testing
+
+Run both the package and consumer test suites from the repository root with the pinned Roc compiler:
+
+```sh
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-audio-mml/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-audio-mml/tests/package.roc
+```
+
+- [package.roc](package.roc) exports `[Track, Tempo, Source, Midi, TempoMap, Arrangement]` with 67 inline `expect` assertions (`24` in [Tempo.roc](Tempo.roc), `11` in [Midi.roc](Midi.roc), `10` in [Track.roc](Track.roc), `8` in [Source.roc](Source.roc), `7` in [Arrangement.roc](Arrangement.roc), and `7` in [TempoMap.roc](TempoMap.roc)).
+- [tests/package.roc](tests/package.roc) runs [tests/Consumer.roc](tests/Consumer.roc) (`54` `expect`s), [tests/ArrangementConsumer.roc](tests/ArrangementConsumer.roc) (`35` `expect`s), and [tests/TempoMap0110z.roc](tests/TempoMap0110z.roc) (`6` `expect`s) — `95` consumer `expect` assertions (`162` total across package and consumer tests).
+
+## Scheduled CI & Fleet Registry
+
+Recurring `pkgs/id` verification schedules are tracked in the repository
+[fleet schedule registry](../../../../doc/fleet-schedule-registry.md):
+
+- [`id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml): scheduled daily at `17 7 * * *` (UTC).
+- [`id-check.yml`](../../../../.github/workflows/id-check.yml): scheduled daily at `41 8 * * *` (UTC).

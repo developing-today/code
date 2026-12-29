@@ -37,7 +37,9 @@ use crate::residency::{
     evaluate,
 };
 
-/// A class of deployment resource that can retain or process content. Every class maps
+/// A class of deployment resource that can retain or process content.
+///
+/// Every class maps
 /// to exactly one residency plane; classes are the unit of the inventory's completeness
 /// rule (a class is recorded, declared absent, or unsupported).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -97,6 +99,8 @@ pub struct ResourceRecord {
     pub kind: ResourceKind,
 }
 
+/// The deployment configuration for residency admission.
+///
 /// The deployment configuration for residency admission: the resource records, the
 /// evidence bound to each resource, and the resource classes the operator explicitly
 /// declares do not exist in this deployment.
@@ -120,6 +124,7 @@ impl Inventory {
     }
 
     /// Record one deployment resource.
+    #[must_use]
     pub fn add_resource(mut self, id: &str, kind: ResourceKind) -> Self {
         self.resources.push(ResourceRecord {
             id: ResourceId(id.into()),
@@ -129,12 +134,14 @@ impl Inventory {
     }
 
     /// Bind placement evidence to the resource it names.
+    #[must_use]
     pub fn add_evidence(mut self, evidence: Evidence) -> Self {
         self.evidence.insert(evidence.resource.clone(), evidence);
         self
     }
 
     /// Declare that a resource class does not exist in this deployment.
+    #[must_use]
     pub fn declare_absent(mut self, kind: ResourceKind) -> Self {
         self.declared_absent.insert(kind);
         self
@@ -158,11 +165,11 @@ impl Inventory {
         let mut by_id = BTreeMap::new();
         let mut conflicting = BTreeSet::new();
         for record in &self.resources {
-            if let Some(previous) = by_id.insert(&record.id, record.kind) {
-                if previous != record.kind {
-                    conflicting.insert(previous);
-                    conflicting.insert(record.kind);
-                }
+            if let Some(previous) = by_id.insert(&record.id, record.kind)
+                && previous != record.kind
+            {
+                conflicting.insert(previous);
+                conflicting.insert(record.kind);
             }
         }
         for kind in conflicting {
@@ -294,7 +301,9 @@ pub fn admit_world_restore(
     admit_world(inventory, scope, now, verifier)
 }
 
-/// Admit submitting managed work to an execution host. A storage pin alone is
+/// Admit submitting managed work to an execution host.
+///
+/// A storage pin alone is
 /// insufficient (design §2): the host itself must be a recorded execution host with
 /// current, trusted processing evidence, and the journal the work will be recorded in
 /// must admit on the storage plane. A host the deployment does not record is
@@ -363,7 +372,7 @@ mod tests {
     /// deployment planes; transport is required by the policy too, and must
     /// not block a deployment admission.
     fn policy() -> Policy {
-        let mut p = Policy::new(["root".to_string()]);
+        let mut p = Policy::new(["root".to_owned()]);
         for (plane, resources) in [
             (
                 Plane::Storage,

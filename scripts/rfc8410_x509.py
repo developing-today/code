@@ -8,6 +8,7 @@ in the BIT STRING, never an inner DER SEQUENCE (RFC 8410 sections 3, 6).
 Refs #21513, #18437, #20785.
 Library module; no command line (operator-script contract #3352).
 """
+
 from __future__ import annotations
 
 ALGORITHMS = {
@@ -31,7 +32,7 @@ def _read_tlv(data: bytes, offset: int) -> tuple[int, bytes, int]:
         count = length & 0x7F
         if count == 0 or offset + 2 + count > len(data):
             raise ValueError("indefinite/oversized DER length not allowed")
-        length = int.from_bytes(data[offset + 2:offset + 2 + count], "big")
+        length = int.from_bytes(data[offset + 2 : offset + 2 + count], "big")
         start = offset + 2 + count
     else:
         start = offset + 2

@@ -17,6 +17,7 @@ doc/20261217194803_research_supplement-rfc8018-pkcs5-pbkdf2-pbes2-pbmac1/README.
 (batch 21513-b313 Track B, cells B415-B417). Refs #21513, #18437, #20785.
 Library module; no command line (operator-script contract #3352).
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -44,15 +45,18 @@ def validate_new_write(algorithm: str, iterations: int) -> None:
     name = _normalize(algorithm)
     if name in LEGACY_ALGORITHMS:
         raise LegacyAlgorithmRejected(
-            f"{algorithm} is legacy and must not be used for new writes")
+            f"{algorithm} is legacy and must not be used for new writes"
+        )
     if name not in SUPPORTED_WRITE_ALGORITHMS:
         raise ValueError(f"unsupported algorithm {algorithm!r}")
     if iterations < ITERATION_FLOOR:
         raise IterationBoundViolation(
-            f"iterations {iterations} below encoder floor {ITERATION_FLOOR}")
+            f"iterations {iterations} below encoder floor {ITERATION_FLOOR}"
+        )
     if iterations > ITERATION_CEILING:
         raise IterationBoundViolation(
-            f"iterations {iterations} above ceiling {ITERATION_CEILING}")
+            f"iterations {iterations} above ceiling {ITERATION_CEILING}"
+        )
 
 
 def validate_untrusted_decode(algorithm: str, iterations: int) -> tuple[str, ...]:
@@ -63,24 +67,24 @@ def validate_untrusted_decode(algorithm: str, iterations: int) -> tuple[str, ...
     """
     name = _normalize(algorithm)
     if iterations <= 0:
-        raise IterationBoundViolation(
-            f"iterations {iterations} must be positive")
+        raise IterationBoundViolation(f"iterations {iterations} must be positive")
     if iterations > ITERATION_CEILING:
         raise IterationBoundViolation(
-            f"iterations {iterations} above untrusted ceiling "
-            f"{ITERATION_CEILING}")
+            f"iterations {iterations} above untrusted ceiling {ITERATION_CEILING}"
+        )
     if name in LEGACY_ALGORITHMS:
         return (f"legacy algorithm {algorithm}: re-wrap on next write",)
     if name not in SUPPORTED_WRITE_ALGORITHMS:
         raise ValueError(f"unsupported algorithm {algorithm!r}")
     if iterations < ITERATION_FLOOR:
-        return (f"iterations {iterations} below current floor "
-                f"{ITERATION_FLOOR}: re-wrap on next write",)
+        return (
+            f"iterations {iterations} below current floor "
+            f"{ITERATION_FLOOR}: re-wrap on next write",
+        )
     return ()
 
 
-def derive_new(password: bytes, salt: bytes, iterations: int,
-               dklen: int = 32) -> bytes:
+def derive_new(password: bytes, salt: bytes, iterations: int, dklen: int = 32) -> bytes:
     """PBKDF2-HMAC-SHA256 for new writes, bounds enforced first."""
     validate_new_write("pbkdf2", iterations)
     if not salt:

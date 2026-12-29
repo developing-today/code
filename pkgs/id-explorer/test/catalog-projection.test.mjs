@@ -112,7 +112,7 @@ test("oracle: cache lifetime follows one storage and never replaces per-actor ch
   t.after(second.close);
   const href="https://id.test/try/store/api";
   async function get(db, user) {
-    const result = await storeResponse(new Request(href),db,user);
+    const result = await storeResponse(new Request(href),db,user,null,null,{ now: () => 1800000000000 });
     assert.equal(result.status,200);
     assert.equal(result.headers.get("cache-control"),"private, no-store");
     assert.equal(result.headers.get("content-type"),"application/json");

@@ -19,6 +19,12 @@
 //! so B31 is included at this crate root under exactly that name and
 //! B08 is then included as a submodule: the composition is the real
 //! B31 matrix, not a stub.
+//!
+//! ABI.md drift audit (2026-12-26T21:08:27Z, base `d63271e7317c`, Refs #20792, Refs #20785):
+//! Audited line-by-line against `pkgs/id/examples/roc-world/ABI.md` and
+//! `pkgs/id/examples/roc-web-wasm/ABI.md`; pure safe Rust B08 sync-scope
+//! integration test composing `b08_sync_scope` with `b31_peer_classes` with
+//! zero FFI exports, `unsafe` blocks, or Roc host ABI drift.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 

@@ -83,7 +83,9 @@ def audit_text(text: str) -> dict[str, list[str]]:
             if depth == 1:
                 item = PUB_ITEM_RE.match(line)
                 if item:
-                    findings["unreachable_pub"].append(f"mod {name}: pub {item.group(1)}")
+                    findings["unreachable_pub"].append(
+                        f"mod {name}: pub {item.group(1)}"
+                    )
             depth += line.count("{") - line.count("}")
     return findings
 

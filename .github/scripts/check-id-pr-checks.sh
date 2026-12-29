@@ -66,6 +66,8 @@ excluded=(
   nixos-world-host
   nixos-e2e
   nixos-playwright-e2e
+  nixos-playwright-e2e-chromium
+  nixos-playwright-e2e-firefox
   nixos-integration
   test
   test-web

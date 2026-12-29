@@ -253,7 +253,7 @@ function action(title,run) {
 function describe(status) {
   if (!indicator) return;
   const enabled=backupsEnabled();
-  const msg=switched ? "ID changed · Reload" : enabled ? status : "Local only";
+  const msg=switched ? "ID changed · Reload" : enabled ? status : "Cached locally";
   indicator.textContent="Private saves · "+msg;
   indicator.dataset.state=!enabled ? "off" : msg==="Synced" ? "ok" : "busy";
   message.textContent=msg;

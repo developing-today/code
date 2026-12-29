@@ -333,7 +333,7 @@ impl AppealLog {
     /// File an appeal: check it against the operator's `view` and the
     /// caller's `standing`, then append it, writing the line under
     /// `operator_dir` when given. Filing the same signed appeal twice
-    /// returns the fact already logged. `open` lists the ids of appeals
+    /// returns the fact already logged. `decided` reports which appeal ids are
     /// already decided (pass the closure log), so one appellant has at
     /// most one open appeal per action.
     ///
@@ -480,6 +480,7 @@ fn storage(path: &Path, error: &std::io::Error) -> AppealError {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use ed25519_dalek::SigningKey;
+    use proptest::prelude::*;
 
     use super::*;
     use crate::safety_report::ReportLog;
@@ -846,6 +847,174 @@ mod tests {
             matches!(&error, AppealError::Storage(message) if message.contains("not durable")),
             "creation sync failure must propagate, got {error:?}"
         );
+    }
+
+    proptest! {
+        #[test]
+        fn prop_signed_appeal_round_trips_and_id_is_blake3(
+            key_bytes in any::<[u8; 32]>(),
+            hash_bytes in any::<[u8; 32]>(),
+            detail in "[ -~\n\t]{0,128}",
+            filed_at_ms in any::<u64>(),
+        ) {
+            let signing_key = SigningKey::from_bytes(&key_bytes);
+            let action_hash = encode_hex(&hash_bytes);
+            let signed = SignedAppeal::sign(&action_hash, &detail, filed_at_ms, &signing_key)
+                .unwrap();
+            let verified = signed.verify().unwrap();
+            prop_assert_eq!(
+                verified.appellant,
+                encode_hex(&signing_key.verifying_key().to_bytes())
+            );
+            prop_assert_eq!(verified.action_hash, action_hash);
+            prop_assert_eq!(verified.detail, detail);
+            prop_assert_eq!(verified.filed_at_ms, filed_at_ms);
+            prop_assert_eq!(
+                signed.id(),
+                encode_hex(blake3::hash(signed.appeal.as_bytes()).as_bytes())
+            );
+
+            let wire = serde_json::to_string(&signed).unwrap();
+            let round_tripped: SignedAppeal = serde_json::from_str(&wire).unwrap();
+            prop_assert_eq!(round_tripped, signed);
+        }
+
+        #[test]
+        fn prop_signed_appeal_rejects_tampered_signature_and_oversized_detail(
+            key_bytes in any::<[u8; 32]>(),
+            hash_bytes in any::<[u8; 32]>(),
+            detail in "[ -~\n\t]{0,64}",
+            flip_idx in 0_usize..128,
+            extra_len in 1_usize..64,
+        ) {
+            let signing_key = SigningKey::from_bytes(&key_bytes);
+            let action_hash = encode_hex(&hash_bytes);
+            let mut signed = SignedAppeal::sign(&action_hash, &detail, NOW, &signing_key).unwrap();
+            let mut sig_bytes = signed.signature.into_bytes();
+            sig_bytes[flip_idx] = if sig_bytes[flip_idx] == b'0' { b'1' } else { b'0' };
+            signed.signature = String::from_utf8(sig_bytes).unwrap();
+            prop_assert_eq!(signed.verify(), Err(AppealError::Signature));
+
+            let oversized = "a".repeat(MAX_APPEAL_DETAIL_BYTES + extra_len);
+            prop_assert!(matches!(
+                SignedAppeal::sign(&action_hash, &oversized, NOW, &signing_key),
+                Err(AppealError::Malformed(_))
+            ));
+        }
+
+        #[test]
+        fn prop_signed_appeal_rejects_disallowed_controls_and_invalid_action_hash(
+            key_bytes in any::<[u8; 32]>(),
+            ctrl_code in (0_u8..32).prop_filter("exclude tab and newline", |&b| b != b'\n' && b != b'\t'),
+            bad_len in (0_usize..80).prop_filter("not 64 hex chars", |&n| n != 64),
+        ) {
+            let signing_key = SigningKey::from_bytes(&key_bytes);
+            let valid_hash = "ab".repeat(32);
+            let bad_detail = format!("before{}after", char::from(ctrl_code));
+            prop_assert!(matches!(
+                SignedAppeal::sign(&valid_hash, &bad_detail, NOW, &signing_key),
+                Err(AppealError::Malformed(_))
+            ));
+
+            let bad_hash = "a".repeat(bad_len);
+            prop_assert!(matches!(
+                SignedAppeal::sign(&bad_hash, "", NOW, &signing_key),
+                Err(AppealError::Malformed(_))
+            ));
+        }
+
+        #[test]
+        fn prop_appeal_fact_rejects_id_mismatch_and_enforces_future_skew(
+            skew_delta in 1_u64..1_000_000,
+        ) {
+            let closures = ClosureLog::new();
+            let mut appeals = AppealLog::new();
+            let current = view(&closures, &appeals);
+            let contested = revocation_hash(&current);
+
+            let too_future = SignedAppeal::sign(
+                &contested,
+                "future",
+                NOW.saturating_add(MAX_FUTURE_SKEW_MS).saturating_add(skew_delta),
+                &key(7),
+            )
+            .unwrap();
+            prop_assert!(matches!(
+                appeals.file(too_future, &current, &Revokee, &closures, NOW, None),
+                Err(AppealError::FromTheFuture { .. })
+            ), "expected FromTheFuture");
+            prop_assert!(appeals.is_empty());
+
+            let at_boundary = SignedAppeal::sign(
+                &contested,
+                "at boundary",
+                NOW.saturating_add(MAX_FUTURE_SKEW_MS),
+                &key(7),
+            )
+            .unwrap();
+            let mut fact = appeals
+                .file(at_boundary, &current, &Revokee, &closures, NOW, None)
+                .unwrap();
+            prop_assert!(fact.appeal().is_ok());
+
+            fact.id = "00".repeat(32);
+            prop_assert!(matches!(fact.appeal(), Err(AppealError::Malformed(_))));
+        }
+
+        #[test]
+        fn prop_appeal_log_disk_round_trip_and_idempotence(
+            details in proptest::collection::vec("[a-z0-9 ]{1,24}", 1..4),
+        ) {
+            let dir = tempfile::tempdir().unwrap();
+            let mut closures = ClosureLog::new();
+            let mut appeals = AppealLog::new();
+            let moderator = key(40);
+            let moderators = Moderators::new([moderator.verifying_key()]);
+
+            for (idx, detail) in details.iter().enumerate() {
+                let current = view(&closures, &appeals);
+                let contested = revocation_hash(&current);
+                let tagged = format!("{idx}:{detail}");
+                let signed = SignedAppeal::sign(&contested, &tagged, NOW, &key(7)).unwrap();
+                let fact = appeals
+                    .file(
+                        signed.clone(),
+                        &current,
+                        &Revokee,
+                        &closures,
+                        NOW,
+                        Some(dir.path()),
+                    )
+                    .unwrap();
+                let dup = appeals
+                    .file(
+                        signed,
+                        &current,
+                        &Revokee,
+                        &closures,
+                        NOW,
+                        Some(dir.path()),
+                    )
+                    .unwrap();
+                prop_assert_eq!(dup, fact.clone());
+
+                let closure = SignedClosure::sign(
+                    &fact.id,
+                    ClosureDecision::NoAction,
+                    "",
+                    NOW,
+                    &moderator,
+                )
+                .unwrap();
+                closures
+                    .close(closure, &moderators, &appeals, NOW, None)
+                    .unwrap();
+            }
+
+            prop_assert_eq!(appeals.len(), details.len());
+            let reloaded = AppealLog::load(dir.path()).unwrap();
+            prop_assert_eq!(reloaded, appeals);
+        }
     }
 }
 #[cfg(test)]

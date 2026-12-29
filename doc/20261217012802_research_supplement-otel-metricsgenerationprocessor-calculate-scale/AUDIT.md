@@ -64,7 +64,7 @@ be re-derived when that config lands.
    node). An undocumented exception is treated as a defect.
 
 3. **Check the overlap, not just the count.** With the gate enabled,
-   pairing is on *overlapping* attributes. If `metric1` is labelled
+   pairing is on _overlapping_ attributes. If `metric1` is labelled
    `{pod, node}` and `metric2` only `{node}`, each pod series pairs
    with its node's series -- usually the intent. If the attribute sets
    are disjoint, nothing pairs and the derived metric is not emitted

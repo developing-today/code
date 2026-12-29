@@ -22,9 +22,7 @@ Stdlib only.
 from __future__ import annotations
 
 BIDI_CONTROLS = frozenset(
-    [0x061C, 0x200E, 0x200F]
-    + list(range(0x202A, 0x202F))
-    + list(range(0x2066, 0x206A))
+    [0x061C, 0x200E, 0x200F] + list(range(0x202A, 0x202F)) + list(range(0x2066, 0x206A))
 )
 
 # ASCII allowed verbatim in a URI: unreserved + reserved (RFC 3986).
@@ -90,9 +88,7 @@ def iri_to_uri(iri: str) -> str:
             for octet in ch.encode("utf-8"):
                 out.append(f"%{octet:02X}")
         else:
-            raise IriError(
-                f"U+{codepoint:04X} is neither ucschar nor iprivate"
-            )
+            raise IriError(f"U+{codepoint:04X} is neither ucschar nor iprivate")
         i += 1
     return "".join(out)
 

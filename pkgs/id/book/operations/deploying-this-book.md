@@ -31,7 +31,7 @@ It publishes nothing. Its permissions are `contents: read` only; there is no Pag
 
 ### `mcpx-docs.yml` — the combined deploy
 
-This is the repository's one Pages deployment. It builds each book and stages them into **one site tree**, then deploys that tree as the site's single artifact. The mcpx book is the site root; the other six books are staged under it:
+This is the repository's one Pages deployment. It runs on pushes to `main` touching any book or Nix build inputs, nightly on its schedule (`17 7 * * *` UTC, tracked in `doc/fleet-schedule-registry.md` Surface 4), and on manual `workflow_dispatch`. It builds each book and stages them into **one site tree**, then deploys that tree as the site's single artifact. The mcpx book is the site root; the other six books are staged under it:
 
 | Staged path         | Book           | Site URL                                         |
 | ------------------- | -------------- | ------------------------------------------------ |

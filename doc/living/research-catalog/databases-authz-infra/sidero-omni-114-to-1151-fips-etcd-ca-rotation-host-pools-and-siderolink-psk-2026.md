@@ -19,11 +19,13 @@ Between **November 24** and **December 17, 2026**, Sidero Labs shipped **Omni `1
 ## 2. Release Breakdown (`1.14.0` -> `1.15.1`)
 
 ### 2.1 Omni `1.14.0` (November 24, 2026)
+
 - **Per-Machine Upgrade Stage Visibility**: Tracks exact active stages (draining, rebooting, progress messages) on Talos `1.13+` in both UI and `omnictl cluster status` ([Omni 1.14 Blog](https://www.siderolabs.com/blog/what-is-new-in-talos-omni-1-14)).
 - **First-Boot Private CA Injection**: `--trusted-roots-file` (`trustedRootsFile`) automatically embeds internal CAs as `TrustedRootsConfig` into installation media, install images (`Talos 1.12+`), join tokens, and maintenance/cluster configs—eliminating manual air-gapped CA patching.
 - **Bare-Metal Storage & Audit Visibility**: Disks page displays MD RAID, LVM, multipath topology, serial/firmware, SSD/HDD, volume failures, and SMART health (on Talos `1.15`); audit logs add client-IP filtering/sorting.
 
 ### 2.2 Omni `1.15.0` & `1.15.1` (December 15–17, 2026)
+
 - **FIPS 140-3 Crypto & TLS Hardening**: `omni` and `omnictl` binaries are compiled in FIPS 140-3 mode (using the FIPS 140-3 module for Talos PKI generation while remaining compatible with non-FIPS algorithms) and enforce TLS 1.2/1.3 approved cipher suites ([siderolabs/omni Releases](https://github.com/siderolabs/omni/releases)).
 - **Rolling Etcd CA Rotation & Key Rejection**: `omnictl cluster secret rotate etcd-ca` (or `RotateEtcdCA` resource) rotates a cluster's etcd CA one control-plane node at a time on Talos `1.15+` after verifying all etcd members are healthy. Omni now **hard-rejects config patches** containing `EtcdCAConfig` or `cluster.etcd.ca` private keys.
 - **Host Pools & Talos Virtual Machines**: Setting `features.kubernetes: FEATURE_STATE_DISABLED` creates a **Host Pool** without Kubernetes or etcd, exposing native VM lifecycle controls (start/reboot/shutdown/force-stop, serial logs, Admin serial console & VNC) and a Containers tab (CPU/memory/logs).

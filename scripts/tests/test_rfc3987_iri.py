@@ -1,5 +1,6 @@
 """RFC 3987 IRI tests (#27286). Oracle: RFC 3987 sections 2.2, 3.1,
 3.2 and 4.1."""
+
 import importlib.util
 import unittest
 from pathlib import Path
@@ -76,7 +77,7 @@ class Rfc3987Test(unittest.TestCase):
     def test_ucschar_iprivate_boundaries(self):
         self.assertTrue(mod.is_ucschar(0xA0))
         self.assertTrue(mod.is_ucschar(0xD7FF))
-        self.assertFalse(mod.is_ucschar(0xE000))   # iprivate instead
+        self.assertFalse(mod.is_ucschar(0xE000))  # iprivate instead
         self.assertTrue(mod.is_iprivate(0xE000))
         self.assertTrue(mod.is_iprivate(0xF8FF))
         self.assertFalse(mod.is_ucschar(0xFFFE))

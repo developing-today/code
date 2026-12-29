@@ -16,8 +16,7 @@ binding in one namespace is an error, the same spelling across
 namespaces is not, and lookup is always per-namespace.
 """
 
-NAMESPACES = ("type", "value", "macro_bang", "macro_attr",
-              "lifetime", "label")
+NAMESPACES = ("type", "value", "macro_bang", "macro_attr", "lifetime", "label")
 
 
 def normalize(name, namespace):
@@ -44,8 +43,8 @@ class Scope:
         key = normalize(name, namespace)
         if key in self.bindings[namespace]:
             raise NamespaceError(
-                "duplicate %s binding for %r (#27465)"
-                % (namespace, key))
+                "duplicate %s binding for %r (#27465)" % (namespace, key)
+            )
         self.bindings[namespace][key] = origin
         return key
 
@@ -69,8 +68,7 @@ class Scope:
 
     def bound_namespaces(self, name):
         """Namespaces (this scope only) where the spelling is bound."""
-        return [ns for ns in NAMESPACES
-                if normalize(name, ns) in self.bindings[ns]]
+        return [ns for ns in NAMESPACES if normalize(name, ns) in self.bindings[ns]]
 
 
 def check_program(declarations):

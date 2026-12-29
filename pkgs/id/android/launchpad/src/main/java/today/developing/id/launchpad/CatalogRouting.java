@@ -9,31 +9,24 @@ final class CatalogRouting {
     static final String SUPER_ID = "super";
     static final String SUPER_PATH = "/try/super/";
     static final String SUPER_URL = ORIGIN + SUPER_PATH;
-
     private static final Pattern ID_PATTERN = Pattern.compile("[a-z0-9][a-z0-9_-]{0,255}");
     private static final Pattern ROOM_PATTERN = Pattern.compile("[a-z0-9][a-z0-9_-]{0,47}");
     private static final Pattern OFFLINE_ID_PATTERN = Pattern.compile("[a-z0-9-]+");
-
     private CatalogRouting() {}
-
     static boolean validId(String id) {
         return id != null && ID_PATTERN.matcher(id).matches();
     }
-
     static boolean validRoom(String room) {
         return room != null && ROOM_PATTERN.matcher(room).matches();
     }
-
     /** Returns true iff the given listing ID supports hosted room query parameters. */
     static boolean supportsRoom(String id) {
         return "irc".equals(id) || "phpbb".equals(id);
     }
-
     static String listingUrl(String id) {
         if (!validId(id)) throw new IllegalArgumentException("Invalid listing ID");
         return STORE + "?id=" + id;
     }
-
     /** Exact canonical built-in Super listing pairing; hosted-only, single shard, no spoofs. */
     static boolean isCanonicalSuperRoute(String id, String namespace, int shards, String launch) {
         return SUPER_ID.equals(id)
@@ -41,21 +34,10 @@ final class CatalogRouting {
                 && shards == 1
                 && SUPER_PATH.equals(launch);
     }
-
-    /** Matches LaunchOptions offline eligibility: canonical Super is always hosted-only. */
-    static boolean isOfflineEligible(boolean installed, String id, String kind, int shards,
-                                     String launch, String room, boolean review) {
-        return installed && room == null && !review && "app".equals(kind)
-                && id != null && OFFLINE_ID_PATTERN.matcher(id).matches() && shards == 1
-                && launch != null
-                && (launch.equals("/try/player/?app=" + id) || launch.equals("/try/#" + id));
-    }
-
     static boolean isCourse(String id) {
         return "summit-circuit".equals(id) || "windward".equals(id)
                 || "powder-gates".equals(id) || "skyline-roll".equals(id);
     }
-
     /** Returns true iff launch is an allowlisted first-party flagship route for id. */
     static boolean isFlagshipLaunch(String id, String launch) {
         if (id == null || launch == null) return false;
@@ -69,7 +51,6 @@ final class CatalogRouting {
                 || launch.equals("/try/reach/" + id + "/")
                 || launch.equals("/try/realms/" + id + ".html");
     }
-
     /** Resolves a listing destination while keeping publisher and non-single-shard releases in the store. */
     static String resolveDestination(String id, String namespace, int shards, String launch, String room) {
         if (!validId(id)) throw new IllegalArgumentException("Invalid listing ID");
@@ -98,22 +79,18 @@ final class CatalogRouting {
         }
         return ORIGIN + resolvedPath;
     }
-
     /** True when the listing ID supports optional room deep-links in the web player. */
     static boolean isRoomCapableApp(String id) {
         return supportsRoom(id);
     }
-
     /** True when a URL targets this Launchpad's hosted origin with a path separator. */
     static boolean isHostedOriginUrl(String url) {
         return url != null && url.startsWith(ORIGIN + "/");
     }
-
     /** True when a URL is the exact canonical hosted Super Roc app URL. */
     static boolean isSuperUrl(String url) {
         return SUPER_URL.equals(url);
     }
-
     /** Builds a hosted player URL for a valid listing ID, appending room only when supported and valid. */
     static String playerUrl(String id, String room) {
         if (!validId(id)) throw new IllegalArgumentException("Invalid listing ID");
@@ -123,7 +100,6 @@ final class CatalogRouting {
         }
         return ORIGIN + path;
     }
-
     /** Extracts a validated listing ID from a hosted store URL, or null if unmatched or invalid. */
     static String extractListingId(String url) {
         if (url == null) return null;
@@ -132,12 +108,10 @@ final class CatalogRouting {
         String candidate = url.substring(prefix.length());
         return validId(candidate) ? candidate : null;
     }
-
     /** True when the URL is a canonical hosted store listing URL with a valid listing ID. */
     static boolean isStoreListingUrl(String url) {
         return extractListingId(url) != null;
     }
-
     /** Extracts a validated app ID from a hosted player URL, or null if unmatched or invalid. */
     static String extractPlayerAppId(String url) {
         if (url == null) return null;
@@ -148,7 +122,6 @@ final class CatalogRouting {
         String candidate = amp >= 0 ? rest.substring(0, amp) : rest;
         return validId(candidate) ? candidate : null;
     }
-
     /** Extracts a validated room parameter from a hosted player URL when the app supports rooms. */
     static String extractPlayerRoom(String url) {
         String appId = extractPlayerAppId(url);
@@ -157,5 +130,46 @@ final class CatalogRouting {
         if (!url.startsWith(prefix)) return null;
         String candidate = url.substring(prefix.length());
         return validRoom(candidate) ? candidate : null;
+    }
+    /** Matches LaunchOptions offline eligibility: canonical Super is always hosted-only. */
+    static boolean isOfflineEligible(boolean installed, String id, String kind, int shards,
+                                     String launch, String room, boolean review) {
+        return installed && room == null && !review && "app".equals(kind)
+                && validId(id) && OFFLINE_ID_PATTERN.matcher(id).matches() && shards == 1
+                && launch != null
+                && (launch.equals("/try/player/?app=" + id) || launch.equals("/try/#" + id));
+    }
+    /** True iff launch is a normalized, control-free, traversal-free relative /try/ path. */
+    static boolean isSafeLaunchPath(String launch) {
+        if (launch == null || !launch.startsWith("/try/")) return false;
+        if (launch.contains("..") || launch.contains("//") || launch.contains("\\")) return false;
+        for (int i = 0; i < launch.length(); i++) {
+            char c = launch.charAt(i);
+            if (c <= 0x20 || c == 0x7f) return false;
+        }
+        return true;
+    }
+    /** Extracts a validated listing ID from a canonical store URL, or null on any spoof/mismatch. */
+    static String extractListingIdFromStoreUrl(String url) {
+        String prefix = STORE + "?id=";
+        if (url == null || !url.startsWith(prefix)) return null;
+        String candidate = url.substring(prefix.length());
+        return validId(candidate) ? candidate : null;
+    }
+    /** Extracts a validated app ID from a canonical hosted player URL (with optional valid room), or null. */
+    static String extractAppIdFromPlayerUrl(String url) {
+        String prefix = ORIGIN + "/try/player/?app=";
+        if (url == null || !url.startsWith(prefix)) return null;
+        String tail = url.substring(prefix.length());
+        int amp = tail.indexOf('&');
+        if (amp < 0) {
+            return validId(tail) ? tail : null;
+        }
+        String appId = tail.substring(0, amp);
+        if (!validId(appId) || !isRoomCapableApp(appId)) return null;
+        String rest = tail.substring(amp + 1);
+        if (!rest.startsWith("room=")) return null;
+        String room = rest.substring("room=".length());
+        return validRoom(room) ? appId : null;
     }
 }

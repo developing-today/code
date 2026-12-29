@@ -22,15 +22,26 @@ set to 1.0-1.2 or TLSv1_2-style spellings) unless the line carries
 ``tls13-floor: allow <reason>``. Research notes under doc/ are
 skipped; source-code lint fixtures are out of scope for the scan.
 """
+
 import re
 import sys
 from pathlib import Path
 
 VERSIONS = {
-    "1.0": (1, 0), "1.1": (1, 1), "1.2": (1, 2), "1.3": (1, 3),
-    "tls1.0": (1, 0), "tls1.1": (1, 1), "tls1.2": (1, 2), "tls1.3": (1, 3),
-    "tlsv1": (1, 0), "tlsv1_1": (1, 1), "tlsv1_2": (1, 2), "tlsv1_3": (1, 3),
-    "tlsv1.2": (1, 2), "tlsv1.3": (1, 3),
+    "1.0": (1, 0),
+    "1.1": (1, 1),
+    "1.2": (1, 2),
+    "1.3": (1, 3),
+    "tls1.0": (1, 0),
+    "tls1.1": (1, 1),
+    "tls1.2": (1, 2),
+    "tls1.3": (1, 3),
+    "tlsv1": (1, 0),
+    "tlsv1_1": (1, 1),
+    "tlsv1_2": (1, 2),
+    "tlsv1_3": (1, 3),
+    "tlsv1.2": (1, 2),
+    "tlsv1.3": (1, 3),
 }
 PQ_MARKERS = ("mlkem", "kyber", "sntrup", "hqc", "bikel", "frodo")
 SUFFIXES = {".toml", ".nix", ".yml", ".yaml", ".json"}
@@ -104,8 +115,7 @@ def audit(root):
         for lineno, line in enumerate(lines, 1):
             if SUB_FLOOR.search(line) and "tls13-floor: allow" not in line:
                 findings.append(
-                    f"{rel}:{lineno}: sub-TLS-1.3 minimum in config: "
-                    f"{line.strip()}"
+                    f"{rel}:{lineno}: sub-TLS-1.3 minimum in config: {line.strip()}"
                 )
     return findings
 

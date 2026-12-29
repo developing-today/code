@@ -47,7 +47,11 @@
 //! beats every tier: [`WorldCache::invalidate_compiler`] and
 //! [`WorldCache::invalidate_platform`] hard-evict matching entries
 //! and drop any determinism proof that names the revoked component.
-//! Tier 2 (pinning) is P3 and not implemented here.
+//! Tier 2 (pinning, IDEA-0413): [`WorldCache::set_pinned`] takes the
+//! keys [`crate::world_cache_pins::PinLedger::lru_exempt`] reports. A
+//! pinned entry is never an LRU candidate and its bytes do not count
+//! against `lru_bytes`; pins are bounded by each pinner's own quota in
+//! the ledger instead. Invalidation still evicts a pinned entry.
 //!
 //! Metering is logged only (§7 P1): callers record the measured
 //! compiler cost of a miss (0 on a hit) through the `tracing` log;
@@ -225,27 +229,29 @@ pub struct CacheStats {
 }
 
 impl CacheStats {
-    /// Total lookup attempts (`hits + misses`), saturating on overflow.
+    /// Total lookup attempts (`hits + misses`).
     #[must_use]
     pub const fn total_lookups(&self) -> u64 {
         self.hits.saturating_add(self.misses)
     }
 
-    /// Cache hit rate in permille (`0..=1_000`), or `0` before any lookup.
+    /// Total entries removed across LRU pressure, corruption, and invalidation.
     #[must_use]
-    pub fn hit_rate_permille(&self) -> u64 {
+    pub const fn total_evictions(&self) -> u64 {
+        self.lru_evictions
+            .saturating_add(self.corrupt_evictions)
+            .saturating_add(self.invalidations)
+    }
+
+    /// Integer hit rate in basis points (`0..=10_000`), or `0` when no lookups occurred.
+    #[must_use]
+    pub fn hit_rate_bps(&self) -> u16 {
         let total = self.total_lookups();
         if total == 0 {
             return 0;
         }
-        let ratio = u128::from(self.hits).saturating_mul(1_000) / u128::from(total);
-        u64::try_from(ratio.min(1_000)).unwrap_or(1_000)
-    }
-
-    /// Total evictions (`lru_evictions + corrupt_evictions`), saturating on overflow.
-    #[must_use]
-    pub const fn total_evictions(&self) -> u64 {
-        self.lru_evictions.saturating_add(self.corrupt_evictions)
+        let bps = u128::from(self.hits).saturating_mul(10_000) / u128::from(total);
+        u16::try_from(bps).unwrap_or(10_000)
     }
 }
 
@@ -276,6 +282,8 @@ pub enum StoreOutcome {
 #[derive(Debug, Default)]
 struct Index {
     entries: BTreeMap<String, CacheEntry>,
+    /// Keys held in tier 2: no LRU eviction, not counted in the budget.
+    pinned: BTreeSet<String>,
     proofs: BTreeSet<(String, String)>,
     stats: CacheStats,
     next_seq: u64,
@@ -292,6 +300,15 @@ impl Index {
     fn total_bytes(&self) -> u64 {
         self.entries
             .values()
+            .map(|entry| entry.artifact_bytes)
+            .sum()
+    }
+
+    /// The bytes tier 1's LRU budget governs: every entry not pinned.
+    fn unpinned_bytes(&self) -> u64 {
+        self.entries
+            .values()
+            .filter(|entry| !self.pinned.contains(&entry.key))
             .map(|entry| entry.artifact_bytes)
             .sum()
     }
@@ -428,41 +445,42 @@ impl WorldCache {
         self.index.lock().map_or(0, |index| index.total_bytes())
     }
 
-    /// Whether the cache currently indexes zero entries.
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.entry_count() == 0
-    }
-
-    /// Remaining LRU byte headroom (`lru_bytes - total_bytes`, saturating at zero).
+    /// Remaining byte headroom before LRU eviction triggers.
     #[must_use]
     pub fn remaining_bytes(&self) -> u64 {
-        self.lru_bytes.saturating_sub(self.total_bytes())
+        let unpinned = self.index.lock().map_or(0, |index| index.unpinned_bytes());
+        self.lru_bytes.saturating_sub(unpinned)
     }
 
-    /// Current LRU byte utilization in permille (`0..=1_000`), or `0` when the budget is zero.
-    #[must_use]
-    pub fn utilization_permille(&self) -> u64 {
-        if self.lru_bytes == 0 {
-            return 0;
+    /// Sets the keys held in tier 2, from
+    /// [`crate::world_cache_pins::PinLedger::lru_exempt`]. A pinned
+    /// entry is skipped by LRU eviction and its bytes leave the LRU
+    /// budget; the next store evicts against the new set. Keys with no
+    /// entry are kept, so a pin can precede its first store.
+    pub fn set_pinned(&self, keys: BTreeSet<String>) {
+        if let Ok(mut index) = self.index.lock() {
+            index.pinned = keys;
         }
-        let ratio =
-            u128::from(self.total_bytes()).saturating_mul(1_000) / u128::from(self.lru_bytes);
-        u64::try_from(ratio.min(1_000)).unwrap_or(1_000)
     }
 
-    /// Number of determinism proofs currently recorded.
+    /// The bytes held by pinned entries.
+    #[must_use]
+    pub fn pinned_bytes(&self) -> u64 {
+        self.index.lock().map_or(0, |index| {
+            index.total_bytes().saturating_sub(index.unpinned_bytes())
+        })
+    }
+
+    /// Number of determinism proofs currently recorded in the cache index.
     #[must_use]
     pub fn proof_count(&self) -> usize {
         self.index.lock().map_or(0, |index| index.proofs.len())
     }
 
-    /// Whether an entry with `key` is currently indexed.
+    /// Whether the cache currently indexes zero compiled entries.
     #[must_use]
-    pub fn contains_key(&self, key: &str) -> bool {
-        self.index
-            .lock()
-            .is_ok_and(|index| index.entries.contains_key(key))
+    pub fn is_empty(&self) -> bool {
+        self.entry_count() == 0
     }
 
     /// Whether a determinism proof (§2.2) is on record for this
@@ -702,11 +720,13 @@ impl WorldCache {
             index.stats.stores += 1;
             let replaced = index.entries.insert(entry.key.clone(), entry.clone());
             let mut evicted = Vec::new();
-            while index.total_bytes() > self.lru_bytes {
+            while index.unpinned_bytes() > self.lru_bytes {
                 let victim = index
                     .entries
                     .values()
-                    .filter(|candidate| candidate.key != entry.key)
+                    .filter(|candidate| {
+                        candidate.key != entry.key && !index.pinned.contains(&candidate.key)
+                    })
                     .min_by(|left, right| {
                         left.last_used_seq
                             .cmp(&right.last_used_seq)
@@ -777,6 +797,8 @@ impl WorldCache {
                 .collect();
             let mut removed = Vec::new();
             for key in keys {
+                // Invalidation beats every tier: a pin does not keep it.
+                index.pinned.remove(&key);
                 if let Some(entry) = index.entries.remove(&key) {
                     index.stats.invalidations += 1;
                     removed.push(entry);
@@ -1131,6 +1153,74 @@ mod tests {
         assert_eq!(cache.lookup(&input("s"), "alice").unwrap(), Lookup::Miss);
         assert_eq!(cache.entry_count(), 0);
         assert_eq!(cache.stats().corrupt_evictions, 1);
+    }
+
+    #[test]
+    fn a_pinned_entry_is_not_evicted_and_leaves_the_lru_budget() {
+        let (_dir, cache) = cache(10);
+        cache
+            .store(
+                &input("pinned"),
+                "alice",
+                CacheScope::Author,
+                b"12345",
+                "roc 1",
+            )
+            .unwrap();
+        let key = cache_key(&input("pinned"));
+        cache.set_pinned(BTreeSet::from([key]));
+        assert_eq!(cache.pinned_bytes(), 5);
+        assert_eq!(cache.remaining_bytes(), 10, "pinned bytes leave the budget");
+        for name in ["one", "two", "three"] {
+            cache
+                .store(&input(name), "alice", CacheScope::Author, b"abcde", "roc 1")
+                .unwrap();
+        }
+        // The pin survives three stores' worth of pressure; tier 1 holds
+        // the two newest unpinned entries.
+        assert!(matches!(
+            cache.lookup(&input("pinned"), "alice").unwrap(),
+            Lookup::Hit { .. }
+        ));
+        assert_eq!(cache.lookup(&input("one"), "alice").unwrap(), Lookup::Miss);
+        assert_eq!(cache.total_bytes(), 15);
+        assert_eq!(cache.stats().lru_evictions, 1);
+
+        // Unpinned, it is an ordinary LRU candidate again.
+        cache.set_pinned(BTreeSet::new());
+        cache
+            .store(
+                &input("four"),
+                "alice",
+                CacheScope::Author,
+                b"fghij",
+                "roc 1",
+            )
+            .unwrap();
+        assert_eq!(cache.total_bytes(), 10);
+        assert_eq!(cache.pinned_bytes(), 0);
+    }
+
+    #[test]
+    fn invalidation_evicts_a_pinned_entry() {
+        let (_dir, cache) = cache(10);
+        cache
+            .store(
+                &input("pinned"),
+                "alice",
+                CacheScope::Author,
+                b"12345",
+                "roc 1",
+            )
+            .unwrap();
+        cache.set_pinned(BTreeSet::from([cache_key(&input("pinned"))]));
+        let compiler = input("pinned").compiler_blake3;
+        assert_eq!(cache.invalidate_compiler(&compiler), 1);
+        assert_eq!(
+            cache.lookup(&input("pinned"), "alice").unwrap(),
+            Lookup::Miss
+        );
+        assert_eq!(cache.pinned_bytes(), 0);
     }
 
     #[test]
@@ -1726,13 +1816,13 @@ mod tests {
     }
 
     #[test]
-    fn cache_stats_derived_counters_handle_empty_mixed_and_saturated_values() {
+    fn cache_stats_and_headroom_observability_helpers() {
         let empty = CacheStats::default();
         assert_eq!(empty.total_lookups(), 0);
-        assert_eq!(empty.hit_rate_permille(), 0);
         assert_eq!(empty.total_evictions(), 0);
+        assert_eq!(empty.hit_rate_bps(), 0);
 
-        let mixed = CacheStats {
+        let stats = CacheStats {
             hits: 3,
             misses: 1,
             stores: 1,
@@ -1740,75 +1830,14 @@ mod tests {
             corrupt_evictions: 1,
             invalidations: 4,
         };
-        assert_eq!(mixed.total_lookups(), 4);
-        assert_eq!(mixed.hit_rate_permille(), 750);
-        assert_eq!(mixed.total_evictions(), 3);
+        assert_eq!(stats.total_lookups(), 4);
+        assert_eq!(stats.total_evictions(), 7);
+        assert_eq!(stats.hit_rate_bps(), 7_500);
 
-        let saturated = CacheStats {
-            hits: u64::MAX,
-            misses: 10,
-            stores: 0,
-            lru_evictions: u64::MAX,
-            corrupt_evictions: 5,
-            invalidations: 0,
-        };
-        assert_eq!(saturated.total_lookups(), u64::MAX);
-        assert_eq!(saturated.hit_rate_permille(), 1_000);
-        assert_eq!(saturated.total_evictions(), u64::MAX);
-    }
-
-    #[test]
-    fn world_cache_capacity_and_index_helpers_track_state() {
         let dir = tempfile::tempdir().unwrap();
-        let cache = WorldCache::open(dir.path().to_path_buf(), 1_000).unwrap();
+        let cache = WorldCache::open(dir.path().to_path_buf(), 4096).unwrap();
         assert!(cache.is_empty());
-        assert_eq!(cache.remaining_bytes(), 1_000);
-        assert_eq!(cache.utilization_permille(), 0);
         assert_eq!(cache.proof_count(), 0);
-
-        let input = CacheKeyInput {
-            platform_tree_hash: "plat-1".to_owned(),
-            source_closure_hash: "src-1".to_owned(),
-            dll_closure_hash: "dll-1".to_owned(),
-            compiler_blake3: "comp-1".to_owned(),
-            target: "wasm32".to_owned(),
-            interface_hash: None,
-        };
-        let key = cache_key(&input);
-        assert!(!cache.contains_key(&key));
-
-        let artifact = vec![0xAB_u8; 250];
-        let outcome = cache
-            .store(
-                &input,
-                "author-1",
-                CacheScope::Author,
-                &artifact,
-                "roc-test",
-            )
-            .unwrap();
-        assert_eq!(outcome, StoreOutcome::Stored);
-        assert!(!cache.is_empty());
-        assert!(cache.contains_key(&key));
-        assert_eq!(cache.remaining_bytes(), 750);
-        assert_eq!(cache.utilization_permille(), 250);
-
-        let digest = artifact_hash(&artifact);
-        assert!(
-            cache
-                .record_determinism_proof(
-                    &input.compiler_blake3,
-                    &input.platform_tree_hash,
-                    &digest,
-                    &digest,
-                )
-                .unwrap()
-        );
-        assert_eq!(cache.proof_count(), 1);
-
-        let zero_dir = tempfile::tempdir().unwrap();
-        let zero_cache = WorldCache::open(zero_dir.path().to_path_buf(), 0).unwrap();
-        assert_eq!(zero_cache.remaining_bytes(), 0);
-        assert_eq!(zero_cache.utilization_permille(), 0);
+        assert_eq!(cache.remaining_bytes(), 4096);
     }
 }

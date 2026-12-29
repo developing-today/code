@@ -297,7 +297,7 @@ pub enum NamespacePath {
 impl NamespacePath {
     /// Number of decoded path segments.
     #[must_use]
-    pub fn segment_count(&self) -> usize {
+    pub const fn segment_count(&self) -> usize {
         match self {
             Self::Text(segments) => segments.len(),
             Self::Bytes(segments) => segments.len(),
@@ -306,7 +306,7 @@ impl NamespacePath {
 
     /// Returns `true` when there are no decoded path segments.
     #[must_use]
-    pub fn is_empty(&self) -> bool {
+    pub const fn is_empty(&self) -> bool {
         self.segment_count() == 0
     }
 
@@ -539,7 +539,7 @@ impl NamespaceRegistry {
             Encoding::Extension(id) => {
                 let encoding = Encoding::Extension(id.clone());
                 let segments = uri.segment_bytes();
-                decode_extension(id, &segments).ok_or_else(|| {
+                decode_extension(id, &segments).ok_or({
                     ResolveError::UnsupportedEncoding {
                         namespace: name,
                         encoding,
@@ -924,7 +924,7 @@ mod tests {
                 |handler, declaration, path, query| {
                     assert_eq!(handler.0, "docs-handler");
                     assert_eq!(declaration.name(), "docs");
-                    assert!(query.is_empty());
+                    assert_eq!(query, []);
                     path.clone()
                 },
             )

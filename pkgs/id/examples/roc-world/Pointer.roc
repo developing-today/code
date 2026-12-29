@@ -28,6 +28,12 @@ Pointer := {}.{
 		}
 	}
 
+	## The release a host sends for a click with `button` ("primary" or
+	## "secondary") on cell `x`, `y`. Tests feed it to `update` to play a game
+	## the way the web and world hosts do.
+	click : Str, U64, U64 -> Str
+	click = |button, x, y| "{\"type\":\"pointer\",\"event\":\"release\",\"button\":\"${button}\",\"is_click\":true,\"x\":${x.to_str()},\"y\":${y.to_str()}}"
+
 	## A number member read with `U64.from_str`, and whether it was one.
 	number : RocJson, Str -> { found : Bool, value : U64 }
 	number = |doc, key| match RocJson.get_number(doc, key) {
@@ -64,3 +70,9 @@ expect {
 	!p.release and p.x == 0 and p.y == 2
 }
 expect !Pointer.read(event("not json")).release
+
+# A click reads back as the release it describes.
+expect {
+	p = Pointer.read(event(Pointer.click("secondary", 4, 7)))
+	p.release and p.is_click and p.button == "secondary" and p.x == 4 and p.y == 7
+}

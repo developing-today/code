@@ -8,6 +8,7 @@ full-page images are collected as a tar archive under TMPDIR.
 Invalid combinations are rejected before a runbook command is handed
 to an operator, and flag order is fixed so invocations diff cleanly.
 """
+
 from dataclasses import dataclass
 
 FORKS = ("main", "fsm", "vm", "init")
@@ -17,14 +18,14 @@ STATS_MODES = ("record", "relation")
 @dataclass(frozen=True)
 class WaldumpRequest:
     wal_path: str
-    relation: int | None = None      # relfilenode, -R
-    block: int | None = None         # block number, -B
-    fork: str | None = None          # -F
-    wait: bool = False               # -w: wait for WAL to become available
-    stats: str | None = None         # -z mode
-    save_fullpage: bool = False      # --save-fullpage
-    quiet: bool = False              # -q
-    tmpdir: str | None = None        # TMPDIR for the fullpage tar archive
+    relation: int | None = None  # relfilenode, -R
+    block: int | None = None  # block number, -B
+    fork: str | None = None  # -F
+    wait: bool = False  # -w: wait for WAL to become available
+    stats: str | None = None  # -z mode
+    save_fullpage: bool = False  # --save-fullpage
+    quiet: bool = False  # -q
+    tmpdir: str | None = None  # TMPDIR for the fullpage tar archive
 
 
 def validate(req: WaldumpRequest) -> list[str]:
@@ -39,7 +40,8 @@ def validate(req: WaldumpRequest) -> list[str]:
         if req.relation is None:
             violations.append(
                 "-B block filtering requires -R relation; a bare block "
-                "number matches every relation in the segment")
+                "number matches every relation in the segment"
+            )
     if req.fork is not None:
         if req.fork not in FORKS:
             violations.append(f"fork must be one of {FORKS}")
@@ -49,13 +51,14 @@ def validate(req: WaldumpRequest) -> list[str]:
         violations.append(f"stats mode must be one of {STATS_MODES}")
     if req.quiet and req.stats is not None:
         violations.append(
-            "-q suppresses the record output that -z statistics "
-            "summarize; pick one")
+            "-q suppresses the record output that -z statistics summarize; pick one"
+        )
     if req.save_fullpage:
         if not req.tmpdir:
             violations.append(
                 "--save-fullpage writes a tar archive under TMPDIR; "
-                "set tmpdir explicitly so the archive is findable")
+                "set tmpdir explicitly so the archive is findable"
+            )
         elif not req.tmpdir.startswith("/"):
             violations.append("tmpdir must be an absolute path")
     return violations

@@ -336,7 +336,11 @@ mod tests {
                 "duplicate dimension {}",
                 dim.name
             );
-            assert!(is_role_name(dim.name), "invalid dimension name {}", dim.name);
+            assert!(
+                is_role_name(dim.name),
+                "invalid dimension name {}",
+                dim.name
+            );
             let mut seen_tokens = std::collections::BTreeSet::new();
             for token in dim.tokens {
                 assert!(
@@ -358,15 +362,19 @@ mod tests {
 
     #[test]
     fn parse_and_format_assert_slot_round_trip() {
-        let parsed =
-            parse_assert_slot(" tone accent , emphasis primary , pad space-4 , corner corner-rounded ")
-                .unwrap();
+        let parsed = parse_assert_slot(
+            " tone accent , emphasis primary , pad space-4 , corner corner-rounded ",
+        )
+        .unwrap();
         assert_eq!(parsed.len(), 4);
         assert_eq!(
             format_assert_slot(&parsed),
             "tone accent, emphasis primary, pad space-4, corner corner-rounded"
         );
-        assert_eq!(parse_assert_slot(&format_assert_slot(&parsed)).unwrap(), parsed);
+        assert_eq!(
+            parse_assert_slot(&format_assert_slot(&parsed)).unwrap(),
+            parsed
+        );
     }
 
     #[test]

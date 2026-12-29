@@ -41,6 +41,7 @@ use crate::constitution::{Authority, Charter, ConstitutionError, Power};
 /// exercised and when it was taken. Only community-authority powers
 /// (content rules and their kin) produce appealable decisions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AppealedDecision {
     /// The power the decision exercised.
     pub power: Power,
@@ -50,7 +51,7 @@ pub struct AppealedDecision {
 
 /// Where an [`Appeal`] stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum AppealStatus {
     /// Waiting at `level` for that level's decision.
     Open {
@@ -67,6 +68,7 @@ pub enum AppealStatus {
 /// levels. Created by [`Appeal::file`]; advanced by
 /// [`Appeal::decide`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Appeal {
     decision: AppealedDecision,
     filed_at_ms: u64,
@@ -237,6 +239,7 @@ pub enum QueueState {
 
 /// One queued submission and the distinct reviewers who approved it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Submission {
     approvals: BTreeSet<String>,
     state: QueueState,
@@ -244,6 +247,7 @@ struct Submission {
 
 /// The opt-in pre-approval queue over submission ids.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PreApprovalQueue {
     submissions: BTreeMap<u64, Submission>,
 }
@@ -586,5 +590,56 @@ mod tests {
             queue.approve(&c, 4, "").unwrap_err().class(),
             "empty_reviewer"
         );
+    }
+
+    #[test]
+    fn serde_rejects_unknown_fields_on_workflow_records() {
+        let decision = AppealedDecision {
+            power: Power::ContentRules,
+            decided_at_ms: 1_000,
+        };
+        let mut dec_val = serde_json::to_value(decision).unwrap();
+        dec_val
+            .as_object_mut()
+            .unwrap()
+            .insert("smuggled".to_owned(), serde_json::json!(true));
+        assert!(serde_json::from_value::<AppealedDecision>(dec_val).is_err());
+
+        let status = AppealStatus::Open { level: 1 };
+        let mut status_val = serde_json::to_value(status).unwrap();
+        status_val
+            .get_mut("open")
+            .unwrap()
+            .as_object_mut()
+            .unwrap()
+            .insert("extra".to_owned(), serde_json::json!(1));
+        assert!(serde_json::from_value::<AppealStatus>(status_val).is_err());
+
+        let c = charter();
+        let appeal = Appeal::file(&c, decision, 2_000).unwrap();
+        let mut appeal_val = serde_json::to_value(&appeal).unwrap();
+        appeal_val
+            .as_object_mut()
+            .unwrap()
+            .insert("bypass".to_owned(), serde_json::json!(true));
+        assert!(serde_json::from_value::<Appeal>(appeal_val).is_err());
+
+        let mut c_queue = charter();
+        c_queue.pre_approval = true;
+        let mut queue = PreApprovalQueue::new();
+        queue.submit(&c_queue, 7).unwrap();
+        let mut queue_val = serde_json::to_value(&queue).unwrap();
+        queue_val
+            .as_object_mut()
+            .unwrap()
+            .insert("extra_queue_field".to_owned(), serde_json::json!(true));
+        assert!(serde_json::from_value::<PreApprovalQueue>(queue_val).is_err());
+
+        let mut queue_sub_val = serde_json::to_value(&queue).unwrap();
+        queue_sub_val["submissions"]["7"]
+            .as_object_mut()
+            .unwrap()
+            .insert("smuggled_approval".to_owned(), serde_json::json!(true));
+        assert!(serde_json::from_value::<PreApprovalQueue>(queue_sub_val).is_err());
     }
 }

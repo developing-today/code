@@ -6,9 +6,9 @@
 - **Require empty**: `false`
 
 | Create | Update | Replace | Delete | Forget | Read | No-op |
-| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 | 0 | 0 | 0 | 0 | 0 | 37 |
+| -----: | -----: | ------: | -----: | -----: | ---: | ----: |
+|      1 |      0 |       0 |      0 |      0 |    0 |    37 |
 
-| Address | Classification | Actions | Importing |
-| --- | --- | --- | --- |
-| `cloudflare_r2_custom_domain.pki_primary` | `create` | `create` | `false` |
+| Address                                   | Classification | Actions  | Importing |
+| ----------------------------------------- | -------------- | -------- | --------- |
+| `cloudflare_r2_custom_domain.pki_primary` | `create`       | `create` | `false`   |

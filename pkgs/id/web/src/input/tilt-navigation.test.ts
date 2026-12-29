@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { createTiltNavigationMapper, dragTiltVector, gamepadTiltVector, normalizeTiltVector, TILT_DEAD_ZONE } from "./tilt-navigation";
+import {
+  createTiltNavigationMapper,
+  dragTiltVector,
+  gamepadTiltVector,
+  normalizeTiltVector,
+  TILT_DEAD_ZONE,
+} from "./tilt-navigation";
 
 const sample = (xRadS: number, yRadS: number, elapsedSinceActivationUs: number) => ({
   xRadS,

@@ -43,8 +43,45 @@ jobs:
           node pm-stack/voice-line-worker/scripts/check-environment.mjs "$VOICE_LINE_ENVIRONMENT"
           echo "name=$VOICE_LINE_ENVIRONMENT" >> "$GITHUB_OUTPUT"
 
+  # Offline contract tests run independently of the protected
+  # environment gate (#28813): while the environment is missing
+  # (repo-admin hands step), verify-environment fails first and
+  # code regressions in the same push were invisible. This job
+  # needs no environment and no secrets.
+  test:
+    if: github.repository == 'developing-today/code' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.22.0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - name: Stage the pinned CI toolchain without replacing operator files
+        working-directory: pm-stack/voice-line-worker
+        run: |
+          set -euo pipefail
+          mkdir -p -- .cloudflare
+          mkdir -m 700 -- .cloudflare/voice-line-release
+          install -m 644 -- ci/package.json ci/bun.lock .cloudflare/voice-line-release/
+          cp -R -- src scripts test cloudflare.config.ts tsconfig.json .cloudflare/voice-line-release/
+          install -m 644 -- ci/deployment-config.check.mjs .cloudflare/voice-line-release/test/deployment-config.test.mjs
+      - name: Install worker dependencies
+        working-directory: pm-stack/voice-line-worker/.cloudflare/voice-line-release
+        run: bun install --frozen-lockfile --ignore-scripts
+      - name: Test offline worker and deployment contracts
+        working-directory: pm-stack/voice-line-worker/.cloudflare/voice-line-release
+        run: |
+          bun test
+          node --test test/{deployment-config,deploy-contract,release-safety}.test.mjs
+          bun run typecheck
+
   upload:
-    needs: verify-environment
+    needs: [verify-environment, test]
     if: github.repository == 'developing-today/code' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 20

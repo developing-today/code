@@ -240,7 +240,7 @@ impl Default for WorldMemoryBudget {
 ///
 /// The definition lives here since the Phase 1 crate split (#3447):
 /// the `sandbox` module re-exports it at its historical path.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SandboxLimits {
     /// Maximum compiled Wasm module size, in bytes.
     pub module_bytes: usize,
@@ -362,7 +362,7 @@ pub struct RuntimeLimits {
 /// that ceiling is clamped during [`Self::resolve`]. This type changes no
 /// running instance and does not grant capabilities or enable native code.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct WorldExecutionProfile {
     /// Requested Wasm fuel limit; `None` inherits the server ceiling.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -919,5 +919,17 @@ mod tests {
         let empty_zero = WorldMemoryBudget::new(0);
         assert_eq!(empty_zero.utilization_bps(), 0);
         assert!(empty_zero.is_at_limit());
+    }
+
+    #[test]
+    fn serde_rejects_unknown_fields_on_world_execution_profile() {
+        let empty: WorldExecutionProfile = serde_json::from_str("{}").unwrap();
+        assert_eq!(empty, WorldExecutionProfile::default());
+
+        let mut val = serde_json::to_value(WorldExecutionProfile::default()).unwrap();
+        val.as_object_mut()
+            .unwrap()
+            .insert("unlimited_override".to_owned(), serde_json::json!(true));
+        assert!(serde_json::from_value::<WorldExecutionProfile>(val).is_err());
     }
 }

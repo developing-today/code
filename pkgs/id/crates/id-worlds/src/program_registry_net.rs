@@ -984,7 +984,10 @@ mod proptests {
                     signature,
                 }
             }),
-            (prop::option::of(any::<u64>()), prop::option::of(0_usize..=10_000_usize))
+            (
+                prop::option::of(any::<u64>()),
+                prop::option::of(0_usize..=10_000_usize)
+            )
                 .prop_map(|(offset, limit)| RegistryRequest::Tombstones { offset, limit }),
         ]
     }

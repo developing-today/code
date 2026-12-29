@@ -9,6 +9,7 @@ Grounded in doc/20261217202802_research_supplement-rfc1995-dns-ixfr-incremental-
 (batch 21513-b314 Track E, cells E415-E417). Refs #21513, #18437, #20785.
 Library module; no command line (operator-script contract #3352).
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -21,8 +22,9 @@ class Record:
     serial: int | None = None  # SOA serial; required for SOA records
 
 
-def classify_transfer(records: list[Record], *, nscount: int = 0,
-                      tc: bool = False) -> str:
+def classify_transfer(
+    records: list[Record], *, nscount: int = 0, tc: bool = False
+) -> str:
     """Return "axfr" or "ixfr"; raise ValueError on framing violations."""
     if nscount != 0:
         raise ValueError("zone transfer responses must have NSCOUNT == 0")

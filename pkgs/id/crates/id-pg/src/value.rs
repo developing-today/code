@@ -172,8 +172,14 @@ mod tests {
     fn literal_and_quoted_literal_handle_escaping_and_refusals() {
         assert_eq!(Value::Bool(false).literal(), Ok("false".to_owned()));
         assert_eq!(Value::Int(-7).literal(), Ok("-7".to_owned()));
-        assert_eq!(Value::Text("plain".to_owned()).quoted_literal(), Ok("plain".to_owned()));
-        assert_eq!(Value::Text(String::new()).quoted_literal(), Ok("\"\"".to_owned()));
+        assert_eq!(
+            Value::Text("plain".to_owned()).quoted_literal(),
+            Ok("plain".to_owned())
+        );
+        assert_eq!(
+            Value::Text(String::new()).quoted_literal(),
+            Ok("\"\"".to_owned())
+        );
         assert_eq!(
             Value::Text("a,b".to_owned()).quoted_literal(),
             Ok("\"a,b\"".to_owned())

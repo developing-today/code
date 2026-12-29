@@ -80,7 +80,7 @@ replication slot's consistent point:
 ## Scheduling around DDL
 
 - `pg_dump` takes `ACCESS SHARE` locks; DDL needing `ACCESS
-  EXCLUSIVE` (most `ALTER TABLE`, non-concurrent index builds) waits
+EXCLUSIVE` (most `ALTER TABLE`, non-concurrent index builds) waits
   behind it, and everything queues behind the DDL. Schedule dumps
   outside migration windows, and set a short `lock_timeout` on
   migrations so they fail fast instead of forming a lock queue.

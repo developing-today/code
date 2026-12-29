@@ -768,4 +768,206 @@ mod tests {
             "{error:#}"
         );
     }
+
+    mod admission_proptests {
+        use proptest::prelude::*;
+
+        use super::*;
+
+        fn small_rt() -> tokio::runtime::Runtime {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("build current-thread tokio runtime")
+        }
+
+        fn arb_verb_str() -> impl Strategy<Value = &'static str> {
+            prop_oneof![Just("speak"), Just("enter")]
+        }
+
+        fn arb_tag_name() -> impl Strategy<Value = String> {
+            "[a-z][a-z0-9_-]{0,15}"
+        }
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(24))]
+
+            #[test]
+            fn bad_or_oversized_admin_token_without_signature_is_always_refused(
+                token in prop_oneof![
+                    "[a-zA-Z0-9_-]{0,32}".prop_filter("must not match secret", |s| s != "secret"),
+                    Just("x".repeat(MAX_ADMIN_TOKEN_BYTES + 1)),
+                ],
+                verb in arb_verb_str(),
+            ) {
+                let rt = small_rt();
+                let res = rt.block_on(async {
+                    let (hub, _, _) = moderated_hub();
+                    let req = serde_json::json!({
+                        "type": "clear_world_lock",
+                        "verb": verb,
+                        "admin_token": token,
+                    });
+                    admission_http(&hub, Some("lobby"), req).await
+                });
+                match res {
+                    Err(AdmissionHttpError::Refused(err)) => {
+                        prop_assert!(
+                            matches!(err.downcast_ref::<Refusal>(), Some(Refusal::Unauthenticated(_))),
+                            "expected Unauthenticated refusal, got {err:#}"
+                        );
+                    }
+                    other => prop_assert!(false, "expected Refused, got {other:?}"),
+                }
+            }
+
+            #[test]
+            fn non_admission_frames_are_refused_before_world_lease(
+                world_name in "[a-z][a-z0-9-]{1,12}",
+                cap in "[a-z]{1,12}",
+            ) {
+                let rt = small_rt();
+                let res = rt.block_on(async {
+                    let (hub, _, _) = moderated_hub();
+                    let other = serde_json::json!({
+                        "type": "info",
+                        "capability": cap,
+                    });
+                    admission_http(&hub, Some(&world_name), other).await
+                });
+                prop_assert!(matches!(res, Err(AdmissionHttpError::Refused(_))));
+            }
+
+            #[test]
+            fn unknown_world_names_always_return_lease_error(
+                world_name in "[a-z][a-z0-9-]{1,12}".prop_filter("must not be lobby", |s| s != "lobby"),
+            ) {
+                let rt = small_rt();
+                let res = rt.block_on(async {
+                    let (hub, _, _) = moderated_hub();
+                    let list = serde_json::json!({
+                        "type": "get_world_locks",
+                        "admin_token": "secret",
+                    });
+                    admission_http(&hub, Some(&world_name), list).await
+                });
+                prop_assert!(matches!(res, Err(AdmissionHttpError::Lease(_))));
+            }
+
+            #[test]
+            fn set_and_clear_world_lock_state_machine_invariants(
+                verb in arb_verb_str(),
+                ops in prop::collection::vec(any::<bool>(), 1..10),
+                tag in arb_tag_name(),
+            ) {
+                let rt = small_rt();
+                rt.block_on(async {
+                    let (hub, _, _) = moderated_hub();
+                    let lease = hub.lease(None, None).await.unwrap();
+                    let mut expected_version = 0u64;
+                    let mut is_locked = false;
+
+                    for do_set in ops {
+                        if do_set {
+                            let set = serde_json::json!({
+                                "type": "set_world_lock",
+                                "verb": verb,
+                                "lock": {"not": {"tag": tag}},
+                                "admin_token": "secret",
+                            });
+                            match run(&hub, &lease, set).await.unwrap() {
+                                AdmissionReply::LockSet { version, .. } => {
+                                    expected_version = if is_locked {
+                                        expected_version + 1
+                                    } else {
+                                        1
+                                    };
+                                    assert_eq!(version, expected_version);
+                                    is_locked = true;
+                                }
+                                _ => panic!("expected LockSet reply"),
+                            }
+                        } else {
+                            let clear = serde_json::json!({
+                                "type": "clear_world_lock",
+                                "verb": verb,
+                                "admin_token": "secret",
+                            });
+                            match run(&hub, &lease, clear).await.unwrap() {
+                                AdmissionReply::LockCleared { cleared, .. } => {
+                                    assert_eq!(cleared, is_locked);
+                                    is_locked = false;
+                                    expected_version = 0;
+                                }
+                                _ => panic!("expected LockCleared reply"),
+                            }
+                        }
+
+                        let list = serde_json::json!({
+                            "type": "get_world_locks",
+                            "admin_token": "secret",
+                        });
+                        match run(&hub, &lease, list).await.unwrap() {
+                            AdmissionReply::Locks(locks) => {
+                                assert_eq!(locks.len(), usize::from(is_locked));
+                            }
+                            _ => panic!("expected Locks reply"),
+                        }
+                    }
+                });
+            }
+
+            #[test]
+            fn tag_idempotence_and_lock_dry_run_consistency(
+                tag in arb_tag_name(),
+                ops in prop::collection::vec(any::<bool>(), 1..8),
+            ) {
+                let rt = small_rt();
+                rt.block_on(async {
+                    let (hub, _, moderator) = moderated_hub();
+                    let lease = hub.lease(None, None).await.unwrap();
+                    let set = serde_json::json!({
+                        "type": "set_world_lock",
+                        "verb": "speak",
+                        "lock": {"not": {"tag": tag}},
+                        "admin_token": "secret",
+                    });
+                    run(&hub, &lease, set).await.unwrap();
+
+                    let mut carried_state = false;
+                    for do_add in ops {
+                        let req = serde_json::json!({
+                            "type": if do_add { "add_tag" } else { "remove_tag" },
+                            "subject": moderator,
+                            "tag": tag,
+                            "admin_token": "secret",
+                        });
+                        match run(&hub, &lease, req).await.unwrap() {
+                            AdmissionReply::Tag { carried, changed, .. } => {
+                                assert_eq!(carried, do_add);
+                                assert_eq!(changed, carried_state != do_add);
+                                carried_state = do_add;
+                            }
+                            _ => panic!("expected Tag reply"),
+                        }
+
+                        let dry_run = serde_json::json!({
+                            "type": "test_world_lock",
+                            "verb": "speak",
+                            "subject": moderator,
+                            "admin_token": "secret",
+                        });
+                        match run(&hub, &lease, dry_run).await.unwrap() {
+                            AdmissionReply::Test { locked, admitted, deciding, .. } => {
+                                assert!(locked);
+                                assert_eq!(admitted, !carried_state);
+                                assert!(deciding.is_some());
+                            }
+                            _ => panic!("expected Test reply"),
+                        }
+                    }
+                });
+            }
+        }
+    }
 }

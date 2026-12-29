@@ -497,7 +497,9 @@ export function renderPlainText(container, text, opts = {}) {
   const wrapper = docRef.createElement("div");
   wrapper.className = "plain-view";
 
-  const tttMatch = /^([XO-]{9})\s+plays=(\d+)\s+(.*)$/.exec(str.trim());
+  // Tic-Tac-Toe's first line is its board; any lines after it are its
+  // scoreboard and help, kept in the plain text below the grid.
+  const tttMatch = /^([XO-]{9})\s+plays=(\d+)\s+(.*)$/.exec(str.trim().split("\n")[0]);
   if (tttMatch) {
     const [, board, plays, status] = tttMatch;
     const grid = docRef.createElement("div");
@@ -1775,6 +1777,30 @@ export function renderForm(container, doc, opts = {}) {
   container.replaceChildren(formEl);
 }
 
+// Touch devices can synthesize a click on the replacement DOM node if a
+// widget view refreshes with a finger still down. Only the actual element
+// where the touch began may handle the resulting click. Preserve mouse,
+// keyboard and assistive activations that do not originate from a touch.
+function listenWidgetActivation(element, emit) {
+  let touched = false;
+  element.addEventListener("pointerdown", (event) => {
+    if (event.pointerType === "touch") touched = true;
+  });
+  element.addEventListener("touchstart", () => { touched = true; });
+  const cancel = () => { touched = false; };
+  element.addEventListener("pointercancel", cancel);
+  element.addEventListener("touchcancel", cancel);
+  element.addEventListener("click", (event) => {
+    event.preventDefault();
+    const touch = event.pointerType === "touch" || event.sourceCapabilities?.firesTouchEvents === true;
+    if (touch) {
+      if (!touched) return;
+      touched = false;
+    }
+    emit();
+  });
+}
+
 /**
  * Render a `WidgetSurface` v1 document into `container`.
  * @param {HTMLElement} container
@@ -1822,6 +1848,13 @@ export function renderWidget(container, doc, opts = {}) {
     const action = sanitizeControlChars(firstPrimitiveString([ctrlAction, id], id), false);
     const ctrlKind = own(ctrl, "kind");
 
+    const emit = () => {
+      if (opts.onAction) {
+        opts.onAction(action, ctrl);
+      } else if (opts.onInput) {
+        opts.onInput(action);
+      }
+    };
     if (ctrlKind === "link") {
       const link = docRef.createElement("a");
       link.className = "world-widget-link";
@@ -1833,14 +1866,7 @@ export function renderWidget(container, doc, opts = {}) {
       }
       link.dataset.controlId = id;
       link.textContent = label;
-      link.addEventListener("click", (ev) => {
-        ev?.preventDefault?.();
-        if (opts.onAction) {
-          opts.onAction(action, ctrl);
-        } else if (opts.onInput) {
-          opts.onInput(action);
-        }
-      });
+      listenWidgetActivation(link, emit);
       controlsEl.append(link);
     } else {
       const btn = docRef.createElement("button");
@@ -1853,13 +1879,7 @@ export function renderWidget(container, doc, opts = {}) {
         btn.setAttribute("aria-pressed", own(ctrl, "on") ? "true" : "false");
       }
       btn.textContent = label;
-      btn.addEventListener("click", () => {
-        if (opts.onAction) {
-          opts.onAction(action, ctrl);
-        } else if (opts.onInput) {
-          opts.onInput(action);
-        }
-      });
+      listenWidgetActivation(btn, emit);
       controlsEl.append(btn);
     }
   }

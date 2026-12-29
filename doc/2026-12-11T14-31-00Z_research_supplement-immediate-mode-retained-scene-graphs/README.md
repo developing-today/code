@@ -59,3 +59,9 @@ Custom GPU-rendered UIs are invisible to OS screen readers, voice control, and k
 4. [Skia Documentation](https://skia.org/docs/)
 5. [AccessKit](https://accesskit.dev/)
 6. [AccessKit Repository](https://github.com/AccessKit/accesskit)
+   | Component | Paradigm | Implementation Stack | Primary Strength | Primary Trade-Off |
+   | --- | --- | --- | --- | --- |
+   | egui / Dear ImGui | Immediate-mode UI | Rust / C++ | Zero state-sync boilerplate | Complex multi-pass layout and text shaping limits |
+   | Vello | GPU compute-shader 2D | Pure Rust (`wgpu`) | High scene throughput, clean Rust build | Younger ecosystem and GPU compute requirements |
+   | Skia | Hybrid CPU/GPU 2D | C++ | Mature typography, color, and platform coverage | Heavy C++ toolchain and binary size |
+   | AccessKit | Retained semantic tree | Pure Rust | Native screen-reader support across OSes | Requires maintaining stable node IDs across frames |

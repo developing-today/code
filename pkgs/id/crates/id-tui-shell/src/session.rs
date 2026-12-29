@@ -61,7 +61,6 @@ impl SessionError {
     }
 }
 
-
 /// What one folded host frame changed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Update {

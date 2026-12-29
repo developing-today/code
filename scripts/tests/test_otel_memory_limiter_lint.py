@@ -35,7 +35,8 @@ class OtelMemoryLimiterLintTest(unittest.TestCase):
     def test_limiter_must_be_first_in_every_pipeline(self):
         config = clean_config()
         config["service"]["pipelines"]["metrics"]["processors"] = [
-            "batch", "memory_limiter",
+            "batch",
+            "memory_limiter",
         ]
         errors, _ = validate_config(config)
         self.assertEqual(1, len(errors))
@@ -86,7 +87,9 @@ class OtelMemoryLimiterLintTest(unittest.TestCase):
     def test_undefined_and_unused_instances(self):
         config = clean_config()
         config["processors"]["memory_limiter/spare"] = {
-            "check_interval": "1s", "limit_mib": 100, "spike_limit_mib": 20,
+            "check_interval": "1s",
+            "limit_mib": 100,
+            "spike_limit_mib": 20,
         }
         errors, warnings = validate_config(config)
         self.assertEqual([], errors)
@@ -99,3 +102,27 @@ class OtelMemoryLimiterLintTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OtelMemoryLimiterThresholdTest(unittest.TestCase):
+    """#25576: exactly one limit form, spike < limit, check_interval != 0."""
+
+    def test_both_limit_forms_rejected(self):
+        config = clean_config()
+        config["processors"]["memory_limiter"]["limit_percentage"] = 80
+        config["processors"]["memory_limiter"]["spike_limit_percentage"] = 20
+        errors, _ = validate_config(config)
+        self.assertTrue(any("exactly one" in e for e in errors))
+
+    def test_spike_must_be_below_limit(self):
+        config = clean_config()
+        config["processors"]["memory_limiter"]["spike_limit_mib"] = 1500
+        errors, _ = validate_config(config)
+        self.assertTrue(any("must be < limit_mib" in e for e in errors))
+
+    def test_zero_check_interval_rejected(self):
+        for value in ("0s", "0ms", 0):
+            config = clean_config()
+            config["processors"]["memory_limiter"]["check_interval"] = value
+            errors, _ = validate_config(config)
+            self.assertTrue(any("check_interval" in e for e in errors), value)

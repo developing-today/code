@@ -10,14 +10,17 @@ Grounded in doc/20261217194804_research_supplement-rfc2231-mime-parameter-contin
 (batch 21513-b313 Track C, cells C415-C417). Refs #21513, #18437, #20785.
 Library module; no command line (operator-script contract #3352).
 """
+
 from __future__ import annotations
 
 import re
 from urllib.parse import quote_from_bytes, unquote_to_bytes
 
 _ATTR_CHAR = re.compile(r"^[A-Za-z0-9!#$&+\-.^_`|~]+$")
-_PARAM = re.compile(r';\s*([A-Za-z0-9!#$&+\-.^_`|~*]+)\s*=\s*'
-                    r'("(?:[^"\\]|\\.)*"|[^;]*)')
+_PARAM = re.compile(
+    r";\s*([A-Za-z0-9!#$&+\-.^_`|~*]+)\s*=\s*"
+    r'("(?:[^"\\]|\\.)*"|[^;]*)'
+)
 
 
 def _params(header: str) -> dict[str, str]:

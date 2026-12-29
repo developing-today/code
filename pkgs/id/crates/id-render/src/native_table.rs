@@ -277,6 +277,18 @@ pub const CONTROL_ROWS: &[ControlRow] = &[
         windows: "settings page layout",
         gnome: "AdwPreferencesWindow",
     },
+    ControlRow {
+        kind: "preference",
+        mac: "settings row control",
+        windows: "SettingsCard control",
+        gnome: "AdwActionRow",
+    },
+    ControlRow {
+        kind: "split",
+        mac: "NSSplitView",
+        windows: "SplitView",
+        gnome: "GtkPaned",
+    },
 ];
 
 /// The control for a variant-driven kind on `platform` (#5852 §2,
@@ -726,7 +738,10 @@ mod tests {
         assert!(supports_kind("field"));
         assert!(supports_kind("split"));
         assert!(!supports_kind("unknown-kind"));
-        assert_eq!(variant_control("field", Some("choice"), "gnome"), Some("GtkDropDown"));
+        assert_eq!(
+            variant_control("field", Some("choice"), "gnome"),
+            Some("GtkDropDown")
+        );
         assert_eq!(variant_control("split", Some("v"), "mac"), Some("VStack"));
     }
 

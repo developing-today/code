@@ -40,9 +40,11 @@ fleet kv snapshot /backups/kv-$(date -u +%Y%m%dT%H%M%SZ).db
   lost unless the old host's `local.db` and `local.db-wal` survive. In that
   case, open them in place instead of restoring: SQLite replays the WAL on
   open, so no committed write is lost.
-- When only snapshots survive, the recovery point is the age of the newest
-  snapshot, at most 6 hours. Lost local writes were never swept to a
-  central store, because Phase 1 has none.
+- When only snapshots survive, the local recovery point is the age of the
+  newest snapshot, at most 6 hours. Writes already swept to the central
+  plane via `fleet kv sync` survive centrally (see
+  [Running the `fleet kv` central plane](kv-central.md)); only unswept
+  local writes made after the last snapshot are lost.
 
 ## Restore on a fresh host
 
@@ -74,3 +76,7 @@ A `kill -9` in the middle of `fleet kv set` leaves either the old row or
 the whole new row, never a half row. Each committed version has exactly
 one pending outbox intent. `pkgs/fleet/crates/fleet-kv/tests/crash_recovery.rs`
 checks this by killing a real writer process at six points.
+
+## Related documentation
+
+- [Fleet schedule registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of recurring fleet automation, scheduled GitHub Actions workflows, and host timer cadences across the estate.

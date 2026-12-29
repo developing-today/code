@@ -95,7 +95,8 @@ for (let round = 0; round < 120; round++) {
 	near(one.match(/drops ([\d.]+) V/)[1], drop, 0.001);
 	near(both.match(/drops ([\d.]+) V/)[1], 2 * drop, 0.001);
 	near(both.match(/\(([\d.]+)% of/)[1], (200 * drop) / volts, 0.1);
-	const advice = lines.at(-1);
+	const advice = lines.find((l) => l.startsWith("For at most") || l.startsWith("No size here"));
+	assert.ok(lines.includes("Buttons: [play] [score] [example] [help]"));
 	const fits = list.filter(
 		(s) =>
 			2 * ohms(areaOf(kind, s), metal) * amps * run <= (most / 100) * volts,

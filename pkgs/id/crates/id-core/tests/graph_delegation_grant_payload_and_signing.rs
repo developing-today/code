@@ -275,7 +275,7 @@ fn delegation_open_and_admit_reject_unexpected_envelope_headers_and_wrong_profil
     ));
 
     let utf8_payload = b"not-blake3".to_vec();
-    let mut wrong_profile = signed.body.clone();
+    let mut wrong_profile = signed.body;
     wrong_profile.payload_length = u64::try_from(utf8_payload.len()).unwrap();
     wrong_profile.payload_id =
         PayloadId::of(HashProfile::AtlasChunkSha256Utf8, &utf8_payload).unwrap();

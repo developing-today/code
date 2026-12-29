@@ -50,3 +50,8 @@ PostgreSQL automatically forces re-analysis and re-planning whenever referenced 
 
 - [PostgreSQL Documentation: PREPARE](https://www.postgresql.org/docs/current/sql-prepare.html)
 - [PostgreSQL Documentation: 19.7 Query Planning (`plan_cache_mode`)](https://www.postgresql.org/docs/current/runtime-config-query.html)
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Sudden latency cliff on the 6th execution of a prepared query | `plan_cache_mode = auto` switches to a generic plan that misses skewed MCVs or partial indexes | Verify with `EXPLAIN EXECUTE` (check for `$1` vs literals); set `plan_cache_mode = force_custom_plan` for skewed-tenant queries |
+  | Silent resolution to wrong schema table after DDL | Unqualified table name in cached prepared statement when a shadowing table is added earlier in `search_path` | Schema-qualify table names in prepared statements and PL/pgSQL functions |
+  | Session-scoped `PREPARE` collisions across pooled clients | Prepared statements live per backend session (`pg_prepared_statements`) | Ensure transaction-mode poolers either disable client named prepared statements or support protocol-level prepared statement multiplexing |

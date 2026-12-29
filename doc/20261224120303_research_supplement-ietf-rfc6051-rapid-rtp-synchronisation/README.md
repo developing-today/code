@@ -11,11 +11,11 @@ In standard RTP (RFC 3550), receivers cannot synchronize related media flows (su
 
 ## 2. Three Acceleration Mechanisms Defined by RFC 6051
 
-| Mechanism | Section | How It Reduces Sync Delay |
-| --- | --- | --- |
-| **Reduced Initial RTCP Interval (SSM)** | Section 3.1 | Allows Source-Specific Multicast (SSM) senders to transmit initial RTCP SRs promptly when starting a session rather than waiting a full randomized interval. |
-| **Rapid Resynchronisation Request (RSR)** | Section 3.2 | Defines an RTP/AVPF (RFC 4585) transport-layer feedback message enabling a late-joining receiver to explicitly request an immediate RTCP SR from the sender. |
-| **In-Band NTP Header Extensions** | Section 3.3 | Defines RFC 5285 RTP header extensions carrying the 64-bit (or 56-bit) NTP timestamp directly in RTP packets so receivers synchronize without waiting for RTCP. |
+| Mechanism                                 | Section     | How It Reduces Sync Delay                                                                                                                                       |
+| ----------------------------------------- | ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Reduced Initial RTCP Interval (SSM)**   | Section 3.1 | Allows Source-Specific Multicast (SSM) senders to transmit initial RTCP SRs promptly when starting a session rather than waiting a full randomized interval.    |
+| **Rapid Resynchronisation Request (RSR)** | Section 3.2 | Defines an RTP/AVPF (RFC 4585) transport-layer feedback message enabling a late-joining receiver to explicitly request an immediate RTCP SR from the sender.    |
+| **In-Band NTP Header Extensions**         | Section 3.3 | Defines RFC 5285 RTP header extensions carrying the 64-bit (or 56-bit) NTP timestamp directly in RTP packets so receivers synchronize without waiting for RTCP. |
 
 ## 3. Layered Codec Decoding Order Recovery (Section 4)
 

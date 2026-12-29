@@ -917,7 +917,9 @@ mod tests {
         assert!(MappedValue::Null.is_null());
         assert!(!MappedValue::Boolean(true).is_null());
 
-        let empty_row = TypedRow { columns: Vec::new() };
+        let empty_row = TypedRow {
+            columns: Vec::new(),
+        };
         assert!(empty_row.is_empty());
         assert_eq!(empty_row.len(), 0);
 

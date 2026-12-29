@@ -848,7 +848,10 @@ fn fold_talk(records: &[AnchorRecord], parents: &HashMap<Hash, Vec<Hash>>) -> Ve
 
     let mut talk = Vec::with_capacity(candidates.len());
     for group in candidates.values() {
-        let target = match &group[0].anchor {
+        let Some(first) = group.first() else {
+            continue;
+        };
+        let target = match &first.anchor {
             AnchorOp::Bind { target, .. } => *target,
             _ => continue,
         };
@@ -977,10 +980,13 @@ fn parse_revision(value: &str) -> Result<Hash, AnchorError> {
         )));
     }
     let mut bytes = [0_u8; 32];
-    for (index, pair) in value.as_bytes().as_chunks::<2>().0.iter().enumerate() {
+    for (slot, pair) in bytes
+        .iter_mut()
+        .zip(value.as_bytes().as_chunks::<2>().0.iter())
+    {
         let pair = std::str::from_utf8(pair)
             .map_err(|_| AnchorError::Selector("a revision is not UTF-8".to_owned()))?;
-        bytes[index] = u8::from_str_radix(pair, 16).map_err(|_| {
+        *slot = u8::from_str_radix(pair, 16).map_err(|_| {
             AnchorError::Selector(format!("a revision {value:?} is not hexadecimal"))
         })?;
     }
@@ -989,7 +995,7 @@ fn parse_revision(value: &str) -> Result<Hash, AnchorError> {
 
 fn hex(bytes: &[u8]) -> String {
     const LOWER: &[u8; 16] = b"0123456789abcdef";
-    let mut text = String::with_capacity(bytes.len() * 2);
+    let mut text = String::with_capacity(bytes.len().saturating_mul(2));
     for byte in bytes {
         text.push(char::from(LOWER[usize::from(byte >> 4)]));
         text.push(char::from(LOWER[usize::from(byte & 0x0f)]));
@@ -1045,11 +1051,14 @@ fn percent_decode(field: &str) -> Result<String, AnchorError> {
     let bytes = field.as_bytes();
     let mut decoded = Vec::with_capacity(bytes.len());
     let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index] == b'%' {
-            let escape = bytes.get(index + 1..index + 3).ok_or_else(|| {
-                AnchorError::Selector("a selector field ends in a bare percent".to_owned())
-            })?;
+    while let Some(&byte) = bytes.get(index) {
+        if byte == b'%' {
+            let escape = index
+                .checked_add(1)
+                .and_then(|start| index.checked_add(3).and_then(|end| bytes.get(start..end)))
+                .ok_or_else(|| {
+                    AnchorError::Selector("a selector field ends in a bare percent".to_owned())
+                })?;
             let escape = std::str::from_utf8(escape)
                 .map_err(|_| AnchorError::Selector("a percent escape is not ASCII".to_owned()))?;
             if escape.eq_ignore_ascii_case("7e") {
@@ -1057,14 +1066,14 @@ fn percent_decode(field: &str) -> Result<String, AnchorError> {
                     "a selector field uses %7E, which a canonical encoder never emits".to_owned(),
                 ));
             }
-            let byte = u8::from_str_radix(escape, 16).map_err(|_| {
+            let parsed = u8::from_str_radix(escape, 16).map_err(|_| {
                 AnchorError::Selector(format!("a percent escape %{escape} is not hexadecimal"))
             })?;
-            decoded.push(byte);
-            index += 3;
+            decoded.push(parsed);
+            index = index.saturating_add(3);
         } else {
-            decoded.push(bytes[index]);
-            index += 1;
+            decoded.push(byte);
+            index = index.saturating_add(1);
         }
     }
     String::from_utf8(decoded)

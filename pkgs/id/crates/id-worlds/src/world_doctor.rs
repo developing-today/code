@@ -452,8 +452,9 @@ fn inspect_journal_file(path: &Path) -> Result<JournalSummary> {
         if line.is_empty() {
             continue;
         }
-        let entry: crate::world::JournalEntry = serde_json::from_slice(line)
-            .map_err(|error| anyhow::anyhow!("entry {} is malformed: {error}", index.saturating_add(1)))?;
+        let entry: crate::world::JournalEntry = serde_json::from_slice(line).map_err(|error| {
+            anyhow::anyhow!("entry {} is malformed: {error}", index.saturating_add(1))
+        })?;
         match &entry {
             crate::world::JournalEntry::Created {
                 world_id: _,

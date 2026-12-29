@@ -171,8 +171,10 @@ mod tests {
     #[test]
     fn cancel_and_answer_line_classifiers_trim_whitespace() {
         assert!(is_cancel("/cancel"));
-        assert!(is_cancel("  /cancel
-"));
+        assert!(is_cancel(
+            "  /cancel
+"
+        ));
         assert!(!is_cancel("/cancel now"));
         assert!(!is_cancel("hello"));
 

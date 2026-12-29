@@ -18,12 +18,12 @@ As **LÖVE `12.0`** progressed through 2026, its full migration from **SDL2 to S
 
 ## 2. Build & Packaging Architecture (`LÖVE 12` vs. `LÖVE 11`)
 
-| Dimension | LÖVE `11.x` (Legacy) | LÖVE `12.0` (2026) |
-| --- | --- | --- |
-| **Platform Layer** | SDL2 (widely packaged in Linux distros) | **SDL3** (`megasource` updated to **SDL3 `3.4.10`**) ([megasource](https://github.com/love2d/megasource), [Building LÖVE](https://love2d.org/wiki/Building_L%C3%96VE)) |
-| **Windows Toolchain** | Visual Studio 2013+ | **Visual Studio 2019+** (CMake `>= 3.1`, NSIS for installer via `PACKAGE` target) ([megasource](https://github.com/love2d/megasource)) |
-| **Linux Packaging** | Distro system packages (`apt`/`dnf`) | Upstream recommends **`love-appimage-source`** because many Linux distros do not yet ship SDL3 ([Building LÖVE](https://love2d.org/wiki/Building_L%C3%96VE)) |
-| **Dependency Versioning** | Tagged `megasource` per release | Matching `megasource` branch/tag builds all C/C++ deps in one tree (`libs/love` drop-in) |
+| Dimension                 | LÖVE `11.x` (Legacy)                    | LÖVE `12.0` (2026)                                                                                                                                                     |
+| ------------------------- | --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Platform Layer**        | SDL2 (widely packaged in Linux distros) | **SDL3** (`megasource` updated to **SDL3 `3.4.10`**) ([megasource](https://github.com/love2d/megasource), [Building LÖVE](https://love2d.org/wiki/Building_L%C3%96VE)) |
+| **Windows Toolchain**     | Visual Studio 2013+                     | **Visual Studio 2019+** (CMake `>= 3.1`, NSIS for installer via `PACKAGE` target) ([megasource](https://github.com/love2d/megasource))                                 |
+| **Linux Packaging**       | Distro system packages (`apt`/`dnf`)    | Upstream recommends **`love-appimage-source`** because many Linux distros do not yet ship SDL3 ([Building LÖVE](https://love2d.org/wiki/Building_L%C3%96VE))           |
+| **Dependency Versioning** | Tagged `megasource` per release         | Matching `megasource` branch/tag builds all C/C++ deps in one tree (`libs/love` drop-in)                                                                               |
 
 ## 3. Trade-Offs & Failure Modes
 

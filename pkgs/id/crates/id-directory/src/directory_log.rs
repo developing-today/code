@@ -801,5 +801,26 @@ mod tests {
             dup_loaded.skipped[0].reason,
             SkipReason::Malformed(_)
         ));
+
+    #[test]
+    fn log_record_rejects_unknown_fields() {
+        let mut log = Log::default();
+        let ann = key(1);
+        log.append(
+            &ann,
+            DirectoryEntry::AccountKeyed {
+                id: public(1),
+                name: "Ann".to_owned(),
+            },
+        )
+        .unwrap();
+        let text = to_jsonl(&log).unwrap();
+        let first_line = text.lines().next().expect("at least one jsonl record");
+        let mut val: serde_json::Value =
+            serde_json::from_str(first_line).expect("parse record json");
+        val.as_object_mut()
+            .expect("record object")
+            .insert("smuggled".to_owned(), serde_json::json!(true));
+        assert!(serde_json::from_value::<LogRecord>(val).is_err());
     }
 }

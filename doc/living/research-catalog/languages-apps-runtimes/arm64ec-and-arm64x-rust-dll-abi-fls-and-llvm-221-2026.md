@@ -17,10 +17,10 @@ Shipping native Rust plugins, shell extensions, or COM/ODBC libraries on **Windo
 
 ## 2. Two-Part Root Cause & 2026 Resolution
 
-| Layer | Defect | Confirmed Fix / Floor |
-| --- | --- | --- |
+| Layer                                   | Defect                                                                                                                                                        | Confirmed Fix / Floor                                                                                                                                                                                          |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Rust `std` Thread-Local Destructors** | Rust's Windows `std` registered PE **TLS callbacks** that executed in x64 mode without transitioning cleanly into ARM64EC entry thunks inside ARM64X binaries | **`rust-lang/rust#148799`** switches Windows thread-local destructors from TLS callbacks to **FLS (Fiber Local Storage) callbacks** ([rust-lang/rust#145154](https://github.com/rust-lang/rust/issues/145154)) |
-| **LLVM / `lld-link` Code Ranges** | LLVM `< 22.1.0` (including `21.1.8`) emitted broken ARM64EC code-range metadata (`llvm/llvm-project#168119`) | **`LLVM 22.1.0` (`lld-link.exe`) or later** is confirmed required to link valid ARM64EC and ARM64X binaries |
+| **LLVM / `lld-link` Code Ranges**       | LLVM `< 22.1.0` (including `21.1.8`) emitted broken ARM64EC code-range metadata (`llvm/llvm-project#168119`)                                                  | **`LLVM 22.1.0` (`lld-link.exe`) or later** is confirmed required to link valid ARM64EC and ARM64X binaries                                                                                                    |
 
 ## 3. Workarounds & Failure Modes
 

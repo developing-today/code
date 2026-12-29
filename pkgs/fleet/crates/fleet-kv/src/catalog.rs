@@ -329,7 +329,10 @@ impl fmt::Display for CatalogValidationError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::InternalOnlyStatement => {
-                write!(f, "statement is restricted to door-internal or migration use")
+                write!(
+                    f,
+                    "statement is restricted to door-internal or migration use"
+                )
             }
             Self::UnknownStatement => write!(f, "statement is not in the central catalog"),
             Self::ArgCountMismatch {
@@ -434,7 +437,10 @@ fn validate_entry_roles(entry: &Entry) -> Result<(), CatalogValidationError> {
     }
     if entry.class == Class::Write && roles.scope.is_none() && roles.owner.is_none() {
         return Err(CatalogValidationError::InvariantViolation {
-            detail: format!("{} is a Write entry without scope or owner binding", entry.name),
+            detail: format!(
+                "{} is a Write entry without scope or owner binding",
+                entry.name
+            ),
         });
     }
     Ok(())
@@ -570,11 +576,11 @@ mod tests {
     #[test]
     fn central_catalog_statements_prepare_on_a_migrated_primary() {
         let primary = SqlitePrimary::in_memory().unwrap();
-        for sql in entries()
-            .iter()
-            .map(|entry| entry.sql)
-            .chain([DOOR_NAMESPACE_SCOPE, DOOR_NAMESPACE_PLACEMENT, DOOR_GROUP_GRANT])
-        {
+        for sql in entries().iter().map(|entry| entry.sql).chain([
+            DOOR_NAMESPACE_SCOPE,
+            DOOR_NAMESPACE_PLACEMENT,
+            DOOR_GROUP_GRANT,
+        ]) {
             let args = vec![Value::Null; central::highest_parameter(sql)];
             // Prepared and run inside a transaction the test then drops: a
             // statement that names a missing table or column fails here.

@@ -1,2 +1,2 @@
 ## Zero-dependency color utilities for opaque sRGB.
-package [Contrast] {}
+package [Contrast, PaletteScale] {}

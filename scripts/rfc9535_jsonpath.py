@@ -11,6 +11,7 @@ extensions length / count / match / search / value. Results carry
 Normalized Paths ($['a'][0]) with RFC 9535 string escaping.
 match/search use Python re as the I-Regexp stand-in (full / partial).
 """
+
 from __future__ import annotations
 
 import re
@@ -92,8 +93,9 @@ class _Parser:
         return [("name", self.parse_member_name())]
 
     def parse_member_name(self) -> str:
-        m = re.match(r"[A-Za-z_\u0080-\uffff][A-Za-z0-9_\u0080-\uffff]*",
-                     self.s[self.i:])
+        m = re.match(
+            r"[A-Za-z_\u0080-\uffff][A-Za-z0-9_\u0080-\uffff]*", self.s[self.i :]
+        )
         if not m:
             self.error("expected member name")
         self.i += m.end()
@@ -115,19 +117,30 @@ class _Parser:
             if ch == "\\":
                 esc = self.peek()
                 self.i += 1
-                simple = {"b": "\b", "f": "\f", "n": "\n", "r": "\r",
-                          "t": "\t", "/": "/", "\\": "\\", "'": "'", '"': '"'}
+                simple = {
+                    "b": "\b",
+                    "f": "\f",
+                    "n": "\n",
+                    "r": "\r",
+                    "t": "\t",
+                    "/": "/",
+                    "\\": "\\",
+                    "'": "'",
+                    '"': '"',
+                }
                 if esc in simple:
                     out.append(simple[esc])
                 elif esc == "u":
-                    hex4 = self.s[self.i:self.i + 4]
+                    hex4 = self.s[self.i : self.i + 4]
                     if not re.fullmatch(r"[0-9a-fA-F]{4}", hex4):
                         self.error("bad \\u escape")
                     self.i += 4
                     code = int(hex4, 16)
-                    if 0xD800 <= code <= 0xDBFF and \
-                            self.s[self.i:self.i + 2] == "\\u":
-                        lo = int(self.s[self.i + 2:self.i + 6], 16)
+                    if (
+                        0xD800 <= code <= 0xDBFF
+                        and self.s[self.i : self.i + 2] == "\\u"
+                    ):
+                        lo = int(self.s[self.i + 2 : self.i + 6], 16)
                         if 0xDC00 <= lo <= 0xDFFF:
                             self.i += 6
                             code = 0x10000 + ((code - 0xD800) << 10) + lo - 0xDC00
@@ -140,7 +153,7 @@ class _Parser:
                 out.append(ch)
 
     def parse_int(self) -> int:
-        m = re.match(r"-?(0|[1-9][0-9]*)", self.s[self.i:])
+        m = re.match(r"-?(0|[1-9][0-9]*)", self.s[self.i :])
         if not m:
             self.error("expected integer")
         self.i += m.end()
@@ -238,7 +251,7 @@ class _Parser:
             return ("literal", self.parse_string())
         if ch in ("$", "@"):
             return ("query", self.parse_query())
-        m = re.match(r"(length|count|match|search|value)\s*\(", self.s[self.i:])
+        m = re.match(r"(length|count|match|search|value)\s*\(", self.s[self.i :])
         if m:
             name = m.group(1)
             self.i += m.end()
@@ -252,13 +265,16 @@ class _Parser:
                 self.expect(")")
                 break
             return ("func", name, args)
-        m = re.match(r"-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?",
-                     self.s[self.i:])
+        m = re.match(
+            r"-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?", self.s[self.i :]
+        )
         if m:
             self.i += m.end()
             text = m.group(0)
-            return ("literal", float(text) if any(c in text for c in ".eE")
-                    else int(text))
+            return (
+                "literal",
+                float(text) if any(c in text for c in ".eE") else int(text),
+            )
         for word, val in (("true", True), ("false", False), ("null", None)):
             if self.s.startswith(word, self.i):
                 self.i += len(word)
@@ -351,8 +367,11 @@ def _call_function(name, args, current, root):
         if not isinstance(text, str) or not isinstance(pattern, str):
             return NOTHING
         try:
-            hit = (re.fullmatch(pattern, text) if name == "match"
-                   else re.search(pattern, text))
+            hit = (
+                re.fullmatch(pattern, text)
+                if name == "match"
+                else re.search(pattern, text)
+            )
         except re.error:
             return NOTHING
         return hit is not None
@@ -362,11 +381,13 @@ def _call_function(name, args, current, root):
 def _eval_filter(node, current, root) -> bool:
     kind = node[0]
     if kind == "or":
-        return _eval_filter(node[1], current, root) or \
-            _eval_filter(node[2], current, root)
+        return _eval_filter(node[1], current, root) or _eval_filter(
+            node[2], current, root
+        )
     if kind == "and":
-        return _eval_filter(node[1], current, root) and \
-            _eval_filter(node[2], current, root)
+        return _eval_filter(node[1], current, root) and _eval_filter(
+            node[2], current, root
+        )
     if kind == "not":
         return not _eval_filter(node[1], current, root)
     if kind == "test":
@@ -387,8 +408,14 @@ def _eval_filter(node, current, root) -> bool:
         if isinstance(a, bool) != isinstance(b, bool):
             return op == "!="
         try:
-            return {"==": a == b, "!=": a != b, "<": a < b, "<=": a <= b,
-                    ">": a > b, ">=": a >= b}[op]
+            return {
+                "==": a == b,
+                "!=": a != b,
+                "<": a < b,
+                "<=": a <= b,
+                ">": a > b,
+                ">=": a >= b,
+            }[op]
         except TypeError:
             return op == "!="
     raise JsonPathError(f"bad filter node {kind}")

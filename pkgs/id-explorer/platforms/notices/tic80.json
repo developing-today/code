@@ -1,0 +1,13 @@
+{
+  "schema": "id.license-notice/v1",
+  "systemId": "tic80",
+  "component": "clean-room-tic80-adapter-and-fixtures",
+  "spdx": "MIT",
+  "upstreamUrl": "https://github.com/nesbox/TIC-80/wiki",
+  "revision": "original",
+  "attribution": "Copyright developing.today LLC & contributors to the project.",
+  "evidence": "Clean-room TIC-80 host adapter (pkgs/id-explorer/platforms/adapters/tic80.mjs), bounded sandboxed Lua-subset interpreter, clean-room 5x7 bitmap font, and original binary .tic fixtures (pkgs/id-explorer/platforms/fixtures/tic80/) written from public TIC-80 format documentation. Zero code from nesbox/TIC-80, zero LGPL-2.1 blip_buf, and zero GPL-3.0 baremetalpi/.",
+  "commercialUse": true,
+  "copyleftFamily": "none",
+  "licenseFile": "NOTICE"
+}

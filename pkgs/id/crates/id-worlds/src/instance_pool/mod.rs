@@ -121,6 +121,7 @@ impl FromStr for HostingShape {
 
 /// Declarative per-shape obligations verified across shape graduations.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ShapeObligations {
     /// Hosting shape described by this contract.
     pub shape: HostingShape,
@@ -139,6 +140,7 @@ pub struct ShapeObligations {
 /// Snapshot of world invariants captured before and after a hosting-shape
 /// graduation.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct GraduationSnapshot {
     /// Immutable world identifier.
     pub world_id: String,
@@ -260,6 +262,7 @@ impl InstancePersistenceClass {
 /// Typed checkpoint hook emitted before draining any [`InstancePersistenceClass::AutoSaved`]
 /// instance so M2's auto-save engine commits final state cleanly before teardown.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct DrainCheckpointHook {
     /// World name / identifier being checkpointed.
     pub world_name: String,
@@ -274,6 +277,7 @@ pub struct DrainCheckpointHook {
 /// Pure metadata descriptor registering any packaged game or utility app with
 /// [`LanGameHostController`] and [`InstancePoolOrchestrator`] (M1 -> M3/M4 seam).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct LanGameRegistration {
     /// Packaged app slug (e.g. `chess`, `roguelike`, `kanban`).
     pub app_id: String,
@@ -291,6 +295,7 @@ pub struct LanGameRegistration {
 
 /// Runtime descriptor for one live instance tracked by the pool.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct GameInstanceDescriptor {
     /// Unique instance identifier within the pool.
     pub instance_id: String,
@@ -360,6 +365,7 @@ impl GameInstanceDescriptor {
 
 /// Configuration knobs for [`InstancePoolOrchestrator`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct InstancePoolConfig {
     /// Maximum number of concurrent local instances per `app_id`.
     pub max_local_instances_per_app: usize,
@@ -584,5 +590,30 @@ mod proptests {
             let cfg_dec: InstancePoolConfig = serde_json::from_str(&cfg_json).unwrap();
             prop_assert_eq!(cfg_dec, cfg);
         }
+    }
+
+    #[test]
+    fn instance_pool_types_reject_unknown_fields() {
+        let mut cfg_val = serde_json::to_value(InstancePoolConfig::default()).unwrap();
+        cfg_val
+            .as_object_mut()
+            .unwrap()
+            .insert("smuggled".to_owned(), serde_json::json!(true));
+        assert!(serde_json::from_value::<InstancePoolConfig>(cfg_val).is_err());
+
+        let obligations = ShapeObligations {
+            shape: HostingShape::FriendTicket,
+            requires_endpoint_ticket: true,
+            allows_custom_encrypted_relay: false,
+            supports_multi_instance_pool: false,
+            requires_central_hosted_custody: false,
+            preserves_world_id_on_graduation: true,
+        };
+        let mut ob_val = serde_json::to_value(obligations).unwrap();
+        ob_val
+            .as_object_mut()
+            .unwrap()
+            .insert("smuggled".to_owned(), serde_json::json!(true));
+        assert!(serde_json::from_value::<ShapeObligations>(ob_val).is_err());
     }
 }

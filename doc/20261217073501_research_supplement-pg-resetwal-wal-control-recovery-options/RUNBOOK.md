@@ -98,6 +98,7 @@ Stop and return to backup-restore planning if any of these hold:
    corrupt relation, dump around it (exclude the damaged object,
    record the exclusion) rather than abandoning the salvage; a
    partial dump with a known exclusion list beats none.
+
 4. `initdb` a clean cluster (same major version; matching
    `--wal-segsize` / char-signedness choices if the salvage changed
    them) and reload the dump there. Verify: row counts on critical

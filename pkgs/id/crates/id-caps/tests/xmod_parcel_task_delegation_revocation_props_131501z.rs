@@ -10,9 +10,7 @@ use id_caps::parcel::{
 use id_caps::revocation_freshness::{
     FreshnessContract, NamespaceContracts, PolicyPosition, decide,
 };
-use id_caps::task_delegation::{
-    Assignee, DELEGATION_STATES, TaskDelegation, delegation_board,
-};
+use id_caps::task_delegation::{Assignee, DELEGATION_STATES, TaskDelegation, delegation_board};
 use id_caps::world_scopes::WorldScopes;
 use id_core::freshness::Frontier;
 use proptest::prelude::*;

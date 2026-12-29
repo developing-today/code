@@ -38,3 +38,13 @@ Track H §2.2 (Shape 2, `IDEA-0455`) requires that a friend connect directly to 
 - **S3:** IETF RFC 8656 — _Traversal Using Relays around NAT (TURN)_: <https://datatracker.ietf.org/doc/html/rfc8656>
 - **S4:** Tailscale Engineering (David Anderson) — _How NAT Traversal Works_: <https://tailscale.com/blog/how-nat-traversal-works>
 - **S5:** libp2p Specifications — _Direct Connection Upgrade through Relay (DCUtR)_: <https://github.com/libp2p/specs/blob/master/relay/DCUtR.md>
+  | Connectivity Regime | Data Path | Privacy / Trust Property | Latency Profile | Source |
+  | :--- | :--- | :--- | :--- | :--- |
+  | **Same LAN / Wi-Fi** | Direct host-to-host QUIC (mDNS / LAN candidates) | End-to-end encrypted; zero external packets | `< 2 ms` | S1, S4 |
+  | **Cone / Easy NATs (WAN)** | Direct UDP/QUIC after simultaneous hole punch | End-to-end encrypted; relay sees zero app traffic after upgrade | Direct WAN RTT | S2, S4, S5 |
+  | **Symmetric NAT / Strict Firewall** | Encrypted relay fallback (DERP / `iroh-relay` / TURN) | End-to-end QUIC/TLS encrypted; relay sees only ciphertext + peer IDs | Peer-to-relay + relay-to-peer RTT | S3, S4 |
+- **S1:** IETF RFC 8445 — _Interactive Connectivity Establishment (ICE)_: <https://datatracker.ietf.org/doc/html/rfc8445>
+- **S2:** IETF RFC 8489 — _Session Traversal Utilities for NAT (STUN)_: <https://datatracker.ietf.org/doc/html/rfc8489>
+- **S3:** IETF RFC 8656 — _Traversal Using Relays around NAT (TURN)_: <https://datatracker.ietf.org/doc/html/rfc8656>
+- **S4:** Tailscale Engineering (David Anderson) — _How NAT Traversal Works_: <https://tailscale.com/blog/how-nat-traversal-works>
+- **S5:** libp2p Specifications — _Direct Connection Upgrade through Relay (DCUtR)_: <https://github.com/libp2p/specs/blob/master/relay/DCUtR.md>

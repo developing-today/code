@@ -35,6 +35,8 @@
 //! is decisions; turning decisions into guarded effects is the
 //! executor's step, not this one's.
 
+use std::collections::HashSet;
+
 pub use crate::model::{FieldValue, MappingVersion, Observation};
 
 /// Static description of one field the planner may consider.
@@ -190,10 +192,83 @@ pub fn decide_field(spec: &FieldSpec, input: &FieldInput) -> FieldDecision {
     }
 }
 
+/// Validation failure for [`try_plan_fields`] when replay inputs violate
+/// structural invariants (mismatched parallel slices, malformed field IDs,
+/// or duplicate field IDs within a single item plan).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PlanInputError {
+    /// `specs` and `inputs` lengths differ.
+    LengthMismatch {
+        /// Number of field specs supplied.
+        specs_len: usize,
+        /// Number of field inputs supplied.
+        inputs_len: usize,
+    },
+    /// A `field_id` is empty, has leading/trailing whitespace, or contains
+    /// ASCII control characters (which would break line-oriented serialization).
+    InvalidFieldId {
+        /// Index of the malformed field spec.
+        index: usize,
+    },
+    /// The same `field_id` appeared more than once in `specs`.
+    DuplicateFieldId {
+        /// The duplicated field identifier.
+        field_id: String,
+    },
+}
+
+fn is_valid_field_id(field_id: &str) -> bool {
+    !field_id.is_empty()
+        && field_id.trim() == field_id
+        && !field_id.bytes().any(|b| b.is_ascii_control())
+}
+
+fn duplicate_field_ids(specs: &[FieldSpec]) -> HashSet<&str> {
+    let mut seen: HashSet<&str> = HashSet::with_capacity(specs.len());
+    let mut dupes: HashSet<&str> = HashSet::new();
+    for spec in specs {
+        if !seen.insert(spec.field_id.as_str()) {
+            dupes.insert(spec.field_id.as_str());
+        }
+    }
+    dupes
+}
+
+/// Non-panicking checked variant of [`plan_fields`]: rejects mismatched
+/// `specs`/`inputs` lengths, malformed `field_id` values, and duplicate
+/// `field_id` entries before planning.
+pub fn try_plan_fields(
+    specs: &[FieldSpec],
+    inputs: &[FieldInput],
+    local_mapping: MappingVersion,
+    remote_mapping: MappingVersion,
+) -> Result<PlanOutcome, PlanInputError> {
+    if specs.len() != inputs.len() {
+        return Err(PlanInputError::LengthMismatch {
+            specs_len: specs.len(),
+            inputs_len: inputs.len(),
+        });
+    }
+    let mut seen: HashSet<&str> = HashSet::with_capacity(specs.len());
+    for (index, spec) in specs.iter().enumerate() {
+        if !is_valid_field_id(&spec.field_id) {
+            return Err(PlanInputError::InvalidFieldId { index });
+        }
+        if !seen.insert(spec.field_id.as_str()) {
+            return Err(PlanInputError::DuplicateFieldId {
+                field_id: spec.field_id.clone(),
+            });
+        }
+    }
+    Ok(plan_fields(specs, inputs, local_mapping, remote_mapping))
+}
+
 /// Plan one item's fields. `specs` and `inputs` are parallel
 /// (same length, same field order); the output preserves that
 /// order exactly, so planning is deterministic. A mapping
-/// mismatch between the peers holds every field.
+/// mismatch between the peers holds every field. Malformed or
+/// duplicated `field_id` entries also fail closed as holds so
+/// tampered offline replay batches cannot pass `is_clean()`.
 pub fn plan_fields(
     specs: &[FieldSpec],
     inputs: &[FieldInput],
@@ -205,6 +280,7 @@ pub fn plan_fields(
         inputs.len(),
         "planner specs and inputs must be parallel"
     );
+    let duplicates = duplicate_field_ids(specs);
     let fields = specs
         .iter()
         .zip(inputs.iter())
@@ -214,6 +290,12 @@ pub fn plan_fields(
             decision: if local_mapping != remote_mapping {
                 FieldDecision::Hold {
                     reason: HoldReason::MappingMismatch,
+                }
+            } else if !is_valid_field_id(&spec.field_id)
+                || duplicates.contains(spec.field_id.as_str())
+            {
+                FieldDecision::Hold {
+                    reason: HoldReason::UnresolvedObservation,
                 }
             } else {
                 decide_field(spec, input)
@@ -225,14 +307,153 @@ pub fn plan_fields(
 
 /// The state a clean decision selects, for round-trip checks:
 /// planning again with both peers at the selected state must
-/// agree. Conflicts and holds select nothing.
+/// agree. Conflicts, holds, and decisions that are not grounded
+/// in `input`'s evidence select nothing.
 pub fn selected_state(
     decision: &FieldDecision,
     input: &FieldInput,
 ) -> Option<Observation<FieldValue>> {
+    let (b, l, r) = (&input.base, &input.local, &input.remote);
     match decision {
-        FieldDecision::Agree | FieldDecision::TakeLocal => Some(input.local.clone()),
-        FieldDecision::TakeRemote => Some(input.remote.clone()),
+        FieldDecision::Agree => (l == r && is_evidence(l)).then(|| l.clone()),
+        FieldDecision::TakeLocal => {
+            (is_evidence(b) && is_evidence(l) && is_evidence(r) && r == b && l != b)
+                .then(|| l.clone())
+        }
+        FieldDecision::TakeRemote => {
+            (is_evidence(b) && is_evidence(l) && is_evidence(r) && l == b && r != b)
+                .then(|| r.clone())
+        }
         FieldDecision::Conflict { .. } | FieldDecision::Hold { .. } => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::SecretValue;
+
+    fn known(v: &str) -> Observation<FieldValue> {
+        Observation::Known(FieldValue::Present(SecretValue::from_resolved(
+            v.to_string(),
+        )))
+    }
+
+    #[test]
+    fn selected_state_rejects_ungrounded_or_forged_decisions() {
+        let divergent = FieldInput {
+            base: known("v1"),
+            local: known("v2"),
+            remote: known("v3"),
+        };
+        assert_eq!(selected_state(&FieldDecision::Agree, &divergent), None);
+        assert_eq!(selected_state(&FieldDecision::TakeLocal, &divergent), None);
+        assert_eq!(selected_state(&FieldDecision::TakeRemote, &divergent), None);
+
+        let unseen = FieldInput {
+            base: known("v1"),
+            local: Observation::Inaccessible,
+            remote: Observation::Inaccessible,
+        };
+        assert_eq!(selected_state(&FieldDecision::Agree, &unseen), None);
+        assert_eq!(selected_state(&FieldDecision::TakeLocal, &unseen), None);
+        assert_eq!(selected_state(&FieldDecision::TakeRemote, &unseen), None);
+
+        let take_local = FieldInput {
+            base: known("v1"),
+            local: known("v2"),
+            remote: known("v1"),
+        };
+        assert_eq!(
+            selected_state(&FieldDecision::TakeLocal, &take_local),
+            Some(known("v2"))
+        );
+        assert_eq!(
+            selected_state(&FieldDecision::TakeRemote, &take_local),
+            None
+        );
+    }
+
+    #[test]
+    fn plan_fields_holds_malformed_and_duplicate_field_ids() {
+        let specs = vec![
+            FieldSpec {
+                field_id: "dup".to_string(),
+                protected: true,
+            },
+            FieldSpec {
+                field_id: "dup".to_string(),
+                protected: true,
+            },
+            FieldSpec {
+                field_id: "bad
+id"
+                .to_string(),
+                protected: false,
+            },
+            FieldSpec {
+                field_id: "  ".to_string(),
+                protected: false,
+            },
+        ];
+        let same = FieldInput {
+            base: known("v1"),
+            local: known("v1"),
+            remote: known("v1"),
+        };
+        let inputs = vec![same.clone(), same.clone(), same.clone(), same];
+        let out = plan_fields(&specs, &inputs, MappingVersion(1), MappingVersion(1));
+        assert!(!out.is_clean());
+        for fp in &out.fields {
+            assert_eq!(
+                fp.decision,
+                FieldDecision::Hold {
+                    reason: HoldReason::UnresolvedObservation
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn try_plan_fields_rejects_mismatched_lengths_invalid_and_duplicate_ids() {
+        let spec_a = FieldSpec {
+            field_id: "api_key".to_string(),
+            protected: true,
+        };
+        let inp = FieldInput {
+            base: known("v1"),
+            local: known("v1"),
+            remote: known("v1"),
+        };
+        assert_eq!(
+            try_plan_fields(&[spec_a.clone()], &[], MappingVersion(1), MappingVersion(1)),
+            Err(PlanInputError::LengthMismatch {
+                specs_len: 1,
+                inputs_len: 0,
+            })
+        );
+        assert_eq!(
+            try_plan_fields(
+                &[FieldSpec {
+                    field_id: "bad\rid".to_string(),
+                    protected: false,
+                }],
+                &[inp.clone()],
+                MappingVersion(1),
+                MappingVersion(1),
+            ),
+            Err(PlanInputError::InvalidFieldId { index: 0 })
+        );
+        assert_eq!(
+            try_plan_fields(
+                &[spec_a.clone(), spec_a],
+                &[inp.clone(), inp],
+                MappingVersion(1),
+                MappingVersion(1),
+            ),
+            Err(PlanInputError::DuplicateFieldId {
+                field_id: "api_key".to_string(),
+            })
+        );
     }
 }

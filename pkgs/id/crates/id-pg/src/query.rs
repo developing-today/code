@@ -119,12 +119,7 @@ impl FilterOp {
     pub(crate) const fn is_text_pattern(self) -> bool {
         matches!(
             self,
-            Self::Like
-                | Self::ILike
-                | Self::Match
-                | Self::Fts
-                | Self::PlFts
-                | Self::Wfts
+            Self::Like | Self::ILike | Self::Match | Self::Fts | Self::PlFts | Self::Wfts
         )
     }
 
@@ -181,9 +176,7 @@ impl FilterExpr {
         match self {
             Self::Leaf(_) => 1,
             Self::Not(inner) => inner.leaf_count(),
-            Self::And(children) | Self::Or(children) => {
-                children.iter().map(Self::leaf_count).sum()
-            }
+            Self::And(children) | Self::Or(children) => children.iter().map(Self::leaf_count).sum(),
         }
     }
 
@@ -371,10 +364,7 @@ mod tests {
         assert!(!FilterOp::Like.is_supported());
         assert!(!FilterOp::Wfts.is_supported());
 
-        let conj = FilterExpr::And(vec![
-            leaf("a"),
-            FilterExpr::And(vec![leaf("b"), leaf("c")]),
-        ]);
+        let conj = FilterExpr::And(vec![leaf("a"), FilterExpr::And(vec![leaf("b"), leaf("c")])]);
         assert_eq!(conj.leaf_count(), 3);
         assert!(!conj.contains_unsupported_boolean());
 

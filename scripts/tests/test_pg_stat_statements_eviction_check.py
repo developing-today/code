@@ -30,8 +30,7 @@ class EvictionCheckTest(unittest.TestCase):
         # Counter drops at t=3600 (pg_stat_statements_reset): the
         # rate must come from the post-reset segment only, never
         # negative and never spanning the reset.
-        samples = [S(0, 10_000), S(1800, 10_500), S(3600, 0),
-                   S(7200, 2)]
+        samples = [S(0, 10_000), S(1800, 10_500), S(3600, 0), S(7200, 2)]
         self.assertEqual(check.dealloc_rate_per_hour(samples), 2.0)
         # stats_reset change alone also segments.
         samples = [S(0, 100, stats_reset=0), S(3600, 100, stats_reset=9)]
@@ -40,8 +39,7 @@ class EvictionCheckTest(unittest.TestCase):
     def test_insufficient_samples(self):
         self.assertIsNone(check.dealloc_rate_per_hour([]))
         self.assertIsNone(check.dealloc_rate_per_hour([S(0, 1)]))
-        self.assertIn("insufficient-samples",
-                      codes(check.assess([S(0, 1)])))
+        self.assertIn("insufficient-samples", codes(check.assess([S(0, 1)])))
 
     def test_sizing_guidance(self):
         self.assertEqual(check.recommended_max(100), 5000)
@@ -49,24 +47,32 @@ class EvictionCheckTest(unittest.TestCase):
         self.assertEqual(check.recommended_max(4001), 9000)
         with self.assertRaises(ValueError):
             check.recommended_max(-1)
-        findings = check.assess([S(0, 0), S(3600, 0)],
-                                max_entries=5000, distinct_queries=6000)
+        findings = check.assess(
+            [S(0, 0), S(3600, 0)], max_entries=5000, distinct_queries=6000
+        )
         self.assertIn("working-set-exceeds-max", codes(findings))
-        findings = check.assess([S(0, 0), S(3600, 0)],
-                                max_entries=5000, distinct_queries=4000)
+        findings = check.assess(
+            [S(0, 0), S(3600, 0)], max_entries=5000, distinct_queries=4000
+        )
         self.assertIn("max-headroom-thin", codes(findings))
 
     def test_compute_query_id_and_track_validation(self):
         base = [S(0, 0), S(3600, 0)]
-        self.assertIn("compute-query-id-off", codes(
-            check.assess(base, compute_query_id="off")))
-        self.assertIn("bad-compute-query-id", codes(
-            check.assess(base, compute_query_id="maybe")))
-        self.assertIn("track-none", codes(
-            check.assess(base, track="none")))
+        self.assertIn(
+            "compute-query-id-off", codes(check.assess(base, compute_query_id="off"))
+        )
+        self.assertIn(
+            "bad-compute-query-id", codes(check.assess(base, compute_query_id="maybe"))
+        )
+        self.assertIn("track-none", codes(check.assess(base, track="none")))
         self.assertEqual(
-            [f for f in check.assess(base, compute_query_id="on")
-             if f.severity == "error"], [])
+            [
+                f
+                for f in check.assess(base, compute_query_id="on")
+                if f.severity == "error"
+            ],
+            [],
+        )
 
     def test_template_sql_and_alert_rule(self):
         sql = check.health_check_sql()

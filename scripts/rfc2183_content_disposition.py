@@ -10,6 +10,7 @@ Grounded in doc/20261217211901_research_supplement-rfc2183-mime-content-disposit
 (batch 21513-b316 Track C, cells C418-C420). Refs #21513, #18437, #20785.
 Library module; no command line (operator-script contract #3352).
 """
+
 from __future__ import annotations
 
 import re
@@ -19,8 +20,10 @@ from email.utils import parsedate_to_datetime
 
 KNOWN_TYPES = frozenset({"inline", "attachment", "form-data"})
 _DATE_PARAMS = ("creation-date", "modification-date", "read-date")
-_PARAM_RE = re.compile(r';\s*([A-Za-z0-9!#$&+\-.^_`|~]+)\s*=\s*'
-                       r'("(?:[^"\\]|\\.)*"|[^;]*)')
+_PARAM_RE = re.compile(
+    r";\s*([A-Za-z0-9!#$&+\-.^_`|~]+)\s*=\s*"
+    r'("(?:[^"\\]|\\.)*"|[^;]*)'
+)
 
 
 @dataclass

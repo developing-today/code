@@ -1,0 +1,54 @@
+{
+  "format": "id.collab.interop/v1",
+  "source": "prosemirror-step-corpus/v1",
+  "cases": [
+    {
+      "name": "rich-two-steps",
+      "mode": "rich",
+      "baseCase": 0,
+      "stepIndices": [[0, 0], [0, 1]],
+      "frameHex": "9401009284a87374657054797065a77265706c616365a466726f6d06a2746f06a5736c69636581a7636f6e74656e749182a474797065a474657874a474657874a12184a87374657054797065a77265706c616365a466726f6d07a2746f07a5736c69636581a7636f6e74656e749182a474797065a474657874a474657874a13f07",
+      "stepBytes": 124,
+      "frameBytes": 129,
+      "expected": {
+        "refusedAt": null,
+        "operations": 1,
+        "version": 2,
+        "pmJson": "{\n  \"content\": [\n    {\n      \"content\": [\n        {\n          \"text\": \"hello!?\",\n          \"type\": \"text\"\n        }\n      ],\n      \"type\": \"paragraph\"\n    }\n  ],\n  \"type\": \"doc\"\n}",
+        "size": 179
+      }
+    },
+    {
+      "name": "raw-two-steps",
+      "mode": "raw",
+      "baseCase": 1,
+      "stepIndices": [[1, 0], [1, 1]],
+      "frameHex": "9401009284a87374657054797065a77265706c616365a466726f6d06a2746f06a5736c69636581a7636f6e74656e749182a474797065a474657874a474657874a12184a87374657054797065a77265706c616365a466726f6d07a2746f07a5736c69636581a7636f6e74656e749182a474797065a474657874a474657874a13f07",
+      "stepBytes": 124,
+      "frameBytes": 129,
+      "expected": {
+        "refusedAt": null,
+        "operations": 1,
+        "version": 2,
+        "pmJson": "{\n  \"content\": [\n    {\n      \"attrs\": {\n        \"language\": \"txt\"\n      },\n      \"content\": [\n        {\n          \"text\": \"hello!?\",\n          \"type\": \"text\"\n        }\n      ],\n      \"type\": \"code_block\"\n    }\n  ],\n  \"type\": \"doc\"\n}",
+        "size": 232
+      }
+    },
+    {
+      "name": "reject-entire-batch",
+      "mode": "rich",
+      "baseCase": 0,
+      "stepIndices": [[0, 0], [8, 0]],
+      "frameHex": "9401009284a87374657054797065a77265706c616365a466726f6d06a2746f06a5736c69636581a7636f6e74656e749182a474797065a474657874a474657874a12184a87374657054797065a77265706c616365a466726f6d63a2746f63a5736c69636581a7636f6e74656e749182a474797065a474657874a474657874a17807",
+      "stepBytes": 124,
+      "frameBytes": 129,
+      "expected": {
+        "refusedAt": 1,
+        "operations": 0,
+        "version": 0,
+        "pmJson": "{\n  \"content\": [\n    {\n      \"content\": [\n        {\n          \"text\": \"hello\",\n          \"type\": \"text\"\n        }\n      ],\n      \"type\": \"paragraph\"\n    }\n  ],\n  \"type\": \"doc\"\n}",
+        "size": 177
+      }
+    }
+  ]
+}

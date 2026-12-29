@@ -1,6 +1,6 @@
 import { createMap, crest, guildColors } from "./map-art.mjs";
 import { mountJourneys, journeySites } from "./journeys.mjs";
-import { accountDialog, signOut } from "./account.mjs";
+import { accountDialog } from "./account.mjs";
 
 const $ = selector => document.querySelector(selector);
 const world = Number(new URL(location.href).searchParams.get("world"));
@@ -727,7 +727,7 @@ function render(next, command) {
   $("#terms").textContent = data.sites.length >= data.capacity && !mine
     ? "This realm is full. Choose another realm above to claim a hall."
     : "Claim one permanent hall in this realm. Its location and orders are public.";
-  $("#account").textContent = data.signedIn ? "Sign out" : "Sign in";
+  $("#account").textContent = data.signedIn ? "Profile" : "Sign in";
   $("#account").hidden = privateMode;
   $("#welcome").hidden = !!mine;
   $("#orders").hidden = $("#neighbors").hidden = $("#seek").hidden = $("#move").hidden = $("#route").hidden = !mine;
@@ -891,7 +891,7 @@ $("#nearest").onclick = () => {
 };
 $("#sendAid").onclick = () => sync("aid " + $("#link").value, "Aid delivered.");
 $("#join").onclick = () => data.signedIn ? sync("join", "Hall claimed. Build is running.") : accountDialog();
-$("#account").onclick = () => data.signedIn ? signOut().catch(e => notify(e.message, true)) : accountDialog();
+$("#account").onclick = () => data.signedIn ? location.assign("/try/community/") : accountDialog();
 $("#close").onclick = () => $("#modal").close();
 $("#guide").onclick = () => $("#manual").showModal();
 definitions("#opcodes", instructions);

@@ -25,5 +25,5 @@ fn defaults_mode_and_provenance_describe_format_stably() {
         "defaults: file sha256=deadbeef mode=replace"
     );
 
-    assert!(!defaults_provenance().describe().is_empty());
+    assert_ne!(defaults_provenance().describe(), "");
 }

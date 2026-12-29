@@ -27,6 +27,27 @@ const MiB = 1024 * 1024;
 const sha256Hex = (b) => createHash("sha256").update(b).digest("hex");
 const enc = (c) => encodeURIComponent(JSON.stringify(c));
 
+test("Miniflare workerd: empty inline data and HTTP range responses by both identities", async t => {
+  const mf = await worker(t);
+  const db = await mf.getD1Database("GRAPH");
+  const bucket = await mf.getR2Bucket("GRAPH_BLOBS");
+  const data = new Uint8Array(), hash = digest(data);
+  const file = { kind: "file", format: "text", label: "empty", size: 0, sources: [], hash };
+  await putChunkedPack(db, bucket, [file], { blobs: new Map([[hash, data]]) });
+  const row = await db.prepare("SELECT typeof(data) AS storage FROM blobs WHERE hash=?").bind(hash).first();
+  assert.equal(row.storage, "blob");
+  for (const ref of [hash, descriptor(file)]) {
+    const url = api + "?blob=" + encodeURIComponent(ref);
+    const live = await mf.dispatchFetch(url);
+    assert.equal(live.status, 200);
+    assert.ok([null, "0"].includes(live.headers.get("content-length")));
+    assert.equal((await live.arrayBuffer()).byteLength, 0);
+    const partial = await mf.dispatchFetch(url, { headers: { range: "bytes=0-0" } });
+    assert.equal(partial.status, 416);
+    assert.equal(partial.headers.get("content-range"), "bytes */0");
+  }
+});
+
 test("Miniflare workerd: chunked R2 upload, 206 Range/offset/If-Range/416, fail-closed 503, FTS5 room filter & 2-hop", async (t) => {
   // Oracle: exact payload slice + RFC 9110 headers in real workerd D1/R2 runtime.
   const mf = await worker(t);

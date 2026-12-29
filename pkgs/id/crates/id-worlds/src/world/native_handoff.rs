@@ -58,6 +58,7 @@ pub const MAX_HANDOFF_FRAME_BYTES: usize = 64 * 1024 * 1024;
 /// One frame of the native lease-handoff protocol.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "frame", rename_all = "snake_case")]
+#[serde(deny_unknown_fields)]
 pub enum HandoffFrame {
     /// Initiate a handoff: the outgoing writer offers the lease for
     /// `epoch` to `to_holder`, carrying the full journal prefix the
@@ -110,6 +111,7 @@ pub enum HandoffFrame {
 /// Why a native handoff was refused over the transport.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "refusal", rename_all = "snake_case")]
+#[serde(deny_unknown_fields)]
 pub enum HandoffRefusal {
     /// The initiated epoch is not ahead of the peer's current epoch.
     StaleEpoch {
@@ -1023,5 +1025,58 @@ mod proptests {
             };
             prop_assert!(!err.to_string().is_empty());
         }
+    }
+}
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod serde_tests {
+    use super::*;
+
+    #[test]
+    fn handoff_refusal_round_trips_and_rejects_unknown_fields() {
+        let refusal = HandoffRefusal::BarrierPending {
+            replayed_position: 5,
+            target_position: 10,
+            outgoing_epoch: 2,
+        };
+        let json = serde_json::to_string(&refusal).expect("serialize HandoffRefusal");
+        let parsed: HandoffRefusal =
+            serde_json::from_str(&json).expect("deserialize HandoffRefusal");
+        assert_eq!(parsed, refusal);
+
+        let mut val = serde_json::to_value(&refusal).expect("to_value HandoffRefusal");
+        val.as_object_mut()
+            .expect("object")
+            .insert("unrecognized_field".to_string(), serde_json::json!(true));
+        assert!(serde_json::from_value::<HandoffRefusal>(val).is_err());
+    }
+
+    #[test]
+    fn handoff_frame_round_trips_and_rejects_unknown_fields() {
+        let frame = HandoffFrame::Initiate {
+            to_holder: "node-b".to_string(),
+            epoch: 3,
+            expires_at_ms: Some(1_700_000_060_000),
+            journal_prefix: Vec::new(),
+            mirror_confirmed_position: Some(12),
+        };
+        let json = serde_json::to_string(&frame).expect("serialize HandoffFrame");
+        let parsed: HandoffFrame = serde_json::from_str(&json).expect("deserialize HandoffFrame");
+        assert_eq!(parsed, frame);
+
+        let mut val = serde_json::to_value(&frame).expect("to_value HandoffFrame");
+        val.as_object_mut()
+            .expect("object")
+            .insert("unrecognized_field".to_string(), serde_json::json!("extra"));
+        assert!(serde_json::from_value::<HandoffFrame>(val).is_err());
+
+        let complete_bad = serde_json::json!({
+            "frame": "complete",
+            "epoch": 3,
+            "replayed_position": 12,
+            "mirror_receipt": null,
+            "unrecognized_field": true
+        });
+        assert!(serde_json::from_value::<HandoffFrame>(complete_bad).is_err());
     }
 }

@@ -126,6 +126,19 @@ def restore_target(name, entry, unit_dir):
     return linked, enable_unit_for(linked)
 
 
+def write_manifest(path, targets):
+    """Atomically finish a staged activation recovered by the boot restorer."""
+    tmp = f"{path}.tmp-{os.getpid()}"
+    try:
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump({"targets": targets}, fh, indent=2, sort_keys=True)
+            fh.write("\n")
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
 def main(argv):
     options, error = parse_args(argv)
     if error is not None:
@@ -154,9 +167,20 @@ def main(argv):
     try:
         with open(manifest_path, "r", encoding="utf-8") as fh:
             data = json.load(fh, object_pairs_hook=_no_duplicate_keys)
-        targets = data["targets"]
-        if not isinstance(targets, dict):
+        all_targets = data["targets"]
+        if not isinstance(all_targets, dict):
             raise ValueError("manifest targets is not an object")
+        pending_record = data.get("pending")
+        if pending_record is not None:
+            if (
+                not isinstance(pending_record, dict)
+                or not isinstance(pending_record.get("target"), str)
+                or not isinstance(pending_record.get("entry"), dict)
+            ):
+                raise ValueError("manifest pending target is invalid")
+            all_targets = dict(all_targets)
+            all_targets[pending_record["target"]] = pending_record["entry"]
+        targets = dict(all_targets)
     except (OSError, ValueError, KeyError) as exc:
         print(
             f"deploy-restore: cannot read the sandbox manifest {manifest_path}: {exc}",
@@ -178,6 +202,7 @@ def main(argv):
     # systemd never sees a half-linked set as a reload boundary.
     pending = []
     failed = False
+    restored = set()
     for name in sorted(targets):
         try:
             linked, enable = restore_target(name, targets[name], unit_dir)
@@ -213,7 +238,18 @@ def main(argv):
                 file=sys.stderr,
             )
             continue
+        restored.add(name)
         print(f"deploy-restore: {name}: linked {', '.join(linked)}; {enable} active")
+    if pending_record is not None and pending_record["target"] in restored:
+        try:
+            write_manifest(manifest_path, all_targets)
+        except OSError as exc:
+            print(
+                f"deploy-restore: could not commit recovered manifest target "
+                f"{pending_record['target']}: {exc}",
+                file=sys.stderr,
+            )
+            return 1
     return 1 if failed else 0
 
 

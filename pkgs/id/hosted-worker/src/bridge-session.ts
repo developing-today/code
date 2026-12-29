@@ -91,8 +91,19 @@ export const TAG = {
   token: 0x17,
   ack: 0x18,
   wantEnd: 0x19,
+  /** HELLO without the client's heads; the server answers in HEADS
+   * pages (#30609). */
+  helloPaged: 0x1a,
+  /** RESUME by token alone; the server answers in HEADS pages (#30609). */
+  resumePaged: 0x1b,
+  /** One page of the server's heads: `{ heads, more }` (#30609). */
+  heads: 0x1c,
   error: 0x1f,
 } as const;
+
+/** Heads one HEADS page carries: about 340 KB of JSON, well under the
+ * 1 MiB message the hosted socket takes, whatever the author count. */
+export const HEADS_PAGE = 2048;
 
 export interface BridgeLimits {
   maxEventBytes: number;
@@ -487,6 +498,9 @@ export interface BridgeSessionSnapshot {
   v: 1;
   authed: boolean;
   peerReceiptId?: string | null;
+  /** Kept for the version-1 shape and always written empty (#30578):
+   * the server never reads a peer's announced heads, and storing them
+   * rewrote every one on each message. */
   announced: Head[];
   learned: string[];
   /** The frames of a range flight still arriving, hex-encoded. */
@@ -503,7 +517,10 @@ function hexToBytes(hex: string): Uint8Array {
   return out;
 }
 
-export const MAX_ANNOUNCED_HEADS = 256;
+/** Heads a HELLO or RESUME may name. A message is at most 1 MiB, which
+ * holds fewer heads than this, so the message bound is the real one
+ * (#30578): at 256, a device holding more authors could not sync. */
+export const MAX_ANNOUNCED_HEADS = 32_768;
 
 function parseHeads(raw: unknown): Head[] {
   if (!Array.isArray(raw) || raw.length > MAX_ANNOUNCED_HEADS) {
@@ -560,7 +577,6 @@ export function parseSessionSnapshot(value: unknown): BridgeSessionSnapshot {
 export class BridgeSessionServer {
   private authed = false;
   private verifiedPeer: VerifiedBridgePeer | null = null;
-  private announced: Head[] = [];
   private learned = new Set<string>();
   private rangeFlight: Uint8Array[] = [];
   /** The sync set's range party, built once per session and rebuilt
@@ -615,7 +631,6 @@ export class BridgeSessionServer {
           "ws",
         );
       }
-      this.announced = resume.announced;
       this.learned = new Set(resume.learned);
       this.rangeFlight = resume.rangeFlight.map(hexToBytes);
       this.spent = resume.spent;
@@ -633,7 +648,7 @@ export class BridgeSessionServer {
       v: 1,
       authed: this.authed,
       peerReceiptId: this.verifiedPeer?.receiptId ?? null,
-      announced: this.announced,
+      announced: [],
       learned: [...this.learned],
       rangeFlight: this.rangeFlight.map((f) => bytesToHex(f)),
       spent: this.spent,
@@ -680,11 +695,19 @@ export class BridgeSessionServer {
       }
       switch (tag) {
         case TAG.hello:
-          this.announced = parseHeads(parseJson(payload));
+          // Checked, and not kept: nothing reads the peer's heads.
+          parseHeads(parseJson(payload));
           this.send(jsonFrame(TAG.hello, await this.events.heads()));
           return;
         case TAG.resume:
           await this.onResume(payload);
+          return;
+        case TAG.helloPaged:
+          // The client sends no heads: nothing here reads them.
+          this.sendHeadsPages(await this.events.heads());
+          return;
+        case TAG.resumePaged:
+          await this.onResumePaged(payload);
           return;
         case TAG.range:
           await this.onRangeFrame(payload);
@@ -744,12 +767,33 @@ export class BridgeSessionServer {
     if (!checkResumeToken(this.opts.store, body.token, this.opts.bindingId, this.now())) {
       return this.fail("resume_rejected", "the resume token is unknown or expired");
     }
-    this.announced = positions;
     this.send(
       jsonFrame(TAG.resumed, {
         positions: await this.events.heads(positions.map((p) => p.author)),
       }),
     );
+  }
+
+  /** RESUME by token alone (#30609): every head, in pages, so neither
+   * side sends a frame that grows past the message limit. */
+  private async onResumePaged(payload: Uint8Array): Promise<void> {
+    const body = parseJson(payload) as { token?: unknown };
+    if (
+      typeof body?.token !== "string" ||
+      body.token.length === 0 ||
+      body.token.length > 128 ||
+      !checkResumeToken(this.opts.store, body.token, this.opts.bindingId, this.now())
+    ) {
+      return this.fail("resume_rejected", "the resume token is unknown or expired");
+    }
+    this.sendHeadsPages(await this.events.heads());
+  }
+
+  private sendHeadsPages(heads: Head[]): void {
+    for (let i = 0; i === 0 || i < heads.length; i += HEADS_PAGE) {
+      const page = heads.slice(i, i + HEADS_PAGE);
+      this.send(jsonFrame(TAG.heads, { heads: page, more: i + HEADS_PAGE < heads.length }));
+    }
   }
 
   private async onRangeFrame(payload: Uint8Array): Promise<void> {
@@ -837,6 +881,10 @@ export class BridgeSessionServer {
     if (!this.verifiedPeer) return this.fail("auth_required", "the session has no verified peer receipt");
     const rawEvents = decodeBatch(payload, this.limits);
     const receipt = mintVerifiedBridgeBatch(this.verifiedPeer, payload);
+    // #30972: the ack names the conflicts of this batch's authors, not
+    // every fork the store holds. A replayed batch skips preflight and
+    // keeps the full list, as before.
+    let batchAuthors: Set<string> | null = null;
     const admission = await admitHostedBridgeBatch({
       journal: this.opts.store,
       eventStore: this.events,
@@ -851,6 +899,7 @@ export class BridgeSessionServer {
       prepareHooks: this.opts.prepareHooks,
       outboxHooks: this.opts.outboxHooks,
       preflight: async (events) => {
+        batchAuthors = new Set(events.map((event) => event.authorHex));
         if (!this.opts.guardBatch) return;
         const uniqueEvents: SignedEvent[] = [];
         const seenIds = new Set<string>();
@@ -881,7 +930,7 @@ export class BridgeSessionServer {
     this.send(
       jsonFrame(TAG.ack, {
         ...summarizeOutcomes(outcomes),
-        conflicts: await this.events.conflictReports(),
+        conflicts: await this.events.conflictReports(batchAuthors === null ? undefined : [...batchAuthors]),
       }),
     );
   }
@@ -917,6 +966,10 @@ export interface ClientOptions {
   limits?: BridgeLimits;
   resumeToken?: string | null;
   now?: () => number;
+  /** Ask for the server's heads in pages and send none of ours (#30609),
+   * so the opening frames stay small however many authors either side
+   * holds. Needs a server that knows the paged tags. */
+  pagedHeads?: boolean;
 }
 
 /** Drives one full session over a transport. The transport is a
@@ -990,7 +1043,19 @@ export class BridgeClient {
 
     // HELLO or RESUME.
     let serverHeads: Head[];
-    if (this.opts.resumeToken) {
+    if (this.opts.pagedHeads) {
+      this.transport.send(
+        this.opts.resumeToken
+          ? jsonFrame(TAG.resumePaged, { token: this.opts.resumeToken })
+          : jsonFrame(TAG.helloPaged, {}),
+      );
+      serverHeads = [];
+      for (;;) {
+        const page = parseJson(await this.nextTag(TAG.heads)) as { heads: Head[]; more: boolean };
+        serverHeads.push(...page.heads);
+        if (!page.more) break;
+      }
+    } else if (this.opts.resumeToken) {
       const positions = store.heads();
       this.transport.send(jsonFrame(TAG.resume, { token: this.opts.resumeToken, positions }));
       const resumed = parseJson(await this.nextTag(TAG.resumed)) as { positions: Head[] };

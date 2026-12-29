@@ -269,7 +269,6 @@ impl GrantSet {
     }
 }
 
-
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
@@ -343,7 +342,10 @@ mod tests {
         assert_eq!(LoadError::UnknownFormat(99).grant_id(), None);
         assert_eq!(LoadError::DuplicateId(gid.clone()).code(), "duplicate_id");
         assert_eq!(LoadError::DuplicateId(gid.clone()).grant_id(), Some(&gid));
-        assert_eq!(LoadError::UnknownParent(gid.clone()).code(), "unknown_parent");
+        assert_eq!(
+            LoadError::UnknownParent(gid.clone()).code(),
+            "unknown_parent"
+        );
         assert_eq!(
             LoadError::Invalid(gid.clone(), GrantError::EmptyScope).code(),
             "invalid"

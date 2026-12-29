@@ -13,5 +13,6 @@
 ## Seed Scope
 
 Apply the October–December 2026 XCP-ng 8.3 LTS batches safely on AMD/XOSTOR pools:
+
 1. **Pre-Flight Checks**: Update any automation referencing old AlmaLinux template UUIDs (`almalinux-8` → `alma-8`) and audit serial-console VM configs before rolling host reboots.
 2. **Post-Upgrade Verification**: Confirm Xen `4.17.7-8` AMD deep-idle behavior, `/var/lib/linstor.d/db-backups` retention, `http-nbd-transfer` write latency improvement, and Windows Guest Tools `9.2.385` rollout.

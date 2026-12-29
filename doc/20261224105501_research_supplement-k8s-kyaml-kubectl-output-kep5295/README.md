@@ -14,14 +14,14 @@ KEP-5295 defines **KYAML**, a strict, safer subset of YAML designed specifically
 
 ## 2. Core KYAML Formatting Rules
 
-| Construct | KYAML Output Rule |
-| --- | --- |
-| Document Header | Prepends a YAML document separator (`---`) at the top of each document or multi-document stream. |
-| Value Strings | Always double-quoted, eliminating type ambiguity around values like `"NO"`, `"on"`, or version numbers. |
-| Mapping Keys | Left unquoted when obviously safe (alphanumerics, certain punctuation, label keys with prefixes), but quoted when type-ambiguous (e.g., `"no"`). Non-string map keys are rejected. |
-| Mappings / Structs | Always rendered using flow-style curly braces (`{}`) rather than indentation-sensitive block mappings. |
-| Lists / Arrays | Always rendered using flow-style square brackets (`[]`) rather than block dash lists. |
-| Human Ergonomics | Unlike JSON, permits user-authored comments, trailing commas on the last element of lists/maps, and unquoted safe keys. |
+| Construct          | KYAML Output Rule                                                                                                                                                                  |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Document Header    | Prepends a YAML document separator (`---`) at the top of each document or multi-document stream.                                                                                   |
+| Value Strings      | Always double-quoted, eliminating type ambiguity around values like `"NO"`, `"on"`, or version numbers.                                                                            |
+| Mapping Keys       | Left unquoted when obviously safe (alphanumerics, certain punctuation, label keys with prefixes), but quoted when type-ambiguous (e.g., `"no"`). Non-string map keys are rejected. |
+| Mappings / Structs | Always rendered using flow-style curly braces (`{}`) rather than indentation-sensitive block mappings.                                                                             |
+| Lists / Arrays     | Always rendered using flow-style square brackets (`[]`) rather than block dash lists.                                                                                              |
+| Human Ergonomics   | Unlike JSON, permits user-authored comments, trailing commas on the last element of lists/maps, and unquoted safe keys.                                                            |
 
 ## 3. Scope, Feature Gating, and Compatibility
 
