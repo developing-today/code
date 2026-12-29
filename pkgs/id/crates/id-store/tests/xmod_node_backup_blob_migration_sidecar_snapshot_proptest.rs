@@ -309,7 +309,11 @@ proptest! {
         else {
             return Err(TestCaseError::fail("restore_node_backup failed"));
         };
-        prop_assert_eq!(restore_summary.restored_entries, summary.entry_count);
+        // entry_count includes the manifest itself (+1 by design,
+        // node_backup/archive.rs: `verified.manifest.entries.len() + 1`),
+        // while restored_entries counts only the payload entries the
+        // restore extracted — so restored is exactly entry_count - 1.
+        prop_assert_eq!(restore_summary.restored_entries + 1, summary.entry_count);
 
         // 4. Re-open restored BlobMigrationStore and verify restored sidecar chain.
         let Ok(restored_store) = BlobObjectStore::open(restore_root.join("blobs.redb")) else {
