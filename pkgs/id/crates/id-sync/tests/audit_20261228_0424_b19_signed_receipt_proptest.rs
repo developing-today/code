@@ -299,7 +299,17 @@ proptest! {
             summary.accepted + summary.retained_until + summary.verified_present,
             summary.total
         );
-        prop_assert_eq!(summary.active_at_now + summary.expired_at_now, summary.total);
+        // summary_at counts a receipt as active only inside its validity
+        // window and as expired only after valid_until (b19
+        // ReceiptLedger::summary_at); a receipt queried before its
+        // valid_from is neither. Every receipt here shares
+        // valid_from = 100, so the not-yet-valid bucket is all-or-none
+        // (minimal failing case: query_now = 50 < 100).
+        let not_yet_valid = if query_now < 100 { ids.len() } else { 0 };
+        prop_assert_eq!(
+            summary.active_at_now + summary.expired_at_now + not_yet_valid,
+            summary.total
+        );
         prop_assert_eq!(summary.active_at_now, ledger.active_count_at(query_now));
         prop_assert_eq!(
             summary.retained_until,

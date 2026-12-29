@@ -73,6 +73,30 @@ fn arb_thin_message() -> impl Strategy<Value = ThinMessage> {
     ]
 }
 
+/// A frame-level sync state paired with a message that agrees with it:
+/// the wire decoder rejects a `JournalHead` whose embedded sync_state
+/// differs from the frame's (`sync_state mismatch`, id_wire decode), so
+/// the two must be drawn together rather than independently.
+fn arb_frame_sync_and_message() -> impl Strategy<Value = (SyncState, ThinMessage)> {
+    (arb_sync_state(), arb_thin_message()).prop_map(|(frame_sync, msg)| {
+        let msg = match msg {
+            ThinMessage::JournalHead {
+                room_id,
+                epoch,
+                head_seq,
+                ..
+            } => ThinMessage::JournalHead {
+                room_id,
+                epoch,
+                head_seq,
+                sync_state: frame_sync.wire(),
+            },
+            other => other,
+        };
+        (frame_sync, msg)
+    })
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(64))]
 
@@ -83,9 +107,9 @@ proptest! {
         sequence in any::<u64>(),
         timestamp_ms in any::<u64>(),
         qos in arb_thin_qos(),
-        sync_state in arb_sync_state(),
-        msg in arb_thin_message(),
+        sync_and_msg in arb_frame_sync_and_message(),
     ) {
+        let (sync_state, msg) = sync_and_msg;
         let encoded = encode_thin_frame(
             sender,
             stream_id,

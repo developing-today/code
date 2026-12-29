@@ -86,13 +86,26 @@ proptest! {
             prop_assert!(!disabled.contains(peer));
         }
 
-        // Verify duplicate entries are always tagged DuplicateEntry
-        let mut seen = BTreeSet::new();
-        let mut skip_iter = p.skipped.iter();
+        // Verify duplicate entries are always tagged DuplicateEntry: the
+        // n-th occurrence of a peer (n >= 2) corresponds to the n-th
+        // skipped entry for that peer, in order. (A sequential `find` over
+        // the skipped list returns the FIRST occurrence's own skip — e.g.
+        // NoPolicy for a policy-less peer — not the duplicate's entry:
+        // minimal failing case was two identical policy-less entries.)
+        let mut occurrence: BTreeMap<&str, usize> = BTreeMap::new();
         for entry in &remotes {
-            if !seen.insert(entry.peer_id.as_str()) {
-                let found = skip_iter.find(|(id, _)| id == &entry.peer_id);
-                prop_assert!(matches!(found, Some((_, SkipReason::DuplicateEntry))));
+            let n = {
+                let count = occurrence.entry(entry.peer_id.as_str()).or_insert(0);
+                *count += 1;
+                *count
+            };
+            if n >= 2 {
+                let nth_skip = p
+                    .skipped
+                    .iter()
+                    .filter(|(id, _)| id == &entry.peer_id)
+                    .nth(n - 1);
+                prop_assert!(matches!(nth_skip, Some((_, SkipReason::DuplicateEntry))));
             }
         }
     }
