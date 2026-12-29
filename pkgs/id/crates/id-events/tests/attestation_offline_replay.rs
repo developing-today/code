@@ -1,3 +1,5 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 //! Defensive offline-replay verification tests for `id_events::attestation` (#2248).
 //!
 //! Covers mutual-genesis and concurring-claim state transitions, duplicate-seat
