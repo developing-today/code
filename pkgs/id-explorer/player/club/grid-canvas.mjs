@@ -1729,7 +1729,8 @@ function drawDeck(pre,id,r,send,state){
   stage.dataset.puzzle=id;
   const summary=make("strong","puzzle-status");
   const tools=make("div","puzzle-actions");
-  const group=make("div","deck-tools");
+  // Keep Mastermind separate from the card editor's fixed-height deck-tools.
+  const group=make("div",code?"puzzle-deck-tools":"deck-tools");
   const grid=make("div","puzzle-grid deck-grid");
   const message=make("div","deck-note");
   const guide=make("p","puzzle-guide",deckGuides.get(id));
