@@ -72,20 +72,3 @@ fn payload_length_mismatch_refused_as_payload() {
     assert!(matches!(err, AdmissionRejection::Payload(_)));
     assert_eq!(err.class(), "payload");
 }
-
-#[test]
-fn payload_length_mismatch_refused_as_malformed() {
-    let gate = AdmissionGate::new(
-        GatePolicy::admitting([DOMAIN.to_owned()]),
-        StaticSignerDirectory::new(),
-        ScopeBindingAuthorizer,
-    );
-    let mut env = envelope(DOMAIN, "peer-1", &key(11), TENANT_A, b"len-check".to_vec());
-    env.body.payload_length += 1;
-
-    let err = gate
-        .admit_transport_verified(&env, &ctx("peer-1", TENANT_A))
-        .unwrap_err();
-    assert!(matches!(err, AdmissionRejection::Malformed(_)));
-    assert_eq!(err.class(), "malformed");
-}
