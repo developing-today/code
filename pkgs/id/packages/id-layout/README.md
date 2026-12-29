@@ -2,7 +2,7 @@
 
 Turn a recursive layout tree and an explicit parent rectangle into slots without touching any platform UI.
 
-- `Layout`: solve splits, grids and presets into rectangles with active flags. Pass the actual parent origin and extent; a zero-sized extent is valid input. The consumer checks that the thirds presets leave neither gaps nor overlaps.
+- [Layout](Layout.roc): solve splits, grids and presets into rectangles with active flags. Pass the actual parent origin and extent; a zero-sized extent is valid input. The consumer checks that the thirds presets leave neither gaps nor overlaps.
 
 Viewport extents are clipped at the exclusive coordinate ceiling (one past
 `U32.max`). Empty trailing slots can share the maximum origin; a hit test
@@ -79,7 +79,7 @@ inactive slots and count overlapping active areas separately.
 - **Responsive breakpoints**: `Layout.breakpoint_px` (`XL >= 1280`, `LG >= 1024`, `MD >= 640`, else `SM`) and `Layout.breakpoint_cols` (`XL >= 120`, `LG >= 90`, `MD >= 60`, else `SM`) classify viewports; `Layout.split_for_breakpoint(node, bp)` splits a layout into switchable `PageView` pages while preserving `slot_id` and `session_id`.
 - **JSON serialization**: `Layout.encode(node)` and `Layout.decode(str)` (`Try(LayoutNode, [InvalidJson])`) round-trip layout trees.
 
-## Track allocation (`FlexTrack.roc`)
+## Track allocation ([FlexTrack.roc](FlexTrack.roc))
 
 Pure 1D deterministic track distribution and gap/clamping helpers for cross-platform layouts.
 
@@ -97,15 +97,18 @@ Pure 1D deterministic track distribution and gap/clamping helpers for cross-plat
 Run with the repository-pinned Roc compiler on Fleet:
 
 ```sh
+roc test pkgs/id/packages/id-layout/package.roc
 roc test pkgs/id/packages/id-layout/tests/package.roc
 ```
 
-The [test manifest](tests/package.roc) aliases `layout: "../package.roc"` and runs:
+The [test manifest](tests/package.roc) aliases `layout: "../package.roc"` and runs 49 consumer `expect` assertions:
 
 - [Consumer](tests/Consumer.roc) (20 `expect` assertions)
 - [FlexTrack2320z](tests/FlexTrack2320z.roc) (21 `expect` assertions, including odd-remainder checks)
 - [LayoutBoundary1820z](tests/LayoutBoundary1820z.roc) (5 `expect` assertions covering exact slot geometry)
 - [LayoutPresets0526z](tests/LayoutPresets0526z.roc) (3 `expect` assertions covering the built-in preset list)
+
+Alongside 64 inline `expect` assertions in [Layout.roc](Layout.roc) (51) and [FlexTrack.roc](FlexTrack.roc) (13), for 113 total.
 
 ## Scheduled CI & Fleet Registry
 
