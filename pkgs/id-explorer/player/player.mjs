@@ -1306,6 +1306,27 @@ keyPad.addEventListener("touchstart", event => {
   if (event.cancelable && event.target.closest("button[data-held]")) event.preventDefault();
 }, {passive:false});
 
+// Read allowances from the guest so paid reveals survive reload and undo.
+function syncFleetControls(view) {
+  const state = app.records();
+  const finished = state.app_result.outcome !== "in_progress";
+  const advisor = view.includes("FLEET FIVE - TACTICAL INTEL");
+  const remaining = { t: state.tacks_left, s: state.scouts_left, u: state.undos_left };
+  for (const [key, label] of game.keys) {
+    const button = keyPad.querySelector(`[data-key="${key}"]`);
+    if (!button) continue;
+    if (key === "i") {
+      button.textContent = advisor ? "Close hint" : finished ? "Hint (free)" : `Hint (${state.hints_left})`;
+      button.disabled = !advisor && !finished && !state.hints_left;
+    } else if (key === "h" || key === "l") {
+      button.textContent = view.includes("FLEET FIVE - " + label.toUpperCase()) ? "Close " + label.toLowerCase() : label;
+    } else if (key !== "m" && key !== "next") {
+      if (key in remaining) button.textContent = `${label} (${remaining[key]})`;
+      button.disabled = finished || remaining[key] === 0 || (key === "b" && !state.cargo);
+    }
+  }
+}
+
 // Read the active seat's allowance from Roc, including after a restore.
 function syncDominoHint(view) {
   const button = keyPad.querySelector('[data-key="hint"]');
@@ -1774,6 +1795,7 @@ function controls(kind) {
   }
   if (id==="window-tax" || id==="river-crossing") syncWindowTaxLevel(app.view());
   if (id==="domino-docks") syncDominoHint(app.view());
+  if (id==="fleet-five") syncFleetControls(app.view());
   if (id==="drift-salvage") syncDriftControls();
   if (isDedicatedUtility || shouldHideCommandLine(id)) $("line").hidden=true;
   if (id==="pacifism") {
@@ -2653,6 +2675,7 @@ function paint(preserve = false, steering = false) {
   if (id === "dockyard-dash") syncDockyardControls(view);
   if (id === "crank-castle") syncCastleControls(view);
   if (id==="domino-docks") syncDominoHint(view);
+  if (id==="fleet-five") syncFleetControls(view);
   syncDeclaredDeck(view);
   quakeTerminal?.note(parsed.text || view);
   if (scorebook && !pair?.live) scorebook.sync(app.records());
@@ -2796,7 +2819,7 @@ function paint(preserve = false, steering = false) {
     const columns = parsed.width || Math.max(1,...parsed.text.split("\n").slice(0,500).map(x=>x.length));
     surface.style.setProperty("--columns",String(columns));
     const pre = surface.querySelector(".plain-pre");
-    if (game && id!=="river-crossing") {
+    if (game && id!=="river-crossing" && id!=="fleet-five") {
       const availableArt = drawClub ? drawClub(pre,id,game.family,illustrated,scorebook?.style())
         : id === "loomdeep" || drawTiles(pre,id,illustrated);
       if (id === "loomdeep" && illustrated) drawLoom(surface,app.records(),player,input);
