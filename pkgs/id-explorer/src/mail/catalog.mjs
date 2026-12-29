@@ -54,13 +54,13 @@ export function catalogMail(state, env, accounts) {
 
 // Only acknowledge an exact match for the expected private event. The
 // importer's transactional outbox can retry any refusal or ambiguous reply.
-export async function deliverReceipt(env, receipt) {
+export async function deliverReceipt(env, receipt, signal) {
   try {
     if (configured(env.MAIL_RECEIPT_TOKEN) && valid(receipt)) {
       const catalog = env.CATALOG.get(env.CATALOG.idFromName("catalog"));
       const { ref, kind, at, classification, source } = receipt;
       const reply = await catalog.fetch(new Request(address, {
-        method: "POST", redirect: "manual",
+        method: "POST", redirect: "manual", signal,
         headers: { "content-type": "application/json", [credential]: env.MAIL_RECEIPT_TOKEN },
         body: JSON.stringify({ ref, kind, at, classification, source }),
       }));

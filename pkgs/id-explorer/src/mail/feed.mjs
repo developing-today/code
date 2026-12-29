@@ -30,8 +30,8 @@ export async function poll(storage, env, address, connect, now = Date.now) {
   const reviewed = policy(env, now);
   const source = reviewed.sources.find(s => s.address === address);
   const journal = new MailJournal(storage, address, source.mailbox);
-  const notify = receipt => deliverReceipt(env, receipt);
-  const result = { sent: await journal.deliver(notify, now), retained: 0, failed: 0, quota: "unknown" };
+  const notify = (receipt, signal) => deliverReceipt(env, receipt, signal);
+  const result = { sent: 0, retained: 0, failed: 0, quota: "unknown" };
   let box;
   try {
     const password = address === addresses[0] ? env.MAIL_TODAY : env.MAIL_COM;
@@ -74,6 +74,6 @@ export async function poll(storage, env, address, connect, now = Date.now) {
   } finally {
     if (box) await box.close();
   }
-  result.sent += await journal.deliver(notify, now);
+  result.sent = await journal.deliver(notify, now);
   return { ...result, ...journal.status() };
 }

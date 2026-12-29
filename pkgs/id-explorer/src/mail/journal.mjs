@@ -18,7 +18,7 @@ export class MailJournal {
     sql("INSERT OR IGNORE INTO source VALUES (1,?,?,0)", address, mailbox);
     valid(sql("SELECT 1 FROM source WHERE slot=1 AND address=? AND mailbox=?", address, mailbox).length);
     sql(`CREATE TABLE IF NOT EXISTS folders (folder TEXT PRIMARY KEY, validity INTEGER,
-      scanned INTEGER, acknowledged INTEGER, reset INTEGER)`);
+      scanned INTEGER, acknowledged INTEGER, reset INTEGER, complete INTEGER)`);
     sql(`CREATE TABLE IF NOT EXISTS discovered (ref TEXT PRIMARY KEY, folder TEXT, validity INTEGER,
       uid INTEGER, at INTEGER, attempts INTEGER DEFAULT 0, retry INTEGER DEFAULT 0,
       UNIQUE(folder,validity,uid))`);
@@ -36,14 +36,15 @@ export class MailJournal {
 
   position(folder) {
     return this.sql("SELECT * FROM folders WHERE folder=?", folder)[0] ??
-      { folder, validity: 0, scanned: 0, acknowledged: 0, reset: 0 };
+      { folder, validity: 0, scanned: 0, acknowledged: 0, reset: 0, complete: 0 };
   }
 
   // A UID is not necessarily consecutive. Never infer discovery from the
   // mailbox count, an unsolicited arrival, or a partial SEARCH response.
   discover(before, page, at) {
     const { folder } = before;
-    const { uids, validity, through, reset } = page;
+    const { uids, validity, through, reset, more = false } = page;
+    valid(typeof more === "boolean");
     const start = reset ? 0 : before.scanned;
     valid(uid(validity) && reset === Boolean(before.validity && before.validity !== validity) &&
       Number.isInteger(through) && through <= 0xffffffff && through >= start && through - start <= 256 &&
@@ -51,13 +52,13 @@ export class MailJournal {
     this.atomic(() => {
       const current = this.position(folder);
       valid(current.validity === before.validity && current.scanned === before.scanned);
-      this.sql(`INSERT OR REPLACE INTO folders VALUES (?,?,?,?,?)`, folder, validity, through,
-        reset ? 0 : current.acknowledged, reset ? 1 : current.reset);
+      this.sql(`INSERT OR REPLACE INTO folders VALUES (?,?,?,?,?,?)`, folder, validity, through,
+        reset ? 0 : current.acknowledged, reset ? 1 : current.reset, Number(!more));
       for (const n of uids) {
         const ref = graphRecord({ schema: "id.mail.delivery/v1", address: this.address, mailbox: this.mailbox,
           folder, validity, uid: n }).id;
-        this.sql("INSERT OR IGNORE INTO discovered(ref,folder,validity,uid,at) VALUES(?,?,?,?,?)",
-          ref, folder, validity, n, at);
+        this.sql("INSERT OR IGNORE INTO discovered(ref,folder,validity,uid,at,retry) VALUES(?,?,?,?,?,?)",
+          ref, folder, validity, n, at, at);
       }
       this.advance(folder);
     });
@@ -68,16 +69,22 @@ export class MailJournal {
       valid(typeof folder === "string" && uid(validity) && typeof review === "string" &&
         /^[a-zA-Z0-9_-]{12,128}$/.test(review));
       const active = this.position(folder);
-      if (!active.reset || active.validity !== validity || active.acknowledged < active.scanned) continue;
+      if (!active.reset || !active.complete || active.validity !== validity) continue;
+      if (this.sql("SELECT 1 FROM discovered WHERE folder=? AND validity=? AND retry>=0 LIMIT 1",
+        folder, validity).length) continue;
       this.atomic(() => {
         this.sql("INSERT OR IGNORE INTO reconciliations VALUES(?,?,?)", folder, validity, review);
         this.sql("UPDATE folders SET reset=0 WHERE folder=? AND validity=?", folder, validity);
+        this.advance(folder);
       });
     }
   }
 
   advance(folder) {
     const position = this.position(folder);
+    // A new generation's messages remain visible while its cursor waits
+    // for the complete rescan and an explicit generation-specific review.
+    if (position.reset) return;
     const gap = this.sql(`SELECT MIN(d.uid) AS n FROM discovered d LEFT JOIN priority p ON d.ref=p.ref
       WHERE d.folder=? AND d.validity=? AND d.uid>? AND p.ref IS NULL`, folder, position.validity, position.acknowledged)[0].n;
     // Conservative watermark at the last actual delivery if a later one is missing.
@@ -101,7 +108,7 @@ export class MailJournal {
           this.sql("INSERT INTO priority VALUES(?,?,?,?,?,?,?,?)",
             ref, item.at, item.digest, item.size, item.bytes, item.parts, item.extraction, Number(item.ambiguous));
           this.sql("UPDATE discovered SET retry=-1 WHERE ref=?", ref);
-          this.sql("INSERT INTO outbox(ref) VALUES(?)", ref);
+          this.sql("INSERT INTO outbox(ref,retry) VALUES(?,?)", ref, now());
           this.advance(folder);
         });
         retained++;
@@ -120,19 +127,33 @@ export class MailJournal {
     this.sql("UPDATE " + table + " SET attempts=attempts+1,retry=? WHERE ref=?", retry, ref);
   }
 
-  async deliver(notify, now, limit = 32) {
+  async deliver(notify, now, limit = 32, budget = 15000) {
+    const deadline = Date.now() + budget;
     const rows = this.sql(`SELECT o.ref,p.at,o.attempts FROM outbox o JOIN priority p ON o.ref=p.ref
       WHERE o.notice IS NULL AND o.retry<=? ORDER BY o.retry,p.at,o.ref LIMIT ?`, now(), limit);
     let sent = 0;
     for (const { ref, at, attempts } of rows) {
+      const left = deadline - Date.now();
+      if (left <= 0) break;
+      const controller = new AbortController();
+      let timer;
       try {
         const kind = "dmca-email";
-        const id = await notify({ ref, at, source: "retained-delivery", kind, classification: "private" });
+        const timeout = new Promise((_, reject) => {
+          timer = setTimeout(() => {
+            controller.abort();
+            reject(Error("Unconfirmed mail receipt"));
+          }, Math.min(5000, left));
+        });
+        const id = await Promise.race([timeout,
+          notify({ ref, at, source: "retained-delivery", kind, classification: "private" }, controller.signal)]);
         valid(id === graphRecord({ schema: "id.account.notice/v1", ref, kind }).id);
         this.sql("UPDATE outbox SET notice=? WHERE ref=? AND notice IS NULL", id, ref);
         sent++;
       } catch {
         this.retry("outbox", ref, attempts, now());
+      } finally {
+        clearTimeout(timer);
       }
     }
     return sent;

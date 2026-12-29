@@ -71,15 +71,7 @@ test("workerd: two domains and two folders each produce four durable notices acr
   const { outputFiles } = await build({
     stdin: { resolveDir: fileURLToPath(new URL("../", import.meta.url)), contents: `
       import worker, { Mailbox } from "./src/mail/worker.mjs";
-      import { PublicLaunchpad } from "./src/public.ts";
       export { Mailbox };
-      export class TestCatalog extends PublicLaunchpad {
-        async fetch(request) {
-          if (request.url !== "https://fixture.test/events") return super.fetch(request);
-          const {sql} = this.accounts.namespaces;
-          return Response.json(sql("SELECT id,ref,kind,classification,actor,recipient FROM notification_events"));
-        }
-      }
       export default {
         async fetch(request, env) {
           if (request.url === "https://fixture.test/tick") {
@@ -94,7 +86,7 @@ test("workerd: two domains and two folders each produce four durable notices acr
             } catch { return new Response(null,{status:403}); }
           }
           if (request.url === "https://fixture.test/events")
-            return env.STORE.get(env.STORE.idFromName("catalog")).fetch(request);
+            return env.CATALOG.get(env.CATALOG.idFromName("catalog")).fetch(request);
           return worker.fetch(request, env);
         }
       };` },
@@ -104,11 +96,30 @@ test("workerd: two domains and two folders each produce four durable notices acr
       builder.onLoad({ filter: /.*/, namespace:"mail" }, () => ({ contents: socket }));
     } }],
   });
+  const catalog = await build({
+    stdin: { resolveDir: fileURLToPath(new URL("../", import.meta.url)), contents: `
+      import { PublicLaunchpad } from "./src/public.ts";
+      export class TestCatalog extends PublicLaunchpad {
+        async fetch(request) {
+          if (request.url !== "https://fixture.test/events") return super.fetch(request);
+          const {sql} = this.accounts.namespaces;
+          return Response.json(sql("SELECT id,ref,kind,classification,actor,recipient FROM notification_events"));
+        }
+      }
+      export default { fetch() { return new Response(null,{status:404}); } };` },
+    bundle:true, format:"esm", write:false, external:["node:*","cloudflare:*"],
+  });
   const options = { cf: {}, workers: [{
-    name: "mail-test", compatibilityDate:"2026-10-01", compatibilityFlags:["nodejs_compat"],
+    name: "id-mail-intake", compatibilityDate:"2026-10-01", compatibilityFlags:["nodejs_compat"],
     modules:[{ type:"ESModule", path:"mail-test.mjs", contents:outputFiles[0].text }],
-    durableObjects: { CATALOG: {className:"TestCatalog", useSQLite:true}, STORE: { className:"TestCatalog", useSQLite:true }, MAILBOXES: { className:"Mailbox", useSQLite:true } },
+    durableObjects: { CATALOG: { className:"TestCatalog", scriptName:"id-launchpad", useSQLite:true },
+      MAILBOXES: { className:"Mailbox", useSQLite:true } },
     r2Buckets: ["ORIGINALS", "RECOVERY"], bindings: config,
+  }, {
+    name: "id-launchpad", compatibilityDate:"2026-10-01", compatibilityFlags:["nodejs_compat"],
+    modules:[{ type:"ESModule", path:"test-catalog.mjs", contents:catalog.outputFiles[0].text }],
+    durableObjects: { STORE: { className:"TestCatalog", useSQLite:true } },
+    bindings: {MAIL_RECEIPT_TOKEN:config.MAIL_RECEIPT_TOKEN},
   }] };
   const runtime = new Miniflare(convertV4MiniflareOptions ? convertV4MiniflareOptions(options) : options);
   t.after(() => runtime.dispose());
@@ -124,7 +135,7 @@ test("workerd: two domains and two folders each produce four durable notices acr
     assert.doesNotMatch(JSON.stringify(rows), /public visitor|duplicate|unrelated|Junk|INBOX/);
   }
   for (const name of ["ORIGINALS","RECOVERY"]) {
-    const bucket = await runtime.getR2Bucket(name);
+    const bucket = await runtime.getR2Bucket(name, "id-mail-intake");
     const {objects} = await bucket.list();
     const keys = objects.map(o => o.key);
     assert.equal(keys.length, 12);
@@ -145,4 +156,29 @@ test("workerd: two domains and two folders each produce four durable notices acr
     assert.deepEqual(manifests.map(m => [m.address,m.folder]).sort(),
       addresses.flatMap(a => [[a,"INBOX"],[a,"Junk"]]).sort());
   }
+});
+
+test("offline: private deployment schema resolves the real entrypoint with no public trigger or inbox credentials in source", async () => {
+  // Oracle: the parser from the pinned cf package validates locally. No
+  // version creation, authentication, network access or provider needed.
+  const cli = createRequire(createRequire(import.meta.url).resolve("cf/package.json"));
+  const { loadAndParseConfig } = await import(cli.resolve("@cloudflare/config"));
+  const path = fileURLToPath(new URL("../mail-private/cloudflare.config.ts",import.meta.url));
+  const { config: { worker } } = await loadAndParseConfig(path,{});
+  assert.equal(worker.entrypoint,fileURLToPath(new URL("../src/mail/worker.mjs",import.meta.url)));
+  assert.equal(worker.name,"id-mail-intake");
+  assert.equal(worker.workersDev,false);
+  assert.equal(worker.previewUrls,false);
+  assert.deepEqual(worker.domains,[]);
+  assert.deepEqual(worker.triggers,[]);
+  assert.deepEqual(worker.env.MAIL_ENABLED,{type:"text",value:"off"});
+  assert.deepEqual(worker.env.CATALOG,{type:"durable-object",worker:"id-launchpad",exportName:"PublicLaunchpad"});
+  assert.deepEqual(worker.env.MAILBOXES,{type:"durable-object",worker:worker.name,exportName:"Mailbox"});
+  assert.equal(worker.exports.Mailbox.storage,"sqlite");
+  for (const key of ["MAIL_POLICY","MAIL_TODAY","MAIL_COM","MAIL_RECEIPT_TOKEN","MAIL_REVIEW_ACTORS"])
+    assert.deepEqual(worker.env[key],{type:"secret"});
+  assert.notEqual(worker.env.ORIGINALS.name,worker.env.RECOVERY.name);
+  const buildResult = await build({entryPoints:[worker.entrypoint], bundle:true, format:"esm", write:false,
+    external:["node:*","cloudflare:*"], metafile:true});
+  assert.deepEqual(Object.values(buildResult.metafile.outputs)[0].exports.sort(),["Mailbox","default"]);
 });

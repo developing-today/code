@@ -208,3 +208,53 @@ test("a connection loss does not charge unattempted mail for retries, reset reso
   assert.equal(journal.status().resets,0);
   assert.equal(journal.sql("SELECT count(*) AS n FROM priority WHERE ambiguous=1")[0].n,1);
 });
+
+
+test("oracle: do not release the cursor for a partially scanned UID generation", async t => {
+  const j = new MailJournal(database(t), addresses[0], "inbox");
+  const stores = [bucket(),bucket()];
+  const review = [{folder:"INBOX",validity:8,review:"review-record"}];
+  j.discover(j.position("INBOX"),page([],1),now());
+  j.discover(j.position("INBOX"),{...page([1],128,8,true),more:true},now());
+  await j.archive(source(),stores,now);
+  j.reconcile(review);
+  assert.equal(j.position("INBOX").acknowledged,0);
+  assert.equal(j.status().resets,1);
+  j.discover(j.position("INBOX"),page([150],150,8),now());
+  j.reconcile(review);
+  assert.equal(j.status().resets,1);
+  await j.archive(source(),stores,now);
+  assert.equal(j.position("INBOX").acknowledged,0);
+  j.reconcile(review);
+  assert.equal(j.position("INBOX").acknowledged,150);
+  assert.equal(j.status().resets,0);
+  assert.equal(await j.deliver(ack,now),2);
+});
+
+test("oracle: a silent catalog cannot hold the mailbox indefinitely or consume its pending delivery", async t => {
+  const j = new MailJournal(database(t), addresses[0], "inbox");
+  j.discover(j.position("INBOX"),page([1],1),now());
+  await j.archive(source(),[bucket(),bucket()],now);
+  let aborted = false;
+  const stuck = (_, signal) => new Promise(() => signal.addEventListener("abort", () => { aborted = true; }));
+  assert.equal(await j.deliver(stuck,now,1,50),0);
+  assert.equal(aborted,true);
+  assert.equal(j.status().pending,1);
+  assert.equal(await j.deliver(ack,Date.now),1);
+  assert.equal(j.status().pending,0);
+});
+
+test("oracle: a conflicting spool cannot create an immutable key when restoring from backup", async t => {
+  const stores = [bucket(),bucket()];
+  async function run(bytes) {
+    const j = new MailJournal(database(t), addresses[0], "inbox");
+    j.discover(j.position("INBOX"),page([1],1),now());
+    return j.archive(source(bytes),stores,now);
+  }
+  assert.equal((await run(raw)).retained,1);
+  stores[0].rows.clear();
+  assert.equal((await run(Buffer.from("wrong"))).failed,1);
+  assert.equal(stores[0].rows.size,0);
+  assert.equal((await run(raw)).retained,1);
+  assert.deepEqual(stores[0].rows,stores[1].rows);
+});

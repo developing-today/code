@@ -62,7 +62,7 @@ export default {
       for (const result of runs) {
         if (result.status !== "fulfilled") { healthy = false; continue; }
         const { busy, more, retained, sent, unretained, failed, pending, manual, resets, quota } = result.value;
-        if (busy) continue;
+        if (busy) { healthy = false; continue; }
         console.log(JSON.stringify({ job: "private-mail", more, retained, sent, unretained, failed, pending, manual, resets, quota }));
         if (failed || pending || resets || unretained || quota !== "ok") healthy = false;
       }

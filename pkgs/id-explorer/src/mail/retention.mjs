@@ -21,11 +21,16 @@ async function checked(bucket, key, proof) {
 // Conditional creation plus readback is necessary on both stores on retry.
 async function preserve(stores, key, bytes) {
   const proof = { size: bytes.length, digest: hash(bytes) };
+  // Check every surviving copy before rebuilding any missing replica.
+  // Divergent spool bytes must not occupy a permanent key on restore.
+  const missing = [];
   for (const bucket of stores) {
-    if (!await bucket.head(key)) {
-      await bucket.put(key, bytes, { onlyIf: { etagDoesNotMatch: "*" },
-        httpMetadata: { contentType: "application/octet-stream", cacheControl: "private, no-store" } });
-    }
+    if (await bucket.head(key)) await checked(bucket, key, proof);
+    else missing.push(bucket);
+  }
+  for (const bucket of missing) {
+    await bucket.put(key, bytes, { onlyIf: { etagDoesNotMatch: "*" },
+      httpMetadata: { contentType: "application/octet-stream", cacheControl: "private, no-store" } });
     await checked(bucket, key, proof);
   }
   return proof;

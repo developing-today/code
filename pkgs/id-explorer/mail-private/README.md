@@ -42,7 +42,7 @@ Keep values out of source, command arguments, artifacts and logs.
   random secret on this Worker and on `id-launchpad`. Use 32 to 512
   printable non-space ASCII characters. This token grants no inbox access.
 - `MAIL_REVIEW_ACTORS` is a JSON array of approved operator person IDs.
-  Leave it empty until the private host and current role checks have been
+  Use the JSON text `[]` until the private host and current role checks have been
   reviewed. Each evidence read also requires the per-receipt grant in the
   [account host](../docs/account-notifications.md).
 - `MAIL_POLICY` is a JSON **string** containing the reviewed configuration.
@@ -103,9 +103,10 @@ warning on a receipt or affects later resets.
 
 1. On Fleet, install the parent package dependencies without credentials.
    From `pkgs/id-explorer`, run `node --experimental-transform-types --test test/mail-*.test.mjs`.
-   From this directory, check the dormant version with
-   `../node_modules/.bin/cf workers versions create --worker id-mail-intake --dry-run`.
-   Inspect the generated bindings, migration and absence of public exposure.
+   The offline configuration test uses the parser from the pinned
+   `cf` package and bundles the real Worker without creating a version.
+   Confirm that the private account host has a binding to `Mailbox` in
+   `id-mail-intake` and its own session and evidence access checks.
 2. Bootstrap the private Worker with its SQLite namespace, off and without
    triggers. Use the protected release process. For subsequent versions,
    use the pinned `cf workers versions create` flow with the five secrets
