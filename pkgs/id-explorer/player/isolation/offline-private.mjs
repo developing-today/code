@@ -268,7 +268,7 @@ export async function mountPrivateOffline(options) {
       document.body.prepend(notice);
     }
     if (notice) notice.textContent = conflict ?
-      "Offline setup paused. Apps in this set have conflicting cache policies. Ask the host to group them into separate sets, then reload." :
+      "Offline setup paused. Apps in this catalog have conflicting cache policies. Ask the host to separate the affected apps into different catalogs, then reload." :
       "Offline setup unavailable. Check this account or reconnect.";
   }
 }

@@ -409,7 +409,7 @@ for (const withdrawal of ["catalog","takedown","member","progress"]) test("signe
     if (grouped) {
       const notice = first.locator("[data-offline-status]");
       await notice.filter({ hasText:/conflicting cache policies/ }).waitFor();
-      assert.match(await notice.textContent(),/separate sets/);
+      assert.match(await notice.textContent(),/different catalogs/);
       assert.equal(await first.getByRole("button",{ name:"Keep offline" }).count(),0);
       assert.equal(transfers.length,0);
       f.state.changed = null;
