@@ -212,7 +212,8 @@ fn renewal_delegate_attenuation_chain_and_privilege_separation() {
         LeaseRenewalDelegate::verify_chain(&[], &token, 4),
         Err(LeaseError::EmptyDelegationChain)
     ));
-    let leaf = LeaseRenewalDelegate::verify_chain(&[root.clone(), child], &token, 4).unwrap();
+    let chain = [root.clone(), child];
+    let leaf = LeaseRenewalDelegate::verify_chain(&chain, &token, 4).unwrap();
     assert_eq!(leaf.spec.delegate_pk, relay2_pk);
     assert_eq!(leaf.spec.delegation_depth, 2);
 
