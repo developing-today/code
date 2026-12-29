@@ -1235,7 +1235,6 @@ mod tests {
     }
 
     #[test]
-EAD
     fn sanitize_session_id_rejects_blank_control_chars_and_oversized_values() {
         assert_eq!(sanitize_session_id("  sess-abc_123  "), Some("sess-abc_123".to_string()));
         assert_eq!(sanitize_session_id(""), None);
