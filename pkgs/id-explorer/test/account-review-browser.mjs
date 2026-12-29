@@ -19,7 +19,7 @@ import { fixture, note, object, proof, submit } from "./takedown-fixture.mjs";
 const app = `
   import { mountTakedownForm } from "./src/takedown-form.mjs";
   import { mountAccountReview } from "./src/account-review.mjs";
-  import { takedownTransport } from "./src/account-takedown-transport.mjs";
+  import { installPrivateReview } from "./src/private-account-review.mjs";
   const config = await window.hostConfig();
   const root = document.querySelector("main");
   const life = new AbortController();
@@ -42,9 +42,16 @@ const app = `
     open: item => window.openRecord(item),
     readCircle: route => window.readCircle(route),
   };
-  if (config.accountTransport) Object.assign(host, takedownTransport(host.principal));
   const { pathname, hostname } = location;
-  if (pathname === "/account")
+  if (config.accountTransport && pathname === "/account") {
+    const origins = { pm: "https://pm.test", id: "https://id.test" };
+    let allowed = true;
+    window.withdrawReview = () => { allowed = false; };
+    const options = { origins, host, signal: life.signal,
+      current: (app, p) => allowed && origins[app] === location.origin && p.actor === config.principal.actor };
+    window.reinstallReview = () => installPrivateReview(options);
+    window.reinstallReview();
+  } else if (pathname === "/account")
     await mountAccountReview(root, { app: hostname === "pm.test" ? "pm" : "id", host, signal: life.signal });
   else mountTakedownForm(root, pathname, host, life.signal);
 `;
@@ -122,7 +129,9 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     const responses = new Map([
       [site + path, ["text/html", '<!doctype html><html lang="en"><meta charset="utf-8">' +
         '<meta name="viewport" content="width=device-width,initial-scale=1">' +
-        '<link rel="stylesheet" href="/review.css"><main data-account-ui></main>' +
+        '<link rel="stylesheet" href="/review.css"><body>' +
+        (app === "pm" ? '<header class="top"></header>' : '<header><div class="bar"></div></header>') +
+        '<main data-account-ui></main>' +
         '<script type="module" src="/view.mjs"></script></html>']],
       [site + "/review.css", ["text/css", css]],
       [site + "/view.mjs", ["text/javascript", outputFiles[0].text]],
@@ -153,6 +162,15 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
       } });
     });
     await page.goto(site + path);
+    if (kit?.accountRequest && path === "/account") {
+      const entry = button(page, "Review");
+      await entry.waitFor();
+      assert.equal(await page.locator(".account-review").count(), 0);
+      assert.equal(await entry.getAttribute("data-private-review"), app);
+      if (app === "id") await entry.tap();
+      else await entry.click();
+      await page.getByRole("dialog", { name: app === "pm" ? "PM review" : "ID review" }).waitFor();
+    }
     if (path === "/account") await ready(page);
     else await button(page, "Review report").waitFor();
     return page;
@@ -1535,6 +1553,19 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     for (const hidden of [a.actor, b.actor, report.id, "Private statement", "Internal profile observation"])
       assert.ok(!(await log.innerText()).includes(hidden));
     await assertFits(id);
+    await assert.rejects(pm.evaluate(() => window.reinstallReview()), /Private review unavailable/);
+    await button(id, "Close review").tap();
+    assert.equal(await id.locator(".account-review").count(), 0);
+    await button(id, "Review").tap();
+    await ready(id);
+    await button(account(id), "Mark unread").waitFor();
+    await id.evaluate(() => window.exitReview());
+    assert.equal(await id.locator("dialog, [data-private-review]").count(), 0);
+    await pm.keyboard.press("Escape");
+    await pm.locator("dialog").waitFor({ state: "detached" });
+    await pm.evaluate(() => window.withdrawReview());
+    await button(pm, "Review").click();
+    assert.equal(await pm.locator("dialog, [data-private-review]").count(), 0);
     await Promise.all([pm.close(), id.close()]);
   });
   await t.test("operators navigate the authorized reports of a private case in mobile ID", async t => {
