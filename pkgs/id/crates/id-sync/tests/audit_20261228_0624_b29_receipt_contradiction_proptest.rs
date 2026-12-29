@@ -193,10 +193,11 @@ proptest! {
         // Identical commitment -> Consistent.
         let verdict_same = evaluate_commitments(&v_base, &v_base);
         prop_assert_eq!(
-            verdict_same,
+            verdict_same.0,
             Verdict::InsufficientEvidence(InsufficientReason::Consistent)
         );
-        prop_assert!(!verdict_same.is_contradiction());
+        prop_assert!(verdict_same.1.is_none());
+        prop_assert!(!verdict_same.0.is_contradiction());
 
         // Different payload_digest under same transfer & bindings -> DivergentCommitments.
         let mut div_body = base.clone();
@@ -207,10 +208,22 @@ proptest! {
         };
         let verdict_div = evaluate_commitments(&v_base, &v_div);
         prop_assert_eq!(
-            verdict_div,
+            verdict_div.0,
             Verdict::Contradiction(ContradictionCase::DivergentCommitments)
         );
-        prop_assert!(verdict_div.is_contradiction());
+        prop_assert_eq!(
+            verdict_div.1,
+            Some(Contradiction {
+                case: ContradictionCase::DivergentCommitments,
+                transfer_id,
+                payload_digest: digest_a,
+                peer: "alice".to_owned(),
+                at: 100,
+                retention_policy: [0x33_u8; 32],
+                retention_expires: 1_500,
+            })
+        );
+        prop_assert!(verdict_div.0.is_contradiction());
 
         // Different scope -> InsufficientEvidence(Dimension(Scope)).
         let mut scope_body = base;
@@ -221,7 +234,10 @@ proptest! {
         };
         prop_assert_eq!(
             evaluate_commitments(&v_base, &v_scope),
-            Verdict::InsufficientEvidence(InsufficientReason::Dimension(MismatchDimension::Scope))
+            (
+                Verdict::InsufficientEvidence(InsufficientReason::Dimension(MismatchDimension::Scope)),
+                None
+            )
         );
     }
 

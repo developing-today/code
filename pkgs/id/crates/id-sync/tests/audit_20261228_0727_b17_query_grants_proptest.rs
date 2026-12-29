@@ -161,7 +161,7 @@ proptest! {
         // Adding a 3rd grant hits HopBoundExceeded at index 2.
         let g3 = RelayGrant::issue(&r3_sk, &query, Some(&g2), r1_pk, exp_g2);
         let over_err = verify_chain(&query, &[g1.clone(), g2.clone(), g3], issued_at);
-        prop_assert_eq!(over_err, Err(ChainError::HopBoundExceeded { index: 2 }));
+        prop_assert_eq!(over_err.as_ref().err(), Some(&ChainError::HopBoundExceeded { index: 2 }));
         if let Err(err) = over_err {
             prop_assert_eq!(err.as_str(), "hop_bound_exceeded");
             prop_assert_eq!(err.grant_index(), Some(2));

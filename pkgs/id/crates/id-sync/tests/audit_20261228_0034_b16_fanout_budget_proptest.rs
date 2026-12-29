@@ -195,12 +195,12 @@ proptest! {
         };
         prop_assert_eq!(child_grant.request_id, RequestId(req_bytes));
         prop_assert_eq!(child_grant.deadline, deadline);
-        prop_assert_eq!(child_grant.vector, child_vec);
+        prop_assert_eq!(&child_grant.vector, &child_vec);
 
         // Retry for same child with identical vector is idempotent; different vector conflicts.
         prop_assert_eq!(
             alloc.allocate("child-a", child_vec, deadline - 1),
-            Ok(child_grant)
+            Ok(child_grant.clone())
         );
         let mut diff_vec = Vector::new();
         diff_vec.insert(Dimension::Hops, 0);

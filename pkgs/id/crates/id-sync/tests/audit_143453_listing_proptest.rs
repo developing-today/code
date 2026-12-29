@@ -75,7 +75,7 @@ proptest! {
         world_seed in arb_bytes32(),
         op_seed in arb_bytes32(),
         node_seed in arb_bytes32(),
-        name in "[a-z][a-z0-9\-]{1,18}",
+        name in "[a-z][a-z0-9-]{1,18}",
         epoch in 1u64..=1_000u64,
         seq in 1u64..=10_000u64,
     ) {
@@ -135,7 +135,7 @@ proptest! {
         prop_assert_eq!(err, ListingRefusal::UnlistedInRegistry);
 
         let direct = verify_listing(&ann, None, ListingSource::Direct, NOW).unwrap();
-        prop_assert_eq!(direct.facts, ListingFacts::Unbound);
+        prop_assert_eq!(&direct.facts, &ListingFacts::Unbound);
         prop_assert_eq!(direct.operator(), None);
     }
 
@@ -225,8 +225,8 @@ proptest! {
             1,
         );
         let listing = verify_listing(&unbound_app, None, ListingSource::Registry, NOW).unwrap();
-        prop_assert_eq!(listing.subject, ListingSubject::App { content_hash });
-        prop_assert_eq!(listing.facts, ListingFacts::Unbound);
+        prop_assert_eq!(&listing.subject, &ListingSubject::App { content_hash });
+        prop_assert_eq!(&listing.facts, &ListingFacts::Unbound);
         prop_assert_eq!(listing.operator(), None);
 
         // Binding any facts_hash on an app listing always fails with FactsOnApp.

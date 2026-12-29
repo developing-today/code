@@ -112,7 +112,7 @@ proptest! {
             meta.interest,
             Some(InterestScope::SingleRoom(msg.room_id().to_owned()))
         );
-        prop_assert_eq!(decoded, msg);
+        prop_assert_eq!(&decoded, &msg);
 
         // Re-encoding the decoded message produces identical bytes.
         let reencoded = encode_thin_frame(

@@ -40,7 +40,7 @@ proptest! {
         max_hops in 1u32..=HOP_CEILING,
     ) {
         let origin_key = signing_key(origin_seed, 1);
-        let nonce = [nonce_byte; 16];
+        let nonce = [nonce_byte; 32];
         let expires_at = issued_at.saturating_add(ttl);
         let binding = make_binding(scope, issued_at, expires_at, max_hops);
 
@@ -85,7 +85,7 @@ proptest! {
         let origin_key = signing_key(base_seed, 10);
         let expires_at = issued_at.saturating_add(ttl);
         let binding = make_binding(b"scope-a".to_vec(), issued_at, expires_at, max_hops);
-        let query = OriginQuery::sign(&origin_key, [7u8; 16], binding);
+        let query = OriginQuery::sign(&origin_key, [7u8; 32], binding);
 
         let chain_len = (max_hops - 1) as usize;
         let peers: Vec<SigningKey> = (0..=chain_len)
@@ -166,7 +166,7 @@ proptest! {
         let scope = b"scope-resp".to_vec();
         let query = OriginQuery::sign(
             &origin_key,
-            [9u8; 16],
+            [9u8; 32],
             make_binding(scope.clone(), issued_at, expires_at, 3),
         );
 

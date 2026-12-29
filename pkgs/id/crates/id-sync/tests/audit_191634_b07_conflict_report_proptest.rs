@@ -3,10 +3,10 @@
 
 use std::collections::BTreeSet;
 
-use id_sync::federation::slices::b03_replay_guard::FreshnessWindow;
 use id_sync::federation::slices::b07_conflict_report::{
     VERSION_DOMAIN, RetentionPolicy, VersionHeader, conflict_key, policy_digest,
 };
+use id_sync::federation::slices::b32_ingest_gate::FreshnessWindow;
 use proptest::prelude::*;
 
 fn id32(seed: u8) -> [u8; 32] {
@@ -47,8 +47,8 @@ proptest! {
         let decoded = VersionHeader::decode(&encoded).unwrap();
         prop_assert_eq!(decoded.object_id, header.object_id);
         prop_assert_eq!(decoded.resolves, header.resolves);
-        prop_assert_eq!(decoded.parents, expected_parents);
-        prop_assert_eq!(decoded.body, body);
+        prop_assert_eq!(&decoded.parents, &expected_parents);
+        prop_assert_eq!(&decoded.body, &body);
 
         // Re-encoding decoded canonical header is byte-for-byte idempotent.
         prop_assert_eq!(decoded.encode(), encoded);

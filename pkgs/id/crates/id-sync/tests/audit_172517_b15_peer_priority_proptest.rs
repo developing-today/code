@@ -248,11 +248,11 @@ proptest! {
         );
 
         let outcome = search.outcome();
-        prop_assert_eq!(outcome.failed_at, vec!["peer-1".to_owned()]);
-        prop_assert_eq!(outcome.pending, None);
+        prop_assert_eq!(&outcome.failed_at, &vec!["peer-1".to_owned()]);
+        prop_assert!(outcome.pending.is_none());
         prop_assert_eq!(
-            outcome.not_asked,
-            vec!["peer-2".to_owned(), "peer-3".to_owned()]
+            &outcome.not_asked,
+            &vec!["peer-2".to_owned(), "peer-3".to_owned()]
         );
         prop_assert!(outcome.has_gaps());
     }

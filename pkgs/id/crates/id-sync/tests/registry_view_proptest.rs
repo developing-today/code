@@ -6,7 +6,7 @@
 
 use ed25519_dalek::SigningKey;
 use id_sync::announcement::{Announcement, Occupancy, SignedAnnouncement, Subject, Visibility};
-use id_sync::hex::hex_encode;
+use id_core::hex::hex_encode;
 use id_sync::registry::Registry;
 use id_sync::registry_view::{
     DetailError, RegistryFilter, RegistryView, SHORT_ID_CHARS, detail, normalized_name, query,
@@ -54,7 +54,7 @@ fn world_id_hex(seed: u8) -> String {
 
 fn occ_from_u8(v: u8) -> Occupancy {
     match v % 3 {
-        0 => Occupancy::Quiet,
+        0 => Occupancy::NearFull,
         1 => Occupancy::HasRoom,
         _ => Occupancy::Full,
     }

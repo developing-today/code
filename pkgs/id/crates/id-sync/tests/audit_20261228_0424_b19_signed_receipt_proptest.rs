@@ -263,7 +263,32 @@ proptest! {
             };
 
             prop_assert_eq!(ledger.record(verified.clone()), Ok(()));
-            prop_assert_eq!(ledger.record(verified), Err(ReceiptError::DuplicateId(rid)));
+            // Re-recording the identical receipt is a no-op (production
+            // contract, ReceiptLedger::record doc); a *different* receipt
+            // under the same id is refused with DuplicateId.
+            prop_assert_eq!(ledger.record(verified), Ok(()));
+            let alt_ctx = ReceiptContext {
+                receipt_id: rid,
+                recipient_key: [7_u8; 32],
+                issued_at: 100,
+                epoch: 1,
+                valid_from,
+                valid_until,
+            };
+            let alt_signed = if idx % 2 == 0 {
+                issuer.verify_present(&[id_byte; 4], [id_byte; 32], "s", alt_ctx)
+            } else {
+                issuer.retain_until([id_byte; 32], "s", 200, alt_ctx)
+            };
+            let alt_signed = match alt_signed {
+                Ok(r) => r,
+                Err(err) => return Err(TestCaseError::fail(format!("alt issue failed: {err:?}"))),
+            };
+            let alt_verified = match verify(&registry, &alt_signed, valid_from) {
+                Ok(v) => v,
+                Err(err) => return Err(TestCaseError::fail(format!("alt verify failed: {err:?}"))),
+            };
+            prop_assert_eq!(ledger.record(alt_verified), Err(ReceiptError::DuplicateId(rid)));
             prop_assert!(ledger.get(&rid).is_some());
         }
 

@@ -169,7 +169,7 @@ proptest! {
 
         for (p, disc) in &rel.sends {
             prop_assert!(allowed.contains(p));
-            prop_assert_eq!(disc.fields(), fields);
+            prop_assert_eq!(disc.fields(), fields.clone());
             prop_assert_eq!(disc.limit, Some(25));
             prop_assert_eq!(disc.deadline, None);
             prop_assert_eq!(disc.origin, None);

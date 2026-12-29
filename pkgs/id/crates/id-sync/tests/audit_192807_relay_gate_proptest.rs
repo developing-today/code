@@ -12,7 +12,7 @@ use std::collections::{HashMap, HashSet};
 
 use ed25519_dalek::SigningKey;
 use id_sync::chained_message::{ChainedContent, ChainedEnvelope, HopRecord, RelayedMessage};
-use id_sync::hex::hex_encode;
+use id_core::hex::hex_encode;
 use id_sync::relay_gate::{
     AllowlistFrontier, GateDecision, GateRefusal, MembershipFrontier, RelayGate,
 };
@@ -100,11 +100,12 @@ proptest! {
             prop_assert!(false, "expected Forward");
             unreachable!();
         };
-        prop_assert_eq!(forwarded.envelope, inbound.envelope);
+        prop_assert_eq!(&forwarded.envelope, &inbound.envelope);
         prop_assert_eq!(forwarded.message_id().unwrap(), msg_id);
         prop_assert_eq!(forwarded.hops.len(), 1);
-        prop_assert_eq!(forwarded.hops[0].relay.as_str(), gate.relay_id().as_str());
-        prop_assert_eq!(forwarded.hops[0].previous_hop, None);
+        let relay_id = gate.relay_id();
+        prop_assert_eq!(forwarded.hops[0].relay.as_str(), relay_id.as_str());
+        prop_assert!(forwarded.hops[0].previous_hop.is_none());
         prop_assert_eq!(gate.forwarded(), 1);
 
         let dup = gate.decide(&inbound, received_at.saturating_add(1));

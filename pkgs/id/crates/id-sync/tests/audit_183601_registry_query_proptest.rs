@@ -64,7 +64,7 @@ fn make_registry(seed: u8) -> Registry {
 
 fn arb_occupancy() -> impl Strategy<Value = Occupancy> {
     prop_oneof![
-        Just(Occupancy::Empty),
+        Just(Occupancy::NearFull),
         Just(Occupancy::HasRoom),
         Just(Occupancy::Full),
     ]
@@ -155,7 +155,7 @@ proptest! {
         // World 32 is only in reg_b.
         reg_b
             .include(
-                signed_world(32, &name_two, 1, Occupancy::Empty, BASE_NOW - 60, BASE_NOW + 3_600),
+                signed_world(32, &name_two, 1, Occupancy::NearFull, BASE_NOW - 60, BASE_NOW + 3_600),
                 BASE_NOW - 40,
             )
             .unwrap();

@@ -273,8 +273,8 @@ proptest! {
         prop_assert_eq!(search.next(deadline), Ok(Next::Stop(StopReason::Deadline)));
 
         let outcome = search.outcome();
-        prop_assert_eq!(outcome.failed_at, vec!["peer-a".to_owned()]);
-        prop_assert_eq!(outcome.not_asked, vec!["peer-b".to_owned()]);
+        prop_assert_eq!(&outcome.failed_at, &vec!["peer-a".to_owned()]);
+        prop_assert_eq!(&outcome.not_asked, &vec!["peer-b".to_owned()]);
         prop_assert!(outcome.pending.is_none());
         prop_assert!(outcome.has_gaps());
     }

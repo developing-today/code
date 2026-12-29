@@ -256,9 +256,9 @@ proptest! {
         // At deadline, p0 is recorded as failed and p1 remains not_asked.
         prop_assert_eq!(search.next(deadline), Ok(Next::Stop(StopReason::Deadline)));
         let out = search.outcome();
-        prop_assert_eq!(out.failed_at, vec!["p0".to_owned()]);
-        prop_assert_eq!(out.not_asked, vec!["p1".to_owned()]);
-        prop_assert_eq!(out.pending, None);
+        prop_assert_eq!(&out.failed_at, &vec!["p0".to_owned()]);
+        prop_assert_eq!(&out.not_asked, &vec!["p1".to_owned()]);
+        prop_assert!(out.pending.is_none());
         prop_assert!(out.has_gaps());
     }
 }

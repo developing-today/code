@@ -107,7 +107,17 @@ proptest! {
             owner_tuned_limits: None,
             now_ms: 0,
         };
-        prop_assert_eq!(serving.effective_limits(&ctx_none), ceilings);
+        // No owner tuning: the base is the v1 defaults, clamped to the
+        // platform ceilings (ShareServingLimits::effective doc) — objects
+        // 10_000, bytes 100_000_000, rate 60 (serving_limits.rs defaults).
+        prop_assert_eq!(
+            serving.effective_limits(&ctx_none),
+            ShareServingLimits {
+                max_objects_per_fetch: p_obj.min(10_000),
+                max_bytes_per_fetch: p_bytes.min(100_000_000),
+                max_requests_per_minute: p_rate.min(60),
+            }
+        );
 
         let ctx_tuned = SnapshotReadContext {
             owner: "o",

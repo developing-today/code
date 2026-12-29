@@ -53,7 +53,7 @@ proptest! {
 
         // First direct addressed arrival runs locally.
         let first = informer.arrive(&query, &[], true, now);
-        prop_assert_eq!(first, Arrival::Run);
+        prop_assert_eq!(&first, &Arrival::Run);
         prop_assert!(first.should_run());
         prop_assert_eq!(first.as_str(), "run");
         prop_assert!(first.notice().is_none());
@@ -189,12 +189,12 @@ proptest! {
         let mut informer = LoopInformer::new(key(31), 16, 60);
 
         let unaddressed = informer.arrive(&query, &[], false, now);
-        prop_assert_eq!(unaddressed, Arrival::Refused(Refusal::NotAddressed));
+        prop_assert_eq!(&unaddressed, &Arrival::Refused(Refusal::NotAddressed));
         prop_assert!(unaddressed.notice().is_none());
 
         let self_grant = RelayGrant::issue(&key_a, &query, None, peer_a, EXPIRES_AT);
         let refused = informer.arrive(&query, &[self_grant], true, now);
-        prop_assert_eq!(refused, Arrival::Refused(Refusal::SelfGrant));
+        prop_assert_eq!(&refused, &Arrival::Refused(Refusal::SelfGrant));
         prop_assert!(refused.notice().is_none());
     }
 }

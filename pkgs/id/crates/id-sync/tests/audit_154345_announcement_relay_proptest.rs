@@ -254,7 +254,7 @@ proptest! {
         for (idx, ((out_base, res), status)) in
             results.into_iter().zip(statuses.iter()).enumerate()
         {
-            prop_assert_eq!(out_base, bases[idx]);
+            prop_assert_eq!(&out_base, &bases[idx]);
             prop_assert_eq!(&http.requests[idx].method, "GET");
             if *status == 200 {
                 prop_assert_eq!(res.unwrap(), vec![idx as u8, 42]);
