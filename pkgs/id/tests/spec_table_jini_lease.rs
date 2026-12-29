@@ -18,11 +18,11 @@ use ed25519_dalek::SigningKey;
 use id_core::jini_lease::{
     LEASE_CANCEL_DIGEST_DOMAIN, LEASE_CANCEL_SIGNING_DOMAIN, LEASE_DELEGATE_DIGEST_DOMAIN,
     LEASE_DELEGATE_SIGNING_DOMAIN, LEASE_TOKEN_DIGEST_DOMAIN, LEASE_TOKEN_SIGNING_DOMAIN,
-    LEASE_WIRE_VERSION, LeaseCancelled, LeaseCancelledRecord, LeaseDomain, LeaseError, LeaseFence,
+    LEASE_WIRE_VERSION, LeaseCancelled, LeaseCancelledRecord, LeaseDomain, LeaseError, LeaseFence, LeaseGrant,
     LeaseId, LeaseNegotiationPolicy, LeaseRequest, LeaseToken, LocalLeaseWindow,
     MAX_CANCEL_REASON_BYTES, MAX_DELEGATES_PER_LEASE, MAX_LEASE_TTL_MS, MAX_RENEW_BATCH_SIZE,
-    MAX_RENEWAL_DELEGATION_DEPTH, MAX_RESOURCE_ID_BYTES, MAX_SCOPE_ID_BYTES, negotiate_lease,
-    scope_digest_for,
+    MAX_RENEWAL_DELEGATION_DEPTH, MAX_RESOURCE_ID_BYTES, MAX_SCOPE_ID_BYTES, negotiate_lease, negotiate_lease_at_epoch,
+    scope_digest_for, verify_ed25519_strict, verify_lease_public_key,
 };
 
 fn signing_key(seed: u8) -> SigningKey {
@@ -207,7 +207,7 @@ fn spec_table_jini_lease_negotiate_token_and_cancel_roundtrip() {
     assert_eq!(cancel_rt, cancelled);
 }
 
-use ed25519_dalek::{Signer, SigningKey};
+use ed25519_dalek::Signer;
 fn key_from_seed(seed: u8) -> SigningKey {
     SigningKey::from_bytes(&[seed; 32])
 }

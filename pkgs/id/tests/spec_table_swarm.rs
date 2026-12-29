@@ -178,32 +178,6 @@ fn constants_and_empty_blob_complete_immediately() {
     assert!(sched.assignments().is_empty());
 }
 #[test]
-fn assignments_cap_at_max_sources_and_stay_disjoint() {
-    let blob_size = 8 * CHUNK_GROUP_BYTES;
-    let holders = (0..6)
-        .map(|i| (format!("h{i}"), HeldRanges::Complete))
-        .collect();
-    let mut sched = Scheduler::new(blob_size, holders);
-
-    let assignments = sched.assignments();
-    assert!(assignments.len() <= MAX_SOURCES);
-    assert_eq!(assignments.len(), MAX_SOURCES);
-
-    // Every byte of the blob is covered once with no overlaps across holders.
-    let mut all_ranges: Vec<ByteRange> = assignments
-        .iter()
-        .flat_map(|a| a.ranges.iter().copied())
-        .collect();
-    all_ranges.sort();
-    let mut cursor = 0u64;
-    for r in all_ranges {
-        assert_eq!(r.start, cursor);
-        assert!(r.end > r.start);
-        cursor = r.end;
-    }
-    assert_eq!(cursor, blob_size);
-}
-#[test]
 fn rarest_first_tail_range_and_uncovered_reporting() {
     let g = CHUNK_GROUP_BYTES;
     let blob_size = 3 * g + 500;

@@ -481,7 +481,7 @@ fn table_challenge_issuer_verify_expiry_wrong_key_and_replay() {
     let bad_resp = ch3.sign(&wrong_key).unwrap();
     assert!(matches!(
         issuer.verify(&registry, &bad_resp, 3_005),
-        Err(BindingError::BadSignature(_))
+        Err(BindingError::BadSignature { .. })
     ));
     assert_eq!(issuer.outstanding(), 0);
 }
