@@ -89,7 +89,10 @@ fn apply_frame_folds_snapshot_presence_and_journal_head_with_guards() -> Result<
     )?;
 
     // Applying any frame before subscribing fails with NotSubscribed.
-    assert_eq!(client.apply_frame(&snap_bytes), Err(ThinError::NotSubscribed));
+    assert_eq!(
+        client.apply_frame(&snap_bytes),
+        Err(ThinError::NotSubscribed)
+    );
 
     let _ = client.subscribe(sender, "room/alpha", 2_000)?;
 
@@ -113,7 +116,10 @@ fn apply_frame_folds_snapshot_presence_and_journal_head_with_guards() -> Result<
     let _ = client.apply_frame(&snap_bytes)?;
     assert_eq!(client.epoch(), 2);
     assert_eq!(client.head_seq(), 10);
-    assert_eq!(client.resume_token(), Some([0xde, 0xad, 0xbe, 0xef].as_slice()));
+    assert_eq!(
+        client.resume_token(),
+        Some([0xde, 0xad, 0xbe, 0xef].as_slice())
+    );
     assert!(client.presence().contains("alice"));
     assert!(client.presence().contains("bob"));
 
