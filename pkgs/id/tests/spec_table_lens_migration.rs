@@ -36,7 +36,7 @@ fn spec_table_lens_migration_plan_and_forward_backward_roundtrip() {
     ));
 
     let migration = LensMigration::new(v1, v2, rename_plan()).unwrap();
-    assert!(migration.plan().name.starts_with("lens:"));
+    assert!(migration.plan().name().starts_with("lens:"));
 
     let src = br#"{"name":"hello"}"#;
     let projected = migration.forward(b"k1", src).unwrap();
