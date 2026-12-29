@@ -243,6 +243,57 @@ fn statement_claims_the_text_surface_not_the_native_gui_surface() {
 }
 
 #[test]
+fn statement_sends_match_the_frame_builders_exactly() {
+    // Oracle (issue #26065): the frame builders in `frames.rs` are the
+    // ground truth for what this shell can send — every builder-produced
+    // frame type must be declared in the statement's `sends` list, and
+    // every declared send must have a builder that produces it. A drift
+    // in either direction (a builder added without a statement update,
+    // or a statement claim no builder backs) fails this test.
+    use id_tui_shell::frames;
+
+    let mut built = BTreeSet::new();
+    let mut record = |frame: Value| {
+        built.insert(
+            frame["type"]
+                .as_str()
+                .expect("builder-produced frame names its type")
+                .to_owned(),
+        );
+    };
+    record(frames::join("capability", None, None).expect("join builds"));
+    record(
+        frames::join_verified(
+            "capability",
+            Some(4),
+            Some("resume-token"),
+            &frames::ModuleIdentity::module("module-hash"),
+        )
+        .expect("verified join builds"),
+    );
+    record(frames::info("capability").expect("info builds"));
+    record(frames::records("capability", None, None).expect("records builds"));
+    record(frames::chat("hello", None).expect("chat builds"));
+    record(frames::input(b"a", None).expect("input builds"));
+    record(frames::paste("pasted", None).expect("paste builds"));
+    record(
+        frames::form_result("form", "abcd1234", "submit", &serde_json::Map::new(), None)
+            .expect("form_result builds"),
+    );
+    record(frames::resize(80, 24).expect("resize builds"));
+    record(
+        frames::blob_put(&"0".repeat(frames::MAX_BLOB_HASH_BYTES), b"blob")
+            .expect("blob_put builds"),
+    );
+
+    let declared = kind_set(&statement(), "sends");
+    assert_eq!(
+        built, declared,
+        "builder-produced frame types and the statement's sends list must agree exactly"
+    );
+}
+
+#[test]
 fn statement_declares_no_providers_and_names_its_exclusions() {
     let statement = statement();
     let providers = statement["providers"].as_array().expect("providers array");

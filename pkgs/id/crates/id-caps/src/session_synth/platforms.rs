@@ -1,0 +1,462 @@
+//! Built-in surface [`PlatformDeclaration`] constructors and alias resolution
+//! (`IDEA-0452` / `IDEA-0539` / `IDEA-0579`).
+//!
+//! Every constructor lists **only** verified names from the 56-entry
+//! [`crate::world_caps::CATALOG`] and all three [`RESERVED_EXTENSIONS`], and
+//! passes both [`crate::platform_declaration::validate_platform_declaration`]
+//! and [`crate::conformance_kit::run_core_conformance_kit`] with `failed == 0`.
+
+use ed25519_dalek::SigningKey;
+use serde::{Deserialize, Serialize};
+
+use crate::conformance_kit::{ConformanceReport, run_core_conformance_kit};
+use crate::declaration::{ContractVersion, ProviderIdentity};
+use crate::platform_declaration::{
+    PLATFORM_FORMAT_VERSION, PlatformDeclaration, RESERVED_EXTENSIONS,
+};
+use crate::world_caps::ProviderRegistry;
+
+const BUILTIN_SURFACE_IDENTITY_PREFIX: &[u8] = b"id.session-synth.builtin-surface.identity.v1";
+
+/// Built-in runtime transport / presentation surfaces wired into pre-flight.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BuiltinSurface {
+    /// Zero-WASM semantic HTML5 surface (`roc-html`).
+    WebHtml,
+    /// Standalone browser WebAssembly surface (`roc-web-wasm`).
+    WebWasm,
+    /// Interactive CLI / terminal / line-stdio surface (`roc-stdio`, `roc-ssh`, `roc-telnet`).
+    CliTerminal,
+    /// Native TLS Gemini capsule surface (`roc-gemini`).
+    Gemini,
+    /// Native RFC 1436 Gopher menu surface (`roc-gopher`).
+    Gopher,
+    /// Hosted `/id-world/1` session surface (`roc-world`).
+    WorldSession,
+}
+
+impl BuiltinSurface {
+    /// All six built-in surface variants in canonical order.
+    pub const ALL: [Self; 6] = [
+        Self::WebHtml,
+        Self::WebWasm,
+        Self::CliTerminal,
+        Self::Gemini,
+        Self::Gopher,
+        Self::WorldSession,
+    ];
+
+    /// Canonical `snake_case` surface name.
+    #[must_use]
+    pub const fn canonical_name(self) -> &'static str {
+        match self {
+            Self::WebHtml => "web_html",
+            Self::WebWasm => "web_wasm",
+            Self::CliTerminal => "cli_terminal",
+            Self::Gemini => "gemini",
+            Self::Gopher => "gopher",
+            Self::WorldSession => "world_session",
+        }
+    }
+
+    /// Primary `app.toml` / `specializations.toml` platform identifier alias.
+    #[must_use]
+    pub const fn app_manifest_alias(self) -> &'static str {
+        match self {
+            Self::WebHtml => "roc-html",
+            Self::WebWasm => "roc-web-wasm",
+            Self::CliTerminal => "roc-stdio",
+            Self::Gemini => "roc-gemini",
+            Self::Gopher => "roc-gopher",
+            Self::WorldSession => "roc-world",
+        }
+    }
+
+    /// Parse either a canonical built-in surface name (`web_html`, `web_wasm`,
+    /// `cli_terminal`, `gemini`, `gopher`, `world_session`) or an `app.toml`
+    /// platform alias (`roc-html`, `roc-web-wasm`, `roc-stdio`, `roc-gemini`,
+    /// `roc-gopher`, `roc-world`, `roc-ssh`, `roc-telnet`).
+    #[must_use]
+    pub fn parse(name: &str) -> Option<Self> {
+        match name {
+            "web_html" | "roc-html" => Some(Self::WebHtml),
+            "web_wasm" | "roc-web-wasm" => Some(Self::WebWasm),
+            "cli_terminal" | "roc-stdio" | "roc-ssh" | "roc-telnet" => Some(Self::CliTerminal),
+            "gemini" | "roc-gemini" => Some(Self::Gemini),
+            "gopher" | "roc-gopher" => Some(Self::Gopher),
+            "world_session" | "roc-world" => Some(Self::WorldSession),
+            _ => None,
+        }
+    }
+
+    /// Build the honest v1 [`PlatformDeclaration`] for this surface.
+    #[must_use]
+    pub fn declaration(
+        self,
+        identity: ProviderIdentity,
+        epoch: u64,
+        issued_at: u64,
+    ) -> PlatformDeclaration {
+        match self {
+            Self::WebHtml => web_html_platform_declaration(identity, epoch, issued_at),
+            Self::WebWasm => web_wasm_platform_declaration(identity, epoch, issued_at),
+            Self::CliTerminal => cli_terminal_platform_declaration(identity, epoch, issued_at),
+            Self::Gemini => gemini_surface_platform_declaration(identity, epoch, issued_at),
+            Self::Gopher => gopher_platform_declaration(identity, epoch, issued_at),
+            Self::WorldSession => world_session_platform_declaration(identity, epoch, issued_at),
+        }
+    }
+}
+
+/// Return whether a client platform identifier matches a specialization target.
+///
+/// Bridges canonical surface names and `app.toml` aliases without conflating
+/// distinct transport aliases (`roc-ssh` vs `roc-telnet`).
+#[must_use]
+pub fn platform_aliases_match(client_platform: &str, target_platform: &str) -> bool {
+    if client_platform == target_platform {
+        return true;
+    }
+    matches!(
+        (client_platform, target_platform),
+        ("web_html", "roc-html")
+            | ("roc-html", "web_html")
+            | ("web_wasm", "roc-web-wasm")
+            | ("roc-web-wasm", "web_wasm")
+            | ("cli_terminal", "roc-stdio" | "roc-ssh" | "roc-telnet")
+            | ("roc-stdio" | "roc-ssh" | "roc-telnet", "cli_terminal")
+            | ("gemini", "roc-gemini")
+            | ("roc-gemini", "gemini")
+            | ("gopher", "roc-gopher")
+            | ("roc-gopher", "gopher")
+            | ("world_session", "roc-world")
+            | ("roc-world", "world_session")
+    )
+}
+
+/// Derive a deterministic, prime-order Ed25519 [`ProviderIdentity`] for a
+/// built-in surface when a caller does not supply an explicit operator key.
+#[must_use]
+pub fn default_surface_identity(surface: BuiltinSurface) -> ProviderIdentity {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(BUILTIN_SURFACE_IDENTITY_PREFIX);
+    hasher.update(surface.canonical_name().as_bytes());
+    let key_material = *hasher.finalize().as_bytes();
+    let signing = SigningKey::from_bytes(&key_material);
+    ProviderIdentity(signing.verifying_key().to_bytes())
+}
+
+fn owned_list(items: &[&str]) -> Vec<String> {
+    items.iter().map(|s| (*s).to_owned()).collect()
+}
+
+fn reserved_extensions_owned() -> Vec<String> {
+    owned_list(RESERVED_EXTENSIONS)
+}
+
+/// Honest v1 [`PlatformDeclaration`] for the zero-WASM semantic HTML5 surface
+/// (`web_html` / `roc-html`).
+///
+/// Offers semantic presentation, forms, and `<embed-slot>` composition only;
+/// does not offer outbound `http.fetch`, sandboxed filesystem, or sibling-pane
+/// layout introspection.
+#[must_use]
+pub fn web_html_platform_declaration(
+    identity: ProviderIdentity,
+    epoch: u64,
+    issued_at: u64,
+) -> PlatformDeclaration {
+    PlatformDeclaration {
+        format_version: PLATFORM_FORMAT_VERSION,
+        platform: "web_html".to_owned(),
+        identity,
+        epoch,
+        version: ContractVersion { major: 1, minor: 0 },
+        issued_at,
+        expires_at: None,
+        components: owned_list(&[
+            "html-http-server",
+            "semantic-html-lowerer",
+            "wasm-embed-assets",
+            "preflight-endpoint",
+        ]),
+        offered_capabilities: owned_list(&[
+            "Ui",
+            "Line",
+            "RocJson",
+            "RocText",
+            "layout.self",
+            "embed.slot",
+            "form.present",
+            "form.result",
+        ]),
+        reserved_extensions: reserved_extensions_owned(),
+    }
+}
+
+/// Honest v1 [`PlatformDeclaration`] for the browser WebAssembly surface
+/// (`web_wasm` / `roc-web-wasm`).
+#[must_use]
+pub fn web_wasm_platform_declaration(
+    identity: ProviderIdentity,
+    epoch: u64,
+    issued_at: u64,
+) -> PlatformDeclaration {
+    PlatformDeclaration {
+        format_version: PLATFORM_FORMAT_VERSION,
+        platform: "web_wasm".to_owned(),
+        identity,
+        epoch,
+        version: ContractVersion { major: 1, minor: 0 },
+        issued_at,
+        expires_at: None,
+        components: owned_list(&[
+            "web-wasm-host",
+            "dom-renderer",
+            "cap-bridge",
+            "wasm-session-pool",
+            "preflight-client",
+        ]),
+        offered_capabilities: owned_list(&[
+            "Screen",
+            "Key",
+            "Ui",
+            "Line",
+            "RocJson",
+            "RocGrid",
+            "RocCap",
+            "RocText",
+            "LayoutPure",
+            "Qr",
+            "Pdf",
+            "layout.self",
+            "embed.slot",
+            "form.present",
+            "form.result",
+            "form.cancel",
+            "time.now",
+            "time.tick",
+            "random.u64",
+            "world.info",
+            "clipboard.read",
+            "clipboard.write",
+        ]),
+        reserved_extensions: reserved_extensions_owned(),
+    }
+}
+
+/// Honest v1 [`PlatformDeclaration`] for the CLI / terminal / line-stdio
+/// surface (`cli_terminal` / `roc-stdio`).
+#[must_use]
+pub fn cli_terminal_platform_declaration(
+    identity: ProviderIdentity,
+    epoch: u64,
+    issued_at: u64,
+) -> PlatformDeclaration {
+    PlatformDeclaration {
+        format_version: PLATFORM_FORMAT_VERSION,
+        platform: "cli_terminal".to_owned(),
+        identity,
+        epoch,
+        version: ContractVersion { major: 1, minor: 0 },
+        issued_at,
+        expires_at: None,
+        components: owned_list(&[
+            "cli-world-client",
+            "terminal-lowerer",
+            "stdio-line-driver",
+            "preflight-client",
+        ]),
+        offered_capabilities: owned_list(&[
+            "Screen",
+            "Key",
+            "Term",
+            "Ui",
+            "Line",
+            "RocJson",
+            "RocGrid",
+            "RocCap",
+            "RocText",
+            "LayoutPure",
+            "Qr",
+            "Pdf",
+            "layout.self",
+            "time.now",
+            "time.tick",
+            "random.u64",
+            "players",
+            "players.list",
+            "chat.say",
+            "chat.history",
+            "records.read",
+            "kv.get",
+            "kv.set",
+            "kv.delete",
+            "blob.put",
+            "blob.get",
+            "blob.delete",
+            "http.fetch",
+            "notify",
+            "schedule.at",
+            "schedule.cancel",
+            "world.info",
+            "form.present",
+            "form.result",
+            "form.cancel",
+            "fs.sandbox.read",
+            "fs.sandbox.write",
+        ]),
+        reserved_extensions: reserved_extensions_owned(),
+    }
+}
+
+/// Honest v1 [`PlatformDeclaration`] for the native TLS Gemini capsule surface
+/// (`roc-gemini`, bridged by `id-platform-gemini::preflight::gemini_platform_declaration`).
+///
+/// Strictly `L1Pure`: offers semantic Gemtext/line rendering and self-layout
+/// only — zero `embed.slot`, zero `http.fetch`, zero `fs.sandbox.*`, and zero
+/// `layout.inspect.*`.
+#[must_use]
+pub fn gemini_surface_platform_declaration(
+    identity: ProviderIdentity,
+    epoch: u64,
+    issued_at: u64,
+) -> PlatformDeclaration {
+    PlatformDeclaration {
+        format_version: PLATFORM_FORMAT_VERSION,
+        platform: "roc-gemini".to_owned(),
+        identity,
+        epoch,
+        version: ContractVersion { major: 1, minor: 0 },
+        issued_at,
+        expires_at: None,
+        components: owned_list(&[
+            "gemini-tls-server",
+            "gemtext-lowerer",
+            "html-gateway",
+            "gemini-curator",
+            "preflight-endpoint",
+        ]),
+        offered_capabilities: owned_list(&["Ui", "Line", "RocJson", "RocText", "layout.self"]),
+        reserved_extensions: reserved_extensions_owned(),
+    }
+}
+
+/// Honest v1 [`PlatformDeclaration`] for the RFC 1436 Gopher menu surface
+/// (`gopher` / `roc-gopher`).
+///
+/// Strictly `L1Pure`: zero `embed.slot`, zero `http.fetch`, zero
+/// `fs.sandbox.*`, and zero `layout.inspect.*`.
+#[must_use]
+pub fn gopher_platform_declaration(
+    identity: ProviderIdentity,
+    epoch: u64,
+    issued_at: u64,
+) -> PlatformDeclaration {
+    PlatformDeclaration {
+        format_version: PLATFORM_FORMAT_VERSION,
+        platform: "gopher".to_owned(),
+        identity,
+        epoch,
+        version: ContractVersion { major: 1, minor: 0 },
+        issued_at,
+        expires_at: None,
+        components: owned_list(&["gopher-tcp-server", "gopher-menu-lowerer", "html-gateway"]),
+        offered_capabilities: owned_list(&["Ui", "Line", "RocJson", "RocText", "layout.self"]),
+        reserved_extensions: reserved_extensions_owned(),
+    }
+}
+
+/// Honest v1 [`PlatformDeclaration`] for the hosted `/id-world/1` session
+/// surface (`world_session` / `roc-world`).
+#[must_use]
+pub fn world_session_platform_declaration(
+    identity: ProviderIdentity,
+    epoch: u64,
+    issued_at: u64,
+) -> PlatformDeclaration {
+    PlatformDeclaration {
+        format_version: PLATFORM_FORMAT_VERSION,
+        platform: "world_session".to_owned(),
+        identity,
+        epoch,
+        version: ContractVersion { major: 1, minor: 0 },
+        issued_at,
+        expires_at: None,
+        components: owned_list(&[
+            "world-session-driver",
+            "plaza-abi-v1",
+            "semantic-renderer",
+            "preflight-endpoint",
+        ]),
+        offered_capabilities: owned_list(&[
+            "Screen",
+            "Key",
+            "Term",
+            "Ui",
+            "Line",
+            "RocJson",
+            "RocGrid",
+            "RocCap",
+            "RocText",
+            "LayoutPure",
+            "Qr",
+            "Pdf",
+            "layout.self",
+            "embed.slot",
+            "time.now",
+            "time.tick",
+            "random.u64",
+            "players",
+            "players.list",
+            "chat.say",
+            "chat.history",
+            "records.read",
+            "kv.get",
+            "kv.set",
+            "kv.delete",
+            "blob.put",
+            "blob.get",
+            "blob.delete",
+            "http.fetch",
+            "notify",
+            "schedule.at",
+            "schedule.cancel",
+            "world.info",
+            "form.present",
+            "form.result",
+            "form.cancel",
+            "fs.sandbox.read",
+            "fs.sandbox.write",
+        ]),
+        reserved_extensions: reserved_extensions_owned(),
+    }
+}
+
+/// Construct all 6 built-in surface [`PlatformDeclaration`]s in canonical order.
+#[must_use]
+pub fn all_builtin_surface_declarations(
+    identity: ProviderIdentity,
+    epoch: u64,
+    issued_at: u64,
+) -> Vec<PlatformDeclaration> {
+    BuiltinSurface::ALL
+        .iter()
+        .map(|surface| surface.declaration(identity, epoch, issued_at))
+        .collect()
+}
+
+/// Run [`run_core_conformance_kit`] across all 6 built-in surface declarations.
+#[must_use]
+pub fn verify_all_builtin_surfaces_conformance(
+    identity: ProviderIdentity,
+    epoch: u64,
+    issued_at: u64,
+    registry: &ProviderRegistry,
+) -> Vec<ConformanceReport> {
+    all_builtin_surface_declarations(identity, epoch, issued_at)
+        .iter()
+        .map(|decl| run_core_conformance_kit(decl, registry))
+        .collect()
+}

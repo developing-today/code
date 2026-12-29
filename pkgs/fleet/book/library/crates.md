@@ -1,10 +1,10 @@
 # The crates
 
-The fleet binary is one Rust workspace, `pkgs/fleet/`, with 18 crates:
-17 library crates and the one binary crate that assembles them. The
+The fleet binary is one Rust workspace, `pkgs/fleet/`, with 20 crates:
+19 library crates and the one binary crate that assembles them. The
 workspace is self-contained — its own `Cargo.toml`, `Cargo.lock` and
 `rust-toolchain.toml`, no workspace relationship to the repository root
-— at version `0.1.0`, edition 2024, rust-version 1.85, licensed
+— at version `0.1.0`, edition 2024, rust-version 1.88, licensed
 `MIT OR Apache-2.0`. Shared externals are pinned once at the workspace
 level (`serde 1` with derive, `serde_json 1`, `sha2 0.11`, `toml 1.2`);
 the fleet crates depend on each other by path only. The release profile
@@ -20,7 +20,9 @@ embedder touches most: [The queue client](queue-client.md),
 [Placement and surfaces as data](placement.md), and
 [Registry, config and capabilities](registry-and-config.md).
 
-## The 18 crates
+One additional crate directory, `crates/fleet-ca-ssh` ("Native SSH key material for Fleet CA", `rust-version = "1.85"`), sits under `pkgs/fleet/crates/` with its own standalone `[workspace]` table and is not a member of the root 20-crate workspace.
+
+## The 20 crates
 
 ### `fleet`
 
@@ -28,20 +30,43 @@ embedder touches most: [The queue client](queue-client.md),
 
 The bin crate: `[[bin]] name = "fleet"`, plus a `[lib]` target at
 `src/lib.rs` (added for #16333, so `cargo test -p fleet --lib`
-resolves) that exposes only the `id` domain's module closure —
-`id_key`, `id_postcard`, `id_proxy` and `id_serve`, each gated on the
-`id` feature — so the `id_serve` golden tests run under `--lib`; with
-`--no-default-features` the library is empty and still compiles. Its
-`src/main.rs` is the multicall entrypoint — argv0 routing, the
-capability surface, the stub machinery, root built-ins — and it also
-carries two domains as bin-crate modules rather than library crates:
-`secrets` (the `fleet secrets` verbs, over `fleet-secrets`) and `gh`
-(the `fleet gh` passthrough, with its `gh_cache`, `gh_closure`,
-`gh_content_ledger`, `gh_guard`, `gh_metadata` and `gh_sync`
-modules). Unconditional modules include
+resolves) that exposes ten public modules: three ungated modules
+(`deploy_host`, `iroh_identity` and `version_core`, #25900), the `id`
+domain's module closure (`id_key`, `id_postcard`, `id_proxy` and
+`id_serve`, each gated on the `id` feature so the `id_serve` golden
+tests run under `--lib`), `fleet::generate` (GEN-01, #18642, gated on
+the `generate` feature), `mcp` (gated on `mcp-serve`) and
+`rehost_census` (gated on `mcp-http`). `generate` is library-only and
+enabled by the `generate` feature in the full variant; it is absent from
+the serve and connect variants and has no CLI verb or registry
+capability. With `--no-default-features` the library still compiles with
+its three ungated modules (`deploy_host`, `iroh_identity`,
+`version_core`). Its `src/main.rs` is the multicall entrypoint — argv0
+routing, the capability surface, the stub machinery, root built-ins —
+and it also carries domains as bin-crate modules rather than library
+crates, including `secrets` (the `fleet secrets` verbs, over
+`fleet-secrets`) and `gh` (the `fleet gh` passthrough, with its
+`gh_cache`, `gh_closure`, `gh_content_ledger`, `gh_content_throttle`,
+`gh_guard`, `gh_metadata` and `gh_sync` modules). Unconditional modules include
 `invocation_ledger`, `session_state` and `derived_version` (the last
 also included by path from `build.rs`, which bakes the source revision
 and the derived version into the binary).
+
+The full-only `generate` feature also exposes the library generation
+contract in `src/generate.rs`. GEN-01 provides the typed, in-memory
+`generate` API (`GenerateRequest`, `Algorithm`, `Format` and
+`Classification`), with explicit entropy and optional signer seams; it
+has no file, provider, stdout or network effects. GEN-02 adds the
+`PasswordPolicy` / `generate_password` API for ASCII passwords: policy
+controls length, alphabet, required and excluded characters, locator
+and minimum entropy. It samples uniformly over the valid strings
+satisfying that policy, after validating the requested entropy floor.
+The generic `generate()` entry point refuses
+`Algorithm::AsciiPassword`, because a `GenerateRequest` cannot carry its
+policy; callers use `generate_password` instead. This is a library API,
+not a CLI capability or production password-writing operation. The
+crate's `generate` feature is included in `full` and is not enabled by
+`serve` or `connect`.
 
 ### `fleet-agent`
 
@@ -126,7 +151,7 @@ the central-plane verbs `sync`, `backup`, `namespace`, `grant` and
 
 > "The fleet laptop-agent domain: the transport ladder (broker, Cloudflare, Tailscale, SSH) and the verbs over the laptop-agent daemon (epic developing-today/code#5412, issue #10796)."
 
-Owns the `laptop-agent` domain (`health`, `jobs`, `kill`, `exec`,
+Owns the `laptop-agent` domain (`health`, `jobs`, `kill`, `exec-batch`, `exec`,
 `run`, `poll`, `fetch`): the client for the laptop-agent daemon on port
 4799, with a four-leg transport ladder — broker, Cloudflare, Tailscale,
 and an SSH leg that is fully implemented (#10796): it launches the
@@ -177,7 +202,7 @@ no runtime dependencies.
 > "The fleet session proxy domain: `proxy serve` (the broker) and `proxy connect`/`init` (the client) — design note §4, epic developing-today/code#5412."
 
 Owns the `proxy` domain: the session broker (`proxy serve`), the client
-verbs (`connect`, `init`, `ssh`, `splice`, `get`, `put`), warm tunnel
+verbs (`connect`, `init`, `ssh`, `splice`, `get`, `put`, `copy`), warm tunnel
 pools to the laptop's services, and file transfer over the agent
 channel. The crate is a non-optional dependency of the bin crate with
 its own features split: the client is in every variant; only the broker
@@ -216,9 +241,17 @@ broker surface, and the feature gates between them — is the subject of
 A platform crate with a hard constraint: **dependency-free** (std only,
 strings and tables, no I/O), so it can be compiled into _every_ variant
 — including the size-gated connect build — and `--help` is always
-complete. It owns the 27 capability atoms, the 27 domains, the three
+complete. It owns the 28 capability atoms, the 28 domains, the three
 build variants and the argv0 alias map. Covered in depth in
 [Registry, config and capabilities](registry-and-config.md).
+
+### `fleet-release`
+
+> "Pure-Rust version algebra, tag grammar, release attestation, ledger, concurrency model, and atomic release engine (doc/2026-12-15T12-07-22Z_design_version-algebra/spec.md)."
+
+A library crate implementing the version algebra, tag grammar, release
+attestation, ledger, concurrency model and atomic release engine behind
+the root release built-ins.
 
 ### `fleet-search`
 
@@ -233,13 +266,16 @@ atlas-search's service, held byte-for-byte by a parity-guard workflow.
 
 ### `fleet-secrets`
 
-> "The one secrets-by-name path for fleet: secrets-broker protocol first, bws CLI fallback. Values are never stored, never logged, and redacted in Debug."
+> "The one secrets-by-name path for fleet: broker first, opt-in Bitwarden SDK read, then CLI fallbacks. Values are never stored, never logged, and redacted in Debug."
 
 A platform crate, not a domain: the resolver every domain uses to turn a
 secret _name_ into a value. The resolution chain is broker first (direct
 socket where the broker is local, framed through the session broker
-elsewhere), then the `bws` CLI fallback, then a 1Password source where a
-vault is named. Resolved values live in a type whose `Debug` is
+elsewhere), then the opt-in embedded Bitwarden SDK source (`bws-sdk`
+feature, when explicitly enabled in config), then the `bws` CLI
+fallback, then a 1Password `op` CLI source where a vault is named
+(`FLEET_OP_VAULT`) or auto-discovered when a local service-account token
+sees exactly one vault (#17140). Resolved values live in a type whose `Debug` is
 redacted; chain errors count failed sources without ever carrying a
 value.
 
@@ -252,6 +288,16 @@ resolution the laptop route forms and the `host` domain's transport
 selection build on (landed 2026-11-26, `feat(fleet): add transport
 routing core`). It depends only on the workspace's shared `serde` and
 `serde_json`.
+
+### `fleet-units`
+
+> "Versioned deployable-unit ownership/dependency registry, pure affected-unit planner (fu-hash/1), git snapshot adapter, and registry coverage checker."
+
+Owns the deployable-unit ownership and dependency registry
+(`deploy-units/v1`), canonical `fu-hash/1` Merkle input hashing, pure
+affected-unit planning (`deploy-plan/v1`), immutable `git ls-tree`
+snapshot adapter, and registry completeness checker used by the
+`deploy` domain.
 
 ## Dependency shape
 
@@ -312,6 +358,12 @@ variant unconditionally.
 | `host`                                           | `laptop`           | bin crate, over `fleet-pool`                    | `crates/fleet/src/host.rs`                                           |
 | `actions`                                        | `actions`          | bin crate, over `fleet-secrets` + `fleet-queue` | `crates/fleet/src/actions.rs`                                        |
 | `cert`                                           | `cert`             | `fleet-cert`                                    | `fleet_cert::run`                                                    |
+| `deploy`                                         | `deploy`           | bin crate, over `fleet-units`                   | `crates/fleet/src/deploy_cmd.rs`                                     |
+| `opencode`                                       | `tools`            | bin crate                                       | `crates/fleet/src/tools.rs`                                          |
+| `openchamber`                                    | `tools`            | bin crate                                       | `crates/fleet/src/tools.rs`                                          |
+| `mcpx`                                           | `tools`            | bin crate                                       | `crates/fleet/src/tools.rs`                                          |
+| `mcp`                                            | `mcp-serve`        | bin crate                                       | `crates/fleet/src/mcp.rs`                                            |
+| `remote`                                         | `remote`           | bin crate                                       | `crates/fleet/src/remote.rs`                                         |
 
 Note the irregular rows, because embedders trip on them: `shell`
 has **no capability atom of its own** — it rides the `agent` capability
@@ -325,10 +377,9 @@ riding on the library crates named in their rows.
 
 The smallest useful embedding is the dependency-free registry: any
 crate, tool or test can ask what the fleet's surface _is_ without
-linking a single domain. This example is illustrative — it follows the
-researched API (`fleet_registry::DOMAINS`, `fleet_registry::domain`)
-but the exact return type of the lookup helper was not verified against
-the source signature in this pass.
+linking a single domain. This example uses the live `fleet_registry::DOMAINS` slice and
+`fleet_registry::domain(name: &str) -> Option<&'static Domain>` lookup
+helper defined in `crates/fleet-registry/src/lib.rs`.
 
 ```toml
 # Cargo.toml

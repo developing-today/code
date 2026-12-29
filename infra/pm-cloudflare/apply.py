@@ -41,6 +41,13 @@ sys.path.insert(0, str(pathlib.Path(__file__).parent))
 import cloudflare as expose
 
 
+GITHUB_APP_FIELDS = {
+    "GITHUB_APP_ID": "github_app_id_env",
+    "GITHUB_APP_PRIVATE_KEY": "github_app_private_key_env",
+    "GITHUB_APP_INSTALLATION_ID": "github_app_installation_id_env",
+}
+
+
 def read_state(path: pathlib.Path) -> dict:
     """The declared configuration. Refuses anything it does not know:
     an unknown key is a typo that would silently not apply."""
@@ -95,6 +102,7 @@ def read_state(path: pathlib.Path) -> dict:
         "bridge_token_env",
         "broker_access_id_env",
         "broker_access_secret_env",
+        *GITHUB_APP_FIELDS.values(),
     }
     wunknown = sorted(set(worker) - wknown)
     if wunknown:
@@ -117,6 +125,14 @@ def read_state(path: pathlib.Path) -> dict:
         )
     for key in broker_keys:
         if key in worker and (not isinstance(worker.get(key), str) or not worker[key]):
+            raise SystemExit(f"{path}: worker.{key} names the environment variable")
+    app_keys = GITHUB_APP_FIELDS.values()
+    if any(key in worker for key in app_keys) and not all(
+        key in worker for key in app_keys
+    ):
+        raise SystemExit(f"{path}: worker names all three GitHub App variables or none")
+    for key in app_keys:
+        if key in worker and (not isinstance(worker[key], str) or not worker[key]):
             raise SystemExit(f"{path}: worker.{key} names the environment variable")
     return state
 
@@ -142,12 +158,17 @@ def ensure_worker_direct(
     held = {s.get("name") for s in cf.get(path)}
     names = ("GITHUB_TOKEN", "QUEUE_TOKEN")
     # Optional riders: secrets that ride along when the environment
-    # holds them — the bridge token, and the queue transport watch's
-    # Cloudflare Access pair (#16242), with which the Worker probes
+    # holds them — the GitHub App triplet, the bridge token, and the queue
+    # transport watch's Cloudflare Access pair (#16242), with which the Worker probes
     # the queue broker itself. A rider the environment does not hold
     # is left alone in silence, as expose.py leaves a vault without
     # it; none is one of the three the mode stands on.
     riders: dict[str, str] = {}
+    app_values = {
+        secret: env(worker.get(key) or "") for secret, key in GITHUB_APP_FIELDS.items()
+    }
+    if all(app_values.values()):
+        riders.update(app_values)
     bridge = env(worker["bridge_token_env"])
     if bridge:
         riders["BRIDGE_TOKEN"] = bridge
@@ -166,6 +187,7 @@ def ensure_worker_direct(
             "BRIDGE_TOKEN",
             "QUEUE_BROKER_ACCESS_ID",
             "QUEUE_BROKER_ACCESS_SECRET",
+            *GITHUB_APP_FIELDS.keys(),
         ):
             if secret in held:
                 cf.change(
@@ -256,6 +278,11 @@ def apply(state: dict, check: bool, refresh_tokens: bool = False) -> list[str]:
     # call is made: a run that cannot finish changes nothing at all.
     worker = state["worker"]
     if worker["direct"] == "on":
+        app_values = [
+            env(worker[key]) for key in GITHUB_APP_FIELDS.values() if key in worker
+        ]
+        if any(app_values) and not all(app_values):
+            raise SystemExit("the GitHub App credentials need all three values or none")
         for key in ("github_token_env", "queue_token_env"):
             if not env(worker[key]):
                 raise SystemExit(

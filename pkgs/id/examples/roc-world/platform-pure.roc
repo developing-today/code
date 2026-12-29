@@ -1,8 +1,13 @@
 ## Pure world platform: capability-free sibling of `platform.roc`.
 ##
-## Omits `RocCap` completely from `exposes` and `import`s, omits `wants` from
-## `requires` and `provides`, and omits `plaza_wants` from `targets.wasm32.exports`
-## (`sandbox.rs` treats `plaza_wants` as optional). Reuses `targets/wasm32/host.wasm`
+## Implements Plaza guest ABI v1 (see `ABI.md`) for `wasm32` only (no `x64musl`
+## native target): exports linear `memory` and 15 `plaza_*` symbols — retaining
+## all three v1 startup getters (`plaza_abi_version() -> 1`,
+## `plaza_compiler_dialect_version() -> 1` for `roc-v1`, and
+## `plaza_state_codec_version() -> 1` for `utf8-text-v1`) while omitting
+## `RocCap` from `exposes` and `import`s, `wants` from `requires` and
+## `provides`, and `plaza_wants` from `targets.wasm32.exports` (`sandbox.rs`
+## treats `plaza_wants` as optional). Reuses `targets/wasm32/host.wasm`
 ## directly because `host/build.zig` compiles with function/data sections so
 ## `wasm-ld` dead-strips `plaza_wants` and its reference to `roc_wants`.
 platform ""
@@ -35,6 +40,8 @@ platform ""
             output: Shared,
             exports: [
                 "plaza_abi_version",
+                "plaza_compiler_dialect_version",
+                "plaza_state_codec_version",
                 "plaza_alloc",
                 "plaza_free",
                 "plaza_init",

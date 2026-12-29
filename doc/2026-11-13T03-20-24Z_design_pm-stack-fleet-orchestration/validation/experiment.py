@@ -710,6 +710,12 @@ def run(args: argparse.Namespace) -> dict:
         "completion_prepare_valid",
         m.prepare("worker-A", 1, authorized=True, deps_clear=True, operation="op-1"),
     )
+    prepared_once = m.serialize()
+    checks.ok(
+        "completion_second_prepare_rejected_without_mutation",
+        not m.prepare("worker-A", 1, authorized=True, deps_clear=True, operation="op-2")
+        and m.serialize() == prepared_once,
+    )
     checks.ok("completion_finalize_unverified_rejected", not m.finalize("op-1"))
     checks.ok("completion_send_current_owner", m.send("worker-A", 1))
     m.apply_remote(

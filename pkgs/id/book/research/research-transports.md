@@ -37,6 +37,8 @@ The shell contract (`contract/shell-contract.v1.json`, version 1, revision 17, f
 | SSH exec       | command `id-world/1` (`crates/id-worlds/src/world_ssh.rs`) | u32 big-endian length prefix                                                               | one SSH channel          | shipped server and client (`id world join --via ssh`) |
 | HTTPS fallback | `POST /id/session/{id}`, `GET /id/session/{id}/stream`     | length-prefixed binary batch up; JSON `{"frames":[…]}` down                                | **none held**            | partial (below); not in the contract's transport list |
 
+> **Status update (`92c41d8f`, 2026-12-28 UTC):** `pkgs/id/contract/shell-contract.v1.json` is now version `1`, revision `30` (`max_frame_bytes: 1048576`) and declares **four** transports: `iroh`, `websocket`, `ssh-exec`, and `https`. Held HTTPS sessions (`POST /id/session/{id}`, `GET /id/session/{id}/stream`, `DELETE /id/session/{id}`) were added to the contract in revision 18 (#18618). The table above preserves the historical revision 17 survey snapshot.
+
 The CLI's world client knows only iroh and SSH (`WorldVia` in `crates/id-cli/src/cli/world.rs`). There is no stdio carrier.
 
 ## The audit, protocol by protocol
@@ -85,21 +87,23 @@ Absent. No GraphQL server or client crate appears in any `Cargo.toml` or `packag
 
 ### The long tail
 
-| Transport                             | State at `222aabceb2`                                                  | Where                                                                               |
-| ------------------------------------- | ---------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| iroh relays                           | shipped; n0 public relays by default                                   | `crates/id-core/src/connectivity.rs`; chained relay ALPN `/id-chained-relay/1`      |
-| SSH                                   | shipped server and client                                              | `world_ssh.rs`, `world_ssh/client.rs`                                               |
-| Telnet                                | shipped server                                                         | `world_telnet.rs`, wired in `crates/id-cli/src/commands/serve/protocols.rs`         |
-| Gopher, Gemini, semantic HTML         | shipped servers; Gemini client used only in tests                      | `crates/id-platform-gopher`, `crates/id-platform-gemini`, `crates/id-platform-html` |
-| SMTP                                  | shipped client to a loopback relay                                     | `crates/id-directory/src/directory_mail.rs`                                         |
-| ATProto                               | shipped read-only HTTP ingest; the caller supplies any firehose socket | `crates/id-import-atproto`                                                          |
-| MQTT                                  | proof of concept against an in-memory broker                           | `src/device_bridge.rs`                                                              |
-| MCP                                   | translator and policy library; no server, no transport                 | `crates/id-caps/src/mcp_bridge.rs`; `book/reference/mcp.md`                         |
-| IRC, Zulip, Slack, Discord            | demo HTTP routes and a trait; no wire client                           | `crates/id-worlds/src/multi_transport.rs`                                           |
-| Sneakernet bundles                    | HTTP pack and import routes                                            | `multi_transport.rs` policy                                                         |
-| Tor, Noise, Veilid, ActivityPub, NATS | not in code                                                            | `doc/2026-11-24T01-04-53Z_design_multi-transport-reach/`                            |
+| Transport                       | State at `222aabceb2`                                                  | Where                                                                               |
+| ------------------------------- | ---------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| iroh relays                     | shipped; n0 public relays by default                                   | `crates/id-core/src/connectivity.rs`; chained relay ALPN `/id-chained-relay/1`      |
+| SSH                             | shipped server and client                                              | `world_ssh.rs`, `world_ssh/client.rs`                                               |
+| Telnet                          | shipped server                                                         | `world_telnet.rs`, wired in `crates/id-cli/src/commands/serve/protocols.rs`         |
+| Gopher, Gemini, semantic HTML   | shipped servers; Gemini client used only in tests                      | `crates/id-platform-gopher`, `crates/id-platform-gemini`, `crates/id-platform-html` |
+| SMTP                            | shipped client to a loopback relay                                     | `crates/id-directory/src/directory_mail.rs`                                         |
+| ATProto                         | shipped read-only HTTP ingest; the caller supplies any firehose socket | `crates/id-import-atproto`                                                          |
+| MQTT                            | proof of concept against an in-memory broker                           | `src/device_bridge.rs`                                                              |
+| MCP                             | translator and policy library; no server, no transport                 | `crates/id-caps/src/mcp_bridge.rs`; `book/reference/mcp.md`                         |
+| IRC                             | reference bridge core (`line` + `bridge`); opens no socket/store yet   | `crates/id-bridge-irc` (#18845 slice 3); `crates/id-worlds/src/multi_transport.rs`  |
+| Zulip, Slack, Discord           | demo HTTP routes and a trait; no wire client                           | `crates/id-worlds/src/multi_transport.rs`                                           |
+| Sneakernet bundles              | HTTP pack and import routes                                            | `multi_transport.rs` policy                                                         |
+| NATS                            | in-memory JetStream-shaped `MessageStreamPort` contract proof only     | `crates/id-transport-nats` (#10215 slice 9110-08; no NATS client/socket)            |
+| Tor, Noise, Veilid, ActivityPub | not in code                                                            | `doc/2026-11-24T01-04-53Z_design_multi-transport-reach/`                            |
 
-The production `id serve` router registers these iroh ALPNs: `/iroh-meta/3`, iroh-blobs, iroh-gossip, iroh-docs, `/id-range-sync/1`, `/id-world/1`, `/id-world-replication/1`, `/id-envelope/1`, `/id-artifact-push/1`, `/id-artifact-pull/1`, `/id-ssh-tunnel/1`, `/id-program-registry/1` and `/id-chained-relay/1` (`crates/id-cli/src/commands/serve.rs`). `/id-sync/1` has a client dial in `crates/id-sync/src/log_sync.rs` but its accept side is registered only in that file's tests.
+The production `id serve` router registers these iroh ALPNs: `/iroh-meta/3`, iroh-blobs, iroh-gossip, iroh-docs, `/id-journal-gossip/1` (`JOURNAL_GOSSIP_ALPN` in `crates/id-sync/src/journal_gossip_net.rs`, when `--journal-gossip-store` and `--journal-gossip-journal` are configured; #27653, #32369, #32387), `/id-range-sync/1`, `/id-world/1`, `/id-world-replication/1`, `/id-envelope/1`, `/id-artifact-push/1`, `/id-artifact-pull/1`, `/id-ssh-tunnel/1`, `/id-program-registry/1` and `/id-chained-relay/1` (`crates/id-cli/src/commands/serve.rs`). Outside the `id serve` router, `id-sync` also defines `/id-sync/1` and `/id-sync/2` (`crates/id-sync/src/log_sync.rs`, where the accept side is registered only in tests) and `/id-fed-exchange/1` (`crates/id-sync/src/federation/exchange_net.rs`).
 
 ## What an outside agent meets today
 
@@ -151,7 +155,7 @@ Two facts about the carriers matter as well. iroh starts every connection throug
 | WebSocket / loopback (`standard-default`)   |               362 µs |                             1,008 µs |             521 µs |
 | SSH exec / loopback (`standard-default`)    |               723 µs |                             1,056 µs |             642 µs |
 
-These are end-to-end loopback measurements on one CI runner, not one-way frame latency or a fleet-laptop reference. Each participant's chat frames are paced at 250 ms outside the RTT sample to stay below the default 50-messages-per-10-seconds abuse term. The raw S1 matrix and full run record are in [`benches/results/2026-12-03T19-31Z-world-transport-s1-ci/`](../../benches/results/2026-12-03T19-31Z-world-transport-s1-ci/).
+These are end-to-end loopback measurements on one CI runner, not one-way frame latency or a fleet-laptop reference. Each participant's chat frames are paced at 250 ms outside the RTT sample to stay below the default 50-messages-per-10-seconds abuse term. The raw S1 matrix and full run record are in [`benches/results/2026-12-03T19-31Z-world-transport-s1-ci/`](https://github.com/developing-today/code/tree/e6c718f44ec85883a13cffd8861a7a1954826aba/pkgs/id/benches/results/2026-12-03T19-31Z-world-transport-s1-ci).
 
 Proposed guidance for app authors, once measured: a world that needs direct manipulation (pointer drags, real-time movement) should declare that it needs a persistent stream; a world that is turn-based should declare that it tolerates HTTP push or long-poll; a world that works by mail should say so and accept the store-and-forward class. The declaration belongs in the capability-requirement language Track D designs, so a client can know before joining whether its transport is good enough.
 
@@ -161,7 +165,7 @@ Proposed guidance for app authors, once measured: a world that needs direct mani
 | ---------------------------------------- | -------------------: | -----------------------------------: | -------------: | -----------------: |
 | iroh / internet, n0 relays and discovery |            76,367 µs |                            30,723 µs |      30,999 µs |          24,045 µs |
 
-The host and client ran as separate jobs on separate runners and met through iroh's default n0 relays and address discovery, so the path is whatever the network allowed; the run does not record whether it ended direct or relayed. A round trip over the internet costs about 27 times the loopback iroh figure above, and the narrow gap between median and p95 says the path was steady. This is one observed point between two cloud VMs, not a budget. Rerun it with a manual `id bench` dispatch with `transport_session_roundtrip_wan` set ([#18619](https://github.com/developing-today/code/issues/18619)); the run record is in [`benches/results/2026-12-04T00-26Z-world-transport-wan-ci/`](../../benches/results/2026-12-04T00-26Z-world-transport-wan-ci/).
+The host and client ran as separate jobs on separate runners and met through iroh's default n0 relays and address discovery, so the path is whatever the network allowed; the run does not record whether it ended direct or relayed. A round trip over the internet costs about 27 times the loopback iroh figure above, and the narrow gap between median and p95 says the path was steady. This is one observed point between two cloud VMs, not a budget. Rerun it with a manual `id bench` dispatch with `transport_session_roundtrip_wan` set ([#18619](https://github.com/developing-today/code/issues/18619)); the run record is in [`benches/results/2026-12-04T00-26Z-world-transport-wan-ci/`](https://github.com/developing-today/code/tree/e6c718f44ec85883a13cffd8861a7a1954826aba/pkgs/id/benches/results/2026-12-04T00-26Z-world-transport-wan-ci).
 
 **Measurement plan.** Transport adapters and S1 measurements are now complete for iroh direct, local-relay iroh, WebSocket and SSH exec on loopback, and for iroh between two machines over the internet. A future reference-laptop run can then update the committed `benches/baseline.jsonl`; until then the CI-runner values remain separate and do not turn the proposed budgets above into fact.
 

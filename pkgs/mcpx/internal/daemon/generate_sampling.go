@@ -158,6 +158,12 @@ func (s *Server) scriptAnswerer(session, provider string) model.SampleFunc {
 		}
 		s.reg.publish(events.Event{Kind: events.SampleAnswered, Server: question.Server,
 			Data: mustJSON(elicitAnsweredSummary(question, ans))})
+		// The broker TTL and model deadline can expire together. Whichever
+		// wins must report the same timeout; sampleTimeout alone retains
+		// the unavailable-provider fallback, as on brokerSamplerFor.
+		if ans.By == "expiry" && pol.ModelTimeout > 0 {
+			return model.Response{}, context.DeadlineExceeded
+		}
 		if ans.Action != elicit.Accept {
 			return model.Response{}, fmt.Errorf("model: %s %s: %w", provider, ans.Action, model.ErrUnavailable)
 		}

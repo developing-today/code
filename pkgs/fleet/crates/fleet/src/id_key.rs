@@ -374,14 +374,62 @@ mod tests {
         assert!(secret_line.contains(&key.secret_hex()));
     }
 
+    struct SessionDumpFixture {
+        key: SessionKey,
+        sentinel: Zeroizing<[u8; 32]>,
+    }
+
+    impl SessionDumpFixture {
+        fn new() -> Self {
+            let sentinel = Zeroizing::new([0xa5; 32]);
+            let key = SessionKey::from_secret_hex(&to_hex(&sentinel)).expect("sentinel key");
+            Self { key, sentinel }
+        }
+
+        // A safe in-memory snapshot of the still-owned secret storage. The
+        // snapshot is zeroized on drop and is never printed or persisted.
+        fn snapshot(&self) -> Zeroizing<Vec<u8>> {
+            Zeroizing::new(self.key.secret_bytes().to_vec())
+        }
+
+        fn contains_sentinel(&self, snapshot: &[u8]) -> bool {
+            snapshot
+                .windows(self.sentinel.len())
+                .any(|window| window == self.sentinel.as_slice())
+        }
+    }
+
     #[test]
     fn end_session_zeroizes_the_secret() {
-        let mut key = SessionKey::generate().expect("rng");
-        assert_ne!(*key.secret, [0u8; 32]);
-        key.end_session();
-        assert_eq!(*key.secret, [0u8; 32], "secret must be zeroized");
+        let mut fixture = SessionDumpFixture::new();
+        let before = fixture.snapshot();
+        assert!(
+            fixture.contains_sentinel(&before),
+            "oracle detects the live sentinel"
+        );
+
+        fixture.key.end_session();
+
+        let after = fixture.snapshot();
+        assert!(
+            !fixture.contains_sentinel(&after),
+            "safe snapshot of still-owned session storage must not contain the sentinel"
+        );
         // The NodeId is public and survives session end.
-        assert_eq!(key.node_id_hex().len(), 64);
+        assert_eq!(fixture.key.node_id_hex().len(), 64);
+    }
+
+    #[test]
+    fn dump_fixture_negative_control_detects_unzeroized_sentinel() {
+        let fixture = SessionDumpFixture::new();
+
+        // Deliberately skip end_session: this negative control proves the
+        // snapshot oracle would catch a teardown path that omitted zeroization.
+        let snapshot = fixture.snapshot();
+        assert!(
+            fixture.contains_sentinel(&snapshot),
+            "negative control must detect the sentinel when zeroization is skipped"
+        );
     }
 
     proptest! {

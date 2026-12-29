@@ -22,6 +22,8 @@ stdenvNoCC.mkDerivation {
       "$out/lib/fleet-machine-placement/validate-fleet-machine-registry.py"
     install -m 0444 ${../../../scripts/fleet-machine-watchdog.py} \
       "$out/lib/fleet-machine-placement/fleet-machine-watchdog.py"
+    install -m 0444 ${../../../scripts/fleet_turso.py} \
+      "$out/lib/fleet-machine-placement/fleet_turso.py"
     makeWrapper ${python}/bin/python3 "$out/bin/fleet-machine-placement" \
       --add-flags "$out/lib/fleet-machine-placement/fleet-machine-placement.py"
   '';

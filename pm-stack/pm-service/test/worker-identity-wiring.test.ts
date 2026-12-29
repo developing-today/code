@@ -17,7 +17,9 @@ import type { D1DatabaseLike, D1PreparedStatementLike } from "../src/tenant-stor
  * 0) and the counting BoardDO stub (fetch() stays 0): a denial
  * that still consulted the store would be a fail-open in a
  * costume. A valid session is served, and the response carries
- * the session's sliding-expiry Set-Cookie refresh.
+ * the session's sliding-expiry Set-Cookie refresh, including
+ * authenticated BoardDO early errors. The H3 sliding 12h idle-cookie
+ * invariant is the header oracle for every accepted request.
  */
 class Pending implements PendingLoginStore {
   value: PendingLogin | null = null;
@@ -151,8 +153,14 @@ describe("pm-service identity wiring (#12832 slice 7a)", () => {
     const { env, d1, tenancy, boardDo } = await seededEnv(PRINCIPAL);
     for (const path of DATA_PATHS) {
       const response = await handlePmServiceFetch(new Request(`${BASE}${path}`), env);
-      expect(response.status).toBe(401);
-      expect(await response.json()).toEqual({ error: "unauthenticated" });
+      if (path === "/agent-credentials") {
+        expect(response.status).toBe(302);
+        expect(response.headers.get("location")).toBe("/login?next=%2Fagent-credentials");
+        expect(response.headers.get("cache-control")).toBe("no-store");
+      } else {
+        expect(response.status).toBe(401);
+        expect(await response.json()).toEqual({ error: "unauthenticated" });
+      }
     }
     expect(d1.prepares).toBe(0);
     expect(tenancy.prepares).toBe(0);
@@ -207,5 +215,30 @@ describe("pm-service identity wiring (#12832 slice 7a)", () => {
       boardDoName({ bindingId: PRINCIPAL.bindingId, jurisdiction: "us", boardId: "board-1" }),
     ]);
     expect(response.headers.get("set-cookie")).toContain("__Host-pm_session=sess-1");
+  });
+
+  test("the BoardDO unconfigured early error still refreshes the idle cookie", async () => {
+    const sessions = new Sessions();
+    await sessions.put({ id: "sess-1", principal: PRINCIPAL, createdAt: NOW, lastSeenAt: NOW });
+    const tenancy = new TenantMappingD1();
+    const env: PmServiceEnv = {
+      BROWSER_OAUTH: deps(sessions, PRINCIPAL),
+      TENANCY_DB: tenancy,
+      PM_TENANT_US_D1: new CountingD1(),
+    };
+    const response = await handlePmServiceFetch(authed("/api/boards/board-1/subscribe"), env);
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({ error: "BoardDO is not configured" });
+    expect(response.headers.get("set-cookie")).toContain("__Host-pm_session=sess-1");
+    expect(response.headers.get("set-cookie")).toMatch(/Max-Age=43200/i);
+  });
+
+  test("the BoardDO malformed-id early error still refreshes the idle cookie", async () => {
+    const { env } = await seededEnv(PRINCIPAL);
+    const response = await handlePmServiceFetch(authed("/api/boards/%E0%A4%A/subscribe"), env);
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: "malformed board id" });
+    expect(response.headers.get("set-cookie")).toContain("__Host-pm_session=sess-1");
+    expect(response.headers.get("set-cookie")).toMatch(/Max-Age=43200/i);
   });
 });

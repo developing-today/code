@@ -1,0 +1,24 @@
+{
+  "created_on": "2026-11-06T06:40:39.661228Z",
+  "modified_on": "2026-11-06T06:40:40.725781Z",
+  "id": "ledger-svc",
+  "tag": "84afac4180634c86aef7ffce696ace17",
+  "tags": null,
+  "deployment_id": "",
+  "tail_consumers": null,
+  "logpush": false,
+  "has_assets": false,
+  "has_modules": true,
+  "etag": "df7e80e9bee31fead8c8a9e4dce980420ecb0d5680507c136099aeaa3d300511",
+  "handlers": [],
+  "named_handlers": [
+    {
+      "name": "LedgerService",
+      "handlers": ["appendDelivery"]
+    }
+  ],
+  "last_deployed_from": "wrangler",
+  "compatibility_date": "2025-09-01",
+  "usage_model": "standard",
+  "routes": null
+}

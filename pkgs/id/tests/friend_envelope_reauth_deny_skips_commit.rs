@@ -1,7 +1,13 @@
 //! Reauthorization-denial short-circuit oracle for FriendEnvelopeAdmission
 //! (P-ING-01, issue #10192).
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, dead_code, unused_imports)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    dead_code,
+    unused_imports
+)]
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -16,7 +22,9 @@ use id::admission_gate::{
     ScopeBindingAuthorizer, StaticSignerDirectory,
 };
 use id_core::id_shape::HashProfile;
-use id_core::signed_envelope::{Body, Envelope as SignedEnvelope, EnvelopeId, PayloadId, SUITE_ED25519};
+use id_core::signed_envelope::{
+    Body, Envelope as SignedEnvelope, EnvelopeId, PayloadId, SUITE_ED25519,
+};
 use id_sync::envelope::{
     Envelope as FriendEnvelope, EnvelopeKind, FRIEND_ENVELOPE_DOMAIN, FriendEnvelopeAdmission,
     FriendEnvelopeAdmissionOutcome,
@@ -93,8 +101,16 @@ fn gate_multi() -> AdmissionGate {
 
 struct AllowReauth;
 impl Reauthorizer for AllowReauth {
-    fn policy_epoch(&self) -> u64 { 1 }
-    fn reauthorize(&self, _r: &AdmissionReceipt, _c: &AdmissionContext) -> Result<(), AdmissionRejection> { Ok(()) }
+    fn policy_epoch(&self) -> u64 {
+        1
+    }
+    fn reauthorize(
+        &self,
+        _r: &AdmissionReceipt,
+        _c: &AdmissionContext,
+    ) -> Result<(), AdmissionRejection> {
+        Ok(())
+    }
 }
 
 struct ToggleOutbox {
@@ -103,7 +119,9 @@ struct ToggleOutbox {
     delivered: Arc<AtomicUsize>,
 }
 impl OutboxHook for ToggleOutbox {
-    fn id(&self) -> &HookId { &self.id }
+    fn id(&self) -> &HookId {
+        &self.id
+    }
     fn deliver(&self, _event: &OutboxEvent) -> Result<(), String> {
         if self.fail.load(Ordering::SeqCst) {
             Err("transient-err".to_string())
@@ -116,16 +134,28 @@ impl OutboxHook for ToggleOutbox {
 
 struct DenyReauth;
 impl Reauthorizer for DenyReauth {
-    fn policy_epoch(&self) -> u64 { 9 }
-    fn reauthorize(&self, _r: &AdmissionReceipt, _c: &AdmissionContext) -> Result<(), AdmissionRejection> {
-        Err(AdmissionRejection::Policy { problem: "policy-revoked".to_string() })
+    fn policy_epoch(&self) -> u64 {
+        9
+    }
+    fn reauthorize(
+        &self,
+        _r: &AdmissionReceipt,
+        _c: &AdmissionContext,
+    ) -> Result<(), AdmissionRejection> {
+        Err(AdmissionRejection::Policy {
+            problem: "policy-revoked".to_string(),
+        })
     }
 }
 
 struct CountPrep(HookId, Arc<AtomicUsize>);
 impl PrepareHook for CountPrep {
-    fn id(&self) -> &HookId { &self.0 }
-    fn namespace(&self) -> &str { "ns/cp" }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
+    fn namespace(&self) -> &str {
+        "ns/cp"
+    }
     fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
         self.1.fetch_add(1, Ordering::SeqCst);
         PrepareDecision::Proceed
@@ -143,18 +173,34 @@ fn reauth_denial_runs_prepare_but_skips_commit_and_outbox() {
         Arc::new(MemoryOperationLedger::new()),
         Arc::new(MemoryOutboxJournal::new()),
     );
-    pipeline.register_prepare(Arc::new(CountPrep(HookId::new("p1").unwrap(), prep.clone())));
-    pipeline.register_outbox(Arc::new(ToggleOutbox { id: HookId::new("o1").unwrap(), fail: Arc::new(AtomicBool::new(false)), delivered: ob.clone() }));
+    pipeline.register_prepare(Arc::new(CountPrep(
+        HookId::new("p1").unwrap(),
+        prep.clone(),
+    )));
+    pipeline.register_outbox(Arc::new(ToggleOutbox {
+        id: HookId::new("o1").unwrap(),
+        fail: Arc::new(AtomicBool::new(false)),
+        delivered: ob.clone(),
+    }));
     let admission = FriendEnvelopeAdmission::new(pipeline);
 
     let alice = key(11);
     let bob = key(22);
-    let env = carrier("alice", &alice, serde_json::to_vec(&signed_friend(&alice, &bob, 50)).unwrap());
+    let env = carrier(
+        "alice",
+        &alice,
+        serde_json::to_vec(&signed_friend(&alice, &bob, 50)).unwrap(),
+    );
     let err = admission
-        .admit(OperationId::new("fe-rdeny-1").unwrap(), &env, &ctx("alice"), |_| {
-            commits.fetch_add(1, Ordering::SeqCst);
-            Ok(())
-        })
+        .admit(
+            OperationId::new("fe-rdeny-1").unwrap(),
+            &env,
+            &ctx("alice"),
+            |_| {
+                commits.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            },
+        )
         .unwrap_err();
     assert_eq!(err.stage(), "reauthorize");
     assert_eq!(err.class(), "policy");

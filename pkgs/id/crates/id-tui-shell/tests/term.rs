@@ -3,7 +3,9 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use id_tui_shell::keys::Key;
+use id_tui_shell::frames;
+use id_tui_shell::keys::{Action, Key, Keys};
+use id_tui_shell::render::Focus;
 use id_tui_shell::term;
 use ratatui::crossterm::event::{
     Event, KeyCode, KeyEvent, KeyEventKind, KeyEventState, KeyModifiers,
@@ -48,8 +50,45 @@ fn bound_control_keys_map_and_others_are_dropped() {
         term::key(&press(KeyCode::Char('r'), control)),
         Some(Key::CtrlR)
     );
+    assert_eq!(
+        term::key(&press(KeyCode::Char('g'), control)),
+        Some(Key::CtrlG)
+    );
+    assert_eq!(
+        term::key(&press(KeyCode::Char('g'), control | KeyModifiers::ALT)),
+        None
+    );
     assert_eq!(term::key(&press(KeyCode::Char('x'), control)), None);
     assert_eq!(term::key(&press(KeyCode::F(1), KeyModifiers::NONE)), None);
+}
+
+#[test]
+fn physical_arrows_reach_document_input_once_per_plain_press() {
+    let mut keys = Keys::new("test");
+    keys.prompt.focus = Focus::Document;
+    for (code, sequence) in [
+        (KeyCode::Up, b"\x1b[A"),
+        (KeyCode::Down, b"\x1b[B"),
+        (KeyCode::Right, b"\x1b[C"),
+        (KeyCode::Left, b"\x1b[D"),
+    ] {
+        let key = term::key(&press(code, KeyModifiers::NONE)).unwrap();
+        assert_eq!(
+            keys.handle(key).unwrap(),
+            Action::Send(frames::input(sequence, None).unwrap())
+        );
+        for modifier in [
+            KeyModifiers::SHIFT,
+            KeyModifiers::CONTROL,
+            KeyModifiers::ALT,
+        ] {
+            assert_eq!(term::key(&press(code, modifier)), None);
+        }
+        for kind in [KeyEventKind::Repeat, KeyEventKind::Release] {
+            let event = Event::Key(KeyEvent::new_with_kind(code, KeyModifiers::NONE, kind));
+            assert_eq!(term::key(&event), None);
+        }
+    }
 }
 
 #[test]
@@ -76,4 +115,23 @@ fn paste_and_resize_pass_through() {
         Some(Key::Resize(120, 40))
     );
     assert_eq!(term::key(&Event::FocusGained), None);
+}
+
+/// Oracle: every physical resize must match the opening size sent for
+/// the same terminal, including dimensions outside the wire limits.
+#[test]
+fn physical_resize_matches_the_initial_viewport() {
+    use id_tui_shell::app::App;
+
+    for width in [0, 1, 45, 499, 500, 501, u16::MAX] {
+        for height in [0, 1, 27, 199, 200, 201, u16::MAX] {
+            let mut app = App::new("test");
+            let opening = app.opening_frames(width, height).unwrap();
+            let key = term::key(&Event::Resize(width, height)).unwrap();
+            assert_eq!(
+                Keys::new("test").handle(key).unwrap(),
+                Action::Send(opening[1].clone())
+            );
+        }
+    }
 }

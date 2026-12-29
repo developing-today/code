@@ -55,7 +55,7 @@ pub enum AdmissionError {
 pub struct AppendAdmission {
     accepted: Vec<String>,
     pending: BTreeMap<PendingId, AttributeSubmission>,
-    idempotency: BTreeMap<String, Vec<u8>>,
+    idempotency: BTreeMap<String, (String, Vec<u8>)>,
 }
 
 impl AppendAdmission {
@@ -68,8 +68,8 @@ impl AppendAdmission {
         if !submission.signature_valid {
             return Err(AdmissionError::InvalidSignature);
         }
-        if let Some(bytes) = self.idempotency.get(&submission.idempotency_key) {
-            if bytes != &submission.bytes {
+        if let Some((recorded_id, bytes)) = self.idempotency.get(&submission.idempotency_key) {
+            if recorded_id != &submission.id || bytes != &submission.bytes {
                 return Err(AdmissionError::IdempotencyConflict);
             }
             let pending = PendingId::from(submission.id.as_str());
@@ -82,9 +82,19 @@ impl AppendAdmission {
         if !policy.mode.accepts_submissions() {
             return Err(AdmissionError::Closed);
         }
-        self.idempotency
-            .insert(submission.idempotency_key.clone(), submission.bytes.clone());
         let pending = PendingId::from(submission.id.as_str());
+        if self.pending.contains_key(&pending)
+            || self
+                .accepted
+                .iter()
+                .any(|existing| existing == &submission.id)
+        {
+            return Err(AdmissionError::IdempotencyConflict);
+        }
+        self.idempotency.insert(
+            submission.idempotency_key.clone(),
+            (submission.id.clone(), submission.bytes.clone()),
+        );
         if policy.mode == AppendMode::Open && eligible(&policy, &submission.signer) {
             self.accepted.push(submission.id);
             Ok(AdmissionOutcome::Accepted)
@@ -138,5 +148,71 @@ fn eligible(policy: &AdmissionPolicy, signer: &str) -> bool {
         AdmissionRule::AdminsAndMembers => {
             policy.admins.contains(signer) || policy.members.contains(signer)
         }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use id_core::graph::append_list::{AdmissionOutcome, AttributeSubmission, PendingId};
+    use id_core::graph::attribute::{AdmissionRule, AppendMode};
+
+    use super::{AdmissionError, AdmissionPolicy, AppendAdmission};
+
+    fn moderated_policy() -> AdmissionPolicy {
+        AdmissionPolicy {
+            mode: AppendMode::Moderated,
+            rule: AdmissionRule::Admins,
+            members: BTreeSet::new(),
+            admins: BTreeSet::from(["alice".to_owned()]),
+            revoked: BTreeSet::new(),
+            epoch: 1,
+        }
+    }
+
+    fn sub(id: &str, key: &str, bytes: &[u8], signer: &str) -> AttributeSubmission {
+        AttributeSubmission {
+            id: id.to_owned(),
+            idempotency_key: key.to_owned(),
+            bytes: bytes.to_vec(),
+            signer: signer.to_owned(),
+            signature_valid: true,
+        }
+    }
+
+    #[test]
+    fn replayed_idempotency_key_with_different_id_conflicts_instead_of_false_accept() {
+        let mut adm = AppendAdmission::default();
+        let policy = moderated_policy();
+        assert_eq!(
+            adm.submit(sub("sub-1", "k1", b"payload", "alice"), policy.clone())
+                .unwrap(),
+            AdmissionOutcome::Pending(PendingId::from("sub-1"))
+        );
+        assert_eq!(
+            adm.submit(sub("sub-2", "k1", b"payload", "alice"), policy)
+                .unwrap_err(),
+            AdmissionError::IdempotencyConflict
+        );
+        assert!(adm.accepted().is_empty());
+        assert_eq!(adm.pending().len(), 1);
+    }
+
+    #[test]
+    fn distinct_idempotency_key_cannot_overwrite_pending_submission_id() {
+        let mut adm = AppendAdmission::default();
+        let policy = moderated_policy();
+        adm.submit(sub("sub-1", "k1", b"first", "alice"), policy.clone())
+            .unwrap();
+        assert_eq!(
+            adm.submit(sub("sub-1", "k2", b"second", "mallory"), policy)
+                .unwrap_err(),
+            AdmissionError::IdempotencyConflict
+        );
+        let held = adm.pending().get(&PendingId::from("sub-1")).unwrap();
+        assert_eq!(held.signer, "alice");
+        assert_eq!(held.bytes, b"first");
     }
 }

@@ -306,6 +306,7 @@ pub fn export_trust_bundle(req: &TrustExportRequest, out_dir: &Path) -> Result<B
         // A trust bundle holds no key material in any location.
         key_location: "none".to_string(),
         cross_signing: None,
+        base_domain: None,
         certificates,
         files: Vec::new(),
         revocations: Vec::new(),
@@ -536,13 +537,13 @@ pub fn acknowledge(store: &Path, version: Option<u32>, at: Rfc3339) -> Result<Ac
             "nothing is staged in this trust store; stage a bundle before acknowledging it",
         )
     })?;
-    if let Some(v) = version {
-        if v != staged.version {
-            return Err(CertError::usage(format!(
-                "acknowledge names version {v} but the staged version is {}",
-                staged.version
-            )));
-        }
+    if let Some(v) = version
+        && v != staged.version
+    {
+        return Err(CertError::usage(format!(
+            "acknowledge names version {v} but the staged version is {}",
+            staged.version
+        )));
     }
     // The ack binds what is installed *now*, verified fresh.
     verify_installed(store, &staged)?;
@@ -575,13 +576,13 @@ pub fn activate(store: &Path, version: Option<u32>) -> Result<VersionRef> {
             "nothing is staged in this trust store; stage a bundle before activating it",
         )
     })?;
-    if let Some(v) = version {
-        if v != staged.version {
-            return Err(CertError::usage(format!(
-                "activate names version {v} but the staged version is {}",
-                staged.version
-            )));
-        }
+    if let Some(v) = version
+        && v != staged.version
+    {
+        return Err(CertError::usage(format!(
+            "activate names version {v} but the staged version is {}",
+            staged.version
+        )));
     }
     let acked = state
         .acks

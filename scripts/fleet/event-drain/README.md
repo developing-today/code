@@ -22,9 +22,10 @@ Design record: `doc/2026-11-26T07-52-58Z_design_c2_event_pipeline/`
   after the cursor reaches the high water. A failed drain leaves
   the signal set and resumes from the last fully handled row. It
   makes no claim, merges nothing, and closes nothing. One report
-  per drain: counts by kind, tasks created or found, and quota
-  current + projected (the projected line says so when C4 has no
-  prediction yet).
+  per drain includes the configured store endpoint identity (scheme,
+  host, and the known `/db/fleet-queue` path; other paths are redacted),
+  counts by kind, tasks created or found, and quota current + projected.
+  Credentials and URL query/fragment data are never printed.
 - `test_drain_events.py` — the design §6 drain-runner oracles
   (high-water stop, failure resume, replay dedupe) plus the
   signal-clearing, key-form, log-only-kind, and thresholds drift
@@ -79,11 +80,19 @@ could not be read at all.
 
 1. Worker sets `drain-due:<kind>` (count leg on append, age leg on
    its 5-minute cron).
-2. The detector on the Muse host polls those keys; when any are
-   set it wakes Muse with the `event-drain` hook, naming the due
-   kinds.
+2. The detector on the Muse host (`detector/event-drain.json`:
+   `poll_interval_secs: 60`, `script_timeout_secs: 600`) polls those
+   keys; when any are set it wakes Muse with the `event-drain` hook,
+   naming the due kinds.
 3. Muse runs `drain_events.py --run` for the named kinds and
    surfaces the report.
 4. The runner clears each signal only after advancing its cursor;
    a failed drain leaves the signal set, so the next detector
    pass wakes Muse again.
+
+## CI schedule
+
+`test_drain_events.py` runs daily in CI inside
+`.github/workflows/scripts-test.yml` (`17 7 * * *` UTC +
+`workflow_dispatch`, #17716); see
+`../../../doc/fleet-schedule-registry.md`.

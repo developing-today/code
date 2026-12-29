@@ -41,6 +41,8 @@ export interface BrokerHealthRow {
   oldest_queued_at?: string | null;
   terminal_events_24h?: number;
   terminal_events_7d?: number;
+  failed_events_24h?: number;
+  failed_events_7d?: number;
 }
 
 export interface BrokerTaskRow {
@@ -113,6 +115,10 @@ export interface QueueCounts {
    * counted in the last 24h / 7d — the sweep-outcome signal. */
   terminalEvents24h: number;
   terminalEvents7d: number;
+  /** Failed terminal events in the matching broker window, for
+   * measuring queue reliability separately from successful outcomes. */
+  failedEvents24h: number;
+  failedEvents7d: number;
   oldestQueuedAt: string | null;
   /** Age of the oldest queued task at projection time; null when
    * nothing is queued or the broker gave no timestamp. */
@@ -237,6 +243,8 @@ export function projectQueueSnapshot(
         total: num(r.total),
         terminalEvents24h: num(r.terminal_events_24h),
         terminalEvents7d: num(r.terminal_events_7d),
+        failedEvents24h: num(r.failed_events_24h),
+        failedEvents7d: num(r.failed_events_7d),
         oldestQueuedAt: oldest,
         oldestQueuedAgeMs: Number.isNaN(oldestMs) ? null : Math.max(0, now - oldestMs),
       };

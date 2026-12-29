@@ -35,6 +35,9 @@
     "queue_token_env": "PMCF_QUEUE_TOKEN",
     "bridge_token_env": "PMCF_BRIDGE_TOKEN",
     "broker_access_id_env": "PMCF_BROKER_ACCESS_ID",
-    "broker_access_secret_env": "PMCF_BROKER_ACCESS_SECRET"
+    "broker_access_secret_env": "PMCF_BROKER_ACCESS_SECRET",
+    "github_app_id_env": "PMCF_GITHUB_APP_ID",
+    "github_app_private_key_env": "PMCF_GITHUB_APP_PRIVATE_KEY",
+    "github_app_installation_id_env": "PMCF_GITHUB_APP_INSTALLATION_ID"
   }
 }

@@ -239,17 +239,18 @@ func (c *Client) MarkResumedSession() {
 }
 
 func (c *Client) session() Session {
+	metadata := c.Metadata()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return Session{
-		Era:            c.Era,
-		Negotiated:     c.Negotiated,
-		ServerInfo:     c.ServerInfo,
-		Capabilities:   c.Capabilities,
-		Instructions:   c.Instructions,
+		Era:            metadata.Era,
+		Negotiated:     metadata.Negotiated,
+		ServerInfo:     metadata.ServerInfo,
+		Capabilities:   metadata.Capabilities,
+		Instructions:   metadata.Instructions,
 		Source:         c.Source,
 		CachedEraWrong: c.CachedEraWrong,
-		MetaVersion:    c.metaVersion,
+		MetaVersion:    metadata.MetaVersion,
 		LogLevel:       c.logLevel,
 	}
 }
@@ -272,14 +273,8 @@ func Resume(t Transport, s Session, o Options) *Client {
 		root:                     o.Root,
 		modernVersions:           o.ModernVersions,
 		probeTimeout:             o.ProbeTimeout,
-		ServerInfo:               s.ServerInfo,
-		Capabilities:             s.Capabilities,
-		Era:                      s.Era,
-		Negotiated:               s.Negotiated,
-		Instructions:             s.Instructions,
 		Source:                   s.Source,
 		CachedEraWrong:           s.CachedEraWrong,
-		metaVersion:              s.MetaVersion,
 		logLevel:                 s.LogLevel,
 	}
 	if len(c.modernVersions) == 0 {
@@ -289,8 +284,14 @@ func Resume(t Transport, s Session, o Options) *Client {
 		c.probeTimeout = defaults.UpstreamProbeTimeout
 	}
 	c.setupRequestLimits(o)
-	c.modern.Store(s.Era == EraModern)
-	c.negotiated.Store(s.Negotiated)
+	c.publishMetadata(ClientMetadata{
+		Era:          s.Era,
+		Negotiated:   s.Negotiated,
+		ServerInfo:   s.ServerInfo,
+		Capabilities: s.Capabilities,
+		Instructions: s.Instructions,
+		MetaVersion:  s.MetaVersion,
+	})
 	return c
 }
 
@@ -298,7 +299,8 @@ func Resume(t Transport, s Session, o Options) *Client {
 // when the session is modern. Call it once, after the handoff has committed.
 func (c *Client) Activate() {
 	go c.recvLoop()
-	if c.modern.Load() {
+	metadata := c.Metadata()
+	if metadata.Era == EraModern {
 		c.startListen()
 		return
 	}
@@ -306,7 +308,7 @@ func (c *Client) Activate() {
 	// exactly as finishLegacy opens it on a fresh initialize: without it,
 	// server-initiated requests and list-change notifications that arrive
 	// outside a request's own stream go nowhere after a cold resume.
-	if h, ok := c.t.(interface{ listen() }); ok && spec.AtOrAfter("2025-03-26")(c.Negotiated) {
+	if h, ok := c.t.(interface{ listen() }); ok && spec.AtOrAfter("2025-03-26")(metadata.Negotiated) {
 		h.listen()
 	}
 }

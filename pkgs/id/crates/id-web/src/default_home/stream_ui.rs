@@ -193,8 +193,13 @@ pub fn render_default_home_html_with_doc(
         .and_then(Value::as_str)
         .unwrap_or("Simplicity is prerequisite for reliability.");
 
+    // The default-view artifact is optional on disk. Do not start a fetch
+    // for a missing fallback when serving a standalone ID binary.
+    let has_default_wasm = !zero_js_only && find_disk_web_wasm("default-view").is_some();
     let embed_pane_html = if zero_js_only {
         "<div id=\"child-pane-static\" data-containment=\"embed\">Embedded child pane (pure semantic fallback)</div>"
+    } else if !has_default_wasm {
+        r#"<roc-wasm-app id="child-embed-pane" app="default-view" session-id="sess-embed-default-view" caps="layout.self" mode="embed" data-containment="embed">Default view module is not installed.<noscript>Pure semantic fallback for embedded child pane.</noscript></roc-wasm-app>"#
     } else {
         "<roc-wasm-app id=\"child-embed-pane\" app=\"default-view\" session-id=\"sess-embed-default-view\" caps=\"layout.self\" src=\"/static/default-view-web.wasm\" mode=\"embed\" data-containment=\"embed\"><noscript>Pure semantic fallback for embedded child pane.</noscript></roc-wasm-app>"
     };
@@ -257,12 +262,14 @@ function renderTabs() {
     list.innerHTML = '';
     for (const meta of trackedSessions.values()) {
       const desc = poolById.get(meta.session_id);
-      const count = (desc?.tickCount ?? 0) + meta.inputSteps;
+      const count = (desc?.tickCount ?? meta.tick_count ?? 0) + meta.inputSteps;
       const li = document.createElement('li');
       li.className = 'app-tab';
       li.setAttribute('data-session-id', meta.session_id);
       li.setAttribute('data-slot-id', meta.slot_id);
       li.textContent = `${meta.app_id} (${meta.session_id} #${count})`;
+      if (meta.status === 'faulted') li.textContent += ' — stopped after an error';
+      else if (meta.wasm_src === null) li.textContent += ' — unavailable';
       list.appendChild(li);
     }
   }
@@ -276,7 +283,7 @@ function updateBgBadge() {
   const bgTicksEl = document.getElementById('bg-ticks');
   const desc = getPoolDescriptor(BG_GAME_SID);
   if (bgTicksEl) {
-    bgTicksEl.textContent = String(desc?.tickCount ?? 0);
+    bgTicksEl.textContent = String(desc?.tickCount ?? trackedSessions.get(BG_GAME_SID)?.tick_count ?? 0);
   }
 }
 
@@ -309,6 +316,8 @@ async function mountRealSession({
     src: wasm_src,
     allowedCaps: caps,
   });
+  meta.status = status;
+  meta.wasm_src = wasm_src;
   if (!mounted.reused) {
     meta.mounts += 1;
   } else if (meta.mounts === 0) {
@@ -323,7 +332,7 @@ async function mountRealSession({
 
 function waitForChildEmbedReady() {
   const childEl = document.getElementById('child-embed-pane');
-  if (!childEl || childEl.sessionState === 'ready') {
+  if (!childEl || !childEl.hasAttribute('src') || childEl.sessionState === 'ready') {
     return Promise.resolve(true);
   }
   return new Promise((resolve) => {
@@ -338,6 +347,11 @@ const readyPromise = (async () => {
     const seeds = Array.isArray(initialSessionsPayload.sessions) ? initialSessionsPayload.sessions : [];
     for (const s of seeds) {
       if (pageUnloading) { return false; }
+      if (s.status === 'faulted' || s.wasm_src === null) {
+        // Retain the tab without claiming an unavailable app is running.
+        trackedSessions.set(s.session_id, { ...s, mounts: 0, inputSteps: 0 });
+        continue;
+      }
       await mountRealSession({
         session_id: s.session_id,
         slot_id: s.slot_id || '',
@@ -586,9 +600,9 @@ window.__idWasmHost = Object.freeze({
         slot_id: m.slot_id,
         app_id: m.app_id,
         inPool: defaultSessionPool.has(m.session_id),
-        status: d?.status ?? 'missing',
-        tickCount: d?.tickCount ?? 0,
-        counter: (d?.tickCount ?? 0) + m.inputSteps,
+        status: d?.status ?? (m.status === 'faulted' ? 'faulted' : 'missing'),
+        tickCount: d?.tickCount ?? m.tick_count ?? 0,
+        counter: (d?.tickCount ?? m.tick_count ?? 0) + m.inputSteps,
         restartCount: Math.max(0, m.mounts - 1),
         snapshot: defaultSessionPool.has(m.session_id) ? defaultSessionPool.getSnapshot(m.session_id) : null,
       };
@@ -612,25 +626,21 @@ window.__idWasmHost = Object.freeze({
         let pool_sessions: Vec<Value> = active_sessions
             .iter()
             .map(|s| {
-                let wasm_src = if is_valid_wasm_app_slug(&s.app_id)
+                let wasm_src = if s.status == SessionStatus::Faulted {
+                    None
+                } else if is_valid_wasm_app_slug(&s.app_id)
                     && find_disk_web_wasm(&s.app_id).is_some()
                 {
-                    format!("/apps/{}-web.wasm", s.app_id)
+                    Some(format!("/apps/{}-web.wasm", s.app_id))
                 } else {
-                    "/static/default-view-web.wasm".to_owned()
-                };
-                let status_str = match s.status {
-                    SessionStatus::Foreground => "foreground",
-                    SessionStatus::Background => "background",
-                    SessionStatus::Detached => "detached",
-                    SessionStatus::Destroyed => "destroyed",
+                    has_default_wasm.then(|| "/static/default-view-web.wasm".to_owned())
                 };
                 json!({
                     "session_id": s.session_id,
                     "slot_id": s.slot_id.as_deref().unwrap_or(""),
                     "app_id": s.app_id,
                     "wasm_src": wasm_src,
-                    "status": status_str,
+                    "status": s.status,
                     "tick_count": s.tick_count
                 })
             })
@@ -641,8 +651,8 @@ window.__idWasmHost = Object.freeze({
         }))
         .unwrap_or_else(|_err| r#"{"nextId":2,"sessions":[]}"#.to_owned());
         let safe_pool_json = escape_json_for_script(&pool_json);
-        let doc_json = serde_json::to_string(&safe_doc_id)
-            .unwrap_or_else(|_err| "\"untitled\"".to_owned());
+        let doc_json =
+            serde_json::to_string(&safe_doc_id).unwrap_or_else(|_err| "\"untitled\"".to_owned());
         let safe_doc_json = escape_json_for_script(&doc_json);
         let mut script = String::with_capacity(
             SCRIPT_PREFIX.len()
@@ -673,7 +683,9 @@ window.__idWasmHost = Object.freeze({
     let ssr_recent = collect_recent_items(state);
     let mut recent_list_html = String::new();
     if ssr_recent.is_empty() {
-        recent_list_html.push_str("          <li class=\"empty-state\">No recent sessions or documents.</li>\n");
+        recent_list_html.push_str(
+            "          <li class=\"empty-state\">No recent sessions or documents.</li>\n",
+        );
     } else {
         for item in &ssr_recent {
             let title = item.get("title").and_then(Value::as_str).unwrap_or("");
@@ -692,7 +704,8 @@ window.__idWasmHost = Object.freeze({
     let ssr_public_recs = select_capped_recommendations(&all_edges, None, None, false, now_ms);
     let mut recs_list_html = String::new();
     if ssr_public_recs.is_empty() {
-        recs_list_html.push_str("          <li class=\"empty-state\">No recommendations yet.</li>\n");
+        recs_list_html
+            .push_str("          <li class=\"empty-state\">No recommendations yet.</li>\n");
     } else {
         for edge in &ssr_public_recs {
             let _ = writeln!(
@@ -708,11 +721,16 @@ window.__idWasmHost = Object.freeze({
     let ssr_activity = collect_activity_items(state);
     let mut activity_list_html = String::new();
     if ssr_activity.is_empty() {
-        activity_list_html.push_str("          <li class=\"empty-state\">No recent activity.</li>\n");
+        activity_list_html
+            .push_str("          <li class=\"empty-state\">No recent activity.</li>\n");
     } else {
         for act in &ssr_activity {
             let summary = act.get("summary").and_then(Value::as_str).unwrap_or("");
-            let _ = writeln!(activity_list_html, "          <li>{}</li>", html_escape(summary));
+            let _ = writeln!(
+                activity_list_html,
+                "          <li>{}</li>",
+                html_escape(summary)
+            );
         }
     }
 
@@ -841,12 +859,13 @@ window.__idWasmHost = Object.freeze({
         </section>
         <section id="editor-container" data-doc-id="{doc_id}" data-hash="draft-hash-v1">
           <h2>Offline Draft Editor</h2>
+          <label for="editor-textarea">Draft note</label>
           <textarea id="editor-textarea" rows="4">Initial note content</textarea>
           <div>
             <button type="button" id="simulate-offline-btn">Simulate Offline</button>
             <button type="button" id="reopen-online-btn">Reopen Online</button>
             <button type="button" id="save-btn" disabled>Save Draft</button>
-            <span id="draft-status">clean</span>
+            <span id="draft-status" role="status">clean</span>
           </div>
         </section>
         <section id="explorer-panel">
@@ -884,6 +903,7 @@ window.__idWasmHost = Object.freeze({
         <a href="/apps/decks">Decks</a>
         <a href="/obsidian/editor">Notes</a>
         <a href="/phpbb/board/general">Forum</a>
+        <a href="/hosting-console" id="link-hosting-console">LAN &amp; Persistence</a>
       </nav>
       <ul id="open-tabs-list">
 {open_tabs_html}      </ul>
@@ -1587,10 +1607,67 @@ async fn ws_stream_handler(
     ws: WebSocketUpgrade,
     State(state): State<AppState>,
 ) -> impl IntoResponse {
-    ws.on_upgrade(move |socket| handle_stream_ws(socket, Arc::clone(&state.default_home)))
+    // #21546: the first text frame authenticates an IdentityStore token;
+    // later text frames are posts, the same body `/api/stream` takes.
+    ws.max_message_size(crate::routes::MAX_JSON_WS_MESSAGE_BYTES)
+        .max_frame_size(crate::routes::MAX_JSON_WS_MESSAGE_BYTES)
+        .on_upgrade(move |socket| {
+            handle_stream_ws(
+                socket,
+                Arc::clone(&state.default_home),
+                state.identity.clone(),
+            )
+        })
 }
 
-async fn handle_stream_ws(mut socket: WebSocket, home: Arc<DefaultHomeState>) {
+/// What `/ws/stream` sends for one read of the entry broadcast, or `None`
+/// when the broadcast is gone and the socket should end (#21546).
+///
+/// A client that fell more than the broadcast's capacity behind used to
+/// miss entries without a word. It now gets a `lagged` frame with the
+/// count it missed, then a fresh `snapshot` that replaces what it holds,
+/// the same frame a new socket opens with.
+fn stream_broadcast_frames(
+    read: Result<StreamEntry, tokio::sync::broadcast::error::RecvError>,
+    home: &DefaultHomeState,
+) -> Option<Vec<String>> {
+    use tokio::sync::broadcast::error::RecvError;
+    let frames = match read {
+        Ok(entry) => vec![json!({ "type": "entry", "entry": entry })],
+        Err(RecvError::Lagged(skipped)) => {
+            tracing::warn!(
+                skipped,
+                "default home WS stream lagged; resending the snapshot"
+            );
+            vec![
+                json!({ "type": "lagged", "skipped": skipped }),
+                json!({ "type": "snapshot", "entries": home.snapshot_stream() }),
+            ]
+        }
+        Err(RecvError::Closed) => return None,
+    };
+    Some(
+        frames
+            .iter()
+            .filter_map(|frame| serde_json::to_string(frame).ok())
+            .collect(),
+    )
+}
+
+/// First client frame on `/ws/stream`: identity tokens are verified by the
+/// same store used by collaborative WebSockets before any writes are read.
+#[derive(Debug, Deserialize)]
+struct StreamWsAuthFrame {
+    #[serde(rename = "type")]
+    kind: String,
+    token: Option<String>,
+}
+
+async fn handle_stream_ws(
+    mut socket: WebSocket,
+    home: Arc<DefaultHomeState>,
+    identity_store: crate::IdentityStore,
+) {
     let snapshot = home.snapshot_stream();
     if let Ok(payload) = serde_json::to_string(&json!({ "type": "snapshot", "entries": snapshot }))
         && socket.send(Message::Text(payload.into())).await.is_err()
@@ -1598,14 +1675,60 @@ async fn handle_stream_ws(mut socket: WebSocket, home: Arc<DefaultHomeState>) {
         return;
     }
     let mut rx = home.stream_tx.subscribe();
+    let mut authenticated_author: Option<String> = None;
     loop {
         tokio::select! {
             incoming = socket.recv() => {
                 match incoming {
                     Some(Ok(Message::Text(text))) => {
+                        if authenticated_author.is_none() {
+                            let auth = serde_json::from_str::<StreamWsAuthFrame>(text.as_str());
+                            let Some(auth) = auth.ok().filter(|frame| frame.kind == "auth") else {
+                                let _ = socket.send(Message::Text(
+                                    json!({ "type": "error", "error": "authentication_required" })
+                                        .to_string()
+                                        .into(),
+                                )).await;
+                                let _ = socket.send(Message::Close(None)).await;
+                                break;
+                            };
+                            let identity = match auth.token.as_deref() {
+                                Some(token) => identity_store.verify_token(token).await,
+                                None => None,
+                            };
+                            let Some(identity) = identity else {
+                                let _ = socket.send(Message::Text(
+                                    json!({ "type": "error", "error": "authentication_required" })
+                                        .to_string()
+                                        .into(),
+                                )).await;
+                                let _ = socket.send(Message::Close(None)).await;
+                                break;
+                            };
+                            // The name is user-editable. Persist the stable ID
+                            // so a client cannot impersonate another author by
+                            // choosing their display name.
+                            let author = format!("client:{}", identity.client_id);
+                            authenticated_author = Some(author.clone());
+                            if socket.send(Message::Text(
+                                json!({
+                                    "type": "authenticated",
+                                    "client_id": identity.client_id,
+                                    "author": author,
+                                })
+                                .to_string()
+                                .into(),
+                            )).await.is_err() {
+                                break;
+                            }
+                            continue;
+                        }
                         if let Ok(req) = serde_json::from_str::<StreamPostPayload>(text.as_str()) {
                             let kind = req.kind.unwrap_or_else(|| "chat".to_owned());
-                            let author = req.author.unwrap_or_else(|| "ws-client".to_owned());
+                            let author = authenticated_author
+                                .as_deref()
+                                .unwrap_or("authenticated-client")
+                                .to_owned();
                             let body = req.body.unwrap_or_default();
                             let reply_to = req.reply_to;
                             let app_id = req.app_id;
@@ -1636,15 +1759,24 @@ async fn handle_stream_ws(mut socket: WebSocket, home: Arc<DefaultHomeState>) {
                             }
                         }
                     }
-                    Some(Ok(Message::Close(_))) | None => break,
+                    // A read error (a message over the cap, a broken frame)
+                    // ends the socket rather than reading on past it.
+                    Some(Ok(Message::Close(_)) | Err(_)) | None => break,
                     _ => {}
                 }
             }
             broadcast_msg = rx.recv() => {
-                if let Ok(entry) = broadcast_msg
-                    && let Ok(payload) = serde_json::to_string(&json!({ "type": "entry", "entry": entry }))
-                    && socket.send(Message::Text(payload.into())).await.is_err()
-                {
+                let Some(frames) = stream_broadcast_frames(broadcast_msg, &home) else {
+                    break;
+                };
+                let mut gone = false;
+                for payload in frames {
+                    if socket.send(Message::Text(payload.into())).await.is_err() {
+                        gone = true;
+                        break;
+                    }
+                }
+                if gone {
                     break;
                 }
             }
@@ -2155,13 +2287,7 @@ async fn api_home_sidebar(
         .filter(|s| !s.is_empty());
     let opt_out = query.opt_out.unwrap_or(false);
     let now_ms = query.now_ms.unwrap_or_else(now_epoch_ms);
-    let full = build_recommendations_payload(
-        &state.default_home,
-        viewer,
-        subject,
-        opt_out,
-        now_ms,
-    );
+    let full = build_recommendations_payload(&state.default_home, viewer, subject, opt_out, now_ms);
     let sidebar = full.get("sidebar").cloned().unwrap_or_else(|| json!({}));
     (
         StatusCode::OK,
@@ -2189,4 +2315,77 @@ pub(super) fn router() -> Router<AppState> {
             "/api/recommendations/edges",
             post(api_recommendations_edges_post),
         )
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::panic)]
+mod tests {
+    use super::{DefaultHomeState, render_default_home_html, stream_broadcast_frames};
+    use serde_json::Value;
+    use tokio::sync::broadcast::error::RecvError;
+
+    fn parsed(frames: &[String]) -> Vec<Value> {
+        frames
+            .iter()
+            .map(|frame| serde_json::from_str(frame).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn a_broadcast_entry_is_one_entry_frame() {
+        let home = DefaultHomeState::new();
+        let entry = home.snapshot_stream()[0].clone();
+        let frames = parsed(&stream_broadcast_frames(Ok(entry.clone()), &home).unwrap());
+        assert_eq!(frames.len(), 1);
+        assert_eq!(frames[0]["type"], "entry");
+        assert_eq!(frames[0]["entry"]["id"], entry.id.as_str());
+    }
+
+    #[test]
+    fn a_lagged_client_is_told_and_given_a_fresh_snapshot() {
+        let home = DefaultHomeState::new();
+        let frames = parsed(&stream_broadcast_frames(Err(RecvError::Lagged(7)), &home).unwrap());
+        assert_eq!(frames.len(), 2);
+        assert_eq!(frames[0]["type"], "lagged");
+        assert_eq!(frames[0]["skipped"], 7);
+        assert_eq!(frames[1]["type"], "snapshot");
+        assert_eq!(
+            frames[1]["entries"].as_array().unwrap().len(),
+            home.snapshot_stream().len()
+        );
+    }
+
+    #[test]
+    fn a_closed_broadcast_ends_the_socket() {
+        let home = DefaultHomeState::new();
+        assert!(stream_broadcast_frames(Err(RecvError::Closed), &home).is_none());
+    }
+
+    #[test]
+    fn a_receiver_that_falls_behind_reads_lagged_then_resyncs() {
+        // The real channel, not a hand-made error: overrun the capacity
+        // before the receiver reads, as a slow socket would.
+        let home = DefaultHomeState::new();
+        let entry = home.snapshot_stream()[0].clone();
+        let (tx, mut rx) = tokio::sync::broadcast::channel(2);
+        for _ in 0..5 {
+            tx.send(entry.clone()).unwrap();
+        }
+        let read = rx.try_recv().map_err(|err| match err {
+            tokio::sync::broadcast::error::TryRecvError::Lagged(n) => RecvError::Lagged(n),
+            other => panic!("expected a lag, got {other:?}"),
+        });
+        let frames = parsed(&stream_broadcast_frames(read, &home).unwrap());
+        assert_eq!(frames[0]["type"], "lagged");
+        assert_eq!(frames[0]["skipped"], 3);
+        assert_eq!(frames[1]["type"], "snapshot");
+    }
+
+    #[test]
+    fn draft_editor_has_a_label_and_live_status() {
+        let html = render_default_home_html(&DefaultHomeState::new(), "explore_graph", true);
+
+        assert!(html.contains(r#"<label for="editor-textarea">Draft note</label>"#));
+        assert!(html.contains(r#"<span id="draft-status" role="status">clean</span>"#));
+    }
 }

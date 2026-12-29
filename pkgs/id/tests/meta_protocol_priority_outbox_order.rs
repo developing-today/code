@@ -1,11 +1,17 @@
 //! OutboxHook priority ordering oracle for MetaProtocolAdmission
 //! (P-ING-03, issue #10192).
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, dead_code, unused_imports)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    dead_code,
+    unused_imports
+)]
 
 use std::path::Path;
-use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use ed25519_dalek::SigningKey;
 use id::admission::{
@@ -71,8 +77,16 @@ fn gate() -> AdmissionGate {
 
 struct AllowReauth;
 impl Reauthorizer for AllowReauth {
-    fn policy_epoch(&self) -> u64 { 1 }
-    fn reauthorize(&self, _r: &AdmissionReceipt, _c: &AdmissionContext) -> Result<(), AdmissionRejection> { Ok(()) }
+    fn policy_epoch(&self) -> u64 {
+        1
+    }
+    fn reauthorize(
+        &self,
+        _r: &AdmissionReceipt,
+        _c: &AdmissionContext,
+    ) -> Result<(), AdmissionRejection> {
+        Ok(())
+    }
 }
 
 struct PrioOutbox {
@@ -81,8 +95,12 @@ struct PrioOutbox {
     log: Arc<Mutex<Vec<String>>>,
 }
 impl OutboxHook for PrioOutbox {
-    fn id(&self) -> &HookId { &self.id }
-    fn priority(&self) -> i32 { self.prio }
+    fn id(&self) -> &HookId {
+        &self.id
+    }
+    fn priority(&self) -> i32 {
+        self.prio
+    }
     fn deliver(&self, _event: &OutboxEvent) -> Result<(), String> {
         self.log.lock().unwrap().push(self.id.as_str().to_string());
         Ok(())
@@ -93,16 +111,42 @@ impl OutboxHook for PrioOutbox {
 fn meta_outbox_priority_overrides_hook_id_order() {
     let log = Arc::new(Mutex::new(Vec::new()));
     let mut pipeline = AdmissionPipeline::new(
-        gate(), Arc::new(AllowReauth), Arc::new(MemoryOperationLedger::new()), Arc::new(MemoryOutboxJournal::new()),
+        gate(),
+        Arc::new(AllowReauth),
+        Arc::new(MemoryOperationLedger::new()),
+        Arc::new(MemoryOutboxJournal::new()),
     );
-    pipeline.register_outbox(Arc::new(PrioOutbox { id: HookId::new("a-late").unwrap(), prio: 10, log: log.clone() }));
-    pipeline.register_outbox(Arc::new(PrioOutbox { id: HookId::new("z-early").unwrap(), prio: -5, log: log.clone() }));
-    pipeline.register_outbox(Arc::new(PrioOutbox { id: HookId::new("m-mid").unwrap(), prio: 0, log: log.clone() }));
+    pipeline.register_outbox(Arc::new(PrioOutbox {
+        id: HookId::new("a-late").unwrap(),
+        prio: 10,
+        log: log.clone(),
+    }));
+    pipeline.register_outbox(Arc::new(PrioOutbox {
+        id: HookId::new("z-early").unwrap(),
+        prio: -5,
+        log: log.clone(),
+    }));
+    pipeline.register_outbox(Arc::new(PrioOutbox {
+        id: HookId::new("m-mid").unwrap(),
+        prio: 0,
+        log: log.clone(),
+    }));
     let admission = MetaProtocolAdmission::new(pipeline);
     let alice = key(11);
-    let env = carrier("alice", &alice, postcard::to_allocvec(&MetaRequest::List).unwrap());
+    let env = carrier(
+        "alice",
+        &alice,
+        postcard::to_allocvec(&MetaRequest::List).unwrap(),
+    );
     assert!(matches!(
-        admission.admit_request(OperationId::new("mp-prio-o-1").unwrap(), &env, &ctx(), |_| Ok(())).unwrap(),
+        admission
+            .admit_request(
+                OperationId::new("mp-prio-o-1").unwrap(),
+                &env,
+                &ctx(),
+                |_| Ok(())
+            )
+            .unwrap(),
         MetaProtocolAdmissionOutcome::Committed { .. }
     ));
     assert_eq!(*log.lock().unwrap(), ["z-early", "m-mid", "a-late"]);

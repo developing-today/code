@@ -31,7 +31,7 @@ pub(crate) const MODULE_UPLOAD_MIN_BYTES_PER_SEC: usize = 16 * 1024;
 #[cfg(feature = "sandbox-exec")]
 pub(crate) fn module_upload_deadline(total_bytes: usize) -> Duration {
     let secs = total_bytes.div_ceil(MODULE_UPLOAD_MIN_BYTES_PER_SEC);
-    MODULE_UPLOAD_IDLE + Duration::from_secs(u64::try_from(secs).unwrap_or(u64::MAX))
+    MODULE_UPLOAD_IDLE.saturating_add(Duration::from_secs(u64::try_from(secs).unwrap_or(u64::MAX)))
 }
 
 /// Wait for the next upload frame: at most [`MODULE_UPLOAD_IDLE`], and
@@ -303,7 +303,6 @@ pub(crate) async fn install_module_session<I: SessionIo>(
                 None,
                 signature,
                 None,
-                super::service::InstallAct::Install,
             )
             .await
             .map_err(|error| match error {
@@ -333,5 +332,138 @@ pub(crate) async fn install_module_session<I: SessionIo>(
             return Err("connection closed");
         }
         Ok(())
+    }
+}
+
+pub(crate) async fn download_module_session<I: SessionIo>(
+    service: &WorldService,
+    io: &mut I,
+    requested_hash: &str,
+) -> Result<(), &'static str> {
+    let Some(active_hash) = service.active_module_hash().await else {
+        return Err("world has no installed module");
+    };
+    if requested_hash != active_hash {
+        return Err("requested module is not the active world module");
+    }
+    let bytes = service
+        .module_bytes(&active_hash)
+        .await
+        .ok()
+        .ok_or("module bytes are unavailable")?;
+    send_module_bytes(service, io, active_hash, &bytes).await
+}
+
+/// The admin module download (#807): any module the host holds in its blob
+/// store, by hash, active or not - so `id world apply` can install the
+/// module a manifest names when another module is currently active.
+pub(crate) async fn download_module_admin_session<I: SessionIo>(
+    service: &WorldService,
+    io: &mut I,
+    admin_token: &str,
+    requested_hash: &str,
+) -> Result<(), &'static str> {
+    if admin_token.len() > MAX_ADMIN_TOKEN_BYTES
+        || service.authorize_admin(Some(admin_token)).is_err()
+    {
+        return Err("admin denied");
+    }
+    // The admin credential validated: this session is authorized, so its
+    // outbound chunks charge the authorized bucket, not the pre-auth one.
+    io.mark_authorized();
+    let bytes = service
+        .stored_module_bytes(requested_hash)
+        .await
+        .ok()
+        .ok_or("the host does not hold a module with that hash")?;
+    send_module_bytes(service, io, requested_hash.to_owned(), &bytes).await
+}
+
+/// Stream one module's bytes as a begin/chunk/end transfer naming `module_hash`.
+async fn send_module_bytes<I: SessionIo>(
+    service: &WorldService,
+    io: &mut I,
+    module_hash: String,
+    bytes: &[u8],
+) -> Result<(), &'static str> {
+    if !send_json(
+        service.frame_meter(),
+        io,
+        &ServerFrame::ModuleBegin {
+            module_hash: module_hash.clone(),
+            total_bytes: bytes.len(),
+        },
+    )
+    .await
+    {
+        return Err("connection closed");
+    }
+    for (index, chunk) in bytes.chunks(MAX_WORLD_MODULE_CHUNK_BYTES).enumerate() {
+        if !send_json(
+            service.frame_meter(),
+            io,
+            &ServerFrame::ModuleChunk {
+                offset: index.saturating_mul(MAX_WORLD_MODULE_CHUNK_BYTES),
+                data_hex: encode_hex(chunk),
+            },
+        )
+        .await
+        {
+            return Err("connection closed");
+        }
+    }
+    if !send_json(
+        service.frame_meter(),
+        io,
+        &ServerFrame::ModuleEnd { module_hash },
+    )
+    .await
+    {
+        return Err("connection closed");
+    }
+    Ok(())
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn actor_denied_wire_code_is_stable() {
+        assert_eq!(ACTOR_DENIED, "actor_denied");
+    }
+
+    #[cfg(feature = "sandbox-exec")]
+    mod sandbox_exec_props {
+        use super::*;
+        use proptest::prelude::*;
+
+        #[test]
+        fn module_upload_deadline_saturates_at_usize_max() {
+            let deadline = module_upload_deadline(usize::MAX);
+            assert!(deadline >= MODULE_UPLOAD_IDLE);
+        }
+
+        proptest! {
+            #[test]
+            fn module_upload_deadline_is_monotonic_and_lower_bounded(
+                a in any::<usize>(),
+                b in any::<usize>(),
+            ) {
+                let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
+                let d_lo = module_upload_deadline(lo);
+                let d_hi = module_upload_deadline(hi);
+                prop_assert!(d_lo >= MODULE_UPLOAD_IDLE);
+                prop_assert!(d_hi >= d_lo);
+            }
+
+            #[test]
+            fn module_upload_deadline_matches_div_ceil_for_bounded_sizes(
+                total_bytes in 0usize..=(64 * 1024 * 1024),
+            ) {
+                let expected_secs = total_bytes.div_ceil(MODULE_UPLOAD_MIN_BYTES_PER_SEC) as u64;
+                let expected = MODULE_UPLOAD_IDLE.saturating_add(Duration::from_secs(expected_secs));
+                prop_assert_eq!(module_upload_deadline(total_bytes), expected);
+            }
+        }
     }
 }

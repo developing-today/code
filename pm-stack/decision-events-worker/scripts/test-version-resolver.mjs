@@ -1,6 +1,35 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { assertTargetIdentity } from "./check-target.mjs";
+import { releaseMetadata } from "./release-metadata.mjs";
 import { resolveDeployableVersion, selectTaggedDeployableVersion } from "./resolve-deployable-version.mjs";
+
+const commit = "0123456789abcdef0123456789abcdef01234567";
+assert.deepEqual(releaseMetadata(commit), {
+  tag: "git-0123456789ab",
+  message: `GitHub Actions release ${commit}`,
+});
+assert.throws(() => releaseMetadata("0123456789ab"), /full lowercase 40-character SHA/);
+// Oracle: for every sampled valid SHA, the tag is its 12-character prefix
+// and the message retains the entire commit identifier.
+for (let prefix = 0; prefix < 256; prefix += 1) {
+  const sample = `${prefix.toString(16).padStart(2, "0")}${"a".repeat(38)}`;
+  const metadata = releaseMetadata(sample);
+  assert.equal(metadata.tag, `git-${sample.slice(0, 12)}`);
+  assert.equal(metadata.message, `GitHub Actions release ${sample}`);
+}
+
+const deployWorkflow = await readFile(
+  new URL("../../../.github/workflows/decision-events-worker-deploy.yml", import.meta.url),
+  "utf8",
+);
+const deployStep = deployWorkflow
+  .split("      - name: Deploy this commit\n")[1]
+  ?.split("      - name: Require the deployed health version to match this commit")[0];
+assert.ok(deployStep, "automatic release workflow keeps its deploy step");
+assert.match(deployStep, /releaseMetadata\(process\.env\.GITHUB_SHA \?\? ""\)/, "tag and message derive from the checked-out commit");
+assert.match(deployStep, /--tag "\$release_tag"/, "release records a source-derived version tag");
+assert.match(deployStep, /--message "\$release_message"/, "release records the full source SHA in its message");
 
 const payload = {
   success: true,

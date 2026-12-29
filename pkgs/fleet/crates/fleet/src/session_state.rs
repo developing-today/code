@@ -9,6 +9,7 @@ use base64::Engine;
 use std::path::{Path, PathBuf};
 
 pub const PWD_FILE: &str = ".fleet-session-id";
+const MAX_MARKER_BYTES: u64 = 4096;
 const USAGE: &str = "Usage: fleet session bind [--session-id ID] [--force]\n\nResolve and persist this worktree's session identity.\n--force removes the worktree marker without validating it, so a stale\nbinding can be replaced in place; resolution then proceeds as usual.";
 
 /// This command owns its whole argument list. Validate before Git, marker I/O,
@@ -191,6 +192,51 @@ fn marker_path(root: &Path) -> PathBuf {
     root.join(PWD_FILE)
 }
 
+fn reject_symlink_marker(path: &Path) -> Result<Option<std::fs::Metadata>, String> {
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() {
+                return Err(format!(
+                    "refusing to follow symlinked {PWD_FILE} at {}",
+                    path.display()
+                ));
+            }
+            Ok(Some(meta))
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(format!("cannot inspect {}: {error}", path.display())),
+    }
+}
+
+fn read_bounded_marker(path: &Path) -> Result<Option<String>, String> {
+    let Some(meta) = reject_symlink_marker(path)? else {
+        return Ok(None);
+    };
+    if !meta.file_type().is_file() {
+        return Err(format!("{} is not a regular file", path.display()));
+    }
+    if meta.len() > MAX_MARKER_BYTES {
+        return Err(format!(
+            "{} exceeds maximum marker size of {MAX_MARKER_BYTES} bytes",
+            path.display()
+        ));
+    }
+    let content = std::fs::read_to_string(path)
+        .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
+    if content
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .count()
+        > 1
+    {
+        return Err(format!(
+            "{} must contain a single session ID line",
+            path.display()
+        ));
+    }
+    Ok(Some(content))
+}
+
 fn resolve_marker(
     path: &Path,
     explicit: Option<&str>,
@@ -205,11 +251,7 @@ fn resolve_marker(
     let marker = if supplied_identity {
         None
     } else {
-        match std::fs::read_to_string(path) {
-            Ok(value) => Some(value),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-            Err(error) => return Err(format!("cannot read {}: {error}", path.display())),
-        }
+        read_bounded_marker(path)?
     };
     let resolved = resolve(
         explicit,
@@ -222,6 +264,7 @@ fn resolve_marker(
         && supplied_identity
         && let Resolution::Session(id) = &resolved
     {
+        reject_symlink_marker(path)?;
         std::fs::write(path, format!("{id}\n"))
             .map_err(|error| format!("cannot write {}: {error}", path.display()))?;
     }
@@ -242,6 +285,7 @@ fn clear_marker_at(root: Option<&Path>) -> Result<(), String> {
         return Ok(());
     };
     let path = marker_path(root);
+    reject_symlink_marker(&path)?;
     match std::fs::remove_file(&path) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -284,12 +328,29 @@ fn session_is_live(_session_id: &str) -> bool {
 }
 
 #[cfg(feature = "opencode-probe")]
+fn is_safe_opencode_base_url(value: &str) -> bool {
+    let rest = value
+        .strip_prefix("http://")
+        .or_else(|| value.strip_prefix("https://"));
+    let Some(rest) = rest else {
+        return false;
+    };
+    !rest.is_empty()
+        && !value
+            .bytes()
+            .any(|b| b.is_ascii_control() || b.is_ascii_whitespace())
+        && !rest.contains('?')
+        && !rest.contains('#')
+        && !rest.contains('@')
+}
+
+#[cfg(feature = "opencode-probe")]
 fn resolve_opencode_base_url(env_url: Option<&str>, env_server_url: Option<&str>) -> String {
     [env_url, env_server_url]
         .into_iter()
         .flatten()
         .map(|value| value.trim().trim_end_matches('/'))
-        .find(|value| !value.is_empty())
+        .find(|value| is_safe_opencode_base_url(value))
         .unwrap_or("http://127.0.0.1:13420")
         .to_owned()
 }
@@ -325,15 +386,25 @@ fn opencode_password() -> Option<String> {
 
 #[cfg(feature = "opencode-probe")]
 fn session_record_is_live(body: &str, session_id: &str) -> bool {
+    if !valid_session_id(session_id) {
+        return false;
+    }
     let Ok(value) = serde_json::from_str::<serde_json::Value>(body) else {
         return false;
     };
-    let record = value.get("data").unwrap_or(&value);
-    record.get("id").and_then(|id| id.as_str()) == Some(session_id)
-        && record
-            .get("time")
-            .and_then(|time| time.get("archived"))
-            .is_none_or(|v| v.is_null())
+    let record = match value.get("data") {
+        Some(data) if data.is_object() => data,
+        Some(_) => return false,
+        None => &value,
+    };
+    if record.get("id").and_then(|id| id.as_str()) != Some(session_id) {
+        return false;
+    }
+    match record.get("time") {
+        None | Some(serde_json::Value::Null) => true,
+        Some(serde_json::Value::Object(time)) => time.get("archived").is_none_or(|v| v.is_null()),
+        Some(_) => false,
+    }
 }
 
 /// Set `FLEET_SESSION_ID` for Fleet's child processes and persist explicitly
@@ -372,7 +443,18 @@ fn initialize_with_persistence(
     if let Resolution::Session(id) = resolved {
         // Explicit values and recovered marker values apply to this process;
         // environment-sourced identities are also persisted by resolve_marker.
-        unsafe { std::env::set_var("FLEET_SESSION_ID", &id) };
+        // Write the environment only when it changes: `set_var` is unsound
+        // while another thread reads the environment (#25268), and the
+        // common case (the id came from FLEET_SESSION_ID) needs no write.
+        if fleet_env.as_deref() != Some(id.as_str()) {
+            // SAFETY: main calls this from command dispatch, before the
+            // command's own work starts. Later callers (gh.rs,
+            // gh_metadata.rs) reach this write only when the id differs
+            // from the environment, which the first call has settled.
+            // That no thread is live then is not proven for every path;
+            // the #25268 audit records it.
+            unsafe { std::env::set_var("FLEET_SESSION_ID", &id) };
+        }
         Ok(Some(id))
     } else {
         Ok(None)
@@ -386,10 +468,10 @@ fn ephemeral_identity_mode(
     ephemeral: Option<&str>,
 ) -> bool {
     ephemeral == Some("1")
-        && [explicit, fleet_env, opencode_env]
-            .into_iter()
-            .flatten()
-            .any(|id| checked_identity(id).is_ok())
+        && nonempty(explicit)
+            .or_else(|| nonempty(fleet_env))
+            .or_else(|| nonempty(opencode_env))
+            .is_some_and(|id| checked_identity(id).is_ok())
 }
 
 fn initialize_at(
@@ -817,5 +899,83 @@ mod tests {
             r#"{"id":"ses_a","time":{"archived":123}}"#,
             "ses_a"
         ));
+        assert!(!session_record_is_live(
+            r#"{"id":"ses_a","time":"corrupted"}"#,
+            "ses_a"
+        ));
+        assert!(!session_record_is_live(
+            r#"{"id":"ses_a","data":null}"#,
+            "ses_a"
+        ));
+        assert!(!session_record_is_live(
+            r#"{"id":"bad-id","time":{}}"#,
+            "bad-id"
+        ));
+    }
+
+    #[cfg(feature = "opencode-probe")]
+    #[test]
+    fn opencode_base_url_rejects_unsafe_schemes_userinfo_query_and_whitespace() {
+        assert_eq!(
+            resolve_opencode_base_url(Some("file:///etc/passwd"), Some("https://good/")),
+            "https://good"
+        );
+        assert_eq!(
+            resolve_opencode_base_url(Some("https://user@evil.example"), None),
+            "http://127.0.0.1:13420"
+        );
+        assert_eq!(
+            resolve_opencode_base_url(Some("https://host/path?x=1"), None),
+            "http://127.0.0.1:13420"
+        );
+        assert_eq!(
+            resolve_opencode_base_url(
+                Some(
+                    "https://host
+/evil"
+                ),
+                None
+            ),
+            "http://127.0.0.1:13420"
+        );
+    }
+
+    #[test]
+    fn ephemeral_mode_tracks_trimmed_winning_identity() {
+        assert!(ephemeral_identity_mode(
+            Some("  ses_trimmed  "),
+            None,
+            None,
+            Some("1")
+        ));
+        assert!(!ephemeral_identity_mode(
+            Some("bad-explicit"),
+            Some("ses_valid"),
+            None,
+            Some("1")
+        ));
+    }
+
+    #[test]
+    fn marker_rejects_multiline_and_oversized_files() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "fleet-session-bounds-{}-{unique}",
+            std::process::id()
+        ));
+        std::fs::create_dir(&root).unwrap();
+        let path = marker_path(&root);
+
+        std::fs::write(&path, "ses_one\nses_two\n").unwrap();
+        assert!(resolve_marker(&path, None, None, None, |_| true, false).is_err());
+
+        std::fs::write(&path, "a".repeat((MAX_MARKER_BYTES as usize) + 1)).unwrap();
+        assert!(resolve_marker(&path, None, None, None, |_| true, false).is_err());
+
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_dir(root).unwrap();
     }
 }

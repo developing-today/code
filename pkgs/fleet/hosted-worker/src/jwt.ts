@@ -19,6 +19,8 @@ export interface Jwk {
   kty: string;
   kid?: string;
   alg?: string;
+  use?: string;
+  key_ops?: string[];
   crv?: string;
   n?: string;
   e?: string;
@@ -56,7 +58,13 @@ export interface RpTokenClaims {
 
 const SUPPORTED_ALGS = ["RS256", "ES256"] as const;
 
-const jwksCache = new Map<string, { jwks: Jwks; fetchedAt: number }>();
+/** JWKS cache, keyed by fetcher first and URI second: a cache keyed
+ * by URI alone would serve one fetcher's document to a caller that
+ * supplied another (in production the default fetcher is the only
+ * one, so this changes nothing there; in tests, harnesses inject
+ * per-harness fetchers for the same URI with different keys, and a
+ * URI-only cache silently validated against the wrong key set). */
+const jwksCache = new WeakMap<JwksFetcher, Map<string, { jwks: Jwks; fetchedAt: number }>>();
 const JWKS_TTL_MS = 5 * 60 * 1000;
 
 export async function fetchJwksDefault(jwksUri: string): Promise<Jwks> {
@@ -68,13 +76,18 @@ export async function fetchJwksDefault(jwksUri: string): Promise<Jwks> {
 }
 
 async function getJwks(jwksUri: string, fetcher: JwksFetcher, now: number): Promise<Jwks> {
-  const hit = jwksCache.get(jwksUri);
+  let byUri = jwksCache.get(fetcher);
+  if (!byUri) {
+    byUri = new Map();
+    jwksCache.set(fetcher, byUri);
+  }
+  const hit = byUri.get(jwksUri);
   if (hit && now - hit.fetchedAt < JWKS_TTL_MS) return hit.jwks;
   const jwks = await fetcher(jwksUri);
   if (!jwks || !Array.isArray(jwks.keys)) {
     throw new FailClosed(503, "jwks_unavailable", "provider JWKS document has no keys array");
   }
-  jwksCache.set(jwksUri, { jwks, fetchedAt: now });
+  byUri.set(jwksUri, { jwks, fetchedAt: now });
   return jwks;
 }
 
@@ -157,7 +170,18 @@ export async function validateRpToken(
   fetcher: JwksFetcher = fetchJwksDefault,
   now: number = Date.now(),
 ): Promise<RpTokenClaims> {
+  if (
+    typeof cfg.issuer !== "string" ||
+    cfg.issuer.trim() === "" ||
+    typeof cfg.audience !== "string" ||
+    cfg.audience.trim() === ""
+  ) {
+    throw new FailClosed(401, "invalid_token", "RP validation config missing issuer or audience");
+  }
   const parsed = parseJwt(token);
+  if (parsed.header["crit"] !== undefined) {
+    throw new FailClosed(401, "invalid_token", "unsupported critical JWS header parameter");
+  }
   const alg = parsed.header["alg"];
   if (typeof alg !== "string" || !(SUPPORTED_ALGS as readonly string[]).includes(alg)) {
     throw new FailClosed(401, "invalid_token", "token alg is not supported");
@@ -170,6 +194,15 @@ export async function validateRpToken(
   const jwk = jwks.keys.find((k) => k.kid === kid);
   if (!jwk) {
     throw new FailClosed(401, "invalid_token", "token kid is not in the provider JWKS");
+  }
+  if (jwk.alg !== undefined && jwk.alg !== alg) {
+    throw new FailClosed(401, "invalid_token", "JWKS key alg does not match token alg");
+  }
+  if (jwk.use !== undefined && jwk.use !== "sig") {
+    throw new FailClosed(401, "invalid_token", "JWKS key use does not permit signature verification");
+  }
+  if (jwk.key_ops !== undefined && (!Array.isArray(jwk.key_ops) || !jwk.key_ops.includes("verify"))) {
+    throw new FailClosed(401, "invalid_token", "JWKS key_ops does not permit signature verification");
   }
   const key = await importKey(jwk, alg);
   const ok = await crypto.subtle.verify(
@@ -187,16 +220,28 @@ export async function validateRpToken(
     throw new FailClosed(401, "invalid_issuer", "token issuer is not the relying-party provider");
   }
   const aud = p["aud"];
-  const audiences = Array.isArray(aud) ? aud : [aud];
+  let audiences: string[];
+  if (typeof aud === "string" && aud !== "") {
+    audiences = [aud];
+  } else if (Array.isArray(aud) && aud.every((a): a is string => typeof a === "string" && a !== "")) {
+    audiences = aud;
+  } else {
+    throw new FailClosed(401, "invalid_audience", "token audience must be a non-empty string or string array");
+  }
   if (!audiences.includes(cfg.audience)) {
     throw new FailClosed(401, "invalid_audience", "token audience does not name this service");
   }
   const nowSec = Math.floor(now / 1000);
-  if (typeof p["exp"] !== "number" || p["exp"] <= nowSec) {
+  if (typeof p["exp"] !== "number" || !Number.isFinite(p["exp"]) || p["exp"] <= nowSec) {
     throw new FailClosed(401, "token_expired", "token is expired or carries no exp");
   }
-  if (typeof p["nbf"] === "number" && p["nbf"] > nowSec) {
-    throw new FailClosed(401, "token_not_yet_valid", "token nbf is in the future");
+  if (p["nbf"] !== undefined) {
+    if (typeof p["nbf"] !== "number" || !Number.isFinite(p["nbf"])) {
+      throw new FailClosed(401, "invalid_token", "token nbf must be a finite number");
+    }
+    if (p["nbf"] > nowSec) {
+      throw new FailClosed(401, "token_not_yet_valid", "token nbf is in the future");
+    }
   }
   const subject = stringClaim(p, "sub");
   if (!subject) {

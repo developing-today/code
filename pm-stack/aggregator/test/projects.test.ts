@@ -369,6 +369,53 @@ describe("collector projects parsing (GraphQL -> feed section)", () => {
     expect(snapshot.items.map((item) => item.id)).toEqual(["PVTI_1", "PVTI_2"]);
   });
 
+  test("#24763 oracle: page-total drift rejects instead of publishing distributions for a different count", async () => {
+    // The oracle is the provider's page total: one consistent snapshot must
+    // have matching totals on every page and exactly that many distinct IDs.
+    const nodes = Array.from({ length: 102 }, (_, index) => ({
+      ...structuredClone(GQL.data.node.items.nodes[index % GQL.data.node.items.nodes.length]!),
+      id: `PVTI_drift_${index}`,
+      databaseId: 10_000 + index,
+    }));
+    const page1 = structuredClone(GQL);
+    page1.data.node.items.totalCount = 101;
+    page1.data.node.items.pageInfo = { hasNextPage: true, endCursor: "drift-cursor" };
+    page1.data.node.items.nodes = nodes.slice(0, 100);
+    const page2 = structuredClone(GQL);
+    page2.data.node.items.totalCount = 102;
+    page2.data.node.items.pageInfo = { hasNextPage: false, endCursor: null };
+    page2.data.node.items.nodes = nodes.slice(100);
+    const pages = [page1, page2];
+    let calls = 0;
+    const mockFetch = (async () =>
+      new Response(JSON.stringify(pages[calls++]), { status: 200 })) as unknown as typeof fetch;
+
+    await expect(fetchProjectSnapshot("test-token", mockFetch, "2026-11-01T21:00:00.000Z")).rejects.toThrow(
+      /totalCount changed during pagination/i,
+    );
+    expect(calls).toBe(2);
+  });
+
+  test("#24763 oracle: unique over-delivery cannot exceed a stable page total", async () => {
+    const page1 = structuredClone(GQL);
+    page1.data.node.items.totalCount = 2;
+    page1.data.node.items.pageInfo = { hasNextPage: true, endCursor: "stable-cursor" };
+    page1.data.node.items.nodes = GQL.data.node.items.nodes.slice(0, 2);
+    const page2 = structuredClone(GQL);
+    page2.data.node.items.totalCount = 2;
+    page2.data.node.items.pageInfo = { hasNextPage: false, endCursor: null };
+    page2.data.node.items.nodes = [structuredClone(GQL.data.node.items.nodes[2]!)];
+    const pages = [page1, page2];
+    let calls = 0;
+    const mockFetch = (async () =>
+      new Response(JSON.stringify(pages[calls++]), { status: 200 })) as unknown as typeof fetch;
+
+    await expect(fetchProjectSnapshot("test-token", mockFetch, "2026-11-01T21:00:00.000Z")).rejects.toThrow(
+      /project export inconsistent/i,
+    );
+    expect(calls).toBe(2);
+  });
+
   test("scheduled fetch keeps the full item total and publishes one-page audit metadata", async () => {
     const mockFetch = (async () => new Response(JSON.stringify(GQL), { status: 200 })) as unknown as typeof fetch;
     const snapshot = await fetchProjectSnapshot("test-token", mockFetch, "2026-11-01T21:00:00.000Z");

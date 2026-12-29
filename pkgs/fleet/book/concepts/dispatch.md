@@ -119,8 +119,8 @@ an integer (sent as `issue_number`); `--dedupe-key` is sent as
 
 Verbs: `scan`, `submit`, `status`. Exit codes: **0** ok, **2** usage,
 **3** transport down / credentials unresolved / **no eligible scope**,
-**4** an HTTP error status from GitHub or Turso (including an unknown job
-id on `status`).
+**4** an HTTP error status from GitHub or the D1-backed jobs store
+(`d1-gateway` / Hrana, including an unknown job id on `status`).
 
 **Execution homes.** One repo — the fleet repo, config `[dispatch-test]
 fleet_repo`, default **`dezren39/fleet`** — holds the other fleet repos as
@@ -187,8 +187,8 @@ presence are not checked for it.
 
 The sequence is load-bearing, in this order:
 
-1. Connect to GitHub and to the Turso jobs store; run the idempotent schema
-   migration.
+1. Connect to GitHub and to the D1-backed jobs store via `d1-gateway`
+   (Hrana/libSQL); run the idempotent schema migration.
 2. INSERT the job row with `status='queued'`, `target_repo=NULL`,
    `target_ref`, `script` and `commands` (both carry the commands, so
    MVP-era readers still see the payload), `submodule`, and
@@ -205,11 +205,12 @@ default_branch>, "inputs": {"job_id": id}}` — the job id is the
 5. Print `{job_id, repo, submodule, ref (null when empty), active_at_scan,
 threshold, status: "dispatched"}` as JSON.
 
-### The Turso jobs store
+### The jobs store (`fleet-dispatch-jobs`)
 
 The endpoint is `[dispatch-test] turso_url`, default
-`https://fleet-dispatch-jobs-dezren39.aws-us-east-1.turso.io`; requests are
-`POST {url}/v2/pipeline` in the hrana-over-HTTP v2 shape. A non-2xx is exit
+`https://d1-gateway.developing-today.workers.dev/db/fleet-dispatch-jobs`
+(backed by Cloudflare D1 `fleet-dispatch-jobs` via `d1-gateway`, #14840);
+requests are `POST {url}/v2/pipeline` in the hrana-over-HTTP v2 shape. A non-2xx is exit
 4 with the first 300 characters of the body; a non-JSON body or a
 pipeline-level error object is a failure, never an empty result.
 
@@ -230,7 +231,7 @@ The workflow itself (`fleet-dispatch-test.yml` in the fleet repos) is
 `workflow_dispatch` only, with the single required input `job_id`. Its one
 job runs on `ubuntu-24.04` with a 120-minute timeout in the container
 `ghcr.io/developing-today/fleet-build:full`: it reads the job from the
-Turso store, marks it `running` with the run id and URL, checks out the
+D1-backed jobs store (via `d1-gateway`), marks it `running` with the run id and URL, checks out the
 fleet repo, checks out the named submodule at the named ref, runs the
 commands inside it, and writes status and output back. Its baked-in Nix
 substituters are `https://nix-cache.developing-today.workers.dev` and
@@ -243,7 +244,7 @@ fleet dispatch-test status <job-id>
 ```
 
 Exactly one positional (else a usage error). It prints the stored row as
-pretty JSON with **all columns**, values typed from the Turso cells. An
+pretty JSON with **all columns**, values typed from the Hrana cells. An
 unknown id is an HTTP-class error 404, **exit 4**: "job {id} not found in
 the jobs store". This reads the store only — it never queries GitHub for
 live run state.

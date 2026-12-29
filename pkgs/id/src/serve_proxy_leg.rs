@@ -189,6 +189,7 @@ impl<S> ByteStreamLeg<S>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
+    /// Wrap an established byte stream as a framed serve-proxy leg.
     pub fn new(stream: S) -> Self {
         Self {
             stream,
@@ -196,6 +197,11 @@ where
             pending: VecDeque::new(),
             read_buf: [0u8; 16 * 1024],
         }
+    }
+
+    /// Number of already-decoded inbound frames queued for delivery.
+    pub fn pending_frames(&self) -> usize {
+        self.pending.len()
     }
 
     /// Encode and write one frame, then flush: a leg delivers frames,
@@ -206,6 +212,22 @@ where
             .write_all(&wire)
             .await
             .context("writing frame to leg")?;
+        self.stream.flush().await.context("flushing leg")?;
+        Ok(())
+    }
+
+    /// Encode and write a batch of frames in order, flushing once at the end.
+    pub async fn send_frames(&mut self, frames: &[Frame]) -> Result<()> {
+        if frames.is_empty() {
+            return Ok(());
+        }
+        for frame in frames {
+            let wire = frame.encode().context("encoding frame for leg")?;
+            self.stream
+                .write_all(&wire)
+                .await
+                .context("writing frame to leg")?;
+        }
         self.stream.flush().await.context("flushing leg")?;
         Ok(())
     }
@@ -267,6 +289,7 @@ where
         Self { socket }
     }
 
+    /// Encode and send one typed frame as a single WebSocket binary message.
     pub async fn send_frame(&mut self, frame: &Frame) -> Result<()> {
         let wire = frame.encode().context("encoding frame for WebSocket leg")?;
         self.socket
@@ -321,12 +344,14 @@ pub struct BrokerEndpoint {
     /// Host name (or IP literal) of the broker; also the TLS server name
     /// unless `server_name` overrides it.
     pub host: String,
+    /// TCP port on the broker host.
     pub port: u16,
     /// TLS server name when it differs from `host` (e.g. dialing an IP).
     pub server_name: Option<String>,
 }
 
 impl BrokerEndpoint {
+    /// Create a broker endpoint using `host` as both TCP target and TLS server name.
     pub fn new(host: impl Into<String>, port: u16) -> Self {
         Self {
             host: host.into(),
@@ -336,7 +361,11 @@ impl BrokerEndpoint {
     }
 
     fn authority(&self) -> String {
-        format!("{}:{}", self.host, self.port)
+        if self.host.contains(':') && !self.host.starts_with('[') {
+            format!("[{}]:{}", self.host, self.port)
+        } else {
+            format!("{}:{}", self.host, self.port)
+        }
     }
 
     fn tls_server_name(&self) -> Result<rustls::pki_types::ServerName<'static>> {
@@ -371,6 +400,41 @@ async fn tls_connect(
     .context("broker TLS 1.3 handshake failed")
 }
 
+fn parse_proxy_authority(proxy: &str) -> Result<(&str, u16)> {
+    let (raw_host, raw_port) = proxy
+        .rsplit_once(':')
+        .context("proxy must be in host:port form")?;
+    let host = raw_host
+        .strip_prefix('[')
+        .and_then(|inner| inner.strip_suffix(']'))
+        .unwrap_or(raw_host);
+    if host.is_empty() {
+        bail!("proxy host must not be empty");
+    }
+    let port: u16 = raw_port.parse().context("proxy port is not a number")?;
+    if port == 0 {
+        bail!("proxy port must be non-zero");
+    }
+    Ok((host, port))
+}
+
+async fn connect_tcp_or_proxy(endpoint: &BrokerEndpoint, proxy: Option<&str>) -> Result<TcpStream> {
+    match proxy {
+        Some(proxy) => {
+            let (proxy_host, proxy_port) = parse_proxy_authority(proxy)?;
+            let to_proxy = tcp_connect(proxy_host, proxy_port, "egress proxy").await?;
+            tokio::time::timeout(
+                DEFAULT_ESTABLISH_TIMEOUT,
+                connect_tunnel(to_proxy, &endpoint.authority()),
+            )
+            .await
+            .context("timed out establishing the CONNECT tunnel")?
+            .context("establishing the CONNECT tunnel to the broker")
+        }
+        None => tcp_connect(&endpoint.host, endpoint.port, "broker").await,
+    }
+}
+
 /// Establish the primary leg: TCP to the broker — tunnelled through the
 /// HTTP proxy at `proxy` (`"host:port"`) via CONNECT when one is given —
 /// then TLS 1.3 to the broker, end to end through any tunnel. Frames
@@ -380,23 +444,7 @@ pub async fn establish_connect_leg(
     proxy: Option<&str>,
     tls_config: Arc<rustls::ClientConfig>,
 ) -> Result<ByteStreamLeg<TlsStream<TcpStream>>> {
-    let tcp = match proxy {
-        Some(proxy) => {
-            let (proxy_host, proxy_port) = proxy
-                .rsplit_once(':')
-                .context("proxy must be in host:port form")?;
-            let proxy_port: u16 = proxy_port.parse().context("proxy port is not a number")?;
-            let to_proxy = tcp_connect(proxy_host, proxy_port, "egress proxy").await?;
-            tokio::time::timeout(
-                DEFAULT_ESTABLISH_TIMEOUT,
-                connect_tunnel(to_proxy, &endpoint.authority()),
-            )
-            .await
-            .context("timed out establishing the CONNECT tunnel")?
-            .context("establishing the CONNECT tunnel to the broker")?
-        }
-        None => tcp_connect(&endpoint.host, endpoint.port, "broker").await?,
-    };
+    let tcp = connect_tcp_or_proxy(endpoint, proxy).await?;
     let tls = tls_connect(tls_config, endpoint, tcp).await?;
     Ok(ByteStreamLeg::new(tls))
 }
@@ -430,28 +478,9 @@ pub async fn establish_websocket_leg(
     proxy: Option<&str>,
     tls_config: Arc<rustls::ClientConfig>,
 ) -> Result<WebSocketLeg<TlsStream<TcpStream>>> {
-    let tcp = match proxy {
-        Some(proxy) => {
-            let (proxy_host, proxy_port) = proxy
-                .rsplit_once(':')
-                .context("proxy must be in host:port form")?;
-            let proxy_port: u16 = proxy_port.parse().context("proxy port is not a number")?;
-            let to_proxy = tcp_connect(proxy_host, proxy_port, "egress proxy").await?;
-            tokio::time::timeout(
-                DEFAULT_ESTABLISH_TIMEOUT,
-                connect_tunnel(to_proxy, &endpoint.authority()),
-            )
-            .await
-            .context("timed out establishing the CONNECT tunnel")?
-            .context("establishing the CONNECT tunnel to the broker")?
-        }
-        None => tcp_connect(&endpoint.host, endpoint.port, "broker").await?,
-    };
+    let tcp = connect_tcp_or_proxy(endpoint, proxy).await?;
     let tls = tls_connect(tls_config, endpoint, tcp).await?;
-    let server_name = endpoint
-        .server_name
-        .clone()
-        .unwrap_or_else(|| endpoint.host.clone());
+    let server_name = endpoint.server_name.as_deref().unwrap_or(&endpoint.host);
     let url = format!("wss://{server_name}/serve-proxy");
     establish_websocket_leg_over(tls, &url).await
 }
@@ -461,7 +490,9 @@ pub async fn establish_websocket_leg(
 /// production TLS streams use the same pump without boxing or payload copies.
 #[allow(async_fn_in_trait)]
 pub trait ServeProxyTransport {
+    /// Encode and send one typed frame over the leg transport.
     async fn send_typed_frame(&mut self, frame: &Frame) -> Result<()>;
+    /// Receive the next typed frame, or `Ok(None)` on clean peer close.
     async fn recv_typed_frame(&mut self) -> Result<Option<Frame>>;
 }
 
@@ -519,7 +550,9 @@ pub async fn receive_typed_frame<T: ServeProxyTransport>(
 /// Which side of a broker's paired legs supplied a frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PairedLegSide {
+    /// The left leg of a broker pair.
     Left,
+    /// The right leg of a broker pair.
     Right,
 }
 
@@ -965,5 +998,44 @@ mod tests {
             Frame::data(3, 9, b"encrypted-bytes".to_vec()).unwrap()
         );
         peer.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn byte_stream_leg_send_frames_batches_and_reports_pending() {
+        let (client, server) = tokio::io::duplex(4096);
+        let mut sender = ByteStreamLeg::new(client);
+        let mut receiver = ByteStreamLeg::new(server);
+
+        sender.send_frames(&[]).await.unwrap();
+        let batch = vec![
+            Frame::data(1, 1, b"alpha".to_vec()).unwrap(),
+            Frame::data(1, 2, b"beta".to_vec()).unwrap(),
+            Frame::new(FrameType::Ping, 0, 0, Vec::new()).unwrap(),
+        ];
+        sender.send_frames(&batch).await.unwrap();
+
+        let first = receiver.recv_frame().await.unwrap().unwrap();
+        assert_eq!(first, batch[0]);
+        assert!(receiver.pending_frames() >= 1);
+        let second = receiver.recv_frame().await.unwrap().unwrap();
+        let third = receiver.recv_frame().await.unwrap().unwrap();
+        assert_eq!(second, batch[1]);
+        assert_eq!(third, batch[2]);
+        assert_eq!(receiver.pending_frames(), 0);
+    }
+
+    #[test]
+    fn proxy_authority_and_broker_endpoint_handle_ipv6_and_reject_invalid() {
+        assert_eq!(parse_proxy_authority("[::1]:8080").unwrap(), ("::1", 8080));
+        assert_eq!(
+            parse_proxy_authority("proxy.internal:3128").unwrap(),
+            ("proxy.internal", 3128)
+        );
+        assert!(parse_proxy_authority(":8080").is_err());
+        assert!(parse_proxy_authority("proxy.internal:0").is_err());
+        assert!(parse_proxy_authority("proxy.internal").is_err());
+
+        let v6 = BrokerEndpoint::new("::1", 443);
+        assert_eq!(v6.authority(), "[::1]:443");
     }
 }

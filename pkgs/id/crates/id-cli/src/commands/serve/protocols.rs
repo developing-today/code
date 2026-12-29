@@ -6,20 +6,27 @@
 //! - `roc-telnet` (`id-worlds::world_telnet`) — RFC 854/1073/1091 Telnet with `#13929 Q4` gate.
 
 use std::collections::BTreeMap;
-#[cfg(any(feature = "sandbox-exec", test))]
+#[cfg(any(feature = "sandbox-exec", all(test, feature = "world-state")))]
 use std::fs;
 #[cfg(feature = "sandbox-exec")]
 use std::io::Read as _;
 use std::net::{IpAddr, SocketAddr};
+#[cfg(feature = "web")]
+use std::path::Path;
 use std::path::PathBuf;
+#[cfg(feature = "web")]
+use std::sync::RwLock;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use anyhow::{Context, Result, ensure};
+#[cfg(feature = "world-state")]
 use id_platform_gemini::{
     GeminiAppDriver, GeminiRegistry, TlsAcceptor, build_tls_acceptor, generate_self_signed_tls,
     serve_gemini,
 };
+#[cfg(feature = "world-state")]
 use id_platform_gopher::{GopherAppDriver, GopherRegistry, serve_gopher};
+#[cfg(feature = "world-state")]
 use id_platform_html::{HtmlAppDriver, HtmlPlatformState, serve_html};
 use id_worlds::world_telnet::{
     TelnetAppDriver, TelnetSecurityPolicy, format_telnet_view, serve_telnet_sessions,
@@ -27,10 +34,12 @@ use id_worlds::world_telnet::{
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 use tracing::error;
-#[cfg(any(feature = "sandbox-exec", test))]
+#[cfg(any(feature = "sandbox-exec", all(test, feature = "world-state")))]
 use tracing::warn;
 
 use crate::app_manifest::DiscoveredApp;
+#[cfg(feature = "web")]
+use crate::app_manifest::{AppCatalog, AppCatalogDelta};
 
 #[cfg(feature = "sandbox-exec")]
 use id_worlds::sandbox::{Sandbox, SandboxLimits, WorldInstance};
@@ -38,10 +47,13 @@ use id_worlds::sandbox::{Sandbox, SandboxLimits, WorldInstance};
 use std::sync::OnceLock;
 
 /// Canonical `[platforms].supported` identifier for standalone zero-WASM HTML.
+#[cfg(feature = "world-state")]
 pub(super) const PLATFORM_HTML: &str = "roc-html";
 /// Canonical `[platforms].supported` identifier for standalone RFC 1436 Gopher.
+#[cfg(feature = "world-state")]
 pub(super) const PLATFORM_GOPHER: &str = "roc-gopher";
 /// Canonical `[platforms].supported` identifier for standalone TLS Gemini.
+#[cfg(feature = "world-state")]
 pub(super) const PLATFORM_GEMINI: &str = "roc-gemini";
 /// Canonical `[platforms].supported` identifier for standalone Telnet.
 pub(super) const PLATFORM_TELNET: &str = "roc-telnet";
@@ -90,7 +102,7 @@ pub(super) fn filter_apps_for_platform<'a>(
 
 /// Resolve and confine `<app_dir>/program/<app_id>.wasm` inside the app folder,
 /// rejecting symlink escapes and oversized modules.
-#[cfg(any(feature = "sandbox-exec", test))]
+#[cfg(any(feature = "sandbox-exec", all(test, feature = "world-state")))]
 pub(super) fn resolve_program_wasm(app: &DiscoveredApp) -> Option<PathBuf> {
     let canonical_app_dir = fs::canonicalize(&app.path).ok()?;
     let candidate = app
@@ -175,6 +187,7 @@ struct ServeAppDriver {
 }
 
 impl ServeAppDriver {
+    #[cfg(feature = "world-state")]
     fn from_discovered(app: &DiscoveredApp) -> Self {
         AppTemplate::from_discovered(app).instantiate_driver()
     }
@@ -411,6 +424,7 @@ impl ServeAppDriver {
     }
 }
 
+#[cfg(feature = "world-state")]
 impl HtmlAppDriver for ServeAppDriver {
     fn view(&self) -> String {
         self.current_view()
@@ -421,6 +435,7 @@ impl HtmlAppDriver for ServeAppDriver {
     }
 }
 
+#[cfg(feature = "world-state")]
 impl GopherAppDriver for ServeAppDriver {
     fn handle_selector(&self, selector: &str, query: Option<&str>) -> String {
         if let Some(q) = query.filter(|q| !q.is_empty()) {
@@ -439,6 +454,7 @@ impl GopherAppDriver for ServeAppDriver {
     }
 }
 
+#[cfg(feature = "world-state")]
 impl GeminiAppDriver for ServeAppDriver {
     fn handle_path(&self, path: &str, query: Option<&str>) -> String {
         if let Some(q) = query.filter(|q| !q.is_empty()) {
@@ -569,6 +585,7 @@ impl TelnetAppDriver for TelnetSessionDriver {
     }
 }
 
+#[cfg(feature = "world-state")]
 struct BoundHtmlListener {
     listener: TcpListener,
     addr: SocketAddr,
@@ -576,6 +593,7 @@ struct BoundHtmlListener {
     app_count: usize,
 }
 
+#[cfg(feature = "world-state")]
 struct BoundGopherListener {
     listener: TcpListener,
     addr: SocketAddr,
@@ -583,6 +601,7 @@ struct BoundGopherListener {
     app_count: usize,
 }
 
+#[cfg(feature = "world-state")]
 struct BoundGeminiListener {
     listener: TcpListener,
     addr: SocketAddr,
@@ -605,8 +624,11 @@ struct BoundTelnetListener {
 /// Pre-bound standalone protocol listeners ready to publish into `.iroh-serve.lock`
 /// and spawn as background tasks.
 pub(super) struct BoundProtocolListeners {
+    #[cfg(feature = "world-state")]
     html: Option<BoundHtmlListener>,
+    #[cfg(feature = "world-state")]
     gopher: Option<BoundGopherListener>,
+    #[cfg(feature = "world-state")]
     gemini: Option<BoundGeminiListener>,
     telnet: Option<BoundTelnetListener>,
 }
@@ -629,11 +651,20 @@ impl ProtocolListenerHandles {
 impl BoundProtocolListeners {
     /// Extract lockfile metadata (`ServeInfo` optional fields) for every bound listener.
     pub(super) fn lock_info(&self) -> ProtocolLockInfo {
+        #[cfg(feature = "world-state")]
+        let (html_addr, gopher_addr, gemini_addr, gemini_fingerprint) = (
+            self.html.as_ref().map(|h| h.addr.to_string()),
+            self.gopher.as_ref().map(|g| g.addr.to_string()),
+            self.gemini.as_ref().map(|g| g.addr.to_string()),
+            self.gemini.as_ref().map(|g| g.fingerprint.clone()),
+        );
+        #[cfg(not(feature = "world-state"))]
+        let (html_addr, gopher_addr, gemini_addr, gemini_fingerprint) = (None, None, None, None);
         ProtocolLockInfo {
-            html_addr: self.html.as_ref().map(|h| h.addr.to_string()),
-            gopher_addr: self.gopher.as_ref().map(|g| g.addr.to_string()),
-            gemini_addr: self.gemini.as_ref().map(|g| g.addr.to_string()),
-            gemini_fingerprint: self.gemini.as_ref().map(|g| g.fingerprint.clone()),
+            html_addr,
+            gopher_addr,
+            gemini_addr,
+            gemini_fingerprint,
             telnet_addr: self.telnet.as_ref().map(|t| t.addr.to_string()),
         }
     }
@@ -650,27 +681,30 @@ impl BoundProtocolListeners {
     /// Deterministic human-readable startup lines emitted via `status!`.
     pub(super) fn status_lines(&self) -> Vec<String> {
         let mut lines = Vec::new();
-        if let Some(html) = &self.html {
-            lines.push(format!(
-                "platform html: http://{} ({} app(s))",
-                html.addr, html.app_count
-            ));
-        }
-        if let Some(gopher) = &self.gopher {
-            lines.push(format!(
-                "platform gopher: gopher://{} ({} app(s))",
-                gopher.addr, gopher.app_count
-            ));
-        }
-        if let Some(gemini) = &self.gemini {
-            lines.push(format!(
-                "platform gemini: gemini://{} ({} app(s))",
-                gemini.addr, gemini.app_count
-            ));
-            lines.push(format!(
-                "platform gemini tls sha256: {}",
-                gemini.fingerprint
-            ));
+        #[cfg(feature = "world-state")]
+        {
+            if let Some(html) = &self.html {
+                lines.push(format!(
+                    "platform html: http://{} ({} app(s))",
+                    html.addr, html.app_count
+                ));
+            }
+            if let Some(gopher) = &self.gopher {
+                lines.push(format!(
+                    "platform gopher: gopher://{} ({} app(s))",
+                    gopher.addr, gopher.app_count
+                ));
+            }
+            if let Some(gemini) = &self.gemini {
+                lines.push(format!(
+                    "platform gemini: gemini://{} ({} app(s))",
+                    gemini.addr, gemini.app_count
+                ));
+                lines.push(format!(
+                    "platform gemini tls sha256: {}",
+                    gemini.fingerprint
+                ));
+            }
         }
         if let Some(telnet) = &self.telnet {
             lines.push(format!(
@@ -684,28 +718,31 @@ impl BoundProtocolListeners {
     /// Spawn one background server task per bound listener.
     pub(super) fn spawn(self) -> ProtocolListenerHandles {
         let mut tasks = Vec::new();
-        if let Some(html) = self.html {
-            tasks.push(tokio::spawn(async move {
-                if let Err(err) = serve_html(html.listener, html.state).await {
-                    error!("platform html server error: {err}");
-                }
-            }));
-        }
-        if let Some(gopher) = self.gopher {
-            tasks.push(tokio::spawn(async move {
-                if let Err(err) = serve_gopher(gopher.listener, gopher.registry).await {
-                    error!("platform gopher server error: {err}");
-                }
-            }));
-        }
-        if let Some(gemini) = self.gemini {
-            tasks.push(tokio::spawn(async move {
-                if let Err(err) =
-                    serve_gemini(gemini.listener, gemini.acceptor, gemini.registry).await
-                {
-                    error!("platform gemini server error: {err}");
-                }
-            }));
+        #[cfg(feature = "world-state")]
+        {
+            if let Some(html) = self.html {
+                tasks.push(tokio::spawn(async move {
+                    if let Err(err) = serve_html(html.listener, html.state).await {
+                        error!("platform html server error: {err}");
+                    }
+                }));
+            }
+            if let Some(gopher) = self.gopher {
+                tasks.push(tokio::spawn(async move {
+                    if let Err(err) = serve_gopher(gopher.listener, gopher.registry).await {
+                        error!("platform gopher server error: {err}");
+                    }
+                }));
+            }
+            if let Some(gemini) = self.gemini {
+                tasks.push(tokio::spawn(async move {
+                    if let Err(err) =
+                        serve_gemini(gemini.listener, gemini.acceptor, gemini.registry).await
+                    {
+                        error!("platform gemini server error: {err}");
+                    }
+                }));
+            }
         }
         if let Some(telnet) = self.telnet {
             let templates = telnet.templates;
@@ -742,6 +779,27 @@ pub(super) fn validate_protocol_options(
     bind: IpAddr,
     discovered_apps: &[DiscoveredApp],
 ) -> Result<()> {
+    #[cfg(not(feature = "world-state"))]
+    {
+        if opts.html_port.is_some() {
+            anyhow::bail!(
+                "standalone html listener (--html-port) requires the 'world-state' feature; \
+                 rebuild with '--features world-state'"
+            );
+        }
+        if opts.gopher_port.is_some() {
+            anyhow::bail!(
+                "standalone gopher listener (--gopher-port) requires the 'world-state' feature; \
+                 rebuild with '--features world-state'"
+            );
+        }
+        if opts.gemini_port.is_some() {
+            anyhow::bail!(
+                "standalone gemini listener (--gemini-port) requires the 'world-state' feature; \
+                 rebuild with '--features world-state'"
+            );
+        }
+    }
     if opts.telnet_port.is_some() {
         let telnet_ip = opts.telnet_bind.unwrap_or(bind);
         let policy = TelnetSecurityPolicy {
@@ -782,6 +840,7 @@ pub(super) async fn bind_protocol_listeners(
         None
     };
 
+    #[cfg(feature = "world-state")]
     let html = if let Some(port) = opts.html_port {
         let bind_addr = SocketAddr::new(bind, port);
         let listener = TcpListener::bind(bind_addr)
@@ -807,6 +866,7 @@ pub(super) async fn bind_protocol_listeners(
         None
     };
 
+    #[cfg(feature = "world-state")]
     let gopher = if let Some(port) = opts.gopher_port {
         let bind_addr = SocketAddr::new(bind, port);
         let listener = TcpListener::bind(bind_addr)
@@ -832,6 +892,7 @@ pub(super) async fn bind_protocol_listeners(
         None
     };
 
+    #[cfg(feature = "world-state")]
     let gemini = if let Some(port) = opts.gemini_port {
         let bind_addr = SocketAddr::new(bind, port);
         let listener = TcpListener::bind(bind_addr)
@@ -899,8 +960,11 @@ pub(super) async fn bind_protocol_listeners(
     };
 
     Ok(BoundProtocolListeners {
+        #[cfg(feature = "world-state")]
         html,
+        #[cfg(feature = "world-state")]
         gopher,
+        #[cfg(feature = "world-state")]
         gemini,
         telnet,
     })
@@ -945,18 +1009,26 @@ struct NativeAppSlot {
     platforms: std::collections::BTreeSet<String>,
 }
 
+/// One coherent catalog snapshot used by the shared web host executor.
+#[cfg(feature = "web")]
+#[derive(Debug)]
+struct NativeAppSnapshot {
+    catalog: AppCatalog,
+    apps: BTreeMap<String, NativeAppSlot>,
+}
+
 /// Wasmtime-backed [`id_web::default_home::NativeAppExecutor`] wired into
 /// `id-web`'s `DefaultHomeState` by `id serve` for `/native/{app}`,
 /// `/embed/{app}`, and `/compat/{gopher,gemini}/{app}/*`.
 #[cfg(feature = "web")]
 #[derive(Debug)]
 pub(super) struct ServeNativeAppExecutor {
-    apps: BTreeMap<String, NativeAppSlot>,
+    snapshot: RwLock<NativeAppSnapshot>,
 }
 
 #[cfg(feature = "web")]
 impl ServeNativeAppExecutor {
-    pub(super) fn from_discovered(discovered_apps: &[DiscoveredApp]) -> Self {
+    fn slots_from_discovered(discovered_apps: &[DiscoveredApp]) -> BTreeMap<String, NativeAppSlot> {
         let mut apps = BTreeMap::new();
         for app in discovered_apps {
             let mut platforms = std::collections::BTreeSet::new();
@@ -983,14 +1055,35 @@ impl ServeNativeAppExecutor {
                 },
             );
         }
-        Self { apps }
+        apps
+    }
+
+    pub(super) fn load(apps_root: impl AsRef<Path>) -> Self {
+        let catalog = AppCatalog::load(apps_root);
+        let apps = Self::slots_from_discovered(&catalog.snapshot().apps);
+        Self {
+            snapshot: RwLock::new(NativeAppSnapshot { catalog, apps }),
+        }
+    }
+
+    /// Explicitly refresh the app metadata used by the running web host.
+    pub(super) fn reload(&self) -> AppCatalogDelta {
+        let mut snapshot = self
+            .snapshot
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        let delta = snapshot.catalog.reload_with_delta();
+        snapshot.apps = Self::slots_from_discovered(&snapshot.catalog.snapshot().apps);
+        delta
     }
 }
 
 #[cfg(feature = "web")]
 impl id_web::default_home::NativeAppExecutor for ServeNativeAppExecutor {
     fn supports_app(&self, app_id: &str, platform_id: &str) -> bool {
-        self.apps
+        let snapshot = self.snapshot.read().unwrap_or_else(PoisonError::into_inner);
+        snapshot
+            .apps
             .get(app_id)
             .is_some_and(|slot| slot.platforms.contains(platform_id))
     }
@@ -1000,7 +1093,8 @@ impl id_web::default_home::NativeAppExecutor for ServeNativeAppExecutor {
         app_id: &str,
         platform_id: &str,
     ) -> Option<Result<id_web::default_home::NativeAppView, String>> {
-        let slot = self.apps.get(app_id)?;
+        let snapshot = self.snapshot.read().unwrap_or_else(PoisonError::into_inner);
+        let slot = snapshot.apps.get(app_id)?;
         if !slot.platforms.contains(platform_id) {
             return None;
         }
@@ -1051,7 +1145,8 @@ impl id_web::default_home::NativeAppExecutor for ServeNativeAppExecutor {
         platform_id: &str,
         input: &str,
     ) -> Option<Result<id_web::default_home::NativeAppView, String>> {
-        let slot = self.apps.get(app_id)?;
+        let snapshot = self.snapshot.read().unwrap_or_else(PoisonError::into_inner);
+        let slot = snapshot.apps.get(app_id)?;
         if !slot.platforms.contains(platform_id) {
             return None;
         }
@@ -1107,7 +1202,8 @@ impl id_web::default_home::NativeAppExecutor for ServeNativeAppExecutor {
         platform_id: &str,
         input: &str,
     ) -> Option<Result<id_web::default_home::NativeAppView, String>> {
-        let slot = self.apps.get(app_id)?;
+        let snapshot = self.snapshot.read().unwrap_or_else(PoisonError::into_inner);
+        let slot = snapshot.apps.get(app_id)?;
         if !slot.platforms.contains(platform_id) {
             return None;
         }
@@ -1152,19 +1248,27 @@ impl id_web::default_home::NativeAppExecutor for ServeNativeAppExecutor {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use std::net::Ipv4Addr;
+    #[cfg(feature = "world-state")]
     use std::path::Path;
+    #[cfg(feature = "world-state")]
     use std::time::Duration;
 
+    #[cfg(feature = "world-state")]
     use id_platform_gemini::fetch_gemini_tofu;
+    #[cfg(feature = "world-state")]
     use id_worlds::world_telnet::{
         DO, IAC, OPT_NAWS, OPT_TTYPE, SB, SE, TTYPE_IS, TTYPE_SEND, WILL,
     };
+    #[cfg(feature = "world-state")]
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    #[cfg(feature = "world-state")]
     use tokio::net::TcpStream;
 
     use super::*;
+    #[cfg(feature = "world-state")]
     use crate::app_manifest::discover_apps;
 
+    #[cfg(feature = "world-state")]
     async fn http_request(addr: SocketAddr, raw_req: &str) -> String {
         let mut stream = TcpStream::connect(addr).await.unwrap();
         stream.write_all(raw_req.as_bytes()).await.unwrap();
@@ -1173,6 +1277,7 @@ mod tests {
         String::from_utf8(resp).unwrap()
     }
 
+    #[cfg(feature = "world-state")]
     async fn gopher_request(addr: SocketAddr, selector_line: &str) -> String {
         let mut stream = TcpStream::connect(addr).await.unwrap();
         stream.write_all(selector_line.as_bytes()).await.unwrap();
@@ -1181,6 +1286,7 @@ mod tests {
         String::from_utf8(resp).unwrap()
     }
 
+    #[cfg(feature = "world-state")]
     async fn read_telnet_until(stream: &mut TcpStream, acc: &mut Vec<u8>, needle: &[u8]) {
         let mut buf = [0u8; 1024];
         let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
@@ -1195,6 +1301,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "world-state")]
     fn write_synthetic_app(root: &Path, id: &str, platforms_block: Option<&str>) {
         let dir = root.join(id);
         fs::create_dir_all(&dir).unwrap();
@@ -1208,6 +1315,85 @@ mod tests {
         fs::write(dir.join("app.toml"), manifest).unwrap();
     }
 
+    /// Oracle: after an explicit catalog reload, the same executor Arc
+    /// installed in a running host accepts exactly the freshly declared
+    /// platform set, and the delta is the deterministic ID-sorted diff.
+    #[cfg(all(feature = "web", feature = "sandbox-exec"))]
+    #[test]
+    fn serve_native_app_executor_reload_updates_shared_host_catalog() {
+        let tmp = tempfile::tempdir().unwrap();
+        let apps_dir = tmp.path().join("apps");
+        write_synthetic_app(
+            &apps_dir,
+            "stable",
+            Some("[platforms]\nsupported = [\"roc-html\"]\n"),
+        );
+        let executor = Arc::new(ServeNativeAppExecutor::load(&apps_dir));
+        let host_executor: Arc<dyn id_web::default_home::NativeAppExecutor> = executor.clone();
+        assert!(host_executor.supports_app("stable", PLATFORM_HTML));
+        assert!(!host_executor.supports_app("stable", PLATFORM_GOPHER));
+        assert!(!host_executor.supports_app("added", PLATFORM_HTML));
+
+        write_synthetic_app(
+            &apps_dir,
+            "stable",
+            Some("[platforms]\nsupported = [\"roc-gopher\"]\n"),
+        );
+        write_synthetic_app(
+            &apps_dir,
+            "added",
+            Some("[platforms]\nsupported = [\"roc-html\"]\n"),
+        );
+
+        let delta = executor.reload();
+        assert_eq!(delta.added, vec!["added".to_owned()]);
+        assert_eq!(delta.changed, vec!["stable".to_owned()]);
+        assert!(delta.removed.is_empty());
+        assert!(!host_executor.supports_app("stable", PLATFORM_HTML));
+        assert!(host_executor.supports_app("stable", PLATFORM_GOPHER));
+        assert!(host_executor.supports_app("added", PLATFORM_HTML));
+        assert_eq!(executor.reload(), AppCatalogDelta::default());
+    }
+
+    #[cfg(not(feature = "world-state"))]
+    #[tokio::test]
+    async fn html_gopher_gemini_listeners_refuse_cleanly_without_world_state() {
+        for (label, opts) in [
+            (
+                "html",
+                ProtocolServeOptions {
+                    html_port: Some(0),
+                    ..ProtocolServeOptions::default()
+                },
+            ),
+            (
+                "gopher",
+                ProtocolServeOptions {
+                    gopher_port: Some(0),
+                    ..ProtocolServeOptions::default()
+                },
+            ),
+            (
+                "gemini",
+                ProtocolServeOptions {
+                    gemini_port: Some(0),
+                    ..ProtocolServeOptions::default()
+                },
+            ),
+        ] {
+            let err = bind_protocol_listeners(&opts, IpAddr::V4(Ipv4Addr::LOCALHOST), &[])
+                .await
+                .err()
+                .expect("listener must refuse when world-state feature is disabled");
+            let msg = err.to_string();
+            assert!(
+                msg.contains("world-state"),
+                "{label} refusal should mention world-state, got: {msg}"
+            );
+        }
+    }
+
+    #[cfg(feature = "world-state")]
     #[tokio::test]
     async fn manifest_platform_filtering_rejects_unsupported_apps_and_symlink_escapes() {
         let tmp = tempfile::tempdir().unwrap();
@@ -1439,6 +1625,7 @@ mod tests {
         bound.spawn().shutdown().await;
     }
 
+    #[cfg(feature = "world-state")]
     #[tokio::test]
     async fn live_protocol_listeners_serve_real_repo_apps_end_to_end() {
         let apps_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps");
@@ -1718,6 +1905,7 @@ mod tests {
     }
 
     #[cfg(feature = "sandbox-exec")]
+    #[cfg(feature = "world-state")]
     #[tokio::test]
     async fn standalone_gemini_listener_updates_the_shipped_text_counter_and_records() {
         let tmp = tempfile::tempdir().unwrap();
@@ -1821,8 +2009,7 @@ mod tests {
             .join("..")
             .join("..")
             .join("apps");
-        let discovered = discover_apps(&apps_root);
-        let executor = ServeNativeAppExecutor::from_discovered(&discovered.apps);
+        let executor = ServeNativeAppExecutor::load(&apps_root);
 
         assert!(executor.supports_app("sheets", PLATFORM_HTML));
         assert!(executor.supports_app("docs-viewer", PLATFORM_GOPHER));

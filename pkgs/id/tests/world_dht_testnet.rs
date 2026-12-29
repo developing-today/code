@@ -270,3 +270,128 @@ async fn reader_fetches_a_blob_from_the_resolved_holder() {
     assert_eq!(&bytes[..], payload);
     conn.close(0u32.into(), b"done");
 }
+
+#[tokio::test]
+async fn test_public_directory_local_mainline_and_live_probe() {
+    // Oracle: the directory's exact publisher identity comes back from an
+    // independent DHT reader and authenticates its service on the Iroh dial.
+    // Only a configured relay is available. Disable direct transports.
+    // The test-local relay uses a self-signed fixture. Production never
+    // overrides TLS certificate verification.
+    use id::dht::directory::{self, Directory};
+    use id::world_dht::Network;
+    let testnet = Testnet::new(3).await.unwrap();
+    // Use the production exact-bind service and the upstream Mainline clients.
+    let socket = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let index = socket.local_addr().unwrap().to_string().parse().unwrap();
+    let index_service = tokio::spawn(id::world_dht::index::serve(socket));
+    let seeds = testnet
+        .bootstrap
+        .iter()
+        .map(|s| s.parse().unwrap())
+        .collect();
+    let network = Network::new(seeds, vec![index]).unwrap();
+    let topic = "replay:arcade";
+    let directory = Directory::new(vec![topic.to_owned()]).unwrap();
+    let key = SecretKey::generate();
+    let publisher = directory.publish(&key, &network).await.unwrap();
+    let (_map, url, _relay) = iroh::test_utils::run_relay_server_with(false)
+        .await
+        .unwrap();
+    let relay_only = || {
+        directory::custom_relay(
+            Endpoint::builder(presets::Minimal)
+                .clear_ip_transports()
+                .ca_tls_config(iroh::tls::CaTlsConfig::insecure_skip_verify()),
+            &url,
+        )
+        .unwrap()
+    };
+    let server = relay_only().secret_key(key).bind().await.unwrap();
+    // The fixture is a signed public envelope, not a validated score.
+    use id_sync::replay::{self, ReplayGraph, Replica, Trust};
+    const FIXTURE: &str = r#"{"schema":"id.replay.public/v1","namespace":"public/replays","kind":"run","previous":null,"issuer":"ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c","payload":"e30=","signature":"51e27e2fbe2dbb19c96e090ad3f74fa90f967947bd2d17723c86658f91811c6a4830c3ed14636cd4477772d8b10495a99aa89929c154031e64d68c9b6f7bfd08"}"#;
+    let pins = ["ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c".to_owned()];
+    let source_dir = tempfile::tempdir().unwrap();
+    let source = ReplayGraph::open(source_dir.path(), &pins).unwrap();
+    let object = source.put(FIXTURE.as_bytes(), None).unwrap().id;
+    drop(source);
+    let replica = Replica::open(source_dir.path(), &pins, &[]).unwrap();
+    let router = Router::builder(server.clone())
+        .accept(replay::ALPN, replica)
+        .accept(directory::ALPN, directory)
+        .spawn();
+    let client = relay_only().bind().await.unwrap();
+    tokio::time::timeout(RESOLVE_LIMIT, server.online())
+        .await
+        .unwrap();
+    tokio::time::timeout(RESOLVE_LIMIT, client.online())
+        .await
+        .unwrap();
+    tokio::time::timeout(RESOLVE_LIMIT, publisher.sink().wait_published())
+        .await
+        .unwrap();
+    let reader = network.resolver().await.unwrap();
+    let id = tokio::time::timeout(RESOLVE_LIMIT, async {
+        loop {
+            if let Ok(ids) = reader
+                .resolve_bounded(topic, Duration::from_secs(5), 1)
+                .await
+                && let Some(id) = ids.first()
+            {
+                break *id;
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(id, server.id());
+    let target = iroh::EndpointAddr::from(id).with_relay_url(url.clone());
+    let hint = directory::probe(&client, target.clone(), topic)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(hint.endpoint, id.to_string());
+    assert_eq!(hint.service, topic);
+    // A second independently keyed host pulls only on request and re-serves
+    // the immutable bytes. The fresh client re-evaluates its own pin.
+    let mirror = relay_only().bind().await.unwrap();
+    tokio::time::timeout(RESOLVE_LIMIT, mirror.online())
+        .await
+        .unwrap();
+    let mirror_dir = tempfile::tempdir().unwrap();
+    let cache = ReplayGraph::open(mirror_dir.path(), &pins).unwrap();
+    assert!(!cache.contains(&object).unwrap());
+    replay::pull(&cache, &mirror, target, &object, false)
+        .await
+        .unwrap();
+    drop(cache);
+    let second = Router::builder(mirror.clone())
+        .accept(
+            replay::ALPN,
+            Replica::open(mirror_dir.path(), &pins, &[]).unwrap(),
+        )
+        .accept(
+            directory::ALPN,
+            Directory::new(vec![topic.to_owned()]).unwrap(),
+        )
+        .spawn();
+    let destination = iroh::EndpointAddr::from(mirror.id()).with_relay_url(url.clone());
+    let hint = directory::probe(&client, destination.clone(), topic)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(hint.endpoint, mirror.id().to_string());
+    let client_dir = tempfile::tempdir().unwrap();
+    let fresh = ReplayGraph::open(client_dir.path(), &pins).unwrap();
+    let evidence = replay::pull(&fresh, &client, destination, &object, false)
+        .await
+        .unwrap();
+    assert_eq!(evidence.trust, Trust::Pinned);
+    assert_eq!(fresh.get(&object, false).unwrap().1, FIXTURE.as_bytes());
+    index_service.abort();
+    second.shutdown().await.unwrap();
+    router.shutdown().await.unwrap();
+    client.close().await;
+}

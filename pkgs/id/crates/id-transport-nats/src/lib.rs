@@ -1,17 +1,17 @@
-//! A NATS JetStream-shaped ordered-stream adapter behind the stable
+//! A NATS `JetStream`-shaped ordered-stream adapter behind the stable
 //! message-stream port (slice 9110-08, #10215).
 //!
 //! **Contract proof only.** This crate shows that a second
 //! ordered-stream adapter fits [`MessageStreamPort`] without any change
-//! to the port's core semantics. It models JetStream's stream and
+//! to the port's core semantics. It models `JetStream`'s stream and
 //! consumer behaviour in memory. It does not link a NATS client, open a
 //! socket or select a deployment, and nothing should wire it into a
 //! production path: the issue's start trigger for a production adapter
 //! is a named product consumer, and none has been named.
 //!
-//! # How JetStream maps onto the port
+//! # How `JetStream` maps onto the port
 //!
-//! | Port concept | JetStream concept modelled here |
+//! | Port concept | `JetStream` concept modelled here |
 //! |---|---|
 //! | [`StreamOffset`] | The stream sequence. It starts at 1 and never repeats while the stream exists. |
 //! | `append` with an idempotency key | A publish carrying a `Nats-Msg-Id` header. |
@@ -27,7 +27,7 @@
 //!   adapter has one subject and so one ordering scope.
 //! - **Redelivery.** `read` does not advance a consumer. Anything not
 //!   acked is returned again on the next read, so delivery is
-//!   at-least-once. JetStream's `ack_wait` and `max_deliver` timers are
+//!   at-least-once. `JetStream`'s `ack_wait` and `max_deliver` timers are
 //!   not modelled. Under the port, redelivery is driven by the reader,
 //!   not by a timer.
 //! - **Deduplication.** A retry carrying the same idempotency key
@@ -58,6 +58,7 @@
 //!   [`PortError::LimitExceeded`] before anything is stored. The default
 //!   is 1 MiB, the NATS server's default `max_payload`.
 
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, VecDeque};
 
 use id_core::port::{
@@ -66,7 +67,7 @@ use id_core::port::{
     StreamRecord,
 };
 
-/// JetStream's default duplicate window: two minutes.
+/// `JetStream`'s default duplicate window: two minutes.
 pub const DEFAULT_DUPLICATE_WINDOW_MS: u64 = 120_000;
 
 /// The NATS server's default `max_payload`: 1 MiB.
@@ -83,7 +84,7 @@ pub enum StorageType {
     Memory,
 }
 
-/// The stream's configuration, using JetStream's names. A limit set to
+/// The stream's configuration, using `JetStream`'s names. A limit set to
 /// `None` is unlimited.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StreamConfig {
@@ -134,7 +135,7 @@ struct Stored {
     payload: Vec<u8>,
 }
 
-/// The in-memory JetStream-shaped stream. Time is explicit: the
+/// The in-memory `JetStream`-shaped stream. Time is explicit: the
 /// stream's clock starts at zero and moves only through
 /// [`NatsStream::advance_clock`], so every trace is deterministic.
 #[derive(Debug, Clone)]
@@ -147,6 +148,8 @@ pub struct NatsStream {
     stored_bytes: u64,
     /// Idempotency key to (sequence, time first seen).
     dedup: BTreeMap<String, (u64, u64)>,
+    /// FIFO expiry queue of (time first seen, idempotency key) for O(1) amortized eviction.
+    dedup_expiry: VecDeque<(u64, String)>,
     /// Durable consumer name to ack floor (0 means nothing acked).
     consumers: BTreeMap<String, u64>,
     discarded: u64,
@@ -194,6 +197,7 @@ impl NatsStream {
             messages: VecDeque::new(),
             stored_bytes: 0,
             dedup: BTreeMap::new(),
+            dedup_expiry: VecDeque::new(),
             consumers: BTreeMap::new(),
             discarded: 0,
         }
@@ -231,11 +235,11 @@ impl NatsStream {
     }
 
     /// The first retained sequence, or `last_seq + 1` when the stream
-    /// is empty (JetStream reports the same).
+    /// is empty (`JetStream` reports the same).
     pub fn first_seq(&self) -> u64 {
         self.messages
             .front()
-            .map_or(self.last_seq.saturating_add(1), |m| m.seq)
+            .map_or_else(|| self.last_seq.saturating_add(1), |m| m.seq)
     }
 
     /// The last sequence ever assigned. It does not go down when
@@ -261,14 +265,15 @@ impl NatsStream {
         match self.config.storage {
             StorageType::File => {
                 self.dedup.clear();
+                self.dedup_expiry.clear();
                 if self.config.duplicate_window_ms > 0 {
                     for message in &self.messages {
-                        if let Some(key) = &message.msg_id {
-                            if self.in_window(message.at_ms) {
-                                self.dedup
-                                    .entry(key.clone())
-                                    .or_insert((message.seq, message.at_ms));
-                            }
+                        if let Some(key) = &message.msg_id
+                            && self.in_window(message.at_ms)
+                            && let Entry::Vacant(slot) = self.dedup.entry(key.clone())
+                        {
+                            slot.insert((message.seq, message.at_ms));
+                            self.dedup_expiry.push_back((message.at_ms, key.clone()));
                         }
                     }
                 }
@@ -277,13 +282,14 @@ impl NatsStream {
                 self.messages.clear();
                 self.stored_bytes = 0;
                 self.dedup.clear();
+                self.dedup_expiry.clear();
                 self.consumers.clear();
                 self.last_seq = 0;
             }
         }
     }
 
-    fn in_window(&self, at_ms: u64) -> bool {
+    const fn in_window(&self, at_ms: u64) -> bool {
         at_ms.saturating_add(self.config.duplicate_window_ms) > self.now_ms
     }
 
@@ -294,7 +300,7 @@ impl NatsStream {
         }
     }
 
-    fn enforce_limits(&mut self) {
+    fn enforce_retention_limits(&mut self) {
         if let Some(max_age) = self.config.max_age_ms {
             while self
                 .messages
@@ -314,10 +320,29 @@ impl NatsStream {
                 self.discard_front();
             }
         }
+    }
+
+    fn expire_dedup(&mut self) {
         let window = self.config.duplicate_window_ms;
         let now = self.now_ms;
-        self.dedup
-            .retain(|_, (_, seen_ms)| seen_ms.saturating_add(window) > now);
+        while let Some((seen_ms, _)) = self.dedup_expiry.front() {
+            if seen_ms.saturating_add(window) > now {
+                break;
+            }
+            if let Some((seen_ms, key)) = self.dedup_expiry.pop_front()
+                && self
+                    .dedup
+                    .get(&key)
+                    .is_some_and(|(_, current_seen)| *current_seen == seen_ms)
+            {
+                self.dedup.remove(&key);
+            }
+        }
+    }
+
+    fn enforce_limits(&mut self) {
+        self.enforce_retention_limits();
+        self.expire_dedup();
     }
 }
 
@@ -349,10 +374,10 @@ impl MessageStreamPort for NatsStream {
         } else {
             None
         };
-        if let Some(key) = &msg_id {
-            if let Some((seq, _)) = self.dedup.get(key) {
-                return Ok(StreamOffset(*seq));
-            }
+        if let Some(key) = &msg_id
+            && let Some((seq, _)) = self.dedup.get(key)
+        {
+            return Ok(StreamOffset(*seq));
         }
         self.last_seq = self.last_seq.saturating_add(1);
         let seq = self.last_seq;
@@ -365,19 +390,20 @@ impl MessageStreamPort for NatsStream {
         });
         self.stored_bytes = self.stored_bytes.saturating_add(size);
         if let Some(key) = msg_id {
+            self.dedup_expiry.push_back((self.now_ms, key.clone()));
             self.dedup.insert(key, (seq, self.now_ms));
         }
-        self.enforce_limits();
+        self.enforce_retention_limits();
         Ok(StreamOffset(seq))
     }
 
     fn read(&self, consumer: &str, max: u32) -> Result<Vec<StreamRecord>, PortError> {
         let floor = self.consumers.get(consumer).copied().unwrap_or(0);
         let take = usize::try_from(max).unwrap_or(usize::MAX);
+        let start = self.messages.partition_point(|m| m.seq <= floor);
         Ok(self
             .messages
-            .iter()
-            .filter(|m| m.seq > floor)
+            .range(start..)
             .take(take)
             .map(|m| StreamRecord {
                 offset: StreamOffset(m.seq),
@@ -388,9 +414,12 @@ impl MessageStreamPort for NatsStream {
     }
 
     fn ack(&mut self, consumer: &str, offset: StreamOffset) -> Result<(), PortError> {
-        let floor = self.consumers.entry(consumer.to_string()).or_insert(0);
-        if offset.0 > *floor {
-            *floor = offset.0;
+        if let Some(floor) = self.consumers.get_mut(consumer) {
+            if offset.0 > *floor {
+                *floor = offset.0;
+            }
+        } else {
+            self.consumers.insert(consumer.to_string(), offset.0);
         }
         Ok(())
     }
@@ -413,6 +442,37 @@ mod tests {
             protocol_version: PORT_CONTRACT_VERSION,
             data_classification: DataClassification::Internal,
         }
+    }
+
+    #[test]
+    fn message_stream_negotiation_does_not_offer_blob_or_outbox_authority() {
+        use id_core::port::OperationRequest;
+
+        fn require_message_stream<T: MessageStreamPort>(_stream: &T) {}
+
+        let stream = NatsStream::new(StreamConfig::new("s", "s.>"), "tenant:test");
+        require_message_stream(&stream);
+        assert_eq!(stream.descriptor().kind, PortKind::MessageStream);
+        let request = |capability| OperationRequest {
+            required_capabilities: vec![capability],
+            protocol_version: PORT_CONTRACT_VERSION,
+        };
+        assert!(
+            stream
+                .negotiate(&request(CapabilityId::ORDERED_STREAM))
+                .is_ok()
+        );
+        for capability in [CapabilityId::RANGE_READ, CapabilityId::ATOMIC_OUTBOX] {
+            assert_eq!(
+                stream.negotiate(&request(capability)),
+                Err(PortError::UnsupportedCapability {
+                    capability,
+                    port: PortKind::MessageStream,
+                })
+            );
+        }
+        assert!(!stream.descriptor().guarantees.atomic_outbox);
+        assert!(!stream.descriptor().guarantees.exactly_once);
     }
 
     #[test]
@@ -454,5 +514,50 @@ mod tests {
         assert_eq!(stream.len(), 1);
         assert_eq!(stream.stored_bytes(), 3);
         assert_eq!(stream.first_seq(), 2);
+    }
+
+    #[test]
+    fn binary_search_read_skips_acked_prefix_and_handles_caught_up_consumers() {
+        let mut stream = NatsStream::new(StreamConfig::new("s", "s.>"), "tenant:test");
+        for i in 1..=10 {
+            let op = format!("op-{i}");
+            stream.append(&env(&op, None), op.as_bytes()).unwrap();
+        }
+        stream.ack("c1", StreamOffset(6)).unwrap();
+        let batch = stream.read("c1", 2).unwrap();
+        assert_eq!(batch.len(), 2);
+        assert_eq!(batch[0].offset, StreamOffset(7));
+        assert_eq!(batch[1].offset, StreamOffset(8));
+
+        stream.ack("c1", StreamOffset(10)).unwrap();
+        assert!(stream.read("c1", 4).unwrap().is_empty());
+        // Monotonic floor: stale ack must not rewind.
+        stream.ack("c1", StreamOffset(3)).unwrap();
+        assert_eq!(stream.ack_floor("c1"), Some(StreamOffset(10)));
+    }
+
+    #[test]
+    fn fifo_dedup_expiry_evicts_at_window_boundary_and_survives_file_restart() {
+        let mut config = StreamConfig::new("s", "s.>");
+        config.duplicate_window_ms = 100;
+        let mut stream = NatsStream::new(config, "tenant:test");
+
+        let s1 = stream.append(&env("a", Some("k1")), b"1").unwrap();
+        stream.advance_clock(50);
+        let s2 = stream.append(&env("b", Some("k2")), b"2").unwrap();
+        assert_eq!(stream.append(&env("a-dup", Some("k1")), b"1").unwrap(), s1);
+
+        // At t=100, k1 expires (0 + 100 <= 100) while k2 remains active (50 + 100 > 100).
+        stream.advance_clock(50);
+        let s3 = stream.append(&env("a-new", Some("k1")), b"1").unwrap();
+        assert_ne!(s3, s1);
+        assert_eq!(stream.append(&env("b-dup", Some("k2")), b"2").unwrap(), s2);
+
+        // File restart rebuilds both dedup map and expiry queue.
+        stream.restart();
+        assert_eq!(stream.append(&env("b-dup2", Some("k2")), b"2").unwrap(), s2);
+        stream.advance_clock(50);
+        let s4 = stream.append(&env("b-new", Some("k2")), b"2").unwrap();
+        assert_ne!(s4, s2);
     }
 }

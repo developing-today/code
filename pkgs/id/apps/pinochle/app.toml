@@ -1,0 +1,23 @@
+[app]
+id = "pinochle"
+name = "Pinochle"
+version = "0.1.0"
+description = "Four-seat partnership Pinochle with the 48-card pinochle deck: an auction from 20, meld scoring for runs, marriages, pinochles and arounds, twelve tricks with trump and counters, played to 150 with per-viewer hands and seeded deals."
+primary_genre = "card"
+genres = ["card", "tabletop"]
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/pinochle"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "semantic"
+line_mode = true
+wasm_bundle = "web/pinochle-web.wasm"
+purity = "pure"
+permissions = []

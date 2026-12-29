@@ -89,6 +89,22 @@ describe("epic rollups", () => {
     });
   });
 
+  test("renders a no-epic bucket with exactly the unassigned pool items", () => {
+    const pool = fixturePool().map((entry) => (entry.number === 8 ? { ...entry, status: "Todo" } : entry));
+    const html = renderProjects(pool, PROV);
+    const bucketStart = html.indexOf('<section class="no-epic-bucket">');
+    expect(bucketStart).toBeGreaterThanOrEqual(0);
+    const bucket = html.slice(bucketStart, html.indexOf("</section>", bucketStart));
+    expect(bucket).toContain("No epic (2)");
+    expect(bucket).toContain("/issues/5");
+    expect(bucket).toContain("/issues/8");
+    expect(bucket).toContain("issue closed");
+    expect(bucket).toContain("Todo");
+    expect(bucket).not.toContain("/issues/1");
+    expect(bucket).not.toContain("/issues/2");
+    expect(bucket).not.toContain("/issues/7");
+  });
+
   test("renders rollups on project cards, the program epic list, and at the top of epic item pages", () => {
     const pool = fixturePool();
     const projectsHtml = renderProjects(pool, PROV);

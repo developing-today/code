@@ -98,9 +98,23 @@ test("door record wins a setId:qid collision; unrelated carried records and answ
       answers: [{ ledgerId: "console-item", answeredAt: "2026-12-01T00:00:00.000Z", via: "push" }],
       decisionResolutions: [
         // Same key as the door's record, older value: the door replaces it.
-        { setId: "door-set-1", qid: "door-item#1", kind: "answered", optionLabel: "STALE", at: "2026-12-08T01:10:00.000Z", via: "decisions-page" },
+        {
+          setId: "door-set-1",
+          qid: "door-item#1",
+          kind: "answered",
+          optionLabel: "STALE",
+          at: "2026-12-08T01:10:00.000Z",
+          via: "decisions-page",
+        },
         // Laptop-raised history: carried verbatim.
-        { setId: "laptop-set-9", qid: "laptop-item#1", kind: "answered", optionLabel: "Kept", at: "2026-12-05T00:00:00.000Z", via: "decisions-page" },
+        {
+          setId: "laptop-set-9",
+          qid: "laptop-item#1",
+          kind: "answered",
+          optionLabel: "Kept",
+          at: "2026-12-05T00:00:00.000Z",
+          via: "decisions-page",
+        },
       ],
       sections: { quota: { status: "ok", at: "2026-12-08T01:44:00.000Z" } },
     },

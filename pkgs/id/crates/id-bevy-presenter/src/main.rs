@@ -20,12 +20,20 @@
 //!   `--headless` runs without a window.
 //! - `--join ADDR` makes the window and `script` modes join a world
 //!   served on `ADDR` instead of starting their own host process.
+//! - `id-bevy-presenter focus-tour` opens a synthetic public-only
+//!   projection with D-pad/arrow focus, select/back and a text fallback.
+//! - `id-bevy-presenter companion-script SCRIPT` runs the deterministic
+//!   companion oracle (`A` approve, `X` action, `D` disconnect) and prints
+//!   whether the one public projection is visible and actions are accepted.
+//!   Approval expires locally after five minutes; expiry denies actions while
+//!   keeping the fixed public projection visible. The simulator is not
+//!   production authentication or network pairing.
 
 use std::io::{self, BufReader, Write};
 use std::path::PathBuf;
 use std::process::{Child, ExitCode};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use bevy::app::ScheduleRunnerPlugin;
 use bevy::prelude::{
@@ -35,8 +43,8 @@ use id_bevy_presenter::host::ArenaHost;
 use id_bevy_presenter::remote::{serve, spawn_host};
 use id_bevy_presenter::world_host::DEFAULT_CAPACITY;
 use id_bevy_presenter::{
-    EmbeddedHost, HostSettings, PresenterPlugin, RemoteWorld, connect_tcp, join, listen,
-    parse_script, present_hosted, run_script,
+    CompanionProjection, EmbeddedHost, FocusTourWindowPlugin, HostSettings, PresenterPlugin,
+    RemoteWorld, connect_tcp, join, listen, parse_script, present_hosted, run_script,
 };
 
 /// The headless host's tick interval.
@@ -239,12 +247,69 @@ fn run_world(args: &[String]) -> ExitCode {
     }
 }
 
+fn run_focus_tour() -> ExitCode {
+    let mut app = App::new();
+    app.add_plugins(DefaultPlugins)
+        .add_plugins(FocusTourWindowPlugin)
+        .add_systems(Startup, spawn_camera);
+    let exit = app.run();
+    if exit.is_error() {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    }
+}
+
+fn run_companion_script(args: &[String]) -> ExitCode {
+    let Some(script) = args.get(1).filter(|_| args.len() == 2) else {
+        eprintln!(
+            "usage: id-bevy-presenter companion-script SCRIPT (A=approve, X=action, D=disconnect)"
+        );
+        return ExitCode::from(2);
+    };
+    let mut projection = CompanionProjection::default();
+    let started = Instant::now();
+    let mut transitions = Vec::new();
+    for step in script.chars() {
+        let now = started.elapsed();
+        let action_accepted = match step {
+            'A' => {
+                projection.approve_at(now);
+                None
+            }
+            'X' => Some(projection.action_at(now)),
+            'D' => {
+                projection.disconnect();
+                None
+            }
+            other => {
+                eprintln!(
+                    "id-bevy-presenter companion-script: {other:?} is not a step (use A, X, or D)"
+                );
+                return ExitCode::from(2);
+            }
+        };
+        transitions.push(serde_json::json!({
+            "step": step.to_string(),
+            "shared_projection": projection.shared_projection_at(now),
+            "action_accepted": action_accepted,
+        }));
+    }
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&transitions).unwrap_or_default()
+    );
+    ExitCode::SUCCESS
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("host") => run_host(&args),
         Some("script") => run_scripted(&args),
         Some("world") => run_world(&args),
+        Some("focus-tour") => run_focus_tour(),
+        Some("companion-script") => run_companion_script(&args),
         _ => run_window(&args),
     }
 }

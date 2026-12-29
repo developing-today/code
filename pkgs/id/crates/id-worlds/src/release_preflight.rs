@@ -38,9 +38,32 @@ pub struct VerifiedRelease {
     pub publisher: String,
 }
 
+impl VerifiedRelease {
+    /// Whether this verified release matches both the `module_hash` and
+    /// `release_identity` carried by a join request.
+    #[must_use]
+    pub fn matches_join(&self, module_hash: &str, release_identity: &str) -> bool {
+        self.module_hash == module_hash && self.release_identity == release_identity
+    }
+
+    /// Whether this release was published by `publisher` (lower-case hex Ed25519 key).
+    #[must_use]
+    pub fn is_published_by(&self, publisher: &str) -> bool {
+        self.publisher == publisher
+    }
+}
+
 /// Why the active module has no verifiable signed release.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UnverifiedRelease(pub String);
+
+impl UnverifiedRelease {
+    /// The human-readable reason why the active module could not be verified.
+    #[must_use]
+    pub fn reason(&self) -> &str {
+        &self.0
+    }
+}
 
 impl std::fmt::Display for UnverifiedRelease {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -259,5 +282,213 @@ mod tests {
             publisher: Some("ef".repeat(32)),
         });
         assert!(why(&hash, &publisher).contains("publisher does not match"));
+    }
+
+    #[test]
+    fn verified_and_unverified_release_helpers_check_bindings_and_reason() {
+        let bundle = signed();
+        let provenance = trusted(&bundle);
+        let hash = provenance.program.content_hash.clone();
+        let release =
+            verify_active_release(&hash, Some(&ModuleProvenance::Bundle(provenance.clone())))
+                .unwrap();
+
+        assert!(release.matches_join(&release.module_hash, &release.release_identity));
+        assert!(!release.matches_join("other-hash", &release.release_identity));
+        assert!(!release.matches_join(&release.module_hash, "other-identity"));
+        assert!(release.is_published_by(&provenance.program.author));
+        assert!(!release.is_published_by("other-publisher"));
+
+        let err = verify_active_release("ab", None).unwrap_err();
+        assert_eq!(err.reason(), "the active module has no recorded provenance");
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod proptest_invariants {
+    use std::collections::BTreeSet;
+
+    use ed25519_dalek::SigningKey;
+    use proptest::prelude::*;
+
+    use super::{UnverifiedRelease, verify_active_release};
+    use crate::program_bundle::{
+        CapabilityReleaseInputs, ProgramSpec, export, export_with_capability_release,
+        release_manifest_identity,
+    };
+    use crate::world::{ModuleProvenance, TrustBasis, TrustDecision};
+
+    fn make_spec(name: &str, version: u64) -> ProgramSpec<'_> {
+        ProgramSpec {
+            name,
+            version,
+            licence: None,
+            description: None,
+            categories: &[],
+            http_fetch_sources: &[],
+            level: None,
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(32))]
+
+        #[test]
+        fn trusted_signed_release_verifies_for_arbitrary_payload_keys_and_metadata(
+            payload in proptest::collection::vec(any::<u8>(), 1..=128),
+            key_seed in any::<[u8; 32]>(),
+            name in "[a-z][a-z0-9_-]{0,15}",
+            version in 1u64..=1000,
+            requested in proptest::collection::btree_set("[a-z]{2,8}\\.[a-z]{2,8}", 0..=3),
+            optional in proptest::collection::btree_set("[a-z]{2,8}\\.[a-z]{2,8}", 0..=3),
+        ) {
+            let signing_key = SigningKey::from_bytes(&key_seed);
+            let bundle = export_with_capability_release(
+                payload,
+                make_spec(&name, version),
+                CapabilityReleaseInputs {
+                    requested,
+                    optional,
+                },
+                &signing_key,
+            )
+            .expect("valid program spec exports signed capability release");
+
+            let mut provenance = bundle.provenance();
+            provenance.publisher_trust = Some(TrustDecision {
+                basis: TrustBasis::SignatureVerified,
+                publisher: Some(provenance.program.author.clone()),
+            });
+
+            let hash = provenance.program.content_hash.clone();
+            let verified = verify_active_release(
+                &hash,
+                Some(&ModuleProvenance::Bundle(provenance.clone())),
+            )
+            .expect("trusted signed release must pass preflight");
+
+            prop_assert_eq!(verified.module_hash, hash);
+            prop_assert_eq!(
+                verified.release_identity,
+                release_manifest_identity(
+                    provenance
+                        .release_manifest
+                        .as_deref()
+                        .expect("capability release bundle carries manifest")
+                )
+            );
+            prop_assert_eq!(verified.publisher, provenance.program.author);
+        }
+
+        #[test]
+        fn mismatched_hash_trust_or_provenance_is_always_refused_with_formatted_display(
+            payload in proptest::collection::vec(any::<u8>(), 1..=64),
+            key_seed in any::<[u8; 32]>(),
+            other_key_seed in any::<[u8; 32]>(),
+            alt_hash in "[0-9a-f]{64}",
+            untrusted_basis in prop_oneof![
+                Just(TrustBasis::NoTrustList),
+                Just(TrustBasis::ServerCompiled),
+            ],
+        ) {
+            let signing_key = SigningKey::from_bytes(&key_seed);
+            let bundle = export_with_capability_release(
+                payload,
+                make_spec("proptest-mod", 1),
+                CapabilityReleaseInputs {
+                    requested: BTreeSet::new(),
+                    optional: BTreeSet::new(),
+                },
+                &signing_key,
+            )
+            .expect("capability release export succeeds");
+
+            let mut trusted_prov = bundle.provenance();
+            trusted_prov.publisher_trust = Some(TrustDecision {
+                basis: TrustBasis::SignatureVerified,
+                publisher: Some(trusted_prov.program.author.clone()),
+            });
+            let active_hash = trusted_prov.program.content_hash.clone();
+
+            // Missing provenance and raw artifact provenance are always refused.
+            let missing_err = verify_active_release(&active_hash, None)
+                .expect_err("None provenance must fail");
+            prop_assert_eq!(
+                missing_err.to_string(),
+                format!("release unavailable: {}", missing_err.0)
+            );
+            let artifact_err =
+                verify_active_release(&active_hash, Some(&ModuleProvenance::Artifact))
+                    .expect_err("Artifact provenance must fail");
+            prop_assert_eq!(
+                artifact_err.to_string(),
+                format!("release unavailable: {}", artifact_err.0)
+            );
+
+            // Untrusted basis is refused.
+            let mut bad_basis = trusted_prov.clone();
+            bad_basis.publisher_trust = Some(TrustDecision {
+                basis: untrusted_basis,
+                publisher: Some(bad_basis.program.author.clone()),
+            });
+            let basis_err: UnverifiedRelease = verify_active_release(
+                &active_hash,
+                Some(&ModuleProvenance::Bundle(bad_basis)),
+            )
+            .expect_err("non-SignatureVerified trust basis must fail");
+            prop_assert!(basis_err.0.contains("trust list"));
+
+            // Distinct active module hash is refused.
+            if alt_hash != active_hash {
+                let hash_err = verify_active_release(
+                    &alt_hash,
+                    Some(&ModuleProvenance::Bundle(trusted_prov.clone())),
+                )
+                .expect_err("different active module hash must fail");
+                prop_assert!(hash_err.0.contains("different module"));
+            }
+
+            // Different trusted publisher key is refused.
+            let other_author = SigningKey::from_bytes(&other_key_seed)
+                .verifying_key()
+                .to_bytes()
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>();
+            if other_author != trusted_prov.program.author {
+                let mut wrong_pub = trusted_prov;
+                wrong_pub.publisher_trust = Some(TrustDecision {
+                    basis: TrustBasis::SignatureVerified,
+                    publisher: Some(other_author),
+                });
+                let pub_err = verify_active_release(
+                    &active_hash,
+                    Some(&ModuleProvenance::Bundle(wrong_pub)),
+                )
+                .expect_err("mismatched trusted publisher must fail");
+                prop_assert!(pub_err.0.contains("publisher does not match"));
+            }
+        }
+
+        #[test]
+        fn bundle_without_capability_release_is_always_refused(
+            payload in proptest::collection::vec(any::<u8>(), 1..=64),
+            key_seed in any::<[u8; 32]>(),
+            version in 1u64..=100,
+        ) {
+            let signing_key = SigningKey::from_bytes(&key_seed);
+            let bundle = export(payload, make_spec("unsigned-release", version), &signing_key)
+                .expect("plain bundle export succeeds");
+            let mut provenance = bundle.provenance();
+            provenance.publisher_trust = Some(TrustDecision {
+                basis: TrustBasis::SignatureVerified,
+                publisher: Some(provenance.program.author.clone()),
+            });
+            let hash = provenance.program.content_hash.clone();
+            let err = verify_active_release(&hash, Some(&ModuleProvenance::Bundle(provenance)))
+                .expect_err("plain bundle without capability release must fail");
+            prop_assert!(err.0.contains("declaration is missing"));
+        }
     }
 }

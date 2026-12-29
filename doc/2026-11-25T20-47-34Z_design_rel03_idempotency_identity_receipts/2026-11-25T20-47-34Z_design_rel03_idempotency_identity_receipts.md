@@ -440,3 +440,94 @@ allocated IDs. It is design coverage, not implementation.
 - No CLI flag, registration or `main.rs` change (CLI-02, CLI-13).
 - No work-pair resolution for webhook commands (DSP-04).
 - No change to #6533 or its live acceptance.
+
+## 2026-12-09T22-30-00Z Decision: webhook-to-envelope mapping for the §7 move
+
+§3.1 and §3.2 left two inputs to DSP-04: the work pair for a DSP-01
+webhook command, and the shape of its envelope. DSP-04's planner has
+landed (`work/operations/resolution.rs`, `plan_route`) and DSP-08's
+edit to `operations.rs` has merged (PR #21570), so both can now be
+fixed. This section is the mapping the §7 implementation uses. It
+adds no reason code, digest domain, capability registry or store.
+
+| `fleet.command/v1` field | Value for a DSP-01 webhook command                                                                                                                     |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `work`                   | `plan_route(verb, Locator::External(..), snapshot).target`. No target means the command never reaches the ledger.                                      |
+| `kind`                   | `github.slash_command.<verb token>` (§3.2)                                                                                                             |
+| `arguments`              | JSON object of the parsed verb arguments, string values verbatim. `{}` for an argument-free verb; `/fleet priority <value>` is `{"value": "<value>"}`. |
+| `idempotency_key`        | the forwarder key, unchanged, presented with `KeySource::WebhookForwarder`                                                                             |
+| `operation_id`           | `ghop:v1:<delivery_id>`                                                                                                                                |
+| `actor_ref`              | `github:user:<login>` (audit only)                                                                                                                     |
+| `source_ref`             | `github:<owner>/<repo>`                                                                                                                                |
+| `source_event_ref`       | `github:comment:<comment id>`                                                                                                                          |
+| `delivery_id`            | the GitHub delivery GUID                                                                                                                               |
+| `reason`                 | `manual_exact_urgency`, evidence `[source_event_ref]`, for `/fleet priority` only (see below)                                                          |
+| everything else          | `null` / `false` (`dry_run` is false; webhook commands carry no version or lease preconditions)                                                        |
+
+Rules that go with it:
+
+- **No target, no presentation.** A route refused by DSP-04 (not
+  found, ambiguous, kind mismatch, duplicate tasks) returns its
+  `RouteReason` and records nothing. The ledger never sees a
+  command whose work pair is a guess.
+- **Principal.** The commenter, as authenticated by the signed
+  webhook, becomes `AuthenticatedPrincipal { principal_ref:
+"github:user:<login>", capabilities }`, where `capabilities` is
+  the DSP-01 `AuthorizationPolicy` projected onto this resource: one
+  `github.slash_command.<verb>` entry per verb a grant allows on the
+  command's repository. `required_capability` is the command's
+  `kind`. An unauthenticated actor is presented with no principal.
+  The DSP-01 refusal detail (`NoGrant`, `VerbDenied`,
+  `ResourceDenied`) is kept for the operator log by evaluating the
+  policy after an `AUTH_DENIED`; the wire code stays `AUTH_DENIED`.
+- **Edited comments.** The key names the comment, not its text, so
+  an edited `/fleet priority` is the same scope with a new digest:
+  `IDEMPOTENCY_KEY_REUSED`, as `pmo_rel_edited_slash_command_argument_conflicts`
+  already asserts.
+- **Operation id per delivery.** A GitHub redelivery of the same
+  GUID is a plain replay. A new delivery of the same comment
+  presents a new `operation_id`, which the ledger answers with the
+  stored id and `operation_id_superseded`. Two principals can never
+  share a delivery, so the per-principal scope never collides on
+  `operation_id`. Deriving the id from the key would make principal
+  B's presentation of A's key fail with `OPERATION_ID_REUSED`, which
+  is why the key is not used.
+- **Reason code, and what moves now.** The #9200 registry has no
+  code for a plain slash command, and neither this record nor DSP-04
+  adds one. `/fleet priority <value>` is an authorized human
+  exact-value request, which `manual_exact_urgency` already
+  describes, so the `priority` verb moves onto `OperationLedger`
+  under this mapping. The argument-free verbs keep the DSP-01
+  key-only ledger (the §3.2 staged step, unchanged) until the
+  registry gains a command-origin reason code; adding that code is
+  the registry owner's change, not this record's.
+- **Rollback** is unchanged (§10): disable the `priority` path and
+  fall back to refusing argument-carrying verbs.
+
+The implementation slice that follows this decision owns
+`work/operations.rs` only: it adds `arguments` to the DSP-01
+`Command`, builds the envelope above, presents `priority` to
+`OperationLedger`, and keeps both DSP-01 tests passing unchanged.
+
+## 2026-12-09T21-52-29Z Implementation: the priority move, and two deviations
+
+`work/operations/webhook.rs` implements the mapping above.
+`WebhookLedgers::accept` routes `/fleet priority <value>` onto
+`OperationLedger` and every other verb onto the DSP-01 key-only
+ledger. The `pmo_rel_webhook_*` tests cover the mapping, replay,
+the edited-value conflict, per-commenter scope and refusals.
+
+Two points differ from the decision text:
+
+- **Authorization runs first.** The DSP-01 policy is evaluated
+  before routing or building the envelope, not after an
+  `AUTH_DENIED`. The refusal detail is then the error itself
+  (`WebhookAcceptError::Authorization`), its wire code is still
+  `AUTH_DENIED`, and an unauthorized actor learns neither the route
+  nor the ledger state. The scoped ledger's own capability check
+  still runs on the projected principal.
+- **Files touched.** The slice lives in a new sibling module
+  (`operations/webhook.rs`, declared from `operations.rs`), and the
+  conformance test's `OpCommand` literal gains `arguments`. Both
+  DSP-01 tests pass unchanged apart from the new field in their
+  helper.

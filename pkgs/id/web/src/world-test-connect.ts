@@ -1,10 +1,19 @@
-import { createHash } from "node:crypto";
+import { createHash, createPrivateKey, createPublicKey, sign } from "node:crypto";
 
-/** Fixed, signed release used only by browser tests; production never imports this file. */
+/**
+ * Fixed, signed release used only by browser tests; production never imports this file.
+ *
+ * The publisher key is derived from a fixed test-only seed and the release
+ * is signed when this module loads, so a change to the platform-bound list
+ * (a provider added to the catalog) needs no hand re-signing. The seed is
+ * public on purpose: it signs nothing but this fixture.
+ */
+const TEST_PUBLISHER_SEED = "92156a65848a184f9100c834c1659d6570d865b1d00308473ecdb2bf5d83ee6f";
 const TEST_MODULE_HASH = "ab".repeat(32);
 const TEST_MODULE_BASE64 = "Zml4dHVyZSB3b3JsZCBtb2R1bGUgYnl0ZXM=";
-const TEST_AUTHOR = "3598a68ff4c536cfd8cdc2bd4953141df682065786cf73fded930b498b2e7a2f";
+const TEST_AUTHOR = "2b2d6e752cf9ac96bb7372560943765048be42cd581b107051bd8548673218e1";
 const TEST_PLATFORM_BOUND = [
+  "AudioOut",
   "Key",
   "LayoutPure",
   "Line",
@@ -17,6 +26,8 @@ const TEST_PLATFORM_BOUND = [
   "Screen",
   "Term",
   "Ui",
+  "audio.beep",
+  "audio.tone",
   "blob.delete",
   "blob.get",
   "blob.put",
@@ -27,6 +38,9 @@ const TEST_PLATFORM_BOUND = [
   "clipboard.read",
   "clipboard.write",
   "device.info",
+  "display.framebuffer",
+  "display.text-stream",
+  "display.tile-text",
   "embed.slot",
   "exec.python",
   "form.cancel",
@@ -35,6 +49,13 @@ const TEST_PLATFORM_BOUND = [
   "fs.sandbox.read",
   "fs.sandbox.write",
   "http.fetch",
+  "http.request",
+  "input.controller",
+  "input.gamepad",
+  "input.keyboard",
+  "input.keyboard-text",
+  "input.keypad",
+  "input.pointer",
   "ipc.call",
   "ipc.subscribe",
   "kv.delete",
@@ -47,11 +68,20 @@ const TEST_PLATFORM_BOUND = [
   "layout.self",
   "loc.position",
   "loc.watch",
+  "net.close",
   "net.connect",
+  "net.send",
+  "netplay.rollback",
   "notify",
   "players",
   "players.list",
   "portal.send",
+  "program.bundle",
+  "program.cartridge",
+  "program.gba",
+  "program.rom",
+  "program.story",
+  "program.world",
   "random.u64",
   "records.read",
   "schedule.at",
@@ -59,10 +89,22 @@ const TEST_PLATFORM_BOUND = [
   "speech.capture",
   "speech.synthesize",
   "speech.transcribe",
+  "step.frame",
+  "step.instruction",
+  "step.turn",
+  "storage.disk",
+  "storage.memory-card",
+  "storage.snapshot",
+  "storage.sram",
   "stream.post",
   "time.now",
   "time.tick",
+  "timer.delay",
+  "timer.sound",
   "world.info",
+  "ws.close",
+  "ws.connect",
+  "ws.send",
 ];
 const TEST_MESSAGE_SET = [
   "app.ipc",
@@ -108,8 +150,29 @@ const TEST_MANIFEST = JSON.stringify({
   },
 });
 export const TEST_RELEASE_IDENTITY = createHash("sha256").update(TEST_MANIFEST).digest("hex");
-const TEST_RELEASE_SIGNATURE =
-  "a593c753b73b02762fd1c84dc54e2f98bd36cda468cf678211e509e30c3f08f081943cb5368d917fee96b00304872c188fc5321c2892b35dbd438d699ef96c07";
+const TEST_PUBLISHER_KEY = createPrivateKey({
+  key: Buffer.concat([Buffer.from("302e020100300506032b657004220420", "hex"), Buffer.from(TEST_PUBLISHER_SEED, "hex")]),
+  format: "der",
+  type: "pkcs8",
+});
+const derivedAuthor = createPublicKey(TEST_PUBLISHER_KEY)
+  .export({ format: "der", type: "spki" })
+  .subarray(-32)
+  .toString("hex");
+if (derivedAuthor !== TEST_AUTHOR) throw new Error("world-test-connect fixture key does not match TEST_AUTHOR");
+const TEST_RELEASE_SIGNATURE = ((): string => {
+  const manifestBytes = Buffer.from(TEST_MANIFEST, "utf8");
+  const length = Buffer.alloc(8);
+  length.writeBigUInt64LE(BigInt(manifestBytes.length));
+  const payloadDigest = Buffer.from(JSON.parse(TEST_MANIFEST).payload_sha256 as string, "hex");
+  const message = Buffer.concat([
+    Buffer.from("developing-today/id-program-release-proof/v1\0", "utf8"),
+    length,
+    manifestBytes,
+    payloadDigest,
+  ]);
+  return sign(null, message, TEST_PUBLISHER_KEY).toString("hex");
+})();
 
 let restoreFetch: (() => void) | null = null;
 const releaseFetchWrappers = new WeakSet<Function>();

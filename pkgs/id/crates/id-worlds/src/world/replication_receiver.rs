@@ -138,6 +138,9 @@ pub enum ReceiverError {
     /// header. Refused at open, before anything is served or appended.
     #[error("durable replica journal is corrupt: {0}")]
     CorruptReplica(String),
+    /// A committed snapshot is required before a tail-only session can begin.
+    #[error("incremental replication requires a previously committed snapshot")]
+    NoCommittedBase,
     /// One uncommitted transfer staged more than
     /// [`MAX_STAGED_TRANSFER_BYTES`]; the session is poisoned.
     #[error("staged transfer exceeds the {MAX_STAGED_TRANSFER_BYTES}-byte bound")]
@@ -347,6 +350,44 @@ impl DurableReceiver {
         self.staged = None;
         self.staged_directory = None;
         self.staged_module = None;
+    }
+
+    /// Begin a tail-only session from the cursor of the currently committed
+    /// journal. The cursor is recomputed by `open` under the pinned source,
+    /// never accepted from the incremental sender. A first tail in this
+    /// session therefore appends only to the exact chain already on disk.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ReceiverError::NoCommittedBase`] when no snapshot has
+    /// committed yet, or the underlying replication error if the stored
+    /// journal's version cannot resume.
+    pub fn begin_incremental_session(
+        &mut self,
+        session_nonce: [u8; SESSION_NONCE_BYTES],
+    ) -> Result<(), ReceiverError> {
+        let cursor = self
+            .committed_cursor
+            .ok_or(ReceiverError::NoCommittedBase)?;
+        let version = self.header_version.ok_or(ReceiverError::NoCommittedBase)?;
+        self.session = ReplicationTracker::resume_from_verified_cursor(
+            &self.world_id,
+            self.pinned_source,
+            version,
+            session_nonce,
+            cursor,
+        )
+        .ok();
+        if self.session.is_none() {
+            return Err(ReceiverError::NoCommittedBase);
+        }
+        // Mark the session as started: unlike a reset session, the first
+        // accepted frame must be a tail at the verified committed cursor.
+        self.session_started = true;
+        self.staged = None;
+        self.staged_directory = None;
+        self.staged_module = None;
+        Ok(())
     }
 
     /// Abandon the live session (disconnect): staged bytes are dropped
@@ -1227,6 +1268,56 @@ mod tests {
     }
 
     #[test]
+    fn incremental_session_appends_tail_to_verified_committed_cursor() {
+        // Oracle: the receiver's journal bytes and cursor after a signed
+        // tail-only session, following a previously committed snapshot.
+        let dir = TempDir::new().unwrap();
+        let key = signing_key(1);
+        let source = source_of(&key);
+        let mut receiver = receiver(&dir, &key);
+        receiver.begin_session(NONCE);
+        let original = journal_payload(1);
+        feed_snapshot(&mut receiver, &key, NONCE, 1, &original);
+        let before = receiver.committed_cursor().unwrap();
+        let extra = extra_entry();
+
+        receiver.begin_incremental_session(NONCE2).unwrap();
+        let tail =
+            ReplicationEnvelope::tail(WORLD, source, 1, NONCE2, before, [0; 32], extra.clone())
+                .unwrap();
+        let after = tail.cursor_after;
+        let frame = sign(tail, &key);
+        let digest = frame_digest(&frame);
+        assert!(matches!(
+            receiver.accept_frame(&frame).unwrap(),
+            ReceiverProgress::Staged {
+                kind: ReplicationKind::Tail,
+                ..
+            }
+        ));
+        let terminal = ReplicationEnvelope::terminal(WORLD, source, 1, NONCE2, after, digest);
+        assert_eq!(
+            receiver.accept_frame(&sign(terminal, &key)).unwrap(),
+            ReceiverProgress::Committed { cursor: after }
+        );
+
+        let mut expected = original;
+        expected.extend_from_slice(&extra);
+        assert_eq!(receiver.read_journal().unwrap(), expected);
+        assert_eq!(receiver.committed_cursor(), Some(after));
+    }
+
+    #[test]
+    fn incremental_session_is_unavailable_without_a_committed_base() {
+        // Oracle: an empty replica has no cursor from which to accept a tail.
+        let dir = TempDir::new().unwrap();
+        let key = signing_key(1);
+        let mut receiver = receiver(&dir, &key);
+        assert!(receiver.begin_incremental_session(NONCE).is_err());
+        assert!(!receiver.session_active());
+    }
+
+    #[test]
     fn tail_batch_commits_atomically_after_terminal() {
         // Drive a session manually so the frame digests are known: one
         // snapshot chunk, its terminal, then one tail + terminal in the
@@ -1659,5 +1750,106 @@ mod tests {
         .unwrap();
         let error = receiver.accept_frame(&sign(envelope, &key)).unwrap_err();
         assert!(matches!(error, ReceiverError::NoSession));
+    }
+
+    mod property_tests {
+        use super::*;
+        use proptest::prelude::*;
+
+        proptest! {
+            #[test]
+            fn validate_committed_journal_computes_exact_cursor_and_version(
+                version in 1u32..=MAX_JOURNAL_VERSION,
+                caps in proptest::collection::vec("[a-z._]{1,16}", 0..=8),
+                seed in any::<u8>(),
+            ) {
+                let source = source_of(&signing_key(seed));
+                let mut entries = vec![JournalEntry::Created {
+                    world_id: WORLD.to_string(),
+                    version,
+                }];
+                for cap in &caps {
+                    entries.push(JournalEntry::CapsGranted {
+                        granted: vec![cap.clone()],
+                    });
+                }
+                let bytes: Vec<u8> = entries.iter().flat_map(journal_entry_line).collect();
+                let (cursor, parsed_version) =
+                    validate_committed_journal(&bytes, WORLD, &source).unwrap();
+                prop_assert_eq!(parsed_version, version);
+                prop_assert_eq!(cursor.ordinal, entries.len() as u64);
+                let mut expected_cursor = chain_base_cursor(WORLD, &source, version);
+                for line in bytes.split_inclusive(|byte| *byte == b'\n') {
+                    expected_cursor = advance_cursor(expected_cursor, line);
+                }
+                prop_assert_eq!(cursor, expected_cursor);
+            }
+
+            #[test]
+            fn validate_committed_journal_rejects_wrong_world_or_truncated_newline(
+                version in 1u32..=MAX_JOURNAL_VERSION,
+                other_suffix in "[a-z0-9]{1,8}",
+            ) {
+                let source = source_of(&signing_key(1));
+                let bytes = journal_payload(version);
+                let wrong_world = format!("{WORLD}-{other_suffix}");
+                prop_assert!(matches!(
+                    validate_committed_journal(&bytes, &wrong_world, &source),
+                    Err(ReceiverError::CorruptReplica(_))
+                ));
+                prop_assert!(matches!(
+                    validate_committed_journal(&bytes[..bytes.len() - 1], WORLD, &source),
+                    Err(ReceiverError::CorruptReplica(_))
+                ));
+            }
+
+            #[test]
+            fn validate_committed_journal_rejects_out_of_range_versions(
+                bad_offset in 0u32..=100,
+                use_zero in any::<bool>(),
+            ) {
+                let source = source_of(&signing_key(2));
+                let bad_version = if use_zero {
+                    0
+                } else {
+                    MAX_JOURNAL_VERSION.saturating_add(1).saturating_add(bad_offset)
+                };
+                let bytes = journal_payload(bad_version);
+                prop_assert!(matches!(
+                    validate_committed_journal(&bytes, WORLD, &source),
+                    Err(ReceiverError::CorruptReplica(_))
+                ));
+            }
+        }
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(32))]
+
+            #[test]
+            fn open_rolls_back_interrupted_append_to_exact_prior_bytes(
+                version in 1u32..=MAX_JOURNAL_VERSION,
+                garbage in proptest::collection::vec(any::<u8>(), 1..=128),
+            ) {
+                let dir = TempDir::new().unwrap();
+                let source = source_of(&signing_key(3));
+                let base = journal_payload(version);
+                let (expected_cursor, _) =
+                    validate_committed_journal(&base, WORLD, &source).unwrap();
+
+                let mut torn = base.clone();
+                torn.extend_from_slice(&garbage);
+                fs::write(dir.path().join(REPLICA_JOURNAL_FILE), &torn).unwrap();
+                fs::write(
+                    dir.path().join(APPEND_PENDING_FILE),
+                    format!("{}\n", base.len()),
+                )
+                .unwrap();
+
+                let receiver = DurableReceiver::open(dir.path(), WORLD, source).unwrap();
+                prop_assert_eq!(receiver.committed_cursor(), Some(expected_cursor));
+                prop_assert!(!dir.path().join(APPEND_PENDING_FILE).exists());
+                prop_assert_eq!(fs::read(dir.path().join(REPLICA_JOURNAL_FILE)).unwrap(), base);
+            }
+        }
     }
 }

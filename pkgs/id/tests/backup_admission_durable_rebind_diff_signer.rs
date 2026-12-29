@@ -1,7 +1,13 @@
 //! Durable FileOperationLedger cross-signer rebind refusal oracle for BackupAdmission
 //! (P-ING-06, issue #10192).
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, dead_code, unused_imports)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    dead_code,
+    unused_imports
+)]
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -118,7 +124,10 @@ impl Reauthorizer for AllowReauth {
 
 #[test]
 fn durable_ledger_refuses_cross_signer_rebind_after_restart() {
-    let dir = std::env::temp_dir().join(format!("id-b21-id-backup-durable-rebind-diff-signer-10192-v1-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!(
+        "id-b21-id-backup-durable-rebind-diff-signer-10192-v1-{}",
+        std::process::id()
+    ));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let ledger_dir = dir.join("ledger");
@@ -145,16 +154,17 @@ fn durable_ledger_refuses_cross_signer_rebind_after_restart() {
         );
         let admission = BackupAdmission::new(pipeline);
         let res = admission
-        .admit_upload(
-            &mut store,
-            op("op-durable-rebind"),
-            &env,
-            &alice_pub,
-            1,
-            &sig,
-            &context("alice", TENANT_A),
-            1000,
-        ).unwrap();
+            .admit_upload(
+                &mut store,
+                op("op-durable-rebind"),
+                &env,
+                &alice_pub,
+                1,
+                &sig,
+                &context("alice", TENANT_A),
+                1000,
+            )
+            .unwrap();
         assert!(matches!(res, BackupAdmissionOutcome::Committed { .. }));
     }
 
@@ -176,7 +186,8 @@ fn durable_ledger_refuses_cross_signer_rebind_after_restart() {
             &bob_sig,
             &context("bob", TENANT_A),
             2000,
-        ).unwrap_err();
+        )
+        .unwrap_err();
     assert_eq!(err.stage(), "replay");
 
     let replay = admission2
@@ -189,8 +200,12 @@ fn durable_ledger_refuses_cross_signer_rebind_after_restart() {
             &sig,
             &context("alice", TENANT_A),
             2000,
-        ).unwrap();
-    assert!(matches!(replay, BackupAdmissionOutcome::AlreadyCommitted { .. }));
+        )
+        .unwrap();
+    assert!(matches!(
+        replay,
+        BackupAdmissionOutcome::AlreadyCommitted { .. }
+    ));
 
     let _ = std::fs::remove_dir_all(&dir);
 }

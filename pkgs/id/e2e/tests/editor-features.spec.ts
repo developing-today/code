@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { expect, type Page, test } from "@playwright/test";
 
 /**
@@ -961,6 +962,48 @@ test.describe("Tab Indentation", () => {
     expect(text).not.toContain("    hello");
   });
 
+  test("Chromium Shift+Tab keeps a backward multiline selection", async ({ page, baseURL, browserName }) => {
+    test.skip(browserName !== "chromium", "This covers Chromium's native key focus behavior.");
+    const source = "  first\n  second\n  third";
+    await createCodeFile(page, `outdent-selection-${Date.now()}.rs`, baseURL!, source);
+    await waitForEditorReady(page);
+    const editor = page.locator("#editor .ProseMirror");
+
+    const backward = { anchor: source.indexOf("  third") + 1, head: source.indexOf("rst") + 1 };
+    await page.evaluate(({ anchor, head }) => {
+      /* eslint-disable @typescript-eslint/no-explicit-any */
+      const view = (window as any).idApp.collab.editor.view;
+      view.focus();
+      view.dispatch(view.state.tr.setSelection(view.state.selection.constructor.create(view.state.doc, anchor, head)));
+      /* eslint-enable @typescript-eslint/no-explicit-any */
+    }, backward);
+    await expect(editor).toBeFocused();
+
+    const readState = () =>
+      page.evaluate(() => {
+        /* eslint-disable @typescript-eslint/no-explicit-any */
+        const { doc, selection } = (window as any).idApp.collab.editor.view.state;
+        /* eslint-enable @typescript-eslint/no-explicit-any */
+        return {
+          text: doc.textContent,
+          anchor: selection.anchor,
+          head: selection.head,
+          selected: doc.textBetween(selection.from, selection.to),
+        };
+      });
+    expect(await readState()).toEqual({ text: source, ...backward, selected: "rst\n  second\n" });
+
+    await page.keyboard.press("Shift+Tab");
+    const expected = "first\nsecond\n  third";
+    await expect.poll(readState).toEqual({
+      text: expected,
+      anchor: expected.indexOf("  third") + 1,
+      head: expected.indexOf("rst") + 1,
+      selected: "rst\nsecond\n",
+    });
+    await expect(editor).toBeFocused();
+  });
+
   test("Tab at start of line indents", async ({ page, baseURL }) => {
     const fileName = `indent-start-${Date.now()}.rs`;
     const rustCode = "fn main() {\nhello\n}";
@@ -1802,5 +1845,64 @@ test.describe("Image Browser", () => {
     await expect(menubar).toBeVisible();
     // Check that the button text is present somewhere in the toolbar
     await expect(menubar.locator("text=🖼")).toBeVisible({ timeout: 5_000 });
+  });
+});
+
+test("editor downloads saved bytes, the unsaved buffer, and ProseMirror JSON separately", async ({ page, baseURL }) => {
+  const name = `menu-download-${Date.now()}.md`;
+  const original = "Original saved paragraph";
+  const current = "Unsaved editor paragraph";
+  const created = await page.request.post(`${baseURL}/api/new`, { data: { name } });
+  expect(created.ok()).toBeTruthy();
+  const { hash } = (await created.json()) as { hash: string };
+  const saved = await page.request.post(`${baseURL}/api/save`, {
+    data: {
+      doc_id: hash,
+      name,
+      doc: { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: original }] }] },
+    },
+  });
+  expect(saved.ok()).toBeTruthy();
+
+  // Keep the edit unsaved, but do not stub any download or blob response.
+  await page.route("**/api/save", (route) => route.abort());
+  await page.goto(`/edit/${encodeURIComponent(name)}`);
+  await waitForEditorReady(page);
+  const editor = page.locator("#editor .ProseMirror");
+  await expect(editor).toHaveText(original);
+  await editor.fill(current);
+  await expect(editor).toHaveText(current);
+
+  const menu = page.locator("#download-menu");
+  const openMenu = async () => {
+    if (!(await menu.isVisible())) await page.locator("#download-btn").click();
+    await expect(menu).toBeVisible();
+  };
+  const getDownload = async (selector: string) => {
+    await openMenu();
+    const [download] = await Promise.all([page.waitForEvent("download"), menu.locator(selector).click()]);
+    const path = await download.path();
+    if (!path) throw new Error("no downloaded file");
+    return { name: download.suggestedFilename(), bytes: await readFile(path) };
+  };
+
+  await openMenu();
+  const savedHref = await menu.locator('[data-dl-action="saved"]').getAttribute("href");
+  expect(savedHref).toMatch(/^\/blob\/.+/);
+  const originalBlob = await page.request.get(`${baseURL}${savedHref}`);
+  expect(originalBlob.ok()).toBeTruthy();
+  const savedFile = await getDownload('[data-dl-action="saved"]');
+  expect(savedFile.name).toBe(name);
+  expect(savedFile.bytes).toEqual(await originalBlob.body());
+  expect(savedFile.bytes.toString().trimEnd()).toBe(original);
+
+  const raw = await getDownload('[data-dl-format="raw"]');
+  expect(raw.name).toBe(name);
+  expect(raw.bytes.toString().trimEnd()).toBe(current);
+  const json = await getDownload('[data-dl-format="json"]');
+  expect(json.name).toBe(`${name}.pm.json`);
+  expect(JSON.parse(json.bytes.toString())).toMatchObject({
+    type: "doc",
+    content: [{ type: "paragraph", content: [{ type: "text", text: current }] }],
   });
 });

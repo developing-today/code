@@ -28,7 +28,7 @@ func TestIntentThreadsCallerProviderAndModel(t *testing.T) {
 	defer ts.Close()
 
 	c := NewClientAt(daemon.Paths{}, "", ts.URL)
-	res, err := c.Intent(context.Background(), "do a thing", "propose", nil, "sess", "claude", "opus")
+	res, err := c.IntentWithScope(context.Background(), "do a thing", "propose", nil, "sess", "claude", "opus", "ops")
 	if err != nil {
 		t.Fatalf("Intent: %v", err)
 	}
@@ -36,8 +36,8 @@ func TestIntentThreadsCallerProviderAndModel(t *testing.T) {
 		t.Errorf("model = %q", res.Model)
 	}
 	body := <-bodies
-	if body["provider"] != "claude" || body["model"] != "opus" {
-		t.Errorf("body = %v, want provider/model threaded", body)
+	if body["provider"] != "claude" || body["model"] != "opus" || body["scope"] != "ops" {
+		t.Errorf("body = %v, want provider/model/scope threaded", body)
 	}
 
 	if _, err := c.Intent(context.Background(), "do a thing", "propose", nil, "sess", "", ""); err != nil {

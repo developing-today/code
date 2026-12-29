@@ -214,7 +214,7 @@ func supervisorControl(sock, action string) (supervisorReply, error) {
 	if _, err := conn.Write(append(hs, '\n')); err != nil {
 		return supervisorReply{}, err
 	}
-	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
 	line, err := bufio.NewReader(conn).ReadBytes('\n')
 	if err != nil {
 		return supervisorReply{}, fmt.Errorf("supervisor %s: %w", action, err)

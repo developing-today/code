@@ -25,7 +25,7 @@
 //! and the request, and the intent carries the result explicitly, so a
 //! replay re-derives the same decision from journal data (design §4).
 
-use std::sync::Arc;
+use std::{collections::HashSet, sync::Arc};
 
 use bevy::input::ButtonInput;
 use bevy::prelude::{
@@ -41,6 +41,21 @@ use id_bevy_bridge::{
 use serde::Serialize;
 
 use crate::provider::{SurfaceGrants, audio_granted, input_granted, render_granted};
+use crate::remote::RemoteWorld;
+
+/// The remote link whose freshness is surfaced in [`PresentedFrame`].
+#[derive(Resource, Debug, Clone)]
+pub(crate) struct RemoteFeed(Arc<RemoteWorld>);
+
+impl RemoteFeed {
+    pub(crate) fn new(link: Arc<RemoteWorld>) -> Self {
+        Self(link)
+    }
+}
+
+const fn is_false(value: &bool) -> bool {
+    !*value
+}
 
 /// The demo world's ID entity for the local avatar.
 pub const AVATAR: &str = "avatar-you";
@@ -92,6 +107,21 @@ impl InFlight {
     pub fn intent_id(&self) -> Option<u64> {
         self.0.map(|(intent_id, _)| intent_id)
     }
+
+    /// Whether an intent is currently awaiting confirmation or rejection.
+    #[must_use]
+    pub const fn is_active(&self) -> bool {
+        self.0.is_some()
+    }
+
+    /// The predicted world position for the in-flight intent, if any.
+    #[must_use]
+    pub const fn predicted_position(&self) -> Option<WorldPosition> {
+        match self.0 {
+            Some((_, position)) => Some(position),
+            None => None,
+        }
+    }
 }
 
 /// Something the presenter showed, in order.
@@ -134,6 +164,44 @@ pub struct PresenterLog {
     pub events: Vec<PresenterEvent>,
 }
 
+impl PresenterLog {
+    /// Number of recorded presenter events.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.events.len()
+    }
+
+    /// Whether no presenter events have been recorded yet.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.events.is_empty()
+    }
+
+    /// The most recently recorded presenter event, if any.
+    #[must_use]
+    pub fn last(&self) -> Option<&PresenterEvent> {
+        self.events.last()
+    }
+
+    /// Count of confirmed moves that reconciled into world state.
+    #[must_use]
+    pub fn count_reconciled(&self) -> usize {
+        self.events
+            .iter()
+            .filter(|event| matches!(event, PresenterEvent::Reconciled { .. }))
+            .count()
+    }
+
+    /// Count of rejected moves that snapped back to applied world state.
+    #[must_use]
+    pub fn count_snapped_back(&self) -> usize {
+        self.events
+            .iter()
+            .filter(|event| matches!(event, PresenterEvent::SnappedBack { .. }))
+            .count()
+    }
+}
+
 /// One entity as the presenter draws it this frame.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct DrawnEntity {
@@ -155,13 +223,41 @@ pub struct PresentedFrame {
     pub applied: Option<u64>,
     /// Drawn entities, ordered by ID.
     pub entities: Vec<DrawnEntity>,
+    /// Whether a remote link has lost contact and has not projected a fresh read yet.
+    #[serde(skip_serializing_if = "is_false")]
+    pub stale: bool,
 }
 
 impl PresentedFrame {
-    /// The drawn entity for `id`, if any.
+    /// The drawn entity for `id`, if any. Frames built by the presenter
+    /// are ID-sorted, so a present sprite lookup takes O(log n).
     #[must_use]
     pub fn entity(&self, id: &str) -> Option<&DrawnEntity> {
-        self.entities.iter().find(|drawn| drawn.id == id)
+        match self
+            .entities
+            .binary_search_by(|drawn| drawn.id.as_str().cmp(id))
+        {
+            Ok(index) => Some(&self.entities[index]),
+            Err(_) => self.entities.iter().find(|drawn| drawn.id == id),
+        }
+    }
+
+    /// Number of drawn entities in this frame.
+    #[must_use]
+    pub fn entity_count(&self) -> usize {
+        self.entities.len()
+    }
+
+    /// Whether this frame contains no drawn entities.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.entities.is_empty()
+    }
+
+    /// Whether any drawn entity in this frame is showing a predicted position.
+    #[must_use]
+    pub fn has_predictions(&self) -> bool {
+        self.entities.iter().any(|drawn| drawn.predicted)
     }
 }
 
@@ -190,6 +286,15 @@ impl Cue {
         match self {
             Self::Confirm => 660,
             Self::SnapBack => 220,
+        }
+    }
+
+    /// Stable snake_case label identifying this cue.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Confirm => "confirm",
+            Self::SnapBack => "snap_back",
         }
     }
 }
@@ -446,7 +551,14 @@ fn compose_frame(world: &mut World) {
         })
         .collect();
     let applied = applied_position(world);
-    world.insert_resource(PresentedFrame { applied, entities });
+    let stale = world.get_resource::<RemoteFeed>().is_some_and(|feed| {
+        feed.0.feed_status().stale || world.contains_resource::<id_bevy_bridge::JournalHalt>()
+    });
+    world.insert_resource(PresentedFrame {
+        applied,
+        entities,
+        stale,
+    });
 }
 
 /// Colour for a drawn entity: the avatar, its prediction, or anything
@@ -477,14 +589,15 @@ fn draw_sprites(
     mut commands: Commands<'_, '_>,
 ) {
     let size = Vec2::splat(PIXELS_PER_UNIT * 0.8);
-    let mut placed = Vec::new();
+    // The frame is visited once; a hash set avoids rescanning placed IDs.
+    let mut placed = HashSet::with_capacity(frame.entities.len());
     for (entity, sprite, mut transform, mut look) in &mut sprites {
         if let Some(drawn) = frame.entity(&sprite.id) {
             let (x, y) = to_pixels(drawn.at);
             transform.translation.x = x;
             transform.translation.y = y;
             look.color = colour(drawn, avatar.as_deref());
-            placed.push(sprite.id.clone());
+            placed.insert(sprite.id.clone());
         } else {
             commands.entity(entity).despawn();
         }
@@ -521,6 +634,77 @@ pub fn drawn_sprites(world: &mut World) -> Vec<(String, [f32; 2])> {
     drawn
 }
 
+#[cfg(test)]
+mod sprite_lookup_tests {
+    use std::{hint::black_box, time::Instant};
+
+    use super::*;
+
+    #[test]
+    fn sorted_frame_lookup_matches_linear_oracle_and_measures_large_frames() {
+        let entities: Vec<_> = (0..10_000)
+            .map(|index| DrawnEntity {
+                id: format!("entity-{index:05}"),
+                name: None,
+                at: [0.0, 0.0],
+                predicted: false,
+            })
+            .collect();
+        let frame = PresentedFrame {
+            applied: None,
+            entities,
+            stale: false,
+        };
+        let ids: Vec<_> = (0..10_000)
+            .step_by(10)
+            .rev()
+            .map(|i| format!("entity-{i:05}"))
+            .collect();
+        let start = Instant::now();
+        let linear: Vec<_> = ids
+            .iter()
+            .map(|id| {
+                black_box(
+                    frame
+                        .entities
+                        .iter()
+                        .find(|drawn| drawn.id == *id)
+                        .map(|drawn| &drawn.id),
+                )
+            })
+            .collect();
+        let linear_time = start.elapsed();
+        let start = Instant::now();
+        let indexed: Vec<_> = ids
+            .iter()
+            .map(|id| black_box(frame.entity(id).map(|drawn| &drawn.id)))
+            .collect();
+        let indexed_time = start.elapsed();
+        assert_eq!(indexed, linear);
+
+        let placed = ids.clone();
+        let placed_set: HashSet<_> = ids.iter().cloned().collect();
+        let start = Instant::now();
+        let linear_membership: Vec<_> = frame
+            .entities
+            .iter()
+            .map(|drawn| black_box(placed.contains(&drawn.id)))
+            .collect();
+        let linear_membership_time = start.elapsed();
+        let start = Instant::now();
+        let indexed_membership: Vec<_> = frame
+            .entities
+            .iter()
+            .map(|drawn| black_box(placed_set.contains(&drawn.id)))
+            .collect();
+        let indexed_membership_time = start.elapsed();
+        assert_eq!(indexed_membership, linear_membership);
+        eprintln!(
+            "10,000 entities / 1,000 sprite IDs: lookup linear={linear_time:?}, sorted={indexed_time:?}; membership linear={linear_membership_time:?}, hash={indexed_membership_time:?}"
+        );
+    }
+}
+
 /// The cues queued on the audio surface so far, oldest first.
 pub fn queued_cues(world: &mut World) -> Vec<Cue> {
     let mut query = world.query::<(&CueOrder, &AudioCue)>();
@@ -536,4 +720,95 @@ pub fn queued_cues(world: &mut World) -> Vec<Cue> {
 #[must_use]
 pub fn lag(world: &World) -> Option<JournalLag> {
     world.get_resource::<JournalLag>().copied()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn in_flight_queries_reflect_active_prediction() {
+        let idle = InFlight::default();
+        assert!(!idle.is_active());
+        assert_eq!(idle.intent_id(), None);
+        assert_eq!(idle.predicted_position(), None);
+
+        let pos = WorldPosition { x: 2.0, y: -1.0 };
+        let active = InFlight(Some((7, pos)));
+        assert!(active.is_active());
+        assert_eq!(active.intent_id(), Some(7));
+        assert_eq!(active.predicted_position(), Some(pos));
+    }
+
+    #[test]
+    fn presenter_log_queries_count_reconciled_and_snapped_back() {
+        let mut log = PresenterLog::default();
+        assert!(log.is_empty());
+        assert_eq!(log.len(), 0);
+        assert_eq!(log.last(), None);
+
+        log.events.push(PresenterEvent::Predicted {
+            intent_id: 1,
+            at: [1.0, 0.0],
+        });
+        log.events.push(PresenterEvent::Reconciled {
+            intent_id: 1,
+            position: 4,
+            at: [1.0, 0.0],
+        });
+        log.events.push(PresenterEvent::SnappedBack {
+            intent_id: 2,
+            from: [2.0, 0.0],
+            to: [1.0, 0.0],
+            reason: "denied".to_owned(),
+        });
+
+        assert!(!log.is_empty());
+        assert_eq!(log.len(), 3);
+        assert_eq!(log.count_reconciled(), 1);
+        assert_eq!(log.count_snapped_back(), 1);
+        assert!(matches!(
+            log.last(),
+            Some(PresenterEvent::SnappedBack { intent_id: 2, .. })
+        ));
+    }
+
+    #[test]
+    fn presented_frame_queries_report_counts_and_predictions() {
+        let empty = PresentedFrame::default();
+        assert!(empty.is_empty());
+        assert_eq!(empty.entity_count(), 0);
+        assert!(!empty.has_predictions());
+
+        let frame = PresentedFrame {
+            applied: Some(3),
+            entities: vec![
+                DrawnEntity {
+                    id: AVATAR.to_owned(),
+                    name: Some("You".to_owned()),
+                    at: [1.0, 2.0],
+                    predicted: true,
+                },
+                DrawnEntity {
+                    id: "npc-1".to_owned(),
+                    name: None,
+                    at: [0.0, 0.0],
+                    predicted: false,
+                },
+            ],
+            stale: false,
+        };
+        assert!(!frame.is_empty());
+        assert_eq!(frame.entity_count(), 2);
+        assert!(frame.has_predictions());
+        assert!(frame.entity(AVATAR).is_some());
+    }
+
+    #[test]
+    fn cue_label_and_tone_match_variants() {
+        assert_eq!(Cue::Confirm.tone_hz(), 660);
+        assert_eq!(Cue::Confirm.label(), "confirm");
+        assert_eq!(Cue::SnapBack.tone_hz(), 220);
+        assert_eq!(Cue::SnapBack.label(), "snap_back");
+    }
 }

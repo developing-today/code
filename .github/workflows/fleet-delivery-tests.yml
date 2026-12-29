@@ -1,0 +1,29 @@
+name: fleet-delivery-tests
+
+# Offline unit, contract, property, model, and mutation suites for the Fleet
+# release & IaC delivery program (Refs #25896, #25899).
+# Dispatch/call only under .github/ci-policy.md; read-only permissions.
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  delivery-program-tests:
+    name: "basic: Fleet delivery program offline suites"
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+
+      - name: Run all offline Fleet delivery suites
+        run: bash .github/scripts/run-delivery-program-tests.sh --verbose

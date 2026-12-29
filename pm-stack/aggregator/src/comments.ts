@@ -441,7 +441,11 @@ export class CommentsStore {
    *  comment boxes (#1446) render from this. */
   async byObject(): Promise<Map<string, DashComment[]>> {
     const out = new Map<string, DashComment[]>();
-    for (const c of await this.all()) out.set(c.objectRef, [...(out.get(c.objectRef) ?? []), c]);
+    for (const c of await this.all()) {
+      const grouped = out.get(c.objectRef);
+      if (grouped) grouped.push(c);
+      else out.set(c.objectRef, [c]);
+    }
     return out;
   }
 
@@ -477,9 +481,9 @@ export class CommentsStore {
   /** Kind/state-aware counts per object ref, for 💬 badges (#1210):
    *  badges distinguish notes from actionable comments instead of one
    *  conflated total. */
-  async countsDetailed(): Promise<Map<string, CommentKindCounts>> {
+  async countsDetailed(grouped?: ReadonlyMap<string, DashComment[]>): Promise<Map<string, CommentKindCounts>> {
     const out = new Map<string, CommentKindCounts>();
-    for (const [ref, list] of await this.byObject()) out.set(ref, commentKindCounts(list));
+    for (const [ref, list] of grouped ?? (await this.byObject())) out.set(ref, commentKindCounts(list));
     return out;
   }
 

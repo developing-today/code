@@ -1,0 +1,93 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <application>
+        <activity android:name=".AppLinkActivity" android:exported="true">
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="id-launchpad.developing-today.workers.dev" />
+                <data android:path="/" />
+                <data android:path="/try" />
+                <data android:pathPrefix="/try/" />
+            </intent-filter>
+            <!-- Compact id: payloads only. Prefix matching works on all our Android
+                 versions, so id:// links remain available to legacy handlers. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="id" />
+                <data android:sspPrefix="a" />
+                <data android:sspPrefix="b" />
+                <data android:sspPrefix="c" />
+                <data android:sspPrefix="d" />
+                <data android:sspPrefix="e" />
+                <data android:sspPrefix="f" />
+                <data android:sspPrefix="g" />
+                <data android:sspPrefix="h" />
+                <data android:sspPrefix="i" />
+                <data android:sspPrefix="j" />
+                <data android:sspPrefix="k" />
+                <data android:sspPrefix="l" />
+                <data android:sspPrefix="m" />
+                <data android:sspPrefix="n" />
+                <data android:sspPrefix="o" />
+                <data android:sspPrefix="p" />
+                <data android:sspPrefix="q" />
+                <data android:sspPrefix="r" />
+                <data android:sspPrefix="s" />
+                <data android:sspPrefix="t" />
+                <data android:sspPrefix="u" />
+                <data android:sspPrefix="v" />
+                <data android:sspPrefix="w" />
+                <data android:sspPrefix="x" />
+                <data android:sspPrefix="y" />
+                <data android:sspPrefix="z" />
+                <data android:sspPrefix="A" />
+                <data android:sspPrefix="B" />
+                <data android:sspPrefix="C" />
+                <data android:sspPrefix="D" />
+                <data android:sspPrefix="E" />
+                <data android:sspPrefix="F" />
+                <data android:sspPrefix="G" />
+                <data android:sspPrefix="H" />
+                <data android:sspPrefix="I" />
+                <data android:sspPrefix="J" />
+                <data android:sspPrefix="K" />
+                <data android:sspPrefix="L" />
+                <data android:sspPrefix="M" />
+                <data android:sspPrefix="N" />
+                <data android:sspPrefix="O" />
+                <data android:sspPrefix="P" />
+                <data android:sspPrefix="Q" />
+                <data android:sspPrefix="R" />
+                <data android:sspPrefix="S" />
+                <data android:sspPrefix="T" />
+                <data android:sspPrefix="U" />
+                <data android:sspPrefix="V" />
+                <data android:sspPrefix="W" />
+                <data android:sspPrefix="X" />
+                <data android:sspPrefix="Y" />
+                <data android:sspPrefix="Z" />
+                <data android:sspPrefix="0" />
+                <data android:sspPrefix="1" />
+                <data android:sspPrefix="2" />
+                <data android:sspPrefix="3" />
+                <data android:sspPrefix="4" />
+                <data android:sspPrefix="5" />
+                <data android:sspPrefix="6" />
+                <data android:sspPrefix="7" />
+                <data android:sspPrefix="8" />
+                <data android:sspPrefix="9" />
+            </intent-filter>
+        </activity>
+        <provider android:name=".UpdateFiles"
+            android:authorities="${applicationId}.updates"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/update_paths" />
+        </provider>
+    </application>
+</manifest>

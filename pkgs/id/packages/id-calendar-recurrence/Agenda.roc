@@ -182,3 +182,34 @@ expect match Agenda.between(Journal.empty, jan_start, jan_end, 367) {
     Err(Agenda.Failure.InvalidLimit) => Bool.True
     _ => Bool.False
 }
+
+## Independent calendar fixture: 25 Dec 2026, 1 Jan and 8 Jan 2027
+## are Fridays. On Jan 1 the earlier journal slot wins the tie.
+expect {
+    after = { year: 2026, month: 12, day: 25 }
+    through = { year: 2027, month: 1, day: 8 }
+    edits = [
+        Journal.Edit.Add({
+            id: "monthly-first", title: "First of month", schedule: Journal.Schedule.Repeating({
+                start: { year: 2026, month: 12, day: 1 },
+                rule: Recurrence.Rule.Monthly({ anchor: 1, month_end: Recurrence.MonthEnd.SkipMonth }),
+            }),
+        }),
+        Journal.Edit.Add({
+            id: "weekly-second", title: "Every Friday", schedule: Journal.Schedule.Repeating({
+                start: after, rule: Recurrence.Rule.Weekly([Recurrence.Weekday.Friday]),
+            }),
+        }),
+    ]
+    match Journal.replay(edits) {
+        Err(_) => Bool.False
+        Ok(state) => match (Agenda.between(state, after, through, 2), Agenda.between(state, after, through, 3)) {
+            (Ok(prefix), Ok(full)) =>
+                prefix.truncated and !full.truncated and
+                    List.map(full.entries, |entry| (entry.date.year, entry.date.month, entry.date.day, entry.event_id)) ==
+                        [(2027, 1, 1, "monthly-first"), (2027, 1, 1, "weekly-second"), (2027, 1, 8, "weekly-second")] and
+                    List.map(prefix.entries, |entry| entry.event_id) == ["monthly-first", "weekly-second"]
+            _ => Bool.False
+        }
+    }
+}

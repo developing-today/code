@@ -374,6 +374,98 @@ class PlainMirrorTests(unittest.TestCase):
         gh.assert_not_called()
         self.assertIn("skipping the Actions-policy guard", stderr.getvalue())
 
+    def test_push_retries_transient_bulk_failure(self):
+        # #25769 oracle: a bulk push answered with GitHub's remote
+        # Internal Server Error is retried, not failed outright.
+        with (
+            mock.patch.object(
+                plain_mirror,
+                "_git",
+                side_effect=[
+                    RuntimeError("git push failed: remote: Internal Server Error"),
+                    "",
+                ],
+            ) as git_call,
+            mock.patch.object(plain_mirror.time, "sleep") as sleep,
+        ):
+            plain_mirror._push(
+                "/source.git",
+                "https://github.com/developing-today/code-mirror.git",
+                {"refs/heads/main": "oid"},
+            )
+        self.assertEqual(git_call.call_count, 2)
+        sleep.assert_called_once()
+
+    def test_push_isolates_a_poison_ref(self):
+        # #25769 oracle: when the bulk push keeps failing transiently,
+        # refs are pushed one by one — the refs GitHub accepts land,
+        # and the failure names only the ref it rejects.
+        def fake_git(args):
+            refspec = args[-1]
+            if "*" in refspec:
+                raise RuntimeError(
+                    "git push failed: remote: Internal Server Error "
+                    "! [remote rejected] refs/heads/poison (Internal Server Error)"
+                )
+            if "poison" in refspec:
+                raise RuntimeError(
+                    "git push failed: remote: Internal Server Error "
+                    "! [remote rejected] refs/heads/poison (Internal Server Error)"
+                )
+            return ""
+
+        with (
+            mock.patch.object(plain_mirror, "_git", side_effect=fake_git),
+            mock.patch.object(plain_mirror, "_refs", return_value={}),
+            mock.patch.object(plain_mirror.time, "sleep"),
+        ):
+            with self.assertRaisesRegex(
+                RuntimeError, r"failed for 1 ref\(s\).*refs/heads/poison"
+            ):
+                plain_mirror._push(
+                    "/source.git",
+                    "https://github.com/developing-today/code-mirror.git",
+                    {"refs/heads/main": "a", "refs/heads/poison": "b"},
+                )
+
+    def test_push_per_ref_recovery_succeeds_when_every_ref_lands(self):
+        # #25769 oracle: per-ref isolation that lands every ref is a
+        # successful push (the caller's ref verification still runs).
+        def fake_git(args):
+            if "*" in args[-1]:
+                raise RuntimeError("git push failed: remote: Internal Server Error")
+            return ""
+
+        with (
+            mock.patch.object(plain_mirror, "_git", side_effect=fake_git),
+            mock.patch.object(plain_mirror, "_refs", return_value={}),
+            mock.patch.object(plain_mirror.time, "sleep"),
+        ):
+            plain_mirror._push(
+                "/source.git",
+                "https://github.com/developing-today/code-mirror.git",
+                {"refs/heads/main": "a"},
+                prune=True,
+            )
+
+    def test_push_does_not_retry_non_transient_failure(self):
+        with (
+            mock.patch.object(
+                plain_mirror,
+                "_git",
+                side_effect=RuntimeError("git push failed: permission denied"),
+            ) as git_call,
+            mock.patch.object(plain_mirror.time, "sleep") as sleep,
+        ):
+            with self.assertRaisesRegex(RuntimeError, "permission denied"):
+                plain_mirror._push(
+                    "/source.git",
+                    "https://github.com/developing-today/code-mirror.git",
+                    {"refs/heads/main": "oid"},
+                )
+        self.assertEqual(git_call.call_count, 1)
+        sleep.assert_not_called()
+
     def test_rejects_non_bare_source_before_push(self):
         with tempfile.TemporaryDirectory() as root:
             destination = os.path.join(root, "destination.git")

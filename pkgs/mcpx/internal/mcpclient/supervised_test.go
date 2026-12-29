@@ -45,6 +45,9 @@ func TestMain(m *testing.M) {
 		case "burstchild":
 			runBurstChild()
 			os.Exit(0)
+		case "requestidchild":
+			runRequestIDChild()
+			os.Exit(0)
 		}
 	}
 	mcpclient.EnableSupervisorOwnerWatch()
@@ -65,6 +68,30 @@ func runBurstChild() {
 		fmt.Printf("{\"burst\":%06d}%s\n", i, strings.Repeat(" ", 84))
 	}
 	_, _ = io.Copy(os.Stdout, os.Stdin)
+}
+
+func runRequestIDChild() {
+	in := bufio.NewReader(os.Stdin)
+	first, err := in.ReadBytes('\n')
+	if err != nil {
+		return
+	}
+	fmt.Println(`{"jsonrpc":"2.0","method":"notifications/message","params":{}}`)
+	current, err := in.ReadBytes('\n')
+	if err != nil {
+		return
+	}
+	var prior, request struct {
+		ID json.RawMessage `json:"id"`
+	}
+	if json.Unmarshal(first, &prior) != nil || len(prior.ID) == 0 ||
+		json.Unmarshal(current, &request) != nil || len(request.ID) == 0 {
+		return
+	}
+	// The old request's late response crosses the attachment boundary and
+	// arrives before the successor's own reply.
+	fmt.Printf("{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"stale\":true}}\n", prior.ID)
+	fmt.Printf("{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"resultType\":\"complete\",\"supportedVersions\":[\"2026-07-28\"],\"capabilities\":{},\"_meta\":{\"io.modelcontextprotocol/serverInfo\":{\"name\":\"probe-modern\",\"version\":\"2\"}}}}\n", request.ID)
 }
 
 func runSuperviseMode(args []string) int {
@@ -203,6 +230,47 @@ func TestSupervisedPumpDetachReattach(t *testing.T) {
 // A second attach while a daemon is attached is refused in the
 // handshake, and the refusal neither disturbs the first attach nor is
 // mistaken for a dead socket worth respawning over.
+func TestSupervisedReattachIgnoresLatePriorResponse(t *testing.T) {
+	// Oracle: the child's old response arrives after a fresh Client has sent
+	// its first request, but cannot complete that unrelated request.
+	opts := supervisedOpts(t, "request-id-replay", selfExe(t), "requestidchild")
+	first, err := mcpclient.NewSupervised(opts)
+	if err != nil {
+		t.Fatalf("first attach: %v", err)
+	}
+	defer killChild(t, first)
+	if err := first.Send(context.Background(), []byte(`{"jsonrpc":"2.0","id":1,"method":"ping"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := first.Recv(); err != nil { // child has consumed the old request.
+		t.Fatalf("first attach acknowledgement: %v", err)
+	}
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Close only closes the local socket; wait for the supervisor's old
+	// stdin copier to release the attachment before testing reply isolation.
+	var second *mcpclient.SupervisedTransport
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		second, err = mcpclient.NewSupervised(opts)
+		if err == nil {
+			break
+		}
+		if !strings.Contains(err.Error(), "already attached") || time.Now().After(deadline) {
+			t.Fatalf("second attach: %v", err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	defer func() { _ = second.Close() }()
+	client, err := mcpclient.NewWithPreference(context.Background(), second, "test", "1", mcpclient.ForceModern)
+	if err != nil {
+		t.Fatalf("successor client must ignore the late prior response: %v", err)
+	}
+	_ = client.Close()
+}
+
 func TestSupervisedSingleAttachRefused(t *testing.T) {
 	opts := supervisedOpts(t, "echo", "cat")
 	tr1, err := mcpclient.NewSupervised(opts)
@@ -408,7 +476,7 @@ func waitBornExited(t *testing.T, opts mcpclient.SupervisedOptions) bool {
 		state := func() string {
 			defer func() { _ = conn.Close() }()
 			_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
-			if _, err := conn.Write([]byte("{\"version\":1}\n")); err != nil {
+			if _, err := fmt.Fprintf(conn, "{\"version\":%d}\n", mcpclient.SupervisorProtocolVersion); err != nil {
 				return ""
 			}
 			line, err := bufio.NewReader(conn).ReadBytes('\n')
@@ -441,7 +509,7 @@ func rawAttach(t *testing.T, sock string) net.Conn {
 	for {
 		conn, err := net.DialTimeout("unix", sock, 2*time.Second)
 		if err == nil {
-			if _, err := conn.Write([]byte("{\"version\":1}\n")); err != nil {
+			if _, err := fmt.Fprintf(conn, "{\"version\":%d}\n", mcpclient.SupervisorProtocolVersion); err != nil {
 				_ = conn.Close()
 				t.Fatalf("write handshake: %v", err)
 			}

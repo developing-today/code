@@ -4,6 +4,7 @@ import Pong
 ## The adapter never reads a clock and never changes the match rules.
 PongText := {}.{
     Failure := [BadShape, BadPaddle(Pong.Side), Refused(Pong.Failure)].{}
+    ResumeFailure := [TooManyTicks, SequenceExhausted, RejectedReplay(ReplayFailure)].{}
     ReplayFailure := [TooManyTicks, Rejected({ ordinal : U64, reason : Failure })].{}
 
     ## Exact lowercase "up", "hold" or "down"; one ASCII space between
@@ -41,6 +42,19 @@ PongText := {}.{
         else { replay_at(Pong.initial, lines, 0, []) }
     }
 
+    ## Continue a trusted match checkpoint without restarting the game
+    ## clock. The text hard cap and caller limit both apply.
+    resume_bounded : Pong.State, List(Str), U64 -> Try(Pong.Replay, ResumeFailure)
+    resume_bounded = |state, lines, limit| {
+        count = List.len(lines)
+        if count > 512 or count > limit { Err(ResumeFailure.TooManyTicks) }
+        else if count > 18446744073709551615 - state.sequence { Err(ResumeFailure.SequenceExhausted) }
+        else match replay_at(state, lines, 0, []) {
+            Ok(result) => Ok(result)
+            Err(reason) => Err(ResumeFailure.RejectedReplay(reason))
+        }
+    }
+
     render : Pong.State -> Str
     render = |state| board(state)
 
@@ -70,7 +84,7 @@ replay_at : Pong.State, List(Str), U64, List(Pong.Receipt) -> Try(Pong.Replay, P
 replay_at = |state, lines, cursor, receipts| match List.get(lines, cursor) {
     Err(_) => Ok({ state, accepted: receipts })
     Ok(line) => match PongText.step(state, line) {
-        Err(reason) => Err(PongText.ReplayFailure.Rejected({ ordinal: cursor + 1, reason }))
+        Err(reason) => Err(PongText.ReplayFailure.Rejected({ ordinal: state.sequence + 1, reason }))
         Ok(entry) => replay_at(entry.state, lines, cursor + 1, List.append(receipts, entry))
     }
 }

@@ -47,6 +47,8 @@ impl Drop for TempDir {
 fn make_roots(dir: &Path, org: &str) {
     engine::create_root_set(
         &RootCreateRequest {
+            set_name: None,
+            base_domain: None,
             organization: org.into(),
             country: "US".into(),
             algorithms: vec![

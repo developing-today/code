@@ -6,6 +6,7 @@
 //! The set of frame types these builders produce is exactly the
 //! statement's `sends` list (pinned by `tests/capability_statement.rs`).
 
+use base64::Engine as _;
 use id::shell_contract::{Phase, ShellContract};
 use serde_json::{Map, Value, json};
 
@@ -23,6 +24,10 @@ pub const MAX_PRESENTATION_TOKEN_BYTES: usize = 32;
 pub const MAX_FORM_ID_BYTES: usize = 64;
 /// Largest form action id, in bytes.
 pub const MAX_ACTION_BYTES: usize = 64;
+/// Largest world blob payload accepted by `blob.put`.
+pub const MAX_BLOB_PUT_BYTES: usize = 4096;
+/// Largest lowercase Iroh hash, in hex bytes.
+pub const MAX_BLOB_HASH_BYTES: usize = 64;
 
 /// Why a client frame could not be built.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -39,6 +44,20 @@ impl std::fmt::Display for FrameError {
             Self::Contract(why) => write!(f, "shell contract unavailable: {why}"),
             Self::OutOfContract(why) => write!(f, "frame outside the F13.1 contract: {why}"),
         }
+    }
+}
+
+impl FrameError {
+    /// Whether the error indicates the embedded F13.1 contract could not be loaded.
+    #[must_use]
+    pub const fn is_contract_unavailable(&self) -> bool {
+        matches!(self, Self::Contract(_))
+    }
+
+    /// Whether the error indicates a frame violated the F13.1 contract or its bounds.
+    #[must_use]
+    pub const fn is_out_of_contract(&self) -> bool {
+        matches!(self, Self::OutOfContract(_))
     }
 }
 
@@ -112,6 +131,32 @@ impl ModuleIdentity {
             module_hash: module_hash.to_owned(),
             release_identity: None,
         }
+    }
+
+    /// An identity for a module bound to a signed release declaration.
+    #[must_use]
+    pub fn with_release(module_hash: &str, release_identity: &str) -> Self {
+        Self {
+            module_hash: module_hash.to_owned(),
+            release_identity: Some(release_identity.to_owned()),
+        }
+    }
+
+    /// Whether this identity carries a signed release declaration identity.
+    #[must_use]
+    pub const fn has_release_identity(&self) -> bool {
+        self.release_identity.is_some()
+    }
+
+    /// Whether both `module_hash` and any `release_identity` fit within
+    /// [`MAX_MODULE_IDENTITY_BYTES`].
+    #[must_use]
+    pub fn within_contract_bounds(&self) -> bool {
+        self.module_hash.len() <= MAX_MODULE_IDENTITY_BYTES
+            && !self
+                .release_identity
+                .as_ref()
+                .is_some_and(|release| release.len() > MAX_MODULE_IDENTITY_BYTES)
     }
 }
 
@@ -220,6 +265,40 @@ pub fn input(bytes: &[u8], screen_revision: Option<u64>) -> Result<Value, FrameE
     )
 }
 
+/// Whether `hash` is a valid 64-byte lowercase hexadecimal Iroh blob hash.
+#[must_use]
+pub fn is_valid_blob_hash(hash: &str) -> bool {
+    hash.len() == MAX_BLOB_HASH_BYTES
+        && hash
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+/// Build a joined-session blob upload frame. The host verifies that `hash`
+/// is the Iroh content address of `bytes` before storing anything.
+///
+/// # Errors
+///
+/// [`FrameError::OutOfContract`] for a malformed hash, oversize payload, or
+/// any other contract refusal.
+pub fn blob_put(hash: &str, bytes: &[u8]) -> Result<Value, FrameError> {
+    if !is_valid_blob_hash(hash) {
+        return Err(FrameError::OutOfContract(
+            "blob hash must be 64 lowercase hexadecimal bytes".to_owned(),
+        ));
+    }
+    if bytes.len() > MAX_BLOB_PUT_BYTES {
+        return Err(FrameError::OutOfContract(format!(
+            "blob payload exceeds {MAX_BLOB_PUT_BYTES} bytes"
+        )));
+    }
+    let data_base64 = base64::engine::general_purpose::STANDARD.encode(bytes);
+    checked(
+        json!({"type": "blob_put", "hash": hash, "data_base64": data_base64}),
+        Phase::Joined,
+    )
+}
+
 /// Build a `paste` frame. Text longer than [`MAX_PASTE_BYTES`] is
 /// refused rather than truncated.
 ///
@@ -299,4 +378,48 @@ fn hex(bytes: &[u8]) -> String {
             let _ = write!(out, "{byte:02x}");
             out
         })
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frame_error_predicates_distinguish_variants() {
+        let contract = FrameError::Contract("missing".to_owned());
+        assert!(contract.is_contract_unavailable());
+        assert!(!contract.is_out_of_contract());
+
+        let out = FrameError::OutOfContract("oversize".to_owned());
+        assert!(!out.is_contract_unavailable());
+        assert!(out.is_out_of_contract());
+    }
+
+    #[test]
+    fn module_identity_helpers_check_release_and_bounds() {
+        let bare = ModuleIdentity::module("abcd1234");
+        assert!(!bare.has_release_identity());
+        assert!(bare.within_contract_bounds());
+
+        let signed = ModuleIdentity::with_release("abcd1234", "rel-2026-12-21");
+        assert!(signed.has_release_identity());
+        assert!(signed.within_contract_bounds());
+
+        let oversize_module = ModuleIdentity::module(&"a".repeat(MAX_MODULE_IDENTITY_BYTES + 1));
+        assert!(!oversize_module.within_contract_bounds());
+
+        let oversize_release =
+            ModuleIdentity::with_release("abcd1234", &"r".repeat(MAX_MODULE_IDENTITY_BYTES + 1));
+        assert!(!oversize_release.within_contract_bounds());
+    }
+
+    #[test]
+    fn blob_hash_validator_accepts_only_64_lowercase_hex() {
+        let valid = "0123456789abcdef".repeat(4);
+        assert!(is_valid_blob_hash(&valid));
+        assert!(!is_valid_blob_hash(&valid[..63]));
+        assert!(!is_valid_blob_hash(&valid.to_uppercase()));
+        assert!(!is_valid_blob_hash(&format!("{}g", &valid[..63])));
+    }
 }

@@ -143,9 +143,6 @@ fn roc_import_policy_fixture_matrix() {
             library_version: import["version"].as_str().expect("version").to_string(),
             manifest_hash: import["hash"].as_str().expect("hash").to_string(),
             source,
-            url_bytes_verified: import["url_bytes_verified"]
-                .as_bool()
-                .expect("url_bytes_verified"),
         };
         let platform = &case["platform"];
         let surface = if platform.get("surface_from").is_some() {
@@ -168,6 +165,9 @@ fn roc_import_policy_fixture_matrix() {
                 platform_surface: surface,
                 world_requested: str_set(&case["world_requested"]),
                 discovered_used: str_set(&case["discovered_used"]),
+                discovered_used_certified: case["discovered_used_certified"]
+                    .as_bool()
+                    .expect("discovered_used_certified"),
                 require_checked: case["require_checked"].as_bool().expect("require_checked"),
             },
         );

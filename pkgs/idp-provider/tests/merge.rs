@@ -227,6 +227,7 @@ async fn harness() -> Harness {
             format!("google:{STRANGER_SUB}"),
         ],
         clients: vec![Client {
+            binding_ids: Default::default(),
             client_id: CLIENT_ID.to_string(),
             name: "Test RP".to_string(),
             redirect_uris: vec![RP_REDIRECT.to_string()],
@@ -321,12 +322,12 @@ fn location(resp: &reqwest::Response) -> String {
         .to_string()
 }
 
-/// The session cookie pair (`idp_account_session=<token>`) from a
+/// The session cookie pair (`__Host-idp_account_session=<token>`) from a
 /// login response's Set-Cookie header, if a session was established.
 fn session_cookie(resp: &reqwest::Response) -> Option<String> {
     let raw = resp.headers().get(header::SET_COOKIE)?.to_str().ok()?;
     let pair = raw.split(';').next()?.trim();
-    pair.starts_with("idp_account_session=")
+    pair.starts_with("__Host-idp_account_session=")
         .then(|| pair.to_string())
 }
 

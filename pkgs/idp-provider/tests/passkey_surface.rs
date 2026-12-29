@@ -121,7 +121,7 @@ fn session_cookie(h: &Harness, account_id: &str, identity_key: &str) -> String {
         .sessions
         .create(account_id, identity_key)
         .expect("session");
-    format!("idp_account_session={token}")
+    format!("__Host-idp_account_session={token}")
 }
 
 /// Register one passkey through the HTTP ceremony and return the

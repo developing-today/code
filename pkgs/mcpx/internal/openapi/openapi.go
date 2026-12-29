@@ -26,6 +26,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/developing-today/code/pkgs/mcpx/internal/defaults"
+	"github.com/developing-today/code/pkgs/mcpx/internal/textutil"
 )
 
 // Spec is the subset of OpenAPI that matters for making calls.
@@ -468,7 +469,7 @@ func firstSentences(s string, n int) string {
 		}
 	}
 	if len(s) > 300 {
-		return s[:297] + "..."
+		return textutil.PrefixBytes(s, 297) + "..."
 	}
 	return s
 }

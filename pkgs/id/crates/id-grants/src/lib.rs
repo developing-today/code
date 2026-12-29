@@ -40,6 +40,15 @@
 //!   are refused when the grant is created, not only in a UI. Each
 //!   allowed access is covered by one grant on its own, so a public grant
 //!   never borrows the scope of a private one (D3.5).
+//!
+//! ## Additional modules
+//!
+//! - [`persist`] (#14790 slice 2b): versioned [`GrantSetSnapshot`] serialization
+//!   and re-validated loading (`GrantSet::to_snapshot` / `GrantSet::from_snapshot`)
+//!   without performing I/O itself (callers persist the snapshot).
+//! - [`publication`] (#5802, #14781): atomic [`Publications::publish`],
+//!   [`Publications::unpublish`], and [`Publications::resolve`] lifecycle tying
+//!   public grants to [`PublicationRecord`] and [`ShareManifest`] entries.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -284,7 +293,7 @@ impl Grant {
             {
                 return Err(GrantError::PublicOperation(*op));
             }
-            if self.delegation.may_delegate {
+            if self.delegation.may_delegate || self.parent.is_some() {
                 return Err(GrantError::PublicDelegation);
             }
         }
@@ -345,6 +354,9 @@ pub fn check_attenuation(
     }
     if child.issuer != delegator.identity {
         return Err(GrantError::IssuerNotDelegator);
+    }
+    if child.subject == Subject::Public {
+        return Err(GrantError::PublicDelegation);
     }
     if !child.scopes.is_subset(&parent.scopes) {
         return Err(GrantError::WiderScope);
@@ -450,7 +462,10 @@ impl GrantSet {
             .grants
             .get(parent_id)
             .ok_or(GrantError::UnknownParent)?;
-        if !self.lineage_valid(parent, now) {
+        if self
+            .valid_root_with_depth(parent, now)
+            .is_none_or(|(_, depth)| depth >= MAX_DELEGATION_DEPTH)
+        {
             return Err(GrantError::UnknownParent);
         }
         check_attenuation(parent, &grant, delegator)?;
@@ -492,18 +507,65 @@ impl GrantSet {
         self.grants.values()
     }
 
+    /// Total number of grants stored in the set (including revoked, expired, or consumed).
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.grants.len()
+    }
+
+    /// Whether the set contains no grants.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.grants.is_empty()
+    }
+
+    /// Number of explicitly revoked grants in the set.
+    #[must_use]
+    pub fn revoked_count(&self) -> usize {
+        self.revoked.len()
+    }
+
+    /// Number of `snapshot_once` grants whose snapshot has already been served.
+    #[must_use]
+    pub fn consumed_count(&self) -> usize {
+        self.consumed.len()
+    }
+
+    /// Number of grants currently live at `now` (unrevoked lineage, unexpired, and unconsumed).
+    #[must_use]
+    pub fn live_count(&self, now: u64) -> usize {
+        self.grants
+            .values()
+            .filter(|grant| {
+                !grant.is_expired(now)
+                    && !self.revoked.contains(&grant.id)
+                    && !(grant.duration == Duration::SnapshotOnce
+                        && self.consumed.contains(&grant.id))
+                    && self.lineage_valid(grant, now)
+            })
+            .count()
+    }
+
     /// The root of `grant`'s delegation chain, when `grant` and every
     /// ancestor is present, unrevoked, and unexpired at `now`; `None`
     /// when any link is missing, revoked, or expired, or the chain is
     /// deeper than [`MAX_DELEGATION_DEPTH`].
     fn valid_root<'s>(&'s self, grant: &'s Grant, now: u64) -> Option<&'s Grant> {
+        self.valid_root_with_depth(grant, now).map(|(root, _)| root)
+    }
+
+    fn valid_root_with_depth<'s>(
+        &'s self,
+        grant: &'s Grant,
+        now: u64,
+    ) -> Option<(&'s Grant, usize)> {
         let mut current = grant;
-        for _ in 0..=MAX_DELEGATION_DEPTH {
+        for depth in 0..=MAX_DELEGATION_DEPTH {
             if self.revoked.contains(&current.id) || current.is_expired(now) {
                 return None;
             }
             match &current.parent {
-                None => return Some(current),
+                None => return Some((current, depth)),
                 Some(parent) => current = self.grants.get(parent)?,
             }
         }
@@ -558,13 +620,175 @@ impl GrantSet {
         self.grants
             .values()
             .find(|grant| {
-                grant.covers_requester(request.requester)
-                    && grant.covers_resource(request.object, request.collection)
+                !grant.is_expired(request.now)
                     && grant.operations.contains(&request.operation)
+                    && !self.revoked.contains(&grant.id)
                     && !(grant.duration == Duration::SnapshotOnce
                         && self.consumed.contains(&grant.id))
+                    && grant.covers_requester(request.requester)
+                    && grant.covers_resource(request.object, request.collection)
                     && self.valid_root(grant, request.now).is_some_and(&root_ok)
             })
             .map_or(Decision::Deny, |grant| Decision::Allow(grant.id.clone()))
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+
+    fn root_grant(id: &str, subject: Subject, duration: Duration) -> Grant {
+        Grant {
+            id: GrantId(id.to_string()),
+            issuer: "owner".to_string(),
+            subject,
+            scopes: BTreeSet::from([Scope::Object("obj-1".to_string())]),
+            operations: BTreeSet::from([Operation::Read]),
+            duration,
+            delegation: Delegation::default(),
+            parent: None,
+        }
+    }
+
+    #[test]
+    fn observability_counts_and_fast_path_authorize_match_lifecycle() {
+        let mut set = GrantSet::new();
+        assert!(set.is_empty());
+        assert_eq!(set.len(), 0);
+        assert_eq!(set.live_count(100), 0);
+
+        set.insert_root(root_grant("g1", Subject::Public, Duration::ExpiresAt(50)))
+            .unwrap();
+        set.insert_root(root_grant("g2", Subject::Public, Duration::SnapshotOnce))
+            .unwrap();
+        set.insert_root(root_grant("g3", Subject::Public, Duration::Standing))
+            .unwrap();
+
+        assert_eq!(set.len(), 3);
+        assert_eq!(set.live_count(40), 3);
+        assert_eq!(set.live_count(60), 2);
+
+        let req = AccessRequest {
+            requester: None,
+            object: "obj-1",
+            collection: None,
+            operation: Operation::Read,
+            now: 60,
+        };
+        // g1 is expired at 60, so lowest-id live grant is g2.
+        assert_eq!(
+            set.authorize(&req),
+            Decision::Allow(GrantId("g2".to_string()))
+        );
+
+        assert!(set.consume_snapshot(&GrantId("g2".to_string())));
+        assert_eq!(set.consumed_count(), 1);
+        assert_eq!(set.live_count(60), 1);
+        assert_eq!(
+            set.authorize(&req),
+            Decision::Allow(GrantId("g3".to_string()))
+        );
+
+        assert!(set.revoke(&GrantId("g3".to_string())));
+        assert_eq!(set.revoked_count(), 1);
+        assert_eq!(set.live_count(60), 0);
+        assert_eq!(set.authorize(&req), Decision::Deny);
+    }
+
+    #[test]
+    fn delegated_public_grant_is_refused() {
+        let mut set = GrantSet::new();
+        let mut parent = root_grant(
+            "root-priv",
+            Subject::Identity("alice".to_owned()),
+            Duration::Standing,
+        );
+        parent.delegation = Delegation {
+            may_delegate: true,
+            may_redelegate: true,
+        };
+        set.insert_root(parent.clone()).unwrap();
+
+        let child = Grant {
+            id: GrantId("child-pub".to_owned()),
+            issuer: "alice".to_owned(),
+            subject: Subject::Public,
+            scopes: parent.scopes.clone(),
+            operations: BTreeSet::from([Operation::Read]),
+            duration: Duration::Standing,
+            delegation: Delegation::default(),
+            parent: Some(parent.id.clone()),
+        };
+        let delegator = Requester {
+            identity: "alice".to_owned(),
+            groups: BTreeSet::new(),
+        };
+        assert_eq!(child.validate(), Err(GrantError::PublicDelegation));
+        assert_eq!(
+            check_attenuation(&parent, &child, &delegator),
+            Err(GrantError::PublicDelegation)
+        );
+        assert_eq!(
+            set.insert_delegated(child, &delegator, 100),
+            Err(GrantError::PublicDelegation)
+        );
+    }
+
+    #[test]
+    fn insert_delegated_refuses_exceeding_max_delegation_depth() {
+        let mut set = GrantSet::new();
+        let mut root = root_grant(
+            "hop-0",
+            Subject::Identity("u0".to_owned()),
+            Duration::Standing,
+        );
+        root.delegation = Delegation {
+            may_delegate: true,
+            may_redelegate: true,
+        };
+        set.insert_root(root).unwrap();
+
+        for hop in 1..=MAX_DELEGATION_DEPTH {
+            let issuer = format!("u{}", hop - 1);
+            let next_subject = format!("u{hop}");
+            let child = Grant {
+                id: GrantId(format!("hop-{hop}")),
+                issuer: issuer.clone(),
+                subject: Subject::Identity(next_subject),
+                scopes: BTreeSet::from([Scope::Object("obj-1".to_owned())]),
+                operations: BTreeSet::from([Operation::Read]),
+                duration: Duration::Standing,
+                delegation: Delegation {
+                    may_delegate: true,
+                    may_redelegate: true,
+                },
+                parent: Some(GrantId(format!("hop-{}", hop - 1))),
+            };
+            let delegator = Requester {
+                identity: issuer,
+                groups: BTreeSet::new(),
+            };
+            set.insert_delegated(child, &delegator, 100).unwrap();
+        }
+
+        let too_deep = Grant {
+            id: GrantId("hop-too-deep".to_owned()),
+            issuer: format!("u{MAX_DELEGATION_DEPTH}"),
+            subject: Subject::Identity("u-over".to_owned()),
+            scopes: BTreeSet::from([Scope::Object("obj-1".to_owned())]),
+            operations: BTreeSet::from([Operation::Read]),
+            duration: Duration::Standing,
+            delegation: Delegation::default(),
+            parent: Some(GrantId(format!("hop-{MAX_DELEGATION_DEPTH}"))),
+        };
+        let delegator = Requester {
+            identity: format!("u{MAX_DELEGATION_DEPTH}"),
+            groups: BTreeSet::new(),
+        };
+        assert_eq!(
+            set.insert_delegated(too_deep, &delegator, 100),
+            Err(GrantError::UnknownParent)
+        );
     }
 }

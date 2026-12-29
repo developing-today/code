@@ -4,4 +4,7 @@ After=network.target
 
 [Service]
 Type=oneshot
+# Backstop for the collector's own systemctl timeouts (#21325): a hang
+# fails this run instead of blocking the next 5-minute tick.
+TimeoutStartSec=2min
 ExecStart=/bin/sh -lc 'python3 /home/user/pm-stack/host-health-collector.py'

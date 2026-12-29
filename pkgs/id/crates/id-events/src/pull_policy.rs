@@ -53,6 +53,27 @@ impl PullPolicy {
             Self::Members => access.is_current_member(world, peer),
         }
     }
+
+    /// Whether this policy allows any peer to pull.
+    #[must_use]
+    pub const fn is_open(self) -> bool {
+        matches!(self, Self::Open)
+    }
+
+    /// Whether this policy restricts pulls to current world members.
+    #[must_use]
+    pub const fn is_members(self) -> bool {
+        matches!(self, Self::Members)
+    }
+
+    /// Stable lowercase label for configuration and metrics (`"open"` or `"members"`).
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Open => "open",
+            Self::Members => "members",
+        }
+    }
 }
 
 /// A policy bound to one world, and the membership it is checked against.
@@ -97,6 +118,24 @@ impl PullGate {
     #[must_use]
     pub fn world(&self) -> &str {
         &self.world
+    }
+
+    /// The pull policy configured on this gate.
+    #[must_use]
+    pub const fn policy(&self) -> PullPolicy {
+        self.policy
+    }
+
+    /// Whether an operator block list is attached to this gate.
+    #[must_use]
+    pub fn has_blocks(&self) -> bool {
+        self.blocks.is_some()
+    }
+
+    /// Whether this gate's world name is currently blocked as a topic tag.
+    #[must_use]
+    pub fn world_blocked(&self) -> bool {
+        self.topic_tag_blocked(self.world.as_bytes())
     }
 
     /// Whether the operator block list blocks `peer` by key. False when
@@ -183,6 +222,14 @@ impl std::fmt::Debug for PullGate {
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("the pull policy refuses this peer the events of world {0:?}")]
 pub struct PullRefused(pub String);
+
+impl PullRefused {
+    /// The world name whose pull was refused.
+    #[must_use]
+    pub fn world(&self) -> &str {
+        &self.0
+    }
+}
 
 /// Fixtures for the pull tests and the session tests: a folded world, and membership a test can
 /// change between two checks.
@@ -543,5 +590,31 @@ mod tests {
         );
         assert_eq!(gate.world(), "other");
         assert!(!gate.admits(&key(2).public()));
+    }
+
+    #[test]
+    fn test_pull_policy_and_gate_introspection_helpers() {
+        assert!(PullPolicy::Open.is_open());
+        assert!(!PullPolicy::Open.is_members());
+        assert_eq!(PullPolicy::Open.as_str(), "open");
+        assert!(!PullPolicy::Members.is_open());
+        assert!(PullPolicy::Members.is_members());
+        assert_eq!(PullPolicy::Members.as_str(), "members");
+
+        let plain = PullGate::new(
+            PullPolicy::Members,
+            WORLD,
+            live(docs_world(key(1).public(), key(2).public(), false)),
+        );
+        assert_eq!(plain.policy(), PullPolicy::Members);
+        assert!(!plain.has_blocks());
+        assert!(!plain.world_blocked());
+
+        let blocked = plain.with_blocks(super::testing::stub_blocks(&[], &[WORLD]));
+        assert!(blocked.has_blocks());
+        assert!(blocked.world_blocked());
+
+        let err = PullRefused(WORLD.to_owned());
+        assert_eq!(err.world(), WORLD);
     }
 }

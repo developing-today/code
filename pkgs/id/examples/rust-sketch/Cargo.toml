@@ -9,6 +9,7 @@ license = "MIT OR Apache-2.0"
 # like the other example guests. It builds for the host (unit tests) and
 # for wasm32-unknown-unknown (the guest module).
 [workspace]
+resolver = "2"
 
 [lib]
 crate-type = ["cdylib", "rlib"]

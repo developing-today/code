@@ -149,10 +149,24 @@ pub const DIMENSIONS: &[DimensionSpec] = &[
     },
 ];
 
+impl DimensionSpec {
+    /// Whether `token` belongs to this dimension's closed v1 role domain.
+    #[must_use]
+    pub fn contains_token(&self, token: &str) -> bool {
+        self.tokens.contains(&token)
+    }
+}
+
 /// Looks up a dimension by name.
 #[must_use]
 pub fn lookup_dimension(name: &str) -> Option<&'static DimensionSpec> {
     DIMENSIONS.iter().find(|spec| spec.name == name)
+}
+
+/// Whether `(dimension, token)` is a valid v1 assertion pair (#5850 §2).
+#[must_use]
+pub fn is_valid_assertion(dimension: &str, token: &str) -> bool {
+    lookup_dimension(dimension).is_some_and(|spec| spec.contains_token(token))
 }
 
 /// One parsed assertion from an `assert` slot: a (dimension,
@@ -294,5 +308,89 @@ pub fn parse_assert_slot(value: &str) -> Result<Vec<SlotAssertion>, Vec<String>>
         Ok(assertions)
     } else {
         Err(problems)
+    }
+}
+
+/// Formats parsed assertions back into the canonical `assert` slot grammar
+/// (`dim token, dim2 token2`), matching [`parse_assert_slot`].
+#[must_use]
+pub fn format_assert_slot(assertions: &[SlotAssertion]) -> String {
+    assertions
+        .iter()
+        .map(|a| format!("{} {}", a.dimension, a.token))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dimensions_and_tokens_are_unique_and_valid_role_names() {
+        let mut seen_dims = std::collections::BTreeSet::new();
+        for dim in DIMENSIONS {
+            assert!(
+                seen_dims.insert(dim.name),
+                "duplicate dimension {}",
+                dim.name
+            );
+            assert!(
+                is_role_name(dim.name),
+                "invalid dimension name {}",
+                dim.name
+            );
+            let mut seen_tokens = std::collections::BTreeSet::new();
+            for token in dim.tokens {
+                assert!(
+                    seen_tokens.insert(*token),
+                    "duplicate token {token} in {}",
+                    dim.name
+                );
+                assert!(
+                    is_role_name(token),
+                    "invalid role token {token} in {}",
+                    dim.name
+                );
+                assert!(is_valid_assertion(dim.name, token));
+            }
+        }
+        assert!(!is_valid_assertion("tone", "not-a-role"));
+        assert!(!is_valid_assertion("unknown", "accent"));
+    }
+
+    #[test]
+    fn parse_and_format_assert_slot_round_trip() {
+        let parsed = parse_assert_slot(
+            " tone accent , emphasis primary , pad space-4 , corner corner-rounded ",
+        )
+        .unwrap();
+        assert_eq!(parsed.len(), 4);
+        assert_eq!(
+            format_assert_slot(&parsed),
+            "tone accent, emphasis primary, pad space-4, corner corner-rounded"
+        );
+        assert_eq!(
+            parse_assert_slot(&format_assert_slot(&parsed)).unwrap(),
+            parsed
+        );
+    }
+
+    #[test]
+    fn parse_assert_slot_rejects_empty_raw_values_duplicates_and_unknowns() {
+        assert!(parse_assert_slot("   ").is_err());
+
+        let raw_err = parse_assert_slot("tone #ff0000").unwrap_err();
+        assert!(raw_err[0].contains("not a role name"));
+
+        let dup_err = parse_assert_slot("tone accent, tone danger").unwrap_err();
+        assert!(dup_err[0].contains("asserted twice"));
+
+        let unknown_dim = parse_assert_slot("ton accent").unwrap_err();
+        assert!(unknown_dim[0].contains("nearest dimensions: tone"));
+
+        let unknown_tok = parse_assert_slot("tone acc").unwrap_err();
+        assert!(unknown_tok[0].contains("nearest roles: accent"));
     }
 }

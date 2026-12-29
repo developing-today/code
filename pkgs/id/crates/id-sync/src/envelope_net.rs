@@ -21,6 +21,10 @@ use id_core::Refusal;
 use id_core::boundary_surfaces::FrameworkOutcome;
 use id_core::connectivity::connect;
 
+use crate::canonical_envelope::{
+    AdmissionError, Admitted, IngressConsumer, IngressError, IngressOutcome, JournalBufferError,
+    TransportIngress,
+};
 use crate::envelope::Envelope;
 use crate::envelope_outbox::Outcome;
 use crate::host::{Availability, EnvelopeReceived, SessionHost};
@@ -50,6 +54,44 @@ pub enum Reply {
         /// Why it could not be applied now.
         message: String,
     },
+}
+
+/// Converts one ID-ENV carrier unit into the reply used by a live transport.
+///
+/// A buffered journal gap and a full waiting buffer are retryable. Fresh
+/// admissions are acknowledged as applied only after `TransportIngress` has
+/// synchronously routed them to its consumer; redeliveries containing only
+/// duplicates receive the duplicate acknowledgement. All other ingress errors
+/// are deterministic refusals.
+pub fn reply_for_id_env_ingress<C: IngressConsumer>(
+    ingress: &mut TransportIngress<C>,
+    unit: &[u8],
+    now_ms: u64,
+    revoked: impl Fn(&[u8; 32]) -> bool,
+) -> Reply {
+    match ingress.receive_callback(unit, now_ms, revoked) {
+        Ok(IngressOutcome::Admitted(verdicts)) if verdicts.contains(&Admitted::Fresh) => {
+            Reply::Applied
+        }
+        Ok(IngressOutcome::Admitted(verdicts)) if !verdicts.is_empty() => Reply::Duplicate,
+        Ok(IngressOutcome::Admitted(_)) => Reply::Retry {
+            message: "ID-ENV ingress admitted no envelopes".to_owned(),
+        },
+        Ok(IngressOutcome::Buffered { waiting }) => Reply::Retry {
+            message: format!("ID-ENV journal gap buffered ({waiting} waiting)"),
+        },
+        Err(IngressError::JournalBuffer(JournalBufferError::Full { limit })) => Reply::Retry {
+            message: format!("ID-ENV journal waiting buffer is full (limit {limit})"),
+        },
+        Err(IngressError::Admission(AdmissionError::JournalGap { expected, received })) => {
+            Reply::Retry {
+                message: format!("ID-ENV journal gap: expected {expected}, received {received}"),
+            }
+        }
+        Err(error) => Reply::Refused {
+            message: format!("ID-ENV ingress refused: {error}"),
+        },
+    }
 }
 
 /// The server's shared boundary evaluator for direct envelope ingress and

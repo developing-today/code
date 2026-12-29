@@ -9,7 +9,12 @@ use id_tui_shell::form::{self, ANSWER_HINT};
 use id_tui_shell::frames;
 use id_tui_shell::keys::Key;
 use id_tui_shell::present;
+use id_tui_shell::render::{self, Focus};
 use id_tui_shell::session::Session;
+use ratatui::Terminal;
+use ratatui::backend::TestBackend;
+use ratatui::layout::Rect;
+use ratatui::style::Modifier;
 use serde_json::{Map, Value, json};
 
 const TOKEN: &str = "0123456789abcdef0123456789abcdef";
@@ -227,4 +232,66 @@ fn a_json_line_is_chat_when_no_form_is_in_force() {
         app.handle(Input::Key(Key::Enter)),
         Some(Step::Send(frames::chat(line, None).unwrap()))
     );
+}
+
+fn focused_form_fields(app: &App) -> Vec<String> {
+    let panels = app.panels();
+    let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+    terminal.draw(|frame| app.draw(frame)).unwrap();
+    let buffer = terminal.backend().buffer();
+    let document = render::areas(Rect::new(0, 0, 80, 24)).document;
+
+    ["When", "Count"]
+        .iter()
+        .filter_map(|label| {
+            let (line_index, line) = panels
+                .document
+                .iter()
+                .enumerate()
+                .find(|(_, line)| line.contains(*label))?;
+            let y = document.y + 1 + u16::try_from(line_index).unwrap();
+            buffer
+                .cell((document.x + 1, y))
+                .unwrap()
+                .modifier
+                .contains(Modifier::REVERSED)
+                .then(|| line.clone())
+        })
+        .collect()
+}
+
+#[test]
+fn tab_focuses_multi_field_form_in_visual_order_with_one_visible_field() {
+    let mut app = app_with_form();
+    for _ in 0..3 {
+        app.handle(Input::Key(Key::Tab));
+    }
+    assert_eq!(
+        focused_form_fields(&app),
+        vec!["1. When (choice: now, later)"],
+        "Tab from the document should focus the first rendered form field"
+    );
+
+    app.handle(Input::Key(Key::Tab));
+    assert_eq!(
+        focused_form_fields(&app),
+        vec!["2. Count (number: 1..3)"],
+        "the next Tab should focus the next field in visual order"
+    );
+
+    app.handle(Input::Key(Key::BackTab));
+    assert_eq!(
+        focused_form_fields(&app),
+        vec!["1. When (choice: now, later)"],
+        "Shift-Tab should return to the previous form field"
+    );
+
+    app.handle(Input::Key(Key::Tab));
+    app.handle(Input::Key(Key::Tab));
+    assert_eq!(
+        app.keys().prompt.focus,
+        Focus::Chat,
+        "Tab after the final field returns to the JSON answer line"
+    );
+    assert!(focused_form_fields(&app).is_empty());
 }

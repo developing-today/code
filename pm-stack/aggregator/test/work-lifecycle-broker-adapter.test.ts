@@ -71,10 +71,9 @@ describe("QueueSnapshot to MOB-02 lifecycle adapter", () => {
       {
         ...base("2026-12-06T04:06:00.001Z"),
         intrinsic_urgency: { value: "high", source: "test-policy", observed_at: "2026-12-06T04:06:00.001Z" },
-        queue: { eligible: true, high_or_above: true, explicitly_prepared: true },
-        claim: { state: "unclaimed" },
       },
     );
+    expect(input.claim?.state).toBe("unclaimed");
     const evidence = buildLifecycleEvidence(input);
     expect(evidence.broker.state).toBe("present");
     const verdict = projectLifecycleColumn(evidence, {

@@ -27,6 +27,9 @@
 //! audit-blob reference names retained audit material by hash; the blob is
 //! not part of the event and may expire under the retention policy without
 //! altering the signed checkpoint (#2036 §4.5/§5 rule 8).
+//!
+//! Checking a whole session's checkpoints as one chain, away from the
+//! event store, is [`crate::session_replay`].
 
 use std::collections::HashSet;
 
@@ -75,6 +78,15 @@ impl Default for CheckpointPolicy {
     }
 }
 
+impl CheckpointPolicy {
+    /// Whether a checkpoint is due given `event_count` frames accumulated
+    /// and `elapsed_ms` milliseconds elapsed since the segment opened.
+    #[must_use]
+    pub const fn is_due(&self, event_count: u64, elapsed_ms: u64) -> bool {
+        event_count >= self.event_limit || elapsed_ms >= self.interval_ms
+    }
+}
+
 /// Whose MAC key authenticates a participant's frames. The scope is part of
 /// the signed header, so every participant can tell which key a frame's MAC
 /// must verify under before checking it.
@@ -118,6 +130,14 @@ pub struct SessionHeader {
     pub mac_scope: MacScope,
 }
 
+impl SessionHeader {
+    /// Number of participants authorized in this session header.
+    #[must_use]
+    pub const fn participant_count(&self) -> usize {
+        self.participants.len()
+    }
+}
+
 /// One closed segment of a session: the residue a compacted segment leaves
 /// behind (#2034 §5/§7). The checkpoint event that carries it is signed by
 /// the session owner; its signature is the event's own, so no signature
@@ -148,6 +168,20 @@ pub struct SegmentCheckpoint {
     /// the session's retention policy keeps any. The blob is not part of
     /// the event; its later expiry does not alter the signed checkpoint.
     pub audit_blob: Option<Hash>,
+}
+
+impl SegmentCheckpoint {
+    /// Elapsed duration of this segment in milliseconds (saturating at zero).
+    #[must_use]
+    pub const fn duration_ms(&self) -> u64 {
+        self.end_ms.saturating_sub(self.start_ms)
+    }
+
+    /// Whether this checkpoint references a retained audit blob.
+    #[must_use]
+    pub const fn has_audit_blob(&self) -> bool {
+        self.audit_blob.is_some()
+    }
 }
 
 /// What a `session.checkpoint` event carries: the session's header and the
@@ -234,7 +268,7 @@ pub fn check_session_checkpoint(
     if !header
         .participants
         .iter()
-        .all(|participant| seen.insert(participant.as_bytes().to_vec()))
+        .all(|participant| seen.insert(participant.as_bytes()))
     {
         return Err(CheckpointError::Field(
             "a session names a participant twice".to_owned(),
@@ -366,5 +400,22 @@ mod tests {
         bad.segment.start_ms = bad.header.started_ms - 1;
         bad.segment.end_ms = bad.segment.start_ms;
         assert!(check_session_checkpoint(CHECKPOINT_KIND, &bad).is_err());
+    }
+
+    #[test]
+    fn checkpoint_policy_and_segment_observability_helpers() {
+        let policy = CheckpointPolicy::default();
+        assert!(!policy.is_due(0, 0));
+        assert!(!policy.is_due(255, 1_999));
+        assert!(policy.is_due(256, 0));
+        assert!(policy.is_due(0, 2_000));
+
+        let mut cp = checkpoint();
+        assert_eq!(cp.header.participant_count(), 2);
+        assert_eq!(cp.segment.duration_ms(), 1_800);
+        assert!(!cp.segment.has_audit_blob());
+
+        cp.segment.audit_blob = Some(Hash::digest(b"audit"));
+        assert!(cp.segment.has_audit_blob());
     }
 }

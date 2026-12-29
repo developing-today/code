@@ -34,15 +34,14 @@
 //!
 //! The manager is generic over the two resource seams
 //! ([`ListenerFactory`] and [`MountSink`]) so the apply logic is
-//! testable without sockets: `cmd_serve` supplies the real factory
-//! (its listener tasks, preserving each listener's `WebSecurity`)
-//! and the real Explorer mount sink. Wiring those adapters, the
-//! operator-only meta-protocol control surface, and the CLI
-//! publish/unpublish/list commands is the remaining slice-3 work;
-//! the CLI must drive THIS manager (never edit the registry file
-//! independently, and never fall back to a local-store operation
-//! when no serve process is running — the design's control
-//! decision).
+//! testable without sockets. The serve adapters in
+//! [serve_publications](crate::commands::serve_publications) supply real
+//! listeners with their per-bind web security and mount worlds on the
+//! existing Explorer listener. Slice 3 also wired operator-only
+//! meta-protocol control and the publish, unpublish and publications CLI
+//! commands (#10410). The CLI drives the running manager: it neither
+//! edits the registry file independently nor falls back to a local-store
+//! mutation when no serve process is running.
 
 use std::collections::BTreeMap;
 use std::net::SocketAddr;

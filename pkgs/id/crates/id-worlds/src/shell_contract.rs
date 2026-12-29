@@ -76,6 +76,8 @@ pub enum Side {
 pub enum FrameClass {
     /// Becomes one committed, journaled world event.
     Event,
+    /// Mutates the world's bounded content-addressed blob store; journaled but not event-projected.
+    Blob,
     /// Connection-local presentation context; never journaled.
     Ephemeral,
     /// Read-only; never journaled.
@@ -614,7 +616,7 @@ impl<'c> Conformance<'c> {
                 Err(message) => self.violate(Side::Client, message),
             }
         }
-        self.index += 1;
+        self.index = self.index.saturating_add(1);
     }
 
     /// Record a frame the host sent.
@@ -632,7 +634,7 @@ impl<'c> Conformance<'c> {
                 Phase::Joined | Phase::Closed => {}
             }
         }
-        self.index += 1;
+        self.index = self.index.saturating_add(1);
     }
 
     fn violate(&mut self, side: Side, message: String) {
@@ -678,8 +680,9 @@ pub fn check_transcript(contract: &ShellContract, text: &str) -> anyhow::Result<
             continue;
         }
         let entry: TranscriptLine =
-            id_core::json_unique::from_slice_without_duplicate_keys(line.as_bytes())
-                .map_err(|error| anyhow::anyhow!("transcript line {}: {error}", number + 1))?;
+            id_core::json_unique::from_slice_without_duplicate_keys(line.as_bytes()).map_err(
+                |error| anyhow::anyhow!("transcript line {}: {error}", number.saturating_add(1)),
+            )?;
         match entry.from {
             Side::Client => check.client(&entry.frame),
             Side::Server => check.server(&entry.frame),
@@ -1254,3 +1257,61 @@ fn check_suite_shell(
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests;
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod shell_contract_proptests {
+    use super::*;
+    use proptest::prelude::*;
+
+    proptest! {
+        #[test]
+        fn whitespace_only_transcripts_always_pass_with_zero_violations(
+            blank_lines in proptest::collection::vec("[ \t]{0,8}", 0..12),
+        ) {
+            let contract = ShellContract::embedded().unwrap();
+            let text = blank_lines.join("\n");
+            let violations = check_transcript(contract, &text).unwrap();
+            prop_assert!(violations.is_empty());
+        }
+
+        #[test]
+        fn malformed_transcript_lines_report_exact_one_based_line_number(
+            leading_blanks in 0usize..8,
+            garbage in "[a-zA-Z0-9_]{1,24}",
+        ) {
+            let contract = ShellContract::embedded().unwrap();
+            let mut text = "\n".repeat(leading_blanks);
+            text.push_str(&garbage);
+            let err = check_transcript(contract, &text).unwrap_err();
+            let expected = format!("transcript line {}", leading_blanks + 1);
+            prop_assert!(
+                err.to_string().contains(&expected),
+                "expected error containing {expected:?}, got {err}"
+            );
+        }
+
+        #[test]
+        fn unknown_client_and_server_frame_types_record_monotonic_violation_indices(
+            unknown_types in proptest::collection::vec("nonexistent_[a-z]{1,12}", 1..12),
+            is_client in proptest::collection::vec(any::<bool>(), 1..12),
+        ) {
+            let contract = ShellContract::embedded().unwrap();
+            let mut check = Conformance::new(contract);
+            let count = unknown_types.len().min(is_client.len());
+            for i in 0..count {
+                let frame = serde_json::json!({ "type": unknown_types[i] });
+                if is_client[i] {
+                    check.client(&frame);
+                } else {
+                    check.server(&frame);
+                }
+            }
+            let violations = check.finish();
+            prop_assert!(!violations.is_empty());
+            for pair in violations.windows(2) {
+                prop_assert!(pair[0].index <= pair[1].index);
+            }
+        }
+    }
+}

@@ -5,7 +5,7 @@ The ci events ledger lives in Turso `fleet-platform.ci_events`. The
 design's retention rule is 90 days hot; this script is the prune that
 enforces it:
 
-    DELETE FROM ci_events WHERE received_at < datetime('now', '-90 days')
+    DELETE FROM ci_events WHERE datetime(received_at) < datetime('now', '-90 days')
 
 Usage: prune-ci-events.py [--days N] [--dry-run]
 
@@ -70,25 +70,45 @@ def scalar(result):
     return result["rows"][0][0]["value"]
 
 
+def retention_where_clause(days):
+    return f"datetime(received_at) < datetime('now', '-{days} days')"
+
+
+MAX_DAYS = 3650  # 10 years: past this, SQLite datetime() overflows to
+# NULL for huge values and the prune silently deletes nothing (#23770).
+
+
 def main():
-    ap = argparse.ArgumentParser(description=__doc__)
+    # Strict operator contract (#23770): no abbreviated flags, no
+    # duplicate options silently last-winning, and a bounded retention
+    # window — all refused with usage exit 2 before any token fetch.
+    ap = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     ap.add_argument(
         "--days",
         type=int,
-        default=90,
+        action="append",
         help="hot retention window in days (default 90, per #5693 design)",
     )
     ap.add_argument(
         "--dry-run",
-        action="store_true",
+        action="count",
+        default=0,
         help="count the rows past the window without deleting",
     )
     args = ap.parse_args()
-    if args.days < 1:
-        raise SystemExit("--days must be positive")
+    if args.days is not None and len(args.days) > 1:
+        ap.error("--days must appear at most once")
+    if args.dry_run > 1:
+        ap.error("--dry-run must appear at most once")
+    args.days = args.days[0] if args.days else 90
+    args.dry_run = bool(args.dry_run)
+    if not 1 <= args.days <= MAX_DAYS:
+        ap.error(f"--days must be between 1 and {MAX_DAYS}")
 
     token = get_token()
-    where = f"received_at < datetime('now', '-{args.days} days')"
+    # Normalize ISO-8601 values (including their `T` separator and offset)
+    # before comparison. The Worker cron uses the same SQLite expression.
+    where = retention_where_clause(args.days)
     total = scalar(execute(token, "SELECT count(*) FROM ci_events"))
     stale = scalar(execute(token, f"SELECT count(*) FROM ci_events WHERE {where}"))
     print(f"ci_events total={total} past-{args.days}d={stale}")

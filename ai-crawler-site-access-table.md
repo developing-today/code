@@ -518,6 +518,15 @@ github.com, news.ycombinator.com, substack.com, tumblr.com, bsky.app, joinmastod
 
 - Findings:
   - _(add findings here)_
+  - **2026-12-12 — `id-launchpad.developing-today.workers.dev`**: `/version` and `/try/player/catalog.json` returned HTTP 403 with Python's default User-Agent; the documented Chrome 131 browser User-Agent returned HTTP 200 JSON for both. This fallback retrieved public data only and does not establish ordinary-client access.
+
+### Package registries
+
+#### crates.io
+
+- Findings:
+  - 2026-12-10: `https://crates.io/api/v1/crates/<crate>` and `/dependencies` returned HTTP 403 to a default `curl` request. The documented Chrome 131 browser User-Agent returned HTTP 200 JSON for public crate metadata. This fallback was used only to retrieve package metadata; it does not establish ordinary-client access.
+  - Reverified 2026-12-16: the same default-`curl` 403 and Chrome-131 JSON success held for `/api/v1/crates/iroh-docs`, `/iroh-blobs`, and `/iroh-docs/0.101.0/dependencies`.
 
 ## General retrieval tips
 

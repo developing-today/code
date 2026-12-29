@@ -2,6 +2,7 @@ package mcpclient_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -325,5 +326,37 @@ func TestScanClassifiesExitingSupervisorAsStale(t *testing.T) {
 					outcomes[0].Action, outcomes[0].Detail)
 			}
 		})
+	}
+}
+
+// Regression for #28173: TerminateSupervisorSocket must not unlink the socket
+// or return nil while the child is still alive/unreaped. A child that delays
+// exit after SIGTERM makes the former async-kill race deterministic.
+func TestSupervisedTerminateReapsBeforeReplying(t *testing.T) {
+	dir := t.TempDir()
+	opts := phase3Opts(dir, "slow-exit", "sh", "-c", `trap 'sleep 0.25; exit 0' TERM; while :; do sleep 0.1; done`)
+	sock := mcpclient.SupervisorSocketPath(dir, "slow-exit")
+
+	tr, err := mcpclient.NewSupervised(opts)
+	if err != nil {
+		t.Fatalf("attach: %v", err)
+	}
+	pid := tr.PID()
+	defer killChild(t, tr)
+	if err := tr.Close(); err != nil {
+		t.Fatalf("detach: %v", err)
+	}
+	waitAttachFree(t, opts)
+
+	if err := mcpclient.TerminateSupervisorSocket(sock); err != nil {
+		t.Fatalf("terminate: %v", err)
+	}
+	// No polling: child must already be reaped (ESRCH) and socket unlinked
+	// the instant TerminateSupervisorSocket returns nil.
+	if err := syscall.Kill(pid, 0); !errors.Is(err, syscall.ESRCH) {
+		t.Fatalf("child %d not reaped when TerminateSupervisorSocket returned (kill err=%v)", pid, err)
+	}
+	if _, err := os.Stat(sock); !os.IsNotExist(err) {
+		t.Fatalf("supervisor socket %s still exists after TerminateSupervisorSocket returned (err=%v)", sock, err)
 	}
 }

@@ -718,3 +718,15 @@ sub-issue of #9097.
   classes, delta→filter→land→promote pipeline, guardrails, plan ceiling,
   runbook); 2026-11-23 Atlas sources/consumers research (§2.1 item-1 holder
   - status "no connector built", §2.7 candidates, §4 gates).
+
+## Wave 5 Cross-Programme & Live Surface Addendum (2026-12-20)
+
+- **Programme Status & Census Ledger:** [`doc/living/program-status-tracker/README.md`](living/program-status-tracker/README.md) · [`census-verification-ledger.md`](living/program-status-tracker/census-verification-ledger.md)
+- **Research Catalog (34 entries):** [`doc/living/research-catalog/README.md`](living/research-catalog/README.md) (Root Epic `#28659`, BM25 + `[[` bridge `#28661`, `agent-fs`/`llm-wiki` spike `#28663`, research `#28664`–`#28669`)
+- **ROC Arcade Program & Per-Game Docs (298 indexed):** [`doc/roc-arcade-program/games/INDEX.md`](roc-arcade-program/games/INDEX.md) (`#28437`, `#28438`, `#28443`–`#28455`, `#28315`–`#28324`, `#28140`, `#28142`)
+- **Drive Exchange & Batch Automation:** `#20785`, Root Epic `#28658`, CI-gate runner `#28662`, Wave 4 tracking `#28687`, Sheet `1Nt3NcbIgpsjPsOHOC1UAJJxxB-4P8PrC045BAddBIHE`
+- **Live Cloudflare / Fleet Surfaces:**
+  - `https://id-launchpad.developing-today.workers.dev` (HTTP 200 @ `1231b38d`)
+  - `https://id-hosted-worker.developing-today.workers.dev` (HTTP 503 fail-closed, D1 `daf46d3c-3961-4ed7-8318-cf0bec6d2294`, GHA `50694208149`/`50694568454`, `#27686`, `#28660`)
+  - `https://id-explorer.developing-today.workers.dev` (Access-gated)
+  - Related: `#27657`, `#27692`, `#25896`, `#25900` (closed via `#28651`), `#25907` (landed via `#28652`), `#13926`, `#8805`

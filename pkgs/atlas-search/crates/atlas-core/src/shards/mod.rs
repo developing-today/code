@@ -7,7 +7,10 @@
 //!   databases, each candidate's `atlas_manifest` table is the
 //!   self-description that is read and cross-checked against the
 //!   name (manifest fan-out at startup). New shards join by
-//!   existing, never by code change. The registry-of-record
+//!   existing, never by code change. Physical enumeration is
+//!   candidate discovery only: with [`DiscoveryOptions::catalog`]
+//!   set, the #6057 §6.3 gate serves exactly the committed
+//!   generation's manifest list (see [`catalog`]). The registry-of-record
 //!   alternative (a registry DB) is deliberately not used: the pilot
 //!   registry DB was deleted in the 2026-11-06 spike cleanup and the
 //!   staging-tier registry (#5669) tracks *staging units*, not scan
@@ -23,7 +26,10 @@
 //! * **Fan-out** ([`scan`]): exact cosine scan, top-k per shard, in
 //!   parallel, merged by distance with internal shards winning ties.
 
+pub mod catalog;
 pub mod content;
+pub mod embed_store;
+pub mod keyword;
 pub mod local;
 pub mod scan;
 
@@ -34,22 +40,30 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 use sha2::{Digest, Sha256};
 
 use crate::error::{Error, Result};
 use crate::filters::Sensitivity;
 use crate::turso::{HttpTransport, PipelineTransport};
-use crate::types::Stmt;
+use crate::types::{Stmt, Value};
 
+pub use catalog::{CATALOG_FORMAT, CommittedCatalog, CommittedShard};
 pub use content::{
     ContentStore, ContentStores, content_store_name, discover_content_stores,
     parse_content_store_name,
 };
+pub use embed_store::ShardEmbeddingStore;
+pub use keyword::{
+    KeywordStore, KeywordStores, discover_keyword_stores, keyword_store_name,
+    parse_keyword_store_name,
+};
 pub use local::{DirLister, LocalShardTransport, ReplicaHomeLister, replica_home_targets};
 pub use scan::{
-    FanoutBranch, FanoutQuery, FanoutResult, MultiFanoutQuery, ShardHit, ShardedBackend,
-    fanout_scan, fanout_scan_multi, fuse_model_branches, merge_top_k,
+    FANOUT_CANCELLED, FanoutBranch, FanoutQuery, FanoutResult, MergeProof, MultiFanoutQuery,
+    ShardHit, ShardPage, ShardProof, ShardedBackend, fanout_scan, fanout_scan_multi,
+    fanout_scan_multi_streaming, fanout_scan_streaming, fuse_model_branches, merge_top_k,
 };
 
 /// Name prefix shared by every core-tier database (scan shards and
@@ -60,7 +74,8 @@ pub const SHARD_PREFIX: &str = "atlas-core-";
 
 /// A physical sensitivity level (design 4.2): separate databases,
 /// separate credentials.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Tier {
     Public,
     Internal,
@@ -503,6 +518,22 @@ pub struct ShardInfo {
     pub source_unit: Option<String>,
     /// `count(*)` of `chunks` at discovery time.
     pub chunks: u64,
+    /// Whether discovery verified a usable DiskANN index over the
+    /// set's vector table on this shard (#32979): the index and its
+    /// shadow table are both registered and the shadow's row count
+    /// equals the vector table's row count. Index-mode fan-out
+    /// queries use the index only on shards where this holds; every
+    /// other shard is scanned exactly. (The current tursodb shard
+    /// engine cannot create vector indexes at all, so this is false
+    /// on every shard until the engine gains index support or a
+    /// shard is rebuilt on the libsql engine.)
+    pub vec_index: bool,
+    /// Whether the shard carries the session-metadata tables
+    /// (messages link rows + sessions + session_labels) that the
+    /// fan-out's session-filtered statements join against (#34290).
+    /// Probed at discovery; a session-filtered query that selects
+    /// a shard without them fails loudly, naming the shard.
+    pub session_metadata: bool,
     pub endpoint: ShardEndpoint,
 }
 
@@ -523,6 +554,10 @@ pub struct ShardSet {
     /// service's maximum). Per-caller ceilings can only narrow it.
     discovery_ceiling: TierCeiling,
     pub rejections: Vec<Rejection>,
+    /// The committed catalog generation this set is pinned to, if
+    /// discovery ran through the #6057 §6.3 visibility gate. `None`
+    /// means physical enumeration only (ungated legacy path).
+    catalog: Option<CommittedCatalog>,
 }
 
 impl ShardSet {
@@ -600,11 +635,12 @@ impl ShardSet {
             .iter()
             .map(|s| {
                 format!(
-                    "{}\t{}\t{}\t{}",
+                    "{}\t{}\t{}\t{}\t{}",
                     s.name,
                     s.tier,
                     s.chunks,
-                    s.source_unit.as_deref().unwrap_or("")
+                    s.source_unit.as_deref().unwrap_or(""),
+                    s.vec_index as u8
                 )
             })
             .collect();
@@ -617,6 +653,20 @@ impl ShardSet {
         let mut h = Sha256::new();
         h.update(self.snapshot_material().as_bytes());
         h.finalize().iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    /// The committed generation this set is pinned to (`None` when
+    /// discovery ran ungated).
+    pub fn catalog_generation(&self) -> Option<u64> {
+        self.catalog.as_ref().map(|c| c.generation)
+    }
+
+    /// The committed-generation snapshot id (design #6057 §6.3): the
+    /// id a fresh fan-out pins at query start and result-cache keying
+    /// must consume. `None` when discovery ran ungated, in which case
+    /// only the physical [`ShardSet::snapshot_id`] exists.
+    pub fn catalog_snapshot_id(&self) -> Option<String> {
+        self.catalog.as_ref().map(|c| c.snapshot_id())
     }
 }
 
@@ -644,6 +694,14 @@ pub struct DiscoveryOptions {
     /// so a search never silently covers fewer shards than the
     /// corpus has. `lenient` records them as [`Rejection`]s instead.
     pub lenient: bool,
+    /// Opt-in #6057 §6.3 visibility gate: when set, discovery serves
+    /// exactly this generation's committed manifest list. A physical
+    /// shard absent from the catalog is refused before probing, a
+    /// committed shard missing from the listing is reported, and a
+    /// manifest disagreeing with its committed entry is refused.
+    /// `None` (the default) keeps the legacy physical-enumeration
+    /// behavior unchanged.
+    pub catalog: Option<CommittedCatalog>,
 }
 
 impl DiscoveryOptions {
@@ -654,6 +712,7 @@ impl DiscoveryOptions {
             allow_mixed_models: false,
             vec_table: crate::types::DEFAULT_VEC_TABLE.to_string(),
             lenient: false,
+            catalog: None,
         }
     }
 }
@@ -669,7 +728,9 @@ fn probe(
     connector: &dyn ShardConnector,
     c: &Candidate,
     expected_embedding_model: &str,
+    committed: Option<&CommittedShard>,
     allow_mixed_models: bool,
+    vec_table: &str,
 ) -> Result<(ShardInfo, Arc<dyn ShardTransport>)> {
     let t = connector.connect(&c.endpoint, c.tier)?;
     let m = Manifest::read(t.as_ref())
@@ -714,6 +775,33 @@ fn probe(
         }
         _ => {}
     }
+    // #6057 §6.3 gate: the manifest must agree with the committed
+    // generation entry. A mismatch means the prepare and the commit
+    // disagree, so reconciliation (§6.4) must quarantine first; the
+    // shard is refused rather than served or silently dropped.
+    if let Some(entry) = committed {
+        if entry.expected_chunks != m.expected_chunks {
+            return Err(Error::fatal(format!(
+                "shard {}: manifest expected_chunks `{}` disagrees with committed generation entry `{}`",
+                c.endpoint.name,
+                m.expected_chunks
+                    .map(|n| n.to_string())
+                    .unwrap_or_else(|| "-".to_string()),
+                entry
+                    .expected_chunks
+                    .map(|n| n.to_string())
+                    .unwrap_or_else(|| "-".to_string()),
+            )));
+        }
+        if entry.embedding_model != m.embedding_model {
+            return Err(Error::fatal(format!(
+                "shard {}: manifest embedding_model `{}` disagrees with committed generation entry `{}`",
+                c.endpoint.name,
+                m.embedding_model.as_deref().unwrap_or("-"),
+                entry.embedding_model.as_deref().unwrap_or("-"),
+            )));
+        }
+    }
     let n = t
         .pipeline(&[Stmt::new("SELECT COUNT(*) AS n FROM chunks", vec![])])?
         .into_iter()
@@ -723,6 +811,8 @@ fn probe(
         .ok_or_else(|| {
             Error::backend(format!("shard {}: chunk count unreadable", c.endpoint.name))
         })?;
+    let vec_index = vec_index_verified(t.as_ref(), vec_table);
+    let session_metadata = session_metadata_present(t.as_ref());
     Ok((
         ShardInfo {
             name: c.endpoint.name.clone(),
@@ -733,10 +823,73 @@ fn probe(
             embedding_model: m.embedding_model.clone().unwrap_or_default(),
             source_unit: m.source_unit.clone(),
             chunks: n.max(0) as u64,
+            vec_index,
+            session_metadata,
             endpoint: c.endpoint.clone(),
         },
         t,
     ))
+}
+
+/// Whether the shard carries all three session-metadata tables
+/// (#34290): messages, sessions, session_labels. Best-effort like
+/// [`vec_index_verified`]: any probe error reads as absent, and
+/// the fan-out's session-filter gate fails loudly at query time
+/// for a selected shard without them.
+fn session_metadata_present(t: &dyn ShardTransport) -> bool {
+    let probe = (|| -> Option<bool> {
+        let rows = t
+            .pipeline(&[Stmt::new(
+                "SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' \
+                 AND name IN ('messages', 'sessions', 'session_labels')",
+                vec![],
+            )])
+            .ok()?
+            .into_iter()
+            .next()?;
+        Some(rows.into_iter().next()?.get_i64("n")? == 3)
+    })();
+    probe.unwrap_or(false)
+}
+
+/// Whether the shard carries a *verified* DiskANN index over
+/// `vec_table` (#32979): the index (`{vec_table}_idx`) and its
+/// shadow table are both registered, and the shadow holds exactly
+/// the vector table's row count. Anything else — no index, a
+/// half-built shadow (an interrupted build leaves the index
+/// registered with an empty shadow, which is how the December
+/// monolith build false-succeeded), or any probe error — reads as
+/// no index, and the fan-out scans the shard exactly. Discovery
+/// never fails over this probe: an unverifiable index is simply
+/// not used.
+fn vec_index_verified(t: &dyn ShardTransport, vec_table: &str) -> bool {
+    let idx = format!("{vec_table}_idx");
+    let shadow = format!("{idx}_shadow");
+    let probe = (|| -> Option<bool> {
+        let rows = t
+            .pipeline(&[Stmt::new(
+                "SELECT name FROM sqlite_master WHERE name IN (?, ?)",
+                vec![Value::text(idx.as_str()), Value::text(shadow.as_str())],
+            )])
+            .ok()?
+            .into_iter()
+            .next()?;
+        let present: Vec<&str> = rows.iter().filter_map(|r| r.get_text("name")).collect();
+        if !present.contains(&idx.as_str()) || !present.contains(&shadow.as_str()) {
+            return Some(false);
+        }
+        let counts = t
+            .pipeline(&[
+                Stmt::new(format!("SELECT COUNT(*) AS n FROM {vec_table}"), vec![]),
+                Stmt::new(format!("SELECT COUNT(*) AS n FROM {shadow}"), vec![]),
+            ])
+            .ok()?;
+        let mut it = counts.into_iter();
+        let vtab = it.next()?.into_iter().next()?.get_i64("n")?;
+        let sh = it.next()?.into_iter().next()?.get_i64("n")?;
+        Some(vtab > 0 && vtab == sh)
+    })();
+    probe.unwrap_or(false)
 }
 
 /// Resolve the shard set: list candidates, drop everything that is
@@ -803,12 +956,74 @@ pub fn discover(
         ))
     });
 
+    // #6057 §6.3 visibility gate: physical enumeration above is
+    // candidate discovery only. When a committed catalog is pinned,
+    // an uncommitted physical shard is refused before probing (an
+    // incomplete prepare has no commit record and stays invisible),
+    // and a committed shard absent from the listing is reported
+    // rather than silently skipped (never serve fewer shards than
+    // the committed generation names).
+    if let Some(cat) = &opts.catalog {
+        let mut gated = Vec::with_capacity(candidates.len());
+        for c in candidates {
+            if cat.lookup(&c.endpoint.name).is_none() {
+                let reason = format!(
+                    "not in committed catalog generation {}; physical existence is not a visibility commit",
+                    cat.generation
+                );
+                if opts.lenient {
+                    rejections.push(Rejection {
+                        name: c.endpoint.name.clone(),
+                        reason,
+                    });
+                } else {
+                    return Err(Error::fatal(format!("shard {}: {reason}", c.endpoint.name)));
+                }
+            } else {
+                gated.push(c);
+            }
+        }
+        candidates = gated;
+        for entry in &cat.shards {
+            if !opts.ceiling.admits(entry.tier) || !connector.can_open(entry.tier) {
+                continue;
+            }
+            let seen = candidates.iter().any(|c| c.endpoint.name == entry.name)
+                || rejections.iter().any(|r| r.name == entry.name);
+            if !seen {
+                let reason = format!(
+                    "committed in catalog generation {} but not listed; refusing a fan-out over fewer shards than committed",
+                    cat.generation
+                );
+                if opts.lenient {
+                    rejections.push(Rejection {
+                        name: entry.name.clone(),
+                        reason,
+                    });
+                } else {
+                    return Err(Error::fatal(format!("shard {}: {reason}", entry.name)));
+                }
+            }
+        }
+    }
+
     let probed: Vec<Result<(ShardInfo, Arc<dyn ShardTransport>)>> = std::thread::scope(|scope| {
         let handles: Vec<_> = candidates
             .iter()
             .map(|c| {
                 scope.spawn(move || {
-                    probe(connector, c, &opts.embedding_model, opts.allow_mixed_models)
+                    let entry = opts
+                        .catalog
+                        .as_ref()
+                        .and_then(|cat| cat.lookup(&c.endpoint.name));
+                    probe(
+                        connector,
+                        c,
+                        &opts.embedding_model,
+                        entry,
+                        opts.allow_mixed_models,
+                        &opts.vec_table,
+                    )
                 })
             })
             .collect();
@@ -842,6 +1057,7 @@ pub fn discover(
         vec_table: opts.vec_table.clone(),
         discovery_ceiling: opts.ceiling,
         rejections,
+        catalog: opts.catalog.clone(),
     })
 }
 
@@ -913,6 +1129,95 @@ pub fn open_from_spec_with_options(
         )));
     };
     Ok(Arc::new(set))
+}
+
+/// Open the tier content stores named by the same spec a shard set
+/// was opened with (#34290): the spec grammar is
+/// [`open_from_spec`]'s — `dir:<path>` / `replica:<path>` list a
+/// directory's databases, `turso[:<org>]` lists the org's — and the
+/// content stores among the listed databases are discovered at
+/// `ceiling`. Serve wiring attaches the result wherever it attaches
+/// shards, so hydration moves off the wrapped monolith together
+/// with the vector branch.
+pub fn open_content_stores_from_spec(
+    spec: &str,
+    ceiling: TierCeiling,
+) -> Result<Arc<ContentStores>> {
+    let stores = if let Some(dir) = spec.strip_prefix("dir:") {
+        discover_content_stores(
+            &DirLister { dir: dir.into() },
+            &StdConnector::local_files(),
+            ceiling,
+        )?
+    } else if let Some(dir) = spec.strip_prefix("replica:") {
+        discover_content_stores(
+            &ReplicaHomeLister {
+                dir: dir.into(),
+                org: DEFAULT_TURSO_ORG.to_string(),
+            },
+            &StdConnector::local_files(),
+            ceiling,
+        )?
+    } else if spec == "turso" || spec.starts_with("turso:") {
+        let org = spec.strip_prefix("turso:").unwrap_or(DEFAULT_TURSO_ORG);
+        discover_content_stores(
+            &TursoApiLister::from_env(org)?,
+            &StdConnector {
+                creds: TierCredentials::from_env(),
+                local_files: false,
+            },
+            ceiling,
+        )?
+    } else {
+        return Err(Error::fatal(format!(
+            "shard spec `{spec}` is not `dir:<path>`, `replica:<path>` or `turso[:<org>]`"
+        )));
+    };
+    Ok(Arc::new(stores))
+}
+
+/// Open the tier keyword stores named by the same spec a shard
+/// set was opened with (#34290): the spec grammar is
+/// [`open_from_spec`]'s, and the keyword stores among the listed
+/// databases are discovered at `ceiling`. Serve wiring attaches
+/// the result wherever it attaches shards and content stores, so
+/// the keyword branch moves off the wrapped monolith together
+/// with the vector branch and hydration.
+pub fn open_keyword_stores_from_spec(
+    spec: &str,
+    ceiling: TierCeiling,
+) -> Result<Arc<KeywordStores>> {
+    let stores = if let Some(dir) = spec.strip_prefix("dir:") {
+        discover_keyword_stores(
+            &DirLister { dir: dir.into() },
+            &StdConnector::local_files(),
+            ceiling,
+        )?
+    } else if let Some(dir) = spec.strip_prefix("replica:") {
+        discover_keyword_stores(
+            &ReplicaHomeLister {
+                dir: dir.into(),
+                org: DEFAULT_TURSO_ORG.to_string(),
+            },
+            &StdConnector::local_files(),
+            ceiling,
+        )?
+    } else if spec == "turso" || spec.starts_with("turso:") {
+        let org = spec.strip_prefix("turso:").unwrap_or(DEFAULT_TURSO_ORG);
+        discover_keyword_stores(
+            &TursoApiLister::from_env(org)?,
+            &StdConnector {
+                creds: TierCredentials::from_env(),
+                local_files: false,
+            },
+            ceiling,
+        )?
+    } else {
+        return Err(Error::fatal(format!(
+            "shard spec `{spec}` is not `dir:<path>`, `replica:<path>` or `turso[:<org>]`"
+        )));
+    };
+    Ok(Arc::new(stores))
 }
 
 #[cfg(test)]

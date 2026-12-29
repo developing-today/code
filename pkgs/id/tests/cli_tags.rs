@@ -11,6 +11,15 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::str::FromStr;
 
+/// Resolves the `id` binary under test: a runtime `CARGO_BIN_EXE_id`
+/// (set when the test package has been relocated) wins over the
+/// compile-time path Cargo baked in at build time.
+fn id_bin() -> PathBuf {
+    std::env::var_os("CARGO_BIN_EXE_id")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_BIN_EXE_id")))
+}
+
 use id::event_store::EventStore;
 use id::waiting::WaitingLimits;
 use p2panda_core::Hash;
@@ -25,7 +34,7 @@ struct Node {
 impl Node {
     /// Runs `id` as this node, with the shared event store.
     fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_id"))
+        Command::new(id_bin())
             .arg("--data-dir")
             .arg(&self.dir)
             .arg("--event-store")

@@ -173,15 +173,73 @@ const missingStamps = (entry, stamps) => {
   return missing;
 };
 
-// One O_APPEND write of the whole line: concurrent appenders cannot
-// interleave partial lines. Creates the parent directory and the file
-// on first append. Throws on failure; callers decide what that means
-// (record() treats it as a no-op).
+// Remove insignificant JSON whitespace without decoding strings or numbers.
+// JSON.parse validates the input before this runs, so the scanner only needs
+// to distinguish quoted strings and their escapes.
+const compactJson = (raw) => {
+  let output = '';
+  let inString = false;
+  let escaped = false;
+  for (const char of raw.trim()) {
+    if (inString) {
+      output += char;
+      if (escaped) escaped = false;
+      else if (char === '\\') escaped = true;
+      else if (char === '"') inString = false;
+    } else if (char === '"') {
+      output += char;
+      inString = true;
+    } else if (!/\s/.test(char)) {
+      output += char;
+    }
+  }
+  return output;
+};
+
+// Preserve valid JSON value bytes while adding only absent stamps. Parsing is
+// used for validation and object-key presence, but serializing the parsed
+// object would coerce values such as 9007199254740993 and 1e400.
+const serializeEntry = (raw, entry, stamps) => {
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    // Loose text was normalized by normaliseInput; it has no JSON token span
+    // to preserve and keeps the existing serialization behavior.
+    return JSON.stringify(entry);
+  }
+
+  const source = compactJson(raw);
+  const objectInput = parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed);
+  const stampFields = Object.entries(stamps)
+    .filter(([key]) => objectInput ? !Object.hasOwn(parsed, key) : key !== 'note')
+    .map(([key, value]) => `${JSON.stringify(key)}:${JSON.stringify(value)}`);
+
+  if (objectInput) {
+    if (stampFields.length === 0) return source;
+    const close = source.length - 1;
+    const comma = Object.keys(parsed).length > 0 ? ',' : '';
+    return `${source.slice(0, close)}${comma}${stampFields.join(',')}${source.slice(close)}`;
+  }
+
+  const note = `"note":${source}`;
+  return `{${note}${stampFields.length > 0 ? `,${stampFields.join(',')}` : ''}}`;
+};
+
+// O_APPEND writes are retried until the whole line is present. Creates the
+// parent directory and the file on first append. Throws on failure; callers
+// decide what that means (record() treats it as a no-op).
 export const appendLine = (file, line) => {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const fd = fs.openSync(file, 'a');
   try {
-    fs.writeSync(fd, line.endsWith('\n') ? line : `${line}\n`);
+    const data = Buffer.from(line.endsWith('\n') ? line : `${line}\n`);
+    let offset = 0;
+    while (offset < data.length) {
+      const written = fs.writeSync(fd, data, offset, data.length - offset);
+      if (written <= 0) throw new Error('writeSync made no progress');
+      offset += written;
+    }
   } finally {
     fs.closeSync(fd);
   }
@@ -198,7 +256,7 @@ export const record = (
     const stamps = discoverStamps({ cwd, env, now });
     const { entry, quarantine } = normaliseInput(raw, stamps);
     if (entry !== undefined) {
-      appendLine(file, JSON.stringify(entry));
+      appendLine(file, serializeEntry(raw, entry, stamps));
       return 'recorded';
     }
     if (quarantine !== undefined) {

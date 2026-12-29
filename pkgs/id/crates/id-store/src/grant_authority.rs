@@ -24,8 +24,9 @@
 //!
 //! This module only reads. Serving a `snapshot_once` grant's snapshot,
 //! and recording it with [`GrantSet::consume_snapshot`], is the
-//! caller's step; persisting grants is a later slice of #14790. Notes
-//! carry no stable collection here, so only object-scoped grants match.
+//! caller's step; [`crate::grant_store`] keeps each owner's set across
+//! restarts (#22244). Notes carry no stable collection here, so only
+//! object-scoped grants match.
 
 use std::collections::BTreeSet;
 
@@ -62,8 +63,11 @@ pub fn requester_for(reader: AuthorKey, groups: &GroupRoles, grants: &GrantSet) 
     }
 }
 
-/// Parses a 32-byte hex id; `None` for anything else.
+/// Parses a canonical 64-character lowercase hex 32-byte id; `None` for anything else.
 fn parse_hash(id: &str) -> Option<Hash> {
+    if id.len() != 64 || !id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+        return None;
+    }
     let bytes: [u8; 32] = hex::decode(id).ok()?.try_into().ok()?;
     Some(Hash::from_bytes(bytes))
 }
@@ -296,5 +300,35 @@ mod tests {
         log.create(hash(12), author(1), content(b"open")).unwrap();
         // No recorded policy, no defaults: public. No grants at all.
         assert!(check(&log, hash(12), author(8), &GrantSet::new()));
+    }
+
+    #[test]
+    fn test_non_canonical_uppercase_group_hex_is_rejected() {
+        let log = private_note();
+        let group = hash(0xab);
+        let uppercase = group.to_hex().to_ascii_uppercase();
+        assert_ne!(uppercase, group.to_hex());
+        let mut grants = GrantSet::new();
+        grants
+            .insert_root(read_grant(
+                "g-upper",
+                author(1),
+                Subject::Group(uppercase),
+                hash(10),
+            ))
+            .unwrap();
+        let groups = GroupRoles::new(move |g, member| {
+            (g == group && member == author(4)).then_some(NoteRole::Read)
+        });
+        assert!(requester_for(author(4), &groups, &grants).groups.is_empty());
+        assert!(!may_read_with_grants(
+            &log,
+            hash(10),
+            author(4),
+            &groups,
+            &ReadDefaults::none(),
+            &grants,
+            NOW,
+        ));
     }
 }

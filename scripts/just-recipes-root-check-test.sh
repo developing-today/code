@@ -72,6 +72,17 @@ check_fail 'invalid committed JSON'
 
 cp "$tmp/pristine.json" just-recipes.json
 cp "$tmp/pristine.json" "$FRESH"
+printf '{"recipes":{},"aliases":{}}' >just-recipes.json
+printf '{"recipes":{},"aliases":{}}' >"$FRESH"
+check_fail 'both sides empty (#23811)'
+cp "$tmp/pristine.json" just-recipes.json
+printf '{"recipes":{},"aliases":{}}' >"$FRESH"
+check_fail 'fresh side empty (#23811)'
+printf '{"recipes":{},"aliases":{}}' >just-recipes.json
+cp "$tmp/pristine.json" "$FRESH"
+check_fail 'committed side empty (#23811)'
+cp "$tmp/pristine.json" just-recipes.json
+cp "$tmp/pristine.json" "$FRESH"
 jq '.recipes.run.doc = "decoy"' just-recipes.json >"$tmp/elsewhere/just-recipes.json"
 if ! (cd "$tmp/elsewhere" && bash "$script" >"$tmp/output" 2>&1); then
   cat "$tmp/output"
@@ -85,4 +96,79 @@ if (cd "$tmp/elsewhere" && bash "$script" >"$tmp/output" 2>&1); then
   echo "unexpected success: foreign-CWD drifted fixture with matching decoy" >&2
   exit 1
 fi
+# #23804: vacuous / misshapen / FIFO committed file must fail by name.
+cp "$tmp/pristine.json" just-recipes.json
+printf '{"recipes":{},"aliases":{}}\n' >just-recipes.json
+printf '{"recipes":{},"aliases":{}}\n' >"$FRESH"
+check_fail 'vacuous empty recipes both sides'
+printf '{}\n' >just-recipes.json
+cp "$tmp/pristine.json" "$FRESH"
+check_fail 'misshapen committed JSON (no recipes object)'
+rm just-recipes.json
+mkfifo just-recipes.json
+if timeout 5 bash "$script" >"$tmp/output" 2>&1; then
+  echo "unexpected success: FIFO just-recipes.json" >&2
+  exit 1
+fi
+grep -q 'not a regular file' "$tmp/output"
+rm just-recipes.json
+cp "$tmp/pristine.json" just-recipes.json
+cp "$tmp/pristine.json" "$FRESH"
+check_pass
+# #24009: symlink-decoy regression. A symlinked checker must certify
+# its real tree, not a decoy just-recipes.json beside the link.
+mkdir -p "$tmp/decoy/scripts"
+ln -s "$script" "$tmp/decoy/scripts/just-recipes-root-check.sh"
+cp "$tmp/pristine.json" "$tmp/decoy/just-recipes.json"
+cp "$tmp/pristine.json" "$FRESH"
+jq '.recipes.run.doc = "drifted"' "$tmp/pristine.json" >just-recipes.json
+if bash "$tmp/decoy/scripts/just-recipes-root-check.sh" >"$tmp/output" 2>&1; then
+  echo "unexpected success: symlinked checker certified decoy tree (#24009)" >&2
+  exit 1
+fi
+cp "$tmp/pristine.json" just-recipes.json
+jq '.recipes.run.doc = "decoy-drift"' "$tmp/pristine.json" >"$tmp/decoy/just-recipes.json"
+if ! bash "$tmp/decoy/scripts/just-recipes-root-check.sh" >"$tmp/output" 2>&1; then
+  cat "$tmp/output"
+  echo "unexpected failure: symlinked checker with in-sync real tree (#24009)" >&2
+  exit 1
+fi
+# #24018: equal wrong-typed garbage on both sides must not certify
+# (the projection copies these fields verbatim), duplicate keys must
+# not last-win, and a wrong-typed fresh side fails by name.
+printf '{"recipes":{"x":{"doc":123,"parameters":"nope","dependencies":42,"private":"yes"}},"aliases":{"y":{"target":7}}}\n' >just-recipes.json
+cp just-recipes.json "$FRESH"
+check_fail 'equal wrong-typed garbage both sides (#24018)'
+printf '{"recipes":{"x":{"doc":null,"parameters":[],"dependencies":[]}},"recipes":{"x":{"doc":null,"parameters":[],"dependencies":[]}},"aliases":{}}\n' >just-recipes.json
+cp just-recipes.json "$FRESH"
+check_fail 'duplicate recipes key both sides (#24018)'
+cp "$tmp/pristine.json" just-recipes.json
+jq '.recipes.run.private = "yes"' just-recipes.json >"$FRESH"
+check_fail 'wrong-typed private on fresh side (#24018)'
+printf '{"recipes":{"x":"not-an-object"},"aliases":{}}\n' >just-recipes.json
+cp just-recipes.json "$FRESH"
+check_fail 'recipe value not an object (#24018)'
+cp "$tmp/pristine.json" just-recipes.json
+cp "$tmp/pristine.json" "$FRESH"
+check_pass
+# #24072: symlinked committed file certifying another tree's copy must
+# fail even when content matches; failing mktemp must fail by name.
+cp "$tmp/pristine.json" "$tmp/outside.json"
+rm just-recipes.json
+ln -s "$tmp/outside.json" just-recipes.json
+cp "$tmp/pristine.json" "$FRESH"
+check_fail 'symlinked committed just-recipes.json (#24072)'
+grep -q 'not a regular file' "$tmp/output"
+rm just-recipes.json
+cp "$tmp/pristine.json" just-recipes.json
+mkdir -p "$tmp/badbin"
+printf '#!/bin/sh\nexit 1\n' >"$tmp/badbin/mktemp"
+chmod +x "$tmp/badbin/mktemp"
+if PATH="$tmp/badbin:$PATH" bash "$script" >"$tmp/output" 2>&1; then
+  echo "unexpected success: failing mktemp (#24072)" >&2
+  exit 1
+fi
+grep -q 'mktemp -d failed' "$tmp/output"
+check_pass
+
 echo 'just-recipes-root-check tests passed'

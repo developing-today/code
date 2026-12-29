@@ -52,11 +52,14 @@ impl RatchetSecret {
         let generation = y.generation;
 
         // Derive key material from current secret.
+        // hkdf-audit: legacy=nonce purpose is encoded in the salt; changing output needs protocol migration review
         let nonce: AeadNonce = hkdf(b"nonce", y.secret.as_bytes(), None)?;
+        // hkdf-audit: legacy=message-key purpose is encoded in the salt; changing output needs protocol migration review
         let key: [u8; MESSAGE_KEY_SIZE] = hkdf(b"key", y.secret.as_bytes(), None)?;
 
         // Ratchet forward.
         y.generation += 1;
+        // hkdf-audit: legacy=chain purpose is encoded in the salt; changing output needs protocol migration review
         y.secret = Secret::from_bytes(hkdf(b"chain", y.secret.as_bytes(), None)?);
 
         Ok((y, generation, (Secret::from_bytes(key), nonce)))

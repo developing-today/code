@@ -263,13 +263,13 @@ extend</em> on both the task row and the lease record.</p>
 <strong>900 seconds (15 minutes)</strong> — note the asymmetry: a claim’s default
 lease is 2700 seconds, but a heartbeat only adds 900 unless told
 otherwise. For a long stretch of work, say so:</p>
-<pre><code class="language-bash">fleet queue heartbeat &lt;task-id&gt; --worker agent-next-05 --lane agent-next-05 --extend-seconds 3600 --progress "halfway through the fix"
+<pre><code class="language-bash">fleet queue heartbeat &lt;task-id&gt; --worker agent-next-05 --lane agent-next-05 --extend-seconds 3600 --progress '{"message":"halfway through the fix"}'
 </code></pre>
 <p><code>--extend-seconds</code> must be in <code>1..=86400</code>; values are rejected, never
 clamped, and <code>0</code> or a negative value would lapse your own claim, so it
 dies with exit <code>2</code>. <code>--progress &lt;p&gt;</code> (or <code>--progress-file &lt;f&gt;</code> — the two
 are mutually exclusive, both together is exit <code>2</code>) merges a progress
-value into the row.</p>
+value into the row. The value must be a JSON object, such as <code>'{"message":"halfway through the fix"}'</code>; plain text is rejected.</p>
 <p>What can go wrong, and the fix:</p>
 <ul>
 <li>Exit <code>5</code> with <code>heartbeat: no matching claimed row (task not claimed by this worker, or already terminal)</code>: the broker does not believe you
@@ -289,7 +289,7 @@ and restores plain die-on-error, if you ever need the raw failure.</li>
 lease. The broker merges the progress into the task row, stamps
 <code>progress.last_checkpoint = {stage, at}</code>, stores a per-worker checkpoint
 record, and writes a <code>checkpoint</code> event.</p>
-<pre><code class="language-bash">fleet queue checkpoint &lt;task-id&gt; --worker agent-next-05 --lane agent-next-05 --stage implementing --progress "fix written; tests running"
+<pre><code class="language-bash">fleet queue checkpoint &lt;task-id&gt; --worker agent-next-05 --lane agent-next-05 --stage implementing --progress '{"message":"fix written; tests running"}'
 </code></pre>
 <p><code>--stage</code> is <strong>required</strong>. The help line brackets it as optional; the
 client does not — omitting it dies with <code>checkpoint: --stage is required</code>, exit <code>2</code>. The output is the updated row plus a <code>mode_line</code>,

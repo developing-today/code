@@ -1,0 +1,366 @@
+{
+  "node": "v24.24.0",
+  "sqlite": "3.54.1",
+  "parallelism": 4,
+  "scope": "One disposable local SQLite file, real ID property digests, sorted offline rebuilds, no hosted traffic.",
+  "stages": [1000000, 5000000, 10000000, 100000000],
+  "workers": 3,
+  "samples": 2000,
+  "freeAtStart": 89876250624,
+  "results": [
+    {
+      "rows": 1000000,
+      "ingestion": {
+        "added": 1000000,
+        "elapsedMs": 4429.3472170000005,
+        "insertMs": 654.1994439999983,
+        "rowsPerSecond": 225766.90221122483
+      },
+      "pointBuildMs": 652.1536020000003,
+      "rankBuildMs": 355.66366199999993,
+      "size": {
+        "fileBytes": 105021440,
+        "bytesPerProperty": 105.02144,
+        "schemaBytes": 4096,
+        "courtsBytes": 73728,
+        "tableBytes": 46522368,
+        "pointIndexBytes": 41422848,
+        "rankIndexBytes": 16998400,
+        "indexBytes": 58421248,
+        "unusedBytes": 0,
+        "cabinetPackBytes": 73042
+      },
+      "plans": {
+        "point": ["SEARCH points USING INDEX point_id (id=?)"],
+        "top": ["SEARCH points USING INDEX board_top (board=?)"],
+        "page": ["SEARCH points USING INDEX board_top (board=? AND score<?)"]
+      },
+      "counts": {
+        "n": 1000000,
+        "lo": 1,
+        "hi": 1000000,
+        "shortest": 32,
+        "longest": 32
+      },
+      "checkedRows": 100880,
+      "quickCheck": "ok",
+      "packBytes": 88556,
+      "packObjects": 320,
+      "queries": {
+        "hit": {
+          "n": 2000,
+          "firstMs": 0.04224499999963882,
+          "p50Ms": 0.01118399999995745,
+          "p95Ms": 0.10563300000012532,
+          "p99Ms": 0.23654400000032183,
+          "maxMs": 0.4381379999995261,
+          "perSecond": 41313.71840610313
+        },
+        "verifiedHit": {
+          "n": 2000,
+          "firstMs": 0.10799500000030093,
+          "p50Ms": 0.022778000000471366,
+          "p95Ms": 0.13012800000069547,
+          "p99Ms": 0.2633139999998093,
+          "maxMs": 0.45329099999980826,
+          "perSecond": 26644.165491274754
+        },
+        "miss": {
+          "n": 2000,
+          "firstMs": 0.04141600000002654,
+          "p50Ms": 0.006863999999950465,
+          "p95Ms": 0.022831000000223867,
+          "p99Ms": 0.0551210000003266,
+          "maxMs": 0.3039200000002893,
+          "perSecond": 110445.77349973617
+        },
+        "top": {
+          "n": 2000,
+          "firstMs": 0.165751999999884,
+          "p50Ms": 0.045046999999613035,
+          "p95Ms": 0.07990800000061427,
+          "p99Ms": 0.10916600000018661,
+          "maxMs": 0.2602999999999156,
+          "perSecond": 19880.65246711223
+        },
+        "deep": {
+          "n": 2000,
+          "firstMs": 0.05360399999972287,
+          "p50Ms": 0.06757800000013958,
+          "p95Ms": 0.2294130000000223,
+          "p99Ms": 0.34645000000000437,
+          "maxMs": 0.48384899999928166,
+          "perSecond": 11422.265032871608
+        }
+      },
+      "elapsedMs": 6923.993716000001,
+      "peakRssKiB": 408536
+    },
+    {
+      "rows": 5000000,
+      "ingestion": {
+        "added": 4000000,
+        "elapsedMs": 16437.208049999997,
+        "insertMs": 2791.7890380000144,
+        "rowsPerSecond": 243350.32980251173
+      },
+      "pointBuildMs": 4728.088771999999,
+      "rankBuildMs": 2704.998926,
+      "size": {
+        "fileBytes": 527818752,
+        "bytesPerProperty": 105.5637504,
+        "schemaBytes": 4096,
+        "courtsBytes": 73728,
+        "tableBytes": 235388928,
+        "pointIndexBytes": 207089664,
+        "rankIndexBytes": 85262336,
+        "indexBytes": 292352000,
+        "unusedBytes": 0,
+        "cabinetPackBytes": 73042
+      },
+      "plans": {
+        "point": ["SEARCH points USING INDEX point_id (id=?)"],
+        "top": ["SEARCH points USING INDEX board_top (board=?)"],
+        "page": ["SEARCH points USING INDEX board_top (board=? AND score<?)"]
+      },
+      "counts": {
+        "n": 5000000,
+        "lo": 1,
+        "hi": 5000000,
+        "shortest": 32,
+        "longest": 32
+      },
+      "checkedRows": 100880,
+      "quickCheck": "ok",
+      "packBytes": 88605,
+      "packObjects": 320,
+      "queries": {
+        "hit": {
+          "n": 2000,
+          "firstMs": 0.042986000000382774,
+          "p50Ms": 0.012477000000217231,
+          "p95Ms": 0.025969999998778803,
+          "p99Ms": 0.07457200000135344,
+          "maxMs": 0.37781399999948917,
+          "perSecond": 62948.89248642481
+        },
+        "verifiedHit": {
+          "n": 2000,
+          "firstMs": 0.06387399999948684,
+          "p50Ms": 0.023889000000053784,
+          "p95Ms": 0.04384600000048522,
+          "p99Ms": 0.10517999999865424,
+          "maxMs": 0.40145699999993667,
+          "perSecond": 35314.26588985727
+        },
+        "miss": {
+          "n": 2000,
+          "firstMs": 0.011664999998174608,
+          "p50Ms": 0.00781500000084634,
+          "p95Ms": 0.010758000000350876,
+          "p99Ms": 0.029167999997298466,
+          "maxMs": 0.23048500000004424,
+          "perSecond": 116106.5705066585
+        },
+        "top": {
+          "n": 2000,
+          "firstMs": 0.18879799999922398,
+          "p50Ms": 0.04731200000242097,
+          "p95Ms": 0.07687800000348943,
+          "p99Ms": 0.09502400000201305,
+          "maxMs": 0.3038489999999001,
+          "perSecond": 19414.69414911093
+        },
+        "deep": {
+          "n": 2000,
+          "firstMs": 0.04630900000120164,
+          "p50Ms": 0.09126399999877322,
+          "p95Ms": 0.24540800000249874,
+          "p99Ms": 0.386649000000034,
+          "maxMs": 3.352327000000514,
+          "perSecond": 9304.525387573904
+        }
+      },
+      "elapsedMs": 26141.643283999998,
+      "peakRssKiB": 883776
+    },
+    {
+      "rows": 10000000,
+      "ingestion": {
+        "added": 5000000,
+        "elapsedMs": 20500.431488999995,
+        "insertMs": 3231.155235000013,
+        "rowsPerSecond": 243897.3054144188
+      },
+      "pointBuildMs": 10075.027064999995,
+      "rankBuildMs": 5794.947100999991,
+      "size": {
+        "fileBytes": 1060790272,
+        "bytesPerProperty": 106.0790272,
+        "schemaBytes": 4096,
+        "courtsBytes": 73728,
+        "tableBytes": 472756224,
+        "pointIndexBytes": 414162944,
+        "rankIndexBytes": 173793280,
+        "indexBytes": 587956224,
+        "unusedBytes": 0,
+        "cabinetPackBytes": 73042
+      },
+      "plans": {
+        "point": ["SEARCH points USING INDEX point_id (id=?)"],
+        "top": ["SEARCH points USING INDEX board_top (board=?)"],
+        "page": ["SEARCH points USING INDEX board_top (board=? AND score<?)"]
+      },
+      "counts": {
+        "n": 10000000,
+        "lo": 1,
+        "hi": 10000000,
+        "shortest": 32,
+        "longest": 32
+      },
+      "checkedRows": 100880,
+      "quickCheck": "ok",
+      "packBytes": 88630,
+      "packObjects": 320,
+      "queries": {
+        "hit": {
+          "n": 2000,
+          "firstMs": 0.050776999996742234,
+          "p50Ms": 0.01256100001046434,
+          "p95Ms": 0.02182100000209175,
+          "p99Ms": 0.09490399999776855,
+          "maxMs": 0.45711000000301283,
+          "perSecond": 61832.009478496184
+        },
+        "verifiedHit": {
+          "n": 2000,
+          "firstMs": 0.07065199999487959,
+          "p50Ms": 0.02382400000351481,
+          "p95Ms": 0.04089999999268912,
+          "p99Ms": 0.15109499999380205,
+          "maxMs": 0.5384139999951003,
+          "perSecond": 35343.028031956324
+        },
+        "miss": {
+          "n": 2000,
+          "firstMs": 0.01256400000420399,
+          "p50Ms": 0.008103999993181787,
+          "p95Ms": 0.009676999994553626,
+          "p99Ms": 0.030808999988948926,
+          "maxMs": 0.0784739999944577,
+          "perSecond": 114773.12623889603
+        },
+        "top": {
+          "n": 2000,
+          "firstMs": 0.16644000000087544,
+          "p50Ms": 0.04528000000573229,
+          "p95Ms": 0.07412900000053924,
+          "p99Ms": 0.10488199999963399,
+          "maxMs": 0.35219900000083726,
+          "perSecond": 20265.923366578252
+        },
+        "deep": {
+          "n": 2000,
+          "firstMs": 0.045842999999877065,
+          "p50Ms": 0.10302599999704398,
+          "p95Ms": 0.33279400000174064,
+          "p99Ms": 0.7716310000105295,
+          "maxMs": 1.1594139999942854,
+          "perSecond": 7808.93759927076
+        }
+      },
+      "elapsedMs": 39779.896113999996,
+      "peakRssKiB": 925888
+    },
+    {
+      "rows": 100000000,
+      "ingestion": {
+        "added": 90000000,
+        "elapsedMs": 364165.732902,
+        "insertMs": 59362.05923900104,
+        "rowsPerSecond": 247140.22179626586
+      },
+      "pointBuildMs": 114201.21104299999,
+      "rankBuildMs": 67596.696674,
+      "size": {
+        "fileBytes": 10860949504,
+        "bytesPerProperty": 108.60949504,
+        "schemaBytes": 4096,
+        "courtsBytes": 73728,
+        "tableBytes": 4745416704,
+        "pointIndexBytes": 4226985984,
+        "rankIndexBytes": 1888468992,
+        "indexBytes": 6115454976,
+        "unusedBytes": 0,
+        "cabinetPackBytes": 73042
+      },
+      "plans": {
+        "point": ["SEARCH points USING INDEX point_id (id=?)"],
+        "top": ["SEARCH points USING INDEX board_top (board=?)"],
+        "page": ["SEARCH points USING INDEX board_top (board=? AND score<?)"]
+      },
+      "counts": {
+        "n": 100000000,
+        "lo": 1,
+        "hi": 100000000,
+        "shortest": 32,
+        "longest": 32
+      },
+      "checkedRows": 100880,
+      "quickCheck": "ok",
+      "packBytes": 88631,
+      "packObjects": 320,
+      "queries": {
+        "hit": {
+          "n": 2000,
+          "firstMs": 0.051995000103488564,
+          "p50Ms": 0.016051999991759658,
+          "p95Ms": 0.030521999928168952,
+          "p99Ms": 0.10588000004645437,
+          "maxMs": 0.25650000001769513,
+          "perSecond": 51452.27917068798
+        },
+        "verifiedHit": {
+          "n": 2000,
+          "firstMs": 0.06849800003692508,
+          "p50Ms": 0.027969999937340617,
+          "p95Ms": 0.04776200000196695,
+          "p99Ms": 0.13812699995469302,
+          "maxMs": 0.2781330000143498,
+          "perSecond": 30919.226120647098
+        },
+        "miss": {
+          "n": 2000,
+          "firstMs": 0.011817999999038875,
+          "p50Ms": 0.009513000026345253,
+          "p95Ms": 0.011872999952174723,
+          "p99Ms": 0.028307999949902296,
+          "maxMs": 0.07363800005987287,
+          "perSecond": 98875.50373454246
+        },
+        "top": {
+          "n": 2000,
+          "firstMs": 0.21023299999069422,
+          "p50Ms": 0.05226400005631149,
+          "p95Ms": 0.07908100006170571,
+          "p99Ms": 0.09706499997992069,
+          "maxMs": 0.2625110000371933,
+          "perSecond": 17839.49911461341
+        },
+        "deep": {
+          "n": 2000,
+          "firstMs": 0.1435310000088066,
+          "p50Ms": 0.17511000006925315,
+          "p95Ms": 0.3353689999785274,
+          "p99Ms": 0.460812000092119,
+          "maxMs": 0.568171999999322,
+          "perSecond": 5288.409507331598
+        }
+      },
+      "elapsedMs": 567397.2299609999,
+      "peakRssKiB": 934396
+    }
+  ],
+  "pageSize": 4096,
+  "elapsedMs": 640277.3630540001
+}

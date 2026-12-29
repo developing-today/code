@@ -53,9 +53,12 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use tokio::sync::{mpsc, watch};
 
+use crate::remote_access::{RemoteDeny, RemoteScope};
+use crate::routes::MAX_JSON_WS_MESSAGE_BYTES;
 use crate::runs::{
     AppGrant, ConnectInfoPeer, EVENT_BUFFER, RunEvent, RunEventData, RunRequest, RunsConfig,
-    StdinFeed, StdinMode, error_response, peer_allowed, sse_event, start_run,
+    StdinFeed, StdinMode, error_response, error_response_with_code, remote_deny_message,
+    request_allowed, sse_event, start_run,
 };
 
 /// Create a session: `POST /v1/sessions`.
@@ -171,6 +174,36 @@ impl EventLog {
         self.finished
     }
 
+    /// Number of events currently retained in the log.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.events.len()
+    }
+
+    /// Whether the log currently retains zero events.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.events.is_empty()
+    }
+
+    /// Total accounted bytes of currently retained events.
+    #[must_use]
+    pub const fn retained_bytes(&self) -> usize {
+        self.bytes
+    }
+
+    /// Configured retention byte cap.
+    #[must_use]
+    pub const fn byte_cap(&self) -> usize {
+        self.cap
+    }
+
+    /// Number of oldest events dropped so far by byte-cap retention.
+    #[must_use]
+    pub fn dropped_count(&self) -> u64 {
+        self.floor().saturating_sub(1)
+    }
+
     /// Answer a replay query; a pure function of the log.
     #[must_use]
     pub fn replay(&self, query: ReplayQuery) -> Replay {
@@ -268,6 +301,12 @@ impl InputFrames {
     #[must_use]
     pub const fn closed(&self) -> bool {
         self.closed
+    }
+
+    /// Number of distinct input frames accepted so far.
+    #[must_use]
+    pub const fn accepted_count(&self) -> usize {
+        self.digests.len()
     }
 
     /// Take or refuse a frame.
@@ -485,6 +524,34 @@ impl SessionStore {
         Some(session)
     }
 
+    /// Configured per-session event log byte cap.
+    #[must_use]
+    pub const fn byte_cap(&self) -> usize {
+        self.byte_cap
+    }
+
+    /// Effective idle TTL enforced by this store (clamped to [`MAX_SESSION_IDLE_TTL`]).
+    #[must_use]
+    pub const fn idle_ttl(&self) -> Duration {
+        self.idle_ttl
+    }
+
+    /// Number of non-expired sessions currently held, sweeping expired entries first.
+    #[must_use]
+    pub fn active_count(&self) -> usize {
+        let mut sessions = self.lock();
+        sweep(&mut sessions, self.idle_ttl);
+        sessions.len()
+    }
+
+    /// Drop every expired session and return how many were removed.
+    pub fn sweep_expired(&self) -> usize {
+        let mut sessions = self.lock();
+        let before = sessions.len();
+        sweep(&mut sessions, self.idle_ttl);
+        before.saturating_sub(sessions.len())
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, Arc<Session>>> {
         self.sessions.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -504,10 +571,11 @@ pub(crate) fn session_routes() -> Router<Arc<RunsConfig>> {
         .route(SESSION_SOCKET_PATH, get(socket_handler))
 }
 
-fn refuse_non_local() -> Response {
-    error_response(
+fn refuse_non_local(deny: RemoteDeny) -> Response {
+    error_response_with_code(
         StatusCode::FORBIDDEN,
-        "sessions are served to loopback clients only (#10392 §4.7)",
+        deny.code(),
+        remote_deny_message(deny, "sessions"),
     )
 }
 
@@ -520,8 +588,8 @@ async fn create_handler(
     ConnectInfoPeer(peer): ConnectInfoPeer,
     headers: HeaderMap,
 ) -> Response {
-    if !peer_allowed(peer, &headers) {
-        return refuse_non_local();
+    if let Err(deny) = request_allowed(&config, peer, &headers, RemoteScope::Sessions) {
+        return refuse_non_local(deny);
     }
     let session = config.sessions.create();
     (
@@ -645,8 +713,8 @@ async fn events_handler(
     headers: HeaderMap,
     params: Result<Query<EventsParams>, QueryRejection>,
 ) -> Response {
-    if !peer_allowed(peer, &headers) {
-        return refuse_non_local();
+    if let Err(deny) = request_allowed(&config, peer, &headers, RemoteScope::Sessions) {
+        return refuse_non_local(deny);
     }
     let Ok(Query(params)) = params else {
         return error_response(
@@ -839,8 +907,8 @@ async fn input_handler(
     headers: HeaderMap,
     body: Result<Json<InputFrameBody>, JsonRejection>,
 ) -> Response {
-    if !peer_allowed(peer, &headers) {
-        return refuse_non_local();
+    if let Err(deny) = request_allowed(&config, peer, &headers, RemoteScope::Sessions) {
+        return refuse_non_local(deny);
     }
     let Some(session) = config.sessions.get(&id) else {
         return unknown_session(&id);
@@ -861,8 +929,8 @@ async fn socket_handler(
     params: Result<Query<EventsParams>, QueryRejection>,
     upgrade: WebSocketUpgrade,
 ) -> Response {
-    if !peer_allowed(peer, &headers) {
-        return refuse_non_local();
+    if let Err(deny) = request_allowed(&config, peer, &headers, RemoteScope::Sessions) {
+        return refuse_non_local(deny);
     }
     let Ok(Query(params)) = params else {
         return error_response(
@@ -877,7 +945,10 @@ async fn socket_handler(
     let Some(session) = config.sessions.get(&id) else {
         return unknown_session(&id);
     };
-    upgrade.on_upgrade(move |socket| serve_socket(socket, session, query, follow))
+    upgrade
+        .max_message_size(MAX_JSON_WS_MESSAGE_BYTES)
+        .max_frame_size(MAX_JSON_WS_MESSAGE_BYTES)
+        .on_upgrade(move |socket| serve_socket(socket, session, query, follow))
 }
 
 /// An event as the socket carries it: the SSE event's id, name and data.
@@ -1331,6 +1402,89 @@ mod tests {
         }
 
         #[tokio::test]
+        async fn session_socket_closes_on_a_message_over_the_cap() {
+            use futures::SinkExt as _;
+            use tokio_tungstenite::tungstenite::Message as ClientMsg;
+
+            type Client = tokio_tungstenite::WebSocketStream<
+                tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+            >;
+            async fn next(
+                ws: &mut Client,
+            ) -> Result<
+                Option<Result<ClientMsg, tokio_tungstenite::tungstenite::Error>>,
+                tokio::time::error::Elapsed,
+            > {
+                tokio::time::timeout(Duration::from_secs(10), ws.next()).await
+            }
+
+            let router = app(RunsConfig::new(PathBuf::from("sh")));
+            let (status, created) = json_of(
+                router
+                    .clone()
+                    .oneshot(post_json(SESSIONS_PATH, &serde_json::json!({}), false))
+                    .await
+                    .unwrap(),
+            )
+            .await;
+            assert_eq!(status, StatusCode::CREATED);
+            let session = created["id"].as_str().unwrap().to_owned();
+
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            tokio::spawn(async move {
+                axum::serve(
+                    listener,
+                    router.into_make_service_with_connect_info::<SocketAddr>(),
+                )
+                .await
+                .unwrap();
+            });
+            let url = format!("ws://{addr}/v1/sessions/{session}/socket");
+            let (mut ws, _) = tokio_tungstenite::connect_async(url.as_str())
+                .await
+                .unwrap();
+
+            // An ordinary frame is answered.
+            ws.send(ClientMsg::Text(frame(1, "hi", false).to_string().into()))
+                .await
+                .unwrap();
+            loop {
+                match next(&mut ws).await.unwrap().unwrap().unwrap() {
+                    ClientMsg::Text(text) => {
+                        let answer: serde_json::Value =
+                            serde_json::from_str(text.as_str()).unwrap();
+                        if answer.get("status").is_some() {
+                            assert_eq!(answer["seq"], 1);
+                            break;
+                        }
+                    }
+                    other => panic!("expected an input answer, got {other:?}"),
+                }
+            }
+
+            // One byte past the cap closes the socket before it is parsed.
+            let oversized = "x".repeat(MAX_JSON_WS_MESSAGE_BYTES + 1);
+            // The server may close mid-send, so a failed send is fine too.
+            let _ = ws.send(ClientMsg::Text(oversized.into())).await;
+            loop {
+                match next(&mut ws)
+                    .await
+                    .expect("oversized message did not close the session socket")
+                {
+                    None | Some(Err(_) | Ok(ClientMsg::Close(_))) => break,
+                    Some(Ok(ClientMsg::Text(text))) => {
+                        assert!(
+                            !text.as_str().contains("not an input frame"),
+                            "oversized message was parsed: {text}"
+                        );
+                    }
+                    Some(Ok(_)) => {}
+                }
+            }
+        }
+
+        #[tokio::test]
         async fn session_routes_refuse_what_they_cannot_serve() {
             let router = app(RunsConfig::new(PathBuf::from("sh")));
             let plain = router
@@ -1385,5 +1539,46 @@ mod tests {
                 StatusCode::FORBIDDEN
             );
         }
+    }
+
+    #[test]
+    fn event_log_input_frames_and_session_store_observability_helpers() {
+        let mut log = EventLog::new(100);
+        assert!(log.is_empty());
+        assert_eq!(log.len(), 0);
+        assert_eq!(log.retained_bytes(), 0);
+        assert_eq!(log.byte_cap(), 100);
+        assert_eq!(log.dropped_count(), 0);
+
+        let _ = log.push(RunEventData::Out(vec![b'a'; 40]));
+        assert!(!log.is_empty());
+        assert_eq!(log.len(), 1);
+        assert_eq!(log.retained_bytes(), 40 + EVENT_OVERHEAD);
+        assert_eq!(log.dropped_count(), 0);
+
+        let _ = log.push(RunEventData::Out(vec![b'b'; 40]));
+        assert_eq!(log.len(), 1);
+        assert_eq!(log.dropped_count(), 1);
+
+        let mut frames = InputFrames::default();
+        assert_eq!(frames.accepted_count(), 0);
+        assert_eq!(
+            frames.offer(&InputFrame {
+                seq: 1,
+                bytes: b"hi".to_vec(),
+                close: true,
+            }),
+            Ok(InputOutcome::Accepted)
+        );
+        assert_eq!(frames.accepted_count(), 1);
+
+        let store = SessionStore::new(4096, Duration::from_hours(48));
+        assert_eq!(store.byte_cap(), 4096);
+        assert_eq!(store.idle_ttl(), MAX_SESSION_IDLE_TTL);
+        assert_eq!(store.active_count(), 0);
+        let _s1 = store.create();
+        let _s2 = store.create();
+        assert_eq!(store.active_count(), 2);
+        assert_eq!(store.sweep_expired(), 0);
     }
 }

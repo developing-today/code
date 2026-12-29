@@ -1,0 +1,27 @@
+{
+  "checked_at": "2026-12-13T16:52:12.020595Z",
+  "base_commit": "39f225158e9c4ba29372fee3a0a705228209d56f",
+  "command": "python3 -I scripts/fleet/queue-checkpoint-mismatch-classification/queue_checkpoint_mismatch_classification.py",
+  "compared_columns": ["value", "updated_at"],
+  "counts": {
+    "common_count": 11209,
+    "d1_timestamp_earlier_count": 0,
+    "d1_timestamp_later_count": 184,
+    "exact_row_equal_count": 11025,
+    "row_mismatch_count": 184,
+    "timestamp_equal_count": 0,
+    "timestamp_unparseable_count": 0,
+    "value_json_semantically_different_count": 184,
+    "value_json_semantically_equal_count": 0,
+    "value_json_unparseable_count": 0
+  },
+  "identity_columns": ["worker_id", "key"],
+  "interpretation": "Aggregate classification of shared checkpoint rows that differ byte-for-byte; JSON equality ignores object key order and insignificant whitespace, compares numbers by decimal value, and preserves JSON type and array order. Timestamp order compares parsed ISO-8601 instants. No row data is emitted and this does not authorize cutover.",
+  "issue": "developing-today/code#22556",
+  "read_only": true,
+  "schema": "fleet-queue-checkpoint-mismatch-classification/v1",
+  "sources": {
+    "d1": "Cloudflare D1 API",
+    "turso": "retained Turso source"
+  }
+}

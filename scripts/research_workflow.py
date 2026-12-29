@@ -36,6 +36,10 @@ COMPLETE = {
     "merged",
 }
 ACTIVE = {"running", "active", "in-progress", "in progress"}
+# Concept types (planning/workflow/vocabulary.md): topic is a subject to
+# research, hint waits for a note or a human answer, constraint limits the
+# result, directive instructs about the work itself.
+CONCEPT_TYPES = ("topic", "hint", "constraint", "directive")
 STATE = re.compile(r"<!-- workflow:state -->\s*(.*?)\s*<!-- /workflow:state -->", re.S)
 RESOLUTION = re.compile(
     r"<!-- workflow:resolution -->\s*(.*?)\s*<!-- /workflow:resolution -->", re.S
@@ -171,6 +175,11 @@ def load_outline(path):
                         f"Outline {path} concept {index} field '{field}'"
                         " must be a string"
                     )
+            if "type" in concept and concept["type"] not in CONCEPT_TYPES:
+                fail(
+                    f"Outline {path} concept {index} field 'type' must be one of "
+                    + ", ".join(CONCEPT_TYPES)
+                )
     return outline
 
 
@@ -344,7 +353,7 @@ def scaffold(args, root, config):
                 "source_lines": concept.get("source_lines"),
                 **{
                     k: concept[k]
-                    for k in ("priority", "criticality", "horizon")
+                    for k in ("type", "priority", "criticality", "horizon")
                     if k in concept
                 },
             }
@@ -524,6 +533,17 @@ def fence_events(text):
 def unfenced(text):
     """Exclude raw evidence/code from authored workflow syntax and link checks."""
     return "\n".join(line for kind, line in fence_events(text) if kind == "text")
+
+
+def unfenced_matches(pattern, text):
+    """Find syntax markers whose opening line is outside fenced examples."""
+    line_kinds = [kind for kind, _line in fence_events(text)]
+    return [
+        match
+        for match in pattern.finditer(text)
+        if text.count("\n", 0, match.start()) < len(line_kinds)
+        and line_kinds[text.count("\n", 0, match.start())] == "text"
+    ]
 
 
 def prose(text):
@@ -906,9 +926,10 @@ def check_package(package, root, require_resolved=False):
         fail("Note disposition refers to a missing note")
     for path in note_paths:
         content = path.read_bytes().decode("utf-8")
-        found = NOTE.search(content)
-        if not found:
-            fail(f"{path}: expected one immutable note marker")
+        markers = unfenced_matches(NOTE, content)
+        if len(markers) != 1:
+            fail(f"{path}: expected exactly one immutable note marker")
+        found = markers[0]
         note = json.loads(found[1])
         if not isinstance(note, dict):
             fail(f"{path}: note marker must be a JSON object")
@@ -1078,9 +1099,13 @@ def notes(args, package, root):
 
 
 def is_standalone_research(package):
-    """Recognize dirname.md records, never incomplete managed packages."""
-    record = package / f"{package.name}.md"
-    if not record.is_file():
+    """Recognize standalone Markdown records, never incomplete managed packages."""
+    records = (
+        package / f"{package.name}.md",
+        package / "README.md",
+    )
+    records = [record for record in records if record.is_file()]
+    if not records:
         return False
     if any(
         (package / artifact).exists()
@@ -1094,7 +1119,7 @@ def is_standalone_research(package):
         )
     ):
         return False
-    return not STATE.search(unfenced(record.read_text()))
+    return not any(STATE.search(unfenced(record.read_text())) for record in records)
 
 
 def main(argv=None):

@@ -25,13 +25,47 @@
 # Parse drift is a failure too: finding no filters or no ignored tests
 # means the inputs changed shape, and a guard that silently passes on
 # empty input is the failure this script exists to prevent.
+# Usage: check-crash-gate-coverage.sh   (no arguments; the repo root
+# is derived from this script's own location)
 set -euo pipefail
 
-repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# Argument contract (#3352): this script takes no arguments, so
+# anything on the command line is unaccounted for — a caller passing
+# a root it computed must not silently get its own tree checked
+# instead. Usage error (exit 2) before any file is read (#23715).
+if [[ $# -ne 0 ]]; then
+  echo "Usage: check-crash-gate-coverage.sh" >&2
+  exit 2
+fi
+
+# Resolve symlinks before anchoring (#23948): dirname of the
+# invocation path is the symlink's tree, not this script's tree, so a
+# symlinked invocation would certify the wrong tree.
+script_path="$(readlink -f "${BASH_SOURCE[0]}")" || script_path=""
+if [[ -z $script_path ]]; then
+  printf '::error::check-crash-gate-coverage: cannot resolve script path: %q\n' "${BASH_SOURCE[0]}"
+  exit 1
+fi
+repo_root="$(cd "$(dirname "$script_path")/../.." && pwd)"
 crash_dir="$repo_root/pkgs/id/tests/crash"
 justfile="$repo_root/pkgs/id/justfile"
 
 excluded=(write_corpus write_corpus_identity)
+
+# Inputs must be regular files before anything opens them: a FIFO
+# justfile or crash source hangs the reader forever instead of
+# failing named.
+if [[ ! -f $justfile ]]; then
+  echo "::error::check-crash-gate-coverage: pkgs/id/justfile is missing or not a regular file — the guard cannot verify the partition."
+  exit 1
+fi
+crash_sources=("$crash_dir"/*.rs)
+for src in "${crash_sources[@]}"; do
+  if [[ ! -f $src ]]; then
+    printf '::error::check-crash-gate-coverage: crash source is missing or not a regular file: %q — refusing to assert coverage it did not check.\n' "$src"
+    exit 1
+  fi
+done
 
 # --- split filters from the justfile recipes -------------------------------
 filters=()
@@ -39,6 +73,9 @@ for recipe in crash-gate-sweep crash-gate-control crash-gate-ingest; do
   filter="$(
     awk -v header="^${recipe}:" '
       $0 ~ header { in_recipe = 1; next }
+      # Stop at the next recipe header: a split that lost its filter
+      # must fail named, not borrow the following recipe'\''s filter.
+      in_recipe && /^[A-Za-z_][A-Za-z0-9_-]*([[:space:]][^:]*)?:([^=]|$)/ { exit }
       in_recipe && /--include-ignored/ {
         for (i = 1; i <= NF; i++) {
           if ($i == "--include-ignored") { print $(i + 1); exit }
@@ -47,7 +84,7 @@ for recipe in crash-gate-sweep crash-gate-control crash-gate-ingest; do
     ' "$justfile"
   )"
   if [[ -z $filter ]]; then
-    echo "::error::check-crash-gate-coverage: no --include-ignored filter found in the '$recipe' recipe in pkgs/id/justfile — the guard cannot verify the partition; update the recipe or this script."
+    printf '::error::check-crash-gate-coverage: no --include-ignored filter found in the %q recipe in pkgs/id/justfile — the guard cannot verify the partition; update the recipe or this script.\n' "$recipe"
     exit 1
   fi
   filters+=("$filter")
@@ -154,6 +191,9 @@ if ! ignored_raw="$(
       }
     }
     function drift(where) {
+      # A newline/CR in the source path must not forge a verdict
+      # line (#24244); awk has no %q, so escape them literally.
+      gsub(/\n/, "\\n", where); gsub(/\r/, "\\r", where)
       printf "::error::check-crash-gate-coverage: #[ignore] at %s is not followed by a recognizable fn declaration — the enumeration in check-crash-gate-coverage.sh cannot see this test; fix the declaration shape or extend the enumeration.\n", where > "/dev/stderr"
       bad = 1
     }
@@ -187,7 +227,7 @@ if ! ignored_raw="$(
       if (pending) drift(FILENAME " (end of file)")
       if (bad) exit 1
     }
-  ' "$crash_dir"/*.rs
+  ' "${crash_sources[@]}"
 )"; then
   echo "::error::check-crash-gate-coverage: enumeration of #[ignore]d tests failed (see above) — refusing to assert coverage it did not check."
   exit 1
@@ -227,11 +267,23 @@ while IFS= read -r name; do
   fi
 done <<<"$ignored_tests"
 
+# %q-quote caller/filesystem-derived values (#24244): a newline/CR
+# in a test name or filter must not forge a verdict line.
+quoted_filters=""
+for f in "${filters[@]}"; do
+  printf -v q '%q' "$f"
+  quoted_filters+="${quoted_filters:+ }$q"
+done
 if [[ ${#uncovered[@]} -ne 0 ]]; then
   for name in "${uncovered[@]}"; do
-    echo "::error::#[ignore]d crash test '$name' matches none of the crash-gate PR split filters (${filters[*]}) — it would run in no PR check. Rename it to contain a split filter, extend a split in pkgs/id/justfile, or add it to the exclusion list in check-crash-gate-coverage.sh if it is a corpus writer."
+    printf '::error::#[ignore]d crash test %q matches none of the crash-gate PR split filters (%s) — it would run in no PR check. Rename it to contain a split filter, extend a split in pkgs/id/justfile, or add it to the exclusion list in check-crash-gate-coverage.sh if it is a corpus writer.\n' "$name" "$quoted_filters"
   done
   exit 1
 fi
 
-echo "crash-gate partition covers all $covered #[ignore]d gate tests (${#excluded[@]} corpus writers excluded: ${excluded[*]})."
+quoted_excluded=""
+for f in "${excluded[@]}"; do
+  printf -v q '%q' "$f"
+  quoted_excluded+="${quoted_excluded:+ }$q"
+done
+printf 'crash-gate partition covers all %s #[ignore]d gate tests (%s corpus writers excluded: %s).\n' "$covered" "${#excluded[@]}" "$quoted_excluded"

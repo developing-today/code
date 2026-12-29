@@ -40,3 +40,10 @@ both `managed-store keeper skipped — OpenCode server answered` and
 `quota answered by OpenCode provider API` before retiring any legacy fallback.
 The standalone `quota-gatherer.timer` was retired; do not reinstall it to obtain
 this evidence. Do not retire the fallback solely because this preflight passes.
+
+See Surface 6 (`PM-core quota refresh (#8570)`) of
+[`doc/fleet-schedule-registry.md`](../../../doc/fleet-schedule-registry.md) and
+[`pm-stack/aggregator/src/pm-core-scheduler.ts`](../src/pm-core-scheduler.ts)
+(`QUOTA_CADENCE_MS`, every 15 minutes plus an immediate refresh at process
+start) for the canonical schedule entry and the 2026-12-04 retirement record
+of `quota-gatherer.timer`.

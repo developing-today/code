@@ -7,6 +7,12 @@
 
 use super::*;
 
+#[path = "lifecycle_budget.rs"]
+mod lifecycle_budget;
+pub(crate) use lifecycle_budget::{
+    budget_skip_sql, budget_skip_summary, no_claim_counts, no_claim_counts_sql,
+};
+
 /// Change a live task's priority without changing any lifecycle/claim
 /// fields. The row priority is authoritative; the packet mirror is
 /// updated in the same SQL statement when it exists, and the event
@@ -580,7 +586,63 @@ pub(crate) fn claim_preamble(
     Ok(())
 }
 
+/// What one default pick spent on contention (#26841, design
+/// `doc/2026-12-16T20-05-00Z_design_fleet-scheduler-optimistic-commits/`).
+/// Lost races stay event-free; their count rides the claim response
+/// instead, so a client can tell an empty stream from one it lost to
+/// other claimers.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct PickStats {
+    /// Conditional claim UPDATEs that matched no row because another
+    /// claimer took the picked row first.
+    pub race_losses: u32,
+    /// The pick stopped because the race budget ran out, not because
+    /// no eligible row was left.
+    pub contention_exhausted: bool,
+}
+
+impl PickStats {
+    /// Add this pick's contention fields to a claim response.
+    pub(crate) fn annotate(self, resp: &mut Value) {
+        if let Some(obj) = resp.as_object_mut() {
+            obj.insert("race_losses".to_string(), json!(self.race_losses));
+            if self.contention_exhausted {
+                obj.insert("outcome".to_string(), json!("contention_exhausted"));
+            }
+        }
+    }
+}
+
+/// Add one claim call's outcome to the durable contention
+/// counters (#26841 item 3). Called once per default-pick claim
+/// call — never per lost race — so coordinator_sweep can report
+/// the interval's conflict fraction without the event store
+/// flooding exactly when contention is worst. Telemetry must
+/// never fail a claim: a counter write error is swallowed (the
+/// response still carries race_losses), matching the fail-open
+/// posture of the other claim-path summaries.
+pub(crate) fn record_claim_contention(t: &TursoBackend, claims: i64, losses: u32) {
+    if claims <= 0 && losses == 0 {
+        return;
+    }
+    let _ = t.exec(
+        "INSERT INTO claim_contention_counters \
+         (id, claims, losses, updated_at) VALUES (1, ?, ?, ?) \
+         ON CONFLICT(id) DO UPDATE SET \
+           claims = claims + excluded.claims, \
+           losses = losses + excluded.losses, \
+           updated_at = excluded.updated_at",
+        &[
+            Arg::Int(claims.max(0)),
+            Arg::Int(i64::from(losses)),
+            Arg::Text(now_iso()),
+        ],
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn claim_pick_once(
+    stats: &mut PickStats,
     t: &TursoBackend,
     scope: &ClaimScope,
     worker: String,
@@ -658,11 +720,19 @@ pub(crate) fn claim_pick_once(
         } else {
             default_pick_predicate()
         };
+        // The full predicates below still govern eligibility. Explicitly
+        // expose their implied status set so D1 can seek its existing index.
+        // Break exact priority/age ties by id, not by status index order.
+        let pick_status = if handoff_pick {
+            "status = 'handed_off'"
+        } else {
+            "status IN ('queued', 'parked', 'handed_off')"
+        };
         let pick_sql = format!(
-            "SELECT id FROM tasks WHERE 1=1 \
+            "SELECT id FROM tasks WHERE {pick_status} \
            AND payload IS NOT NULL AND payload <> '' AND payload <> '{{}}' \
            AND ( {pick_predicate} ) {PLATFORM_LIMIT_PICK_CLAUSE}{} \
-         ORDER BY (priority IS NULL), priority ASC, created_at ASC LIMIT 1",
+         ORDER BY (priority IS NULL), priority ASC, created_at ASC, id ASC LIMIT 1",
             scope.sql
         );
         let budget_arg = match remaining_budget_minutes {
@@ -711,7 +781,9 @@ pub(crate) fn claim_pick_once(
         if upd.affected == 0 {
             // Lost the race for the picked row; re-pick.
             skipped += 1;
+            stats.race_losses = stats.race_losses.saturating_add(1);
             if skipped >= 32 {
+                stats.contention_exhausted = true;
                 return Ok(None);
             }
             continue;
@@ -1020,6 +1092,7 @@ pub(crate) fn verb_claim_batch(
     remaining_budget_minutes: Option<i64>,
     count: i64,
 ) -> Value {
+    let mut stats = PickStats::default();
     let work = (|| -> Result<Vec<Value>, TErr> {
         claim_preamble(t, queue, worker, lane)?;
         // #11333: a batch may not carry a launch past its
@@ -1042,6 +1115,7 @@ pub(crate) fn verb_claim_batch(
         let mut rows = Vec::new();
         for _ in 0..take {
             let Some(row) = claim_pick_once(
+                &mut stats,
                 t,
                 scope,
                 worker.to_string(),
@@ -1064,11 +1138,15 @@ pub(crate) fn verb_claim_batch(
     match work {
         Ok(rows) => {
             let claimed = rows.len();
+            if !handoff_pick {
+                record_claim_contention(t, claimed as i64, stats.race_losses);
+            }
             let mut env = json!({
                 "rows": rows,
                 "claimed": claimed,
                 "requested": count,
             });
+            stats.annotate(&mut env);
             // #8154: an empty batch names why, same as a single claim.
             if claimed == 0 {
                 let counts = no_claim_counts(t, &iso(now_unix()), scope);
@@ -1082,8 +1160,19 @@ pub(crate) fn verb_claim_batch(
             }
             ok(env)
         }
-        Err(e) if e.starts_with("claim_repo_task:") => fail(4, e),
-        Err(e) => terr(e),
+        Err(e) => {
+            // Losses spent before the failure still happened;
+            // claims made before it are already on claimed events
+            // but uncounted here rather than guessed.
+            if !handoff_pick {
+                record_claim_contention(t, 0, stats.race_losses);
+            }
+            if e.starts_with("claim_repo_task:") {
+                fail(4, e)
+            } else {
+                terr(e)
+            }
+        }
     }
 }
 
@@ -1534,6 +1623,10 @@ pub(crate) fn verb_claim(t: &TursoBackend, req: &Value) -> Value {
         );
     }
 
+    // #26841: set when the pick path (not a by-id or transfer claim)
+    // ran, so only a pick's response carries its contention fields.
+    let mut stats = PickStats::default();
+    let mut picked = false;
     let work = (|| -> Result<Option<Value>, TErr> {
         claim_preamble(t, queue.as_deref(), &worker, &lane)?;
         // By-id claim — the SPECIAL CASE (#8097 Rule 1): when the
@@ -1577,7 +1670,9 @@ pub(crate) fn verb_claim(t: &TursoBackend, req: &Value) -> Value {
                 req_str(req, "manual_override"),
             );
         }
+        picked = true;
         claim_pick_once(
+            &mut stats,
             t,
             &scope,
             worker.clone(),
@@ -1592,13 +1687,28 @@ pub(crate) fn verb_claim(t: &TursoBackend, req: &Value) -> Value {
         )
     })();
     match work {
-        Ok(Some(row)) => ok(json!({"row": row})),
+        Ok(Some(row)) => {
+            let mut resp = json!({"row": row});
+            if picked {
+                stats.annotate(&mut resp);
+                if !handoff_pick {
+                    record_claim_contention(t, 1, stats.race_losses);
+                }
+            }
+            ok(resp)
+        }
         Ok(None) => {
+            if picked && !handoff_pick {
+                record_claim_contention(t, 0, stats.race_losses);
+            }
             // #3418 (#4712): surface the budget-skip summary on an
             // empty default pick so impossible-fit work escalates
             // instead of skipping silently forever. By-id and
             // handoff picks name their row/mode, so no summary.
             let mut resp = json!({"row": Value::Null});
+            if picked {
+                stats.annotate(&mut resp);
+            }
             if !handoff_pick && req_i64(req, "task_id").is_none() {
                 let summary =
                     budget_skip_summary(t, &iso(now_unix()), &scope, remaining_budget_minutes);
@@ -1625,8 +1735,16 @@ pub(crate) fn verb_claim(t: &TursoBackend, req: &Value) -> Value {
             }
             ok(resp)
         }
-        Err(e) if e.starts_with("claim_repo_task:") => fail(4, e),
-        Err(e) => terr(e),
+        Err(e) => {
+            if picked && !handoff_pick {
+                record_claim_contention(t, 0, stats.race_losses);
+            }
+            if e.starts_with("claim_repo_task:") {
+                fail(4, e)
+            } else {
+                terr(e)
+            }
+        }
     }
 }
 
@@ -1635,115 +1753,6 @@ pub(crate) fn verb_claim(t: &TursoBackend, req: &Value) -> Value {
 /// skipped purely on budget and report the largest requirement
 /// seen, so a lane or orchestrator can escalate work no shift can
 /// fit instead of silently skipping it forever. The liveness
-/// predicate mirrors default_pick_predicate minus the budget gate
-/// (queued-due rows under the attempts cap; parked rows whose
-/// timer passed, plus capacity parks, which the budget bypass can
-/// take early). Scope (queue/filter/requirements) applies, so the
-/// summary describes exactly the stream this claim searched.
-/// #3418 (#4712): the impossible-fit summary query shape. Counts
-/// otherwise-eligible rows skipped purely on budget and reports the
-/// largest requirement seen. The liveness predicate mirrors
-/// default_pick_predicate minus the budget gate; scope applies so
-/// the summary describes exactly the stream the claim searched.
-pub(crate) fn budget_skip_sql(scope_sql: &str) -> String {
-    let req_expr = REQUIRED_BUDGET_EXPR;
-    format!(
-        "SELECT COUNT(*) AS n, MAX({req_expr}) AS m FROM tasks \
-         WHERE payload IS NOT NULL AND payload <> '' AND payload <> '{{}}' \
-         AND (((status = 'queued' AND attempts < max_attempts \
-           AND (not_before IS NULL OR not_before <= ?)) \
-         OR (status = 'parked' AND ((not_before IS NOT NULL AND not_before <= ?) \
-           OR wait_kind = 'capacity') AND {PARKED_TERM_EXCLUSION})) \
-         AND {req_expr} IS NOT NULL \
-         AND {req_expr} > COALESCE(?, -1)){scope_sql}"
-    )
-}
-
-pub(crate) fn budget_skip_summary(
-    t: &TursoBackend,
-    now: &str,
-    scope: &ClaimScope,
-    remaining_budget_minutes: Option<i64>,
-) -> Value {
-    let sql = budget_skip_sql(&scope.sql);
-    let remaining_arg = match remaining_budget_minutes {
-        Some(v) => Arg::Int(v),
-        None => Arg::Null,
-    };
-    let mut args: Vec<Arg> = vec![
-        Arg::Text(now.to_string()),
-        Arg::Text(now.to_string()),
-        remaining_arg,
-    ];
-    for a in &scope.args {
-        args.push(a.clone());
-    }
-    let (n, m) = match t.query_objs(&sql, &args, &[]) {
-        Ok(rows) => {
-            let first = rows.into_iter().next();
-            let n = first
-                .as_ref()
-                .and_then(|r| r.get("n"))
-                .and_then(|v| v.as_i64())
-                .unwrap_or(0);
-            let m = first.and_then(|mut r| r.get_mut("m").map(|v| v.take()));
-            (n, m.unwrap_or(Value::Null))
-        }
-        Err(_) => return json!({}),
-    };
-    json!({
-        "budget_skipped": n,
-        "max_required_budget_minutes": m,
-    })
-}
-
-/// #8154 (follow-on #2937 acceptance 4): the no-claim counts query
-/// shape. One aggregate pass over the claim's own scope counts the
-/// rows the claim searched but could not take, split by reason:
-/// queued (all), at_cap_queued (attempts >= max_attempts — the
-/// #6528 health definition), queued_not_yet_due (under cap, parked
-/// behind a future not_before), parked_due (parked rows the pick
-/// could have taken early: timer lapsed or a capacity park).
-/// Placeholders: the not-yet-due `now`, then the parked-due `now`,
-/// then the scope args.
-pub(crate) fn no_claim_counts_sql(scope_sql: &str) -> String {
-    format!(
-        "SELECT \
-         COALESCE(SUM(CASE WHEN status = 'queued' THEN 1 ELSE 0 END), 0) AS queued, \
-         COALESCE(SUM(CASE WHEN status = 'queued' AND attempts >= max_attempts THEN 1 ELSE 0 END), 0) AS at_cap_queued, \
-         COALESCE(SUM(CASE WHEN status = 'queued' AND attempts < max_attempts \
-           AND not_before IS NOT NULL AND not_before > ? THEN 1 ELSE 0 END), 0) AS queued_not_yet_due, \
-         COALESCE(SUM(CASE WHEN status = 'parked' AND ((not_before IS NOT NULL AND not_before <= ?) \
-           OR wait_kind = 'capacity') AND {PARKED_TERM_EXCLUSION} THEN 1 ELSE 0 END), 0) AS parked_due \
-         FROM tasks \
-         WHERE payload IS NOT NULL AND payload <> '' AND payload <> '{{}}'{scope_sql}"
-    )
-}
-
-pub(crate) fn no_claim_counts(t: &TursoBackend, now: &str, scope: &ClaimScope) -> Value {
-    let sql = no_claim_counts_sql(&scope.sql);
-    let mut args: Vec<Arg> = vec![Arg::Text(now.to_string()), Arg::Text(now.to_string())];
-    for a in &scope.args {
-        args.push(a.clone());
-    }
-    match t.query_objs(&sql, &args, &[]) {
-        Ok(rows) => {
-            let first = rows.into_iter().next().unwrap_or_else(|| json!({}));
-            let get = |k: &str| first.get(k).and_then(|v| v.as_i64()).unwrap_or(0);
-            json!({
-                "queued": get("queued"),
-                "at_cap_queued": get("at_cap_queued"),
-                "queued_not_yet_due": get("queued_not_yet_due"),
-                "parked_due": get("parked_due"),
-            })
-        }
-        // A failed count leaves the envelope without counts (the
-        // client then falls back to the bare diagnostic) — never a
-        // fabricated number.
-        Err(_) => json!({}),
-    }
-}
-
 pub(crate) fn verb_lane(t: &TursoBackend, req: &Value) -> Value {
     let task_id = req_i64(req, "task_id").unwrap_or(0);
     let worker = req_str(req, "worker").unwrap_or("").to_string();

@@ -77,4 +77,21 @@ describe("program surface entry point (#2146 phase 2)", () => {
     const root = document.querySelector<HTMLElement>("[data-world-app]");
     expect(root?.dataset.initialized).toBe("true");
   });
+
+  it("shows the browser ticket preflight before join without enabling or starting a connection", () => {
+    const root = document.querySelector<HTMLElement>("[data-world-app]");
+    const joinSurface = root?.querySelector<HTMLElement>('[aria-label="Join world"]');
+    const disclosure = joinSurface?.querySelector<HTMLElement>('[aria-label="Ticket join compatibility"]');
+    const joinButton = joinSurface?.querySelector<HTMLButtonElement>("[data-world-join]");
+
+    expect(disclosure).not.toBeNull();
+    expect(disclosure?.textContent).toContain("Browser WASM cannot join this ticket directly");
+    expect(disclosure?.textContent).toContain("performance has not been measured");
+    expect(disclosure?.querySelector("button")?.disabled).toBe(true);
+    expect(joinSurface).not.toBeNull();
+    expect(joinButton).not.toBeNull();
+    expect(joinSurface!.compareDocumentPosition(joinButton!) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+    expect(FakeSocket.all).toHaveLength(0);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
 });

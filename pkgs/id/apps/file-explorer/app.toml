@@ -3,6 +3,8 @@ id = "file-explorer"
 name = "File Explorer"
 version = "0.1.0"
 description = "Two-pane id-layout File Explorer over the content-addressed ID store and grant-gated local filesystem with BLAKE3 digests, tags, open-with dispatch, and path traversal refusal."
+primary_genre = "productivity"
+genres = ["productivity", "dev-tool"]
 
 [program]
 kind = "roc-world"

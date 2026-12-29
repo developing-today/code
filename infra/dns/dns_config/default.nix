@@ -119,132 +119,14 @@
         # };
       };
     };
-    "developing.today" = {
-      records = {
-        # "x._domainkey" = {
-        #   "TXT" = "TODO";
-        # };
-      };
-    };
-    "rom.rest" = {
-      records = {
-        # "x._domainkey" = {
-        #   "TXT" = "TODO";
-        # };
-      };
-    };
-    "o3d.dev" = {
-      records = {
-        # "x._domainkey" = {
-        #   "TXT" = "TODO";
-        # };
-      };
-    };
-    "printmy.pictures" = {
-      records = {
-        # "x._domainkey" = {
-        #   "TXT" = "TODO";
-        # };
-      };
-    };
-    "79b.us" = {
-      records = {
-        # "x._domainkey" = {
-        #   "TXT" = "TODO";
-        # };
-      };
-    };
-    "69b.us" = {
-      records = {
-        # "x._domainkey" = {
-        #   "TXT" = "TODO";
-        # };
-      };
-    };
-    "64b.us" = {
-      records = {
-        # "x._domainkey" = {
-        #   "TXT" = "TODO";
-        # };
-      };
-    };
-    "32b.us" = {
-      records = {
-        # "x._domainkey" = {
-        #   "TXT" = "TODO";
-        # };
-      };
-    };
-    "15b.org" = {
-      records = {
-        # "x._domainkey" = {
-        #   "TXT" = "TODO";
-        # };
-      };
-    };
-    "3dtropics.com" = {
-      records = {
-        # "x._domainkey" = {
-        #   "TXT" = "TODO";
-        # };
-      };
-    };
-    "eau3d.org" = {
-      records = {
-        # "x._domainkey" = {
-        #   "TXT" = "TODO";
-        # };
-      };
-    };
-    "developing-today.com" = {
-      records = {
-        #"@" = {
-        #  "ALIAS" = "news.developing-today.com"; # alias needs a new resource type
-        #};
-        "news" = "dt.smol.pub";
-        "zettel" = "developing-today.github.io";
-        # "mcpx" = "developing-today.github.io"; # code#1943 prep, NOT applied: Pages claim + challenge TXT follow at cutover; terraform apply needs Drew explicit go-ahead (code#1860). Kept commented out (code#17057) so a dns_config.yaml regeneration does not silently add this unapplied record to the managed config; uncomment as part of the cutover itself.
-        # Porkbun URL-forwarding + GitHub Pages records, imported into
-        # Terraform management 2026-11-29 under code#4989 (previously the
-        # 9 unmanaged records on this zone). The ALIAS entries point at
-        # Porkbun's forwarding host, not at the redirect targets.
-        "git" = {
-          "ALIAS" = "uixie.porkbun.com";
-        };
-        "code" = {
-          "ALIAS" = "uixie.porkbun.com";
-        };
-        "zk" = {
-          "ALIAS" = "uixie.porkbun.com";
-        };
-        "zulip" = {
-          "ALIAS" = "uixie.porkbun.com";
-        };
-        "*.git" = {
-          "CNAME" = "uixie.porkbun.com";
-        };
-        "*.code" = {
-          "CNAME" = "uixie.porkbun.com";
-        };
-        "*.zk" = {
-          "CNAME" = "uixie.porkbun.com";
-        };
-        "*.zulip" = {
-          "CNAME" = "uixie.porkbun.com";
-        };
-        "static" = "developing-today.github.io";
-        "archive.zulip" = "developing-today.github.io";
-        "_github-pages-challenge-developing-today.zettel" = {
-          "TXT" = "cc887eecc305202ad8c44465de9d1a";
-        };
-        "_github-pages-challenge-developing-today.archive.zulip" = {
-          "TXT" = "cc748fb6c3246405abb50cbdc1fa9b";
-        };
-        # "x._domainkey" = {
-        #   "TXT" = "TODO";
-        # };
-      };
-    };
+    # developing.today + developing-today.com: DNS moved to Cloudflare
+    # on 2026-12-14 (Drew's ruling) for the PKI distribution hosts.
+    # Their zones are managed by infra/cloudflare in this repo; the
+    # registrar stays Porkbun with nameservers eva.ns.cloudflare.com +
+    # robert.ns.cloudflare.com. Their record blocks were removed here
+    # in the same change so this root no longer manages (or recreates)
+    # Porkbun-side records for them. Full record sets at move time:
+    # git history of this file + infra/cloudflare/*.tf.
     "eau3d.dev" = {
       records = {
         # "x._domainkey" = {

@@ -75,6 +75,9 @@
         Type = "exec";
         ExecStart = "${pkgs.kdePackages.krdp}/bin/krdpserver";
         Restart = "on-abnormal";
+        # Back off between restarts: the systemd default is 100ms, which
+        # turns a failing/desktop-portal-not-ready start into a hot loop.
+        RestartSec = "5s";
       };
       Install.WantedBy = [ "plasma-workspace.target" ];
     };

@@ -52,20 +52,21 @@ id --new node-b list
 The list is empty. Now fetch the file from the first node. In `id get`, when the first positional argument is a 64-character hex node ID, it is consumed as the remote node and the remaining arguments operate there:
 
 ```sh
-id --data-dir .iroh/node-b get `<NODE_A_ID>` notes.txt
+id --data-dir .iroh/node-b get <NODE_A_ID> notes.txt
 ```
 
-This downloads the blob named `notes.txt` from node A and writes it to a file named `notes.txt` in the current directory. A get argument of the form `source:output` chooses a different output name, and an output of `-` writes to stdout.
+This downloads the blob named `notes.txt` from node A into an ephemeral fetch store and writes it to a file named `notes.txt` in node B's data directory (`.iroh/node-b/notes.txt`, since `--data-dir` runs inside that directory). A get argument of the form `source:output` chooses a different output path, and an output of `-` writes to stdout.
 
-Confirm the fetch in three ways:
+Because remote `id get` writes an output file without registering it in node B's persistent store, import the downloaded file if you also want it stored and listed in node B's local store, then confirm the copy:
 
 ```sh
-cat notes.txt
+cat .iroh/node-b/notes.txt
+id --data-dir .iroh/node-b put notes.txt
 id --data-dir .iroh/node-b list
 id --data-dir .iroh/node-b cat notes.txt
 ```
 
-The first command prints `hello from node a`. The list now shows `notes.txt` in node B's own store: a successful `get` stores the blob locally, it does not stream it on every read. `id cat` is `get` forced to stdout, and prints the same line from node B's store.
+The first command prints `hello from node a`. After `put`, `id list` shows `notes.txt` in node B's own store, and `id cat` (`get` forced to stdout) prints the same line from node B's store without contacting node A.
 
 ## Step 5 (alternative): push the file server-to-server with send
 
@@ -77,12 +78,18 @@ First print node B's ID:
 id --data-dir .iroh/node-b id
 ```
 
-Then, with node A still serving, store a second file on node A and send it:
+Start node B as a server in another terminal so it can receive the server-to-server push:
+
+```sh
+id --data-dir .iroh/node-b serve
+```
+
+Then, with both node A and node B serving, store a second file on node A and send it:
 
 ```sh
 printf 'second file\n' > second.txt
 id --data-dir .iroh/node-a put second.txt
-id send `<NODE_A_ID>` second.txt --to `<NODE_B_ID>`
+id send <NODE_A_ID> second.txt --to <NODE_B_ID>
 ```
 
 `--to <DEST_NODE>` is required. The flag `--as <NAME>` sets a different destination name; the flag `--replace` archives the old destination file first when the destination already holds that name. Afterwards, `id --data-dir .iroh/node-b list` shows `second.txt` without node B having run a `get`.
@@ -98,7 +105,7 @@ id send `<NODE_A_ID>` second.txt --to `<NODE_B_ID>`
 Run the fetch with node A's `serve` stopped, or with a name node A does not hold:
 
 ```sh
-id --data-dir .iroh/node-b get `<NODE_A_ID>` missing.txt
+id --data-dir .iroh/node-b get <NODE_A_ID> missing.txt
 ```
 
 The command fails with a not-found error — `file not found on remote` for a missing name on a reachable node — printed as `Error: <message>` on stderr with exit code 1. Nothing is written locally: no partial file and no entry in node B's list. Start node A's `serve` again, check the name with `id --data-dir .iroh/node-a list`, and re-run the `get`.

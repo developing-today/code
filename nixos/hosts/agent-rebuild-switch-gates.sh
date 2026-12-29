@@ -89,7 +89,7 @@ agent_rebuild_run() {
   fi
 
   if agent_rebuild_has_active_interactive_session; then
-    say "agent-rebuild-switch: an active interactive session is present; deferring to the next maintenance window"
+    say "agent-rebuild-switch: policy keep-active-session-guard: an active interactive session is present; deferring the system switch to the next maintenance window"
     return 0
   else
     gate_rc=$?
@@ -97,6 +97,11 @@ agent_rebuild_run() {
       say "agent-rebuild-switch: could not determine active interactive sessions; leaving the running generation untouched"
       return 1
     fi
+  fi
+
+  if ! agent_rebuild_override_guard; then
+    say "agent-rebuild-switch: override ledger hold or validation failure; leaving the running generation untouched"
+    return 1
   fi
 
   # Resolve main only after the time and session gates pass, then use that
@@ -121,6 +126,12 @@ agent_rebuild_run() {
 
   if ! before_system="$(readlink -f /run/current-system)" || [[ -z $before_system ]]; then
     say "agent-rebuild-switch: could not identify the current generation; refusing to switch"
+    return 1
+  fi
+  # Re-read after the build: an override may have been recorded while it ran.
+  # The outer production wrapper holds the shared apply/activation lock.
+  if ! agent_rebuild_override_guard; then
+    say "agent-rebuild-switch: override ledger changed or could not be validated before switch; refusing activation"
     return 1
   fi
   if run_logged nixos-rebuild switch --accept-flake-config --flake "$flake_ref"; then

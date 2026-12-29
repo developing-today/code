@@ -984,6 +984,32 @@ mod tests {
     }
 
     #[test]
+    fn overlapping_candidate_pages_and_exceptions_do_not_inflate_the_count() {
+        let mut w = World::new();
+        w.admit(10, 1, &[100], vec![key(ALICE, false)], vec![]);
+        w.claim(20, ALICE, &[10]);
+        w.claim(21, STRANGER, &[20]);
+        w.claim(22, STRANGER, &[20]);
+        w.claim_with(23, ALICE, "didit.record", Some("walk"), &[20], false);
+        w.claim(24, ALICE, &[21]);
+        let mut view = w.view(1, &[21, 22, 23]);
+        view.exceptions = BTreeSet::from([h(20), h(21), h(23), h(99)]);
+
+        let once = w.project(&view, &[20, 21, 22, 23, 24]);
+        let repeated = w.project(&view, &[24, 23, 21, 20, 24, 22, 20, 21, 23, 22]);
+        assert_eq!(repeated, once);
+        assert_eq!(counted(&repeated), vec![h(20), h(21)]);
+        assert_eq!(repeated.uncounted.len(), 2);
+        assert_eq!(
+            reason(&repeated, 22),
+            Some(WhyNotCounted::AuthorNeverAdmitted)
+        );
+        assert_eq!(reason(&repeated, 24), Some(WhyNotCounted::AfterFrontier));
+        assert_eq!(reason(&repeated, 23), None);
+        assert_eq!(reason(&repeated, 99), None);
+    }
+
+    #[test]
     fn the_frontier_closes_the_total_against_later_claims() {
         let mut w = World::new();
         w.admit(10, 1, &[100], vec![key(ALICE, false)], vec![]);

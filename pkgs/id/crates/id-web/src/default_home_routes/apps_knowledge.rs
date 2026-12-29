@@ -868,11 +868,11 @@ async fn obsidian_editor_page(
 <head>\n\
   <meta charset=\"utf-8\">\n\
   <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n\
-  <title>Obsidian Editor — {safe_doc}</title>\n\
+  <title>Vault — {safe_doc}</title>\n\
 </head>\n\
 <body>\n\
   <main id=\"editor-container\" data-doc=\"{safe_doc}\">\n\
-    <h1>Obsidian Note: {safe_doc}</h1>\n\
+    <h1>Vault — {safe_doc}</h1>\n\
     <textarea id=\"editor-input\" rows=\"12\" cols=\"72\">{safe_content}</textarea>\n\
     <div>\n\
       <button id=\"save-btn\" type=\"button\" disabled>Save</button>\n\
@@ -1336,12 +1336,7 @@ async fn api_core_graph_object_get(
     State(state): State<AppState>,
     Query(query): Query<CoreGraphObjQuery>,
 ) -> Response {
-    let Some(id) = query
-        .id
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    else {
+    let Some(id) = query.id.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
         return json_nosniff(
             StatusCode::FORBIDDEN,
             json!({ "ok": false, "status": "unavailable" }),
@@ -1349,10 +1344,7 @@ async fn api_core_graph_object_get(
     };
     let viewer = query.viewer.as_deref().unwrap_or("outsider");
     let kn = &state.default_home.routes_state().knowledge;
-    let cg = kn
-        .core_graph
-        .read()
-        .unwrap_or_else(PoisonError::into_inner);
+    let cg = kn.core_graph.read().unwrap_or_else(PoisonError::into_inner);
     let Some(doc) = cg.objects.get(id) else {
         return json_nosniff(
             StatusCode::FORBIDDEN,

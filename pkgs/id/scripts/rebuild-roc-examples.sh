@@ -14,7 +14,15 @@ if [[ $# -ne 0 ]]; then
   exit 1
 fi
 
-cd "$(dirname "${BASH_SOURCE[0]}")/.."
+# Resolve symlinks before anchoring (#23921): dirname of the
+# invocation path is the symlink's tree, not this script's tree, so a
+# symlinked invocation would run/certify the wrong tree.
+script_path="$(readlink -f "${BASH_SOURCE[0]}")" || script_path=""
+if [[ -z $script_path ]]; then
+  echo "error: cannot resolve script path: ${BASH_SOURCE[0]}" >&2
+  exit 1
+fi
+cd "$(dirname "$script_path")/.."
 
 examples=(
   examples/lounge
@@ -29,6 +37,7 @@ examples=(
   apps/tic-tac-toe/program
   apps/space-invaders/program
   apps/checkers/program
+  apps/loomdeep/program
 )
 
 for example in "${examples[@]}"; do

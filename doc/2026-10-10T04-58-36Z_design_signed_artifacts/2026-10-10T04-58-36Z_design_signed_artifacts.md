@@ -37,6 +37,8 @@ Revisit `p2panda-auth` and `p2panda-sync` when they reach a stable release. Deci
 
 ## Signed artifacts
 
+The signing and encoding below are historical. The [partial supersession note](2026-10-11T03-44-33Z_note_superseded_in_part.md) replaces the signing basis with deterministic CBOR and BLAKE3 event IDs. It retains per-author `prev`/`seq` chains and refusal of forks.
+
 One shape for everything an account asserts:
 
 - `author`: the account's Ed25519 key.
@@ -50,11 +52,15 @@ A world verifies the signature against `author`, checks the hash chain for gaps,
 
 ### Friend removal
 
+Read the [partial supersession note](2026-10-11T03-44-33Z_note_superseded_in_part.md) before using this removal model: strong removal is specified in the successor, and the event frontier is required.
+
 - A removal is an artifact signed by the account that removes. It names the friendship it ends and the request ids it covers.
 - A stale request for a removed friendship is refused on receipt, because it names a request the removal covers. This also closes the re-created pending request case from the design doc's replay findings.
 - Both sides apply the removal, so the servers converge.
 
 ### Home servers
+
+The [partial supersession note](2026-10-11T03-44-33Z_note_superseded_in_part.md) retains the home-declaration kind but changes the history transport's page sizing: read the successor's count and byte limits together.
 
 - `HomeDeclared { account, servers: [{ url, world_id }] }` is signed by the account key and lists where that account's artifacts are held. A new declaration replaces the old one by `seq`.
 - A server that holds data for an account pulls new artifacts from that account's declared home servers, asking for `seq > last_seen`. The response is verified per artifact, so the server that served it is not trusted.
@@ -119,11 +125,15 @@ Artifact transfer between servers now runs over iroh, like envelopes. The HTTP a
 
 Causal references:
 
+The [partial supersession note](2026-10-11T03-44-33Z_note_superseded_in_part.md) supersedes the optional `after` below with a required frontier.
+
 - Signed artifacts carry an optional `after`: up to 32 artifact hashes, each 64 lowercase hex characters. It is part of the signed body and is omitted when empty, so existing signatures are unchanged.
 - Chosen over adding references to envelopes, because it keeps one signed format for all kinds.
 - Not yet built: the consumer. The concurrent-op filter for strong remove is still unimplemented. It is the next step for `after`, and it is the only use that depends on it.
 
 Generic signed data:
+
+The [partial supersession note](2026-10-11T03-44-33Z_note_superseded_in_part.md) withdraws the matching-author tag rule below. Claims remain attributed to their signing keys.
 
 - `document`: a media type and a JSON value, at most 64 KiB serialized.
 - `tag`: a subject hash, a name of 1 to 64 bytes, and an optional value of at most 256 bytes.

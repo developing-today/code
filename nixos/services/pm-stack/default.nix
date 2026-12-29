@@ -285,8 +285,9 @@ in
       description = ''
         curl config file (read with -K) carrying the Cloudflare Access
         service-token headers for the end-to-end check. Rendered by the
-        operator outside the Nix store; when it is absent the end-to-end
-        check is skipped and the watchdog uses /ready alone.
+        operator outside the Nix store. If an edge URL is configured but
+        this file is absent or unreadable, the watchdog treats the probe
+        as failed rather than trusting /ready alone.
       '';
     };
 
@@ -377,9 +378,14 @@ in
             # wrapper is needed because PM_AGG_HOSTS/PM_AGG_PORT also
             # live in the state .env (EnvironmentFile), which must not
             # win over the backend pin.
+            # EnvironmentFile takes precedence over Environment in the unit,
+            # so pin the managed projector URL again in the launched process.
+            # This is the managed service's source of truth; standalone runs
+            # still use PM_PROJECTOR_URL as their config fallback.
             ExecStart =
               "${sigtermWitness}/bin/sigterm-witness --log ${aggState}/sigterm-witness.log "
-              + (lib.optionalString cfg.aggregatorSocketActivation "${pkgs.coreutils}/bin/env PM_AGG_HOSTS=127.0.0.1 PM_AGG_PORT=${toString cfg.aggregatorBackendPort} PM_AGG_FRESHNESS_PORT=${toString cfg.aggregatorFreshnessBackendPort} ")
+              + "${pkgs.coreutils}/bin/env PM_PROJECTOR_URL=http://127.0.0.1:${toString cfg.projectorPort} "
+              + (lib.optionalString cfg.aggregatorSocketActivation "PM_AGG_HOSTS=127.0.0.1 PM_AGG_PORT=${toString cfg.aggregatorBackendPort} PM_AGG_FRESHNESS_PORT=${toString cfg.aggregatorFreshnessBackendPort} ")
               + "${pmAggregator}/bin/pm-aggregator";
             # Type=simple becomes active before pm-aggregator binds its
             # private listener. The public socket stays open across a
@@ -716,6 +722,15 @@ in
             # collector — the route config and git operations from
             # the checkout: S6 proposal PRs are opened from the
             # checkout and NEAR_PCT is read from its derive.ts.
+            # Snapshots follow the aggregator's store backend (#6815):
+            # under turso the aggregator writes them to Turso and the
+            # snapshots dir stops growing, so the review reads Turso
+            # through the same bws-held token (#12694, #13591).
+            Environment = [
+              "PM_AGG_STORE_BACKEND=turso"
+              "BWS_BIN=/run/current-system/sw/bin/bws"
+              "BWS_ACCESS_TOKEN_FILE=${home}/.config/bws/access-token"
+            ];
             ExecStart = builtins.concatStringsSep " " [
               "${pmAggregator}/bin/pm-aggregator-quota-weekly-review"
               "--store-dir ${aggState}/snapshots"

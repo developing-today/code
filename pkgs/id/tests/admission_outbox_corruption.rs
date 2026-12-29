@@ -84,7 +84,9 @@ fn corrupt_outbox_journal_does_not_silently_overwrite_or_succeed_delivery() {
     let mut p = AdmissionPipeline::new(
         gate(),
         Arc::new(AlwaysOk),
-        Arc::new(FileOperationLedger::new(dir.path().join("admission-ledger"))),
+        Arc::new(FileOperationLedger::new(
+            dir.path().join("admission-ledger"),
+        )),
         Arc::new(FileOutboxJournal::new(&outbox_path)),
     );
     p.register_outbox(Arc::new(NoopOutbox(HookId::new("audit").unwrap())));

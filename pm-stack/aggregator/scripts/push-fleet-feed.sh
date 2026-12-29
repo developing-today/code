@@ -138,6 +138,11 @@ def open_tunnel():
     if " 200" not in status:
         s.close()
         raise OSError(f"proxy CONNECT failed: {status}")
+    # The 25 s timeout bounds only opening the connection and the
+    # CONNECT handshake. Clear it before relaying: SSH/SCP traffic may
+    # legitimately pause longer than 25 s, and a leftover timeout makes
+    # relay() treat that pause as a transport failure (issue #24264).
+    s.settimeout(None)
     return s, leftover
 
 

@@ -17,8 +17,11 @@ use id_core::boundary::EnforcementPoint;
 use id_core::boundary_surfaces::FrameworkOutcome;
 use id_directory::directory::BoundaryGate;
 
+pub(crate) mod admission_locks;
+pub(crate) mod charter;
 mod checkpoint_parts;
 mod governance_grants;
+mod governance_replay;
 mod operations;
 
 use checkpoint_parts::{
@@ -202,6 +205,15 @@ pub struct WorldCore {
     pub(crate) capabilities: HashMap<u64, CapabilityRecord>,
     /// Explicit immutable governance assignments; absence grants nothing.
     pub(crate) governance_grants: BTreeMap<u64, governance_grants::GovernanceGrant>,
+    /// The world domain's admission locks, by verb (#21488). A verb with no
+    /// lock admits whoever the scope check admits.
+    pub(crate) admission_locks:
+        BTreeMap<id_caps::admission_lock::Verb, admission_locks::StoredLock>,
+    /// Tags the world has put on accounts (#21488), by account. Tags carry
+    /// no authority; locks read them.
+    pub(crate) tags: BTreeMap<String, BTreeSet<String>>,
+    /// The world charter's adoptions that can still be in force (#21495).
+    pub(crate) charters: charter::Charters,
     /// Chat rate limiting as a consumer of the shared #2244 P0-A abuse
     /// evaluator: one frame bucket per participant (keyed by a
     /// participant-derived endpoint id), with the historical chat caps
@@ -528,6 +540,9 @@ impl WorldCore {
             since_checkpoint: 0,
             capabilities: HashMap::new(),
             governance_grants: BTreeMap::new(),
+            admission_locks: BTreeMap::new(),
+            tags: BTreeMap::new(),
+            charters: charter::Charters::default(),
             chat_abuse: crate::abuse::AbuseEvaluator::new(chat_abuse_policy(), [0; 32]),
             chat_epoch,
             chat_refusal_journaled: HashMap::new(),
@@ -579,7 +594,9 @@ impl WorldCore {
     /// Fails if the journal belongs to another world, uses an unknown
     /// version, or is internally inconsistent (out-of-order sequences,
     /// unknown participants, malformed digests). A bad journal is refused,
-    /// never partially applied.
+    /// never partially applied. Writer restore reports synthesized
+    /// process-restart leaves separately in `RestoredWorld::recovery_events`
+    /// so the durable opener can append them before serving replication.
     pub fn restore(
         world_id: impl Into<String>,
         limits: WorldLimits,
@@ -661,6 +678,7 @@ impl WorldCore {
         let mut core = Self::new(world_id, limits)?;
         let mut program = None;
         let mut replay = Vec::new();
+        let mut recovery_events = Vec::new();
         let mut present: BTreeMap<u64, u64> = BTreeMap::new();
         // The install a `ProgramStateCarried` entry may still attach to
         // (#8546): its sequence and the module it replaced. Only the
@@ -737,6 +755,7 @@ impl WorldCore {
                     core,
                     program,
                     replay,
+                    recovery_events,
                     presence: BTreeMap::new(),
                 });
             }
@@ -986,9 +1005,13 @@ impl WorldCore {
                 } => {
                     if inherited_revocations.remove(&participant_id) {
                         // Revoked with an ancestor before this checkpointed
-                        // entry was read: keep the time the entry carries.
+                        // entry was read: keep the time and the revoker the
+                        // entry carries. A capability revoked directly
+                        // before its ancestor names its own revoker (#21336);
+                        // one revoked only with its ancestor carries `None`.
                         if let Some(record) = core.capabilities.get_mut(&participant_id) {
                             record.revoked_at = revoked_at;
+                            record.revoked_by = by;
                         }
                     } else {
                         ensure!(
@@ -1162,18 +1185,14 @@ impl WorldCore {
                         capture_lifetime_ms,
                     });
                 }
-                JournalEntry::Expelled { subject, by, at_ms } => {
-                    core.restore_expulsion(subject, Expulsion { by, at_ms })?;
-                }
-                JournalEntry::Admitted { subject, .. } => core.restore_admission(&subject)?,
-                JournalEntry::GovernanceGranted {
-                    participant_id,
-                    scopes,
-                    delegated_by,
-                } => {
-                    core.validate_governance_assignment(participant_id, scopes, delegated_by)?;
-                    core.apply_governance_assignment(participant_id, scopes, delegated_by);
-                }
+                entry @ (JournalEntry::Expelled { .. }
+                | JournalEntry::Admitted { .. }
+                | JournalEntry::LockSet { .. }
+                | JournalEntry::LockCleared { .. }
+                | JournalEntry::TagAdded { .. }
+                | JournalEntry::TagRemoved { .. }
+                | JournalEntry::GovernanceGranted { .. }
+                | JournalEntry::CharterAdopted { .. }) => core.restore_governance_entry(entry)?,
                 JournalEntry::TemplateRolesSet { roles } => {
                     let mut names = BTreeSet::new();
                     ensure!(
@@ -2048,16 +2067,16 @@ impl WorldCore {
                 let name = core
                     .participant(participant)
                     .map_or_else(|| participant.to_string(), |p| p.display_name);
-                replay.push(WorldEvent {
+                let event = WorldEvent {
                     sequence: 0,
                     participant_id: 0,
                     kind: WorldEventKind::System {
                         event: presence_event(participant, &name, false),
                     },
-                });
-                if let Some(event) = replay.last() {
-                    core.record_admin_history(event.clone());
-                }
+                };
+                replay.push(event.clone());
+                recovery_events.push(event.clone());
+                core.record_admin_history(event);
             }
         }
         let presence = if preserve_presence {
@@ -2071,6 +2090,7 @@ impl WorldCore {
             core,
             program,
             replay,
+            recovery_events,
             presence,
         })
     }
@@ -2245,6 +2265,8 @@ impl WorldCore {
         }
         entries.extend(self.expulsion_entries());
         entries.extend(self.governance_grant_entries());
+        entries.extend(self.admission_entries());
+        entries.extend(self.charter_entries());
         if self.cross_world_forced {
             entries.push(JournalEntry::CrossWorldWriteForced);
         } else if self.cross_world_write {
@@ -2492,5 +2514,62 @@ mod duplicate_key_tests {
         // A lenient parse keeps the last "direction" and passes the check.
         let duplicated = format!(r#"{{"direction":"export",{body}"#);
         assert!(validate_import_envelope(&import_event(duplicated), &digest).is_err());
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod proptests {
+    use super::*;
+    use proptest::prelude::*;
+
+    proptest! {
+        #[test]
+        fn prop_check_journal_version_accepts_only_supported_range(
+            extra_max in 0u32..16,
+            version in 0u32..32,
+        ) {
+            let max_supported = JOURNAL_VERSION.saturating_add(extra_max);
+            let res = check_journal_version(version, max_supported);
+            let in_range = (JOURNAL_VERSION..=max_supported).contains(&version);
+            prop_assert_eq!(res.is_ok(), in_range);
+        }
+
+        #[test]
+        fn prop_validate_entity_ref_enforces_non_blank_length_and_no_control_chars(
+            valid in "[a-zA-Z0-9_.:/-]{1,256}",
+            extra in 1usize..=64,
+            ctrl in prop_oneof![Just('\0'), Just('\n'), Just('\r'), Just('\x1b'), Just('\x7f')],
+        ) {
+            prop_assert!(validate_entity_ref(&valid).is_ok());
+            prop_assert!(validate_entity_ref("").is_err());
+            prop_assert!(validate_entity_ref("   \t  ").is_err());
+            prop_assert!(validate_entity_ref(&"a".repeat(256 + extra)).is_err());
+            prop_assert!(validate_entity_ref(&format!("ent{ctrl}1")).is_err(), "entity ref with control char must be rejected");
+        }
+
+        #[test]
+        fn prop_world_core_new_and_empty_restore_enforce_id_and_participant_bounds(
+            world_id in "[a-z0-9_-]{1,32}",
+            participants in 1usize..=256,
+        ) {
+            let mut limits = WorldLimits::default();
+            limits.participants = participants;
+
+            let core = WorldCore::new(world_id.clone(), limits.clone()).unwrap();
+            prop_assert_eq!(core.current_sequence(), 0);
+            prop_assert!(!core.checkpoint_due());
+
+            let restored = WorldCore::restore(world_id.clone(), limits.clone(), Vec::new()).unwrap();
+            prop_assert_eq!(restored.core.current_sequence(), 0);
+
+            let replica = WorldCore::restore_replica(world_id, limits.clone(), Vec::new()).unwrap();
+            prop_assert_eq!(replica.core.current_sequence(), 0);
+
+            prop_assert!(WorldCore::new("   ", limits.clone()).is_err());
+            let mut zero_limits = limits;
+            zero_limits.participants = 0;
+            prop_assert!(WorldCore::new("valid-world", zero_limits).is_err());
+        }
     }
 }

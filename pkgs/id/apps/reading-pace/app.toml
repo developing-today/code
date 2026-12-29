@@ -1,0 +1,23 @@
+[app]
+id = "reading-pace"
+name = "Reading Pace"
+version = "0.1.0"
+description = "Distribute unread pages across reading days and estimate time for each session."
+primary_genre = "calculator"
+genres = ["calculator", "everyday-tool"]
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/reading-pace"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "semantic"
+line_mode = true
+wasm_bundle = "web/reading-pace-web.wasm"
+purity = "pure"
+permissions = []

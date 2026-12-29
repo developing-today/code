@@ -4,6 +4,12 @@
 Oracle: #18339 requires fleet-hosted to build from repository source and
 use the existing exact-commit staged release on main pushes, without making
 the shared workflow's PM dispatch path an automatic push deployment.
+
+The automatic trigger lives in the worker-scoped wrapper
+(fleet-hosted-deploy.yml), the shape every other shared-workflow Worker
+uses; the shared workflow itself is dispatch/call-only. Asserting the
+trigger against the shared file after the wrapper move broke every hosted
+automatic-deploy run sharing the release gate step (#25943, #25944).
 """
 
 import unittest
@@ -12,15 +18,23 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / ".github" / "workflows" / "cf-worker-versions-release.yml"
+WRAPPER = ROOT / ".github" / "workflows" / "fleet-hosted-deploy.yml"
 
 
 class FleetHostedAutoReleaseContractTest(unittest.TestCase):
     def test_push_trigger_is_main_only_and_scoped_to_fleet_hosted(self):
-        workflow = WORKFLOW.read_text()
+        wrapper = WRAPPER.read_text()
         self.assertIn(
             'on:\n  push:\n    branches: [main]\n    paths:\n      - "pkgs/fleet/hosted-worker/**"',
-            workflow,
+            wrapper,
         )
+        self.assertIn(
+            "uses: ./.github/workflows/cf-worker-versions-release.yml", wrapper
+        )
+        self.assertIn("worker: fleet-hosted", wrapper)
+        self.assertIn("operation: deploy", wrapper)
+        self.assertIn("record_workflow: fleet-hosted-deploy.yml", wrapper)
+        self.assertIn("secrets: inherit", wrapper)
 
     def test_push_maps_to_fleet_hosted_deploy_and_commit_record(self):
         workflow = WORKFLOW.read_text()

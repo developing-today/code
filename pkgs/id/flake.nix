@@ -25,7 +25,6 @@
       url = "github:nix-community/bun2nix";
       inputs = {
         flake-parts.follows = "flake-parts";
-        import-tree.follows = "import-tree";
         nixpkgs.follows = "nixpkgs";
         systems.follows = "systems";
       };
@@ -73,10 +72,8 @@
           rustToolchain
           fmtBins
           rocCompiler
-          buildWasmHost
           testSslCertFile
           ;
-        inherit (nixCommon) nativeBuildInputs;
 
         # Check derivations use focused tool closures instead of the full
         # development shell (which includes Playwright browsers, deployment
@@ -189,9 +186,85 @@
         bunDeps = bun2nixPkg.fetchBunDeps {
           bunNix = ./web/bun.nix;
         };
+        # The pinned hook copies the cache out of the Nix store but keeps
+        # read-only directory modes. Bun needs to rename extracted entries
+        # inside scope directories (for example @shikijs) during installation.
+        # Change only copied directories, not the store or package files.
+        postBunSetInstallCacheDirPhase = ''
+          find "$BUN_INSTALL_CACHE_DIR" -type d -exec chmod u+w {} +
+        '';
         e2eBunDeps = bun2nixPkg.fetchBunDeps {
           bunNix = ./e2e/bun.nix;
         };
+
+        # Shared prebuilt web/dist and roc-world host.wasm derivations so
+        # checks and runtime builds stage cached artifacts instead of
+        # re-running Bun/Tailwind and Zig/Roc compilation inline.
+        # Sandboxed derivations must use the patchelf'd nixpkgs pkgs.bun,
+        # never bunPinned (#13751): bunPinned requires /lib64/ld-linux.
+        webDist = pkgs.stdenv.mkDerivation {
+          name = "id-web-dist";
+          src = pkgs.lib.fileset.toSource {
+            root = ./.;
+            fileset = pkgs.lib.fileset.unions [
+              ./web
+              ./browser/src/indexeddb_store.ts
+              ./contract/shell-contract.v1.json
+              ./crates/id-web/src/templates.rs
+            ];
+          };
+          nativeBuildInputs = [
+            pkgs.bun
+            bun2nixPkg.hook
+          ];
+          inherit bunDeps postBunSetInstallCacheDirPhase;
+          bunRoot = "web";
+          bunInstallFlags = [ "--linker=hoisted" ];
+          dontUseBunBuild = true;
+          dontUseBunCheck = true;
+          dontUseBunInstall = true;
+          buildPhase = ''
+            runHook preBuild
+            export HOME=$(mktemp -d)
+            # @tailwindcss/cli uses @parcel/watcher (native module) which needs libstdc++
+            export LD_LIBRARY_PATH="${pkgs.stdenv.cc.cc.lib}/lib''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+            (cd web && bun run build)
+            runHook postBuild
+          '';
+          installPhase = ''
+            runHook preInstall
+            cp -r web/dist "$out"
+            runHook postInstall
+          '';
+        };
+        stageWebDist = ''
+          rm -rf web/dist
+          cp -r --no-preserve=mode,timestamps "${webDist}" web/dist
+          find web/dist -exec touch {} +
+        '';
+
+        # zig is named by path (not in nativeBuildInputs) because its setup
+        # hook replaces the default buildPhase (see nix-common.nix).
+        rocWasmHost = pkgs.stdenv.mkDerivation {
+          name = "id-roc-world-host-wasm";
+          src = ./examples/roc-world;
+          nativeBuildInputs = [ rocCompiler ];
+          buildPhase = ''
+            runHook preBuild
+            export HOME=$(mktemp -d)
+            export ZIG_GLOBAL_CACHE_DIR="$TMPDIR/zig-global-cache"
+            ROC=${rocCompiler}/bin/roc ZIG=${pkgs.zig_0_16}/bin/zig bash ./build-host.sh
+            runHook postBuild
+          '';
+          installPhase = ''
+            runHook preInstall
+            install -Dm644 targets/wasm32/host.wasm "$out/host.wasm"
+            runHook postInstall
+          '';
+        };
+        stageRocWasmHost = ''
+          install -Dm644 "${rocWasmHost}/host.wasm" examples/roc-world/targets/wasm32/host.wasm
+        '';
 
         # Pre-built integration test binary for NixOS VM tests.
         # Compiles `cargo test --test cli_integration --no-run` in the sandbox,
@@ -205,8 +278,7 @@
             rustToolchain
             pkgs.pkg-config
             pkgs.cmake
-            pkgs.bun
-            bun2nixPkg.hook
+            pkgs.jq
             pkgs.rustPlatform.cargoSetupHook
           ];
           inherit cargoDeps;
@@ -214,36 +286,38 @@
           inherit (opensslEnv) OPENSSL_LIB_DIR;
           inherit (opensslEnv) OPENSSL_INCLUDE_DIR;
           inherit (opensslEnv) PKG_CONFIG_PATH;
-
-          # bun2nix hook: install web deps offline via pre-fetched cache
-          inherit bunDeps;
-          bunRoot = "web";
-          bunInstallFlags = [ "--linker=hoisted" ];
-          dontUseBunBuild = true;
-          dontUseBunCheck = true;
-          dontUseBunInstall = true;
           dontUseCmakeConfigure = true;
 
           buildPhase = ''
             export HOME=$(mktemp -d)
             export CARGO_HOME=$HOME/.cargo
 
-            # @tailwindcss/cli uses @parcel/watcher (native module) which needs libstdc++
-            export LD_LIBRARY_PATH="${pkgs.stdenv.cc.cc.lib}/lib''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+            ${stageWebDist}
 
-            # Build web assets (bun2nix hook already installed node_modules via bunNodeModulesInstallPhase)
-            (cd web && bun run build)
-
-            # Build the integration test binary (--no-run: compile only, don't execute)
-            # --all-features includes web feature for serve web port tests
-            cargo test --all-features --test cli_integration --no-run 2>&1
+            # Build only the root `id` package's integration test binary (--no-run:
+            # compile only, don't execute). Other workspace members (e.g. id-store)
+            # also define a `cli_integration` test target, so capture the exact
+            # executable emitted by cargo instead of globbing target/debug/deps.
+            # --all-features includes web feature for serve web port tests.
+            cargo test -p id --all-features --test cli_integration --no-run \
+              --message-format=json-render-diagnostics > "$TMPDIR/cargo-messages.jsonl"
+            TEST_BIN=$(jq -r 'select(.reason == "compiler-artifact" and .target.name == "cli_integration" and .executable != null) | .executable' "$TMPDIR/cargo-messages.jsonl")
+            if [ -z "$TEST_BIN" ]; then
+              echo "ERROR: Could not find cli_integration executable in cargo JSON output"
+              exit 1
+            fi
+            if [ "$(printf '%s\n' "$TEST_BIN" | wc -l)" -ne 1 ]; then
+              echo "ERROR: Expected exactly one cli_integration executable, got:"
+              printf '%s\n' "$TEST_BIN"
+              exit 1
+            fi
+            printf '%s\n' "$TEST_BIN" > "$TMPDIR/cli_integration_test_bin"
           '';
           installPhase = ''
             mkdir -p $out/bin $out/share/id-test
-            # The test binary is in target/debug/deps/cli_integration-<hash>
-            TEST_BIN=$(find target/debug/deps -name 'cli_integration-*' -executable -type f | head -1)
-            if [ -z "$TEST_BIN" ]; then
-              echo "ERROR: Could not find cli_integration test binary"
+            TEST_BIN=$(cat "$TMPDIR/cli_integration_test_bin")
+            if [ -z "$TEST_BIN" ] || [ ! -x "$TEST_BIN" ]; then
+              echo "ERROR: cli_integration test binary missing or not executable: '$TEST_BIN'"
               exit 1
             fi
             cp "$TEST_BIN" $out/bin/cli_integration_test
@@ -257,13 +331,11 @@
         signedWorldFixture = pkgs.stdenv.mkDerivation {
           name = "id-signed-world-e2e-fixture";
           src = ./.;
-          inherit buildInputs cargoDeps bunDeps;
+          inherit buildInputs cargoDeps;
           nativeBuildInputs = [
             rustToolchain
             pkgs.pkg-config
             pkgs.cmake
-            pkgs.bun
-            bun2nixPkg.hook
             pkgs.rustPlatform.cargoSetupHook
           ];
           inherit (opensslEnv)
@@ -272,18 +344,12 @@
             OPENSSL_INCLUDE_DIR
             PKG_CONFIG_PATH
             ;
-          bunRoot = "web";
-          bunInstallFlags = [ "--linker=hoisted" ];
-          dontUseBunBuild = true;
-          dontUseBunCheck = true;
-          dontUseBunInstall = true;
           dontUseCmakeConfigure = true;
           buildPhase = ''
             runHook preBuild
             export HOME=$(mktemp -d)
             export CARGO_HOME=$HOME/.cargo
-            export LD_LIBRARY_PATH="${pkgs.stdenv.cc.cc.lib}/lib''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-            (cd web && bun run build)
+            ${stageWebDist}
             cargo build --locked -p id-web --example signed_world_e2e --profile ci-check
             runHook postBuild
           '';
@@ -309,8 +375,13 @@
               bun install --frozen-lockfile --linker=hoisted
           '';
           installPhase = ''
-            mkdir -p $out
+            mkdir -p $out/web/src
             cp -r . $out/
+            # offline-service-worker.spec.ts imports ../../web/src/sw-policy (pure, zero imports).
+            # Bundle it into $out/web/src so id-e2e-runner stays self-contained inside NixOS VMs.
+            cp ${./web/src/sw-policy.ts} $out/web/src/sw-policy.ts
+            substituteInPlace $out/tests/offline-service-worker.spec.ts \
+              --replace-fail '"../../web/src/sw-policy"' '"../web/src/sw-policy"'
           '';
         };
 
@@ -375,6 +446,7 @@
             needsCargoSetup = false;
             needsRustToolchain = false;
             needsBuildInputs = false;
+            installWebDeps = true;
             buildWebAssets = false;
             compileRocWorldHost = false;
           };
@@ -389,7 +461,7 @@
             needsCargoSetup ? true,
             needsRustToolchain ? true,
             needsBuildInputs ? true,
-            installWebDeps ? true,
+            installWebDeps ? false,
             buildWebAssets ? true,
             compileRocWorldHost ? true,
           }:
@@ -412,7 +484,13 @@
               # rustls-native-certs honours SSL_CERT_FILE.
               SSL_CERT_FILE = testSslCertFile;
               src = ./.;
-              buildInputs = if needsBuildInputs then buildInputs else [ ];
+              buildInputs =
+                if !needsBuildInputs then
+                  [ ]
+                else if pkgs.stdenv.hostPlatform.isDarwin then
+                  [ pkgs.openssl ]
+                else
+                  buildInputs;
               nativeBuildInputs =
                 checkBaseNativeBuildInputs
                 ++ pkgs.lib.optionals needsRustToolchain [ rustToolchain ]
@@ -436,20 +514,9 @@
                 export HOME=$(mktemp -d)
                 export CARGO_HOME=$HOME/.cargo
 
-                ${
-                  if buildWebAssets then
-                    ''
-                      # @tailwindcss/cli uses @parcel/watcher (native module) which needs libstdc++
-                      export LD_LIBRARY_PATH="${pkgs.stdenv.cc.cc.lib}/lib''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+                ${if buildWebAssets then stageWebDist else ""}
 
-                      # Build web assets (bun2nix hook installed node_modules).
-                      (cd web && bun run build)
-                    ''
-                  else
-                    ""
-                }
-
-                ${if compileRocWorldHost then buildWasmHost else ""}
+                ${if compileRocWorldHost then stageRocWasmHost else ""}
 
                 ${beforeCheck}
 
@@ -494,6 +561,30 @@
             };
           };
 
+        # The standard Cargo hook copies the whole release tree before
+        # checking, exhausting CI disk on deps/*.rlib (#29822). Tests use
+        # ci-check, so the release outputs are still intact at install time.
+        buildIdRuntime =
+          args:
+          pkgs.rustPlatform.buildRustPackage (
+            args
+            // pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+              idCargoTarget = pkgs.stdenv.targetPlatform.rust.cargoShortTarget;
+              installPhase = builtins.readFile ./nix/install-runtime.sh;
+              # #29822: a single cargo test held thousands of integration
+              # executables until the end of the build. Limit their lifetime
+              # without changing the release build or the ci-check profile.
+              idCheckFeatures = pkgs.lib.concatStringsSep "," args.buildFeatures;
+              idCheckDefaults = if args.buildNoDefaultFeatures or false then "no" else "yes";
+              idCheckFlags = builtins.toJSON args.checkFlags;
+              checkPhase = ''
+                runHook preCheck
+                ${pkgs.python3}/bin/python3 -I ${./nix/check-runtime.py}
+                runHook postCheck
+              '';
+            }
+          );
+
         # Common metadata for all apps and packages
         commonMeta = {
           homepage = "https://github.com/developing-today/code";
@@ -503,108 +594,111 @@
           ];
         };
 
-        # Native shell (F13.6, #12819 slice 1): the installable Bevy client,
-        # Linux first per the Q1 platform order on #6297. A separate output
-        # so the default `id` packages never acquire Bevy. Tests stay in the
-        # test-native-shell check; this derivation only builds and wraps.
-        nativeShellPackages = pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
-          id-native-shell = pkgs.rustPlatform.buildRustPackage {
-            pname = "id-native-shell";
-            version = "0.1.0";
-            src = ./.;
+        # Native shell (F13.6, #12819): the installable Bevy client. Keep
+        # Linux first in the platform order, and add the Apple-Silicon Darwin
+        # package as the next desktop leg. A separate output means the default
+        # `id` packages never acquire Bevy; tests stay in test-native-shell.
+        nativeShellPackages =
+          (pkgs.lib.optionalAttrs (pkgs.stdenv.hostPlatform.isLinux || system == "aarch64-darwin") {
+            id-native-shell = pkgs.rustPlatform.buildRustPackage {
+              pname = "id-native-shell";
+              version = "0.1.0";
+              src = ./.;
 
-            cargoLock = {
-              lockFile = ./Cargo.lock;
-              outputHashes = {
-                "p2panda-core-0.7.1" = "sha256-9QbbXbjFMwsGKCYV6BIPOnOqLegGFexDvoph79yNpOQ=";
+              cargoLock = {
+                lockFile = ./Cargo.lock;
+                outputHashes = {
+                  "p2panda-core-0.7.1" = "sha256-9QbbXbjFMwsGKCYV6BIPOnOqLegGFexDvoph79yNpOQ=";
+                };
+              };
+
+              cargoBuildFlags = [
+                "-p"
+                "id-native-shell"
+              ];
+              doCheck = false;
+              dontUseCmakeConfigure = true;
+
+              # The Bevy window/render system libraries and runtime loader are
+              # Linux-only. Darwin uses its native frameworks and only needs
+              # OpenSSL from this package's explicit build inputs.
+              buildInputs = if pkgs.stdenv.hostPlatform.isLinux then buildInputs else [ pkgs.openssl ];
+              nativeBuildInputs = [
+                pkgs.pkg-config
+                pkgs.cmake
+                pkgs.makeWrapper
+                rustToolchain
+              ];
+
+              inherit (opensslEnv) OPENSSL_DIR;
+              inherit (opensslEnv) OPENSSL_LIB_DIR;
+              inherit (opensslEnv) OPENSSL_INCLUDE_DIR;
+
+              # winit and wgpu dlopen these at runtime on Linux. Darwin links
+              # against its native windowing and Metal frameworks instead.
+              postFixup = pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
+                wrapProgram $out/bin/id-native-shell \
+                  --prefix LD_LIBRARY_PATH : ${
+                    pkgs.lib.makeLibraryPath [
+                      pkgs.wayland
+                      pkgs.libxkbcommon
+                      pkgs.xorg.libX11
+                      pkgs.xorg.libXcursor
+                      pkgs.xorg.libXrandr
+                      pkgs.xorg.libXi
+                      pkgs.vulkan-loader
+                    ]
+                  }
+              '';
+
+              meta = commonMeta // {
+                description = "Native reference shell for id: a Bevy client speaking the F13.1 shell contract";
+                mainProgram = "id-native-shell";
+                platforms =
+                  if pkgs.stdenv.hostPlatform.isLinux then pkgs.lib.platforms.linux else [ "aarch64-darwin" ];
               };
             };
+          })
+          // (pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+            # TUI shell (phase-14, #12819 slice 4): a separate terminal
+            # client package. Keep it outside the default id package, just
+            # like the native Bevy shell; its own gate runs test-tui-shell.
+            id-tui-shell = pkgs.rustPlatform.buildRustPackage {
+              pname = "id-tui-shell";
+              version = "0.1.0";
+              src = ./.;
 
-            cargoBuildFlags = [
-              "-p"
-              "id-native-shell"
-            ];
-            doCheck = false;
-            dontUseCmakeConfigure = true;
+              cargoLock = {
+                lockFile = ./Cargo.lock;
+                outputHashes = {
+                  "p2panda-core-0.7.1" = "sha256-9QbbXbjFMwsGKCYV6BIPOnOqLegGFexDvoph79yNpOQ=";
+                };
+              };
 
-            # nix-common's buildInputs carry the GUI system libraries the
-            # Bevy window/render features link (wayland, X11, xkbcommon,
-            # Vulkan) next to OpenSSL.
-            inherit buildInputs;
-            nativeBuildInputs = [
-              pkgs.pkg-config
-              pkgs.cmake
-              pkgs.makeWrapper
-              rustToolchain
-            ];
+              cargoBuildFlags = [
+                "-p"
+                "id-tui-shell"
+              ];
+              doCheck = false;
+              dontUseCmakeConfigure = true;
+              inherit buildInputs;
+              nativeBuildInputs = [
+                pkgs.pkg-config
+                pkgs.cmake
+                rustToolchain
+              ];
 
-            inherit (opensslEnv) OPENSSL_DIR;
-            inherit (opensslEnv) OPENSSL_LIB_DIR;
-            inherit (opensslEnv) OPENSSL_INCLUDE_DIR;
+              inherit (opensslEnv) OPENSSL_DIR;
+              inherit (opensslEnv) OPENSSL_LIB_DIR;
+              inherit (opensslEnv) OPENSSL_INCLUDE_DIR;
 
-            # winit and wgpu dlopen these at runtime; the dev shell sets the
-            # same LD_LIBRARY_PATH in nix-common's shellHook.
-            postFixup = ''
-              wrapProgram $out/bin/id-native-shell \
-                --prefix LD_LIBRARY_PATH : ${
-                  pkgs.lib.makeLibraryPath [
-                    pkgs.wayland
-                    pkgs.libxkbcommon
-                    pkgs.xorg.libX11
-                    pkgs.xorg.libXcursor
-                    pkgs.xorg.libXrandr
-                    pkgs.xorg.libXi
-                    pkgs.vulkan-loader
-                  ]
-                }
-            '';
-
-            meta = commonMeta // {
-              description = "Native reference shell for id: a Bevy client speaking the F13.1 shell contract";
-              mainProgram = "id-native-shell";
-              platforms = pkgs.lib.platforms.linux;
-            };
-          };
-
-          # TUI shell (phase-14, #12819 slice 4): a separate terminal
-          # client package. Keep it outside the default id package, just
-          # like the native Bevy shell; its own gate runs test-tui-shell.
-          id-tui-shell = pkgs.rustPlatform.buildRustPackage {
-            pname = "id-tui-shell";
-            version = "0.1.0";
-            src = ./.;
-
-            cargoLock = {
-              lockFile = ./Cargo.lock;
-              outputHashes = {
-                "p2panda-core-0.7.1" = "sha256-9QbbXbjFMwsGKCYV6BIPOnOqLegGFexDvoph79yNpOQ=";
+              meta = commonMeta // {
+                description = "Terminal UI reference shell for id, packaged separately from the server";
+                mainProgram = "id-tui-shell";
+                platforms = pkgs.lib.platforms.linux;
               };
             };
-
-            cargoBuildFlags = [
-              "-p"
-              "id-tui-shell"
-            ];
-            doCheck = false;
-            dontUseCmakeConfigure = true;
-            inherit buildInputs;
-            nativeBuildInputs = [
-              pkgs.pkg-config
-              pkgs.cmake
-              rustToolchain
-            ];
-
-            inherit (opensslEnv) OPENSSL_DIR;
-            inherit (opensslEnv) OPENSSL_LIB_DIR;
-            inherit (opensslEnv) OPENSSL_INCLUDE_DIR;
-
-            meta = commonMeta // {
-              description = "Terminal UI reference shell for id, packaged separately from the server";
-              mainProgram = "id-tui-shell";
-              platforms = pkgs.lib.platforms.linux;
-            };
-          };
-        };
+          });
 
         # ─── Dynamic app generation from justfile ──────────────────────────
         #
@@ -700,7 +794,29 @@
                   path = individualChecks.${member};
                 }) members
               );
-            ciBuildChecks = {
+            # #29822: the full check compiled the identical release crash
+            # binary five times. Keep all five recipes and their filters in
+            # one build directory. A failure still runs the other recipes
+            # for diagnostics and fails the entire derivation.
+            crashGateSuite = mkCheckWith {
+              name = "crash-gate-suite";
+              checkCommand = ''
+                failed=0
+                for recipe in crash-gate crash-gate-sampled crash-gate-sweep crash-gate-control crash-gate-ingest; do
+                  echo "Running $recipe"
+                  just "$recipe" || failed=1
+                done
+                test "$failed" -eq 0
+              '';
+            };
+            individualChecks = {
+              # CI-safe checks (read-only): cargo-fmt-check web-fmt-check clippy-lint web-lint test-sandbox test-crate-integration test-web-unit test-web-typecheck roc-test roc-examples doc build release
+              # NixOS VM integration tests (Linux only): nixos-serve nixos-world-host nixos-e2e
+              # Nix flake check builds all named checks as well as default.
+              # Use a link farm so the aggregate depends on those same results
+              # instead of rerunning the full CI recipe in a second derivation.
+
+              # Individual checks
               # python3 via variantFeaturesNativeBuildInputs: just build /
               # just release run scripts/build.sh, which resolves the
               # variant feature set with scripts/variant-features.sh
@@ -716,15 +832,6 @@
                 justCmd = "release";
                 extraNativeBuildInputs = variantFeaturesNativeBuildInputs;
               };
-            };
-            individualChecks = {
-              # CI-safe checks (read-only): cargo-fmt-check web-fmt-check clippy-lint web-lint test-sandbox test-crate-integration test-web-unit test-web-typecheck roc-test roc-examples doc build release
-              # NixOS VM integration tests (Linux only): nixos-serve nixos-world-host nixos-e2e
-              # Nix flake check builds all named checks as well as default.
-              # Use a link farm so the aggregate depends on those same results
-              # instead of rerunning the full CI recipe in a second derivation.
-
-              # Individual checks
               cargo-fmt-check = mkCheckRustOnly "cargo-fmt-check" "cargo-fmt-check";
               web-fmt-check = mkCheckBiome "web-fmt-check" "web-fmt-check";
               clippy-lint = mkCheck "clippy-lint" "clippy-lint";
@@ -751,15 +858,25 @@
               test-unit = mkCheck "test-unit" "test-unit";
               test-crate-integration = mkCheck "test-crate-integration" "test-crate-integration";
               test-native-shell = mkCheckCargoOnly "test-native-shell" "test-native-shell";
+              # The release driver runs this focused contract check on
+              # Darwin without entering the full dev shell, which imports
+              # Roc and is not evaluable on that platform.
+              shell-conformance = mkCheckWith {
+                name = "shell-conformance";
+                checkCommand = ''
+                  cargo run --locked -q -p id --no-default-features --features world -- world contract --check-suite contract/shell-suite.v1.json
+                '';
+                installWebDeps = false;
+                buildWebAssets = false;
+                compileRocWorldHost = false;
+              };
               test-android-remote = mkCheckCargoOnly "test-android-remote" "test-android-remote";
               test-tui-shell = mkCheck "test-tui-shell" "test-tui-shell";
               test-hw-shell = mkCheck "test-hw-shell" "test-hw-shell";
               test-bevy-bridge = mkCheckCargoOnly "test-bevy-bridge" "test-bevy-bridge";
               test-bevy-presenter = mkCheckCargoOnly "test-bevy-presenter" "test-bevy-presenter";
-              # Rust example guests (#7904): plaza-sdk (examples/rust-world)
-              # and rust-counter (examples/rust-counter) are standalone
-              # crates outside the pkgs/id workspace, so no workspace test
-              # check ever ran their unit tests (9 + 2).
+              # Independently built Rust example suites, including the
+              # fixed-step Rapier replay slice for #22773.
               test-rust-examples = mkCheckCargoOnly "test-rust-examples" "test-rust-examples";
               # Rebuild the Rust counter guest from source and run the
               # sandbox tests against the rebuilt module (#7904) -- the
@@ -770,6 +887,9 @@
               # would be permanently red; what CI must prove is that the
               # module built from current source passes the conformance
               # tests that load it (src/sandbox.rs include_bytes!).
+              # Sandbox unit tests share a process-wide compiled-module
+              # cache; run serially so neighboring tests cannot evict an
+              # entry between the paired profile compiles.
               rust-counter-wasm = mkCheckWith {
                 name = "rust-counter-wasm";
                 installWebDeps = false;
@@ -779,7 +899,7 @@
                   bash examples/rust-counter/build.sh
                 '';
                 checkCommand = ''
-                  cargo test --no-default-features --features sandbox,world --lib sandbox
+                  cargo test --no-default-features --features sandbox,world --lib sandbox -- --test-threads=1
                 '';
               };
               # The shards cover the integration target as well as
@@ -796,15 +916,16 @@
               # (3 → 4 shards in #551: the 3-way shards had drifted to
               # ~12.5 min, close to the fast-lane exit.)
               # Keep the shard argument/empty-selection regression in the PR
-              # gate once, alongside shard 0, before running its real partition.
-              test-shard-0 = mkCheckWith {
-                name = "test-shard-0";
+              # gate once, alongside shard 1, so shard 0 (which also runs
+              # --bins and --doc) does not carry the extra harness check.
+              test-shard-0 = mkCheck "test-shard-0" "test-shard-sandbox 0 4";
+              test-shard-1 = mkCheckWith {
+                name = "test-shard-1";
                 checkCommand = ''
                   bash scripts/test-shard-sandbox-test.sh
-                  just test-shard-sandbox 0 4
+                  just test-shard-sandbox 1 4
                 '';
               };
-              test-shard-1 = mkCheck "test-shard-1" "test-shard-sandbox 1 4";
               test-shard-2 = mkCheck "test-shard-2" "test-shard-sandbox 2 4";
               test-shard-3 = mkCheck "test-shard-3" "test-shard-sandbox 3 4";
               # Compose the Rust and web checks already run separately
@@ -824,12 +945,36 @@
                 needsCargoSetup = false;
                 needsRustToolchain = false;
                 needsBuildInputs = false;
+                installWebDeps = true;
                 buildWebAssets = false;
                 compileRocWorldHost = false;
                 beforeCheck = ''
                   rm doc
                   mkdir doc
                   cp ${../../doc/kitty-disambiguate-v1-fixtures.json} doc/kitty-disambiguate-v1-fixtures.json
+                  # Collab web tests and private fork review tests import the
+                  # canonical sibling Explorer pack codec and signed catalog
+                  # modules. Stage the exact import closure beside the ID source,
+                  # keeping unrelated service files out.
+                  mkdir -p ../id-explorer/graph ../id-explorer/player ../id-explorer/src
+                  cp ${../id-explorer/graph/batch.mjs} ../id-explorer/graph/batch.mjs
+                  cp ${../id-explorer/graph/blake3.mjs} ../id-explorer/graph/blake3.mjs
+                  cp ${../id-explorer/graph/bundle-manifest.mjs} ../id-explorer/graph/bundle-manifest.mjs
+                  cp ${../id-explorer/graph/cache-summary.mjs} ../id-explorer/graph/cache-summary.mjs
+                  cp ${../id-explorer/graph/chunks.mjs} ../id-explorer/graph/chunks.mjs
+                  cp ${../id-explorer/graph/pack.mjs} ../id-explorer/graph/pack.mjs
+                  cp ${../id-explorer/graph/read-pull.mjs} ../id-explorer/graph/read-pull.mjs
+                  cp ${../id-explorer/player/graph-read.mjs} ../id-explorer/player/graph-read.mjs
+                  cp ${../id-explorer/player/graph-stream.mjs} ../id-explorer/player/graph-stream.mjs
+                  cp ${../id-explorer/src/graph-forks.mjs} ../id-explorer/src/graph-forks.mjs
+                  cp ${../id-explorer/src/graph-names.mjs} ../id-explorer/src/graph-names.mjs
+                  cp ${../id-explorer/src/linked-ids.mjs} ../id-explorer/src/linked-ids.mjs
+                  cp ${../id-explorer/src/namespace-control-signatures.mjs} ../id-explorer/src/namespace-control-signatures.mjs
+                  cp ${../id-explorer/src/namespace-policy.mjs} ../id-explorer/src/namespace-policy.mjs
+                  cp ${../id-explorer/src/namespace-ranking.mjs} ../id-explorer/src/namespace-ranking.mjs
+                  cp ${../id-explorer/src/namespace-registry.mjs} ../id-explorer/src/namespace-registry.mjs
+                  cp ${../id-explorer/src/namespace-state.mjs} ../id-explorer/src/namespace-state.mjs
+                  cp ${../id-explorer/src/takedown-policy.mjs} ../id-explorer/src/takedown-policy.mjs
                 '';
               };
               test-web-typecheck = mkCheckWebOnly "test-web-typecheck" "test-web-typecheck";
@@ -865,13 +1010,17 @@
               };
               # Rebuild all checked-in Roc examples with the pinned compiler, then
               # run the sandbox behavior and fuel-budget tests against them.
+              # Sandbox unit tests share a process-wide compiled-module cache
+              # and include timing-sensitive runtime tests; run serially to
+              # avoid CPU contention and cache eviction (matching rust-counter-wasm).
               roc-examples = mkCheckWith {
                 name = "roc-examples";
                 installWebDeps = false;
                 buildWebAssets = false;
                 checkCommand = ''
-                  cargo test --no-default-features --features sandbox,world --lib sandbox
+                  cargo test --no-default-features --features sandbox,world --lib sandbox -- --test-threads=1
                   cargo test --test toolchain_pin
+                  cargo test -p id-worlds --features sandbox-exec --lib host::host_recovery_tests -- --ignored --nocapture
                 '';
                 extraNativeBuildInputs = [
                   pkgs.binaryen
@@ -892,17 +1041,13 @@
               # split into web/markdown/ submodules landed under #4704 and
               # the entry was removed there, completing #1438.
               prod-lines-check = mkCheckLean "prod-lines-check" "prod-lines-check";
-              crash-gate = mkCheck "crash-gate" "crash-gate";
-              # PR-gate splits of crash-gate (#551): the aggregate above runs
-              # every heavy full sweep serially (~15 min, the slowest PR
-              # check). These four checks partition the same tests by name
-              # filter and run in parallel on PRs; crash-gate itself stays
-              # for local use and the nightly full flake check, and is
-              # excluded from the PR list in check-id-pr-checks.sh.
-              crash-gate-sampled = mkCheck "crash-gate-sampled" "crash-gate-sampled";
-              crash-gate-sweep = mkCheck "crash-gate-sweep" "crash-gate-sweep";
-              crash-gate-control = mkCheck "crash-gate-control" "crash-gate-control";
-              crash-gate-ingest = mkCheck "crash-gate-ingest" "crash-gate-ingest";
+              # Any Nix entry point runs the complete suite. The individual
+              # just recipes remain available for targeted investigation.
+              crash-gate = crashGateSuite;
+              crash-gate-sampled = crashGateSuite;
+              crash-gate-sweep = crashGateSuite;
+              crash-gate-control = crashGateSuite;
+              crash-gate-ingest = crashGateSuite;
               # Drift guard for the generated just-recipes.json (#2729): fails
               # when the checked-in JSON disagrees with the justfile on the
               # semantic recipe fields. The recipe projects out generation
@@ -925,6 +1070,7 @@
               # in check-id-pr-checks.sh.
               planted-bug-check = mkCheckWith {
                 name = "planted-bug-check";
+                buildWebAssets = false;
                 extraNativeBuildInputs = [ pkgs.git ];
                 checkCommand = ''
                   stage=$(mktemp -d)
@@ -1018,56 +1164,35 @@
                   touch "$out"
                 '';
 
-              # Playwright E2E tests (requires building the binary + browser binaries)
+              # Playwright E2E tests — reuse prebuilt id-web-unchecked and
+              # signedWorldFixture instead of compiling both from scratch.
               test-e2e = pkgs.stdenv.mkDerivation {
                 name = "id-test-e2e";
                 src = ./.;
-                inherit buildInputs;
                 nativeBuildInputs = [
                   rustToolchain
-                  pkgs.pkg-config
-                  pkgs.cmake
                   pkgs.bun
-                  bun2nixPkg.hook
-                  pkgs.rustPlatform.cargoSetupHook
                   # TODO: Switch back to `bunx playwright test` once Bun supports Playwright's
                   # ESM config loader (.esm.preflight virtual imports). Bun's runtime doesn't handle
                   # the Node.js-specific ESM hooks that Playwright uses for TypeScript config loading.
                   # Tracking: https://github.com/oven-sh/bun/pull/28610
                   pkgs.nodejs
                 ];
-                inherit cargoDeps;
-                inherit (opensslEnv) OPENSSL_DIR;
-                inherit (opensslEnv) OPENSSL_LIB_DIR;
-                inherit (opensslEnv) OPENSSL_INCLUDE_DIR;
-                inherit (opensslEnv) PKG_CONFIG_PATH;
-
-                # bun2nix hook: install web deps offline via pre-fetched cache
-                inherit bunDeps;
-                bunRoot = "web";
-                bunInstallFlags = [ "--linker=hoisted" ];
-                dontUseBunBuild = true;
-                dontUseBunCheck = true;
-                dontUseBunInstall = true;
-                dontUseCmakeConfigure = true;
 
                 buildPhase = ''
                   export HOME=$(mktemp -d)
-                  export CARGO_HOME=$HOME/.cargo
 
-                  # @tailwindcss/cli uses @parcel/watcher (native module) which needs libstdc++
-                  export LD_LIBRARY_PATH="${pkgs.stdenv.cc.cc.lib}/lib''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+                  ${stageWebDist}
 
-                  # Build web assets (bun2nix hook already installed node_modules via bunNodeModulesInstallPhase)
-                  (cd web && bun run build)
-
-                  # Build the binary with web feature
-                  cargo build --features web
+                  # Reuse the prebuilt web-enabled binary (matches playwright.config.ts).
+                  mkdir -p target/debug
+                  cp "${self.packages.${system}.id-web-unchecked}/bin/id" target/debug/id
+                  chmod +x target/debug/id
                   # Pure test-only fixture CLI contract, independent of browser availability.
                   rustc --edition 2024 --test crates/id-web/examples/support/signed_world_args.rs -o "$TMPDIR/signed-world-args-tests"
                   "$TMPDIR/signed-world-args-tests"
-                  cargo build --locked -p id-web --example signed_world_e2e
-                  export ID_SIGNED_WORLD_E2E_BIN="$(realpath "''${CARGO_TARGET_DIR:-$PWD/target}/debug/examples/signed_world_e2e")"
+                  # Reuse the prebuilt signed_world_e2e fixture binary.
+                  export ID_SIGNED_WORLD_E2E_BIN="${signedWorldFixture}/bin/signed_world_e2e"
                   test -x "$ID_SIGNED_WORLD_E2E_BIN"
 
                   # Install e2e deps from pre-fetched cache (separate from web deps)
@@ -1132,14 +1257,29 @@
               biome-check = pkgs.stdenv.mkDerivation {
                 name = "id-biome-check";
                 src = ./.;
-                nativeBuildInputs = [ pkgs.biome ];
+                nativeBuildInputs = [
+                  pkgs.biome
+                  pkgs.b3sum
+                  pkgs.jq
+                ];
                 buildPhase = ''
+                  # The public-shell report is byte-pinned checker output (#20320).
+                  # Match treefmt.toml and check its exact bytes against the listing.
+                  listing=./contract/examples/public-shell/listing
+                  digest=$(b3sum --no-names "$listing/report.json")
+                  jq -e --arg digest "blake3:$digest" \
+                    '[.evidence[] | select(.kind == "conformance-report") | .digest] == [$digest]' \
+                    "$listing/listing.json" > /dev/null
+                  # The offline snapshot has byte-pinned JSON, including
+                  # the exact calculator save verified by shfmt-check (#23588).
                   biome format \
                     --files-ignore-unknown=true \
                     $(find . \( -name '*.js' -o -name '*.jsx' -o -name '*.ts' -o -name '*.tsx' \
                       -o -name '*.css' -o -name '*.json' -o -name '*.graphql' \) \
                       -not -path '*/node_modules/*' -not -path '*/target/*' \
-                      -not -path '*/dist/*' -not -path './vendor/*')
+                      -not -path '*/dist/*' -not -path './preservation/fixtures/offline-recovery-v1/*' \
+                      -not -path "$listing/report.json" \
+                      -not -path './vendor/*')
                 '';
                 installPhase = ''
                   mkdir -p $out
@@ -1153,7 +1293,11 @@
                 buildPhase = ''
                   # Vendored upstream crates: do not reformat code we do not
                   # own (#702), matching the vendor/** exclude in treefmt.toml.
+                  # Byte-preserved fixture snapshots: their manifest pins
+                  # SHA-256s of the copied bytes (#23588) — reformatting
+                  # them would corrupt the fixture by design.
                   find . -name '*.rs' -not -path '*/target/*' -not -path './vendor/*' \
+                    -not -path './preservation/*' \
                     -exec rustfmt --check --edition 2024 {} +
                 '';
                 installPhase = ''
@@ -1186,9 +1330,16 @@
               shfmt-check = pkgs.stdenv.mkDerivation {
                 name = "id-shfmt-check";
                 src = ./.;
-                nativeBuildInputs = [ pkgs.shfmt ];
+                nativeBuildInputs = [
+                  pkgs.shfmt
+                  pkgs.python3
+                ];
                 buildPhase = ''
+                  # The recovery fixture preserves historical source bytes (#23588).
+                  # Validate its manifest instead of reformatting the archived copy.
+                  python3 -B scripts/preservation-fixture.py verify preservation/fixtures/offline-recovery-v1
                   find . -name '*.sh' -not -path '*/node_modules/*' \
+                    -not -path './preservation/fixtures/offline-recovery-v1/source/*' \
                     -exec shfmt -d -i 2 -s {} +
                 '';
                 installPhase = ''
@@ -1258,44 +1409,58 @@
               };
             }
             // (
+              let
+                # The VM oracle is the test itself; don't rerun the package's
+                # full Cargo suite as a prerequisite. Named Cargo checks cover
+                # that suite independently, and a failing unrelated test must
+                # not prevent these deployment scenarios from executing. Sharing
+                # the exported id-web-unchecked derivation ensures warmup and
+                # all 5 NixOS VM tests hit the exact same store path.
+                idWebNoCheck = self.packages.${system}.id-web-unchecked;
+              in
               # NixOS VM integration tests (Linux only — VMs require KVM)
               pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
                 nixos-serve = pkgs.testers.runNixOSTest (
-                  import ./nix/tests/serve-test.nix { idPackage = self.packages.${system}.id-web; }
+                  import ./nix/tests/serve-test.nix { idPackage = idWebNoCheck; }
                 );
                 nixos-world-host = pkgs.testers.runNixOSTest (
-                  # The VM oracle is the test itself; don't rerun the package's
-                  # full Cargo suite as a prerequisite. Named Cargo checks cover
-                  # that suite independently, and a failing unrelated test must
-                  # not prevent this deployment scenario from executing.
-                  import ./nix/tests/world-host-test.nix {
-                    idPackage = self.packages.${system}.id-web.overrideAttrs (_: {
-                      doCheck = false;
-                    });
-                  }
+                  import ./nix/tests/world-host-test.nix { idPackage = idWebNoCheck; }
                 );
                 nixos-e2e = pkgs.testers.runNixOSTest (
-                  import ./nix/tests/e2e-test.nix { idPackage = self.packages.${system}.id-web; }
+                  import ./nix/tests/e2e-test.nix { idPackage = idWebNoCheck; }
                 );
                 signed-world-services-contract =
                   assert (import ./nix/tests/signed-world-services-contract.nix).success;
                   pkgs.runCommand "id-signed-world-services-contract" { } "touch $out";
-                nixos-playwright-e2e = pkgs.testers.runNixOSTest (
+                nixos-playwright-e2e-chromium = pkgs.testers.runNixOSTest (
                   import ./nix/tests/playwright-e2e-test.nix {
-                    idPackage = self.packages.${system}.id-web;
+                    idPackage = idWebNoCheck;
                     inherit e2eTestRunner signedWorldFixture;
                     playwrightBrowsers = pkgs.playwright-driver.browsers;
+                    browser = "chromium";
                   }
                 );
+                nixos-playwright-e2e-firefox = pkgs.testers.runNixOSTest (
+                  import ./nix/tests/playwright-e2e-test.nix {
+                    idPackage = idWebNoCheck;
+                    inherit e2eTestRunner signedWorldFixture;
+                    playwrightBrowsers = pkgs.playwright-driver.browsers;
+                    browser = "firefox";
+                  }
+                );
+                nixos-playwright-e2e = mkCheckAggregate "id-nixos-playwright-e2e" [
+                  "nixos-playwright-e2e-chromium"
+                  "nixos-playwright-e2e-firefox"
+                ];
                 nixos-integration = pkgs.testers.runNixOSTest (
                   import ./nix/tests/integration-test.nix {
-                    idPackage = self.packages.${system}.id-web;
+                    idPackage = idWebNoCheck;
                     inherit integrationTestRunner;
                   }
                 );
               }
             );
-            ciChecks = individualChecks // ciBuildChecks;
+            ciChecks = individualChecks;
           in
           individualChecks
           // {
@@ -1334,6 +1499,13 @@
         # Packages: nix build
         # =======================================================================
         packages = nativeShellPackages // {
+          # GNU Bash and coreutils are required by the release driver on
+          # macOS (mapfile, readlink -f, and sha256sum).
+          id-shell-release-tools = pkgs.buildEnv {
+            name = "id-shell-release-tools";
+            paths = [ pkgs.bash pkgs.coreutils ];
+          };
+
           # Disposable test fixture only; not part of the production CLI.
           signed-world-e2e-fixture = signedWorldFixture;
 
@@ -1348,25 +1520,13 @@
                   pkgs.pkg-config
                   pkgs.cmake
                   rustToolchain
-                  pkgs.bun
-                  bun2nixPkg.hook
                   rocCompiler
                 ];
                 buildArgs = {
-                  inherit bunDeps;
-                  bunRoot = "web";
-                  bunInstallFlags = [ "--linker=hoisted" ];
-                  dontUseBunBuild = true;
-                  dontUseBunCheck = true;
-                  dontUseBunInstall = true;
                   dontUseCmakeConfigure = true;
                   preBuild = ''
-                    # @tailwindcss/cli uses @parcel/watcher (native module) and needs libstdc++.
-                    export LD_LIBRARY_PATH="${pkgs.stdenv.cc.cc.lib}/lib''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-                    cd web
-                    bun run build
-                    cd ..
-                    ${buildWasmHost}
+                    ${stageWebDist}
+                    ${stageRocWasmHost}
                   '';
                 };
                 meta = commonMeta // {
@@ -1374,7 +1534,7 @@
                 };
               }
             else
-              pkgs.rustPlatform.buildRustPackage {
+              buildIdRuntime {
                 pname = "id";
                 version = "0.1.0";
                 src = ./.;
@@ -1394,20 +1554,10 @@
                   pkgs.pkg-config
                   pkgs.cmake
                   rustToolchain
-                  pkgs.bun
-                  bun2nixPkg.hook
                   # The tests compile roc worlds. zig is not listed: its setup hook would
-                  # replace this derivation's build phase (buildWasmHost finds it by path).
+                  # replace this derivation's build phase (rocWasmHost builds host.wasm).
                   rocCompiler
                 ];
-
-                # bun2nix: offline web dependency installation
-                inherit bunDeps;
-                bunRoot = "web";
-                bunInstallFlags = [ "--linker=hoisted" ];
-                dontUseBunBuild = true;
-                dontUseBunCheck = true;
-                dontUseBunInstall = true;
                 dontUseCmakeConfigure = true;
 
                 inherit (opensslEnv) OPENSSL_DIR;
@@ -1415,14 +1565,8 @@
                 inherit (opensslEnv) OPENSSL_INCLUDE_DIR;
 
                 preBuild = ''
-                  # Build web assets (bun2nix hook already installed node_modules)
-                  # @tailwindcss/cli uses @parcel/watcher (native module) which needs libstdc++
-                  export LD_LIBRARY_PATH="${pkgs.stdenv.cc.cc.lib}/lib''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-                  cd web
-                  bun run build
-                  cd ..
-
-                  ${buildWasmHost}
+                  ${stageWebDist}
+                  ${stageRocWasmHost}
                 '';
 
                 doCheck = checkRuntimePackages;
@@ -1460,6 +1604,13 @@
                 };
               };
 
+          # Unchecked id-web build shared by all NixOS VM tests and the
+          # id-e2e-nightly warmup job so every consumer hits the exact same
+          # store path without re-running the Cargo suite as a prerequisite.
+          id-web-unchecked = self.packages.${system}.id-web.overrideAttrs (_: {
+            doCheck = false;
+          });
+
           # Library-only package (no web UI, no bun required)
           id-lib =
             if craneLib != null && !checkRuntimePackages then
@@ -1476,14 +1627,14 @@
                 ];
                 buildArgs = {
                   dontUseCmakeConfigure = true;
-                  preBuild = buildWasmHost;
+                  preBuild = stageRocWasmHost;
                 };
                 meta = commonMeta // {
                   description = "A peer-to-peer file sharing CLI built with Iroh";
                 };
               }
             else
-              pkgs.rustPlatform.buildRustPackage {
+              buildIdRuntime {
                 pname = "id-lib";
                 version = "0.1.0";
                 src = ./.;
@@ -1512,7 +1663,7 @@
                 inherit (opensslEnv) OPENSSL_LIB_DIR;
                 inherit (opensslEnv) OPENSSL_INCLUDE_DIR;
 
-                preBuild = buildWasmHost;
+                preBuild = stageRocWasmHost;
 
                 doCheck = checkRuntimePackages;
                 # Test phase under the ci-check profile (#3195), not release.

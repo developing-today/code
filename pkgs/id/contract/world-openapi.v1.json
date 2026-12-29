@@ -37,6 +37,11 @@
         },
         "required": ["active_module_hash", "active_module_provenance"],
         "type": "object"
+      },
+      "AdmissionAnswer": {
+        "additionalProperties": true,
+        "type": "object",
+        "description": "The session's server frame for the admission request (world_lock, world_lock_cleared, world_locks, world_lock_test or tag), as JSON."
       }
     },
     "securitySchemes": {
@@ -50,6 +55,12 @@
         "description": "The world admin secret as Authorization: Bearer <secret>; interchangeable with the x-world-admin-token header on every admin route (#18622).",
         "scheme": "bearer",
         "type": "http"
+      },
+      "idSignedRequest": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "x-id-signature",
+        "description": "A signed request (#21488 slice 4d): x-id-key, x-id-at, x-id-nonce and x-id-signature, signed over the admission frame's canonical method and target (/world/<w>/locks..., /world/<w>/tags/...), not the route path, so one signature works on the session carrier too. The actor judges the key's world powers."
       }
     }
   },
@@ -297,6 +308,196 @@
           "409": { "description": "The active module changed since the release proof was read." }
         },
         "summary": "Download current release module bytes"
+      }
+    },
+    "/api/world/{world}/locks": {
+      "get": {
+        "operationId": "listWorldLocks",
+        "parameters": [{ "in": "path", "name": "world", "required": true, "schema": { "type": "string" } }],
+        "responses": {
+          "200": {
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AdmissionAnswer" } } },
+            "description": "The world's admission locks by verb (power SEE_LOCKS)."
+          },
+          "400": {
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } },
+            "description": "A malformed request, a bad verb or lock, or an unknown account."
+          },
+          "401": { "description": "No valid admin secret or signed request." },
+          "403": { "description": "The signed key lacks the world power the request needs." },
+          "404": { "description": "No world hub on this app, or no such world." }
+        },
+        "security": [{ "worldAdmin": [] }, { "worldAdminBearer": [] }, { "idSignedRequest": [] }],
+        "summary": "List a world's admission locks"
+      }
+    },
+    "/api/world/{world}/locks/{verb}": {
+      "delete": {
+        "operationId": "clearWorldLock",
+        "parameters": [
+          { "in": "path", "name": "world", "required": true, "schema": { "type": "string" } },
+          {
+            "in": "path",
+            "name": "verb",
+            "required": true,
+            "schema": { "enum": ["enter", "use", "speak", "build", "delegate"], "type": "string" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AdmissionAnswer" } } },
+            "description": "Whether the verb had a lock to clear (power EDIT_LOCKS)."
+          },
+          "400": {
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } },
+            "description": "A malformed request, a bad verb or lock, or an unknown account."
+          },
+          "401": { "description": "No valid admin secret or signed request." },
+          "403": { "description": "The signed key lacks the world power the request needs." },
+          "404": { "description": "No world hub on this app, or no such world." }
+        },
+        "security": [{ "worldAdmin": [] }, { "worldAdminBearer": [] }, { "idSignedRequest": [] }],
+        "summary": "Clear a world's admission lock for one verb"
+      },
+      "put": {
+        "operationId": "setWorldLock",
+        "parameters": [
+          { "in": "path", "name": "world", "required": true, "schema": { "type": "string" } },
+          {
+            "in": "path",
+            "name": "verb",
+            "required": true,
+            "schema": { "enum": ["enter", "use", "speak", "build", "delegate"], "type": "string" }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "description": "The lock expression. A signed request signs it as compact JSON.",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AdmissionAnswer" } } },
+            "description": "The lock's new version (power EDIT_LOCKS)."
+          },
+          "400": {
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } },
+            "description": "A malformed request, a bad verb or lock, or an unknown account."
+          },
+          "401": { "description": "No valid admin secret or signed request." },
+          "403": { "description": "The signed key lacks the world power the request needs." },
+          "404": { "description": "No world hub on this app, or no such world." }
+        },
+        "security": [{ "worldAdmin": [] }, { "worldAdminBearer": [] }, { "idSignedRequest": [] }],
+        "summary": "Set a world's admission lock for one verb"
+      }
+    },
+    "/api/world/{world}/locks/{verb}/test/{subject}": {
+      "get": {
+        "operationId": "testWorldLock",
+        "parameters": [
+          { "in": "path", "name": "world", "required": true, "schema": { "type": "string" } },
+          {
+            "in": "path",
+            "name": "verb",
+            "required": true,
+            "schema": { "enum": ["enter", "use", "speak", "build", "delegate"], "type": "string" }
+          },
+          {
+            "in": "path",
+            "name": "subject",
+            "required": true,
+            "schema": { "description": "The account id.", "type": "string" }
+          },
+          {
+            "in": "query",
+            "name": "scopes",
+            "required": false,
+            "schema": {
+              "description": "Comma-separated scope names standing in for a presented chain's scopes. A signed request signs them as a compact JSON array.",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AdmissionAnswer" } } },
+            "description": "Whether the lock admits the account, and the deciding atom (power SEE_LOCKS). Changes nothing."
+          },
+          "400": {
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } },
+            "description": "A malformed request, a bad verb or lock, or an unknown account."
+          },
+          "401": { "description": "No valid admin secret or signed request." },
+          "403": { "description": "The signed key lacks the world power the request needs." },
+          "404": { "description": "No world hub on this app, or no such world." }
+        },
+        "security": [{ "worldAdmin": [] }, { "worldAdminBearer": [] }, { "idSignedRequest": [] }],
+        "summary": "Dry-run a world's lock against one account"
+      }
+    },
+    "/api/world/{world}/tags/{subject}/{tag}": {
+      "delete": {
+        "operationId": "removeAccountTag",
+        "parameters": [
+          { "in": "path", "name": "world", "required": true, "schema": { "type": "string" } },
+          {
+            "in": "path",
+            "name": "subject",
+            "required": true,
+            "schema": { "description": "The account id.", "type": "string" }
+          },
+          { "in": "path", "name": "tag", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": {
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AdmissionAnswer" } } },
+            "description": "Whether the account carried the tag (power TAG, or MUTE for muted)."
+          },
+          "400": {
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } },
+            "description": "A malformed request, a bad verb or lock, or an unknown account."
+          },
+          "401": { "description": "No valid admin secret or signed request." },
+          "403": { "description": "The signed key lacks the world power the request needs." },
+          "404": { "description": "No world hub on this app, or no such world." }
+        },
+        "security": [{ "worldAdmin": [] }, { "worldAdminBearer": [] }, { "idSignedRequest": [] }],
+        "summary": "Take a tag off an account"
+      },
+      "put": {
+        "operationId": "addAccountTag",
+        "parameters": [
+          { "in": "path", "name": "world", "required": true, "schema": { "type": "string" } },
+          {
+            "in": "path",
+            "name": "subject",
+            "required": true,
+            "schema": { "description": "The account id.", "type": "string" }
+          },
+          { "in": "path", "name": "tag", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": {
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AdmissionAnswer" } } },
+            "description": "Whether the tag was newly added (power TAG, or MUTE for muted)."
+          },
+          "400": {
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } },
+            "description": "A malformed request, a bad verb or lock, or an unknown account."
+          },
+          "401": { "description": "No valid admin secret or signed request." },
+          "403": { "description": "The signed key lacks the world power the request needs." },
+          "404": { "description": "No world hub on this app, or no such world." }
+        },
+        "security": [{ "worldAdmin": [] }, { "worldAdminBearer": [] }, { "idSignedRequest": [] }],
+        "summary": "Put a tag on an account"
       }
     }
   }

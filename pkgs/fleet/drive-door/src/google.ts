@@ -86,12 +86,19 @@ async function importSigningKey(key: ServiceAccountKey): Promise<CryptoKey> {
       ["sign"],
     );
   } catch (e) {
-    throw new GoogleAuthError("key-import", `could not import the SA private key: ${String((e as Error)?.message ?? e).slice(0, 120)}`);
+    throw new GoogleAuthError(
+      "key-import",
+      `could not import the SA private key: ${String((e as Error)?.message ?? e).slice(0, 120)}`,
+    );
   }
 }
 
 /** Build and sign the JWT assertion for the token exchange. */
-export async function buildAssertion(key: ServiceAccountKey, signingKey: CryptoKey, nowSeconds: number): Promise<string> {
+export async function buildAssertion(
+  key: ServiceAccountKey,
+  signingKey: CryptoKey,
+  nowSeconds: number,
+): Promise<string> {
   const header = base64UrlEncodeText(JSON.stringify({ alg: "RS256", typ: "JWT" }));
   const claims = base64UrlEncodeText(
     JSON.stringify({
@@ -124,7 +131,11 @@ export function resetTokenCache(): void {
  * An access token for the service account, from cache when fresh.
  * Throws GoogleAuthError on any failure; failures are not cached.
  */
-export async function accessToken(key: ServiceAccountKey, fetchFn: typeof fetch = fetch, nowMs: number = Date.now()): Promise<string> {
+export async function accessToken(
+  key: ServiceAccountKey,
+  fetchFn: typeof fetch = fetch,
+  nowMs: number = Date.now(),
+): Promise<string> {
   if (cached && cached.email === key.client_email && cached.expiresAtMs - EXPIRY_MARGIN_MS > nowMs) {
     return cached.token;
   }
@@ -139,7 +150,10 @@ export async function accessToken(key: ServiceAccountKey, fetchFn: typeof fetch 
       body,
     });
   } catch (e) {
-    throw new GoogleAuthError("token-exchange", `token endpoint unreachable: ${String((e as Error)?.message ?? e).slice(0, 120)}`);
+    throw new GoogleAuthError(
+      "token-exchange",
+      `token endpoint unreachable: ${String((e as Error)?.message ?? e).slice(0, 120)}`,
+    );
   }
   if (!res.ok) {
     const text = await res.text().catch(() => "");

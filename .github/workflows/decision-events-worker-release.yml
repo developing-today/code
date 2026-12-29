@@ -82,7 +82,10 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           set -euo pipefail
-          if [[ ! "$CLOUDFLARE_ACCOUNT_ID" =~ ^[0-9a-fA-F]{32}$ || -z "$CLOUDFLARE_API_TOKEN" ]]; then
+          # Token: printable ASCII excluding space only (account
+          # id already hex-validated); an empty-only check counted
+          # NBSP/BOM/ZWSP-padded tokens as set (#24151).
+          if [[ ! "$CLOUDFLARE_ACCOUNT_ID" =~ ^[0-9a-fA-F]{32}$ || ! $CLOUDFLARE_API_TOKEN =~ ^[!-~]+$ ]]; then
             echo "Configure the account ID variable and API token secret in decision-events-production." >&2
             exit 1
           fi
@@ -103,7 +106,7 @@ jobs:
             echo "Set the decision-events-production CLOUDFLARE_ACCOUNT_ID variable." >&2
             exit 1
           fi
-          if [[ -z "$CLOUDFLARE_API_TOKEN" ]]; then
+          if [[ ! $CLOUDFLARE_API_TOKEN =~ ^[!-~]+$ ]]; then
             echo "Set the decision-events-production CLOUDFLARE_API_TOKEN secret." >&2
             exit 1
           fi

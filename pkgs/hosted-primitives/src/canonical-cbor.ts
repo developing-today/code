@@ -35,7 +35,8 @@ export type CborErrorCode =
   | "KeysOutOfOrder"
   | "TrailingBytes"
   | "UnknownCriticalField"
-  | "TooDeeplyNested";
+  | "TooDeeplyNested"
+  | "NonTextRecordKey";
 
 /** Typed profile error; `code` names the Rust variant it mirrors. */
 export class CborError extends Error {
@@ -259,14 +260,16 @@ export interface RecordSpec {
 }
 
 /**
- * Validate a decoded record map against a field spec: a critical
- * field the reader does not know rejects; unknown non-critical
- * fields are tolerated.
+ * Validate a decoded record map against a field spec: every key must
+ * be text, a critical field the reader does not know rejects, and
+ * unknown non-critical fields are tolerated. A non-text key rejects
+ * with `NonTextRecordKey` whatever the spec, mirroring the Rust
+ * `validate_record` (#21556).
  */
 export function validateRecord(record: CborValue, spec: RecordSpec): void {
   if (record.kind !== "map") throw new CborError("InvalidMapKey");
   for (const [key] of record.value) {
-    if (key.kind !== "text") continue;
+    if (key.kind !== "text") throw new CborError("NonTextRecordKey");
     if (spec.criticalFields.includes(key.value) && !spec.knownFields.includes(key.value)) {
       throw new CborError("UnknownCriticalField", { field: key.value });
     }

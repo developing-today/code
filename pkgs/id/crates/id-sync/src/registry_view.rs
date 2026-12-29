@@ -26,12 +26,14 @@
 //!   copy age, and a list older than the lifetime it contains is
 //!   refused with the reason rather than served.
 
+use std::collections::HashMap;
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
 use unicode_normalization::UnicodeNormalization;
 
 use crate::announcement::Occupancy;
+use crate::discovery_resolver::{contains_ignoring_case, equals_ignoring_case};
 use crate::hex::hex_encode;
 use crate::registry::{RegistryEntry, SignedRegistryList};
 use crate::registry_query::{AttributedRow, Standing, search_where, split_fresh};
@@ -71,14 +73,14 @@ impl RegistryFilter {
             && !announcement
                 .tags
                 .iter()
-                .any(|held| held.to_lowercase() == tag)
+                .any(|held| equals_ignoring_case(held, &tag))
         {
             return false;
         }
         let q = self.q.trim().to_lowercase();
         q.is_empty()
-            || announcement.name.to_lowercase().contains(&q)
-            || announcement.description.to_lowercase().contains(&q)
+            || contains_ignoring_case(&announcement.name, &q)
+            || contains_ignoring_case(&announcement.description, &q)
     }
 
     fn wanted_tag(&self) -> Option<String> {
@@ -245,6 +247,19 @@ impl RegistryView {
 /// normalized, lower-cased, whitespace collapsed.
 #[must_use]
 pub fn normalized_name(name: &str) -> String {
+    // ASCII is its own compatibility normal form, so an ASCII name skips
+    // the NFKC pass and its extra allocations (every served name is
+    // normalized once per view).
+    if name.is_ascii() {
+        let mut out = String::with_capacity(name.len());
+        for word in name.split_whitespace() {
+            if !out.is_empty() {
+                out.push(' ');
+            }
+            out.extend(word.chars().map(|c| c.to_ascii_lowercase()));
+        }
+        return out;
+    }
     name.nfkc()
         .collect::<String>()
         .to_lowercase()
@@ -368,18 +383,31 @@ fn view_where(
     let (_, _, served) = split_fresh(registries, now);
     // Lookalikes are judged over every live world served, so a filter
     // never hides the other half of a collision.
-    let everyone: Vec<(String, String)> = search_where(&served, |_| true, now)
+    // Grouped by normalized name in one pass, so each row finds its
+    // lookalikes in its own group rather than by a scan of every world
+    // served (which made a browse quadratic in the namespace). Only the
+    // names the view shows get a group. Within a group, worlds keep the
+    // served order: by name, then `world_id`.
+    let shown = search_where(&served, |entry| filter.keeps(entry) && also(entry), now);
+    let mut everyone: HashMap<String, Vec<[u8; 32]>> = shown
         .iter()
         .map(|row| {
-            let announcement = &row.shown.announcement.announcement;
             (
-                hex_encode(&announcement.world_id),
-                normalized_name(&announcement.name),
+                normalized_name(&row.shown.announcement.announcement.name),
+                Vec::new(),
             )
         })
         .collect();
+    if !everyone.is_empty() {
+        for row in search_where(&served, |_| true, now) {
+            let announcement = &row.shown.announcement.announcement;
+            if let Some(group) = everyone.get_mut(&normalized_name(&announcement.name)) {
+                group.push(announcement.world_id);
+            }
+        }
+    }
     let tag_hint = filter.wanted_tag();
-    let rows = search_where(&served, |entry| filter.keeps(entry) && also(entry), now)
+    let rows = shown
         .iter()
         .map(|row| row_view(row, &everyone, tag_hint.as_ref(), now))
         .collect();
@@ -394,7 +422,7 @@ fn view_where(
 
 fn row_view(
     row: &AttributedRow<'_>,
-    everyone: &[(String, String)],
+    everyone: &HashMap<String, Vec<[u8; 32]>>,
     tag_hint: Option<&String>,
     now: u64,
 ) -> RowView {
@@ -405,9 +433,11 @@ fn row_view(
     RowView {
         world_id_short: world_id.chars().take(SHORT_ID_CHARS).collect(),
         lookalikes: everyone
-            .iter()
-            .filter(|(other, other_name)| *other != world_id && *other_name == name)
-            .map(|(other, _)| other.clone())
+            .get(&name)
+            .into_iter()
+            .flatten()
+            .filter(|other| **other != announcement.world_id)
+            .map(|other| hex_encode(other))
             .collect(),
         world_id,
         name: announcement.name.clone(),
@@ -694,5 +724,27 @@ mod tests {
     #[test]
     fn normalized_names_ignore_case_width_and_spacing() {
         assert_eq!(normalized_name("  Ｈarbor   Town "), "harbor town");
+    }
+
+    #[test]
+    fn an_ascii_name_normalizes_as_the_unicode_path_would() {
+        for name in [
+            "",
+            "   ",
+            "Harbor",
+            "  HARBOR\tTown\n",
+            "harbor\u{0B}town\u{0C}\r",
+            "Mixed  CASE  with   gaps",
+            "x\u{1F}y",
+        ] {
+            let slow: String = name
+                .nfkc()
+                .collect::<String>()
+                .to_lowercase()
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ");
+            assert_eq!(normalized_name(name), slow, "{name:?}");
+        }
     }
 }

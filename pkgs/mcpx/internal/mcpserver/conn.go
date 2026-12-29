@@ -178,6 +178,17 @@ type Peer struct {
 	Caps map[string]json.RawMessage
 }
 
+// argumentErrorsAreResults reports whether this client's revision puts a tool
+// argument that fails the tool's inputSchema in the result, with isError set,
+// where the model can read it and try again. 2025-11-25 moved it there
+// (SEP-1303); before that it was the protocol error -32602. An unknown tool and
+// a malformed request are protocol errors in every revision.
+//
+// https://modelcontextprotocol.io/specification/2026-07-28/schema#invalidparamserror
+func (p Peer) argumentErrorsAreResults() bool {
+	return AtLeast(p.Version, "2025-11-25")
+}
+
 // peerFor resolves the capabilities governing one request.
 func (c *Conn) peerFor(params json.RawMessage) Peer {
 	if v := requestVersion(params); v != "" {
@@ -720,12 +731,9 @@ func (q Question) paramsFor(p Peer) (json.RawMessage, error) {
 			}
 		}
 	}
-	if q.Method == "sampling/createMessage" && !p.CanSampleContext() {
-		// includeContext asks the client to fold its conversation
-		// context into the completion; only a client that declared
-		// sampling.context may be asked for it. Dropping the field
-		// leaves a plain question the client did declare it can
-		// answer.
+	if q.Method == "sampling/createMessage" && AtLeast(p.Version, "2025-11-25") && !p.CanSampleContext() {
+		// From 2025-11-25, includeContext requires the sampling.context
+		// sub-capability. Earlier schemas define the field without that gate.
 		delete(m, "includeContext")
 	}
 	return json.Marshal(m)

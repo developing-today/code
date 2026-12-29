@@ -50,7 +50,42 @@ pub(super) fn parse_proc_stat_start_time(stat: &str) -> Option<u64> {
     fields.get(19).and_then(|f| f.parse().ok())
 }
 
+/// Parse the process state (field 3) out of a `/proc/<pid>/stat`
+/// string. Same comm handling as [`parse_proc_stat_start_time`]:
+/// state is the first field after the final ')'.
+#[cfg(any(target_os = "linux", test))]
+#[allow(dead_code)] // On non-Linux test builds the driving tests are Linux-gated.
+pub(super) fn parse_proc_stat_state(stat: &str) -> Option<char> {
+    let after_comm = &stat[stat.rfind(')')? + 1..];
+    after_comm
+        .split_whitespace()
+        .next()
+        .and_then(|f| f.chars().next())
+}
+
+/// Linux process state of a PID, read from `/proc/<pid>/stat`.
+/// Returns None where the value cannot be read (non-Linux, or the
+/// process is already gone).
+#[cfg(target_os = "linux")]
+pub(super) fn get_process_state(pid: u32) -> Option<char> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    parse_proc_stat_state(&stat)
+}
+
 pub fn is_process_alive(pid: u32, expected_start_time: Option<u64>) -> bool {
+    // #22452: an exited-but-unreaped zombie keeps its PID, its /proc
+    // start time, and a successful kill(pid, 0) — every other probe
+    // below says alive, but the process is dead: it will never run
+    // again, so a serve lock naming it is stale. The Linux /proc
+    // state (Z, or X/x for dead) is definitive and is checked first.
+    #[cfg(target_os = "linux")]
+    {
+        if let Some(state) = get_process_state(pid) {
+            if matches!(state, 'Z' | 'X' | 'x') {
+                return false;
+            }
+        }
+    }
     // #3040: a recorded start time that does not match the process now
     // holding the PID means the PID was reused by an unrelated process;
     // the lock is stale no matter what the existence probe says. When

@@ -72,6 +72,32 @@ let
           description = "Disable mDNS local peer discovery.";
         };
 
+        publicDiscovery = {
+          services = lib.mkOption {
+            type = lib.types.listOf (
+              lib.types.strMatching "(room|peer|presence|server|board|replay):[a-z0-9_-]{1,64}"
+            );
+            default = [ ];
+            description = "Explicit public service selectors. Empty keeps the directory disabled.";
+          };
+          dht = lib.mkEnableOption "public Mainline announcements (requires a dht-enabled package)";
+          relay = lib.mkOption {
+            type = lib.types.nullOr (lib.types.strMatching "https://[a-zA-Z0-9.-]+(:[0-9]+)?/?");
+            default = null;
+            description = "Exclusive HTTPS relay origin. Replaces default relay and public address lookups.";
+          };
+          bootstrap = lib.mkOption {
+            type = lib.types.listOf (lib.types.strMatching "[0-9.]+:[0-9]+");
+            default = [ ];
+            description = "Replacement Mainline IPv4:port seeds. Supply index and relay when set.";
+          };
+          index = lib.mkOption {
+            type = lib.types.listOf (lib.types.strMatching "[0-9.]+:[0-9]+");
+            default = [ ];
+            description = "UDP endpoint index servers (IPv4:port). Empty uses n0 discovery.";
+          };
+        };
+
         world = {
           enable = lib.mkEnableOption "hosting multiplayer worlds (`id serve --world`)";
 
@@ -134,6 +160,16 @@ let
     after = [ "network-online.target" ];
     wants = [ "network-online.target" ];
 
+    environment =
+      let
+        public = icfg.publicDiscovery;
+        csv = lib.concatStringsSep ",";
+      in
+      lib.optionalAttrs (public.services != [ ]) { ID_PUBLIC_SERVICES = csv public.services; }
+      // lib.optionalAttrs (public.relay != null) { ID_PUBLIC_RELAY = public.relay; }
+      // lib.optionalAttrs (public.bootstrap != [ ]) { ID_DHT_BOOTSTRAP = csv public.bootstrap; }
+      // lib.optionalAttrs (public.index != [ ]) { ID_DHT_INDEX = csv public.index; };
+
     serviceConfig = {
       ExecStart = lib.concatStringsSep " " (
         [
@@ -152,6 +188,7 @@ let
         ++ lib.optional icfg.ephemeral "--ephemeral"
         ++ lib.optional icfg.noRelay "--no-relay"
         ++ lib.optional icfg.noGossip "--no-gossip"
+        ++ lib.optional icfg.publicDiscovery.dht "--dht"
         ++ lib.optional icfg.noMdns "--no-mdns"
         ++ lib.optional icfg.world.enable "--world"
         ++ lib.optional icfg.world.host "--world-host"
@@ -200,6 +237,28 @@ in
   config = lib.mkIf (enabledInstances != { }) {
     assertions = lib.concatLists (
       lib.mapAttrsToList (name: icfg: [
+        {
+          assertion = builtins.length icfg.publicDiscovery.services <= 32;
+          message = "services.id.instances.${name} allows at most 32 public services.";
+        }
+        {
+          assertion = icfg.publicDiscovery.dht -> icfg.publicDiscovery.services != [ ];
+          message = "services.id.instances.${name}.publicDiscovery.dht needs explicit public services.";
+        }
+        {
+          assertion = icfg.publicDiscovery.relay != null -> !icfg.noRelay;
+          message = "services.id.instances.${name} cannot combine a custom relay with noRelay.";
+        }
+        {
+          assertion =
+            icfg.publicDiscovery.bootstrap != [ ]
+            -> icfg.publicDiscovery.index != [ ] && icfg.publicDiscovery.relay != null;
+          message = "services.id.instances.${name} custom seeds need a relay and an index.";
+        }
+        {
+          assertion = icfg.publicDiscovery.index != [ ] -> icfg.publicDiscovery.dht;
+          message = "services.id.instances.${name} custom indexes require DHT opt-in.";
+        }
         {
           assertion = icfg.world.host -> icfg.world.enable;
           message = "services.id.instances.${name}.world.host needs world.enable.";

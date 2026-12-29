@@ -1,0 +1,18 @@
+{
+  "created_on": "2026-10-23T22:50:34.118351Z",
+  "modified_on": "2026-12-08T05:34:23.632215Z",
+  "id": "webhook-gateway",
+  "tag": "ff5822fc5cac4cfcb4fb92c6db44dc07",
+  "tags": [],
+  "deployment_id": "",
+  "tail_consumers": null,
+  "logpush": false,
+  "has_assets": false,
+  "has_modules": true,
+  "etag": "04e5ab93019bfa56bfc3b4cf22003c168d0e3945cc6e2f6036ab301bc5dafd87",
+  "handlers": ["fetch", "queue", "scheduled"],
+  "last_deployed_from": "wrangler",
+  "compatibility_date": "2025-09-01",
+  "usage_model": "standard",
+  "routes": null
+}

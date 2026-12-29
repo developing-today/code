@@ -290,3 +290,36 @@ test("an event that claims another partition is refused, not indexed", () => {
   assert.deepEqual(index.lookup(C1).referencingDbs, []);
   assert.equal(index.cursor("tenant-a"), 0);
 });
+
+test("consume persists cursor once per batch and reconcile caches cursor reads during repair", () => {
+  const { store: a } = makeStore("tenant-a");
+  const { index, sql } = makeIndex();
+  a.createReference({ contentId: C1, refClass: "standard", createdBy: WRITER, now: T0 });
+  a.createReference({ contentId: C2, refClass: "standard", createdBy: WRITER, now: T0 });
+  a.createReference({ contentId: C3, refClass: "standard", createdBy: WRITER, now: T0 });
+
+  let cursorWrites = 0;
+  let cursorReads = 0;
+  const origExec = sql.exec.bind(sql);
+  const countingSql = {
+    exec(query: string, ...params: unknown[]) {
+      if (query.includes("INSERT INTO reference_index_cursor")) cursorWrites++;
+      if (query.includes("SELECT last_seq FROM reference_index_cursor")) cursorReads++;
+      return origExec(query, ...params);
+    },
+  };
+  const metered = new ReferenceIndex(countingSql, { partition: US_PRIVATE });
+  const res = metered.consume(a, { batch: 500, now: T1 });
+  assert.equal(res.applied, 3);
+  assert.equal(res.cursor, 3);
+  assert.equal(cursorWrites, 1);
+
+  // Drop all indexed entries to force a 3-entry repair and verify cursor is read once per dbId.
+  sql.exec("DELETE FROM reference_index_entry WHERE db_id = ?", "tenant-a");
+  cursorReads = 0;
+  const report = metered.reconcile([a], { repair: true, now: T2 });
+  assert.equal(report.missing.length, 3);
+  assert.equal(report.driftRatio, 1);
+  assert.equal(cursorReads, 1);
+  assert.deepEqual(index.lookup(C1).referencingDbs, ["tenant-a"]);
+});

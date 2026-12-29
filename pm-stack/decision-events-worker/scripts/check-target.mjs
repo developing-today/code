@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { realpathSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 
 const WORKER_NAME = "decision-events";
 const DATABASE_NAME = "decision-events";
@@ -48,6 +48,12 @@ async function main(args) {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+// Realpath argv[1] (#23926): symlink invocation must not vacuously pass.
+const invokedDirectly = (() => {
+  try {
+    return Boolean(process.argv[1]) && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url);
+  } catch { return false; }
+})();
+if (invokedDirectly) {
   await main(process.argv.slice(2));
 }

@@ -15,17 +15,25 @@ The concurrency checks need the events back to the removal's causal past (design
 - p2panda-spaces handles multi-device group encryption. It is not production-ready (see task 05), so the design needs a plan without it.
 - The warnings count recipient devices, so device counts matter for the size tiers.
 
+Decided (IDEA-0137, #22201): each device has its own key and its own chain; the account key authorises devices only through signed `device.add` / `device.revoke` delegations, and a delegation signed by any other key changes nothing. Removing an account removes its devices. The warnings count an account's currently authorised devices — the device set, not the delegation events — and the group-encryption plan does not depend on p2panda-spaces. Implemented in the store layer as `device_delegations` in `pkgs/id/crates/id-store` (lane 1937-D slice): the persisted delegation record and per-account device set, the foreign-signer and self-as-device rejections, and the single authorisation and device-count decisions every surface reads.
+
 ## 3. Fork recovery
 
 A forked chain is frozen (task 02). Recovery: managers remove the author, then re-enrolment under a new device key (recommended). Decide the UI and the steps.
+
+Decided (IDEA-0126, #22190; decision 17): removal and re-enrolment under a new device key. The chain freezes at the fork point with the fork proof stored; events after the fork point are not applied; managers remove the author; the author re-enrols only under a new device key — the forked key itself is refused. Implemented in the store layer as `fork_recovery` in `pkgs/id/crates/id-store` (lane 1737-D slice): the persisted fork proof and recovery record, the per-event application decision for a frozen chain, and the recovery progression (awaiting removal → awaiting re-enrolment → recovered). The quarantine alternative (IDEA-0301) remains deferred.
 
 ## 4. Content on removal
 
 Keep (default) or hide concurrent content. Documents and tags concurrent with a removal follow this policy, not membership voidness (task 03, task 06).
 
+Decided (IDEA-0285, #22342): keep by default; hiding concurrent content requires an explicit, recorded hide flag, and that flag is independent of membership voidness — a voided membership never hides content by itself. Implemented in the store layer as `removal_visibility` in `pkgs/id/crates/id-store` (lane 1652-D slice): the persisted record carries the content kind, concurrency, membership state and the optional hide directive, and one decision function decides reader visibility.
+
 ## 5. Use-count bounds
 
 Counts do not converge across partitions. Drop them, or keep them as local enforcement by the hosting node. Decide, and document the choice.
+
+Decided (IDEA-0291, #22349): dropped from the protocol; kept only as local enforcement by the hosting node. A capability grant carries no use-count bound and no use counter, so replicas converge on the grant itself; a host that wants a limit keeps its own local policy and counter, which never travel with the grant, and two hosts may admit differently for the same grant without either corrupting protocol state. Implemented in the store layer as `use_count_bounds` in `pkgs/id/crates/id-store` (lane 1737-D slice): the protocol grant record, the host-local policy and enforcer, and the single per-use admission decision.
 
 ## 6. Live editing
 
@@ -72,6 +80,7 @@ Each item below gives my recommendation first, then the alternatives. The owner 
 **Preferred, accepted: removal and re-enrolment.** When a chain forks, the chain is frozen at the fork point, and the fork proof is stored and shared. The managers remove the author. The person re-enrols under a new device key. Events from the forked chain after the fork point are not applied.
 
 **Alternative: quarantine with approval.** Same first step, the freeze and the proof. Then, instead of an immediate removal, the post-fork events of each branch are held in quarantine. They are stored, not applied, and not voided. A manager then chooses one of three paths:
+
 1. Approve one branch. Its events are applied, and the other branch stays frozen.
 2. Approve neither. The author is removed and re-enrols, which is the preferred path.
 3. Approve a merged view, only if the two branches can be reconciled by hand.

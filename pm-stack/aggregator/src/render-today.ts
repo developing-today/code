@@ -96,6 +96,8 @@ function todayHealthStrip(health: HealthView | null, quota: QuotaView, quotaUnav
   const heartbeatOnly = quota.gatherer?.source === "standalone-heartbeat";
   const poolErrors = quota.pools.filter((pool) => pool.state === "error" || pool.freshness?.state === "error");
   const providerErrors = quota.gatherer?.providers.filter((provider) => provider.state === "error") ?? [];
+  const poolStale = quota.pools.filter((pool) => pool.state === "stale" || pool.freshness?.state === "stale");
+  const providerStale = quota.gatherer?.providers.filter((provider) => provider.state === "stale") ?? [];
   // A standalone tick is not a replacement quota measurement. Preserve base
   // pool failures and include heartbeat failures, deduplicating known services.
   const quotaErrors = heartbeatOnly
@@ -103,13 +105,28 @@ function todayHealthStrip(health: HealthView | null, quota: QuotaView, quotaUnav
     : quota.gatherer
       ? providerErrors.length
       : poolErrors.length;
+  const quotaStale = heartbeatOnly
+    ? new Set([...poolStale.map((pool) => pool.id), ...providerStale.map((provider) => provider.serviceId)]).size
+    : quota.gatherer
+      ? providerStale.length
+      : poolStale.length;
   const quotaUnknown =
-    quotaUnavailable || ((!quota.gatherer || heartbeatOnly) && quota.pools.length === 0 && quotaErrors === 0);
-  const quotaState = quotaUnknown ? "unknown" : quotaErrors ? "warn" : quota.gatherer?.ok === false ? "unknown" : "ok";
+    quotaUnavailable ||
+    ((!quota.gatherer || heartbeatOnly) && quota.pools.length === 0 && quotaErrors === 0 && quotaStale === 0);
+  const quotaState = quotaUnknown
+    ? "unknown"
+    : quotaErrors || quotaStale
+      ? "warn"
+      : quota.gatherer?.ok === false
+        ? "unknown"
+        : "ok";
+  const quotaStatus = [quotaErrors ? `quota errors ${quotaErrors}` : "", quotaStale ? `quota stale ${quotaStale}` : ""]
+    .filter(Boolean)
+    .join(" · ");
   const quotaText = quotaUnknown
     ? "quota unknown"
-    : quotaErrors
-      ? `quota errors ${quotaErrors}`
+    : quotaStatus
+      ? quotaStatus
       : quota.gatherer?.ok === false
         ? "quota reads unknown"
         : "quota reads OK";
@@ -412,7 +429,9 @@ export function deriveOverview(data: OverviewData): OverviewSummary {
   const suppressed = (objectRef: string): boolean =>
     cardState(data.actionsByObject?.get(objectRef), now).suppressed !== null;
   const drewVisible = data.attention.drew.filter((e) => !suppressed(sessionObjectRef(e.sessionId)));
-  const drewExtraVisible = data.attention.drewExtra.filter((item) => !suppressed(tierItemObjectRef(item)));
+  const drewExtraVisible = data.attention.drewExtra.filter(
+    (item) => cardState(data.actionsByObject?.get(tierItemObjectRef(item)), now, item).suppressed === null,
+  );
   const tierPresent = data.attention.tierSource.present;
   const top: { title: string; detail?: string }[] = tierPresent
     ? [

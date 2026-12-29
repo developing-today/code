@@ -167,6 +167,62 @@ describe("decoration updates", () => {
   });
 });
 
+// ── Coalesced recomputation (#26211) ───────────────────────────────
+
+describe("coalesced recomputation (#26211)", () => {
+  it("a burst of cursor moves inside one block reuses the same decoration and lands exact", () => {
+    // One code_block holding three visual lines: cursor movement across
+    // all of them stays inside the same block node.
+    const state = createStateWithActiveLine("first\nsecond\nthird");
+    const initial = activeLineKey.getState(state)!.find();
+    expect(initial).toHaveLength(1);
+    expect(initial[0].from).toBe(0);
+    expect(initial[0].to).toBe(20); // 1 open + 18 text + 1 close
+
+    // Held-key style burst: step the cursor through every position.
+    const initialSet = activeLineKey.getState(state);
+    let current = state;
+    for (let pos = 2; pos <= 19; pos++) {
+      current = current.apply(current.tr.setSelection(TextSelection.create(current.doc, pos)));
+      // The very same DecorationSet instance survives the whole burst:
+      // no recomputation happened for any of these transactions.
+      expect(activeLineKey.getState(current)).toBe(initialSet);
+      const found = activeLineKey.getState(current)!.find();
+      expect(found).toHaveLength(1);
+    }
+    // Final position is exact: still the whole block, nothing stale.
+    const final = activeLineKey.getState(current)!.find();
+    expect(final[0].from).toBe(0);
+    expect(final[0].to).toBe(20);
+  });
+
+  it("crossing into another block recomputes exactly once, then coalesces again", () => {
+    const state = createMultiBlockState();
+    const first = activeLineKey.getState(state)!.find()[0];
+
+    const inSecond = state.apply(state.tr.setSelection(TextSelection.create(state.doc, 15)));
+    const second = activeLineKey.getState(inSecond)!.find();
+    expect(second).toHaveLength(1);
+    expect(second[0]).not.toBe(first);
+    expect(second[0].from).toBe(13);
+    expect(second[0].to).toBe(27);
+
+    // Further movement inside the second block reuses the new set verbatim.
+    const moved = inSecond.apply(inSecond.tr.setSelection(TextSelection.create(inSecond.doc, 20)));
+    expect(activeLineKey.getState(moved)).toBe(activeLineKey.getState(inSecond));
+  });
+
+  it("a doc change that grows the active block still recomputes the range", () => {
+    const state = createStateWithActiveLine("hello");
+    const before = activeLineKey.getState(state)!.find()[0];
+    const grown = state.apply(state.tr.insertText(" world", 6));
+    const after = activeLineKey.getState(grown)!.find();
+    expect(after).toHaveLength(1);
+    expect(after[0]).not.toBe(before);
+    expect(after[0].to).toBe(before.to + 6);
+  });
+});
+
 // ── Plugin Key ─────────────────────────────────────────────────────
 
 describe("activeLineKey", () => {

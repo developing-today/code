@@ -74,6 +74,55 @@ pub enum ParamVal {
     StrList(Vec<String>),
 }
 
+impl ParamVal {
+    /// Borrow the inner string if this is [`ParamVal::Str`].
+    #[must_use]
+    pub fn as_str(&self) -> Option<&str> {
+        match self {
+            Self::Str(s) => Some(s.as_str()),
+            _ => None,
+        }
+    }
+
+    /// Return the inner integer if this is [`ParamVal::Int`].
+    #[must_use]
+    pub const fn as_i64(&self) -> Option<i64> {
+        match self {
+            Self::Int(v) => Some(*v),
+            _ => None,
+        }
+    }
+
+    /// Return the inner boolean if this is [`ParamVal::Bool`].
+    #[must_use]
+    pub const fn as_bool(&self) -> Option<bool> {
+        match self {
+            Self::Bool(v) => Some(*v),
+            _ => None,
+        }
+    }
+
+    /// Borrow the inner string slice if this is [`ParamVal::StrList`].
+    #[must_use]
+    pub fn as_str_list(&self) -> Option<&[String]> {
+        match self {
+            Self::StrList(items) => Some(items.as_slice()),
+            _ => None,
+        }
+    }
+
+    /// Canonical lowercase type tag for diagnostics and schema errors.
+    #[must_use]
+    pub const fn type_name(&self) -> &'static str {
+        match self {
+            Self::Str(_) => "string",
+            Self::Int(_) => "integer",
+            Self::Bool(_) => "boolean",
+            Self::StrList(_) => "string_list",
+        }
+    }
+}
+
 impl<'de> Deserialize<'de> for ParamVal {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
@@ -194,6 +243,38 @@ impl CapExpr {
             }
         }
     }
+
+    /// True when this node is a single leaf [`CapExpr::Atom`].
+    #[must_use]
+    pub const fn is_atom(&self) -> bool {
+        matches!(self, Self::Atom { .. })
+    }
+
+    /// True when this expression is the trivially satisfied empty conjunction `AllOf([])`.
+    #[must_use]
+    pub fn is_trivial(&self) -> bool {
+        matches!(self, Self::AllOf(items) if items.is_empty())
+    }
+
+    /// Deterministic sorted set of all leaf capability names referenced in this tree.
+    #[must_use]
+    pub fn referenced_caps(&self) -> BTreeSet<&str> {
+        fn collect<'a>(expr: &'a CapExpr, out: &mut BTreeSet<&'a str>) {
+            match expr {
+                CapExpr::Atom { cap, .. } => {
+                    out.insert(cap.as_str());
+                }
+                CapExpr::AllOf(items) | CapExpr::AnyOf(items) | CapExpr::Prefer(items) => {
+                    for item in items {
+                        collect(item, out);
+                    }
+                }
+            }
+        }
+        let mut caps = BTreeSet::new();
+        collect(self, &mut caps);
+        caps
+    }
 }
 
 /// Optional capability clause that degrades gracefully if unsatisfied.
@@ -259,7 +340,9 @@ pub enum CapExprParseError {
 impl fmt::Display for CapExprParseError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::TomlParse(msg) => write!(f, "failed to parse capability requirements TOML: {msg}"),
+            Self::TomlParse(msg) => {
+                write!(f, "failed to parse capability requirements TOML: {msg}")
+            }
             Self::UnsupportedSchemaVersion(v) => {
                 write!(
                     f,
@@ -281,10 +364,16 @@ impl fmt::Display for CapExprParseError {
                 write!(f, "too many optional capability clauses ({count} > {max})")
             }
             Self::DepthLimitExceeded { depth, max } => {
-                write!(f, "capability expression depth {depth} exceeds maximum {max}")
+                write!(
+                    f,
+                    "capability expression depth {depth} exceeds maximum {max}"
+                )
             }
             Self::NodeLimitExceeded { nodes, max } => {
-                write!(f, "capability expression node count {nodes} exceeds maximum {max}")
+                write!(
+                    f,
+                    "capability expression node count {nodes} exceeds maximum {max}"
+                )
             }
         }
     }
@@ -391,7 +480,7 @@ pub struct EvalContext<'a> {
 }
 
 /// One granted capability with its narrowed parameter map.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NarrowedCapGrant {
     /// Granted capability name.
     pub cap: String,
@@ -400,7 +489,7 @@ pub struct NarrowedCapGrant {
 }
 
 /// Resolution status of one [`OptionalClause`].
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OptionalResolution {
     /// Identifier of the optional clause.
     pub id: String,
@@ -415,7 +504,7 @@ pub struct OptionalResolution {
 }
 
 /// Machine-readable reason why an atom or combinator failed to satisfy.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ShortfallReason {
     /// Capability is absent from the registry, `"*"`, `"<unknown>"`, or `RegistryProbe`.
@@ -443,7 +532,7 @@ pub enum ShortfallReason {
 }
 
 /// Structured shortfall tree describing why a capability expression failed.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ShortfallNode {
     /// Failure at a specific capability atom or structural bound.
@@ -475,7 +564,7 @@ pub enum ShortfallNode {
 }
 
 /// Result of evaluating a [`CapRequirementsDoc`] against an [`EvalContext`].
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum EvalOutcome {
     /// Required expression succeeded; optional clauses were resolved independently.
@@ -890,7 +979,8 @@ fn eval_expr(
                             .filter(|name| !ctx.registry.purity_for_name(name).is_pure())
                             .count();
                         let total_count = cap_names.len();
-                        candidates.push(((disclosure_count, impure_count, total_count, idx), grants));
+                        candidates
+                            .push(((disclosure_count, impure_count, total_count, idx), grants));
                     }
                     Err(sf) => attempted.push(sf),
                 }
@@ -931,7 +1021,11 @@ fn eval_atom(
     requested: &BTreeMap<String, ParamVal>,
     ctx: &EvalContext<'_>,
 ) -> Result<EvalGrant, ShortfallNode> {
-    if cap == "*" || cap == UNKNOWN_CAP_USAGE_KEY || cap == TEST_PROBE_NAME || ctx.registry.get(cap).is_none() {
+    if cap == "*"
+        || cap == UNKNOWN_CAP_USAGE_KEY
+        || cap == TEST_PROBE_NAME
+        || ctx.registry.get(cap).is_none()
+    {
         return Err(atom_shortfall(
             cap,
             None,
@@ -1134,8 +1228,18 @@ fn narrow_http_fetch(
             req_canonical.insert(canonical);
         }
         if !req_canonical.is_empty() {
-            validate_allow_against_ceiling(cap, &req_canonical, host_allow.as_ref(), "host ceiling")?;
-            validate_allow_against_ceiling(cap, &req_canonical, client_allow.as_ref(), "client offer")?;
+            validate_allow_against_ceiling(
+                cap,
+                &req_canonical,
+                host_allow.as_ref(),
+                "host ceiling",
+            )?;
+            validate_allow_against_ceiling(
+                cap,
+                &req_canonical,
+                client_allow.as_ref(),
+                "client offer",
+            )?;
         }
         out.insert(
             "allow".to_owned(),
@@ -1734,10 +1838,7 @@ fn merge_grant_maps(
     Ok(())
 }
 
-fn merge_single_grant(
-    existing: &mut EvalGrant,
-    incoming: &EvalGrant,
-) -> Result<(), ShortfallNode> {
+fn merge_single_grant(existing: &mut EvalGrant, incoming: &EvalGrant) -> Result<(), ShortfallNode> {
     let cap = existing.grant.cap.clone();
     for (key, inc_val) in &incoming.grant.params {
         let inc_explicit = incoming.explicit_params.contains(key);
@@ -1750,7 +1851,10 @@ fn merge_single_grant(
                 let cur_explicit = existing.explicit_params.contains(key);
                 if matches!(
                     (cap.as_str(), key.as_str()),
-                    ("fs.sandbox.read" | "fs.sandbox.write" | "fs.scoped", "scope")
+                    (
+                        "fs.sandbox.read" | "fs.sandbox.write" | "fs.scoped",
+                        "scope"
+                    )
                 ) {
                     match (cur_explicit, inc_explicit) {
                         (true, false) => continue,
@@ -1881,21 +1985,21 @@ fn compute_agreement_digest(
     out
 }
 
-fn write_len(buf: &mut Vec<u8>, len: usize) {
+pub(crate) fn write_len(buf: &mut Vec<u8>, len: usize) {
     let len_u32 = u32::try_from(len).unwrap_or(u32::MAX);
     buf.extend_from_slice(&len_u32.to_be_bytes());
 }
 
-fn write_bytes(buf: &mut Vec<u8>, bytes: &[u8]) {
+pub(crate) fn write_bytes(buf: &mut Vec<u8>, bytes: &[u8]) {
     write_len(buf, bytes.len());
     buf.extend_from_slice(bytes);
 }
 
-fn write_str(buf: &mut Vec<u8>, s: &str) {
+pub(crate) fn write_str(buf: &mut Vec<u8>, s: &str) {
     write_bytes(buf, s.as_bytes());
 }
 
-fn write_params(buf: &mut Vec<u8>, params: &BTreeMap<String, ParamVal>) {
+pub(crate) fn write_params(buf: &mut Vec<u8>, params: &BTreeMap<String, ParamVal>) {
     write_len(buf, params.len());
     for (k, v) in params {
         write_str(buf, k);
@@ -1923,7 +2027,7 @@ fn write_params(buf: &mut Vec<u8>, params: &BTreeMap<String, ParamVal>) {
     }
 }
 
-fn to_hex(bytes: &[u8]) -> String {
+pub(crate) fn to_hex(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len() * 2);
     for byte in bytes {
         let _ = write!(out, "{byte:02x}");
@@ -2262,16 +2366,24 @@ required = { cap = "Screen", extra = true }
         let host_unconstrained = CapOfferSet::from_names(["time.tick"]);
 
         // Baseline (100, 100)
-        assert!(evaluate_requirements(&doc, &ctx_with(&host_100, &client_100, &denied)).is_satisfied());
+        assert!(
+            evaluate_requirements(&doc, &ctx_with(&host_100, &client_100, &denied)).is_satisfied()
+        );
 
         // Widened host (50, 100) vs swapped (100, 50)
         let out_wide = evaluate_requirements(&doc, &ctx_with(&host_50, &client_100, &denied));
         let out_swap = evaluate_requirements(&doc, &ctx_with(&client_100, &host_50, &denied));
-        assert_eq!(out_wide.agreement_digest_hex(), out_swap.agreement_digest_hex());
+        assert_eq!(
+            out_wide.agreement_digest_hex(),
+            out_swap.agreement_digest_hex()
+        );
         match out_wide {
             EvalOutcome::Satisfied { granted, .. } => {
                 let tick = &granted["time.tick"];
-                assert_eq!(tick.params.get("min_interval_ms"), Some(&ParamVal::Int(100)));
+                assert_eq!(
+                    tick.params.get("min_interval_ms"),
+                    Some(&ParamVal::Int(100))
+                );
                 assert_eq!(tick.params.get("max_timers"), Some(&ParamVal::Int(4)));
             }
             EvalOutcome::Unsatisfied { shortfall } => panic!("unexpected shortfall: {shortfall:?}"),
@@ -2283,7 +2395,10 @@ required = { cap = "Screen", extra = true }
         match out_unconstrained {
             EvalOutcome::Satisfied { granted, .. } => {
                 let tick = &granted["time.tick"];
-                assert_eq!(tick.params.get("min_interval_ms"), Some(&ParamVal::Int(100)));
+                assert_eq!(
+                    tick.params.get("min_interval_ms"),
+                    Some(&ParamVal::Int(100))
+                );
                 assert_eq!(tick.params.get("max_timers"), Some(&ParamVal::Int(4)));
             }
             EvalOutcome::Unsatisfied { shortfall } => panic!("unexpected shortfall: {shortfall:?}"),
@@ -2339,10 +2454,7 @@ required = { cap = "Screen", extra = true }
             .with_param(
                 "http.fetch",
                 "allow",
-                ParamVal::StrList(vec![
-                    "a.example.com".to_owned(),
-                    "b.example.com".to_owned(),
-                ]),
+                ParamVal::StrList(vec!["a.example.com".to_owned(), "b.example.com".to_owned()]),
             )
             .with_param(
                 "http.fetch",
@@ -2372,12 +2484,8 @@ required = { cap = "Screen", extra = true }
         assert_eq!(out_hc.agreement_digest_hex(), out_ch.agreement_digest_hex());
         match (out_hc, out_ch) {
             (
-                EvalOutcome::Satisfied {
-                    granted: g_hc, ..
-                },
-                EvalOutcome::Satisfied {
-                    granted: g_ch, ..
-                },
+                EvalOutcome::Satisfied { granted: g_hc, .. },
+                EvalOutcome::Satisfied { granted: g_ch, .. },
             ) => {
                 assert_eq!(g_hc, g_ch);
                 let fetch = &g_hc["http.fetch"];
@@ -2601,10 +2709,16 @@ required = { cap = "Screen", extra = true }
             ParamVal::Str("per-user".to_owned()),
         );
         assert!(
-            evaluate_requirements(&doc_all_of_omitted, &ctx_with(&ceil_world, &ceil_world, &denied))
-                .is_satisfied()
+            evaluate_requirements(
+                &doc_all_of_omitted,
+                &ctx_with(&ceil_world, &ceil_world, &denied)
+            )
+            .is_satisfied()
         );
-        match evaluate_requirements(&doc_all_of_omitted, &ctx_with(&ceil_user, &ceil_user, &denied)) {
+        match evaluate_requirements(
+            &doc_all_of_omitted,
+            &ctx_with(&ceil_user, &ceil_user, &denied),
+        ) {
             EvalOutcome::Satisfied { granted, .. } => {
                 assert_eq!(
                     granted["fs.sandbox.write"].params.get("scope"),
@@ -2667,7 +2781,10 @@ required = { cap = "Screen", extra = true }
                 let blob = &granted["blob.put"];
                 assert_eq!(blob.params.get("max_bytes"), Some(&ParamVal::Int(500_000)));
                 assert_eq!(blob.params.get("max_keys"), Some(&ParamVal::Int(50)));
-                assert_eq!(blob.params.get("max_item_bytes"), Some(&ParamVal::Int(32768)));
+                assert_eq!(
+                    blob.params.get("max_item_bytes"),
+                    Some(&ParamVal::Int(32768))
+                );
             }
             EvalOutcome::Unsatisfied { shortfall } => panic!("unexpected shortfall: {shortfall:?}"),
         }
@@ -2688,5 +2805,45 @@ required = { cap = "Screen", extra = true }
                 }
             }
         ));
+    }
+
+    #[test]
+    fn param_val_accessors_and_cap_expr_ast_helpers() {
+        let s = ParamVal::Str("hello".to_owned());
+        assert_eq!(s.as_str(), Some("hello"));
+        assert_eq!(s.as_i64(), None);
+        assert_eq!(s.type_name(), "string");
+
+        let i = ParamVal::Int(42);
+        assert_eq!(i.as_i64(), Some(42));
+        assert_eq!(i.as_bool(), None);
+        assert_eq!(i.type_name(), "integer");
+
+        let b = ParamVal::Bool(true);
+        assert_eq!(b.as_bool(), Some(true));
+        assert_eq!(b.type_name(), "boolean");
+
+        let l = ParamVal::StrList(vec!["a".to_owned(), "b".to_owned()]);
+        assert_eq!(l.as_str_list().map(<[String]>::len), Some(2));
+        assert_eq!(l.type_name(), "string_list");
+
+        let trivial = CapExpr::AllOf(vec![]);
+        assert!(trivial.is_trivial());
+        assert!(!trivial.is_atom());
+        assert!(trivial.referenced_caps().is_empty());
+
+        let atom = CapExpr::atom("kv.get");
+        assert!(atom.is_atom());
+        assert!(!atom.is_trivial());
+
+        let tree = CapExpr::AllOf(vec![
+            CapExpr::atom("kv.get"),
+            CapExpr::AnyOf(vec![
+                CapExpr::atom("chat.say"),
+                CapExpr::Prefer(vec![CapExpr::atom("kv.get"), CapExpr::atom("notify")]),
+            ]),
+        ]);
+        let caps: Vec<&str> = tree.referenced_caps().into_iter().collect();
+        assert_eq!(caps, vec!["chat.say", "kv.get", "notify"]);
     }
 }

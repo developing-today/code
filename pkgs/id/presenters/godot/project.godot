@@ -1,0 +1,16 @@
+; Godot 4 presenter for the unchanged ID Sketch app.
+config_version=5
+
+[application]
+config/name="ID Godot Shell"
+run/main_scene="res://main.tscn"
+
+[display]
+window/size/viewport_width=1024
+window/size/viewport_height=720
+
+[rendering]
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
+textures/default_filters/use_nearest_mipmap_filter=false
+environment/defaults/default_clear_color=Color(0.0352941, 0.0470588, 0.0627451, 1)

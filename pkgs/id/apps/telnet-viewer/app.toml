@@ -3,6 +3,8 @@ id = "telnet-viewer"
 name = "Telnet Viewer"
 version = "0.1.0"
 description = "RFC 854/857/858/1073/1091 Telnet IAC negotiation viewer with #13929 Q4 plaintext non-loopback security gate and clean NVT echo."
+primary_genre = "productivity"
+genres = ["productivity", "dev-tool"]
 
 [program]
 kind = "roc-world"
@@ -14,7 +16,7 @@ route = "/telnet-viewer"
 
 [platforms]
 supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
-default_surface = "text"
+default_surface = "semantic"
 line_mode = true
 wasm_bundle = "web/telnet-viewer-web.wasm"
 purity = "impure"

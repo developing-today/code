@@ -5,9 +5,18 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use atlas_core::sweep::{Measurements, RunRequest, RunStatus, run_once};
+use atlas_core::sweep::{Measurements, RunRequest, RunStatus, run_once_with_landing};
 use base64::Engine;
 use serde_json::{Value, json};
+
+/// Resolves the `atlas-github-objects` binary under test: a runtime `CARGO_BIN_EXE_atlas-github-objects`
+/// (set when the test package has been relocated) wins over the
+/// compile-time path Cargo baked in at build time.
+fn atlas_github_objects_bin() -> PathBuf {
+    std::env::var_os("CARGO_BIN_EXE_atlas-github-objects")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_BIN_EXE_atlas-github-objects")))
+}
 
 const FAKE_GH: &str = r#"#!/usr/bin/env python3
 import json, os, re, sys
@@ -61,7 +70,7 @@ impl Env {
             self.bin_dir.display(),
             std::env::var("PATH").unwrap_or_default()
         );
-        Command::new(env!("CARGO_BIN_EXE_atlas-github-objects"))
+        Command::new(atlas_github_objects_bin())
             .args(args)
             .env("PATH", path)
             .env("FAKE_GH_ROOT", &self.dir)
@@ -131,7 +140,7 @@ fn setup() -> Env {
         &dir,
         &format!("repos/{repo}/commits"),
         &json!([
-            {"sha": "c2", "commit": {"message": "second", "author": {"name": "a", "date": "2026-12-02T00:00:00Z"}, "tree": {"sha": "t1"}}},
+            {"sha": "c2", "author": {"login": "AuthorTwo"}, "commit": {"message": "second", "author": {"name": "a", "date": "2026-12-02T00:00:00Z"}, "tree": {"sha": "t1"}}},
             {"sha": "c1", "commit": {"message": "first", "author": {"name": "a", "date": "2026-12-01T00:00:00Z"}, "tree": {"sha": "t0"}}},
         ]),
     );
@@ -240,6 +249,18 @@ fn github_objects_leg_plans_commits_and_replays() {
     )
     .expect("parse request");
     assert_eq!(request.candidates.len(), 6);
+    let saved = atlas_core::github_objects::LegPlan::load(&env.dir.join("plan.json"))
+        .expect("resume the producer plan");
+    assert_eq!(
+        serde_json::to_value(saved.candidates().collect::<Vec<_>>()).expect("plan"),
+        serde_json::to_value(&request.candidates).expect("request")
+    );
+    let held = request
+        .candidates
+        .iter()
+        .find(|c| c.source_ref.ends_with("/pull/2"))
+        .expect("PR");
+    assert!(held.generic_labels.is_empty());
 
     // Before the sweep runs, nothing is durable: the cursor stays put.
     let mut args = vec!["commit".to_string()];
@@ -262,7 +283,30 @@ fn github_objects_leg_plans_commits_and_replays() {
         src_io_wait_pct: 0.0,
         ..request.measurements
     };
-    let outcome = run_once(&env.dir.join("sweep"), &request).expect("run once");
+    // The publisher's trusted input is the actual accepted candidate.
+    let mut landed = std::collections::BTreeMap::new();
+    let outcome = run_once_with_landing(&env.dir.join("sweep"), &request, |facts| {
+        landed.insert(facts.source_ref.clone(), facts.generic_labels.clone());
+        Ok(())
+    })
+    .expect("run once");
+    assert_eq!(landed.len(), 4);
+    assert_eq!(
+        landed["github:developing-today/demo/issues/1"]["owner"],
+        ["someone"]
+    );
+    assert_eq!(
+        landed["github:developing-today/demo/commit/c2"]["owner"],
+        ["AuthorTwo"]
+    );
+    assert!(landed["github:developing-today/demo/commit/c1"].is_empty());
+    assert!(landed["github:developing-today/demo/blob/t1/README.md"].is_empty());
+    assert!(outcome.records.iter().all(|r| {
+        serde_json::to_value(r)
+            .expect("decision")
+            .get("generic_labels")
+            .is_none()
+    }));
     assert_eq!(outcome.status, RunStatus::Completed);
     let decisions: Vec<(String, String, Option<String>)> = outcome
         .records

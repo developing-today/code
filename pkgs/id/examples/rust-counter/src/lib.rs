@@ -1,5 +1,10 @@
 //! Rust counter world — the playable F12.8 example, twin of
-//! `examples/roc-counter/main.roc` on the Plaza ABI v1 contract:
+//! `examples/roc-counter/main.roc` on the Plaza ABI v1 contract
+//! (`../roc-world/ABI.md`). `plaza_sdk::plaza_guest!(CounterWorld)`
+//! exports linear `memory` and the 14 core `plaza_*` symbols
+//! (`plaza_abi_version() -> 1` through `plaza_error_len`), omitting the
+//! two optional Roc-only profile getters (`plaza_compiler_dialect_version`,
+//! `plaza_state_codec_version`):
 //!
 //! - `init` ignores the seed; the model is `{ count: i64 }` starting at 0.
 //! - `update` increments on a trimmed `inc` event, like the Roc program
@@ -62,7 +67,7 @@ impl World for CounterWorld {
     fn restore(snapshot: &[u8]) -> Counter {
         let text = String::from_utf8_lossy(snapshot);
         Counter {
-            count: text.trim().parse::<i64>().unwrap_or(0),
+            count: text::trim(&text).parse::<i64>().unwrap_or(0),
         }
     }
 }
@@ -100,6 +105,9 @@ mod tests {
         let restored = CounterWorld::restore(&snap);
         assert_eq!(CounterWorld::snapshot(&restored).unwrap(), snap);
         assert_eq!(CounterWorld::restore(b"junk").count, 0);
+        // Oracle: ASCII trim matches zig-counter and RocText.trim (does not strip NBSP).
+        assert_eq!(CounterWorld::restore(b" 2 ").count, 2);
+        assert_eq!(CounterWorld::restore("\u{00a0}2".as_bytes()).count, 0);
     }
 
     #[test]

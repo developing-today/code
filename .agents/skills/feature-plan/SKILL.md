@@ -24,7 +24,7 @@ Each log line is `$NAME <UTC> <kind>: <text>`, appended to `$LIVE/$NAME.md`, wit
 
 ## Steps
 
-1. **Boot and claim.** Create your own worktree and branch from a fresh `origin/main` (the plan issue's branch name, else `research/<slug>/s7-<item>` with the item in lowercase, such as `research/docs-pipeline/s7-c001.4`), push it empty, take the lease `$ITEM` (`rw lease acquire`), record the trunk SHA and the UTC time, and append `start`.
+1. **Boot and claim.** Create your own worktree and branch from a fresh `origin/main` (the plan issue's branch name, else `research/<slug>/s7-<item>` with the item in lowercase, such as `research/docs-pipeline/s7-c001.4`), push it empty, take the lease `$ITEM` (`rw lease acquire`), record the trunk SHA and the UTC time, and append `start`. The live tool stores package state in one `main.md` block; do not assume per-concept issue arrays or state files. Serialize any shared `main.md` or `design.md` writes with the package-wide `file-main__md` or `file-design__md` lock (`<git-common-dir>/agent-work/<package>/locks/<resource>.lock/`).
    Done when `git ls-remote` shows the branch, the lease is listed, and the log has `start` with the SHA.
 
 2. **Verify the entry state.** The plan issue is open. Its design orchestration issue is closed. The consolidated design record, its decision records and `human-review.md` are on `origin/main`. No other branch, PR or plan file exists for `$ITEM` (run the marker search in the [templates README](../../../planning/workflow/templates/README.md) and `git ls-remote origin 'refs/heads/research/<slug>/*'`). If a condition fails, comment `Blocked: <what>` on the plan issue and stop.
@@ -68,7 +68,7 @@ Each log line is `$NAME <UTC> <kind>: <text>`, appended to `$LIVE/$NAME.md`, wit
 
 ## Parallelism and ownership
 
-One agent per plan issue, so sub-features plan in parallel. You are the only writer of `$PLAN`, its line in the plan catalog, your item's lines in `main.md` and blocks in `design.md`, the concept state block while you hold its lease, and the issues you create. Mapping, drafting, validating and zero-context subagents are read-only leaves that return text; none of them writes files or creates issues. You never edit design or decision records: send a note to the concept (`rw note`) and comment on the design orchestration issue instead ([collaboration.md](../../../planning/workflow/collaboration.md), rules 1 to 10).
+One agent per plan issue, so sub-features plan in parallel. You are the only writer of `$PLAN`, its line in the plan catalog, the package-level workflow state in `main.md`, the corresponding authored block in `design.md`, and the issues you create. Acquire the package-wide file locks before editing shared `main.md` or `design.md`; the live tool has one package-level state block, not per-concept state blocks or issue arrays. Mapping, drafting, validating and zero-context subagents are read-only leaves that return text; none of them writes files or creates issues. You never edit decision records: send a note to the concept (`rw note`) and comment on the design orchestration issue instead ([collaboration.md](../../../planning/workflow/collaboration.md), rules 1 to 10).
 
 If the harness cannot launch subagents, do the mapping, drafting and reading yourself one at a time, but still give the plan and every issue body to a reader that did not write them, and say so in the turn report.
 

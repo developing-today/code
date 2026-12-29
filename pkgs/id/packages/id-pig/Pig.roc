@@ -44,6 +44,20 @@ Pig := {}.{
         Err(_) => Err(ReplayFailure.BadSeed)
         Ok(state) => replay_from(state, actions, 0, [])
     }
+    ## Reject an oversized action tape before decoding any roll or checkpoint.
+    ## The original replay API and deterministic tape format are unchanged.
+    replay_bounded : U64, List(Action), U64 -> Try(Replay, [TooManyActions, InvalidReplay(ReplayFailure)])
+    replay_bounded = |seed, actions, max_actions| {
+        if List.len(actions) > max_actions {
+            Err(TooManyActions)
+        } else {
+            match replay(seed, actions) {
+                Ok(result) => Ok(result)
+                Err(reason) => Err(InvalidReplay(reason))
+            }
+        }
+    }
+
 }
 
 player_number : Pig.Player -> U64

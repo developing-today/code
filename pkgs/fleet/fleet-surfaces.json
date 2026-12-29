@@ -48,7 +48,7 @@
       "dispatch_as": "user",
       "id": "fleet-org",
       "kind": "github-actions",
-      "notes": "Canonical org Fleet command runner. Dispatch uses the authenticated user token. GitHub-hosted Linux is preferred; this host also supports the Blacksmith fallback. The dispatch-only workflow does not wait on PR or main CI.",
+      "notes": "Canonical org Fleet command runner. Dispatch uses the authenticated user token. GitHub-hosted Linux only; the Blacksmith fallback surface it used to host is disabled (2026-12-28). The dispatch-only workflow does not wait on PR or main CI.",
       "owner": "developing-today",
       "repo": "developing-today/fleet",
       "status": "active",
@@ -59,7 +59,8 @@
       "dispatch_id_input": true,
       "sticky_queue_threshold": 2,
       "selection_priority": 10,
-      "container_input": true
+      "container_input": true,
+      "laptop_tiers_input": true
     },
     {
       "app_installation": null,
@@ -108,10 +109,10 @@
       "host_surface": "fleet-org",
       "id": "fleet-org-blacksmith",
       "kind": "blacksmith",
-      "notes": "Linux-only Blacksmith fallback hosted by developing-today/fleet. GitHub-hosted Actions is preferred; the free-minute budget is enforced and paid overage is disabled unless a dispatch explicitly supplies --allow-paid-blacksmith.",
+      "notes": "DISABLED 2026-12-28 (Drew's order; Blacksmith backed out org-wide): this surface is not selectable. Placement's tier 2 is commented out, the coordinator refuses Blacksmith claims (reason blacksmith-disabled), and base_eligible rejects any non-active status. The entry is kept for history and for confirm/release accounting of claims taken out before the disable; the budget block below is that historical record. Re-enable by restoring status to active AND uncommenting tier 2 in placement.rs. Historical record: Linux-only Blacksmith fallback hosted by developing-today/fleet; GitHub-hosted Actions preferred; the free-minute budget was enforced and paid overage was disabled unless a dispatch explicitly supplied --allow-paid-blacksmith.",
       "owner": "developing-today",
       "repo": "developing-today/fleet",
-      "status": "active",
+      "status": "disabled",
       "targets": ["dezren39/*", "developing-today/*", "developing-today-forks/*"],
       "workflow": "fleet-command.yml",
       "platform_input": true,
@@ -119,7 +120,8 @@
       "dispatch_id_input": true,
       "sticky_queue_threshold": 2,
       "selection_priority": 10,
-      "container_input": true
+      "container_input": true,
+      "laptop_tiers_input": true
     },
     {
       "app_installation": null,

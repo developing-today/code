@@ -31,3 +31,15 @@ Test both the CLI option constraints and `WorldService` behavior: raw artifacts 
 - Add configurable compiler subprocess memory/CPU/file-size limits; current compiler limits include fixed time and output/source caps.
 - Make resource profiles per-world and expose the implemented screen/payload limits as documented policy where appropriate.
 - Keep native code isolated by Landlock/seccomp/rlimits; no unconfined host direct-control switch is introduced.
+
+## Update (2026-12-11, #22327)
+
+The first follow-up gap above has landed: a source build records the
+compiler's BLAKE3 digest and self-reported version string in
+`SourceBuildProvenance`, which is journaled with the install
+(`ProgramInstalled` event), restored with the world, and exposed in module
+info (`active_module_provenance`) and via `id world provenance`. The
+roc-world README's source-only section now states this instead of the
+earlier "not yet recorded" wording. This remains an identity record, not a
+supply-chain attestation: the operator still chooses and trusts the
+configured compiler.

@@ -28,6 +28,9 @@ concurrency:
   group: pmo-contract-conformance-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  CARGO_INCREMENTAL: "0"
+
 jobs:
   pmo-contract-conformance:
     name: "pmo contract conformance"

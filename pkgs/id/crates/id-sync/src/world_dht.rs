@@ -35,12 +35,72 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddrV4;
+use std::time::Duration;
+
+use futures_lite::StreamExt;
 
 use iroh_base::EndpointId;
 use iroh_mainline_endpoint_discovery::{AddrIndex, Publisher, Resolver};
 use n0_mainline::{Dht, Id};
 
 use crate::dht::DhtPolicy;
+
+pub mod index;
+mod pkarr_fallback;
+
+/// Configuration for the Mainline service index, separate from Iroh address
+/// lookup. An explicit bootstrap list replaces the default Mainline seeds.
+#[derive(Debug, Clone, Default)]
+pub struct Network {
+    seeds: Vec<SocketAddrV4>,
+    indexes: Vec<SocketAddrV4>,
+}
+
+impl Network {
+    /// Use public defaults only when no seeds or indexes were supplied.
+    pub fn new(seeds: Vec<SocketAddrV4>, indexes: Vec<SocketAddrV4>) -> anyhow::Result<Self> {
+        anyhow::ensure!(
+            seeds.is_empty() || !indexes.is_empty(),
+            "explicit Mainline seeds require an address index"
+        );
+        anyhow::ensure!(
+            seeds.len() <= 16
+                && indexes.len() <= 16
+                && seeds
+                    .iter()
+                    .chain(&indexes)
+                    .all(|addr| addr.port() != 0 && !addr.ip().is_unspecified()),
+            "expected at most 16 nonzero UDP addresses per list"
+        );
+        Ok(Self { seeds, indexes })
+    }
+
+    async fn open(&self) -> anyhow::Result<(Dht, AddrIndex)> {
+        let mut builder = Dht::builder();
+        if !self.seeds.is_empty() {
+            builder.bootstrap(&self.seeds);
+        }
+        let node = builder.build()?;
+        let index = if self.indexes.is_empty() {
+            pkarr_fallback::discover(node.clone()).await?
+        } else {
+            index_with_servers(node.clone(), &self.indexes).await?
+        };
+        Ok((node, index))
+    }
+
+    /// Construct a publisher without registering any service yet.
+    pub async fn announcer(&self, secret: iroh_base::SecretKey) -> anyhow::Result<WorldAnnouncer> {
+        let (node, index) = self.open().await?;
+        Ok(WorldAnnouncer::new(secret, node, index))
+    }
+
+    /// Construct an independent reader.
+    pub async fn resolver(&self) -> anyhow::Result<WorldResolver> {
+        let (node, index) = self.open().await?;
+        Ok(WorldResolver::new(node, index))
+    }
+}
 
 /// The domain prefix of the per-world infohash input:
 /// `BLAKE3(WORLD_INFOHASH_DOMAIN || world_id)`, then `SHA-1` of that
@@ -53,12 +113,13 @@ pub const WORLD_INFOHASH_DOMAIN: &str = "id-world-dht-v1";
 ///
 /// The oracle is the derivation itself, pinned by known-answer tests
 /// below (computed independently with `b3sum` + `sha1sum`).
+#[must_use]
 pub fn world_infohash(world_id: &str) -> Id {
-    let mut input = Vec::with_capacity(WORLD_INFOHASH_DOMAIN.len() + world_id.len());
-    input.extend_from_slice(WORLD_INFOHASH_DOMAIN.as_bytes());
-    input.extend_from_slice(world_id.as_bytes());
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(WORLD_INFOHASH_DOMAIN.as_bytes());
+    hasher.update(world_id.as_bytes());
     Id::from(iroh_mainline_endpoint_discovery::infohash_from_blake3(
-        &blake3::hash(&input),
+        &hasher.finalize(),
     ))
 }
 
@@ -268,6 +329,30 @@ impl WorldResolver {
             .map_err(|err| anyhow::anyhow!("world DHT resolve for {world_id}: {err}"))
     }
 
+    /// Bound both fanout and latency. Retain candidates already resolved
+    /// even when another Mainline node or index fails to answer.
+    pub async fn resolve_bounded(
+        &self,
+        topic: &str,
+        budget: Duration,
+        limit: usize,
+    ) -> anyhow::Result<Vec<EndpointId>> {
+        let mut stream = self.resolver.resolve_stream(world_infohash(topic));
+        let mut ids = BTreeSet::new();
+        let outcome = tokio::time::timeout(budget, async {
+            while ids.len() < limit {
+                let Some(id) = stream.next().await else { break };
+                ids.insert(id);
+            }
+        })
+        .await;
+        anyhow::ensure!(
+            outcome.is_ok() || !ids.is_empty(),
+            "service lookup timed out"
+        );
+        Ok(ids.into_iter().collect())
+    }
+
     /// The underlying resolver, for streaming resolution
     /// (`resolve_stream` / `resolve_continuously`) behind a caller's
     /// own deadline.
@@ -449,5 +534,112 @@ mod tests {
             announcer.announced_infohashes(),
             vec![world_infohash("world-a")]
         );
+    }
+
+    mod proptests {
+        use std::net::Ipv4Addr;
+
+        use proptest::prelude::*;
+
+        use super::*;
+
+        proptest! {
+            #[test]
+            fn world_infohash_is_deterministic_and_matches_concat_digest(
+                a in ".{0,64}",
+                b in ".{0,64}",
+            ) {
+                let h_a = world_infohash(&a);
+                prop_assert_eq!(h_a, world_infohash(&a));
+                if a != b {
+                    prop_assert_ne!(h_a, world_infohash(&b));
+                }
+
+                let mut concat = Vec::new();
+                concat.extend_from_slice(WORLD_INFOHASH_DOMAIN.as_bytes());
+                concat.extend_from_slice(a.as_bytes());
+                let expected = Id::from(
+                    iroh_mainline_endpoint_discovery::infohash_from_blake3(&blake3::hash(&concat)),
+                );
+                prop_assert_eq!(h_a, expected);
+            }
+
+            #[test]
+            fn network_new_enforces_seed_index_and_address_bounds(
+                seeds in prop::collection::vec((any::<[u8; 4]>(), any::<u16>()), 0..=20),
+                indexes in prop::collection::vec((any::<[u8; 4]>(), any::<u16>()), 0..=20),
+            ) {
+                let seed_addrs: Vec<SocketAddrV4> = seeds
+                    .into_iter()
+                    .map(|(octets, port)| SocketAddrV4::new(Ipv4Addr::from(octets), port))
+                    .collect();
+                let index_addrs: Vec<SocketAddrV4> = indexes
+                    .into_iter()
+                    .map(|(octets, port)| SocketAddrV4::new(Ipv4Addr::from(octets), port))
+                    .collect();
+
+                let expected_ok = (seed_addrs.is_empty() || !index_addrs.is_empty())
+                    && seed_addrs.len() <= 16
+                    && index_addrs.len() <= 16
+                    && seed_addrs
+                        .iter()
+                        .chain(&index_addrs)
+                        .all(|addr| addr.port() != 0 && !addr.ip().is_unspecified());
+
+                let res = Network::new(seed_addrs, index_addrs);
+                prop_assert_eq!(res.is_ok(), expected_ok);
+            }
+
+            #[test]
+            fn world_announcer_sync_matches_opted_in_public_intersection(
+                served in prop::collection::btree_set("[a-z0-9_-]{1,12}", 0..=8),
+                endpoint_worlds in prop::collection::btree_set("[a-z0-9_-]{1,12}", 0..=8),
+                public_worlds in prop::collection::btree_set("[a-z0-9_-]{1,12}", 0..=8),
+                policy_kind in 0u8..3u8,
+            ) {
+                let policy = match policy_kind {
+                    0 => DhtPolicy::Off,
+                    1 => DhtPolicy::Server,
+                    _ => DhtPolicy::Endpoint(endpoint_worlds.clone()),
+                };
+                let opted_in: BTreeSet<String> = match &policy {
+                    DhtPolicy::Off => BTreeSet::new(),
+                    DhtPolicy::Server => served.clone(),
+                    DhtPolicy::Endpoint(worlds) => worlds.clone(),
+                };
+
+                let mut announcer = announcer();
+                let report = announcer.sync(&policy, &served, |w| public_worlds.contains(w));
+
+                let expected_announced: Vec<String> = opted_in
+                    .iter()
+                    .filter(|w| public_worlds.contains(*w))
+                    .cloned()
+                    .collect();
+                let expected_refused: Vec<(String, RegisterRefusal)> = opted_in
+                    .iter()
+                    .filter(|w| !public_worlds.contains(*w))
+                    .map(|w| (w.clone(), RegisterRefusal::PrivateWorld(w.clone())))
+                    .collect();
+                let mut expected_hashes: Vec<Id> = expected_announced
+                    .iter()
+                    .map(|w| world_infohash(w))
+                    .collect();
+                expected_hashes.sort();
+
+                let actual_announced: Vec<String> = announcer
+                    .announced_worlds()
+                    .map(str::to_owned)
+                    .collect();
+                prop_assert_eq!(actual_announced, expected_announced);
+                prop_assert_eq!(announcer.announced_infohashes(), expected_hashes);
+                prop_assert_eq!(report.refused, expected_refused);
+
+                // Second identical pass must be idempotent for added/removed.
+                let second = announcer.sync(&policy, &served, |w| public_worlds.contains(w));
+                prop_assert!(second.added.is_empty());
+                prop_assert!(second.removed.is_empty());
+            }
+        }
     }
 }

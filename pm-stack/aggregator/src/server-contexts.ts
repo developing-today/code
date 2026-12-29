@@ -515,14 +515,14 @@ export async function boardRender() {
  *  effective Needs-you order preference (#1456). */
 export async function attentionRender() {
   const { view, coverage, orchestration, diagnosis, census } = await attentionContext({ census: true });
-  const [pool, formOpts, actionsByObject, commentsByObject, counts, allActions] = await Promise.all([
+  const [pool, formOpts, actionsByObject, commentsByObject, allActions] = await Promise.all([
     source.projects().catch(() => []),
     commentFormOpts(),
     actionsStore.byObject(),
     commentsStore.byObject(),
-    commentsStore.countsDetailed(),
     actionsStore.all(),
   ]);
+  const counts = await commentsStore.countsDetailed(commentsByObject);
   const order = effectiveNeedsOrder(allActions);
   const refs = [
     ...new Set([...view.drewExtra, ...view.orchestratorExtra].flatMap((item) => (item.ref ? [item.ref] : []))),
@@ -546,6 +546,10 @@ export async function attentionRender() {
 }
 
 export async function loadTodaySignals() {
+  // The live orchestration diagnosis is refreshed by this read. Keep it
+  // ahead of healthContext so the first /today shell reports the section
+  // in the current feed instead of the source's initial "absent" state.
+  if (cfg.source === "live") await source.orchestration().catch(() => null);
   const [health, quotaResult] = await Promise.all([
     healthContext(false).catch(() => null),
     source
@@ -922,7 +926,10 @@ export async function healthContext(prime = true): Promise<HealthView> {
     feed,
     feedFileMtimeMs,
     quota,
-    diagnosis: source.diagnostics?.().orchestration,
+    // A missing/unreadable feed cannot establish that orchestration is
+    // absent. Keep the shell fail-soft and report unknown until a feed
+    // snapshot is available to diagnose.
+    diagnosis: cfg.source === "live" && feed === null ? undefined : source.diagnostics?.().orchestration,
     detail: source.provenanceDetail?.(),
     itemsCoverage: lastItemsCoverage,
     comments: await commentsStore.pendingCounts().catch(() => undefined),

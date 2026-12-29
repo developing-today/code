@@ -1,0 +1,23 @@
+[app]
+id = "mortgage-refinance"
+name = "Mortgage Refinance"
+version = "0.1.0"
+description = "Compare a mortgage payment before and after refinancing, with the break-even month for closing costs and the total of payments."
+primary_genre = "calculator"
+genres = ["calculator", "everyday-tool"]
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/mortgage-refinance"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "semantic"
+line_mode = true
+wasm_bundle = "web/mortgage-refinance-web.wasm"
+purity = "pure"
+permissions = []

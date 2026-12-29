@@ -1,0 +1,140 @@
+#journeys {
+  --journey-ink: var(--mint);
+  min-width: 0;
+  container-type: inline-size;
+  margin: 0 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: linear-gradient(115deg, #132838, #141d30 72%);
+  padding: 12px;
+}
+#journeys[data-selected="2"] {
+  --journey-ink: var(--gold);
+}
+#journeys[data-selected="3"] {
+  --journey-ink: #d2b5ff;
+}
+.journey-head,
+.journey-name {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: baseline;
+}
+.journey-head {
+  justify-content: space-between;
+}
+.journey-clock {
+  font-size: 11px;
+}
+.journey-picks {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  margin: 10px 0;
+}
+.journey-picks button {
+  --pin: var(--mint);
+  display: grid;
+  grid-template-columns: auto auto;
+  place-content: center;
+  align-items: center;
+  gap: 3px 6px;
+  font-size: 13px;
+  padding: 6px 4px;
+  background: #101b2c;
+  overflow-wrap: anywhere;
+}
+.journey-picks [data-journey="2"] {
+  --pin: var(--gold);
+}
+.journey-picks [data-journey="3"] {
+  --pin: #d2b5ff;
+}
+.journey-picks [aria-pressed="true"] {
+  border-color: var(--pin);
+  background: #233247;
+}
+.journey-picks b {
+  min-width: 18px;
+  font: bold 12px / 18px var(--mono);
+  border-radius: 50%;
+  color: #0c1926;
+  background: var(--pin);
+}
+.journey-picks button span {
+  font: bold 12px / 1.2 var(--mono);
+  color: var(--muted);
+  grid-column: 1 / -1;
+}
+.journey-picks [data-complete="true"] span {
+  color: var(--mint);
+}
+.journey-name strong {
+  color: var(--journey-ink);
+}
+.journey-name span,
+#journeyRange {
+  font-size: 13px;
+  color: #d7e5f1;
+}
+.journey-copy p {
+  margin-top: 3px;
+}
+.journey-copy .journey-hint {
+  font-size: 12px;
+}
+#journeyPreview {
+  width: 100%;
+  margin: 8px 0 0;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  color: var(--journey-ink);
+}
+.journey-pos {
+  font: 13px var(--mono);
+}
+#journeyRange {
+  margin-top: 6px;
+}
+@container (max-width: 300px) {
+  .journey-picks button {
+    grid-template-columns: 1fr;
+    font-size: 12px;
+    justify-items: center;
+  }
+}
+@container (min-width: 535px) {
+  .journey-picks button {
+    display: flex;
+    gap: 10px;
+  }
+  .journey-detail {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 150px;
+    gap: 12px;
+    align-items: center;
+  }
+  #journeyPreview {
+    display: grid;
+    margin: 0;
+    padding: 12px 0;
+  }
+}
+@media (max-width: 540px) {
+  #journeys {
+    padding: 10px max(10px, env(safe-area-inset-right, 0px)) 10px max(10px, env(safe-area-inset-left, 0px));
+  }
+  #journeys button,
+  #journeys a {
+    min-height: 44px;
+    touch-action: manipulation;
+  }
+}
+#journeys :is(button, a, summary, input, select):focus-visible {
+  outline: 2px solid var(--journey-ink, var(--mint, #80f1c6));
+  outline-offset: 2px;
+}

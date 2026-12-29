@@ -16,6 +16,7 @@
   mcpx,
   routeProxy,
   quotaRecorder,
+  driftCensus,
   idMailDeploy,
   pkarrDeploy,
   developingTodayBackupDeploy,
@@ -47,14 +48,15 @@
     ];
     environment = {
       PORT = "4801"; # PORT_QUEUE_BROKER, pkgs/fleet/crates/fleet-config
-      # Live since the Turso cutover (#6741): matches the
-      # 30-turso-queue.conf drop-in the running unit carries.
+      # "turso" names the Hrana transport. Keep the D1 gateway explicit
+      # even when rolling back to a package with a legacy default (#22556).
       QUEUE_BROKER_BACKEND = "turso";
+      QUEUE_BROKER_TURSO_URL = "https://d1-gateway.developing-today.workers.dev/db/fleet-queue";
     };
     # Names only — values are resolved by the secrets broker at
     # activation time (later slice); a definition never carries a value.
     secrets = [
-      "turso.fleet-queue-rw-token" # the Turso backend token, by name
+      "turso.fleet-queue-rw-token" # D1 gateway credential, legacy name
     ];
     user = "user";
     ports = [ 4801 ];
@@ -177,6 +179,31 @@
       onCalendar = "*:0/5";
       persistent = true;
       randomizedDelaySec = 20;
+    };
+  };
+
+  # Read-only sandbox plane of the #14134 U1 census. The package carries
+  # the pin source from its own generation and reports held or drifted
+  # rows; converged and pending runs stay silent. This uses the generic
+  # sandbox deploy restorer, so the timer is re-linked after seat recycle.
+  sandbox-drift-census = {
+    package = driftCensus;
+    entryPoint = "bin/sandbox-drift-census";
+    args = [ ];
+    environment = {
+      HOME = "/home/hatch";
+    };
+    secrets = [ ];
+    user = "root";
+    ports = [ ];
+    restart = "no";
+    healthCheck = null;
+    targets = [ "sandbox" ];
+    class = "sandbox";
+    timer = {
+      onCalendar = "*-*-* 06:47:00";
+      persistent = true;
+      randomizedDelaySec = 600;
     };
   };
 

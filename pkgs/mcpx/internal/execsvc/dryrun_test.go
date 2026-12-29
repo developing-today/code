@@ -73,6 +73,30 @@ func TestSyntheticResultIsDeterministic(t *testing.T) {
 	}
 }
 
+func TestSyntheticResultSupportsSchemaCompositions(t *testing.T) {
+	tests := []struct{ name, schema, want string }{
+		{"type union", `{"type":["string","null"]}`, `""`},
+		{"nested union", `{"type":"object","properties":{"value":{"type":["boolean","null"]}}}`, `{"value":false}`},
+		{"ref", `{"$defs":{"answer":{"type":"integer"}},"$ref":"#/$defs/answer"}`, `0`},
+		{"allOf", `{"allOf":[{"type":"object","properties":{"a":{"type":"string"}}},{"type":"object","properties":{"b":{"type":"boolean"}}}]}`, `{"a":"","b":false}`},
+		{"null type", `{"type":"null"}`, `null`},
+		{"null enum", `{"enum":[null,"x"]}`, `null`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var result struct {
+				Structured json.RawMessage `json:"structuredContent"`
+			}
+			if err := json.Unmarshal(execsvc.SyntheticResult(json.RawMessage(tt.schema)), &result); err != nil {
+				t.Fatal(err)
+			}
+			if string(result.Structured) != tt.want {
+				t.Fatalf("structuredContent = %s, want %s", result.Structured, tt.want)
+			}
+		})
+	}
+}
+
 func TestCallRegistryDryRunMarking(t *testing.T) {
 	r := execsvc.NewCallRegistry()
 	if r.IsDryRun("run-1") {

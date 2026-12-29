@@ -273,14 +273,25 @@ pub(crate) fn live_identity_holder(
     kind: &str,
 ) -> Result<Option<Value>, TErr> {
     let rows = if kind == "prompt" {
+        // #22062: constrain prompt candidates by submission ID in SQL
+        // BEFORE materialization — the unfiltered form loaded every
+        // live prompt row's payload/progress/result to find one
+        // identity. The Rust re-check (holds_identity: canonical repo
+        // identity + quarantine) still runs on the bounded result.
+        // No LIMIT: an unrelated or invalid candidate must never hide
+        // the actual holder.
         t.query_objs(
             &format!(
                 "SELECT {TASK_COLS} FROM tasks \
                  WHERE status IN ('queued', 'claimed', 'parked', 'handed_off', 'blocked') \
                    AND json_extract(payload, '$.kind') = ? \
+                   AND json_extract(payload, '$.prompt.id') = ? \
                  ORDER BY id ASC"
             ),
-            &[Arg::Text(kind.to_string())],
+            &[
+                Arg::Text(kind.to_string()),
+                Arg::Text(identity.prompt_id.clone().unwrap_or_default()),
+            ],
             &TASK_JSON_COLS,
         )?
     } else {
@@ -309,14 +320,21 @@ pub(crate) fn done_identity_holder(
     kind: &str,
 ) -> Result<Option<Value>, TErr> {
     let rows = if kind == "prompt" {
+        // #22062: same SQL-side prompt-ID constraint as the live
+        // lookup above; completed prompt history grows unboundedly,
+        // so this was the quadratic half of the defect.
         t.query_objs(
             &format!(
                 "SELECT {TASK_COLS} FROM tasks \
                  WHERE status = 'done' \
                    AND json_extract(payload, '$.kind') = ? \
+                   AND json_extract(payload, '$.prompt.id') = ? \
                  ORDER BY id ASC"
             ),
-            &[Arg::Text(kind.to_string())],
+            &[
+                Arg::Text(kind.to_string()),
+                Arg::Text(identity.prompt_id.clone().unwrap_or_default()),
+            ],
             &TASK_JSON_COLS,
         )?
     } else {
@@ -596,6 +614,22 @@ mod tests {
         assert_eq!(body.matches("kind != \"triage\"").count(), 2);
         assert!(body[..key_branch].rfind("kind != \"triage\"").is_some());
         assert!(body[..ident_branch].rfind("kind != \"triage\"").is_some());
+    }
+
+    #[test]
+    fn prompt_holder_lookups_constrain_candidates_by_prompt_id_in_sql_22062() {
+        // #22062 oracle: BOTH prompt holder lookups (live + done)
+        // filter candidates by payload.prompt.id in SQL, so enqueue
+        // never materializes unrelated prompt history to find one
+        // identity. The Rust-side holds_identity re-check stays.
+        let src = include_str!("work_identity.rs");
+        // Assemble the needle so the source-text oracle cannot count itself.
+        let predicate = ["json_extract(payload, '$.prompt.id')", " = ?"].join("");
+        assert_eq!(
+            src.matches(&predicate).count(),
+            2,
+            "live and done prompt lookups must both constrain by prompt.id in SQL"
+        );
     }
 
     #[test]

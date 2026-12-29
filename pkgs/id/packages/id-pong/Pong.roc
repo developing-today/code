@@ -34,6 +34,21 @@ Pong := {}.{
 
     replay : List(Tick) -> Try(Replay, ReplayFailure)
     replay = |ticks| replay_from(ticks, 0, initial, [])
+
+    ## Limit typed input before allocating replay receipts.
+    ## The old unbounded entry point and text tape format remain unchanged.
+    replay_bounded : List(Tick), U64 -> Try(Replay, [TooManyTicks, Rejected(ReplayFailure)])
+    replay_bounded = |ticks, max_ticks| {
+        if List.len(ticks) > max_ticks {
+            Err(TooManyTicks)
+        } else {
+            match replay(ticks) {
+                Ok(output) => Ok(output)
+                Err(reason) => Err(Rejected(reason))
+            }
+        }
+    }
+
 }
 
 move_center : I64, Pong.Move -> I64

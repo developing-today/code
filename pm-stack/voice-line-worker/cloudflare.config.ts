@@ -7,7 +7,9 @@ export default defineConfig({
     entrypoint: "src/index.ts",
     workersDev: true,
     env: {
-      TURSO_URL: bindings.text("https://voice-line-ledger-dezren39.aws-us-east-1.turso.io"),
+      LEDGER_BACKEND: bindings.text("d1-gateway"),
+      TURSO_URL: bindings.text("https://d1-gateway.developing-today.workers.dev/db/voice-line-ledger"),
+      D1GW: bindings.worker({ worker: "d1-gateway", exportName: "VoiceLineGateway" }),
       // The deployed commit the /version route names (#15793). This
       // config runs at build time in the release workflow, whose
       // upload path requires GITHUB_SHA (scripts/upload-version.mjs),

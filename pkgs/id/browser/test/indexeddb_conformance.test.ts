@@ -29,7 +29,7 @@ import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { accessSync, constants, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
-import { stripTypeScriptTypes } from "node:module";
+import { createRequire, stripTypeScriptTypes } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -354,6 +354,84 @@ async function runInEngine(base: string): Promise<any> {
   }
 }
 
+if ((process.env.ID_INDEXEDDB_ENGINE ?? "chromium") === "chromium") {
+  test("indexeddb conformance: two same-origin tabs commit one immutable batch", { timeout: 180_000 }, async () => {
+    const server = await startServer();
+    try {
+      const { cdp, process: child, userDataDir } = await launchChromium();
+      try {
+        async function openTab() {
+          const { targetId } = await cdp.send("Target.createTarget", { url: "about:blank" });
+          const { sessionId } = await cdp.send("Target.attachToTarget", { targetId, flatten: true });
+          await cdp.send("Page.enable", {}, sessionId);
+          const loaded = cdp.waitEvent("Page.loadEventFired", sessionId);
+          await cdp.send("Page.navigate", { url: `${server.base}/` }, sessionId);
+          await loaded;
+          return { targetId, sessionId };
+        }
+        const first = await openTab();
+        const second = await openTab();
+        assert.notEqual(first.targetId, second.targetId);
+        async function evaluate(sessionId: string, expression: string) {
+          const response = await cdp.send(
+            "Runtime.evaluate",
+            {
+              expression,
+              awaitPromise: true,
+              returnByValue: true,
+            },
+            sessionId,
+          );
+          assert.equal(response.exceptionDetails, undefined, JSON.stringify(response.exceptionDetails));
+          return response.result.value;
+        }
+        const setup = `(async () => {
+          const { IndexedDbStore } = await import("/src/indexeddb_store.js");
+          globalThis.tabStore = await IndexedDbStore.open("id-two-tab-batch", ["notes", "tags"]);
+          return location.origin;
+        })()`;
+        assert.deepEqual(await Promise.all([evaluate(first.sessionId, setup), evaluate(second.sessionId, setup)]), [
+          server.base,
+          server.base,
+        ]);
+        const batch = [
+          { namespace: "notes", id: "note", value: "initial" },
+          { namespace: "tags", id: "tag", value: "initial" },
+        ];
+        const commit = (id: string, value: string) =>
+          `tabStore.commitBatch(${JSON.stringify(id)}, ${JSON.stringify(batch.map((write) => ({ ...write, value })))})`;
+        const read = "Promise.all([tabStore.scan('notes'), tabStore.scan('tags')])";
+        const initial = [[["note", "initial"]], [["tag", "initial"]]];
+        assert.deepEqual(
+          await Promise.all([
+            evaluate(first.sessionId, commit("shared", "initial")),
+            evaluate(second.sessionId, commit("shared", "initial")),
+          ]),
+          ["committed", "committed"],
+        );
+        assert.deepEqual(await Promise.all([evaluate(first.sessionId, read), evaluate(second.sessionId, read)]), [
+          initial,
+          initial,
+        ]);
+
+        assert.equal(await evaluate(first.sessionId, commit("later", "updated")), "committed");
+        assert.equal(await evaluate(second.sessionId, commit("shared", "initial")), "committed");
+        const updated = [[["note", "updated"]], [["tag", "updated"]]];
+        assert.deepEqual(await Promise.all([evaluate(first.sessionId, read), evaluate(second.sessionId, read)]), [
+          updated,
+          updated,
+        ]);
+      } finally {
+        cdp.close();
+        child.kill("SIGKILL");
+        rmSync(userDataDir, { recursive: true, force: true });
+      }
+    } finally {
+      server.close();
+    }
+  });
+}
+
 // ----------------------------------------------------------------
 
 test("the shared fixture declares the adopted request-batch profile exactly once", () => {
@@ -361,15 +439,7 @@ test("the shared fixture declares the adopted request-batch profile exactly once
   assert.deepEqual(reports, [EXPECTED_REPORT]);
 });
 
-test("indexeddb conformance: shared vectors + engine probes in Chromium", { timeout: 180_000 }, async () => {
-  const server = await startServer();
-  let result: any;
-  try {
-    result = await runInEngine(server.base);
-  } finally {
-    server.close();
-  }
-
+function assertSharedObservations(result: any): void {
   // Determinism: the script runs twice, traces identical.
   assert.deepEqual(result.traceRun2, result.traceRun1, "the vector script must be deterministic across runs");
 
@@ -435,54 +505,114 @@ test("indexeddb conformance: shared vectors + engine probes in Chromium", { time
   // The verdict: the adapter's emitted report is exactly the
   // adopted declaration independently pinned by the shared fixture.
   assert.deepEqual(result.report, EXPECTED_REPORT);
+}
 
-  // Engine probes (the issue's named evaluation areas).
-  assert.equal(
-    result.probes.transactionLifetime,
-    "InvalidStateError",
-    "a request placed after its transaction's task ends must be refused by the engine — the fact the request-batch shape is built on",
-  );
-  assert.deepEqual(result.probes.abortedBatch, {
-    error: "ConstraintError",
-    afterAbort: [[], [["original", "taken"]]],
-    afterRetry: [
-      [["note", "kept"]],
-      [
-        ["new", "free"],
-        ["original", "taken"],
+// Keep the default system-Chromium check dependency-free. When explicitly
+// selected, use the pinned runners from id/e2e rather than a second lockfile.
+const requestedEngine = process.env.ID_INDEXEDDB_ENGINE ?? "chromium";
+if (!["chromium", "firefox", "webkit", "cross-engine"].includes(requestedEngine)) {
+  throw new Error("ID_INDEXEDDB_ENGINE must be chromium, firefox, webkit or cross-engine");
+}
+const alternateEngines =
+  requestedEngine === "cross-engine" ? ["firefox", "webkit"] : requestedEngine === "chromium" ? [] : [requestedEngine];
+
+for (const engine of alternateEngines) {
+  test("indexeddb conformance: shared vectors in " + engine, { timeout: 180_000 }, async () => {
+    const requireE2e = createRequire(join(PACKAGE_DIR, "..", "e2e", "package.json"));
+    const browser = await requireE2e("@playwright/test")[engine].launch();
+    try {
+      const server = await startServer();
+      try {
+        const page = await browser.newPage();
+        await page.goto(server.base);
+        const result = await page.evaluate(
+          "(async () => (await import('/test/browser_driver.js')).observeVectors(" + JSON.stringify(FIXTURE) + "))()",
+        );
+        assertSharedObservations(result);
+        console.log(
+          JSON.stringify({
+            engine,
+            version: browser.version(),
+            userAgent: result.engine,
+            vectorCount: result.traceRun1.length,
+          }),
+        );
+      } finally {
+        server.close();
+      }
+    } finally {
+      await browser.close();
+    }
+  });
+}
+
+if (requestedEngine === "chromium")
+  test("indexeddb conformance: shared vectors + engine probes in Chromium", { timeout: 180_000 }, async () => {
+    const server = await startServer();
+    let result: any;
+    try {
+      result = await runInEngine(server.base);
+    } finally {
+      server.close();
+    }
+
+    assertSharedObservations(result);
+
+    // Engine probes (the issue's named evaluation areas).
+    assert.equal(
+      result.probes.transactionLifetime,
+      "InvalidStateError",
+      "a request placed after its transaction's task ends must be refused by the engine — the fact the request-batch shape is built on",
+    );
+    assert.deepEqual(result.probes.abortedBatch, {
+      error: "ConstraintError",
+      afterAbort: [[], [["original", "taken"]]],
+      afterRetry: [
+        [["note", "kept"]],
+        [
+          ["new", "free"],
+          ["original", "taken"],
+        ],
       ],
-    ],
-  });
-  assert.equal(result.probes.reopenValue, "persisted-value");
-  assert.deepEqual(result.probes.upgrade, {
-    preserved: "v1-data",
-    newStoreValue: "v2-data",
-  });
-  assert.equal(typeof result.probes.storage.quota, "number");
-  assert.ok(result.probes.storage.quota > 0);
-  assert.equal(typeof result.probes.storage.persisted, "boolean");
-  assert.equal(
-    result.probes.metaNamespace,
-    "refused:unsupported-capability",
-    "the internal operation-ID store must not be openable as a user namespace",
-  );
+    });
+    // Oracle: concurrent submissions share one immutable operation ID;
+    // both complete, both namespaces agree, and replay cannot overwrite
+    // a later operation (which distinguishes dedupe from repeated puts).
+    assert.deepEqual(result.probes.concurrentBatch, {
+      outcomes: ["committed", "committed"],
+      afterConcurrent: [[["note", "initial"]], [["tag", "initial"]]],
+      afterReplay: [[["note", "later"]], [["tag", "later"]]],
+    });
+    assert.equal(result.probes.reopenValue, "persisted-value");
+    assert.deepEqual(result.probes.upgrade, {
+      preserved: "v1-data",
+      newStoreValue: "v2-data",
+    });
+    assert.equal(typeof result.probes.storage.quota, "number");
+    assert.ok(result.probes.storage.quota > 0);
+    assert.equal(typeof result.probes.storage.persisted, "boolean");
+    assert.equal(
+      result.probes.metaNamespace,
+      "refused:unsupported-capability",
+      "the internal operation-ID store must not be openable as a user namespace",
+    );
 
-  // Web wiring (#14774 slice 4 / #16808 remainder): the production
-  // DraftStore over this adapter, in the real engine — an offline
-  // draft writes through the store layer, reads back, survives a
-  // close/reopen of the production database, syncs only over its
-  // base version, and clears.
-  const draftDoc = { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "offline" }] }] };
-  const expectedDraft = { name: "a.md", baseHash: "hash-a", doc: draftDoc, updatedAt: 1000 };
-  assert.deepEqual(result.probes.draftStore, {
-    loaded: expectedDraft,
-    listed: ["a.md", "b.md"],
-    decisions: { matching: "sync", diverged: "conflict", missing: "conflict", absent: "none" },
-    reopened: expectedDraft,
-    afterClear: null,
-    remaining: ["b.md"],
-  });
+    // Web wiring (#14774 slice 4 / #16808 remainder): the production
+    // DraftStore over this adapter, in the real engine — an offline
+    // draft writes through the store layer, reads back, survives a
+    // close/reopen of the production database, syncs only over its
+    // base version, and clears.
+    const draftDoc = { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "offline" }] }] };
+    const expectedDraft = { name: "a.md", baseHash: "hash-a", doc: draftDoc, updatedAt: 1000 };
+    assert.deepEqual(result.probes.draftStore, {
+      loaded: expectedDraft,
+      listed: ["a.md", "b.md"],
+      decisions: { matching: "sync", diverged: "conflict", missing: "conflict", absent: "none" },
+      reopened: expectedDraft,
+      afterClear: null,
+      remaining: ["b.md"],
+    });
 
-  // The evidence record: engine, verdict, probes.
-  console.log(JSON.stringify({ engine: result.engine, report: result.report, probes: result.probes }, null, 2));
-});
+    // The evidence record: engine, verdict, probes.
+    console.log(JSON.stringify({ engine: result.engine, report: result.report, probes: result.probes }, null, 2));
+  });

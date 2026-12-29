@@ -46,7 +46,7 @@ export function callerTableState(raw: unknown): CallerTableState {
       return { kind: "malformed" };
     }
   }
-  if (typeof value !== "object" || Array.isArray(value)) return { kind: "malformed" };
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return { kind: "malformed" };
   const table: CallerTable = new Map();
   for (const [sha, rec] of Object.entries(value as Record<string, unknown>)) {
     if (!/^[0-9a-f]{64}$/.test(sha)) continue;
@@ -54,8 +54,10 @@ export function callerTableState(raw: unknown): CallerTableState {
     const r = rec as { label?: unknown; routes?: unknown; active?: unknown };
     table.set(sha, {
       label: typeof r.label === "string" ? r.label : undefined,
-      routes: Array.isArray(r.routes) ? r.routes.filter((x): x is string => typeof x === "string") : [],
-      active: r.active !== false,
+      routes: Array.isArray(r.routes)
+        ? r.routes.filter((x): x is string => typeof x === "string" && x.trim().length > 0)
+        : [],
+      active: r.active === undefined ? true : r.active === true,
     });
   }
   return table.size > 0 ? { kind: "ready", table } : { kind: "unconfigured" };
@@ -86,14 +88,15 @@ export async function authorizeCaller(state: CallerTableState, headers: Headers,
   const table = state.table;
   const auth = headers.get("Authorization");
   const m = auth ? /^Bearer\s+(.+)$/i.exec(auth) : null;
-  if (!m) return { ok: false, reason: "no-token" };
-  const hash = await sha256Hex(m[1].trim());
+  const token = m ? m[1].trim() : "";
+  if (!token) return { ok: false, reason: "no-token" };
+  const hash = await sha256Hex(token);
   let record: CallerRecord | undefined;
   for (const [sha, rec] of table) {
     if (timingSafeEqual(sha, hash)) record = rec;
   }
   if (!record) return { ok: false, reason: "unknown-token" };
   if (!record.active) return { ok: false, reason: "inactive" };
-  if (!record.routes.includes(route)) return { ok: false, reason: "route-not-granted" };
+  if (route.trim() === "" || !record.routes.includes(route)) return { ok: false, reason: "route-not-granted" };
   return { ok: true, label: record.label ?? null };
 }

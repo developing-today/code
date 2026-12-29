@@ -1078,6 +1078,30 @@ async function finishClaim(store: QueueStore, env: QueueEnv, row: TaskRow, opts:
   return (await store.getTask(current.id)) ?? current;
 }
 
+/** #20770: claim-path rows without an allTasks() load. Pages the
+ *  bounded listTasksPage reader (queue+status in SQL, 100 rows per
+ *  D1 response) so no single D1 result can exceed the 50 MB cap,
+ *  however large the terminal history grows. Offset paging is safe
+ *  here: the pick re-scans after a race and the conditional update
+ *  decides the claim. */
+async function claimScanTasks(store: QueueStore, queue: string | null, statuses: string[]): Promise<TaskRow[]> {
+  const out: TaskRow[] = [];
+  for (const status of statuses) {
+    for (let offset = 0; ; offset += 100) {
+      const page = await store.listTasksPage({
+        ...(queue !== null ? { queue } : {}),
+        status,
+        order: "list",
+        limit: 100,
+        offset,
+      });
+      out.push(...page.rows);
+      if (page.rows.length < 100) break;
+    }
+  }
+  return out;
+}
+
 const MAX_CLAIM_RACE_LOSSES = 32;
 const MAX_CLAIM_QUARANTINES_PER_CALL = 512;
 
@@ -1098,7 +1122,11 @@ async function claimPickOnce(
       return null;
     }
     const candidates: TaskRow[] = [];
-    for (const t of await store.allTasks()) {
+    for (const t of await claimScanTasks(
+      store,
+      scope.queue,
+      pickMode === "handoff" ? ["handed_off"] : ["queued", "parked", "handed_off"],
+    )) {
       if (
         !t.manual_only &&
         payloadNonEmpty(t) &&
@@ -1434,7 +1462,7 @@ async function claimTransfer(
 async function budgetSkipSummary(store: QueueStore, scope: ClaimScope, now: string): Promise<Resp> {
   const remaining = scope.claimer.remaining ?? -1;
   const rows: TaskRow[] = [];
-  for (const t of await store.allTasks()) {
+  for (const t of await claimScanTasks(store, scope.queue, ["queued", "parked"])) {
     if (!payloadNonEmpty(t)) continue;
     // The native budget query applies queue/filter/requirements
     // scope but not the platform-limit clause.
@@ -1457,7 +1485,7 @@ async function budgetSkipSummary(store: QueueStore, scope: ClaimScope, now: stri
 
 async function noClaimCounts(store: QueueStore, scope: ClaimScope, now: string): Promise<Resp> {
   const rows: TaskRow[] = [];
-  for (const t of await store.allTasks()) {
+  for (const t of await claimScanTasks(store, scope.queue, ["queued", "parked"])) {
     if (payloadNonEmpty(t) && (await scopeMatch(store, t, scope, true))) rows.push(t);
   }
   return {
@@ -2666,6 +2694,7 @@ async function verbDepRecheck(store: QueueStore, env: QueueEnv, req: Req): Promi
     });
   }
   const limit = intOr(req["limit"], 200);
+  if (limit < 0) fail(2, `dep-recheck: limit must be non-negative, got ${JSON.stringify(req["limit"])}`);
   const now = nowIso(env);
   // Bounded due scan in the store (#17168), never an allTasks load.
   const { rows: due } = await store.listTasksPage({
@@ -3236,6 +3265,13 @@ async function verbComplete(store: QueueStore, env: QueueEnv, req: Req): Promise
   const expectedIssue = taskIssue(payload, row.dedupe_key);
   const fixKey = followOnKey(row.dedupe_key);
   let outcome: "follow_on" | "invalid" | "already_solved" | null = null;
+  // A triage completion that records a verified follow_up already
+  // names the live successor for the issue, so the broker must not
+  // clone a fix-family packet from the triage key: that clone (seen
+  // as fleet failures 28147/28159/28470/28479) carries the triage
+  // packet's scope and can only fail "fix-class completion requires
+  // merged PR evidence".
+  let followUpRecorded = false;
   if (cls === "fix") {
     if (!evidenceRef(resultIn)) {
       fail(
@@ -3256,6 +3292,12 @@ async function verbComplete(store: QueueStore, env: QueueEnv, req: Req): Promise
     const oc = typeof resultIn["triage_outcome"] === "string" ? resultIn["triage_outcome"] : "follow_on";
     if (oc === "follow_on") {
       if (fixKey !== null || expectedIssue === null) {
+        const disposition = resultIn["disposition"];
+        if (fixKey !== null && isObj(disposition) && isObj(disposition["follow_up"])) {
+          const v = await requireVerified(store, resultIn, expectedIssue, nowEpoch, row.id);
+          if ("error" in v) fail(2, v.error);
+          followUpRecorded = v.record.followUp !== null;
+        }
         outcome = "follow_on";
       } else {
         const v = await requireVerified(store, resultIn, expectedIssue, nowEpoch, row.id);
@@ -3310,7 +3352,12 @@ async function verbComplete(store: QueueStore, env: QueueEnv, req: Req): Promise
 
   let followOnId: number | null = null;
   if (outcome === "follow_on" && cls === "triage") {
-    if (fixKey === null) {
+    if (followUpRecorded) {
+      await emit(store, env, worker, row.id, "triage_follow_on_skipped", {
+        reason: "disposition records a follow_up successor",
+        dedupe_key: row.dedupe_key,
+      });
+    } else if (fixKey === null) {
       await emit(store, env, worker, row.id, "triage_follow_on_skipped", {
         reason: "dedupe key has no fix-family counterpart",
         dedupe_key: row.dedupe_key,
@@ -5080,12 +5127,9 @@ async function verbReprioritize(store: QueueStore, env: QueueEnv, req: Req): Pro
 // The native transition is one snapshot-guarded SQL statement
 // (quarantine_transition.sql: the exact selected row + latest
 // event, lease-free, the latest event a quarantine `blocked`
-// event). The door's seam equivalent is one
-// conditionalUpdateTask guarded on the row's status, recorded
-// error, updated_at and lease-free fields, preceded by the same
-// latest-event check over eventsForTask; a guard failure rotates
-// the row like the native no-write outcomes (a bare updated_at
-// touch, #9609) and reports release_raced.
+// event). The hosted write checks the lease table, latest event ID,
+// and the fields used by the guard in the same conditional UPDATE.
+// A failed write rotates the row and reports release_raced.
 // ---------------------------------------------------------------------------
 
 /** Mirror of admin.rs lane_blocked: a lane block recorded in
@@ -5111,6 +5155,10 @@ function quarantineRecheckVerdict(env: QueueEnv, row: TaskRow): QuarantineVerdic
   if (row.status !== "blocked") return { kind: "not_applicable" };
   if (depBlockActive(row)) return { kind: "not_applicable" };
   if (laneBlocked(row)) return { kind: "not_applicable" };
+  // Revalidation cannot certify an external event (e.g. the #22556 drain report).
+  if (isObj(row.ready_condition) && row.ready_condition["kind"] === "external") {
+    return { kind: "not_applicable" };
+  }
   const recorded = row.last_error ?? "";
   if (!recorded.startsWith("quarantined by claim path")) return { kind: "not_applicable" };
   const reason = claimGuardReason(env, row);
@@ -5120,12 +5168,12 @@ function quarantineRecheckVerdict(env: QueueEnv, row: TaskRow): QuarantineVerdic
 /** The native transition's latest-event guard: the task's
  *  newest event is a `blocked` event stamped by the claim-path
  *  quarantine or by an earlier recheck. */
-async function quarantineProvenanceCurrent(store: QueueStore, taskId: number): Promise<boolean> {
+async function quarantineEventId(store: QueueStore, taskId: number): Promise<number | null> {
   const events = await store.eventsForTask(taskId);
   const last = events[events.length - 1];
-  if (!last || last.kind !== "blocked" || !isObj(last.detail)) return false;
+  if (!last || last.kind !== "blocked" || !isObj(last.detail)) return null;
   const via = (last.detail as JsonObject)["via"];
-  return via === "claim_payload_quarantine" || via === "quarantine_recheck";
+  return via === "claim_payload_quarantine" || via === "quarantine_recheck" ? last.id : null;
 }
 
 /** Rotation touch (#9609): a row the rechecker evaluated and
@@ -5133,10 +5181,7 @@ async function quarantineProvenanceCurrent(store: QueueStore, taskId: number): P
  *  — deliberately no event — so the pass's updated_at window
  *  advances past it. */
 async function touchRecheckCursor(store: QueueStore, env: QueueEnv, id: number): Promise<void> {
-  const row = await store.getTask(id);
-  if (row !== null && row.status === "blocked") {
-    await store.updateTask(id, { updated_at: nowIso(env) });
-  }
+  await store.conditionalUpdateTask(id, { status: "blocked" }, { updated_at: nowIso(env) });
 }
 
 /** Mirror of admin.rs quarantine_recheck_one. Returns the
@@ -5149,25 +5194,38 @@ async function quarantineRecheckOne(store: QueueStore, env: QueueEnv, row: TaskR
     await touchRecheckCursor(store, env, row.id);
     return "not_applicable";
   }
+  if (verdict.kind === "still" && verdict.reason === recorded) {
+    await touchRecheckCursor(store, env, row.id);
+    return "still_quarantined";
+  }
+  const eventId = await quarantineEventId(store, row.id);
+  const updated =
+    eventId !== null &&
+    (await store.conditionalUpdateTask(
+      row.id,
+      {
+        status: "blocked",
+        last_error: row.last_error,
+        ready_condition: row.ready_condition,
+        blocked_deps: row.blocked_deps,
+        progress: row.progress,
+        result: row.result,
+        priority: row.priority,
+        payload: row.payload,
+        updated_at: row.updated_at,
+        worker_id: null,
+        lease_until: null,
+      },
+      verdict.kind === "release"
+        ? { status: "queued", last_error: null, updated_at: nowIso(env) }
+        : { last_error: verdict.reason, updated_at: nowIso(env) },
+      { leaseFree: true, quarantineEventId: eventId },
+    ));
+  if (!updated) {
+    await touchRecheckCursor(store, env, row.id);
+    return "release_raced";
+  }
   if (verdict.kind === "release") {
-    const provenance = await quarantineProvenanceCurrent(store, row.id);
-    const updated =
-      provenance &&
-      (await store.conditionalUpdateTask(
-        row.id,
-        {
-          status: "blocked",
-          last_error: row.last_error,
-          updated_at: row.updated_at,
-          worker_id: null,
-          lease_until: null,
-        },
-        { status: "queued", last_error: null, updated_at: nowIso(env) },
-      ));
-    if (!updated) {
-      await touchRecheckCursor(store, env, row.id);
-      return "release_raced";
-    }
     await emit(store, env, "quarantine-rechecker", row.id, "unblocked", {
       reason: "recorded claim-path quarantine no longer reproduces; packet passes the claim guard (#10648 recheck)",
       via: "quarantine_recheck",
@@ -5175,43 +5233,17 @@ async function quarantineRecheckOne(store: QueueStore, env: QueueEnv, row: TaskR
     });
     return "released";
   }
-  if (verdict.reason !== recorded) {
-    const provenance = await quarantineProvenanceCurrent(store, row.id);
-    const updated =
-      provenance &&
-      (await store.conditionalUpdateTask(
-        row.id,
-        {
-          status: "blocked",
-          last_error: row.last_error,
-          updated_at: row.updated_at,
-          worker_id: null,
-          lease_until: null,
-        },
-        { last_error: verdict.reason, updated_at: nowIso(env) },
-      ));
-    if (!updated) {
-      await touchRecheckCursor(store, env, row.id);
-      return "release_raced";
-    }
-    await emit(store, env, "quarantine-rechecker", row.id, "blocked", {
-      reason: verdict.reason,
-      via: "quarantine_recheck",
-    });
-  } else {
-    await touchRecheckCursor(store, env, row.id);
-  }
+  await emit(store, env, "quarantine-rechecker", row.id, "blocked", {
+    reason: verdict.reason,
+    via: "quarantine_recheck",
+  });
   return "still_quarantined";
 }
 
 /** Mirror of admin.rs run_quarantine_rechecks: the blocked,
  *  claim-path-quarantined rows, oldest-updated first. */
 async function runQuarantineRechecks(store: QueueStore, env: QueueEnv, limit: number): Promise<JsonObject> {
-  const all = await store.allTasks();
-  const rows = all
-    .filter((r) => r.status === "blocked" && (r.last_error ?? "").startsWith("quarantined by claim path"))
-    .sort((a, b) => (a.updated_at < b.updated_at ? -1 : a.updated_at > b.updated_at ? 1 : 0))
-    .slice(0, Math.max(0, limit));
+  const rows = await store.recheckCandidates("quarantine", limit);
   let checked = 0;
   let released = 0;
   let stillQuarantined = 0;
@@ -5312,7 +5344,16 @@ async function timeRecheckOne(store: QueueStore, env: QueueEnv, row: TaskRow): P
   const condition: Json = isObj(row.ready_condition) ? (row.ready_condition as Json) : null;
   const updated = await store.conditionalUpdateTask(
     row.id,
-    { status: "blocked" },
+    {
+      status: "blocked",
+      updated_at: row.updated_at,
+      ready_condition: row.ready_condition,
+      blocked_deps: row.blocked_deps,
+      progress: row.progress,
+      result: row.result,
+      worker_id: null,
+      lease_until: null,
+    },
     {
       status: "queued",
       not_before: null,
@@ -5321,6 +5362,7 @@ async function timeRecheckOne(store: QueueStore, env: QueueEnv, row: TaskRow): P
       ready_condition: null,
       updated_at: nowIso(env),
     },
+    { leaseFree: true },
   );
   if (!updated) return "release_raced";
   await emit(store, env, "time-rechecker", row.id, "unblocked", {
@@ -5334,13 +5376,7 @@ async function timeRecheckOne(store: QueueStore, env: QueueEnv, row: TaskRow): P
 /** Mirror of admin_time.rs run_time_rechecks: every blocked
  *  row carrying a time ready_condition, oldest-updated first. */
 async function runTimeRechecks(store: QueueStore, env: QueueEnv, limit: number): Promise<JsonObject> {
-  const all = await store.allTasks();
-  const rows = all
-    .filter(
-      (r) => r.status === "blocked" && isObj(r.ready_condition) && (r.ready_condition as JsonObject)["kind"] === "time",
-    )
-    .sort((a, b) => (a.updated_at < b.updated_at ? -1 : a.updated_at > b.updated_at ? 1 : 0))
-    .slice(0, Math.max(0, limit));
+  const rows = await store.recheckCandidates("time", limit);
   let checked = 0;
   let released = 0;
   let notDue = 0;

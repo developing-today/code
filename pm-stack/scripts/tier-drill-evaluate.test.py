@@ -185,6 +185,35 @@ class EvaluateTests(unittest.TestCase):
         self.assertEqual(verdict["verdict"], "incomplete")
         self.assertTrue(verdict["gaps"], verdict)
 
+    def test_during_observation_finishing_after_outage_is_rejected(self):
+        late = dict(DURING)
+        late["observations"] = [
+            dict(observation) for observation in DURING["observations"]
+        ]
+        late["observations"][0]["finishedAt"] = "2026-11-27T12:35:01Z"
+        with tempfile.TemporaryDirectory() as directory:
+            result = self.run_evaluate(*self.package(directory, during=late))
+        self.assertEqual(result.returncode, 1, result.stderr)
+        verdict = json.loads(result.stdout)
+        self.assertEqual(verdict["verdict"], "incomplete")
+        self.assertTrue(
+            any("during" in gap and "outage window" in gap for gap in verdict["gaps"]),
+            verdict["gaps"],
+        )
+
+    def test_during_record_finishing_after_outage_is_rejected(self):
+        late = dict(DURING)
+        late["finishedAt"] = "2026-11-27T12:35:01Z"
+        with tempfile.TemporaryDirectory() as directory:
+            result = self.run_evaluate(*self.package(directory, during=late))
+        self.assertEqual(result.returncode, 1, result.stderr)
+        verdict = json.loads(result.stdout)
+        self.assertEqual(verdict["verdict"], "incomplete")
+        self.assertTrue(
+            any("during" in gap and "outage window" in gap for gap in verdict["gaps"]),
+            verdict["gaps"],
+        )
+
     def test_after_before_restoration_is_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
             result = self.run_evaluate(

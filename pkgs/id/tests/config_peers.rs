@@ -210,7 +210,16 @@ fn policy_window_and_timeout_are_checked() {
         )))
         .is_ok()
     );
+    assert!(
+        load(&doc(windowed(
+            "2026-01-01T00:00:00.100Z",
+            "2026-01-01T00:00:00.900Z"
+        )))
+        .is_ok(),
+        "distinct fractional instants in the same second form a non-empty window"
+    );
     for (from, until) in [
+        ("2026-01-01T00:00:00.1Z", "2026-01-01T00:00:00.1000Z"),
         ("2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z"),
         // 01:00+01:00 is the same instant as 00:00Z.
         ("2026-01-01T00:00:00Z", "2026-01-01T01:00:00+01:00"),

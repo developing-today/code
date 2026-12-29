@@ -1,0 +1,189 @@
+{
+  "request": {
+    "ids": ["original", "replacement", "private"],
+    "maxObjects": 1,
+    "maxBytes": 6
+  },
+  "snapshots": [
+    {
+      "label": "initial live selection",
+      "offline": false,
+      "inventory": [
+        {
+          "id": "original",
+          "authorization": "granted",
+          "locallyAvailable": true,
+          "bytes": 6
+        },
+        {
+          "id": "replacement",
+          "authorization": "granted",
+          "locallyAvailable": true,
+          "bytes": 4
+        },
+        {
+          "id": "private",
+          "authorization": "denied",
+          "locallyAvailable": true,
+          "bytes": 1000
+        }
+      ],
+      "expected": {
+        "items": [
+          {
+            "id": "original",
+            "status": "ready"
+          },
+          {
+            "id": "replacement",
+            "status": "over_budget"
+          },
+          {
+            "id": "private",
+            "status": "denied"
+          }
+        ],
+        "requestedObjects": 3,
+        "readyObjects": 1,
+        "readyBytes": 6,
+        "maxObjects": 1,
+        "maxBytes": 6
+      }
+    },
+    {
+      "label": "disconnect after local eviction",
+      "offline": true,
+      "inventory": [
+        {
+          "id": "original",
+          "authorization": "granted",
+          "locallyAvailable": false,
+          "bytes": 6
+        },
+        {
+          "id": "replacement",
+          "authorization": "granted",
+          "locallyAvailable": true,
+          "bytes": 4
+        },
+        {
+          "id": "private",
+          "authorization": "denied",
+          "locallyAvailable": true,
+          "bytes": 1000
+        }
+      ],
+      "expected": {
+        "items": [
+          {
+            "id": "original",
+            "status": "missing"
+          },
+          {
+            "id": "replacement",
+            "status": "offline_unverified"
+          },
+          {
+            "id": "private",
+            "status": "offline_unverified"
+          }
+        ],
+        "requestedObjects": 3,
+        "readyObjects": 0,
+        "readyBytes": 0,
+        "maxObjects": 1,
+        "maxBytes": 6
+      }
+    },
+    {
+      "label": "first reconnect with revoked original",
+      "offline": false,
+      "inventory": [
+        {
+          "id": "original",
+          "authorization": "denied",
+          "locallyAvailable": false,
+          "bytes": 6
+        },
+        {
+          "id": "replacement",
+          "authorization": "granted",
+          "locallyAvailable": true,
+          "bytes": 4
+        },
+        {
+          "id": "private",
+          "authorization": "denied",
+          "locallyAvailable": true,
+          "bytes": 1000
+        }
+      ],
+      "expected": {
+        "items": [
+          {
+            "id": "original",
+            "status": "denied"
+          },
+          {
+            "id": "replacement",
+            "status": "ready"
+          },
+          {
+            "id": "private",
+            "status": "denied"
+          }
+        ],
+        "requestedObjects": 3,
+        "readyObjects": 1,
+        "readyBytes": 4,
+        "maxObjects": 1,
+        "maxBytes": 6
+      }
+    },
+    {
+      "label": "second reconnect with current grant and restored original",
+      "offline": false,
+      "inventory": [
+        {
+          "id": "original",
+          "authorization": "granted",
+          "locallyAvailable": true,
+          "bytes": 6
+        },
+        {
+          "id": "replacement",
+          "authorization": "granted",
+          "locallyAvailable": true,
+          "bytes": 4
+        },
+        {
+          "id": "private",
+          "authorization": "denied",
+          "locallyAvailable": true,
+          "bytes": 1000
+        }
+      ],
+      "expected": {
+        "items": [
+          {
+            "id": "original",
+            "status": "ready"
+          },
+          {
+            "id": "replacement",
+            "status": "over_budget"
+          },
+          {
+            "id": "private",
+            "status": "denied"
+          }
+        ],
+        "requestedObjects": 3,
+        "readyObjects": 1,
+        "readyBytes": 6,
+        "maxObjects": 1,
+        "maxBytes": 6
+      }
+    }
+  ]
+}

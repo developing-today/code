@@ -34,15 +34,16 @@ Changes file: JSON produced from the canonical config's history:
       --jq '.[] | [.sha, .commit.author.date, (.commit.message | split("\\n")[0])] | @tsv'
 
 Argument contract (#3352): the whole command line is declared here
-(one subcommand, two required options); anything unaccounted for is a
-usage error naming the offending argument, exit 2. Exit codes: 0 every
-change matched and no defective event; 1 unmatched change or defective
-event; 2 usage error or unreadable changes file.
+(one subcommand, required input options plus explicitly listed optional flags);
+anything unaccounted for is a usage error naming the offending argument, exit 2.
+Exit codes: 0 every change matched and no defective event; 1 unmatched or
+malformed change/event, or (with --require-impact) a matched change missing
+its measured follow-up after 24 hours; 2 usage error or unreadable inputs.
 
 Usage:
   python3 -I scripts/change_ledger.py check \
     --ledger ~/workspace/goals/keep-the-four-repos-healthy/hidden_files/pool-change-ledger.md \
-    --changes /tmp/config-changes.json
+    --changes /tmp/config-changes.json [--require-impact] [--as-of ISO-8601]
   python3 -I scripts/change_ledger.py correlate \
     --ledger ~/workspace/goals/keep-the-four-repos-healthy/hidden_files/pool-change-ledger.md \
     --changes /tmp/config-changes.json
@@ -52,7 +53,7 @@ import argparse
 import json
 import re
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 REQUIRED_TEXT_FIELDS = (
     "timestamp",
@@ -65,14 +66,15 @@ REQUIRED_TEXT_FIELDS = (
 PR_RE = re.compile(r"(?:pull/|#)(\d+)")
 SHA_RE = re.compile(r"\b[0-9a-f]{40}\b")
 MARKDOWN_HEADING_RE = re.compile(
-    r"^## (?P<timestamp>\d{4}-\d{2}-\d{2}T\d{2}:\d{2}Z)"
+    r"^## (?P<timestamp>\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?Z)"
     r" — (?P<kind>change|no-change) — (?P<summary>.*)$"
 )
 MARKDOWN_FIELD_RE = re.compile(
     r"^- (?:(?P<field>Pools before|Snapshot|Hub snapshot|Quota picture)"
     r"(?: \([^\n]*\))?|"
-    r"(?P<other>Change|Rationale|Balance judgment|Expected effect|Review-by))"
-    r":\s*(?P<value>.*)$"
+    r"(?P<other>Change|Rationale|Balance judgment|Expected effect|"
+    r"Review-by|Outcome|Impact|Measured impact)"
+    r"(?: \([^\n]*\))?):\s*(?P<value>.*)$"
 )
 
 
@@ -96,6 +98,15 @@ def build_parser():
         "--ledger", required=True, help="path to a JSONL or steward Markdown ledger"
     )
     check.add_argument("--changes", required=True, help="path to the changes JSON file")
+    check.add_argument(
+        "--require-impact",
+        action="store_true",
+        help="fail when a matched change is over 24h old without a measured outcome",
+    )
+    check.add_argument(
+        "--as-of",
+        help="ISO-8601 audit time (defaults to current UTC time; useful for replay)",
+    )
     correlate = sub.add_parser(
         "correlate",
         help="find config changes bracketed by unique ledger observations",
@@ -125,6 +136,98 @@ def _parse_timestamp(value):
         return None
     parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
     return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=timezone.utc)
+
+
+IMPACT_REVIEW_HOURS = 24
+UNMEASURED_OUTCOME_PLACEHOLDERS = {
+    "n/a",
+    "na",
+    "none",
+    "not measured",
+    "not yet measured",
+    "pending",
+    "tbd",
+    "unknown",
+}
+
+
+def _as_of_timestamp(value):
+    if value is None:
+        return datetime.now(timezone.utc)
+    if isinstance(value, datetime):
+        return value if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)
+    parsed = _parse_timestamp(value)
+    if parsed is None:
+        raise ValueError("as_of must be an ISO-8601 timestamp")
+    return parsed
+
+
+def _has_outcome(value):
+    if isinstance(value, str):
+        normalized = value.strip().casefold().rstrip(".!?")
+        return bool(normalized) and normalized not in UNMEASURED_OUTCOME_PLACEHOLDERS
+    if isinstance(value, (dict, list, tuple, set)):
+        return bool(value)
+    return value is not None
+
+
+def _event_outcome(event):
+    """First non-empty measured-follow-up value an event carries."""
+    for key in (
+        "outcome",
+        "impact",
+        "measured_impact",
+        "measuredImpact",
+        "Outcome",
+        "Impact",
+        "Measured impact",
+    ):
+        value = event.get(key)
+        if _has_outcome(value):
+            return value
+    return None
+
+
+def _change_time(entry):
+    """When the config change landed; missing dates remain unaged."""
+    return _parse_timestamp(entry.get("date") or entry.get("mergedAt"))
+
+
+def _impact_report(changes, matched_keys, matched_event_details, as_of):
+    """Classify matched changes by whether their event carries a follow-up.
+
+    #1339 asks every decision event to be measured later; the epic's
+    criterion names the same "after" side. A change inside the 24h review
+    window may legitimately be pending, so only older records are stale;
+    the caller decides whether stale records are defects.
+    """
+    as_of = _as_of_timestamp(as_of)
+    report = {
+        "as_of": as_of.isoformat(),
+        "review_window_hours": IMPACT_REVIEW_HOURS,
+        "measured": [],
+        "pending": [],
+        "stale": [],
+        "undated": [],
+    }
+    for index in sorted(matched_keys):
+        entry = changes[index]
+        details = matched_event_details.get(index, [])
+        item = {"entry": index + 1, "change": entry}
+        measured = any(_has_outcome(detail.get("outcome")) for detail in details)
+        if measured:
+            report["measured"].append(item)
+            continue
+        change_at = _change_time(entry)
+        if change_at is None:
+            item["reason"] = "change has no date for impact age calculation"
+            report["undated"].append(item)
+            continue
+        if change_at + timedelta(hours=IMPACT_REVIEW_HOURS) <= as_of:
+            report["stale"].append(item)
+        else:
+            report["pending"].append(item)
+    return report
 
 
 def _event_defects(line_no, event):
@@ -165,8 +268,8 @@ def _event_defects(line_no, event):
                 "object (quota snapshot before the change)",
             }
         )
-    refs = extract_refs(event.get("change"))
-    if event.get("match_requires_ref", True) and not refs:
+    prs, shas = extract_refs(event.get("change"))
+    if event.get("match_requires_ref", True) and not (prs or shas):
         defects.append(
             {
                 "line": line_no,
@@ -231,10 +334,15 @@ def _markdown_events(lines):
                 match.group(0) for match in ref_pattern.finditer(reference_text)
             ]
             change = "; ".join(references) if references else "none"
-            match_requires_ref = bool(references)
+            # A config-change entry without a reference is still a change
+            # event and must fail validation; only no-change entries skip it.
+            match_requires_ref = True
         rationale = fields.get("Rationale", fields.get("Balance judgment", "")).strip()
         expected = fields.get("Expected effect", "").strip()
         review_by = fields.get("Review-by", "").strip()
+        outcome = fields.get(
+            "Outcome", fields.get("Impact", fields.get("Measured impact", ""))
+        ).strip()
         events.append(
             (
                 current["line"],
@@ -246,6 +354,7 @@ def _markdown_events(lines):
                     "expected_effect": expected,
                     "window": review_by,
                     "before_snapshot": {"markdown": before} if before else {},
+                    "outcome": outcome,
                     "format": "markdown",
                     "match_requires_ref": match_requires_ref,
                 },
@@ -392,8 +501,9 @@ def correlate(ledger_path, changes_path):
     }
 
 
-def check(ledger_path, changes_path):
+def check(ledger_path, changes_path, require_impact=False, as_of=None):
     """Check the ledger; return the report dict (includes exit_code)."""
+    as_of_time = _as_of_timestamp(as_of)
     doc = load_changes(changes_path)
     changes = doc["changes"]
     window = doc.get("window", {})
@@ -401,11 +511,48 @@ def check(ledger_path, changes_path):
 
     by_pr = {}
     by_sha = {}
+    malformed_changes = []
+    malformed_change_indices = set()
     for idx, entry in enumerate(changes):
-        if entry.get("pr") is not None:
-            by_pr.setdefault(entry["pr"], idx)
-        if entry.get("sha"):
-            by_sha.setdefault(entry["sha"], idx)
+        if not isinstance(entry, dict):
+            malformed_change_indices.add(idx)
+            malformed_changes.append(
+                {
+                    "entry": idx + 1,
+                    "kind": "malformed_change",
+                    "detail": "changes entry must be an object",
+                }
+            )
+            continue
+        pr = entry.get("pr")
+        if pr is not None:
+            if isinstance(pr, int) and not isinstance(pr, bool):
+                by_pr.setdefault(pr, idx)
+            else:
+                malformed_change_indices.add(idx)
+                malformed_changes.append(
+                    {
+                        "entry": idx + 1,
+                        "kind": "malformed_change",
+                        "field": "pr",
+                        "detail": "change PR reference must be an integer or null",
+                    }
+                )
+        sha = entry.get("sha")
+        if sha is not None:
+            if isinstance(sha, str):
+                if sha:
+                    by_sha.setdefault(sha, idx)
+            else:
+                malformed_change_indices.add(idx)
+                malformed_changes.append(
+                    {
+                        "entry": idx + 1,
+                        "kind": "malformed_change",
+                        "field": "sha",
+                        "detail": "change SHA reference must be a string or null",
+                    }
+                )
 
     report = {
         "config": config,
@@ -415,8 +562,9 @@ def check(ledger_path, changes_path):
         "matched": 0,
         "matches": [],
         "unmatched": [],
-        "defects": [],
+        "defects": malformed_changes,
         "outside_window_events": [],
+        "impact": {},
     }
 
     try:
@@ -424,7 +572,12 @@ def check(ledger_path, changes_path):
             ledger_text = fh.read()
     except FileNotFoundError:
         report["ledger"]["missing"] = True
-        report["unmatched"] = list(changes)
+        report["unmatched"] = [
+            change
+            for index, change in enumerate(changes)
+            if isinstance(change, dict) and index not in malformed_change_indices
+        ]
+        report["impact"] = _impact_report(changes, set(), {}, as_of_time)
         report["exit_code"] = 1 if changes else 0
         return report
 
@@ -464,6 +617,7 @@ def check(ledger_path, changes_path):
 
     matched_keys = set()
     matches_by_change = {}
+    matched_event_details = {}
     for line_no, event in ledger_events:
         report["ledger"]["events"] += 1
         defects = _event_defects(line_no, event)
@@ -488,6 +642,9 @@ def check(ledger_path, changes_path):
             for index in matched_indices:
                 matched_keys.add(index)
                 matches_by_change.setdefault(index, []).append(evidence)
+                matched_event_details.setdefault(index, []).append(
+                    {"outcome": _event_outcome(event)}
+                )
         elif prs or shas:
             report["outside_window_events"].append(
                 {"line": line_no, "change": event["change"]}
@@ -498,7 +655,33 @@ def check(ledger_path, changes_path):
         {"change": changes[index], "ledger_events": matches_by_change[index]}
         for index in sorted(matches_by_change)
     ]
-    report["unmatched"] = [c for i, c in enumerate(changes) if i not in matched_keys]
+    report["unmatched"] = [
+        c
+        for i, c in enumerate(changes)
+        if isinstance(c, dict)
+        and i not in matched_keys
+        and i not in malformed_change_indices
+    ]
+    impact = _impact_report(changes, matched_keys, matched_event_details, as_of_time)
+    report["impact"] = impact
+    if require_impact:
+        for item in impact["stale"]:
+            report["defects"].append(
+                {
+                    "entry": item["entry"],
+                    "kind": "missing_impact_followup",
+                    "detail": "matched change has no measured outcome "
+                    "%d hours after the change" % IMPACT_REVIEW_HOURS,
+                }
+            )
+        for item in impact["undated"]:
+            report["defects"].append(
+                {
+                    "entry": item["entry"],
+                    "kind": "missing_impact_change_date",
+                    "detail": "matched change needs a date to audit its follow-up",
+                }
+            )
     report["exit_code"] = (
         0 if (not report["unmatched"] and not report["defects"]) else 1
     )
@@ -533,23 +716,32 @@ def main(argv=None):
         return 0
     if args.command == "check":
         try:
-            report = check(args.ledger, args.changes)
+            report = check(
+                args.ledger,
+                args.changes,
+                require_impact=args.require_impact,
+                as_of=args.as_of,
+            )
         except (OSError, ValueError, json.JSONDecodeError) as exc:
             print(
-                "change_ledger.py: error: cannot read changes file "
-                "%s: %s" % (args.changes, exc),
+                "change_ledger.py: error: cannot check %s against %s: %s"
+                % (args.ledger, args.changes, exc),
                 file=sys.stderr,
             )
             return 2
         print(json.dumps(report, indent=2))
         print(
             "change-event ledger: %d/%d config changes matched, "
-            "%d defective event(s), %d event(s) outside the window"
+            "%d defective event(s), %d event(s) outside the window, "
+            "%d matched change(s) without a measured follow-up"
             % (
                 report["matched"],
                 report["total_changes"],
                 len(report["defects"]),
                 len(report["outside_window_events"]),
+                len(report["impact"]["pending"])
+                + len(report["impact"]["stale"])
+                + len(report["impact"]["undated"]),
             ),
             file=sys.stderr,
         )

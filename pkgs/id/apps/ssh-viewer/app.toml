@@ -3,6 +3,8 @@ id = "ssh-viewer"
 name = "SSH Viewer"
 version = "0.1.0"
 description = "RFC 4253 SSH-2.0 viewer with host-key fingerprint verification, ID_DISPLAY mode guard, and #5902 OSC 133 vs raw PTY capability separation."
+primary_genre = "productivity"
+genres = ["productivity", "dev-tool"]
 
 [program]
 kind = "roc-world"
@@ -14,7 +16,7 @@ route = "/ssh-viewer"
 
 [platforms]
 supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
-default_surface = "text"
+default_surface = "semantic"
 line_mode = true
 wasm_bundle = "web/ssh-viewer-web.wasm"
 purity = "impure"

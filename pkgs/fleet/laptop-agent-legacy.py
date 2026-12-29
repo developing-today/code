@@ -42,7 +42,9 @@ bounds the WHOLE call, at every layer.
   * The broker never parks a caller behind a wedged pooled tunnel:
     a request whose connection dies mid-flight is dropped from the
     pool, and the client's wait on the broker socket is bounded by
-    the same deadline, expiry of which restarts the broker.
+    the same deadline. Expiry restarts only a broker this client
+    spawned itself; the shared broker socket and pidfile (also owned
+    by `fleet proxy serve`) are never killed or unlinked (code#21932).
 
 Loud-failure semantics (silence audit, 2026-11-10, code#5343): a
 failed call never looks like an empty success.
@@ -562,23 +564,16 @@ def _cf_suitable(path, body):
 
 
 BROKER_SOCK = OFFSET_DIR / "broker.sock"
-BROKER_PY = Path.home() / "tools/laptop-agent-broker.py"
-BROKER_PID = OFFSET_DIR / "broker.pid"
 
 
 def _restart_broker():
-    """Kill the broker process so the next call auto-starts a fresh one
-    with a clean pool (used when a deadline fires while a request is
-    parked on the broker — its thread may still be holding a tunnel)."""
-    try:
-        pid = int(BROKER_PID.read_text().strip())
-        os.kill(pid, signal.SIGKILL)
-    except Exception:
-        pass
-    try:
-        BROKER_SOCK.unlink()
-    except OSError:
-        pass
+    """Compatibility no-op: broker lifecycle belongs to the ensure paths.
+
+    The shared pidfile and socket are used by both `fleet proxy serve` and
+    `laptop-agent-broker.py`; the client cannot prove it owns either one.
+    Killing a pid or unlinking the socket here can take down a healthy shared
+    broker when the laptop is unreachable (code#21932)."""
+    return None
 
 
 def _broker_roundtrip(method, path, body, trip=None):
@@ -586,7 +581,6 @@ def _broker_roundtrip(method, path, body, trip=None):
     (status, obj) or None when the broker is unreachable. The wait on
     the broker socket is bounded by the call deadline (if any)."""
     import struct
-    import subprocess
 
     for attempt in (1, 2):
         s = None
@@ -673,21 +667,10 @@ def _broker_roundtrip(method, path, body, trip=None):
                     s.close()
                 except OSError:
                     pass
-            if attempt == 1 and not os.environ.get("LAPTOP_AGENT_NO_BROKER"):
-                # Auto-start the broker (ControlMaster pattern), then retry.
-                OFFSET_DIR.mkdir(parents=True, exist_ok=True)
-                log = open(OFFSET_DIR / "broker.log", "ab")
-                subprocess.Popen(
-                    [sys.executable, str(BROKER_PY)],
-                    stdout=log,
-                    stderr=log,
-                    start_new_session=True,
-                )
-                for _ in range(50):
-                    if BROKER_SOCK.exists():
-                        break
-                    time.sleep(0.1)
-                continue
+            # This module is a pure client: broker lifecycle belongs to
+            # the owning ensure paths (heal/init-ensure). Never auto-start a
+            # competing broker on connect failure, including when the
+            # shared socket disappears during startup (code#21932).
             return None
     return None
 
@@ -1490,8 +1473,9 @@ def _run_guarded(fn):
                 ok = False
         if was_broker and not ok:
             # The broker reply never arrived; its handler thread may
-            # still be parked on a tunnel holding this call. Restart
-            # the broker so the pool is clean for the next caller.
+            # still be parked on a tunnel holding this call. The client
+            # cannot safely restart a broker it may not own — the ensure
+            # paths restart a verifiably non-serving broker (code#21932).
             _restart_broker()
         _exit_timeout()
 

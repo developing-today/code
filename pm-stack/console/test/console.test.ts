@@ -741,6 +741,67 @@ describe("operations", () => {
     await expect(ops.queueList("done", "", "")).rejects.toThrow(/status/);
   });
 
+  test("the Queue screen's counts and page are one store request", async () => {
+    // Oracle: the store's own pipeline shape. The two reads one screen
+    // makes are two execute requests inside one pipeline, not two
+    // pipelines: one HTTP ask, one token fetch. The answer keeps the
+    // {counts, tasks} shape the screen has always been given.
+    const bodies: string[] = [];
+    const r = recorder(() => "secret-token\n");
+    const ops = new Ops(CFG, r.run, async (_url, init) => {
+      bodies.push(String(init.body));
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          results: [
+            {
+              type: "ok",
+              response: {
+                result: {
+                  cols: [{ name: "status" }, { name: "n" }],
+                  rows: [
+                    [
+                      { type: "text", value: "queued" },
+                      { type: "integer", value: "3" },
+                    ],
+                  ],
+                },
+              },
+            },
+            {
+              type: "ok",
+              response: {
+                result: {
+                  cols: [{ name: "id" }, { name: "title" }],
+                  rows: [
+                    [
+                      { type: "text", value: "7" },
+                      { type: "text", value: "t" },
+                    ],
+                  ],
+                },
+              },
+            },
+          ],
+        }),
+      };
+    });
+    expect(await ops.queuePage("queued", "", "10")).toEqual({
+      counts: { queued: 3 },
+      tasks: [{ id: "7", title: "t" }],
+    });
+    expect(bodies.length).toBe(1);
+    const sent = JSON.parse(bodies[0]) as { requests: { type: string; stmt?: { sql: string } }[] };
+    const executes = sent.requests.filter((x) => x.type === "execute");
+    expect(executes.length).toBe(2);
+    expect(executes[0].stmt!.sql).toContain("count(*) AS n");
+    expect(executes[1].stmt!.sql).toContain("title LIKE ?");
+    expect(r.calls.length).toBe(1); // one token fetch serves both reads
+    await expect(ops.queuePage("done", "", "")).rejects.toThrow(/status/);
+    expect(bodies.length).toBe(1); // a bad status never reaches the store
+  });
+
   // Oracle: the store's own wire format (Hrana over HTTP, as Turso
   // documents it). A whole number is sent as text marked as an integer,
   // because the wire carries 64 bits and a JSON number does not. Seen

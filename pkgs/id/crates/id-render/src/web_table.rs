@@ -152,6 +152,52 @@ pub const ELEMENT_ROWS: &[ElementRow] = &[
         tag: "section",
         role_attr: None,
     },
+    ElementRow {
+        kind: "note",
+        tag: "div",
+        role_attr: Some("note"),
+    },
+    // #21535 slice 4: the wire elements, with the tags the semantic/1
+    // HTML lowering already emits for them. `embed-slot` has no row:
+    // what fills it is decided at runtime, so source lowering keeps the
+    // layer default and reports it.
+    ElementRow {
+        kind: "code",
+        tag: "code",
+        role_attr: None,
+    },
+    ElementRow {
+        kind: "pre",
+        tag: "pre",
+        role_attr: None,
+    },
+    ElementRow {
+        kind: "divider",
+        tag: "hr",
+        role_attr: None,
+    },
+    ElementRow {
+        kind: "panel",
+        tag: "section",
+        role_attr: None,
+    },
+    ElementRow {
+        kind: "split",
+        tag: "div",
+        role_attr: Some("group"),
+    },
+    ElementRow {
+        kind: "status-bar",
+        tag: "footer",
+        role_attr: Some("status"),
+    },
+    // This source artifact exposes a fallback only. Live embeds are resolved
+    // by the semantic host renderer, not by this table.
+    ElementRow {
+        kind: "embed-slot",
+        tag: "section",
+        role_attr: Some("region"),
+    },
 ];
 
 /// The DOM tag for a variant-driven kind (#5851 §2): `heading`
@@ -178,7 +224,8 @@ pub fn variant_tag(kind: &str, variant: Option<&str>) -> Option<&'static str> {
         ("field", Some("text" | "password" | "number" | "date" | "checkbox" | "file")) => {
             Some("input")
         }
-        ("field", Some("choice")) => Some("select"),
+        ("preference", Some("toggle" | "text" | "number")) => Some("input"),
+        ("field" | "preference", Some("choice")) => Some("select"),
         ("alert", Some(_)) => Some("div"),
         ("cell", Some("header")) => Some("th"),
         ("cell", Some("data")) => Some("td"),
@@ -432,13 +479,13 @@ pub const ROLE_ROWS: &[RoleRow] = &[
 /// is not a spacing key.
 #[must_use]
 pub fn spacing_class(property: &str, token: &str) -> Option<String> {
-    let n: u32 = token.strip_prefix("space-")?.parse().ok()?;
-    if n > 8 {
+    let digit = token.strip_prefix("space-")?;
+    if digit.len() != 1 || !matches!(digit.as_bytes()[0], b'0'..=b'8') {
         return None;
     }
     match property {
-        "pad" => Some(format!("p-space-{n}")),
-        "gap" => Some(format!("gap-space-{n}")),
+        "pad" => Some(format!("p-space-{digit}")),
+        "gap" => Some(format!("gap-space-{digit}")),
         _ => None,
     }
 }
@@ -455,4 +502,71 @@ pub fn role_row(property: &str, token: &str) -> Option<&'static RoleRow> {
 #[must_use]
 pub fn element_row(kind: &str) -> Option<&'static ElementRow> {
     ELEMENT_ROWS.iter().find(|r| r.kind == kind)
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+    use crate::assertion_vocabulary::{SPACING_TOKENS, lookup_dimension};
+
+    #[test]
+    fn element_and_role_tables_have_unique_keys_and_match_v1_vocabulary() {
+        let mut seen_kinds = std::collections::BTreeSet::new();
+        for row in ELEMENT_ROWS {
+            assert!(
+                seen_kinds.insert(row.kind),
+                "duplicate element kind {}",
+                row.kind
+            );
+            assert_eq!(element_row(row.kind), Some(row));
+        }
+
+        let mut seen_roles = std::collections::BTreeSet::new();
+        for row in ROLE_ROWS {
+            assert!(
+                seen_roles.insert((row.property, row.token)),
+                "duplicate role row ({}, {})",
+                row.property,
+                row.token
+            );
+            let spec = lookup_dimension(row.property)
+                .unwrap_or_else(|| panic!("unknown dimension {}", row.property));
+            assert!(
+                spec.tokens.contains(&row.token),
+                "role token {} not in v1 dimension {}",
+                row.token,
+                row.property
+            );
+            assert_eq!(role_row(row.property, row.token), Some(row));
+        }
+    }
+
+    #[test]
+    fn spacing_class_accepts_only_canonical_space_0_to_8_tokens() {
+        for token in SPACING_TOKENS {
+            assert_eq!(spacing_class("pad", token), Some(format!("p-{token}")));
+            assert_eq!(spacing_class("gap", token), Some(format!("gap-{token}")));
+            assert_eq!(spacing_class("tone", token), None);
+        }
+        for bad in [
+            "space-9", "space-01", "space-+1", "space--1", "space-", "pad-1",
+        ] {
+            assert_eq!(spacing_class("pad", bad), None, "should reject {bad}");
+            assert_eq!(spacing_class("gap", bad), None, "should reject {bad}");
+        }
+    }
+
+    #[test]
+    fn variant_tag_field_input_type_and_alert_role_cover_boundaries() {
+        assert_eq!(variant_tag("heading", Some("1")), Some("h1"));
+        assert_eq!(variant_tag("heading", Some("6")), Some("h6"));
+        assert_eq!(variant_tag("heading", Some("7")), None);
+        assert_eq!(variant_tag("field", Some("choice")), Some("select"));
+        assert_eq!(field_input_type(Some("password")), Some("password"));
+        assert_eq!(field_input_type(Some("choice")), None);
+        assert_eq!(alert_role(Some("error")), "alert");
+        assert_eq!(alert_role(Some("info")), "status");
+        assert_eq!(alert_role(None), "status");
+    }
 }

@@ -8,6 +8,11 @@
 # Needs nix, git and gh (logged in with repo scope). Re-running for the same
 # rev re-uses the existing release when its asset matches.
 set -euo pipefail
+# Caller-set git redirection variables would make every git call below
+# fetch/worktree some other tree than the cwd worktree, and the release
+# would be built from that decoy (#24209, the #24071 pattern).
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY \
+  GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR
 # Command line: at most one positional REV, no flags; checked before any
 # subprocess (doc/agents/operator-script-argument-contract.md).
 case "${1-}" in
@@ -31,7 +36,14 @@ git -C "$root" fetch -q origin main
 rev=$(git -C "$root" rev-parse "${1:-origin/main}")
 short=${rev:0:7}
 tag="fleet-static-$short"
-work=$(mktemp -d)
+# || work="" keeps the guard reachable under set -e when mktemp fails.
+# An empty result must fail by name here (#24179): every derived path
+# would otherwise anchor at the filesystem root (/src, /result).
+work=$(mktemp -d) || work=""
+if [ -z "$work" ] || [ ! -d "$work" ]; then
+  echo "publish-fleet: mktemp -d failed creating the work directory; refusing to build through an empty path" >&2
+  exit 1
+fi
 trap 'git -C "$root" worktree remove --force "$work/src" >/dev/null 2>&1 || true; rm -rf "$work"' EXIT
 git -C "$root" worktree add -q --detach "$work/src" "$rev"
 nix build "$work/src#fleet-static" -o "$work/result"

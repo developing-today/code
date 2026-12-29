@@ -508,6 +508,569 @@ export function inspectProviderMeteringRules(config) {
   return issues;
 }
 
+// D1 pool effort-tier migration (code#20066, D1-S4): the selectable
+// consumer pools named by this config's selector fields ($.model,
+// $.small_model, and every agent's model field) carry the D1 effort
+// contract from the merged runtime schema (opencode
+// packages/schema/src/config/model-routes.ts, EffortOverlay):
+// `effort.default: "medium"` plus canonical `effort.tiers.low` /
+// `effort.tiers.high` overlays. Medium is the pool's own target list;
+// the runtime schema has no tiers.medium slot. These four pools are
+// composite (their targets name nested routes / provider-route
+// groups), and the runtime supports inherited tiers only on composite
+// routes — an explicit low/high operation or reference there fails
+// closed — so both overlays must be present and empty
+// (inherited-medium): each leaf serves a tier from its own rung
+// derivation (its #pin, a target variants remap at that pin, its
+// catalog medium variant, or an explicit omission). A member may hold
+// several seats in one pool's medium sequence at different native
+// rungs (code#21914, merged as opencode PR #3103): every expanded
+// seat is a distinct leaf, preserved leaf-for-leaf at medium, and
+// each seat's rung is inherited per-seat at low/high.
+export const D1_EFFORT_TIERS = ['low', 'medium', 'high'];
+
+// Explicit registry of measurement-only route IDs (code#20066): a
+// route listed here is a trial route, never a consumer pool. It
+// starts empty — no real trial route exists — and the D1 check below
+// rejects any listed ID that a selector field advertises.
+export const D1_MEASUREMENT_ONLY_ROUTES = [];
+
+// The immutable medium baseline (code#20066): the expanded medium
+// leaf sequence of every selectable pool, captured from the
+// immediately pre-edit main commit recorded in `sha` (pinned on the
+// issue before the first D1-S4 edit). Tuple shape per leaf:
+// [order, provider/door, model, weight, native, caps] where native is
+// the exact native variant string the config selects at medium, or
+// { omitted: true } when the config selects no native variant for
+// that leaf (an unsupported rung would be false — a distinct status
+// this static capture never asserts), and caps is
+// [input, output, cache, total] with unknown caps as null (never
+// zero) and a legacy catalog `context` cap mapped to total. The
+// expansion is this checker's own resolver semantics (the static
+// oracle this repo already trusts for tier coverage): nested routes
+// expand once per pool, provider-route groups expand to their
+// concrete members whose tracked catalogs carry the model, and
+// window-gated targets follow the same gate rules as the tier pass.
+// Regenerating this fixture is a reviewed config change, never a
+// silent re-pin: drift between the live expansion and this corpus is
+// a hard failure below.
+export const D1_MEDIUM_BASELINE = {
+  sha: '1c6c403ce0bfa7d6adf81bd8f92c62cc28e5ae53',
+  pools: {
+    scout: [
+      [0, "opencode-go.drewrypope", "beam-free", null, {"omitted": true}, [null, null, null, null]],
+      [1, "opencode-go.popesdrew", "beam-free", null, {"omitted": true}, [null, null, null, null]],
+      [2, "opencode-go.developing-today-0", "beam-free", null, {"omitted": true}, [null, null, null, null]],
+      [3, "opencode-go.0x111dev", "beam-free", null, {"omitted": true}, [null, null, null, null]],
+      [4, "opencode.drewrypope", "beam-free", null, {"omitted": true}, [null, null, null, null]],
+      [5, "opencode.popesdrew", "beam-free", null, {"omitted": true}, [null, null, null, null]],
+      [6, "opencode.developing-today-0", "beam-free", null, {"omitted": true}, [null, null, null, null]],
+      [7, "opencode.0x111dev", "beam-free", null, {"omitted": true}, [null, null, null, null]],
+      [8, "opencode-go.drewrypope", "longcat-2.5-free", null, {"omitted": true}, [null, null, null, null]],
+      [9, "opencode-go.popesdrew", "longcat-2.5-free", null, {"omitted": true}, [null, null, null, null]],
+      [10, "opencode-go.developing-today-0", "longcat-2.5-free", null, {"omitted": true}, [null, null, null, null]],
+      [11, "opencode-go.0x111dev", "longcat-2.5-free", null, {"omitted": true}, [null, null, null, null]],
+      [12, "opencode.drewrypope", "longcat-2.5-free", null, {"omitted": true}, [null, null, null, null]],
+      [13, "opencode.popesdrew", "longcat-2.5-free", null, {"omitted": true}, [null, null, null, null]],
+      [14, "opencode.developing-today-0", "longcat-2.5-free", null, {"omitted": true}, [null, null, null, null]],
+      [15, "opencode.0x111dev", "longcat-2.5-free", null, {"omitted": true}, [null, null, null, null]],
+      [16, "opencode-go.drewrypope", "iceman-contributor-free", null, {"omitted": true}, [null, null, null, null]],
+      [17, "opencode-go.popesdrew", "iceman-contributor-free", null, {"omitted": true}, [null, null, null, null]],
+      [18, "opencode-go.developing-today-0", "iceman-contributor-free", null, {"omitted": true}, [null, null, null, null]],
+      [19, "opencode-go.0x111dev", "iceman-contributor-free", null, {"omitted": true}, [null, null, null, null]],
+      [20, "opencode.drewrypope", "iceman-free", null, {"omitted": true}, [null, null, null, null]],
+      [21, "opencode.popesdrew", "iceman-free", null, {"omitted": true}, [null, null, null, null]],
+      [22, "opencode.developing-today-0", "iceman-free", null, {"omitted": true}, [null, null, null, null]],
+      [23, "opencode.0x111dev", "iceman-free", null, {"omitted": true}, [null, null, null, null]],
+      [24, "opencode.drewrypope", "inkling-2-small-free", null, {"omitted": true}, [null, null, null, null]],
+      [25, "opencode.popesdrew", "inkling-2-small-free", null, {"omitted": true}, [null, null, null, null]],
+      [26, "opencode.developing-today-0", "inkling-2-small-free", null, {"omitted": true}, [null, null, null, null]],
+      [27, "opencode.0x111dev", "inkling-2-small-free", null, {"omitted": true}, [null, null, null, null]],
+      [28, "openrouter", "inclusionai/ling-3.2-flash:free", 3, {"omitted": true}, [null, 131072, null, 1048576]],
+      [29, "openrouter", "nvidia/nemotron-3-ultra-550b-a55b:free", 3, {"omitted": true}, [null, 65536, null, 1000000]],
+      [30, "openrouter", "recursive/flint-v1.0:free", 3, {"omitted": true}, [null, 235929, null, 262144]],
+      [31, "openrouter", "baidu/ernie-5.5-flash-preview:free", 3, {"omitted": true}, [null, 921600, null, 1024000]],
+      [32, "openrouter", "dots-studio/dots-3-note-preview:free", 3, {"omitted": true}, [null, 460800, null, 512000]],
+      [33, "openrouter", "google/gemma-4-26b-a4b-it:free", 3, {"omitted": true}, [null, 32768, null, 262144]],
+      [34, "openrouter", "google/gemma-4-31b-it:free", 3, {"omitted": true}, [null, 32768, null, 262144]],
+      [35, "openrouter", "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free", 3, {"omitted": true}, [null, 65536, null, 256000]],
+      [36, "openrouter", "nvidia/nemotron-3.5-lightning:free", 3, {"omitted": true}, [null, 65536, null, 1000000]],
+      [37, "openrouter", "nvidia/nemotron-3.5-super-vl:free", 3, {"omitted": true}, [null, 131072, null, 1000000]],
+      [38, "openrouter", "particle-ai/particle-1:free", 3, {"omitted": true}, [null, 131072, null, 1048576]],
+      [39, "_commandcode-free", "poolside/laguna-s-2.1-free", 3, {"omitted": true}, [null, null, null, null]],
+      [40, "_commandcode-free", "inclusionai/ling-3.0-flash-sante:free", 3, {"omitted": true}, [null, null, null, null]],
+      [41, "_commandcode-free", "inclusionai/ling-3.1-flash:free", 3, {"omitted": true}, [null, null, null, null]],
+      [42, "_commandcode-free", "reflection/beam:free", 3, {"omitted": true}, [null, null, null, null]],
+      [43, "_commandcode-free", "stealth/glyph-cluster:free", 3, {"omitted": true}, [null, null, null, null]],
+      [44, "kilo", "kilo-auto/free", 3, {"omitted": true}, [null, 32768, null, 256000]],
+      [45, "opencode-go.drewrypope", "deepseek-v4.1-flash", null, "low", [null, null, null, null]],
+      [46, "opencode-go.popesdrew", "deepseek-v4.1-flash", null, "low", [null, null, null, null]],
+      [47, "opencode-go.developing-today-0", "deepseek-v4.1-flash", null, "low", [null, null, null, null]],
+      [48, "opencode-go.0x111dev", "deepseek-v4.1-flash", null, "low", [null, null, null, null]],
+      [49, "opendesign", "deepseek-v4.1-flash-eco", 1, "low", [null, null, null, null]],
+      [50, "_commandcode", "deepseek/deepseek-v4.1-flash", 1, "low", [null, null, null, null]],
+      [51, "deepseek", "deepseek-flash", 0.1, "low", [null, 393216, null, 1048576]],
+      [52, "_claude", "claude-haiku-5-5", null, "low", [null, 64000, null, 1000000]],
+      [53, "claude-payg", "claude-haiku-5-5", null, "low", [null, null, null, null]],
+      [54, "opencode.drewrypope", "mimo-v2.6-flash-free", null, {"omitted": true}, [null, null, null, null]],
+      [55, "opencode.popesdrew", "mimo-v2.6-flash-free", null, {"omitted": true}, [null, null, null, null]],
+      [56, "opencode.developing-today-0", "mimo-v2.6-flash-free", null, {"omitted": true}, [null, null, null, null]],
+      [57, "opencode.0x111dev", "mimo-v2.6-flash-free", null, {"omitted": true}, [null, null, null, null]],
+      [58, "opencode.drewrypope", "deepseek-v4.1-flash-free", null, {"omitted": true}, [null, null, null, null]],
+      [59, "opencode.popesdrew", "deepseek-v4.1-flash-free", null, {"omitted": true}, [null, null, null, null]],
+      [60, "opencode.developing-today-0", "deepseek-v4.1-flash-free", null, {"omitted": true}, [null, null, null, null]],
+      [61, "opencode.0x111dev", "deepseek-v4.1-flash-free", null, {"omitted": true}, [null, null, null, null]],
+      [62, "google.muse", "gemini-4-hydrogen", null, "xhigh", [null, null, null, null]],
+      [63, "google.gen-lang", "gemini-4-hydrogen", null, "xhigh", [null, null, null, null]],
+      [64, "google.personal", "gemini-4-hydrogen", null, "xhigh", [null, null, null, null]],
+      [65, "google.drew", "gemini-4-hydrogen", null, "xhigh", [null, null, null, null]],
+      [66, "google.muse", "gemini-3.8-flash", null, "high", [null, null, null, null]],
+      [67, "google.gen-lang", "gemini-3.8-flash", null, "high", [null, null, null, null]],
+      [68, "google.personal", "gemini-3.8-flash", null, "high", [null, null, null, null]],
+      [69, "google.drew", "gemini-3.8-flash", null, "high", [null, null, null, null]],
+      [70, "google.muse", "gemini-3.5-flash", null, "high", [null, null, null, null]],
+      [71, "google.gen-lang", "gemini-3.5-flash", null, "high", [null, null, null, null]],
+      [72, "google.personal", "gemini-3.5-flash", null, "high", [null, null, null, null]],
+      [73, "google.drew", "gemini-3.5-flash", null, "high", [null, null, null, null]],
+      [74, "google.muse", "gemini-3.5-flash-lite", null, "high", [null, null, null, null]],
+      [75, "google.gen-lang", "gemini-3.5-flash-lite", null, "high", [null, null, null, null]],
+      [76, "google.personal", "gemini-3.5-flash-lite", null, "high", [null, null, null, null]],
+      [77, "google.drew", "gemini-3.5-flash-lite", null, "high", [null, null, null, null]],
+      [78, "google.muse", "gemini-3.1-flash-lite", null, "high", [null, null, null, null]],
+      [79, "google.gen-lang", "gemini-3.1-flash-lite", null, "high", [null, null, null, null]],
+      [80, "google.personal", "gemini-3.1-flash-lite", null, "high", [null, null, null, null]],
+      [81, "google.drew", "gemini-3.1-flash-lite", null, "high", [null, null, null, null]],
+      [82, "exaone", "k-exaone_v2.5", null, {"omitted": true}, [null, 524288, null, 524288]],
+      [83, "opencode-go.drewrypope", "hy4-flash-free", null, {"omitted": true}, [null, null, null, null]],
+      [84, "opencode-go.popesdrew", "hy4-flash-free", null, {"omitted": true}, [null, null, null, null]],
+      [85, "opencode-go.developing-today-0", "hy4-flash-free", null, {"omitted": true}, [null, null, null, null]],
+      [86, "opencode-go.0x111dev", "hy4-flash-free", null, {"omitted": true}, [null, null, null, null]],
+      [87, "opencode.drewrypope", "hy4-flash-free", null, {"omitted": true}, [null, null, null, null]],
+      [88, "opencode.popesdrew", "hy4-flash-free", null, {"omitted": true}, [null, null, null, null]],
+      [89, "opencode.developing-today-0", "hy4-flash-free", null, {"omitted": true}, [null, null, null, null]],
+      [90, "opencode.0x111dev", "hy4-flash-free", null, {"omitted": true}, [null, null, null, null]],
+      [91, "opencode.drewrypope", "glm-5.3-flash-free", null, {"omitted": true}, [null, null, null, null]],
+      [92, "opencode.popesdrew", "glm-5.3-flash-free", null, {"omitted": true}, [null, null, null, null]],
+      [93, "opencode.developing-today-0", "glm-5.3-flash-free", null, {"omitted": true}, [null, null, null, null]],
+      [94, "opencode.0x111dev", "glm-5.3-flash-free", null, {"omitted": true}, [null, null, null, null]],
+      [95, "zai", "glm-4.7-flash", 3, {"omitted": true}, [null, null, null, 200000]],
+      [96, "zai", "glm-4.5-flash", 1, {"omitted": true}, [null, null, null, 131072]],
+      [97, "opencode.drewrypope", "flint-40b-free", null, {"omitted": true}, [null, null, null, null]],
+      [98, "opencode.popesdrew", "flint-40b-free", null, {"omitted": true}, [null, null, null, null]],
+      [99, "opencode.developing-today-0", "flint-40b-free", null, {"omitted": true}, [null, null, null, null]],
+      [100, "opencode.0x111dev", "flint-40b-free", null, {"omitted": true}, [null, null, null, null]],
+      [101, "opencode.drewrypope", "big-pickle", null, {"omitted": true}, [null, null, null, null]],
+      [102, "opencode.popesdrew", "big-pickle", null, {"omitted": true}, [null, null, null, null]],
+      [103, "opencode.developing-today-0", "big-pickle", null, {"omitted": true}, [null, null, null, null]],
+      [104, "opencode.0x111dev", "big-pickle", null, {"omitted": true}, [null, null, null, null]],
+      [105, "opencode.drewrypope", "nemotron-3.5-super-vl-free", null, {"omitted": true}, [null, null, null, null]],
+      [106, "opencode.popesdrew", "nemotron-3.5-super-vl-free", null, {"omitted": true}, [null, null, null, null]],
+      [107, "opencode.developing-today-0", "nemotron-3.5-super-vl-free", null, {"omitted": true}, [null, null, null, null]],
+      [108, "opencode.0x111dev", "nemotron-3.5-super-vl-free", null, {"omitted": true}, [null, null, null, null]],
+      [109, "opencode.drewrypope", "nemotron-3.5-lightning-free", null, {"omitted": true}, [null, null, null, null]],
+      [110, "opencode.popesdrew", "nemotron-3.5-lightning-free", null, {"omitted": true}, [null, null, null, null]],
+      [111, "opencode.developing-today-0", "nemotron-3.5-lightning-free", null, {"omitted": true}, [null, null, null, null]],
+      [112, "opencode.0x111dev", "nemotron-3.5-lightning-free", null, {"omitted": true}, [null, null, null, null]],
+      [113, "nvidia", "nvidia/nemotron-3-ultra-550b-a55b", 3, {"omitted": true}, [null, 65536, null, 1000000]],
+      [114, "nvidia", "minimaxai/minimax-m3.1-flash", 3, {"omitted": true}, [null, 262144, null, 262144]],
+      [115, "nvidia", "google/gemma-4-31b-it", 3, {"omitted": true}, [null, 16384, null, 256000]],
+      [116, "nvidia", "mistralai/mistral-large-4-1t-a52b", 3, {"omitted": true}, [null, 131072, null, 1048576]],
+      [117, "nvidia", "meta/muse-glimmer-30b", 3, {"omitted": true}, [null, null, null, null]],
+      [118, "nvidia", "moonshotai/kimi-k3.1-pro", 3, {"omitted": true}, [null, null, null, null]],
+      [119, "nvidia", "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning", 3, {"omitted": true}, [null, 65536, null, 256000]],
+      [120, "nvidia", "nvidia/nemotron-3.5-bolt-e4b", 3, {"omitted": true}, [null, null, null, null]],
+      [121, "nvidia", "nvidia/nemotron-3.5-lightning-30b-a3b", 3, {"omitted": true}, [null, null, null, null]],
+      [122, "nvidia", "nvidia/nemotron-3.5-super-vl-120b-a12b", 3, {"omitted": true}, [null, 131072, null, 1000000]],
+      [123, "nvidia", "poolside/laguna-xs-2.1", 3, {"omitted": true}, [null, null, null, null]],
+      [124, "nvidia", "stepfun-ai/step-5-preview", 3, {"omitted": true}, [null, null, null, null]],
+      [125, "_openai.alt", "gpt-6-luna", null, "medium", [null, null, null, null]],
+      [126, "_openai.main", "gpt-6-luna", null, "medium", [null, null, null, null]],
+      [127, "_openai.alt", "gpt-6-luna", null, "high", [null, null, null, null]],
+      [128, "_openai.main", "gpt-6-luna", null, "high", [null, null, null, null]],
+      [129, "_muse", "muse-spark-1.3-contributor", 10, "medium", [null, null, null, null]],
+      [130, "_antigravity", "gemini-4-hydrogen", 10, "low", [null, null, null, null]],
+      [131, "_claude", "claude-haiku-5-5", null, "high", [null, 64000, null, 1000000]],
+      [132, "_antigravity", "claude-sonnet-5-5", null, "low", [null, null, null, null]],
+      [133, "_claude", "claude-fable-5-2", null, "low", [null, 64000, null, 1000000]],
+      [134, "_antigravity", "gemini-4-argon", 1, "high", [null, null, null, null]],
+      [135, "opencode-go.drewrypope", "muse-spark-1.3-contributor", null, "medium", [null, null, null, null]],
+      [136, "opencode-go.popesdrew", "muse-spark-1.3-contributor", null, "medium", [null, null, null, null]],
+      [137, "opencode-go.developing-today-0", "muse-spark-1.3-contributor", null, "medium", [null, null, null, null]],
+      [138, "opencode-go.0x111dev", "muse-spark-1.3-contributor", null, "medium", [null, null, null, null]],
+      [139, "_commandcode", "meta/muse-spark-1.3-contributor", null, "medium", [null, null, null, null]],
+      [140, "_muse", "muse-spark-1.3-contributor", null, "medium", [null, null, null, null]],
+      [141, "_openai.alt", "gpt-6.1-sol", null, "medium", [null, null, null, null]],
+      [142, "_openai.main", "gpt-6.1-sol", null, "medium", [null, null, null, null]],
+      [143, "opendesign", "gpt-6.1-sol", 1, "medium", [null, null, null, null]],
+    ],
+    specialist: [
+      [0, "_claude", "claude-fable-5-2", null, "low", [null, 64000, null, 1000000]],
+      [1, "_claude", "claude-haiku-5-5", null, "high", [null, 64000, null, 1000000]],
+      [2, "claude-payg", "claude-haiku-5-5", null, "low", [null, null, null, null]],
+      [3, "_antigravity", "gemini-4-argon", 1, "high", [null, null, null, null]],
+      [4, "opencode-go.drewrypope", "muse-spark-1.3-contributor", null, "medium", [null, null, null, null]],
+      [5, "opencode-go.popesdrew", "muse-spark-1.3-contributor", null, "medium", [null, null, null, null]],
+      [6, "opencode-go.developing-today-0", "muse-spark-1.3-contributor", null, "medium", [null, null, null, null]],
+      [7, "opencode-go.0x111dev", "muse-spark-1.3-contributor", null, "medium", [null, null, null, null]],
+      [8, "_commandcode", "meta/muse-spark-1.3-contributor", null, "medium", [null, null, null, null]],
+      [9, "_muse", "muse-spark-1.3-contributor", null, "medium", [null, null, null, null]],
+      [10, "_openai.alt", "gpt-6.1-sol", null, "medium", [null, null, null, null]],
+      [11, "_openai.main", "gpt-6.1-sol", null, "medium", [null, null, null, null]],
+      [12, "opendesign", "gpt-6.1-sol", 1, "medium", [null, null, null, null]],
+    ],
+    speed: [
+      [0, "opencode-go.drewrypope", "deepseek-v4.1-flash", null, "low", [null, null, null, null]],
+      [1, "opencode-go.popesdrew", "deepseek-v4.1-flash", null, "low", [null, null, null, null]],
+      [2, "opencode-go.developing-today-0", "deepseek-v4.1-flash", null, "low", [null, null, null, null]],
+      [3, "opencode-go.0x111dev", "deepseek-v4.1-flash", null, "low", [null, null, null, null]],
+      [4, "opendesign", "deepseek-v4.1-flash-eco", 1, "low", [null, null, null, null]],
+      [5, "_commandcode", "deepseek/deepseek-v4.1-flash", 1, "low", [null, null, null, null]],
+      [6, "deepseek", "deepseek-flash", 0.1, "low", [null, 393216, null, 1048576]],
+      [7, "antigravity-acp", "gemini-4-hydrogen", null, "medium", [null, 64000, null, 1000000]],
+      [8, "antigravity-acp", "gemini-4-hydrogen", null, "low", [null, 64000, null, 1000000]],
+      [9, "google.muse", "gemini-4-hydrogen", null, "high", [null, null, null, null]],
+      [10, "google.gen-lang", "gemini-4-hydrogen", null, "high", [null, null, null, null]],
+      [11, "google.personal", "gemini-4-hydrogen", null, "high", [null, null, null, null]],
+      [12, "google.drew", "gemini-4-hydrogen", null, "high", [null, null, null, null]],
+      [13, "_antigravity", "gemini-4-hydrogen", null, "high", [null, null, null, null]],
+      [14, "_claude", "claude-haiku-5-5", null, "high", [null, 64000, null, 1000000]],
+      [15, "claude-payg", "claude-haiku-5-5", null, "low", [null, null, null, null]],
+      [16, "_claude", "claude-haiku-5-5", null, "high", [null, 64000, null, 1000000]],
+      [17, "_antigravity", "claude-sonnet-5-5", null, "low", [null, null, null, null]],
+      [18, "_claude", "claude-fable-5-2", null, "low", [null, 64000, null, 1000000]],
+      [19, "_antigravity", "gemini-4-argon", 1, "high", [null, null, null, null]],
+      [20, "opencode-go.drewrypope", "muse-spark-1.3-contributor", null, "medium", [null, null, null, null]],
+      [21, "opencode-go.popesdrew", "muse-spark-1.3-contributor", null, "medium", [null, null, null, null]],
+      [22, "opencode-go.developing-today-0", "muse-spark-1.3-contributor", null, "medium", [null, null, null, null]],
+      [23, "opencode-go.0x111dev", "muse-spark-1.3-contributor", null, "medium", [null, null, null, null]],
+      [24, "_commandcode", "meta/muse-spark-1.3-contributor", null, "medium", [null, null, null, null]],
+      [25, "_muse", "muse-spark-1.3-contributor", null, "medium", [null, null, null, null]],
+      [26, "_openai.alt", "gpt-6.1-sol", null, "medium", [null, null, null, null]],
+      [27, "_openai.main", "gpt-6.1-sol", null, "medium", [null, null, null, null]],
+      [28, "opendesign", "gpt-6.1-sol", 1, "medium", [null, null, null, null]],
+    ],
+    workhorse: [
+      [0, "opencode-go.drewrypope", "beam-free", null, {"omitted": true}, [null, null, null, null]],
+      [1, "opencode-go.popesdrew", "beam-free", null, {"omitted": true}, [null, null, null, null]],
+      [2, "opencode-go.developing-today-0", "beam-free", null, {"omitted": true}, [null, null, null, null]],
+      [3, "opencode-go.0x111dev", "beam-free", null, {"omitted": true}, [null, null, null, null]],
+      [4, "opencode.drewrypope", "beam-free", null, {"omitted": true}, [null, null, null, null]],
+      [5, "opencode.popesdrew", "beam-free", null, {"omitted": true}, [null, null, null, null]],
+      [6, "opencode.developing-today-0", "beam-free", null, {"omitted": true}, [null, null, null, null]],
+      [7, "opencode.0x111dev", "beam-free", null, {"omitted": true}, [null, null, null, null]],
+      [8, "opencode-go.drewrypope", "deepseek-v4.1-flash", null, "low", [null, null, null, null]],
+      [9, "opencode-go.popesdrew", "deepseek-v4.1-flash", null, "low", [null, null, null, null]],
+      [10, "opencode-go.developing-today-0", "deepseek-v4.1-flash", null, "low", [null, null, null, null]],
+      [11, "opencode-go.0x111dev", "deepseek-v4.1-flash", null, "low", [null, null, null, null]],
+      [12, "opendesign", "deepseek-v4.1-flash-eco", 1, "low", [null, null, null, null]],
+      [13, "_commandcode", "deepseek/deepseek-v4.1-flash", 1, "low", [null, null, null, null]],
+      [14, "deepseek", "deepseek-flash", 0.1, "low", [null, 393216, null, 1048576]],
+      [15, "_openai.alt", "gpt-6-luna", null, "medium", [null, null, null, null]],
+      [16, "_openai.main", "gpt-6-luna", null, "medium", [null, null, null, null]],
+      [17, "_openai.alt", "gpt-6-luna", null, "high", [null, null, null, null]],
+      [18, "_openai.main", "gpt-6-luna", null, "high", [null, null, null, null]],
+      [19, "_muse", "muse-spark-1.3-contributor", 10, "medium", [null, null, null, null]],
+      [20, "_antigravity", "gemini-4-hydrogen", 10, "low", [null, null, null, null]],
+      [21, "_claude", "claude-haiku-5-5", null, "high", [null, 64000, null, 1000000]],
+      [22, "claude-payg", "claude-haiku-5-5", null, "low", [null, null, null, null]],
+      [23, "_claude", "claude-haiku-5-5", null, "high", [null, 64000, null, 1000000]],
+      [24, "_antigravity", "claude-sonnet-5-5", null, "low", [null, null, null, null]],
+      [25, "_claude", "claude-fable-5-2", null, "low", [null, 64000, null, 1000000]],
+      [26, "_antigravity", "gemini-4-argon", 1, "high", [null, null, null, null]],
+      [27, "opencode-go.drewrypope", "muse-spark-1.3-contributor", null, "medium", [null, null, null, null]],
+      [28, "opencode-go.popesdrew", "muse-spark-1.3-contributor", null, "medium", [null, null, null, null]],
+      [29, "opencode-go.developing-today-0", "muse-spark-1.3-contributor", null, "medium", [null, null, null, null]],
+      [30, "opencode-go.0x111dev", "muse-spark-1.3-contributor", null, "medium", [null, null, null, null]],
+      [31, "_commandcode", "meta/muse-spark-1.3-contributor", null, "medium", [null, null, null, null]],
+      [32, "_muse", "muse-spark-1.3-contributor", null, "medium", [null, null, null, null]],
+      [33, "_openai.alt", "gpt-6.1-sol", null, "medium", [null, null, null, null]],
+      [34, "_openai.main", "gpt-6.1-sol", null, "medium", [null, null, null, null]],
+      [35, "opendesign", "gpt-6.1-sol", 1, "medium", [null, null, null, null]],
+    ],
+  },
+};
+
+// Selector fields that make a route a consumer-selectable pool in
+// this config file: $.model, $.small_model, and each agent's model.
+export function d1SelectablePools(config) {
+  const pools = new Set();
+  const addSelector = (value) => {
+    if (typeof value !== 'string') return;
+    const parsed = splitModelReference(value);
+    if (parsed && parsed.provider === 'opencode-route') pools.add(parsed.model);
+    else if (typeof value === 'string' && value && !value.includes('/')) pools.add(value);
+  };
+  addSelector(config?.model);
+  addSelector(config?.small_model);
+  for (const agents of [config?.agents, config?.agent]) {
+    if (!isObject(agents)) continue;
+    for (const agent of Object.values(agents)) {
+      if (isObject(agent)) addSelector(agent.model);
+    }
+  }
+  return [...pools].sort();
+}
+
+// Expand one pool's medium leaf sequence into baseline tuples, one
+// tuple per expanded seat in expansion order: the same member
+// reached at two native rungs (or via two routes) yields two
+// tuples, mirroring the runtime's leaf-for-leaf medium preservation
+// (code#21914). Returns { tuples, issues }: structural problems
+// that make the medium sequence unexpandable (cycles, dynamic
+// nested routes, tracked-catalog misses) are reported as issues and
+// yield the tuples gathered so far; callers compare tuples only
+// when issues is empty.
+export function expandD1MediumPool(config, poolId) {
+  const issues = [];
+  const modelRoutes = activeMap(config, 'model_routes');
+  const providerRoutes = activeMap(config, 'provider_routes');
+  const modelRouteWindows = activeMap(config, 'model_route_windows');
+  const seatWeights = routeSeatWeights(config);
+  const tuples = [];
+
+  const capsFor = (provider, model) => {
+    const limit = catalogInfo(config, provider, model).model?.limit;
+    if (!isObject(limit)) return [null, null, null, null];
+    return [
+      limit.input ?? null,
+      limit.output ?? null,
+      limit.cache ?? null,
+      limit.total ?? limit.context ?? null,
+    ];
+  };
+
+  const appendLeaf = (provider, model, effort, routeStack) => {
+    const catalog = catalogInfo(config, provider, model);
+    if (catalog.catalog === 'tracked' && !catalog.exists) {
+      issues.push(`d1: ${poolId}: ${provider}/${model} is missing from its tracked provider catalog`);
+      return;
+    }
+    const member = `${provider}/${model}`;
+    const native = effort === null ? { omitted: true } : effort;
+    let weight = null;
+    for (let index = routeStack.length - 1; index >= 0 && weight === null; index -= 1) {
+      weight = seatWeights.get(`${routeStack[index]}|${member}`) ?? null;
+    }
+    tuples.push([tuples.length, provider, model, weight, native, capsFor(provider, model)]);
+  };
+
+  const resolve = (reference, effort, stack, seen, routeStack) => {
+    const parsed = splitModelReference(reference);
+    if (!parsed) {
+      issues.push(`d1: ${poolId}: invalid model target ${JSON.stringify(reference)}`);
+      return;
+    }
+    const selectedEffort = parsed.effort ?? effort;
+    if (parsed.provider === 'opencode-route') {
+      const route = modelRoutes?.[parsed.model];
+      if (!isObject(route)) {
+        issues.push(`d1: ${poolId}: referenced model route "${parsed.model}" is missing`);
+        return;
+      }
+      if (stack.includes(parsed.model)) {
+        if (!CLASS_FALLBACK_PAIRS.has(`${stack.at(-1)}->${parsed.model}`)) {
+          issues.push(`d1: ${poolId}: model-route cycle ${[...stack, parsed.model].join(' -> ')}`);
+        }
+        return;
+      }
+      if (seen.has(parsed.model)) return;
+      seen.add(parsed.model);
+      resolveTargets(route, selectedEffort, [...stack, parsed.model], seen, [...routeStack, parsed.model]);
+      return;
+    }
+    const concreteProvider = isObject(config.provider?.[parsed.provider]) || BUILTIN_PROVIDER_IDS.has(parsed.provider);
+    const providerRoute = concreteProvider ? null : providerRoutes?.[parsed.provider];
+    if (isObject(providerRoute)) {
+      if (!Array.isArray(providerRoute.providers) || providerRoute.providers.length === 0) {
+        issues.push(`d1: ${poolId}: provider route "${parsed.provider}" has no providers`);
+        return;
+      }
+      for (const provider of providerRoute.providers) {
+        if (typeof provider !== 'string' || !provider) {
+          issues.push(`d1: ${poolId}: provider route "${parsed.provider}" has an invalid provider`);
+          continue;
+        }
+        const memberConcrete = isObject(config.provider?.[provider]) || BUILTIN_PROVIDER_IDS.has(provider);
+        if (provider === 'opencode-route' || !memberConcrete) {
+          issues.push(`d1: ${poolId}: provider route "${parsed.provider}" has non-concrete member "${provider}"`);
+          continue;
+        }
+        const catalog = catalogInfo(config, provider, parsed.model);
+        if (catalog.catalog === 'tracked' && !catalog.exists) continue;
+        appendLeaf(provider, parsed.model, selectedEffort, routeStack);
+      }
+      return;
+    }
+    appendLeaf(parsed.provider, parsed.model, selectedEffort, routeStack);
+  };
+
+  const resolveTargets = (route, incomingEffort, stack, seen, routeStack) => {
+    if (
+      route.include?.length
+      || route.exclude?.length
+      || route.contains?.length
+      || route.notContains?.length
+      || route.match !== undefined
+    ) {
+      issues.push(
+        `d1: ${poolId}: route "${routeStack.at(-1)}" uses dynamic selectors; D1 effort overlays require explicit targets`,
+      );
+      return;
+    }
+    if (!Array.isArray(route.targets)) {
+      issues.push(`d1: ${poolId}: route "${routeStack.at(-1)}" has no targets list`);
+      return;
+    }
+    for (const [index, target] of route.targets.entries()) {
+      const windowGate = isObject(target) ? normalizeWindowGate(target.window) : null;
+      if (windowGate) {
+        if (!isObject(modelRouteWindows) || !Object.hasOwn(modelRouteWindows, windowGate.name)) {
+          if (!windowGate.invert) continue;
+        } else if (windowIsPermanentlyClosed(modelRouteWindows[windowGate.name])) {
+          if (!windowGate.invert) continue;
+        }
+      }
+      let effort = incomingEffort;
+      if (isObject(target) && isObject(target.variants) && effort !== null) {
+        if (Object.hasOwn(target.variants, effort)) {
+          const remapped = target.variants[effort];
+          if (typeof remapped !== 'string' || !remapped) {
+            issues.push(`d1: ${poolId}: invalid effort remap for ${JSON.stringify(effort)} at ${routeStack.at(-1)}.targets[${index}]`);
+            continue;
+          }
+          effort = remapped;
+        }
+      }
+      const reference = typeof target === 'string' ? target : isObject(target) ? target.model : null;
+      if (typeof reference !== 'string') {
+        issues.push(`d1: ${poolId}: target at ${routeStack.at(-1)}.targets[${index}] must be a model string or object with a model string`);
+        continue;
+      }
+      resolve(reference, effort, stack, seen, routeStack);
+    }
+  };
+
+  const route = modelRoutes?.[poolId];
+  if (!isObject(route)) {
+    issues.push(`d1: selectable pool "${poolId}" is missing from model_routes`);
+    return { tuples, issues };
+  }
+  resolveTargets(route, null, [poolId], new Set([poolId]), [poolId]);
+  return { tuples, issues };
+}
+
+// Validate the D1 effort-tier migration (code#20066) for every
+// selectable pool in this config. Configs that declare no selector
+// fields (the synthetic unit configs) carry no selectable pools and
+// are out of scope. `baseline` is injectable for tests.
+export function inspectD1PoolMigration(config, baseline = D1_MEDIUM_BASELINE) {
+  const issues = [];
+  const pools = d1SelectablePools(config);
+  if (pools.length === 0) return { issues, pools, expansions: {} };
+  const modelRoutes = activeMap(config, 'model_routes');
+
+  for (const routeId of D1_MEASUREMENT_ONLY_ROUTES) {
+    if (pools.includes(routeId)) {
+      issues.push(
+        `d1: route "${routeId}" is registered in D1_MEASUREMENT_ONLY_ROUTES but advertised as a consumer pool by a selector field; measurement-only routes must not be selectable`,
+      );
+    }
+    if (!isObject(modelRoutes?.[routeId])) {
+      issues.push(`d1: D1_MEASUREMENT_ONLY_ROUTES names unknown route "${routeId}"`);
+    }
+  }
+
+  if (!baseline || typeof baseline.sha !== 'string' || !baseline.sha) {
+    issues.push('d1: D1_MEDIUM_BASELINE does not record the pre-change main SHA it was captured from');
+  }
+  const baselinePools = baseline && isObject(baseline.pools) ? Object.keys(baseline.pools).sort() : [];
+  if (JSON.stringify(baselinePools) !== JSON.stringify(pools)) {
+    issues.push(
+      `d1: D1_MEDIUM_BASELINE covers pools [${baselinePools.join(', ')}] but this config's selector fields name [${pools.join(', ')}]`,
+    );
+  }
+
+  const expansions = {};
+  for (const poolId of pools) {
+    const route = modelRoutes?.[poolId];
+    if (!isObject(route)) {
+      issues.push(`d1: selectable pool "${poolId}" is missing from model_routes`);
+      continue;
+    }
+    if (!Array.isArray(route.targets) || route.targets.length === 0) {
+      issues.push(`d1: pool "${poolId}": D1 effort overlays require a non-empty explicit medium target list`);
+      continue;
+    }
+    if (Array.isArray(route.levels) && D1_EFFORT_TIERS.some((tier) => !route.levels.includes(tier))) {
+      issues.push(`d1: pool "${poolId}": D1 effort overlays require low, medium, and high canonical levels`);
+    }
+    const effort = route.effort;
+    if (!isObject(effort)) {
+      issues.push(
+        `d1: pool "${poolId}" has no effort block: missing tier coverage (expected effort.default "medium" with canonical tiers low/medium/high; medium is the target list, low/high are inherited-medium overlays)`,
+      );
+    } else {
+      for (const key of Object.keys(effort)) {
+        if (key !== 'default' && key !== 'tiers') {
+          issues.push(`d1: pool "${poolId}": unknown effort key ${JSON.stringify(key)} (expected "default" and "tiers")`);
+        }
+      }
+      if (effort.default !== 'medium') {
+        issues.push(`d1: pool "${poolId}": effort.default must be "medium", got ${JSON.stringify(effort.default ?? null)}`);
+      }
+      const tiers = effort.tiers;
+      if (!isObject(tiers)) {
+        issues.push(`d1: pool "${poolId}": effort.tiers is missing: low and high tiers must be declared (inherited-medium overlays)`);
+      } else {
+        for (const key of Object.keys(tiers)) {
+          if (key !== 'low' && key !== 'high') {
+            issues.push(
+              `d1: pool "${poolId}": unknown effort tier ${JSON.stringify(key)} (the runtime EffortOverlay schema carries low/high only; medium is the pool's target list)`,
+            );
+          }
+        }
+        for (const tier of ['low', 'high']) {
+          const overlay = tiers[tier];
+          if (!isObject(overlay)) {
+            issues.push(`d1: pool "${poolId}": effort.tiers.${tier} is missing: every selectable pool must resolve low, medium, and high (declare ${tier} as an inherited-medium overlay)`);
+            continue;
+          }
+          for (const key of Object.keys(overlay)) {
+            if (key !== 'operations' && key !== 'references') {
+              issues.push(`d1: pool "${poolId}": unknown effort.tiers.${tier} key ${JSON.stringify(key)}`);
+            }
+          }
+          if ((overlay.operations?.length ?? 0) > 0 || (overlay.references?.length ?? 0) > 0) {
+            issues.push(
+              `d1: pool "${poolId}": effort.tiers.${tier} declares operations/references, but this is a composite pool and the runtime supports inherited tiers only on composite routes; low/high must inherit medium`,
+            );
+          }
+        }
+      }
+    }
+
+    const expansion = expandD1MediumPool(config, poolId);
+    expansions[poolId] = expansion.tuples;
+    for (const issue of expansion.issues) issues.push(issue);
+    const expected = baseline?.pools?.[poolId];
+    if (Array.isArray(expected) && expansion.issues.length === 0) {
+      if (JSON.stringify(expected) !== JSON.stringify(expansion.tuples)) {
+        let first = 0;
+        while (
+          first < Math.max(expected.length, expansion.tuples.length)
+          && JSON.stringify(expected[first]) === JSON.stringify(expansion.tuples[first])
+        ) {
+          first += 1;
+        }
+        issues.push(
+          `d1: pool "${poolId}": medium drift against D1_MEDIUM_BASELINE (captured at ${baseline.sha}): first difference at member order ${first}: baseline ${JSON.stringify(expected[first] ?? null)} vs current ${JSON.stringify(expansion.tuples[first] ?? null)} (baseline ${expected.length} leaves, current ${expansion.tuples.length})`,
+        );
+      }
+    }
+  }
+  return { issues, pools, expansions };
+}
+
 export function inspectRouteRules(config) {
   const issues = [];
   const issueSet = new Set();
@@ -932,7 +1495,12 @@ export function inspectRouteRules(config) {
   // Complimentary-token metering declarations (code#13839).
   for (const issue of inspectProviderMeteringRules(config)) addIssue(issue);
 
-  return { tiers, issues, warnings };
+  // D1 pool effort-tier migration (code#20066): tier coverage,
+  // inherited-medium overlays, and medium-baseline drift.
+  const d1 = inspectD1PoolMigration(config);
+  for (const issue of d1.issues) addIssue(issue);
+
+  return { tiers, issues, warnings, d1 };
 }
 
 export function checkRouteRules(source) {
@@ -968,6 +1536,13 @@ async function main(argv) {
       console.log(
         `${tier}: ${summary.coverage.length} tracked live coverage model(s); ${summary.members.length} active non-disabled candidate(s); ${summary.disabled_excluded.length} disabled seat(s) excluded; ${summary.effort_pinned} effort-pinned candidate(s), ${summary.effort_variants_checked} checked against tracked variants, ${summary.unknown_catalogs} catalog-unknown`,
       );
+    }
+    if (result.d1 && result.d1.pools.length > 0) {
+      for (const pool of result.d1.pools) {
+        console.log(
+          `d1 ${pool}: ${(result.d1.expansions[pool] ?? []).length} medium baseline leaf/leaves; low/medium/high resolve (inherited-medium overlays, default medium)`,
+        );
+      }
     }
     for (const warning of result.warnings) console.error(`warning: ${warning}`);
     for (const issue of result.issues) console.error(`- ${issue}`);

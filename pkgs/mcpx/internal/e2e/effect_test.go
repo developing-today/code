@@ -110,6 +110,7 @@ var implementedEffectProbes = map[string]string{
 	"spec.lenient":                       "TestTheRevisionPolicyDecidesWhetherAServerInitiatedRequestIsAnswered",
 	"spec.precedence":                    "TestSpecPrecedenceDecidesWhetherProgressKeepsItsMessageFromTheEnvironment",
 	"exec.maxOutputBytes":                "TestExecMaxOutputBytesCapsStdoutFromTheEnvironment",
+	"script.resultBudget":                "TestScriptResultBudgetSpillsALargeEmitFromTheEnvironment",
 	"exec.timeout":                       "TestExecTimeoutStopsALongScriptFromTheEnvironment",
 	"exec.output":                        "TestExecOutputShapesTheResultFromTheEnvironment",
 	"mcp.pageSize":                       "TestMCPPageSizePagesToolsListFromTheEnvironment",
@@ -359,6 +360,7 @@ var effectProbeFuncs = map[string]func(*testing.T){
 	"TestTheRevisionPolicyDecidesWhetherAServerInitiatedRequestIsAnswered":           TestTheRevisionPolicyDecidesWhetherAServerInitiatedRequestIsAnswered,
 	"TestSpecPrecedenceDecidesWhetherProgressKeepsItsMessageFromTheEnvironment":      TestSpecPrecedenceDecidesWhetherProgressKeepsItsMessageFromTheEnvironment,
 	"TestExecMaxOutputBytesCapsStdoutFromTheEnvironment":                             TestExecMaxOutputBytesCapsStdoutFromTheEnvironment,
+	"TestScriptResultBudgetSpillsALargeEmitFromTheEnvironment":                       TestScriptResultBudgetSpillsALargeEmitFromTheEnvironment,
 	"TestExecTimeoutStopsALongScriptFromTheEnvironment":                              TestExecTimeoutStopsALongScriptFromTheEnvironment,
 	"TestExecOutputShapesTheResultFromTheEnvironment":                                TestExecOutputShapesTheResultFromTheEnvironment,
 	"TestMCPPageSizePagesToolsListFromTheEnvironment":                                TestMCPPageSizePagesToolsListFromTheEnvironment,
@@ -1643,6 +1645,39 @@ func TestExecMaxOutputBytesCapsStdoutFromTheEnvironment(t *testing.T) {
 	doc := result("MCPX_EXEC_MAX_OUTPUT_BYTES=500")
 	if out, _ := doc["stdout"].(string); len(out) > 500 || !strings.Contains(out, "stdout truncated") || doc["stdoutTruncated"] != true {
 		t.Fatalf("exec.maxOutputBytes=500 should cut the stdout to 500 bytes and mark it:\n%s", firstN(dumpJSON(t, doc), 800))
+	}
+}
+
+// script.resultBudget spills an emitted value over the budget to an
+// artifact (#21058). A script emits one 2000-byte value and the run is
+// returned as one structured document.
+// Oracle: at the default (0, off) the emit comes back whole; with
+// MCPX_SCRIPT_RESULT_BUDGET=500 it is replaced by an envelope that says
+// it spilled, names an artifact and gives the real size.
+func TestScriptResultBudgetSpillsALargeEmitFromTheEnvironment(t *testing.T) {
+	emitted := func(env ...string) any {
+		t.Helper()
+		e := newEnv(t, oneServer)
+		e.setenv(append([]string{"MCPX_EXEC_OUTPUT=structured"}, env...)...)
+		_ = e.run("exec", `console.log("warmup")`)
+		got := e.run("exec", `emit("q".repeat(1998))`)
+		var doc map[string]any
+		if err := json.Unmarshal([]byte(strings.TrimSpace(got)), &doc); err != nil {
+			t.Fatalf("a structured run should print one JSON document, got %v:\n%s", err, firstN(got, 300))
+		}
+		emits, _ := doc["emits"].([]any)
+		if len(emits) != 1 {
+			t.Fatalf("want one emit:\n%s", firstN(dumpJSON(t, doc), 400))
+		}
+		return emits[0]
+	}
+
+	if v, ok := emitted().(string); !ok || len(v) != 1998 {
+		t.Fatalf("at the default script.resultBudget the emit should come back whole, got %T", emitted())
+	}
+	env, ok := emitted("MCPX_SCRIPT_RESULT_BUDGET=500").(map[string]any)
+	if !ok || env["spilled"] != true || env["artifact"] == "" || env["bytes"] != float64(2000) {
+		t.Fatalf("script.resultBudget=500 should replace a 2000-byte emit with a spill envelope, got %#v", env)
 	}
 }
 
@@ -5696,9 +5731,18 @@ func TestLoggingMaxAgeRotatesAnAgedFile(t *testing.T) {
 // `mcpx daemon` starts for the same configuration. Before binding, the
 // second one dials the socket within daemon.socketProbeTimeout to tell a
 // live daemon from a crashed one's leftover file. Oracle: by default the
-// dial answers, so it refuses to start; with a 1ns bound no dial can
-// finish, so it takes the live socket for stale, removes it and listens.
+// dial answers, so it refuses to start; with a 1ns bound the inconclusive
+// timeout must also refuse takeover, because a live socket cannot safely be
+// removed based on a probe that did not finish.
 func TestDaemonSocketProbeTimeoutDecidesWhetherALiveSocketIsStale(t *testing.T) {
+	hasListenLine := func(s string) bool {
+		for _, line := range strings.Split(s, "\n") {
+			if strings.Contains(line, " listening on ") && !strings.Contains(line, "already listening on ") {
+				return true
+			}
+		}
+		return false
+	}
 	second := func(extra ...string) string {
 		t.Helper()
 		e := newEnv(t, oneServer)
@@ -5748,7 +5792,7 @@ func TestDaemonSocketProbeTimeoutDecidesWhetherALiveSocketIsStale(t *testing.T) 
 				t.Fatalf("the second daemon neither refused nor listened:\n%s", out.String())
 			case <-time.After(50 * time.Millisecond):
 			}
-			if strings.Contains(out.String(), " listening on ") {
+			if hasListenLine(out.String()) {
 				return out.String()
 			}
 		}
@@ -5758,8 +5802,8 @@ func TestDaemonSocketProbeTimeoutDecidesWhetherALiveSocketIsStale(t *testing.T) 
 		t.Fatalf("at the default daemon.socketProbeTimeout a second daemon should find the live one and refuse:\n%s", out)
 	}
 	out := second("MCPX_DAEMON_SOCKET_PROBE_TIMEOUT=1ns")
-	if !strings.Contains(out, "removing stale socket") || !strings.Contains(out, " listening on ") {
-		t.Fatalf("daemon.socketProbeTimeout=1ns should take the live socket for stale and listen on it:\n%s", out)
+	if !strings.Contains(out, "a daemon is already listening") || strings.Contains(out, "removing stale socket") || hasListenLine(out) {
+		t.Fatalf("daemon.socketProbeTimeout=1ns must preserve the inconclusive live socket and refuse takeover:\n%s", out)
 	}
 }
 

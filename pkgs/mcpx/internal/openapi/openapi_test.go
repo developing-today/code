@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/developing-today/code/pkgs/mcpx/internal/defaults"
 	"github.com/developing-today/code/pkgs/mcpx/internal/openapi"
@@ -65,6 +66,47 @@ func names(api *openapi.API) []string {
 		out = append(out, tool.Name)
 	}
 	return out
+}
+
+// Oracle: a valid OpenAPI description stays valid UTF-8 in the public tool
+// description; truncation keeps complete runes and the existing byte budget.
+func TestToolDescriptionTruncationPreservesUTF8(t *testing.T) {
+	for _, glyph := range []string{"x", "é", "—", "𝄞"} {
+		for offset := 0; offset < len(glyph); offset++ {
+			prefix := strings.Repeat("a", 297-offset)
+			description := prefix + glyph + strings.Repeat("z", 20)
+			doc := map[string]any{
+				"openapi": "3.0.0",
+				"info":    map[string]any{"title": "Unicode", "version": "1"},
+				"servers": []map[string]any{{"url": "https://example.invalid"}},
+				"paths": map[string]any{"/probe": map[string]any{"get": map[string]any{
+					"operationId": "probe", "description": description,
+				}}},
+			}
+			encoded, err := json.Marshal(doc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			spec, err := openapi.Parse(encoded)
+			if err != nil {
+				t.Fatal(err)
+			}
+			api, err := openapi.Build(spec, openapi.Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(api.Tools) != 1 {
+				t.Fatal("positive control: expected one generated tool")
+			}
+			got := api.Tools[0].Description
+			if !utf8.ValidString(got) {
+				t.Fatalf("glyph %q offset %d split in tool description: %q", glyph, offset, got)
+			}
+			if want := prefix + "... (GET /probe)"; got != want {
+				t.Fatalf("glyph %q offset %d: got %q; want %q", glyph, offset, got, want)
+			}
+		}
+	}
 }
 
 func TestOperationsBecomeTools(t *testing.T) {

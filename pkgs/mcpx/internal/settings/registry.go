@@ -723,6 +723,10 @@ func daemonSettings() []Setting {
 			Commands:    []string{"daemon", "status"},
 			FlagAliases: []string{"port"},
 			Name:        "Port", Short: "listen on a TCP port instead of choosing one",
+			Long: "A file-configured port applies to explicitly started daemons. CLI-autostarted " +
+				"background daemons choose an ephemeral TCP port so different configurations " +
+				"can coexist; their Unix sockets remain config-keyed. An environment or " +
+				"command-line port is always strict, including autostart.args flags.",
 		},
 		{
 			Path: "daemon.endpoint", Kind: KindString, Default: "",

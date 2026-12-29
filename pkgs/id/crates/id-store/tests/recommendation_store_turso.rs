@@ -25,6 +25,7 @@ use std::sync::{Arc, Mutex};
 
 use base64::Engine;
 use ed25519_dalek::SigningKey;
+use rusqlite::StatementStatus;
 use serde_json::{Value as Json, json};
 
 use id_store::recommendation_object::{
@@ -41,6 +42,10 @@ use id_store::turso::{PipelineTransport, TursoError};
 #[derive(Clone, Debug)]
 struct SqliteTransport {
     db: Arc<Mutex<rusqlite::Connection>>,
+    // Ceiling, calls, bytes, largest successful response, most rows.
+    stats: Arc<Mutex<[usize; 5]>>,
+    // (full scan steps, VM instructions) of the last completed query.
+    query_cost: Arc<Mutex<(i32, i32)>>,
     // One boundary response can be lost, before or after SQL execution.
     boundary_fault: Arc<Mutex<Option<(&'static str, bool)>>>,
 }
@@ -49,6 +54,8 @@ impl SqliteTransport {
     fn file(path: &PathBuf) -> Self {
         Self {
             db: Arc::new(Mutex::new(rusqlite::Connection::open(path).unwrap())),
+            query_cost: Arc::default(),
+            stats: Arc::new(Mutex::new([usize::MAX, 0, 0, 0, 0])),
             boundary_fault: Arc::new(Mutex::new(None)),
         }
     }
@@ -156,6 +163,11 @@ impl SqliteTransport {
             }
             rows.push(Json::Array(values));
         }
+        drop(query);
+        *self.query_cost.lock().unwrap() = (
+            prepared.get_status(StatementStatus::FullscanStep),
+            prepared.get_status(StatementStatus::VmStep),
+        );
         json!({
             "type": "ok",
             "response": {
@@ -210,8 +222,26 @@ impl PipelineTransport for SqliteTransport {
                 }
             }
         }
-        serde_json::to_vec(&json!({"baton": "test-baton", "results": results}))
-            .map_err(|err| TursoError::Protocol(err.to_string()))
+        let rows = results
+            .iter()
+            .filter_map(|item| {
+                item.pointer("/response/result/rows")?
+                    .as_array()
+                    .map(Vec::len)
+            })
+            .max()
+            .unwrap_or_default();
+        let bytes = serde_json::to_vec(&json!({"baton": "test-baton", "results": results}))
+            .map_err(|err| TursoError::Protocol(err.to_string()))?;
+        let mut stats = self.stats.lock().unwrap();
+        if bytes.len() > stats[0] {
+            return Err(TursoError::Protocol("fixture cap exceeded".to_owned()));
+        }
+        stats[1] += 1;
+        stats[2] += bytes.len();
+        stats[3] = stats[3].max(bytes.len());
+        stats[4] = stats[4].max(rows);
+        Ok(bytes)
     }
 }
 
@@ -316,6 +346,93 @@ fn backend_matches_the_memory_contract() {
         assert_eq!(backend.get("rec/v1/b").unwrap(), None);
         assert_eq!(backend.delete("rec/v1/b", second), Err(StoreError::Stale));
     }
+}
+
+#[test]
+fn literal_prefix_scans_match_memory_at_unicode_boundaries() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut durable = open_backend(&dir.path().join("rec.db"));
+    let mut memory = MemoryBackend::new();
+    let keys = [
+        "",
+        "a",
+        "a\0x",
+        "a\0y",
+        "a%_",
+        "a%_suffix",
+        "a'b",
+        "a\u{d7ff}",
+        "a\u{e000}",
+        "a\u{10ffff}",
+        "a\u{10ffff}suffix",
+        "b",
+        "café",
+        "café/東京",
+        "\u{10ffff}",
+        "\u{10ffff}tail",
+    ];
+    for key in keys {
+        let bytes = key.as_bytes().to_vec();
+        memory.put(key, None, bytes.clone()).unwrap();
+        durable.put(key, None, bytes).unwrap();
+    }
+    for prefix in keys.into_iter().chain(["a\0", "a%", "café/", "missing"]) {
+        assert_eq!(
+            durable.scan(prefix).unwrap(),
+            memory.scan(prefix).unwrap(),
+            "prefix {prefix:?}"
+        );
+    }
+}
+
+#[test]
+fn selective_scan_skips_unrelated_records_on_both_sides() {
+    let dir = tempfile::tempdir().unwrap();
+    let transport = SqliteTransport::file(&dir.path().join("rec.db"));
+    let mut backend = TursoRecordBackend::open(transport.clone()).unwrap();
+    let prefix = "rec/v1/m/p/abc/";
+    for suffix in ["01", "02"] {
+        backend
+            .put(&format!("{prefix}{suffix}"), None, vec![1])
+            .unwrap();
+    }
+    let expected = backend.scan(prefix).unwrap();
+    assert_eq!(expected.len(), 2);
+    let (_, small_vm) = *transport.query_cost.lock().unwrap();
+
+    // Bracket two matching pages with unrelated records. A lower bound
+    // followed by client filtering would still visit the entire upper tail.
+    let old_steps = {
+        let db = transport.db.lock().unwrap();
+        db.execute_batch(
+            "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<2048)
+             INSERT INTO recommendation_records (key, generation, bytes)
+             SELECT 'rec/v1/a/' || i, i+2, X'00' FROM n
+             UNION ALL SELECT 'rec/v1/z/' || i, i+2050, X'00' FROM n;",
+        )
+        .unwrap();
+        let mut old = db
+            .prepare(
+                "SELECT key, generation, bytes FROM recommendation_records
+                 WHERE substr(key, 1, ?) = ? ORDER BY key",
+            )
+            .unwrap();
+        let width = i64::try_from(prefix.chars().count()).unwrap();
+        let mut rows = old.query(rusqlite::params![width, prefix]).unwrap();
+        for (key, _) in &expected {
+            let found: String = rows.next().unwrap().unwrap().get(0).unwrap();
+            assert_eq!(&found, key);
+        }
+        assert!(rows.next().unwrap().is_none());
+        drop(rows);
+        old.get_status(StatementStatus::FullscanStep)
+    };
+    assert_eq!(backend.scan(prefix).unwrap(), expected);
+    let (steps, large_vm) = *transport.query_cost.lock().unwrap();
+    println!("recommendation prefix: old={old_steps} new={steps} VM={small_vm}/{large_vm}");
+    assert!(old_steps >= 4096);
+    assert_eq!(steps, 0);
+    assert!(small_vm > 0 && large_vm <= small_vm * 2);
 }
 
 #[test]
@@ -608,4 +725,187 @@ fn ambiguous_boundaries_poison_the_backend_until_reopen() {
             boundary == "COMMIT" && execute_first
         );
     }
+}
+
+fn retention_fixture<B: RecordBackend>(store: &mut RecommendationStore<B>, size: usize) {
+    for tenant in ["tenant-a", "tenant-b"] {
+        let mut p = user(tenant);
+        p.admin = true;
+        let mut ids = Vec::new();
+        for time in [100, 101, 102, 103] {
+            let parent = sign(spec(tenant, time, RetentionClass::HotIntermediate));
+            ids.push(store.admit_parent(&p, parent.envelope.clone()).unwrap());
+            let page = parent
+                .sign_page(
+                    parent.first_cursor(),
+                    "ranker",
+                    &SigningKey::from_bytes(&[1; 32]),
+                )
+                .unwrap();
+            store.admit_page(&p, page.envelope).unwrap();
+        }
+        store
+            .compare(&p, &IdempotencyKey("compare".into()), &ids[0], &ids[1])
+            .unwrap();
+        store
+            .set_legal_hold(&p, &IdempotencyKey("hold".into()), &ids[2], true, None)
+            .unwrap();
+        for i in 0..size {
+            store
+                .record_history(
+                    &p,
+                    &format!("q-{i:03}"),
+                    &id_store::recommendation_object::HistoryRecord {
+                        tenant: tenant.to_owned(),
+                        input_ref: format!("q-{i}"),
+                        created_at: if i % 3 == 0 { 100 } else { 9999 },
+                    },
+                )
+                .unwrap();
+        }
+    }
+}
+
+#[test]
+fn bounded_retention_matches_memory_across_pages_and_retries() {
+    for size in [33, 129] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("rec.db");
+        let transport = SqliteTransport::file(&path);
+        let mut actual = RecommendationStore::open(
+            TursoRecordBackend::open(transport.clone()).unwrap(),
+            policy(),
+        );
+        let mut expected = RecommendationStore::open(MemoryBackend::new(), policy());
+        retention_fixture(&mut actual, size);
+        retention_fixture(&mut expected, size);
+        // Simulate a much larger page payload. Sweep needs only the parent and
+        // the key range. The fixture never serves this modified body to a reader.
+        transport.db.lock().unwrap().execute("UPDATE recommendation_records SET bytes=zeroblob(131072) WHERE key GLOB 'rec/v1/*/p/*'",[]).unwrap();
+        *transport.stats.lock().unwrap() = [65536, 0, 0, 0, 0];
+        assert_eq!(
+            actual.backend().scan("rec/v1/"),
+            Err(StoreError::Unavailable)
+        );
+        let oracle = expected.sweep(1000).unwrap();
+        let result = actual.sweep(1000).unwrap();
+        assert_eq!(result.snapshots, oracle.snapshots);
+        assert_eq!(result.snapshots.len(), 2);
+        assert_eq!(result.pages, 2);
+        assert_eq!(result.history, oracle.history);
+        let stats = *transport.stats.lock().unwrap();
+        assert_eq!(stats[4], 32);
+        println!(
+            "sweep history_per_tenant={size} calls={} bytes={} largest={} max_rows={}",
+            stats[1], stats[2], stats[3], stats[4]
+        );
+        *transport.stats.lock().unwrap() = [65536, 0, 0, 0, 0];
+        let repeat = actual.sweep(1000).unwrap();
+        assert!(repeat.snapshots.is_empty() && repeat.pages == 0 && repeat.history == 0);
+        let stats = *transport.stats.lock().unwrap();
+        println!(
+            "repeat history_per_tenant={size} calls={} bytes={} largest={} max_rows={}",
+            stats[1], stats[2], stats[3], stats[4]
+        );
+        *transport.stats.lock().unwrap() = [usize::MAX, 0, 0, 0, 0];
+        let keys = actual
+            .backend()
+            .scan("")
+            .unwrap()
+            .into_iter()
+            .map(|(key, _)| key)
+            .collect::<Vec<_>>();
+        assert_eq!(keys, expected.backend().keys());
+    }
+}
+
+#[test]
+fn retention_reopens_after_a_lost_commit_and_reports_an_oversize_record() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("rec.db");
+    let transport = SqliteTransport::file(&path);
+    let mut store = RecommendationStore::open(
+        TursoRecordBackend::open(transport.clone()).unwrap(),
+        policy(),
+    );
+    retention_fixture(&mut store, 40);
+    *transport.boundary_fault.lock().unwrap() = Some(("COMMIT", true));
+    assert!(matches!(store.sweep(1000), Err(StoreError::Unavailable)));
+    drop(store);
+    drop(transport);
+    let t = SqliteTransport::file(&path);
+    let mut reopened =
+        RecommendationStore::open(TursoRecordBackend::open(t.clone()).unwrap(), policy());
+    let rest = reopened.sweep(1000).unwrap();
+    assert!(rest.snapshots.is_empty());
+    assert_eq!(rest.history, 28);
+    let mut history =
+        RecommendationStore::open(TursoRecordBackend::open(t.clone()).unwrap(), policy());
+    history
+        .record_history(
+            &user("third"),
+            "big",
+            &id_store::recommendation_object::HistoryRecord {
+                tenant: "third".to_owned(),
+                input_ref: "x".repeat(65536),
+                created_at: 1,
+            },
+        )
+        .unwrap();
+    *t.stats.lock().unwrap() = [32768, 0, 0, 0, 0];
+    assert!(matches!(history.sweep(1000), Err(StoreError::Unavailable)));
+    *t.stats.lock().unwrap() = [usize::MAX, 0, 0, 0, 0];
+    assert_eq!(history.sweep(1000).unwrap().history, 1);
+}
+
+#[test]
+fn history_only_restarts_after_a_second_window_interruption() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("rec.db");
+    let t = SqliteTransport::file(&path);
+    let mut store =
+        RecommendationStore::open(TursoRecordBackend::open(t.clone()).unwrap(), policy());
+    let p = user("history");
+    for i in 0..70 {
+        store
+            .record_history(
+                &p,
+                &format!("{i:03}"),
+                &id_store::recommendation_object::HistoryRecord {
+                    tenant: p.tenant.clone(),
+                    input_ref: format!("history {i}"),
+                    created_at: 1,
+                },
+            )
+            .unwrap();
+    }
+    let broken = store.backend().scan("hist/v1/").unwrap()[41].0.clone();
+    t.db.lock().unwrap().execute_batch(&format!("CREATE TRIGGER pause BEFORE DELETE ON recommendation_records WHEN OLD.key='{broken}' BEGIN SELECT RAISE(ABORT,'pause'); END;")).unwrap();
+    assert!(store.sweep(1000).is_err());
+    assert_eq!(store.backend().scan("hist/v1/").unwrap().len(), 38);
+    t.db.lock()
+        .unwrap()
+        .execute_batch("DROP TRIGGER pause")
+        .unwrap();
+    drop(store);
+    let mut reopened = RecommendationStore::open(open_backend(&path), policy());
+    assert_eq!(reopened.sweep(1000).unwrap().history, 38);
+    assert!(reopened.backend().scan("hist/v1/").unwrap().is_empty());
+}
+
+#[test]
+fn parent_stored_under_the_wrong_tenant_never_causes_a_delete() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("rec.db");
+    let mut store = RecommendationStore::open(open_backend(&path), policy());
+    let snap = sign(spec("alpha", 1, RetentionClass::HotIntermediate));
+    store
+        .admit_parent(&user("alpha"), snap.envelope.clone())
+        .unwrap();
+    let (key, parent) = store.backend().scan("rec/v1/").unwrap().remove(0);
+    let wrong = key.replace(&hex::encode("alpha"), &hex::encode("beta"));
+    store.backend_mut().put(&wrong, None, parent.bytes).unwrap();
+    let before = store.backend().scan("").unwrap();
+    assert!(matches!(store.sweep(1000), Err(StoreError::Corrupt(_))));
+    assert_eq!(store.backend().scan("").unwrap(), before);
 }

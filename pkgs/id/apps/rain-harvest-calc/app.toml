@@ -1,0 +1,23 @@
+[app]
+id = "rain-harvest-calc"
+name = "Rainwater Harvesting Calculator"
+version = "0.1.0"
+description = "Catchment yield from roof area and rainfall, storage sizing for a dry spell, and first-flush diverter volume."
+primary_genre = "calculator"
+genres = ["calculator", "everyday-tool"]
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/rain-harvest-calc"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "semantic"
+line_mode = true
+wasm_bundle = "web/rain-harvest-calc-web.wasm"
+purity = "pure"
+permissions = []

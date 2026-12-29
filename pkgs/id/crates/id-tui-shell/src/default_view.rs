@@ -132,6 +132,30 @@ impl DefaultViewPage {
             _ => None,
         }
     }
+
+    /// Zero-based index of this page within [`Self::ALL`].
+    #[must_use]
+    pub const fn index(self) -> usize {
+        match self {
+            Self::ExploreGraph => 0,
+            Self::Stream => 1,
+            Self::Discover => 2,
+            Self::Apps => 3,
+            Self::Qotd => 4,
+        }
+    }
+
+    /// Next page in cyclic `'1'`..`'5'` order.
+    #[must_use]
+    pub const fn next(self) -> Self {
+        Self::ALL[(self.index() + 1) % Self::ALL.len()]
+    }
+
+    /// Previous page in cyclic `'1'`..`'5'` order.
+    #[must_use]
+    pub const fn prev(self) -> Self {
+        Self::ALL[(self.index() + Self::ALL.len() - 1) % Self::ALL.len()]
+    }
 }
 
 /// Responsive terminal column breakpoint for the Default View.
@@ -171,6 +195,18 @@ impl TuiBreakpoint {
             Self::Md => "md",
             Self::Sm => "sm",
         }
+    }
+
+    /// Whether all five default workspace regions are simultaneously visible.
+    #[must_use]
+    pub const fn shows_all_regions(self) -> bool {
+        matches!(self, Self::Xl)
+    }
+
+    /// Whether the viewport collapses to one switchable page at a time.
+    #[must_use]
+    pub const fn is_single_page(self) -> bool {
+        matches!(self, Self::Sm)
     }
 }
 
@@ -220,6 +256,23 @@ impl TuiDisplayMode {
                 message: UNKNOWN_DISPLAY_MODE_MSG,
             }),
         }
+    }
+
+    /// Canonical lowercase `ID_DISPLAY` token (`"auto"`, `"alternate"`, `"primary"`, `"text"`).
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Alternate => "alternate",
+            Self::Primary => "primary",
+            Self::Text => "text",
+        }
+    }
+
+    /// Whether this mode enforces escape-free plain text output (`0x1B` forbidden).
+    #[must_use]
+    pub const fn is_escape_free(self) -> bool {
+        matches!(self, Self::Text)
     }
 }
 
@@ -776,6 +829,34 @@ pub(crate) fn lines_text(lines: &[String]) -> Text<'_> {
     )
 }
 
+// The compact labels are ASCII, so their byte length equals terminal columns.
+fn narrow_navigation(cols: u16) -> String {
+    const LABELS: [&str; 5] = ["1:Graph", "2:Feed", "3:New", "4:App", "5:Q"];
+    let width = usize::from(cols);
+    let full = LABELS.join(" ");
+    if full.len() <= width {
+        return full;
+    }
+    if width == 0 {
+        return String::new();
+    }
+
+    // Keep complete shortcuts in priority order and reserve one cell for ….
+    let mut line = String::new();
+    for label in LABELS {
+        let separator = if line.is_empty() { 0 } else { 1 };
+        if line.len() + separator + label.len() >= width {
+            break;
+        }
+        if separator != 0 {
+            line.push(' ');
+        }
+        line.push_str(label);
+    }
+    line.push('…');
+    line
+}
+
 /// Draw the outer chrome regions (`nav`, `qotd`, `stream`, `discover`) shared
 /// by [`draw_default_view`] and the live multiplexer renderer.
 pub(crate) fn draw_chrome_regions(
@@ -784,11 +865,15 @@ pub(crate) fn draw_chrome_regions(
     state: &DefaultViewState,
 ) {
     if areas.nav.width > 0 && areas.nav.height > 0 {
-        let nav_line = format!(
-            "{REGION_EXPLORE_GRAPH} {REGION_STREAM} {REGION_DISCOVER} {REGION_APPS} {REGION_QOTD} | PAGE: {} restarts={}",
-            state.active_page.id(),
-            state.restarts
-        );
+        let nav_line = if areas.nav.width < 40 {
+            narrow_navigation(areas.nav.width)
+        } else {
+            format!(
+                "{REGION_EXPLORE_GRAPH} {REGION_STREAM} {REGION_DISCOVER} {REGION_APPS} {REGION_QOTD} | PAGE: {} restarts={}",
+                state.active_page.id(),
+                state.restarts
+            )
+        };
         frame.render_widget(Paragraph::new(Line::raw(escape_free(&nav_line))), areas.nav);
     }
 
@@ -891,6 +976,40 @@ mod tests {
             out.push('\n');
         }
         out
+    }
+
+    #[test]
+    fn narrow_navigation_renders_all_keys_at_30_and_39_columns() {
+        let mut state = DefaultViewState::new();
+        for width in [30, 39] {
+            let mut term = Terminal::new(TestBackend::new(width, 12)).unwrap();
+            for page in DefaultViewPage::ALL {
+                state.select_page(page);
+                let areas = compute_areas(Rect::new(0, 0, width, 12), &state);
+                let main = match page {
+                    DefaultViewPage::ExploreGraph => areas.explore_graph,
+                    DefaultViewPage::Stream => areas.stream,
+                    DefaultViewPage::Discover => areas.discover,
+                    DefaultViewPage::Apps => areas.apps,
+                    DefaultViewPage::Qotd => areas.qotd,
+                };
+                assert_eq!(areas.nav, Rect::new(0, 0, width, 1));
+                assert_eq!(main, Rect::new(0, 1, width, 11));
+                term.draw(|f| draw_default_view(f, &state)).unwrap();
+                let screen = buffer_text(&term);
+                assert_eq!(
+                    screen.lines().next().unwrap().trim_end(),
+                    "1:Graph 2:Feed 3:New 4:App 5:Q"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn narrow_navigation_drops_whole_labels_before_the_ellipsis() {
+        assert_eq!(narrow_navigation(0), "");
+        assert_eq!(narrow_navigation(1), "…");
+        assert_eq!(narrow_navigation(15), "1:Graph 2:Feed…");
     }
 
     #[test]
@@ -1051,5 +1170,31 @@ mod tests {
         assert_eq!(state.sessions.len(), 2);
         assert_eq!(state.restarts, 0);
         assert_eq!(state.handle_line("quit"), DefaultViewAction::Quit);
+    }
+
+    #[test]
+    fn page_cycling_breakpoint_predicates_and_display_mode_roundtrip() {
+        for (idx, page) in DefaultViewPage::ALL.iter().copied().enumerate() {
+            assert_eq!(page.index(), idx);
+            assert_eq!(page.next().prev(), page);
+            assert_eq!(page.prev().next(), page);
+        }
+        assert_eq!(DefaultViewPage::Qotd.next(), DefaultViewPage::ExploreGraph);
+        assert_eq!(DefaultViewPage::ExploreGraph.prev(), DefaultViewPage::Qotd);
+
+        assert!(TuiBreakpoint::Xl.shows_all_regions());
+        assert!(!TuiBreakpoint::Lg.shows_all_regions());
+        assert!(TuiBreakpoint::Sm.is_single_page());
+        assert!(!TuiBreakpoint::Md.is_single_page());
+
+        for mode in [
+            TuiDisplayMode::Auto,
+            TuiDisplayMode::Alternate,
+            TuiDisplayMode::Primary,
+            TuiDisplayMode::Text,
+        ] {
+            assert_eq!(TuiDisplayMode::parse(mode.as_str()).unwrap(), mode);
+            assert_eq!(mode.is_escape_free(), mode == TuiDisplayMode::Text);
+        }
     }
 }

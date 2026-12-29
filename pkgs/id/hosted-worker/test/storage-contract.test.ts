@@ -27,6 +27,7 @@ import {
   admit,
   admitTwoPlane,
   advanceManifest,
+  budgetHeadroom,
   checkContractVersion,
   checkPlacementGeneration,
   checkReadAtWatermark,
@@ -772,6 +773,10 @@ test("two planes: the tenant's step is the worse plane's, each plane keeps its o
   // Hysteresis is per plane: D1 left degraded at 70 % stays degraded.
   const held = planes(10, 70);
   assert.equal(twoPlaneStep({ ...held, d1: { ...held.d1, previous: "degraded" } }).planes.d1, "degraded");
+  const heldDo = planes(70, 10);
+  assert.equal(twoPlaneStep({ ...heldDo, do: { ...heldDo.do, previous: "degraded" } }).planes.do, "degraded");
+  const clearedDo = planes(64, 10);
+  assert.equal(twoPlaneStep({ ...clearedDo, do: { ...clearedDo.do, previous: "degraded" } }).planes.do, "warning");
   // An unconfigured plane never raises the tenant's step.
   assert.equal(twoPlaneStep({ ...planes(10, 0), d1: { ...planes(10, 0).d1, ceiling: null } }).step, "normal");
 });
@@ -811,4 +816,24 @@ test("two planes: journal appends ride the reserve, and only their own plane's h
   const shed = admitTwoPlane({ op: "write", delta: 1, target: "do", planes: planes(10, 92) });
   assert.equal(shed.ok, false);
   if (!shed.ok && shed.refusal.kind === "limit") assert.equal(shed.refusal.backend, "d1");
+});
+
+test("ladderStep, admit, and budgetHeadroom fail closed on non-finite numbers", () => {
+  assert.equal(ladderStep(Number.NaN, 100), "refused");
+  assert.equal(ladderStep(10, Number.NaN), "refused");
+  assert.equal(ladderStep(Number.POSITIVE_INFINITY, 100), "refused");
+  assert.equal(ladderStep(-5, 100), "normal");
+  const nanDelta = admit({
+    op: "journal_append",
+    delta: Number.NaN,
+    used: 10,
+    ceiling: 100,
+    store: A,
+    backend: "do_sqlite",
+  });
+  assert.equal(nanDelta.ok, false);
+  if (!nanDelta.ok && nanDelta.refusal.kind === "limit") assert.equal(nanDelta.refusal.threshold, 1);
+  assert.deepEqual(budgetHeadroom(25, 100), { remainingBytes: 75, ratio: 0.25, journalReserveBytes: 10 });
+  assert.deepEqual(budgetHeadroom(10, null), { remainingBytes: null, ratio: null, journalReserveBytes: null });
+  assert.deepEqual(budgetHeadroom(Number.NaN, 100), { remainingBytes: 0, ratio: 1, journalReserveBytes: 0 });
 });

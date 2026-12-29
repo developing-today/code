@@ -52,17 +52,19 @@ type fakeScript struct {
 }
 
 type scriptTool struct {
-	Name        string          `json:"name"`
-	Description string          `json:"description"`
-	InputSchema json.RawMessage `json:"inputSchema"`
-	Response    scriptResponse  `json:"response"`
+	Name         string          `json:"name"`
+	Description  string          `json:"description"`
+	InputSchema  json.RawMessage `json:"inputSchema"`
+	OutputSchema json.RawMessage `json:"outputSchema"`
+	Response     scriptResponse  `json:"response"`
 }
 
 type scriptResponse struct {
-	Text     string       `json:"text"`
-	DelayMs  int          `json:"delayMs"`
-	EchoArgs bool         `json:"echoArgs"`
-	Error    *scriptError `json:"error"`
+	Text              string          `json:"text"`
+	DelayMs           int             `json:"delayMs"`
+	EchoArgs          bool            `json:"echoArgs"`
+	StructuredContent json.RawMessage `json:"structuredContent"`
+	Error             *scriptError    `json:"error"`
 	// IsError answers with an MCP tool-error result (isError: true)
 	// carrying Text, instead of a successful result or a JSON-RPC
 	// error: the shape a real server's failed tool call takes.
@@ -136,6 +138,9 @@ func scriptedToolDefs(s *fakeScript) []map[string]any {
 		} else {
 			def["inputSchema"] = map[string]any{"type": "object", "properties": map[string]any{}}
 		}
+		if len(t.OutputSchema) > 0 {
+			def["outputSchema"] = t.OutputSchema
+		}
 		defs = append(defs, def)
 	}
 	return defs
@@ -173,6 +178,12 @@ func scriptCall(id *int64, t scriptTool, args map[string]any) map[string]any {
 			"isError": true,
 			"content": []map[string]any{{"type": "text", "text": resp.Text}},
 		})
+	}
+	if len(resp.StructuredContent) > 0 {
+		var content any
+		if err := json.Unmarshal(resp.StructuredContent, &content); err == nil {
+			return ok(id, map[string]any{"content": []map[string]any{{"type": "text", "text": resp.Text}}, "structuredContent": content})
+		}
 	}
 	return ok(id, textResult(resp.Text))
 }

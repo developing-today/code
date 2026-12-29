@@ -1,7 +1,13 @@
 //! Rebind short-circuit hook-skipping oracle for MetaProtocolAdmission
 //! (P-ING-03, issue #10192).
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, dead_code, unused_imports)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    dead_code,
+    unused_imports
+)]
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -75,8 +81,14 @@ impl Reauthorizer for AllowReauth {
 
 struct CountReauth(Arc<AtomicUsize>);
 impl Reauthorizer for CountReauth {
-    fn policy_epoch(&self) -> u64 { 2 }
-    fn reauthorize(&self, _r: &AdmissionReceipt, _c: &AdmissionContext) -> Result<(), AdmissionRejection> {
+    fn policy_epoch(&self) -> u64 {
+        2
+    }
+    fn reauthorize(
+        &self,
+        _r: &AdmissionReceipt,
+        _c: &AdmissionContext,
+    ) -> Result<(), AdmissionRejection> {
         self.0.fetch_add(1, Ordering::SeqCst);
         Ok(())
     }
@@ -84,8 +96,12 @@ impl Reauthorizer for CountReauth {
 
 struct CountPrepare(HookId, Arc<AtomicUsize>);
 impl PrepareHook for CountPrepare {
-    fn id(&self) -> &HookId { &self.0 }
-    fn namespace(&self) -> &str { "ns/cp" }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
+    fn namespace(&self) -> &str {
+        "ns/cp"
+    }
     fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
         self.1.fetch_add(1, Ordering::SeqCst);
         PrepareDecision::Proceed
@@ -94,7 +110,9 @@ impl PrepareHook for CountPrepare {
 
 struct CountOutbox(HookId, Arc<AtomicUsize>);
 impl OutboxHook for CountOutbox {
-    fn id(&self) -> &HookId { &self.0 }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
     fn deliver(&self, _event: &OutboxEvent) -> Result<(), String> {
         self.1.fetch_add(1, Ordering::SeqCst);
         Ok(())
@@ -114,28 +132,45 @@ fn meta_rebind_refusal_short_circuits_before_all_hooks_and_commit() {
         Arc::new(MemoryOperationLedger::new()),
         Arc::new(MemoryOutboxJournal::new()),
     );
-    pipeline.register_prepare(Arc::new(CountPrepare(HookId::new("p1").unwrap(), prep.clone())));
-    pipeline.register_outbox(Arc::new(CountOutbox(HookId::new("o1").unwrap(), outbox.clone())));
+    pipeline.register_prepare(Arc::new(CountPrepare(
+        HookId::new("p1").unwrap(),
+        prep.clone(),
+    )));
+    pipeline.register_outbox(Arc::new(CountOutbox(
+        HookId::new("o1").unwrap(),
+        outbox.clone(),
+    )));
     let admission = MetaProtocolAdmission::new(pipeline);
 
     let alice = key(11);
-    let env1 = carrier("alice", &alice, postcard::to_allocvec(&MetaRequest::List).unwrap());
+    let env1 = carrier(
+        "alice",
+        &alice,
+        postcard::to_allocvec(&MetaRequest::List).unwrap(),
+    );
     let env2 = carrier(
         "alice",
         &alice,
-        postcard::to_allocvec(&MetaRequest::Get { filename: "x.md".to_string() }).unwrap(),
+        postcard::to_allocvec(&MetaRequest::Get {
+            filename: "x.md".to_string(),
+        })
+        .unwrap(),
     );
     let op_id = OperationId::new("mp-rebind-skip-1").unwrap();
 
-    admission.admit_request(op_id.clone(), &env1, &ctx(), |_| {
-        commits.fetch_add(1, Ordering::SeqCst);
-        Ok(())
-    }).unwrap();
+    admission
+        .admit_request(op_id.clone(), &env1, &ctx(), |_| {
+            commits.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        })
+        .unwrap();
 
-    let err = admission.admit_request(op_id, &env2, &ctx(), |_| {
-        commits.fetch_add(1, Ordering::SeqCst);
-        Ok(())
-    }).unwrap_err();
+    let err = admission
+        .admit_request(op_id, &env2, &ctx(), |_| {
+            commits.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        })
+        .unwrap_err();
     assert_eq!(err.stage(), "replay");
     assert_eq!(err.class(), "replay");
     assert_eq!(prep.load(Ordering::SeqCst), 1);

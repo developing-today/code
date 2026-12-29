@@ -497,12 +497,18 @@ export function makeEntry(providerId, modelId, siblings, modelsDevEntry) {
   // zero candidates and dies in the JSON round-trip on siblings[null] (#6907).
   const hasCloneableVariants = (e) =>
     e && typeof e === 'object' && e.variants !== null && typeof e.variants === 'object';
+  const effortMatch = modelId.match(/^(.*)-([^-]+)$/);
+  const effortExpanded =
+    effortMatch &&
+    ['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'none'].includes(effortMatch[2]) &&
+    hasCloneableVariants(siblings[effortMatch[1]]) &&
+    Object.hasOwn(siblings[effortMatch[1]].variants, effortMatch[2]);
   const withVariants = entries.filter(hasCloneableVariants);
   const withId = entries.filter((e) => e && typeof e === 'object' && 'id' in e);
   const entry = {};
   if (withId.length > entries.length / 2) entry.id = `${providerId}/${modelId}`;
   entry.name = name;
-  if (withVariants.length > 0) {
+  if (withVariants.length > 0 && !effortExpanded) {
     const sibId = longestCommonPrefixSibling(modelId, ids.filter((id) => hasCloneableVariants(siblings[id])));
     const clone = JSON.parse(JSON.stringify(siblings[sibId]));
     if (modelsDevEntry?.limit?.context) {
@@ -518,6 +524,8 @@ export function makeEntry(providerId, modelId, siblings, modelsDevEntry) {
       context: modelsDevEntry.limit.context,
       ...(modelsDevEntry.limit.output ? { output: modelsDevEntry.limit.output } : {}),
     };
+  } else if (effortExpanded && siblings[effortMatch[1]].limit) {
+    entry.limit = JSON.parse(JSON.stringify(siblings[effortMatch[1]].limit));
   }
   return entry;
 }
@@ -594,13 +602,28 @@ function modelIdsFromProxyResponse(data) {
   });
 }
 
-async function enumerateProxy(port, sourceDir) {
+function proxyModelsEndpoint(block, fallbackPort) {
+  const baseURL = block?.options?.baseURL;
+  const endpoint = new URL(
+    typeof baseURL === 'string' && baseURL.trim()
+      ? baseURL
+      : `http://127.0.0.1:${fallbackPort}/v1`,
+  );
+  endpoint.pathname = `${endpoint.pathname.replace(/\/+$/, '')}/models`;
+  endpoint.hash = '';
+  return {
+    url: endpoint.href,
+    port: endpoint.port || (endpoint.protocol === 'https:' ? '443' : '80'),
+  };
+}
+
+async function enumerateProxy(endpoint, sourceDir) {
   if (sourceDir) {
-    const file = path.join(sourceDir, `${port}.json`);
+    const file = path.join(sourceDir, `${endpoint.port}.json`);
     const data = JSON.parse(fs.readFileSync(file, 'utf8'));
     return modelIdsFromProxyResponse(data);
   }
-  const data = await fetchJson(`http://127.0.0.1:${port}/v1/models`, 10000);
+  const data = await fetchJson(endpoint.url, 10000);
   return modelIdsFromProxyResponse(data);
 }
 
@@ -734,14 +757,16 @@ export async function runSync({ configPath, modelsDevSpec, sourceDir, runtimeCon
       continue;
     }
     if (src.kind === 'proxy') {
+      let endpoint;
       try {
-        if (!proxyCache.has(src.port)) proxyCache.set(src.port, await enumerateProxy(src.port, sourceDir));
-        const rawIds = proxyCache.get(src.port);
+        endpoint = proxyModelsEndpoint(block, src.port);
+        if (!proxyCache.has(endpoint.url)) proxyCache.set(endpoint.url, await enumerateProxy(endpoint, sourceDir));
+        const rawIds = proxyCache.get(endpoint.url);
         entry.live_count = rawIds.length;
         Object.assign(entry, classify({ configIds, liveIds: rawIds, crosscheckIds: crossIds }));
       } catch (err) {
         entry.status = 'not-enumerable';
-        entry.note = `proxy :${src.port} enumeration failed: ${err?.message ?? err}`;
+        entry.note = `proxy :${endpoint?.port ?? src.port} enumeration failed: ${err?.message ?? err}`;
         if (crossIds) {
           Object.assign(entry, classify({ configIds, liveIds: null, crosscheckIds: crossIds }));
           entry.note += '; fell back to cross-check only (additions stay unverified)';
@@ -882,6 +907,25 @@ export function assertNotDefaultBranch(currentBranch, defaultBranch) {
   }
 }
 
+// A normal `git commit` consumes the entire index, not only the path this
+// command stages. Refuse --apply --open-pr before the config write when the
+// caller already has staged work (#24540).
+export function assertCleanIndex(repoDir) {
+  try {
+    execFileSync('git', ['diff', '--cached', '--quiet', '--exit-code'], {
+      cwd: repoDir,
+      stdio: 'ignore',
+    });
+  } catch (error) {
+    if (error.status === 1) {
+      throw new Error(
+        '--apply --open-pr found staged changes; commit or unstage them before catalog sync',
+      );
+    }
+    throw error;
+  }
+}
+
 // The full git/gh command plan for --open-pr, as data, so tests can pin the
 // contract (branch step BEFORE the commit, --set-upstream push of the
 // dedicated branch, gh pr create --head) without executing anything.
@@ -1004,13 +1048,55 @@ async function main(argv) {
   const sourceDir = opt('--source-dir', null);
   const apply = flags.has('--apply');
   const openPr = flags.has('--open-pr');
+  const repoDir = openPr ? opt('--repo', path.dirname(path.dirname(configPath))) : null;
+  let openPrContext = null;
+  if (apply && openPr) {
+    assertCleanIndex(repoDir);
+    const date = new Date().toISOString().slice(0, 10);
+    const branch = catalogSyncBranch(date);
+    const gitCapture = (...a) => execFileSync('git', a, { cwd: repoDir, encoding: 'utf8' }).trim();
+    const run = (cmd) => execFileSync(cmd[0], cmd.slice(1), { cwd: repoDir, stdio: 'inherit' });
+    const originalBranch = gitCapture('branch', '--show-current');
+    let defaultBranch = 'main';
+    try {
+      defaultBranch = gitCapture('symbolic-ref', '--short', 'refs/remotes/origin/HEAD').replace(
+        /^origin\//,
+        '',
+      );
+    } catch {}
+    let branchExists = false;
+    try {
+      gitCapture('rev-parse', '--verify', '--quiet', `refs/heads/${branch}`);
+      branchExists = true;
+    } catch {}
+    const bodyFile = path.join(fs.mkdtempSync(path.join('/tmp', 'catalog-sync-')), 'pr-body.md');
+    const commands = openPrCommands({ branch, branchExists, date, bodyFile });
+    run(commands[0]); // Select the dated branch before runSync reads the config.
+    assertNotDefaultBranch(gitCapture('branch', '--show-current'), defaultBranch);
+    openPrContext = { branch, branchExists, date, originalBranch, bodyFile, commands, repoDir };
+  }
 
-  const { report, configText, config } = await runSync({
-    configPath,
-    modelsDevSpec,
-    sourceDir,
-    runtimeConfigPath,
-  });
+  const restoreOpenPrBranch = () => {
+    if (!openPrContext) return;
+    const { branch, branchExists, originalBranch } = openPrContext;
+    const gitCapture = (...a) => execFileSync('git', a, { cwd: repoDir, encoding: 'utf8' }).trim();
+    if (gitCapture('branch', '--show-current') !== originalBranch) {
+      execFileSync('git', ['checkout', originalBranch], { cwd: repoDir, stdio: 'inherit' });
+    }
+    if (!branchExists) {
+      execFileSync('git', ['branch', '-d', branch], { cwd: repoDir, stdio: 'inherit' });
+    }
+    openPrContext = null;
+  };
+
+  let syncResult;
+  try {
+    syncResult = await runSync({ configPath, modelsDevSpec, sourceDir, runtimeConfigPath });
+  } catch (error) {
+    restoreOpenPrBranch();
+    throw error;
+  }
+  const { report, configText, config } = syncResult;
 
   if (!apply) {
     if (flags.has('--json')) console.log(JSON.stringify(report, null, 2));
@@ -1020,6 +1106,7 @@ async function main(argv) {
 
   if (report.totals.additions_validated === 0) {
     console.log('[catalog-sync] no validated additions — nothing to apply (silent run).');
+    restoreOpenPrBranch();
     return 0;
   }
   let modelsDev = null;
@@ -1039,35 +1126,24 @@ async function main(argv) {
       defineValue(applyReport.providers, pid, entry);
     }
   }
-  const { text, added } = applyAdditions(configText, config, applyReport, modelsDev);
-  assertCatalogOnly(configText, text, added);
+  let text;
+  let added;
+  let body;
+  try {
+    ({ text, added } = applyAdditions(configText, config, applyReport, modelsDev));
+    assertCatalogOnly(configText, text, added);
+    body = renderPrBody(applyReport, added);
+  } catch (error) {
+    restoreOpenPrBranch();
+    throw error;
+  }
   fs.writeFileSync(configPath, text);
-  const body = renderPrBody(applyReport, added);
   console.log(body);
   if (openPr) {
-    const repoDir = opt('--repo', path.dirname(path.dirname(configPath)));
-    const date = new Date().toISOString().slice(0, 10);
-    const bodyFile = path.join(fs.mkdtempSync(path.join('/tmp', 'catalog-sync-')), 'pr-body.md');
-    fs.writeFileSync(bodyFile, body);
-    const run = (cmd) => execFileSync(cmd[0], cmd.slice(1), { cwd: repoDir, stdio: 'inherit' });
-    const gitCapture = (...a) => execFileSync('git', a, { cwd: repoDir, encoding: 'utf8' }).trim();
-    const branch = catalogSyncBranch(date);
-    let branchExists = false;
-    try {
-      gitCapture('rev-parse', '--verify', '--quiet', `refs/heads/${branch}`);
-      branchExists = true;
-    } catch {}
-    let defaultBranch = 'main';
-    try {
-      defaultBranch = gitCapture('symbolic-ref', '--short', 'refs/remotes/origin/HEAD').replace(
-        /^origin\//,
-        '',
-      );
-    } catch {}
-    const commands = openPrCommands({ branch, branchExists, date, bodyFile });
-    run(commands[0]); // branch step: create or reuse chore/catalog-sync-<date>
-    assertNotDefaultBranch(gitCapture('branch', '--show-current'), defaultBranch);
-    for (const cmd of commands.slice(1)) run(cmd);
+    fs.writeFileSync(openPrContext.bodyFile, body);
+    for (const cmd of openPrContext.commands.slice(1)) {
+      execFileSync(cmd[0], cmd.slice(1), { cwd: openPrContext.repoDir, stdio: 'inherit' });
+    }
   }
   return 0;
 }

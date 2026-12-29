@@ -1,0 +1,3 @@
+AUDIT-7 Lane 4 closure pointer — #13481 / PR #16699
+
+Lane 4 did not reopen or edit #13481. PR #16699 addresses the cold-client blocker, but the issue acceptance called for a successful full `go test ./... -count=1` run with `internal/e2e` completing. The recorded full-suite run on main (46398939038) failed in the feature-coverage guard with 11 skipped-probe rows; the notes attribute the skips to missing Node/Deno in the executor. Subsequent full-suite runs were cancelled or had no verdict, and the issue's closure record relies on per-package evidence. PR #16699 is marked `audit:partial`; please review the closed issue against the full-suite acceptance item.

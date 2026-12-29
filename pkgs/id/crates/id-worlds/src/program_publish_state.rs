@@ -394,3 +394,171 @@ mod tests {
         );
     }
 }
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod proptests {
+    use ed25519_dalek::SigningKey;
+    use proptest::prelude::*;
+
+    use super::*;
+    use crate::program_bundle::{ProgramSpec, export};
+
+    fn export_test_bundle(
+        seed: [u8; 32],
+        name: &str,
+        version: u64,
+        payload: Vec<u8>,
+    ) -> crate::program_bundle::ProgramBundle {
+        let key = SigningKey::from_bytes(&seed);
+        export(
+            payload,
+            ProgramSpec {
+                name,
+                version,
+                licence: None,
+                description: None,
+                categories: &[],
+                http_fetch_sources: &[],
+                level: None,
+            },
+            &key,
+        )
+        .unwrap()
+    }
+
+    proptest! {
+        #[test]
+        fn escape_name_and_record_key_are_injective(
+            a in "[a-zA-Z0-9%/_-]{0,24}",
+            b in "[a-zA-Z0-9%/_-]{0,24}",
+            author in "[0-9a-f]{8}",
+            content_hash in "[0-9a-f]{8}",
+            version in any::<u64>(),
+        ) {
+            prop_assume!(a != b);
+            prop_assert_ne!(escape_name(&a), escape_name(&b));
+            let id_a = ProgramIdentity {
+                author: author.clone(),
+                name: a,
+                version,
+                content_hash: content_hash.clone(),
+            };
+            let id_b = ProgramIdentity {
+                author,
+                name: b,
+                version,
+                content_hash,
+            };
+            let key_a = record_key(&id_a);
+            let key_b = record_key(&id_b);
+            prop_assert!(key_a.starts_with(RECORD_KEY_PREFIX));
+            prop_assert!(key_b.starts_with(RECORD_KEY_PREFIX));
+            prop_assert_ne!(key_a, key_b);
+        }
+
+        #[test]
+        fn draft_fact_round_trips_and_unrecorded_versions_default_to_draft(
+            seed in any::<[u8; 32]>(),
+            name in "[a-z][a-z0-9_-]{0,18}",
+            version in any::<u64>(),
+            payload in prop::collection::vec(any::<u8>(), 1..64),
+        ) {
+            let bundle = export_test_bundle(seed, &name, version, payload);
+            let id = bundle.identity();
+            let draft = ProgramPublishFact::draft(id.clone());
+
+            let encoded = serde_json::to_value(&draft).unwrap();
+            let parsed = parse_fact(&encoded).unwrap();
+            prop_assert_eq!(&parsed, &draft);
+
+            let mut records = Records::new();
+            record_fact(&mut records, &draft).unwrap();
+            prop_assert_eq!(fact_in(&records, &id).unwrap(), Some(draft));
+            prop_assert_eq!(state_in(&records, &id).unwrap(), ProgramPublishState::Draft);
+
+            let other_version = ProgramIdentity {
+                version: version.wrapping_add(1),
+                ..id
+            };
+            let before = records.clone();
+            prop_assert_eq!(fact_in(&records, &other_version).unwrap(), None);
+            prop_assert_eq!(
+                state_in(&records, &other_version).unwrap(),
+                ProgramPublishState::Draft
+            );
+            prop_assert_eq!(records, before);
+        }
+
+        #[test]
+        fn published_fact_round_trips_and_rejects_inconsistent_or_tampered_records(
+            seed in any::<[u8; 32]>(),
+            name in "[a-z][a-z0-9_-]{0,18}",
+            version in any::<u64>(),
+            payload in prop::collection::vec(any::<u8>(), 1..64),
+            flip_pos in 0usize..128usize,
+        ) {
+            let bundle = export_test_bundle(seed, &name, version, payload);
+            let id = bundle.identity();
+            let record = bundle.record();
+
+            let published = ProgramPublishFact::published(id.clone(), record.clone()).unwrap();
+            let encoded = serde_json::to_value(&published).unwrap();
+            prop_assert_eq!(parse_fact(&encoded).unwrap(), published.clone());
+
+            let mut records = Records::new();
+            record_fact(&mut records, &published).unwrap();
+            prop_assert_eq!(fact_in(&records, &id).unwrap(), Some(published));
+            prop_assert_eq!(
+                state_in(&records, &id).unwrap(),
+                ProgramPublishState::Published
+            );
+
+            // Draft carrying a publication record must fail validation.
+            let invalid_draft = ProgramPublishFact {
+                program: id.clone(),
+                state: ProgramPublishState::Draft,
+                publication: Some(record.clone()),
+            };
+            prop_assert!(invalid_draft.validate().is_err());
+
+            // Published without a publication record must fail validation.
+            let invalid_published = ProgramPublishFact {
+                program: id.clone(),
+                state: ProgramPublishState::Published,
+                publication: None,
+            };
+            prop_assert!(invalid_published.validate().is_err());
+
+            // Tampering any hex nibble of bundle_signature must fail verification.
+            let mut forged = record;
+            let mut sig_bytes = forged.bundle_signature.into_bytes();
+            if let Some(slot) = sig_bytes.get_mut(flip_pos) {
+                *slot = if *slot == b'0' { b'1' } else { b'0' };
+            }
+            forged.bundle_signature = String::from_utf8(sig_bytes).unwrap();
+            prop_assert!(ProgramPublishFact::published(id, forged).is_err());
+        }
+
+        #[test]
+        fn key_collision_under_foreign_program_key_is_refused(
+            seed in any::<[u8; 32]>(),
+            name_a in "[a-z][a-z0-9_-]{0,12}",
+            name_b in "[a-z][a-z0-9_-]{0,12}",
+            version in any::<u64>(),
+            payload in prop::collection::vec(any::<u8>(), 1..32),
+        ) {
+            prop_assume!(name_a != name_b);
+            let id_a = export_test_bundle(seed, &name_a, version, payload.clone()).identity();
+            let id_b = export_test_bundle(seed, &name_b, version, payload).identity();
+
+            let mut records = Records::new();
+            let fact_a = ProgramPublishFact::draft(id_a);
+            records.insert(
+                record_key(&id_b),
+                serde_json::to_value(&fact_a).unwrap(),
+            );
+            prop_assert!(fact_in(&records, &id_b).is_err());
+            prop_assert!(state_in(&records, &id_b).is_err());
+        }
+    }
+}

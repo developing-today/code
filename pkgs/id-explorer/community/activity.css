@@ -1,0 +1,241 @@
+/* Shared by Launchpad, Everyday apps and Connections. */
+:is(.bar, .tools, .utilities):has(> [data-activity-open]) {
+  flex-wrap: wrap;
+}
+button[data-activity-open] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: auto;
+  min-height: 40px;
+  padding: 8px 14px;
+  border: 1px solid #388a77;
+  border-radius: 10px;
+  background: #123e37;
+  color: #b9ffe7;
+  font:
+    650 0.9rem / 1.4 system-ui,
+    sans-serif;
+  cursor: pointer;
+}
+@media (hover: hover) {
+  button[data-activity-open]:hover {
+    background: #185649;
+  }
+}
+[data-activity-open][hidden],
+#activity [hidden] {
+  display: none !important;
+}
+
+#activity,
+#activity * {
+  box-sizing: border-box;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+#activity {
+  --activity-border: #36485b;
+  --activity-muted: #b1c3d5;
+  --activity-accent: #91f1d1;
+  color-scheme: dark;
+  width: min(94vw, 40rem);
+  max-width: none;
+  max-height: 90vh;
+  max-height: 90dvh;
+  padding: clamp(14px, 3vw, 24px);
+  margin: auto;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--activity-border);
+  border-radius: 18px;
+  background: #101b29;
+  box-shadow: 0 14px 80px #03081270;
+  color: #f2f7fe;
+  font:
+    1rem / 1.45 system-ui,
+    sans-serif;
+  text-align: left;
+}
+#activity[open] {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+#activity::backdrop {
+  background: #030912bb;
+}
+#activity :is(h2, h3, p, ol, form) {
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: none;
+  color: inherit;
+}
+#activity h2 {
+  font-size: 1.4rem;
+}
+#activity h3 {
+  font-size: 1rem;
+}
+#activity .activity-bar,
+#activity .activity-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+}
+#activity :is(button, select, input) {
+  cursor: pointer;
+  min-height: 40px;
+  width: auto;
+  max-width: 100%;
+  margin: 0;
+  border-radius: 9px;
+  border: 1px solid var(--activity-border);
+  color: inherit;
+  background: #1a2a3e;
+  padding: 8px 12px;
+  font:
+    600 0.9rem / 1.35 system-ui,
+    sans-serif;
+  box-shadow: none;
+}
+#activity :is(input, select) {
+  flex: 1 1 10rem;
+  font-size: 1rem;
+  background: #0b1421;
+}
+#activity input {
+  cursor: text;
+}
+#activity button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+@media (hover: hover) {
+  #activity :is(button:enabled, select):hover {
+    border-color: var(--activity-accent);
+  }
+}
+#activity :focus-visible,
+[data-activity-open]:focus-visible {
+  outline: 3px solid #ffcf7e;
+  outline-offset: 2px;
+}
+#activity a {
+  color: var(--activity-accent);
+  text-underline-offset: 3px;
+}
+#activity #activity-status,
+#activity .activity-meta,
+#activity-list small {
+  font-size: 0.85rem;
+  color: var(--activity-muted);
+}
+#activity-recents:empty,
+#activity-list:empty,
+#activity-target:empty {
+  display: none;
+}
+#activity-recents {
+  max-height: 24vh;
+  overflow: auto;
+}
+#activity-recents summary {
+  font-weight: 650;
+  cursor: pointer;
+  color: var(--activity-accent);
+  padding: 6px 0;
+}
+#activity-recents label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-right: 12px;
+  font-size: 0.9rem;
+}
+#activity #remember-apps {
+  flex: none;
+  width: 1rem;
+  min-height: 1rem;
+  accent-color: var(--activity-accent);
+}
+#activity #activity-recents ol {
+  padding-left: 1.5rem;
+  line-height: 2;
+}
+#activity #activity-list {
+  list-style: none;
+  min-height: 8rem;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+#activity-list li {
+  padding: 12px 4px;
+  border-top: 1px solid var(--activity-border);
+}
+#activity .activity-meta {
+  justify-content: flex-start;
+  gap: 5px 10px;
+  margin-bottom: 6px;
+}
+#activity .activity-meta button {
+  color: var(--activity-accent);
+  background: #153831;
+  border-color: transparent;
+  font-size: 0.85rem;
+  min-height: 32px;
+  padding: 5px 9px;
+}
+#activity .activity-meta time {
+  margin-left: auto;
+}
+#activity #activity-list a {
+  display: block;
+  color: inherit;
+  text-decoration: none;
+  font-weight: 450;
+}
+@media (hover: hover) {
+  #activity #activity-list a:hover {
+    color: var(--activity-accent);
+    text-decoration: underline;
+  }
+}
+#activity-list :is(strong, .activity-subject, span[dir]),
+#activity-target {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+#activity-list :is(strong, .activity-subject),
+#activity-target {
+  -webkit-line-clamp: 2;
+}
+#activity-list .activity-subject {
+  margin-top: 6px;
+}
+#activity .activity-subject:is(button) {
+  min-height: 32px;
+  padding: 5px 8px;
+  color: var(--activity-accent);
+  font-size: 0.85rem;
+  text-align: start;
+}
+@media (max-width: 34rem) {
+  #activity #activity-room {
+    order: 1;
+    flex-basis: 100%;
+  }
+  #activity #activity-feed {
+    flex-basis: 8rem;
+  }
+  #activity :is(button, select, input) {
+    padding-inline: 8px;
+  }
+}

@@ -18,6 +18,15 @@
 #                           queue-broker.security.cab (#6925), vaulted
 #                           in BWS as cloudflare.access.queue-broker-
 #                           client-id / -client-secret.
+#   GITHUB_APP_ID / GITHUB_APP_PRIVATE_KEY_PKCS8 /
+#   GITHUB_APP_INSTALLATION_IDS
+#                           fleet GitHub App (5612056) material for
+#                           the #32397 sync-queue dispatcher
+#                           (src/dispatch.ts); same secret names as
+#                           fleet-hosted. Key vaulted in BWS as
+#                           github-app.developing-today-fleet.private-key
+#                           (stored PKCS#8 base64url). Absent any of
+#                           the three, the dispatcher no-ops.
 name = "github-ci"
 main = "src/index.ts"
 compatibility_date = "2025-09-15"
@@ -28,7 +37,7 @@ workers_dev = true
 # age threshold (design D4.2). Registered in
 # doc/fleet-schedule-registry.md (Surface 7).
 [triggers]
-crons = ["*/5 * * * *"]
+crons = ["*/5 * * * *", "17 4 * * *"]
 
 [vars]
 # Turso -> D1 move (2026-11-25): d1gw://<db> goes through the d1-gateway
@@ -44,8 +53,23 @@ EVENTS_BROKER_URL = "https://queue-broker.security.cab"
 # the sink table itself; the direct INSERT in sink.ts remains the
 # outage fallback (unset this var to revert to it).
 
+# Check orchestrator (#34661 one-time checklist, item 3 — enabled
+# 2026-12-28 on Drew's order): "on" turns on automatic check dispatch
+# on push / pull_request webhooks (index.ts gates both on this exact
+# value). App 5612056 carries Checks: Read & Write, accepted on the
+# developing-today, developing-today-forks, and dezren39 installations.
+CHECK_ORCHESTRATOR_ENABLED = "on"
+
 # The d1-gateway Worker's Gateway entrypoint (pkgs/d1-gateway/worker).
 [[services]]
 binding = "D1GW"
 service = "d1-gateway"
 entrypoint = "Gateway"
+
+# GitHub App check-run orchestrator vars:
+#   CHECK_ORCHESTRATOR_ENABLED   = "on" to auto-dispatch checks on push/PR webhooks
+#                                  (set to "on" in [vars] above, 2026-12-28, #34661)
+#   CHECK_ORCHESTRATOR_REPOS     = comma-separated repo allowlist (defaults to FLEET_REPOS)
+#   CHECK_BLACKSMITH_FALLBACK_MS = queued-time ms before Blacksmith falls back to ubuntu-24.04 (default 300000)
+# Requires GitHub App (5612056) permissions: Checks (Read & Write) + webhook events
+# `check_run` and `check_suite` for GitHub UI "Re-run" manual triggers.

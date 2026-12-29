@@ -1,0 +1,21 @@
+{
+  "end": "2026-12-09",
+  "passes": [
+    {
+      "duplicates": 0,
+      "pass": 1,
+      "reported_total": 4,
+      "unique_rows": 4
+    },
+    {
+      "duplicates": 0,
+      "pass": 2,
+      "reported_total": 4,
+      "unique_rows": 4
+    }
+  ],
+  "repo": "developing-today-forks/opencode",
+  "stable": true,
+  "start": "2026-12-08",
+  "union_unique_rows": 4
+}

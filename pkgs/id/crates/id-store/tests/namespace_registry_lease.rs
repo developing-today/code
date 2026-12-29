@@ -21,6 +21,7 @@ use id_store::namespace_registry::{
     AdminScopeAuthorizer, LeaseRecord, MutationContext, MutationKind, RegistryState,
     RegistryStateError,
 };
+use proptest::prelude::*;
 
 const ADMIN_SCOPE: &str = "registry-admin";
 
@@ -250,6 +251,33 @@ fn leases_survive_a_persistence_round_trip() {
         decoded.lease(&worlds()),
         Some(LeaseRecord { expires_at: 1_060 })
     );
+}
+
+#[test]
+fn lease_remaining_ttl_is_relative_and_safe_at_expiry() {
+    let record = LeaseRecord { expires_at: 1_060 };
+    assert_eq!(record.remaining_ttl_ms(1_000), Some(60_000));
+    assert_eq!(record.remaining_ttl_ms(1_060), Some(0));
+    assert_eq!(record.remaining_ttl_ms(u64::MAX), Some(0));
+    assert_eq!(
+        LeaseRecord {
+            expires_at: u64::MAX
+        }
+        .remaining_ttl_ms(0),
+        None
+    );
+}
+
+proptest! {
+    /// Oracle: for every pair of caller-clock seconds, the adapter returns
+    /// exactly the nonnegative remaining duration in milliseconds, or None
+    /// when that duration cannot be represented; it never exports expiry.
+    #[test]
+    fn lease_remaining_ttl_matches_relative_duration(expiry in any::<u64>(), now in any::<u64>()) {
+        let remaining_seconds = expiry.saturating_sub(now);
+        let expected = remaining_seconds.checked_mul(1_000);
+        prop_assert_eq!(LeaseRecord { expires_at: expiry }.remaining_ttl_ms(now), expected);
+    }
 }
 
 #[test]

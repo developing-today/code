@@ -9,6 +9,7 @@ import {
   createTursoSnapshotsRemote,
 } from "../src/remote-stores.ts";
 import { AlertsStore } from "../src/alerts.ts";
+import type { SqlClient } from "../src/sql-client.ts";
 import type { ActivitySourceStatus, IngestionFile } from "../src/activity.ts";
 
 // SQLite is the execution oracle, not a string-only SQL snapshot.
@@ -288,6 +289,53 @@ test("alerts partial-index dedupe, JSON preference merge and ack are preserved",
   expect(updated.classes).toEqual({ critical: true, digest: false });
   db.close();
 });
+
+test("ack retry repairs event and send ledgers after an interrupted write", async () => {
+  const db = new Database(":memory:");
+  db.exec(`create table alerts_incidents(id text primary key default (lower(hex(randomblob(16)))), source text, incident_key text, severity text, title text, body text, status text default 'open', occurrences integer default 1, first_seen_at text default (strftime('%Y-%m-%dT%H:%M:%fZ','now')), last_seen_at text, delivered_at text, escalated_at text, acked_at text, closed_at text);
+    create unique index alert_open_key on alerts_incidents(source,incident_key) where status <> 'closed';
+    create table alerts_incident_events(id integer primary key, incident_id text, kind text, detail text);
+    create table alerts_notification_sends(id integer primary key, class text, object_ref text, incident_id text, outcome text, sent_at text, acted_on_at text);
+    create table alerts_push_subscriptions(id text default 'sub', endpoint text unique, p256dh text, auth text, classes text, quiet text, user_agent text, last_seen_at text, created_at text, gone_count integer default 0);`);
+  const base = localClient(db);
+  let failAckEvent = true;
+  const flaky: SqlClient = {
+    ref: base.ref,
+    async query<T>(sql: string): Promise<T[]> {
+      if (failAckEvent && sql.includes("insert into") && sql.includes("incident_events") && sql.includes("'acked'")) {
+        failAckEvent = false;
+        throw new Error("injected acknowledgement event failure");
+      }
+      return base.query<T>(sql);
+    },
+  };
+  const store = new AlertsStore(flaky);
+  const { incident } = await store.postIncident({
+    source: "test",
+    key: "retry-ack",
+    severity: "critical",
+    title: "retry",
+  });
+  await store.logSend({ class: "critical", objectRef: "retry-ack", incidentId: incident.id, outcome: "sent" });
+
+  await expect(store.ackIncident(incident.id)).rejects.toThrow("injected acknowledgement event failure");
+  expect((await store.getIncident(incident.id))?.status).toBe("acked");
+  expect(
+    await base.query(`select * from alerts_incident_events where incident_id = '${incident.id}' and kind = 'acked'`),
+  ).toHaveLength(0);
+  expect((await store.listSends())[0].acted_on_at).toBeNull();
+
+  expect((await store.ackIncident(incident.id)).transitioned).toBe(false);
+  expect(
+    await base.query(`select * from alerts_incident_events where incident_id = '${incident.id}' and kind = 'acked'`),
+  ).toHaveLength(1);
+  expect((await store.listSends())[0].acted_on_at).not.toBeNull();
+  expect((await store.ackIncident(incident.id)).transitioned).toBe(false);
+  expect(
+    await base.query(`select * from alerts_incident_events where incident_id = '${incident.id}' and kind = 'acked'`),
+  ).toHaveLength(1);
+  db.close();
+});
 test("transport fails closed on HTTP and malformed envelopes", async () => {
   const c = createTursoStoreClient("https://example.test", "test", (async () => new Response("{}")) as any);
   await expect(c.query("select 1")).rejects.toThrow("malformed");
@@ -313,6 +361,53 @@ test("snapshots preserve numeric and range JSON values and replay dedupes", asyn
   expect((await store.readAll())[0].value).toBe(42);
   await store.append([{ ...base, value: { low: 1, high: 3 } }]);
   expect((await store.readAll())[1].value).toEqual({ low: 1, high: 3 });
+  db.close();
+});
+test("snapshot dashboard coalesces reads without masking explicit history or new writes", async () => {
+  const db = new Database(":memory:");
+  db.exec(
+    `create table agg_usage_snapshots(snapshot_key text primary key,ts text,service_id text,metric_id text,unit text,source text,value text,limit_value real,resets_at text,observed_by text)`,
+  );
+  const sqlite = localClient(db);
+  let reads = 0;
+  let fail = true;
+  const client = {
+    ...sqlite,
+    async query<T>(sql: string): Promise<T[]> {
+      if (sql.startsWith("select")) {
+        reads++;
+        if (fail) throw new Error("temporary read failure");
+      }
+      return sqlite.query<T>(sql);
+    },
+  };
+  const store = createTursoSnapshotsRemote(async () => client);
+  const directWriter = createTursoSnapshotsRemote(async () => sqlite);
+  const base = {
+    ts: "2026-11-18T00:00:00.000Z",
+    serviceId: "service",
+    metricId: "m",
+    value: { low: 1, high: 3 },
+    unit: "usd",
+    source: "api",
+    observedBy: "test",
+  } as const;
+  await store.append([base]);
+  const dashboard = store.readDashboard!;
+  await expect(dashboard()).rejects.toThrow("temporary read failure");
+  fail = false;
+  const [first, second] = await Promise.all([dashboard(), dashboard()]);
+  expect(reads).toBe(2);
+  first[0].value = 99;
+  expect(second[0].value).toEqual(base.value);
+  expect((await dashboard())[0].value).toEqual(base.value);
+  expect(reads).toBe(2);
+  await directWriter.append([{ ...base, value: 42 }]);
+  expect(await store.readAll()).toHaveLength(2);
+  expect(await dashboard()).toHaveLength(1);
+  await store.append([{ ...base, value: 43 }]);
+  expect(await dashboard()).toHaveLength(3);
+  expect(reads).toBe(4);
   db.close();
 });
 test("unknown dialect and unsafe numeric result are rejected", async () => {

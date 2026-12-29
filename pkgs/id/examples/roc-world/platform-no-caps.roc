@@ -1,8 +1,13 @@
 ## Reduced world platform WITHOUT the capability protocol module
 ## (RocCap): a test fixture for roc-cap-demo negative test A (#5957).
-## It is platform.roc with RocCap removed from exposes/imports, so a
-## program or library that depends on platform capabilities fails to
-## compile against it. Do not build real worlds on this platform.
+## It is a minimal platform.roc fixture with RocCap (as well as Term, Ui,
+## and Line) omitted from exposes/imports, so a program or library that
+## depends on platform capabilities fails to compile against it. Do not
+## build real worlds on this platform.
+##
+## ABI boundary: verified line-for-line against ./ABI.md (`plaza_*`, v1) and
+## ./platform.roc — exports all 16 `plaza_*` Wasm32 symbols and provides all 8
+## `roc_*` host callbacks while intentionally omitting `RocCap` from `exposes`.
 
 platform ""
     requires {
@@ -32,7 +37,7 @@ platform ""
     targets: {
         inputs_dir: "targets/",
         x64musl: { inputs: ["crt1.o", "libhost.a", app, "libc.a", "libzigc.a", "libcompiler_rt.a"] },
-        wasm32: { inputs: ["host.wasm", app], output: Shared, exports: ["plaza_abi_version", "plaza_alloc", "plaza_free", "plaza_init", "plaza_update", "plaza_view", "plaza_layout", "plaza_records", "plaza_wants", "plaza_snapshot", "plaza_restore", "plaza_out_len", "plaza_error_ptr", "plaza_error_len"] },
+        wasm32: { inputs: ["host.wasm", app], output: Shared, exports: ["plaza_abi_version", "plaza_compiler_dialect_version", "plaza_state_codec_version", "plaza_alloc", "plaza_free", "plaza_init", "plaza_update", "plaza_view", "plaza_layout", "plaza_records", "plaza_wants", "plaza_snapshot", "plaza_restore", "plaza_out_len", "plaza_error_ptr", "plaza_error_len"] },
     }
 
 import Screen

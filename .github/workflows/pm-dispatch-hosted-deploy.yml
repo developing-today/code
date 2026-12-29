@@ -1,0 +1,33 @@
+name: pm-dispatch-hosted automatic deploy
+
+# Worker-scoped main-push wrapper for the shared CF versions release
+# workflow (the shape the other shared-workflow Workers already use:
+# pm-notify-deploy.yml, fleet-conductor-hosted-deploy.yml).
+# pm-dispatch-hosted already has a table row in
+# cf-worker-versions-release.yml and its package.json refuses
+# `wrangler deploy` in favour of that workflow, but until now it was
+# reachable only by manual dispatch — the #25898 census found it among
+# the Workers with no automatic deploy workflow. The shared workflow
+# stages the exact main commit at 0%, requires /version to answer the
+# merge SHA, promotes, and records the deployed commit in
+# pm-stack/platform/workers.json. Its workflow_dispatch remains the
+# manual rollback surface.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "pm-stack/dispatch-hosted/**"
+      - ".github/workflows/pm-dispatch-hosted-deploy.yml"
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    uses: ./.github/workflows/cf-worker-versions-release.yml
+    with:
+      worker: pm-dispatch-hosted
+      operation: deploy
+      record_workflow: pm-dispatch-hosted-deploy.yml
+    secrets: inherit

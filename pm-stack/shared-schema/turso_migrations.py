@@ -125,9 +125,15 @@ def split_statements(sql: str) -> list[str]:
 # ---------------------------------------------------------------------
 
 _DROP_PATTERNS = (
-    re.compile(r"^ALTER\s+TABLE\s+\S+\s+ENABLE\s+ROW\s+LEVEL\s+SECURITY$", re.I),
+    re.compile(
+        r"^ALTER\s+TABLE\s+\S+\s+(?:ENABLE|FORCE|NO\s+FORCE)\s+ROW\s+LEVEL\s+SECURITY$",
+        re.I,
+    ),
     re.compile(r"^GRANT\s+", re.I),
     re.compile(r"^COMMENT\s+ON\s+", re.I),
+)
+_DROP_POSTGRES_ONLY_BLOCK = re.compile(
+    r"(?im)^-- turso: omit-postgres-only-block\s*\nDO\s+\$\$[\s\S]*?\$\$\s*;"
 )
 
 _JSONB_TYPEOF = re.compile(
@@ -253,6 +259,7 @@ def translate_statement(stmt: str) -> str | None:
 
 def translate(sql: str) -> list[str]:
     """Translate a whole migration file to SQLite statements."""
+    sql = _DROP_POSTGRES_ONLY_BLOCK.sub("", sql)
     translated: list[str] = []
     for stmt in split_statements(sql):
         result = translate_statement(stmt)

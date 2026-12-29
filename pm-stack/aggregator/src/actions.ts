@@ -203,6 +203,16 @@ export interface DashActionPayload {
    *  with the still-live proposal. */
   proposalRunId?: string;
   proposalUpdatedAt?: string;
+  /** dismiss (#24434): the deterministic snapshot of the published
+   *  item's decision-bearing material facts at dismissal time, plus
+   *  its fingerprint (JSON of the snapshot). Captured by the action
+   *  route from the current published TierItem — no store schema
+   *  change, it rides the payload. A later render whose item
+   *  fingerprint differs resurfaces the card with the changed fact
+   *  cited; a dismiss WITHOUT these fields is a legacy dismissal and
+   *  resurfaces once with that explained (see card-state.ts). */
+  dismissedFacts?: Record<string, unknown>;
+  dismissedFingerprint?: string;
   /** set-delegation-default: the standing auto toggle value. */
   standingAuto?: boolean;
   /** set-needs-order: the Needs-you card ordering (#1456). "urgency" is
@@ -620,6 +630,9 @@ export class ActionsStore {
   private loadPromise: Promise<void> | null = null;
   private writeChain: Promise<void> = Promise.resolve();
   private writeSeq = 0;
+  // Serializes add() so a candidate built from the current state cannot
+  // be committed over a concurrent add built from the same base (#24807).
+  private addChain: Promise<void> = Promise.resolve();
 
   constructor(
     private readonly file: string,
@@ -747,14 +760,19 @@ export class ActionsStore {
   }
 
   // Serialized persists + unique temp path per write - see
-  // CommentsStore.persist (#1509).
-  private persist(): Promise<void> {
+  // CommentsStore.persist (#1509). The record set is snapshotted at
+  // call time (#24807): a persist queued behind another write must not
+  // pick up records that have not themselves been committed yet — the
+  // caller passes its candidate set explicitly when the live set is
+  // not yet the committed one.
+  private persist(snapshot?: readonly DashAction[]): Promise<void> {
+    const records = [...(snapshot ?? this.actions)];
     const run = this.writeChain.then(async () => {
       if (this.remote) {
-        await this.remote.saveAll([...this.actions]);
+        await this.remote.saveAll(records);
         return;
       }
-      const data = { ...this.fileExtras, version: 1 as const, actions: this.actions };
+      const data = { ...this.fileExtras, version: 1 as const, actions: records };
       await mkdir(dirname(this.file), { recursive: true });
       const tmp = `${this.file}.tmp-${process.pid}-${++this.writeSeq}`;
       await writeFile(tmp, JSON.stringify(data, null, 2));
@@ -767,6 +785,11 @@ export class ActionsStore {
   async all(): Promise<DashAction[]> {
     await this.load();
     return [...this.actions].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  }
+
+  async byClientToken(clientToken: string): Promise<DashAction | null> {
+    await this.load();
+    return this.actions.find((action) => action.clientToken === clientToken) ?? null;
   }
 
   async forObject(objectRef: string): Promise<DashAction[]> {
@@ -806,6 +829,15 @@ export class ActionsStore {
    * reply is new work, not a duplicate (Codex P1 on PR #4024).
    */
   async add(input: NewAction): Promise<{ action: DashAction; created: boolean; duplicateOf?: string }> {
+    const run = this.addChain.then(() => this.doAdd(input));
+    this.addChain = run.then(
+      () => {},
+      () => {},
+    );
+    return run;
+  }
+
+  private async doAdd(input: NewAction): Promise<{ action: DashAction; created: boolean; duplicateOf?: string }> {
     await this.load();
     const existing = this.actions.find((a) => a.clientToken === input.clientToken);
     if (existing) return { action: existing, created: false };
@@ -853,12 +885,21 @@ export class ActionsStore {
           }
         : {}),
     };
-    this.actions.push(action);
+    // #24807: build the candidate state and persist IT before it
+    // becomes visible. The live array is only replaced after the
+    // persist succeeds, so a failed add is never readable, never
+    // supersedes its predecessor, and can never be written by a later
+    // successful persist; retrying the same clientToken afterwards
+    // starts from the un-published state and creates exactly one
+    // record.
+    const candidate: DashAction[] = [...this.actions, action];
     if (!duplicate && input.supersedes) {
-      const old = this.actions.find((a) => a.id === input.supersedes);
-      if (old && old.state === "new") old.state = "superseded";
+      const idx = candidate.findIndex((a) => a.id === input.supersedes);
+      const old = candidate[idx];
+      if (old && old.state === "new") candidate[idx] = { ...old, state: "superseded" };
     }
-    await this.persist();
+    await this.persist(candidate);
+    this.actions = candidate;
     return { action, created: true, ...(duplicate ? { duplicateOf: duplicate.id } : {}) };
   }
 
@@ -891,6 +932,17 @@ export class ActionsStore {
     // character straddled the cap.
     a.appliedByRun = capUnits(result.byRun, 200);
     if (result.note) a.resultNote = capUnits(result.note, 2_000);
+    if (result.outcome === "rejected" && a.verb === "restore" && a.supersedes) {
+      const target = this.actions.find((candidate) => candidate.id === a.supersedes);
+      const independentlySuperseded = this.actions.some(
+        (candidate) =>
+          candidate.id !== a.id &&
+          candidate.supersedes === a.supersedes &&
+          candidate.state !== "rejected" &&
+          candidate.state !== "superseded",
+      );
+      if (target?.state === "superseded" && !independentlySuperseded) target.state = "new";
+    }
     await this.persist();
     return { action: a, transitioned: true };
   }

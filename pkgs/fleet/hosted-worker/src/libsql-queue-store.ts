@@ -108,6 +108,19 @@ export const LIBSQL_QUEUE_SCHEMA: string[] = [
   `CREATE TABLE IF NOT EXISTS leases (
     task_id INTEGER PRIMARY KEY, worker_id TEXT NOT NULL,
     lease_until TEXT NOT NULL, heartbeat_at TEXT NOT NULL)`,
+  `CREATE TRIGGER IF NOT EXISTS claim_lease_mirror
+    AFTER UPDATE OF status, worker_id, claimed_at, lease_until ON tasks
+    WHEN NEW.status = 'claimed' AND NEW.worker_id IS NOT NULL
+      AND NEW.lease_until IS NOT NULL
+      AND (OLD.status <> 'claimed'
+        OR NEW.worker_id IS NOT OLD.worker_id
+        OR NEW.claimed_at IS NOT OLD.claimed_at)
+    BEGIN
+      INSERT INTO leases (task_id, worker_id, lease_until, heartbeat_at)
+      VALUES (NEW.id, NEW.worker_id, NEW.lease_until, NEW.updated_at)
+      ON CONFLICT(task_id) DO UPDATE SET worker_id = excluded.worker_id,
+        lease_until = excluded.lease_until, heartbeat_at = excluded.heartbeat_at;
+    END`,
   `CREATE TABLE IF NOT EXISTS lanes (
     lane_id TEXT PRIMARY KEY, worker_id TEXT NOT NULL,
     queue TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1)`,
@@ -279,6 +292,49 @@ export const RESOLUTION_BACKFILL_UPDATES = [
 export const RESOLUTION_CENSUS_SQL = "SELECT count(*) AS n FROM tasks WHERE status IN ('done','cancelled','failed')";
 export const RESOLUTION_RESOLVED_SQL =
   "SELECT count(*) AS n FROM tasks WHERE status IN ('done','cancelled','failed') AND resolution IS NOT NULL";
+// Project only the latest matching task and its last bind event. A full
+// queue read exceeds the D1 response limit even for a single session.
+export const SESSION_TASK_SQL = `WITH picked AS (
+  SELECT id, claimed_at, not_before FROM tasks
+  WHERE CASE WHEN json_valid(progress) THEN json_extract(progress, '$.session_id') END = ?
+  ORDER BY COALESCE(claimed_at, '') DESC, id DESC LIMIT 1
+)
+SELECT picked.*, (
+  SELECT created_at FROM events WHERE task_id = picked.id AND kind = 'session_bound'
+    AND CASE WHEN json_valid(detail) THEN json_extract(detail, '$.session_id') END = ?
+  ORDER BY id DESC LIMIT 1
+) AS started_at FROM picked`;
+
+export function readSessionTask(row: Record<string, unknown> | undefined) {
+  if (!row) return null;
+  const id = intOrNull(row["id"], "id");
+  if (id === null) failWhere("missing session task id");
+  return {
+    id,
+    claimedAt: textOrNull(row["claimed_at"], "claimed_at"),
+    notBefore: textOrNull(row["not_before"], "not_before"),
+    startedAt: textOrNull(row["started_at"], "started_at"),
+  };
+}
+
+export function recheckSql(kind: "quarantine" | "time"): string {
+  const predicate =
+    kind === "quarantine"
+      ? "instr(last_error, 'quarantined by claim path') = 1"
+      : "CASE WHEN json_valid(ready_condition) THEN json_extract(ready_condition, '$.kind') END = 'time'";
+  return `SELECT ${TASK_COLS} FROM tasks WHERE status = 'blocked' AND ${predicate} ORDER BY updated_at, id LIMIT ?`;
+}
+
+// Evaluate lease and event ownership inside the UPDATE, even if a competing
+// writer left the task fields or second-resolution timestamp unchanged.
+export function guardRecheck(conds: string[], args: SqlParam[], recheck: { quarantineEventId?: number }): void {
+  conds.push("NOT EXISTS (SELECT 1 FROM leases WHERE task_id = tasks.id)");
+  if (recheck.quarantineEventId !== undefined) {
+    conds.push("(SELECT MAX(id) FROM events WHERE task_id = tasks.id) = ?");
+    args.push(recheck.quarantineEventId);
+  }
+}
+
 export const TASK_INSERT_COLS = TASK_COLS.split(", ").filter((c) => c !== "id");
 
 export const LEDGER_COLS =
@@ -952,6 +1008,16 @@ export class LibSQLQueueStore implements QueueStore {
       .map((r) => readTask(r as Record<string, unknown>));
   }
 
+  async latestSessionTask(sessionId: string) {
+    const rows = this.db.exec(SESSION_TASK_SQL, sessionId, sessionId).toArray();
+    return readSessionTask(rows[0]);
+  }
+
+  async recheckCandidates(kind: "quarantine" | "time", limit: number): Promise<TaskRow[]> {
+    const rows = this.db.exec(recheckSql(kind), Math.max(0, limit)).toArray();
+    return rows.map((r) => readTask(r as Record<string, unknown>));
+  }
+
   async liveIdentityCandidates(kind: string, statuses: string[]): Promise<TaskRow[]> {
     if (statuses.length === 0) return [];
     const placeholders = statuses.map(() => "?").join(", ");
@@ -1193,7 +1259,12 @@ export class LibSQLQueueStore implements QueueStore {
     return this.db.exec(LANE_SHARE_ROWS_SQL, from, through).toArray().map(readLaneShareRow);
   }
 
-  async conditionalUpdateTask(id: number, guard: Partial<TaskRow>, set: Partial<TaskRow>): Promise<boolean> {
+  async conditionalUpdateTask(
+    id: number,
+    guard: Partial<TaskRow>,
+    set: Partial<TaskRow>,
+    recheck?: { leaseFree: true; quarantineEventId?: number },
+  ): Promise<boolean> {
     const grec = guard as Record<string, unknown>;
     const srec = set as Record<string, unknown>;
     const setCols = Object.keys(srec);
@@ -1203,6 +1274,7 @@ export class LibSQLQueueStore implements QueueStore {
     const guardCols = Object.keys(grec);
     const conds: string[] = ["id = ?"];
     const condArgs: SqlParam[] = [id];
+    if (recheck) guardRecheck(conds, condArgs, recheck);
     for (const c of guardCols) {
       const v = grec[c] ?? null;
       if (v === null) {

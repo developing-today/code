@@ -1,0 +1,422 @@
+/* Shared tokens also flow into the community panel's shadow root. Keep scene,
+   sprite and drawing colors independent of the surrounding Launchpad UI. */
+html[data-id-theme] {
+  color-scheme: var(--id-scheme);
+  accent-color: var(--id-accent);
+  --bg: var(--id-bg);
+  --paper: var(--id-bg);
+  --surface: var(--id-panel);
+  --card: var(--id-panel);
+  --panel: var(--id-panel);
+  --surface-2: var(--id-raised);
+  --bank: var(--id-raised);
+  --control: var(--id-raised);
+  --stroke: var(--id-border);
+  --border: var(--id-border);
+  --line: var(--id-border);
+  --text: var(--id-text);
+  --ink: var(--id-text);
+  --muted: var(--id-muted);
+  --dim: var(--id-muted);
+  --accent: var(--id-accent);
+  --green: var(--id-accent);
+  --leaf: var(--id-accent);
+  --warm: var(--id-warm);
+  --sun: var(--id-warm);
+}
+html[data-id-theme],
+html[data-id-theme] body {
+  background-color: var(--id-bg);
+  color: var(--id-text);
+}
+html[data-id-size],
+html[data-id-size] body {
+  font-size: var(--id-size);
+}
+html[data-id-body-font],
+html[data-id-body-font] body {
+  --sans: var(--id-font);
+  font-family: var(--id-font);
+}
+html[data-id-title-font] :is(h1, h2, h3, h4, h5, h6, .logo) {
+  font-family: var(--id-title-font);
+  overflow-wrap: anywhere;
+}
+html[data-id-code-font] {
+  --mono: var(--id-code-font);
+}
+html[data-id-code-font] :is(pre, code, kbd, samp, .mono) {
+  font-family: var(--id-code-font);
+}
+html[data-id-theme] :focus-visible {
+  outline: 2px solid var(--id-warm);
+  outline-offset: 2px;
+}
+html[data-id-theme] a:not(.button, .logo, .brand, .primary, .home, .skip-link) {
+  color: var(--id-link);
+}
+html[data-id-theme] button.primary {
+  background: var(--id-accent);
+  color: var(--id-on-accent);
+}
+@media (hover: hover) {
+  html[data-id-theme] button.primary:hover {
+    background: var(--id-accent);
+    color: var(--id-on-accent);
+  }
+}
+html[data-id-terminal] :is(h1, h2, .logo, summary, nav [aria-pressed="true"]) {
+  text-shadow: var(--id-glow);
+  letter-spacing: normal;
+}
+html[data-id-terminal] :is(h1, .logo) {
+  color: var(--id-accent);
+}
+html[data-id-terminal] :is(h2, .stats) {
+  color: var(--id-warm);
+}
+html[data-id-terminal] :is(a:not(.button, .primary), .star, .tags b) {
+  text-shadow: var(--id-glow);
+}
+html[data-id-terminal] :is(main, header) :where(button, select, input, textarea, section, #detail, #cards button) {
+  border-radius: 4px;
+}
+
+/* Keep the player's fixed-ink game surfaces readable with a light UI. */
+html[data-id-theme] #surface[data-kind="screen"] {
+  --text: #edf4ff;
+  color: var(--text);
+}
+html[data-id-theme] [data-state="error"] #status {
+  color: var(--id-danger);
+}
+html[data-id-theme] #stage .transport button:is(.accent, [aria-pressed="true"]),
+html[data-id-theme] .transport button:is(.accent, [aria-pressed="true"]) {
+  color: var(--id-on-accent);
+  background: var(--id-accent);
+}
+html[data-id-theme] .transport #tick {
+  color: var(--id-text);
+}
+html[data-id-theme] #bank #grid button {
+  background: var(--id-raised);
+}
+html[data-id-theme] #bank #grid button[aria-pressed="true"] {
+  border-color: var(--id-accent);
+}
+html[data-id-theme] .toolset button[aria-pressed="true"] {
+  background: var(--id-panel);
+  color: var(--id-accent);
+}
+@media (hover: hover) {
+  html[data-id-theme] #bank button:not(.primary):hover {
+    background: var(--id-panel);
+    color: var(--id-accent);
+  }
+}
+html[data-id-theme] #bank summary {
+  color: var(--id-text);
+}
+
+/* A self-contained dialog can be opened from any of the bundled apps. */
+#id-appearance {
+  --ia-bg: var(--id-panel, #151e2c);
+  --ia-panel: var(--id-raised, #1b293c);
+  --ia-border: var(--id-border, #40536a);
+  --ia-text: var(--id-text, #edf4ff);
+  --ia-muted: var(--id-muted, #b6c5d9);
+  --ia-accent: var(--id-accent, #80f1c6);
+  --ia-ink: var(--id-on-accent, #09271e);
+  color-scheme: var(--id-scheme, dark);
+  color: var(--ia-text);
+  background: var(--ia-bg);
+  font:
+    400 clamp(14px, 1rem, 20px) / 1.4 var(--id-font, system-ui),
+    sans-serif;
+  border: 1px solid var(--ia-border);
+  border-radius: 1rem;
+  margin: auto;
+  padding: clamp(12px, 3vw, 22px);
+  width: min(46rem, calc(100vw - 20px));
+  max-width: none;
+  max-height: 95vh;
+  max-height: 95dvh;
+  overflow: auto;
+  overscroll-behavior: contain;
+  text-align: start;
+  overflow-wrap: anywhere;
+  box-shadow: 0 1.2rem 4rem #0005;
+}
+#id-appearance,
+#id-appearance * {
+  box-sizing: border-box;
+}
+#id-appearance::backdrop {
+  background: #02070fc9;
+}
+#id-appearance[open] {
+  display: grid;
+  grid-template-rows: auto auto minmax(6rem, 1fr) auto auto;
+  gap: 0.65em;
+}
+#id-appearance [hidden] {
+  display: none !important;
+}
+#id-appearance .ia-head,
+#id-appearance .ia-foot,
+#id-appearance .ia-tabs {
+  display: flex;
+  gap: 0.5em;
+  align-items: center;
+  justify-content: space-between;
+}
+#id-appearance .ia-title {
+  font:
+    700 1.25em / 1.2 var(--id-title-font, system-ui),
+    sans-serif;
+  text-shadow: var(--id-glow, none);
+}
+#id-appearance button,
+#id-appearance select {
+  font:
+    600 0.92em / 1.25 var(--id-font, system-ui),
+    sans-serif;
+  line-height: 1.3;
+  background: var(--ia-panel);
+  border: 1px solid var(--ia-border);
+  border-radius: 0.65em;
+  color: var(--ia-text);
+  min-width: 0;
+  max-width: 100%;
+  min-height: 44px;
+  height: auto;
+  cursor: pointer;
+  margin: 0;
+  padding: 0.5em 0.8em;
+  touch-action: manipulation;
+}
+#id-appearance :is(button, select, input):focus-visible {
+  outline: 2px solid var(--id-warm, #ffd58a);
+  outline-offset: 2px;
+}
+@media (hover: hover) {
+  #id-appearance button:hover,
+  #id-appearance select:hover {
+    border-color: var(--ia-accent);
+  }
+}
+#id-appearance .ia-close {
+  font: 400 1.6em / 1 system-ui;
+  background: transparent;
+  padding: 0;
+  min-width: 44px;
+}
+#id-appearance .ia-tabs button {
+  flex: 1;
+}
+#id-appearance .ia-tabs [aria-pressed="true"] {
+  color: var(--ia-accent);
+  border-color: var(--ia-accent);
+  box-shadow: inset 0 -2px var(--ia-accent);
+}
+#id-appearance .ia-scroll {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 5px;
+  margin: 0 -5px;
+}
+#id-appearance .ia-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8em), 1fr));
+  gap: 0.65em;
+}
+#id-appearance .ia-tile {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  align-content: start;
+  padding: 0.35em;
+  gap: 0.35em;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+#id-appearance .ia-tile[aria-pressed="true"] {
+  border-color: var(--ia-accent);
+  box-shadow: 0 0 0 2px var(--ia-accent);
+}
+#id-appearance .ia-name {
+  padding: 0.2em;
+}
+#id-appearance .ia-tile[aria-pressed="true"] .ia-name::before {
+  content: "✓ ";
+  color: var(--ia-accent);
+}
+#id-appearance .ia-edition {
+  font-size: 0.7em;
+  color: var(--id-warm, #ffd58a);
+  letter-spacing: 0.04em;
+}
+#id-appearance .ia-sample {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  grid-column: 1 / -1;
+  gap: 0.2em;
+  font-size: 1.55em;
+  padding: 0.45em;
+  border-radius: 0.26em;
+}
+#id-appearance .ia-auto {
+  background-image: linear-gradient(115deg, transparent 48%, #dfeaf6 48%);
+}
+#id-appearance .ia-swatches {
+  display: flex;
+  gap: 0.15em;
+}
+#id-appearance .ia-swatches i {
+  width: 0.58em;
+  height: 0.58em;
+  border-radius: 50%;
+  border: 1px solid #0002;
+}
+#id-appearance .ia-proof {
+  padding: 1rem;
+  border-radius: 0.6rem;
+  background: var(--id-bg, #0b111c);
+  font-size: 1rem;
+  line-height: 1.5;
+}
+#id-appearance .ia-heading {
+  font:
+    700 calc(1.3rem * var(--id-title-scale, 1)) / 1.3 var(--id-title-font, system-ui),
+    sans-serif;
+  color: var(--ia-accent);
+  text-shadow: var(--id-glow, none);
+}
+#id-appearance .ia-code {
+  font: calc(0.9rem * var(--id-code-scale, 1)) / 1.45 var(--id-code-font, monospace);
+  color: var(--id-warm, #ffd58a);
+  margin-top: 0.3em;
+}
+#id-appearance .ia-row {
+  display: grid;
+  grid-template-columns: minmax(5em, 1fr) minmax(0, 2.4fr) minmax(0, 2fr) 4em;
+  align-items: center;
+  gap: 0.5em;
+  padding: 0.6em 0;
+  border-bottom: 1px solid var(--ia-border);
+}
+#id-appearance .ia-row :is(input, select) {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+}
+#id-appearance input[type="range"] {
+  accent-color: var(--ia-accent);
+  padding: 0;
+  height: 44px;
+  cursor: pointer;
+  border: none;
+  background: none;
+}
+#id-appearance .ia-label {
+  font-weight: 650;
+  color: var(--ia-text);
+}
+#id-appearance output {
+  text-align: end;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+}
+#id-appearance .ia-note {
+  color: var(--ia-muted);
+  font-size: 0.83em;
+}
+#id-appearance .ia-type .ia-note {
+  margin-top: 0.6em;
+}
+#id-appearance .ia-save {
+  padding-inline: 2em;
+  background: var(--ia-accent);
+  color: var(--ia-ink);
+  border-color: var(--ia-accent);
+}
+@media (max-width: 42rem) {
+  #id-appearance .ia-row {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 4em;
+  }
+  #id-appearance .ia-row select {
+    grid-column: 2 / -1;
+  }
+  #id-appearance .ia-row input {
+    grid-column: 1 / 3;
+  }
+  #id-appearance .ia-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 23rem) {
+  #id-appearance .ia-edition {
+    grid-column: 1 / -1;
+  }
+  #id-appearance .ia-sample {
+    font-size: 1.2em;
+  }
+}
+@media (max-height: 400px) {
+  #id-appearance[open] {
+    display: block;
+  }
+  #id-appearance .ia-scroll {
+    overflow: visible;
+    margin-block: 0.65em;
+  }
+}
+
+/* Shared accessibility helpers for all /try/* surfaces. */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+.skip-link {
+  position: fixed;
+  top: 8px;
+  left: 8px;
+  z-index: 10000;
+  padding: 0.6rem 0.95rem;
+  border-radius: 8px;
+  border: 2px solid var(--id-warm, #ffd58a);
+  background: var(--id-panel, #151e2c);
+  color: var(--id-text, #edf4ff);
+  font:
+    700 0.92rem / 1.2 var(--id-font, system-ui),
+    sans-serif;
+  text-decoration: none;
+  box-shadow: 0 6px 24px #0008;
+  transform: translateY(-200%);
+  opacity: 0;
+  pointer-events: none;
+}
+html[data-id-theme][data-id-theme] body a.skip-link {
+  background: var(--id-panel, #151e2c);
+  color: var(--id-text, #edf4ff);
+  border-color: var(--id-warm, #ffd58a);
+}
+.skip-link:focus,
+.skip-link:focus-visible {
+  transform: translateY(0);
+  opacity: 1;
+  pointer-events: auto;
+  outline: 2px solid var(--id-warm, #ffd58a);
+  outline-offset: 2px;
+}

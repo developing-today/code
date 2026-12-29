@@ -30,6 +30,18 @@ pub struct SignerSource {
 /// `cert root create` (§§6.2, 24.3).
 #[derive(Debug, Clone)]
 pub struct RootCreateRequest {
+    /// Set name (sugar slice, 2026-12-14): the human name of the
+    /// root SET this bundle belongs to. `None` keeps the historical
+    /// behavior (the manifest name is derived from the organization
+    /// and generation). When set, the manifest records it as the
+    /// set identity (`name`/`slug` become the set name/slug) and
+    /// `new-intermediate`/`new-leaf` resolve the set by it.
+    pub set_name: Option<String>,
+    /// Base domain for the set (sugar slice): recorded in the set
+    /// manifest as `base_domain`; the publish host default and the
+    /// future AIA/CDP base derive from it. `None` = the manifest
+    /// carries no base domain (historical bundles).
+    pub base_domain: Option<String>,
     pub organization: String,
     pub country: String,
     pub algorithms: Vec<AlgorithmId>,
@@ -357,6 +369,13 @@ pub struct BundleManifest {
     /// subject's host).
     pub key_location: String,
     pub cross_signing: Option<String>,
+    /// Base domain of the set this bundle belongs to (sugar slice,
+    /// 2026-12-14): recorded on the ROOT SET manifest by
+    /// `root create --domain` / `new-set --domain`; issuer and leaf
+    /// manifests inherit it from their parent manifest at creation.
+    /// Absent on bundles created before the sugar slice.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_domain: Option<String>,
     pub certificates: Vec<CertRecord>,
     #[serde(default)]
     pub revocations: Vec<RevocationRecord>,

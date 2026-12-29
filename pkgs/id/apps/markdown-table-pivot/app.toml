@@ -1,0 +1,23 @@
+[app]
+id = "markdown-table-pivot"
+name = "Markdown Table & CSV Pivot"
+version = "0.1.0"
+description = "Paste a Markdown table, CSV or TSV a row at a time, then transpose it, pivot it by a column with sum, count, min or max, sort it, and show it as Markdown, CSV or TSV."
+primary_genre = "productivity"
+genres = ["productivity", "dev-tool"]
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/markdown-table-pivot"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "semantic"
+line_mode = true
+wasm_bundle = "web/markdown-table-pivot-web.wasm"
+purity = "pure"
+permissions = []

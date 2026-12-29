@@ -1,0 +1,23 @@
+[app]
+id = "pet-feeding-calc"
+name = "Pet Feeding & Dose Calculator"
+version = "0.1.0"
+description = "Daily food amounts from pet weight and food energy density, plus weight-based dose arithmetic with confirm-with-your-vet framing."
+primary_genre = "calculator"
+genres = ["calculator", "everyday-tool"]
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/pet-feeding-calc"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "semantic"
+line_mode = true
+wasm_bundle = "web/pet-feeding-calc-web.wasm"
+purity = "pure"
+permissions = []

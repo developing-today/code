@@ -1,0 +1,708 @@
+name: tofu-cloudflare
+
+# CI tier policy: see .github/ci-policy.md.
+#
+# Non-destructive OpenTofu validation, live import-inventory check, plan, and
+# guarded apply workflow for infra/cloudflare (#28198, #25899, #25896).
+# Triggers are workflow_call and workflow_dispatch ONLY; push delivery stays
+# owned by fleet-delivery.yml.
+
+on:
+  workflow_call:
+    inputs:
+      source_ref:
+        description: "Git ref or SHA to check out (production apply requires origin/main HEAD)"
+        required: false
+        default: "main"
+        type: string
+      mode:
+        description: "Operation mode: validate | plan | import-check | apply"
+        required: false
+        default: "plan"
+        type: string
+      environment:
+        description: "Target environment: production | staging"
+        required: false
+        default: "production"
+        type: string
+      allow_destroy:
+        description: "Allow delete/replace actions (explicit workflow_dispatch only)"
+        required: false
+        default: false
+        type: boolean
+      use_remote_backend:
+        description: "Initialize Cloudflare R2 S3-compatible remote state backend"
+        required: false
+        default: false
+        type: boolean
+    secrets:
+      BWS_ACCESS_TOKEN:
+        required: false
+      CLOUDFLARE_API_TOKEN:
+        required: false
+      CLOUDFLARE_ACCOUNT_ID:
+        required: false
+      R2_ACCESS_KEY_ID:
+        required: false
+      R2_SECRET_ACCESS_KEY:
+        required: false
+  workflow_dispatch:
+    inputs:
+      source_ref:
+        description: "Git ref or SHA to check out (production apply requires origin/main HEAD)"
+        required: false
+        default: "main"
+        type: string
+      mode:
+        description: "Operation mode"
+        required: false
+        default: "plan"
+        type: choice
+        options:
+          - validate
+          - plan
+          - import-check
+          - apply
+      environment:
+        description: "Target environment"
+        required: false
+        default: "production"
+        type: choice
+        options:
+          - production
+          - staging
+      allow_destroy:
+        description: "Allow delete/replace actions (explicit manual dispatch only)"
+        required: false
+        default: false
+        type: boolean
+      use_remote_backend:
+        description: "Initialize Cloudflare R2 S3-compatible remote state backend"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: tofu-cloudflare-${{ inputs.environment }}
+  cancel-in-progress: false
+
+env:
+  TOFU_VERSION: "1.13.12"
+  TOFU_SHA256: "febcebe26ebe2929634b30af516666aa37ca41a96d327c05282180e3f135eaa7"
+  TF_IN_AUTOMATION: "1"
+
+jobs:
+  tofu-cloudflare:
+    name: "tofu-cloudflare (${{ inputs.environment }} / ${{ inputs.mode }})"
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Validate workflow inputs and dispatch guards
+        id: guards
+        env:
+          INPUT_MODE: ${{ inputs.mode }}
+          INPUT_ENVIRONMENT: ${{ inputs.environment }}
+          INPUT_ALLOW_DESTROY: ${{ inputs.allow_destroy }}
+          INPUT_USE_REMOTE_BACKEND: ${{ inputs.use_remote_backend }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          case "$INPUT_MODE" in
+            validate|plan|import-check|apply) ;;
+            *)
+              printf 'ERROR: unsupported mode %q (expected validate|plan|import-check|apply)\n' "$INPUT_MODE" >&2
+              exit 2
+              ;;
+          esac
+          case "$INPUT_ENVIRONMENT" in
+            production|staging) ;;
+            *)
+              printf 'ERROR: unsupported environment %q (expected production|staging)\n' "$INPUT_ENVIRONMENT" >&2
+              exit 2
+              ;;
+          esac
+          case "$INPUT_ALLOW_DESTROY" in
+            true|false) ;;
+            *)
+              printf 'ERROR: allow_destroy must be true or false\n' >&2
+              exit 2
+              ;;
+          esac
+          case "$INPUT_USE_REMOTE_BACKEND" in
+            true|false) ;;
+            *)
+              printf 'ERROR: use_remote_backend must be true or false\n' >&2
+              exit 2
+              ;;
+          esac
+          if [[ "$INPUT_ALLOW_DESTROY" == "true" && "$EVENT_NAME" != "workflow_dispatch" ]]; then
+            echo "ERROR: allow_destroy=true is only permitted on explicit workflow_dispatch (got $EVENT_NAME)." >&2
+            exit 1
+          fi
+          {
+            echo "mode=$INPUT_MODE"
+            echo "environment=$INPUT_ENVIRONMENT"
+            echo "allow_destroy=$INPUT_ALLOW_DESTROY"
+            echo "use_remote_backend=$INPUT_USE_REMOTE_BACKEND"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Checkout requested ref
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.source_ref }}
+          fetch-depth: 1
+
+      - name: Enforce production main-only guard
+        id: refcheck
+        env:
+          INPUT_SOURCE_REF: ${{ inputs.source_ref }}
+          INPUT_MODE: ${{ steps.guards.outputs.mode }}
+          INPUT_ENVIRONMENT: ${{ steps.guards.outputs.environment }}
+        run: |
+          set -euo pipefail
+          resolved_sha="$(git rev-parse HEAD)"
+          git fetch --no-tags --depth=1 origin main
+          main_sha="$(git rev-parse origin/main)"
+          printf 'Resolved source_ref %q -> %s (origin/main=%s)\n' "$INPUT_SOURCE_REF" "$resolved_sha" "$main_sha"
+          if [[ "$INPUT_MODE" == "apply" && "$INPUT_ENVIRONMENT" == "production" && "$resolved_sha" != "$main_sha" ]]; then
+            printf 'ERROR: refusing production apply — resolved SHA %s does not match origin/main HEAD %s.\n' "$resolved_sha" "$main_sha" >&2
+            exit 1
+          fi
+          {
+            echo "resolved_sha=$resolved_sha"
+            echo "main_sha=$main_sha"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+
+      - name: Run IaC helper contract tests
+        run: |
+          set -euo pipefail
+          python3 -m py_compile infra/cloudflare/import_inventory.py .github/scripts/check-tofu-plan-safe.py
+          python3 -I infra/cloudflare/test_import_inventory.py -v
+          bash .github/scripts/check-tofu-plan-safe.test.sh
+
+      - name: Install OpenTofu (pinned, checksum-verified)
+        run: |
+          set -euo pipefail
+          tarball="tofu_${TOFU_VERSION}_linux_amd64.tar.gz"
+          curl -fsSL -o "$RUNNER_TEMP/$tarball" \
+            "https://github.com/opentofu/opentofu/releases/download/v${TOFU_VERSION}/$tarball"
+          echo "${TOFU_SHA256}  $RUNNER_TEMP/$tarball" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/tofu-bin"
+          tar -xzf "$RUNNER_TEMP/$tarball" -C "$RUNNER_TEMP/tofu-bin" tofu
+          chmod 0755 "$RUNNER_TEMP/tofu-bin/tofu"
+          echo "$RUNNER_TEMP/tofu-bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/tofu-bin/tofu" version
+
+      - name: Format check and validate infra/cloudflare
+        run: |
+          set -euo pipefail
+          tofu -chdir=infra/cloudflare fmt -check -diff -recursive
+          tofu -chdir=infra/cloudflare init -backend=false -input=false
+          tofu -chdir=infra/cloudflare validate
+
+      - name: Install SHA-256 pinned bws when BWS_ACCESS_TOKEN is present
+        if: steps.guards.outputs.mode != 'validate'
+        env:
+          BWS_ACCESS_TOKEN: ${{ secrets.BWS_ACCESS_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${BWS_ACCESS_TOKEN:-}" ]]; then
+            echo "BWS_ACCESS_TOKEN not set; skipping bws install (will use repo-secret fallback)."
+            exit 0
+          fi
+          bin_dir="${RUNNER_TEMP}/tofu-bws"
+          mkdir -p "$bin_dir"
+          tsv="scripts/muse/pinned-binaries.tsv"
+          row="$(awk -F'\t' '!/^#/ && $1 == "bws" {print $0; exit}' "$tsv")"
+          if [[ -z "$row" ]]; then
+            echo "::warning::bws missing from ${tsv}"
+            exit 0
+          fi
+          url="$(printf '%s\n' "$row" | awk -F'\t' '{print $3}')"
+          sha="$(printf '%s\n' "$row" | awk -F'\t' '{print $4}')"
+          fmt="$(printf '%s\n' "$row" | awk -F'\t' '{print $5}')"
+          tmp="$(mktemp)"
+          curl -fsSL --retry 4 --retry-delay 2 -o "$tmp" "$url"
+          printf '%s  %s\n' "$sha" "$tmp" | sha256sum -c --quiet -
+          if [[ "$fmt" == "zip" ]]; then
+            unzip -qo "$tmp" -d "${bin_dir}/bws-unpack"
+            found="$(find "${bin_dir}/bws-unpack" -type f -name bws | head -n 1)"
+            mv "$found" "${bin_dir}/bws"
+            rm -rf "${bin_dir}/bws-unpack"
+          fi
+          rm -f "$tmp"
+          chmod +x "${bin_dir}/bws"
+          echo "$bin_dir" >> "$GITHUB_PATH"
+
+      - name: Resolve credentials (Fleet/BWS with repo-secret fallback)
+        if: steps.guards.outputs.mode != 'validate'
+        id: creds
+        env:
+          BWS_ACCESS_TOKEN: ${{ secrets.BWS_ACCESS_TOKEN }}
+          FALLBACK_CF_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          FALLBACK_CF_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          FALLBACK_R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          FALLBACK_R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          TFSTATE_BUCKET: ${{ vars.CLOUDFLARE_TFSTATE_BUCKET }}
+          NEED_R2: ${{ steps.guards.outputs.use_remote_backend }}
+        run: |
+          set -euo pipefail
+          resolve_secret() {
+            local env_name="$1"
+            local fleet_key="$2"
+            local fallback_val="$3"
+            local val=""
+            local mode="missing"
+
+            if [[ -n "${BWS_ACCESS_TOKEN:-}" ]]; then
+              if command -v fleet >/dev/null 2>&1; then
+                val="$(fleet secrets get "$fleet_key" 2>/dev/null || true)"
+                if [[ -n "$val" ]]; then
+                  mode="fleet"
+                fi
+              fi
+              if [[ -z "$val" ]] && command -v bws >/dev/null 2>&1; then
+                val="$(bws secret list --output json 2>/dev/null \
+                  | python3 -c 'import json,sys; key=sys.argv[1]; data=json.load(sys.stdin); print(next((s.get("value","") for s in data if s.get("key")==key), ""), end="")' "$fleet_key" 2>/dev/null || true)"
+                if [[ -n "$val" ]]; then
+                  mode="bws"
+                fi
+              fi
+            fi
+
+            if [[ -z "$val" && -n "$fallback_val" ]]; then
+              val="$fallback_val"
+              mode="repo-secrets"
+            fi
+
+            printf 'Credential %s resolution mode: %s\n' "$env_name" "$mode"
+            if [[ -n "$val" ]]; then
+              printf '::add-mask::%s\n' "$val"
+              {
+                printf '%s<<__EOF_SECRET__\n' "$env_name"
+                printf '%s\n' "$val"
+                printf '__EOF_SECRET__\n'
+              } >> "$GITHUB_ENV"
+              printf '%s=%s\n' "${env_name}_MODE" "$mode" >> "$GITHUB_OUTPUT"
+              return 0
+            fi
+            printf '%s=missing\n' "${env_name}_MODE" >> "$GITHUB_OUTPUT"
+            return 1
+          }
+
+          missing=""
+          resolve_secret "CLOUDFLARE_API_TOKEN" "cloudflare.api-token-account-wide" "${FALLBACK_CF_API_TOKEN:-}" || missing="$missing CLOUDFLARE_API_TOKEN"
+          resolve_secret "CLOUDFLARE_ACCOUNT_ID" "cloudflare.account-id" "${FALLBACK_CF_ACCOUNT_ID:-}" || missing="$missing CLOUDFLARE_ACCOUNT_ID"
+
+          if [[ "$NEED_R2" == "true" ]]; then
+            resolve_secret "AWS_ACCESS_KEY_ID" "cloudflare.r2-access-key-id" "${FALLBACK_R2_ACCESS_KEY_ID:-}" || missing="$missing R2_ACCESS_KEY_ID"
+            resolve_secret "AWS_SECRET_ACCESS_KEY" "cloudflare.r2-secret-access-key" "${FALLBACK_R2_SECRET_ACCESS_KEY:-}" || missing="$missing R2_SECRET_ACCESS_KEY"
+            if [[ -z "${TFSTATE_BUCKET:-}" ]]; then
+              missing="$missing vars.CLOUDFLARE_TFSTATE_BUCKET"
+            fi
+          fi
+
+          if [[ -n "$missing" ]]; then
+            printf 'ERROR: missing required credentials/config:%s\n' "$missing" >&2
+            exit 1
+          fi
+
+      - name: Initialize backend (local or R2 remote)
+        if: steps.guards.outputs.mode == 'plan' || steps.guards.outputs.mode == 'apply'
+        env:
+          USE_REMOTE: ${{ steps.guards.outputs.use_remote_backend }}
+          TFSTATE_BUCKET: ${{ vars.CLOUDFLARE_TFSTATE_BUCKET }}
+        run: |
+          set -euo pipefail
+          if [[ "$USE_REMOTE" == "true" ]]; then
+            rm -f infra/cloudflare/backend_override.tf
+            umask 077
+            cat > "$RUNNER_TEMP/backend-r2.hcl" <<EOF
+          bucket                      = "${TFSTATE_BUCKET}"
+          key                         = "infra/cloudflare/terraform.tfstate"
+          region                      = "auto"
+          endpoints                   = { s3 = "https://${CLOUDFLARE_ACCOUNT_ID}.r2.cloudflarestorage.com" }
+          skip_credentials_validation = true
+          skip_metadata_api_check     = true
+          skip_region_validation      = true
+          skip_requesting_account_id  = true
+          skip_s3_checksum            = true
+          use_path_style              = true
+          EOF
+            tofu -chdir=infra/cloudflare init -reconfigure -input=false -backend-config="$RUNNER_TEMP/backend-r2.hcl"
+            echo "Backend initialized: R2 remote state (${TFSTATE_BUCKET})"
+          else
+            cat > infra/cloudflare/backend_override.tf <<'EOF'
+          terraform {
+            backend "local" {}
+          }
+          EOF
+            tofu -chdir=infra/cloudflare init -reconfigure -input=false
+            echo "Backend initialized: local state (non-remote dry mode)"
+          fi
+
+      - name: Collect live Cloudflare read-only snapshot and run import inventory
+        if: steps.guards.outputs.mode == 'import-check'
+        run: |
+          set -euo pipefail
+          python3 -I - <<'PYEOF'
+          import json
+          import os
+          import sys
+          import urllib.error
+          import urllib.request
+
+          token = os.environ["CLOUDFLARE_API_TOKEN"]
+          account_id = os.environ["CLOUDFLARE_ACCOUNT_ID"]
+
+          granted_endpoints = []
+          permission_denied = []
+          not_found_endpoints = []
+
+          def cf_get(path: str):
+              url = f"https://api.cloudflare.com/client/v4{path}"
+              req = urllib.request.Request(
+                  url,
+                  headers={
+                      "Authorization": f"Bearer {token}",
+                      "Content-Type": "application/json",
+                  },
+              )
+              try:
+                  with urllib.request.urlopen(req, timeout=30) as resp:
+                      return json.loads(resp.read().decode("utf-8"))
+              except urllib.error.HTTPError as exc:
+                  if exc.code not in (401, 403, 404):
+                      print(f"ERROR: Cloudflare GET {path} failed with HTTP {exc.code}", file=sys.stderr)
+                  raise
+
+          def cf_list_paged(path: str):
+              items = []
+              page = 1
+              while True:
+                  sep = "&" if "?" in path else "?"
+                  data = cf_get(f"{path}{sep}per_page=100&page={page}")
+                  batch = data.get("result") or []
+                  if isinstance(batch, list):
+                      items.extend(batch)
+                  info = data.get("result_info") or {}
+                  total_pages = int(info.get("total_pages") or 1)
+                  if page >= total_pages:
+                      break
+                  page += 1
+              return items
+
+          def probe_list(endpoint: str, allow_404: bool = False):
+              try:
+                  items = cf_list_paged(endpoint)
+                  granted_endpoints.append({"endpoint": endpoint, "status": 200, "count": len(items)})
+                  return items
+              except urllib.error.HTTPError as exc:
+                  if exc.code in (401, 403):
+                      print(f"PERMISSION_DENIED: GET {endpoint} -> HTTP {exc.code}", file=sys.stderr)
+                      permission_denied.append({"endpoint": endpoint, "status": exc.code})
+                      return []
+                  if allow_404 and exc.code == 404:
+                      not_found_endpoints.append({"endpoint": endpoint, "status": 404})
+                      return []
+                  raise
+
+          def probe_result(endpoint: str, allow_404: bool = False):
+              try:
+                  data = cf_get(endpoint)
+                  res = data.get("result")
+                  if isinstance(res, list):
+                      cnt = len(res)
+                  elif isinstance(res, dict) and isinstance(res.get("buckets"), list):
+                      cnt = len(res["buckets"])
+                  elif isinstance(res, dict) and isinstance(res.get("domains"), list):
+                      cnt = len(res["domains"])
+                  elif res is None:
+                      cnt = 0
+                  else:
+                      cnt = 1
+                  granted_endpoints.append({"endpoint": endpoint, "status": 200, "count": cnt})
+                  return res
+              except urllib.error.HTTPError as exc:
+                  if exc.code in (401, 403):
+                      print(f"PERMISSION_DENIED: GET {endpoint} -> HTTP {exc.code}", file=sys.stderr)
+                      permission_denied.append({"endpoint": endpoint, "status": exc.code})
+                      return None
+                  if allow_404 and exc.code == 404:
+                      not_found_endpoints.append({"endpoint": endpoint, "status": 404})
+                      return None
+                  raise
+
+          zones = probe_list(f"/zones?account.id={account_id}")
+          dns_records = []
+          rulesets = []
+          zone_settings = []
+          cert_packs = []
+          for z in zones:
+              zid = z["id"]
+              for rec in probe_list(f"/zones/{zid}/dns_records"):
+                  rec.setdefault("zone_id", zid)
+                  dns_records.append(rec)
+              for rs in (probe_result(f"/zones/{zid}/rulesets") or []):
+                  if isinstance(rs, dict):
+                      rs.setdefault("zone_id", zid)
+                      rulesets.append(rs)
+              settings_res = probe_result(f"/zones/{zid}/settings")
+              for st in (settings_res or []):
+                  if isinstance(st, dict):
+                      st.setdefault("zone_id", zid)
+                      zone_settings.append(st)
+              for cp in probe_list(f"/zones/{zid}/ssl/certificate_packs", allow_404=True):
+                  cp.setdefault("zone_id", zid)
+                  cert_packs.append(cp)
+
+          r2_buckets = []
+          r2_custom_domains = []
+          raw_buckets = probe_result(f"/accounts/{account_id}/r2/buckets", allow_404=True)
+          bucket_list = (raw_buckets.get("buckets", []) if isinstance(raw_buckets, dict) else (raw_buckets or []))
+          for b in bucket_list:
+              if not isinstance(b, dict):
+                  continue
+              b.setdefault("account_id", account_id)
+              r2_buckets.append(b)
+              bname = b.get("name")
+              if bname:
+                  dom_res = probe_result(
+                      f"/accounts/{account_id}/r2/buckets/{bname}/domains/custom",
+                      allow_404=True,
+                  )
+                  doms = dom_res.get("domains", []) if isinstance(dom_res, dict) else (dom_res or [])
+                  for d in doms:
+                      if isinstance(d, dict):
+                          d.setdefault("account_id", account_id)
+                          d.setdefault("bucket_name", bname)
+                          r2_custom_domains.append(d)
+
+          workers_custom_domains = probe_list(
+              f"/accounts/{account_id}/workers/domains", allow_404=True
+          )
+          for d in workers_custom_domains:
+              if isinstance(d, dict):
+                  d.setdefault("account_id", account_id)
+
+          # Probe additional account-level read-only endpoints for full permission matrix
+          probe_list(f"/accounts/{account_id}/d1/database", allow_404=True)
+          probe_list(f"/accounts/{account_id}/storage/kv/namespaces", allow_404=True)
+          probe_list(f"/accounts/{account_id}/queues", allow_404=True)
+
+          snapshot = {
+              "account_id": account_id,
+              "zones": zones,
+              "dns_records": dns_records,
+              "rulesets": rulesets,
+              "zone_settings": zone_settings,
+              "r2_buckets": r2_buckets,
+              "r2_custom_domains": r2_custom_domains,
+              "workers_custom_domains": workers_custom_domains,
+              "certificate_packs": cert_packs,
+              "permission_denied": permission_denied,
+          }
+          out_path = os.path.join(os.environ["RUNNER_TEMP"], "live-inventory.json")
+          with open(out_path, "w", encoding="utf-8") as fh:
+              json.dump(snapshot, fh, indent=2, sort_keys=True)
+
+          boundary = {
+              "schema": "tofu-cloudflare-permission-boundary/v1",
+              "granted_endpoints": granted_endpoints,
+              "permission_denied": permission_denied,
+              "not_found_endpoints": not_found_endpoints,
+              "counts": {
+                  "granted": len(granted_endpoints),
+                  "denied": len(permission_denied),
+                  "not_found": len(not_found_endpoints),
+              },
+          }
+          boundary_path = os.path.join(os.environ["RUNNER_TEMP"], "permission-boundary.json")
+          with open(boundary_path, "w", encoding="utf-8") as fh:
+              json.dump(boundary, fh, indent=2, sort_keys=True)
+          PYEOF
+          set +e
+          python3 -I infra/cloudflare/import_inventory.py \
+            --tf-dir infra/cloudflare \
+            --live-json "$RUNNER_TEMP/live-inventory.json" \
+            --imports-out "$RUNNER_TEMP/imports.tf" \
+            --report-out "$RUNNER_TEMP/import-report.json"
+          rc=$?
+          set -e
+          python3 -I - "$RUNNER_TEMP/import-report.json" "$RUNNER_TEMP/permission-boundary.json" >> "$GITHUB_STEP_SUMMARY" <<'PYEOF'
+          import json, sys
+          rep = json.load(open(sys.argv[1], encoding="utf-8"))
+          bnd = json.load(open(sys.argv[2], encoding="utf-8"))
+          c = rep["counts"]
+          print("## Cloudflare OpenTofu Import Inventory")
+          print("")
+          print(f"- **matched-import**: `{c['matched-import']}` (existing: `{c['existing_import_blocks']}`, newly emitted: `{c['emitted_import_blocks']}`)")
+          print(f"- **declared-missing-live**: `{c['declared-missing-live']}`")
+          print(f"- **live-unmanaged**: `{c['live-unmanaged']}`")
+          print(f"- **ambiguous**: `{c['ambiguous']}`")
+          print("")
+          print("## Cloudflare Read-Only API Permission Boundary")
+          print("")
+          print("| Endpoint | Status | Count / Note |")
+          print("| --- | --- | --- |")
+          for row in bnd["granted_endpoints"]:
+              print(f"| `{row['endpoint']}` | `200 OK` | `{row['count']}` item(s) |")
+          for row in bnd["permission_denied"]:
+              print(f"| `{row['endpoint']}` | `HTTP {row['status']}` | denied |")
+          for row in bnd["not_found_endpoints"]:
+              print(f"| `{row['endpoint']}` | `HTTP {row['status']}` | not found (optional) |")
+          if bnd["permission_denied"]:
+              print("")
+              print("> **Remediation**: Configure `BWS_ACCESS_TOKEN` with `cloudflare.api-token-account-wide` (or grant scoped read permissions such as Zone DNS Read, Rulesets Read, Zone Settings Read, SSL/Certificates Read, R2 Read, D1 Read, Workers KV Read, and Queues Read on `CLOUDFLARE_API_TOKEN`) and re-run `tofu-cloudflare.yml` with `mode=import-check`.")
+          sys.stderr.write(f"Permission boundary: {bnd['counts']['granted']} granted, {bnd['counts']['denied']} denied, {bnd['counts']['not_found']} not-found\n")
+          PYEOF
+          denied_count="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["counts"]["denied"])' "$RUNNER_TEMP/permission-boundary.json")"
+          if [[ "$denied_count" -gt 0 ]]; then
+            printf 'ERROR: import-check incomplete — %s Cloudflare endpoint(s) returned HTTP 401/403 (see permission-boundary.json and step summary).\n' "$denied_count" >&2
+            exit 1
+          fi
+          exit "$rc"
+
+      - name: Check live Cloudflare Workers drift against deploy/units.json
+        if: steps.guards.outputs.mode == 'import-check'
+        run: |
+          set -euo pipefail
+          set +e
+          python3 -I scripts/check_live_workers_drift.py \
+            --registry deploy/units.json \
+            --live-workers \
+            --fail-on-unaccounted \
+            --out "$RUNNER_TEMP/live-workers-drift.json"
+          rc=$?
+          set -e
+          if [[ -f "$RUNNER_TEMP/live-workers-drift.json" ]]; then
+            python3 -I - "$RUNNER_TEMP/live-workers-drift.json" <<'PYEOF' >> "$GITHUB_STEP_SUMMARY"
+          import json, sys
+          data = json.load(open(sys.argv[1], encoding="utf-8"))
+          c = data["counts"]
+          print("")
+          print("## Live Cloudflare Workers Drift Check")
+          print("")
+          print(f"- **live_total**: `{c['live_total']}`")
+          print(f"- **accounted**: `{c['accounted']}` (`unit`: `{c['unit']}`, `live_resource`: `{c['live_resource']}`, `exclusion`: `{c['exclusion']}`)")
+          print(f"- **unaccounted**: `{c['unaccounted']}`")
+          if data["unaccounted"]:
+              print(f"- **unaccounted_ids**: `{', '.join(data['unaccounted'])}`")
+          sys.stderr.write(f"Live Workers drift: {c['live_total']} live, {c['accounted']} accounted, {c['unaccounted']} unaccounted\n")
+          PYEOF
+          fi
+          exit "$rc"
+
+      - name: Upload import inventory artifacts
+        if: always() && steps.guards.outputs.mode == 'import-check'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tofu-cloudflare-import-${{ steps.guards.outputs.environment }}-${{ github.run_id }}
+          if-no-files-found: ignore
+          retention-days: 14
+          path: |
+            ${{ runner.temp }}/import-report.json
+            ${{ runner.temp }}/imports.tf
+            ${{ runner.temp }}/permission-boundary.json
+            ${{ runner.temp }}/live-workers-drift.json
+
+      - name: Generate plan and enforce zero-destroy guard
+        if: steps.guards.outputs.mode == 'plan' || steps.guards.outputs.mode == 'apply'
+        env:
+          ALLOW_DESTROY: ${{ steps.guards.outputs.allow_destroy }}
+          EVENT_NAME: ${{ github.event_name }}
+          ENVIRONMENT: ${{ steps.guards.outputs.environment }}
+        run: |
+          set -euo pipefail
+          tofu -chdir=infra/cloudflare plan \
+            -input=false \
+            -lock-timeout=5m \
+            -var="cloudflare_account_id=${CLOUDFLARE_ACCOUNT_ID}" \
+            -out="$RUNNER_TEMP/tfplan"
+          tofu -chdir=infra/cloudflare show -json "$RUNNER_TEMP/tfplan" > "$RUNNER_TEMP/tfplan.json"
+          guard_args=(
+            --plan-json "$RUNNER_TEMP/tfplan.json"
+            --environment "$ENVIRONMENT"
+            --summary-out "$RUNNER_TEMP/plan-summary.json"
+            --markdown-out "$RUNNER_TEMP/plan-summary.md"
+          )
+          if [[ "$ALLOW_DESTROY" == "true" && "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            guard_args+=(--allow-destroy)
+          fi
+          set +e
+          python3 -I .github/scripts/check-tofu-plan-safe.py "${guard_args[@]}"
+          rc=$?
+          set -e
+          rm -f "$RUNNER_TEMP/tfplan.json"
+          cat "$RUNNER_TEMP/plan-summary.md" >> "$GITHUB_STEP_SUMMARY"
+          exit "$rc"
+
+      - name: Upload sanitized plan summary artifact
+        if: always() && (steps.guards.outputs.mode == 'plan' || steps.guards.outputs.mode == 'apply')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tofu-cloudflare-plan-summary-${{ steps.guards.outputs.environment }}-${{ github.run_id }}
+          if-no-files-found: ignore
+          retention-days: 14
+          path: |
+            ${{ runner.temp }}/plan-summary.json
+            ${{ runner.temp }}/plan-summary.md
+
+      - name: Apply verified plan and verify empty post-apply plan
+        if: steps.guards.outputs.mode == 'apply'
+        env:
+          ENVIRONMENT: ${{ steps.guards.outputs.environment }}
+          RESOLVED_SHA: ${{ steps.refcheck.outputs.resolved_sha }}
+          MAIN_SHA: ${{ steps.refcheck.outputs.main_sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$ENVIRONMENT" == "production" && "$RESOLVED_SHA" != "$MAIN_SHA" ]]; then
+            printf 'ERROR: refusing production apply — SHA mismatch (%s != %s).\n' "$RESOLVED_SHA" "$MAIN_SHA" >&2
+            exit 1
+          fi
+          tofu -chdir=infra/cloudflare apply -input=false -auto-approve "$RUNNER_TEMP/tfplan"
+          tofu -chdir=infra/cloudflare plan \
+            -input=false \
+            -lock-timeout=5m \
+            -var="cloudflare_account_id=${CLOUDFLARE_ACCOUNT_ID}" \
+            -out="$RUNNER_TEMP/post-tfplan"
+          tofu -chdir=infra/cloudflare show -json "$RUNNER_TEMP/post-tfplan" > "$RUNNER_TEMP/post-tfplan.json"
+          set +e
+          python3 -I .github/scripts/check-tofu-plan-safe.py \
+            --plan-json "$RUNNER_TEMP/post-tfplan.json" \
+            --environment "$ENVIRONMENT" \
+            --require-empty \
+            --summary-out "$RUNNER_TEMP/post-plan-summary.json" \
+            --markdown-out "$RUNNER_TEMP/post-plan-summary.md"
+          rc=$?
+          set -e
+          rm -f "$RUNNER_TEMP/post-tfplan.json" "$RUNNER_TEMP/post-tfplan"
+          if [[ -f "$RUNNER_TEMP/post-plan-summary.md" ]]; then
+            {
+              echo ""
+              echo "### Post-apply empty-plan verification"
+              cat "$RUNNER_TEMP/post-plan-summary.md"
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$rc"
+
+      - name: Scrub temporary plan and backend files
+        if: always()
+        run: |
+          rm -f \
+            "$RUNNER_TEMP/tfplan" \
+            "$RUNNER_TEMP/tfplan.json" \
+            "$RUNNER_TEMP/post-tfplan" \
+            "$RUNNER_TEMP/post-tfplan.json" \
+            "$RUNNER_TEMP/backend-r2.hcl" \
+            "$RUNNER_TEMP/live-inventory.json" \
+            infra/cloudflare/backend_override.tf

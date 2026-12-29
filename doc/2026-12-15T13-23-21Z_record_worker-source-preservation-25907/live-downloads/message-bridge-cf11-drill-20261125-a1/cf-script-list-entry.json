@@ -1,0 +1,25 @@
+{
+  "created_on": "2026-11-25T13:53:34.248165Z",
+  "modified_on": "2026-11-25T13:53:35.360205Z",
+  "id": "message-bridge-cf11-drill-20261125-a1",
+  "tag": "1cfcad5ac65d4c74aab7c9a1d6edf1fd",
+  "tags": null,
+  "deployment_id": "",
+  "tail_consumers": null,
+  "logpush": false,
+  "has_assets": false,
+  "has_modules": true,
+  "etag": "d1cd517247db468ea3467c82048f88ee8c5ca2bb86795ed655c44e02cf05dd39",
+  "handlers": ["fetch", "scheduled"],
+  "named_handlers": [
+    {
+      "name": "MessageStore",
+      "handlers": ["class"]
+    }
+  ],
+  "last_deployed_from": "wrangler",
+  "migration_tag": "cf11-drill-v1",
+  "compatibility_date": "2026-10-25",
+  "usage_model": "standard",
+  "routes": null
+}

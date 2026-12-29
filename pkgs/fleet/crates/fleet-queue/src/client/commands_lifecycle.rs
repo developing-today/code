@@ -900,6 +900,15 @@ pub(super) const NO_CLAIM_EXIT: i32 = 5;
 /// queue. Returns None when the envelope has no counts (an older
 /// broker), so callers fall back to the bare line.
 pub(super) fn no_claim_diagnostic(resp: &Value) -> Option<String> {
+    // #26841: a pick that ran out of its race budget lost to other
+    // claimers; the stream is not empty, so say so before any counts.
+    if resp.get("outcome").and_then(Value::as_str) == Some("contention_exhausted") {
+        let losses = resp.get("race_losses").and_then(Value::as_u64).unwrap_or(0);
+        return Some(format!(
+            "repo-queue: no claim this time — lost {losses} races to other claimers; \
+             claimable tasks remain, retry shortly (#26841)"
+        ));
+    }
     let queued = resp.get("queued")?.as_i64()?;
     let at_cap = resp
         .get("at_cap_queued")
@@ -937,6 +946,9 @@ pub(super) fn claim_output(resp: &Value) -> (Value, i32) {
                 "at_cap_queued",
                 "queued_not_yet_due",
                 "parked_due",
+                // #26841: contention rides along too.
+                "race_losses",
+                "outcome",
             ] {
                 if let Some(v) = resp.get(k) {
                     obj.insert(k.to_string(), v.clone());

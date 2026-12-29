@@ -58,8 +58,14 @@ use crate::metadata::{
 };
 use crate::shards::Tier;
 use crate::stage::{
-    Registry, StagingUnit, check_stage_schema, chunk_artifact_text, open, sha256_hex,
+    Registry, StagingUnit, caller_tier_classification, check_stage_schema, chunk_artifact_text,
+    open, sha256_hex,
 };
+
+/// The decision method recorded on classification records written by
+/// the memory connector: every chunk takes the entry's or file's own
+/// recorded tier.
+pub const MEMORY_CLASSIFICATION_METHOD: &str = "memory-entry-tier";
 use crate::trace::rfc3339_utc;
 
 /// The staging-unit id of the agent-memory corpus — the corpus this
@@ -298,6 +304,16 @@ fn stage_memory_entry_in_transaction(
     let chunks = chunk_artifact_text(&entry.text);
     let source = entry.source_ref();
     let updated_at = entry.updated_at();
+    // The entry's tier is an explicit decision for the whole entry, so
+    // every chunk carries a record at it; without records promotion
+    // fails closed to `secret-bearing` (#21438).
+    let classification = caller_tier_classification(
+        &source,
+        &chunks,
+        entry.sensitivity,
+        now,
+        MEMORY_CLASSIFICATION_METHOD,
+    );
     let legacy_metadata = serde_json::json!({
         "corpus": AGENT_MEMORY_UNIT,
         "agent": entry.agent,
@@ -310,6 +326,7 @@ fn stage_memory_entry_in_transaction(
         "lancedb_id": entry.id,
         "staged_at": now,
         "chunks": chunks.len(),
+        "classification": classification,
     });
     let meta = write_item_metadata_v1(
         ItemMetadataV1Input {
@@ -360,6 +377,9 @@ fn stage_memory_entry_in_transaction(
                             && old.get("category") == legacy_metadata.get("category")
                             && old.get("importance") == legacy_metadata.get("importance")
                             && old.get("sensitivity") == legacy_metadata.get("sensitivity")
+                            // Items staged before classification records
+                            // existed re-stage once so they gain them.
+                            && old.get("classification").is_some()
                     });
             if unchanged {
                 return Ok((id, false));
@@ -1008,6 +1028,16 @@ fn stage_memory_file_in_transaction(
     check_stage_schema(conn)?;
     let chunks = chunk_artifact_text(&file.text);
     let source = file.source_ref();
+    // The file's tier is an explicit decision for the whole file, so
+    // every chunk carries a record at it; without records promotion
+    // fails closed to `secret-bearing` (#21438).
+    let classification = caller_tier_classification(
+        &source,
+        &chunks,
+        file.sensitivity,
+        now,
+        MEMORY_CLASSIFICATION_METHOD,
+    );
     let legacy_metadata = serde_json::json!({
         "corpus": FLEET_MEMORY_UNIT,
         "agent": Option::<String>::None,
@@ -1018,6 +1048,7 @@ fn stage_memory_file_in_transaction(
         "rel_path": file.rel_path,
         "staged_at": now,
         "chunks": chunks.len(),
+        "classification": classification,
     });
     let meta = write_item_metadata_v1(
         ItemMetadataV1Input {
@@ -1065,6 +1096,9 @@ fn stage_memory_file_in_transaction(
                     .is_some_and(|old| {
                         old.get("updated_at") == legacy_metadata.get("updated_at")
                             && old.get("sensitivity") == legacy_metadata.get("sensitivity")
+                            // Items staged before classification records
+                            // existed re-stage once so they gain them.
+                            && old.get("classification").is_some()
                     });
             if unchanged {
                 return Ok((id, false));

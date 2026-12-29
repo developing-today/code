@@ -76,6 +76,32 @@ test('round-trip: agent-supplied fields read back byte-identical', () => {
   assert.equal(entry.pwd, '/nonexistent-dir');
 });
 
+test('record/replay preserve exact numeric lexemes without JavaScript number coercion', () => {
+  const target = tmpTarget();
+  const raw = '{"kind":"numeric-fidelity","large":9007199254740993,"overflow":1e400,"ordinary":1.5}';
+  const result = spawnSync(process.execPath, [recordCli, raw], {
+    env: { ...process.env, AI_RECORDINGS_FILE: target },
+    encoding: 'utf8'
+  });
+  assert.equal(result.status, 0, result.stderr);
+
+  // Oracle: the input's exact numeric tokens must be present in the replayable
+  // JSONL record. JSON.parse/stringify changes the first two tokens.
+  const line = readLines(target)[0];
+  const tokens = Object.fromEntries(
+    ['large', 'overflow', 'ordinary'].map((key) => {
+      const found = line.match(new RegExp(`\\"${key}\\":([^,}]+)`));
+      assert.ok(found, `stored line contains ${key}`);
+      return [key, found[1]];
+    })
+  );
+  assert.deepEqual(tokens, {
+    large: '9007199254740993',
+    overflow: '1e400',
+    ordinary: '1.5'
+  });
+});
+
 test('stamps never overwrite agent-supplied fields', () => {
   const { entry } = normaliseInput(
     JSON.stringify({ ts: 'agent-ts', pwd: '/agent', sentiment: 'good' }),
@@ -166,6 +192,31 @@ test('appendLine writes the whole line in one append', () => {
   assert.deepEqual(readLines(target), ['{"a":1}', '{"b":2}']);
 });
 
+test('appendLine completes short writes and surfaces a write that makes no progress', () => {
+  const target = tmpTarget();
+  const writeSync = fs.writeSync;
+  let shortWrites = 0;
+  fs.writeSync = (fd, buffer, offset, length) => {
+    shortWrites += 1;
+    return writeSync(fd, buffer, offset, Math.min(length, 3));
+  };
+  try {
+    appendLine(target, '{"kind":"complete"}');
+  } finally {
+    fs.writeSync = writeSync;
+  }
+  assert.ok(shortWrites > 1, 'test must exercise multiple writes');
+  assert.deepEqual(readLines(target).map(JSON.parse), [{ kind: 'complete' }]);
+
+  fs.writeSync = () => 0;
+  try {
+    assert.throws(() => appendLine(target, '{"kind":"incomplete"}'), /made no progress/);
+  } finally {
+    fs.writeSync = writeSync;
+  }
+  assert.deepEqual(readLines(target).map(JSON.parse), [{ kind: 'complete' }]);
+});
+
 test('CLI: argument, stdin, quarantine and unwritable all exit 0', () => {
   const target = tmpTarget();
   const env = { ...process.env, AI_RECORDINGS_FILE: target };
@@ -225,6 +276,27 @@ test('CLI: runs main via file symlink and via directory symlink (#2235)', () => 
     entries.map((entry) => entry.kind),
     ['via-file-symlink', 'via-dir-symlink']
   );
+});
+
+test('CLI: executable shebang works through a PATH-style record symlink', { skip: process.platform === 'win32' }, () => {
+  // Oracle: invoking the documented command, not `node record.mjs`, appends
+  // the literal input once. The existing symlink test always supplied node
+  // and therefore passed while this entry point was mode 644 and got EACCES.
+  const target = tmpTarget();
+  const linkDir = fs.mkdtempSync(path.join(os.tmpdir(), 'record-executable-'));
+  try {
+    const link = path.join(linkDir, 'record');
+    fs.symlinkSync(recordCli, link);
+    const result = spawnSync(link, ['{"kind":"executable-symlink"}'], {
+      env: { ...process.env, AI_RECORDINGS_FILE: target },
+      encoding: 'utf8'
+    });
+    assert.equal(result.error, undefined, result.error?.message);
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(readLines(target).map((line) => JSON.parse(line).kind), ['executable-symlink']);
+  } finally {
+    fs.rmSync(linkDir, { recursive: true, force: true });
+  }
 });
 
 test('importing record.mjs as a library does not run main (#2235)', () => {

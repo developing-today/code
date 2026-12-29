@@ -8,6 +8,7 @@
 // and bandLaneChart runs against known band data with assertions on
 // the SVG it produces.
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { renderAa } from "../src/render.ts";
 import { FIXTURE_AA } from "../src/sources/fixtures.ts";
 import type { Provenance } from "../src/model.ts";
@@ -51,8 +52,14 @@ type BandPoint = {
   score?: number | null;
   time?: number | null;
 };
-type Band = { label: string; members: BandPoint[]; choices: BandPoint[]; leader?: BandPoint };
-type BandLaneChart = (title: string, metric: string, axisLabel: string, bands: Band[]) => string;
+type Band = { label: string; ariaLabel?: string; members: BandPoint[]; choices: BandPoint[]; leader?: BandPoint };
+type BandLaneChart = (
+  title: string,
+  metric: string,
+  axisLabel: string,
+  bands: Band[],
+  preserveEmptyLanes?: boolean,
+) => string;
 
 function loadBandLaneChart(): BandLaneChart {
   const script = explorerScript();
@@ -132,6 +139,66 @@ describe("bandLaneChart behavioural (#8600)", () => {
     const [first, second] = circles(svg2);
     expect(first).toContain('r="3.8"');
     expect(second).toContain('r="5"');
+  });
+
+  test("Group 6 keeps speed and tier identity when lanes are empty", () => {
+    const fullFastLabel = "Fastest available (100th percentile) · Tier 1 · ≥ $0.01 · ≤ $0.10";
+    const fullMidLabel = "At least 75th percentile · Tier 2 · > $0.10 · ≤ $1.00";
+    const svg = bandLaneChart(
+      "Lowest price",
+      "cost",
+      "USD / task",
+      [
+        {
+          label: "Fastest (100th) · Tier 1",
+          ariaLabel: fullFastLabel,
+          members: [pt("fast-tier-1", 0.05)],
+          choices: [pt("fast-tier-1", 0.05)],
+        },
+        {
+          label: "Fastest (100th) · Tier 2",
+          ariaLabel: "Fastest available (100th percentile) · Tier 2 · > $0.10 · ≤ $1.00",
+          members: [],
+          choices: [],
+        },
+        {
+          label: "≥ 75th percentile · Tier 2",
+          ariaLabel: fullMidLabel,
+          members: [pt("mid-tier-2", 0.5)],
+          choices: [pt("mid-tier-2", 0.5)],
+        },
+      ],
+      true,
+    );
+
+    expect(svg.match(/class="xpl-band-lane-label"/g)).toHaveLength(3);
+    expect(svg).toContain("Fastest (100th) · Tier 1");
+    expect(svg).toContain("Fastest (100th) · Tier 2");
+    expect(svg).toContain("≥ 75th percentile · Tier 2");
+    expect(svg).toContain(`aria-label="${fullFastLabel}"`);
+    expect(svg).toContain(`<title>${fullFastLabel}</title>`);
+    expect(svg).toContain(`aria-label="Select ${fullFastLabel} — Famfast-tier-1 low — USD / task $0.050"`);
+    expect(svg).toContain('<div class="xpl-band-lane-wrap chart">');
+  });
+
+  test("the rendered explorer supplies every Group 6 cell to the preserved-lane chart", () => {
+    const script = explorerScript();
+    expect(script).toContain('laneLabel: q === 100 ? "Fastest (100th)" : "≥ " + q + "th percentile"');
+    expect(script).toContain('label: target.laneLabel + " · Tier " + (ci + 1)');
+    expect(script).toContain('ariaLabel: target.label + " · " + cell.label');
+    expect(script).toContain("g6Lanes, true");
+  });
+
+  test("lane card surface keeps its labels and white leader ring readable in both themes", () => {
+    const svg = bandLaneChart("T", "cost", "USD / task", [
+      { label: "Tier 1", members: [pt("leader", 1)], choices: [pt("leader", 1)] },
+    ]);
+    const css = readFileSync(new URL("../src/ui.css", import.meta.url), "utf8");
+
+    expect(svg).toContain('<div class="xpl-band-lane-wrap chart">');
+    expect(circles(svg)[0]).toContain('stroke="#fff"');
+    expect(css).toMatch(/\.chart\s*\{[^}]*background:\s*#0d1117/s);
+    expect(css).toMatch(/html\[data-theme="light"\]\s+\.chart\s*\{[^}]*background:\s*#0d1117/s);
   });
 
   test("lo === hi widens: a single cost value lands at the log centre", () => {

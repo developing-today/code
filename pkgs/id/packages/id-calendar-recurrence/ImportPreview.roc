@@ -19,7 +19,8 @@ ImportPreview := {}.{
         Ok(imported) => {
             # Portable.restore guarantees one-off incoming events; build rows
             # before projecting nonconflicting, ordered additions.
-            rows = List.map(imported.state.events, |event| classify(local.events, event))
+            matches = matching_events(local.events, imported.state.events)
+            rows = List.map(imported.state.events, |event| classify(matches, event))
             proposed_additions = List.fold(rows, [], |edits, row| match row {
                 Row.Addition(event) => List.append(edits, Journal.Edit.Add(event))
                 _ => edits
@@ -29,10 +30,19 @@ ImportPreview := {}.{
     }
 }
 
-find_id : List(Journal.Event), Str, U64 -> Try(Journal.Event, {})
-find_id = |local, id, index| match List.get(local, index) {
-    Err(_) => Err({})
-    Ok(event) => if event.id == id { Ok(event) } else { find_id(local, id, index + 1) }
+# Index only IDs named by the portable transfer, never the whole journal.
+# Keep the first local match, as in the original lookup.
+matching_events : List(Journal.Event), List(Journal.Event) -> Dict(Str, Journal.Event)
+matching_events = |local, incoming| {
+    if List.is_empty(incoming) { Dict.empty() }
+    else {
+        wanted = Dict.from_list(List.map(incoming, |event| (event.id, Bool.True)))
+        List.fold(local, Dict.empty(), |found, event| {
+            if Dict.contains(wanted, event.id) and !Dict.contains(found, event.id) {
+                Dict.insert(found, event.id, event)
+            } else { found }
+        })
+    }
 }
 
 normalized : Str -> Str
@@ -44,8 +54,8 @@ same_date = |a, b| a.year == b.year and a.month == b.month and a.day == b.day
 conflict : Journal.Event, Journal.Event, ImportPreview.Conflict -> ImportPreview.Row
 conflict = |existing, incoming, reason| ImportPreview.Row.Conflicted({ id: incoming.id, existing, incoming, reason })
 
-classify : List(Journal.Event), Journal.Event -> ImportPreview.Row
-classify = |local, incoming| match find_id(local, incoming.id, 0) {
+classify : Dict(Str, Journal.Event), Journal.Event -> ImportPreview.Row
+classify = |local, incoming| match Dict.get(local, incoming.id) {
     Err(_) => ImportPreview.Row.Addition(incoming)
     Ok(existing) => match (existing.schedule, incoming.schedule) {
         (Journal.Schedule.OneOff(before), Journal.Schedule.OneOff(after_day)) => {
@@ -143,3 +153,17 @@ expect match Icalendar.export(stamp, [{
         _ => Bool.False
     }
 }
+
+
+index_fixture : List(Journal.Event), List(Journal.Event) -> Bool
+index_fixture = |local, incoming| {
+    found = matching_events(local, incoming)
+    match (Dict.get(found, "keep"), Dict.get(found, "unrelated"), Dict.get(found, "missing")) {
+        (Ok(kept), Err(_), Err(_)) => kept.title == "First"
+        _ => Bool.False
+    }
+}
+expect index_fixture(
+    [entry("unrelated", "Skip", day), entry("keep", "First", day), entry("keep", "Later", next)],
+    [entry("missing", "New", day), entry("keep", "Wire", day)],
+)

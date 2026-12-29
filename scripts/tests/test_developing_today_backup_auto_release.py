@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[2]
 SHARED = ROOT / ".github" / "workflows" / "cf-worker-versions-release.yml"
 AUTO = ROOT / ".github" / "workflows" / "developing-today-backup-deploy.yml"
 HELPER = ROOT / ".github" / "scripts" / "cf-worker-version-release.sh"
+CONFIG = ROOT / "infra" / "github-backup" / "worker" / "cloudflare.config.ts"
 
 
 class DevelopingTodayBackupAutoReleaseContractTest(unittest.TestCase):
@@ -55,6 +56,22 @@ class DevelopingTodayBackupAutoReleaseContractTest(unittest.TestCase):
         self.assertIn("--secrets-file", helper)
         self.assertIn("--version-checker", shared)
         self.assertIn('--var "VERSION:$commit"', helper)
+
+    def test_backup_row_releases_through_the_cf_driver(self):
+        # #35124: this Worker flipped to the cf driver. Its row selects
+        # cf, the shared step passes --cf-bin to the same fail-closed
+        # helper, and the VERSION var is stamped by the project config
+        # (cf has no --var).
+        shared = SHARED.read_text()
+        helper = HELPER.read_text()
+        config = CONFIG.read_text()
+        backup_row = shared.split("developing-today-backup)", 1)[1].split(";;", 1)[0]
+        self.assertIn('driver="cf"', backup_row)
+        self.assertIn('--cf-bin "$CF_BIN"', shared)
+        self.assertIn("--cf-bin", helper)
+        self.assertIn(
+            'VERSION: bindings.text(process.env.GITHUB_SHA ?? "unknown")', config
+        )
 
     def test_shared_workflow_keeps_manual_rollback_surface(self):
         shared = SHARED.read_text()

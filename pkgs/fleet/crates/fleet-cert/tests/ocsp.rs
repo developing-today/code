@@ -13,7 +13,7 @@
 //!   request that produced it.
 
 use fleet_cert::algorithm::AlgorithmId;
-use fleet_cert::bundle::load_bundle;
+use fleet_cert::bundle::{load_bundle, sha256_hex};
 use fleet_cert::chain::parse_cert;
 use fleet_cert::engine;
 use fleet_cert::graph::CrossSigningMode;
@@ -73,6 +73,8 @@ fn build_hierarchy(tmp: &TempDir) -> Hierarchy {
     let root_dir = tmp.path().join("roots");
     engine::create_root_set(
         &RootCreateRequest {
+            set_name: None,
+            base_domain: None,
             organization: "OCSP Test Org".into(),
             country: "US".into(),
             algorithms: vec![AlgorithmId::Ed25519, AlgorithmId::P256],
@@ -269,7 +271,7 @@ fn sign_parse_round_trip_fields() {
             this_update: at,
             next_update: Some(CalendarDuration::days(7).add_to(at).unwrap()),
             signer: OcspSigner::Delegated {
-                cert: h.responder.clone(),
+                cert: Box::new(h.responder.clone()),
                 key_file: "leaf.pk8".into(),
                 source: SignerSource {
                     key_dir: h.responder_dir.join("private/keys"),
@@ -304,4 +306,101 @@ fn sign_parse_round_trip_fields() {
         assert_eq!(key_bytes.len(), 65); // P-256 uncompressed point
     }
     let _ = h.issuer_dir;
+}
+
+/// Sign a good, delegated SHA-256 response with the given window.
+fn good_response(h: &Hierarchy, this_update: Rfc3339, next_update: Option<Rfc3339>) -> Vec<u8> {
+    let serial = fleet_cert::ocsp::unhex(&h.leaf.serial_hex).unwrap();
+    sign_response(&OcspSignRequest {
+        issuer: h.issuer.clone(),
+        leaf_serial: serial,
+        status: OcspStatus::Good,
+        hash: OcspHash::Sha256,
+        produced_at: this_update,
+        this_update,
+        next_update,
+        signer: OcspSigner::Delegated {
+            cert: Box::new(h.responder.clone()),
+            key_file: "leaf.pk8".into(),
+            source: SignerSource {
+                key_dir: h.responder_dir.join("private/keys"),
+            },
+        },
+    })
+    .unwrap()
+}
+
+fn check_ok(checks: &[fleet_cert::chain::Check], name: &str) -> bool {
+    checks
+        .iter()
+        .find(|c| c.name == name)
+        .map(|c| c.ok)
+        .unwrap_or_else(|| panic!("no {name} check in {checks:?}"))
+}
+
+/// RFC 6960 §4.1.1: issuerKeyHash is taken over the value of the
+/// issuer's subjectPublicKey BIT STRING, excluding tag, length and
+/// the unused-bits octet, and never over the whole
+/// SubjectPublicKeyInfo DER (#27188).
+#[test]
+fn issuer_key_hash_is_over_the_key_value_only() {
+    let tmp = TempDir::new("keyhash");
+    let h = build_hierarchy(&tmp);
+    let at = ts(AT);
+    let der = good_response(&h, at, Some(CalendarDuration::days(7).add_to(at).unwrap()));
+    let single = parse_response(&der).unwrap().singles.remove(0);
+
+    let key = fleet_cert::ocsp::public_key_bytes(&h.issuer.der).unwrap();
+    let (_, cert) = x509_parser::prelude::parse_x509_certificate(&h.issuer.der).unwrap();
+    let spki_der = cert.tbs_certificate.subject_pki.raw;
+    let bit_string = &spki_der[spki_der.len() - key.len() - 1..];
+    assert_eq!(bit_string[0], 0, "the key BIT STRING has no unused bits");
+    assert_eq!(&bit_string[1..], key.as_slice());
+
+    assert_eq!(single.issuer_key_hash, sha256_hex(&key));
+    assert_ne!(single.issuer_key_hash, sha256_hex(spki_der));
+    assert_ne!(single.issuer_key_hash, sha256_hex(bit_string));
+    let checks = fleet_cert::ocsp::verify_response(
+        &der,
+        &h.issuer,
+        &fleet_cert::ocsp::unhex(&h.leaf.serial_hex).unwrap(),
+        at,
+    )
+    .unwrap();
+    assert!(check_ok(&checks, "cert-id"));
+}
+
+/// thisUpdate may run at most FRESHNESS_SKEW_SECONDS ahead of the
+/// verifier's clock, nextUpdate bounds the window, and a nextUpdate
+/// before thisUpdate is malformed (#27188).
+#[test]
+fn freshness_window_and_clock_skew_bounds() {
+    let tmp = TempDir::new("skew");
+    let h = build_hierarchy(&tmp);
+    let at = ts(AT);
+    let serial = fleet_cert::ocsp::unhex(&h.leaf.serial_hex).unwrap();
+    let skew = fleet_cert::ocsp::FRESHNESS_SKEW_SECONDS;
+    let week = CalendarDuration::days(7);
+    let fresh_at = |this: Rfc3339, next: Option<Rfc3339>, when: Rfc3339| {
+        let der = good_response(&h, this, next);
+        let checks = fleet_cert::ocsp::verify_response(&der, &h.issuer, &serial, when).unwrap();
+        check_ok(&checks, "freshness")
+    };
+    let shift = |secs: i64| Rfc3339(at.0 + time::Duration::seconds(secs));
+
+    // thisUpdate inside the skew allowance in the future is fresh.
+    let near = shift(skew - 60);
+    assert!(fresh_at(near, Some(week.add_to(near).unwrap()), at));
+    // Beyond the allowance it is not.
+    let far = shift(skew + 60);
+    assert!(!fresh_at(far, Some(week.add_to(far).unwrap()), at));
+    // Exactly at nextUpdate is still fresh; one second later is not.
+    let next = week.add_to(at).unwrap();
+    assert!(fresh_at(at, Some(next), next));
+    let after = Rfc3339(next.0 + time::Duration::seconds(1));
+    assert!(!fresh_at(at, Some(next), after));
+    // nextUpdate before thisUpdate is a malformed window.
+    assert!(!fresh_at(at, Some(shift(-3600)), at));
+    // No nextUpdate: fresh, with the unbounded age called out.
+    assert!(fresh_at(at, None, shift(3600)));
 }

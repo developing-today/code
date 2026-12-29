@@ -1,0 +1,23 @@
+[app]
+id = "knight-tour"
+name = "Knight's Tour"
+version = "0.1.0"
+description = "Move a knight in L-steps to unvisited squares on 8x8, 6x6 or 5x5 boards, with Warnsdorff hints and dead-end detection."
+primary_genre = "puzzle"
+genres = ["puzzle", "logic"]
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/knight-tour"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "text"
+line_mode = true
+wasm_bundle = "web/knight-tour-web.wasm"
+purity = "pure"
+permissions = []

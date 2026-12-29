@@ -19,12 +19,71 @@ Multi-platform Lynx/w3m-style semantic TUI and sanitized HTML viewer.
 - `sanitize <html>` — Sanitize untrusted HTML input directly.
 - `validate <css_or_markup>` — Validate semantic markup/CSS and contrast assertions.
 - `quit` — End session.
+- `challenge` — Start Link Quest (see below); `challenge seed <n>` sets the
+  question-order seed while idle, `challenge off` exits (setup preserved),
+  `challenge restart` retries level 1 (seed/debt preserved).
+- `answer <n>` / bare number, `hint`, `next` — Link Quest controls (below).
+
+Every view ends with a verbatim state-aware `Buttons:` row whose labels are
+exactly commands that work when typed in that state. Commands are
+case/bracket-insensitive (`[Hint]` works), aliases (`play`/`quest`,
+`guess`) canonicalise, and extra words or unknown commands are refused with
+a `NOTICE:` and no effect.
+
+## Link Quest (Arcade Challenge)
+
+`challenge` starts a 6-round sanitizer quiz about the sample pages. The
+seed (from `init`, or `challenge seed <n>` while idle; seed 0 is the
+original order) rotates the question order, and levels above 2 rotate
+further. You have 3 lives; a wrong answer costs one (`DANGER` on the last),
+correct answers score 100–350 points plus a streak bonus, and `hint` costs
+30 points once per round — as debt when the score cannot cover it, repaid
+from the next gain and carried across `challenge off`, `challenge restart`
+and `reset` so it cannot be wiped. Answer with `answer <n>`, a bare number,
+or the round's four `answer <n>` buttons. While a round is live the page is
+pinned to `/sample` and browsing/`sanitize`/`validate` are locked with a
+`NOTICE:` (they would reveal the answers); `challenge off` unlocks them and
+preserves level/seed/debt for the next run. Clearing all 6 rounds wins with
+a grade (S/A/B/C); running out of lives loses (F). `next` after a win starts
+a harder level, `next` after a loss retries the same level. Forged or
+malformed quest saves are clamped to reachable states or discarded with a
+`NOTICE:`.
+
+## Host ABI & Platform Contracts
+
+Declared in `app.toml` and `core/App.roc`:
+
+- **App metadata**: `id = "html-viewer"`, `name = "HTML Viewer"`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`
+- **Program & web interface**: `[program] kind = "roc-world"`, `source = "program/"`; `[interfaces.web] mode = "adapter"`, `route = "/html-viewer"`
+- **Supported platforms (8)**: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Surface & bundle**: `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/html-viewer-web.wasm"`
+- **Source & WANTS contract**: `app.toml:22-23` declares `purity = "impure"` and `permissions = ["http.fetch"]`, while `core/App.roc` (18 inline `expect` tests) returns `wants = |_model| "{}"` at `core/App.roc:157-158` (and asserts `wants(m1) == "{}"` at `core/App.roc:2481`), conforming to [`roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol), [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md), and [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) without yet issuing runtime `http.fetch` capability requests.
+- **Host adapters**:
+  - `program/main.roc` ([`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)): binds `App.program` (`core/App.roc:81-91`)
+  - `web/main.roc` ([`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc), bundle `web/html-viewer-web.wasm`): binds `App.program` (`core/App.roc:81-91`)
+  - `stdio/main.roc` ([`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc), host [`stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig), [`roc-stdio/README.md`](../../examples/roc-stdio/README.md)): binds `App.stdio_program` (`core/App.roc:93-102`)
 
 ## Build & Test
 
+From the repository root inside `nix develop ./pkgs/id`:
+
 ```bash
-roc test pkgs/id/apps/html-viewer/core/main.roc
-bash pkgs/id/apps/html-viewer/program/build.sh
-bash pkgs/id/apps/html-viewer/web/build.sh
-bash pkgs/id/apps/html-viewer/stdio/build.sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/html-viewer/core/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/html-viewer/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/html-viewer/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/html-viewer/stdio/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/html-viewer/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/html-viewer/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/html-viewer/stdio/build.sh
+python3 -I pkgs/id/scripts/roc_app_census.py --check --app html-viewer
 ```
+
+The build scripts emit `program/html-viewer.wasm`, `web/html-viewer-web.wasm`, and `stdio/html-viewer-stdio`.
+
+## Fleet Schedule & CI References
+
+Automated checks and scheduled runs covering `pkgs/id` components are tracked in the repository's central schedule registry and GitHub Actions workflows:
+
+- [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
+- [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC).
+- [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC).

@@ -9,8 +9,17 @@ use std::process::{Command, Output};
 
 use serde_json::Value as Json;
 
+/// Resolves the `atlas-sweep` binary under test: a runtime `CARGO_BIN_EXE_atlas-sweep`
+/// (set when the test package has been relocated) wins over the
+/// compile-time path Cargo baked in at build time.
+fn atlas_sweep_bin() -> PathBuf {
+    std::env::var_os("CARGO_BIN_EXE_atlas-sweep")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_BIN_EXE_atlas-sweep")))
+}
+
 fn sweep(state: &PathBuf, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_atlas-sweep"))
+    Command::new(atlas_sweep_bin())
         .arg("--state-dir")
         .arg(state)
         .args(args)

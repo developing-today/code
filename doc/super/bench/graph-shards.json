@@ -1,0 +1,83 @@
+{
+  "timestamp": "2026-12-19T01:51:56.691Z",
+  "node": "v24.24.0",
+  "cpu": "AMD EPYC 7763 64-Core Processor",
+  "cpuCores": 4,
+  "scope": "Local Node 22 node:sqlite + disk-backed R2 stream + in-memory DO SQLite. Strictly separates local compute/SQLite from Cloudflare WAN RTT.",
+  "tierBenchmarks": [
+    {
+      "rows": 10000000,
+      "schemaMode": "compact-s3.2",
+      "totalObjectRows": 10050000,
+      "fileBytes": 1777512448,
+      "fileGiB": 1.655,
+      "bytesPerRow": 176.9,
+      "exceedsCloudflareD1Cap10GB": false,
+      "loadMs": 21240,
+      "indexMs": 15447.2,
+      "totalBuildMs": 36687.2,
+      "rowsPerSec": 273937,
+      "queries": {
+        "local_compute_us": {
+          "p50": 6.251,
+          "p95": 30.597,
+          "p99": 95.568
+        },
+        "feeds_ms": {
+          "recent": {
+            "p50": 0.1847,
+            "p95": 0.2601,
+            "p99": 0.7382
+          },
+          "forum": {
+            "p50": 0.1732,
+            "p95": 0.2135,
+            "p99": 0.5271
+          },
+          "mine": {
+            "p50": 0.1025,
+            "p95": 0.1941,
+            "p99": 0.2549
+          },
+          "target": {
+            "p50": 0.1888,
+            "p95": 0.2702,
+            "p99": 0.5842
+          }
+        },
+        "hub_1hop_ms": {
+          "p50": 0.0433,
+          "p95": 0.0583,
+          "p99": 0.0899
+        },
+        "hub_2hop_ms": null,
+        "fts5_room_search_ms": null,
+        "like_fallback_ms": null
+      }
+    }
+  ],
+  "sharded10x10M": {
+    "shards": 10,
+    "rowsPerShard": 10000000,
+    "totalRows": 100000000,
+    "totalBytes": 17697464320,
+    "avgShardGiB": 1.648,
+    "allShardsFitUnder10GB": true,
+    "sequentialBuildTotalMs": 367652.9,
+    "crossShardRecentMergeMs": {
+      "p50": 2.5529,
+      "p95": 4.1508,
+      "p99": 13.4114
+    },
+    "singleShardRoomFeedMs": {
+      "p50": 0.2655,
+      "p95": 0.3557,
+      "p99": 0.656
+    }
+  },
+  "tinyBatchScaling": [],
+  "largeMediaStreaming": [],
+  "saveObjectsLargeStreaming": null,
+  "saveObjectsChurn65536": null,
+  "maxRssKiB": 1562664
+}

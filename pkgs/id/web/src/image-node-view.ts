@@ -20,6 +20,25 @@ import type { EditorView, NodeView } from "prosemirror-view";
  * presentational, so the image's own description has to be carried in
  * the button's name or screen readers lose it.
  */
+/**
+ * Meaningful default alt text derived from a file name (#26259):
+ * directory and extension dropped, separators and camelCase split
+ * into words, camera-style numeric suffixes kept. Returns "" only
+ * when the name carries no words at all, so callers can distinguish
+ * "no description available" from a deliberate decorative empty alt
+ * (the image browser's decorative option sets that explicitly).
+ */
+export function altTextFromFileName(fileName: string): string {
+  const base = fileName.split(/[\\/]/).pop() ?? "";
+  const stem = base.replace(/\.[A-Za-z0-9]{1,8}$/, "");
+  const words = stem
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/[_-]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return words;
+}
+
 function editLabel(alt: unknown): string {
   return typeof alt === "string" && alt.trim() !== "" ? `Edit image alt text: ${alt}` : "Edit image alt text";
 }
@@ -34,6 +53,7 @@ export class ImageNodeView implements NodeView {
 
   // Resize state
   private resizing = false;
+  private resized = false;
   // Sign applied to the horizontal drag delta: the west handles (nw/sw)
   // sit on the LEFT edge, so for them dragging left (negative dx) must
   // GROW the image and dragging right must shrink it — the opposite of
@@ -65,7 +85,7 @@ export class ImageNodeView implements NodeView {
 
     const img = document.createElement("img");
     img.src = node.attrs.src || "";
-    if (node.attrs.alt) img.alt = node.attrs.alt;
+    if (node.attrs.alt != null) img.alt = node.attrs.alt;
     if (node.attrs.title) img.title = node.attrs.title;
     if (node.attrs.width) {
       img.style.width = `${node.attrs.width}px`;
@@ -149,25 +169,25 @@ export class ImageNodeView implements NodeView {
     // programmatic name without a page-global id that could be duplicated.
     label.appendChild(input);
 
-    // Commit on Enter or blur
-    const commit = () => {
+    const finish = (save: boolean, restoreFocus: boolean) => {
+      if (this.popover !== popover) return;
       const newAlt = input.value;
-      if (newAlt !== (this.node.attrs.alt || "")) {
+      // Remove first so any blur from removal cannot commit a second time,
+      // including when the explicit action was Escape.
+      this.hidePopover();
+      if (save && newAlt !== (this.node.attrs.alt || "")) {
         this.updateAttrs({ alt: newAlt });
       }
-      this.hidePopover();
+      if (restoreFocus && this.dom.isConnected) this.dom.focus();
     };
     input.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") {
-        e.preventDefault();
-        commit();
-      }
-      if (e.key === "Escape") {
-        e.preventDefault();
-        this.hidePopover();
-      }
+      if (e.key !== "Enter" && e.key !== "Escape") return;
+      if (e.isComposing) return;
+      e.preventDefault();
+      e.stopPropagation();
+      finish(e.key === "Enter", true);
     });
-    input.addEventListener("blur", commit);
+    input.addEventListener("blur", () => finish(true, false));
 
     // Show width/height info
     const sizeInfo = document.createElement("span");
@@ -183,20 +203,22 @@ export class ImageNodeView implements NodeView {
     this.popover = popover;
 
     // Focus the input
-    requestAnimationFrame(() => input.focus());
+    requestAnimationFrame(() => {
+      if (this.popover === popover && input.isConnected) input.focus();
+    });
   }
 
   private hidePopover(): void {
-    if (this.popover) {
-      this.popover.remove();
-      this.popover = null;
-    }
+    const popover = this.popover;
+    this.popover = null;
+    popover?.remove();
   }
 
   // ── Resize ──
 
   private startResize(e: MouseEvent, corner: string): void {
     this.resizing = true;
+    this.resized = false;
     this.dxSign = corner === "nw" || corner === "sw" ? -1 : 1;
     this.startX = e.clientX;
     this.startY = e.clientY;
@@ -216,6 +238,8 @@ export class ImageNodeView implements NodeView {
     if (!this.resizing) return;
 
     const dx = e.clientX - this.startX;
+    if (dx === 0) return;
+    this.resized = true;
     // Use horizontal delta to maintain aspect ratio. West handles invert
     // the delta (#1389); the min/max clamps below apply after the sign
     // fix, so they bound the final width for every corner.
@@ -235,7 +259,9 @@ export class ImageNodeView implements NodeView {
 
   private onResizeEnd(): void {
     if (!this.resizing) return;
+    const resized = this.resized;
     this.resizing = false;
+    this.resized = false;
     this.dom.classList.remove("pm-image-resizing");
 
     if (this.boundMouseMove) {
@@ -247,7 +273,8 @@ export class ImageNodeView implements NodeView {
       this.boundMouseUp = null;
     }
 
-    // Commit final dimensions
+    // Commit final dimensions only when the pointer actually dragged.
+    if (!resized) return;
     const newWidth = Math.round(this.img.offsetWidth);
     const newHeight = Math.round(this.img.offsetHeight);
     if (newWidth > 0 && newHeight > 0) {
@@ -280,7 +307,8 @@ export class ImageNodeView implements NodeView {
     // (#1392).
     const nextSrc = node.attrs.src || "";
     if (this.img.getAttribute("src") !== nextSrc) this.img.src = nextSrc;
-    if (node.attrs.alt != null) this.img.alt = node.attrs.alt;
+    if (node.attrs.alt == null) this.img.removeAttribute("alt");
+    else this.img.alt = node.attrs.alt;
     this.dom.setAttribute("aria-label", editLabel(node.attrs.alt));
     if (node.attrs.title != null) this.img.title = node.attrs.title;
 

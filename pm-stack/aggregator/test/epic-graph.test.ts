@@ -385,6 +385,30 @@ describe("epicGraph", () => {
     expect(refs).toEqual([R(95), R(98)]);
   });
 
+  test("Project Status Done is not downstream open work or an unresolved blocker", () => {
+    const pool = [
+      item({ number: 1, title: "Epic", kind: "Epic" }),
+      item({ number: 2, epicRef: R(1), status: " Done ", labels: ["effort/l"], blockedBy: [R(90)] }),
+      item({ number: 3, epicRef: R(1), labels: ["effort/xs"], blockedBy: [R(90)] }),
+      item({ number: 4, epicRef: R(1), blockedBy: [R(91)] }),
+      item({ number: 5, epicRef: R(1), blockedBy: [R(92)] }),
+      item({ number: 90, kind: "Epic" }),
+      item({ number: 91, status: "Done", blockedBy: [R(93)] }),
+      item({ number: 92, blockedBy: [R(91)] }),
+      item({ number: 93, kind: "Epic" }),
+    ];
+
+    const graph = epicGraph(pool, R(1));
+    const shared = graph.rankedBlockers.find((blocker) => blocker.ref === R(90))!;
+    expect(shared.downstreamCount).toBe(1);
+    expect(shared.knownEffortWeight).toBe(1);
+    expect(shared.downstreamItems.map((downstream) => downstream.ref)).toEqual([R(3)]);
+    expect(graph.rankedBlockers.some((blocker) => blocker.ref === R(91) || blocker.ref === R(93))).toBe(false);
+    expect(graph.rankedBlocked.map((row) => row.ref)).toEqual([R(3), R(5)]);
+    expect(graph.blockedCount).toBe(2);
+    expect(epicSelector(pool)[0]).toMatchObject({ doneCount: 1, blockedCount: 2 });
+  });
+
   test("external count is computed before the node cap (Codex round-3)", () => {
     const pool = [
       item({ number: 1, title: "Epic", kind: "Epic" }),
@@ -823,6 +847,26 @@ describe("renderProgramProject per-epic dependency graph (#3973)", () => {
     expect(html).toContain("not a promise that every item is immediately unblocked");
     expect(html).toContain("longest blocked chain");
     expect(html).toContain("Open items by their worst blocker's downstream reach");
+  });
+
+  test("renders Project Done as resolved and excludes it from downstream contributor links", () => {
+    const pool = [
+      item({ number: 1, title: "Epic", kind: "Epic" }),
+      item({ number: 2, epicRef: R(1), status: "Done", labels: ["effort/l"], blockedBy: [R(90)] }),
+      item({ number: 3, epicRef: R(1), labels: ["effort/xs"], blockedBy: [R(90)] }),
+      item({ number: 4, epicRef: R(1), blockedBy: [R(91)] }),
+      item({ number: 90 }),
+      item({ number: 91, status: "Done" }),
+    ];
+    const html = renderWith(pool);
+    const rankingStart = html.indexOf("Primary ranking — blockers by downstream open work");
+    const rankingEnd = html.indexOf("<h5>Open items by their worst blocker's downstream reach</h5>", rankingStart);
+    const ranking = html.slice(rankingStart, rankingEnd);
+
+    expect(ranking).toContain("1 distinct open downstream item; known effort weight 1; 0 unsized contributors");
+    expect(ranking).toContain("/issues/3");
+    expect(ranking).not.toContain("/issues/2");
+    expect(html).toContain("(resolved)");
   });
 
   test("a pool with no eligible epic says unavailable, not an empty graph", () => {

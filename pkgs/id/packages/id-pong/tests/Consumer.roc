@@ -16,3 +16,29 @@ expect match complete {
         _ => Bool.False
     }
 }
+
+expect {
+    turns : List(Pong.Tick)
+    turns = List.repeat({ left: Pong.Move.Hold, right: Pong.Move.Hold }, 4)
+    match Pong.replay_bounded(turns, 4) {
+        Ok(record) => match List.get(record.accepted, 3) {
+            Ok(entry) => match entry.event {
+                Pong.Event.PaddleHit(Pong.Side.Right) =>
+                    entry.ordinal == 4 and record.state.sequence == 4 and record.state.ball.x == 8
+                _ => Bool.False
+            }
+            Err(_) => Bool.False
+        }
+        Err(_) => Bool.False
+    }
+}
+
+expect match Pong.replay_bounded(List.repeat({ left: Pong.Move.Hold, right: Pong.Move.Hold }, 4), 3) {
+    Err(TooManyTicks) => Bool.True
+    _ => Bool.False
+}
+
+expect match Pong.replay_bounded([], 0) {
+    Ok(record) => record.state.sequence == 0 and List.is_empty(record.accepted)
+    Err(_) => Bool.False
+}

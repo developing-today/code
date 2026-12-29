@@ -10,6 +10,8 @@
 //! opt-out takes effect on the next session, when the endpoint is bound
 //! again. A record already published stays on the DHT until its TTL ends.
 
+pub mod directory;
+
 use std::collections::BTreeSet;
 
 use iroh::{address_lookup::AddressLookupBuilder, endpoint::Builder};
@@ -49,8 +51,36 @@ impl DhtPolicy {
     }
 
     /// Whether the endpoint uses the DHT.
+    #[must_use]
     pub const fn is_on(&self) -> bool {
         matches!(self, Self::Server | Self::Endpoint(_))
+    }
+
+    /// Whether the DHT is completely disabled.
+    #[must_use]
+    pub const fn is_off(&self) -> bool {
+        matches!(self, Self::Off)
+    }
+
+    /// Whether the DHT is enabled by a server-wide setting rather than per-world opt-in.
+    #[must_use]
+    pub const fn is_server_wide(&self) -> bool {
+        matches!(self, Self::Server)
+    }
+
+    /// Whether `world` is explicitly listed in the per-world opt-in set.
+    #[must_use]
+    pub fn has_opted_in_world(&self, world: &str) -> bool {
+        matches!(self, Self::Endpoint(worlds) if worlds.contains(world))
+    }
+
+    /// Number of worlds that explicitly opted in (zero when off or server-wide).
+    #[must_use]
+    pub fn opted_in_count(&self) -> usize {
+        match self {
+            Self::Off | Self::Server => 0,
+            Self::Endpoint(worlds) => worlds.len(),
+        }
     }
 
     /// The worlds that opted in, in name order. Empty when the DHT is off or server-wide.
@@ -131,5 +161,27 @@ mod tests {
             policy.opted_in().collect::<Vec<_>>(),
             ["world-a", "world-b"]
         );
+    }
+
+    #[test]
+    fn test_policy_inspection_helpers_distinguish_modes_and_worlds() {
+        let off = DhtPolicy::Off;
+        assert!(off.is_off());
+        assert!(!off.is_server_wide());
+        assert_eq!(off.opted_in_count(), 0);
+        assert!(!off.has_opted_in_world("world-a"));
+
+        let server = DhtPolicy::from_server(true);
+        assert!(!server.is_off());
+        assert!(server.is_server_wide());
+        assert_eq!(server.opted_in_count(), 0);
+        assert!(!server.has_opted_in_world("world-a"));
+
+        let endpoint = DhtPolicy::from_worlds(["world-b", "world-a"]);
+        assert!(!endpoint.is_off());
+        assert!(!endpoint.is_server_wide());
+        assert_eq!(endpoint.opted_in_count(), 2);
+        assert!(endpoint.has_opted_in_world("world-a"));
+        assert!(!endpoint.has_opted_in_world("world-c"));
     }
 }

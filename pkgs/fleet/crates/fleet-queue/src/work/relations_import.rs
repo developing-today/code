@@ -18,12 +18,12 @@
 //! caller, and the pass is read-only against GitHub by construction
 //! — the trait has no write surface at all.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use super::relations::{
     BLOCKS_REACH_DEFAULT_BOUND, CanonicalEdge, Edge, EdgeEnd, EdgeStatus, NativeEdgeSpec,
-    NativeImportMode, NativeLink, Provenance, RelationError, Resolution, check_blocks_insert,
-    increment_decimal, native_link_edge_spec, transition,
+    NativeImportMode, NativeLink, Provenance, Relation, RelationError, Resolution,
+    check_blocks_insert, increment_decimal, native_link_edge_spec, transition,
 };
 
 /// A source of native relationship facts about one issue at a time.
@@ -142,14 +142,20 @@ pub fn import_native_links(
 ) -> Result<ImportReport, RelationError> {
     let links = source.native_links(task)?;
     let mut report = ImportReport::default();
+    if mode == NativeImportMode::Off {
+        return Ok(report);
+    }
     let mut next_edge_id = context.first_edge_id;
+    let mut used_edge_ids: HashSet<String> =
+        committed.iter().map(|edge| edge.edge_id.clone()).collect();
     // The graph the cycle check reads: committed plus this pass's
     // admissions, in admission order.
     let mut graph: Vec<Edge> = committed.to_vec();
     // Canonical forms this pass restated (admitted or already
-    // present); anything imported-and-active about `task` outside
+    // present); anything imported-and-active owned by `task` outside
     // this set has disappeared upstream.
     let mut restated: Vec<CanonicalEdge> = Vec::new();
+    let owner_source_ref = format!("native-import:{}", task.key());
 
     for link in &links {
         if matches!(link, NativeLink::DuplicateUnnamed) {
@@ -161,18 +167,26 @@ pub fn import_native_links(
             // prose (never an edge), and everything in Off mode.
             continue;
         };
-        restated.push(spec.canonical.clone());
         if graph
             .iter()
             .any(|edge| edge.status == EdgeStatus::Active && edge.canonical() == spec.canonical)
         {
+            restated.push(spec.canonical.clone());
             report.already_present.push(spec.canonical.clone());
             continue;
         }
+        let edge_id_str = next_edge_id.to_string();
+        if used_edge_ids.contains(&edge_id_str) {
+            return Err(RelationError::InvalidSchema {
+                detail: format!(
+                    "first_edge_id allocation collides with committed edge_id {edge_id_str}"
+                ),
+            });
+        }
         let mut provenance = context.provenance.clone();
-        provenance.source_ref = Some(format!("native-import:{}", task.key()));
+        provenance.source_ref = Some(owner_source_ref.clone());
         let candidate = Edge {
-            edge_id: next_edge_id.to_string(),
+            edge_id: edge_id_str.clone(),
             revision: "1".to_string(),
             relation: spec.canonical.relation,
             role: spec.canonical.role,
@@ -208,22 +222,28 @@ pub fn import_native_links(
                 continue;
             }
         }
-        next_edge_id += 1;
+        next_edge_id = next_edge_id
+            .checked_add(1)
+            .ok_or_else(|| RelationError::InvalidSchema {
+                detail: "edge_id allocation overflow".to_string(),
+            })?;
+        used_edge_ids.insert(edge_id_str);
+        restated.push(spec.canonical);
         graph.push(candidate.clone());
         report.admitted.push(candidate);
     }
 
-    // Resolved-history preservation: imported edges about this issue
-    // that this pass did not restate are resolved, not dropped.
-    // Edges the pass itself rejected are not in `committed`, so a
-    // refused edge can never masquerade as a resolved one.
+    // Resolved-history preservation: only imported edges owned by
+    // `task`'s one-side import pass that were not restated are
+    // resolved; edges owned by the opposite endpoint are left
+    // untouched.
     for edge in committed {
         if edge.status != EdgeStatus::Active
             || edge.reason_code != super::relations::EdgeOrigin::Imported
         {
             continue;
         }
-        if edge.source != *task && edge.target != *task {
+        if !is_owned_imported_edge(edge, task, &owner_source_ref) {
             continue;
         }
         if restated.contains(&edge.canonical()) {
@@ -236,7 +256,7 @@ pub fn import_native_links(
         resolved.updated_at = context.at.clone();
         resolved.resolution = Some(Resolution {
             reason: "native_link_removed_upstream".to_string(),
-            evidence_ref: Some(format!("native-import:{}", task.key())),
+            evidence_ref: Some(owner_source_ref.clone()),
             override_: false,
             expires_at: None,
             successor_edge_id: None,
@@ -246,6 +266,20 @@ pub fn import_native_links(
     }
 
     Ok(report)
+}
+
+/// Returns true iff `edge` belongs to `task`'s one-side import pass.
+fn is_owned_imported_edge(edge: &Edge, task: &EdgeEnd, owner_source_ref: &str) -> bool {
+    if let Some(source_ref) = edge.provenance.source_ref.as_deref() {
+        if source_ref.starts_with("native-import:") {
+            return source_ref == owner_source_ref;
+        }
+    }
+    match edge.relation {
+        Relation::Blocks | Relation::Hierarchy => edge.target == *task,
+        Relation::Duplicates => edge.source == *task || edge.target == *task,
+        _ => false,
+    }
 }
 
 #[cfg(test)]
@@ -467,5 +501,78 @@ mod tests {
         assert!(again.admitted.is_empty());
         assert_eq!(again.already_present.len(), 1);
         assert!(again.resolved.is_empty());
+    }
+
+    #[test]
+    fn dep04_import_other_endpoint_does_not_resolve_peer_owned_edge() {
+        // Importing the blocker (`work("4")`) must not resolve the
+        // imported `4 blocks 5` edge owned by `work("5")`'s one-side
+        // `BlockedBy` import.
+        let mut target_source = FixtureNativeSource::new();
+        target_source.add(&work("5"), vec![NativeLink::BlockedBy(work("4"))]);
+        let pass_target = import_native_links(
+            &[],
+            &work("5"),
+            &target_source,
+            NativeImportMode::Enforce,
+            &context(1),
+        )
+        .unwrap();
+        assert_eq!(pass_target.admitted.len(), 1);
+
+        let mut blocker_source = FixtureNativeSource::new();
+        blocker_source.add(&work("4"), vec![NativeLink::Blocks(work("5"))]);
+        let pass_blocker = import_native_links(
+            &pass_target.admitted,
+            &work("4"),
+            &blocker_source,
+            NativeImportMode::Enforce,
+            &context(2),
+        )
+        .unwrap();
+        assert!(pass_blocker.admitted.is_empty());
+        assert!(pass_blocker.resolved.is_empty());
+    }
+
+    #[test]
+    fn dep04_import_off_mode_does_not_resolve_committed_imported_edges() {
+        let mut source = FixtureNativeSource::new();
+        source.add(&work("5"), vec![NativeLink::BlockedBy(work("4"))]);
+        let pass_on = import_native_links(
+            &[],
+            &work("5"),
+            &source,
+            NativeImportMode::Shadow,
+            &context(1),
+        )
+        .unwrap();
+        assert_eq!(pass_on.admitted.len(), 1);
+
+        let pass_off = import_native_links(
+            &pass_on.admitted,
+            &work("5"),
+            &source,
+            NativeImportMode::Off,
+            &context(2),
+        )
+        .unwrap();
+        assert!(pass_off.admitted.is_empty());
+        assert!(pass_off.resolved.is_empty());
+    }
+
+    #[test]
+    fn dep04_import_rejects_edge_id_collision_with_committed_graph() {
+        let committed = vec![hard_blocks("10", work("1"), work("2"))];
+        let mut source = FixtureNativeSource::new();
+        source.add(&work("5"), vec![NativeLink::BlockedBy(work("4"))]);
+        let err = import_native_links(
+            &committed,
+            &work("5"),
+            &source,
+            NativeImportMode::Shadow,
+            &context(10),
+        )
+        .unwrap_err();
+        assert_eq!(err.code(), "invalid_schema");
     }
 }

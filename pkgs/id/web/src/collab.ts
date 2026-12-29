@@ -41,8 +41,11 @@ import { Node } from "prosemirror-model";
 import { Step } from "prosemirror-transform";
 import { markCursorFresh, onInitReceived, removeCursor, setConnectionState, updateCursor } from "./cursors";
 import { type ContentMode, type EditorInstance, getSchema, getSendableSteps, initEditor } from "./editor";
+import { recordRecentlyOpened } from "./home";
 import { closeImageBrowser } from "./image-browser";
 import { MAX_STEPS_MESSAGE_BYTES, MAX_STEPS_PER_MESSAGE, stepWireSize } from "./collab-step-budget";
+
+export { planStepBatch, type StepBatchPlan } from "./collab-step-budget";
 
 export { MAX_STEPS_MESSAGE_BYTES, MAX_STEPS_PER_MESSAGE, stepWireSize } from "./collab-step-budget";
 
@@ -106,12 +109,84 @@ export function stepBatch<T>(steps: readonly T[], sizeOf: (step: T) => number = 
   return batch;
 }
 
+/**
+ * Explicit conflict state for unmergeable divergence (#26263).
+ *
+ * Before this, a divergent reconnect silently overwrote the local
+ * document: the Init handler destroyed the editor and re-initialized
+ * it from server state, discarding every unconfirmed local step with
+ * no trace. Now divergence freezes the local copy as a named conflict
+ * draft, keeps both versions, and live sync stays frozen until the
+ * user picks a resolution — only then may sync resume.
+ */
+export type CollabConflictResolution = "mine" | "theirs" | "manual";
+
+export interface CollabConflictState {
+  status: "conflict";
+  docId: string;
+  /** Name the frozen local copy is kept under. */
+  draftName: string;
+  localDoc: unknown;
+  remoteDoc: unknown;
+  localVersion: number;
+  remoteVersion: number;
+}
+
+/** Deterministic conflict-draft name: `<file> (conflict v<remoteVersion>)`. */
+export function conflictDraftName(name: string | undefined, docId: string, remoteVersion: number): string {
+  return `${name ?? docId} (conflict v${remoteVersion})`;
+}
+
+export function createCollabConflict(args: {
+  docId: string;
+  name?: string;
+  localDoc: unknown;
+  remoteDoc: unknown;
+  localVersion: number;
+  remoteVersion: number;
+}): CollabConflictState {
+  return {
+    status: "conflict",
+    docId: args.docId,
+    draftName: conflictDraftName(args.name, args.docId, args.remoteVersion),
+    localDoc: args.localDoc,
+    remoteDoc: args.remoteDoc,
+    localVersion: args.localVersion,
+    remoteVersion: args.remoteVersion,
+  };
+}
+
+/**
+ * Resolve a conflict. Returns the document that becomes the synced
+ * state and `resumeSync: true` — sync may only resume after this.
+ * "manual" requires the merged document the user produced.
+ */
+export function resolveCollabConflict(
+  conflict: CollabConflictState,
+  choice: CollabConflictResolution,
+  manualDoc?: unknown,
+): { status: "resolved"; doc: unknown; version: number; resumeSync: true } {
+  switch (choice) {
+    case "mine":
+      return { status: "resolved", doc: conflict.localDoc, version: conflict.remoteVersion, resumeSync: true };
+    case "theirs":
+      return { status: "resolved", doc: conflict.remoteDoc, version: conflict.remoteVersion, resumeSync: true };
+    case "manual":
+      if (manualDoc === undefined) throw new Error("manual conflict resolution requires the merged document");
+      return { status: "resolved", doc: manualDoc, version: conflict.remoteVersion, resumeSync: true };
+  }
+}
+
 export interface CollabConnection {
   ws: WebSocket;
   docId: string;
   disconnect: () => void;
   editor: EditorInstance | null;
   mode: ContentMode | null;
+  /** Non-null while a divergence is frozen awaiting resolution (#26263). */
+  conflict: CollabConflictState | null;
+  /** Resolve the frozen conflict; returns the synced document, or null when no conflict is open. */
+  resolveConflict: (choice: CollabConflictResolution, manualDoc?: unknown) => unknown;
 }
 
 export type StatusCallback = (status: "connecting" | "connected" | "disconnected" | "error") => void;
@@ -153,6 +228,7 @@ export function initCollab(
   onStatus?: StatusCallback,
   onEditorReady?: (editor: EditorInstance) => void,
   onNewVersion?: (hash: string, name: string) => void,
+  onConflict?: (conflict: CollabConflictState) => void,
 ): CollabConnection {
   // Build query parameters for the WebSocket URL (no token — sent as first message)
   const params = new URLSearchParams();
@@ -209,6 +285,15 @@ export function initCollab(
   // nothing. Cleared on Update, on Init (fresh session), and on the
   // resync error path.
   let stepsInFlight = false;
+
+  // Explicit conflict state (#26263): non-null while a divergent
+  // reconnect is frozen awaiting a pick-mine / pick-theirs /
+  // merge-manually resolution. While set, handleEditorChange sends
+  // nothing (sync is frozen) but the editor stays alive, so no local
+  // keystroke is lost; the Init that diverged is kept here so a
+  // "theirs"/"manual" resolution can adopt it.
+  let conflictState: CollabConflictState | null = null;
+  let conflictMode: ContentMode = "raw";
 
   const updateStatus = (status: "connecting" | "connected" | "disconnected" | "error"): void => {
     if (onStatus) onStatus(status);
@@ -289,6 +374,12 @@ export function initCollab(
   // Listen for editor changes and send steps: [1, version, steps, clientID]
   const handleEditorChange = (): void => {
     if (!editorInstance) return;
+    if (conflictState) {
+      // Sync is frozen until the conflict is resolved (#26263). The
+      // edit stays in the local document (and in the frozen draft).
+      conflictState = { ...conflictState, localDoc: editorInstance.view.state.doc.toJSON() };
+      return;
+    }
     if (stepsInFlight) {
       // The pending steps are already with the server; the Update
       // handler re-invokes this once they confirm (#15146).
@@ -297,7 +388,6 @@ export function initCollab(
 
     console.log("[collab] handleEditorChange triggered");
     const sendable = getSendableSteps(editorInstance.view);
-    console.log("[collab] sendable:", sendable);
     if (sendable) {
       const batch = stepBatch(sendable.steps, stepWireSize);
       if (batch.length === 0) {
@@ -327,8 +417,8 @@ export function initCollab(
     let frame: unknown;
     try {
       frame = unpackr.unpack(new Uint8Array(data));
-    } catch (err) {
-      console.error("[collab] Failed to decode MessagePack message:", err);
+    } catch {
+      console.error("[collab] Failed to decode MessagePack message");
       return;
     }
     if (!Array.isArray(frame)) {
@@ -380,11 +470,8 @@ export function initCollab(
         // rejected here, at the frame boundary, instead.
         try {
           Node.fromJSON(getSchema(mode), docRecord);
-        } catch (err) {
-          console.error(
-            "[collab] Dropping malformed Init message: document does not parse against the mode schema:",
-            err,
-          );
+        } catch {
+          console.error("[collab] Dropping malformed Init message: document does not parse against the mode schema");
           return;
         }
         documentMode = mode;
@@ -398,7 +485,9 @@ export function initCollab(
           console.log("[collab] Initializing editor with server version:", version, "mode:", mode);
           editorInstance = initEditor(container, docRecord, version, mode, sendCursor, filename);
           myClientID = editorInstance.clientID;
-          console.log("[collab] Our clientID:", myClientID);
+          // #26264: a validated Init is a real document open; feed the
+          // home recents list (reconnects do not re-record).
+          if (filename) recordRecentlyOpened(filename);
 
           // Set up event listener for editor changes
           container.addEventListener("editor:change", handleEditorChange);
@@ -407,12 +496,42 @@ export function initCollab(
           if (onEditorReady) {
             onEditorReady(editorInstance);
           }
+        } else if (
+          (() => {
+            // Divergence check (#26263): unconfirmed local steps plus a
+            // server document that differs from the local one is an
+            // unmergeable divergence — prosemirror-collab cannot rebase
+            // across a fresh Init. Freeze instead of overwriting.
+            const pending = getSendableSteps(editorInstance.view);
+            if (!pending) return false;
+            const localDoc: unknown = editorInstance.view.state.doc.toJSON();
+            if (JSON.stringify(localDoc) === JSON.stringify(docRecord)) return false;
+            conflictState = createCollabConflict({
+              docId,
+              name: filename,
+              localDoc,
+              remoteDoc: docRecord,
+              localVersion: getVersion(editorInstance.view.state),
+              remoteVersion: version,
+            });
+            conflictMode = mode;
+            stepsInFlight = false;
+            console.error("[collab] Divergent reconnect, resolve the conflict to resume sync");
+            updateStatus("error");
+            if (onConflict) onConflict(conflictState);
+            return true;
+          })()
+        ) {
+          // Conflict frozen: the local editor (and every unconfirmed
+          // keystroke in it) stays exactly as it was; sync resumes
+          // only via resolveConflict.
         } else {
           // Reconnect — destroy old editor and re-initialize with fresh server state.
           // The server sends a full Init with potentially different version/doc after
           // reconnect, so the ProseMirror collab plugin must be re-created to avoid
           // version mismatch errors.
           console.log("[collab] Reconnect: re-initializing editor, server version:", version);
+          const hadFocus = editorInstance.view.hasFocus();
           container.removeEventListener("editor:change", handleEditorChange);
           // The view is about to be destroyed; the image browser overlay
           // would outlive it on document.body (#1381).
@@ -421,9 +540,11 @@ export function initCollab(
 
           editorInstance = initEditor(container, docRecord, version, mode, sendCursor, filename);
           myClientID = editorInstance.clientID;
-          console.log("[collab] Reconnect: new clientID:", myClientID);
 
           container.addEventListener("editor:change", handleEditorChange);
+          if (hadFocus) {
+            editorInstance.view.focus();
+          }
 
           // Re-notify that editor is ready (re-enables save button etc.)
           if (onEditorReady) {
@@ -461,7 +582,7 @@ export function initCollab(
         }
 
         if (steps.length > 0) {
-          console.log("[collab] Received update with", steps.length, "steps, clientIDs:", clientIDs);
+          console.log("[collab] Received update with", steps.length, "steps");
 
           // Parse every step before applying any: a step that fails
           // Step.fromJSON is a shape error in the frame, so the whole
@@ -471,8 +592,8 @@ export function initCollab(
           let parsedSteps: Step[];
           try {
             parsedSteps = steps.map((s) => Step.fromJSON(editorSchema, s));
-          } catch (err) {
-            console.error("[collab] Dropping malformed Update message: unparseable step:", err);
+          } catch {
+            console.error("[collab] Dropping malformed Update message: unparseable step");
             break;
           }
 
@@ -495,7 +616,7 @@ export function initCollab(
             // a confirmation, so without this the remainder would stall
             // until the next local edit.
             handleEditorChange();
-          } catch (err) {
+          } catch {
             // Step application failed — editor state is desynchronized.
             // Trigger reconnect to get fresh Init + catch-up from server,
             // unless the same failure keeps coming back after fresh Inits
@@ -508,14 +629,11 @@ export function initCollab(
               currentWs.close(4001, "Step apply failure");
             }
             if (applyFailureStreak >= MAX_APPLY_FAILURES) {
-              console.error(
-                `[collab] Failed to apply steps ${applyFailureStreak} times in a row; not reconnecting:`,
-                err,
-              );
+              console.error(`[collab] Failed to apply steps ${applyFailureStreak} times in a row; stopping reconnects`);
               updateStatus("error");
               break;
             }
-            console.error("[collab] Failed to apply steps, reconnecting:", err);
+            console.error("[collab] Failed to apply steps, reconnecting");
             scheduleReconnect();
           }
         }
@@ -559,34 +677,25 @@ export function initCollab(
         // Note: We no longer filter out own cursor here - the cursor plugin
         // handles displaying own cursor with a distinct style (no tooltip)
 
-        console.log(
-          "[collab] Cursor update from",
-          clientID,
-          "at",
-          head,
-          idleSecs ? `(idle ${idleSecs}s)` : "",
-          clientID === myClientID ? "(own)" : "",
-        );
         updateCursor(editorInstance.view, clientID, head, anchor, name ?? undefined, idleSecs ?? undefined);
         break;
       }
 
       case MSG.ACK: {
         // [3, version]
-        const version = msg[1] as number;
-        console.log("[collab] Steps acknowledged, new version:", version);
+        console.log("[collab] Steps acknowledged");
         break;
       }
 
       case MSG.ERROR: {
         // [5, error]
         const error = msg[1] as string;
-        console.error("[collab] Server error:", error);
+        console.error("[collab] Server error");
 
         // Version mismatch and desync errors are recoverable via reconnect —
         // the server will send a fresh Init with the correct state
         if (typeof error === "string" && (error.includes("Version mismatch") || error.includes("desynchronized"))) {
-          console.log("[collab] Recoverable error — scheduling reconnect to resync:", error);
+          console.log("[collab] Recoverable error — scheduling reconnect to resync");
           stepsInFlight = false;
           connected = false;
           intentionalClose = true;
@@ -621,7 +730,6 @@ export function initCollab(
         // Don't remove our own cursor on disconnect notification
         if (clientID === myClientID) break;
 
-        console.log("[collab] Cursor removed for client", clientID);
         removeCursor(editorInstance.view, clientID);
         break;
       }
@@ -639,7 +747,6 @@ export function initCollab(
           console.error("[collab] Dropping malformed NewVersion message: hash and name must be strings");
           break;
         }
-        console.log("[collab] NewVersion: hash=%s, name=%s", hash, name);
         if (onNewVersion) {
           onNewVersion(hash, name);
         }
@@ -648,10 +755,7 @@ export function initCollab(
 
       case MSG.AUTH_OK: {
         // [9, client_id, name, token?] — server confirmed our identity
-        const authClientId = msg[1] as string;
-        const authName = msg[2] as string | null;
         const refreshedToken = msg[3] as string | null | undefined;
-        console.log("[collab] Auth OK: client_id=%s, name=%s", authClientId, authName);
         // #7854: validate at the boundary, like INIT (#2824). A
         // refreshed token is adopted only when it is a non-empty
         // string: any other truthy value (a number, an object) was
@@ -730,7 +834,7 @@ export function initCollab(
         clearTimeout(connectTimer);
         connectTimer = null;
       }
-      console.log("[collab] Connected to", wsUrl);
+      console.log("[collab] Connected");
       connected = true;
       updateStatus("connected");
       if (editorInstance) {
@@ -753,7 +857,7 @@ export function initCollab(
         clearTimeout(connectTimer);
         connectTimer = null;
       }
-      console.log("[collab] Disconnected:", event.code, event.reason);
+      console.log("[collab] Disconnected:", event.code);
       const wasConnected = connected;
       connected = false;
       // Only reconnect if this was NOT an intentional disconnect.
@@ -781,8 +885,8 @@ export function initCollab(
       }
     };
 
-    socket.onerror = (error): void => {
-      console.error("[collab] WebSocket error:", error);
+    socket.onerror = (): void => {
+      console.error("[collab] WebSocket error");
       updateStatus("error");
     };
 
@@ -833,17 +937,54 @@ export function initCollab(
     updateStatus("disconnected");
   };
 
+  /**
+   * Resolve a frozen conflict (#26263). "mine" keeps the local editor
+   * exactly as it is and unfreezes sync; "theirs"/"manual" adopt the
+   * chosen document by re-initializing the editor at the remote
+   * version. Returns the document that becomes the synced state, or
+   * null when no conflict is open.
+   */
+  const resolveConflict = (choice: CollabConflictResolution, manualDoc?: unknown): unknown => {
+    if (!conflictState || !editorInstance) return null;
+    const resolved = resolveCollabConflict(conflictState, choice, manualDoc);
+    const remoteVersion = conflictState.remoteVersion;
+    conflictState = null;
+    if (choice !== "mine") {
+      container.removeEventListener("editor:change", handleEditorChange);
+      closeImageBrowser();
+      editorInstance.view.destroy();
+      editorInstance = initEditor(
+        container,
+        resolved.doc as Record<string, unknown>,
+        remoteVersion,
+        conflictMode,
+        sendCursor,
+        filename,
+      );
+      myClientID = editorInstance.clientID;
+      documentMode = conflictMode;
+      container.addEventListener("editor:change", handleEditorChange);
+      if (onEditorReady) onEditorReady(editorInstance);
+    }
+    updateStatus("connected");
+    return resolved.doc;
+  };
+
   return {
     get ws() {
       return currentWs as WebSocket;
     },
     docId,
     disconnect,
+    resolveConflict,
     get editor() {
       return editorInstance;
     },
     get mode() {
       return documentMode;
+    },
+    get conflict() {
+      return conflictState;
     },
   };
 }

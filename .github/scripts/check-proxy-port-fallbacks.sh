@@ -75,7 +75,28 @@
 # its row here on purpose.
 set -euo pipefail
 
-repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# Usage: check-proxy-port-fallbacks.sh (no arguments). Anything else is
+# a usage error before any file read (operator-script argument
+# contract, #3352).
+usage() {
+  printf 'usage: %q\n' "$(basename "$0")" >&2
+}
+
+if [[ $# -ne 0 ]]; then
+  printf '%q: unexpected argument: %q\n' "$(basename "$0")" "$1" >&2
+  usage
+  exit 2
+fi
+
+# Resolve symlinks before anchoring (#23967): dirname of the
+# invocation path is the symlink's tree, not this script's tree, so a
+# symlinked invocation would certify the wrong tree.
+script_path="$(readlink -f "${BASH_SOURCE[0]}")" || script_path=""
+if [[ -z $script_path ]]; then
+  printf 'check-proxy-port-fallbacks: cannot resolve script path: %q\n' "${BASH_SOURCE[0]}" >&2
+  exit 2
+fi
+repo_root="$(cd "$(dirname "$script_path")/../.." && pwd)"
 nix_file="$repo_root/home/common/default.nix"
 config_file="$repo_root/.opencode/opencode.jsonc"
 
@@ -83,9 +104,26 @@ config_file="$repo_root/.opencode/opencode.jsonc"
 proxies=(
 )
 
+# The guard certifies agreement between these files; if either is
+# missing or misshapen (directory, FIFO, unreadable shape) there is
+# nothing to certify and grep's exit 2 must not read as "no match"
+# (#23690).
+for guarded in "$nix_file" "$config_file"; do
+  if [[ ! -f $guarded ]]; then
+    printf '::error::guarded file is missing or not a regular file: %q\n' "$guarded"
+    exit 1
+  fi
+done
+
 failed=0
 for entry in "${proxies[@]}"; do
   IFS='|' read -r var let_name script has_config <<<"$entry"
+
+  if [[ ! -f $repo_root/$script ]]; then
+    echo "::error::$script is missing or not a regular file."
+    failed=1
+    continue
+  fi
 
   let_port="$(grep -E "^[[:space:]]*${let_name} = [0-9]+;" "$nix_file" | grep -oE '[0-9]+' | head -1 || true)"
   if [[ -z $let_port ]]; then
@@ -112,8 +150,23 @@ for entry in "${proxies[@]}"; do
   fi
 done
 
-if grep -qE '127\.0\.0\.1:187(4[0-9]|5[01])' "$config_file"; then
+# The same hardcoded port in localhost or IPv6-loopback spelling drifts
+# just as silently; a longer port that merely starts with a guarded one
+# (187440) is a different port and must not match. Equivalent spellings
+# count too (#23826): DNS names are case-insensitive (LOCALHOST), the
+# trailing-dot FQDN form (localhost.) resolves the same, and resolvers
+# accept zero-padded 127 octets (127.000.0.1). URL parsers also
+# normalize hex/decimal/octal/short/trailing-dot IPv4 (0x7f000001,
+# 2130706433, 0177.0.0.1, 127.1, 127.0.0.1.), expanded and IPv4-mapped
+# IPv6 loopback ([0:0:0:0:0:0:0:1], [::ffff:127.0.0.1]), and a
+# leading-zero port (018744) to the same literal (#23980).
+literal_status=0
+grep -qiE '(^|[^0-9a-z._-])((127(\.0*[0-9]{1,3}){3}\.?|127(\.0*[0-9]{1,3}){1,2}|0+177(\.0*[0-9]{1,3}){1,3}\.?|0x0*7f000001|0x0*7f(\.(0x[0-9a-f]+|0*[0-9]{1,3})){1,3}|2130706433|localhost\.?|\[(::0*1|0{1,4}::0*1|0{1,4}(:0{1,4})+:0*1|::ffff:(127(\.0*[0-9]{1,3}){3}|7f00:0*1)|0{1,4}(:0{1,4}){4}:ffff:(127(\.0*[0-9]{1,3}){3}|7f00:0*1))\])):0*187(4[0-9]|5[01])([^0-9]|$)' "$config_file" || literal_status=$?
+if [[ $literal_status -eq 0 ]]; then
   echo "::error::.opencode/opencode.jsonc hardcodes a literal proxy port — use {env:<VAR>:-<port>} so the copies cannot drift (#435)."
+  failed=1
+elif [[ $literal_status -ne 1 ]]; then
+  echo "::error::could not scan .opencode/opencode.jsonc for literal proxy ports (grep exit $literal_status)."
   failed=1
 fi
 

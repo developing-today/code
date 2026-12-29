@@ -5,10 +5,20 @@
 # stdout and exits 0 on a 2xx; prints the failure to stderr and exits 1
 # otherwise.
 #
-# A transient edge/origin failure (curl transport error, HTTP 000/502/503/504)
+# A transient edge/origin failure (curl transport error, HTTP 000/502/503/
+# 504/530 — 530 is Cloudflare's origin error; error 1033 is the
+# dispatch.security.cab tunnel origin being unreachable, #25767/#25773)
 # is retried with a fixed backoff when RETRYABLE=true. The caller sets
 # RETRYABLE=true only when the payload carries a caller-supplied, invocation-
 # stable dedupe_key. Without it, replaying a POST could enqueue a duplicate.
+#
+# One failure class is retried even when RETRYABLE=false: HTTP 530 carrying
+# Cloudflare's "error code: 1033" body is generated at the edge when the
+# tunnel to the origin is down (#25749), so the request provably never
+# reached pm-dispatch and replaying it cannot duplicate server-side state —
+# not even the tracking issue an issue-creating payload would create. A 530
+# without that edge signature is NOT given this exception: it is retried
+# only under the ordinary RETRYABLE rules.
 #
 # Environment:
 #   OIDC_TOKEN                 required  bearer token (audience pm-dispatch)
@@ -23,6 +33,106 @@ set -euo pipefail
 url="${PM_DISPATCH_URL:-https://dispatch.security.cab/v1/tasks}"
 : "${OIDC_TOKEN:?post-task: OIDC_TOKEN is required}"
 : "${PAYLOAD:?post-task: PAYLOAD is required}"
+
+# Fail closed on malformed env before any request (#23900): a
+# whitespace-only/padded/newline-bearing token is not present, it is
+# a forged Authorization header; a garbage payload or retry knob
+# must not reach curl/sleep. Never echo the token value.
+malformed() {
+  echo "::error::pm-dispatch-queue: $1" >&2
+  exit 2
+}
+if [[ ! $OIDC_TOKEN =~ ^[!-~]+$ ]]; then
+  malformed "OIDC_TOKEN is malformed (contains whitespace/control characters)"
+fi
+if [[ ! $url =~ ^https://[^/[:space:][:cntrl:]] ]] || [[ ! $url =~ ^[!-~]+$ ]]; then
+  malformed "PM_DISPATCH_URL must be a whitespace/control-free https:// URL"
+fi
+# The payload must be one JSON object with no duplicate keys at any
+# level: jq (retry-safety checks below) is last-wins, so a duplicated
+# dedupe_key could pass here while a first-wins server sees the
+# empty first value and the retry stops being idempotent.
+if ! printf '%s' "$PAYLOAD" | python3 -c '
+import json, sys
+# Explicit bounds (#23934): size, nesting depth, and node count are
+# capped by name here, not left to parser recursion limits. The byte
+# cap sits above the single-env-string exec limit, so no legitimate
+# task packet (a flat repo/title/prompt/issue object) is affected;
+# the depth/node caps are reachable within that limit and are what
+# a hostile payload actually trips. The walk is iterative.
+MAX_BYTES = 1048576
+MAX_DEPTH = 100
+MAX_NODES = 10000
+raw = sys.stdin.buffer.read(MAX_BYTES + 1)
+if len(raw) > MAX_BYTES:
+    sys.exit(1)
+# String-aware depth pre-scan, so over-deep nesting is refused by
+# the named cap before the recursive JSON parser ever sees it.
+depth = 0
+in_string = False
+escaped = False
+for byte in raw:
+    ch = chr(byte)
+    if in_string:
+        if escaped:
+            escaped = False
+        elif ch == "\\":
+            escaped = True
+        elif ch == chr(34):
+            in_string = False
+        continue
+    if ch == chr(34):
+        in_string = True
+    elif ch in "{[":
+        depth += 1
+        if depth > MAX_DEPTH:
+            sys.exit(1)
+    elif ch in "}]":
+        depth -= 1
+def no_dupes(pairs):
+    obj = {}
+    for k, v in pairs:
+        if k in obj:
+            raise ValueError(f"duplicate key: {k}")
+        obj[k] = v
+    return obj
+try:
+    payload = json.loads(raw.decode("utf-8"), object_pairs_hook=no_dupes,
+                         parse_constant=lambda c: (_ for _ in ()).throw(ValueError(c)))
+except Exception:
+    sys.exit(1)
+if not isinstance(payload, dict):
+    sys.exit(1)
+nodes = 0
+stack = [(payload, 1)]
+while stack:
+    value, depth = stack.pop()
+    nodes += 1
+    if nodes > MAX_NODES or depth > MAX_DEPTH:
+        sys.exit(1)
+    if isinstance(value, dict):
+        stack.extend((v, depth + 1) for v in value.values())
+    elif isinstance(value, list):
+        stack.extend((v, depth + 1) for v in value)
+sys.exit(0)
+'; then
+  malformed "PAYLOAD must be a JSON object with no duplicate keys, at most 1 MiB, nesting depth at most 100, at most 10000 nodes"
+fi
+case "${RETRYABLE:-false}" in
+true | false) ;;
+*) malformed "RETRYABLE must be exactly true or false" ;;
+esac
+if [[ ! ${PM_DISPATCH_MAX_ATTEMPTS:-3} =~ ^[0-9]+$ ]] ||
+  [[ ${PM_DISPATCH_MAX_ATTEMPTS:-3} =~ ^0+$ ]]; then
+  malformed "PM_DISPATCH_MAX_ATTEMPTS must be a positive integer"
+fi
+if [[ ! ${PM_DISPATCH_RETRY_DELAY:-10} =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
+  malformed "PM_DISPATCH_RETRY_DELAY must be a non-negative number"
+fi
+if [[ ! ${PM_DISPATCH_MAX_TIME:-60} =~ ^[0-9]+(\.[0-9]+)?$ ]] ||
+  [[ ${PM_DISPATCH_MAX_TIME:-60} =~ ^0+(\.0+)?$ ]]; then
+  malformed "PM_DISPATCH_MAX_TIME must be a positive number"
+fi
 
 max_attempts=1
 if [ "${RETRYABLE:-false}" = "true" ]; then
@@ -65,19 +175,29 @@ while :; do
   fi
 
   case "$http_code" in
-  000 | 502 | 503 | 504) transient=true ;;
+  000 | 502 | 503 | 504 | 530) transient=true ;;
   *) transient=false ;;
   esac
 
-  if [ "$transient" = "true" ] && [ "$attempt" -lt "$max_attempts" ]; then
-    echo "::warning::pm-dispatch-queue: pm-dispatch POST /v1/tasks transient failure (HTTP $http_code, attempt $attempt/$max_attempts); retrying in ${delay}s" >&2
+  # Edge-refused (#25749): a 530 whose body is Cloudflare's tunnel error
+  # (error code: 1033) was answered by the edge, never by the origin, so
+  # the retry cap for this failure is the configured attempt cap even
+  # when RETRYABLE=false kept max_attempts at 1.
+  retry_limit="$max_attempts"
+  if [ "$http_code" = "530" ] && [ "$retry_limit" -lt "${PM_DISPATCH_MAX_ATTEMPTS:-3}" ] &&
+    printf '%s' "$body" | grep -q "error code: 1033"; then
+    retry_limit="${PM_DISPATCH_MAX_ATTEMPTS:-3}"
+  fi
+
+  if [ "$transient" = "true" ] && [ "$attempt" -lt "$retry_limit" ]; then
+    echo "::warning::pm-dispatch-queue: pm-dispatch POST /v1/tasks transient failure (HTTP $http_code, attempt $attempt/$retry_limit); retrying in ${delay}s" >&2
     echo "$body" >&2
     sleep "$delay"
     attempt=$((attempt + 1))
     continue
   fi
 
-  echo "::error::pm-dispatch-queue: pm-dispatch POST /v1/tasks failed (HTTP $http_code, attempt $attempt/$max_attempts):" >&2
+  echo "::error::pm-dispatch-queue: pm-dispatch POST /v1/tasks failed (HTTP $http_code, attempt $attempt/$retry_limit):" >&2
   echo "$body" >&2
   exit 1
 done

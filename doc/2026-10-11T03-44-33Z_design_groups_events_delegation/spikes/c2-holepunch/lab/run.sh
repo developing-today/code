@@ -182,6 +182,13 @@ timeout "$((WINDOW + 180))" nsenter --net="/proc/$(ns_pid host-b)/ns/net" -- "$C
 dial_status=$?
 set -e
 
+# Record the cell outcome in a plain file as the cell finishes. reproduce.sh counts
+# successes from these files, not from the report: the report is written through an
+# asynchronous tee, so reading it right after the matrix loop can race the writer
+# and undercount successful cells (#22821). A missing file means the cell never
+# reached its dial, which also counts as a failure.
+printf '%s\n' "$dial_status" >"$LOGS/dial-status"
+
 # Strip the colour codes from the relay logs so they read as plain text.
 sed -i 's/\x1b\[[0-9;]*m//g' "$LOGS/$NAME-relay.txt" "$LOGS/$NAME-standin.txt" 2>/dev/null || true
 

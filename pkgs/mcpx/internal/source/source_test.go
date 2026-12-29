@@ -1,6 +1,7 @@
 package source_test
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -314,6 +315,78 @@ func TestDirectorySkipsSymlinkLoop(t *testing.T) {
 	}
 	if !strings.Contains(got.Text, "regular") {
 		t.Errorf("got text %q, want the regular file's contents", got.Text)
+	}
+}
+
+func TestFilteredDirectorySkipsNonmatchingSymlinkLoop(t *testing.T) {
+	root := t.TempDir()
+	matching := filepath.Join(root, "matching.ts")
+	loop := filepath.Join(root, "ignored.txt")
+	if err := os.WriteFile(matching, []byte("matching"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("ignored.txt", loop); err != nil {
+		t.Skipf("symlinks are unavailable: %v", err)
+	}
+
+	o := opts(root)
+	o.Extensions = []string{".ts"}
+	got, err := source.Resolve("@dir:"+root, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Files) != 1 || got.Files[0] != matching {
+		t.Fatalf("got files %v, want only matching file %q", got.Files, matching)
+	}
+	if !strings.Contains(got.Text, "matching") {
+		t.Errorf("got text %q, want matching file contents", got.Text)
+	}
+}
+
+func TestFilteredDirectoryIgnoresInaccessibleExcludedSymlink(t *testing.T) {
+	root := t.TempDir()
+	private := filepath.Join(root, "private")
+	if err := os.Mkdir(private, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	secret := filepath.Join(private, "secret.txt")
+	if err := os.WriteFile(secret, []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(private, 0); err != nil {
+		t.Skipf("cannot make symlink target inaccessible: %v", err)
+	}
+	defer func() {
+		if err := os.Chmod(private, 0o700); err != nil {
+			t.Errorf("restore directory permissions: %v", err)
+		}
+	}()
+
+	matching := filepath.Join(root, "matching.ts")
+	link := filepath.Join(root, "ignored.txt")
+	if err := os.WriteFile(matching, []byte("matching"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(private, "secret.txt"), link); err != nil {
+		t.Skipf("symlinks are unavailable: %v", err)
+	}
+	if _, err := os.Stat(link); err == nil {
+		t.Skip("process can still resolve symlink target despite inaccessible parent")
+	} else if !errors.Is(err, os.ErrPermission) {
+		t.Skipf("platform does not report inaccessible target as permission denied: %v", err)
+	}
+
+	o := opts(root)
+	o.Extensions = []string{".ts"}
+	got, err := source.Resolve("@dir:"+root, o)
+	if err != nil {
+		t.Fatalf("excluded inaccessible symlink must not abort filtered scan: %v", err)
+	}
+	if len(got.Files) != 1 || got.Files[0] != matching {
+		t.Fatalf("got files %v, want only matching file %q", got.Files, matching)
+	}
+	if !strings.Contains(got.Text, "matching") {
+		t.Errorf("got text %q, want matching file contents", got.Text)
 	}
 }
 

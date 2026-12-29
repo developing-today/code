@@ -96,8 +96,28 @@ export const pidAlive = (pid) => {
 // command even after the active config has advanced to a new build.
 const commandForPid = (pid) => {
   try {
-    const argv = fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0').filter(Boolean);
+    const argv = fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0');
+    // procfs terminates the vector with NUL; remove only that terminator,
+    // preserving empty arguments that occur inside the command.
+    if (argv.at(-1) === '') argv.pop();
     return argv.length > 0 ? argv : null;
+  } catch {
+    return null;
+  }
+};
+
+// Keep the prior process's runtime environment in memory for swap recovery.
+// It can contain secrets, so it is never logged or written to supervisor state.
+const environmentForPid = (pid) => {
+  try {
+    const entries = fs.readFileSync(`/proc/${pid}/environ`, 'utf8').split('\0');
+    const env = {};
+    for (const entry of entries) {
+      if (!entry) continue;
+      const separator = entry.indexOf('=');
+      if (separator > 0) env[entry.slice(0, separator)] = entry.slice(separator + 1);
+    }
+    return Object.keys(env).length > 0 ? env : null;
   } catch {
     return null;
   }
@@ -393,17 +413,30 @@ const spawnInstance = async (cfg, proxy, env, port) => {
   const logFile = path.join(cfg.stateDir, 'logs', `${proxy.name}-${port}.log`);
   fs.mkdirSync(path.dirname(logFile), { recursive: true });
   const fd = fs.openSync(logFile, 'a');
-  const child = spawn(proxy.command[0], proxy.command.slice(1), {
-    cwd: proxy.cwd || resolveHome(process.env, `proxy-supervise (default cwd for ${proxy.name})`),
-    env: fullEnv,
-    detached: true,
-    stdio: ['ignore', fd, fd],
-  });
+  let child;
+  try {
+    child = spawn(proxy.command[0], proxy.command.slice(1), {
+      cwd: proxy.cwd || resolveHome(process.env, `proxy-supervise (default cwd for ${proxy.name})`),
+      env: fullEnv,
+      detached: true,
+      stdio: ['ignore', fd, fd],
+    });
+  } catch (error) {
+    fs.closeSync(fd);
+    return { pid: null, unit: null, isDead: () => true, error: String(error.message || error).slice(0, 200) };
+  }
   fs.closeSync(fd);
+  let spawnError = null;
+  child.on('error', (error) => { spawnError = String(error.message || error).slice(0, 200); });
   child.unref();
   let exited = false;
   child.on('exit', () => { exited = true; });
-  return { pid: child.pid, unit: null, isDead: () => exited || !pidAlive(child.pid) };
+  return {
+    pid: child.pid,
+    unit: null,
+    isDead: () => exited || !pidAlive(child.pid),
+    get error() { return spawnError; },
+  };
 };
 
 const startHealthyInstance = async (cfg, proxy, env, port) => {
@@ -719,6 +752,7 @@ export const reconcile = async (cfg, proxy, { dryRun = false, log = console.log 
       // Candidate validated on the alternate port. Stop it and the old
       // instance, then start the same build on the canonical port.
       const previousCommand = current?.live ? commandForPid(current.pid) : null;
+      const previousEnv = current?.live ? environmentForPid(current.pid) : null;
       await stopInstance(newPid, cfg.drainSeconds, cfg, inst.unit);
       if (current?.live && current.pid !== newPid) await stopInstance(current.pid, cfg.drainSeconds, cfg, current.unit);
       const final = await spawnInstance(cfg, proxy, env, proxy.canonicalPort);
@@ -729,7 +763,7 @@ export const reconcile = async (cfg, proxy, { dryRun = false, log = console.log 
         const lastError = { at: new Date().toISOString(), hash, targetPort: proxy.canonicalPort };
         const oldProxy = { ...proxy, command: previousCommand || proxy.command };
         const old = current?.live
-          ? await startHealthyInstance(cfg, oldProxy, env, proxy.canonicalPort)
+          ? await startHealthyInstance(cfg, oldProxy, previousEnv || env, proxy.canonicalPort)
           : { healthy: false, error: 'no previous live build to restart' };
         if (old.healthy) {
           const recovered = { ...current, port: proxy.canonicalPort, pid: old.pid, unit: old.unit, startedAt: new Date().toISOString() };

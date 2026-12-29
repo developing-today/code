@@ -3,6 +3,8 @@ id = "sketch"
 name = "Sketch"
 version = "0.1.0"
 description = "Vector canvas with rect/line/circle/text shapes, owner-scoped undo/redo provenance, pressure honesty, and SVG/Screen/Semantic rendering."
+primary_genre = "productivity"
+genres = ["productivity", "dev-tool"]
 
 [program]
 kind = "roc-world"

@@ -20,6 +20,14 @@ counts. The "fleet gh: no cache daemon answered … resolving in-process"
 stderr notice means every daemon probe failed — treat it as a bug to fix,
 not background noise.
 
+Each UP line also ends with the daemon's mint health (#26144):
+`mint=ok`, `mint=failing`, `mint=untested` (nothing minted yet), or
+`mint=dead` (three or more mints failed in a row and none succeeded in the
+last five minutes). A dead mint path means the daemon answers status but can
+never mint, typically because it was spawned under a rotated-out egress-proxy
+credential. `init-ensure.sh` treats `mint=dead` as down and respawns the daemon
+on the current session's env.
+
 ## The rule
 
 **A local cache daemon runs at all times on any host that runs

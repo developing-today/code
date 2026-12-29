@@ -21,7 +21,7 @@ The issues are created while the plan PR is open, so a link to `blob/<trunk>/pla
 
 Launch one read-only subagent per crucial or recommended step, all in parallel. Each gets paths and URLs only: the implement template, the plan at its permalink and the step number, the design record, the decisions the step cites, its `file:line` map from step 3, and its branch name. Each returns a title and a body; none creates an issue or writes a file.
 
-- **Blockers.** A blocker's issue number does not exist yet when the drafts are written. Drafts write `{step 1}` for each one; you replace it with the issue number as you create issues in wave order.
+- **Blockers.** A blocker's issue number does not exist yet when the drafts are written. Drafts write `{step 1}` for each one; replace each blocker token with its issue number as you create issues in wave order. Parallel-safe peers in the same wave do not exist until the whole wave is created, so leave `{step N}` tokens for those peers until the wave is complete; then resolve them as described in §5.
 - **Current state** is verified against the recorded trunk SHA, with `file:line`. "Blocking steps merged" is `none yet`.
 - **Your role.** Keep the template's quote. Add: write the "Test first" test before the change, push it, and show it failing in the PR before the fix; do not fix failures that already exist on the trunk, file them.
 - **Prerequisites.** `Blocked by` is exactly the step's `Requires:`, including file-collision edges. `Parallel-safe with` is the other `[P]` steps of its wave. `After:` edges go in "Current state" with their rework, so the worker knows what assumption it runs on.
@@ -50,6 +50,8 @@ gh issue view <url> --json url,state,body,blockedBy,parent
 
 Confirm that the body ends with its marker, `blockedBy` holds exactly the issues of the step's `Requires:`, and `parent` is the plan issue. If `--blocked-by` or `--parent` is refused, create the issue without it, add the links with `gh issue edit <n> --add-blocked-by <n,...>` and `--parent <n>`, and keep the `Blocked by:` line in the body either way. Use existing labels only. Contingent steps get no issue; the orchestration issue lists them with their triggers.
 
+After publishing every issue in a wave, resolve all same-wave parallel-safe references: replace each `{step N}` token in the affected bodies with the created issue number, edit those bodies with `fleet gh issue edit <n> --body-file <file>`, and read each one back with `fleet gh issue view <n> --json body`. Verify `Parallel-safe with:` contains the peer issue numbers and that no `{step ...}`, `<issue ...>`, or other draft placeholder remains. Also read back every issue's `Blocked by:` line and confirm its API `blockedBy` links exactly match `Requires:`. Do not begin the next wave until all issue bodies and links for the current wave pass this readback.
+
 ## 6. The orchestration issue (step 13)
 
 Keep the template's S8 lines and delete the S6 ones. "The graph" lists every step in wave order, crucial first, one line each:
@@ -71,7 +73,7 @@ All on your plan branch, in the same PR:
 - **Roadmap.** If the plan's roadmap row exists, link the plan from it and set its status to `planned`, under that file's lease.
 - **Package.** Only inside a research package:
   - `rw item add --package "$PKG" --parent "$ITEM" --stage S7 --text "S7 · <UTC> — plan at <path>; <n> steps in <w> waves; orchestration #<n>"`.
-  - In the concept state block, add the implement and orchestration issues to `issues` with stage `S7` and `item`, and append a `history` entry. Set `disposition` to `planned` only when every crucial sub-feature of the concept has a merged or open plan PR; otherwise leave it.
+  - In the package-level workflow state block in `main.md`, add the implement and orchestration issue records to the top-level `issues` array using the live schema (`number`, `url`, `stage`, `state`, and optional `title`/`item`). Do not write a per-concept `issues` array or `history` block; those belong to the documented target format, not the live tool. Serialize this shared-file update with the package `file-main__md` lock, then run `rw check --repo-root .` and `rw render --package "$PKG"`.
   - In `design.md`, under the concept's "Initial research stages", add a dated block `S7 · <UTC> · <ITEM> plan`: the plan, the orchestration issue, and the implement issues by wave with tiers and edges. Never rewrite earlier blocks.
   - `rw render --package "$PKG"`, then one `changes.md` line.
 - **Checks.** `prettier --write` on every markdown file you touched, `rw check --repo-root .`, and `rw check --package "$PKG"` inside a package.

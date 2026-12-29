@@ -52,4 +52,29 @@ describe("isSaveShortcut", () => {
   it("excludes Ctrl with a different physical key", () => {
     expect(isSaveShortcut(ev({ ctrlKey: true, code: "KeyA", key: "a" }))).toBe(false);
   });
+
+  // #26208: key-first matching for layouts / remappings where the
+  // key producing "s" does not sit at the QWERTY S position.
+  it("matches AZERTY-style Ctrl+S (key 's', code not KeyS)", () => {
+    expect(isSaveShortcut(ev({ ctrlKey: true, code: "Semicolon", key: "s" }))).toBe(true);
+  });
+
+  it("matches remapped Ctrl+S (key 's' on an arbitrary code)", () => {
+    expect(isSaveShortcut(ev({ ctrlKey: true, code: "KeyD", key: "s" }))).toBe(true);
+    expect(isSaveShortcut(ev({ metaKey: true, code: "KeyF", key: "S" }))).toBe(true);
+  });
+
+  it("excludes Ctrl+Shift+S even when the key value is 's'", () => {
+    expect(isSaveShortcut(ev({ ctrlKey: true, shiftKey: true, code: "Semicolon", key: "s" }))).toBe(false);
+  });
+
+  it("excludes a non-save key value on a non-S code", () => {
+    expect(isSaveShortcut(ev({ ctrlKey: true, code: "KeyD", key: "d" }))).toBe(false);
+    expect(isSaveShortcut(ev({ ctrlKey: true, code: "", key: "Dead" }))).toBe(false);
+  });
+
+  it("still matches when the event carries no key value (code fallback)", () => {
+    const { key: _key, ...rest } = ev({ ctrlKey: true, code: "KeyS", key: "s" });
+    expect(isSaveShortcut(rest)).toBe(true);
+  });
 });

@@ -12,8 +12,10 @@
  * interval.
  */
 export function identityNeedsRefresh(refreshedAt: string | null, now: number, intervalMs: number): boolean {
-  if (!refreshedAt) return true;
-  const parsed = Number(refreshedAt);
+  if (!Number.isFinite(now) || !Number.isFinite(intervalMs)) return true;
+  const trimmed = refreshedAt?.trim();
+  if (!trimmed) return true;
+  const parsed = Number(trimmed);
   if (!Number.isFinite(parsed)) return true;
   const elapsed = now - parsed;
   if (elapsed < 0) return true;
@@ -58,7 +60,7 @@ function identityNameField(value: unknown, endpoint: string): string | null {
 }
 
 function requiredIdentityString(value: unknown, field: string, endpoint: string): string {
-  if (typeof value !== "string" || value.length === 0) {
+  if (typeof value !== "string" || value.trim().length === 0) {
     throw new Error(`malformed ${endpoint} response (${field} must be a non-empty string)`);
   }
   return value;
@@ -90,7 +92,7 @@ export function parseIdentityMeResponse(payload: unknown): IdentityMeResponse {
  * server saying the name is unset.
  */
 export function meResponseCarriesName(payload: unknown): boolean {
-  return typeof payload === "object" && payload !== null && "name" in payload;
+  return typeof payload === "object" && payload !== null && !Array.isArray(payload) && Object.hasOwn(payload, "name");
 }
 
 /**

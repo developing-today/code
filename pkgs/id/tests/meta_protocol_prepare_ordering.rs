@@ -1,7 +1,13 @@
 //! 4-hook deterministic prepare ordering oracle for MetaProtocolAdmission
 //! (P-ING-03, issue #10192).
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, dead_code, unused_imports)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    dead_code,
+    unused_imports
+)]
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -82,8 +88,12 @@ struct OrderPrepare {
 }
 
 impl PrepareHook for OrderPrepare {
-    fn id(&self) -> &HookId { &self.id }
-    fn namespace(&self) -> &str { self.ns }
+    fn id(&self) -> &HookId {
+        &self.id
+    }
+    fn namespace(&self) -> &str {
+        self.ns
+    }
     fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
         self.log.lock().unwrap().push(self.id.as_str().to_string());
         PrepareDecision::Proceed
@@ -99,7 +109,12 @@ fn meta_four_prepare_hooks_run_in_deterministic_id_order() {
         Arc::new(MemoryOperationLedger::new()),
         Arc::new(MemoryOutboxJournal::new()),
     );
-    for (id, ns) in [("m4", "ns/4"), ("m1", "ns/1"), ("m3", "ns/3"), ("m2", "ns/2")] {
+    for (id, ns) in [
+        ("m4", "ns/4"),
+        ("m1", "ns/1"),
+        ("m3", "ns/3"),
+        ("m2", "ns/2"),
+    ] {
         pipeline.register_prepare(Arc::new(OrderPrepare {
             id: HookId::new(id).unwrap(),
             ns,
@@ -108,10 +123,22 @@ fn meta_four_prepare_hooks_run_in_deterministic_id_order() {
     }
     let admission = MetaProtocolAdmission::new(pipeline);
     let alice = key(11);
-    let env = carrier("alice", &alice, postcard::to_allocvec(&MetaRequest::List).unwrap());
+    let env = carrier(
+        "alice",
+        &alice,
+        postcard::to_allocvec(&MetaRequest::List).unwrap(),
+    );
     let outcome = admission
-        .admit_request(OperationId::new("mp-ord-p-1").unwrap(), &env, &ctx(), |_| Ok(()))
+        .admit_request(
+            OperationId::new("mp-ord-p-1").unwrap(),
+            &env,
+            &ctx(),
+            |_| Ok(()),
+        )
         .unwrap();
-    assert!(matches!(outcome, MetaProtocolAdmissionOutcome::Committed { .. }));
+    assert!(matches!(
+        outcome,
+        MetaProtocolAdmissionOutcome::Committed { .. }
+    ));
     assert_eq!(*log.lock().unwrap(), ["m1", "m2", "m3", "m4"]);
 }

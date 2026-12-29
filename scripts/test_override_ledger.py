@@ -15,6 +15,7 @@ import json
 import pathlib
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = pathlib.Path(__file__).resolve().parent
 _spec = importlib.util.spec_from_file_location(
@@ -109,6 +110,133 @@ class FailClosedValidationTests(unittest.TestCase):
             (ledger_dir / "entry.json").write_text(json.dumps(bad))
             with self.assertRaises(ledger.LedgerError):
                 ledger.load_ledger(ledger_dir)
+
+
+class ConservativeGuardTests(unittest.TestCase):
+    """Oracle: validate all entries; hold iff an open local entry exists."""
+
+    def test_scope_status_matrix(self):
+        for host in ("amd-6", "other"):
+            for user in ("user", "other"):
+                for status in (None, "open", "closed"):
+                    with self.subTest(host=host, user=user, status=status):
+                        with tempfile.TemporaryDirectory() as tmp:
+                            record = valid_record()
+                            record.update(host=host, user=user)
+                            if status is not None:
+                                record["status"] = status
+                            ledger.append_record(pathlib.Path(tmp), record)
+                            if (
+                                host == "amd-6"
+                                and user == "user"
+                                and status != "closed"
+                            ):
+                                with self.assertRaisesRegex(
+                                    ledger.LedgerError, "#18342"
+                                ):
+                                    ledger.conservative_guard(
+                                        pathlib.Path(tmp), "amd-6", "user"
+                                    )
+                            else:
+                                ledger.conservative_guard(
+                                    pathlib.Path(tmp), "amd-6", "user"
+                                )
+
+    def test_empty_existing_ledger_allows_missing_holds(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger.conservative_guard(pathlib.Path(tmp), "amd-6", "user")
+            with self.assertRaises(ledger.LedgerError):
+                ledger.conservative_guard(
+                    pathlib.Path(tmp) / "missing", "amd-6", "user"
+                )
+
+    def test_malformed_foreign_record_still_holds(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (pathlib.Path(tmp) / "foreign.json").write_text('{"host":"other"}')
+            with self.assertRaises(ledger.LedgerError):
+                ledger.conservative_guard(pathlib.Path(tmp), "amd-6", "user")
+
+    def test_unreadable_scan_and_invalid_encoding_hold(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(
+                pathlib.Path, "iterdir", side_effect=PermissionError("denied")
+            ):
+                with self.assertRaises(ledger.LedgerError):
+                    ledger.conservative_guard(pathlib.Path(tmp), "amd-6", "user")
+            (pathlib.Path(tmp) / "bad.json").write_bytes(b"\xff")
+            with self.assertRaises(ledger.LedgerError):
+                ledger.conservative_guard(pathlib.Path(tmp), "amd-6", "user")
+
+    def test_cli_refuses_root_and_nonroot_does_not_execute_probes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            args = ["guard", "--ledger-dir", tmp, "--host", "amd-6", "--user", "user"]
+            with mock.patch.object(ledger.os, "geteuid", return_value=0):
+                self.assertEqual(ledger.main(args), 1)
+            record = valid_record()
+            ledger.append_record(pathlib.Path(tmp), record)
+            before = {p.name: p.read_bytes() for p in pathlib.Path(tmp).iterdir()}
+            with (
+                mock.patch.object(ledger.os, "geteuid", return_value=1000),
+                mock.patch.object(ledger.subprocess, "run") as run,
+            ):
+                self.assertEqual(ledger.main(args), 1)
+                run.assert_not_called()
+            self.assertEqual(
+                before, {p.name: p.read_bytes() for p in pathlib.Path(tmp).iterdir()}
+            )
+
+    def test_closed_record_cannot_apply(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            record = valid_record()
+            record["status"] = "closed"
+            with mock.patch.object(ledger.subprocess, "run") as run:
+                with self.assertRaises(ledger.LedgerError):
+                    ledger.apply_with_home_manager(
+                        pathlib.Path(tmp), record, ["switch"]
+                    )
+                run.assert_not_called()
+            self.assertEqual(list(pathlib.Path(tmp).iterdir()), [])
+
+    def test_filename_cannot_escape_ledger(self):
+        record = valid_record()
+        record["host"] = "../../escape"
+        with self.assertRaises(ledger.LedgerError):
+            ledger.validate_record(record)
+        record = valid_record()
+        record["timestamp"] = "2026-12-03/06:54:00+00:00"
+        ledger.validate_record(record)
+        self.assertNotIn("/", ledger.entry_filename(record))
+
+    def test_unreadable_entry_and_non_directory_hold(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp)
+            (path / "entry.json").write_text("{}")
+            with mock.patch.object(
+                pathlib.Path, "read_text", side_effect=PermissionError("denied")
+            ):
+                with self.assertRaises(ledger.LedgerError):
+                    ledger.conservative_guard(path, "amd-6", "user")
+            with self.assertRaises(ledger.LedgerError):
+                ledger.conservative_guard(path / "entry.json", "amd-6", "user")
+
+    def test_production_wiring_uses_store_code_and_unprivileged_fixed_scope(self):
+        # Oracle: trust-boundary wiring contract, not a Nix evaluation test.
+        source = (HERE.parent / "nixos/hosts/amd-agent-rebuild.nix").read_text()
+        for fragment in (
+            'pkgs.writeText "override_ledger.py"',
+            "builtins.readFile ../../scripts/override_ledger.py",
+            'liveOverrideLedger = "/home/user/.local/state/fleet/overrides"',
+            "${pkgs.util-linux}/bin/runuser -u user --",
+            "${pkgs.python3}/bin/python3 -I ${overrideLedger} guard",
+            "--ledger-dir ${liveOverrideLedger}",
+            "config.networking.hostName",
+        ):
+            self.assertIn(fragment, source)
+
+    def test_default_is_fixed_persistent_path(self):
+        self.assertEqual(
+            str(ledger.DEFAULT_LEDGER_DIR), "/home/user/.local/state/fleet/overrides"
+        )
 
 
 if __name__ == "__main__":

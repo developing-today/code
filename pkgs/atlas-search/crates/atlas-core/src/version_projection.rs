@@ -122,6 +122,68 @@ pub struct ProjectedC8Link {
     pub target: AtlasVersionKey,
 }
 
+/// Read-only URL index over one caller-provided Atlas version view. URL bindings
+/// are supplied by the caller's source index; this type never infers a URL from
+/// a row path or locator. Ambiguous URLs are deliberately unresolvable.
+#[derive(Clone, Debug, Default)]
+pub struct C8VersionUrlIndex {
+    targets: BTreeMap<String, Option<AtlasVersionKey>>,
+}
+
+impl C8VersionUrlIndex {
+    /// Bind canonical URLs to versions in `rows`, the complete scoped view.
+    /// A URL that identifies more than one version abstains instead of picking
+    /// an arbitrary row. Authorization is still checked at resolution time.
+    pub fn from_scoped_rows(
+        rows: &[AtlasVersionRow],
+        bindings: &[(String, AtlasVersionKey)],
+    ) -> Result<Self> {
+        project_versions(rows)?;
+        let keys: BTreeSet<_> = rows
+            .iter()
+            .map(|row| AtlasVersionKey {
+                file_id: row.file_id.clone(),
+                version_seq: row.version_seq,
+            })
+            .collect();
+        let mut targets = BTreeMap::new();
+        for (url, key) in bindings {
+            if !(url.starts_with("https://") || url.starts_with("http://"))
+                || crate::c8_profile::sanitize_url(url).as_deref() != Some(url.as_str())
+                || !keys.contains(key)
+            {
+                return Err(refuse(
+                    "invalid C8 URL binding or target outside scoped rows",
+                ));
+            }
+            match targets.entry(url.clone()) {
+                Entry::Vacant(entry) => {
+                    entry.insert(Some(key.clone()));
+                }
+                Entry::Occupied(mut entry) if entry.get().as_ref() == Some(key) => {}
+                Entry::Occupied(mut entry) => {
+                    entry.insert(None);
+                }
+            }
+        }
+        Ok(Self { targets })
+    }
+
+    /// Resolve only an unambiguous binding from this scope and authorize the
+    /// exact immutable version before preserving the original C8 evidence.
+    pub fn resolve(
+        &self,
+        link: &crate::c8_profile::C8Link,
+        authorized: impl FnMut(&AtlasVersionKey) -> bool,
+    ) -> Option<ProjectedC8Link> {
+        project_c8_link(
+            link,
+            |url| self.targets.get(url).cloned().flatten(),
+            authorized,
+        )
+    }
+}
+
 /// Resolve a canonical C8 web target in the caller's Atlas view. The lookup must
 /// use the caller's scope and return an existing version, never synthesize an ID
 /// from the URL. Authorization is checked on that exact immutable version.
@@ -189,6 +251,55 @@ mod c8_target_tests {
                 prop_assert_eq!(result.target, key);
             }
         }
+    }
+
+    fn scoped_row(key: &AtlasVersionKey) -> AtlasVersionRow {
+        AtlasVersionRow {
+            file_id: key.file_id.clone(),
+            version_seq: key.version_seq,
+            media_type: "text/plain".into(),
+            content: "fixture".into(),
+            path: format!("{}.txt", key.file_id),
+            source_locator: "fixture".into(),
+            ingested_at: "2026-01-01T00:00:00Z".into(),
+            batch_id: "fixture".into(),
+        }
+    }
+
+    #[test]
+    fn scoped_c8_url_index_resolves_only_in_scope_and_abstains_on_ambiguity() {
+        // Oracle: only explicit bindings to scoped immutable keys resolve; an
+        // ambiguous URL, an out-of-scope key, and an unauthorized key abstain.
+        let first = AtlasVersionKey {
+            file_id: "issue".into(),
+            version_seq: 1,
+        };
+        let second = AtlasVersionKey {
+            file_id: "pr".into(),
+            version_seq: 2,
+        };
+        let page = C8Link::explicit(LinkKind::LinksPage, "https://example.com/page");
+        let url = page.target_id.clone();
+        let index = C8VersionUrlIndex::from_scoped_rows(
+            &[scoped_row(&first), scoped_row(&second)],
+            &[(url.clone(), first.clone())],
+        )
+        .unwrap();
+        assert_eq!(
+            index.resolve(&page, |key| key == &first).unwrap().target,
+            first
+        );
+        assert!(index.resolve(&page, |_| false).is_none());
+
+        let ambiguous = C8VersionUrlIndex::from_scoped_rows(
+            &[scoped_row(&first), scoped_row(&second)],
+            &[(url.clone(), first.clone()), (url.clone(), second.clone())],
+        )
+        .unwrap();
+        assert!(ambiguous.resolve(&page, |_| true).is_none());
+        assert!(
+            C8VersionUrlIndex::from_scoped_rows(&[scoped_row(&first)], &[(url, second)]).is_err()
+        );
     }
 
     #[test]

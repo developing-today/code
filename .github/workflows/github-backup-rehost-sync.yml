@@ -1,0 +1,298 @@
+name: github-backup rehost sync
+
+# Event-driven coalesced single-repo rehost sync (#32234 Phase 2 / F12).
+# Dispatched narrowly by webhook/repair callers via workflow_dispatch (no
+# pull_request trigger, no schedule cron — daily backup stays in
+# github-backup-hosted-publisher.yml). All external actions are SHA-pinned
+# per .github/ci-policy.md.
+
+on:
+  workflow_dispatch:
+    inputs:
+      repo:
+        description: "Allowlisted fleet repository to sync (OWNER/REPO)"
+        type: choice
+        options:
+          - developing-today/code
+          - developing-today/fleet
+          - developing-today-forks/openchamber
+          - developing-today-forks/opencode
+        required: true
+      incremental:
+        description: "Attempt bounded incremental delta pack sync before base fallback (keep false until M3 conjunctive delta selection deploys live)"
+        type: boolean
+        required: false
+        default: false
+      include_pull_refs:
+        description: "Publish eligible refs/pull/<N>/head refs subject to fork/visibility isolation"
+        type: boolean
+        required: false
+        default: true
+      reason:
+        description: "Optional short trigger reason (event/repair identifier; no secrets)"
+        type: string
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: github-backup-rehost-sync-${{ inputs.repo }}
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Coalesced incremental rehost sync
+    if: github.repository == 'developing-today/code' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+
+      - name: Validate dispatch inputs and create ephemeral root
+        id: setup
+        shell: bash
+        env:
+          INPUT_REPO: ${{ inputs.repo }}
+          INPUT_REASON: ${{ inputs.reason }}
+        run: |
+          set -euo pipefail
+          case "$INPUT_REPO" in
+            developing-today/code|\
+            developing-today/fleet|\
+            developing-today-forks/openchamber|\
+            developing-today-forks/opencode)
+              ;;
+            *)
+              echo "::error::repo is not in the FLEET_REHOST allowlist: $INPUT_REPO" >&2
+              exit 2
+              ;;
+          esac
+          root="$(mktemp -d "$RUNNER_TEMP/github-backup-sync.XXXXXX")"
+          printf 'path=%s\n' "$root" >> "$GITHUB_OUTPUT"
+          printf 'repo=%s\n' "$INPUT_REPO" >> "$GITHUB_OUTPUT"
+
+      - name: Reconstruct source mirror from GitHub
+        env:
+          HOSTED_BACKUP_ROOT: ${{ steps.setup.outputs.path }}
+          SYNC_REPO: ${{ steps.setup.outputs.repo }}
+          INCLUDE_PULL_REFS: ${{ inputs.include_pull_refs }}
+          # Scoped read token for developing-today/code only; other public
+          # FLEET_REPOS fall back cleanly to unauthenticated HTTPS.
+          GITHUB_SOURCE_TOKEN: ${{ inputs.repo == 'developing-today/code' && github.token || '' }}
+        run: |
+          set -euo pipefail
+          args=(--root "$HOSTED_BACKUP_ROOT" --repo "$SYNC_REPO" --token-env GITHUB_SOURCE_TOKEN)
+          if [ "$INCLUDE_PULL_REFS" = "true" ]; then
+            args+=(--include-pull-refs)
+          fi
+          python3 infra/github-backup/bin/hosted_seed_fleet.py "${args[@]}"
+
+      - name: Fetch PR metadata for fork/visibility isolation
+        id: pulls-meta
+        continue-on-error: true
+        env:
+          HOSTED_BACKUP_ROOT: ${{ steps.setup.outputs.path }}
+          SYNC_REPO: ${{ steps.setup.outputs.repo }}
+          INCLUDE_PULL_REFS: ${{ inputs.include_pull_refs }}
+          GH_TOKEN: ${{ inputs.repo == 'developing-today/code' && github.token || '' }}
+        run: |
+          set -euo pipefail
+          if [ "$INCLUDE_PULL_REFS" != "true" ]; then
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          meta_path="$HOSTED_BACKUP_ROOT/pulls-meta.json"
+          python3 - "$SYNC_REPO" "$meta_path" <<'PY'
+          import json
+          import os
+          import re
+          import sys
+          import urllib.request
+
+          repo, out_path = sys.argv[1], sys.argv[2]
+          token = os.environ.get("GH_TOKEN", "").strip()
+          headers = {
+              "Accept": "application/vnd.github+json",
+              "X-GitHub-Api-Version": "2022-11-28",
+              "User-Agent": "fleet-github-backup-rehost-sync",
+          }
+          if token:
+              headers["Authorization"] = f"Bearer {token}"
+
+          def iter_pages(start_url, max_pages=None):
+              url = start_url
+              pages = 0
+              while url and (max_pages is None or pages < max_pages):
+                  req = urllib.request.Request(url, headers=headers)
+                  with urllib.request.urlopen(req, timeout=30) as resp:
+                      batch = json.load(resp)
+                      link = resp.headers.get("Link") or ""
+                  if not isinstance(batch, list) or not batch:
+                      break
+                  pages += 1
+                  yield batch
+                  expected_prefix = f"https://api.github.com/repos/{repo}/pulls"
+                  next_url = None
+                  for part in link.split(","):
+                      if re.search(r';\s*rel\s*=\s*(?:"next"|next)(?=\s*(?:;|$))', part, re.IGNORECASE):
+                          match = re.search(r"<([^>]+)>", part)
+                          if match:
+                              candidate = match.group(1)
+                              if candidate == expected_prefix or candidate.startswith(expected_prefix + "?"):
+                                  next_url = candidate
+                                  break
+                  url = next_url
+
+          pulls = []
+          seen_numbers = set()
+          queries = [
+              (f"https://api.github.com/repos/{repo}/pulls?state=open&sort=updated&direction=desc&per_page=100", 100),
+              (f"https://api.github.com/repos/{repo}/pulls?state=closed&sort=updated&direction=desc&per_page=100", 10),
+          ]
+          for start_url, max_pages in queries:
+              for batch in iter_pages(start_url, max_pages=max_pages):
+                  for pr in batch:
+                      number = pr["number"]
+                      if number in seen_numbers:
+                          continue
+                      seen_numbers.add(number)
+                      head_repo = ((pr.get("head") or {}).get("repo") or {})
+                      head_full_name = head_repo.get("full_name")
+                      is_private = bool(head_repo.get("private", False))
+                      is_fork = (
+                          head_full_name.lower() != repo.lower()
+                          if isinstance(head_full_name, str) and head_full_name
+                          else True
+                      )
+                      pulls.append(
+                          {
+                              "number": number,
+                              "title": pr.get("title") or "",
+                              "state": pr.get("state") or "open",
+                              "draft": bool(pr.get("draft", False)),
+                              "merged": bool(pr.get("merged_at")),
+                              "merged_at": pr.get("merged_at"),
+                              "head_ref": (pr.get("head") or {}).get("ref") or "",
+                              "head_sha": (pr.get("head") or {}).get("sha") or "",
+                              "head_repo": head_full_name,
+                              "is_fork": is_fork,
+                              "head_repo_private": is_private,
+                              "visibility": "private" if is_private else (head_repo.get("visibility") or "public"),
+                              "base_ref": (pr.get("base") or {}).get("ref") or "",
+                              "labels": [l.get("name", "") for l in (pr.get("labels") or []) if isinstance(l, dict)],
+                              "author": (pr.get("user") or {}).get("login") or "",
+                              "html_url": pr.get("html_url") or "",
+                              "gh_updated_at": pr.get("updated_at") or "",
+                          }
+                      )
+
+          with open(out_path, "w", encoding="utf-8") as fh:
+              json.dump({"pulls": pulls}, fh, indent=2, sort_keys=True)
+              fh.write("\n")
+          PY
+          echo "available=true" >> "$GITHUB_OUTPUT"
+
+      - name: Install rclone for rehost bucket
+        if: ${{ !cancelled() && steps.setup.outputs.path != '' }}
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq rclone
+
+      - name: Publish verified rehost generation
+        id: publish
+        env:
+          HOSTED_BACKUP_ROOT: ${{ steps.setup.outputs.path }}
+          SYNC_REPO: ${{ steps.setup.outputs.repo }}
+          INCREMENTAL: ${{ inputs.incremental }}
+          INCLUDE_PULL_REFS: ${{ inputs.include_pull_refs }}
+          PULLS_META_AVAILABLE: ${{ steps.pulls-meta.outputs.available }}
+          RCLONE_CONFIG_R2BAK_TYPE: s3
+          RCLONE_CONFIG_R2BAK_PROVIDER: Cloudflare
+          RCLONE_CONFIG_R2BAK_ACCESS_KEY_ID: ${{ secrets.R2_REHOST_ACCESS_KEY_ID }}
+          RCLONE_CONFIG_R2BAK_SECRET_ACCESS_KEY: ${{ secrets.R2_REHOST_SECRET_ACCESS_KEY }}
+          RCLONE_CONFIG_R2BAK_ENDPOINT: https://${{ secrets.CLOUDFLARE_ACCOUNT_ID }}.r2.cloudflarestorage.com
+          RCLONE_CONFIG_R2BAK_REGION: auto
+          RCLONE_CONFIG_R2BAK_NO_CHECK_BUCKET: "true"
+        run: |
+          set -euo pipefail
+          args=(
+            --repo "$SYNC_REPO"
+            --bucket fleet-git-rehost
+            --root "$HOSTED_BACKUP_ROOT"
+            --source-provenance github-hosted-sync
+            --stale-after-seconds 3600
+            --summary-json "$HOSTED_BACKUP_ROOT/publish-summary.json"
+          )
+          if [ "$INCREMENTAL" = "true" ]; then
+            args+=(--incremental)
+          fi
+          if [ "$INCLUDE_PULL_REFS" = "true" ]; then
+            args+=(--include-pull-refs)
+          fi
+          if [ "$PULLS_META_AVAILABLE" = "true" ] && [ -f "$HOSTED_BACKUP_ROOT/pulls-meta.json" ]; then
+            args+=(--pulls-metadata "$HOSTED_BACKUP_ROOT/pulls-meta.json")
+          fi
+          python3 infra/github-backup/bin/rehost_publish.py "${args[@]}"
+
+      - name: Verify live rehost clone
+        if: always() && steps.setup.outputs.path != ''
+        env:
+          HOSTED_BACKUP_ROOT: ${{ steps.setup.outputs.path }}
+          SYNC_REPO: ${{ steps.setup.outputs.repo }}
+          INCLUDE_PULL_REFS: ${{ inputs.include_pull_refs }}
+          PULLS_META_AVAILABLE: ${{ steps.pulls-meta.outputs.available }}
+        run: |
+          set -euo pipefail
+          args=(
+            --root "$HOSTED_BACKUP_ROOT"
+            --repo "$SYNC_REPO"
+            --summary-json "$HOSTED_BACKUP_ROOT/verify-summary.json"
+          )
+          if [ "$INCLUDE_PULL_REFS" = "true" ] && [ "$PULLS_META_AVAILABLE" = "true" ] && [ -f "$HOSTED_BACKUP_ROOT/pulls-meta.json" ]; then
+            args+=(--include-pull-refs --pulls-metadata "$HOSTED_BACKUP_ROOT/pulls-meta.json")
+          fi
+          python3 infra/github-backup/bin/verify_rehost_clones.py "${args[@]}"
+
+      - name: Write bounded step summary receipt
+        if: always() && steps.setup.outputs.path != ''
+        env:
+          HOSTED_BACKUP_ROOT: ${{ steps.setup.outputs.path }}
+          SYNC_REPO: ${{ steps.setup.outputs.repo }}
+          INPUT_REASON: ${{ inputs.reason }}
+        run: |
+          python3 - "$HOSTED_BACKUP_ROOT" "$SYNC_REPO" "$INPUT_REASON" >> "$GITHUB_STEP_SUMMARY" <<'PY'
+          import json
+          import os
+          import sys
+
+          root, repo, reason = sys.argv[1], sys.argv[2], sys.argv[3][:200]
+          receipt = {"repo": repo, "reason": reason, "publish": None, "verify": None}
+          for key, filename in (("publish", "publish-summary.json"), ("verify", "verify-summary.json")):
+              path = os.path.join(root, filename)
+              if os.path.isfile(path):
+                  try:
+                      with open(path, encoding="utf-8") as fh:
+                          receipt[key] = json.load(fh)
+                  except (OSError, ValueError):
+                      receipt[key] = {"error": "unreadable_summary"}
+          print("### Rehost Sync Receipt")
+          print("```json")
+          print(json.dumps(receipt, indent=2, sort_keys=True))
+          print("```")
+          PY
+
+      - name: Remove ephemeral backup root
+        if: always() && steps.setup.outputs.path != ''
+        env:
+          HOSTED_BACKUP_ROOT: ${{ steps.setup.outputs.path }}
+        run: rm -rf -- "$HOSTED_BACKUP_ROOT"

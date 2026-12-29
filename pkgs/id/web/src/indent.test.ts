@@ -210,6 +210,35 @@ describe("indentCommand with selection", () => {
 
 // ── dedentCommand ──────────────────────────────────────────────────
 
+describe("dedentCommand selection direction", () => {
+  const source = "  first\n  second\n  third";
+
+  it.each([false, true])("keeps a full-block range (backward=%s)", (backward) => {
+    const end = source.length + 1;
+    const state = createCodeStateWithSelection(source, backward ? end : 1, backward ? 1 : end);
+    const next = runCommand(state, dedentCommand)!;
+    const expected = "first\nsecond\nthird";
+    expect(getCodeText(next)).toBe(expected);
+    expect(next.selection.empty).toBe(false);
+    expect(next.selection.anchor).toBe(backward ? expected.length + 1 : 1);
+    expect(next.selection.head).toBe(backward ? 1 : expected.length + 1);
+  });
+
+  it.each([false, true])("preserves partial selection at the next line boundary (backward=%s)", (backward) => {
+    const from = source.indexOf("rst") + 1;
+    const to = source.indexOf("  third") + 1;
+    const state = createCodeStateWithSelection(source, backward ? to : from, backward ? from : to);
+    const next = runCommand(state, dedentCommand)!;
+    const expected = "first\nsecond\n  third";
+    expect(getCodeText(next)).toBe(expected);
+    const newFrom = expected.indexOf("rst") + 1;
+    const newTo = expected.indexOf("  third") + 1;
+    expect(next.selection.anchor).toBe(backward ? newTo : newFrom);
+    expect(next.selection.head).toBe(backward ? newFrom : newTo);
+    expect(next.doc.textBetween(next.selection.from, next.selection.to)).toBe("rst\nsecond\n");
+  });
+});
+
 describe("dedentCommand", () => {
   it("returns false outside code_block", () => {
     const state = createParagraphState("  hello world");

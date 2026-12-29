@@ -1,0 +1,23 @@
+[app]
+id = "burrow-bell"
+name = "Burrow Bell"
+version = "0.1.0"
+description = "Dig through a maze to reclaim three chimes while evading a shade."
+primary_genre = "roguelike"
+genres = ["roguelike", "adventure"]
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/burrow-bell"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio"]
+default_surface = "text"
+line_mode = true
+wasm_bundle = "web/burrow-bell-web.wasm"
+purity = "impure"
+permissions = ["time.tick"]

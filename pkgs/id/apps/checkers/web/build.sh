@@ -40,3 +40,5 @@ $WASM_TOOLS strip checkers-web.wasm -o checkers-web.wasm.stripped
 mv checkers-web.wasm.stripped checkers-web.wasm
 $WASM_TOOLS validate checkers-web.wasm
 echo "Built checkers-web.wasm (standalone roc-web-wasm module)"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget checkers checkers-web.wasm

@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use p2panda_core::Hash;
 use proptest::prelude::*;
 
+use super::fold::{Engine, causal_past};
 use super::policy::{
     Delegation, Join, OnMemberRemoved, Policy, Removal, RemoveModeKind, RemovePolicy, RoleRules,
     SuccessorKind, Template,
@@ -564,6 +565,32 @@ fn test_a_cut_delegated_manage_chain_refuses_membership_changes() {
         Outcome::Refused(Refusal::NoChain)
     );
     assert_eq!(role_of(&projection, g, 3), None);
+}
+
+#[test]
+fn test_delegated_manage_adds_and_removes_without_promoting_the_signer() {
+    // Oracle: design §5.2/§7.2 — a live Manage grant authorizes membership changes,
+    // but does not change the grantee's membership role or grant Admin policy rights.
+    let g = id("g");
+    let p = project(&[
+        custom(
+            "g",
+            1,
+            &[(2, Role::Read), (3, Role::Read)],
+            Policy::default(),
+        ),
+        delegate("d0", 1, g, 2, Role::Manage, false, &["g"]),
+        add("a0", 2, g, 4, Role::Write, &["d0"]),
+        remove("r0", 2, g, 3, &["a0"]),
+    ]);
+    assert_eq!(outcome(&p, "a0"), Outcome::Applied);
+    assert_eq!(outcome(&p, "r0"), Outcome::Applied);
+    assert_eq!(p.group(&g).unwrap().members.get(&key(2)), Some(&Role::Read));
+    assert_eq!(
+        p.group(&g).unwrap().members.get(&key(4)),
+        Some(&Role::Write)
+    );
+    assert!(!p.group(&g).unwrap().members.contains_key(&key(3)));
 }
 
 #[test]
@@ -1378,6 +1405,47 @@ fn test_reassign_to_group_keeps_the_grant_as_a_group_root_without_manage_authori
 }
 
 #[test]
+fn test_removal_entanglement_walks_only_relevant_removal_candidates() {
+    let group = id("candidate-filter-group");
+    let target = remove("target", 1, group, 2, &[]);
+    let mut events = Vec::with_capacity(10_003);
+    let mut parent = None;
+    for index in 0..10_000 {
+        let name = format!("unrelated-{index:05}");
+        let after = parent
+            .as_ref()
+            .map_or_else(Vec::new, |name: &String| vec![name.as_str()]);
+        events.push(policy(&name, 3, group, Policy::default(), &after));
+        parent = Some(name);
+    }
+    let tail = parent.as_deref().unwrap();
+    events.push(remove("candidate", 4, group, 1, &[tail]));
+    events.push(remove("unrelated-removal", 5, group, 9, &[tail]));
+    events.push(remove("other-group", 6, id("other-group"), 1, &[tail]));
+    events.push(target.clone());
+
+    let by_id: BTreeMap<_, _> = events.iter().map(|event| (event.id, event)).collect();
+    let mut ancestry_checks = 0;
+    let entangled = Engine::removal_entangled_with_candidates(
+        &by_id,
+        group,
+        &target,
+        key(2),
+        &BTreeSet::new(),
+        |candidate| {
+            ancestry_checks += 1;
+            causal_past(&by_id, &candidate.after).contains(&target.id)
+        },
+    );
+
+    assert!(entangled, "the relevant concurrent removal still entangles");
+    assert_eq!(
+        ancestry_checks, 1,
+        "10,000 unrelated ancestors and unrelated removals must not trigger ancestry walks"
+    );
+}
+
+#[test]
 fn test_remove_policy_is_checked_even_for_entangled_removals() {
     let g = id("g");
     let policy = Policy {
@@ -1416,6 +1484,26 @@ fn test_remove_policy_is_checked_even_for_entangled_removals() {
     assert_eq!(
         outcome(&p, "x1"),
         Outcome::Refused(Refusal::RemoveModeNotAllowed(RemoveModeKind::KeepPrior))
+    );
+}
+
+#[test]
+fn test_concurrent_managers_cannot_remove_an_admin() {
+    let g = id("g");
+    let p = project(&[
+        custom("g", 1, &[], Policy::default()),
+        add("a0", 1, g, 2, Role::Manage, &["g"]),
+        add("a1", 1, g, 3, Role::Manage, &["a0"]),
+        remove("x0", 2, g, 1, &["a1"]),
+        remove("x1", 3, g, 1, &["a1"]),
+    ]);
+
+    assert_eq!(outcome(&p, "x0"), Outcome::Refused(Refusal::NotAdmin));
+    assert_eq!(outcome(&p, "x1"), Outcome::Refused(Refusal::NotAdmin));
+    assert_eq!(
+        role_of(&p, g, 1),
+        Some(Role::Admin),
+        "the Admin remains in the projected roster, which is the authorization oracle"
     );
 }
 
@@ -2572,4 +2660,44 @@ fn test_a_reanchored_grant_has_no_grantor_veto() {
         veto("v0", 2, g, "d1", &["x0"]),
     ]);
     assert_eq!(outcome(&p, "v0"), Outcome::Refused(Refusal::NotActive));
+}
+
+#[test]
+fn test_cross_world_grant_refuses_whitespace_and_control_targets() {
+    let g = id("g");
+    let make_cross = |name: &str, world: &str| {
+        event(
+            name,
+            1,
+            &["a0"],
+            Some(g),
+            Body::Cross {
+                delegate: Delegate {
+                    grantee: key(2),
+                    scope: Role::Write,
+                    can_redelegate: false,
+                    expires_at: None,
+                },
+                world: world.to_owned(),
+            },
+        )
+    };
+    let p = project(&[
+        custom("g", 1, &[], Policy::default()),
+        add("a0", 1, g, 2, Role::Write, &["g"]),
+        make_cross("c_empty", ""),
+        make_cross("c_spaces", "   "),
+        make_cross("c_tab", "\t"),
+        make_cross("c_nul", "world\0spoof"),
+        make_cross("c_nl", "world\nline"),
+        make_cross("c_ok", "world-alpha"),
+    ]);
+    for rejected in ["c_empty", "c_spaces", "c_tab", "c_nul", "c_nl"] {
+        assert_eq!(
+            outcome(&p, rejected),
+            Outcome::Refused(Refusal::NotCrossable),
+            "expected {rejected} to be refused as NotCrossable"
+        );
+    }
+    assert_eq!(outcome(&p, "c_ok"), Outcome::Applied);
 }

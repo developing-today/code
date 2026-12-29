@@ -71,7 +71,27 @@ const OPENCODE_CONFIG_PATH =
     : fs.existsSync(REPO_CONFIG_PATH)
       ? REPO_CONFIG_PATH
       : USER_CONFIG_PATH);
-const POLICY_PATH = path.join(import.meta.dirname, 'sync-models.policy.json');
+function resolvePolicyPath({ scriptDir, homeDir, env, existsSync }) {
+  if (env.SYNC_MODELS_POLICY_PATH) {
+    return path.resolve(env.SYNC_MODELS_POLICY_PATH);
+  }
+
+  const candidates = [
+    path.join(scriptDir, 'sync-models.policy.json'),
+    path.join(homeDir, 'code/bin/sync-models.policy.json'),
+  ];
+  const policyPath = candidates.find(existsSync);
+  if (!policyPath) {
+    throw new Error(`sync-models.policy.json not found (checked ${candidates.join(', ')})`);
+  }
+  return policyPath;
+}
+const POLICY_PATH = resolvePolicyPath({
+  scriptDir: import.meta.dirname,
+  homeDir: HOME_DIR,
+  env: process.env,
+  existsSync: fs.existsSync,
+});
 const GEMINI_CACHE_PATH = path.join(HOME_DIR, '.gemini/antigravity_models_cache.json');
 const LS_LOG_PATH = path.join(HOME_DIR, '.config/Antigravity/logs/language_server.log');
 
@@ -227,7 +247,9 @@ async function discoverAntigravityModels() {
 // before picking the newest, so excluding the newest promotes the one before it.
 // -----------------------------------------------------------------------------
 function loadPolicy() {
-  if (!fs.existsSync(POLICY_PATH)) return { families: {}, providers: {} };
+  if (!fs.existsSync(POLICY_PATH)) {
+    throw new Error(`sync-models.policy.json not found at ${POLICY_PATH}`);
+  }
   const policy = JSON.parse(fs.readFileSync(POLICY_PATH, 'utf-8'));
   for (const [name, provider] of Object.entries(policy.providers || {})) {
     for (const family of provider.keep || []) {

@@ -31,3 +31,28 @@ portable_snake = |wire| match Transcript.decode(wire) {
     }
 }
 expect portable_snake("snake-v1|4|4|1|keep,east")
+
+expect {
+    saved = SnakeText.replay(4, 4, 1, ["keep"]) ?? crash "valid checkpoint"
+    full = SnakeText.replay(4, 4, 1, ["keep", "east"]) ?? crash "valid terminal replay"
+    match SnakeText.resume(saved, ["east"]) {
+        Ok(resumed) => resumed.ticks == 2 and saved.ticks == 1 and SnakeText.render(resumed) == SnakeText.render(full)
+        Err(_) => Bool.False
+    }
+}
+
+expect {
+    saved = SnakeText.replay(4, 4, 1, ["keep"]) ?? crash "valid checkpoint"
+    match SnakeText.resume(saved, List.repeat("keep", 257)) {
+        Err(SnakeText.ReplayFailure.TooManyCommands) => Bool.True
+        _ => Bool.False
+    }
+}
+
+expect {
+    saved = SnakeText.replay(4, 4, 1, ["keep"]) ?? crash "valid checkpoint"
+    match SnakeText.resume(saved, ["east", "east"]) {
+        Err(SnakeText.ReplayFailure.RejectedInput(rejected)) => rejected.ordinal == 2
+        _ => Bool.False
+    }
+}

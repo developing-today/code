@@ -43,6 +43,14 @@ impl fmt::Display for GraphViewCommandError {
     }
 }
 
+impl GraphViewCommandError {
+    /// Whether the command failed because the caller supplied a zero page budget.
+    #[must_use]
+    pub const fn is_no_pages(&self) -> bool {
+        matches!(self, Self::NoPages)
+    }
+}
+
 impl std::error::Error for GraphViewCommandError {}
 
 /// What the command read and the view built from it.
@@ -65,6 +73,26 @@ impl GraphViewReport {
     #[must_use]
     pub const fn is_complete(&self) -> bool {
         matches!(self.view.completeness, Completeness::Complete)
+    }
+
+    /// Whether the view was truncated by the page cap or query step budget.
+    #[must_use]
+    pub const fn is_truncated(&self) -> bool {
+        !self.is_complete()
+    }
+
+    /// Number of authorized query pages read to construct this view.
+    #[must_use]
+    pub fn page_count(&self) -> usize {
+        self.pages.len()
+    }
+
+    /// Whether the final read page still advertised a continuation cursor.
+    #[must_use]
+    pub fn has_more_pages(&self) -> bool {
+        self.pages
+            .last()
+            .is_some_and(|page| page.next_cursor.is_some())
     }
 }
 
@@ -109,4 +137,17 @@ pub fn run_graph_view(
     let view =
         GraphView::build(query, &pages, stopped.as_ref()).map_err(GraphViewCommandError::View)?;
     Ok(GraphViewReport { view, pages })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{GraphViewCommandError, MIN_PAGES};
+
+    #[test]
+    fn min_pages_and_no_pages_error_helper_match_contract() {
+        assert_eq!(MIN_PAGES, 1);
+        let err = GraphViewCommandError::NoPages;
+        assert!(err.is_no_pages());
+        assert!(err.to_string().contains("at least one page"));
+    }
 }

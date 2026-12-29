@@ -3,6 +3,8 @@ id = "territory"
 name = "Territory"
 version = "0.1.0"
 description = "An 8-player territory capture game on a 16x8 grid."
+primary_genre = "board"
+genres = ["board", "strategy"]
 
 [program]
 kind = "roc-world"

@@ -297,3 +297,24 @@ test("retracted content can be published again under a new envelope", async () =
   assert.deepEqual(counts(s.db), { records: 2, entries: 1 });
   assert.equal(lookupPublish(s.sql, CONTENT_HASH)?.publishId, "env-2");
 });
+
+test("publish selects newest peer_policy version with LIMIT 1 and deterministic preimage", async () => {
+  const s = await setup();
+  // Insert a newer policy_version (4) that supersedes setup's version 3.
+  s.db
+    .prepare(
+      `INSERT INTO peer_policy (peer_id, tenant_id, class, operations, relay_granted, scope, policy_version, valid_from, expires_at)
+       VALUES (?, ?, 'fully_trusted', '["accept_data"]', 0, ?, 4, NULL, NULL)`,
+    )
+    .run(TENANT, TENANT, TENANT);
+  const input = await signedInput(s);
+  const p1 = publishPreimage(input);
+  const p2 = publishPreimage(input);
+  assert.deepEqual(p1, p2);
+  const res = await publish(s.sql, input, deps);
+  assert.equal(res.ok, true);
+  const row = s.db.prepare("SELECT policy_version FROM publish_record WHERE publish_id = 'env-1'").get() as {
+    policy_version: number;
+  };
+  assert.equal(row.policy_version, 4);
+});

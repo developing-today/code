@@ -147,14 +147,21 @@ impl AuthorizationRequest {
             ("code_challenge", self.code_challenge.as_str()),
             ("code_challenge_method", PKCE_METHOD),
         ];
-        let separator = if self.endpoint.contains('?') {
-            '&'
-        } else {
-            '?'
-        };
-        let mut url = self.endpoint.clone();
+        let (endpoint, fragment) = self
+            .endpoint
+            .split_once('#')
+            .map_or((self.endpoint.as_str(), None), |(endpoint, fragment)| {
+                (endpoint, Some(fragment))
+            });
+        let separator = if endpoint.contains('?') { '&' } else { '?' };
+        let mut url = String::with_capacity(self.endpoint.len() + 256);
+        url.push_str(endpoint);
         url.push(separator);
         url.push_str(&form_encode(&params));
+        if let Some(fragment) = fragment {
+            url.push('#');
+            url.push_str(fragment);
+        }
         url
     }
 }
@@ -266,6 +273,11 @@ impl Jwks {
     }
 }
 
+/// The most clock skew an ID Token check allows, in seconds. A larger
+/// configured leeway is treated as this much, so a misconfiguration can't
+/// stretch an expired token's life by hours.
+pub const MAX_LEEWAY_SECS: u64 = 300;
+
 /// What a relying party requires of an ID Token.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IdTokenPolicy {
@@ -273,7 +285,7 @@ pub struct IdTokenPolicy {
     pub issuer: String,
     /// This relying party's client id, which `aud` must contain.
     pub client_id: String,
-    /// Allowed clock skew, seconds.
+    /// Allowed clock skew, seconds, at most [`MAX_LEEWAY_SECS`].
     pub leeway_secs: u64,
 }
 
@@ -350,19 +362,28 @@ pub fn validate_id_token(
         return Err(OidcError::Claim("iss"));
     }
     check_audience(&claims, &policy.client_id)?;
+    let leeway = policy.leeway_secs.min(MAX_LEEWAY_SECS);
     let exp = claims
         .get("exp")
         .and_then(Json::as_u64)
         .ok_or(OidcError::Claim("exp"))?;
-    if exp.saturating_add(policy.leeway_secs) <= now {
+    if exp.saturating_add(leeway) <= now {
         return Err(OidcError::Claim("exp"));
     }
     let iat = claims
         .get("iat")
         .and_then(Json::as_u64)
         .ok_or(OidcError::Claim("iat"))?;
-    if iat > now.saturating_add(policy.leeway_secs) {
+    if iat > now.saturating_add(leeway) {
         return Err(OidcError::Claim("iat"));
+    }
+    // `nbf` is optional (RFC 7519 4.1.5), but when present it must be a
+    // number and must have passed.
+    if let Some(nbf) = claims.get("nbf") {
+        match nbf.as_u64() {
+            Some(nbf) if nbf <= now.saturating_add(leeway) => {}
+            _ => return Err(OidcError::Claim("nbf")),
+        }
     }
     let nonce = claims
         .get("nonce")
@@ -625,6 +646,45 @@ mod tests {
         let mut c = claims();
         c.as_object_mut().unwrap().remove("nonce");
         assert_eq!(check(c, "n-1"), Err(OidcError::Claim("nonce")));
+
+        let mut c = claims();
+        c["nbf"] = Json::from(NOW + 61);
+        assert_eq!(check(c, "n-1"), Err(OidcError::Claim("nbf")));
+        let mut c = claims();
+        c["nbf"] = Json::from(NOW + 60);
+        assert_eq!(check(c, "n-1"), Ok(()));
+        let mut c = claims();
+        c["nbf"] = Json::from("soon");
+        assert_eq!(check(c, "n-1"), Err(OidcError::Claim("nbf")));
+    }
+
+    #[test]
+    fn test_leeway_is_capped() {
+        let issuer = EcIssuer::new();
+        let jwks = issuer.jwks();
+        let generous = IdTokenPolicy {
+            leeway_secs: u64::MAX,
+            ..policy()
+        };
+        let check = |claims: Json| {
+            validate_id_token(
+                &issuer.sign(&header(), &claims),
+                &jwks,
+                &generous,
+                "n-1",
+                NOW,
+            )
+            .map(|_| ())
+        };
+        let mut c = claims();
+        c["exp"] = Json::from(NOW - MAX_LEEWAY_SECS);
+        assert_eq!(check(c), Err(OidcError::Claim("exp")));
+        let mut c = claims();
+        c["exp"] = Json::from(NOW - MAX_LEEWAY_SECS + 1);
+        assert_eq!(check(c), Ok(()));
+        let mut c = claims();
+        c["iat"] = Json::from(NOW + MAX_LEEWAY_SECS + 1);
+        assert_eq!(check(c), Err(OidcError::Claim("iat")));
     }
 
     #[test]
@@ -724,6 +784,60 @@ mod tests {
         let body = token_request_body("abc", "https://id.example/cb", CLIENT, &pkce);
         assert!(body.contains(&format!("code_verifier={}", pkce.verifier())));
         assert_ne!(request.state, request.nonce);
+    }
+
+    #[test]
+    fn pkce_s256_matches_rfc7636_and_keeps_request_fields_separate() {
+        // Public interoperability test vector: RFC 7636 Appendix B.
+        const VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+        const CHALLENGE: &str = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
+        let pkce = Pkce {
+            verifier: Zeroizing::new(VERIFIER.to_owned()),
+        };
+        assert_eq!(pkce.challenge(), CHALLENGE);
+
+        let redirect = "https://client.example.invalid/callback";
+        let request = AuthorizationRequest::new(
+            "https://issuer.example.invalid/authorize",
+            "synthetic-client",
+            redirect,
+            &pkce,
+        );
+        let url = request.url();
+        let query = url.split_once('?').unwrap().1;
+        let pair = format!("code_challenge={CHALLENGE}");
+        assert_eq!(
+            query
+                .split('&')
+                .filter(|part| *part == pair.as_str())
+                .count(),
+            1
+        );
+        assert!(
+            query
+                .split('&')
+                .any(|part| part == "code_challenge_method=S256")
+        );
+        assert!(!query.contains(VERIFIER));
+        assert!(
+            !query
+                .split('&')
+                .any(|part| part.starts_with("code_verifier="))
+        );
+
+        let body = token_request_body("synthetic-code", redirect, "synthetic-client", &pkce);
+        let pair = format!("code_verifier={VERIFIER}");
+        assert_eq!(
+            body.split('&')
+                .filter(|part| *part == pair.as_str())
+                .count(),
+            1
+        );
+        assert!(
+            !body
+                .split('&')
+                .any(|part| part.starts_with("code_challenge="))
+        );
     }
 
     #[test]

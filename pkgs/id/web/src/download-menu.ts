@@ -21,6 +21,55 @@ export function downloadMenuRefs(doc: Document = document): DownloadMenuRefs {
   };
 }
 
+export type DownloadActionId = "saved" | "current" | "json";
+
+/**
+ * One distinct download the menu can offer.
+ *
+ * The three actions download three different things, and the shape keeps
+ * them from being conflated: `saved` is the last saved copy, reached by
+ * its blob href and carrying its hash in the label; `current` is the
+ * live buffer, served by the download API with format `raw`; `json` is
+ * the current buffer as ProseMirror JSON, served with format `json`.
+ * Buffer actions have no href and the saved action has no format, so a
+ * caller cannot accidentally serve one action's bytes under another's
+ * name.
+ */
+export interface DownloadMenuAction {
+  id: DownloadActionId;
+  label: string;
+  /** `data-dl-format` value for buffer actions; null for the saved copy. */
+  format: string | null;
+  /** Blob href for the saved copy; null for buffer actions. */
+  href: string | null;
+  /** The saved copy's hash, present only on the saved action. */
+  savedHash?: string;
+}
+
+/**
+ * The menu's actions for one document, in menu order.
+ *
+ * The saved action appears only when a saved hash is known (a document
+ * that has never been saved has no saved copy to download), with the
+ * hash shown in its label. The JSON action appears only for
+ * ProseMirror documents: plain-text documents have no ProseMirror JSON
+ * form, so the action is absent rather than offered and failing.
+ */
+export function downloadMenuActions(
+  input: { savedHash?: string | null; isProseMirror?: boolean } = {},
+): DownloadMenuAction[] {
+  const actions: DownloadMenuAction[] = [];
+  const savedHash = input.savedHash?.trim() ? input.savedHash.trim() : null;
+  if (savedHash !== null) {
+    actions.push({ id: "saved", label: `saved (${savedHash})`, format: null, href: `/blob/${savedHash}`, savedHash });
+  }
+  actions.push({ id: "current", label: "current", format: "raw", href: null });
+  if (input.isProseMirror) {
+    actions.push({ id: "json", label: "pm json", format: "json", href: null });
+  }
+  return actions;
+}
+
 /** True when the menu is currently rendered open. */
 export function isDownloadMenuOpen(doc: Document = document): boolean {
   const { menu } = downloadMenuRefs(doc);

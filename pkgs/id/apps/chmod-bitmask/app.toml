@@ -1,0 +1,23 @@
+[app]
+id = "chmod-bitmask"
+name = "chmod and umask Helper"
+version = "0.1.0"
+description = "Convert between symbolic (rwxr-x---), octal (750) and umask results, and read POSIX permission bitmasks."
+primary_genre = "productivity"
+genres = ["productivity", "dev-tool"]
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/chmod-bitmask"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "semantic"
+line_mode = true
+wasm_bundle = "web/chmod-bitmask-web.wasm"
+purity = "pure"
+permissions = []

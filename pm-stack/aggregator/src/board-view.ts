@@ -119,3 +119,12 @@ export function fragBoardUrl(params: URLSearchParams): string {
   const q = viewParamsQuery(params);
   return q ? `/frag/board?${q}` : "/frag/board";
 }
+
+/** Full-page Done-strip links preserve the active view while toggling done=all. */
+export function boardDoneUrl(params: URLSearchParams, showAll: boolean): string {
+  const query = new URLSearchParams(viewParamsQuery(params));
+  query.delete("done");
+  if (showAll) query.set("done", "all");
+  const q = query.toString();
+  return q ? `/board?${q}` : "/board";
+}

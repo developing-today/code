@@ -93,6 +93,77 @@ beforeEach(() => {
   stubFetchImages();
 });
 
+describe("thumbnail scheduling", () => {
+  it("loads only nearby thumbnails, keeps filenames available and disconnects", async () => {
+    const observe = vi.fn();
+    const unobserve = vi.fn();
+    const disconnect = vi.fn();
+    let root: Element | Document | null | undefined;
+    let intersect: (target: Element, isIntersecting: boolean) => void = () => {
+      throw new Error("observer was not constructed");
+    };
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        constructor(callback: IntersectionObserverCallback, options: IntersectionObserverInit) {
+          root = options.root;
+          intersect = (target, isIntersecting) =>
+            callback(
+              [{ target, isIntersecting }] as IntersectionObserverEntry[],
+              this as unknown as IntersectionObserver,
+            );
+        }
+        observe = observe;
+        unobserve = unobserve;
+        disconnect = disconnect;
+      },
+    );
+    stubFetchPayload({
+      images: [...IMAGES, { hash: "def456", name: "dog.png", url: "/blob/def456", size: 7 }],
+      next_cursor: null,
+    });
+    const { view } = trackedView();
+    await openAndLoad(view);
+    const grid = document.querySelector(".pm-image-browser-grid");
+    const tiles = Array.from(document.querySelectorAll<HTMLElement>(".pm-image-browser-media"));
+    const [first, second] = tiles;
+    const [cat, dog] = tiles.map((tile) => tile.querySelector("img")!);
+    expect(root).toBe(grid);
+    expect(observe.mock.calls).toEqual([[first], [second]]);
+    expect(first.parentElement?.getAttribute("aria-label")).toBe("Select image cat.png");
+    expect(cat.alt).toBe("cat.png");
+    expect(cat.getAttribute("src")).toBeNull();
+    expect(dog.getAttribute("src")).toBeNull();
+    intersect(first, false);
+    expect(cat.getAttribute("src")).toBeNull();
+    intersect(first, true);
+    expect(cat.getAttribute("src")).toBe(IMAGES[0].url);
+    expect(dog.getAttribute("src")).toBeNull();
+    expect(unobserve).toHaveBeenCalledWith(first);
+    cat.dispatchEvent(new Event("load"));
+    expect(cat.classList.contains("is-ready")).toBe(true);
+    expect(cat.hasAttribute("aria-hidden")).toBe(false);
+    expect(first.querySelector<HTMLElement>(".pm-image-browser-thumb-placeholder")?.hidden).toBe(true);
+    closeImageBrowser();
+    expect(disconnect).toHaveBeenCalledTimes(1);
+    intersect(second, true);
+    expect(dog.getAttribute("src")).toBeNull();
+  });
+
+  it("uses native lazy loading when intersection observation is unavailable", async () => {
+    vi.stubGlobal("IntersectionObserver", undefined);
+    const { view } = trackedView();
+    await openAndLoad(view);
+    const thumb = document.querySelector<HTMLImageElement>(".pm-image-browser-thumb")!;
+    expect(thumb.loading).toBe("lazy");
+    expect(thumb.getAttribute("src")).toBe(IMAGES[0].url);
+    thumb.dispatchEvent(new Event("error"));
+    expect(thumb.classList.contains("is-ready")).toBe(false);
+    expect(thumb.getAttribute("aria-hidden")).toBe("true");
+    expect(document.querySelector(".pm-image-browser-thumb-placeholder")?.textContent).toBe("Preview unavailable");
+  });
+});
+
 describe("image browser pagination", () => {
   it("loads another bounded page when requested", async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
@@ -224,6 +295,47 @@ describe("Insert dismissal", () => {
       if (node.type.name === "image" && node.attrs.src === "/blob/abc123?filename=cat.png") found = true;
     });
     expect(found).toBe(true);
+  });
+
+  it("requires nonblank alt unless the author selects decorative", async () => {
+    const { view } = trackedView();
+    await openAndLoad(view);
+    selectFirstCard();
+    const alt = document.querySelector<HTMLInputElement>(".pm-image-browser-alt input")!;
+    const decorative = document.querySelector<HTMLInputElement>(".pm-image-browser-decorative input")!;
+    const insert = document.querySelector<HTMLButtonElement>(".pm-image-browser-insert")!;
+    expect(alt.value).toBe("cat");
+    alt.value = "  ";
+    alt.dispatchEvent(new Event("input", { bubbles: true }));
+    expect(insert.disabled).toBe(true);
+    document
+      .querySelector(".pm-image-browser-card.selected")!
+      .dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    expect(overlay()).not.toBeNull();
+    decorative.checked = true;
+    decorative.dispatchEvent(new Event("change", { bubbles: true }));
+    expect(alt.disabled).toBe(true);
+    insert.click();
+    let insertedAlt: unknown = null;
+    view.state.doc.descendants((node) => {
+      if (node.type.name === "image") insertedAlt = node.attrs.alt;
+    });
+    expect(insertedAlt).toBe("");
+  });
+
+  it("uses the author's edited description when inserting", async () => {
+    const { view } = trackedView();
+    await openAndLoad(view);
+    selectFirstCard();
+    const alt = document.querySelector<HTMLInputElement>(".pm-image-browser-alt input")!;
+    alt.value = " A tabby on the porch ";
+    alt.dispatchEvent(new Event("input", { bubbles: true }));
+    document.querySelector<HTMLButtonElement>(".pm-image-browser-insert")!.click();
+    let insertedAlt: unknown = null;
+    view.state.doc.descendants((node) => {
+      if (node.type.name === "image") insertedAlt = node.attrs.alt;
+    });
+    expect(insertedAlt).toBe("A tabby on the porch");
   });
 
   it("closes even when the insert dispatch throws (Insert button)", async () => {
@@ -452,4 +564,24 @@ describe("malformed /api/images payloads", () => {
       expect(insertBtn?.disabled).toBe(true);
     });
   }
+
+  it("retries /api/images once on timeout and reports the timeout message", async () => {
+    vi.useFakeTimers();
+    try {
+      const fetchMock = vi.fn(
+        (_input: RequestInfo | URL, init?: RequestInit) =>
+          new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+          }),
+      );
+      vi.stubGlobal("fetch", fetchMock);
+      const { view } = trackedView();
+      openImageBrowser(view, richSchema);
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(document.querySelector('[role="alert"]')?.textContent).toContain("timed out");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

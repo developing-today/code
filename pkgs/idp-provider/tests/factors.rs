@@ -78,6 +78,7 @@ async fn harness() -> Harness {
         },
         allowlist: vec!["devtoday-local:drew".to_string()],
         clients: vec![Client {
+            binding_ids: Default::default(),
             client_id: CLIENT_ID.to_string(),
             name: "Test RP".to_string(),
             redirect_uris: vec![REDIRECT_URI.to_string()],
@@ -201,7 +202,7 @@ async fn register_passkey(h: &Harness, auth: &mut WebauthnAuthenticator<SoftPass
         .sessions
         .create("drew", "devtoday-local:drew")
         .expect("session");
-    let cookie = format!("idp_account_session={token}");
+    let cookie = format!("__Host-idp_account_session={token}");
     let begin: serde_json::Value = h
         .client
         .post(format!("{}/account/passkeys/register/begin", h.base))
@@ -602,7 +603,7 @@ async fn policies_the_account_cannot_complete_are_refused() {
     assert!(events.contains(&"factor_ref_invalid".to_string()));
     assert!(factors_get(&h, &cookie).await["policy"].is_null());
     // Nothing on the surface works without a session.
-    let resp = factors_set(&h, "idp_account_session=nope", local, "any-passkey").await;
+    let resp = factors_set(&h, "__Host-idp_account_session=nope", local, "any-passkey").await;
     assert_eq!(resp.status(), reqwest::StatusCode::UNAUTHORIZED);
 }
 

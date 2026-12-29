@@ -111,7 +111,9 @@ fn commonmark_options() -> Options<'static> {
 ///
 /// # Example
 ///
-/// ```ignore
+/// ```rust
+/// use id_web::markdown_to_prosemirror;
+///
 /// let markdown = "# Hello\n\nThis is **bold** text.";
 /// let doc = markdown_to_prosemirror(markdown);
 /// ```
@@ -481,7 +483,15 @@ fn json_to_ast<'a>(arena: &'a Arena<'a>, json: &Value) -> Result<&'a AstNode<'a>
         // #943: raw inline HTML (e.g. <sub>, <sup>, <u>, <kbd>) carried
         // verbatim; comrak renders HtmlInline without escaping.
         "html_inline" => {
-            NodeValue::HtmlInline(json["attrs"]["html"].as_str().unwrap_or("").to_owned())
+            let value =
+                NodeValue::HtmlInline(json["attrs"]["html"].as_str().unwrap_or("").to_owned());
+            if let Some(marks) = json["marks"].as_array() {
+                let chain = create_marked_text(arena, "", marks);
+                let leaf = peel_mark_chain(chain).map_or(chain, |(_, leaf)| leaf);
+                leaf.data.borrow_mut().value = value;
+                return Ok(chain);
+            }
+            value
         }
 
         // #945: footnote reference atom -> comrak FootnoteReference; the
@@ -524,6 +534,8 @@ fn json_to_ast<'a>(arena: &'a Arena<'a>, json: &Value) -> Result<&'a AstNode<'a>
     // ProseMirror wraps cell content in paragraphs, so we unwrap them here.
     if node_type == "table_header" || node_type == "table_cell" {
         if let Some(content) = json["content"].as_array() {
+            let mut content = content.clone();
+            normalize_html_atom_marks(&mut content);
             for (idx, child_json) in content.iter().enumerate() {
                 if child_json["type"].as_str() == Some("paragraph") {
                     // GFM cells cannot contain block breaks. Preserve word
@@ -533,14 +545,16 @@ fn json_to_ast<'a>(arena: &'a Arena<'a>, json: &Value) -> Result<&'a AstNode<'a>
                     }
                     // Unwrap: add paragraph's inline children directly to cell
                     if let Some(para_content) = child_json["content"].as_array() {
+                        let mut para_content = para_content.clone();
+                        normalize_html_atom_marks(&mut para_content);
                         for (inline_idx, _inline_json) in para_content.iter().enumerate() {
-                            let normalized = normalize_inline_child_json(para_content, inline_idx);
+                            let normalized = normalize_inline_child_json(&para_content, inline_idx);
                             let inline_node = json_to_ast(arena, &normalized)?;
                             append_table_cell_child(arena, ast_node, inline_node);
                         }
                     }
                 } else {
-                    let normalized = normalize_inline_child_json(content, idx);
+                    let normalized = normalize_inline_child_json(&content, idx);
                     let child = json_to_ast(arena, &normalized)?;
                     append_table_cell_child(arena, ast_node, child);
                 }
@@ -558,9 +572,11 @@ fn json_to_ast<'a>(arena: &'a Arena<'a>, json: &Value) -> Result<&'a AstNode<'a>
     // still save as a well-formed definition.
     if node_type == "footnote_definition" {
         if let Some(content) = json["content"].as_array() {
+            let mut content = content.clone();
+            normalize_html_atom_marks(&mut content);
             let mut paragraph: Option<&AstNode<'a>> = None;
             for (idx, _child_json) in content.iter().enumerate() {
-                let normalized = normalize_inline_child_json(content, idx);
+                let normalized = normalize_inline_child_json(&content, idx);
                 let child = json_to_ast(arena, &normalized)?;
                 if is_block_node(child) {
                     paragraph = None;
@@ -603,7 +619,8 @@ fn json_to_ast<'a>(arena: &'a Arena<'a>, json: &Value) -> Result<&'a AstNode<'a>
         // ordered_list is NOT merged (it carries restart numbering) and
         // task_list is a distinct PM node type, so neither is affected.
         let mut prev_bullet_list: Option<&AstNode<'a>> = None;
-        let normalized_content = normalize_hard_break_placement(node_type, content);
+        let mut normalized_content = normalize_hard_break_placement(node_type, content);
+        normalize_html_atom_marks(&mut normalized_content);
         for (idx, child_json) in normalized_content.iter().enumerate() {
             let is_bullet_list = child_json["type"].as_str() == Some("bullet_list");
             let normalized = normalize_inline_child_json(&normalized_content, idx);
@@ -912,69 +929,161 @@ fn insert_marked_chain<'a>(
 /// (`insert_marked_chain`), which handles the #953 merge as its
 /// shared-mark case; non-chain children keep the original merge.
 
-/// #1412: adopt trailing `html_inline` atoms into the tail mark
-/// wrapper when a marked chain that shares that wrapper's mark is
-/// about to be inserted. The parse direction emits `html_inline`
-/// atoms markless (see the `NodeValue::HtmlInline` arm of
-/// `convert_node`), so a mark spanning an atom reaches the save
-/// direction as marked run, bare atom, marked run. Appending the
-/// atom as a sibling severs the tail wrapper: the next run opens a
-/// NEW wrapper and the span fragments (`[a <b>x</b> c](/y)` saved as
-/// `[a ](/y)<b>[x](/y)</b>[ c](/y)`, with `&#32;` leaks at emphasis
-/// seams). When the incoming chain shares a mark with the wrapper
-/// before the atoms, the atoms belong to that span: move them inside
-/// the wrapper (recursing along the chain's shared marks, mirroring
-/// `insert_marked_chain`'s descent, so nested spans adopt at the
-/// deepest shared level), after which the chain insertion merges
-/// into the same wrapper as usual. Atoms not followed by a chain
-/// sharing the preceding wrapper's mark keep their legacy sibling
-/// placement, so unmarked HTML and atoms after a finished span are
-/// unchanged. Extending the atom predicate (e.g. to images, #1407)
-/// generalizes this to the other atom kinds.
-fn adopt_trailing_html_atoms<'a>(parent: &'a AstNode<'a>, wrappers: &[NodeValue]) {
-    let children: Vec<&'a AstNode<'a>> = parent.children().collect();
-    let mut split = children.len();
-    while split > 0
-        && matches!(
-            children[split - 1].data.borrow().value,
-            NodeValue::HtmlInline(..)
-        )
-    {
-        split -= 1;
+/// Infer marks for legacy markless HTML atoms once per sibling list (#1412,
+/// #24497). New parse results carry `markdownMarksKnown` and native marks;
+/// in particular, a known-empty mark set must never be guessed from neighbours.
+/// Legacy JSON cannot distinguish independently closed marks from a continuous
+/// span, so retain #1412's inference only when a complete HTML pair fits.
+/// A mark must be continuous on the non-HTML nodes on BOTH sides of
+/// an atom. Paired tags additionally require both boundaries inside that same
+/// continuous run. Merely finding the same mark immediately before an opening
+/// tag and after it is insufficient: `*a*<span>*b*</span>` is not one span.
+///
+/// Returns the number of sibling/mark visits, a deterministic complexity oracle.
+/// There are at most four supported wrapper kinds, so work is linear in sibling
+/// count (plus the bytes of HTML/mark attributes), not paragraph-prefix length.
+fn normalize_html_atom_marks(content: &mut [Value]) -> usize {
+    let mut visits = 0;
+    let mut pairs = vec![None; content.len()];
+    let mut standalone = vec![false; content.len()];
+    let mut stack: Vec<(String, usize)> = Vec::new();
+    for (index, node) in content.iter().enumerate() {
+        visits += 1;
+        if node["type"] != "html_inline" {
+            continue;
+        }
+        let html = node["attrs"]["html"].as_str().unwrap_or("").trim();
+        let Some(tag) = html.strip_prefix('<').and_then(|s| s.strip_suffix('>')) else {
+            continue;
+        };
+        if tag.starts_with('!') || tag.starts_with('?') {
+            standalone[index] = true;
+            continue;
+        }
+        let closing = tag.starts_with('/');
+        let body = tag.strip_prefix('/').unwrap_or(tag);
+        let name = body
+            .split(|c: char| c.is_ascii_whitespace() || c == '/')
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if name.is_empty() || !name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-') {
+            continue;
+        }
+        if tag.ends_with('/')
+            || matches!(
+                name.as_str(),
+                "area"
+                    | "base"
+                    | "br"
+                    | "col"
+                    | "embed"
+                    | "hr"
+                    | "img"
+                    | "input"
+                    | "link"
+                    | "meta"
+                    | "param"
+                    | "source"
+                    | "track"
+                    | "wbr"
+            )
+        {
+            standalone[index] = true;
+        } else if closing {
+            if let Some((open_name, open)) = stack.pop() {
+                if open_name == name {
+                    pairs[open] = Some(index);
+                    pairs[index] = Some(open);
+                } else {
+                    // Malformed nesting is not evidence for moving any tag.
+                    stack.clear();
+                }
+            }
+        } else {
+            stack.push((name, index));
+        }
     }
-    if split == children.len() || split == 0 {
-        return;
+
+    // Maximal mark runs, ignoring HTML. Each active run stores its last
+    // non-HTML sibling; looking up a boundary never scans forward/backward.
+    let mut right: Vec<Vec<(Value, usize)>> = vec![Vec::new(); content.len()];
+    let mut active: Vec<(Value, usize)> = Vec::new();
+    for (index, node) in content.iter().enumerate().rev() {
+        visits += 1;
+        if node["type"] != "html_inline" {
+            let mut next = Vec::new();
+            if let Some(marks) = node["marks"].as_array() {
+                for mark in marks {
+                    visits += 1;
+                    if !matches!(
+                        mark["type"].as_str(),
+                        Some("em" | "strong" | "strikethrough" | "link")
+                    ) || next
+                        .iter()
+                        .any(|(m, _): &(Value, usize)| m["type"] == mark["type"])
+                    {
+                        continue;
+                    }
+                    let end = active
+                        .iter()
+                        .find(|(m, _)| m == mark)
+                        .map_or(index, |(_, end)| *end);
+                    next.push((mark.clone(), end));
+                }
+            }
+            active = next;
+        }
+        right[index] = active.clone();
     }
-    let tail = children[split - 1];
-    let tail_value = tail.data.borrow().value.clone();
-    if !is_mark_wrapper(&tail_value) {
-        return;
+    let mut left: Vec<Value> = Vec::new();
+    let mut candidates = vec![Vec::new(); content.len()];
+    for (index, node) in content.iter().enumerate() {
+        visits += 1;
+        if node["type"] != "html_inline" {
+            left = right[index].iter().map(|(mark, _)| mark.clone()).collect();
+        } else {
+            for (mark, end) in &right[index] {
+                visits += 1;
+                if left.contains(mark) {
+                    candidates[index].push((mark.clone(), *end));
+                }
+            }
+        }
     }
-    let Some(shared) = wrappers
-        .iter()
-        .position(|wrapper| same_mark_wrapper(wrapper, &tail_value))
-    else {
-        return;
-    };
-    for atom in &children[split..] {
-        atom.detach();
-        tail.append(atom);
+    for (index, node) in content.iter_mut().enumerate() {
+        visits += 1;
+        if node["type"] != "html_inline"
+            || node["attrs"]["markdownMarksKnown"].as_bool() == Some(true)
+            || node["marks"]
+                .as_array()
+                .is_some_and(|marks| !marks.is_empty())
+        {
+            continue;
+        }
+        let marks: Vec<Value> = candidates[index]
+            .iter()
+            .filter_map(|(mark, end)| {
+                visits += 1;
+                let inside = standalone[index]
+                    || pairs[index].is_some_and(|other| {
+                        // Equality includes the maximal run's end, so a mark that
+                        // disappears anywhere inside the HTML cannot cross its boundary.
+                        candidates[other].iter().any(|(m, e)| m == mark && e == end)
+                    });
+                inside.then(|| mark.clone())
+            })
+            .collect();
+        if !marks.is_empty() {
+            node["marks"] = Value::Array(marks);
+        }
     }
-    let rest: Vec<NodeValue> = wrappers
-        .iter()
-        .enumerate()
-        .filter(|(index, _)| *index != shared)
-        .map(|(_, wrapper)| wrapper.clone())
-        .collect();
-    adopt_trailing_html_atoms(tail, &rest);
+    visits
 }
 
 fn append_inline_child<'a>(arena: &'a Arena<'a>, parent: &'a AstNode<'a>, child: &'a AstNode<'a>) {
     if let Some((wrappers, leaf)) = peel_mark_chain(child) {
         leaf.detach();
-        // #1412: html_inline atoms sitting between this chain and the
-        // tail mark wrapper join the span before the chain merges in.
-        adopt_trailing_html_atoms(parent, &wrappers);
         insert_marked_chain(arena, parent, &wrappers, leaf);
         return;
     }
@@ -1647,6 +1756,46 @@ mod tests {
                 "executable href survived for {md}"
             );
         }
+    }
+
+    #[test]
+    fn test_linked_image_outer_destination_newline_is_restored() {
+        // A link around an image is stored on the image node's linkHref
+        // attribute rather than as a text link mark. Restore the same
+        // protected newlines there as in href and src.
+        let markdown = "[![alt](image.png)](<https\n://example.com>)\n";
+        let doc = markdown_to_prosemirror(markdown);
+        let image = &doc["content"][0]["content"][0];
+
+        assert_eq!(image["type"], "image");
+        assert_eq!(image["attrs"]["linkHref"], "https\n://example.com");
+        assert!(
+            !image["attrs"]["linkHref"]
+                .as_str()
+                .unwrap()
+                .contains("idweb-newline-"),
+            "newline protection token leaked into linked-image linkHref: {image}"
+        );
+    }
+
+    #[test]
+    fn test_linked_image_outer_destination_newline_roundtrips() {
+        let markdown = "[![alt](image.png)](<https\n://example.com>)\n";
+        let (first, second) = two_saves(markdown);
+
+        assert_eq!(
+            first, markdown,
+            "linked-image outer destination was not preserved on save"
+        );
+        assert_eq!(
+            second, first,
+            "linked-image destination has no save/reopen fixpoint"
+        );
+        let reopened = markdown_to_prosemirror(&first);
+        assert_eq!(
+            reopened["content"][0]["content"][0]["attrs"]["linkHref"],
+            "https\n://example.com"
+        );
     }
 
     #[test]
@@ -2805,6 +2954,117 @@ mod tests {
     }
 
     #[test]
+    fn test_image_alt_literal_and_spaced_destination_roundtrips() {
+        // #24441: literal tilde runs and entity-like ampersand text in
+        // an alt must stay literal across an open->save round-trip, and
+        // a nested link/image destination containing spaces must be
+        // stored in angle form so the nested node survives reparse.
+        // Oracle: the stored alt below is the exact serialized form;
+        // the saved markdown must equal the source markdown, and the
+        // saved form must re-parse to the same stored alt (fixpoint).
+        for (md, expected_alt) in [
+            ("![a \\~\\~ b](/x.png)\n", "a \\~\\~ b"),
+            ("![one \\~ here](/x.png)\n", "one \\~ here"),
+            (
+                "![a [link](<my file>) b](/x.png)\n",
+                "a [link](<my file>) b",
+            ),
+            ("![a ![in](<a b.png>) b](/x.png)\n", "a ![in](<a b.png>) b"),
+        ] {
+            let doc = markdown_to_prosemirror(md);
+            let img = &doc["content"][0]["content"][0];
+            assert_eq!(img["type"], "image", "image node for {md}");
+            assert_eq!(img["attrs"]["alt"], expected_alt, "stored alt for {md}");
+            let saved = prosemirror_to_markdown(&doc).expect("save converts");
+            assert_eq!(saved.trim(), md.trim(), "round-trip for {md}");
+            let doc2 = markdown_to_prosemirror(&saved);
+            assert_eq!(
+                doc2["content"][0]["content"][0]["attrs"]["alt"], expected_alt,
+                "fixpoint alt for {md}"
+            );
+        }
+        // Entity-like literal text: the source decodes one entity
+        // level, leaving literal "&amp;" text in the AST; the stored
+        // form escapes the "&" so reparse does not decode it further.
+        let doc = markdown_to_prosemirror("![fish &amp;amp; chips](/x.png)\n");
+        let img = &doc["content"][0]["content"][0];
+        assert_eq!(img["attrs"]["alt"], "fish \\&amp; chips");
+        let saved = prosemirror_to_markdown(&doc).expect("save converts");
+        assert_eq!(saved.trim(), "![fish \\&amp; chips](/x.png)");
+        let doc2 = markdown_to_prosemirror(&saved);
+        assert_eq!(
+            doc2["content"][0]["content"][0]["attrs"]["alt"], "fish \\&amp; chips",
+            "entity-like alt must be a fixpoint"
+        );
+        // A bare ampersand is not entity-like and stays unescaped.
+        let doc = markdown_to_prosemirror("![fish & chips](/x.png)\n");
+        assert_eq!(
+            doc["content"][0]["content"][0]["attrs"]["alt"],
+            "fish & chips"
+        );
+    }
+
+    #[test]
+    fn test_image_alt_spaced_escaped_link_and_image_destinations() {
+        // Oracle: the stored markdown must preserve the escaped destination,
+        // and an open->save->open cycle must preserve the entire PM document.
+        // Both nested node types exercise the same destination serializer.
+        for (md, expected_alt) in [
+            (
+                r"![a [link](<my file\>name>) b](/x.png)",
+                r"a [link](<my file\>name>) b",
+            ),
+            (
+                r"![a [link](<my file\<name>) b](/x.png)",
+                r"a [link](<my file\<name>) b",
+            ),
+            (
+                r"![a [link](<my file\\*name>) b](/x.png)",
+                r"a [link](<my file\\*name>) b",
+            ),
+            (
+                r"![a ![in](<my file\>name>) b](/x.png)",
+                r"a ![in](<my file\>name>) b",
+            ),
+            (
+                r"![a ![in](<my file\<name>) b](/x.png)",
+                r"a ![in](<my file\<name>) b",
+            ),
+            (
+                r"![a ![in](<my file\\*name>) b](/x.png)",
+                r"a ![in](<my file\\*name>) b",
+            ),
+        ] {
+            let doc = markdown_to_prosemirror(md);
+            assert_eq!(
+                doc["content"][0]["content"][0]["attrs"]["alt"], expected_alt,
+                "escaped destination for {md}"
+            );
+            let saved = prosemirror_to_markdown(&doc).expect("save converts");
+            assert_eq!(markdown_to_prosemirror(&saved), doc, "fixpoint for {md}");
+        }
+    }
+
+    #[test]
+    fn test_image_alt_literal_numeric_entities_roundtrip() {
+        // Oracle: the source decodes only &amp;, leaving a literal decimal
+        // or hexadecimal reference that must not decode on subsequent saves.
+        for (md, expected_alt) in [
+            ("![literal &amp;#65;](/x.png)", r"literal \&#65;"),
+            ("![literal &amp;#x41;](/x.png)", r"literal \&#x41;"),
+            ("![literal &amp;#X41;](/x.png)", r"literal \&#X41;"),
+        ] {
+            let doc = markdown_to_prosemirror(md);
+            assert_eq!(
+                doc["content"][0]["content"][0]["attrs"]["alt"], expected_alt,
+                "literal numeric entity for {md}"
+            );
+            let saved = prosemirror_to_markdown(&doc).expect("save converts");
+            assert_eq!(markdown_to_prosemirror(&saved), doc, "fixpoint for {md}");
+        }
+    }
+
+    #[test]
     fn test_image_alt_markup_pm_to_md() {
         // #1417, save direction alone: a PM image whose alt attr is in
         // markdown form emits that markup inside the image brackets.
@@ -3423,6 +3683,48 @@ mod tests {
             protected.starts_with("```\n[x](<a\nb>)\n```\n"),
             "fenced literal rewritten in mixed doc: {protected:?}"
         );
+    }
+
+    #[test]
+    fn test_newline_destination_protection_list_container_indent() {
+        // #23682: indented code is relative to the enclosing list
+        // item's content column. A list paragraph continuation at
+        // raw indent 4 (relative indent 2) is a genuine link whose
+        // newline destination must be protected end to end.
+        let doc = markdown_to_prosemirror("- item\n\n    [x](<a\n    b>)\n");
+        assert!(
+            doc.to_string().contains(r#""href":"a\n    b""#),
+            "list paragraph link lost its href: {doc}"
+        );
+        // Genuine destinations at relative indent 0-3 in ordered
+        // and nested items are protected too.
+        for genuine in [
+            "1. item\n\n     [x](<a\n     b>)\n",
+            "- a\n  - b\n\n      [x](<a\n      b>)\n",
+        ] {
+            let (protected, token) = protect_newline_destinations(genuine);
+            assert!(
+                token.is_some(),
+                "genuine list destination unprotected: {genuine:?}"
+            );
+            assert!(
+                protected.contains("idweb-newline"),
+                "{genuine:?} -> {protected:?}"
+            );
+        }
+        // Actual indented code inside a list (relative indent 4),
+        // nested-list code, marker-padding code, and top-level
+        // code after the list has ended stay literal.
+        for literal in [
+            "- item\n\n      [x](<a\n      b>)\n",
+            "- a\n  - b\n\n        [x](<a\n        b>)\n",
+            "-     [x](<a\nb>)\n",
+            "- item\n\npara\n\n    [x](<a\nb>)\n",
+        ] {
+            let (protected, token) = protect_newline_destinations(literal);
+            assert_eq!(protected, literal, "list code rewritten: {literal:?}");
+            assert!(token.is_none(), "list code tokenised: {literal:?}");
+        }
     }
 
     #[test]
@@ -6720,6 +7022,83 @@ Some text
     }
 
     #[test]
+    fn test_indented_table_example_untouched() {
+        // A delimiter-looking row at four-space indentation is code, not
+        // a table. Saving must preserve its literal code-span pipe.
+        let md = "    | H |\n    | --- |\n    | `a|b` |\n";
+        assert_eq!(escape_table_code_span_pipes(md), md);
+
+        let doc = markdown_to_prosemirror(md);
+        let block = &doc["content"][0];
+        assert_eq!(
+            block["type"], "code_block",
+            "indented code stays code: {doc}"
+        );
+        let text = block["content"][0]["text"].as_str().unwrap();
+        assert!(
+            text.contains("`a|b`"),
+            "literal pipe stays in the code span: {text}"
+        );
+        assert!(!text.contains("\\|"), "no inserted escape in code: {text}");
+    }
+
+    #[test]
+    fn test_table_preprocessing_stops_before_following_heading() {
+        // A heading interrupts a GFM table even without a blank line.
+        // Its code-span pipe is heading text, not a cell delimiter.
+        let md = "| H |\n| --- |\n| A |\n# `a|b`\n";
+        let doc = markdown_to_prosemirror(md);
+        assert_eq!(doc["content"][0]["type"], "table");
+        assert_eq!(doc["content"][1]["type"], "heading");
+        let saved = prosemirror_to_markdown(&doc).unwrap();
+        assert!(
+            saved.contains("# `a|b`"),
+            "heading code span stays literal: {saved}"
+        );
+        assert!(
+            !saved.contains("# `a\\|b`"),
+            "no table escape leaks into heading: {saved}"
+        );
+    }
+
+    #[test]
+    fn test_backticks_in_link_destinations_do_not_join_table_cells() {
+        // Backticks in link destinations are not code-span delimiters.
+        // The pipe between the two links must remain the column boundary.
+        let md = "| One | Two |\n| --- | --- |\n| [a](https://example.com/`) | [b](https://example.com/`) |\n";
+        let doc = markdown_to_prosemirror(md);
+        let rows = doc["content"][0]["content"].as_array().unwrap();
+        let cells = rows[1]["content"].as_array().unwrap();
+        assert_eq!(cells.len(), 2, "both link cells remain separate: {doc}");
+        assert_eq!(cells[0]["content"][0]["content"][0]["text"], "a");
+        assert_eq!(cells[1]["content"][0]["content"][0]["text"], "b");
+    }
+
+    #[test]
+    fn test_many_unmatched_backtick_runs_are_bounded() {
+        // Regression oracle: no same-length closer exists, so every pipe
+        // remains table syntax. The 8 MB / 4,000-run case used to rescan
+        // each remaining suffix and take about 14 seconds.
+        use std::time::{Duration, Instant};
+
+        let mut row = String::with_capacity(8_020_000);
+        for run_len in 1..=4_000 {
+            row.extend(std::iter::repeat_n('`', run_len));
+            row.push_str("x|");
+        }
+        let markdown = format!("| H |\n| --- |\n| {row} |\n");
+        let started = Instant::now();
+        let escaped = escape_table_code_span_pipes(&markdown);
+        let elapsed = started.elapsed();
+
+        assert_eq!(escaped, markdown, "unmatched runs are literal");
+        assert!(
+            elapsed < Duration::from_secs(5),
+            "8 MB row with 4,000 unmatched runs took {elapsed:?}"
+        );
+    }
+
+    #[test]
     fn test_pm_to_md_table() {
         // Test the PM JSON → markdown direction specifically.
         // This exercises the NodeTable metadata (num_columns, alignments)
@@ -7796,6 +8175,101 @@ Some text
         assert!(!first.contains("\\<"), "no escaping: {first}");
         assert_eq!(first, second, "fixpoint");
     }
+    #[test]
+    fn test_html_boundaries_do_not_extend_mark_spans() {
+        // Oracle: comrak's rendered HTML, including element/mark nesting.
+        // PM equality alone cannot establish browser-visible nesting; new
+        // documents preserve native HTML marks, while legacy JSON may not.
+        for source in [
+            "*a*<span style=\"font-style: normal\">*b*</span>",
+            "**a**<span style=\"font-weight: normal\">**b**</span>",
+            "*a*<span><i>*b*</i></span>",
+            "*a*<span>*b* unmarked</span>",
+            "*a*<span>*b* unmarked *c*</span>*d*",
+            "<span>*a*</span>*b*",
+            "<span><i>*a*</i></span>*b*",
+            "*a*<span>*b*</span><i>unmarked</i>",
+            "*a <span>b* c</span>",
+            "<span>a *b</span> c*",
+            "*a <span><i>b* c</i></span>",
+        ] {
+            let saved = prosemirror_to_markdown(&markdown_to_prosemirror(source)).unwrap();
+            assert_eq!(
+                comrak::markdown_to_html(&saved, &commonmark_options()),
+                comrak::markdown_to_html(source, &commonmark_options()),
+                "rendered nesting for {source:?}; saved {saved:?}"
+            );
+            let second = prosemirror_to_markdown(&markdown_to_prosemirror(&saved)).unwrap();
+            assert_eq!(saved, second, "serialization fixpoint for {source:?}");
+        }
+    }
+
+    #[test]
+    fn test_legacy_html_opening_is_not_adopted_without_its_closing_boundary() {
+        // Oracle: exact legacy-PM golden spelling for the reported regression.
+        let mut doc = markdown_to_prosemirror("*a*<span style=\"font-style: normal\">*b*</span>");
+        for node in doc["content"][0]["content"].as_array_mut().unwrap() {
+            if node["type"] == "html_inline" {
+                node["attrs"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("markdownMarksKnown");
+                node.as_object_mut().unwrap().remove("marks");
+            }
+        }
+        assert_eq!(
+            prosemirror_to_markdown(&doc).unwrap(),
+            "*a*<span style=\"font-style: normal\">*b*</span>\n"
+        );
+    }
+
+    #[test]
+    fn test_html_boundary_preprocessing_has_linear_operation_count() {
+        // Oracle: exact additive sibling/mark visits, independent of timings.
+        // Repeating a unit doubles work, even with a growing paragraph prefix.
+        for html_heavy in [false, true] {
+            let mut previous = 0;
+            for count in [1, 2, 4, 8, 16, 32, 64, 128, 256] {
+                let mut content = Vec::new();
+                for _ in 0..count {
+                    content.push(json!({"type":"text", "text":"a", "marks":[{"type":"em"}]}));
+                    if html_heavy {
+                        for tag in ["<span>", "<i>", "</i>", "</span>"] {
+                            content.push(json!({"type":"html_inline", "attrs":{"html":tag}}));
+                        }
+                        content.push(json!({"type":"text", "text":"b", "marks":[{"type":"em"}]}));
+                    }
+                    content.push(json!({"type":"text", "text":"c", "marks":[{"type":"strong"}]}));
+                }
+                let visits = normalize_html_atom_marks(&mut content);
+                assert!(visits <= 8 * content.len(), "bounded visits: {visits}");
+                if previous != 0 {
+                    assert_eq!(visits, 2 * previous, "linear visits at N={count}");
+                }
+                previous = visits;
+            }
+        }
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn test_html_boundary_mark_runs_follow_rendering_oracle(
+            before in 1usize..24, inside in 1usize..24, after in 1usize..24,
+            nested in proptest::bool::ANY,
+        ) {
+            // Oracle: reference HTML rendering of independently closed marks.
+            let (open, close) = if nested { ("<span><i>", "</i></span>") }
+                else { ("<span style=\"font-style: normal\">", "</span>") };
+            let source = format!("*{}*{open}*{}*{close}*{}*",
+                "a".repeat(before), "b".repeat(inside), "c".repeat(after));
+            let saved = prosemirror_to_markdown(&markdown_to_prosemirror(&source)).unwrap();
+            proptest::prop_assert_eq!(
+                comrak::markdown_to_html(&saved, &commonmark_options()),
+                comrak::markdown_to_html(&source, &commonmark_options()),
+            );
+        }
+    }
+
     #[test]
     fn test_marks_spanning_inline_html_roundtrip() {
         // #1412: a mark spanning an html_inline atom must save as ONE

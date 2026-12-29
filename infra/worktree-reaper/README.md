@@ -22,13 +22,13 @@ is in scope.
 
 A tree is reaped only when **all** gates hold at decision time:
 
-| Gate       | Proof                                                                                                                                                                                                                                                                                                                                                                                 |
-| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| PUSHED     | Branch tip is on origin: equal to `origin/<branch>`, an ancestor of it, contained in origin's default branch, or patch-equivalent to either (`git cherry`). Origin refs are refreshed first with a full-refspec fetch (`+refs/heads/*:refs/remotes/origin/* --prune`); if the fetch fails, that primary is skipped entirely (fail closed). Detached HEADs are **never** reaped in v1. |
-| CLEAN      | `git status` shows no tracked changes, no untracked files beyond the generated-dirt allowlist (below), and no ignored files beyond the ignored-dirt allowlist (`ignored_dirt_prefixes`/`ignored_dirt_files`, default `target/`, `node_modules/`). Ignored paths in a reaped tree are recorded by path (`ignored_paths`) before removal (#6734).                                       |
-| QUIET      | Last activity ≥ `quiet_hours` (default 6) ago, absolute epoch. Activity = newest working-tree file mtime (the tree's root `.git` entry excluded) max()ed with the HEAD reflog timestamp.                                                                                                                                                                                              |
-| UNOCCUPIED | A fresh `/proc` cwd scan shows no process inside the tree; re-scanned immediately before each removal.                                                                                                                                                                                                                                                                                |
-| NOT DENIED | Not on the config denylist, not locked, and not the tree the running script lives in (install-tree self-protection).                                                                                                                                                                                                                                                                  |
+| Gate       | Proof                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| PUSHED     | Branch tip is on origin: equal to `origin/<branch>`, an ancestor of it, contained in origin's default branch, or patch-equivalent to either (`git cherry`) when every merge commit in the tip is reachable from an origin ref. `git cherry` omits merge commits, so it cannot prove local-only merge-resolution content. Origin refs are refreshed first with a full-refspec fetch (`+refs/heads/*:refs/remotes/origin/* --prune`); if the fetch fails, that primary is skipped entirely (fail closed). Detached HEADs are **never** reaped in v1. |
+| CLEAN      | `git status` shows no tracked changes, no untracked files beyond the generated-dirt allowlist (below), and no ignored files beyond the ignored-dirt allowlist (`ignored_dirt_prefixes`/`ignored_dirt_files`, default `target/`, `node_modules/`). Ignored paths in a reaped tree are recorded by path (`ignored_paths`) before removal (#6734).                                                                                                                                                                                                    |
+| QUIET      | Last activity ≥ `quiet_hours` (default 6) ago, absolute epoch. Activity = newest working-tree file mtime (the tree's root `.git` entry excluded) max()ed with the HEAD reflog timestamp.                                                                                                                                                                                                                                                                                                                                                           |
+| UNOCCUPIED | A fresh `/proc` cwd scan shows no process inside the tree; re-scanned immediately before each removal.                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| NOT DENIED | Not on the config denylist, not locked, and not the tree the running script lives in (install-tree self-protection).                                                                                                                                                                                                                                                                                                                                                                                                                               |
 
 Reap = `git worktree remove` (plain; `--force` **only** when the sole
 blocker is allowlisted generated dirt, re-verified by a fresh `git
@@ -86,8 +86,10 @@ systemctl --user list-timers 'worktree-reaper*'
 copies them to `~/.config/systemd/user/`, adds the install tree to the
 local overlay's `deny_paths` (belt-and-braces next to the script's
 built-in install-tree refusal), daemon-reloads, and enables the hourly
-timer (`OnCalendar=hourly`, `Persistent=true`, up to 10 min randomized
-delay, so the first fire is within ~an hour of install).
+timer (`OnCalendar=hourly`, `Persistent=true`, `RandomizedDelaySec=10m`,
+driving `worktree-reaper.service` with `TimeoutStartSec=6h` and `Nice=10`,
+so the first fire is within ~an hour of install). Registered in
+`doc/fleet-schedule-registry.md`.
 
 ### Reinstall / upgrade
 
@@ -126,7 +128,7 @@ To stop the system: `systemctl --user disable --now worktree-reaper.timer`
   `--config`, `$WORKTREE_REAPER_CONFIG`, then the repo copy). Keys:
   `git_root`, `state_dir`, `quiet_hours`, `max_removals`, `primaries`
   (empty = discover), `deny_paths/prefixes/names`,
-  `generated_dirt_prefixes/files`, `fetch`. The state-dir overlay
+  `generated_dirt_prefixes/files`, `ignored_dirt_prefixes/files`, `fetch`. The state-dir overlay
   `config.local.json` merges on top (deny lists union, scalars win).
 
 ## Tests
@@ -146,3 +148,13 @@ Initial rollout ran: build + tests on the laptop → dry-run against the
 live farm with hand re-verification of sampled candidates → one
 supervised live run → timer install. Once the PR merges, reinstall from
 `~/git/code` per the Install section and remove the bootstrap worktree.
+
+## Schedule Registry
+
+`worktree-reaper.timer` (`OnCalendar=hourly`, `Persistent=true`,
+`RandomizedDelaySec=10m`, triggering `worktree-reaper.service`; managed via
+Home Manager `nixos/home/worktree-reaper.nix` on `amd` and mirrored by
+`systemd/worktree-reaper.timer`) is tracked in
+[`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md) under
+**Surface 2b**. Update the registry whenever the timer cadence, randomization
+window, or deployment state changes.

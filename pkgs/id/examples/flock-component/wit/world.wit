@@ -1,0 +1,39 @@
+/// Typed Component Model contract for the optional flock steering experiment.
+///
+/// Composed in `build.sh` from the core Roc guest (`../flock-roc/web/flock.wasm`,
+/// speaking `../roc-web-wasm/ABI.md` `web_*` ABI v1) and the Zig canonical-ABI
+/// adapter (`adapter.zig`, which verifies `web_abi_version() == 1` before calling
+/// `web_init`, `web_update`, `web_view`, and `web_out_len`).
+///
+/// Host callers (`src/lib.rs::validate_batch`) enforce 1..=256 contiguous ticks
+/// (`MAX_TICKS_PER_CALL`) starting at `first-tick`, and verify 1-to-1 tick order
+/// on the returned list (`src/lib.rs::validate_tick_outputs`).
+package id:flock;
+
+interface types {
+  record tick-input {
+    tick: u32,
+    population: u32,
+    same-cell-pairs: u64,
+    momentum-x: s64,
+    momentum-y: s64,
+  }
+
+  record tick-output {
+    tick: u32,
+    cohesion: u32,
+    alignment: u32,
+    separation: u32,
+    wind-x: s32,
+    wind-y: s32,
+  }
+}
+
+world flight {
+  use types.{tick-input, tick-output};
+
+  export run: func(
+    first-tick: u32,
+    inputs: list<tick-input>,
+  ) -> result<list<tick-output>, string>;
+}

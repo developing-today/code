@@ -144,6 +144,36 @@ impl<'a> Reader<'a> {
 }
 
 impl RouteObservation {
+    /// Whether this observation has expired at logical time `now`.
+    #[must_use]
+    pub const fn is_expired(&self, now: LogicalTime) -> bool {
+        now >= self.expires_at
+    }
+
+    /// Declared lifetime of this observation in logical seconds (`expires_at - observed_at`).
+    #[must_use]
+    pub const fn ttl(&self) -> LogicalTime {
+        self.expires_at.saturating_sub(self.observed_at)
+    }
+
+    /// Number of peers reported as [`LinkStatus::Reachable`] in this observation.
+    #[must_use]
+    pub fn reachable_count(&self) -> usize {
+        self.links
+            .values()
+            .filter(|status| **status == LinkStatus::Reachable)
+            .count()
+    }
+
+    /// Number of peers reported as [`LinkStatus::Unreachable`] in this observation.
+    #[must_use]
+    pub fn unreachable_count(&self) -> usize {
+        self.links
+            .values()
+            .filter(|status| **status == LinkStatus::Unreachable)
+            .count()
+    }
+
     /// The canonical payload bytes.
     pub fn encode(&self) -> Vec<u8> {
         let mut out = OBSERVATION_DOMAIN.to_vec();
@@ -280,6 +310,12 @@ impl PartialTopology {
         out.extend(self.links.iter().flat_map(|(a, b)| [a.clone(), b.clone()]));
         out
     }
+
+    /// Whether this topology snapshot has any stale observers or unobserved configured peers.
+    #[must_use]
+    pub fn has_gaps(&self) -> bool {
+        !self.stale_observers.is_empty() || !self.unobserved.is_empty()
+    }
 }
 
 impl RoutingState {
@@ -296,6 +332,33 @@ impl RoutingState {
     /// Switch between dynamic observations and the static links.
     pub const fn set_mode(&mut self, mode: RoutingMode) {
         self.policy.mode = mode;
+    }
+
+    /// Current routing mode (`Dynamic` or `Static`).
+    #[must_use]
+    pub const fn mode(&self) -> RoutingMode {
+        self.policy.mode
+    }
+
+    /// The scope managed by this routing state.
+    #[must_use]
+    pub fn scope(&self) -> &str {
+        &self.scope
+    }
+
+    /// Total number of per-observer statements currently held (fresh plus stale).
+    #[must_use]
+    pub fn held_observation_count(&self) -> usize {
+        self.latest.len()
+    }
+
+    /// Number of held observations that have expired at logical time `now`.
+    #[must_use]
+    pub fn stale_observation_count(&self, now: LogicalTime) -> usize {
+        self.latest
+            .values()
+            .filter(|obs| obs.is_expired(now))
+            .count()
     }
 
     /// The observation held for `observer`, current or stale.
@@ -460,5 +523,61 @@ pub fn changes(before: &PartialTopology, after: &PartialTopology) -> TopologyCha
             .collect(),
         links_added: after.links.difference(&before.links).cloned().collect(),
         links_lost: before.links.difference(&after.links).cloned().collect(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::b32_ingest_gate::FreshnessWindow;
+    use super::*;
+
+    #[test]
+    fn route_observation_and_partial_topology_helpers() {
+        let mut links = BTreeMap::new();
+        links.insert("peer-b".to_string(), LinkStatus::Reachable);
+        links.insert("peer-c".to_string(), LinkStatus::Unreachable);
+        let obs = RouteObservation {
+            observer: "peer-a".to_string(),
+            scope: "fleet-1".to_string(),
+            observed_at: 100,
+            expires_at: 160,
+            links,
+        };
+        assert_eq!(obs.ttl(), 60);
+        assert!(!obs.is_expired(159));
+        assert!(obs.is_expired(160));
+        assert_eq!(obs.reachable_count(), 1);
+        assert_eq!(obs.unreachable_count(), 1);
+
+        let mut topo = PartialTopology::default();
+        assert!(!topo.has_gaps());
+        topo.unobserved.insert("peer-d".to_string());
+        assert!(topo.has_gaps());
+    }
+
+    #[test]
+    fn routing_state_accessors_reflect_mode_and_scope() {
+        let gate = IngestGate::new(
+            Vec::new(),
+            FreshnessWindow {
+                max_age: 60,
+                max_future_skew: 5,
+            },
+        );
+        let policy = RoutingPolicy {
+            mode: RoutingMode::Dynamic,
+            max_ttl: 120,
+            revalidate_after: 30,
+            configured_peers: BTreeSet::new(),
+            static_links: BTreeSet::new(),
+        };
+        let mut state = RoutingState::new("fleet-1".to_string(), gate, policy);
+        assert_eq!(state.scope(), "fleet-1");
+        assert_eq!(state.mode(), RoutingMode::Dynamic);
+        assert_eq!(state.held_observation_count(), 0);
+        assert_eq!(state.stale_observation_count(100), 0);
+
+        state.set_mode(RoutingMode::Static);
+        assert_eq!(state.mode(), RoutingMode::Static);
     }
 }

@@ -33,13 +33,21 @@ CREATE TABLE IF NOT EXISTS staging_units (
 
 -- Durable audit record for each successful staging-unit promotion.
 -- Kept in the registry DB after the unit leaves the active states.
+-- One row per unit id: a unit id that is re-registered after a
+-- promotion (a replacement unit) and promoted again replaces the
+-- row, and `generation` — the manifest generation identity (#22811)
+-- — counts the promotions of that unit id, so successive records
+-- for the same id are distinguishable and the current row is always
+-- the latest generation. Pre-#22811 registry databases gain the
+-- column through the ensure_registry migration in stage.rs.
 CREATE TABLE IF NOT EXISTS merge_manifests (
   unit_id TEXT PRIMARY KEY,
   rows_in INTEGER NOT NULL,
   rows_promoted INTEGER NOT NULL,
   content_hash TEXT NOT NULL,
   embedding_model TEXT NOT NULL,
-  promoted_at TEXT NOT NULL
+  promoted_at TEXT NOT NULL,
+  generation INTEGER NOT NULL DEFAULT 1
 );
 
 CREATE INDEX IF NOT EXISTS staging_units_state ON staging_units (state);

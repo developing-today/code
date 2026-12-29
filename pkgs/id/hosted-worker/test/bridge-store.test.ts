@@ -7,10 +7,11 @@
 // the #2276 proof of concept compares across stores.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { BRIDGE_SCHEMA, BridgeStore, type WaitingLimits } from "../src/bridge-store.ts";
-import { importIdKey, type IdKey } from "../src/ed25519.ts";
-import { signEvent, type SignedEvent } from "../src/event.ts";
+import { hexToBytes, importIdKey, type IdKey } from "../src/ed25519.ts";
+import { decodeEvent, signEvent, type SignedEvent } from "../src/event.ts";
 import { encodeCanonical, type CborValue } from "../../../hosted-primitives/src/canonical-cbor.ts";
 
 function fakeSql() {
@@ -252,6 +253,76 @@ test("waiting entries expire at the age cap", async () => {
   assert.deepEqual(store.canonical().waiting, []);
 });
 
+test("native/hosted equivalence fixture has the same bounded ingest cut", async () => {
+  // Oracle: the shared fixture's pinned decision sequence and canonical
+  // BridgeStore record; every valid byte string passes the production decoder.
+  const shared = JSON.parse(
+    readFileSync(new URL("../../tests/fixtures/hosted-second-version-g1.json", import.meta.url), "utf8"),
+  );
+  const fixture = shared.bridge_equivalence;
+  const vectors = shared.bridge_events.typescript_signed;
+  const store = makeStore({
+    perAuthor: fixture.waiting_limits.per_author,
+    total: fixture.waiting_limits.total,
+    maxAgeMs: fixture.waiting_limits.max_age_ms,
+  });
+  const a = await decodeEvent(hexToBytes(vectors[0].bytes_hex));
+  const b = await decodeEvent(hexToBytes(vectors[1].bytes_hex));
+  const invalid = hexToBytes(fixture.invalid_signature_A_hex);
+  const expectedInvalid = new Uint8Array(a.bytes);
+  expectedInvalid[40] ^= 0xff;
+  assert.deepEqual(invalid, expectedInvalid, "fixture changes only a signature byte");
+  await assert.rejects(() => decodeEvent(invalid), /signature/);
+
+  const first = store.ingestBatch([b], fixture.now_ms);
+  const second = store.ingestBatch([a], fixture.now_ms);
+  const duplicate = store.ingestBatch([b], fixture.now_ms);
+  const malformed = store.ingestBatch([{ malformed: "signature does not verify" }], fixture.now_ms);
+  assert.deepEqual(
+    [
+      first[0].kind,
+      `${second[0].kind}+released:${second[0].kind === "accepted" ? second[0].released.join(",") : ""}`,
+      duplicate[0].kind,
+      `${malformed[0].kind}:${malformed[0].kind === "refused" ? malformed[0].reason : ""}`,
+    ],
+    fixture.expected_outcomes,
+  );
+  const author = a.authorHex;
+  assert.deepEqual(store.canonical(), {
+    chains: { [author]: { next_seq: 2, head: fixture.expected_applied[1], frozen: false } },
+    applied: { [author]: fixture.expected_applied },
+    waiting: fixture.expected_waiting,
+    proofs: [],
+  });
+  // The policy snapshot pins the waiting policy and fixed clock this
+  // store was constructed from — the same snapshot the native test
+  // builds its store from.
+  assert.deepEqual({ waiting_limits: fixture.waiting_limits, now_ms: fixture.now_ms }, fixture.policy_snapshot);
+  // The visible projection: the canonical record in author-neutral
+  // list form — the same record the native test builds from its
+  // canonical state and compares against this fixture.
+  const canonical = store.canonical();
+  const byAuthor = (left: string, right: string) => (left < right ? -1 : left > right ? 1 : 0);
+  assert.deepEqual(
+    {
+      chains: Object.entries(canonical.chains)
+        .sort(([left], [right]) => byAuthor(left, right))
+        .map(([chainAuthor, chain]) => ({
+          author: chainAuthor,
+          next_seq: chain.next_seq,
+          head: chain.head,
+          frozen: chain.frozen,
+        })),
+      applied: Object.entries(canonical.applied)
+        .sort(([left], [right]) => byAuthor(left, right))
+        .map(([appliedAuthor, ids]) => ({ author: appliedAuthor, ids })),
+      waiting: canonical.waiting,
+      proofs: canonical.proofs,
+    },
+    fixture.visible_projection,
+  );
+});
+
 const T = (v: string): CborValue => ({ kind: "text", value: v });
 const B = (v: Uint8Array): CborValue => ({ kind: "bytes", value: v });
 const U = (v: bigint): CborValue => ({ kind: "uint", value: v });
@@ -331,4 +402,54 @@ test("checkpoint predecessors: accept the next segment, refuse a skip, wait on a
   // The canonical encoding helper is exercised by signEvent; assert
   // the encoding of a null is the CBOR null byte.
   assert.equal(encodeCanonical({ kind: "null" })[0], 0xf6);
+});
+
+test("refreshAuthor and canonical use bounded SQL queries without O(N) per-event scans", async () => {
+  const base = fakeSql();
+  for (const statement of BRIDGE_SCHEMA) base.exec(statement);
+  base.exec("CREATE TABLE IF NOT EXISTS bridge_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+  let queryCount = 0;
+  const countedSql = {
+    exec(query: string, ...params: unknown[]) {
+      queryCount += 1;
+      return base.exec(query, ...params);
+    },
+  };
+  const store = new BridgeStore(countedSql as never);
+  const key = await importIdKey(new Uint8Array(32).fill(41));
+  const events = await chainOf(key, 40);
+
+  // Ingest first 39 events, then measure the 40th single-event ingest.
+  store.ingestBatch(events.slice(0, 39), NOW);
+  queryCount = 0;
+  const [lastOutcome] = store.ingestBatch([events[39]], NOW);
+  assert.equal(lastOutcome.kind, "accepted");
+  assert.ok(queryCount < 20, `expected constant SQL queries for 40th event ingest, got ${queryCount}`);
+
+  // canonical() must also stay constant per author instead of querying every seq.
+  queryCount = 0;
+  const shape = store.canonical();
+  assert.equal(shape.chains[key.publicHex].next_seq, 40);
+  assert.equal(shape.applied[key.publicHex].length, 40);
+  assert.equal(shape.applied[key.publicHex][39], events[39].id);
+  assert.ok(queryCount < 10, `expected constant SQL queries for canonical(), got ${queryCount}`);
+});
+
+test("expire removes multiple stale waiting events and dependency index rows in batch", async () => {
+  const base = fakeSql();
+  for (const statement of BRIDGE_SCHEMA) base.exec(statement);
+  base.exec("CREATE TABLE IF NOT EXISTS bridge_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+  const store = new BridgeStore(base as never, { perAuthor: 256, total: 8192, maxAgeMs: 1_000 });
+  const key = await importIdKey(new Uint8Array(32).fill(42));
+  const events = await chainOf(key, 6);
+  // Hold events[1..5] without events[0], so all 5 enter the waiting pool with deps.
+  const waitingOutcomes = store.ingestBatch(events.slice(1), NOW);
+  assert.ok(waitingOutcomes.every((o) => o.kind === "waiting"));
+  assert.equal(store.waitingCount(), 5);
+  assert.ok(base.exec("SELECT COUNT(*) AS n FROM bridge_waiting_by_dep").toArray()[0].n === 5);
+
+  // Advance clock past maxAgeMs and trigger expire via an empty batch.
+  store.ingestBatch([], NOW + 1_500);
+  assert.equal(store.waitingCount(), 0);
+  assert.equal(base.exec("SELECT COUNT(*) AS n FROM bridge_waiting_by_dep").toArray()[0].n, 0);
 });

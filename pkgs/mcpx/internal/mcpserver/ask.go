@@ -441,6 +441,9 @@ func finishedAsk(req request, out Outcome, peer Peer, pass bool) *response {
 	if pass && out.Upstream != nil && req.Method == "tools/call" {
 		return out.Upstream.relay(req.ID)
 	}
+	if req.Method == "tools/call" && errors.Is(out.Err, ErrInvalidParams) && !peer.argumentErrorsAreResults() {
+		return fail(codeInvalidParams, out.Text)
+	}
 	if out.IsError && req.Method != "tools/call" {
 		// Only a tool has a result that can say it failed. A read or
 		// a prompt that failed upstream is an error, and was being

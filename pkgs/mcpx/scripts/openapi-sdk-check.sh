@@ -37,8 +37,19 @@
 # cache makes CI runs reproducible.
 #
 # Usage: scripts/openapi-sdk-check.sh   (from anywhere; must have Go)
+# Arguments: none — any argument is a usage error (exit 2) before
+# any work (#3352 argument contract, #23275).
 # Env:   OPENAPI_SDK_GEN_VERSION  override the pinned generator version
 set -euo pipefail
+
+# Argument contract (#3352): this script takes no arguments. Reject
+# anything at all before any file, subprocess, or network step, so a
+# typo'd flag or stray positional can never be silently ignored.
+if [[ $# -ne 0 ]]; then
+  echo "Usage: scripts/openapi-sdk-check.sh" >&2
+  echo "error: this script takes no arguments; unexpected argument: $1" >&2
+  exit 2
+fi
 
 PKG_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 GEN_VERSION="${OPENAPI_SDK_GEN_VERSION:-v2.4.1}"

@@ -5,8 +5,11 @@ Argument contract (#3352): this script declares its whole command line —
 `--plane {laptop,sandbox,cloudflare}` (repeatable, default all three),
 `--fixture PATH` (a JSON observation snapshot; tests use this instead of
 live collection), `--format {json,text}`, `--root PATH`, `--window-s`
-and `--now`. It parses strictly against that declaration before it runs
-any collector. Anything unaccounted for is a usage error with exit 2.
+and `--now`. A sandbox fixture is keyed by binary and supplies `pinned`,
+`running`, optional `lag_s`, `overrides`, and `held`; absent observations
+stay visible as unreadable rows. The script parses strictly against that
+declaration before it runs any collector. Anything unaccounted for is a
+usage error with exit 2.
 
 Oracle: the design of record
 `doc/2026-11-24T06-25-30Z_design_auto-update-system/` section 4 —
@@ -22,8 +25,9 @@ version request, or a caller-supplied snapshot); the module has no write path, a
 
 States:
   converged  pinned == running.
-  pending    running is behind, but inside the drift window (normal lag
-             between a pin landing and a converge pass picking it up).
+  pending    running is behind, but the running side converged inside
+             the drift window (its last activation falls within the
+             window, so a pass may still be settling).
   drifted    running is behind and beyond the drift window, or reports a
              version that cannot be read (the census never assumes a
              match it did not observe).
@@ -54,7 +58,41 @@ DEFAULT_WINDOW_S = 24 * 60 * 60
 
 # The seed inventory the design's §4 census names (section 7 inventory).
 LAPTOP_SERVICES = ("system-generation",)
+# The laptop plane's running side: the active generation's activation time.
+# lstat of this seam is read-only; following it would read the store path,
+# whose mtime is epoch 1.
+RUNNING_SYSTEM = Path("/run/current-system")
 SANDBOX_BINARIES = ("fleet", "tailscale", "bws", "op", "restic")
+
+# Version-probe arguments are per-binary: restic rejects --version and
+# uses the `version` subcommand (#21329). Every SANDBOX_BINARIES entry
+# must appear here explicitly, so a new binary cannot silently inherit
+# the wrong flag form.
+SANDBOX_VERSION_ARGS = {
+    # `version` includes Source rev, which matches the fleet-static pin
+    # in bootstrap.sh. `--version` prints Cargo package version instead.
+    "fleet": ("version",),
+    "tailscale": ("--version",),
+    "bws": ("--version",),
+    "op": ("--version",),
+    "restic": ("version",),
+}
+
+
+def sandbox_version_argv(name: str) -> list[str]:
+    """Read-only version-probe argv for one sandbox binary."""
+    return [shutil.which(name) or name, *SANDBOX_VERSION_ARGS[name]]
+
+
+def sandbox_running_version(name: str, output: str | None) -> str:
+    """Normalize a seat probe to the same value as its bootstrap pin."""
+    if name == "fleet":
+        match = re.search(r"^Source rev:\s*([0-9a-f]{7,40})\s*$", output or "", re.M)
+        # bootstrap.sh pins the published release's seven-character tag;
+        # Fleet embeds the full source SHA in release builds.
+        return match.group(1)[:7] if match else "unreadable"
+    return _version_of(output)
+
 
 _VERSION_RE = re.compile(r"(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.]+)*)")
 
@@ -195,23 +233,53 @@ def laptop_pin(root: Path) -> str:
 
 
 def sandbox_pins(root: Path) -> dict[str, str]:
-    """Bootstrap pin per binary, read from the URLs scripts/muse/bootstrap.sh fetches."""
+    """Read Fleet's pin from bootstrap and other binary pins from its TSV."""
     try:
-        text = (root / "scripts" / "muse" / "bootstrap.sh").read_text()
+        bootstrap = (root / "scripts" / "muse" / "bootstrap.sh").read_text()
     except OSError:
         return {}
+
     pinned: dict[str, str] = {}
-    for name, url_key in (
-        ("fleet", "FLEET_URL"),
-        ("bws", "BWS_URL"),
-        ("restic", "RESTIC_URL"),
-        ("tailscale", "TS_URL"),
-    ):
-        match = re.search(
-            rf'{url_key}="\$\{{{url_key}:-([^}}]+)\}}"', text
-        ) or re.search(rf'{url_key}="([^"]+)"', text)
-        if match:
-            pinned[name] = _pin_of(match.group(1))
+    fleet_match = re.search(
+        r'FLEET_URL="\$\{FLEET_URL:-([^}]+)\}"', bootstrap
+    ) or re.search(r'FLEET_URL="([^"]+)"', bootstrap)
+    if fleet_match:
+        fleet_pin = re.search(
+            r"/releases/download/fleet-static-([0-9a-f]{7,40})/",
+            fleet_match.group(1),
+        )
+        if fleet_pin:
+            pinned["fleet"] = fleet_pin.group(1)
+
+    table_path = root / "scripts" / "muse" / "pinned-binaries.tsv"
+    try:
+        lines = [
+            line
+            for line in table_path.read_text().splitlines()
+            if line.strip() and not line.startswith("#")
+        ]
+    except OSError:
+        return pinned
+
+    header = "binary\tversion\turl\tsha256\tformat\tversion_args"
+    table_pins: dict[str, str] = {}
+    valid = bool(lines) and lines[0] == header
+    seen: set[str] = set()
+    for line in lines[1:] if valid else ():
+        fields = line.split("\t")
+        if len(fields) != 6 or not all(fields) or fields[0] in seen:
+            valid = False
+            break
+        name, version = fields[0], fields[1]
+        seen.add(name)
+        if name not in SANDBOX_BINARIES or version == "-":
+            continue
+        if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9.+-]+)?", version):
+            valid = False
+            break
+        table_pins[name] = version
+    if valid:
+        pinned.update(table_pins)
     return pinned
 
 
@@ -224,6 +292,22 @@ def _lag_since(root: Path, rev: str, now: datetime) -> int | None:
     if not ts or not ts.isdigit():
         return None
     return max(0, int(now.timestamp()) - int(ts))
+
+
+def _running_generation_age_s(now: datetime) -> int | None:
+    """Age of the active system generation, in seconds.
+
+    §4 lag age is the running side's lag. The pin commit's own age is
+    main's activity, not the machine's staleness: a fresh commit used to
+    reset the row to `pending` for a full window while the generation
+    stayed days old. The activation time of `/run/current-system` is the
+    read-only record of when the machine last converged.
+    """
+    try:
+        activated = os.lstat(RUNNING_SYSTEM).st_mtime
+    except OSError:
+        return None
+    return max(0, int(now.timestamp() - activated))
 
 
 def collect_laptop(
@@ -244,7 +328,7 @@ def collect_laptop(
                 running = json.loads(out).get("configurationRevision") or "unreadable"
             except ValueError:
                 pass
-        lag = _lag_since(root, pin, now) if pin != "unreadable" else None
+        lag = _running_generation_age_s(now) if running != "unreadable" else None
     rows = [
         evaluate(
             "laptop",
@@ -406,14 +490,57 @@ def collect_vendor_exceptions(root: Path, fixture: dict | None = None) -> list[R
     return rows
 
 
-def collect_sandbox(root: Path, window_s: int) -> list[Row]:
-    """Seat binaries vs the bootstrap pin (read-only --version probes)."""
-    pinned = sandbox_pins(root)
+def collect_sandbox(
+    root: Path, window_s: int, fixture: dict | None = None
+) -> list[Row]:
+    """Seat binaries vs their bootstrap pins, or caller-supplied observations.
+
+    A sandbox fixture maps each binary name to the same pinned/running/lag
+    fields used by the laptop fixture, with optional overrides and held
+    updates. Supplying any fixture selects fixture mode: missing sandbox
+    observations stay visible as unreadable rows and no seat binaries are
+    probed.
+    """
+    sandbox_fixture = (fixture or {}).get("sandbox")
+    fixture_mode = fixture is not None
+    if fixture_mode and not isinstance(sandbox_fixture, dict):
+        sandbox_fixture = {}
+    pinned = {} if fixture_mode else sandbox_pins(root)
     rows = []
     for name in SANDBOX_BINARIES:
-        pin = pinned.get(name, "unreadable")
-        running = _version_of(_run([shutil.which(name) or name, "--version"]))
-        rows.append(evaluate("sandbox", name, pin, running, None, window_s, [], []))
+        observation = sandbox_fixture.get(name) if fixture_mode else None
+        if fixture_mode:
+            if isinstance(observation, dict):
+                pin = observation.get("pinned", "unreadable")
+                running = observation.get("running", "unreadable")
+                lag = observation.get("lag_s")
+                overrides = observation.get("overrides", [])
+                held = observation.get("held", [])
+            else:
+                pin, running, lag, overrides, held = (
+                    "unreadable",
+                    "unreadable",
+                    None,
+                    [],
+                    [],
+                )
+        else:
+            pin = pinned.get(name, "unreadable")
+            running = sandbox_running_version(name, _run(sandbox_version_argv(name)))
+            lag, overrides, held = None, [], []
+        if not isinstance(pin, str) or not pin:
+            pin = "unreadable"
+        if not isinstance(running, str) or not running:
+            running = "unreadable"
+        if not isinstance(lag, int) or isinstance(lag, bool):
+            lag = None
+        if not isinstance(overrides, list):
+            overrides = []
+        if not isinstance(held, list):
+            held = []
+        rows.append(
+            evaluate("sandbox", name, pin, running, lag, window_s, overrides, held)
+        )
     return rows
 
 
@@ -429,20 +556,18 @@ def collect_cloudflare(
     if not fixture:
         return []
     pin = fixture.get("main_rev", "unreadable")
-    lag = _lag_since(root, pin, now) if pin != "unreadable" else None
-    return [
-        evaluate(
-            "cloudflare",
-            worker,
-            pin,
-            fixture["workers"][worker],
-            None if fixture["workers"][worker] == pin else lag,
-            window_s,
-            [],
-            [],
+    rows = []
+    for worker, running in sorted(fixture.get("workers", {}).items()):
+        # A moving main pin must not reset an old deployment's drift window.
+        # Measure each running revision independently; missing commit history
+        # remains unknown (and therefore visible), never a fresh-pin estimate.
+        lag = (
+            _lag_since(root, running, now)
+            if running != pin and running != "unreadable"
+            else None
         )
-        for worker in sorted(fixture.get("workers", {}))
-    ]
+        rows.append(evaluate("cloudflare", worker, pin, running, lag, window_s, [], []))
+    return rows
 
 
 # ------------------------------------------------------------- output
@@ -492,7 +617,7 @@ def build(
     if "laptop" in planes:
         rows += collect_laptop(root, now, window_s, fixture)
     if "sandbox" in planes:
-        rows += collect_sandbox(root, window_s)
+        rows += collect_sandbox(root, window_s, fixture)
     if "cloudflare" in planes:
         rows += collect_cloudflare(
             root, now, (fixture or {}).get("cloudflare"), window_s

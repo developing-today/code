@@ -160,6 +160,24 @@ impl DirectoryMarks {
         marks.recent.truncate(MAX_RECENT_WORLDS);
         marks
     }
+
+    /// Whether `name` is currently pinned.
+    #[must_use]
+    pub fn is_pinned(&self, name: &str) -> bool {
+        self.pinned.iter().any(|pinned| pinned == name)
+    }
+
+    /// Whether `name` is currently in the recent list.
+    #[must_use]
+    pub fn is_recent(&self, name: &str) -> bool {
+        self.recent.iter().any(|recent| recent == name)
+    }
+
+    /// Whether no worlds are pinned or recorded as recent.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.pinned.is_empty() && self.recent.is_empty()
+    }
 }
 
 /// The ordered world list plus its selection cursor. Built from
@@ -327,6 +345,24 @@ impl WorldDirectory {
         self.entries.get(self.selected)
     }
 
+    /// Number of entries currently shown in the directory.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// Whether the directory currently has no entries.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// Zero-based row index of the current cursor position.
+    #[must_use]
+    pub const fn selected_index(&self) -> usize {
+        self.selected
+    }
+
     /// Move the cursor one entry up, stopping at the first entry.
     pub fn move_up(&mut self) {
         self.selected = self.selected.saturating_sub(1);
@@ -415,6 +451,24 @@ impl SessionRegistry {
     /// Every live session's world name, in sorted order.
     pub fn live(&self) -> impl Iterator<Item = &str> {
         self.live.iter().map(String::as_str)
+    }
+
+    /// Number of currently live world sessions.
+    #[must_use]
+    pub fn live_count(&self) -> usize {
+        self.live.len()
+    }
+
+    /// Whether no world sessions are currently live.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.live.is_empty()
+    }
+
+    /// Whether the user is currently in the directory (no foreground session).
+    #[must_use]
+    pub const fn in_directory(&self) -> bool {
+        self.foreground.is_none()
     }
 }
 
@@ -1459,5 +1513,49 @@ mod tests {
             directory.directory().unwrap().selected().unwrap().name,
             "annex"
         );
+    }
+
+    #[test]
+    fn marks_directory_and_registry_query_helpers_reflect_state() {
+        let mut marks = DirectoryMarks::default();
+        assert!(marks.is_empty());
+        assert!(!marks.is_pinned("lobby"));
+        assert!(!marks.is_recent("lobby"));
+
+        assert!(marks.toggle_pin("lobby"));
+        marks.touch_recent("workshop");
+        assert!(!marks.is_empty());
+        assert!(marks.is_pinned("lobby"));
+        assert!(marks.is_recent("workshop"));
+
+        let empty_dir = WorldDirectory::from_listing("lobby", &[], &marks);
+        assert!(empty_dir.is_empty());
+        assert_eq!(empty_dir.len(), 0);
+        assert_eq!(empty_dir.selected_index(), 0);
+
+        let mut dir = WorldDirectory::from_listing("lobby", &listing(), &marks);
+        assert!(!dir.is_empty());
+        assert_eq!(dir.len(), listing().len());
+        assert_eq!(dir.selected_index(), 0);
+        dir.move_down();
+        assert_eq!(dir.selected_index(), 1);
+
+        let mut registry = SessionRegistry::default();
+        assert!(registry.is_empty());
+        assert_eq!(registry.live_count(), 0);
+        assert!(registry.in_directory());
+
+        assert!(registry.enter("lobby"));
+        assert!(!registry.is_empty());
+        assert_eq!(registry.live_count(), 1);
+        assert!(!registry.in_directory());
+
+        registry.leave();
+        assert_eq!(registry.live_count(), 1);
+        assert!(registry.in_directory());
+
+        assert!(registry.close("lobby"));
+        assert!(registry.is_empty());
+        assert!(registry.in_directory());
     }
 }

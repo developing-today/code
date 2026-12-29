@@ -540,6 +540,7 @@ export async function fetchProjectSnapshot(
   const auditItems: GqlItem[] = [];
   const seenItemIds = new Set<string>();
   let firstPage: unknown;
+  let firstPageTotalCount: number | null = null;
   let cursor: string | null = null;
   let lastPageInfo: ReturnType<typeof projectPageInfo> | null = null;
   // Paginate to exhaustion (Drew, 2026-11-12: scan them all, or paginate —
@@ -560,16 +561,18 @@ export async function fetchProjectSnapshot(
     if (!res.ok) throw new Error(`github GraphQL HTTP ${res.status}`);
     const json: unknown = await res.json();
     if ((json as GqlProjectPage).errors) throw new Error("github GraphQL returned errors");
+    const info = projectPageInfo(json);
+    if (firstPageTotalCount === null) firstPageTotalCount = info.totalCount;
+    else if (info.totalCount !== firstPageTotalCount) {
+      throw new Error(
+        `github GraphQL project totalCount changed during pagination (${firstPageTotalCount} -> ${info.totalCount})`,
+      );
+    }
     if (!firstPage) firstPage = json;
     const nodes = (json as GqlProjectPage).data?.node?.items?.nodes ?? [];
-    // #8599: overlapping pages (the board mutating mid-export) can
-    // deliver the same node twice. Deduplicate by item id at
-    // collection, first delivery wins: the audit distributions and
-    // the completeness check below are judged on the deduplicated
-    // export, so an over-delivered export still sums to totalItems
-    // and survives the feed-side isProjectAudit gate instead of
-    // being discarded as an absent snapshot. Fetch-side tolerance
-    // and feed-side strictness agree on the distinct-item count.
+    // #8599: overlapping pages can deliver the same node twice.
+    // First delivery wins, so duplicates do not inflate the audit
+    // distributions or the exact distinct-item count checked below.
     const freshNodes = nodes.filter((node): node is GqlItem => {
       if (node === null) return false;
       if (!node.id) return true;
@@ -584,13 +587,14 @@ export async function fetchProjectSnapshot(
         freshIds.has(item.id),
       ),
     );
-    const info = projectPageInfo(json);
     if (!info.hasNextPage) {
       if (auditItems.length < info.totalCount) {
-        // Shortfall only, judged on the deduplicated count: fewer
-        // distinct items than the board total means the export lost
-        // items. Over-delivery is absorbed by the dedupe above.
         throw new Error(`github GraphQL project export incomplete (${auditItems.length}/${info.totalCount} items)`);
+      }
+      if (auditItems.length > info.totalCount) {
+        throw new Error(
+          `github GraphQL project export inconsistent (${auditItems.length}/${info.totalCount} distinct items)`,
+        );
       }
       const audit = parseProjectAudit(firstPage, auditItems, generatedAt);
       return {

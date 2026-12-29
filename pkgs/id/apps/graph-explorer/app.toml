@@ -2,7 +2,9 @@
 id = "graph-explorer"
 name = "Graph Explorer"
 version = "0.1.0"
-description = "Obsidian-style D5 polar radial graph explorer (0..65535 integer angles) with read-authority isolation, permutation invariance, all 5 canonical intents, and §6 plain-text List/Tree floor."
+description = "Explore connected records in a radial graph, a list or a tree."
+primary_genre = "productivity"
+genres = ["productivity", "dev-tool"]
 
 [program]
 kind = "roc-world"

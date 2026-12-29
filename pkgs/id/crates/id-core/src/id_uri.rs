@@ -19,8 +19,9 @@
 //!   unreserved characters are decoded; every other percent-encoding is
 //!   kept with uppercase hex. Path case is preserved, and a trailing
 //!   slash is significant (an empty final segment is a segment).
-//! - **Length.** Input longer than [`MAX_ID_URI_LEN`] (8 KiB) is rejected
-//!   with [`IdUriError::TooLong`], never truncated.
+//! - **Length.** Input or canonical text longer than [`MAX_ID_URI_LEN`]
+//!   (8 KiB) is rejected with [`IdUriError::TooLong`], never truncated.
+//!   The canonical check also covers host expansion during IDNA mapping.
 //! - **Named errors.** Every rejection class has its own
 //!   [`IdUriError`] variant.
 //! - **Round trip.** `parse(s).to_string()` is the canonical form, and
@@ -85,7 +86,7 @@ pub enum IdUriError {
     /// Longer than [`MAX_ID_URI_LEN`]; never truncated.
     #[error("id URL is {len} bytes, over the {max}-byte limit")]
     TooLong {
-        /// The input length in bytes.
+        /// The input or canonical text length in bytes, whichever exceeded the limit.
         len: usize,
         /// The limit it exceeded.
         max: usize,
@@ -165,6 +166,22 @@ pub struct IdUri {
 
 impl IdUri {
     /// Parses and normalises an `id://` URL.
+    ///
+    /// # Examples
+    ///
+    /// A caller may retain a UI fragment while dispatching the canonical
+    /// address without it. This example does not select a namespace handler.
+    ///
+    /// ```
+    /// use id_core::id_uri::IdUri;
+    ///
+    /// let uri = IdUri::parse("ID://Example.NET/NOTE/Cal%65ndar/?view=card#week")?;
+    /// assert_eq!(uri.namespace(), "note");
+    /// assert_eq!(uri.fragment(), Some("week"));
+    /// assert_eq!(uri.to_string(), "id://example.net/note/Calendar/?view=card#week");
+    /// assert_eq!(uri.without_fragment().to_string(), "id://example.net/note/Calendar/?view=card");
+    /// # Ok::<(), id_core::id_uri::IdUriError>(())
+    /// ```
     pub fn parse(input: &str) -> Result<Self, IdUriError> {
         if input.len() > MAX_ID_URI_LEN {
             return Err(IdUriError::TooLong {
@@ -215,14 +232,24 @@ impl IdUri {
             .map(|f| normalise(f, Component::Fragment, is_query_char))
             .transpose()?;
 
-        Ok(Self {
+        let parsed = Self {
             host,
             port,
             namespace,
             segments,
             query,
             fragment,
-        })
+        };
+        // IDNA can expand a host even when the input fits. Keep every
+        // admitted value's canonical text within the parser's own cap.
+        let len = parsed.to_string().len();
+        if len > MAX_ID_URI_LEN {
+            return Err(IdUriError::TooLong {
+                len,
+                max: MAX_ID_URI_LEN,
+            });
+        }
+        Ok(parsed)
     }
 
     /// The host: lowercase, IDNA names as punycode, IPv6 in brackets.
@@ -430,6 +457,21 @@ fn parse_reg_name(host: &str) -> Result<String, IdUriError> {
     if ascii.is_empty() {
         return Err(IdUriError::EmptyHost);
     }
+    // The loop above validates the *encoded* spelling, but percent
+    // decoding and IDNA mapping can both turn accepted input into an
+    // ASCII delimiter or control (`%2F` becomes `/`, and UTS #46 maps
+    // some characters into forbidden ASCII). Validate the mapped
+    // reg-name itself: it is written verbatim between the scheme and the
+    // namespace, so anything that can terminate the authority there
+    // would change the host on the next parse.
+    for ch in ascii.chars() {
+        if !(is_unreserved(ch) || is_sub_delim(ch)) {
+            return Err(IdUriError::InvalidCharacter {
+                component: Component::Host,
+                ch,
+            });
+        }
+    }
     Ok(ascii.to_ascii_lowercase())
 }
 
@@ -580,6 +622,60 @@ mod tests {
             canonical("id://b%C3%BCcher.example/docs/x"),
             "id://xn--bcher-kva.example/docs/x"
         );
+    }
+
+    // Oracle: the documented round trip. A host that cannot be written
+    // back between `id://` and `/namespace` without changing meaning is
+    // rejected, so an accepted URI always reparses to an equal value.
+    #[test]
+    fn rejects_host_delimiters_after_decoding() {
+        let cases: [(&str, char); 10] = [
+            ("id://good%2Fevil/ns", '/'),
+            ("id://h%3Fx/ns", '?'),
+            ("id://h%23x/ns", '#'),
+            ("id://h%40x/ns", '@'),
+            ("id://h%3Ax/ns", ':'),
+            ("id://h%5Bx/ns", '['),
+            ("id://h%5Dx/ns", ']'),
+            ("id://h%5Cx/ns", '\\'),
+            ("id://h%25x/ns", '%'),
+            ("id://h%7Cx/ns", '|'),
+        ];
+        for (input, ch) in cases {
+            assert_eq!(
+                IdUri::parse(input),
+                Err(IdUriError::InvalidCharacter {
+                    component: Component::Host,
+                    ch,
+                }),
+                "{input}"
+            );
+        }
+        assert_eq!(
+            IdUri::parse("id://h%00x/ns"),
+            Err(IdUriError::InvalidCharacter {
+                component: Component::Host,
+                ch: '\0',
+            })
+        );
+        assert_eq!(
+            IdUri::parse("id://h%20x/ns"),
+            Err(IdUriError::InvalidCharacter {
+                component: Component::Host,
+                ch: ' ',
+            })
+        );
+    }
+
+    #[test]
+    fn valid_encoded_and_unicode_hosts_still_parse() {
+        assert_eq!(canonical("id://%65xample.com/ns"), "id://example.com/ns");
+        assert_eq!(
+            canonical("id://caf%C3%A9.example/ns"),
+            "id://xn--caf-dma.example/ns"
+        );
+        assert_eq!(canonical("id://[::1]/ns"), "id://[::1]/ns");
+        assert_eq!(canonical("id://127.0.0.1/ns"), "id://127.0.0.1/ns");
     }
 
     #[test]
@@ -766,6 +862,28 @@ mod tests {
         );
     }
 
+    // Oracle: #9117 §3's 8 KiB cap and canonical round-trip identity.
+    // IDNA expands this host by six bytes; both input and output must fit.
+    #[test]
+    fn idna_expansion_respects_the_canonical_length_limit() {
+        let raw = "id://bücher.example/ns/";
+        let canonical = "id://xn--bcher-kva.example/ns/";
+        let at_limit = format!("{raw}{}", "a".repeat(MAX_ID_URI_LEN - canonical.len()));
+        let parsed = IdUri::parse(&at_limit).unwrap();
+        assert_eq!(parsed.to_string().len(), MAX_ID_URI_LEN);
+        assert_eq!(IdUri::parse(&parsed.to_string()).unwrap(), parsed);
+
+        let over = format!("{at_limit}a");
+        assert!(over.len() <= MAX_ID_URI_LEN);
+        assert_eq!(
+            IdUri::parse(&over),
+            Err(IdUriError::TooLong {
+                len: MAX_ID_URI_LEN + 1,
+                max: MAX_ID_URI_LEN,
+            })
+        );
+    }
+
     // Oracle: round-trip identity. Canonical serialisation of a parse
     // parses back to an equal value and serialises to the same text.
     #[test]
@@ -805,7 +923,76 @@ mod tests {
             })
         }
 
+        // Adversarial host spellings: raw and percent-encoded authority
+        // delimiters, controls, Unicode and IDNA input, mixed with the
+        // characters a reg-name may contain.
+        fn host_spelling() -> impl Strategy<Value = String> {
+            proptest::collection::vec(
+                proptest::sample::select(vec![
+                    "a", "Z", "0", "-", ".", "_", "~", "!", "$", "&", "'", "(", ")", "*", "+", ",",
+                    ";", "=", "%2F", "%3F", "%23", "%40", "%3A", "%5B", "%5D", "%25", "%00", "%20",
+                    "%C3%BC", "bücher", "/", "?", "#", "@", ":", "[", "]", "\\", " ",
+                ]),
+                0..6,
+            )
+            .prop_map(|parts| parts.concat())
+        }
+
         proptest! {
+            // Oracle: every accepted URI reparses from `to_string()` to
+            // an equal `IdUri` with identical host, port, namespace,
+            // segments, query and fragment — however adversarial the
+            // host spelling was.
+            #[test]
+            fn adversarial_host_spellings_round_trip_or_are_rejected(
+                host in host_spelling(),
+            ) {
+                let input = format!("id://{host}/ns/a?q=1#frag");
+                let parsed = match IdUri::parse(&input) {
+                    Ok(parsed) => parsed,
+                    Err(_) => return Ok(()),
+                };
+                let text = parsed.to_string();
+                let again = IdUri::parse(&text)
+                    .unwrap_or_else(|err| panic!("{input} -> {text}: {err}"));
+                prop_assert_eq!(&again, &parsed);
+                prop_assert_eq!(again.to_string(), text);
+                prop_assert_eq!(again.host(), parsed.host());
+                prop_assert_eq!(again.port(), parsed.port());
+                prop_assert_eq!(again.namespace(), parsed.namespace());
+                prop_assert_eq!(again.segments(), parsed.segments());
+                prop_assert_eq!(again.query(), parsed.query());
+                prop_assert_eq!(again.fragment(), parsed.fragment());
+            }
+        }
+
+        proptest! {
+            // Oracle: #9117 §3's cap and round-trip identity. The listed
+            // equivalent hosts are known IDNA vectors; accepted values
+            // must remain parseable around both input/output boundaries.
+            #[test]
+            fn idna_length_boundary_is_a_fixed_point(
+                host in proptest::sample::select(vec![
+                    "Host.Example", "bücher.example", "b%C3%BCcher.example",
+                    "xn--bcher-kva.example", "[2001:db8::1]",
+                ]),
+                padding in (MAX_ID_URI_LEN - 64)..=(MAX_ID_URI_LEN + 1),
+            ) {
+                let input = format!("id://{host}/ns/{}", "a".repeat(padding));
+                match IdUri::parse(&input) {
+                    Ok(parsed) => {
+                        let text = parsed.to_string();
+                        prop_assert!(text.len() <= MAX_ID_URI_LEN);
+                        prop_assert_eq!(IdUri::parse(&text).unwrap(), parsed);
+                    }
+                    Err(IdUriError::TooLong { len, max }) => {
+                        prop_assert!(len > max);
+                        prop_assert_eq!(max, MAX_ID_URI_LEN);
+                    }
+                    Err(other) => prop_assert!(false, "unexpected error: {other}"),
+                }
+            }
+
             // Invariant: any URL built from valid parts parses, its
             // canonical form is a fixed point, and the decoded segment
             // bytes survive the round trip.

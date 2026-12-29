@@ -308,13 +308,22 @@ export function getTests() {
           (ast.wants().subscribe ?? []).some((s) => String(s).startsWith('time.tick')),
           'asteroids must subscribe to time.tick',
         );
-        ast.update(1, 'w');
-        ast.update(1, 'w');
-        ast.update(1, ' '); // split large -> 2 medium
-        ast.update(1, ' '); // split large -> 2 medium
-        ast.update(1, ' '); // split medium -> 2 small
+        // Anchor a stationary target directly ahead. At speed 145, the
+        // projectile travels from 2050 to 2195 on the first tick and
+        // contacts the large rock on the second. Repeat after cooldown
+        // to split the trailing fragment, then fire away from the debris.
+        const setup = JSON.parse(ast.snapshot());
+        setup.asteroids = [[2440, 1000, 0, 0, 3]];
+        ast.restore(JSON.stringify(setup));
+        ast.update(1, ' ');
         for (let i = 1; i <= 25; i++) {
-          ast.sendHostEvent({ cap: 'time.tick', now: i * 100, interval: 100 });
+          ast.sendHostEvent({ cap: 'time.tick', now: i * 33, interval: 33 });
+          if (i === 6) ast.update(1, ' ');
+          if (i === 12) {
+            for (let j = 0; j < 4; j++) ast.update(1, 'd');
+            ast.update(1, ' ');
+            ast.update(1, 'w');
+          }
         }
         const astRec = ast.records();
         ctx.assert.assert(astRec.score > 0, 'asteroids score increases on splits');

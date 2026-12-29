@@ -118,18 +118,38 @@ pub enum ScopePolicy {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PolicyError {
     /// A disclosing scope names no recipient.
-    NoRecipients { scope: Vec<u8> },
+    NoRecipients {
+        /// The misconfigured scope bytes.
+        scope: Vec<u8>,
+    },
     /// A disclosing scope leaves out terms or scope.
-    MissingRequired { scope: Vec<u8>, field: Field },
+    MissingRequired {
+        /// The misconfigured scope bytes.
+        scope: Vec<u8>,
+        /// The required field that was omitted.
+        field: Field,
+    },
     /// A disclosing scope asks remotes to keep the query for no time.
-    ZeroRetention { scope: Vec<u8> },
+    ZeroRetention {
+        /// The misconfigured scope bytes.
+        scope: Vec<u8>,
+    },
     /// A disclosing scope asks remotes to keep the query too long.
-    RetentionAboveCeiling { scope: Vec<u8> },
+    RetentionAboveCeiling {
+        /// The misconfigured scope bytes.
+        scope: Vec<u8>,
+    },
     /// Relaying is allowed but the origin is withheld.
-    RelayNeedsOrigin { scope: Vec<u8> },
+    RelayNeedsOrigin {
+        /// The misconfigured scope bytes.
+        scope: Vec<u8>,
+    },
     /// The decision does not describe the fields: accepted while
     /// withholding, or mitigated while disclosing everything.
-    DecisionMismatch { scope: Vec<u8> },
+    DecisionMismatch {
+        /// The misconfigured scope bytes.
+        scope: Vec<u8>,
+    },
 }
 
 /// Per-scope disclosure policy. Unlisted scopes are local-only.
@@ -444,5 +464,263 @@ impl Gate {
     #[must_use]
     pub fn sent(&self) -> &[Sent] {
         &self.sent
+    }
+}
+
+/// Point-in-time observability snapshot of a [`PrivacyPolicy`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PrivacyPolicySnapshot {
+    /// Total number of explicitly configured scopes.
+    pub configured_scopes: usize,
+    /// Number of scopes explicitly configured as [`ScopePolicy::LocalOnly`].
+    pub local_only_scopes: usize,
+    /// Number of scopes configured as [`ScopePolicy::Disclose`].
+    pub disclosing_scopes: usize,
+    /// Number of disclosing scopes with [`Decision::Accepted`].
+    pub accepted_scopes: usize,
+    /// Number of disclosing scopes with [`Decision::Mitigated`].
+    pub mitigated_scopes: usize,
+    /// Number of disclosing scopes that permit relaying.
+    pub relay_enabled_scopes: usize,
+    /// Largest configured retention period in seconds across disclosing scopes.
+    pub max_retention_secs: Option<u64>,
+}
+
+/// Breakdown of a [`Release`] decision across authorized and withheld remotes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReleaseSummary {
+    /// Number of remotes authorized to receive a disclosure.
+    pub released_count: usize,
+    /// Total number of candidate remotes withheld.
+    pub withheld_count: usize,
+    /// Candidates withheld because the scope is configured local-only.
+    pub withheld_local_only: usize,
+    /// Candidates withheld because the scope has no configured policy.
+    pub withheld_unconfigured: usize,
+    /// Candidates withheld because they are not in the scope's recipient set.
+    pub withheld_not_authorized: usize,
+    /// The disclosure decision for this release, when the scope discloses.
+    pub decision: Option<Decision>,
+}
+
+/// Point-in-time observability snapshot of a [`Gate`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GateSnapshot {
+    /// Total number of currently held release entries.
+    pub held_releases: usize,
+    /// Held release entries still unexpired at `now`.
+    pub active_releases_at: usize,
+    /// Held release entries expired at or before `now` and eligible for pruning.
+    pub expired_releases_at: usize,
+    /// Cumulative number of disclosures sent through the gate.
+    pub total_sent: usize,
+    /// Number of distinct remote peers that have received at least one send.
+    pub distinct_recipients_sent: usize,
+}
+
+impl PrivacyPolicy {
+    /// Number of scopes explicitly configured in this policy.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.scopes.len()
+    }
+
+    /// Whether no scopes are explicitly configured (all scopes default to local-only).
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.scopes.is_empty()
+    }
+
+    /// Build an observability summary across all configured scopes.
+    #[must_use]
+    pub fn snapshot(&self) -> PrivacyPolicySnapshot {
+        let mut local_only_scopes = 0usize;
+        let mut disclosing_scopes = 0usize;
+        let mut accepted_scopes = 0usize;
+        let mut mitigated_scopes = 0usize;
+        let mut relay_enabled_scopes = 0usize;
+        let mut max_retention_secs: Option<u64> = None;
+
+        for policy in self.scopes.values() {
+            match policy {
+                ScopePolicy::LocalOnly => local_only_scopes += 1,
+                ScopePolicy::Disclose(d) => {
+                    disclosing_scopes += 1;
+                    match d.decision {
+                        Decision::Accepted => accepted_scopes += 1,
+                        Decision::Mitigated => mitigated_scopes += 1,
+                    }
+                    if d.relay {
+                        relay_enabled_scopes += 1;
+                    }
+                    max_retention_secs = Some(
+                        max_retention_secs
+                            .map_or(d.retention_secs, |cur| cur.max(d.retention_secs)),
+                    );
+                }
+            }
+        }
+
+        PrivacyPolicySnapshot {
+            configured_scopes: self.scopes.len(),
+            local_only_scopes,
+            disclosing_scopes,
+            accepted_scopes,
+            mitigated_scopes,
+            relay_enabled_scopes,
+            max_retention_secs,
+        }
+    }
+}
+
+impl Release {
+    /// Summarize authorized vs. withheld remotes for telemetry and audit logs.
+    #[must_use]
+    pub fn summary(&self) -> ReleaseSummary {
+        let mut withheld_local_only = 0usize;
+        let mut withheld_unconfigured = 0usize;
+        let mut withheld_not_authorized = 0usize;
+
+        for reason in self.withheld.values() {
+            match reason {
+                Withheld::LocalOnly => withheld_local_only += 1,
+                Withheld::Unconfigured => withheld_unconfigured += 1,
+                Withheld::NotAuthorized => withheld_not_authorized += 1,
+            }
+        }
+
+        ReleaseSummary {
+            released_count: self.sends.len(),
+            withheld_count: self.withheld.len(),
+            withheld_local_only,
+            withheld_unconfigured,
+            withheld_not_authorized,
+            decision: self.decision,
+        }
+    }
+}
+
+impl Gate {
+    /// Build a point-in-time observability snapshot of held releases and sends at `now`.
+    #[must_use]
+    pub fn snapshot_at(&self, now: u64) -> GateSnapshot {
+        let mut active_releases_at = 0usize;
+        let mut expired_releases_at = 0usize;
+
+        for (_, expires_at) in self.released.values() {
+            if now < *expires_at {
+                active_releases_at += 1;
+            } else {
+                expired_releases_at += 1;
+            }
+        }
+
+        let distinct_recipients_sent = self
+            .sent
+            .iter()
+            .map(|entry| entry.peer)
+            .collect::<BTreeSet<_>>()
+            .len();
+
+        GateSnapshot {
+            held_releases: self.released.len(),
+            active_releases_at,
+            expired_releases_at,
+            total_sent: self.sent.len(),
+            distinct_recipients_sent,
+        }
+    }
+}
+
+#[cfg(test)]
+mod observability_tests {
+    use super::*;
+
+    #[test]
+    fn policy_release_and_gate_snapshots_reflect_state() {
+        let peer_a: PeerKey = [1u8; 32];
+        let peer_b: PeerKey = [2u8; 32];
+        let mut scopes = BTreeMap::new();
+        scopes.insert(b"private".to_vec(), ScopePolicy::LocalOnly);
+        scopes.insert(
+            b"shared".to_vec(),
+            ScopePolicy::Disclose(Disclose {
+                recipients: BTreeSet::from([peer_a]),
+                fields: BTreeSet::from([Field::Terms, Field::Scope, Field::Limit]),
+                retention_secs: 120,
+                relay: false,
+                decision: Decision::Mitigated,
+            }),
+        );
+
+        let policy_res = PrivacyPolicy::new(scopes);
+        assert!(policy_res.is_ok());
+        if let Ok(policy) = policy_res {
+            assert_eq!(policy.len(), 2);
+            assert!(!policy.is_empty());
+            assert_eq!(
+                policy.snapshot(),
+                PrivacyPolicySnapshot {
+                    configured_scopes: 2,
+                    local_only_scopes: 1,
+                    disclosing_scopes: 1,
+                    accepted_scopes: 0,
+                    mitigated_scopes: 1,
+                    relay_enabled_scopes: 0,
+                    max_retention_secs: Some(120),
+                }
+            );
+
+            let query = Query {
+                request_id: RequestId([9u8; 32]),
+                origin: [3u8; 32],
+                scope: b"shared".to_vec(),
+                terms: b"rust".to_vec(),
+                limit: Some(10),
+                expires_at: 500,
+            };
+
+            let rel_res = release(&policy, &query, &[peer_a, peer_b], 100);
+            assert!(rel_res.is_ok());
+            if let Ok(rel) = rel_res {
+                assert_eq!(
+                    rel.summary(),
+                    ReleaseSummary {
+                        released_count: 1,
+                        withheld_count: 1,
+                        withheld_local_only: 0,
+                        withheld_unconfigured: 0,
+                        withheld_not_authorized: 1,
+                        decision: Some(Decision::Mitigated),
+                    }
+                );
+
+                let mut gate = Gate::new();
+                gate.admit(&rel);
+                if let Some(disc) = rel.sends.get(&peer_a) {
+                    assert_eq!(gate.send(peer_a, disc, 150), Ok(()));
+                }
+                assert_eq!(
+                    gate.snapshot_at(150),
+                    GateSnapshot {
+                        held_releases: 1,
+                        active_releases_at: 1,
+                        expired_releases_at: 0,
+                        total_sent: 1,
+                        distinct_recipients_sent: 1,
+                    }
+                );
+                assert_eq!(
+                    gate.snapshot_at(500),
+                    GateSnapshot {
+                        held_releases: 1,
+                        active_releases_at: 0,
+                        expired_releases_at: 1,
+                        total_sent: 1,
+                        distinct_recipients_sent: 1,
+                    }
+                );
+            }
+        }
     }
 }

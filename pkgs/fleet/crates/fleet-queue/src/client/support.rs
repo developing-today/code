@@ -192,7 +192,7 @@ Run `repo-queue <verb> --help` for flags:\n\
   list [--queue <name>] [--status <s>] [--limit <n>] [--not-before <ts>] [--lane <l>] [--worker <w>] [--task <id>] [--meta key=value]... [--label <name|prefix*>] [--json]\n\
   meta <get|set|unset|keys> ...\n\
   staleness [--queue <name>] [--older-than-seconds <n>] [--lease-cap-seconds <n>] [--limit <n>]\n\
-  lane-share [--from <date>] [--through <date>] [--days <n>] [--out <path>]\n\
+  lane-share [--from <date>] [--through <date>] [--days <n>] [--out <path>] [--summary]\n\
   needs-user [--queue <name>] [--state <s>] [--limit <n>]\n\
   claim [--queue <name>] [--worker <id>] [--lease-seconds <n>] [--lane <l>] [--task <id>]... [--tasks <id,id,...>] [--take-over] [--manual-override <reason>] [--count <n>] [--from-session <id>] [--platform <p>] [--session-id <id>] [--model-provider <p>] [--model-id <id>] [--model-variant <v>] [--filter <f>] [--pool <p>] [--launched-by <who>] [--remaining-budget-minutes <n>] [--handoff] [--bind]\n\
   release <task-id> [--worker <id>] [--lane <id>] --reason <text> [--limit-platform <p> --limit-reason <text>]\n\
@@ -252,7 +252,7 @@ pub(crate) fn usage(verb: &str) -> &'static str {
             "usage: repo-queue staleness [--queue <name>] [--older-than-seconds <n>] [--lease-cap-seconds <n>] [--limit <n>]\n\nThe stewardship staleness read: one broker query returns actionable tasks whose last task_history transition is older than --older-than-seconds (default 86400), oldest first, plus claimed tasks whose lease expires within --lease-cap-seconds (default 900). Tasks with no history row fall back to their updated_at and report a null last_history_id."
         }
         "lane-share" => {
-            "usage: repo-queue lane-share [--from <date>] [--through <date>] [--days <n>] [--out <path>]\n\nThe daily lane-share measurement (#1657): reads the broker's terminal-task lane rows for an inclusive date range (default: --days 8 ending today, UTC), tallies them per day and per queue, and prints the lane-share.json document — rolling 7-day executed share (opencode / (opencode + direct)), exclusions and fallbacks broken out by reason, and the below-floor alert fire dates. --out also writes the document to a file."
+            "usage: repo-queue lane-share [--from <date>] [--through <date>] [--days <n>] [--out <path>] [--summary]\n\nThe daily lane-share measurement (#1657): reads the broker's terminal-task lane rows for an inclusive date range (default: --days 8 ending today, UTC), tallies them per day and per queue, and prints the lane-share.json document — rolling 7-day executed share (opencode / (opencode + direct)), exclusions and fallbacks broken out by reason, and below-floor alert dates with the rolling share and miss breakdown attached. --out also writes the document to a file. --summary prints the current 7-day share as one readout-ready line instead of JSON."
         }
         "needs-user" => {
             "usage: repo-queue needs-user [--queue <name>] [--state <s>] [--limit <n>]\n\nThe stewardship needs-user read: blocked/parked tasks carrying a question metadata entry, oldest last transition first, with the question object and a blocked-by count read from the blocked_deps cache (superseded by task_deps counts when Q6 lands)."
@@ -961,6 +961,13 @@ pub(super) fn load_packet(path: &str) -> Value {
     }
 }
 
+/// Progress for heartbeat / checkpoint / park / block.
+///
+/// #23215: plain text is a progress note, not an error. The tutorial
+/// documents `--progress "halfway through the fix"`, and `show`
+/// surfaces `progress.note` as the latest checkpoint note, so input
+/// that is not valid JSON wraps as `{"note": raw}`. Input that parses
+/// as JSON keeps the old contract: it must be an object.
 pub(super) fn progress_arg(args: &Args) -> Option<Value> {
     let raw = args.get("progress");
     let pfile = args.get("progress-file");
@@ -978,7 +985,7 @@ pub(super) fn progress_arg(args: &Args) -> Option<Value> {
     let raw = raw?;
     let val: Value = match serde_json::from_str(&raw) {
         Ok(v) => v,
-        Err(e) => die(2, &format!("--progress is not valid JSON: {e}")),
+        Err(_) => return Some(json!({"note": raw})),
     };
     if !val.is_object() {
         die(2, "--progress must be a JSON object");
@@ -1637,4 +1644,66 @@ pub(super) fn fill_completion_telemetry(task_id: i64, result_obj: &mut Value) {
     let session = session_id.as_deref().and_then(fetch_session_record);
     let derived = derive_completion_telemetry(&claim, session.as_ref());
     merge_completion_telemetry(result_obj, derived);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args_with_progress(raw: &str) -> Args {
+        let mut opts = Map::new();
+        opts.insert("progress".to_string(), json!(raw));
+        Args { pos: vec![], opts }
+    }
+
+    #[test]
+    fn progress_arg_wraps_plain_text_as_note() {
+        // #23215: the tutorial's `--progress "halfway through the fix"`
+        // used to die with "--progress is not valid JSON".
+        let args = args_with_progress("halfway through the fix");
+        assert_eq!(
+            progress_arg(&args),
+            Some(json!({"note": "halfway through the fix"}))
+        );
+        let args = args_with_progress("fix written; tests running");
+        assert_eq!(
+            progress_arg(&args),
+            Some(json!({"note": "fix written; tests running"}))
+        );
+    }
+
+    #[test]
+    fn progress_arg_keeps_json_objects_unchanged() {
+        let args = args_with_progress(r#"{"pct": 40, "note": "halfway"}"#);
+        assert_eq!(
+            progress_arg(&args),
+            Some(json!({"pct": 40, "note": "halfway"}))
+        );
+    }
+
+    #[test]
+    fn progress_arg_absent_is_none() {
+        let args = Args {
+            pos: vec![],
+            opts: Map::new(),
+        };
+        assert_eq!(progress_arg(&args), None);
+    }
+
+    #[test]
+    fn progress_file_plain_text_wraps_as_note() {
+        let path = std::env::temp_dir().join(format!("be696-progress-{}.txt", std::process::id()));
+        std::fs::write(&path, "Created isolated worktree; inspecting conventions").unwrap();
+        let mut opts = Map::new();
+        opts.insert(
+            "progress-file".to_string(),
+            json!(path.to_string_lossy().as_ref()),
+        );
+        let args = Args { pos: vec![], opts };
+        assert_eq!(
+            progress_arg(&args),
+            Some(json!({"note": "Created isolated worktree; inspecting conventions"}))
+        );
+        std::fs::remove_file(&path).unwrap();
+    }
 }

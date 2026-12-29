@@ -1,0 +1,274 @@
+.page-editor {
+  --paper: var(--pg-panel, #080b10);
+  --rule: var(--pg-line, #295273);
+  --ink: var(--pg-text, #d6ecff);
+  --highlight: var(--pg-accent, #51ffab);
+  min-width: 0;
+  color: var(--ink);
+  background: var(--paper);
+  border: 1px solid var(--rule);
+}
+.page-editor [hidden] {
+  display: none !important;
+}
+.page-editor .page-tools,
+.page-editor .page-link {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.42rem max(0.42rem, env(safe-area-inset-right, 0px)) 0.42rem max(0.42rem, env(safe-area-inset-left, 0px));
+  background: var(--paper);
+  border-bottom: 1px solid var(--rule);
+}
+.page-editor .page-tools {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  flex-wrap: wrap;
+}
+.page-editor .page-more {
+  display: none;
+}
+.page-editor .page-extra {
+  display: contents;
+}
+@media (max-width: 76rem) {
+  .page-editor .page-tools select {
+    flex: 1 1 3rem;
+  }
+  .page-editor .page-more {
+    display: block;
+  }
+  .page-editor .page-extra {
+    display: flex;
+    flex: 1 0 100%;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+  }
+  .page-editor .page-more[aria-expanded="false"] + .page-extra {
+    display: none;
+  }
+}
+.page-editor .page-link {
+  flex-wrap: wrap;
+  position: sticky;
+  top: 3.6rem;
+  z-index: 2;
+}
+.page-editor button,
+.page-editor select,
+.page-editor input,
+.page-editor textarea {
+  border: 1px solid var(--rule);
+  color: var(--ink);
+  background: var(--pg-raised, #101921);
+  font: inherit;
+  font-size: 0.94rem;
+  min-height: 2.6rem;
+  min-width: 2.6rem;
+  padding: 0.4rem 0.6rem;
+}
+.page-editor button,
+.page-editor select {
+  flex: none;
+  width: auto;
+  cursor: pointer;
+  touch-action: manipulation;
+  white-space: nowrap;
+}
+.page-editor button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+@media (hover: hover) {
+  .page-editor button:enabled:hover,
+  .page-editor select:hover {
+    border-color: var(--highlight);
+  }
+}
+.page-editor button[aria-pressed="true"] {
+  color: var(--id-on-accent, #041522);
+  background: var(--highlight);
+  border-color: transparent;
+}
+.page-editor .tool-strong {
+  font-weight: 800;
+}
+.page-editor .tool-em {
+  font-style: italic;
+}
+.page-editor .tool-strikethrough {
+  text-decoration: line-through;
+}
+.page-editor .tool-code {
+  font-family: var(--pg-code, monospace);
+}
+.page-editor .page-link input {
+  min-width: 7rem;
+  flex: 1 1 11rem;
+  font-size: 1rem;
+}
+.page-editor .page-editor-note:empty {
+  display: none;
+}
+.page-editor .page-editor-note,
+.page-editor .page-recovery {
+  padding: 0.8rem 1rem;
+  color: var(--pg-warm, #ffc05c);
+  overflow-wrap: anywhere;
+}
+.page-editor .page-recovery textarea {
+  width: 100%;
+  margin-top: 0.5rem;
+  min-height: 9rem;
+}
+.page-editor > button {
+  margin: 0.6rem;
+}
+
+/* ProseMirror's editor and selection layout, scoped to the document surface. */
+.page-editor .ProseMirror {
+  position: relative;
+  min-height: max(20rem, 50vh);
+  overflow: clip;
+  padding: clamp(1rem, 4vw, 3.5rem);
+  padding-bottom: max(3rem, 12vh);
+  scroll-margin-top: 5rem;
+  white-space: pre-wrap;
+  white-space: break-spaces;
+  overflow-wrap: anywhere;
+  font: 1.06rem / 1.7 var(--id-font, system-ui, sans-serif);
+  font-variant-ligatures: none;
+  caret-color: var(--highlight);
+  outline: none;
+}
+.page-editor:focus-within {
+  border-color: var(--highlight);
+}
+.page-editor .ProseMirror p {
+  margin: 0 0 0.85em;
+}
+.page-editor .ProseMirror :is(h1, h2, h3, h4, h5, h6) {
+  margin: 1.5em 0 0.6em;
+  color: var(--ink);
+  font-family: var(--id-title-font, inherit);
+  line-height: 1.24;
+  letter-spacing: -0.02em;
+}
+.page-editor .ProseMirror h1 {
+  font-size: calc(2em * var(--id-title-scale, 1));
+}
+.page-editor .ProseMirror h2 {
+  font-size: calc(1.55em * var(--id-title-scale, 1));
+}
+.page-editor .ProseMirror h3 {
+  font-size: calc(1.27em * var(--id-title-scale, 1));
+}
+.page-editor .ProseMirror :is(h4, h5, h6) {
+  font-size: calc(1.11em * var(--id-title-scale, 1));
+}
+.page-editor .ProseMirror > :first-child {
+  margin-top: 0;
+}
+.page-editor .ProseMirror :is(ol, ul) {
+  padding-inline-start: min(1.7em, 5vw);
+}
+.page-editor .ProseMirror li {
+  position: relative;
+}
+.page-editor .ProseMirror li p {
+  margin-bottom: 0.25em;
+}
+.page-editor .ProseMirror a {
+  color: var(--pg-link, #59b8ff);
+  text-decoration: underline;
+}
+.page-editor .ProseMirror blockquote {
+  border-inline-start: 0.22rem solid var(--highlight);
+  margin: 1em 0;
+  padding-inline-start: min(1em, 3vw);
+  color: var(--pg-muted, #99b7cf);
+}
+.page-editor .ProseMirror code {
+  background: var(--pg-raised, #101921);
+  font: calc(0.94em * var(--id-code-scale, 1)) / 1.45 var(--pg-code, monospace);
+  padding: 0.15em 0.25em;
+}
+.page-editor .ProseMirror pre {
+  background: var(--pg-raised, #101921);
+  overflow: auto;
+  padding: 0.85rem;
+  white-space: pre-wrap;
+}
+.page-editor .ProseMirror pre code {
+  padding: 0;
+  background: none;
+}
+.page-editor .ProseMirror hr {
+  border: 0;
+  border-top: 1px solid var(--rule);
+}
+.page-editor .ProseMirror img {
+  max-width: 100%;
+  height: auto;
+  vertical-align: middle;
+}
+.page-editor .ProseMirror img.ProseMirror-separator {
+  display: inline;
+  border: none;
+  margin: 0;
+  width: 0;
+  height: 0;
+}
+.page-editor .ProseMirror-selectednode {
+  outline: 0.15rem solid var(--highlight);
+}
+.page-editor .ProseMirror-hideselection *::selection {
+  background: transparent;
+}
+.page-editor .ProseMirror-hideselection {
+  caret-color: transparent;
+}
+.page-editor .ProseMirror [contenteditable="false"] {
+  user-select: text;
+  white-space: normal;
+}
+.page-editor .ProseMirror .page-peer-range {
+  background: color-mix(in srgb, var(--highlight) 23%, transparent);
+}
+.page-editor .ProseMirror .page-peer-caret {
+  position: relative;
+  display: inline;
+  margin-inline: -1px;
+  border-left: 2px solid var(--peer-color);
+  pointer-events: none;
+  user-select: none;
+}
+.page-editor .page-peer-caret bdi {
+  position: absolute;
+  left: -2px;
+  bottom: 100%;
+  z-index: 1;
+  font: 600 0.7rem / 1.35 var(--id-font, system-ui, sans-serif);
+  background: var(--peer-color);
+  color: #061522;
+  padding: 0.1rem 0.35rem;
+  max-width: 9em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 42rem) {
+  .page-editor .page-tools :is(button, select) {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  .page-editor .page-peer-caret bdi {
+    max-width: 6em;
+    left: -2em;
+  }
+}
+.page-editor :is(button, select, input, textarea, a):focus-visible {
+  outline: 2px solid var(--highlight, #51ffab);
+  outline-offset: 2px;
+}

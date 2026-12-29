@@ -8,6 +8,23 @@ import { outageQueuedProposalNotice, proposalActionBody, validateAskProposal } f
 import type { AskSourceRow } from "./ask.ts";
 import type { DashAuthor, ProjectPoolItem } from "./model.ts";
 import { checkActionAgainstItem, findTierItem, questionIdForOption } from "./tier-items.ts";
+import { materialFactsSnapshot, materialFingerprint } from "./card-state.ts";
+import type { TierItem } from "./model.ts";
+
+/** #24434: a dismiss accepted against a currently published item
+ *  captures that item's material-facts snapshot in its payload, so a
+ *  later render can tell "same facts, still dismissed" from "new
+ *  material fact, resurface and cite it". No snapshot is captured
+ *  when the aggregator holds no section/item for the ref — that
+ *  dismissal then reads as a legacy dismissal at render. */
+function captureDismissalSnapshot(
+  action: { verb: string; payload: import("./actions.ts").DashActionPayload },
+  item: TierItem | undefined,
+): void {
+  if (action.verb !== "dismiss" || !item) return;
+  action.payload.dismissedFacts = materialFactsSnapshot(item);
+  action.payload.dismissedFingerprint = materialFingerprint(item);
+}
 import { authorizeCommentAuthor, validateAuthor, validateNewComment } from "./comments.ts";
 import { PROMPT_STATUSES, syncBlockHttpResult, validateNewPrompt, type PromptStatus } from "./prompts.ts";
 import {
@@ -41,6 +58,7 @@ import {
   type ReportRecordSource,
 } from "./report-records.ts";
 import { renderReportReview, reportBlockReviews } from "./report-review.ts";
+import { reportIndexEntries, searchReportIndex } from "./report-index.ts";
 import {
   buildProjectSpaces,
   buildTimelineView,
@@ -66,14 +84,50 @@ import {
   conflictRulingsStore,
   source,
 } from "./server-wiring.ts";
-import { json, html } from "./server-respond.ts";
+import { json } from "./server-respond.ts";
+import { styledPageResponse } from "./error-boundary.ts";
 import { applyViewAction, invalidateConflictRulingViews } from "./server-contexts.ts";
+
+/** #23535/#23550: registered pages (200 and unavailable-503 alike)
+ *  render through the page layout, with a bare-fragment fallback if
+ *  provenance itself is unavailable. */
+function styledPage(title: string, fragment: string, status: number, active: string): Response {
+  let provenance: ReturnType<typeof source.provenance> | undefined;
+  try {
+    provenance = source.provenance();
+  } catch {
+    provenance = undefined;
+  }
+  return styledPageResponse(title, fragment, status, provenance, active);
+}
+
+function unavailablePage(title: string, fragment: string, active: string): Response {
+  return styledPage(title, fragment, 503, active);
+}
 
 export async function handleReportsRead(req: Request, path: string): Promise<Response> {
   try {
     const records = await readReportRecords(reportRecordsLocation);
     const snapshots = await readReportSnapshots(reportRecordsLocation);
     const current = selectCurrentReportRecords(records);
+    if (path === "/api/v1/reports") {
+      const url = new URL(req.url);
+      const number = (key: string): number | undefined => {
+        const value = url.searchParams.get(key);
+        if (value === null || !/^\d+$/.test(value)) return undefined;
+        const parsed = Number(value);
+        return Number.isSafeInteger(parsed) ? parsed : undefined;
+      };
+      const result = searchReportIndex(reportIndexEntries(current), {
+        q: url.searchParams.get("q") ?? undefined,
+        kind: url.searchParams.get("kind") ?? undefined,
+        from: url.searchParams.get("from") ?? undefined,
+        to: url.searchParams.get("to") ?? undefined,
+        limit: number("limit"),
+        offset: number("offset"),
+      });
+      return json({ ...result, version: 1 });
+    }
     if (path === "/api/reports.json") {
       return json({
         records: current,
@@ -86,7 +140,8 @@ export async function handleReportsRead(req: Request, path: string): Promise<Res
         })),
       });
     }
-    return html(
+    return styledPage(
+      "Report review",
       renderReportReview(
         reportBlockReviews(records, current),
         records.length,
@@ -94,10 +149,18 @@ export async function handleReportsRead(req: Request, path: string): Promise<Res
         current,
         new Set(snapshots.map((snapshot) => snapshot.record.period.id)),
       ),
+      200,
+      "/reports",
     );
   } catch {
-    if (path === "/api/reports.json") return json({ error: "report records unavailable" }, 503);
-    return html(`<h1>Report review unavailable</h1><p>Could not read retained report records.</p>`, 503);
+    if (path === "/api/reports.json" || path === "/api/v1/reports") {
+      return json({ error: "report records unavailable" }, 503);
+    }
+    return unavailablePage(
+      "Report review unavailable",
+      `<h1>Report review unavailable</h1><p>Could not read retained report records.</p>`,
+      "/reports",
+    );
   }
 }
 
@@ -119,17 +182,26 @@ export async function handleSpacesTimelineRead(
     return json({ spaces: buildProjectSpaces(projectPool, projectPoolAvailable) });
   }
   if (path === "/spaces") {
-    return html(renderProjectSpaces(buildProjectSpaces(projectPool, projectPoolAvailable)));
+    return styledPage(
+      "Project spaces",
+      renderProjectSpaces(buildProjectSpaces(projectPool, projectPoolAvailable)),
+      200,
+      "/spaces",
+    );
   }
   try {
     const records = await readReportRecords(reportRecordsLocation);
     const current = selectCurrentReportRecords(records);
     const view = buildTimelineView(current, new Date().toISOString());
     if (path === "/api/timeline.json") return json(view);
-    return html(renderTimeline(view));
+    return styledPage("Reports timeline", renderTimeline(view), 200, "/timeline");
   } catch {
     if (path === "/api/timeline.json") return json({ error: "report records unavailable" }, 503);
-    return html(`<h1>Reports timeline unavailable</h1><p>Could not read retained report records.</p>`, 503);
+    return unavailablePage(
+      "Reports timeline unavailable",
+      `<h1>Reports timeline unavailable</h1><p>Could not read retained report records.</p>`,
+      "/timeline",
+    );
   }
 }
 
@@ -804,6 +876,24 @@ export async function handleWriteRoutes(
         return json({ error: actionAccess.error }, actionAccess.status);
       }
       parsed.value.author = actionAccess.author;
+      // A clientToken replay is the same submission even if the published
+      // item has since changed or left the tier. Resolve it before checks
+      // against today's proposal/options, but only after the request has
+      // passed the normal identity and payload validation boundaries.
+      const replay = await actionsStore.byClientToken(parsed.value.clientToken);
+      if (replay) {
+        if (replay.duplicateOf) {
+          return json(
+            {
+              error: `duplicate answer recorded as ${replay.id}; it points to existing answer action ${replay.duplicateOf}`,
+              action: replay,
+              duplicateOf: replay.duplicateOf,
+            },
+            409,
+          );
+        }
+        return json({ action: replay, deduped: true }, 200);
+      }
       // #1291/#1293: checks that need the currently published item —
       // option/survey membership, required-question coverage, proposal
       // identity, the access/policy auto ban. Enforced only when the
@@ -821,6 +911,7 @@ export async function handleWriteRoutes(
         if (parsed.value.verb === "answer" && parsed.value.payload.optionId) {
           parsed.value.payload.questionId = questionIdForOption(item, parsed.value.payload.optionId) ?? "$options";
         }
+        captureDismissalSnapshot(parsed.value, item);
       }
       // #1509: persistence failure -> 5xx (see /api/comments above).
       let added;
@@ -965,19 +1056,49 @@ export async function handleWriteRoutes(
           continue;
         }
         parsed.value.author = batchAccess.author;
+        const replay = await actionsStore.byClientToken(parsed.value.clientToken);
+        if (replay) {
+          results.push({ index, objectRef, ok: true, action: replay, deduped: true });
+          continue;
+        }
         if (parsed.value.kind === "triage" && section) {
-          const problem = checkActionAgainstItem(
-            parsed.value,
-            findTierItem(section, parsed.value.objectRef),
-            Date.now(),
-          );
+          const batchItem = findTierItem(section, parsed.value.objectRef);
+          const problem = checkActionAgainstItem(parsed.value, batchItem, Date.now());
           if (problem) {
             results.push({ index, objectRef, ok: false, error: problem });
             continue;
           }
+          captureDismissalSnapshot(parsed.value, batchItem);
         }
         try {
           const { action, created } = await actionsStore.add(parsed.value);
+          if (
+            created &&
+            action.kind === "preference" &&
+            (action.verb === "save-view" ||
+              action.verb === "rename-view" ||
+              action.verb === "delete-view" ||
+              action.verb === "set-default-view")
+          ) {
+            try {
+              const note = await applyViewAction(action);
+              const updated = await actionsStore.markResult(action.id, {
+                outcome: "applied",
+                byRun: "aggregator-views",
+                note,
+              });
+              results.push({ index, objectRef, ok: true, action: updated ?? action });
+            } catch (err) {
+              const message = err instanceof Error ? err.message : String(err);
+              const updated = await actionsStore.markResult(action.id, {
+                outcome: "rejected",
+                byRun: "aggregator-views",
+                note: message,
+              });
+              results.push({ index, objectRef, ok: false, action: updated ?? action, error: message });
+            }
+            continue;
+          }
           results.push({ index, objectRef, ok: true, action, ...(created ? {} : { deduped: true }) });
         } catch (err) {
           results.push({
@@ -1079,6 +1200,7 @@ export async function handleWriteRoutes(
             if (action.verb === "answer" && action.payload.optionId) {
               action.payload.questionId = questionIdForOption(item, action.payload.optionId) ?? "$options";
             }
+            captureDismissalSnapshot(action, item);
           }
           try {
             const added = await actionsStore.add(action);

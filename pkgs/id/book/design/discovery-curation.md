@@ -6,8 +6,11 @@ central index. The design record is
 `doc/2026-11-28T06-10-00Z_design_id6290_open_discovery_v4/` (merged in PR
 #16496); this chapter is its book coverage, beside the v1/v2 registry and
 endpoint coverage elsewhere in this book (the public window itself is
-described in [the public registry endpoint](registry-endpoint.md)). It is a design record only — no
-protocol or client behaviour changes are described as shipped.
+described in [the public registry endpoint](registry-endpoint.md)). Most curation mechanisms below (subscription budgets, curator-signed
+attestations, local reputation scores, and hosted appeal channels) remain
+design-only follow-ons; the underlying signed-registry, quiet-exit, and
+fresh-self-host client primitives that ship in `id-sync` are summarized
+under "What exists today" below.
 
 The governing floor is unchanged from v1–v3: curation adds signal, never a
 dependency. A world with no registry subscription and no curator anywhere
@@ -155,3 +158,12 @@ budget values, the attestation object format, the local reputation
 computation, and the hosted delist-transparency practice are the separately
 scoped follow-ons in design §9; this chapter records the decisions and the
 settings shape, not those values.
+
+## What exists today
+
+Grounded in `crates/id-sync/src/`:
+
+- **Signed lists, quiet exit, and delisting (`registry.rs`).** `SignedRegistryList::verify` and `verify_from` enforce whole-list signature verification; `Registry::delist` records a signed tombstone with a reason capped at `MAX_REASON_CHARS` (200 characters); and `Registry::retire_quietly` removes a world silently without recording a tombstone (#18855).
+- **Curated-default vs fresh-self-host settings (`discovery_client.rs`).** `ClientDiscoveryConfig::fresh_self_host()` follows no registry by default, while `ClientDiscoveryConfig::hosted_with_curated(curated_registry_key)` subscribes to a single curated registry key; `subscribe`, `unsubscribe`, and `is_subscribed` manage local subscriptions.
+- **Per-registry attribution, signals, and lookalike flagging (`registry_query.rs`, `registry_signals.rs`, `registry_view.rs`).** `attributed_search` / `fresh_search` report per-registry `Standing` (`Listed`, `Delisted`, `Silent`) without letting one registry's tombstone veto another; `RegistryHistory` and `WorldSignals` compute inclusion, tombstone history, and continuity from signed lists alone; and `RegistryView::query` flags same-name collisions via `normalized_name`.
+- **Still design-only (design §9 follow-ons).** Per-key entry velocity and per-list size subscription budgets, curator-signed `"Verified"` attestation objects, local reputation score computation, and the hosted delist-transparency appeal channel.

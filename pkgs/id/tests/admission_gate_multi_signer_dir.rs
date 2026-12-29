@@ -17,7 +17,13 @@ fn key(seed: u8) -> SigningKey {
     SigningKey::from_bytes(&[seed; 32])
 }
 
-fn signed_env(domain: &str, signer: &str, k: &SigningKey, tenant: &str, payload: Vec<u8>) -> Envelope {
+fn signed_env(
+    domain: &str,
+    signer: &str,
+    k: &SigningKey,
+    tenant: &str,
+    payload: Vec<u8>,
+) -> Envelope {
     let body = Body {
         domain: domain.to_string(),
         context: tenant.to_string(),
@@ -54,7 +60,13 @@ fn five_signer_directory_admits_each_and_rejects_cross_key_impersonation() {
     );
 
     for (name, seed) in signers {
-        let env = signed_env(DOMAIN, name, &key(seed), TENANT_A, format!("msg-{name}").into_bytes());
+        let env = signed_env(
+            DOMAIN,
+            name,
+            &key(seed),
+            TENANT_A,
+            format!("msg-{name}").into_bytes(),
+        );
         let r = gate.admit(&env, &ctx(name, TENANT_A)).unwrap();
         assert_eq!(r.signer_id(), name);
     }

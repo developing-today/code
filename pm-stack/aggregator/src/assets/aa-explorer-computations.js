@@ -234,7 +234,7 @@ export function bandSettings(R, overrides, tier) {
   return { settings: out, overridden: changed };
 }
 
-export function computeRecommendations(rows, R0, bandCount, scoreName, overrides, bandFractions) {
+export function computeRecommendations(rows, R0, bandCount, scoreName, overrides, bandFractions, planPerspective) {
   var scored = rows.filter(function (p) { return p.score != null; });
   if (!scored.length) return { bands: [], empty: "No scored configurations are visible under the current filters." };
   var lo = Math.min.apply(null, scored.map(function (p) { return p.score; }));
@@ -270,11 +270,11 @@ export function computeRecommendations(rows, R0, bandCount, scoreName, overrides
     var decision = {};
     var candidates = [];
     members.forEach(function (p) {
-      if (p.cost == null || p.time == null) decision[p.key] = "Missing selected cost or speed";
+      if (p.time == null || (!planPerspective && p.cost == null)) decision[p.key] = planPerspective ? "Missing selected speed" : "Missing selected cost or speed";
       else candidates.push(p);
     });
-    var ref = candidates.slice().sort(function (a, b) { return cmpDesc(a.score, b.score) || cmpAsc(a.cost, b.cost); })[0] || null;
-    var maxCost = R.maxCost === "" || R.maxCost == null ? null : Number(R.maxCost);
+    var ref = candidates.slice().sort(function (a, b) { return cmpDesc(a.score, b.score) || (planPerspective ? 0 : cmpAsc(a.cost, b.cost)); })[0] || null;
+    var maxCost = planPerspective || R.maxCost === "" || R.maxCost == null ? null : Number(R.maxCost);
     var maxTime = R.maxSec === "" || R.maxSec == null ? null : Number(R.maxSec);
     var nearTop = [];
     candidates.forEach(function (p) {
@@ -286,13 +286,13 @@ export function computeRecommendations(rows, R0, bandCount, scoreName, overrides
     var picks = [];
     var cheapest = null, fastest = null, priceCeil = null, timeCeil = null;
     if (nearTop.length) {
-      cheapest = Math.min.apply(null, nearTop.map(function (p) { return p.cost; }));
+      if (!planPerspective) cheapest = Math.min.apply(null, nearTop.map(function (p) { return p.cost; }));
       fastest = Math.min.apply(null, nearTop.map(function (p) { return p.time; }));
-      priceCeil = cheapest * (1 + Number(R.priceAllow) / 100);
+      if (!planPerspective) priceCeil = cheapest * (1 + Number(R.priceAllow) / 100);
       timeCeil = fastest * Number(R.slowAllow);
       var survivors = [];
       nearTop.forEach(function (p) {
-        if (p.cost > priceCeil) decision[p.key] = "Above relative price allowance";
+        if (!planPerspective && p.cost > priceCeil) decision[p.key] = "Above relative price allowance";
         else if (p.time > timeCeil) decision[p.key] = "Slower than relative speed limit";
         else survivors.push(p);
       });
@@ -301,14 +301,21 @@ export function computeRecommendations(rows, R0, bandCount, scoreName, overrides
         var dominated = survivors.some(function (q) {
           if (q === p) return false;
           if (R.dominance === "lab" && q.creator !== p.creator) return false;
-          return q.score >= p.score && q.cost <= p.cost && q.time <= p.time && (q.score > p.score || q.cost < p.cost || q.time < p.time);
+          return planPerspective
+            ? q.score >= p.score && q.time <= p.time && (q.score > p.score || q.time < p.time)
+            : q.score >= p.score && q.cost <= p.cost && q.time <= p.time && (q.score > p.score || q.cost < p.cost || q.time < p.time);
         });
-        if (dominated) decision[p.key] = R.dominance === "lab" ? "Dominated within its lab" : "Dominated on score, price and speed";
+        if (dominated) decision[p.key] = planPerspective
+          ? (R.dominance === "lab" ? "Dominated within its lab" : "Dominated on score and speed")
+          : (R.dominance === "lab" ? "Dominated within its lab" : "Dominated on score, price and speed");
         return !dominated;
       });
       var sw = Number(R.speedPriority) / 100;
+      var bestScorePerSecond = planPerspective ? Math.max.apply(null, kept.map(function (p) { return p.score / p.time; })) : null;
       var ranked = kept.map(function (p) {
-        return { p: p, factor: Math.pow(p.time / fastest, sw) * Math.pow(p.cost / cheapest, 1 - sw) };
+        return { p: p, factor: planPerspective
+          ? bestScorePerSecond / (p.score / p.time)
+          : Math.pow(p.time / fastest, sw) * Math.pow(p.cost / cheapest, 1 - sw) };
       }).sort(function (a, b) { return a.factor - b.factor || cmpDesc(a.p.score, b.p.score); });
       var bestFactor = ranked.length ? ranked[0].factor : null;
       var pickedLabs = {};
@@ -349,6 +356,15 @@ export function normName(s) {
   return t.replace(/\s+/g, " ");
 }
 
+export function fastestPercentileThreshold(times, percentile) {
+  var sorted = (times || []).filter(function (time) { return time != null && isFinite(Number(time)); })
+    .map(Number).sort(function (a, b) { return a - b; });
+  if (!sorted.length) return null;
+  var q = Math.max(0, Math.min(100, Number(percentile) || 0));
+  var index = Math.max(0, Math.ceil(((100 - q) / 100) * sorted.length) - 1);
+  return sorted[index];
+}
+
 function pjBand(e, settings) {
   if (!e.rate || !e.rate.bands.length) return null;
   var bands = e.rate.bands;
@@ -360,7 +376,7 @@ function pjBand(e, settings) {
     var b = pool[i];
     if ((b.minTokens == null || input >= b.minTokens) && (b.maxTokens == null || input < b.maxTokens)) return b;
   }
-  return pool[pool.length - 1];
+  return null;
 }
 
 function pjTiming(e, aaPoints, caiPoints) {

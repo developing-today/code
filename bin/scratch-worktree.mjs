@@ -14,7 +14,11 @@
 //           fetches the base (which must name a remote, such as
 //           origin/main, unless --no-fetch is given), runs `git worktree add` without masking its
 //           exit status, and records an owner token in the worktree's own
-//           git dir (so the tree stays clean).
+//           git dir (so the tree stays clean). The fetch and the add run
+//           under a per-checkout lock: git enumerates every worktree's
+//           admin files during both, and a sibling add creating its admin
+//           directory at that moment is read half-written and fails the
+//           operation (#25850).
 //   remove  removes a scratch worktree only when the caller presents the
 //           token `add` printed and the tree is clean; never --force. It
 //           prints what it removed. A tree whose only untracked file is
@@ -75,9 +79,91 @@ export const runId = (now = new Date(), random = randomBytes(4)) => {
 
 export const scratchPath = (root, prefix, id) => path.join(root, `${validatePrefix(prefix)}-${id}`);
 
+// Fetch into a per-run private ref, never the shared remote-tracking ref
+// (#23373): concurrent adds fetching `origin main` raced on updating
+// refs/remotes/origin/main and one died with "cannot lock ref". A private
+// ref per run has no contender, and the fetched value is exactly the base
+// the worktree is created from, even if origin/main moves meanwhile.
+// Fetching by remote NAME would still opportunistically update
+// refs/remotes/origin/main (verified), reintroducing the race, so the
+// fetch goes to the remote's URL with --no-write-fetch-head: the only ref
+// written is the private one.
+export const fetchRef = (id) => `refs/scratch-worktree/${id}`;
+export const fetchRefspec = (branch, id) =>
+  `+${branch === 'HEAD' ? 'HEAD' : `refs/heads/${branch}`}:${fetchRef(id)}`;
+
 const ownerFile = (worktree) => {
   const gitDir = git(['rev-parse', '--absolute-git-dir'], worktree);
   return path.join(gitDir, OWNER_FILE);
+};
+
+// Serialize the worktree-admin critical section per checkout (#25850).
+// `git worktree add` creates .git/worktrees/<name>/ non-atomically, and
+// both `git worktree add` and `git fetch` enumerate the existing
+// worktrees' admin files: a sibling add in flight is observed half-made
+// and the operation dies — "failed to read .git/worktrees/…/commondir:
+// Success" from add, "bad object worktrees/…/HEAD" from fetch. The
+// private fetch ref (#23373) removed the ref contention; this lock
+// removes the admin-directory contention by holding one add (or the
+// remove step) at a time per checkout. The lock is a file in the common
+// git dir, taken with O_EXCL; a holder lives only for one fetch+add, so
+// a lock older than LOCK_STALE_MS belongs to a crashed holder and is
+// broken rather than waited on forever.
+export const ADD_LOCK_FILE = 'scratch-worktree-add.lock';
+const LOCK_STALE_MS = 10 * 60 * 1000;
+const LOCK_TIMEOUT_MS = 5 * 60 * 1000;
+const LOCK_POLL_MS = 25;
+
+const sleepSync = (ms) => {
+  // Synchronous sleep for the lock poll; Atomics.wait is permitted on
+  // Node's main thread (unlike browsers).
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+};
+
+export const addLockPath = (repo) =>
+  path.join(git(['rev-parse', '--path-format=absolute', '--git-common-dir'], repo), ADD_LOCK_FILE);
+
+export const withAddLock = (repo, fn) => {
+  const lockPath = addLockPath(repo);
+  const deadline = Date.now() + LOCK_TIMEOUT_MS;
+  let fd;
+  for (;;) {
+    try {
+      fd = fs.openSync(lockPath, 'wx');
+      break;
+    } catch (err) {
+      if (err.code !== 'EEXIST') throw err;
+      let stale = false;
+      try {
+        stale = Date.now() - fs.statSync(lockPath).mtimeMs > LOCK_STALE_MS;
+      } catch {
+        continue; // The holder released between open and stat; retry now.
+      }
+      if (stale) {
+        try {
+          fs.unlinkSync(lockPath);
+        } catch {
+          // Another waiter broke it first; the retry takes the lock.
+        }
+        continue;
+      }
+      if (Date.now() > deadline) {
+        throw new ScratchError(4, `timed out waiting for the scratch worktree lock ${lockPath}`);
+      }
+      sleepSync(LOCK_POLL_MS);
+    }
+  }
+  try {
+    fs.writeFileSync(fd, `${process.pid}\n`);
+    return fn();
+  } finally {
+    fs.closeSync(fd);
+    try {
+      fs.unlinkSync(lockPath);
+    } catch {
+      // Already gone (broken as stale by a waiter after a very long add).
+    }
+  }
 };
 
 export const add = ({ repo, prefix, root, base = 'origin/main', fetch = true, now, random }) => {
@@ -93,10 +179,13 @@ export const add = ({ repo, prefix, root, base = 'origin/main', fetch = true, no
     root !== undefined
       ? expandTilde(root, process.env, 'scratch-worktree --root')
       : homePath(process.env, 'scratch-worktree (default --root)', 'git', 'fleet');
-  const target = scratchPath(scratchRoot, prefix, runId(now, random));
+  const id = runId(now, random);
+  const target = scratchPath(scratchRoot, prefix, id);
   if (fs.existsSync(target)) {
     throw new ScratchError(3, `refusing to adopt existing scratch path ${target}`);
   }
+  let remoteUrl;
+  let fetchBranch;
   if (fetch) {
     // Only a remote-qualified base can be fetched. A bare branch name such
     // as `main` would otherwise skip the fetch and branch from a stale local
@@ -109,11 +198,37 @@ export const add = ({ repo, prefix, root, base = 'origin/main', fetch = true, no
         `--base ${base} has no remote prefix, so it cannot be fetched; pass origin/${base.replace(/^\/+/, '')} (or --no-fetch to use the local ref)`,
       );
     }
-    git(['fetch', '-q', base.slice(0, slash), base.slice(slash + 1)], repo);
+    remoteUrl = git(['remote', 'get-url', base.slice(0, slash)], repo);
+    fetchBranch = base.slice(slash + 1);
   }
-  const baseSha = git(['rev-parse', '--verify', `${base}^{commit}`], repo);
-  fs.mkdirSync(scratchRoot, { recursive: true });
-  git(['worktree', 'add', '--detach', '-q', target, baseSha], repo);
+  try {
+    // Fetch and add are one critical section (#25850): a fetch running
+    // alongside a sibling's in-flight add fails on the half-created
+    // worktree just as an add does, so the lock covers both.
+    return withAddLock(repo, () => {
+      if (fetch) {
+        git(
+          ['fetch', '-q', '--no-write-fetch-head', remoteUrl, fetchRefspec(fetchBranch, id)],
+          repo,
+        );
+      }
+      const baseSha = git(
+        ['rev-parse', '--verify', `${fetch ? fetchRef(id) : base}^{commit}`],
+        repo,
+      );
+      fs.mkdirSync(scratchRoot, { recursive: true });
+      git(['worktree', 'add', '--detach', '-q', target, baseSha], repo);
+      return finishAdd(target, base, baseSha);
+    });
+  } finally {
+    if (fetch) {
+      // The worktree pins the commit; the private ref has served its purpose.
+      spawnSync('git', ['update-ref', '-d', fetchRef(id)], { cwd: repo, encoding: 'utf8' });
+    }
+  }
+};
+
+const finishAdd = (target, base, baseSha) => {
   const head = git(['rev-parse', 'HEAD'], target);
   if (head !== baseSha) {
     throw new ScratchError(4, `worktree ${target} is at ${head}, expected ${base} ${baseSha}`);
@@ -165,7 +280,10 @@ export const remove = ({ path: target, token }) => {
     }
   }
   const head = git(['rev-parse', 'HEAD'], target);
-  git(['worktree', 'remove', target], target);
+  // The remove rewrites the checkout's worktree admin set; hold the same
+  // lock so it cannot land inside a sibling add's critical section
+  // (#25850).
+  withAddLock(target, () => git(['worktree', 'remove', target], target));
   return { removed: target, head };
 };
 

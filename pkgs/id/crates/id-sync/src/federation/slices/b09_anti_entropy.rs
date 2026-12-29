@@ -67,7 +67,7 @@ use std::fmt::Write as _;
 use sha2::{Digest, Sha256};
 
 use super::b07_conflict_report::{
-    ConflictStore, Digest32, IngestError, IngestOutcome, ObjectId, VersionHeader,
+    ConflictStore, Digest32, IngestError, IngestOutcome, ObjectId, ReportId, VersionHeader,
 };
 use super::b08_sync_scope::{Exclusion, ObjectKind, ScopedRecord, SyncScopeConfig, exclusion};
 use super::b32_ingest_gate::{Envelope, EventId, IngressPath, LogicalTime};
@@ -126,6 +126,24 @@ impl Inventory {
             .map(|(object_id, ids)| (*object_id, object_digest(object_id, ids)))
             .collect()
     }
+
+    /// Number of distinct objects present in this inventory.
+    #[must_use]
+    pub fn object_count(&self) -> usize {
+        self.objects.len()
+    }
+
+    /// Total number of version entries across all objects.
+    #[must_use]
+    pub fn version_count(&self) -> usize {
+        self.objects.values().map(BTreeSet::len).sum()
+    }
+
+    /// Whether the inventory holds no objects.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.objects.is_empty()
+    }
 }
 
 /// The objects whose digests differ between two summaries, including
@@ -153,6 +171,20 @@ pub struct ObjectDivergence {
     pub missing_local: Vec<EventId>,
     /// Versions the local replica holds and the remote does not.
     pub missing_remote: Vec<EventId>,
+}
+
+impl ObjectDivergence {
+    /// Total number of missing versions across both directions.
+    #[must_use]
+    pub fn missing_count(&self) -> usize {
+        self.missing_local.len() + self.missing_remote.len()
+    }
+
+    /// Whether both sides are missing the same number of versions.
+    #[must_use]
+    pub fn is_symmetric(&self) -> bool {
+        self.missing_local.len() == self.missing_remote.len()
+    }
 }
 
 /// Every divergence between two inventories, by object, ascending. Only
@@ -228,9 +260,35 @@ impl Replica {
         &self.store
     }
 
+    /// Drop this replica's closed reports whose evidence expired
+    /// before `now` (see [`ConflictStore::expire`]). Returns how
+    /// many were dropped.
+    pub fn expire_reports(&mut self, now: LogicalTime) -> usize {
+        self.store.expire(now)
+    }
+
+    /// Drop the named reports from this replica's store (see
+    /// [`ConflictStore::drop_reports`]). Returns how many were
+    /// dropped.
+    pub fn drop_reports(&mut self, ids: &BTreeSet<ReportId>) -> usize {
+        self.store.drop_reports(ids)
+    }
+
     /// The versions this replica refused, and why.
     pub const fn refused(&self) -> &BTreeMap<EventId, Refusal> {
         &self.refused
+    }
+
+    /// Number of signed versions currently retained by this replica.
+    #[must_use]
+    pub fn kept_count(&self) -> usize {
+        self.kept.len()
+    }
+
+    /// Number of versions this replica has permanently refused.
+    #[must_use]
+    pub fn refused_count(&self) -> usize {
+        self.refused.len()
     }
 
     /// The signed envelope of a version this replica keeps.
@@ -366,6 +424,32 @@ pub struct Offer {
     pub refused_by_remote: Vec<EventId>,
 }
 
+impl Offer {
+    /// Whether nothing is scheduled to send, withhold, or skip.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.send.is_empty() && self.withheld.is_empty() && self.refused_by_remote.is_empty()
+    }
+
+    /// Number of versions scheduled to send.
+    #[must_use]
+    pub fn send_count(&self) -> usize {
+        self.send.len()
+    }
+
+    /// Number of versions withheld by B08 scope bounds.
+    #[must_use]
+    pub fn withheld_count(&self) -> usize {
+        self.withheld.len()
+    }
+
+    /// Number of versions skipped because the remote previously refused them.
+    #[must_use]
+    pub fn refused_count(&self) -> usize {
+        self.refused_by_remote.len()
+    }
+}
+
 /// One direction of an exchange: what was offered and what each sent
 /// version came to at the receiver.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -374,6 +458,20 @@ pub struct Transfer {
     pub offer: Offer,
     /// The receiver's result for each sent version, in send order.
     pub outcomes: Vec<(EventId, Result<IngestOutcome, IngestError>)>,
+}
+
+impl Transfer {
+    /// Number of sent versions accepted by the receiver.
+    #[must_use]
+    pub fn accepted_count(&self) -> usize {
+        self.outcomes.iter().filter(|(_, res)| res.is_ok()).count()
+    }
+
+    /// Number of sent versions rejected by the receiver.
+    #[must_use]
+    pub fn rejected_count(&self) -> usize {
+        self.outcomes.iter().filter(|(_, res)| res.is_err()).count()
+    }
 }
 
 /// The result of reconciling two replicas.
@@ -392,6 +490,24 @@ impl Exchange {
     /// Whether nothing was sent either way.
     pub const fn is_quiet(&self) -> bool {
         self.forward.offer.send.is_empty() && self.backward.offer.send.is_empty()
+    }
+
+    /// Total versions sent across both directions of the exchange.
+    #[must_use]
+    pub fn total_sent(&self) -> usize {
+        self.forward.offer.send.len() + self.backward.offer.send.len()
+    }
+
+    /// Total versions withheld across both directions of the exchange.
+    #[must_use]
+    pub fn total_withheld(&self) -> usize {
+        self.forward.offer.withheld.len() + self.backward.offer.withheld.len()
+    }
+
+    /// Number of objects that diverged before reconciliation began.
+    #[must_use]
+    pub fn diverged_object_count(&self) -> usize {
+        self.divergence.len()
     }
 }
 
@@ -436,4 +552,99 @@ fn hex(bytes: &[u8]) -> String {
         let _ = write!(out, "{byte:02x}");
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn inventory_counts_objects_and_versions() {
+        let empty = Inventory::default();
+        assert!(empty.is_empty());
+        assert_eq!(empty.object_count(), 0);
+        assert_eq!(empty.version_count(), 0);
+
+        let mut map = BTreeMap::new();
+        let mut v1 = BTreeSet::new();
+        v1.insert([1u8; 32]);
+        v1.insert([2u8; 32]);
+        let mut v2 = BTreeSet::new();
+        v2.insert([3u8; 32]);
+        map.insert([10u8; 32], v1);
+        map.insert([20u8; 32], v2);
+
+        let inv = Inventory::from_object_versions(map);
+        assert!(!inv.is_empty());
+        assert_eq!(inv.object_count(), 2);
+        assert_eq!(inv.version_count(), 3);
+    }
+
+    #[test]
+    fn object_divergence_reports_counts_and_symmetry() {
+        let sym = ObjectDivergence {
+            object_id: [1u8; 32],
+            missing_local: vec![[2u8; 32]],
+            missing_remote: vec![[3u8; 32]],
+        };
+        assert_eq!(sym.missing_count(), 2);
+        assert!(sym.is_symmetric());
+
+        let asym = ObjectDivergence {
+            object_id: [1u8; 32],
+            missing_local: vec![[2u8; 32], [4u8; 32]],
+            missing_remote: vec![],
+        };
+        assert_eq!(asym.missing_count(), 2);
+        assert!(!asym.is_symmetric());
+    }
+
+    #[test]
+    fn offer_transfer_and_exchange_counters_track_activity() {
+        let empty_offer = Offer::default();
+        assert!(empty_offer.is_empty());
+        assert_eq!(empty_offer.send_count(), 0);
+        assert_eq!(empty_offer.withheld_count(), 0);
+        assert_eq!(empty_offer.refused_count(), 0);
+
+        let forward_offer = Offer {
+            send: vec![[1u8; 32], [2u8; 32]],
+            withheld: vec![([3u8; 32], Exclusion::OutsideScope)],
+            refused_by_remote: vec![[4u8; 32]],
+        };
+        assert!(!forward_offer.is_empty());
+        assert_eq!(forward_offer.send_count(), 2);
+        assert_eq!(forward_offer.withheld_count(), 1);
+        assert_eq!(forward_offer.refused_count(), 1);
+
+        let backward_offer = Offer {
+            send: vec![[5u8; 32]],
+            withheld: vec![([6u8; 32], Exclusion::ExpiredRetention)],
+            refused_by_remote: vec![],
+        };
+
+        let forward = Transfer {
+            offer: forward_offer,
+            outcomes: vec![],
+        };
+        assert_eq!(forward.accepted_count(), 0);
+        assert_eq!(forward.rejected_count(), 0);
+
+        let exchange = Exchange {
+            divergence: vec![ObjectDivergence {
+                object_id: [9u8; 32],
+                missing_local: vec![[5u8; 32]],
+                missing_remote: vec![[1u8; 32]],
+            }],
+            forward,
+            backward: Transfer {
+                offer: backward_offer,
+                outcomes: vec![],
+            },
+        };
+        assert!(!exchange.is_quiet());
+        assert_eq!(exchange.total_sent(), 3);
+        assert_eq!(exchange.total_withheld(), 2);
+        assert_eq!(exchange.diverged_object_count(), 1);
+    }
 }

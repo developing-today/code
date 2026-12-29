@@ -17,8 +17,8 @@ Credentials come from the environment only and are never printed:
 CLOUDFLARE_API_TOKEN (cloudflare.api-token-account-wide) and
 CLOUDFLARE_ACCOUNT_ID. --create-scratch permits creating the scratch
 database (provisioning stays explicit); --drop-scratch deletes it
-after a successful verification, which is the normal drill ending —
-a disaster restore omits both flags' destructive half and keeps the
+only if created by this run and verified. Existing targets must be empty.
+A disaster restore omits both flags' destructive half and keeps the
 restored database.
 """
 
@@ -39,6 +39,8 @@ def _require_env(name):
 def drill_with_clients(d1, from_name, scratch_name, create_scratch, drop_scratch):
     """The drill over an already-built D1Client (the hermetic tests
     drive this with a SQLite-backed fake; drill() is the live path)."""
+    if scratch_name in (fq_common.LIVE_D1_NAME, fq_common.DEFAULT_D1_NAME):
+        raise RuntimeError("live and backup planes are never valid scratch targets")
     if from_name == scratch_name:
         raise RuntimeError(
             f"backup source and scratch target are the same ({from_name!r}); "
@@ -47,6 +49,16 @@ def drill_with_clients(d1, from_name, scratch_name, create_scratch, drop_scratch
     backup_db = d1.find_database(from_name)
     if backup_db is None:
         raise RuntimeError(f"backup D1 database {from_name!r} does not exist")
+    scratch = d1.find_database(scratch_name)
+    if scratch is not None:
+        if drop_scratch:
+            raise RuntimeError("refusing to drop a pre-existing database")
+        if scratch["uuid"] == backup_db["uuid"] or d1.query(
+            scratch["uuid"],
+            "SELECT 1 FROM sqlite_master WHERE name NOT GLOB 'sqlite_*' "
+            "AND name NOT GLOB '_cf_*' LIMIT 1",
+        ):
+            raise RuntimeError("refusing to restore over an occupied database")
     meta = d1.read_meta(backup_db["uuid"])
     if meta is None:
         raise RuntimeError(
@@ -65,7 +77,10 @@ def drill_with_clients(d1, from_name, scratch_name, create_scratch, drop_scratch
             f"backup re-read counts {counts} differ from the export record "
             f"{expected}; refusing to drill a smeared copy"
         )
-    scratch = d1.find_database(scratch_name)
+    if not expected or not meta.get("exported_at"):
+        raise RuntimeError("missing export counts or timestamp")
+    if d1.read_meta(backup_db["uuid"]) != meta:
+        raise RuntimeError("backup changed during restore")
     if scratch is None:
         if not create_scratch:
             raise RuntimeError(
@@ -74,7 +89,11 @@ def drill_with_clients(d1, from_name, scratch_name, create_scratch, drop_scratch
             )
         scratch = d1.create_database(scratch_name)
     scratch_id = scratch["uuid"]
+    if scratch_id == backup_db["uuid"]:
+        raise RuntimeError("restore source and target resolve to the same database")
     d1.import_sql(scratch_id, dump)
+    if d1.read_meta(scratch_id) != meta:
+        raise RuntimeError("restored export record mismatch")
     readback = d1.counts(scratch_id, list(expected))
     mismatched = {
         name: (expected[name], readback.get(name))

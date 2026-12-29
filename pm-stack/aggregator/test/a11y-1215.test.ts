@@ -42,9 +42,15 @@ describe("light theme (#1215)", () => {
   });
 
   test("the dark palette is unchanged as the default", () => {
+    // Phase C (#6153) moved the palette behind variables: the default
+    // :root still carries the historic dark values, body reads them, and
+    // dark is the DaisyUI default theme.
+    expect(renderSource).toContain("--bg: #0e1117;");
+    expect(renderSource).toContain("--text: #e6edf3;");
     expect(renderSource).toContain(
-      "body { margin: 0; font: 14px/1.45 system-ui, -apple-system, sans-serif; background: #0e1117; color: #e6edf3; }",
+      "body { margin: 0; font: 14px/1.45 system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); }",
     );
+    expect(renderSource).toContain("themes: dark --default, light;");
   });
 });
 
