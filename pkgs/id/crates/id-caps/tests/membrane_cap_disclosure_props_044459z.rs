@@ -160,9 +160,6 @@ proptest! {
 
 #[test]
 fn cap_disclosure_rejects_unknown_requested_capability() {
-    let err = CapabilityDisclosure::from_scan(
-        BTreeSet::from(["not.in.catalog".to_owned()]),
-        None,
-    );
+    let err = CapabilityDisclosure::from_scan(BTreeSet::from(["not.in.catalog".to_owned()]), None);
     assert!(matches!(err, Err(DisclosureError::UnknownRequested(_))));
 }

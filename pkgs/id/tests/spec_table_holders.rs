@@ -1,5 +1,7 @@
 //! Spec-derived test table for `id::holders` (Refs #20793, #20785).
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use std::time::{Duration, Instant};
 
 use id::holders::{
@@ -67,8 +69,15 @@ fn holders_announcement_cap_and_serde_table() {
             .collect();
         let ann_r = HolderAnnouncement::new_with_ranges(node, None, pairs, 456);
         assert_eq!(ann_r.hashes.len(), expected_len, "ranges len={input_len}");
-        assert_eq!(ann_r.ranges.len(), expected_len, "ranges pair len={input_len}");
-        assert_eq!(ann_r.truncated, expected_truncated, "ranges trunc={input_len}");
+        assert_eq!(
+            ann_r.ranges.len(),
+            expected_len,
+            "ranges pair len={input_len}"
+        );
+        assert_eq!(
+            ann_r.truncated, expected_truncated,
+            "ranges trunc={input_len}"
+        );
         for (h, (rh, _)) in ann_r.hashes.iter().zip(ann_r.ranges.iter()) {
             assert_eq!(h, rh);
         }
@@ -117,7 +126,13 @@ fn holders_provider_table_scoping_replacement_and_staleness() {
     let now = Instant::now();
     let older = now.checked_sub(Duration::from_secs(120)).unwrap_or(now);
 
-    table.record(Some("public:a".to_owned()), h1, n1, HeldRanges::Complete, older);
+    table.record(
+        Some("public:a".to_owned()),
+        h1,
+        n1,
+        HeldRanges::Complete,
+        older,
+    );
     table.record(
         Some("public:a".to_owned()),
         h1,
@@ -125,7 +140,13 @@ fn holders_provider_table_scoping_replacement_and_staleness() {
         HeldRanges::Ranges(vec![(0, 64)]),
         now,
     );
-    table.record(Some("public:b".to_owned()), h1, n1, HeldRanges::Unknown, now);
+    table.record(
+        Some("public:b".to_owned()),
+        h1,
+        n1,
+        HeldRanges::Unknown,
+        now,
+    );
 
     assert_eq!(table.len(), 3);
     assert_eq!(table.hash_count(Some("public:a")), 1);
@@ -150,17 +171,22 @@ fn holders_provider_table_scoping_replacement_and_staleness() {
     table.apply_announcement(&complete_ann, now);
     assert_eq!(table.holders(Some("public:a"), &h1).len(), 1);
     assert_eq!(table.holders(Some("public:a"), &h2).len(), 1);
-    assert_eq!(table.holders(Some("public:a"), &h2)[0].ranges, HeldRanges::Complete);
+    assert_eq!(
+        table.holders(Some("public:a"), &h2)[0].ranges,
+        HeldRanges::Complete
+    );
     assert_eq!(table.holders(Some("public:b"), &h1).len(), 1);
 
     // Truncated announcement adds without deleting n1's existing holdings in public:a.
-    let mut trunc_ann =
-        HolderAnnouncement::new(n1, Some("public:a".to_owned()), vec![h3], 101);
+    let mut trunc_ann = HolderAnnouncement::new(n1, Some("public:a".to_owned()), vec![h3], 101);
     trunc_ann.truncated = true;
     table.apply_announcement(&trunc_ann, now);
     assert_eq!(table.holders(Some("public:a"), &h2).len(), 1);
     assert_eq!(table.holders(Some("public:a"), &h3).len(), 1);
-    assert_eq!(table.holders(Some("public:a"), &h3)[0].ranges, HeldRanges::Unknown);
+    assert_eq!(
+        table.holders(Some("public:a"), &h3)[0].ranges,
+        HeldRanges::Unknown
+    );
 
     // Staleness pruning removes only entries older than max_age.
     if let Some(stale_ts) = Instant::now().checked_sub(Duration::from_secs(300)) {

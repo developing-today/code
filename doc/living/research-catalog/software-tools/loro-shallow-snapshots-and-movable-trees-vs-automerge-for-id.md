@@ -27,9 +27,9 @@ For `id`'s local-first vault, graph, and collaborative document layer, the choic
 
 ### 2.1 Loro 1.x: Movable Trees, Fugue & Shallow Snapshots
 
-1. **Cycle-Free Movable Tree CRDT**: Based on Martin Kleppmann et al.'s *"A highly-available move operation for replicated trees"*, Loro models creation, deletion (moving under a trash sentinel), and reparenting uniformly as move operations ordered by globally comparable logical timestamps ([Loro Movable Tree Blog](https://loro.dev/blog/movable-tree); [Loro Tree Docs](https://loro.dev/docs/tutorial/tree)). When a remote move arrives out of causal order, Loro undoes newer conflicting moves using cached old-parent pointers, validates cycle safety, ignores any move that would form a cycle, and replays subsequent moves deterministically.
+1. **Cycle-Free Movable Tree CRDT**: Based on Martin Kleppmann et al.'s _"A highly-available move operation for replicated trees"_, Loro models creation, deletion (moving under a trash sentinel), and reparenting uniformly as move operations ordered by globally comparable logical timestamps ([Loro Movable Tree Blog](https://loro.dev/blog/movable-tree); [Loro Tree Docs](https://loro.dev/docs/tutorial/tree)). When a remote move arrives out of causal order, Loro undoes newer conflicting moves using cached old-parent pointers, validates cycle safety, ignores any move that would form a cycle, and replays subsequent moves deterministically.
 2. **Fugue Text CRDT**: Implements Weidner et al.'s Fugue algorithm (2023) for maximal non-interleaving, preventing concurrent typing at the same offset from interleaving character-by-character ([PkgPulse 2026](https://www.pkgpulse.com/guides/yjs-vs-automerge-vs-loro-crdt-libraries-2026)).
-3. **Shallow Snapshots (History Truncation & PII Redaction)**: By exporting a document at a chosen version frontier, Loro collapses prior operation history into a compact base state while preserving CRDT metadata required to merge *future* concurrent edits after that frontier ([Loro Shallow Snapshots Docs](https://loro.dev/docs/concepts/shallow_snapshots)).
+3. **Shallow Snapshots (History Truncation & PII Redaction)**: By exporting a document at a chosen version frontier, Loro collapses prior operation history into a compact base state while preserving CRDT metadata required to merge _future_ concurrent edits after that frontier ([Loro Shallow Snapshots Docs](https://loro.dev/docs/concepts/shallow_snapshots)).
 
 ### 2.2 Automerge 3.5: Columnar RGA/Peritext, `samod`, `Keyhive` & `Subduction`
 
@@ -42,15 +42,15 @@ For `id`'s local-first vault, graph, and collaborative document layer, the choic
 
 ## 3. Side-by-Side Architecture & Capability Matrix
 
-| Capability | Loro 1.x | Automerge 3.5 (`samod` / `Keyhive` / `Subduction`) |
-| --- | --- | --- |
-| **Text CRDT** | Fugue (maximal non-interleaving) + rich spans | RGA + Peritext anchored rich-text marks |
-| **Tree / Folder Hierarchy** | Native cycle-free Movable Tree CRDT (Kleppmann et al.) | No native movable tree (requires custom LWW/parent-map emulation) |
-| **History Compaction & Redaction** | Native Shallow Snapshots (frontier truncation + PII purge) | Full causal DAG retained; compaction/redaction requires new doc or epoch rotation |
-| **WASM Bundle Size (2026)** | ~1.5 MB gzipped (`loro-crdt` 1.20.0) | ~1.15 MB gzipped (`automerge` 3.5.0) |
-| **Rust Backend Sync** | Bring-your-own transport (`loro-websocket`, `loro-protocol`, `Iroh`, `p2panda`) | `samod` (Rust `automerge-repo` successor) + `Beelay`/`Subduction` |
-| **Local-First E2EE & AuthZ** | External / app-layer (e.g., pair with `Iroh` + MLS or custom capability layer) | Co-designed `Keyhive` + `BeeKEM` (note: pre-audit research/beta code) |
-| **Editor Bindings** | `loro-prosemirror`, `loro-codemirror` (pre-1.0) | `@automerge/prosemirror` (beta), `@automerge/automerge-codemirror` |
+| Capability                         | Loro 1.x                                                                        | Automerge 3.5 (`samod` / `Keyhive` / `Subduction`)                                |
+| ---------------------------------- | ------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| **Text CRDT**                      | Fugue (maximal non-interleaving) + rich spans                                   | RGA + Peritext anchored rich-text marks                                           |
+| **Tree / Folder Hierarchy**        | Native cycle-free Movable Tree CRDT (Kleppmann et al.)                          | No native movable tree (requires custom LWW/parent-map emulation)                 |
+| **History Compaction & Redaction** | Native Shallow Snapshots (frontier truncation + PII purge)                      | Full causal DAG retained; compaction/redaction requires new doc or epoch rotation |
+| **WASM Bundle Size (2026)**        | ~1.5 MB gzipped (`loro-crdt` 1.20.0)                                            | ~1.15 MB gzipped (`automerge` 3.5.0)                                              |
+| **Rust Backend Sync**              | Bring-your-own transport (`loro-websocket`, `loro-protocol`, `Iroh`, `p2panda`) | `samod` (Rust `automerge-repo` successor) + `Beelay`/`Subduction`                 |
+| **Local-First E2EE & AuthZ**       | External / app-layer (e.g., pair with `Iroh` + MLS or custom capability layer)  | Co-designed `Keyhive` + `BeeKEM` (note: pre-audit research/beta code)             |
+| **Editor Bindings**                | `loro-prosemirror`, `loro-codemirror` (pre-1.0)                                 | `@automerge/prosemirror` (beta), `@automerge/automerge-codemirror`                |
 
 ## 4. Sync Stack Maturity & Redaction Workflows
 

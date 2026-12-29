@@ -47,7 +47,10 @@ fn interest_plan_constants_tiers_and_dist2_table() {
     );
     let clamped = 1_i64 << 20;
     assert_eq!(
-        origin.dist2(Pos { x: clamped * 4, y: 0 }),
+        origin.dist2(Pos {
+            x: clamped * 4,
+            y: 0
+        }),
         clamped * clamped
     );
 }

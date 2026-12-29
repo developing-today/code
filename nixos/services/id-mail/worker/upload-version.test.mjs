@@ -20,7 +20,7 @@ function makeSandbox(mutateConfig) {
   copyFileSync(join(here, "upload-version.mjs"), join(dir, "upload-version.mjs"));
   // The sandbox config defaults to the committed one; a test may replace
   // it wholesale (a raw string) or mutate the parsed object (#6947).
-  let configText = readFileSync(join(here, "config.json"), "utf8");
+  let configText = readFileSync(join(here, "worker-config.json"), "utf8");
   if (typeof mutateConfig === "string") {
     configText = mutateConfig;
   } else if (typeof mutateConfig === "function") {
@@ -28,7 +28,7 @@ function makeSandbox(mutateConfig) {
     mutateConfig(mutated);
     configText = JSON.stringify(mutated, null, 2);
   }
-  writeFileSync(join(dir, "config.json"), configText);
+  writeFileSync(join(dir, "worker-config.json"), configText);
   const log = join(dir, "calls.log");
   writeFileSync(log, "");
   writeFileSync(join(cfBin, "cf"), `#!/bin/sh\nprintf 'cf %s\\n' "$*" >> "${log}"\ncase "$1 $2 $3" in\n  "workers deployments list") printf '%s\\n' '{"result":[{"id":"deployment-1","versions":[{"version_id":"baseline-version","percentage":100}]}]}' ;;\n  "workers versions list") printf '%s\\n' '{"result":[{"id":"baseline-version"}]}' ;;\n  "workers versions create") printf '%s\\n' '{"result":{"id":"candidate-version"}}' ;;\nesac\nexit 0\n`);

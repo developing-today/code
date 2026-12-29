@@ -29,7 +29,10 @@ program : {
 
 This 3-callback native `x64musl` stdio ABI is distinct from the Wasm host
 contracts in [`../roc-world/ABI.md`](../roc-world/ABI.md) (Plaza ABI v1) and
-[`../roc-web-wasm/ABI.md`](../roc-web-wasm/ABI.md) (Web Wasm ABI v1).
+[`../roc-web-wasm/ABI.md`](../roc-web-wasm/ABI.md) (Web Wasm ABI v1), and
+omits capability `wants` negotiation (`plaza_wants` / `web_wants`; see
+[`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and
+[`ABI.md#capability-protocol`](../roc-world/ABI.md#capability-protocol)).
 
 ## Runtime Guarantees ([`host/src/stdio_host.zig`](host/src/stdio_host.zig))
 

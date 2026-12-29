@@ -30,7 +30,11 @@ fn spec_table_qr_alphanumeric_alphabet() {
 
     let table: [(&str, &str, bool); 6] = [
         ("empty_false", "", false),
-        ("uppercase_digits_punct", "ID://ANY/GRAPH/V2/0123456789$%*+-./:", true),
+        (
+            "uppercase_digits_punct",
+            "ID://ANY/GRAPH/V2/0123456789$%*+-./:",
+            true,
+        ),
         ("lowercase_rejected", "id://any/graph/v2/abc", false),
         ("equals_rejected", "SET/K=V", false),
         ("comma_rejected", "A,B", false),
@@ -51,8 +55,7 @@ fn spec_table_qr_d1_uri_prepare_and_normalize() {
     assert!(use_alnum);
 
     // Portable URI containing '=' falls back to lowercase Byte mode.
-    let (byte_payload, use_alnum_byte) =
-        prepare_d1_uri("ID://ANY/GRAPH/V2/SET/K=V,A=B").unwrap();
+    let (byte_payload, use_alnum_byte) = prepare_d1_uri("ID://ANY/GRAPH/V2/SET/K=V,A=B").unwrap();
     assert_eq!(byte_payload, "id://any/graph/v2/set/k=v,a=b");
     assert!(!use_alnum_byte);
 

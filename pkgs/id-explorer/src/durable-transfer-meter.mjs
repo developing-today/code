@@ -1,6 +1,6 @@
 // This adapter owns the alarm in a dedicated transfer Durable Object.
 // The private host supplies all policy, identity and clock inputs.
-import { transferMeter } from "./transfer-meter.mjs";
+import { transferMeter, transferWritable } from "./transfer-meter.mjs";
 
 function oldest(storage) {
   return storage.sql.exec("SELECT min(at) AS at FROM transfer_log").one().at;
@@ -14,9 +14,9 @@ async function arm(storage, due) {
 
 export async function durableTransferMeter(ctx, options) {
   const { storage } = ctx;
-  const { now = Date.now, retentionMs = 86_400_000, allowed, scope } = options;
+  const { now = Date.now, retentionMs = 86_400_000, scope } = options;
   const meter = transferMeter({ ...options, storage });
-  const writable = () => allowed("write", scope) === true;
+  const writable = () => transferWritable(storage, options);
   // Also arm when an authorized host adopts a pre-alarm partition.
   if (writable()) {
     await ctx.blockConcurrencyWhile(async () => {

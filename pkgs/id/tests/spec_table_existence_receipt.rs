@@ -60,7 +60,8 @@ fn spec_table_constants_and_canonical_roundtrip() -> Result<(), AckError> {
     let responder = sample_responder();
     let content = b"deterministic-payload-bytes";
     let challenge = [0x55; 32];
-    let ack = responder.answer_challenge(content, challenge, "tenant:acme", sample_ctx(100, 200))?;
+    let ack =
+        responder.answer_challenge(content, challenge, "tenant:acme", sample_ctx(100, 200))?;
 
     assert_eq!(ack.body.canonical_len(), ack.body.canonical_bytes().len());
     assert_eq!(ack.body.subject_digest, subject_digest(content));
@@ -110,8 +111,16 @@ fn spec_table_decode_assertion_tags_and_framing_errors() -> Result<(), AckError>
     let truncated = wire[..wire.len() - 1].to_vec();
 
     let cases: [(&str, Vec<u8>, AckError); 7] = [
-        ("tag_accepted", wrong_accepted, AckError::WrongAssertion(TAG_ACCEPTED)),
-        ("tag_retained_until", wrong_retained, AckError::WrongAssertion(TAG_RETAINED_UNTIL)),
+        (
+            "tag_accepted",
+            wrong_accepted,
+            AckError::WrongAssertion(TAG_ACCEPTED),
+        ),
+        (
+            "tag_retained_until",
+            wrong_retained,
+            AckError::WrongAssertion(TAG_RETAINED_UNTIL),
+        ),
         ("unknown_tag_0", unknown_zero, AckError::UnknownAssertion(0)),
         ("unknown_tag_4", unknown_four, AckError::UnknownAssertion(4)),
         ("corrupted_domain_prefix", bad_domain, AckError::Malformed),

@@ -630,7 +630,7 @@ defineSuperCase(
     tier: 4,
     milestone: "m4",
     oracle: ["ORA-WAREHOUSE-TUBE"],
-    title: "Return iris 150. 0. denies unvisited walk-in (4,0) and returns player to registered 0. 0.",
+    title: "Return iris 150. 0. denies unvisited walk-in (4,0) and returns player to registered 0,0",
   },
   async (ctx) => {
     const j = await ensureJourney();
@@ -648,13 +648,20 @@ defineSuperCase(
     ctx.assert.equal(deniedText, "NOT FOUND");
     ctx.assertOracle("ORA-WAREHOUSE-TUBE", { returningToUnvisitedWalkin: true, returnAllowed: !/not found/i.test(deniedText) });
 
-    const navEntries = map.locator("nav button");
-    ctx.assert.equal(await navEntries.count(), 1);
-    ctx.assert.match((await navEntries.first().textContent()) || "", /0\. 0\./);
-    await navEntries.first().click();
+    const nav = map.locator("nav");
+    ctx.assert.equal(await nav.locator("button").count(), 1);
+    // A registered walk-in on this return list uses comma notation,
+    // unlike the dotted Iris we physically entered above.
+    await nav.getByRole("button", { name: "↩ 0,0", exact: true }).click();
+    ctx.assert.equal(await map.getByLabel("X", { exact: true }).inputValue(), "0");
+    ctx.assert.equal(await map.getByLabel("Y", { exact: true }).inputValue(), "0");
     await map.getByRole("button", { name: "Go", exact: true }).click();
 
-    await j.page.locator("#hint").filter({ hasText: "Tube" }).waitFor({ state: "visible", timeout: 15000 });
+    await j.page.waitForFunction(() => {
+      const position = document.querySelector("#world")?.dataset;
+      const hint = document.querySelector("#hint")?.textContent;
+      return position?.x === "0" && position?.y === "0" && hint?.includes("Tube");
+    }, null, { timeout: 15000 });
     const home = await getPos(j.page);
     ctx.assert.equal(home.x, 0);
     ctx.assert.equal(home.y, 0);

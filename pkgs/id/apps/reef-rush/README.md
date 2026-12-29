@@ -26,13 +26,13 @@ Adapters (`app.toml` declares `id = "reef-rush"`, `name = "Reef Rush"`, `version
 
 ## Build & Test
 
-From `pkgs/id/apps/reef-rush/` inside the `pkgs/id` Nix development shell:
+From the repository root using the pinned `pkgs/id` Nix development shell:
 
 ```sh
-roc test game/main.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/reef-rush/game/main.roc  # 35 inline expect checks in game/Game.roc
+nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/reef-rush && bash program/build.sh'
+nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/reef-rush && bash web/build.sh'
+nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/reef-rush && bash stdio/build.sh'
 ```
 
 ## Host ABI & Platform Contracts

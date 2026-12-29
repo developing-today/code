@@ -1,6 +1,7 @@
 // #32539 private reference driver. Each unit owns the unique signed
 // settlement pointer. Order history and delivery can therefore catch up
 // after a lost reply without taking another payment from the buyer.
+import { appMarketplace } from "./app-marketplace.mjs";
 import { entitlementRevoked } from "./entitlement-revocations.mjs";
 import { cloudflareLedger } from "./ledger-core.mjs";
 import { MarketEntitlements } from "./market-entitlements.mjs";
@@ -138,5 +139,6 @@ export function marketHost(storage, { env, actor, operator, sign, active, eligib
       return deliver(order);
     });
   }
-  return Object.freeze({ orders, grants, checkout, posted, recover, caseFor });
+  const marketplace = orderFor => appMarketplace({ env, orders, sequence, receipt, deliver }, orderFor);
+  return Object.freeze({ orders, grants, checkout, posted, recover, caseFor, marketplace });
 }

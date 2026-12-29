@@ -134,18 +134,20 @@ All 93 `expect` tests live in `game/Game.roc`; `program/build.sh` and
 `web/build.sh` are standalone Wasm build scripts, while `stdio/build.sh`
 delegates to `pkgs/id/scripts/build-midway.sh`.
 
+From the repository root:
+
 ```sh
 # Unit tests (game/Game.roc via game/main.roc)
-roc test game/main.roc
+nix develop ./pkgs/id --command roc test pkgs/id/apps/backgammon/game/main.roc
 
 # roc-world module (program/backgammon.wasm)
-bash program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/backgammon/program/build.sh
 
 # roc-web-wasm bundle (web/backgammon-web.wasm)
-bash web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/backgammon/web/build.sh
 
 # roc-stdio binary
-bash stdio/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/backgammon/stdio/build.sh
 ```
 
 CI builds and tests it with the pinned Roc toolchain in the `id roc game`
@@ -170,8 +172,10 @@ workflow's board-games job.
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
 - **Capabilities (`wants`)**: `game/Game.roc:983-984` returns `"{}"` (no live
   subscriptions or requests), matching `purity = "pure"` and `permissions = []`
-  in `app.toml` under the host capability contract in
-  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
+  in `app.toml:22-23` under the host capability contract in
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md),
+  [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol),
+  and [`../../examples/roc-web-wasm/ABI.md#capability-protocol`](../../examples/roc-web-wasm/ABI.md#capability-protocol)
   (93 inline `expect` checks in `game/Game.roc`).
 
 ## Scheduled CI & Fleet Registry

@@ -9,6 +9,14 @@ use id_core::portable_graph::cid;
 use id_store::collab_graph::{Descriptor, DocumentLog, snapshot_bytes, witness::NoteWitness};
 use serde_json::json;
 
+#[expect(clippy::expect_used)]
+fn id_command() -> Command {
+    let executable = std::env::var_os("CARGO_BIN_EXE_id")
+        .or_else(|| option_env!("CARGO_BIN_EXE_id").map(Into::into))
+        .expect("Cargo or the test runner must provide CARGO_BIN_EXE_id");
+    Command::new(executable)
+}
+
 #[test]
 fn cat_by_descriptor_and_signed_name() -> Result<()> {
     let temp = tempfile::tempdir()?;
@@ -41,7 +49,7 @@ fn cat_by_descriptor_and_signed_name() -> Result<()> {
             .owner
     };
     let cat = |args: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_id"))
+        id_command()
             .args(["cat", "--document-store"])
             .arg(root)
             .args(["--document-key", &principal])
@@ -103,7 +111,7 @@ fn cat_reads_verified_editor_revision() -> Result<()> {
             .owner
     };
     let cat = |key: &str, args: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_id"))
+        id_command()
             .args(["cat", "--document-store"])
             .arg(&root)
             .args(["--document-key", key])

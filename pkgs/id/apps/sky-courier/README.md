@@ -18,12 +18,14 @@ The seed picks your starting companion. Your companion expands the hold every tw
 
 ## Verify on Fleet
 
-In the ID starter toolchain, run the following from `pkgs/id/apps/sky-courier`.
+Run the test suite, platform builds, and host parity checks from the repository root:
 
 ```sh
-roc test game/main.roc
-for target in web program stdio; do bash "$target/build.sh"; done
-node test-hosts.mjs
+nix develop ./pkgs/id --command roc test pkgs/id/apps/sky-courier/game/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/sky-courier/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/sky-courier/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/sky-courier/stdio/build.sh
+nix develop ./pkgs/id --command node pkgs/id/apps/sky-courier/test-hosts.mjs
 ```
 
 ## Host ABI & Platform Contracts

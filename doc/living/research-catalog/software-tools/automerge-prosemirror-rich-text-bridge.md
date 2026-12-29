@@ -55,14 +55,14 @@ Flat sequence CRDTs represent paragraphs, headings, and list items using **inlin
 
 ## 4. Comparative Matrix: Rich-Text CRDT Bindings for ProseMirror (2026)
 
-| Dimension | `@automerge/prosemirror` | `loro-prosemirror` | `y-prosemirror` / `@tiptap/y-tiptap` | `prosemirror-collab` (OT) |
-| --- | --- | --- | --- | --- |
-| **Underlying Algorithm** | Automerge 3.x (RGA + Peritext marks + block markers) | Loro 1.x (Fugue text + rich spans + Movable Tree) | Yjs 13.6.x (YATA sequence + control markers) | Central server step-log OT |
-| **Runtime & Bundle Size** | Rust compiled to WASM (~1.15 MB gzipped) | Rust compiled to WASM (~1.5 MB gzipped) | Pure JavaScript (~29 KB gzipped; zero WASM init) | Pure JavaScript (< 10 KB gzipped) |
-| **Binding Maturity** | Beta (upstream README flags beta quality & schema subset) | Pre-1.0 / younger ecosystem | Production-mature (widely deployed in Tiptap/ProseMirror) | Production-mature (official ProseMirror core) |
-| **Version History & Branching** | First-class Git-like DAG (hash, parents, fork, merge, diff) | Full history + frontier checkout/fork/revert + Shallow Snapshots | GC deletes history by default; snapshot mode disables GC | Server-side linear step history only |
-| **Offline Multi-Day Merge** | Native, conflict-free, Peritext intent preservation | Native, conflict-free, Fugue non-interleaving | Native, conflict-free (minor concurrent mark edge cases) | Poor (requires server linearization & rebase) |
-| **Presence / Cursors** | Ephemeral messages via `automerge-repo` | Ephemeral awareness via `loro-websocket` | Mature `y-protocols` awareness + cursor plugin | Custom server-side selection broadcast |
+| Dimension                       | `@automerge/prosemirror`                                    | `loro-prosemirror`                                               | `y-prosemirror` / `@tiptap/y-tiptap`                      | `prosemirror-collab` (OT)                     |
+| ------------------------------- | ----------------------------------------------------------- | ---------------------------------------------------------------- | --------------------------------------------------------- | --------------------------------------------- |
+| **Underlying Algorithm**        | Automerge 3.x (RGA + Peritext marks + block markers)        | Loro 1.x (Fugue text + rich spans + Movable Tree)                | Yjs 13.6.x (YATA sequence + control markers)              | Central server step-log OT                    |
+| **Runtime & Bundle Size**       | Rust compiled to WASM (~1.15 MB gzipped)                    | Rust compiled to WASM (~1.5 MB gzipped)                          | Pure JavaScript (~29 KB gzipped; zero WASM init)          | Pure JavaScript (< 10 KB gzipped)             |
+| **Binding Maturity**            | Beta (upstream README flags beta quality & schema subset)   | Pre-1.0 / younger ecosystem                                      | Production-mature (widely deployed in Tiptap/ProseMirror) | Production-mature (official ProseMirror core) |
+| **Version History & Branching** | First-class Git-like DAG (hash, parents, fork, merge, diff) | Full history + frontier checkout/fork/revert + Shallow Snapshots | GC deletes history by default; snapshot mode disables GC  | Server-side linear step history only          |
+| **Offline Multi-Day Merge**     | Native, conflict-free, Peritext intent preservation         | Native, conflict-free, Fugue non-interleaving                    | Native, conflict-free (minor concurrent mark edge cases)  | Poor (requires server linearization & rebase) |
+| **Presence / Cursors**          | Ephemeral messages via `automerge-repo`                     | Ephemeral awareness via `loro-websocket`                         | Mature `y-protocols` awareness + cursor plugin            | Custom server-side selection broadcast        |
 
 ## 5. Failure Modes, Performance Bottlenecks & Trade-Offs
 

@@ -1,11 +1,11 @@
 //! Spec-derived test table for `id_core::presentation_fallback` (Refs #20793, #20785).
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use std::collections::BTreeSet;
 
 use id_core::presentation_asset::{AssetRef, FilterRef};
-use id_core::presentation_fallback::{
-    FallbackCandidate, FallbackError, FallbackPlan, RenderedArt,
-};
+use id_core::presentation_fallback::{FallbackCandidate, FallbackError, FallbackPlan, RenderedArt};
 use id_core::presentation_policy::{Glyph, Rung};
 
 fn asset(s: &str) -> AssetRef {
@@ -74,7 +74,10 @@ fn presentation_fallback_rung_selection_and_loss_table() {
         .expect("static");
     assert_eq!(r_static.rung, Rung::Static);
     assert_eq!(r_static.dropped_tags, vec!["sys.effect.glow".to_owned()]);
-    assert_eq!(r_static.dropped_filters, vec![f_glow.clone(), f_tint.clone()]);
+    assert_eq!(
+        r_static.dropped_filters,
+        vec![f_glow.clone(), f_tint.clone()]
+    );
 
     // Missing tileset steps down to mandatory glyph.
     let r_tile = plan

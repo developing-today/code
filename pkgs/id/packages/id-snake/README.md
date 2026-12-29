@@ -54,4 +54,19 @@ Canonical portable local replay codec: `snake-v1|WIDTH|HEIGHT|SEED|COMMANDS` (un
 
 ## Verification
 
-Consumer tests live under `tests/` (`Consumer.roc`, `package.roc`).
+Run the consumer test suite from the repository root:
+
+```sh
+roc test pkgs/id/packages/id-snake/tests/package.roc
+```
+
+- [tests/package.roc](tests/package.roc) imports this package via the `snake` alias (`package [Consumer] { snake: "../package.roc" }`).
+- [tests/Consumer.roc](tests/Consumer.roc) covers the exported API with 6 `expect` assertions.
+- Companion consumer app: [snake-arena](../../apps/snake-arena/README.md).
+
+## Scheduled CI & Fleet Registry
+
+Package checks and game-suite schedules are tracked in [doc/fleet-schedule-registry.md](../../../../doc/fleet-schedule-registry.md):
+
+- [.github/workflows/id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` UTC.
+- [.github/workflows/id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` UTC.

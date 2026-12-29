@@ -1949,12 +1949,15 @@ mod tests {
     }
 
     // Oracle: run the exact broker text with the agent's Bash -c
-    // invocation. Clear the environment and use only synthetic data.
+    // invocation. Keep only the fixture tool lookup path: Nix provides
+    // Bash and coreutils on PATH, not in /bin. All test data is synthetic.
     fn runner_stdout(words: &[String]) -> Vec<u8> {
         let text = exec_command_text(words).unwrap();
+        let path = std::env::var_os("PATH").expect("test PATH must provide Bash and coreutils");
         let output = Command::new("bash")
             .args(["-c", &text])
             .env_clear()
+            .env("PATH", path)
             .output()
             .unwrap();
         assert!(output.status.success(), "{output:?}");

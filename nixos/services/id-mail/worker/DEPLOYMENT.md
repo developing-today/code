@@ -27,7 +27,16 @@ configured route with an unauthenticated `POST`; the expected `401` response is
 returned after the Worker validates its `CALLERS` and `MAIL_CONFIG` bindings,
 and before it accesses the Durable Object or email transport in `src/index.js`.
 The probe sends no body or authorization header, so it cannot perform a
-caller-authorized send. It then creates a 100% deployment of only the selected
+caller-authorized send. At runtime, `src/index.js` returns `405`
+(`{"error":"method not allowed"}`) for non-POST requests, `500`
+(`{"error":"worker is not configured"}`) if `CALLERS` or `MAIL_CONFIG`
+is missing or malformed (`#6970`), `401` (`{"error":"unauthorized"}`) on
+missing/invalid bearer tokens, `413` (`{"error":"body is too large"}`)
+above the 64 KiB `MAX_BODY_BYTES` cap (`#11331`), `400` on invalid JSON,
+non-object bodies, or unknown transports, `403` when the caller lacks a
+grant for the transport, `429` (`{"error":"rate limited"}`) on caller or
+recipient limiter denial (`#5739`), and `502` on transport delivery
+errors. It then creates a 100% deployment of only the selected
 version, checks the active deployment and binding/settings metadata again, and
 repeats the route health probes.
 
@@ -38,7 +47,7 @@ operations, changes script settings, writes secrets, or retires/deletes
 Workers. `MAIL_CONFIG`, `EMAIL`, `LIMITER`, the SQLite `Limiter` export, and
 `CALLERS` remain as declared in `cloudflare.config.ts`. Routes and the existing
 `workers.dev` setting are not part of version promotion. The existing retire
-list in `config.json` is not acted on.
+list in `worker-config.json` is not acted on.
 
 ## Required GitHub and Cloudflare setup
 
@@ -84,9 +93,12 @@ or administer GitHub settings or secrets.
 ## Scheduled CI and runtime timer posture
 
 - **Nightly test workflow (`.github/workflows/id-mail-worker-tests.yml`, `#6351`):**
-  Runs `npm test` (`deploy.test.mjs` and `runtime.test.mjs`) daily at
-  `17 7 * * *` UTC and on `workflow_dispatch`; registered in
-  `doc/fleet-schedule-registry.md` Surface 4.
+  Preflights `runtime.test.mjs`, `deploy.test.mjs`, and `package.json`,
+  then runs `npm test` (all four suites in `package.json`:
+  `deploy.test.mjs`, `upload-version.test.mjs`, `promote.test.mjs`, and
+  `runtime.test.mjs`) daily at `17 7 * * *` UTC and on
+  `workflow_dispatch`; registered in `doc/fleet-schedule-registry.md`
+  Surface 4.
 - **Release workflows (`.github/workflows/id-mail-worker-publish.yml`,
   `.github/workflows/id-mail-worker-promote.yml`):** Manual
   `workflow_dispatch` only (no push or cron triggers); recorded in

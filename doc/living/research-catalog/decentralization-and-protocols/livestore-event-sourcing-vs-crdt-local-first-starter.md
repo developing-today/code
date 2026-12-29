@@ -30,14 +30,14 @@ For `Super` and `Launchpad`, the right design is rarely "all event sourcing" or 
 
 ## 3. Comparative Matrix: Event-Sourced SQLite vs. CRDT Stacks
 
-| Dimension | Event-Sourced SQLite (LiveStore Pattern) | Automerge 3.5 (`samod` / `Keyhive`) | Loro 1.x (`Iroh` / `loro-websocket`) | Jazz (`CoValues`) |
-| --- | --- | --- | --- | --- |
-| **Ordering Authority** | Central per-workspace sequencer (e.g., Cloudflare DO SQLite) | Authority-free causal DAG | Authority-free causal DAG | Authority-free causal DAG + Group log |
-| **Conflict Resolution** | Git-like rebase of pending local events onto canonical head; custom domain reducers | Built-in RGA/Peritext/LWW-Map CRDT merge | Built-in Fugue/Movable-Tree/Map CRDT merge | Built-in `RawCoMap`/`RawCoList` CRDT merge |
-| **SQL Queryability** | First-class reactive SQLite (joins, indexes, aggregations, FTS) | None natively (requires secondary projection into SQLite) | None natively (requires secondary projection) | Typed graph/object traversal (`useCoState`), no arbitrary SQL joins |
-| **Offline Duration Tolerance** | Good for hours/days; long offline divergence increases rebase conflict surface | Arbitrary (weeks/months), linear merge without rebasing | Arbitrary (weeks/months), bounded by shallow-snapshot frontier | Arbitrary, with group-permission replay |
-| **Server-Blind E2EE** | Hard if server validates/materializes events; feasible only as opaque encrypted event blobs | Co-designed (`Keyhive` + `BeeKEM` + `Subduction`, pre-audit) | External (`Iroh` + `p2panda-encryption`/MLS) | Built-in sealed read keys + Group key rotation |
-| **Client Runtime Footprint** | SQLite WASM (~300–500 KB) + lightweight JS/Rust event materializer | ~1.15 MB gzipped WASM (or native Rust) | ~1.5 MB gzipped WASM (or native Rust) | Pure JS/TS + optional Rust/SQLite storage |
+| Dimension                      | Event-Sourced SQLite (LiveStore Pattern)                                                    | Automerge 3.5 (`samod` / `Keyhive`)                          | Loro 1.x (`Iroh` / `loro-websocket`)                           | Jazz (`CoValues`)                                                   |
+| ------------------------------ | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------ | -------------------------------------------------------------- | ------------------------------------------------------------------- |
+| **Ordering Authority**         | Central per-workspace sequencer (e.g., Cloudflare DO SQLite)                                | Authority-free causal DAG                                    | Authority-free causal DAG                                      | Authority-free causal DAG + Group log                               |
+| **Conflict Resolution**        | Git-like rebase of pending local events onto canonical head; custom domain reducers         | Built-in RGA/Peritext/LWW-Map CRDT merge                     | Built-in Fugue/Movable-Tree/Map CRDT merge                     | Built-in `RawCoMap`/`RawCoList` CRDT merge                          |
+| **SQL Queryability**           | First-class reactive SQLite (joins, indexes, aggregations, FTS)                             | None natively (requires secondary projection into SQLite)    | None natively (requires secondary projection)                  | Typed graph/object traversal (`useCoState`), no arbitrary SQL joins |
+| **Offline Duration Tolerance** | Good for hours/days; long offline divergence increases rebase conflict surface              | Arbitrary (weeks/months), linear merge without rebasing      | Arbitrary (weeks/months), bounded by shallow-snapshot frontier | Arbitrary, with group-permission replay                             |
+| **Server-Blind E2EE**          | Hard if server validates/materializes events; feasible only as opaque encrypted event blobs | Co-designed (`Keyhive` + `BeeKEM` + `Subduction`, pre-audit) | External (`Iroh` + `p2panda-encryption`/MLS)                   | Built-in sealed read keys + Group key rotation                      |
+| **Client Runtime Footprint**   | SQLite WASM (~300–500 KB) + lightweight JS/Rust event materializer                          | ~1.15 MB gzipped WASM (or native Rust)                       | ~1.5 MB gzipped WASM (or native Rust)                          | Pure JS/TS + optional Rust/SQLite storage                           |
 
 ## 4. Permissive Rust + Cloudflare Durable Object SQLite Event-Log Pattern
 

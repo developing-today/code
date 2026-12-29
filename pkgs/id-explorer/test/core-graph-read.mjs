@@ -24,12 +24,13 @@ for (const ref of [object, hash]) {
   app.sendHostEvent(answer);
   assert.match(app.view(), /café/);
   assert.doesNotMatch(app.recordsRaw(), /café/);
+  assert.doesNotMatch(app.snapshot(), /café/);
   assert.deepEqual(app.wants().requests, []);
   const offline = await WebWasmApp.instantiate(wasm, 13n);
   offline.restore(pending);
   offline.sendHostEvent(answer);
   assert.equal(offline.view(), app.view());
   assert.equal(offline.snapshot(), app.snapshot());
-  rows[ref] = { event: JSON.stringify(answer), snapshot: app.snapshot(), records: app.recordsRaw() };
+  rows[ref] = { event: JSON.stringify(answer), view: app.view(), snapshot: app.snapshot(), records: app.recordsRaw() };
 }
 process.stdout.write(JSON.stringify(rows));

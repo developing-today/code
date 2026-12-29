@@ -66,23 +66,23 @@ Bounded quantifiers (`->{1,4}`), unbounded Kleene paths (`->*`, `->+`), and shor
 
 ### 3.3 Mapping GQL Linear Statements to `id-graph-v1` Primitives
 
-| GQL / GPML Construct | `id-graph-v1` Traversal / Storage Primitive | Execution Notes |
-| --- | --- | --- |
-| `MATCH (a:Label)` | Label-prefixed index scan on local SQLite/redb node table | Uses `(label, node_id)` covering index |
-| `-[e:REL]->{min,max}` | Bounded adjacency-list BFS / MS-BFS over CSR or edge index | Enforce hard hop & visited-node budget to prevent runaway fan-out |
-| `FILTER <pred>` | Pushdown predicate on node/edge property columns or JSONB extract | Push selective filters *before* multi-hop expansion |
-| `LET x = <expr>` | Intermediate binding frame in linear pipeline iterator | Zero-copy projection over row/binding batches |
-| `ANY SHORTEST (...)` | Bidirectional BFS or Multi-Source BFS (MS-BFS) | Track predecessor pointers only when `PATH` variable is bound |
-| `RETURN ... ORDER BY ... LIMIT` | Streaming top-K heap / tabular result cursor | Compatible with SQLite/Arrow result sets |
+| GQL / GPML Construct            | `id-graph-v1` Traversal / Storage Primitive                       | Execution Notes                                                   |
+| ------------------------------- | ----------------------------------------------------------------- | ----------------------------------------------------------------- |
+| `MATCH (a:Label)`               | Label-prefixed index scan on local SQLite/redb node table         | Uses `(label, node_id)` covering index                            |
+| `-[e:REL]->{min,max}`           | Bounded adjacency-list BFS / MS-BFS over CSR or edge index        | Enforce hard hop & visited-node budget to prevent runaway fan-out |
+| `FILTER <pred>`                 | Pushdown predicate on node/edge property columns or JSONB extract | Push selective filters _before_ multi-hop expansion               |
+| `LET x = <expr>`                | Intermediate binding frame in linear pipeline iterator            | Zero-copy projection over row/binding batches                     |
+| `ANY SHORTEST (...)`            | Bidirectional BFS or Multi-Source BFS (MS-BFS)                    | Track predecessor pointers only when `PATH` variable is bound     |
+| `RETURN ... ORDER BY ... LIMIT` | Streaming top-K heap / tabular result cursor                      | Compatible with SQLite/Arrow result sets                          |
 
 ## 4. Open-Source GQL & SQL/PGQ Parsers & Embedded/Wasm Feasibility
 
-| Project | Language | Standard Target | Execution Architecture | Wasm / Embedded Feasibility |
-| --- | --- | --- | --- | --- |
-| **`DuckPGQ`** ([VLDB 2023](https://www.vldb.org/pvldb/vol16/p4034-wolde.pdf)) | C++ (DuckDB extension) | ISO SQL/PGQ (`GRAPH_TABLE`, bounded/unbounded paths, `COST(p)`) | Compiles GPML into DuckDB relational algebra + on-the-fly CSR (`create_csr_vertex`/`edge`) + SIMD-friendly MS-BFS / Multi-Source Bellman-Ford | High for desktop/server DuckDB; heavier for browser Wasm (~10+ MB with DuckDB-WASM) |
-| **`gql-rs`** (NTUR LAB, 2026) | Rust | ISO/IEC 39075:2024 GQL | Parses GQL queries into a strongly typed AST with logical/semantic validation | Excellent for `id` / `Roc` / Wasm: pure Rust parser compiles cleanly to `wasm32` and Android UniFFI |
-| **Kùzu** | C++ (embeddable columnar graph DB) | Cypher + GQL alignment | Disk-based factorized execution, CSR adjacency lists, vectorized joins | Embeddable in C++/Python/Node/Wasm, though C++ toolchain adds build weight vs. pure Rust |
-| **MillenniumDB** | C++ | Property graphs + RDF + GQL research | Worst-case optimal joins (WCOJ / Leapfrog Triejoin) on B+-trees | Strong academic reference for cyclic triangle/clique queries; not Rust/Wasm-native |
+| Project                                                                       | Language                           | Standard Target                                                 | Execution Architecture                                                                                                                        | Wasm / Embedded Feasibility                                                                         |
+| ----------------------------------------------------------------------------- | ---------------------------------- | --------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| **`DuckPGQ`** ([VLDB 2023](https://www.vldb.org/pvldb/vol16/p4034-wolde.pdf)) | C++ (DuckDB extension)             | ISO SQL/PGQ (`GRAPH_TABLE`, bounded/unbounded paths, `COST(p)`) | Compiles GPML into DuckDB relational algebra + on-the-fly CSR (`create_csr_vertex`/`edge`) + SIMD-friendly MS-BFS / Multi-Source Bellman-Ford | High for desktop/server DuckDB; heavier for browser Wasm (~10+ MB with DuckDB-WASM)                 |
+| **`gql-rs`** (NTUR LAB, 2026)                                                 | Rust                               | ISO/IEC 39075:2024 GQL                                          | Parses GQL queries into a strongly typed AST with logical/semantic validation                                                                 | Excellent for `id` / `Roc` / Wasm: pure Rust parser compiles cleanly to `wasm32` and Android UniFFI |
+| **Kùzu**                                                                      | C++ (embeddable columnar graph DB) | Cypher + GQL alignment                                          | Disk-based factorized execution, CSR adjacency lists, vectorized joins                                                                        | Embeddable in C++/Python/Node/Wasm, though C++ toolchain adds build weight vs. pure Rust            |
+| **MillenniumDB**                                                              | C++                                | Property graphs + RDF + GQL research                            | Worst-case optimal joins (WCOJ / Leapfrog Triejoin) on B+-trees                                                                               | Strong academic reference for cyclic triangle/clique queries; not Rust/Wasm-native                  |
 
 ## 5. Failure Modes, Performance Bottlenecks & Trade-Offs
 

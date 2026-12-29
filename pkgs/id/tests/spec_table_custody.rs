@@ -30,7 +30,11 @@ fn spec_table_custody_wire_vocabulary_and_order() {
     for (idx, (state, wire)) in expected.into_iter().enumerate() {
         assert_eq!(CUSTODY_STATES[idx], state, "order index {idx}");
         assert_eq!(state.as_wire(), wire, "as_wire {wire}");
-        assert_eq!(CustodyState::from_wire(wire), Some(state), "from_wire {wire}");
+        assert_eq!(
+            CustodyState::from_wire(wire),
+            Some(state),
+            "from_wire {wire}"
+        );
     }
 }
 

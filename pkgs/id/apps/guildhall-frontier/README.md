@@ -58,3 +58,7 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/guildhall-frontier/web/build.s
 nix develop ./pkgs/id --command bash pkgs/id/apps/guildhall-frontier/stdio/build.sh
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app guildhall-frontier
 ```
+
+## Offline preview
+
+Launch with seed `18446744073709551615` (U64 max) to use seed-zero rules without live subscriptions or requests. Try `register hero mage` as participant 1. GF1 saves retain this reserved seed so the command log replays offline, including after a restart.

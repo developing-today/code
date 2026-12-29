@@ -40,6 +40,11 @@ export async function marketFixture(t, { passkey = false } = {}) {
   const propose = async (nonce, amount) => listings.offer(await seller("market-offer", {
     ...fields, listing: listing.id, actor: owner.id, buyer: buyer.id, nonce, amount }));
   const offer = await propose("sell", fields.amount);
+  async function cancelOrder(orders, order) {
+    return orders.commit(await seller("market-order", {
+      order: order.id, previous: order.head, action: "cancel", actor: owner.id,
+      evidence: order.terms, at: Date.now() }));
+  }
   function shop() {
     const source = new MarketListings(catalog, config);
     const market = marketHost(catalog, { env, actor: name => actors.get(name), operator: owner.id,
@@ -58,5 +63,6 @@ export async function marketFixture(t, { passkey = false } = {}) {
       walletFor: id => id === (passkey ? state.registered : f.publisher) && state.wallet });
     return { ...market, fetch: endpoint.fetch };
   }
-  return { ...f, list, propose, listings, listing, seller, proposal: offer, gear, shop, home: claim.event.home };
+  return { ...f, list, propose, listings, listing, seller, proposal: offer, gear, shop, cancelOrder,
+    home: claim.event.home };
 }
