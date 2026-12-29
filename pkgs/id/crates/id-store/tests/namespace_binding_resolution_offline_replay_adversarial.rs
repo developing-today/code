@@ -57,7 +57,7 @@ fn make_signed_binding(
 }
 
 fn make_query(components: &[&str], profile: ComparisonProfile) -> NamePath {
-    let owned = components.iter().map(|part| (*part).to_owned()).collect();
+    let owned: Vec<String> = components.iter().map(|part| (*part).to_owned()).collect();
     NamePath::new(owned, profile).expect("valid query path should construct")
 }
 

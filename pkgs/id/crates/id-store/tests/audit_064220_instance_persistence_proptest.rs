@@ -19,11 +19,24 @@ fn ident_strategy() -> impl Strategy<Value = String> {
     .prop_map(|bytes| String::from_utf8(bytes).unwrap_or_else(|_| "id-0".to_owned()))
 }
 
+fn pinned_permanent_policy() -> InstancePersistencePolicy {
+    // Sibling form (instance_persistence_lifecycle_gc_offline_replay.rs
+    // `permanent_policy`): PinnedPermanent is a struct variant now
+    // (id-core game_persistence.rs:225).
+    InstancePersistencePolicy::PinnedPermanent {
+        pin_reason: "audit-064220".to_owned(),
+        pinned_by: [0x99_u8; 32],
+        preserve_full_replay: true,
+        preserve_all_checkpoints: true,
+        replicate_to_hosted: true,
+    }
+}
+
 fn policy_strategy() -> impl Strategy<Value = InstancePersistencePolicy> {
     prop_oneof![
-        Just(InstancePersistencePolicy::Ephemeral),
+        Just(InstancePersistencePolicy::default_ephemeral()),
         Just(InstancePersistencePolicy::default_autosaved()),
-        Just(InstancePersistencePolicy::PinnedPermanent),
+        Just(pinned_permanent_policy()),
     ]
 }
 
@@ -127,7 +140,7 @@ proptest! {
             instance_id.clone(),
             "app-1",
             "world-1",
-            InstancePersistencePolicy::Ephemeral,
+            InstancePersistencePolicy::default_ephemeral(),
             1,
             now_mono_ms,
         ) {
@@ -137,7 +150,7 @@ proptest! {
         // Promotion Ephemeral -> PinnedPermanent succeeds even with allow_demotion = false
         let (promoted, _rec) = match store.transition_policy(
             &instance_id,
-            InstancePersistencePolicy::PinnedPermanent,
+            pinned_permanent_policy(),
             "user pinned instance",
             actor,
             false,
@@ -146,7 +159,7 @@ proptest! {
             Ok(v) => v,
             Err(err) => return Err(TestCaseError::fail(format!("promotion failed: {err}"))),
         };
-        prop_assert_eq!(promoted.policy, InstancePersistencePolicy::PinnedPermanent);
+        prop_assert_eq!(promoted.policy, pinned_permanent_policy());
 
         // Demotion PinnedPermanent -> AutoSaved fails closed when allow_demotion == false
         let denied = store.transition_policy(
@@ -230,7 +243,7 @@ proptest! {
 
         let missing = dst.transition_policy(
             "nonexistent-instance-id",
-            InstancePersistencePolicy::PinnedPermanent,
+            pinned_permanent_policy(),
             "check missing",
             [0_u8; 32],
             false,

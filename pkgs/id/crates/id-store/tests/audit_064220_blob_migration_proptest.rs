@@ -81,7 +81,14 @@ proptest! {
             4 => bad.retry_base_ms = 0,
             _ => bad.max_attempts = 0,
         }
-        prop_assert_eq!(MigrationScheduler::new(bad).err(), Some(SchedulerError::InvalidLimits));
+        // Current contract (scheduler.rs `MigrationScheduler::new` doc):
+        // InvalidLimits when a limit OTHER than `retry_base_ms` is zero;
+        // a zero `retry_base_ms` (which == 4) is accepted.
+        if which == 4 {
+            prop_assert_eq!(MigrationScheduler::new(bad).err(), None);
+        } else {
+            prop_assert_eq!(MigrationScheduler::new(bad).err(), Some(SchedulerError::InvalidLimits));
+        }
     }
 
     #[test]

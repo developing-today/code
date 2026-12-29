@@ -228,7 +228,7 @@ proptest! {
             Ok(p) => p,
             Err(err) => return Err(TestCaseError::fail(format!("scan failed: {err}"))),
         };
-        prop_assert_eq!(page.triples.len(), triples.len());
+        prop_assert_eq!(page.rows.len(), triples.len());
         prop_assert!(page.complete());
     }
 }

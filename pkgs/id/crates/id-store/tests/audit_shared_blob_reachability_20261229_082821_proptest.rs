@@ -37,7 +37,8 @@ proptest! {
             Some(&ReachabilityError::GraceTooShort { grace_secs: below })
         );
         if let Err(err) = err_res {
-            prop_assert!(!format!("{err}").is_empty());
+            let err_text = format!("{err}");
+            prop_assert!(!err_text.is_empty());
         }
 
         let valid_grace = MIN_GRACE_SECS.saturating_add(extra);
@@ -70,7 +71,7 @@ proptest! {
 
         let plan = ledger.sweep(&stored, now);
         if expected_missing.is_empty() {
-            prop_assert!(matches!(plan, SweepPlan::Ready { .. }));
+            prop_assert!(matches!(plan, SweepPlan::Ready { .. }), "expected Ready");
             ledger.add_namespace("zz-late-joiner");
             let after_add = ledger.sweep(&stored, now);
             prop_assert_eq!(

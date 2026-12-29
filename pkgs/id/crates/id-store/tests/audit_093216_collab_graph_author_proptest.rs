@@ -1,7 +1,7 @@
 //! Property-based audit tests for `id_store::collab_graph::author`
 //! (`Batch`, `Session`, `SignedBatch`, `DocumentLog::{sign, accept, batch_range, batches}`).
 
-use ed25519_dalek::SigningKey;
+use p2panda_core::SigningKey;
 use id_store::collab_graph::{Descriptor, DocumentLog, Session, SignedBatch};
 use proptest::prelude::*;
 use serde_json::{Value, json};

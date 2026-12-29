@@ -4,10 +4,43 @@
 //! TOFU pin, capability revocation, and route-state persistence/deletion
 //! round-trips, plus fail-closed rejection of blank route-state namespaces.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use id_store::default_home_store::{
-    DEFAULT_HOME_SCHEMA_VERSION, DefaultHomeStore, DefaultHomeStoreError, JournalOp,
+    DEFAULT_HOME_SCHEMA_VERSION, DefaultHomeSnapshot, DefaultHomeStore, DefaultHomeStoreError,
+    JournalOp,
 };
 use proptest::prelude::*;
+
+/// Empty first-boot seed, the sibling audit_033024 `empty_seed` form:
+/// every store operation requires the initialized marker that only
+/// `load_or_seed` commits (journal entry #1, `SeedInitial`).
+fn empty_seed() -> DefaultHomeSnapshot {
+    DefaultHomeSnapshot {
+        qotd_quotes: Vec::new(),
+        stream_entries: Vec::new(),
+        next_stream_id: 1,
+        sessions: Vec::new(),
+        next_session_num: 1,
+        scoped_hashes: BTreeMap::new(),
+        carrier_signing_key_bytes: [7_u8; 32],
+        tofu_pins: BTreeMap::new(),
+        revoked_caps: BTreeSet::new(),
+        recommendation_edges: Vec::new(),
+        route_states: BTreeMap::new(),
+        journal_seq: 0,
+        journal_head_hash: [0_u8; 32],
+    }
+}
+
+fn seeded_store() -> Result<DefaultHomeStore, TestCaseError> {
+    let store = DefaultHomeStore::in_memory(None)
+        .map_err(|err| TestCaseError::fail(format!("in_memory failed: {err}")))?;
+    store
+        .load_or_seed(empty_seed())
+        .map_err(|err| TestCaseError::fail(format!("load_or_seed failed: {err}")))?;
+    Ok(store)
+}
 
 fn safe_token_strategy() -> impl Strategy<Value = String> {
     prop::collection::vec(
@@ -26,10 +59,7 @@ proptest! {
         payload_a in prop::collection::vec(any::<u8>(), 0..=512),
         payload_b in prop::collection::vec(any::<u8>(), 0..=512),
     ) {
-        let store = match DefaultHomeStore::in_memory(None) {
-            Ok(s) => s,
-            Err(err) => return Err(TestCaseError::fail(format!("in_memory failed: {err}"))),
-        };
+        let store = seeded_store()?;
         prop_assert_eq!(DEFAULT_HOME_SCHEMA_VERSION, 1);
 
         if let Err(err) = store.save_route_state(&namespace, &payload_a) {
@@ -81,10 +111,7 @@ proptest! {
         payload in prop::collection::vec(any::<u8>(), 0..=32),
     ) {
         let blank: String = spaces.into_iter().collect();
-        let store = match DefaultHomeStore::in_memory(None) {
-            Ok(s) => s,
-            Err(err) => return Err(TestCaseError::fail(format!("in_memory failed: {err}"))),
-        };
+        let store = seeded_store()?;
 
         let save_err = store.save_route_state(&blank, &payload);
         prop_assert!(matches!(save_err, Err(DefaultHomeStoreError::CorruptMeta(_))));
@@ -104,10 +131,7 @@ proptest! {
         fingerprint in safe_token_strategy(),
         cap_ref in safe_token_strategy(),
     ) {
-        let store = match DefaultHomeStore::in_memory(None) {
-            Ok(s) => s,
-            Err(err) => return Err(TestCaseError::fail(format!("in_memory failed: {err}"))),
-        };
+        let store = seeded_store()?;
 
         let q = match store.add_qotd(author.clone(), text.clone()) {
             Ok(v) => v,
@@ -134,7 +158,8 @@ proptest! {
             Ok(n) => n,
             Err(err) => return Err(TestCaseError::fail(format!("verify_journal failed: {err}"))),
         };
-        prop_assert_eq!(seq, 4);
+        // SeedInitial (#1) + AddQotd + PutScopedHash + PinTofu + RevokeCap.
+        prop_assert_eq!(seq, 5);
 
         let blobs = match store.blob_count() {
             Ok(n) => n,
