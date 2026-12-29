@@ -38,6 +38,12 @@ proptest! {
         now_ms in 1_000u64..1_000_000,
         delta_ms in 0u64..100_000,
     ) {
+        // schedule() validates the announcement before the published
+        // check (check_announcement), so a blank message is Malformed,
+        // never NotPublished — the sibling test below already assumes a
+        // non-blank message; this one needs the same guard (latent:
+        // minimal failing case was message = " ").
+        prop_assume!(!message.trim().is_empty());
         let mut worlds = AuthorWorlds::new();
         let mut log = AnnouncementLog::new();
         let due_at_ms = now_ms.saturating_add(delta_ms);
