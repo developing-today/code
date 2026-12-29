@@ -69,11 +69,15 @@ Exported by [`package.roc`](package.roc) (`package [PieceCells, Well, Bag, Game,
 
 ## Testing
 
-The [consumer test manifest](tests/package.roc) (`package [Consumer] { tetromino: "../package.roc" }`) runs [`tests/Consumer.roc`](tests/Consumer.roc) (30 `expect`s; 0 inline `expect`s in library modules). From the repository root with the pinned Roc toolchain:
+Run both the package and consumer test suites from the repository root with the pinned Roc compiler:
 
 ```sh
-roc test pkgs/id/packages/id-tetromino/tests/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-tetromino/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-tetromino/tests/package.roc
 ```
+
+- [package.roc](package.roc) exports `[PieceCells, Well, Bag, Game, Replay, Score]` with zero package dependencies (`0` inline `expect` assertions in library modules).
+- The [consumer test manifest](tests/package.roc) (`package [Consumer] { tetromino: "../package.roc" }`) runs [`tests/Consumer.roc`](tests/Consumer.roc) (`30` `expect` assertions).
 
 ## Scheduled CI coverage
 

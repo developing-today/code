@@ -35,12 +35,12 @@ Per Aljoscha Meyer's [Bab Specification](https://bab-hash.org/spec):
 
 From [Bab Specification](https://bab-hash.org/spec) Sections 4.1–4.4 and [Iroh Blob Store Design Challenges](https://www.iroh.computer/blog/blob-store-design-challenges):
 
-| Streaming Mode | Chunk / Group Size | Label Overhead (Approx.) | Verification Delay | Slice / Deduplication Primitives |
-| --- | --- | --- | --- | --- |
-| Bab baseline verifiable stream | 1 KiB (`chunk_size = 1024`) | ~3.1% (`32 / 1024`) | 1,023 B | Full binary tree labels |
-| Bab light verifiable stream | 1 KiB (left labels omitted except every 32nd layer) | ~1.6% (`33/64` of baseline) | 1,023 B (unchanged) | Omits left labels except every $\lceil 1024/32 \rceil = 32$nd layer |
-| Bab $k$-grouped light stream ($k=4$) | 16 KiB ($2^4 \cdot 1024$ B) | ~0.1% | 16,383 B ($2^4 \cdot 1024 - 1$) | `left_skip` / `right_skip` (`0..=64`) for non-overlapping slices |
-| `bao-tree` 16 KiB chunk group (`iroh-blobs`) | 16 KiB | ~0.2% (outboard ~0.4% pre-group / ~0.2% grouped) | 16,384 B | Outboard bitfield + range requests over `redb` + filesystem |
+| Streaming Mode                               | Chunk / Group Size                                  | Label Overhead (Approx.)                         | Verification Delay              | Slice / Deduplication Primitives                                    |
+| -------------------------------------------- | --------------------------------------------------- | ------------------------------------------------ | ------------------------------- | ------------------------------------------------------------------- |
+| Bab baseline verifiable stream               | 1 KiB (`chunk_size = 1024`)                         | ~3.1% (`32 / 1024`)                              | 1,023 B                         | Full binary tree labels                                             |
+| Bab light verifiable stream                  | 1 KiB (left labels omitted except every 32nd layer) | ~1.6% (`33/64` of baseline)                      | 1,023 B (unchanged)             | Omits left labels except every $\lceil 1024/32 \rceil = 32$nd layer |
+| Bab $k$-grouped light stream ($k=4$)         | 16 KiB ($2^4 \cdot 1024$ B)                         | ~0.1%                                            | 16,383 B ($2^4 \cdot 1024 - 1$) | `left_skip` / `right_skip` (`0..=64`) for non-overlapping slices    |
+| `bao-tree` 16 KiB chunk group (`iroh-blobs`) | 16 KiB                                              | ~0.2% (outboard ~0.4% pre-group / ~0.2% grouped) | 16,384 B                        | Outboard bitfield + range requests over `redb` + filesystem         |
 
 ### 1.3 Willow'25, Confidential Sync Pause, and WTP
 
@@ -60,8 +60,8 @@ Per [crates.io / docs.rs `blake3` 1.8.9](https://docs.rs/crate/blake3/latest) an
 
 ## 2. Vendor & Upstream Claims vs. Unverified Benchmarks
 
-- **Upstream claim (Bab spec)**: Bab's light verifiable stream cuts label count by `33/64` (~48.4% reduction vs. full verifiable stream) with zero increase in verification delay (`1,023` B), and $k$-grouping at $k=4$ halves label overhead relative to standard 16 KiB Merkle outboards (~0.1% vs. ~0.2%). *Status*: Mathematically verified from tree geometry in the spec; empirical mobile battery/CPU impact on `id` payloads has **not** yet been benchmarked locally.
-- **Upstream claim (BLAKE3 1.8.3 release notes)**: `wasm32_simd` throughput improved by ~20%. *Status*: Upstream release note figure; `WILLIAM3` does not ship an audited upstream SIMD Rust crate matching `blake3 1.8.9`'s NEON/AVX2/AVX-512/Wasm SIMD assembly coverage yet.
+- **Upstream claim (Bab spec)**: Bab's light verifiable stream cuts label count by `33/64` (~48.4% reduction vs. full verifiable stream) with zero increase in verification delay (`1,023` B), and $k$-grouping at $k=4$ halves label overhead relative to standard 16 KiB Merkle outboards (~0.1% vs. ~0.2%). _Status_: Mathematically verified from tree geometry in the spec; empirical mobile battery/CPU impact on `id` payloads has **not** yet been benchmarked locally.
+- **Upstream claim (BLAKE3 1.8.3 release notes)**: `wasm32_simd` throughput improved by ~20%. _Status_: Upstream release note figure; `WILLIAM3` does not ship an audited upstream SIMD Rust crate matching `blake3 1.8.9`'s NEON/AVX2/AVX-512/Wasm SIMD assembly coverage yet.
 - **Unverified / Speculative**: Whether a `WILLIAM3` implementation built on `blake3::hazmat` (or custom compression kernels) achieves parity with `blake3 1.8.9` on Android ARM64 NEON and browser `wasm32-simd128` without losing memory-safety guarantees or introducing maintenance burden.
 
 ---
@@ -72,12 +72,12 @@ Per [crates.io / docs.rs `blake3` 1.8.9](https://docs.rs/crate/blake3/latest) an
 
 Evaluating `k=4` (16 KiB groups) vs. `k=0` light streams across typical `id` mobile payloads:
 
-| Payload Size | Bab Light ($k=0$, ~1.6%) | Bab $k=4$ Light (~0.1%) | `bao-tree` 16 KiB (~0.2%) | Savings ($k=4$ Bab vs. `bao-tree`) |
-| --- | --- | --- | --- | --- |
-| 100 KB (102,400 B) | ~1.6 KB | ~102 B | ~205 B | ~103 B (negligible) |
-| 1 MB (1,048,576 B) | ~16.4 KB | ~1.0 KB | ~2.0 KB | ~1.0 KB |
-| 10 MB | ~164 KB | ~10.2 KB | ~20.5 KB | ~10.3 KB |
-| 50 MB | ~819 KB | ~51.2 KB | ~102.4 KB | ~51.2 KB |
+| Payload Size       | Bab Light ($k=0$, ~1.6%) | Bab $k=4$ Light (~0.1%) | `bao-tree` 16 KiB (~0.2%) | Savings ($k=4$ Bab vs. `bao-tree`) |
+| ------------------ | ------------------------ | ----------------------- | ------------------------- | ---------------------------------- |
+| 100 KB (102,400 B) | ~1.6 KB                  | ~102 B                  | ~205 B                    | ~103 B (negligible)                |
+| 1 MB (1,048,576 B) | ~16.4 KB                 | ~1.0 KB                 | ~2.0 KB                   | ~1.0 KB                            |
+| 10 MB              | ~164 KB                  | ~10.2 KB                | ~20.5 KB                  | ~10.3 KB                           |
+| 50 MB              | ~819 KB                  | ~51.2 KB                | ~102.4 KB                 | ~51.2 KB                           |
 
 **Decision threshold**: On 100 KB–50 MB payloads, switching from `bao-tree` 16 KiB groups to Bab $k=4$ saves only **~0.1% of bytes (~51 KB on a 50 MB file)**. Wire overhead alone does **not** justify replacing `bao-tree`. The real structural advantage of Bab / `WILLIAM3` is (a) **72-byte $O(1)$ length proofs** when verifying untrusted Willow entry lengths without downloading trailing chunks, and (b) native **WTP slice resumption (`left_skip`, `right_skip`, `available`)** and **Willow'25 interoperability**.
 
