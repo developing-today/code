@@ -42,6 +42,7 @@ import { hasOverride, withTarget } from "../community/target.mjs";
 import { androidPresenters, validClientId } from "./google.mjs";
 import { accountSignInAllowed } from "./account-login-policy.mjs";
 import { PublisherAccounts } from "./identity.mjs";
+import { catalogMail, mailReceiptPath } from "./mail/catalog.mjs";
 import { primaryMaintenance, primaryMaintenancePath, scheduledPrimary } from "./namespace-maintenance.mjs";
 import { internalPrimary, operatorClaim } from "./namespace-registry.mjs";
 import { checkWeightRequest, readPublishedWeights, weightsPath, weightVersion } from "./namespace-weights.mjs";
@@ -212,6 +213,7 @@ interface QueueLike<T = unknown> {
 }
 
 interface Env {
+  MAIL_RECEIPT_TOKEN?: string;
   PRIMARY_NAMESPACE_MIGRATION?: string;
   SUPER_WORLD?: DurableObjectNamespace;
   STORE: DurableObjectNamespace;
@@ -609,6 +611,7 @@ function ifNoneMatchHit(header: string | null, etag: string): boolean {
 
 export class PublicLaunchpad {
   accounts: PublisherAccounts;
+  private receiveMailReceipt: (request: Request) => Promise<Response>;
   private maintainPrimaries: (request: Request) => Promise<Response>;
   private roomSeats = new Map<string, { game: string; version: string; code: string; expires: number }>();
   liveModule?: WebAssembly.Module;
@@ -626,6 +629,7 @@ export class PublicLaunchpad {
       (actorId: string, sessionHashes: string[]) =>
         revokePrivateSessions(this.env.STORE, actorId, sessionHashes, (p: Promise<unknown>) => this.state.waitUntil(p)),
     );
+    this.receiveMailReceipt = catalogMail(state, env, this.accounts);
     this.maintainPrimaries = primaryMaintenance(state, env, this.accounts);
   }
   // Bound write attempts before hashing, storage or remote I/O. An expired
@@ -696,6 +700,7 @@ export class PublicLaunchpad {
   }
   async fetch(request: Request) {
     const { pathname: path, origin } = new URL(request.url);
+    if (path === mailReceiptPath) return this.receiveMailReceipt(request);
     if (path === primaryMaintenancePath) return this.maintainPrimaries(request);
     if (path === internalPrimary) return operatorClaim(request, this.env, this.accounts.namespaces);
     if (path.startsWith(weightsPath)) return readPublishedWeights(request, this.accounts.namespaces);
@@ -1029,7 +1034,7 @@ export default {
   async fetch(request: Request, env: Env, ctx?: ExecutionContextLike): Promise<Response> {
     const reqStart = performance.now();
     const url = new URL(request.url);
-    if (url.pathname === internalPrimary || url.pathname === primaryMaintenancePath)
+    if (url.pathname === mailReceiptPath || url.pathname === internalPrimary || url.pathname === primaryMaintenancePath)
       return new Response(null, { status: 404 });
     let catalogMs: number | undefined;
     const finish = (response: Response, edgeCacheStatus?: "HIT" | "MISS" | "BYPASS") =>
