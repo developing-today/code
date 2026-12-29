@@ -20,14 +20,14 @@ While `developing-today/code` relies on CRDTs (`Automerge`, `Loro`) and content-
 
 ### Key `0.10` Feature Additions & Breaking API Surface
 
-| Area | `0.9.26` (Bug-Fix Branch) | `0.10.0 → 0.10.2` (Nov 10–30, 2026) | Operational / Code Impact |
-| :--- | :--- | :--- | :--- |
-| **Toolchain** | Rust 2021 | **Rust 2024 edition**, MSRV **`1.88+`** | Aligns with modern Rust workspaces; verify Nix toolchain pin `>= 1.88`. |
-| **Runtimes** | Tokio-centric | **`openraft-rt`**: Tokio, **`compio`**, **`monoio`**, single-threaded | Enables thread-per-core / `io_uring` storage nodes without rewriting consensus. |
-| **Safety & Availability** | Standard election | **Pre-Vote**, **native leadership transfer**, **configurable quorum rules** (`quorum-set ^0.6.0`) | Prevents partitioned-node term inflation; supports graceful rolling restarts and custom multi-zone quorums. |
-| **Linearizable Reads** | Single `read_log_id` | **`Linearizer::new(node_id, noop_log_id, committed, applied)`**; owned `ReadLogId` | Faster linearizable follower/leader reads; requires passing both `noop_log_id` and `committed` across RPC payloads. |
-| **Write Ergonomics** | `client_write_many(entries)` | `client_write_many(entries, WriteOption::default())`; unboxed future generic `WriteRequest<'_, C, F>` | Allows expected-leader assertions and reduces heap boxing overhead on hot write paths. |
-| **Forward Compat** | Exhaustive label enums | `#[non_exhaustive]` on `ErrorVerb`, `RPCTypes`, `Operation`, `CommandName`, etc.; `PeekableReceiver::try_peek()` | Prevents future minor-release match breakage; async `peek()` vs. nonblocking `try_peek()`. |
+| Area                      | `0.9.26` (Bug-Fix Branch)    | `0.10.0 → 0.10.2` (Nov 10–30, 2026)                                                                              | Operational / Code Impact                                                                                           |
+| :------------------------ | :--------------------------- | :--------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------ |
+| **Toolchain**             | Rust 2021                    | **Rust 2024 edition**, MSRV **`1.88+`**                                                                          | Aligns with modern Rust workspaces; verify Nix toolchain pin `>= 1.88`.                                             |
+| **Runtimes**              | Tokio-centric                | **`openraft-rt`**: Tokio, **`compio`**, **`monoio`**, single-threaded                                            | Enables thread-per-core / `io_uring` storage nodes without rewriting consensus.                                     |
+| **Safety & Availability** | Standard election            | **Pre-Vote**, **native leadership transfer**, **configurable quorum rules** (`quorum-set ^0.6.0`)                | Prevents partitioned-node term inflation; supports graceful rolling restarts and custom multi-zone quorums.         |
+| **Linearizable Reads**    | Single `read_log_id`         | **`Linearizer::new(node_id, noop_log_id, committed, applied)`**; owned `ReadLogId`                               | Faster linearizable follower/leader reads; requires passing both `noop_log_id` and `committed` across RPC payloads. |
+| **Write Ergonomics**      | `client_write_many(entries)` | `client_write_many(entries, WriteOption::default())`; unboxed future generic `WriteRequest<'_, C, F>`            | Allows expected-leader assertions and reduces heap boxing overhead on hot write paths.                              |
+| **Forward Compat**        | Exhaustive label enums       | `#[non_exhaustive]` on `ErrorVerb`, `RPCTypes`, `Operation`, `CommandName`, etc.; `PeekableReceiver::try_peek()` | Prevents future minor-release match breakage; async `peek()` vs. nonblocking `try_peek()`.                          |
 
 ### Wire & On-Disk Upgrade Caveat (`data-change` Policy)
 
@@ -36,19 +36,19 @@ OpenRaft remains pre-`1.0` and tags commits with `data-change:` whenever on-disk
 ## 3. Verification, Chaos Testing & Benchmarks
 
 - **Deterministic Simulation & Jepsen CI (Verified)**: OpenRaft maintains `92%` unit-test coverage, runs a deterministic **Turmoil** simulation fuzzer on every CI build, and executes a **Jepsen suite with 8 nemesis scenarios on every push to `main`**: network partition, process pause, process kill, slow packets, flaky packets, clock skew, membership churn, and all seven combined ([databendlabs/openraft - GitHub](https://github.com/databendlabs/openraft)).
-- **Refinement Verification (December 2026)**: A December 10, 2026 paper (*"Verifying Real-World Distributed Systems in Rust through Refinement"*) formally verified `OpenRaft`, `raft-rs`, `TiKV`, and `smoltcp` without regressing runtime performance ([arXiv:2612.17672v1](https://arxiv.org/html/2612.17672v1)).
-- **Throughput Benchmarks (Vendor-Reported)**: With minimal in-memory storage and networking, OpenRaft reports **`33,000 writes/sec`** for a single writer and **`5,615,000 writes/sec`** with batch writes ([openraft 0.10.2 - Docs.rs](https://docs.rs/crate/openraft/latest)). *Caveat*: Real production throughput is bounded by disk `fsync` latency (WAL durability) and network RTT, not the in-memory consensus loop.
+- **Refinement Verification (December 2026)**: A December 10, 2026 paper (_"Verifying Real-World Distributed Systems in Rust through Refinement"_) formally verified `OpenRaft`, `raft-rs`, `TiKV`, and `smoltcp` without regressing runtime performance ([arXiv:2612.17672v1](https://arxiv.org/html/2612.17672v1)).
+- **Throughput Benchmarks (Vendor-Reported)**: With minimal in-memory storage and networking, OpenRaft reports **`33,000 writes/sec`** for a single writer and **`5,615,000 writes/sec`** with batch writes ([openraft 0.10.2 - Docs.rs](https://docs.rs/crate/openraft/latest)). _Caveat_: Real production throughput is bounded by disk `fsync` latency (WAL durability) and network RTT, not the in-memory consensus loop.
 
 ## 4. Production Ecosystem & Comparison (`OpenRaft` vs. `raft-rs`, `NATS JetStream`, `CRDTs`)
 
 Production adopters include **Databend** (cloud analytics meta-service), **Walrus** (distributed message streaming), **Hiqlite** (embeddable Raft-backed SQLite + cache using mmap-based `hiqlite-wal` to cut syscalls), **KalamDB 0.9**, and **`rmqtt-cluster-raft`** ([openraft 0.10.2 - Docs.rs](https://docs.rs/crate/openraft/latest); [hiqlite-wal - Lib.rs](https://lib.rs/crates/hiqlite-wal); [rmqtt-cluster-raft - Lib.rs](https://lib.rs/crates/rmqtt-cluster-raft)).
 
-| System / Library | Consistency Model | License | Primary Trade-Off | Best Fit in `developing-today` |
-| :--- | :--- | :--- | :--- | :--- |
-| **`OpenRaft 0.10.2`** | Linearizable Raft (library) | `MIT OR Apache-2.0` | Pre-`1.0` API/on-disk churn; you own WAL/RPC glue | Custom Rust control planes (`fleet`, `super`), lease/shard coordinators, or embedded HA state via **Hiqlite**. |
-| **`raft-rs` (PingCAP)** | Linearizable Raft (state machine) | `Apache-2.0` | Lower-level raw tick/ready loop; heavier boilerplate | Multi-Raft storage engines (TiKV-style) needing manual step control. |
-| **`NATS JetStream`** | Linearizable Raft (broker-managed) | `Apache-2.0` | External daemon dependency; broker-scoped KV/streams | Event buses, work queues, and service pub/sub where embedded consensus is unnecessary. |
-| **`Automerge` / `Loro` / `Willow`** | Eventual / CRDT / P2P sync | `MIT` / `Apache-2.0` | No global linearizability or atomic uniqueness constraints | Offline-first `id` documents, local-first user state, and P2P replication over Iroh. |
+| System / Library                    | Consistency Model                  | License              | Primary Trade-Off                                          | Best Fit in `developing-today`                                                                                 |
+| :---------------------------------- | :--------------------------------- | :------------------- | :--------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------- |
+| **`OpenRaft 0.10.2`**               | Linearizable Raft (library)        | `MIT OR Apache-2.0`  | Pre-`1.0` API/on-disk churn; you own WAL/RPC glue          | Custom Rust control planes (`fleet`, `super`), lease/shard coordinators, or embedded HA state via **Hiqlite**. |
+| **`raft-rs` (PingCAP)**             | Linearizable Raft (state machine)  | `Apache-2.0`         | Lower-level raw tick/ready loop; heavier boilerplate       | Multi-Raft storage engines (TiKV-style) needing manual step control.                                           |
+| **`NATS JetStream`**                | Linearizable Raft (broker-managed) | `Apache-2.0`         | External daemon dependency; broker-scoped KV/streams       | Event buses, work queues, and service pub/sub where embedded consensus is unnecessary.                         |
+| **`Automerge` / `Loro` / `Willow`** | Eventual / CRDT / P2P sync         | `MIT` / `Apache-2.0` | No global linearizability or atomic uniqueness constraints | Offline-first `id` documents, local-first user state, and P2P replication over Iroh.                           |
 
 ## 5. Cross-Platform, Wasm & Homelab Implications
 

@@ -198,7 +198,10 @@ mod serde_hardening_tests {
     fn web_route_request_denies_unknown_fields() {
         let valid = r#"{"method":"POST","path":"/api/items","body_sha256":"abcd"}"#;
         let parsed = serde_json::from_str::<WebRouteRequest>(valid);
-        assert!(parsed.is_ok(), "WebRouteRequest should accept valid JSON: {parsed:?}");
+        assert!(
+            parsed.is_ok(),
+            "WebRouteRequest should accept valid JSON: {parsed:?}"
+        );
 
         let with_extra = r#"{"method":"POST","path":"/api/items","extra_field":true}"#;
         match serde_json::from_str::<WebRouteRequest>(with_extra) {

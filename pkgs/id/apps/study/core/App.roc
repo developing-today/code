@@ -904,9 +904,9 @@ restore = |raw| {
                         ## Legacy session-1 snapshots have no quiz fields; defaults
                         ## restore them idle. New snapshots resume a run exactly,
                         ## so a host restart cannot refund a life or a hint.
-                        quiz_active = json_bool_or(doc, "quiz_active", Bool.False)
-                        quiz_over = json_bool_or(doc, "quiz_over", Bool.False)
-                        quiz_won = json_bool_or(doc, "quiz_won", Bool.False)
+                        quiz_active = RocJson.get_bool_or(doc, "quiz_active", Bool.False)
+                        quiz_over = RocJson.get_bool_or(doc, "quiz_over", Bool.False)
+                        quiz_won = RocJson.get_bool_or(doc, "quiz_won", Bool.False)
                         quiz_round = json_u64_or(doc, "quiz_round", 0)
                         quiz_rounds_total = json_u64_or(doc, "quiz_rounds_total", 0)
                         quiz_needed = json_u64_or(doc, "quiz_needed", 0)
@@ -914,12 +914,12 @@ restore = |raw| {
                         quiz_lives = json_u64_or(doc, "quiz_lives", 0)
                         quiz_streak = json_u64_or(doc, "quiz_streak", 0)
                         quiz_correct = json_u64_or(doc, "quiz_correct", 0)
-                        quiz_answered = json_bool_or(doc, "quiz_answered", Bool.False)
-                        quiz_hint_used = json_bool_or(doc, "quiz_hint_used", Bool.False)
+                        quiz_answered = RocJson.get_bool_or(doc, "quiz_answered", Bool.False)
+                        quiz_hint_used = RocJson.get_bool_or(doc, "quiz_hint_used", Bool.False)
                         quiz_front = RocJson.get_string_or(doc, "quiz_front", "")
                         quiz_back = RocJson.get_string_or(doc, "quiz_back", "")
                         quiz_deck_cursor = json_u64_or(doc, "quiz_deck_cursor", 0)
-                        quiz_use_deck = json_bool_or(doc, "quiz_use_deck", Bool.False)
+                        quiz_use_deck = RocJson.get_bool_or(doc, "quiz_use_deck", Bool.False)
                         quiz_best = json_u64_or(doc, "quiz_best", 0)
                         quiz_quarters = json_u64_or(doc, "quiz_quarters", 0)
                         quiz_bounds = quiz_round <= quiz_max_rounds and quiz_rounds_total <= quiz_max_rounds
@@ -1197,15 +1197,6 @@ json_u64_or : RocJson, Str, U64 -> U64
 json_u64_or = |doc, key, fallback| match RocJson.get(doc, key) {
     Ok(value) => match RocJson.as_number(value) {
         Ok(s) => parse_u64_or(s, fallback)
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
-
-json_bool_or : RocJson, Str, Bool -> Bool
-json_bool_or = |doc, key, fallback| match RocJson.get(doc, key) {
-    Ok(value) => match RocJson.as_bool(value) {
-        Ok(flag) => flag
         Err(_) => fallback
     }
     Err(_) => fallback

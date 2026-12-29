@@ -31,6 +31,12 @@ import Screen
 ## Everything here is a pure function over `Screen` frames. The diff
 ## currency is `Screen.diff_cells`: the minimal set of cells a
 ## transition must write.
+##
+## ABI contract (`ABI.md`): `Term` is a pure Roc presentation module over
+## `Screen` frames (not a runtime capability provider). Programs return
+## UTF-8 text or `Screen` JSON across `plaza_view` / `plaza_layout`.
+## Exposed by `platform.roc`, `platform-pure.roc`, and `package.roc`;
+## omitted from `platform-no-caps.roc` (reduced negative-test fixture).
 Mode := [Alternate, Primary, Text].{
     is_eq : Mode, Mode -> Bool
     is_eq = |a, b| Str.inspect(a) == Str.inspect(b)

@@ -17,25 +17,27 @@ In parallel, Rocicorp's **Replicache**—long the reference thin IndexedDB KV + 
 ## 2. Architecture: How Triplit Works vs. Replicache's Push/Pull Model
 
 ### 2.1 Triplit's Full-Stack Architecture (`TriplitDB`)
+
 - **Unified client + server engine**: `TriplitDB` runs in browsers, Node, Deno, React Native, and Cloudflare Workers/Durable Objects using pluggable storage adapters (**IndexedDB**, **SQLite**, **LevelDB**, **Cloudflare Durable Objects**, and memory) ([`aspen-cloud/triplit` README](https://github.com/aspen-cloud/triplit/blob/main/README.md)).
 - **Relational schema & live queries**: Collections, relationships, and types are defined in TypeScript; queries subscribe live to local state and stream incremental delta patches over WebSockets.
 - **Property-level LWW CRDT + durable outbox**: Local mutations apply optimistically and queue in an offline outbox. Concurrent writes to different attributes of the same entity merge cleanly via per-attribute LWW timestamps, while server-rejected writes (e.g., failed authorization rules) trigger rollback and retry handling ([PkgPulse 2026](https://www.pkgpulse.com/guides/pglite-vs-electric-sql-vs-triplit-local-first-databases-2026), [FAUN 2026](https://faun.dev/toolbox/pouchdb-vs-triplit/)).
 - **Server-enforced AuthZ**: Unlike pure P2P CRDTs, Triplit treats the server as the authorization boundary for both reads and writes via schema-level permission rules.
 
 ### 2.2 Why Replicache Was Sunset in Favor of Zero
+
 - **Replicache** was intentionally minimal: a reactive IndexedDB KV cache paired with developer-written `push` (mutator replay on the server) and `pull` (cookie-based delta fetch) HTTP endpoints.
 - That design gave teams complete control over backend business logic and existing SQL databases, but forced every application to re-implement server-side delta tracking, cookie versioning, and query-to-KV projection. Rocicorp sunset Replicache to build **Zero**, moving query-based partial replication and delta maintenance directly into the sync engine ([Smashing Magazine May 2026](https://www.smashingmagazine.com/2026/05/architecture-local-first-web-development/)).
 
 ## 3. Comparison Across the 2026 Local-First Sync Spectrum
 
-| System | Sync Architecture | Server Store Coupling | Conflict Model | E2EE / P2P | Runtime / Language | License |
-| --- | --- | --- | --- | --- | --- | --- |
-| **Triplit (`1.0.50`)** | Full-stack client+server DB over WebSockets | Owns its own store (SQLite / LevelDB / Durable Objects) | Property-level LWW CRDT + server rejection rollback | Server-trusted AuthZ | TypeScript-only | **AGPL-3.0** |
-| **Replicache (sunset) → Zero (`1.0`)** | Query-based sync + custom mutators | Syncs existing Postgres | Server-authoritative rebase (Zero) | Server-trusted | TypeScript + SQLite | Apache-2.0 (Zero) |
-| **PowerSync** | Postgres-to-SQLite Sync Streams + write-back API | Syncs existing Postgres / MongoDB | App-owned write-back + server authority | Server-trusted | **Rust SQLite core (`0.5.4`)** + multi-SDK | **Apache-2.0** |
-| **ElectricSQL (`1.6`–`1.7`)** | Postgres-to-client HTTP Shapes | Syncs existing Postgres | App-owned write path | Server-trusted | Elixir sync + TS/PGlite | **Apache-2.0** |
-| **TinyBase (`v7`)** | Reactive `MergeableStore` | Durable Objects / WS relay | LWW CRDT (`MergeableStore`) | Optional app-layer | TypeScript | **MIT** |
-| **Evolu / Jazz / Automerge (`3.6`)** | Relay / P2P CRDT / RBSR sync | Relay-agnostic / Durable Objects / Iroh | CRDT / HLC / Keyhive causal encryption | **Native E2EE** | Rust/Wasm (Automerge) / TS+SQLite (Evolu) | MIT / Apache-2.0 |
+| System                                 | Sync Architecture                                | Server Store Coupling                                   | Conflict Model                                      | E2EE / P2P           | Runtime / Language                         | License           |
+| -------------------------------------- | ------------------------------------------------ | ------------------------------------------------------- | --------------------------------------------------- | -------------------- | ------------------------------------------ | ----------------- |
+| **Triplit (`1.0.50`)**                 | Full-stack client+server DB over WebSockets      | Owns its own store (SQLite / LevelDB / Durable Objects) | Property-level LWW CRDT + server rejection rollback | Server-trusted AuthZ | TypeScript-only                            | **AGPL-3.0**      |
+| **Replicache (sunset) → Zero (`1.0`)** | Query-based sync + custom mutators               | Syncs existing Postgres                                 | Server-authoritative rebase (Zero)                  | Server-trusted       | TypeScript + SQLite                        | Apache-2.0 (Zero) |
+| **PowerSync**                          | Postgres-to-SQLite Sync Streams + write-back API | Syncs existing Postgres / MongoDB                       | App-owned write-back + server authority             | Server-trusted       | **Rust SQLite core (`0.5.4`)** + multi-SDK | **Apache-2.0**    |
+| **ElectricSQL (`1.6`–`1.7`)**          | Postgres-to-client HTTP Shapes                   | Syncs existing Postgres                                 | App-owned write path                                | Server-trusted       | Elixir sync + TS/PGlite                    | **Apache-2.0**    |
+| **TinyBase (`v7`)**                    | Reactive `MergeableStore`                        | Durable Objects / WS relay                              | LWW CRDT (`MergeableStore`)                         | Optional app-layer   | TypeScript                                 | **MIT**           |
+| **Evolu / Jazz / Automerge (`3.6`)**   | Relay / P2P CRDT / RBSR sync                     | Relay-agnostic / Durable Objects / Iroh                 | CRDT / HLC / Keyhive causal encryption              | **Native E2EE**      | Rust/Wasm (Automerge) / TS+SQLite (Evolu)  | MIT / Apache-2.0  |
 
 ## 4. Failure Modes & Operational Boundaries
 
