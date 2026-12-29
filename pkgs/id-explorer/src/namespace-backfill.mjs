@@ -39,7 +39,7 @@ export async function inventoryPrimaryNamespaces({ sql }, limit = 16) {
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > 32) throw new RangeError("Invalid inventory limit");
   const home = readPrimaryHome(sql), now = Date.now(), actors = new Set();
   const counts = { complete: true, homeAvailable: !!home, scanned: 0, eligibleRows: 0,
-    uniqueAccounts: 0, verified: 0, missing: 0, invalid: 0, unverified: 0 };
+    uniqueAccounts: 0 };
   for (const source of sources(sql)) {
     const rows = evidenceRows(sql, source, limit + 1, now);
     if (rows.length > limit) {
@@ -54,6 +54,11 @@ export async function inventoryPrimaryNamespaces({ sql }, limit = 16) {
     }
   }
   counts.uniqueAccounts = actors.size;
+  return { ...counts, ...await receiptCounts(sql, home, actors) };
+}
+
+async function receiptCounts(sql, home, actors) {
+  const counts = { verified: 0, missing: 0, invalid: 0, unverified: 0 };
   const records = [...actors].map(actor => [actor,
     sql("SELECT id,genesis,claim_id,claim FROM primary_namespaces WHERE actor=?", actor)[0]]);
   for (const [actor, record] of records) {
@@ -68,6 +73,38 @@ export async function inventoryPrimaryNamespaces({ sql }, limit = 16) {
   }
   if (readPrimaryHome(sql) !== home) throw new Error("Namespace home changed during inventory");
   return counts;
+}
+
+// A bounded inspection can miss older evidence beyond its prefix. Walk
+// fixed rowid ranges on a private, quiescent catalog for a full check.
+// Report occurrences, never a sum of per-page distinct account counts.
+export async function* scanPrimaryEvidence({ sql }, limit = 16) {
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 32) throw new RangeError("Invalid inventory limit");
+  const home = readPrimaryHome(sql), now = Date.now();
+  const pages = sources(sql).map(source => ({ source, cursor: 0,
+    ceiling: sql(`SELECT coalesce(max(rowid),0) AS last FROM ${source}`)[0].last }))
+    .filter(page => page.ceiling > 0);
+  const counts = { complete: false, homeAvailable: !!home, scanned: 0, eligibleRows: 0,
+    verifiedRows: 0, missingRows: 0, invalidRows: 0, unverifiedRows: 0 };
+  do {
+    if (readPrimaryHome(sql) !== home) throw new Error("Namespace home changed during inventory");
+    const page = pages[0];
+    if (page) {
+      const rows = evidenceRows(sql, page.source, limit, now, page);
+      const actors = rows.filter(row => eligible(page.source, row)).map(row => row.actor);
+      const tally = await receiptCounts(sql, home, actors);
+      counts.scanned += rows.length;
+      counts.eligibleRows += actors.length;
+      counts.verifiedRows += tally.verified;
+      counts.missingRows += tally.missing;
+      counts.invalidRows += tally.invalid;
+      counts.unverifiedRows += tally.unverified;
+      if (rows.length < limit || rows.at(-1).position === page.ceiling) pages.shift();
+      else page.cursor = rows.at(-1).position;
+    }
+    counts.complete = !pages.length;
+    yield { ...counts };
+  } while (pages.length);
 }
 
 function enrolledHome(accounts) {

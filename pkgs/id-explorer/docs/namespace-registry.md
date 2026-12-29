@@ -89,6 +89,21 @@ The check never opens the signing key, creates accounts
 or advances migration progress. Retry from the beginning after an interruption
 or a change to the verification key. Keep these aggregate counts private.
 
+When the prefix is truncated, use `for await (const counts of
+scanPrimaryEvidence(accounts, limit))` inside the private catalog. Each
+step checks at most 32 rows from one source and returns cumulative counts.
+The final step sets `complete` when all captured source ranges have been
+read. These totals count evidence rows. Multiple retained credentials can
+reference the same account. Never add page totals or interpret them as a
+count of distinct accounts. A missing home, missing or invalid evidence,
+or an interrupted walk cannot establish verified enrollment.
+
+Run the walk on a quiescent catalog or an authorized consistent copy.
+It freezes expiry evaluation and upper row numbers at the start. It does
+not hold a database snapshot between steps, so repeat the walk after
+changes or interruption. It never advances the enrollment checkpoint,
+returns an actor list, or authorizes a migration.
+
 ### Scheduled migration window
 
 The Launchpad release exports the Worker scheduled handler. The checked-in

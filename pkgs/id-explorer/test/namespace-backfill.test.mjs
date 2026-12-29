@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { digest } from "../graph/pack.mjs";
 import { PublisherAccounts } from "../src/identity.mjs";
-import { backfillLegacyPrimary, backfillPrimaryNamespaces, inventoryPrimaryNamespaces } from "../src/namespace-backfill.mjs";
+import { backfillLegacyPrimary, backfillPrimaryNamespaces, inventoryPrimaryNamespaces, scanPrimaryEvidence } from "../src/namespace-backfill.mjs";
 import { graphRecord, primaryGenesis, verifyPrimaryClaim } from "../src/namespace-registry.mjs";
 import { catalogDb } from "./catalog-db.mjs";
 import { origin, worker } from "./launchpad-fixture.mjs";
@@ -65,6 +65,49 @@ test("inventory verifies receipts against the existing home and fails closed on 
     { ...expected, homeAvailable: false, verified: 0, invalid: 0, unverified: 2 });
   assert.deepEqual(receipts(accounts), before);
   assert.deepEqual(sql("SELECT 1 FROM namespace_signer"), []);
+});
+
+test("bounded inspection reaches evidence past the sample, never sums distinct account counts or writes", async t => {
+  const storage = catalogDb();
+  t.after(storage.close);
+  const accounts = new PublisherAccounts(storage);
+  const { sql } = accounts;
+  const read = { sql(query, ...args) {
+    assert.match(query, /^SELECT /);
+    assert.doesNotMatch(query, /secret/i);
+    return sql(query, ...args);
+  } };
+  await assert.rejects(scanPrimaryEvidence(read, 33).next(), RangeError);
+  assert.equal((await scanPrimaryEvidence(read).next()).value.complete, true);
+  await accounts.namespaces.primary(account(1));
+  for (let n = 0; n < 35; n++) {
+    sql("INSERT INTO passkeys(credential,publisher) VALUES(?,?)", "key" + n, account(n < 34 ? 1 : 2));
+  }
+  sql("INSERT INTO web_sessions VALUES('expired',?,0)", account(3));
+  const sample = await inventoryPrimaryNamespaces(read, 32);
+  assert.equal(sample.uniqueAccounts, 1);
+  assert.equal(sample.complete, false);
+  assert.equal(sample.missing, 0);
+  const walk = scanPrimaryEvidence(read, 16);
+  const first = (await walk.next()).value;
+  assert.equal(first.scanned, 16);
+  assert.equal(first.complete, false);
+  first.verifiedRows = -1;
+  // New rows lie outside the captured ranges. A fresh pass sees them.
+  sql("INSERT INTO passkeys(credential,publisher) VALUES('later',?)", account(4));
+  const pages = [];
+  for await (const counts of walk) pages.push(counts);
+  assert.deepEqual(pages.map(c => c.scanned), [32, 35, 36]);
+  assert.deepEqual(pages.at(-1), { complete: true, homeAvailable: true, scanned: 36,
+    eligibleRows: 35, verifiedRows: 34, missingRows: 1, invalidRows: 0, unverifiedRows: 0 });
+  let result;
+  for await (const counts of scanPrimaryEvidence(read)) result = counts;
+  assert.equal(result.missingRows, 2);
+  assert.equal(receipts(accounts).length, 1);
+  const interrupted = scanPrimaryEvidence(read, 2);
+  await interrupted.next();
+  sql("DELETE FROM namespace_signer");
+  await assert.rejects(interrupted.next(), /home changed/);
 });
 
 test("bounded private enrollment uses only proven accounts and resumes across restarts", async t => {
