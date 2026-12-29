@@ -39,6 +39,7 @@ ChatMsg : {
 }
 
 Model : {
+    local_only : Bool,
     channels : List(Channel),
     active_channel : Str,
     nick : Str,
@@ -75,7 +76,8 @@ App := {}.{
 }
 
 init : U64 -> Model
-init = |_seed| {
+init = |seed| {
+    local_only: seed == 18446744073709551615,
     channels: [
         { name: "#lobby", topic: "Welcome to Chat", unread: 0, members: ["guest"] },
         { name: "#general", topic: "General discussion", unread: 0, members: [] },
@@ -104,7 +106,9 @@ update = |model, pid, ev| {
         last_participant: pid,
         last_payload: ev,
     }
-    if pid == 0 {
+    if model.local_only and pid == 0 {
+        model
+    } else if pid == 0 {
         handle_host_event(base, ev)
     } else {
         match RocJson.decode(ev) {
@@ -747,7 +751,12 @@ layout = |model, width, _height| {
 # --- Records, Wants, Snapshot / Restore ------------------------------------
 
 wants : Model -> Str
-wants = |_model| "{\"v\":1,\"subscribe\":[\"players\",\"chat.history\"],\"requests\":[]}"
+wants = |model|
+    if model.local_only {
+        "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+    } else {
+        "{\"v\":1,\"subscribe\":[\"players\",\"chat.history\"],\"requests\":[]}"
+    }
 
 records : Model -> Str
 records = |model| {
@@ -769,9 +778,10 @@ encode_msg = |m| {
 
 snapshot : Model -> Str
 snapshot = |model| {
+    mode_field = if model.local_only { ",\"local_only\":true" } else { "" }
     ch_j = Str.join_with(List.map(model.channels, encode_channel), ",")
     msg_j = Str.join_with(List.map(model.messages, encode_msg), ",")
-    "{\"v\":\"IRC1\",\"events\":${U64.to_str(model.events)},\"lp\":${U64.to_str(model.last_participant)},\"pl\":${Line.json_quote(model.last_payload)},\"nick\":${Line.json_quote(model.nick)},\"active\":${Line.json_quote(model.active_channel)},\"outcome\":${Line.json_quote(model.outcome)},\"game\":${Line.json_quote(model.game)},\"channels\":[${ch_j}],\"messages\":[${msg_j}]}"
+    "{\"v\":\"IRC1\"${mode_field},\"events\":${U64.to_str(model.events)},\"lp\":${U64.to_str(model.last_participant)},\"pl\":${Line.json_quote(model.last_payload)},\"nick\":${Line.json_quote(model.nick)},\"active\":${Line.json_quote(model.active_channel)},\"outcome\":${Line.json_quote(model.outcome)},\"game\":${Line.json_quote(model.game)},\"channels\":[${ch_j}],\"messages\":[${msg_j}]}"
 }
 
 restore : Str -> Model
@@ -804,6 +814,7 @@ restore = |text| match RocJson.decode(text) {
                 active_channel: RocJson.get_string_or(doc, "active", ""),
                 nick: RocJson.get_string_or(doc, "nick", ""),
                 messages: msgs,
+                local_only: RocJson.get_bool_or(doc, "local_only", Bool.False),
                 events: RocJson.get_number_u64_or(doc, "events", 0),
                 last_participant: RocJson.get_number_u64_or(doc, "lp", 0),
                 last_payload: RocJson.get_string_or(doc, "pl", ""),
@@ -1011,4 +1022,25 @@ expect {
     started = update(init(1), 1, "challenge")
     answered = update(started, 1, "2")
     answered.game == "1|1|100|3|1|1|0|0"
+}
+
+# The reserved launch uses the normal seed-zero rules without live inputs.
+expect {
+    live_start = init(0)
+    local_start = init(18446744073709551615)
+    join_event = "{\"cap\":\"players\",\"event\":\"joined\",\"participant\":{\"id\":7,\"name\":\"Ann\"}}"
+    played = update(local_start, 1, "/say hello")
+    saved = snapshot(played)
+    loaded = restore(saved)
+    local_start == { ..live_start, local_only: Bool.True }
+    and wants(live_start) == "{\"v\":1,\"subscribe\":[\"players\",\"chat.history\"],\"requests\":[]}"
+    and wants(restore(snapshot(live_start))) == wants(live_start)
+    and !(Str.contains(snapshot(live_start), "local_only"))
+    and wants(local_start) == "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+    and update(local_start, 0, join_event) == local_start
+    and wants(played) == wants(local_start)
+    and wants(loaded) == wants(local_start)
+    and snapshot(loaded) == saved
+    and records(loaded) == records(played)
+    and List.len(loaded.messages) == 1
 }

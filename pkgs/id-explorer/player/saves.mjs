@@ -178,6 +178,25 @@ function download(output) {
   setTimeout(()=>URL.revokeObjectURL(a.href),30000);
 }
 
+// User-initiated local file handoff. Does not upload or persist bytes.
+export function downloadLocalText(text, filename, mimeType) {
+  download(new File([text], filename, { type: mimeType }));
+}
+
+// The guest emits complete, already escaped vCard lines. Reject anything
+// outside the export response shape instead of guessing at status strings.
+export function contactsVCard(lines) {
+  if (!lines.length || lines.some(line => typeof line !== "string" || /[\r\n\0]/.test(line))) return null;
+  let cursor = 0;
+  while (cursor < lines.length) {
+    if (lines[cursor++] !== "BEGIN:VCARD" || lines[cursor++] !== "VERSION:4.0" ||
+        !lines[cursor++]?.startsWith("FN:")) return null;
+    while (/^(?:NICKNAME|EMAIL|TEL|NOTE|X-ID-KEY|X-ID-VERIFIED):/.test(lines[cursor] ?? "")) cursor++;
+    if (lines[cursor++] !== "END:VCARD") return null;
+  }
+  return lines.join("\r\n") + "\r\n";
+}
+
 export function installSaves(meta, {current, instantiate, replace, storage=()=>localStorage, saved}) {
   if (!portable.has(meta.id)) return;
   const el = id => document.getElementById(id);

@@ -6,6 +6,8 @@ import { NamespaceControl } from "../src/namespace-control.mjs";
 import { signControl } from "../src/namespace-control-signatures.mjs";
 import { NamespaceFederation, verifyOrigin } from "../src/namespace-federation.mjs";
 import { GlobalRegistry, approveHome, registerLocal } from "../src/namespace-global.mjs";
+import { MirrorSignals } from "../src/namespace-mirror-signals.mjs";
+import { NamespaceSignals } from "../src/namespace-signals.mjs";
 import { NamespaceAuthority } from "../src/namespace-registry.mjs";
 import { catalogRoot } from "../src/namespace-state.mjs";
 import { catalogDb } from "./catalog-db.mjs";
@@ -26,7 +28,7 @@ async function signer() {
   return { privateKey, key };
 }
 
-async function fixture(t) {
+async function fixture(t, foreignName = "STUDIO") {
   const clock = { now: Date.UTC(2026, 1, 2) };
   t.mock.method(Date, "now", () => clock.now);
   async function site(raw, verified) {
@@ -46,7 +48,7 @@ async function fixture(t) {
     return { authority, claims, primary, named, home: primary.claim.event.home, ns: named.genesis.id };
   }
   const local = await site("Studio", false);
-  const foreign = await site("STUDIO", true);
+  const foreign = await site(foreignName, true);
   const operators = await Promise.all([signer(), signer()]);
   const db = catalogDb();
   t.after(db.close);
@@ -97,6 +99,20 @@ test("stable genesis binds home and creator independently of colliding public ID
   await denied(verifyOrigin(foreign.home, genesis(named), named.claim, raw => ({ ...normalize(raw), skeleton: "different" })));
   const altered = { ...genesis(named), nonce: "f".repeat(64) };
   await denied(verifyOrigin(foreign.home, altered, named.claim, normalize));
+});
+
+test("home and mirror count the same Unicode scalars in a normalized namespace", async t => {
+  // A Deseret letter uses two UTF-16 units and the decomposed accent combines under NFC.
+  const { foreign, global, federation, submit } = await fixture(t, "\u{10400}e\u0301x");
+  const proof = await submit();
+  await federation.recognize(proof.entry, proof);
+  const trust = { normalize, ceiling: () => "public", eligible: () => true, exists: () => false };
+  const home = await new NamespaceSignals(foreign.authority, trust).read(foreign.ns, bob);
+  const mirror = await new MirrorSignals(federation, global, trust).read(foreign.ns, bob);
+  assert.equal(home.normalized, "\u{10428}éx");
+  assert.equal(mirror.normalized, home.normalized);
+  assert.equal(home.nameLength, 3);
+  assert.equal(mirror.length, home.nameLength);
 });
 
 test("explicit resolution bypasses ranking and colliding claims remain distinct after restart", async t => {

@@ -36,7 +36,14 @@ Browsing doesn't spend an attempt or alter a checkpoint.
 Implemented in [`main.roc`](main.roc) with [`run.py`](run.py),
 [`build.sh`](build.sh), and [`smoke.py`](smoke.py) (prints
 `ID_DAILY_LEXICON_NATIVE_OK`, `ID_DAILY_LEXICON_CHECKPOINT_OK`, and
-`ID_DAILY_LEXICON_LETTERS_OK`).
+`ID_DAILY_LEXICON_LETTERS_OK`). Each `view` frame prints eight lines: header
+`DAILY LEXICON day=<day> <playing|won|lost> remaining=<R>`, six attempt rows
+(`<word>  <marks>` or `.....  ..... `), and the reply line. Startup prints
+`Guess a five-letter word. = exact, ~ misplaced, . absent. Type help.`; other
+replies include `MARKS <marks>`, `Round finished. Use restart or day <index>.`,
+`Unknown command. Type help.`, `ERROR expected a nonnegative UTC day index`,
+`ERROR guess must be five lowercase ASCII letters`, and `ERROR invalid word
+bank entry`.
 
 ## Host ABI & Platform Contract
 
@@ -44,10 +51,14 @@ Implemented in [`main.roc`](main.roc) with [`run.py`](run.py),
   [`../roc-stdio/platform.roc`](../roc-stdio/platform.roc) (`roc_init`,
   `roc_update`, `roc_view`), driven by
   [`../roc-stdio/host/src/stdio_host.zig`](../roc-stdio/host/src/stdio_host.zig)
-  (see [`../roc-stdio/README.md`](../roc-stdio/README.md)).
+  (see [`../roc-stdio/README.md`](../roc-stdio/README.md)). `init : U64 -> Model`
+  ignores the host `U64` seed/mode code and always opens UTC day `0`.
 - Distinct from the Wasm host contracts in
   [`../roc-world/ABI.md`](../roc-world/ABI.md) (Plaza ABI v1) and
-  [`../roc-web-wasm/ABI.md`](../roc-web-wasm/ABI.md) (Web Wasm ABI v1).
+  [`../roc-web-wasm/ABI.md`](../roc-web-wasm/ABI.md) (Web Wasm ABI v1): the
+  3-callback `roc-stdio` platform omits `layout`, `records`, `wants` (see
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)),
+  `snapshot`, and `restore`.
 
 ## Scheduled CI & Fleet Registry
 

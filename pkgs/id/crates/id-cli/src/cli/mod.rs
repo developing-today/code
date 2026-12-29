@@ -160,7 +160,7 @@ pub use login::{LoginBindingArgs, LoginCommand};
 pub use match_audit::MatchAuditCommand;
 pub use mcp::McpCommand;
 pub use moderation::ModerationCommand;
-pub use nav::{NavArgs, NavOp};
+pub use nav::{NavArgs, NavExportArgs, NavOp};
 pub use petname::PetnameCommand;
 pub use registry::{RegistryArgs, RegistryCommand};
 pub use setup::SetupArgs;
@@ -1804,6 +1804,15 @@ pub enum Command {
     /// id nav path NOTE --to REPLY --max-depth 4 --graph graph.json --json
     /// ```
     Nav(NavArgs),
+    /// Export this node's note graph as a stamped nav snapshot
+    /// envelope for the hosted id.nav executor (#32882): the same
+    /// projection `id nav` walks over the event store, serialized in
+    /// the `--graph` wire form inside a `NavSnapshotEnvelope`.
+    ///
+    /// ```bash
+    /// id nav-export --out snapshot.json
+    /// ```
+    NavExport(NavExportArgs),
     /// Post on and list an object's talk page: the signed discussion attached to it (#5834).
     ///
     /// A post is a signed `talk.post.v1` event, attributed to this node's key. Whoever can see

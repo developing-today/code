@@ -84,6 +84,7 @@ test("bad hashes, unparseable data, binary, documents and work beyond bounds nev
   for (const right of [rev("X", "bytes"), rev("x\0"), rev(Uint8Array.of(255)), rev("z".repeat(1048577)),
     rev("y\n".repeat(4097)), rev("{", "json")]) {
     assert.equal(compareRevisions(left, right).kind, "unavailable");
+    assert.equal(compareRevisions(right, right).similarity, null);
     assert.throws(() => mergeRevisions({ base, left, right }));
   }
   assert.equal(compareRevisions(rev("x\n".repeat(2048)), rev("y\n".repeat(2048))).kind, "unavailable");

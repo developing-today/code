@@ -12,33 +12,36 @@ Duplicate scoring is implemented with cumulative NS/EW totals that only grow. Vu
 
 `next` deals the following hand after a completed or passed-out hand, keeping the seed, viewer, CPU mode, and cumulative scores; it is an error while a hand is still in progress. `cpu` toggles solo mode: the human is south, CPU seats always pass in the auction (so a solo contract is declared by south with north as dummy), and in play a CPU seat follows suit if able, ducks under partner's winning card, otherwise plays its cheapest winning card or its lowest legal card, leading its lowest non-trump card. CPU seats act inside `update` until it is south's turn or the hand ends. `hint` reads only the viewer's own hand: in the auction it reports high-card points and the longest suit with a rough opening suggestion (pass under 12, 1NT for a balanced 15–17, otherwise one of the longest suit), and in play it suggests a card for the hand the viewer controls using the CPU choice logic. Snapshots (`BRIDGE2`) carry the hand number, CPU mode, and cumulative scores alongside the seed and call logs; restore replays the calls with CPU off so recorded CPU actions do not act twice, then applies the saved CPU mode and scores. Legacy saves without those fields restore as hand 1 with CPU off and the replayed scores.
 
-## Platforms & Contract
+## Manifest & Platforms
 
-- **Version & genres (`app.toml`):** `version = "0.1.0"`, `primary_genre = "card"`, `genres = ["card", "tabletop"]`
-- **Program entrypoint (`app.toml`):** `[program]` `kind = "roc-world"`, `source = "program/"`
-- **Supported platforms (`app.toml`):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
-- **Web interface:** `mode = "adapter"`, `route = "/bridge"`, `wasm_bundle = "web/bridge-web.wasm"`
+Declared in [`app.toml`](app.toml) and implemented in [`core/App.roc`](core/App.roc):
+
+- **Identity & metadata:** `id = "bridge"`, `name = "Bridge"`, `version = "0.1.0"`, `primary_genre = "card"`, `genres = ["card", "tabletop"]`
+- **Program entrypoint:** `[program]` `kind = "roc-world"`, `source = "program/"`
+- **Web interface:** `[interfaces.web]` `mode = "adapter"`, `route = "/bridge"`, `wasm_bundle = "web/bridge-web.wasm"`
+- **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & I/O:** `default_surface = "text"`, `line_mode = true`
-- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc` exports the 8-field `program` record — `init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore` — with `wants = |_m| "{}"` and 24 inline `expect` tests)
-- **Living specifications & stdio:** conforms to the [`roc-world` ABI](../../examples/roc-world/ABI.md) and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md); `stdio/main.roc` binds `App.stdio_program`
-- **Public `records` JSON (`core/App.roc`):** Always emits 22 fields: `game` (`"bridge"`), `hand`, `hand_counts`, `deck_commitment`, `auction_calls`, `contract`, `doubled`, `auction_closed`, `declarer`, `play_turn`, `hand_complete`, `trick_cards`, `trick_players`, `played_cards`, `played_players`, `tricks_taken`, `dummy_visible`, `score_ns`, `score_ew`, `cpu`, `vulnerability`, and `tricks_needed`. Once `hand_complete` is true, appends `revealed_deck` and `reveal_commitment_valid`.
-- **Snapshot & restore (`core/App.roc`):** `snapshot` emits JSON with `v` (`"BRIDGE2"`), `seed`, `hand_no`, `viewer`, `cpu`, `score_ns`, `score_ew`, `auction_calls`, `play_calls`, and optional `notice` (for allowlisted viewer/help/quit/CPU/hint/error notices). `restore` accepts `"BRIDGE2"`, `"BRIDGE1"`, or a legacy numeric seed (up to 12 digits), validates `seed < 1000000007` and `1 <= hand_no <= 10000`, and falls back to `init(0)` on invalid input or replay failure.
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc:740` sets `wants = |_m| "{}"`)
 
-## Hosts and Checks
-
-Run these commands in the pinned ID build environment on a Fleet runner from this app's directory:
+Run unit tests and host builds from the repository root inside the pinned `pkgs/id` Nix shell:
 
 ```sh
-roc test core/main.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/bridge/core/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/bridge/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/bridge/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/bridge/stdio/build.sh
 ```
 
-- `roc test core/main.roc` runs the `24` inline `expect` tests in `core/App.roc`.
+- `core/App.roc` contains 24 inline `expect` tests executed via `core/main.roc`.
 - `program/build.sh` builds, optimizes (`wasm-opt -Os --all-features`), strips, and validates `program/bridge.wasm` (`--target=wasm32 --wasm-memory=8454144`).
 - `web/build.sh` builds, optimizes, strips, validates, and checks `wasm_size_budget` on `web/bridge-web.wasm` (`--target=wasm32 --wasm-memory=8454144`).
 - `stdio/build.sh` builds `stdio/bridge-stdio` (`--target=x64musl`).
+
+## Host ABI & Platform Contracts
+
+- **`roc-world` ABI & WANTS:** `core/App.roc` exports the 8-field `program` record (`init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore`) with `wants = |_m| "{}"` (`core/App.roc:740`), conforming to the [`roc-world` ABI](../../examples/roc-world/ABI.md) and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md). [`program/main.roc`](program/main.roc) and [`web/main.roc`](web/main.roc) bind `App.program`; [`stdio/main.roc`](stdio/main.roc) binds `App.stdio_program`.
+- **Public `records` JSON (`core/App.roc`):** Always emits 22 fields: `game` (`"bridge"`), `hand`, `hand_counts`, `deck_commitment`, `auction_calls`, `contract`, `doubled`, `auction_closed`, `declarer`, `play_turn`, `hand_complete`, `trick_cards`, `trick_players`, `played_cards`, `played_players`, `tricks_taken`, `dummy_visible`, `score_ns`, `score_ew`, `cpu`, `vulnerability`, and `tricks_needed`. Once `hand_complete` is true, appends `revealed_deck` and `reveal_commitment_valid`.
+- **Snapshot & restore (`core/App.roc`):** `snapshot` emits JSON with `v` (`"BRIDGE2"`), `seed`, `hand_no`, `viewer`, `cpu`, `score_ns`, `score_ew`, `auction_calls`, `play_calls`, and optional `notice` (for allowlisted viewer/help/quit/CPU/hint/error notices). `restore` accepts `"BRIDGE2"`, `"BRIDGE1"`, or a legacy numeric seed (up to 12 digits), validates `seed < 1000000007` and `1 <= hand_no <= 10000`, and falls back to `init(0)` on invalid input or replay failure.
 
 ## Scheduled CI coverage
 

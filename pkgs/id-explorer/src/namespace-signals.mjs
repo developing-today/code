@@ -272,13 +272,23 @@ function inspect(sql, trust, state, verified, reader, audit, asOf) {
   const claimClass = canonical ? "reserved" : state.primary ? "primary" :
     history.length === 1 ? state.claim.event.claimClass : "standard";
   const tables = new Set(sql("SELECT name FROM sqlite_master WHERE type='table'").map(row => row.name));
-  return { namespace, home, normalized: state.primary ? null : normalized, nameLength: normalized?.length ?? 0,
+  // Match MirrorSignals: count Unicode scalars in the normalized spelling.
+  return { namespace, home, normalized: state.primary ? null : normalized,
+    nameLength: normalized === null ? 0 : [...normalized].length,
     classification, claimClass, verified: claimClass === "verified",
     canonical, era: current.era, eras: history, firstPublished, ageMs: firstPublished === null ? null : asOf - firstPublished,
     edits: current.edits, editTimes: current.editTimes, latestEdit: current.editTimes.at(-1) ?? null,
     activity: current.activity, freeze, annotations, dormant: dormant(sql, trust, state, tables, asOf),
     lapsed: false, revoked: normalized === null, skeleton: state.primary ? null : skeleton,
     similarity: similarity(sql, trust, state, reader, tables), asOf };
+}
+
+// Keep verified current ownership off the serializable signal projection.
+// A copied object or proof prepared for another reader cannot stand in.
+const owners = new WeakMap();
+export function matchesSignalOwner(authority, facts, reader, owner) {
+  const proof = owners.get(facts);
+  return proof !== undefined && proof.authority === authority && proof.reader === reader && proof.owner === owner;
 }
 
 export class NamespaceSignals {
@@ -302,7 +312,10 @@ export class NamespaceSignals {
       // An in-flight transfer, new edit, changed ceiling or freeze must
       // not pair a verified old proof with the new authority's state.
       if (JSON.stringify(capture()) !== JSON.stringify(before)) return null;
-      return immutable(inspect(sql, trust, before, proof, reader, audit, Date.now()));
+      const facts = immutable(inspect(sql, trust, before, proof, reader, audit, Date.now()));
+      if (!audit && !before.canonical)
+        owners.set(facts, { authority: this.#authority, reader, owner: proof.eras.at(-1).owner });
+      return facts;
     });
   }
 

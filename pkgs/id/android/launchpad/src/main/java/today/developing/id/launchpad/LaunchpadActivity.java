@@ -83,6 +83,7 @@ public final class LaunchpadActivity extends Activity {
     private Button refresh;
     private AccountBadge badge;
     private LaunchpadAudio audio;
+    private TextView titleView;
     private AppUpdates updates;
     private ListView results;
     private Dialog dialog;
@@ -102,14 +103,11 @@ public final class LaunchpadActivity extends Activity {
 
         LinearLayout bar = row();
         TextView title = label("Launchpad", 24, INK);
+        titleView = title;
         title.setTypeface(Typeface.DEFAULT_BOLD);
-        title.setCompoundDrawablesWithIntrinsicBounds(R.drawable.launchpad, 0, 0, 0);
-        // Keep the icon at toolbar size independent of launcher asset density.
-        android.graphics.drawable.Drawable mark = title.getCompoundDrawables()[0];
-        if (mark != null) {
-            mark.setBounds(0, 0, dp(34), dp(34));
-            title.setCompoundDrawables(mark, null, null, null);
-        }
+        applyTitleMark();
+        // Heal any drift between the stored mark color and the launcher icon.
+        LauncherIcon.applyStored(this);
         title.setCompoundDrawablePadding(dp(8));
         bar.addView(title, flex());
         Button sound = button("♪", () -> {
@@ -909,6 +907,19 @@ public final class LaunchpadActivity extends Activity {
         picker.show();
     }
 
+    /** Paints the header mark in the user's chosen colorway (green default). */
+    private void applyTitleMark() {
+        if (titleView == null) return;
+        MarkColor markColor = MarkColor.load(this);
+        titleView.setCompoundDrawablesWithIntrinsicBounds(markColor.compositeResource(), 0, 0, 0);
+        // Keep the icon at toolbar size independent of asset density.
+        android.graphics.drawable.Drawable mark = titleView.getCompoundDrawables()[0];
+        if (mark != null) {
+            mark.setBounds(0, 0, dp(34), dp(34));
+            titleView.setCompoundDrawables(mark, null, null, null);
+        }
+    }
+
     private void showAppearanceDialog() {
         if (isDestroyed() || isFinishing()) return;
         dismissActiveDialog();
@@ -945,12 +956,62 @@ public final class LaunchpadActivity extends Activity {
         LinearLayout list = stack();
         body.addView(list, margin(6));
 
+        body.addView(label("Mark color", 14, MUTED), margin(12));
+        LinearLayout markList = stack();
+        body.addView(markList, margin(6));
+        final MarkColor[] markDraft = {MarkColor.load(this)};
+        final LinearLayout[] markRowViews = new LinearLayout[MarkColor.ALL.size()];
+        final TextView[] markRowLabels = new TextView[MarkColor.ALL.size()];
+        final Runnable updateMarkSelection = () -> {
+            for (int j = 0; j < MarkColor.ALL.size(); j++) {
+                boolean active = MarkColor.ALL.get(j).equals(markDraft[0].color);
+                markRowViews[j].setBackground(borderedCard(active ? LIGHT : PANEL, active ? MINT : BORDER, active ? 2 : 1));
+                markRowLabels[j].setText(MarkColor.label(MarkColor.ALL.get(j)) + (active ? "   ✓" : ""));
+                markRowLabels[j].setTypeface(active ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+            }
+        };
+        for (int i = 0; i < MarkColor.ALL.size(); i++) {
+            final int index = i;
+            final String key = MarkColor.ALL.get(i);
+            MarkColor option = MarkColor.of(key);
+            LinearLayout item = row();
+            item.setPadding(dp(10), dp(8), dp(10), dp(8));
+            item.setMinimumHeight(dp(48));
+
+            ImageView thumb = new ImageView(this);
+            thumb.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            thumb.setImageResource(option != null ? option.compositeResource() : R.drawable.mark_green);
+            LinearLayout.LayoutParams thumbLp = new LinearLayout.LayoutParams(dp(34), dp(34));
+            thumbLp.setMarginEnd(dp(12));
+            item.addView(thumb, thumbLp);
+
+            TextView tv = label(MarkColor.label(key), 14, INK);
+            item.addView(tv, flex());
+
+            markRowViews[index] = item;
+            markRowLabels[index] = tv;
+            item.setOnClickListener(v -> {
+                MarkColor chosen = MarkColor.of(key);
+                if (chosen == null) return;
+                markDraft[0] = chosen;
+                MarkColor.save(LaunchpadActivity.this, chosen);
+                applyTitleMark();
+                LauncherIcon.apply(LaunchpadActivity.this, chosen);
+                updateMarkSelection.run();
+            });
+            markList.addView(item, margin(4));
+        }
+        updateMarkSelection.run();
+
         AlertDialog picker = new AlertDialog.Builder(this)
                 .setTitle("Appearance")
                 .setView(scroll)
                 .setPositiveButton("Done", null)
                 .setNeutralButton("Reset", (d, w) -> {
                     NativeAppearance.save(this, AppearanceChoice.DEFAULT);
+                    MarkColor.save(this, MarkColor.DEFAULT);
+                    applyTitleMark();
+                    LauncherIcon.apply(this, MarkColor.DEFAULT);
                     notice("Appearance reset to default.");
                 })
                 .setNegativeButton("Web editor…", (d, w) -> hosted(HostedLinks.APPEARANCE))

@@ -7,6 +7,8 @@ import { actionId, chainId, decode, recordId, verifyActor } from "./namespace-de
 import { canReadNamespace } from "./namespace-policy.mjs";
 import { rankNamespaces } from "./namespace-ranking.mjs";
 import { stableId, verifyActionReceipt } from "./namespace-registry.mjs";
+import { matchesSignalOwner } from "./namespace-signals.mjs";
+import { socialReader } from "./namespace-social.mjs";
 import { catalogRoot } from "./namespace-state.mjs";
 
 const graphId = id => typeof id === "string" && stableId.test(id);
@@ -188,6 +190,15 @@ export class NamespaceSearch {
     return this.#resolve(query, reader, pin);
   }
 
+  // Private account host only. No reader ID, relationship or owner is
+  // accepted from the query. The regular resolver remains non-personalized
+  // unless its host supplies a separate trusted social projection.
+  async resolveForSession(accounts, http, input, options = {}) {
+    const { query, pin } = request(input, options);
+    const session = await socialReader(this.#authority, this.#trust, accounts, http);
+    return this.#resolve(query, session.id, pin, null, session);
+  }
+
   // Resolve the chosen home and spelling as well as the binding. Keep the
   // same synchronous name guard through the final evidence release.
   async resolveIn(reference, input, reader, options = {}) {
@@ -203,9 +214,11 @@ export class NamespaceSearch {
     return this.#resolve(Object.freeze({ ...query, namespace }), reader, pin, { root: scope.root, current });
   }
 
-  async #resolve(query, reader, pin, scope = null) {
+  async #resolve(query, reader, pin, scope = null, session = null) {
     const { sql, atomic } = this.#authority, trust = this.#trust;
+    session?.current();
     const before = context(trust, query, reader, pin);
+    const provider = session && query.namespace == null ? trust.atlas : undefined;
     const verified = [];
     for (const entry of before.entries) {
       const result = await candidate(sql, trust, entry, reader, query, before, pin);
@@ -220,11 +233,30 @@ export class NamespaceSearch {
     // Resolve durable evidence outside the catalog transaction.
     // A configured provider owns the whole lookup with no fallback.
     if (scope) check(scope.current(), "stale");
+    session?.current();
     const prepare = trust.prepareEvidence;
     const prepared = prepare ? await prepare(verified.map(item => item.base), reader) : null;
+    // Only a direct, live session may opt into the bound Atlas door.
+    // The query grant covers the name alone. No candidates or personal
+    // signals are disclosed to the door, and a hit never admits a binding.
+    let atlas;
+    if (provider !== undefined && verified.some(({ facts }) => !facts.mirror && !facts.canonical)) {
+      session.current();
+      check(before.snapshot.mode === "live" && typeof provider === "function" && trust.atlas === provider &&
+        same(before, context(trust, query, reader, pin)), "stale");
+      atlas = await provider(Object.freeze({ reader, name: query.name, policy: before.policy,
+        ceiling: before.ceiling, origin: trust.socialOrigin }), session.current);
+      check(typeof atlas?.trusted === "function" && typeof atlas.current === "function", "stale");
+    }
     function active() {
+      if (session && query.namespace == null) check(trust.atlas === provider, "stale");
+      if (atlas) {
+        session.current();
+        check(atlas.current() === true, "stale");
+      }
       if (prepare) check(prepared?.current() === true, "stale");
       if (scope) check(scope.current(), "stale");
+      session?.current();
     }
     // A live release can read its own catalog transaction. Check
     // immediately around this synchronous one, with no intervening await.
@@ -234,7 +266,12 @@ export class NamespaceSearch {
       const { policy, weights, snapshot, ceiling } = before;
       const now = Date.now(), candidates = [], admitted = new Map(), canonical = new Set();
       for (const item of verified) {
-        if (!current(sql, trust, item, reader, pin, now)) continue;
+        if (!current(sql, trust, item, reader, pin, now)) {
+          // Never rank a partial set after a verified ownership era changed.
+          if (session && !item.facts.mirror && !item.facts.canonical)
+            check(catalogRoot(sql, item.entry.namespace)?.era === item.facts.era, "stale");
+          continue;
+        }
         const { base, record, facts } = item;
         const proof = closure(prepared ?? trust, base, reader, ceiling, now);
         if (!proof) continue;
@@ -242,8 +279,17 @@ export class NamespaceSearch {
         if ((query.kind != null && query.kind !== metadata.kind) ||
           (query.signature != null && query.signature !== metadata.signature)) continue;
         const { namespace, target, binding, era, bindingEra, name } = base;
-        const social = query.namespace == null && !facts.canonical ?
-          trust.social?.(Object.freeze({ ...base, ...metadata, id: target }), reader) : null;
+        let social = null;
+        if (query.namespace == null && !facts.canonical) {
+          social = session ? session.read(facts, snapshot.mode) :
+            trust.social?.(Object.freeze({ ...base, ...metadata, id: target }), reader);
+        }
+        if (atlas && social && !facts.mirror && !facts.canonical && bindingEra === era) {
+          const trusted = atlas.trusted(Object.freeze({ ...base, ...metadata }),
+            owner => matchesSignalOwner(this.#authority, facts, reader, owner));
+          check(typeof trusted === "boolean", "stale");
+          social = Object.freeze({ ...social, trusted, trustedFriend: trusted && social.friend === true });
+        }
         admitted.set(binding, { item, expires });
         if (facts.canonical && !facts.mirror) canonical.add(binding);
         candidates.push({ namespace, era, bindingEra, target, binding, name, ...metadata, version: record.event.version,

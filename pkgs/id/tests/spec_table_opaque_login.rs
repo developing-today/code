@@ -4,6 +4,8 @@
 //! client/server registration and login flows, `IdKeyUnwrapper::unwrap_id_key`,
 //! and indistinguishable `OpaqueError::Protocol` failures.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use ed25519_dalek::SigningKey;
 use id_core::login_binding::AuthAccount;
 use id_core::opaque_login::{

@@ -96,8 +96,9 @@ at `BL2:P000`.
 roc test packages/id-brass-lantern/tests/package.roc
 ```
 
-The target host and replay format remain separate work; this package now exports three pure chapters (`Episode`, `Harbor`, and `Floodgate`) plus their local checkpoints (`Checkpoint` for `BL1`, `Harbor.snapshot`/`Harbor.restore` for `BL2`, and `FloodgateCheckpoint` for `BL3`).
-The target host and replay format are separate work.
+The [consumer test manifest](tests/package.roc) exposes three test modules: `Consumer`, `FloodgateConsumer`, and `FloodgateCheckpointConsumer`.
+
+The target host and replay format remain separate work; this package exports three pure chapters (`Episode`, `Harbor`, and `Floodgate`) plus their local checkpoints (`Checkpoint` for `BL1`, `Harbor.snapshot`/`Harbor.restore` for `BL2`, and `FloodgateCheckpoint` for `BL3`).
 
 ## Scheduled CI & Fleet Registry
 

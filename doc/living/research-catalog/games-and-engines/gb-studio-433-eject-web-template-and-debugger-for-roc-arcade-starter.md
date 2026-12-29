@@ -18,6 +18,7 @@
 Released December 3, 2026, **GB Studio `v4.3.3`** crystallizes a pragmatic two-tier solution to one of the hardest UX problems in multi-game web arcade platforms: **how to let creators customize web-player chrome (bezels, touch pads, custom CSS/JS, portal hooks) and inspect low-level rendering state without forking the core engine or breaking upstream portal security updates**.
 
 GB Studio `v4.3.3` pairs three concrete mechanisms:
+
 1. **Managed Default Web Export + Declarative Web Template Plugins** (composable, upgrade-safe customization).
 2. **Explicit `"Eject Web Template"` Escape Hatch** in project settings (full ownership of the exported HTML5/Wasm shell when plugins are insufficient, with clear opt-out from automatic upstream template updates).
 3. **Live Background & Overlay Tilemap Debugger** built directly into the preview/run loop (alongside `v4.3.3`'s preview-window security hardening and `v4.3.0`–`v4.3.2`'s compile-time dead-asset stripping for audio subpatterns).
@@ -26,23 +27,24 @@ GB Studio `v4.3.3` pairs three concrete mechanisms:
 
 ## 2. History & Evolution (`v4.2.0` → `v4.3.3`, 2026)
 
-| Release | Date | Capabilities Landed | Relevance to ROC Arcade |
-| :--- | :--- | :--- | :--- |
-| **`v4.2.0`–`v4.2.2`** | Feb 2026 | Configurable frame-spread projectile collision checks; `plat_wall_col` read-only field; `scriptBuilder` deprecation; 10-minute plugin compile timeout (up from 1 min); monochrome sprite preview. | Exposes hardware/frame budgets explicitly to creators without hiding deterministic tick costs. |
-| **`v4.3.0`–`v4.3.2`** | Jun 2026 | `.mod` → `.uge` conversion; hUGETracker `.ugi`/`.ugw` import/export; Web MIDI input; MP3/FLAC/WAV export; script editor for instrument subpatterns; **compile-time stripping of unused instrument subpatterns**; GBDK `4.3.0` upgrade. | Automated dead-asset stripping enforces strict cartridge/Wasm size budgets without manual creator cleanup. |
-| **`v4.3.3`** | Dec 3, 2026 | **Live background & overlay tilemap debugger**; **"Eject Web Template"** in Settings; **first-class web template plugins**; improved security in the game preview window; live playback deletion freeze & palette color-correction fixes. | Blueprint for upgrade-safe web portal packaging, preview isolation, and live rendering inspection. |
+| Release               | Date        | Capabilities Landed                                                                                                                                                                                                                       | Relevance to ROC Arcade                                                                                    |
+| :-------------------- | :---------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :--------------------------------------------------------------------------------------------------------- |
+| **`v4.2.0`–`v4.2.2`** | Feb 2026    | Configurable frame-spread projectile collision checks; `plat_wall_col` read-only field; `scriptBuilder` deprecation; 10-minute plugin compile timeout (up from 1 min); monochrome sprite preview.                                         | Exposes hardware/frame budgets explicitly to creators without hiding deterministic tick costs.             |
+| **`v4.3.0`–`v4.3.2`** | Jun 2026    | `.mod` → `.uge` conversion; hUGETracker `.ugi`/`.ugw` import/export; Web MIDI input; MP3/FLAC/WAV export; script editor for instrument subpatterns; **compile-time stripping of unused instrument subpatterns**; GBDK `4.3.0` upgrade.    | Automated dead-asset stripping enforces strict cartridge/Wasm size budgets without manual creator cleanup. |
+| **`v4.3.3`**          | Dec 3, 2026 | **Live background & overlay tilemap debugger**; **"Eject Web Template"** in Settings; **first-class web template plugins**; improved security in the game preview window; live playback deletion freeze & palette color-correction fixes. | Blueprint for upgrade-safe web portal packaging, preview isolation, and live rendering inspection.         |
 
 ## 3. Web Packaging Model: Managed Shell vs. Plugins vs. Eject
 
-| Packaging Tier | How It Works | Upstream Security / Mobile Fixes | Creator Flexibility | Recommended ROC Arcade Usage |
-| :--- | :--- | :--- | :--- | :--- |
-| **Tier 1: Managed Default Shell** | Versioned HTML/JS/Wasm runner shipped by `Launchpad` / ROC Arcade CLI | Automatic on every portal deploy | Standard canvas, keyboard, gamepad, responsive touch D-pad | Default for ~80%+ of the 298-game ROC Arcade catalog |
-| **Tier 2: Web Template Plugins** | Declarative plugin manifest injecting CSS tokens, SVG bezels, custom touch layouts, or leaderboard/telemetry hooks into fixed shell slots | **Automatic** (shell upgrades cleanly around plugin slots) | High for UI/chrome/input mapping without touching Wasm loader | Preferred customization path for themed arcade cabinets & mobile-first games |
-| **Tier 3: Ejected Web Template** | Copies the full HTML/JS/CSS shell into the game repo (`web-template/`), owned by the game author | **Manual** (creator must merge upstream security/mobile patches) | Total (custom WebGL shaders, custom DOM HUDs, bespoke embeds) | Rare escape hatch for flagship showcases or standalone itch.io exports |
+| Packaging Tier                    | How It Works                                                                                                                              | Upstream Security / Mobile Fixes                                 | Creator Flexibility                                           | Recommended ROC Arcade Usage                                                 |
+| :-------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------- | :--------------------------------------------------------------- | :------------------------------------------------------------ | :--------------------------------------------------------------------------- |
+| **Tier 1: Managed Default Shell** | Versioned HTML/JS/Wasm runner shipped by `Launchpad` / ROC Arcade CLI                                                                     | Automatic on every portal deploy                                 | Standard canvas, keyboard, gamepad, responsive touch D-pad    | Default for ~80%+ of the 298-game ROC Arcade catalog                         |
+| **Tier 2: Web Template Plugins**  | Declarative plugin manifest injecting CSS tokens, SVG bezels, custom touch layouts, or leaderboard/telemetry hooks into fixed shell slots | **Automatic** (shell upgrades cleanly around plugin slots)       | High for UI/chrome/input mapping without touching Wasm loader | Preferred customization path for themed arcade cabinets & mobile-first games |
+| **Tier 3: Ejected Web Template**  | Copies the full HTML/JS/CSS shell into the game repo (`web-template/`), owned by the game author                                          | **Manual** (creator must merge upstream security/mobile patches) | Total (custom WebGL shaders, custom DOM HUDs, bespoke embeds) | Rare escape hatch for flagship showcases or standalone itch.io exports       |
 
 ### Minimal ROC Arcade Web-Template Plugin Contract
 
 To prevent arbitrary script injection while delivering 95% of creator customization needs, define a declarative `web-template.toml` (or JSON) plugin schema in each ROC Arcade game manifest:
+
 1. **`[bezel]`**: Optional SVG/PNG frame asset, integer-scaling lock (`nearest` vs. `smooth`), aspect-ratio lock (`4:3`, `16:9`, `10:9`), and CRT/scanline shader preset ID.
 2. **`[touch_controls]`**: Named virtual control preset (`dpad-2btn`, `dpad-4btn`, `twin-stick`, `tap-only`, `card-grid`) with per-button keycode bindings and safe-area inset margins for Android/iOS notches.
 3. **`[chrome_slots]`**: Declarative theme tokens (palette CSS custom properties, font family from allowlisted bundle) and optional toggle flags for `Launchpad` leaderboard drawer, pause/save-state bar, and mute/fullscreen controls.
@@ -53,6 +55,7 @@ To prevent arbitrary script injection while delivering 95% of creator customizat
 GB Studio `v4.3.3` embeds a live background + overlay tilemap inspector directly into its debugger, letting authors see VRAM tile indices, scrolling window seams, and overlay occlusion in real time rather than guessing from opaque screenshots.
 
 For the **ROC Arcade dev runner** (both native desktop and browser Wasm dev mode), build an equivalent **zero-overhead-when-disabled** inspection overlay:
+
 1. **Immutable Frame-Snapshot Handoff**: GB Studio `v4.3.2`–`v4.3.3` had to fix editor freezes caused by mutating music/asset state during live playback. In ROC Arcade, the Roc game loop already computes pure state transitions (`Model -> Input -> Model`); the dev host should capture a **read-only frame snapshot** (tile layers, sprite/entity rects, collision AABBs, audio channel levels, and tick duration) at frame end and render the inspector from that immutable snapshot—never mutating live game memory from the UI thread.
 2. **Inspectable Layers**:
    - **Background & Overlay Tilemap Grid**: Toggleable tile-index overlay, scroll-camera viewport bounds, and dirty-rect redraw highlights (combining GB Studio's tilemap view with Decker's dirty-rect inspection discipline).

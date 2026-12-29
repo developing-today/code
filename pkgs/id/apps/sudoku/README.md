@@ -72,7 +72,7 @@ never included.
 From the repository root (remote CI is the supported verification path):
 
 ```sh
-nix develop ./pkgs/id --command roc test pkgs/id/apps/sudoku/game/main.roc  # 32 inline expects in game/Game.roc
+nix develop ./pkgs/id --command roc test pkgs/id/apps/sudoku/game/main.roc  # 34 inline expects in game/Game.roc
 nix develop ./pkgs/id --command bash pkgs/id/apps/sudoku/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/sudoku/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/sudoku/stdio/build.sh
@@ -98,6 +98,6 @@ and a three-mistake loss to completion.
 
 ### Capabilities & Wants Contract
 
-- **Manifest declaration (`app.toml`)**: `purity = "pure"`, `permissions = []`.
-- **Runtime `wants` (`game/Game.roc:795-796`)**: `wants = |_model| "{}"` emits an empty capability request object on every state under [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md).
+- **Manifest declaration (`app.toml:22-23`)**: `purity = "pure"`, `permissions = []`.
+- **Runtime `wants` (`game/Game.roc:822-823`)**: `wants = |_model| "{}"` emits an empty capability request object on every state under [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol), and [`../../examples/roc-web-wasm/ABI.md#capability-protocol`](../../examples/roc-web-wasm/ABI.md#capability-protocol).
 - **Audit status**: Pure manifest declaration and empty `wants` contract match across `app.toml` and Roc bindings with zero runtime ABI drift observed.

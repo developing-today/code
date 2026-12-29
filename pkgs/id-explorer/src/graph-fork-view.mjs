@@ -87,6 +87,25 @@ function documentChanges(changes) {
   return node;
 }
 
+const percentage = fraction => Number((100 * fraction).toFixed(2)) + "%";
+const neighborLimit = 6;
+
+// No recursive discovery. Only the signed edges in this one authorized
+// view may propose a candidate. Keep the receipts for a fresh scope check.
+function neighborhood({ object, parents, children, related }) {
+  const edges = new Map();
+  for (const id of parents) edges.set(id, object.proof);
+  for (const row of children) edges.set(row.signed.event.data.target, row.id);
+  for (const row of related) {
+    const { source, target } = row.signed.event.data;
+    check(source === object.id || target === object.id);
+    const id = source === object.id ? target : source;
+    if (!edges.has(id)) edges.set(id, row.id);
+  }
+  edges.delete(object.id);
+  return [...edges].slice(0, neighborLimit);
+}
+
 function diff(left, right) {
   const node = box("Revision comparison");
   node.append(line(version("From", left.id), version("To", right.id)));
@@ -95,6 +114,8 @@ function diff(left, right) {
     node.append(el("p", "Line comparison unavailable. Binary, document and incompatible revisions retain their own identities."));
     return node;
   }
+  node.append(el("p", percentage(delta.similarity) + " shared lines", "gf-similarity"),
+    el("p", "Line overlap does not establish ancestry.", "gf-meta"));
   if (!delta.edits.length) node.append(el("p", "No line changes."));
   for (const edit of delta.edits) {
     node.append(el("h4", "Before line " + (edit.start + 1) + " → After line " + (edit.next + 1)));
@@ -107,6 +128,14 @@ function diff(left, right) {
     }
   }
   return node;
+}
+
+// A pair of independently authorized roots need not be related by a fork.
+export function revisionComparison(left, right) {
+  check(tiers.includes(left.classification) && tiers.includes(right.classification));
+  const panel = el("div", null, "gf");
+  panel.append(el("style", css), diff(verify(left), verify(right)));
+  return panel;
 }
 
 const css = `
@@ -244,11 +273,11 @@ export function mountForkView(root, host) {
       workspace.focus();
     }
 
-    function branch(target, label, compareFirst = id) {
+    function branch(target, label, compareFirst = id, prefix = "") {
       const node = el("div", null, "gf-branch");
       node.append(version(label, target));
-      const controls = line(action("Open " + short(target), () => open(target)),
-        action("Compare " + short(target), async () => {
+      const controls = line(action("Open " + prefix + short(target), () => open(target)),
+        action("Compare " + prefix + short(target), async () => {
           const other = (await read(target)).object;
           show(compareFirst === id ? diff(object, other) : diff(other, object));
         }));
@@ -387,30 +416,49 @@ export function mountForkView(root, host) {
       links.append(node);
     }
     if (related.length) side.append(links);
-    if (host.similar) {
+    const nearby = host.similar === "neighbors" ? neighborhood(view) : null;
+    if (nearby ? nearby.length && !object.document && object.file.format !== "bytes" : host.similar) {
       const matches = box("Similar content"), results = el("div");
-      matches.append(el("p", "Shared lines only. No link or parent is inferred.", "gf-meta"),
+      results.setAttribute("aria-live", "polite");
+      const scope = nearby ? "Checks up to six visible parents, children and related posts here." :
+        "Checks the candidates supplied by this host.";
+      async function confirm() {
+        const current = await read(id);
+        if (!live()) return false;
+        if (current.object.proof === object.proof && current.object.classification === object.classification &&
+            current.object.document === object.document &&
+            JSON.stringify(neighborhood(current)) === JSON.stringify(nearby)) return true;
+        await open(id, false);
+        return false;
+      }
+      matches.append(el("p", scope + " Shared lines do not establish ancestry.", "gf-meta"),
         action("Find similar", async () => {
-          const ids = await host.similar(id);
+          results.replaceChildren();
+          if (nearby && !await confirm()) return;
+          const ids = nearby ? nearby.map(([target]) => target) : await host.similar(id);
           const items = [];
           for (const other of new Set(ids)) {
             if (!live()) return;
             if (other === id) continue;
             const candidate = (await read(other)).object;
+            if (!live()) return;
             if (candidate.document || object.document) continue;
             const delta = compareRevisions(object, candidate);
             if (delta.similarity !== null)
               items.push({ other, similarity: delta.similarity });
           }
+          // A missing edge, changed binding, expired login or navigation
+          // during a scan must not leave partial results on screen.
+          if (!live() || (nearby && !await confirm())) return;
           items.sort((a, b) => b.similarity - a.similarity);
           results.replaceChildren(...items.map(({ other, similarity }) =>
-            branch(other, Math.round(similarity * 100) + "% shared").node));
+            branch(other, percentage(similarity) + " shared", id, nearby ? "result " : "").node));
           if (!items.length) results.append(el("p", "No compatible matches."));
         }), results);
       side.append(matches);
     }
 
-    function publish(operation, details, output, classification) {
+    function publish(operation, details, output, classification, guard = run => run()) {
       const node = box("Publication");
       const target = descriptor(output.file);
       verify({ ...output, id: target });
@@ -421,7 +469,7 @@ export function mountForkView(root, host) {
       const save = action("Publish " + operation, async () => {
         check(live() && (!nominate.checked || classification === "public"));
         const data = { ...details, target, classification, nominated: nominate.checked };
-        const record = await host.commit({ operation, data, output });
+        const record = await guard(() => host.commit({ operation, data, output }));
         if (!live()) return;
         check(record?.signed?.event?.data?.target === target && exact(record.id));
         await open(target);
@@ -469,25 +517,103 @@ export function mountForkView(root, host) {
 
     if (children.length >= 2) {
       const selector = box("Compare sibling edits");
-      const chooseSide = (title, index) => {
-        const label = el("label", title);
-        const select = el("select");
-        for (const child of childIds) {
-          const option = el("option", short(child));
-          option.value = child;
-          select.append(option);
+      // Keep only signed edge IDs in a trail. Each navigation reopens
+      // the route from the base within this reader's existing view.
+      const maxDepth = 8, maxChildren = 32;
+      let selection = 0;
+      function changed() {
+        selection++;
+        workspace.replaceChildren(summary);
+      }
+      async function guard(run) {
+        try { return await run(); }
+        catch (error) {
+          // A denied path or stale preview must not leave old content
+          // or publication controls on screen. Reopen under fresh scope.
+          if (live()) {
+            header.replaceChildren(notice, action("Reload branches", () => open(id, false)));
+            panel.replaceChildren(style, header);
+          }
+          throw error;
         }
-        select.selectedIndex = index;
-        label.append(select);
-        select.addEventListener("change", () => workspace.replaceChildren(summary));
-        return { label, select };
-      };
-      const left = chooseSide("Left revision", 0), right = chooseSide("Right revision", 1);
+      }
+      const edges = view => view.children.map(row => {
+        const { target, parents } = row.signed.event.data;
+        check(exact(row.id) && exact(target) && parents.includes(view.object.id));
+        return { target, proof: row.id };
+      });
+      async function walk(path, current, start = read(id)) {
+        let parent = await start;
+        check(current() && parent.object.proof === object.proof &&
+          parent.object.classification === object.classification && parent.object.document === object.document);
+        for (const { target, proof } of path) {
+          check(edges(parent).some(edge => edge.target === target && edge.proof === proof));
+          const next = await read(target);
+          check(current() && next.object.proof === proof && next.parents.includes(parent.object.id));
+          parent = next;
+        }
+        return parent;
+      }
+      function chooseSide(side, index) {
+        const controls = el("div");
+        let path;
+        function render(trail, options, selected) {
+          const label = el("label", side + " revision"), select = el("select");
+          for (const { target } of options) {
+            const option = el("option", short(target));
+            option.value = option.title = target;
+            select.append(option);
+          }
+          select.value = selected.target;
+          check(select.value === selected.target);
+          label.append(select);
+          path = () => [...trail, options[select.selectedIndex]];
+          select.addEventListener("change", changed);
+          function move(back) {
+            changed();
+            const turn = selection, current = () => live() && selection === turn;
+            const route = back ? trail.slice(0, -1) : path();
+            return guard(async () => {
+              const view = await walk(route, current);
+              if (!current()) return;
+              const choices = edges(view);
+              if (!back && (!choices.length || choices.length > maxChildren)) {
+                notice.textContent = choices.length ? "Too many children. Open a narrower branch." :
+                  "No visible children for this revision.";
+                return;
+              }
+              const chosen = back ? trail.at(-1) : choices[0];
+              check(choices.some(edge => edge.target === chosen.target && edge.proof === chosen.proof));
+              render(route, choices, chosen);
+              controls.querySelector("select").focus();
+            });
+          }
+          const name = side.toLowerCase();
+          controls.replaceChildren(label);
+          if (trail.length) controls.append(version("From", trail.at(-1).target),
+            action("Undo " + name, () => move(true)));
+          if (trail.length + 1 < maxDepth) controls.append(action("Advance " + name, () => move(false)));
+          else controls.append(el("span", "Depth limit reached", "gf-meta"));
+        }
+        const initial = edges(view);
+        render([], initial, initial[index]);
+        return { controls, path: () => path() };
+      }
+      const left = chooseSide("Left", 0), right = chooseSide("Right", 1);
       const compare = action(host.preview && host.commit ? "Review merge" : "Compare siblings", async () => {
-        const ids = { base: id, left: left.select.value, right: right.select.value };
-        check(ids.left !== ids.right);
-        const [l, r] = await Promise.all([read(ids.left), read(ids.right)]);
-        const current = () => live() && left.select.value === ids.left && right.select.value === ids.right;
+        changed();
+        const a = left.path(), b = right.path();
+        const ids = { base: id, left: a.at(-1).target, right: b.at(-1).target };
+        if (ids.left === ids.right || a[0].target === b[0].target) {
+          notice.textContent = "Choose different branches and different revisions.";
+          return;
+        }
+        const turn = selection, current = () => live() && selection === turn;
+        const reopen = () => {
+          const start = read(id);
+          return Promise.all([walk(a, current, start), walk(b, current, start)]);
+        };
+        const [l, r] = await guard(reopen);
         if (!current()) return;
         const inputs = [object, l.object, r.object];
         const classification = tiers[Math.max(...inputs.map(input => tiers.indexOf(input.classification)))];
@@ -506,7 +632,11 @@ export function mountForkView(root, host) {
         if (!host.preview || !host.commit) return;
 
         async function preview(resolutions) {
-          const plan = await host.preview({ ...ids, resolutions });
+          const plan = await guard(async () => {
+            if (resolutions.length) await reopen();
+            check(current());
+            return host.preview({ ...ids, resolutions });
+          });
           if (!current() || !panel.contains(resolution)) return;
           const steps = plan.changes && object.document ? [documentChanges(plan.changes)] : [];
           if (plan.conflicts.length) {
@@ -558,13 +688,17 @@ export function mountForkView(root, host) {
             const target = descriptor(plan.output.file);
             if (Object.values(ids).includes(target)) merged.append(el("p", "This result already exists. Choose a different resolution to create a new object."));
             else merged.append(publish("merge", { base: id, parents: [ids.left, ids.right],
-              proof: plan.proof, resolutions }, plan.output, classification));
+              proof: plan.proof, resolutions }, plan.output, classification, run => guard(async () => {
+                await reopen();
+                check(current() && panel.contains(resolution));
+                return run();
+              })));
             resolution.replaceChildren(...steps, merged);
           }
         }
         await preview([]);
       }, true);
-      selector.append(line(left.label, right.label, compare));
+      selector.append(line(left.controls, right.controls), compare);
       main.append(selector);
     }
     main.append(workspace);

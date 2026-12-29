@@ -26,7 +26,12 @@ fn arb_peer_class() -> impl Strategy<Value = PeerClass> {
     ]
 }
 
-fn make_policy(peer_id: &str, class: PeerClass, valid_from: Option<u64>, expires_at: Option<u64>) -> PeerPolicy {
+fn make_policy(
+    peer_id: &str,
+    class: PeerClass,
+    valid_from: Option<u64>,
+    expires_at: Option<u64>,
+) -> PeerPolicy {
     PeerPolicy {
         peer_id: peer_id.to_owned(),
         class,

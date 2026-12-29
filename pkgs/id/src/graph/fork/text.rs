@@ -78,9 +78,18 @@ fn edits(base: &[&str], side: &[&str]) -> Result<Vec<Edit>> {
     Ok(changes)
 }
 
-pub(super) fn compare(left: &str, right: &str) -> Result<Value> {
+pub(super) fn compare(left: &str, right: &str) -> Result<(Value, f64)> {
     let base = lines(left)?;
-    let changes = edits(&base, &lines(right)?)?;
+    let side = lines(right)?;
+    let changes = edits(&base, &side)?;
+    // Each retained line occurs once on both sides. Count only the
+    // unmatched lines, with the same arithmetic order as Explorer's
+    // compareRevisions, including the two-empty-files case.
+    let removed: usize = changes.iter().map(|e| e.end - e.start).sum();
+    let shared = base.len() - removed;
+    let total = base.len() + side.len();
+    let cost = u16::try_from(total - 2 * shared)?;
+    let similarity = 1.0 - f64::from(cost) / f64::from(u16::try_from(total.max(1))?);
     let hunks = changes
         .iter()
         .map(|e| {
@@ -90,7 +99,7 @@ pub(super) fn compare(left: &str, right: &str) -> Result<Value> {
             })
         })
         .collect::<Vec<_>>();
-    Ok(json!(hunks))
+    Ok((Value::Array(hunks), similarity))
 }
 
 #[derive(Serialize)]
@@ -267,6 +276,51 @@ impl Merge {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Oracle: exhaustive insertion/deletion distance on short sequences,
+    /// independent of the production LCS table and edit grouping.
+    #[test]
+    fn test_fork_similarity_matches_minimum_edit_cost() -> Result<()> {
+        fn distance(a: &[&str], b: &[&str]) -> usize {
+            match (a.split_first(), b.split_first()) {
+                (Some((x, xs)), Some((y, ys))) if x == y => distance(xs, ys),
+                (Some((_, xs)), Some((_, ys))) => 1 + distance(xs, b).min(distance(a, ys)),
+                _ => a.len() + b.len(),
+            }
+        }
+
+        let mut cases: Vec<Vec<&str>> = vec![Vec::new()];
+        for len in 0..4 {
+            let mut next = Vec::new();
+            for prefix in cases.iter().filter(|p| p.len() == len) {
+                for line in ["X\n", "X\r\n"] {
+                    let mut rows = prefix.clone();
+                    rows.push(line);
+                    next.push(rows);
+                }
+            }
+            cases.extend(next);
+        }
+        cases.push(vec!["X"]);
+        cases.push(vec!["X\n", "\n", "X"]);
+        for a in &cases {
+            for b in &cases {
+                let cost = u16::try_from(distance(a, b))?;
+                let total = u16::try_from(a.len() + b.len())?;
+                let expected = 1.0 - f64::from(cost) / f64::from(total.max(1));
+                let (_, actual) = compare(&a.concat(), &b.concat())?;
+                assert_eq!(actual.to_bits(), expected.to_bits(), "{a:?} vs {b:?}");
+            }
+        }
+        Ok(())
+    }
+
+    /// Oracle: comparison must refuse inputs beyond either line bound.
+    #[test]
+    fn test_fork_similarity_respects_line_limits() {
+        assert!(compare(&"x\n".repeat(4097), "").is_err());
+        assert!(compare(&"x\n".repeat(2000), &"y\n".repeat(2000)).is_err());
+    }
 
     #[test]
     fn test_fork_disjoint_edits_keep_exact_endings() -> Result<()> {
