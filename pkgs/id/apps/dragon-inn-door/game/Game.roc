@@ -47,7 +47,7 @@ Model : {
     seed : U64,
     rng : U64,
     location : Location,
-    mode : ActiveMode,
+    encounter : List(ActiveMode),
     inn_state : Inn.State,
     fights_left : U64,
     max_fights : U64,
@@ -612,7 +612,7 @@ init = |seed| {
         seed: clean_seed,
         rng: rng0,
         location: Inn,
-        mode: Explore,
+        encounter: [],
         inn_state: Inn.start({}),
         fights_left: daily_max_fights,
         max_fights: daily_max_fights,
@@ -1010,7 +1010,7 @@ apply_death_penalty = |m, hp, rng, killer| {
         {
             ..m,
             rng,
-            mode: Explore,
+            encounter: [],
             location: Inn,
             phase: "lost",
             hero_hp: hp,
@@ -1030,7 +1030,7 @@ apply_death_penalty = |m, hp, rng, killer| {
         {
             ..m,
             rng,
-            mode: Explore,
+            encounter: [],
             location: Inn,
             hero_hp: revived,
             bank: next_bank,
@@ -1206,13 +1206,11 @@ stdio_update = |m, line| {
     }
 }
 
-# Town commands cannot change the world mid-fight. Inspect just the mode
-# tag, never the nested duel, party, equipment or encounter data.
-exploring : ActiveMode -> Bool
-exploring = |mode| match mode {
-    Explore => Bool.True
-    _ => Bool.False
-}
+# A fight has a large party or pair of combatants. Keep that payload out
+# of the record copied on every command. The empty slot means exploration.
+# Each fight replaces the slot in full, and a turn never appends to it.
+active_mode : Model -> ActiveMode
+active_mode = |m| List.first(m.encounter) ?? Explore
 
 combat_refusal : Str -> Str
 combat_refusal = |verb| match verb {
@@ -1264,7 +1262,7 @@ dispatch = |m, cmd| {
         }
         arg1 = List.get(parts, 1) ?? ""
         arg2 = List.get(parts, 2) ?? ""
-        refusal = if exploring(m.mode) { "" } else { combat_refusal(verb) }
+        refusal = if List.is_empty(m.encounter) { "" } else { combat_refusal(verb) }
         if refusal != "" {
             { ..base, notice: refusal }
         } else {
@@ -1323,7 +1321,7 @@ cmd_go = |m, dest| {
 
 cmd_forest : Model -> Model
 cmd_forest = |m| {
-    match m.mode {
+    match active_mode(m) {
         Explore => {
             if m.fights_left == 0 {
                 { ..m, location: Forest, notice: "No forest fights left today! Rest at the Inn or type 'nextday'." }
@@ -1335,7 +1333,7 @@ cmd_forest = |m| {
                     location: Forest,
                     rng: picked.rng,
                     fights_left: m.fights_left - 1,
-                    mode: ForestFight(enc),
+                    encounter: [ForestFight(enc)],
                     notice: "A ${enc.name} ambushes you! (HP ${enc.hp.to_str()}/${enc.max_hp.to_str()}) Type 'attack', 'heal', or 'flee'.",
                 }
             }
@@ -1345,7 +1343,7 @@ cmd_forest = |m| {
 }
 
 cmd_attack : Model -> Model
-cmd_attack = |m| match m.mode {
+cmd_attack = |m| match active_mode(m) {
     Explore => { ..m, notice: "Nothing to attack here. Type 'forest' to hunt or 'dragon' for the boss." }
     ForestFight(enc) => resolve_forest_attack(m, enc)
     MasterDuel(duel) => resolve_duel_attack(m, duel)
@@ -1360,7 +1358,7 @@ resolve_forest_attack = |m, enc| {
         next_journal = Quest.record_event(m.journal, Defeated(enc.quest_tag, 1))
         {
             ..m,
-            mode: Explore,
+            encounter: [],
             xp: m.xp + enc.xp,
             kills: m.kills + 1,
             bank: next_bank,
@@ -1378,7 +1376,7 @@ resolve_forest_attack = |m, enc| {
             {
                 ..m,
                 hero_hp: hit.state,
-                mode: ForestFight(next_enc),
+                encounter: [ForestFight(next_enc)],
                 notice: "You deal ${dmg.to_str()} to ${enc.name} (${next_enc.hp.to_str()}/${enc.max_hp.to_str()}). It hits back for ${hit.hp_lost.to_str()}!",
             }
         }
@@ -1388,7 +1386,7 @@ resolve_forest_attack = |m, enc| {
 resolve_duel_attack : Model, Combat.DuelState -> Model
 resolve_duel_attack = |m, duel| {
     match Combat.duel_step_round(duel) {
-        Err(_) => { ..m, mode: Explore, notice: "Duel ended." }
+        Err(_) => { ..m, encounter: [], notice: "Duel ended." }
         Ok(next_duel) => {
             match next_duel.outcome {
                 Pending => {
@@ -1397,7 +1395,7 @@ resolve_duel_attack = |m, duel| {
                         ..m,
                         rng: next_duel.seed,
                         hero_hp: next_duel.challenger.health,
-                        mode: MasterDuel(next_duel),
+                        encounter: [MasterDuel(next_duel)],
                         notice: "Duel R${last.round.to_str()}: You ${next_duel.challenger.health.hp.to_str()} HP, Turgon ${next_duel.opponent.health.hp.to_str()} HP. ('attack', 'heal', 'flee')",
                     }
                 }
@@ -1411,7 +1409,7 @@ resolve_duel_attack = |m, duel| {
                         {
                             ..m,
                             rng: next_duel.seed,
-                            mode: Explore,
+                            encounter: [],
                             location: Master,
                             level: next_level,
                             hero_hp: next_hp,
@@ -1430,7 +1428,7 @@ resolve_duel_attack = |m, duel| {
                         {
                             ..m,
                             rng: next_duel.seed,
-                            mode: Explore,
+                            encounter: [],
                             hero_hp: { ..revived, lives: m.hero_hp.lives },
                             events: append_event(m.events, "Sparred with Master Turgon and was defeated."),
                             notice: "Master Turgon bests you in training. No lives lost — gear up and try again!",
@@ -1445,7 +1443,7 @@ resolve_duel_attack = |m, duel| {
 resolve_dragon_attack : Model, Combat.BossFight -> Model
 resolve_dragon_attack = |m, fight| {
     match Combat.boss_party_attack(fight, "hero", 100) {
-        Err(_) => { ..m, mode: Explore, notice: "The dragon battle has ended." }
+        Err(_) => { ..m, encounter: [], notice: "The dragon battle has ended." }
         Ok(res1) => {
             if res1.fight.status == Defeated {
                 next_bank = treasury_transfer_to_hero(m.bank, 500, "red dragon hoard")
@@ -1458,7 +1456,7 @@ resolve_dragon_attack = |m, fight| {
                 }
                 {
                     ..m,
-                    mode: Explore,
+                    encounter: [],
                     location: DragonLair,
                     inv: next_inv,
                     bank: next_bank,
@@ -1486,7 +1484,7 @@ resolve_dragon_attack = |m, fight| {
                     Charging(_) => res1.fight
                 }
                 match Combat.boss_tick(f_tele) {
-                    Err(_) => { ..m, mode: Explore, notice: "The dragon battle has ended." }
+                    Err(_) => { ..m, encounter: [], notice: "The dragon battle has ended." }
                     Ok(res2) => {
                         # Carry only health alongside the current boss state.
                         # The rest of the model changes once at turn end.
@@ -1532,7 +1530,7 @@ resolve_dragon_attack = |m, fight| {
                             {
                                 ..m,
                                 hero_hp: after_claw.hp,
-                                mode: DragonFight(after_claw.fight),
+                                encounter: [DragonFight(after_claw.fight)],
                                 rng: after_claw.fight.seed,
                                 notice: "You deal ${res1.damage.to_str()} to Vermithrax (${after_claw.fight.boss.health.hp.to_str()}/${after_claw.fight.boss.health.max_hp.to_str()})${phase_note}.${after_claw.msg}${tele_note}",
                             }
@@ -1546,7 +1544,7 @@ resolve_dragon_attack = |m, fight| {
 
 cmd_heal : Model -> Model
 cmd_heal = |m| {
-    if exploring(m.mode) and m.location == Healer {
+    if List.is_empty(m.encounter) and m.location == Healer {
         if m.hero_hp.hp >= m.hero_hp.max_hp {
             { ..m, notice: "You are already at full health (${m.hero_hp.hp.to_str()}/${m.hero_hp.max_hp.to_str()})." }
         } else {
@@ -1573,11 +1571,11 @@ cmd_heal = |m| {
 # full health before stock and also update their combatant's HP.
 drink_tonic : Model -> Model
 drink_tonic = |m| {
-    target = match m.mode {
+    target = match active_mode(m) {
         MasterDuel(duel) => duel.challenger.health
         _ => m.hero_hp
     }
-    special = match m.mode {
+    special = match active_mode(m) {
         MasterDuel(_) => Bool.True
         DragonFight(_) => Bool.True
         _ => Bool.False
@@ -1591,24 +1589,24 @@ drink_tonic = |m| {
         { ..m, notice: "You are already at full HP." }
     } else {
         next_inv = Inventory.remove_item(m.inv, "tonic", 1) ?? m.inv
-        dose = match m.mode {
+        dose = match active_mode(m) {
             DragonFight(_) => tonic_heal_amount + 5
             _ => tonic_heal_amount
         }
         healed = Health.heal(target, dose)
         msg = "You drink a Red Tonic (+${healed.restored.to_str()} HP)"
         next = { ..m, inv: next_inv, hero_hp: healed.state }
-        match m.mode {
+        match active_mode(m) {
             MasterDuel(duel) => {
                 next_duel = { ..duel, challenger: { ..duel.challenger, health: healed.state } }
-                { ..next, mode: MasterDuel(next_duel), notice: "${msg} during the duel!" }
+                { ..next, encounter: [MasterDuel(next_duel)], notice: "${msg} during the duel!" }
             }
             DragonFight(fight) => {
                 next_party = match List.first(fight.party) {
                     Ok(hc) => [{ ..hc, health: healed.state }]
                     Err(_) => fight.party
                 }
-                { ..next, mode: DragonFight({ ..fight, party: next_party }), notice: "${msg} facing the dragon!" }
+                { ..next, encounter: [DragonFight({ ..fight, party: next_party })], notice: "${msg} facing the dragon!" }
             }
             _ => { ..next, notice: "${msg}. ${tonic_count(next).to_str()} left." }
         }
@@ -1616,17 +1614,17 @@ drink_tonic = |m| {
 }
 
 cmd_flee : Model -> Model
-cmd_flee = |m| match m.mode {
+cmd_flee = |m| match active_mode(m) {
     Explore => { ..m, notice: "You are not in combat." }
     ForestFight(enc) => {
-        { ..m, mode: Explore, location: Inn, notice: "You flee from ${enc.name} back to the Red Dragon Inn." }
+        { ..m, encounter: [], location: Inn, notice: "You flee from ${enc.name} back to the Red Dragon Inn." }
     }
     MasterDuel(duel) => {
         _ = Combat.duel_forfeit(duel, Challenger)
-        { ..m, mode: Explore, location: Inn, notice: "You forfeit the duel with Master Turgon and return to the Inn." }
+        { ..m, encounter: [], location: Inn, notice: "You forfeit the duel with Master Turgon and return to the Inn." }
     }
     DragonFight(_) => {
-        { ..m, mode: Explore, location: Inn, notice: "You escape Vermithrax's fiery breath and retreat to the Inn!" }
+        { ..m, encounter: [], location: Inn, notice: "You escape Vermithrax's fiery breath and retreat to the Inn!" }
     }
 }
 
@@ -1877,7 +1875,7 @@ cmd_challenge = |m| {
                     Ok(active) => {
                         ..m,
                         location: Master,
-                        mode: MasterDuel(active),
+                        encounter: [MasterDuel(active)],
                         notice: "Duel begun vs Master Turgon (HP ${master_c.health.hp.to_str()})! Type 'attack', 'heal', or 'flee'.",
                     }
                     Err(_) => visit_with_notice(m, Master, "Master Turgon is not ready.")
@@ -1898,7 +1896,7 @@ cmd_dragon = |m| {
         {
             ..m,
             location: DragonLair,
-            mode: DragonFight(fight),
+            encounter: [DragonFight(fight)],
             notice: "Vermithrax the Red roars! (HP ${fight.boss.health.hp.to_str()}/${fight.boss.health.max_hp.to_str()}, Phase 1) Type 'attack', 'heal', or 'flee'.",
         }
     }
@@ -1995,7 +1993,7 @@ hint_text = |m| {
     } else if m.phase == "lost" {
         "This hero's tale has ended. Type 'next' for a new hero on day 1 (prestige and wins carry over), or 'reset'."
     } else {
-        match m.mode {
+        match active_mode(m) {
             ForestFight(enc) => {
                 if m.hero_hp.hp * 4 <= m.hero_hp.max_hp and tonic_count(m) > 0 {
                     "Objective: survive ${enc.name} (${enc.hp.to_str()} HP) - 'heal' now, then 'attack'."
@@ -2096,7 +2094,7 @@ danger_line = |m| {
     } else {
         w2
     }
-    w3 = match m.mode {
+    w3 = match active_mode(m) {
         ForestFight(enc) => {
             if Combat.compute_damage(enc.attack, hero_defense(m), 100) >= m.hero_hp.hp {
                 List.append(w2b, "${enc.name}'s next hit can kill you")
@@ -2122,12 +2120,12 @@ danger_line = |m| {
     } else {
         w3
     }
-    w5 = if m.phase == "in_progress" and exploring(m.mode) and m.fights_left == 0 {
+    w5 = if m.phase == "in_progress" and List.is_empty(m.encounter) and m.fights_left == 0 {
         List.append(w4, "no forest fights left today - inn chores or 'nextday'")
     } else {
         w4
     }
-    severe_mode = match m.mode {
+    severe_mode = match active_mode(m) {
         DragonFight(fight) => fight.enraged or fight.telegraph != None
         ForestFight(enc) => Combat.compute_damage(enc.attack, hero_defense(m), 100) >= m.hero_hp.hp
         _ => Bool.False
@@ -2158,7 +2156,7 @@ buttons_list = |m| {
     base = if m.phase == "won" or m.phase == "lost" {
         ["next", "reset", "hint", "help"]
     } else {
-        match m.mode {
+        match active_mode(m) {
             ForestFight(_) => ["attack", "heal", "flee", "hint", "help"]
             MasterDuel(_) => ["attack", "heal", "flee", "hint", "help"]
             DragonFight(_) => ["attack", "heal", "flee", "hint", "help"]
@@ -2271,7 +2269,7 @@ status_header = |m| {
 view_main : Model -> Str
 view_main = |m| {
     header = status_header(m)
-    body = match m.mode {
+    body = match active_mode(m) {
         ForestFight(enc) => {
             "--- FOREST ENCOUNTER ---\nFoe: ${enc.name}  HP ${enc.hp.to_str()}/${enc.max_hp.to_str()}  ATK ${enc.attack.to_str()}  DEF ${enc.defense.to_str()}\nYour ATK ${hero_attack(m).to_str()} | DEF ${hero_defense(m).to_str()} | Tonics ${tonic_count(m).to_str()}\nActions: attack (a) | heal (h) | flee"
         }
@@ -2626,20 +2624,20 @@ expect {
 # 6. Forest encounter resolution awards XP, gold, kill count, and conserves currency.
 expect {
     s = play(init(0), ["forest", "a", "a", "a", "a", "a"])
-    s.kills == 1 and s.xp == 22 and hero_gold(s) == 145 and s.mode == Explore and Currency.conserved(s.bank)
+    s.kills == 1 and s.xp == 22 and hero_gold(s) == 145 and active_mode(s) == Explore and Currency.conserved(s.bank)
 }
 
 # 7. Forest combat damage reduces hero HP while foe lives.
 expect {
     s0 = update(init(0), 1, "forest")
     s1 = update(s0, 1, "attack")
-    s1.hero_hp.hp < s0.hero_hp.hp and s1.mode != Explore
+    s1.hero_hp.hp < s0.hero_hp.hp and active_mode(s1) != Explore
 }
 
 # 8. Fleeing a forest encounter exits back to Explore at the Inn.
 expect {
     s = play(init(0), ["f", "flee"])
-    s.mode == Explore and s.location == Inn and s.fights_left == 9
+    active_mode(s) == Explore and s.location == Inn and s.fights_left == 9
 }
 
 # 9. Cannot travel with `go` while engaged in combat.
@@ -2741,7 +2739,7 @@ expect {
 # 22. Training Master refuses challenge when XP is below threshold.
 expect {
     s = update(init(0), 1, "challenge")
-    s.mode == Explore and Str.contains(s.notice, "Need 40 XP")
+    active_mode(s) == Explore and Str.contains(s.notice, "Need 40 XP")
 }
 
 # 23. Training Master duel starts, resolves, and winning levels up hero with +50g & prestige.
@@ -2759,7 +2757,7 @@ expect {
 # 24. Red Dragon boss fight starts with 3 phases and telegraph/phase mechanics.
 expect {
     s = update(init(0), 1, "dragon")
-    match s.mode {
+    match active_mode(s) {
         DragonFight(f) => f.status == Active and List.len(f.phases) == 3 and f.boss.health.hp == 140
         _ => Bool.False
     }
@@ -2927,7 +2925,7 @@ expect {
     won = { ..init(0), phase: "won", dragon_slain: 1, prestige: 100 }
     n1 = update(won, 1, "next")
     lair = update(n1, 1, "dragon")
-    harder = match lair.mode {
+    harder = match active_mode(lair) {
         DragonFight(f) => f.boss.health.hp == 180 and f.boss.attack == 23
         _ => Bool.False
     }
@@ -3088,12 +3086,12 @@ expect {
     Quest.get_status(talked.journal, "q_forest") == Ok(Active) and
         talked.command_log == ["talk", "reset junk"] and
         Str.contains(talked.notice, "Too many words") and
-        f.mode == Explore and f.fights_left == 10 and
+        active_mode(f) == Explore and f.fights_left == 10 and
         g.location == Inn and vault_gold(b) == 0 and hero_gold(b) == 120 and
         h.hints_used == 0 and h.assist_debt == 0 and
-        u.mode != Explore and u.undos_used == 0 and
-        semi.mode == Explore and Str.contains(semi.notice, "Too many words") and
-        caps.location == Forest and caps.mode != Explore and caps.fights_left == 9
+        active_mode(u) != Explore and u.undos_used == 0 and
+        active_mode(semi) == Explore and Str.contains(semi.notice, "Too many words") and
+        caps.location == Forest and active_mode(caps) != Explore and caps.fights_left == 9
 }
 
 # 49. Hint/undo caps and cost: debt is charged, undoing a hint swaps it
@@ -3117,7 +3115,7 @@ expect {
         capped_hints.hints_used == 20 and capped_hints.assist_debt == 500 and
         score_of(capped_hints) == 0 and Str.contains(capped_hints.notice, "No hints left") and
         !List.contains(buttons_list(capped_hints), "hint") and
-        refused_undo.mode != Explore and Str.contains(refused_undo.notice, "No undos left") and
+        active_mode(refused_undo) != Explore and Str.contains(refused_undo.notice, "No undos left") and
         !List.contains(buttons_list(capped_undos), "undo") and
         won_assist.assist_debt == 25 and won_assist.undos_used == 1
 }
@@ -3203,11 +3201,11 @@ expect {
     wounded = { ..initial, xp: 40, hero_hp: Health.apply_damage(initial.hero_hp, 32).state }
     duel = play(wounded, ["challenge", "heal"])
     dragon = play(wounded, ["dragon", "heal"])
-    duel_hp = match duel.mode {
+    duel_hp = match active_mode(duel) {
         MasterDuel(d) => d.challenger.health.hp
         _ => 0
     }
-    dragon_hp = match dragon.mode {
+    dragon_hp = match active_mode(dragon) {
         DragonFight(f) => match List.first(f.party) {
             Ok(hero) => hero.health.hp
             Err(_) => 0
