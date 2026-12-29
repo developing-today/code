@@ -295,6 +295,11 @@ const ACTIONS_GRANTS: ActionsGrant[] = [
     events: ["push", "workflow_dispatch"],
     names: [FLEET_HOSTED_MCP_TOKEN_NAME, ID_NAV_SERVICE_TOKEN_NAME],
   },
+  {
+    workflow: "id-nav-auto-release.yml",
+    events: ["push", "workflow_dispatch"],
+    names: [ID_NAV_SERVICE_TOKEN_NAME],
+  },
 ];
 
 /** GET /v1/secrets/actions/lookup — a GitHub Actions job may read
