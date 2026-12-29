@@ -67,9 +67,9 @@ fn build_manifest(world_id: &str) -> Result<WorldPreflightManifest, String> {
 #[test]
 fn gemini_platform_declaration_passes_validation_and_conformance() -> Result<(), String> {
     let decl = gemini_platform_declaration(default_surface_identity(BuiltinSurface::Gemini), 1, 0);
-    validate_platform_declaration(&decl, &PROVIDER_REGISTRY).map_err(|err| err.to_string())?;
+    validate_platform_declaration(&decl, None).map_err(|err| format!("{err:?}"))?;
     let report = run_core_conformance_kit(&decl, &PROVIDER_REGISTRY);
-    assert!(report.passed(), "conformance kit failed: {report:?}");
+    assert!(report.all_passed(), "conformance kit failed: {report:?}");
     Ok(())
 }
 

@@ -4,9 +4,9 @@
 //! HTTPS vs. loopback HTTP rules, schema isolation, read-only `SELECT`/`USAGE`
 //! privilege enforcement, and unlisted-relation refusal.
 
-use id_pg::allowlist::{CollectionAllowlist, ColumnDecl};
-use id_pg::registration::{
-    EndpointConfig, EndpointProbe, ObjectKind, Privilege, RegistrationError, RoleGrant, register,
+use id_pg::{
+    CollectionAllowlist, ColumnDecl, EndpointConfig, EndpointProbe, ObjectKind, Privilege,
+    RegistrationError, RoleGrant, register,
 };
 
 fn sample_collection(schema: &str, relation: &str) -> CollectionAllowlist {

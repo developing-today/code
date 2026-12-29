@@ -276,10 +276,10 @@ fn renegotiation_upgrade_succeeds_while_downgrade_keeps_baseline(
 
 #[test]
 fn error_codes_are_distinct_and_empty_peer_rejected() -> Result<(), Box<dyn std::error::Error>> {
-    assert_eq!(
+    assert!(matches!(
         Negotiation::new(standard_policy()?, "  "),
         Err(NegotiationError::EmptyPeerIdentity)
-    );
+    ));
 
     let variants = [
         NegotiationError::MalformedVersion("x".to_owned()),
