@@ -72,7 +72,7 @@ fn build_valid_archive() -> Result<Archive, PcapError> {
         },
         inputs: Inputs {
             input_bundle_cid,
-            redaction_mode: RedactionMode::None,
+            redaction_mode: RedactionMode::PublicReplayable,
             slots: vec![slot],
         },
         dep_closure_cid,
@@ -90,7 +90,7 @@ fn build_valid_archive() -> Result<Archive, PcapError> {
         pipeline_manifest_cid: pipeline_cid.clone(),
         genesis_anchor_cid: genesis,
         created_at_logical: 1_700_000_000,
-        redaction_mode: RedactionMode::None,
+        redaction_mode: RedactionMode::PublicReplayable,
         max_phases: 8,
         hash_profile: HASH_PROFILE.to_owned(),
     };

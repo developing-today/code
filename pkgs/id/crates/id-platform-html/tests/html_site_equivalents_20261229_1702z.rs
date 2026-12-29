@@ -11,7 +11,14 @@ use id_platform_html::{HtmlAppDriver, HtmlPlatformState, render_view_to_html};
 struct StaticHtmlDriver;
 
 impl HtmlAppDriver for StaticHtmlDriver {
-    fn handle_request(&self, _path: &str, _query: Option<&str>, _action: Option<&str>) -> String {
+    // Runtime adjudication (lane C r2): the trait's current surface is
+    // view + handle_input (handle_request was replaced on main); the
+    // driver is a registry filler and returns the same fixed view.
+    fn view(&self) -> String {
+        "Hello from Roc HTML".to_owned()
+    }
+
+    fn handle_input(&self, _input: &str) -> String {
         "Hello from Roc HTML".to_owned()
     }
 }

@@ -31,15 +31,23 @@ fn pcap_cid_digest_roundtrip_and_malformed_prefix_rejection() -> Result<(), Box<
         assert!(Cid::parse(bad).is_err());
     }
 
-    let g1 = genesis_anchor_cid();
-    let g2 = genesis_anchor_cid();
-    assert_eq!(g1, g2);
-
-    let r1 = derive_run_id(&g1, &blob_cid(b"pipeline-v1"), 1);
-    let r2 = derive_run_id(&g1, &blob_cid(b"pipeline-v1"), 1);
-    let r3 = derive_run_id(&g1, &blob_cid(b"pipeline-v1"), 2);
+    // Runtime adjudication (lane C r2): on current main (spec \u00a72.3) a run
+    // id derives from the pipeline manifest CID, the logical creation time
+    // and the gatherer pubkey, and the genesis anchor derives from the run
+    // id; the determinism and discrimination assertions are preserved
+    // against the current signatures.
+    let manifest = blob_cid(b"pipeline-v1");
+    let gatherer = [0x07u8; 32];
+    let r1 = derive_run_id(&manifest, 1, &gatherer);
+    let r2 = derive_run_id(&manifest, 1, &gatherer);
+    let r3 = derive_run_id(&manifest, 2, &gatherer);
     assert_eq!(r1, r2);
     assert_ne!(r1, r3);
+
+    let g1 = genesis_anchor_cid(&r1);
+    let g2 = genesis_anchor_cid(&r1);
+    assert_eq!(g1, g2);
+    assert_ne!(g1, genesis_anchor_cid(&r3));
     Ok(())
 }
 

@@ -52,5 +52,5 @@ fn join_resume_frames_and_unknown_host_frame_folding_preserve_invariants() {
     assert_eq!(shell.head(), 0);
 
     // Rejecting a confirmation when no choice is active yields an error.
-    assert!(shell.confirm("submit", &[]).is_err());
+    assert!(shell.confirm("submit", &serde_json::Map::new()).is_err());
 }
