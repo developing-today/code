@@ -352,7 +352,7 @@
       "workflow": "id-nav-auto-release.yml",
       "address": "https://id-nav.developing-today.workers.dev",
       "next": "Main pushes under pkgs/id/nav-worker/ run typecheck/tests, upload the merge SHA with the ID_NAV_SERVICE_TOKEN fetched from the Fleet Secrets Door, verify the secret and SNAPSHOTS bindings at 0%, promote only after /version matches, and record the deployed commit. The first deploy is the workflow's confirmed bootstrap operation; manual deploy/rollback is through id-nav-auto-release.yml with explicit confirmation.",
-      "lastDeployedCommit": "23d6265152f172f30dd82b36dccffea8ea4b78d2"
+      "lastDeployedCommit": "74d129f3cb40b9e88318c679773331e59c33cfa0"
     },
     {
       "name": "id-mail",
