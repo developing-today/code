@@ -80,7 +80,7 @@ impl AppendListService for CountingFlakyService {
         Ok(self.server.submit(
             &request.attribute,
             &request.object,
-            request.hash,
+            &request.hash,
             &request.submitter,
             &request.signature,
         ))
