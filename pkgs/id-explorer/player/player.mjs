@@ -1301,6 +1301,18 @@ keyPad.addEventListener("touchstart", event => {
   if (event.cancelable && event.target.closest("button[data-held]")) event.preventDefault();
 }, {passive:false});
 
+// Read the active seat's allowance from Roc, including after a restore.
+function syncDominoHint(view) {
+  const button = keyPad.querySelector('[data-key="hint"]');
+  if (!button) return;
+  const seat = /Hints left for ([A-D]): (\d+)/.exec(view);
+  button.disabled = !seat || seat[2] === "0" || !view.includes("[hint]");
+  button.textContent = seat ? `Hint −2 (${seat[2]})` : "Hint −2";
+  button.setAttribute("aria-label", seat
+    ? `Hint, costs 2 points, ${seat[2]} left for ${seat[1]}`
+    : "Hint, costs 2 points, unavailable");
+}
+
 // Window Tax advertises V only while its accepted input path is empty.
 // Use the guest hint so rejected moves and restored games agree with keyboard input.
 function syncWindowTaxLevel(view) {
@@ -1709,6 +1721,7 @@ function controls(kind) {
     $("keys").after(modeBar);
   }
   if (id==="window-tax" || id==="river-crossing") syncWindowTaxLevel(app.view());
+  if (id==="domino-docks") syncDominoHint(app.view());
   if (isDedicatedUtility || shouldHideCommandLine(id)) $("line").hidden=true;
   if (id==="pacifism") {
     for (const [key, title] of [["c","Pilot"],["v","Palette"]]) {
@@ -2581,6 +2594,7 @@ function paint(preserve = false, steering = false) {
   }
   surface.dataset.kind = kind;
   if (id==="window-tax" || id==="river-crossing") syncWindowTaxLevel(view);
+  if (id==="domino-docks") syncDominoHint(view);
   syncDeclaredDeck(view);
   quakeTerminal?.note(parsed.text || view);
   if (scorebook && !pair?.live) scorebook.sync(app.records());
