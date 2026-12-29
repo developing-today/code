@@ -37,14 +37,14 @@ Saves use `HistorySave` (`id-midway-kit`) and `records` emits `match` `app_resul
 
 Declared in `app.toml` (`id = "hex-tactics"`, `name = "Hex Tactics"`, `version = "0.1.0"`, `primary_genre = "tactics"`, `genres = ["tactics", "strategy"]`, `[program]` `kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/hex-tactics"`): supports all eight platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`), using `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/hex-tactics-web.wasm"`, `purity = "pure"`, and `permissions = []`. In `game/Game.roc`, `wants = |_m| "{}"` (no runtime capability subscriptions or requests).
 
-From `pkgs/id/apps/hex-tactics` (`game/Game.roc` carries 19 inline `expect` tests and `game/HexRules.roc` carries 29 inline `expect` tests — 48 total):
+From the repository root (`game/Game.roc` carries 19 inline `expect` tests and `game/HexRules.roc` carries 29 inline `expect` tests — 48 total):
 
 ```sh
-roc test game/main.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
-node test-web.mjs
+nix develop ./pkgs/id --command roc test pkgs/id/apps/hex-tactics/game/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/hex-tactics/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/hex-tactics/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/hex-tactics/stdio/build.sh
+nix develop ./pkgs/id --command node pkgs/id/apps/hex-tactics/test-web.mjs
 ```
 
 ## Host ABI & Platform Contracts
@@ -66,7 +66,8 @@ node test-web.mjs
 - **Wants & capability parity**: [`game/Game.roc`](game/Game.roc) lines 144–145
   return `wants = |_m| "{}"` (exercised by inline `wants` `expect` checks at
   `game/Game.roc:1339-1340`; zero runtime host subscriptions or capability
-  requests per [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)),
+  requests per [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and
+  [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)),
   matching [`app.toml`](app.toml) lines 22–23 (`purity = "pure"`, `permissions = []`;
-  `Game.program` at `game/Game.roc:59`, 19 inline `expect` checks in `game/Game.roc`
+  `Game.program` at `game/Game.roc:49-59`, 19 inline `expect` checks in `game/Game.roc`
   plus 29 in `game/HexRules.roc`, 48 total).

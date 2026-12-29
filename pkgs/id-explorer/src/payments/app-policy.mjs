@@ -75,8 +75,8 @@ export function shopPayment(env, world, unit) {
 function shopHeads(env, unit, request, policy) {
   const heads = [];
   for (const op of request.proposal?.intent?.ops ?? []) {
-    if (!["charge", "purchase"].includes(op?.kind)) continue;
-    const key = op.kind === "purchase" ? op.proposal?.key : op.actor?.signer;
+    if (!["charge", "purchase"].includes(op?.kind) && !(op?.kind === "marketplace-order" && op.proposal)) continue;
+    const key = op.kind === "charge" ? op.actor?.signer : op.proposal?.key;
     const binding = policy.bindings?.[key];
     if (binding) heads.push(shopPayment(env, binding.world, unit));
     else requireBinding(env.WORLD_STORE_UNITS === undefined);

@@ -79,9 +79,39 @@ inactive slots and count overlapping active areas separately.
 - **Responsive breakpoints**: `Layout.breakpoint_px` (`XL >= 1280`, `LG >= 1024`, `MD >= 640`, else `SM`) and `Layout.breakpoint_cols` (`XL >= 120`, `LG >= 90`, `MD >= 60`, else `SM`) classify viewports; `Layout.split_for_breakpoint(node, bp)` splits a layout into switchable `PageView` pages while preserving `slot_id` and `session_id`.
 - **JSON serialization**: `Layout.encode(node)` and `Layout.decode(str)` (`Try(LayoutNode, [InvalidJson])`) round-trip layout trees.
 
-## Track allocation
+## Track allocation (`FlexTrack.roc`)
 
-`FlexTrack` allocates space between tracks after deducting the gap.
-The consumer package includes `FlexTrack2320z` and checks the odd
-remainder explicitly. `LayoutBoundary1820z` and `LayoutPresets0526z`
-cover exact slot geometry and the preset list.
+Pure 1D deterministic track distribution and gap/clamping helpers for cross-platform layouts.
+
+- **Types**:
+  - `SplitTwo : { first : U64, second : U64, gap : U64 }`
+  - `TrackBounds : { min_size : U64, max_size : U64 }`
+- **Functions**:
+  - `FlexTrack.clamp_size : U64, TrackBounds -> U64` — Clamps a track size into `[bounds.min_size, bounds.max_size]` (when `min_size > max_size`, `min_size` wins).
+  - `FlexTrack.available_space : U64, U64, U64 -> U64` — Computes usable content space after subtracting `(count - 1) * gap` from `total`, saturating at `0` (and returning `total` when `count <= 1`).
+  - `FlexTrack.split_two : U64, U64, U64, U64 -> Try(SplitTwo, [ZeroWeight])` — Splits `total` across two weighted tracks separated by `gap`, assigning any integer division remainder to `first`, or returning `Err(ZeroWeight)` when `weight_a + weight_b == 0`.
+  - `FlexTrack.equal_track_size : U64, U64, U64, U64 -> Try(U64, [ZeroCount, OutOfRange])` — Computes the exact size of track `index` across `count` tracks with `gap`, distributing any remainder `+1` to the first `rem` tracks, or returning `Err(ZeroCount)` (`count == 0`) or `Err(OutOfRange)` (`index >= count`).
+
+## Testing
+
+Run with the repository-pinned Roc compiler on Fleet:
+
+```sh
+roc test pkgs/id/packages/id-layout/tests/package.roc
+```
+
+The [test manifest](tests/package.roc) aliases `layout: "../package.roc"` and runs:
+
+- [Consumer](tests/Consumer.roc) (20 `expect` assertions)
+- [FlexTrack2320z](tests/FlexTrack2320z.roc) (21 `expect` assertions, including odd-remainder checks)
+- [LayoutBoundary1820z](tests/LayoutBoundary1820z.roc) (5 `expect` assertions covering exact slot geometry)
+- [LayoutPresets0526z](tests/LayoutPresets0526z.roc) (3 `expect` assertions covering the built-in preset list)
+
+## Scheduled CI & Fleet Registry
+
+Automated checks and scheduled runs covering `pkgs/id` packages are tracked in
+the repository's central schedule registry and GitHub Actions workflows:
+
+- [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
+- [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC).
+- [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC).

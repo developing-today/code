@@ -10,6 +10,9 @@ export interface GraphSessionEnv {
   GRAPH_CALLER_CONTEXT_SECRET?: string;
   GRAPH_CALLER_CONTEXT_ISSUER?: string;
   GRAPH_CALLER_CONTEXT_AUDIENCE?: string;
+  // Comparison only. Never fill a graph setting from the world service.
+  WORLD_CALLER_CONTEXT_SECRET?: string;
+  WORLD_CALLER_CONTEXT_AUDIENCE?: string;
 }
 
 // Shared with the redacted capabilities report. These checks neither
@@ -26,16 +29,32 @@ export interface SessionContextSettings {
 
 export function sessionContextConfigured(
   settings: SessionContextSettings,
+  graphEnv?: GraphSessionEnv,
 ): settings is Required<SessionContextSettings> {
   const { issuer, audience, secret } = settings;
-  return (
-    typeof issuer === "string" &&
-    issuer.trim() !== "" &&
-    typeof audience === "string" &&
-    audience.trim() !== "" &&
-    typeof secret === "string" &&
-    new TextEncoder().encode(secret).byteLength >= 32
-  );
+  if (
+    typeof issuer !== "string" ||
+    issuer.trim() === "" ||
+    typeof audience !== "string" ||
+    audience.trim() === "" ||
+    typeof secret !== "string"
+  )
+    return false;
+  const encoder = new TextEncoder();
+  const key = encoder.encode(secret);
+  if (key.length < 32) return false;
+  if (!graphEnv) return true;
+
+  // Graph contexts use the world wire format, but the audience and
+  // key must each be dedicated, even while the other service is offline.
+  const worldAudience = graphEnv.WORLD_CALLER_CONTEXT_AUDIENCE;
+  if (typeof worldAudience === "string" && audience.trim() === worldAudience.trim()) return false;
+  if (secret.trim() === "") return false;
+  const worldSecret = graphEnv.WORLD_CALLER_CONTEXT_SECRET;
+  if (typeof worldSecret !== "string") return true;
+  // Compare the bytes used by mintWorldCallerContext, not JS code units.
+  const other = encoder.encode(worldSecret);
+  return key.length !== other.length || !key.every((byte, index) => byte === other[index]);
 }
 
 export function isGraphSessionPath(path: string): boolean {
@@ -67,7 +86,7 @@ export async function graphSessionFetch(
     audience: env.GRAPH_CALLER_CONTEXT_AUDIENCE,
     secret: env.GRAPH_CALLER_CONTEXT_SECRET,
   };
-  if (!isGraphSessionService(service) || !sessionContextConfigured(settings)) throw unavailable();
+  if (!isGraphSessionService(service) || !sessionContextConfigured(settings, env)) throw unavailable();
   const { issuer, audience, secret } = settings;
 
   let response: Response;

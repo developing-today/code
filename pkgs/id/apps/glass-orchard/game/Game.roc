@@ -4,6 +4,7 @@ import lib.RocJson
 # that rack's next shape. The fruit is visible through every layer.
 Totals : { amber : U64, blue : U64 }
 Model : {
+    local_only : Bool,
     board : List(Str),
     moves : List(U64),
     cursor : U64,
@@ -56,6 +57,7 @@ hint_notice = "Hint used: cursor is on the best pane start"
 # only works on the layout it was memorised for.
 init : U64 -> Model
 init = |seed| {
+    local_only: seed == 18446744073709551615,
     board: List.repeat(".", 25),
     moves: [],
     cursor: 0,
@@ -67,7 +69,7 @@ init = |seed| {
     notice: "",
     round: 1,
     hints: 0,
-    seed: seed % 25,
+    seed: if seed == 18446744073709551615 { 0 } else { seed % 25 },
     retries: 0,
     conceded: "",
 }
@@ -78,6 +80,7 @@ init = |seed| {
 # so a reset cannot launder a hint or retry penalty away.
 fresh : Model, U64 -> Model
 fresh = |m, round| {
+    local_only: m.local_only,
     board: List.repeat(".", 25),
     moves: [],
     cursor: 0,
@@ -288,7 +291,9 @@ update = |m, pid, raw| {
         Ok(b) => b >= 48 and b <= 57
         Err(_) => Bool.False
     }
-    if pid == 0 {
+    if pid == 0 and m.local_only {
+        m
+    } else if pid == 0 {
         { ..m, notice: "ERROR: no player id" }
     } else if ev == "p" {
         if pid == cpu_seat { { ..m, notice: "ERROR: that player id is reserved for the cpu seat" } }
@@ -456,7 +461,12 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 wants : Model -> Str
-wants = |_m| "{\"v\":1,\"subscribe\":[\"players\"],\"requests\":[]}"
+wants = |m|
+    if m.local_only {
+        "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+    } else {
+        "{\"v\":1,\"subscribe\":[\"players\"],\"requests\":[]}"
+    }
 
 encode : RocJson -> Str
 encode = |doc| match RocJson.encode(doc) {
@@ -489,19 +499,25 @@ records = |m| encode(RocJson.Object([
 # (round, hints, notice) and version 1 saves (seats, cursor, moves)
 # still restore, as layout 0 with no retries and no concede.
 snapshot : Model -> Str
-snapshot = |m| encode(RocJson.Object([
-    { key: "v", value: RocJson.Number("3") },
-    { key: "first", value: RocJson.String(m.first.to_str()) },
-    { key: "second", value: RocJson.String(m.second.to_str()) },
-    { key: "cursor", value: RocJson.String(m.cursor.to_str()) },
-    { key: "moves", value: RocJson.Array(List.map(m.moves, |n| RocJson.String(n.to_str()))) },
-    { key: "round", value: RocJson.String(m.round.to_str()) },
-    { key: "hints", value: RocJson.String(m.hints.to_str()) },
-    { key: "notice", value: RocJson.String(m.notice) },
-    { key: "seed", value: RocJson.String(m.seed.to_str()) },
-    { key: "retries", value: RocJson.String(m.retries.to_str()) },
-    { key: "conceded", value: RocJson.String(m.conceded) },
-]))
+snapshot = |m| {
+    fields = [
+        { key: "v", value: RocJson.Number("3") },
+        { key: "first", value: RocJson.String(m.first.to_str()) },
+        { key: "second", value: RocJson.String(m.second.to_str()) },
+        { key: "cursor", value: RocJson.String(m.cursor.to_str()) },
+        { key: "moves", value: RocJson.Array(List.map(m.moves, |n| RocJson.String(n.to_str()))) },
+        { key: "round", value: RocJson.String(m.round.to_str()) },
+        { key: "hints", value: RocJson.String(m.hints.to_str()) },
+        { key: "notice", value: RocJson.String(m.notice) },
+        { key: "seed", value: RocJson.String(m.seed.to_str()) },
+        { key: "retries", value: RocJson.String(m.retries.to_str()) },
+        { key: "conceded", value: RocJson.String(m.conceded) },
+    ]
+    saved = if m.local_only {
+        List.append(fields, { key: "local_only", value: RocJson.Number("1") })
+    } else { fields }
+    encode(RocJson.Object(saved))
+}
 
 snapshot_v2 : Model -> Str
 snapshot_v2 = |m| encode(RocJson.Object([
@@ -623,6 +639,10 @@ restore = |s|
                     c = number(RocJson.get_or_null(doc, "cursor"))
                     r = number(RocJson.get_or_null(doc, "round"))
                     h = number(RocJson.get_or_null(doc, "hints"))
+                    local_only = match RocJson.as_number(RocJson.get_or_null(doc, "local_only")) {
+                        Ok(text) => text == "1"
+                        Err(_) => Bool.False
+                    }
                     sd = number(RocJson.get_or_null(doc, "seed"))
                     rt = number(RocJson.get_or_null(doc, "retries"))
                     note = match RocJson.as_string(RocJson.get_or_null(doc, "notice")) {
@@ -642,7 +662,7 @@ restore = |s|
                         # Legacy saves have no seed field (sd == 0,
                         # the canonical layout they were played on).
                         replay = List.fold(List.map(items, number), fresh({ ..init(sd), first: a, second: b }, if r == 0 { 1 } else { r }), place)
-                        candidate = { ..replay, cursor: c, first: a, second: b, round: r, hints: h, notice: note, seed: sd, retries: rt, conceded: cd }
+                        candidate = { ..replay, local_only: local_only, cursor: c, first: a, second: b, round: r, hints: h, notice: note, seed: sd, retries: rt, conceded: cd }
                         legacy2 = { ..candidate, seed: 0, retries: 0, conceded: "" }
                         legacy = { ..candidate, round: 1, hints: 0, notice: "", seed: 0, retries: 0, conceded: "" }
                         fixed = List.len(items) == 12
@@ -948,4 +968,26 @@ expect {
     and Str.contains(view(lobby), "Buttons: left | right | up | down | hint | pair | cpu | reset")
     and Str.contains(view(finish), "Buttons: next | reset")
     and Str.contains(view(finish), "grade S")
+}
+
+# Oracle: the reserved launch starts at seed zero with no live inputs.
+# Ordinary saves stay compatible and participant commands survive restore.
+expect {
+    live_start = init(0)
+    local_start = init(18446744073709551615)
+    join_event = "{\"cap\":\"players\",\"event\":\"joined\",\"participant\":{\"id\":7,\"name\":\"Ann\"}}"
+    played = update(update(local_start, 1, "x"), 1, "z")
+    rematch = update({ ..finish, local_only: Bool.True }, 1, "next")
+    local_start == { ..live_start, local_only: Bool.True }
+    and wants(live_start) == "{\"v\":1,\"subscribe\":[\"players\"],\"requests\":[]}"
+    and wants(restore(snapshot(live_start))) == wants(live_start)
+    and wants(local_start) == "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+    and update(local_start, 0, join_event) == local_start
+    and restore(snapshot(played)) == played
+    and wants(played) == wants(local_start)
+    and wants(update(played, 1, "reset")) == wants(local_start)
+    and !(Str.contains(snapshot(live_start), "local_only"))
+    and List.len(played.moves) == 2
+    and rematch.local_only and rematch.seed == 1
+    and restore(snapshot(rematch)) == rematch
 }

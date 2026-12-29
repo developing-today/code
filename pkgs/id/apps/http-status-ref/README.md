@@ -14,10 +14,14 @@ Declared in `app.toml`:
 
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/http-status-ref/core/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/http-status-ref/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/http-status-ref/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/http-status-ref/stdio/main.roc
 nix develop ./pkgs/id --command bash pkgs/id/apps/http-status-ref/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/http-status-ref/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/http-status-ref/stdio/build.sh
 node pkgs/id/apps/http-status-ref/test-web.mjs
+python3 -I pkgs/id/scripts/roc_app_census.py --check --app http-status-ref
 ```
 
 ## Commands & Input Limits
@@ -75,3 +79,11 @@ Value parsing is performed for `Cache-Control` (directive breakdown), `Retry-Aft
 - **Wants & Capabilities ([`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), [`roc-world` Capability Protocol](../../examples/roc-world/ABI.md#capability-protocol))**:
   [`core/App.roc`](core/App.roc) (lines 31–32) implements `wants = |_model| "{}"`,
   matching `purity = "pure"` and `permissions = []` in [`app.toml`](app.toml).
+
+## Fleet Schedule & CI References
+
+Automated checks and scheduled runs covering `pkgs/id` components are tracked in the repository's central schedule registry and GitHub Actions workflows:
+
+- [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
+- [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC).
+- [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC).

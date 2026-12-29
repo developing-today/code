@@ -32,15 +32,15 @@ Choosing a synchronization and replication tier for `developing-today/code` requ
 
 ## 3. Sync Architecture, Protocols & State Models
 
-| Dimension | ElectricSQL `v1.5+` (Self-Hosted) | TinyBase `v10.1` (`MergeableStore`) | RxDB (HTTP Replication) | `rqlite` `v10.10+` |
-| :--- | :--- | :--- | :--- | :--- |
-| **Primary Runtime** | Elixir/OTP server + TS/Elixir clients | Zero-dep JS/TS (browser, Node, edge) | JS/TS client + any backend API | Single Go binary + embedded SQLite |
-| **Read Sync Protocol** | `GET /v1/shape` immutable HTTP chunks | Bucketed CRDT hash diff over WebSocket | Checkpoint `pull` batch + `pullStream` | HTTP/JSON SQL API + Raft read levels |
-| **Offline Write Path** | App-implemented (external API + queue) | Native CRDT local writes + auto-merge | Local `RxStorage` + `push` batch queue | Server-side Raft leader writes only |
-| **Conflict Model** | Delegated to Postgres/app mutation API | Deterministic cell/value HLC CRDT merge | Client-side `conflictHandler` (master wins default) | Strongly consistent Raft log ordering |
-| **Deletion Semantics** | Postgres WAL delete events in shape log | `undefined` cell/value tombstones | Soft-delete `_deleted: true` tombstones | Standard SQLite `DELETE` via Raft |
-| **Auth / Multi-Tenancy** | App proxy/middleware + Shape filters | `v10.1` server-authorized hub peer | App backend auth on `pull`/`push` | Auth file / RBAC + TLS/mTLS |
-| **Best Fit in Our Stack** | Read-heavy Postgres dashboards via CDN | Lightweight offline client state (`id`/`atlas`) | Schema-heavy JS offline-first web apps | `fleet` / Talos HA control-plane tables |
+| Dimension                 | ElectricSQL `v1.5+` (Self-Hosted)       | TinyBase `v10.1` (`MergeableStore`)             | RxDB (HTTP Replication)                             | `rqlite` `v10.10+`                      |
+| :------------------------ | :-------------------------------------- | :---------------------------------------------- | :-------------------------------------------------- | :-------------------------------------- |
+| **Primary Runtime**       | Elixir/OTP server + TS/Elixir clients   | Zero-dep JS/TS (browser, Node, edge)            | JS/TS client + any backend API                      | Single Go binary + embedded SQLite      |
+| **Read Sync Protocol**    | `GET /v1/shape` immutable HTTP chunks   | Bucketed CRDT hash diff over WebSocket          | Checkpoint `pull` batch + `pullStream`              | HTTP/JSON SQL API + Raft read levels    |
+| **Offline Write Path**    | App-implemented (external API + queue)  | Native CRDT local writes + auto-merge           | Local `RxStorage` + `push` batch queue              | Server-side Raft leader writes only     |
+| **Conflict Model**        | Delegated to Postgres/app mutation API  | Deterministic cell/value HLC CRDT merge         | Client-side `conflictHandler` (master wins default) | Strongly consistent Raft log ordering   |
+| **Deletion Semantics**    | Postgres WAL delete events in shape log | `undefined` cell/value tombstones               | Soft-delete `_deleted: true` tombstones             | Standard SQLite `DELETE` via Raft       |
+| **Auth / Multi-Tenancy**  | App proxy/middleware + Shape filters    | `v10.1` server-authorized hub peer              | App backend auth on `pull`/`push`                   | Auth file / RBAC + TLS/mTLS             |
+| **Best Fit in Our Stack** | Read-heavy Postgres dashboards via CDN  | Lightweight offline client state (`id`/`atlas`) | Schema-heavy JS offline-first web apps              | `fleet` / Talos HA control-plane tables |
 
 ### Protocol Mechanics Worth Highlighting
 

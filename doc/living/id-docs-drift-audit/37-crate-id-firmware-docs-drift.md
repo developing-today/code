@@ -1,0 +1,36 @@
+# ID Docs Drift Audit -- Slice 37: Crate `id-firmware` Docs and Book Contract
+
+- **Snapshot commit**: `b27a9e01dd04896a1e166e7d379d2a287be75789`
+- **Generated (UTC)**: `2026-12-29T03:26:00Z`
+- **Tracking**: Refs #20792, Refs #18437, Refs #20785
+- **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`)
+
+## Coverage Statement
+
+- **Audited docs**:
+  - `pkgs/id/firmware/Cargo.toml:1-38`
+  - `pkgs/id/firmware/src/lib.rs:1-38`
+  - `pkgs/id/book/library/crates.md:19,23,75`
+  - `pkgs/id/book/development/layout.md:60`
+  - `pkgs/id/book/library/facade.md:100,119`
+- **Claims extracted**: `8`
+- **Verdicts**: `8` holds | `0` drifted | `0` unverifiable
+
+## Behavioural and Contract Claims
+
+| ID | Doc `file:line` | Claim Summary | Code Evidence (`file:line`) | Verdict | Disposition |
+| --- | --- | --- | --- | --- | --- |
+| `FW-01` | `pkgs/id/book/library/crates.md:75`; `layout.md:60` | `id-firmware` lives at `pkgs/id/firmware/` outside `crates/` and declares `3` public modules (`device`, `target`, `thin_profile`). | `pkgs/id/firmware/src/lib.rs:28-30` (`pub mod device;`, `pub mod target;`, `pub mod thin_profile;`); `pkgs/id/firmware/src/device.rs` (302 lines), `target.rs` (30 lines), `thin_profile.rs` (854 lines). | **holds** | None |
+| `FW-02` | `pkgs/id/book/library/crates.md:75` | Crate root re-exports `FirmwareDevice`, `JitteredBackoff`, `ThinClient`, `DeviceManifest` (from `id-caps`), and the broker contract (`Authenticator`, `BrokerError`, `Credential`, `FakeBroker`, `MIN_TIME_TICK_MS`, `PROTOCOL_VERSION`, `RECONNECT_CAP_MS`, `backoff_delay_ms`, `topics`). | `pkgs/id/firmware/src/lib.rs:32-38` matches every named re-export verbatim. | **holds** | None |
+| `FW-03` | `pkgs/id/book/library/crates.md:23,75`; `facade.md:119` | Production dependencies include root `id` with `default-features = false, features = ["world"]`, `id-caps`, and `id-wire` (plus `anyhow` and `serde_json`). | `pkgs/id/firmware/Cargo.toml:25-30` (`anyhow`, `id` with `default-features = false, features = ["world"]`, `id-caps`, `id-wire`, `serde_json`). | **holds** | None |
+| `FW-04` | `pkgs/id/book/library/crates.md:75`; `firmware/Cargo.toml:21-23` | Single Cargo feature `host-test = []` enables the FakeDevice conformance suite in `tests/conformance.rs`. | `pkgs/id/firmware/Cargo.toml:21-23` (`host-test = []`); `pkgs/id/firmware/tests/conformance.rs` (278 lines); `src/lib.rs:24-26`. | **holds** | None |
+| `FW-05` | `pkgs/id/book/library/crates.md:23,75`; `layout.md:60` | `id-firmware` is a workspace member outside `default-members` with zero workspace dependents. | `pkgs/id/Cargo.toml:51` (`"firmware"` in `workspace.members`), absent from `default-members` (`pkgs/id/Cargo.toml:69-95`), no workspace manifest depends on `id-firmware`. | **holds** | None |
+| `FW-06` | `pkgs/id/book/library/facade.md:100` | Nothing from `id-firmware` is re-exported at `id::` paths on the root facade crate. | `pkgs/id/Cargo.toml` does not depend on `id-firmware`. | **holds** | None |
+| `FW-07` | `pkgs/id/book/getting-started/shape.md:49` | `id-firmware` includes a binary entrypoint `src/main.rs`. | `pkgs/id/firmware/src/main.rs` exists in the repository. | **holds** | None |
+| `FW-08` | `pkgs/id/firmware/Cargo.toml:32-38` | Clippy `correctness` lint group is pinned at `deny` with `priority = -1` (workspace audit `#25105`). | `pkgs/id/firmware/Cargo.toml:38` (`correctness = { level = "deny", priority = -1 }`). | **holds** | None |
+
+## Re-runnable Verification Method
+
+- `grep -cE '^pub mod [a-zA-Z0-9_]+;' pkgs/id/firmware/src/lib.rs`
+- `cargo test -p id-firmware --features host-test`
+- `python3 scripts/docs-check/check_books.py --book id --strict-no-baseline`

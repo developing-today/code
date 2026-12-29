@@ -141,14 +141,22 @@ a normalized run list. The counts do not imply a serialized wire size.
 - `FrameDelta`
   - Types: `Edit := { index : U64, byte : U8 }`, `Envelope := { size : U64, edits : List(Edit) }`, `Failure := [LengthMismatch, OverBudget, Malformed]`, `Storage := [Raw, Sparse]`, `Measurement := { raw_bytes : U64, sparse_bytes : U64, changed : U64, smaller : Storage }`, `WindowFailure := [InvalidDelta(Failure), Outside]`.
   - Functions: `between`, `apply`, `reverse_edits`, `encode`, `decode`, `apply_envelope`, `decode_and_apply`, `measure_between`, `encoded_len`, `is_noop`, `changed_count`, `invert`, `compose`, `encode_between`, `apply_window`, `decode_and_apply_window`, `envelope_is_noop` (true when an envelope has no replacements), `envelope_wire_len` (`5 + 3 * len(edits)`), `prefers_sparse` (true when sparse delta encoding is strictly smaller than raw), `bytes_saved` (bytes saved relative to raw storage, `0` when raw is smaller or equal).
+- `ByteHeader`
+  - Constants: `max_u16` (`65535`), `max_u32` (`4294967295`).
+  - Functions: `encode_u16_le`, `encode_u16_be`, `decode_u16_le`, `decode_u16_be`, `encode_u32_le`, `encode_u32_be`, `decode_u32_le`, `decode_u32_be`.
+- `Checksum`
+  - Constants: `fletcher16_mod` (`255`), `adler32_mod` (`65521`).
+  - Functions: `fletcher16`, `verify_fletcher16`, `adler32`, `verify_adler32`.
 
 ## Binary framing and checksums
 
 `ByteHeader` reads and writes fixed-width unsigned 16-bit and 32-bit values
 in either byte order. `Checksum` computes and verifies Fletcher-16 and Adler-32.
-The consumer suite exercises these exports, including truncated headers and
-a mutated payload. `CodecEdge1925z` and `FrameDeltaVarint0808z` also exercise
-canonical encodings, edit inversion and malformed inputs.
+The [consumer suite](tests/package.roc) exposes seven test modules: `Consumer`
+(truncated headers, mutated payloads, and RLE basics), `VarintConsumer`,
+`DeltaConsumer`, `CheckpointConsumer`, `ByteHeaderRle0629z` (framing and RLE
+windows), `CodecEdge1925z`, and `FrameDeltaVarint0808z` (canonical encodings,
+edit inversion, and malformed inputs).
 
 ## Scheduled CI & Fleet Registry
 

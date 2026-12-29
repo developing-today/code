@@ -6,6 +6,7 @@ import { readBoundedJson } from "./bounded-body.mjs";
 import { validPersonID } from "./linked-ids.mjs";
 import { canReadNamespace } from "./namespace-policy.mjs";
 import { activeAccount, catalogRoot } from "./namespace-state.mjs";
+import { publicationTransfer, publishedTransfer } from "./storage-file-transport.mjs";
 import { storageHost } from "./storage-host.mjs";
 
 const check = ok => { if (!ok) throw Error("storage-unavailable"); };
@@ -17,7 +18,7 @@ const reply = (value, status = 200) => Response.json(value, { status, headers: {
 } });
 
 export function privateStorage(storage, { accounts, origin, operator, approve, adminEmails = "",
-  member, authorize, ceiling, classification, transfer, meter, maxChunkBytes, retentionMs, now = Date.now }) {
+  member, authorize, ceiling, classification, transfer, meter, resolveFile, resolvePublished, authorizePublic, maxChunkBytes, retentionMs, now = Date.now }) {
   check(new URL(origin).origin === origin && origin.startsWith("https://") &&
     [operator, approve, authorize, ceiling, classification, transfer, meter].every(fn => typeof fn === "function"));
   const authority = accounts.namespaces;
@@ -25,7 +26,7 @@ export function privateStorage(storage, { accounts, origin, operator, approve, a
   function actor(session) {
     const live = accounts.links.identity(session.hash);
     check(!session.signal.aborted && live?.id === session.id && live.root === session.id &&
-      activeAccount(authority.sql, session.id));
+      activeAccount(authority.sql, session.id) && (!session.live || session.live()));
     return live.id;
   }
   async function authenticate(request) {
@@ -40,7 +41,7 @@ export function privateStorage(storage, { accounts, origin, operator, approve, a
   const admin = session => accounts.isSuperRootAdmin(actor(session), adminEmails) === true;
   const belongs = (session, account, action) => member?.(actor(session), account, action) === true;
   const host = storageHost(storage, {
-    authority, operator, actor, classification, transfer, meter, maxChunkBytes, retentionMs, now,
+    authority, operator, actor, classification, transfer, meter, authorizePublic, maxChunkBytes, retentionMs, now,
     member: belongs, ceiling: session => ceiling(actor(session)),
     authorize: (session, scope) => authorize(actor(session), scope),
     access(session, account, namespace) {
@@ -115,6 +116,10 @@ export function privateStorage(storage, { accounts, origin, operator, approve, a
   }
   async function fetch(request) {
     try {
+      if (typeof resolveFile === "function" && request.url.startsWith(origin + "/private/storage/file/")) {
+        const session = await authenticate(request);
+        return await publicationTransfer(request, { origin, resolveFile, session, host, actor });
+      }
       check(request.url === origin + "/private/storage" &&
         request.headers.get("content-type")?.split(";")[0] === "application/json");
       const session = await authenticate(request);
@@ -129,11 +134,22 @@ export function privateStorage(storage, { accounts, origin, operator, approve, a
     }
   }
 
+  // A separate, unmounted handler. Private endpoints never accept a
+  // public operation. Every pre-delivery refusal has the same response.
+  async function fetchPublished(request) {
+    try {
+      check(typeof resolvePublished === "function" && typeof authorizePublic === "function");
+      return await publishedTransfer(request, { origin, host, resolvePublished });
+    } catch {
+      return new Response(null, { status: 404, headers: { "cache-control": "private, no-store" } });
+    }
+  }
+
   // Bootstrap only with an independently signed default. No fallback
   // allowance or administrator key is minted by the service.
   function installDefault(signed) {
     check(signed?.record?.account === null);
     return host.allowances.configure(signed);
   }
-  return Object.freeze({ bind, fetch, installDefault, pruneUploads: host.pruneUploads });
+  return Object.freeze({ bind, fetch, fetchPublished, installDefault, pruneUploads: host.pruneUploads });
 }
