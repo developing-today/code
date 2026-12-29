@@ -118,7 +118,7 @@ test("pin a published app in Store, reopen offline from Super, inspect and remov
       return route.fulfill({ status:404,body:"unavailable" });
     });
 
-    async function attach(page,surface) {
+    async function attach(page,surface,missing=false) {
       await page.goto(origin+"/try/"+surface+"/"+(surface==="store"?"?id="+app:""));
       await page.evaluate(async ({ data,surface })=>{
         const { createBootCache,resolveCachePolicy,createOfflineLibrary,browserObjects,createBrotliDecoder } =
@@ -157,6 +157,7 @@ test("pin a published app in Store, reopen offline from Super, inspect and remov
           },
           forListing:item=>item.id===data.app ? (item.version==="2" ? newer.id : record.id) : null,
           lookup:id=>{
+            if (data.missing) return null;
             const row = records.has(id) ? { ...records.get(id),title:"Checklist" } : null;
             if (id!==newer.id || !state.hold) return row;
             return new Promise(resolve=>{ state.release=()=>{ state.hold=false; resolve(row); }; });
@@ -182,7 +183,7 @@ test("pin a published app in Store, reopen offline from Super, inspect and remov
         if (!refused) throw Error("accepted unmarked host");
         document.body.setAttribute("data-private-offline","");
         connect(library);
-      },{ data,surface });
+      },{ data:{ ...data,missing },surface });
     }
     const store = await context.newPage();
     const superPage = await context.newPage();
@@ -209,8 +210,20 @@ test("pin a published app in Store, reopen offline from Super, inspect and remov
     await tap(store,"Inspect storage");
     await card.getByText(/Additional required files are missing/).waitFor();
     assert.equal(await card.getByRole("button",{ name:"Open offline" }).count(),0);
+    // A second signed-in shell has lost the catalog while Store can
+    // still resume this download. No app details belong on the fallback.
+    const orphan = await context.newPage();
+    await attach(orphan,"super",true);
+    await orphan.locator("#menu").tap();
+    await tap(orphan,"Offline apps");
+    await tap(orphan,"Remove incomplete download");
+    await tap(orphan,"Cancel");
+    await tap(orphan,"Remove incomplete download");
     await tap(store,"Resume download");
     await card.getByText("Ready offline.",{ exact:true }).waitFor();
+    await tap(orphan,"Remove this download");
+    await orphan.getByText(/Storage changed or is unavailable/).waitFor();
+    await orphan.close();
     assert.deepEqual(downloads,[boot.id,extra.id,extra.id]);
     await tap(store,"Inspect storage");
     await card.getByText("Ready offline.",{ exact:true }).waitFor();

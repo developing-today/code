@@ -35,7 +35,7 @@ Run with the [pinned compiler](../../nix/roc-version):
 roc test pkgs/id/packages/id-journal/tests/package.roc
 ```
 
-The consumer oracle exhaustively checks 1,024 byte/cursor combinations plus a
+The [consumer oracle](tests/package.roc) (`Consumer`) exhaustively checks 1,024 byte/cursor combinations plus a
 record codec and immutable cursor behavior. It is also in `scripts/roc-test.sh`.
 
 [Design and remaining scope](../../../../doc/2026-12-11T15-31-00Z_feature_journal_descriptors/2026-12-11T15-31-00Z_feature_journal_descriptors.md).
@@ -79,3 +79,11 @@ head (`Err(UnexpectedHead)` on mismatch, returning no prefix handle):
 - `reopen_to_expected_head_with_limits(handle, receipts, { receipts, id_bytes }, expected)`
   combines `reopen_with_limits` with the final-head check. The caller still
   authenticates the receipts and expected head.
+
+## Fleet Schedule & CI References
+
+Automated checks and scheduled runs covering `pkgs/id` components are tracked in the repository's central schedule registry and GitHub Actions workflows:
+
+- [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
+- [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC).
+- [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC).

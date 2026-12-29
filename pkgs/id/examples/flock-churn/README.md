@@ -207,3 +207,8 @@ Verified against `Cargo.toml` (`id-flock-churn`, Rust edition 2024),
   prints columns `population replace groups lifetime cache build setup warmup
 create apply update query export_sorted export_dense destroy tick tick_p95
 peak_kib`.
+## Schedule & CI Governance
+
+- Fleet schedule registry: [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)
+- Workspace CI check workflow: [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml)
+- Patch-series exchange contract: [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md)

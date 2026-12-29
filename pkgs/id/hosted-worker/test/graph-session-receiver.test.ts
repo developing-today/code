@@ -119,8 +119,8 @@ test("host and membership decisions must still hold when the second channel retu
       const pair = target.issue();
       await join(pair, "data");
       const open = target.grant.open;
-      target.grant.open = async (channel, signal) => {
-        const result = await open(channel, signal);
+      target.grant.open = async (channel, signal, retirePair) => {
+        const result = await open(channel, signal, retirePair);
         target.state[field] = false;
         return result;
       };

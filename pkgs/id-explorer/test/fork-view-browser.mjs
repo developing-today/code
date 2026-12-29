@@ -14,6 +14,7 @@ import { graphRecord, NamespaceAuthority } from "../src/namespace-registry.mjs";
 import { rankNamespaces, RANK_SIGNALS } from "../src/namespace-ranking.mjs";
 import { NamespaceSignals } from "../src/namespace-signals.mjs";
 import { signNamespaceAction } from "../src/namespace-signatures.mjs";
+import { exerciseOwner } from "./owner-browser-proof.mjs";
 import { catalogDb } from "./catalog-db.mjs";
 
 const [alice, bob] = ["a", "b"].map(c => "u-" + c.repeat(64));
@@ -145,11 +146,14 @@ async function fixture(storage) {
       return result;
     }
     if (operation === "resolve") return journal.resolve(value.parent, value.options);
+    if (operation === "choices") return journal.choices(value);
+    if (operation === "replayChoice") return journal.replayChoice(value.parent, value.ledger);
     if (operation === "currentChoices") return journal.currentChoices(value);
     if (operation === "remember") return journal.remember(value);
     throw Error("Unknown host call");
   }
-  return { host, state, documents, base, left, right, similar, binary, hidden, selection, commits, forks, bindings };
+  const sign = event => signControl(keys.get(alice).secret, event);
+  return { host, state, bind, trust, documents, base, left, right, similar, binary, hidden, selection, commits, forks, bindings, sign };
 }
 
 const storage = catalogDb(process.env.ID_GRAPH_DOCUMENT_CATALOG);
@@ -160,7 +164,7 @@ try {
   page.setDefaultTimeout(6000);
   const errors = [];
   page.on("pageerror", e => errors.push(String(e)));
-  const modules = ["src/graph-fork-view", "src/graph-compare", "src/namespace-registry",
+  const modules = ["src/graph-browser", "src/graph-fork-view", "src/graph-compare", "src/namespace-registry",
     "src/namespace-state", "src/linked-ids", "graph/pack", "graph/blake3"];
   const files = new Map(await Promise.all(modules.map(async module => ["/" + module + ".mjs",
     await readFile(new URL("../" + module + ".mjs", import.meta.url), "utf8")])));
@@ -188,6 +192,8 @@ try {
       commit: ({ operation, data, output }) => catalog("commit", { operation, data, output: { ...output, bytes: [...output.bytes] } }),
       resolve: (parent, options) => catalog("resolve", { parent, options }),
       remember: record => catalog("remember", record), currentChoices: parent => catalog("currentChoices", parent),
+      choices: parent => catalog("choices", parent),
+      replayChoice: (parent, ledger) => catalog("replayChoice", { parent, ledger }),
       prepareDocument: (target, expected) => catalog("decision", { target, expected }),
       similar: parent => catalog("similar", parent),
     });
@@ -207,8 +213,10 @@ try {
   await heading("Related posts").waitFor();
   await click("Compare " + short(binary.id));
   await page.getByText(/^Line comparison unavailable/).waitFor();
+  assert.equal(await page.locator(".gf-similarity").count(), 0);
   assert.equal(await page.locator("pre.gf-add").count(), 0);
   await click("Compare " + short(left.id));
+  await wait("60% shared lines");
   await page.locator("pre.gf-add").first().waitFor();
   assert.ok((await page.locator("pre.gf-remove").allTextContents()).join("").includes("Before"));
   await click("Open " + short(left.id));
@@ -239,6 +247,18 @@ try {
   assert.equal(saved[2].trace.policy, id(6));
   assert.notEqual(saved[1].trace.winner, saved[2].trace.winner);
   assert.deepEqual(await reopened.replay(saved[1].ledger), saved[1]);
+  await click("Review decisions");
+  const receipts = page.getByRole("region", { name: "Decision history" });
+  await receipts.getByLabel("Recent decision").selectOption(saved[1].ledger);
+  await click("Replay decision");
+  await heading("Recorded ranked choice").waitFor();
+  for (const expected of [saved[1].ledger, left.id, saved[1].trace.winner, id(6), id(7), "live"])
+    await receipts.getByText(expected, { exact: true }).waitFor();
+  await click("Open recorded child");
+  await wait(left.id);
+  await click("Back");
+  await button("Open ranked").waitFor();
+  assert.deepEqual(await reopened.choices(base.id), saved);
   assert.equal(f.state.rankings, rankings);
   f.state.active = false;
   await assert.rejects(reopened.replay(saved[1].ledger), /Fork selection unavailable/);
@@ -265,6 +285,19 @@ try {
     await reopened.remember({ parent: base.id, target, rule, trace });
   }
   const afterFollows = f.state.rankings;
+  await click("Review decisions");
+  await receipts.getByLabel("Decision ledger ID").waitFor();
+  assert.equal(await receipts.locator("option").count(), 32);
+  await receipts.getByLabel("Decision ledger ID").fill(saved[0].ledger);
+  await click("Replay decision");
+  await heading("Recorded pin").waitFor();
+  // Visibility can be withdrawn between inspecting the receipt and opening the child.
+  f.state.hidden = left.id;
+  await click("Open recorded child");
+  await wait("Decision unavailable. Reopen the history to try again.");
+  assert.equal(await receipts.locator("code").count(), 0);
+  assert.equal(await button("Open recorded child").count(), 0);
+  f.state.hidden = null;
   await click("Refresh");
   await click("Open pinned");
   await wait(left.id);
@@ -546,6 +579,12 @@ try {
   }
   await page.evaluate(() => session.abort());
   assert.equal(await page.getByRole("region", { name: "Revision explorer" }).count(), 0);
+  if (!f.documents) {
+    const privateStore = catalogDb();
+    try {
+      await exerciseOwner(browser, files, privateStore, await fixture(privateStore), { alice, bob, query });
+    } finally { privateStore.close(); }
+  }
   assert.deepEqual(errors, []);
   console.log("PASS signed siblings, provenance, binding history, similarity vs links, binary diff refusal, pin vs changing rank, signed journal replay, two conflicts, private fork and nominated update");
 } finally {

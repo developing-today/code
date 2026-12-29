@@ -4,6 +4,8 @@
 //! `HistoryCursor` accessors, and `HistoryRefusal` precedence (`Unavailable`,
 //! `PolicyStale`, `NotRetained`).
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use id_core::history_read::{HistoryGate, HistoryRefusal, RetainedRange};
 use id_core::reader_policy::{CollectionId, GrantChange, Operation, ReaderId, ReaderPolicy};
 

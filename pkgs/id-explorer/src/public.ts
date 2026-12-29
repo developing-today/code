@@ -40,6 +40,7 @@ import {
 } from "./private-stream.mjs";
 import { hasOverride, withTarget } from "../community/target.mjs";
 import { androidPresenters, validClientId } from "./google.mjs";
+import { accountSignInAllowed } from "./account-login-policy.mjs";
 import { PublisherAccounts } from "./identity.mjs";
 import { primaryMaintenance, primaryMaintenancePath, scheduledPrimary } from "./namespace-maintenance.mjs";
 import { internalPrimary, operatorClaim } from "./namespace-registry.mjs";
@@ -685,7 +686,14 @@ export class PublicLaunchpad {
     }
     if (path === "/try/store/auth") {
       const bucket = request.headers.get("x-auth-admission") || "other";
-      return this.accounts.handle(request, (max?: number) => this.admitGraph("auth:" + bucket, max), bucket);
+      // The rotating rate bucket is never a stable network identity.
+      // Only a verified account can match a committed user decision.
+      return this.accounts.handle(
+        request,
+        (max?: number) => this.admitGraph("auth:" + bucket, max),
+        bucket,
+        (actor: string | null) => accountSignInAllowed(this.accounts.sql, actor),
+      );
     }
     if (new URL(request.url).pathname === "/try/graph/api") {
       if (new URL(request.url).searchParams.has("reference")) {

@@ -322,14 +322,22 @@ export function historicalPlayer({ archive, local, allow, adapter, current, desc
         // Annotate the new export only. Native issue and result payloads
         // stay intact and verification consumes the original effect order.
         const bundle = run.exportBundle();
-        bundle.frames[0].payload.historical.retracted = retracted;
         for (const item of decisions) bundle.frames[item.seq - 1].payload.provenance = item;
-        bundle.summary.totalBytes = [bundle.header, ...bundle.frames].reduce((size, row) =>
-          size + encode(canonicalRunJson(row)).length, 0);
-        const transcript = exportRunJson(bundle);
-        const proof = await exact(transcript);
-        check(proof.status === "exact", proof.reason);
-        eligible();
+        const origin = bundle.frames[0].payload.historical;
+        let transcript;
+        // The export has its own run ID and digest. Either its local
+        // proof or the final source check may newly flag a retraction.
+        // The label only moves to true, so at most one recheck is needed.
+        do {
+          origin.retracted = retracted;
+          bundle.summary.totalBytes = [bundle.header, ...bundle.frames].reduce((size, row) =>
+            size + encode(canonicalRunJson(row)).length, 0);
+          transcript = exportRunJson(bundle);
+          const proof = await exact(transcript);
+          check(proof.status === "exact", proof.reason);
+          retracted ||= proof.retracted;
+          eligible();
+        } while (origin.retracted !== retracted);
         return { transcript, decisions: clone(decisions), retracted, publishable: false };
       },
     });

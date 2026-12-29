@@ -108,6 +108,33 @@ export function builtInPublications(storage) {
         return Object.freeze({ binding, manifest, evidence: proof.id });
       });
     },
+    // Only the release host can opt individual dependencies into storage.
+    // An existing build-only permission never extends to the full closure.
+    async storageResolver(release, host, allow, { dependencies = [] } = {}) {
+      check(typeof allow === "function" && Array.isArray(dependencies) && dependencies.length <= 256,
+        "builtin-authority");
+      const { namespace, binding, artifact } = release;
+      const approved = [artifact, ...dependencies];
+      check(approved.every(graphId) && new Set(approved).size === approved.length, "builtin-dependency");
+      const proof = await index.open(release, host);
+      // Keep only descriptors. Each must independently reopen from this
+      // retained closure even if another app uses the same immutable file.
+      const files = new Map();
+      for (const object of approved) {
+        const { file } = await proof.read(object);
+        check(proof.current(), "builtin-stale");
+        files.set(object, structuredClone(file));
+      }
+      return (actor, publication, action, dependency = null) => {
+        if (publication !== binding || !["store", "serve", "pin", "replica"].includes(action)) return null;
+        if (dependency !== null && (dependency === artifact || !files.has(dependency))) return null;
+        const object = dependency ?? artifact;
+        const scope = Object.freeze({ actor, action, namespace, binding, object });
+        const current = () => allow(scope) === true && proof.current();
+        if (!current()) return null;
+        return Object.freeze({ binding, namespace, object, file: structuredClone(files.get(object)), current });
+      };
+    },
     async open(release, host, { pinned = false } = {}) {
       const key = subject(release, host);
       check(typeof pinned === "boolean", "builtin-pin");

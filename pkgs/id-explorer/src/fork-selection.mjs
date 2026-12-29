@@ -61,7 +61,7 @@ export function forkSelection(authority, forks, trust, actor, request) {
       await verifyActionReceipt(receipt, issuer) && issuer === home());
   }
 
-  async function remember(input) {
+  async function remember(input, guard = null) {
     const snapshot = offered;
     offered = null;
     check(snapshot && same(snapshot.decision, input));
@@ -81,13 +81,14 @@ export function forkSelection(authority, forks, trust, actor, request) {
         current.rule === decision.rule && ["policy", "weights", "winner", "via", "mode"].every(k =>
           trace[k] === current.trace[k]) && trust.key(actor) === key && home() === receipt.event.home &&
         Date.now() >= at && canRead(parent, target));
+      guard?.();
       sql("INSERT INTO fork_selections(ledger,actor,parent,record) VALUES(?,?,?,?)",
         ledger, actor, parent, JSON.stringify(record));
       return ledger;
     });
   }
 
-  async function read(row) {
+  async function read(row, includeRevision = false) {
     check(row);
     const { ledger, parent } = row, record = JSON.parse(row.record);
     await verify(ledger, record);
@@ -99,13 +100,23 @@ export function forkSelection(authority, forks, trust, actor, request) {
     const answer = await forks.resolve(parent, actor, { pin: decision.target });
     if (!answer || !canRead(parent, decision.target)) return null;
     check(answer.revision.id === revision && answer.target === decision.target);
-    return { ...decision, ledger };
+    return includeRevision ? { ...decision, ledger, revision } : { ...decision, ledger };
   }
 
   async function replay(ledger) {
     live();
     check(id(ledger));
     return read(sql("SELECT * FROM fork_selections WHERE actor=? AND ledger=?", actor, ledger)[0]);
+  }
+
+  // The browser can replay an older receipt from the selected parent,
+  // including one outside the recent history. Never return a decision
+  // made by another actor or for a different branch to the panel.
+  async function replayChoice(parent, ledger) {
+    live();
+    check(id(parent) && id(ledger));
+    return read(sql("SELECT * FROM fork_selections WHERE actor=? AND parent=? AND ledger=?",
+      actor, parent, ledger)[0], true);
   }
 
   async function choices(parent) {
@@ -143,5 +154,5 @@ export function forkSelection(authority, forks, trust, actor, request) {
     return { pin: visible(pin), ranked: current, previous: current && visible(previous) };
   }
 
-  return { query: structuredClone(query), resolve, remember, choices, currentChoices, replay };
+  return { query: structuredClone(query), resolve, remember, choices, currentChoices, replay, replayChoice };
 }

@@ -103,8 +103,15 @@ function step(p) {
   else if (nx < 0 || nx >= FW * S || ny < 0 || ny >= FH * S) p.phase = "lost";
   else if (p.t >= MAXT) p.phase = "lost";
 }
-const score = (p) =>
-  100 * p.gate + (p.phase === "arrived" ? 100 + 50 * p.pulses : 0);
+// These flights use no hints. Progress uses the current horizontal position
+// even on a loss or crash. Missing the gate opening caps it at 49 points.
+function score(p) {
+  const cleared = 100 * p.gate;
+  if (p.phase === "arrived") return cleared + 100 + 50 * p.pulses;
+  const target = p.course.gates[p.gate][0] * S;
+  const x = Math.min(target, Math.max(0, p.px));
+  return cleared + Math.floor((49 * x) / target);
+}
 function fly(course, aim, power) {
   const p = launch(course, aim, power);
   while (p.phase === "flying") step(p);
@@ -117,7 +124,9 @@ function same(game, p, where) {
   assert.deepEqual(rec.probe, [p.px, p.py, p.vx, p.vy], `${where}: probe`);
   assert.equal(rec.gate, p.gate, `${where}: gate`);
   assert.equal(rec.pulses, p.pulses, `${where}: pulses`);
-  assert.equal(rec.score, score(p), `${where}: score`);
+  const expected = score(p);
+  assert.equal(rec.score, expected, `${where}: score`);
+  assert.equal(rec.app_result.score, expected, `${where}: result score`);
 }
 const click = (button, x, y) =>
   JSON.stringify({
@@ -149,6 +158,8 @@ for (let seed = 0; seed < 4; seed++) {
     gates: rec.gates.map(([x, y0, y1]) => [x, y0, y1]),
   };
   assert.equal(rec.course, seed % 4);
+  // The launch pad at x=2 already earns floor(49 * 2 / 11) points.
+  assert.equal(rec.score, 8, `seed ${seed}: pad progress`);
   // Every launch: the model and the WASM agree on the end of the flight.
   const winners = [];
   for (let aim = 0; aim < 16; aim++) {
@@ -160,6 +171,13 @@ for (let seed = 0; seed < 4; seed++) {
       game.update(1, "launch");
       game.update(1, "tick 600");
       same(game, p, `seed ${seed} aim ${aim} power ${power}`);
+      // Both eastbound examples in Game.roc miss gate one. Neither the
+      // loss nor the crash resets the capped progress earned past x=11.
+      if (seed < 2 && aim === 0 && power === 5) {
+        assert.equal(p.phase, seed === 0 ? "lost" : "crashed");
+        assert.equal(p.gate, 0);
+        assert.equal(score(p), 49);
+      }
       flightsChecked++;
       if (p.phase === "arrived") winners.push([aim, power]);
     }
