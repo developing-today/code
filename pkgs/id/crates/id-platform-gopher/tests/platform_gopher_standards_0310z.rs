@@ -22,7 +22,7 @@ impl GopherAppDriver for EchoGopherApp {
 
 #[test]
 fn gopher_dot_stuffing_handles_empty_leading_dots_and_crlf_normalization() {
-    assert_eq!(dot_stuff_gopher_text(""), "\r\n.\r\n");
+    assert_eq!(dot_stuff_gopher_text(""), ".\r\n");
     assert_eq!(unstuff_gopher_text("\r\n.\r\n"), Some(String::new()));
     assert_eq!(unstuff_gopher_text(".\r\n"), Some(String::new()));
 

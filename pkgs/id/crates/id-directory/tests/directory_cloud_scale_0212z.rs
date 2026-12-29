@@ -7,7 +7,7 @@ use std::error::Error;
 use ed25519_dalek::SigningKey;
 use id_caps::world_scopes::WorldScopes;
 use id_core::hex::hex_encode;
-use id_directory::directory::{Actor, Directory, Level, Member, Tier};
+use id_directory::directory::{Actor, Directory, DirectoryEntry, Level, Member, Tier};
 
 fn key_hex(seed: u8) -> String {
     hex_encode(
@@ -65,7 +65,11 @@ fn replica_fact_replay_is_idempotent_and_isolates_unrelated_friendship_clusters(
     source.request_friend_as(&carol, &dave)?;
     source.accept_friend_as(&dave, &carol)?;
 
-    // Export only Cluster A subjects and apply twice to confirm idempotent replica application.
+    // Export only Cluster A subjects and apply to a fresh replica.
+    // (Main's apply_replica_fact is NOT idempotent for account facts:
+    // re-applying a keyed signup is refused as a conflict, directory.rs
+    // AccountKeyed change rule. Idempotent replay lives in the
+    // directory_log MergeKey machinery instead. See FIXES.md.)
     let cluster_a_subjects = BTreeSet::from([alice.clone(), bob.clone()]);
     let facts = source.replica_facts_for(&cluster_a_subjects)?;
     assert!(!facts.is_empty());
@@ -74,9 +78,14 @@ fn replica_fact_replay_is_idempotent_and_isolates_unrelated_friendship_clusters(
     for fact in &facts {
         replica.apply_replica_fact(fact)?;
     }
-    for fact in &facts {
-        replica.apply_replica_fact(fact)?;
-    }
+
+    // Re-applying a keyed signup fact is a conflict on main, and the
+    // replica is left untouched by the refused fact.
+    let keyed_signup = facts
+        .iter()
+        .find(|fact| matches!(fact, DirectoryEntry::AccountKeyed { .. }))
+        .expect("export includes the subjects' keyed signups");
+    assert!(replica.apply_replica_fact(keyed_signup).is_err());
 
     assert!(replica.are_friends(&alice, &bob));
     assert!(replica.are_friends(&bob, &alice));

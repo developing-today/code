@@ -157,7 +157,13 @@ fn offline_replay_load_classifies_truncated_malformed_unverified_and_unknown_fie
     let r1_json = serde_json::to_string(&r1).expect("r1 json");
     let r2_json = serde_json::to_string(&r2).expect("r2 json");
     let tampered_json = serde_json::to_string(&tampered).expect("tampered json");
-    let unknown_field_json = r1_json.replacen('}', r#","extra_field":1}"#, 1);
+    // The extra field must land at the record's top level, where
+    // #[serde(deny_unknown_fields)] applies; inserting at the first '}'
+    // would put it inside the entry payload, which tolerates it.
+    let unknown_field_json = {
+        let pos = r1_json.rfind('}').expect("record json ends with a brace");
+        format!("{},\"extra_field\":1}}", &r1_json[..pos])
+    };
 
     // Line 1: valid r1
     // Line 2: mid-file malformed JSON

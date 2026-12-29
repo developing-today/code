@@ -9,7 +9,7 @@ use id_render::compose::{
 };
 use id_render::{parse, validate};
 
-const SAMPLE_DOC: &str = r#"<document version="1"><page title="Parity"><section><heading level="1">Unified Core</heading><paragraph>Shared across targets.</paragraph></section></page></document>"#;
+const SAMPLE_DOC: &str = r#"<document version="1"><page title="Parity"><section><heading level="1">Unified Core</heading><text>Shared across targets.</text></section></page></document>"#;
 
 fn target_spec(name: &str, form_factor: &str) -> TargetSpec {
     TargetSpec {

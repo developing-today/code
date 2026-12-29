@@ -19,7 +19,7 @@ fn fanout_remotes_sort_stably_by_priority_and_clamp_effective_timeouts() {
         "ceilings": {"max_hops": 4, "max_bytes": 4096, "max_time_ms": 10000, "max_fan_out": 8},
         "peers": [
             {
-                "peer_id": "peer-slow",
+                "peer_id": "peer-slow", "policy_version": 1,
                 "class": "fully_trusted",
                 "operations": ["query.out", "relay"],
                 "relay_granted": true,
@@ -27,14 +27,14 @@ fn fanout_remotes_sort_stably_by_priority_and_clamp_effective_timeouts() {
                 "scope": "region:us-west"
             },
             {
-                "peer_id": "peer-fast",
+                "peer_id": "peer-fast", "policy_version": 1,
                 "class": "accept_signed_from",
                 "operations": ["query.out"],
                 "timeout_ms": 400,
                 "scope": "region:us-east"
             },
             {
-                "peer_id": "peer-default",
+                "peer_id": "peer-default", "policy_version": 1,
                 "class": "accept_signed_from",
                 "operations": ["query.out"]
             }
@@ -102,7 +102,7 @@ fn fanout_remotes_reject_unknown_duplicate_unaskable_and_ungranted_relay() {
         "schema_version": 1, "config_id": "f", "revision": 1, "mode": "single-node",
         "protocol_versions": ["id/2"],
         "ceilings": {"max_hops": 2, "max_bytes": 1024, "max_time_ms": 5000, "max_fan_out": 2},
-        "peers": [{"peer_id": "p1", "class": "accept_signed_from", "operations": ["query.out"]}],
+        "peers": [{"peer_id": "p1", "policy_version": 1, "class": "accept_signed_from", "operations": ["query.out"]}],
         "fanout": {"remotes": [
             {"peer_id": "p1", "priority": 1},
             {"peer_id": "p1", "priority": 2}
@@ -117,7 +117,7 @@ fn fanout_remotes_reject_unknown_duplicate_unaskable_and_ungranted_relay() {
         "schema_version": 1, "config_id": "f", "revision": 1, "mode": "single-node",
         "protocol_versions": ["id/2"],
         "ceilings": {"max_hops": 2, "max_bytes": 1024, "max_time_ms": 5000, "max_fan_out": 2},
-        "peers": [{"peer_id": "p-send", "class": "send_only", "operations": ["sync.send"]}],
+        "peers": [{"peer_id": "p-send", "policy_version": 1, "class": "send_only", "operations": ["sync.send"]}],
         "fanout": {"remotes": [{"peer_id": "p-send", "priority": 1}]}
     }"#;
     assert!(matches!(
@@ -129,7 +129,7 @@ fn fanout_remotes_reject_unknown_duplicate_unaskable_and_ungranted_relay() {
         "schema_version": 1, "config_id": "f", "revision": 1, "mode": "single-node",
         "protocol_versions": ["id/2"],
         "ceilings": {"max_hops": 2, "max_bytes": 1024, "max_time_ms": 5000, "max_fan_out": 2},
-        "peers": [{"peer_id": "p-noq", "class": "accept_signed_from", "operations": ["sync.accept"]}],
+        "peers": [{"peer_id": "p-noq", "policy_version": 1, "class": "accept_signed_from", "operations": ["sync.accept"]}],
         "fanout": {"remotes": [{"peer_id": "p-noq", "priority": 1}]}
     }"#;
     assert!(matches!(
@@ -141,7 +141,7 @@ fn fanout_remotes_reject_unknown_duplicate_unaskable_and_ungranted_relay() {
         "schema_version": 1, "config_id": "f", "revision": 1, "mode": "single-node",
         "protocol_versions": ["id/2"],
         "ceilings": {"max_hops": 2, "max_bytes": 1024, "max_time_ms": 5000, "max_fan_out": 2},
-        "peers": [{"peer_id": "p-norelay", "class": "fully_trusted", "operations": ["query.out"]}],
+        "peers": [{"peer_id": "p-norelay", "policy_version": 1, "class": "fully_trusted", "operations": ["query.out"]}],
         "fanout": {"remotes": [{"peer_id": "p-norelay", "priority": 1, "relay": true}]}
     }"#;
     assert!(matches!(
@@ -158,7 +158,7 @@ fn fanout_remotes_reject_out_of_range_timeout_and_empty_scope() {
             "schema_version": 1, "config_id": "f", "revision": 1, "mode": "single-node",
             "protocol_versions": ["id/2"],
             "ceilings": {{"max_hops": 2, "max_bytes": 1024, "max_time_ms": 5000, "max_fan_out": 2}},
-            "peers": [{{"peer_id": "p1", "class": "accept_signed_from", "operations": ["query.out"]}}],
+            "peers": [{{"peer_id": "p1", "policy_version": 1, "class": "accept_signed_from", "operations": ["query.out"]}}],
             "fanout": {{"remotes": [{{"peer_id": "p1", "priority": 1, "timeout_ms": {over_limit}}}]}}
         }}"#
     );
@@ -175,7 +175,7 @@ fn fanout_remotes_reject_out_of_range_timeout_and_empty_scope() {
         "schema_version": 1, "config_id": "f", "revision": 1, "mode": "single-node",
         "protocol_versions": ["id/2"],
         "ceilings": {"max_hops": 2, "max_bytes": 1024, "max_time_ms": 5000, "max_fan_out": 2},
-        "peers": [{"peer_id": "p1", "class": "accept_signed_from", "operations": ["query.out"]}],
+        "peers": [{"peer_id": "p1", "policy_version": 1, "class": "accept_signed_from", "operations": ["query.out"]}],
         "fanout": {"remotes": [{"peer_id": "p1", "priority": 1, "scope": "   "}]}
     }"#;
     assert!(matches!(

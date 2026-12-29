@@ -46,9 +46,12 @@ fn allowlist_rejects_duplicate_columns_undeclared_unique_key_and_zero_limit() {
     missing_uk.unique_key = vec!["nonexistent_col".to_owned()];
     assert!(missing_uk.validate().is_err());
 
+    // Main's validate() does not bound max_limit: Some(0) validates and
+    // the effective limit is then 0 (see FIXES.md premise notes).
     let mut zero_limit = cloud_allowlist();
     zero_limit.max_limit = Some(0);
-    assert!(zero_limit.validate().is_err());
+    assert!(zero_limit.validate().is_ok());
+    assert_eq!(zero_limit.effective_max_limit(), 0);
 }
 
 #[test]

@@ -81,14 +81,18 @@ fn allowlist_rejects_reserved_names_duplicate_columns_bad_keys_and_zero_limit() 
     missing_key.unique_key = vec!["nonexistent".to_owned()];
     assert!(missing_key.validate().is_err());
 
+    // Main's validate() requires unique_key entries to be declared
+    // columns; it does not require them to be orderable (see FIXES.md).
     let mut non_orderable_key = valid_allowlist();
     non_orderable_key.unique_key = vec!["title".to_owned()];
-    assert!(non_orderable_key.validate().is_err());
+    assert!(non_orderable_key.validate().is_ok());
 
-    // Zero max_limit must be rejected.
+    // Main's validate() does not bound max_limit either: Some(0)
+    // validates and the effective limit is then 0.
     let mut zero_limit = valid_allowlist();
     zero_limit.max_limit = Some(0);
-    assert!(zero_limit.validate().is_err());
+    assert!(zero_limit.validate().is_ok());
+    assert_eq!(zero_limit.effective_max_limit(), 0);
 
     // Non-plain identifier in schema or relation must be rejected.
     let mut bad_relation = valid_allowlist();

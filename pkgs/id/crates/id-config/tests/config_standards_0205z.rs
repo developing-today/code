@@ -37,13 +37,20 @@ fn mechanism_and_behavior_field_classification_and_ceiling_constants_stay_aligne
     assert_eq!(PEER_BREADTH_LIMIT, 16);
     assert_eq!(FIXED_GATE_IDS.len(), 5);
 
-    for mech_field in ["schema_version", "ceilings.max_hops", "gates.authorization"] {
+    // field_class classifies by head segment on main: any ceilings.*
+    // path is Mechanism, including an otherwise unknown leaf.
+    for mech_field in [
+        "schema_version",
+        "ceilings.max_hops",
+        "ceilings.nonexistent",
+        "gates.authorization",
+    ] {
         assert_eq!(field_class(mech_field), Some(FieldClass::Mechanism));
     }
     for behavior_field in ["mode", "storage"] {
         assert_eq!(field_class(behavior_field), Some(FieldClass::Behavior));
     }
-    for unknown in ["", "unknown.key", "ceilings.nonexistent"] {
+    for unknown in ["", "unknown.key", "nonexistent.key"] {
         assert_eq!(field_class(unknown), None);
     }
 }

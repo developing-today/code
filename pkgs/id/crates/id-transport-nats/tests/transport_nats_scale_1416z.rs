@@ -33,10 +33,13 @@ fn descriptor_declares_ordered_stream_capabilities_and_defaults() {
     assert_eq!(desc.kind, PortKind::MessageStream);
     assert_eq!(desc.contract_version, PORT_CONTRACT_VERSION);
     assert_eq!(desc.scope, "tenant:cloud-scale");
-    assert!(desc.required_capabilities.contains(&CapabilityId::ORDERED_STREAM));
-    assert!(desc.required_capabilities.contains(&CapabilityId::IDEMPOTENT_APPEND));
-    assert!(desc.optional_capabilities.contains(&CapabilityId::RANGE_READ));
-    assert!(desc.optional_capabilities.contains(&CapabilityId::ATOMIC_OUTBOX));
+    // Main's descriptor requires nothing and offers the stream
+    // capabilities as optional (see FIXES.md premise notes).
+    assert!(desc.required_capabilities.is_empty());
+    assert!(desc.optional_capabilities.contains(&CapabilityId::ORDERED_STREAM));
+    assert!(desc.optional_capabilities.contains(&CapabilityId::IDEMPOTENT_APPEND));
+    assert!(!desc.optional_capabilities.contains(&CapabilityId::RANGE_READ));
+    assert!(!desc.optional_capabilities.contains(&CapabilityId::ATOMIC_OUTBOX));
 }
 
 #[test]

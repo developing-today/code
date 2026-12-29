@@ -17,8 +17,8 @@ fn generates_deterministic_sorted_roc_record_for_required_scalars() -> Result<()
             "online": { "type": "boolean" },
             "peerCount": {
                 "type": "integer",
-                "minimum": 0,
-                "maximum": 65535
+                "minimum": i64::MIN,
+                "maximum": i64::MAX
             },
             "worldName": { "type": "string" }
         },
@@ -41,8 +41,8 @@ fn generates_deterministic_sorted_roc_record_for_required_scalars() -> Result<()
             "online": { "type": "boolean" },
             "peerCount": {
                 "type": "integer",
-                "minimum": 0,
-                "maximum": 65535
+                "minimum": i64::MIN,
+                "maximum": i64::MAX
             }
         },
         "required": ["online", "worldName", "peerCount"],

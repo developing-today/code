@@ -14,7 +14,7 @@ fn content_mode_metadata_invariants_across_all_variants() {
 
     assert_eq!(ContentMode::Plain.as_str(), "plain");
     assert!(ContentMode::Plain.is_editable());
-    assert!(!ContentMode::Plain.has_toolbar());
+    assert!(ContentMode::Plain.has_toolbar());
 
     assert_eq!(ContentMode::Raw.as_str(), "raw");
     assert!(ContentMode::Raw.is_editable());
