@@ -152,7 +152,15 @@ proptest! {
 
             let mut close_time = start;
             for c in 0..cycles {
-                let tag = seed_byte.wrapping_add(u8::try_from(c).unwrap_or(0));
+                // Per-cycle id block strided by 16: with tag advancing by 1
+                // per cycle, cycle c's e2 (tag+2) collided with cycle c+1's
+                // e1 — the replay guard refuses a re-presented event id
+                // whose binding differs (ReplayError::BindingConflict,
+                // b03_replay_guard::admit), so produce() failed from the
+                // second cycle on. Blocks of 4 ids at stride 16 stay
+                // disjoint for cycles <= 3.
+                let tag = seed_byte
+                    .wrapping_add(u8::try_from(c).unwrap_or(0).wrapping_mul(16));
                 let obj = [tag; 32];
                 let e1 = [tag.wrapping_add(1); 32];
                 let e2 = [tag.wrapping_add(2); 32];
