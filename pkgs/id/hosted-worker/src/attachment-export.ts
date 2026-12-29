@@ -153,3 +153,86 @@ export async function exportAttachmentPage(
   if (!result.ok) return result;
   return { ok: true, value: result.value.export };
 }
+
+export interface AttachmentExportBudgetSummary {
+  objectCount: number;
+  totalBytes: number;
+  maxBytes: number;
+  remainingBytes: number;
+  utilizationRatio: number;
+  replicaReadRatio: number;
+  avgBytesPerObject: number;
+  throughputBytesPerSec: number;
+  phaseShare: {
+    list: number;
+    authorize: number;
+    read: number;
+    verify: number;
+    overhead: number;
+  };
+}
+
+const nonNegativeFinite = (value: number): number => (Number.isFinite(value) && value >= 0 ? value : 0);
+
+/** Compute byte-budget utilization, replica fallback ratio, throughput, and phase
+ *  latency shares from a page export's metrics without throwing. */
+export function summarizeAttachmentExportMetrics(
+  metrics: AttachmentExportMetrics,
+  maxBytes: number = MAX_EXPORT_BYTES,
+): AttachmentExportBudgetSummary {
+  const limit = Number.isSafeInteger(maxBytes) && maxBytes >= 1 ? maxBytes : MAX_EXPORT_BYTES;
+  const objectCount = nonNegativeFinite(metrics.objectCount);
+  const totalBytes = nonNegativeFinite(metrics.totalBytes);
+  const replicaReads = Math.min(objectCount, nonNegativeFinite(metrics.replicaReads));
+  const listMs = nonNegativeFinite(metrics.listMs);
+  const authorizeMs = nonNegativeFinite(metrics.authorizeMs);
+  const readMs = nonNegativeFinite(metrics.readMs);
+  const verifyMs = nonNegativeFinite(metrics.verifyMs);
+  const totalMs = nonNegativeFinite(metrics.totalMs);
+  const accountedMs = listMs + authorizeMs + readMs + verifyMs;
+  const overheadMs = Math.max(0, totalMs - accountedMs);
+
+  return {
+    objectCount,
+    totalBytes,
+    maxBytes: limit,
+    remainingBytes: Math.max(0, limit - totalBytes),
+    utilizationRatio: Math.min(1, totalBytes / limit),
+    replicaReadRatio: objectCount === 0 ? 0 : replicaReads / objectCount,
+    avgBytesPerObject: objectCount === 0 ? 0 : totalBytes / objectCount,
+    throughputBytesPerSec: totalMs <= 0 ? 0 : (totalBytes * 1000) / totalMs,
+    phaseShare:
+      totalMs <= 0
+        ? { list: 0, authorize: 0, read: 0, verify: 0, overhead: 0 }
+        : {
+            list: listMs / totalMs,
+            authorize: authorizeMs / totalMs,
+            read: readMs / totalMs,
+            verify: verifyMs / totalMs,
+            overhead: overheadMs / totalMs,
+          },
+  };
+}
+
+/** Merge metrics across sequential cursor pages of an attachment export pass. */
+export function mergeAttachmentExportMetrics(pages: readonly AttachmentExportMetrics[]): AttachmentExportMetrics {
+  let listMs = 0;
+  let authorizeMs = 0;
+  let readMs = 0;
+  let verifyMs = 0;
+  let totalMs = 0;
+  let objectCount = 0;
+  let totalBytes = 0;
+  let replicaReads = 0;
+  for (const page of pages) {
+    listMs += nonNegativeFinite(page.listMs);
+    authorizeMs += nonNegativeFinite(page.authorizeMs);
+    readMs += nonNegativeFinite(page.readMs);
+    verifyMs += nonNegativeFinite(page.verifyMs);
+    totalMs += nonNegativeFinite(page.totalMs);
+    objectCount += nonNegativeFinite(page.objectCount);
+    totalBytes += nonNegativeFinite(page.totalBytes);
+    replicaReads += nonNegativeFinite(page.replicaReads);
+  }
+  return { listMs, authorizeMs, readMs, verifyMs, totalMs, objectCount, totalBytes, replicaReads };
+}

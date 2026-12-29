@@ -46,3 +46,8 @@ Verified against `Cargo.toml` (`id-flock-comparison`, Rust edition 2024),
   `sleep_event_count >= 1`, `wake_event_count >= 1` (`MIN_WAKE_EVENTS`), and
   `peak_projectile_speed_m_per_s` in `20.0..=10_000.0` m/s
   (`MIN_PEAK_SPEED..=MAX_PEAK_SPEED`).
+## Fleet Schedule & CI References
+
+- [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — authoritative inventory of scheduled CI workflows and cron cadences (`94/94` workflows verified across `187` workflow files).
+- [ID CI Check Workflow](../../../../.github/workflows/id-check.yml) — repository CI workflow covering `pkgs/id` checks.
+- [Patch Series Exchange Contract](../../../../doc/living/patch-series-exchange.md) — flat `r3` Drive patch-series publication and verification protocol.

@@ -27,18 +27,24 @@ Declared in [`app.toml`](app.toml) and verified against `core/App.roc` and the p
 - **Program & web adapter:** `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/pool-chemistry"`)
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & input:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/pool-chemistry-web.wasm"`
-- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` at `core/App.roc:35-36` per [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md); 58 inline `expect` checks)
-- **Adapter bindings & Host ABIs:** `program/main.roc` exports `App.program` targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1) in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md); `web/main.roc` exports `App.program` targeting the Web Wasm ABI v1 (`web_*`, v1) in [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md); `stdio/main.roc` exports `App.stdio_program` targeting the native `x64musl` stdio host in [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig) (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md))
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` at `core/App.roc:35-36` per [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol); `58` inline `expect` checks)
+- **Adapter bindings & Host ABIs:** `program/main.roc` exports `App.program` against [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1) in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md); `web/main.roc` exports `App.program` against [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) targeting the Web Wasm ABI v1 (`web_*`, v1) in [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md); `stdio/main.roc` exports `App.stdio_program` targeting the native `x64musl` stdio host in [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig) (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md))
 
 ## Checks
 
 From the repository root, through Fleet:
 
 ```sh
+nix develop ./pkgs/id --command roc check pkgs/id/apps/pool-chemistry/core/App.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/pool-chemistry/core/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/pool-chemistry/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/pool-chemistry/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/pool-chemistry/stdio/main.roc
 nix develop ./pkgs/id --command roc test pkgs/id/apps/pool-chemistry/core/main.roc
 nix develop ./pkgs/id --command bash pkgs/id/apps/pool-chemistry/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/pool-chemistry/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/pool-chemistry/stdio/build.sh
+nix develop ./pkgs/id --command python3 -I pkgs/id/scripts/roc_app_census.py --check --app pool-chemistry
 ```
 
 ## Workspace commands
@@ -52,3 +58,8 @@ This utility integrates `id-utility-kit` (`util.Workspace`) for presets, history
 - `export csv` / `export md` / `export json` / `export graph`
 
 Plain legacy snapshots (for example `dose 30000 10 30`) remain accepted by `restore`, and non-default workspace state serializes cleanly with a `ws1` header (falling back to the initial state on malformed snapshots). Terminal output via `stdio_view` is escape-free ASCII wrapped to at most 78 columns.
+## Fleet Schedule & CI References
+
+- [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — authoritative inventory of scheduled CI workflows and cron cadences (`94/94` workflows verified across `187` workflow files).
+- [ID CI Check Workflow](../../../../.github/workflows/id-check.yml) — repository CI workflow covering `pkgs/id` checks.
+- [Patch Series Exchange Contract](../../../../doc/living/patch-series-exchange.md) — flat `r3` Drive patch-series publication and verification protocol.

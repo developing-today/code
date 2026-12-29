@@ -44,6 +44,18 @@ inside CDATA sections are preserved verbatim.
   rejects inputs where `Str.count_utf8_bytes(xml) > max_bytes` with
   `Err(TooManySourceBytes)` before calling `parse_feed`.
 
+## Testing
+
+Run both the package and consumer test suites from the repository root with the pinned Roc compiler:
+
+```sh
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-feed-reader/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-feed-reader/tests/package.roc
+```
+
+- [package.roc](package.roc) exports `[App]` with `3` inline `expect` assertions in [App.roc](App.roc).
+- [tests/package.roc](tests/package.roc) imports this package via the `feed` alias and runs [tests/Consumer.roc](tests/Consumer.roc) (`41` `expect` assertions; `44` total across package and consumer tests).
+
 ## Fleet Schedule & CI References
 
 Automated checks and scheduled runs covering `pkgs/id` components are tracked in the repository's central schedule registry and GitHub Actions workflows:

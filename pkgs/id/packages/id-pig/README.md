@@ -7,7 +7,9 @@ positive `held` total passes the turn or wins at 100 points.
 
 ## Exports
 
-- `Pig`
+Exported by [`package.roc`](package.roc) (`package [Pig, PigText] {}`):
+
+- `Pig` ([`Pig.roc`](Pig.roc))
   - Types: `Player := [First, Second]`, `Action := [Roll(Player), Bank(Player)]`,
     `Outcome := [InPlay, Won(Player)]`, `Result := [NoRoll, Rolled(U64)]`,
     `State := { rng : U64, turn : Player, first_score : U64, second_score : U64, held : U64, outcome : Outcome, sequence : U64 }`,
@@ -16,7 +18,7 @@ positive `held` total passes the turn or wins at 100 points.
     `Failure := [InvalidSeed, WrongPlayer, EmptyBank, Finished]`,
     `ReplayFailure := [BadSeed, Rejected({ ordinal : U64, reason : Failure })]`.
   - Functions: `start`, `apply`, `replay`, `replay_bounded`.
-- `PigText`
+- `PigText` ([`PigText.roc`](PigText.roc))
   - Types: `Failure := [UnknownCommand, Refused(Pig.Failure)]`,
     `Evidence := [Rolled({ player : Pig.Player, face : U64 }), Banked({ player : Pig.Player, points : U64 })]`,
     `Entry := { core : Pig.Accepted, evidence : Evidence }`,
@@ -27,12 +29,14 @@ positive `held` total passes the turn or wins at 100 points.
 
 ## Testing
 
+From the repository root with the pinned Roc toolchain:
+
 ```sh
-cd pkgs/id/packages/id-pig
-roc test tests/package.roc
+roc test pkgs/id/packages/id-pig/package.roc
+roc test pkgs/id/packages/id-pig/tests/package.roc
 ```
 
-The [consumer suite](tests/package.roc) exposes 2 test modules (`Consumer` and `TextConsumer`).
+The [package manifest](package.roc) includes 17 inline `expect` checks (10 in [`Pig.roc`](Pig.roc) and 7 in [`PigText.roc`](PigText.roc)), and the [consumer suite](tests/package.roc) (`pig: "../package.roc"`) exposes 2 test modules totaling 6 `expect`s (23 total): [`tests/Consumer.roc`](tests/Consumer.roc) (5 `expect`s) and [`tests/TextConsumer.roc`](tests/TextConsumer.roc) (1 `expect`).
 
 ## Fleet Schedule & CI References
 
