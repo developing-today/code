@@ -170,6 +170,24 @@ roc test pkgs/id/packages/id-codec/package.roc
 roc test pkgs/id/packages/id-codec/tests/package.roc
 ```
 
+## Host ABI & Platform Contract
+
+- **Pure platform-neutral Roc library (`package.roc`):** Exports
+  `[Rle, Varint, FrameDelta, ByteHeader, Checksum]` with zero external
+  dependencies, zero host imports, zero `plaza_*` / `web_*` / `roc_*`
+  callbacks, and no `wants` capability declarations.
+- **Compatible guest platforms:** Consumable unchanged by guest programs
+  targeting [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
+  ([Plaza ABI v1](../../examples/roc-world/ABI.md)),
+  [`../../examples/roc-world/platform-pure.roc`](../../examples/roc-world/platform-pure.roc),
+  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
+  ([Web Wasm ABI v1](../../examples/roc-web-wasm/ABI.md)), or
+  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
+  ([`roc-stdio`](../../examples/roc-stdio/README.md)), without altering guest
+  `wants` capability negotiation
+  ([`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md),
+  [`ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)).
+
 ## Scheduled CI & Fleet Registry
 
 - **Canonical schedule registry:** [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)

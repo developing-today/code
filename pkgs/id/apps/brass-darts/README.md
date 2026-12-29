@@ -60,7 +60,7 @@ Keyboard/text input works exactly as before.
 ## State, Records, and Snapshots
 
 - **Snapshots:** legacy `B4` core, byte-identical while no coach dart is spent and the level is 1, so old snapshots restore exactly as before: `B4<seed+10000000000><humans><difficulty><10+cursor><path>` (odd core length `17..=209` bytes). When coach darts are spent or the level is above 1, an additive `A<autos>L<100+level>` suffix carries those two fields (autos `0..3`, level `1..99`). `restore` replays committed throws (CPU darts via the same policy aim, so fast-forwarded matches replay identically; busts and best visit are recomputed) and falls back to `init(0)` unless `snapshot(candidate) == text`, which rejects crafted prefixes, out-of-range setup/cursor/suffix digits, the noncanonical zero suffix, invalid throw codes, CPU codes that are not the policy aim, and trailing codes after the match ends — forgery is bounded to states reachable by real throws. Transient feedback notices are not saved; a restored game shows the last throw's notice.
-- **Records & Wants:** `records` emits JSON with `p1`, `p2`, `p3`, `p4`, `humans`, `difficulty`, `seat`, `cpu`, `score`, and `app_result` (`app_id: "brass-darts"`, `result_kind: "match"`, `players: ["p1","p2","p3","p4"]`, `score`, `outcome` in `"in_progress" | "draw" | "p1" | "p2" | "p3" | "p4"`, `summary`), plus additive `points`, `grade` (`"-"` until the match ends, then `"S"`–`"F"`), and `level`. `wants` returns `{}` (`game/Game.roc:399-400`; see [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)).
+- **Records & Wants:** `records` emits JSON with `p1`, `p2`, `p3`, `p4`, `humans`, `difficulty`, `seat`, `cpu`, `score`, and `app_result` (`app_id: "brass-darts"`, `result_kind: "match"`, `players: ["p1","p2","p3","p4"]`, `score`, `outcome` in `"in_progress" | "draw" | "p1" | "p2" | "p3" | "p4"`, `summary`), plus additive `points`, `grade` (`"-"` until the match ends, then `"S"`–`"F"`), and `level`. `wants` returns `{}` (`game/Game.roc:399-400`; see [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and [`roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)).
 
 ## Platforms, Build, and Test
 
@@ -72,11 +72,19 @@ Declared in `app.toml` (`id = "brass-darts"`, `name = "Brass Darts"`, `version =
 | `roc-web-wasm` | `web/main.roc`     | `bash web/build.sh`     | `web/brass-darts-web.wasm` |
 | `roc-stdio`    | `stdio/main.roc`   | `bash stdio/build.sh`   | `stdio/brass-darts-stdio`  |
 
-All three build scripts delegate to `../../scripts/build-midway.sh`. In `roc-stdio`, sending `records` prints the JSON `records` output instead of the text view. Run unit tests with:
+All three build scripts delegate to [`../../scripts/build-midway.sh`](../../scripts/build-midway.sh). In `roc-stdio`, sending `records` prints the JSON `records` output instead of the text view. From the repository root inside the pinned `pkgs/id` Nix shell:
 
 ```sh
-(source ../../examples/roc-toolchain.sh && "$ROC" check game/main.roc && "$ROC" test game/Game.roc)
-python3 ../../scripts/roc_app_census.py --check --app brass-darts
+nix develop ./pkgs/id --command roc check pkgs/id/apps/brass-darts/game/Game.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/brass-darts/game/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/brass-darts/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/brass-darts/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/brass-darts/stdio/main.roc
+nix develop ./pkgs/id --command roc test pkgs/id/apps/brass-darts/game/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/brass-darts/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/brass-darts/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/brass-darts/stdio/build.sh
+nix develop ./pkgs/id --command python3 -I pkgs/id/scripts/roc_app_census.py --check --app brass-darts
 ```
 
 ## Host ABI & Platform Contracts
@@ -91,7 +99,13 @@ python3 ../../scripts/roc_app_census.py --check --app brass-darts
   [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
 - **Stdio (`stdio/main.roc`)**: binds
   [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
-  (`Inspect.stdio(Game.program)` via `id-midway-kit`) targeting the native `x64musl` 3-callback stdio platform
+  (`Inspect.stdio(Game.program)` via [`../../packages/id-midway-kit/package.roc`](../../packages/id-midway-kit/package.roc)) targeting the native `x64musl` 3-callback stdio platform
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+
+## Fleet Schedule & CI Governance
+
+- [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — authoritative inventory of scheduled CI workflows and cron cadences.
+- [ID CI Check Workflow](../../../../.github/workflows/id-check.yml) — repository CI workflow covering `pkgs/id` checks.
+- [Patch Series Exchange Contract](../../../../doc/living/patch-series-exchange.md) — flat `r3` Drive patch-series publication and verification protocol.
