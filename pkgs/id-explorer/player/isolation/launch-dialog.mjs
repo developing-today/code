@@ -29,6 +29,10 @@ export function launchDialog(surface) {
       model.reason === "withdrawn" ? "Previous access withdrawn" :
       model.reason === "changed" ? "Permissions changed" : "Review permissions again");
     add(dialog, "p", "App " + model.app + " · Publisher " + model.publisher);
+    if (model.recipient) {
+      add(dialog, "p", "App identity " + model.recipient.app);
+      add(dialog, "p", "World " + model.recipient.world + " · Path /" + model.recipient.path.join("/"));
+    }
     add(dialog, "small", "Verified build " + model.buildSha256);
     if (model.explanation) {
       const quote = add(dialog, "aside");
@@ -86,18 +90,36 @@ export function launchDialog(surface) {
     }
     if (model.retained.length) {
       const retained = add(dialog, "details");
-      add(retained, "summary", "Previously allowed (" + model.retained.length + ")");
-      toggles(retained, model.retained, true);
+      // A prior one-run choice is history. Never preselect it under
+      // the new default period or hide that choice in a folded group.
+      retained.open = !!model.previousOnce;
+      const label = model.previousOnce ? "Allowed for one run" : "Previously allowed";
+      add(retained, "summary", label + " (" + model.retained.length + ")");
+      toggles(retained, model.retained, !model.previousOnce);
     }
-    add(dialog, "p", model.noAdditional ? "This app cannot ask for additional access." :
+    const changes = model.laterChanges;
+    if (changes && (changes.added.length || changes.removed.length || changes.restrictionChanged)) {
+      add(dialog, "h3", "Changes to requests during use");
+      add(dialog, "p", "These changes do not grant access.");
+      if (changes.restrictionChanged) add(dialog, "strong", model.noAdditional ?
+        "The app can no longer ask for additional access." : "The app can now ask for additional access.");
+      for (const key of changes.removed)
+        add(dialog, "p", "No longer declared for later · " + details(key, model.previousLimits));
+      for (const key of changes.added)
+        add(dialog, "p", "Newly declared for later · " + details(key, model.limits));
+    }
+    if (!model.noAdditional) add(dialog, "p",
       "Additional requests follow your permission rules. Declared for later requests " + model.laterCount + ".");
+    else if (!changes?.restrictionChanged) add(dialog, "p", "This app cannot ask for additional access.");
     const label = add(dialog, "label", "Allow access for ");
     const period = add(label, "select");
     const days = model.windowMs / day;
     add(period, "option", days + (days === 1 ? " day" : " days")).value = "default";
     if (days > 1) add(period, "option", "1 day").value = String(day);
     add(period, "option", "Only this run").value = "once";
-    add(period, "option", "Until I revoke").value = "until-revoked";
+    if (model.walletLifetime)
+      add(period, "option", "Until I revoke on this wallet").value = "wallet-until-revoked";
+    else add(period, "option", "Until I revoke or sign out").value = "until-revoked";
     if (!boxes.size) label.hidden = true;
     const actions = add(dialog, "p");
     const deny = add(actions, "button", "Open without access");

@@ -13,7 +13,7 @@ function check(value) {
 const integer = n => Number.isSafeInteger(n) && n >= 0;
 const capacityLimit = { runs: 4096, frames: 65536, spans: 4096 };
 
-export function runMeterStore({ storage, scope, tags: input, allowed, allowContribution, now = Date.now,
+export function runMeterStore({ storage, scope, tags: input, allowed, allowContribution, activeSites, now = Date.now,
   retentionMs = 900_000, capacity = 512, frameCapacity = 4096 }) {
   check(typeof scope === "string" && /^[0-9a-f]{64}$/.test(scope) &&
     typeof allowed === "function" && typeof now === "function");
@@ -139,9 +139,27 @@ export function runMeterStore({ storage, scope, tags: input, allowed, allowContr
     },
     views(windowMs, sites) {
       const { spans, ...window } = snapshot("aggregate", windowMs, true);
-      const views = stageViews(spans, sites);
-      check(permitted("aggregate"));
-      return { ...window, views };
+      const finish = roster => {
+        check(activeSites === undefined || Array.isArray(roster));
+        const views = stageViews(spans, roster, window.through);
+        check(permitted("aggregate"));
+        return { ...window, views };
+      };
+      // Take the complete local snapshot before contacting private actors.
+      // No SQLite transaction crosses an await. Only the host can choose a
+      // roster, and even an asynchronous reply requires a current grant.
+      if (activeSites === undefined) return finish(sites);
+      check(sites === undefined && typeof activeSites === "function");
+      const roster = activeSites(scope, tags, window.through);
+      if (!(roster instanceof Promise)) return finish(roster);
+      return roster.then(sites => {
+        // An alarm or another request can advance the actor while an
+        // authority responds. Do not publish expired or rolled-back data.
+        const at = now(), config = settings();
+        check(integer(at) && config.policy === policy && at >= config.last_at && at >= window.through &&
+          (!spans.length || spans[0].at > at - retentionMs));
+        return finish(sites);
+      });
     },
     read: windowMs => snapshot("receipts", windowMs),
     report: windowMs => runReport(snapshot("aggregate", windowMs)),

@@ -110,9 +110,12 @@ class VendorSyncTests(unittest.TestCase):
         self.assertEqual(res.returncode, 0, msg=res.stderr)
         payload = json.loads(res.stdout)
         self.assertTrue(payload["ok"])
-        self.assertEqual(payload["sourcesChecked"], 15)
+        sources_doc = json.loads(SOURCES_FILE.read_text(encoding="utf-8"))
+        expected_sources = len(sources_doc["sources"])
+        self.assertGreaterEqual(expected_sources, 45)
+        self.assertEqual(payload["sourcesChecked"], expected_sources)
         self.assertGreaterEqual(payload["mirroredSources"], 0)
-        self.assertLessEqual(payload["mirroredSources"], 15)
+        self.assertLessEqual(payload["mirroredSources"], expected_sources)
         self.assertGreaterEqual(payload["totalCartridges"], 200)
 
     def test_auto_discovery_glob_mode(self):
@@ -512,6 +515,215 @@ class VendorSyncTests(unittest.TestCase):
         self.assertTrue(any("upstreamRepo" in e for e in errs), msg=errs)
         self.assertTrue(any("vendorRepo" in e for e in errs), msg=errs)
         self.assertTrue(any("defaultBranch" in e for e in errs), msg=errs)
+
+    def test_generic_filenames_repo_slug_and_extended_text_metadata(self):
+        # Oracle: root-level generic filenames (output.rom, output.ulx, cart.p8, dist/game.p8)
+        # derive clean repo-based slugs, and _extract_text_metadata scans .p8/.tal/.asm/.s/.6502/.8o/.mkcd.
+        self.assertEqual(MOD._derive_slug_from_path("output.rom", "glob", repo_name="dreloc.rom"), "dreloc")
+        self.assertEqual(
+            MOD._derive_slug_from_path("output.ulx", "glob", repo_name="the-archive-public"),
+            "the-archive-public",
+        )
+        self.assertEqual(MOD._derive_slug_from_path("cart.p8", "glob", repo_name="tac08"), "tac08")
+        self.assertEqual(MOD._derive_slug_from_path("dist/game.p8", "glob", repo_name="scumm-8"), "scumm-8")
+
+        for ext, comment in (
+            (".p8", "--"),
+            (".tal", ";"),
+            (".asm", ";"),
+            (".s", "//"),
+            (".6502", ";"),
+            (".8o", "#"),
+            (".mkcd", "//"),
+        ):
+            payload = f"{comment} title: Sample {ext}\n{comment} author: Tester\n".encode("utf-8")
+            title, author = MOD._extract_text_metadata(f"game{ext}", payload)
+            self.assertEqual(title, f"Sample {ext}", msg=f"ext={ext}")
+            self.assertEqual(author, "Tester", msg=f"ext={ext}")
+
+    def test_validate_lock_file_rejects_cross_source_duplicate_cartridge_ids(self):
+        # Oracle: validate_lock_file enforces global cartridgeId uniqueness across all
+        # sources (both unfiltered and with source_filter) and names both colliding sources.
+        cfg = {
+            "schema": MOD.SOURCES_SCHEMA,
+            "vendorOrg": "developing-today-vendored",
+            "sources": [
+                {
+                    "id": "gba-butano",
+                    "kind": "cartridge",
+                    "systemId": "gba",
+                    "upstreamOwner": "org",
+                    "upstreamRepo": "repo",
+                    "defaultBranch": "main",
+                    "vendorRepo": "repo",
+                    "declaredSpdx": "MIT",
+                    "copyleftFamily": "none",
+                    "licenseFile": "LICENSE",
+                    "licenseEvidence": "MIT",
+                },
+                {
+                    "id": "gba-tests",
+                    "kind": "cartridge",
+                    "systemId": "gba",
+                    "upstreamOwner": "org",
+                    "upstreamRepo": "repo",
+                    "defaultBranch": "main",
+                    "vendorRepo": "repo",
+                    "declaredSpdx": "MIT",
+                    "copyleftFamily": "none",
+                    "licenseFile": "LICENSE",
+                    "licenseEvidence": "MIT",
+                },
+            ],
+        }
+        c1 = _make_cart("gba/sram", "examples/sram/Makefile", data=b"butano-sram")
+        c2 = _make_cart("gba/sram", "save/sram.gba", data=b"tests-sram")
+        lock = _make_lock(
+            {
+                "gba-butano": _make_source_lock("gba-butano", [c1], systemId="gba"),
+                "gba-tests": _make_source_lock("gba-tests", [c2], systemId="gba"),
+            }
+        )
+
+        errs_all = MOD.validate_lock_file(cfg, lock)
+        self.assertTrue(
+            any("gba/sram" in e and "gba-butano" in e and "gba-tests" in e for e in errs_all),
+            msg=errs_all,
+        )
+
+        errs_filtered = MOD.validate_lock_file(cfg, lock, source_filter="gba-tests")
+        self.assertTrue(
+            any("gba/sram" in e and "gba-butano" in e and "gba-tests" in e for e in errs_filtered),
+            msg=errs_filtered,
+        )
+
+    def test_disambiguate_cross_source_cartridge_ids_preserves_locked_and_resolves_collisions(self):
+        # Oracle: cross-source collisions are deterministically disambiguated into valid
+        # CARTRIDGE_ID_RE slugs while preserving previously locked (sourceId, cartridgeId) owners.
+        next_sources = {
+            "gba-butano": _make_source_lock(
+                "gba-butano",
+                [_make_cart("gba/sram", "examples/sram/Makefile", data=b"a")],
+                systemId="gba",
+            ),
+            "gba-tests": _make_source_lock(
+                "gba-tests",
+                [_make_cart("gba/sram", "save/sram.gba", data=b"b")],
+                systemId="gba",
+            ),
+            "uxn-ios-roms": _make_source_lock(
+                "uxn-ios-roms",
+                [_make_cart("uxn/piano", "roms/demos/piano.rom", data=b"c")],
+                systemId="uxn",
+            ),
+            "uxnds-roms": _make_source_lock(
+                "uxnds-roms",
+                [_make_cart("uxn/piano", "uxn/piano.rom", data=b"d")],
+                systemId="uxn",
+            ),
+        }
+        renames = MOD.disambiguate_cross_source_cartridge_ids(next_sources)
+        self.assertEqual(next_sources["gba-butano"]["cartridges"][0]["cartridgeId"], "gba/sram")
+        self.assertEqual(next_sources["gba-tests"]["cartridges"][0]["cartridgeId"], "gba/tests-sram")
+        self.assertEqual(next_sources["uxn-ios-roms"]["cartridges"][0]["cartridgeId"], "uxn/piano")
+        self.assertEqual(
+            next_sources["uxnds-roms"]["cartridges"][0]["cartridgeId"], "uxn/uxnds-roms-piano"
+        )
+        self.assertEqual(
+            renames,
+            {
+                "gba-tests": [("gba/sram", "gba/tests-sram")],
+                "uxnds-roms": [("uxn/piano", "uxn/uxnds-roms-piano")],
+            },
+        )
+        all_ids = [
+            c["cartridgeId"]
+            for s in next_sources.values()
+            for c in s["cartridges"]
+        ]
+        self.assertEqual(len(all_ids), len(set(all_ids)))
+        for cid in all_ids:
+            self.assertRegex(cid, MOD.CARTRIDGE_ID_RE)
+
+        # Preserve already-locked owner even when a lexicographically earlier source collides.
+        prev_lock = _make_lock(
+            {
+                "z-existing": _make_source_lock(
+                    "z-existing",
+                    [_make_cart("tic80/fire", "demos/fire.lua", data=b"old")],
+                    systemId="tic80",
+                )
+            }
+        )
+        next_with_prev = {
+            "a-new": _make_source_lock(
+                "a-new",
+                [_make_cart("tic80/fire", "carts/fire.lua", data=b"new")],
+                systemId="tic80",
+            ),
+            "z-existing": _make_source_lock(
+                "z-existing",
+                [_make_cart("tic80/fire", "demos/fire.lua", data=b"old")],
+                systemId="tic80",
+            ),
+        }
+        MOD.disambiguate_cross_source_cartridge_ids(next_with_prev, prev_lock=prev_lock)
+        self.assertEqual(next_with_prev["z-existing"]["cartridges"][0]["cartridgeId"], "tic80/fire")
+        self.assertEqual(next_with_prev["a-new"]["cartridges"][0]["cartridgeId"], "tic80/a-new-fire")
+
+        # Fallback chain when source_tag-slug and sid-slug are already taken.
+        next_fallback = {
+            "gba-alpha": _make_source_lock(
+                "gba-alpha",
+                [
+                    _make_cart("gba/sram", "a.gba", data=b"1"),
+                    _make_cart("gba/tests-sram", "b.gba", data=b"2"),
+                    _make_cart("gba/gba-tests-sram", "c.gba", data=b"3"),
+                ],
+                systemId="gba",
+            ),
+            "gba-tests": _make_source_lock(
+                "gba-tests",
+                [_make_cart("gba/sram", "save/sram.gba", data=b"4")],
+                systemId="gba",
+            ),
+        }
+        MOD.disambiguate_cross_source_cartridge_ids(next_fallback)
+        self.assertEqual(
+            next_fallback["gba-tests"]["cartridges"][0]["cartridgeId"], "gba/gba-tests-sram-2"
+        )
+
+    def test_discover_cartridges_generic_parent_sample_and_examples_title_fallback(self):
+        # Oracle: generic filenames under sample/ or examples/ fall back to humanized slug
+        # instead of using "sample" or "examples" as the cartridge title.
+        source = {
+            "id": "uxn-dreloc",
+            "kind": "cartridge",
+            "systemId": "uxn",
+            "upstreamOwner": "owner",
+            "upstreamRepo": "dreloc.rom",
+            "defaultBranch": "main",
+            "vendorRepo": "dreloc.rom",
+            "declaredSpdx": "MIT",
+            "copyleftFamily": "none",
+            "discovery": {
+                "mode": "glob",
+                "includePatterns": ["examples/output.rom"],
+                "excludePatterns": [],
+            },
+        }
+        carts = MOD.discover_cartridges(
+            source,
+            ["examples/output.rom"],
+            SHA_A,
+            SHA_A,
+            "developing-today-vendored",
+            lambda _: b"\x00\x01",
+            max_workers=1,
+        )
+        self.assertEqual(len(carts), 1)
+        self.assertEqual(carts[0]["cartridgeId"], "uxn/dreloc")
+        self.assertEqual(carts[0]["title"], "dreloc")
 
 
 if __name__ == "__main__":

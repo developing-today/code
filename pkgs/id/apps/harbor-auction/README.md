@@ -75,10 +75,10 @@ legacy snapshots restore exactly as before.
 
 - **`roc-world`** (`program/main.roc` -> `Game.program`): Implements the [`roc-world` Host ABI](../../examples/roc-world/ABI.md) for native/host execution and text protocol adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`).
 - **`roc-web-wasm`** (`web/main.roc` -> `Game.program`): Implements the [`roc-web-wasm` Host ABI](../../examples/roc-web-wasm/ABI.md) for browser WASM adapter delivery at `/harbor-auction`.
-- **`roc-stdio`** (`stdio/main.roc` -> `Inspect.stdio(Game.program)` via `id-midway-kit`): Bridges the shared `Game.program` contract to line-mode stdio inspection and CLI play.
+- **`roc-stdio`** (`stdio/main.roc` -> `Inspect.stdio(Game.program)` via `id-midway-kit`): Bridges the shared `Game.program` contract to the [`roc-stdio` host](../../examples/roc-stdio/README.md) for line-mode stdio inspection and CLI play.
 
 ### Capabilities & Wants Contract
 
 - **Manifest declaration (`app.toml`)**: `purity = "pure"`, `permissions = []`.
-- **Runtime `wants` (`game/Game.roc:409-410`)**: `wants = |_m| "{}"` emits an empty capability request object on every state, conforming to the [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md).
+- **Runtime `wants` (`game/Game.roc:409-410`)**: `wants = |_m| "{}"` emits an empty capability request object on every state, conforming to the [`roc-world` Capability Protocol](../../examples/roc-world/ABI.md#capability-protocol).
 - **Audit status**: Pure manifest declaration and empty `wants` contract match across `app.toml` and Roc bindings with zero runtime ABI drift observed.

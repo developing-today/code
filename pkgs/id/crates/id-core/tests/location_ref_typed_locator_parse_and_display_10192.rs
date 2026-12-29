@@ -1,3 +1,8 @@
+//! ABI.md drift audit (2026-12-28T17:26:53Z, base 7df6d8aba4ec, Refs #20792, Refs #20785):
+//! Pure Rust integration test exercising `pkgs/id/crates/id-core/src/location_ref.rs`.
+//! Contains zero `extern "C"`, `#[no_mangle]`, `roc_fx_*`, or `#[repr(C)]` FFI symbols;
+//! no drift against `pkgs/id/examples/roc-world/ABI.md` or `pkgs/id/examples/roc-web-wasm/ABI.md`.
+
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::str::FromStr;

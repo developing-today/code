@@ -1,6 +1,9 @@
 // #32553, #32435. The authenticated top-level host owns the same SQLite
 // storage as Catalog and PublisherAccounts. No Worker route is registered.
 import { identifier, publicKey } from "./payments/stage.mjs";
+import { initializeResponseAccess, responseAccess } from "./account-response-access.mjs";
+import { adminStages } from "./run-admin-stages.mjs";
+import { loginDecision } from "./account-login-policy.mjs";
 import { AccountRunControls } from "./account-run-controls.mjs";
 import { OverridePolicies } from "./namespace-override-policy.mjs";
 import { snapshotControl, verifyControl } from "./namespace-control-signatures.mjs";
@@ -12,6 +15,10 @@ import { validPersonID } from "./linked-ids.mjs";
 function check(ok) {
   if (!ok) throw Error("administration-refused");
 }
+
+// A linked action adds exactly one field inside the signed payload.
+// Its case, target and referral are verified by the private intake.
+const accessFields = data => Object.keys(data).filter(key => key !== "disposition").join();
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const key = pin => {
@@ -35,6 +42,12 @@ export class AccountAdministration {
   #policies = new Map();
   #runs;
 
+  // The private review host must use this exact account service, including
+  // its linked identities, namespace authority and session revocations.
+  static serves(service, accounts) {
+    return service instanceof AccountAdministration && service.#accounts === accounts;
+  }
+
   // Only expose the binding to a connected release, never the admin writer.
   get executionPolicy() {
     check(this.#runs);
@@ -49,6 +62,7 @@ export class AccountAdministration {
     if (trust.runBudget) this.#runs = new AccountRunControls(this.#authority, trust);
     const { sql } = this.#authority;
     initializeControl(sql);
+    initializeResponseAccess(sql);
     sql(`CREATE TABLE IF NOT EXISTS account_curations(
       seq INTEGER PRIMARY KEY, id TEXT UNIQUE NOT NULL, release TEXT NOT NULL,
       actor TEXT NOT NULL, nonce TEXT NOT NULL, signed TEXT NOT NULL,
@@ -140,10 +154,7 @@ export class AccountAdministration {
   }
 
   #current(kind, id) {
-    const last = this.#authority.sql(`SELECT id,blocked,expires FROM account_login_decisions
-      WHERE kind=? AND subject=? ORDER BY seq DESC LIMIT 1`, kind, id)[0];
-    const blocked = !!last?.blocked && (last.expires === null || last.expires > Date.now());
-    return { prior: last?.id ?? null, blocked, until: blocked ? last.expires : null };
+    return loginDecision(this.#authority.sql, kind, id);
   }
 
   // The host maps the verified connection to an opaque, stable identifier.
@@ -164,10 +175,21 @@ export class AccountAdministration {
     return validPersonID(id) && !this.#profile(id).hidden;
   }
 
+  #applyResponseAccess(session, signed, receipt) {
+    const { actor, nonce, data } = signed.event;
+    const { id, kind, prior, blocked } = data;
+    check(accessFields(data) === "blocked,id,kind,prior,reason" && kind === "user" && typeof blocked === "boolean");
+    const row = this.#subjects(session).find(item => item.kind === kind && item.id === id);
+    check(row && row.responses.prior === prior && blocked !== row.responses.blocked);
+    this.#authority.sql(`INSERT INTO account_response_access
+      (id,subject,blocked,actor,nonce,signed) VALUES(?,?,?,?,?,?)`, receipt, id, Number(blocked), actor, nonce, JSON.stringify(signed));
+    return { id: receipt };
+  }
+
   #applyProfile(session, signed, receipt) {
     const { actor, nonce, data } = signed.event;
     const { id, kind, prior, hidden } = data;
-    check(Object.keys(data).join() === "hidden,id,kind,prior,reason" && kind === "user" && typeof hidden === "boolean");
+    check(accessFields(data) === "hidden,id,kind,prior,reason" && kind === "user" && typeof hidden === "boolean");
     const row = this.#subjects(session).find(item => item.kind === kind && item.id === id);
     check(row && row.profile.prior === prior && hidden !== row.profile.hidden);
     this.#authority.sql(`INSERT INTO account_profile_visibility
@@ -187,7 +209,7 @@ export class AccountAdministration {
           kind === "user" && accounts && validPersonID(id) && id !== session.id &&
           activeAccount(this.#authority.sql, id)) {
         result.push({ kind, id, label, ...this.#current(kind, id),
-          ...(kind === "user" ? { profile: this.#profile(id) } : {}) });
+          ...(kind === "user" ? { profile: this.#profile(id), responses: responseAccess(this.#authority.sql, id) } : {}) });
       }
     }
     return result;
@@ -196,7 +218,7 @@ export class AccountAdministration {
   #applyAccess(session, signed, receipt) {
     const { actor, nonce, data } = signed.event;
     const { id, kind, prior, blocked, until } = data;
-    check(Object.keys(data).join() === "blocked,id,kind,prior,reason,until");
+    check(accessFields(data) === "blocked,id,kind,prior,reason,until");
     const current = this.#subjects(session).find(row => row.id === id && row.kind === kind);
     check(current && current.prior === prior && typeof blocked === "boolean" &&
       blocked !== current.blocked && (until === null ||
@@ -233,6 +255,37 @@ export class AccountAdministration {
     return rows;
   }
 
+  // Private binding for the unit operator. This is deliberately outside
+  // handle(). Never release signer data, the reason or the signed admin
+  // command to an app, to ordinary readers or to the published record.
+  async recordingApproval(input) {
+    const request = structuredClone(input);
+    const { kind, unit, operator, tx_id, digest, visibility } = request;
+    check(kind === "transfer" && visibility === "withheld" && identifier(unit) && publicKey(operator) &&
+      typeof tx_id === "string" && stableId.test(tx_id) && typeof digest === "string" && stableId.test(digest) &&
+      Object.keys(request).length === 6);
+    const scope = { unit, operator, tx_id, digest, visibility };
+    const id = graphRecord({ schema: "id.recording.request/v1", ...scope }).id;
+    const { sql } = this.#authority;
+    const row = sql("SELECT * FROM account_recording_reviews WHERE unit=? AND tx_id=?", unit, tx_id)[0];
+    check(row?.request === id && row.decision === "approve");
+    const signed = snapshotControl(JSON.parse(row.signed));
+    const { event } = signed, { actor, data } = event;
+    check(event.operation === "review-recording" && actor === row.actor && event.nonce === row.nonce &&
+      data.decision === row.decision && data.id === id && Object.keys(scope).every(k => data[k] === scope[k]) &&
+      graphRecord({ schema: "id.recording.review/v1", signed }).id === row.id);
+    const pin = this.#trust.key(actor);
+    check(await verifyControl(await key(pin), signed));
+    const primary = sql("SELECT id FROM primary_namespaces WHERE actor=?", actor)[0];
+    check(primary?.id === event.namespace && catalogRoot(sql, primary.id).era === event.era &&
+      pin === this.#trust.key(actor) && activeAccount(sql, actor) && event.at <= Date.now() &&
+      this.#trust.authorize(actor, "recordings") === true && canReadNamespace("private", this.#trust.ceiling(actor)));
+    const active = this.#trust.recordingRequests(actor).filter(item => item.unit === unit && item.tx_id === tx_id);
+    check(active.length === 1 && Object.keys(active[0]).length === 6 &&
+      Object.keys(request).every(k => active[0][k] === request[k]));
+    return row.id;
+  }
+
   #applyRecording(session, signed, receipt) {
     const { actor, nonce, data } = signed.event;
     check(Object.keys(data).join() === "decision,digest,id,operator,reason,tx_id,unit,visibility");
@@ -245,6 +298,29 @@ export class AccountAdministration {
     sql(`INSERT INTO account_recording_reviews(id,request,unit,tx_id,decision,actor,nonce,signed)
       VALUES(?,?,?,?,?,?,?,?)`, receipt, row.id, row.unit, row.tx_id, data.decision, actor, nonce, JSON.stringify(signed));
     return { id: receipt };
+  }
+
+  // Bind an operator to one fixed aggregate. Neither the browser nor
+  // the account owns the contributors, their measurements or the filter.
+  async #stages(session) {
+    const authorized = () => this.#access(session, "metrics") &&
+      canReadNamespace("private", this.#trust.ceiling(session.id));
+    check(authorized() && typeof this.#trust.stagePlan === "function");
+    try {
+      const plan = this.#trust.stagePlan(session.id);
+      const filter = structuredClone(plan.filter === undefined ? {} : plan.filter);
+      const report = await adminStages({ ...plan, filter })();
+      check(authorized() && !plan.signal.aborted);
+      // adminStages validated the filter. Only its category and closed
+      // vocabulary of stage labels can leave the service.
+      const site = filter.instance ? "instance" : filter.deployment ? "deployment" : "app";
+      const selection = { site };
+      for (const key of ["component", "stage", "query"])
+        if (filter[key] !== undefined) selection[key] = filter[key];
+      return { ...report, selection };
+    } catch {
+      throw Error("administration-refused");
+    }
   }
 
   async #overview(session) {
@@ -287,6 +363,7 @@ export class AccountAdministration {
     const { id, field, value, reason, expected, kind } = data;
     const { area, operation, schema } = {
       recording: { area: "recordings", operation: "review-recording", schema: "id.recording.review/v1" },
+      responses: { area: "accounts", operation: "set-response-access", schema: "id.response-access/v1" },
       profile: { area: "accounts", operation: "set-profile-visibility", schema: "id.profile.visibility/v1" },
       runtime: { area: "runtime", operation: "set-run-controls", schema: "id.run.control/v1" },
       admission: { area: kind === "ip" ? "network" : "accounts", operation: "set-login-access", schema: "id.login-access/v1" },
@@ -299,6 +376,13 @@ export class AccountAdministration {
     check(this.#access(session, area));
     const pin = this.#trust.key(actor);
     check(await verifyControl(await key(pin), signed));
+    let log;
+    if (Object.hasOwn(data, "disposition")) {
+      check(admission || profile || op === "responses");
+      try { log = await this.#trust.prepareAccountDisposition?.(this.#authority, session, signed); }
+      catch { check(false); }
+      check(typeof log === "function");
+    }
     const { sql, atomic } = this.#authority;
     return atomic(() => {
       check(this.#access(session, area) && pin === this.#trust.key(actor) && event.at <= Date.now());
@@ -306,13 +390,20 @@ export class AccountAdministration {
       check(primary?.id === event.namespace && catalogRoot(sql, primary.id).era === event.era);
       const receipt = graphRecord({ schema, signed }).id;
       if (op === "recording") return this.#applyRecording(session, signed, receipt);
-      if (profile) return this.#applyProfile(session, signed, receipt);
+      if (admission || profile || op === "responses") {
+        const result = admission ? this.#applyAccess(session, signed, receipt) :
+          profile ? this.#applyProfile(session, signed, receipt) : this.#applyResponseAccess(session, signed, receipt);
+        if (log) {
+          try { check(log(receipt) === true); }
+          catch { check(false); }
+        }
+        return result;
+      }
       if (runtime) {
         const [row] = this.#releases(session, id, area);
         check(row && this.#runs);
         return this.#runs.apply(row, signed, receipt);
       }
-      if (admission) return this.#applyAccess(session, signed, receipt);
       check(Object.keys(data).join() === "expected,field,id,kind,reason,value" &&
         ["featured", "hidden"].includes(field) && typeof value === "boolean");
       const [row] = this.#releases(session, id);
@@ -330,13 +421,15 @@ export class AccountAdministration {
   async handle(request, input) {
     check(request.method === "POST" && request.headers.get("origin") === new URL(request.url).origin);
     const command = structuredClone(input);
+    const read = command?.op === "overview" || command?.op === "stages";
     check(command && typeof command.owner === "string" &&
-      Object.keys(command).sort().join() === (command.op === "overview" ? "op,owner" : "op,owner,signed"));
+      Object.keys(command).sort().join() === (read ? "op,owner" : "op,owner,signed"));
     const session = await this.#accounts.sessionInfo(request);
     check(session && command.owner === session.id);
     if (command.op === "overview") return this.#overview(session);
+    if (command.op === "stages") return this.#stages(session);
     if (command.op === "policy") return this.#setPolicy(session, command.signed);
-    check(["curate", "admission", "runtime", "profile", "recording"].includes(command.op));
+    check(["curate", "admission", "runtime", "profile", "recording", "responses"].includes(command.op));
     return this.#change(session, snapshotControl(command.signed), command.op);
   }
 }

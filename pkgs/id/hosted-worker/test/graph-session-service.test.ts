@@ -121,3 +121,39 @@ test("expiration frees abandoned halves and a retired grant cannot be reissued",
   host.abort();
   assert.throws(() => service.issue(grant));
 });
+
+test("proxy-authorization, whitespace tokens, and all-zero secrets fail closed", async () => {
+  assert.throws(
+    () => new GraphSessionService({ ...config, secret: new Uint8Array(32) }),
+    /missing graph service identity/,
+  );
+  const { service, host, opens, request, token } = await setup();
+  try {
+    // Fetch strips leading and trailing HTTP whitespace before the Worker
+    // sees the value. Exercise a tab that survives that normalization.
+    const embedded = request("control", `${token.slice(0, 1)}\t${token.slice(1)}`);
+    assert.equal(request("control", `\t${token}`).headers.get(WORLD_CALLER_CONTEXT_HEADER), token);
+    assert.ok(embedded.headers.get(WORLD_CALLER_CONTEXT_HEADER)?.includes("\t"));
+    for (const req of [
+      request("data", token, { "proxy-authorization": "Basic eDp5" }),
+      request("data", `${token} extra`),
+      embedded,
+    ]) {
+      assert.equal((await service.fetch(req)).status, 403);
+    }
+    assert.deepEqual(opens, []);
+    assert.equal(service.pending, 1);
+  } finally {
+    host.abort();
+  }
+});
+
+test("revoked pair returns 403 and expires before slot-replay 409", async () => {
+  const { service, opens, grant, request } = await setup();
+  assert.equal((await service.fetch(request("data"))).status, 101);
+  assert.equal(service.pending, 1);
+  grant.current = () => false;
+  assert.equal((await service.fetch(request("data"))).status, 403);
+  assert.equal(service.pending, 0);
+  assert.equal(opens[0][1].aborted, true);
+});

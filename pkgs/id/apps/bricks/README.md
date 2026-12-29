@@ -113,3 +113,12 @@ bash stdio/build.sh
 
 CI builds and tests it with the pinned Roc toolchain in the `id roc game`
 workflow's board-games job.
+
+## Host ABI & Platform Contracts
+
+Follows the [`roc-world` Host ABI](../../examples/roc-world/ABI.md), [`roc-web-wasm` Browser ABI](../../examples/roc-web-wasm/ABI.md), and [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md):
+
+- **`program/main.roc` (`roc-world`):** Binds `../../../examples/roc-world/platform.roc` with `program = Game.program` (`init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore`; `game/Game.roc:83`).
+- **`web/main.roc` (`roc-web-wasm`):** Binds `../../../examples/roc-web-wasm/platform.roc` (import-free `web_*` contract) with `program = Game.program`; built by `web/build.sh` to `web/bricks-web.wasm`, matching `app.toml` `wasm_bundle`.
+- **`stdio/main.roc` (`roc-stdio`):** Binds `../../../examples/roc-stdio/platform.roc` and `../../../packages/id-midway-kit/package.roc` with `program = Inspect.stdio_resettable(Game.program)`.
+- **ABI Callbacks & Capabilities:** `wants` (`game/Game.roc:574-579`) returns `{"v":1,"subscribe":["time.tick:100"],"requests":[]}` while active and unpaused (and `"{}"` when paused or over), matching `app.toml` `purity = "impure"` and `permissions = ["time.tick"]`; `layout` (`game/Game.roc:583`) delegates to `view(model)`; `records` (`game/Game.roc:586`), `snapshot` (`game/Game.roc:642`), and `restore` (`game/Game.roc:671`) implement the JSON record and fixed-width snapshot hooks.

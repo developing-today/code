@@ -6,16 +6,34 @@
 # web_abi_version() -> 1. Does not build the roc-world plaza_* host.
 set -euo pipefail
 usage() {
-  echo "Usage: rebuild-owned.sh {checklist|core-graph} [NEW_OUTPUT_DIRECTORY]" >&2
+  echo "Usage: rebuild-owned.sh {checklist|core-graph|connect-four|notes-wall|asteroids|space-invaders} [NEW_OUTPUT_DIRECTORY]" >&2
   exit 2
 }
-(( $# == 1 || $# == 2 )) || usage
+(($# == 1 || $# == 2)) || usage
 id=$1
 shift
+source_dir=core
+folder="apps/$id"
 case "$id" in
-  checklist) packages=(id-calendar-recurrence id-sync) ;;
-  core-graph) packages=(id-app-kit id-foundation id-graph id-hash) ;;
-  *) usage ;;
+checklist) packages=(id-calendar-recurrence id-sync) ;;
+core-graph) packages=(id-app-kit id-foundation id-graph id-hash) ;;
+connect-four)
+  source_dir=game
+  packages=(id-graph id-hash id-sim-sdk)
+  ;;
+notes-wall)
+  folder="examples/tutorials/notes-wall"
+  packages=()
+  ;;
+asteroids)
+  source_dir=game
+  packages=(id-graph id-hash id-sim-sdk id-rng)
+  ;;
+space-invaders)
+  source_dir=game
+  packages=()
+  ;;
+*) usage ;;
 esac
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 scratch=$(mktemp -d)
@@ -26,7 +44,7 @@ export BINARYEN_CORES=1
 for run in cold second-root; do
   tree="$scratch/$run"
   web="$tree/examples/roc-web-wasm"
-  mkdir -p "$web/host" "$tree/examples/roc-world" "$tree/apps/$id/web" "$tree/apps/$id/core" "$tree/packages" "$tree/nix"
+  mkdir -p "$web/host" "$tree/examples/roc-world" "$tree/$folder/web" "$tree/$folder/$source_dir" "$tree/packages" "$tree/nix"
   cp "$root/nix/roc-version" "$tree/nix/"
   cp "$root/examples/"{roc-toolchain.sh,wasm-size-budget.sh,wasm-size-budgets.txt} "$tree/examples/"
   cp "$root/examples/roc-world/"*.roc "$tree/examples/roc-world/"
@@ -37,8 +55,8 @@ for run in cold second-root; do
     mkdir "$tree/packages/$pkg"
     cp "$root/packages/$pkg/"*.roc "$tree/packages/$pkg/"
   done
-  cp "$root/apps/$id/core/"*.roc "$tree/apps/$id/core/"
-  cp "$root/apps/$id/web/"{main.roc,build.sh} "$tree/apps/$id/web/"
+  cp "$root/$folder/$source_dir/"*.roc "$tree/$folder/$source_dir/"
+  cp "$root/$folder/web/"{main.roc,build.sh} "$tree/$folder/web/"
   export ZIG_GLOBAL_CACHE_DIR="$tree/zig-cache"
   export ROC_CACHE_DIR="$tree/roc-cache"
   # The default debug object records an absolute source root. Compile a
@@ -46,17 +64,17 @@ for run in cold second-root; do
   (cd "$web/host" && "${ZIG:-zig}" build --release=small)
   if [[ $run == second-root ]]; then
     # Exercise a populated cache before the build whose bytes we compare.
-    (cd "$tree/apps/$id/web" && "${ROC:-roc}" build main.roc --target=wasm32 --wasm-memory=8454144 --output=warmup.wasm)
+    (cd "$tree/$folder/web" && "${ROC:-roc}" build main.roc --target=wasm32 --wasm-memory=8454144 --output=warmup.wasm)
   fi
-  bash "$tree/apps/$id/web/build.sh"
+  bash "$tree/$folder/web/build.sh"
 done
 host=examples/roc-web-wasm/targets/wasm32/host.wasm
-app="apps/$id/web/$id-web.wasm"
+app="$folder/web/$id-web.wasm"
 for path in "$host" "$app"; do
   cmp "$scratch/cold/$path" "$scratch/second-root/$path"
 done
 (cd "$scratch/cold" && sha256sum "$host" "$app")
-if (( $# == 1 )); then
+if (($# == 1)); then
   mkdir -- "$1"
   cp "$scratch/cold/$host" "$scratch/cold/$app" "$1/"
 fi

@@ -11,7 +11,7 @@ import { paymentOp } from "./currency-scope.mjs";
 const decode = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const token = text => typeof text === "string" && /^[a-zA-Z0-9._-]{1,128}$/.test(text);
 
-export async function execute({ bytes, seed, admission, actions, budget, replay, graph, permissionPort }, progress, send = fetch) {
+export async function execute({ bytes, seed, admission, actions, budget, replay, graph, permissionPort, countLaunch }, progress, send = fetch) {
   // One worker clock. Publish only finished stages, including on refusal.
   const started = performance.now();
   const used = { inputBytes: 0, outputBytes: 0, bandwidthBytes: 0, effects: 0, moduleBytes: bytes.length };
@@ -105,7 +105,9 @@ export async function execute({ bytes, seed, admission, actions, budget, replay,
   // table can authorize each actual use. No guest-provided grant fields.
   const additional = new Set(), answered = new Set();
   const limits = new Map(admission.limits);
+  const attempts = new Map();
   function chargeScope(key) {
+    if (countLaunch && allowed.has(key)) attempts.set(key, (attempts.get(key) ?? 0) + 1);
     const bound = limits.get(key);
     if (!bound) return;
     check(bound.expires === undefined || Date.now() < bound.expires, "capability");
@@ -369,7 +371,8 @@ export async function execute({ bytes, seed, admission, actions, budget, replay,
       for (let i = 0; i < events.length; ++i) if (events[i] === null) events[i] = journal[next++];
     }
     const evidence = events.some(e => e.binding || e.scalar) ? { journalRef: journalRef(events) } : {};
-    return { ok: true, results, events, ...evidence, counters: counters() };
+    return { ok: true, results, events, ...evidence, counters: counters(),
+      ...(countLaunch && { launchAttempts: [...attempts] }) };
   } catch (error) {
     const reason = ex?._id_oom.value ? "memory" : ex && ex._id_fuel.value < 0n ? "fuel" :
       error instanceof Refusal ? error.code : "guest";

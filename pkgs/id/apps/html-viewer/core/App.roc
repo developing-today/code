@@ -1,3 +1,11 @@
+# ABI drift audit note (Refs #20792, Refs #20785): pure, platform-agnostic
+# Roc application core shared across `pkgs/id/apps/html-viewer/program/main.roc`
+# (`pkgs/id/examples/roc-world/ABI.md`, `platform.roc`),
+# `pkgs/id/apps/html-viewer/web/main.roc` (`pkgs/id/examples/roc-web-wasm/ABI.md`,
+# `platform.roc`), and `pkgs/id/apps/html-viewer/stdio/main.roc`
+# (`pkgs/id/examples/roc-stdio/platform.roc`). Declares no direct FFI exports
+# and exhibits zero ABI or platform-binding drift.
+
 import lib.Ui
 import lib.Line
 import lib.RocJson

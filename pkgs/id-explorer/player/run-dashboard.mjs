@@ -1,12 +1,14 @@
 // Host-only view over createRunMeter.report handles. Never pass a guest,
 // a receipt stream or a cross-principal index to this surface.
+import { runOutcomeLabels as reasons } from "./run-metering.mjs";
 import { stageLabel, viewLabel } from "./run-trace.mjs";
 import { checkedReleaseSizes } from "./release-sizes.mjs";
 
 const mounted = new WeakMap();
-const caches = { cold: "Cold", warm: "Warm", unknown: "Unknown" };
+const caches = { cold: "Cold", warm: "Warm", partial: "Partial", unknown: "Unknown" };
 const passes = { all: "All runs", run: "Demo", reload: "Restore", replay: "Replay" };
 const stages = {
+  bootMs: "Signed boot", packVerificationMs: "Pack checks",
   fetchMs: "Fetch", verificationMs: "Verification", instantiateMs: "Wasm instantiation",
   initMs: "Initialization", firstViewMs: "First guest view", firstInteractiveMs: "First interactive",
   actionsMs: "Actions", elapsedMs: "Elapsed", frameMs: "Frame interval",
@@ -16,23 +18,11 @@ const transfers = {
   dependencyBytes: "Dependency bytes", bootPackReads: "Boot pack reads", bootPackBytes: "Boot pack bytes",
   syncs: "Syncs", syncBytes: "Sync bytes", cacheHits: "Cache hits", cacheBytes: "Bytes from cache",
 };
+const stageCounters = ["requests", "transferredBytes", "cacheHits", "cacheBytes"];
 const resources = {
   fuel: "Fuel", memoryBytes: "Memory bytes", moduleBytes: "Module bytes", inputBytes: "Input bytes",
   outputBytes: "Output bytes", bandwidthBytes: "Bandwidth bytes", effects: "Effects", pulls: "Graph pulls",
   retries: "Retries", verifiedChunks: "Verified chunks", dataBytes: "Data bytes", metadataBytes: "Metadata bytes",
-};
-const reasons = {
-  complete: "Completed", budget: "Invalid budget", admission: "Admission", provenance: "Provenance",
-  review: "Review", library: "Library", privileges: "Privileges", capability: "Capability",
-  revoked: "Revoked", disconnected: "Disconnected", input: "Input", replay: "Replay", time: "Time limit",
-  cancelled: "Cancelled", worker: "Worker failure", size: "Module size", profile: "Profile",
-  invalid_wasm: "Invalid Wasm", imports: "Imports", abi: "ABI", start: "Start function",
-  instrumentation: "Instrumentation", artifact: "Artifact mismatch", memory: "Memory limit",
-  fuel: "Fuel limit", inputBytes: "Input byte limit", outputBytes: "Output byte limit",
-  bandwidthBytes: "Bandwidth limit", outputBounds: "Output bounds", effects: "Effect limit", wants: "Wants",
-  unavailable: "Unavailable", bad_range: "Invalid range", result_too_large: "Result size",
-  bad_content: "Invalid content", guest: "Guest failure", maxOpen: "Open read limit",
-  inFlightBytes: "In-flight byte limit",
 };
 const hash = text => typeof text === "string" && /^[0-9a-f]{64}$/.test(text);
 const token = text => typeof text === "string" && /^[a-zA-Z0-9._-]{1,128}$/.test(text);
@@ -46,9 +36,35 @@ function percentile(metric, rank) {
   if (!metric.n) return "Missing";
   return metric[rank] === null ? "Too few" : number(metric[rank]);
 }
+function ranks(metric) {
+  return ["p50", "p90", "p99"].map(rank => percentile(metric, rank));
+}
 function total(report, key) {
   if (!report.metrics[key].n) return "Missing";
   return report.totals[key] === null ? "Overflow" : number(report.totals[key]);
+}
+
+// Single-principal and administrative reports have distinct access
+// policies. Only their finished, redacted rows share a table format.
+export function stageCosts(rows, table, counters = stageCounters) {
+  const insert = table("Stage costs", ["Component · stage", "Samples", "Failed",
+    "p50 (ms)", "p90 (ms)", "p99 (ms)", "Requests", "Bytes transferred", "Cache hits", "Bytes from cache"]);
+  for (const series of rows) {
+    const { elapsedMs } = series.metrics;
+    insert(stageLabel(series), [number(elapsedMs.n), number(series.failed), ...ranks(elapsedMs),
+      ...stageCounters.map(name => total(series, name))]);
+  }
+  for (const key of counters) {
+    if (!stageCounters.includes(key)) throw Error("unknown transfer measure");
+    const counter = table("Stage transfers · " + transfers[key],
+      ["Component · stage", "Total", "Samples", "p50", "p90", "p99"], key);
+    for (const series of rows) {
+      // A span can finish without reporting any transfer counters.
+      // Each counter has its own sample count and rank thresholds.
+      const metric = series.metrics[key];
+      counter(stageLabel(series), [total(series, key), number(metric.n), ...ranks(metric)]);
+    }
+  }
 }
 
 // Scope and lifetime are supplied by the authorized harness. A mismatched
@@ -57,12 +73,12 @@ function snapshot({ appId, buildSha256, source, variants, windowMs, signal }) {
   if (!token(appId) || !hash(buildSha256) || !token(source) || !Number.isSafeInteger(windowMs) ||
       windowMs <= 0 || windowMs > 86_400_000 || !Array.isArray(variants) || !variants.length ||
       new Set(variants.map(v => v.variantHash)).size !== variants.length) throw Error("invalid scope");
-  const states = variants.some(v => v.unknown) ? Object.keys(caches) : ["cold", "warm"];
+  const states = Object.keys(caches).filter(key => key === "cold" || key === "warm" ||
+    variants.some(v => v[key] || v.views?.[key] || v.tuning?.[key]));
   const rows = variants.map(({ variantHash, ...reports }, index) => {
     if (!hash(variantHash)) throw Error("invalid variant");
-    const row = { variantHash, views: {}, label: "V" + (index + 1) };
+    const row = { variantHash, views: {}, tuning: {}, label: "V" + (index + 1) };
     for (const cache of states) {
-      if (!reports[cache]) continue;
       function read(handle) {
         signal.throwIfAborted();
         const report = handle(windowMs), tags = report.tags;
@@ -71,8 +87,9 @@ function snapshot({ appId, buildSha256, source, variants, windowMs, signal }) {
           throw Error("meter mismatch");
         return report;
       }
-      row[cache] = read(reports[cache]);
+      if (reports[cache]) row[cache] = read(reports[cache]);
       if (reports.views?.[cache]) row.views[cache] = read(reports.views[cache]);
+      if (reports.tuning?.[cache]) row.tuning[cache] = read(reports.tuning[cache]);
     }
     return row;
   });
@@ -132,8 +149,7 @@ export function showRunDashboard(region, options) {
     for (const [key, label] of Object.entries(rows)) {
       const metric = report.metrics[key];
       if (!metric) continue; // frames are independent of an individual demo pass
-      insert(label, [...(showTotals ? [total(report, key)] : []), number(metric.n),
-        ...["p50", "p90", "p99"].map(rank => percentile(metric, rank))]);
+      insert(label, [...(showTotals ? [total(report, key)] : []), number(metric.n), ...ranks(metric)]);
     }
   }
   function control(parent, label, choices, change = () => render(false)) {
@@ -175,7 +191,9 @@ export function showRunDashboard(region, options) {
     variant = control(filters, "Variant", Object.fromEntries(state.rows.map((row, i) =>
       [i, row.label + " · " + row.variantHash.slice(0, 12)])));
     cache = control(filters, "Cache", Object.fromEntries(state.states.map(key => [key, caches[key]])));
-    cache.value = state.states.find(key => state.rows[0][key]) ?? "cold";
+    const first = state.rows[0];
+    cache.value = state.states.find(key => first[key]) ??
+      state.states.find(key => first.tuning[key] || first.views[key]) ?? "cold";
     pass = control(filters, "Pass", passes);
     status = add(view, "p");
     status.setAttribute("role", "status");
@@ -200,34 +218,83 @@ export function showRunDashboard(region, options) {
     if (truncated) add(detail, "p", "Incomplete window due to overwritten spans.", "run-warning");
     add(detail, "p", "Meter lifetime losses · Dropped spans " + number(lost.droppedSpans) +
       " · Overwritten spans " + number(lost.overwrittenSpans), "run-note");
-    const labels = views.map(viewLabel);
-    const select = control(detail, "Stage view", labels, () => {
+    const select = control(detail, "Stage view", views.map(viewLabel), redraw);
+    const content = add(detail, "div");
+    const filters = add(detail, "div");
+    const measure = control(filters, "Transfer measure",
+      Object.fromEntries(stageCounters.map(key => [key, transfers[key]])), redraw);
+    const breakdown = add(filters, "div");
+    function redraw() {
       if (!content.isConnected || mounted.get(region) !== clear) return;
       try { draw(); } catch { clear(); }
-    });
-    const content = add(detail, "div");
+    }
     function draw() {
       content.replaceChildren();
+      breakdown.replaceChildren();
       const view = views[select.selectedIndex];
+      filters.hidden = !view.n;
       if (!view.n) return add(content, "p", "No stages observed");
-      const insert = table(content, "Stage costs", ["Component · stage", "Samples", "Failed",
-        "p50 (ms)", "p90 (ms)", "p99 (ms)", "Requests", "Bytes transferred", "Cache hits", "Bytes from cache"]);
-      for (const series of view.series) {
-        const { metrics } = series;
-        insert(stageLabel(series), [number(metrics.elapsedMs.n), number(series.failed),
-          ...["p50", "p90", "p99"].map(rank => percentile(metrics.elapsedMs, rank)),
-          ...["requests", "transferredBytes", "cacheHits", "cacheBytes"].map(key => total(series, key))]);
-      }
+      stageCosts(view.series, (title, headers, key) =>
+        table(key ? breakdown : content, title, headers), [measure.value]);
     }
     draw();
+  }
+  function transferOverview(window) {
+    const { since, through, lifetimeLoss, rates, compression } = window;
+    add(detail, "h3", "Graph transfers");
+    add(detail, "p", "All passes after " + new Date(since).toISOString() +
+      " through " + new Date(through).toISOString() + ". Transfer measurements can overlap run counters.",
+      "run-note");
+    add(detail, "p", "Meter lifetime losses · Dropped observations " + number(lifetimeLoss.dropped) +
+      " · Overwritten observations " + number(lifetimeLoss.overwritten),
+      lifetimeLoss.dropped || lifetimeLoss.overwritten ? "run-warning" : "run-note");
+    distribution(detail, "Transfer measurements", {
+      load: "Server load fraction", assemblyMs: "Assembly (ms)", assembledBytes: "Assembly input (bytes)",
+      latencyMs: "Client latency (ms)", bandwidth: "Body read rate (bytes/ms)", diffBytes: "Changed chunks (bytes)",
+    }, window);
+    if (window.assemblyByLoad?.length) {
+      const addBand = table(detail, "Assembly by server load",
+        ["Load", "Samples", "Input p50 (bytes)", "Input p90 (bytes)", "Input p99 (bytes)",
+          "Time p50 (ms)", "Time p90 (ms)", "Time p99 (ms)"]);
+      for (const { band, assemblyMs, assembledBytes } of window.assemblyByLoad) {
+        if (!Number.isInteger(band) || band < 0 || band > 9 || assemblyMs.n !== assembledBytes.n)
+          throw Error("invalid load band");
+        const label = band * 10 + "% to " + (band === 9 ? "100%" : "under " + (band + 1) * 10 + "%");
+        addBand(label, [number(assemblyMs.n), ...ranks(assembledBytes), ...ranks(assemblyMs)]);
+      }
+    }
+    const insert = table(detail, "Transfer ratios", ["Measure", "Samples", "Numerator", "Denominator", "Ratio"]);
+    function rate(label, value) {
+      const text = n => value.overflow ? "Overflow" : value.n ? number(n) : "Missing";
+      insert(label, [number(value.n), text(value.numerator), text(value.denominator), text(value.ratio)]);
+    }
+    rate("Edge hits / lookups", rates.edge);
+    rate("Unused / reusable bytes", rates.waste);
+    rate("False hits / absent probes", rates.bloom);
+    rate("Changed / whole bytes", rates.diff);
+    if (compression.length) {
+      add(detail, "p", "Compression shows packed bytes divided by original bytes for verified members.", "run-note");
+      for (const group of compression) {
+        if (!["text", "json", "wasm", "image", "video", "audio", "other"].includes(group.type) ||
+            !["raw", "brotli", "zstd"].includes(group.codec)) throw Error("unknown compression group");
+        rate(group.type + " · " + group.codec, group);
+      }
+    }
   }
   function details() {
     detail.replaceChildren();
     const row = state.rows[variant.selectedIndex], window = row[cache.value];
     const name = [row.label, caches[cache.value], passes[pass.value]].join(" · ");
     add(add(detail, "p", "Variant "), "code", row.variantHash);
+    const tuning = row.tuning[cache.value], views = row.views[cache.value];
+    function extraTables() {
+      if (pass.value !== "all") return;
+      if (views) linkedStages(views);
+      if (tuning) transferOverview(tuning);
+    }
     if (!window) {
-      status.textContent = name + " · No meter connected";
+      status.textContent = name + (views || tuning ? " · No run meter connected" : " · No meter connected");
+      extraTables();
       return;
     }
     const timestamp = ms => new Date(ms).toISOString();
@@ -257,7 +324,7 @@ export function showRunDashboard(region, options) {
     distribution(detail, "Stage timings (ms)", stages, report);
     distribution(detail, "Transfers", transfers, report, true);
     distribution(detail, "Worker counters", resources, report);
-    if (pass.value === "all" && row.views[cache.value]) linkedStages(row.views[cache.value]);
+    extraTables();
   }
   function render(refresh) {
     if (mounted.get(region) !== clear) return;
@@ -267,8 +334,8 @@ export function showRunDashboard(region, options) {
         // Pin the approved list on first render. A changed authorization
         // context requires a new mount, never a refresh of the old view.
         scope ??= { signal, appId, buildSha256, source, windowMs,
-          variants: options.variants.map(({ variantHash, cold, warm, unknown, views }) =>
-            ({ variantHash, cold, warm, unknown, views: { ...views } })) };
+          variants: options.variants.map(({ variantHash, cold, warm, partial, unknown, views, tuning }) =>
+            ({ variantHash, cold, warm, partial, unknown, views: { ...views }, tuning: { ...tuning } })) };
         const next = snapshot(scope);
         if (signal.aborted || mounted.get(region) !== clear) return;
         state = next;

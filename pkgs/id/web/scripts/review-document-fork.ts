@@ -18,6 +18,8 @@ async function main() {
 }
 
 main().catch(() => {
-  process.stderr.write("Cannot review this document. Check the signed projection and the --left or --right conflict IDs.\n");
+  process.stderr.write(
+    "Cannot review this document. Check the signed projection and the --left or --right conflict IDs.\n",
+  );
   process.exitCode = 1;
 });

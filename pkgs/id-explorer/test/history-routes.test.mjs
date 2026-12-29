@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import test from "node:test";
-import { RunSession, reimportRunBundle, sha256HexSync, verifyRunTranscript } from "../../id/examples/roc-web-wasm/web/live-session.mjs";
+import { RunSession, exportRunJson, reimportRunBundle, sha256HexSync, verifyRunTranscript } from "../../id/examples/roc-web-wasm/web/live-session.mjs";
 import { parseTickIntervals, WebWasmApp } from "../../id/examples/roc-web-wasm/web/runtime.mjs";
 import { collect } from "../archive-validators.mjs";
 import { digest } from "../graph/pack.mjs";
+import { createPageSession } from "../player/graph-page-session.mjs";
+import { graphPageSnapshot } from "../player/graph-pages.mjs";
 import { privateHistoryHost } from "../src/history-routes.mjs";
 import { PublisherAccounts } from "../src/identity.mjs";
 import { routeRuns, serveRuns } from "../src/runs.mjs";
@@ -63,22 +65,52 @@ async function archive(bytes, appId = "wardrobe", appVersion = "1", revision = "
   return Object.freeze([Object.freeze({ evidence, module: new WebAssembly.Module(bytes) })]);
 }
 
-async function harness(t, { missing = false, consent = true, classic = false } = {}) {
+function pageFixture() {
+  const ids = Array.from({ length: 5 }, (_, i) => digest(Uint8Array.of(i)));
+  const query = "search:café", snapshot = graphPageSnapshot(query, ids, ids.length);
+  const args = { query, ref: snapshot.ref, limit: 2, cursor: null };
+  return {
+    request: { id: "p0", cap: "graph.get", args },
+    async record(session, { appId, buildSha256 }, viewer, state) {
+      const options = {
+        admission: { publisher: "host", app: appId, buildSha256, allowed: [snapshot.ref], expires: Date.now() + 60_000 },
+        policy: "viewer-policy", active: id => id === snapshot.ref, maxPageSize: 2,
+        visible: (_, id) => id === snapshot.ref || ids.includes(id), resolve: () => snapshot,
+        budget: { source: "viewer", maxOpen: 1, maxObjectBytes: 1 << 20, inFlightBytes: 1 << 20,
+          bandwidthBytes: 1 << 20, outputBytes: 1 << 20, effects: 8 },
+      };
+      if (viewer) session.input(JSON.stringify({ query, ref: snapshot.ref }));
+      const pages = createPageSession(options);
+      for (let i = 0; i < (viewer ? 3 : 1); ++i) assert.equal(await pages.issue(session), 1);
+      assert.equal(await pages.issue(session), 0);
+      session.end();
+      const { events, journalRef } = pages.finish();
+      return { ...options, replay: events, replayRef: journalRef, stillAuthorized: () => state.approved };
+    },
+  };
+}
+
+async function harness(t, { missing = false, consent = true, classic = false, pages, viewer } = {}) {
   const catalog = catalogDb(), accounts = new PublisherAccounts(catalog), states = new Map();
   t.after(() => { catalog.close(); for (const state of states.values()) state.storage.close(); });
   const user = await signIn(accounts);
+  const fixture = pages && pageFixture();
   const validators = classic ? await archive(readFileSync(process.env.ID_EARLIER_BRICKS_WASM),
     "bricks", "0.1.0", "7c22207c7d58d3f271e0ee066ec2f07dc65fd3fb") :
-    await archive(buildSyntheticRocWasmBytes({}, { wants: JSON.stringify({ requests: [request] }),
-      afterUpdateWants: '{"subscribe":["time.tick:50"]}' }));
+    await archive(viewer ?? buildSyntheticRocWasmBytes({}, { wants: JSON.stringify({ requests: [fixture?.request ?? request] }),
+      afterUpdateWants: pages ? '{"requests":[]}' : '{"subscribe":["time.tick:50"]}' }));
   const [entry] = validators;
   const held = missing ? { miss: "unavailable" } : {
     bytes: encode("retained"), binding: digest(encode("signed-binding")), version: "1", via: "newest", encoding: "utf8",
   };
-  const state = { status: "active", held, reads: [], attempts: [], approved: true };
+  const state = { status: "active", held, reads: [], attempts: [], lookups: [], approved: true };
   const options = {
     issuer, accounts, authorize: context => context.owner === user.owner ? state.status : "withheld",
     allow: ({ owner }) => owner === user.owner && state.approved,
+    retainedPages: pages ? context => {
+      state.lookups.push(context);
+      return state.pages;
+    } : undefined,
     recorded(query) {
       assert.deepEqual(query.request, request);
       assert.deepEqual([query.issue, query.completion], [2, 3]);
@@ -127,6 +159,8 @@ async function harness(t, { missing = false, consent = true, classic = false } =
   if (classic) {
     for (let i = 1; i <= 89; i++) session.tick({ interval: 100, now: 1000 + 100 * i });
     session.end({ nowMs: 9900 });
+  } else if (pages) {
+    state.pages = await fixture.record(session, entry.evidence, viewer, state);
   } else {
     const [call] = session.issueEffects(() => true);
     if (missing) call.reject({ error: "unavailable" });
@@ -141,11 +175,84 @@ async function harness(t, { missing = false, consent = true, classic = false } =
       await post(sourceId + "/frames", { frames: frames.slice(i, i + 5) });
   };
   await upload();
+  if (pages) {
+    const { historyGeneration: generation } = await mine({ accounts, env, user });
+    state.pages.pin = { owner: user.owner, generation, runId: sourceId,
+      sha256: JSON.parse(exportRunJson({ header, frames })).sha256, releaseSha256: entry.evidence.releaseSha256 };
+  }
   state.reads = [];
   return { accounts, entry, env, user, history, upload, state, post, last: frames.at(-1).stateHash };
 }
 
 const step = ({ playId, next }, action, extra) => ({ playId, step: next, action, ...extra });
+
+test("only owner exact replay accepts an independently pinned page journal offline", async t => {
+  const { history, state, last, entry } = await harness(t, { pages: true });
+  t.mock.method(globalThis, "fetch", assert.fail);
+  const { pin, replayRef } = state.pages;
+  await history({ action: "exact", replayRef }, { code: 400 });
+  state.status = "quarantined";
+  assert.equal((await history({ action: "exact" })).status, "inspection-only");
+  state.status = "active";
+  await history({ action: "start" }, { code: 409 });
+  assert.deepEqual(state.lookups, []);
+  const result = await history({ action: "exact", generation: pin.generation });
+  assert.deepEqual(result, { status: "exact", publishable: false, retracted: false, finalStateHash: last });
+  assert.deepEqual(state.lookups, [{ pin, release: entry.evidence }]);
+  assert.deepEqual(state.attempts, []);
+  assert.equal(fetch.mock.callCount(), 0);
+});
+
+test("an owner cannot reuse a missing, changed, revoked or older generation page grant", async t => {
+  const { history, state, post, upload } = await harness(t, { pages: true });
+  const held = state.pages;
+  const damaged = structuredClone(held.replay);
+  damaged[0].bytes[0] ^= 1;
+  const denied = async () => {
+    const result = await history({ action: "exact" });
+    assert.equal(result.status, "incomplete", result.reason);
+    assert.equal(result.publishable, false);
+    assert.equal(result.finalStateHash, undefined);
+  };
+  state.pages = null;
+  await denied();
+  for (const change of [
+    ...Object.keys(held.pin).map(key => ({ pin: { ...held.pin, [key]: "other" } })),
+    { replay: undefined }, { replayRef: undefined }, { replay: damaged }, { policy: "changed" },
+    { active: () => false }, { visible: () => false }, { resolve: () => null },
+    { admission: { ...held.admission, expires: 1 } }, { budget: { ...held.budget, effects: 0 } },
+    { stillAuthorized: undefined }, { stillAuthorized: async () => true },
+    { resolve() { state.approved = false; return held.resolve(); } },
+  ]) {
+    state.pages = { ...held, ...change };
+    await denied();
+  }
+  state.approved = true;
+  state.pages = held;
+  await post(sourceId, undefined, { method: "DELETE" });
+  await upload();
+  await denied();
+  assert.notEqual(state.lookups.at(-1).pin.generation, held.pin.generation);
+  assert.deepEqual(state.attempts, []);
+});
+
+test("logout during retained page lookup withholds the result", async t => {
+  const { history, state, user } = await harness(t, { pages: true });
+  const { resolve } = state.pages;
+  state.pages.resolve = async () => { await user.logout(); return resolve(); };
+  const result = await history({ action: "exact" }, { code: 409 });
+  assert.equal(result.reason, "session-changed");
+  assert.equal(result.finalStateHash, undefined);
+});
+
+if (process.env.ID_GRAPH_PAGES_WEB) test("the owner verifies all three Roc viewer pages in order", async t => {
+  const { history, state, last } = await harness(t, { pages: true, viewer: readFileSync(process.env.ID_GRAPH_PAGES_WEB) });
+  assert.equal(state.pages.replay.length, 3);
+  const result = await history({ action: "exact" });
+  assert.equal(result.finalStateHash, last, result.reason);
+  state.pages.replay.reverse();
+  assert.equal((await history({ action: "exact" })).reason, "invalid-page-journal");
+});
 
 test("authenticated exact replay and new private playback use only the original graph observation offline", async t => {
   const { history, state, last, entry } = await harness(t);
@@ -270,3 +377,115 @@ if (process.env.ID_EARLIER_BRICKS_WASM)
     assert.notEqual(bundle.header.runId, sourceId);
     assert.equal(end.publishable, false);
   });
+
+async function mine(h) {
+  const request = new Request(issuer + "/try/runs?mine=1", { headers: { cookie: h.user.cookie } });
+  const response = await routeRuns(request, h.env, await h.accounts.actor(request), () => true);
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("cache-control"), "private, no-store");
+  return (await response.json()).items.find(row => row.runId === sourceId);
+}
+
+test("owner listing offers only registered history and detects a stale selection before playback", async t => {
+  const h = await harness(t);
+  const { historyGeneration: generation } = await mine(h);
+  assert.ok(generation);
+  assert.equal((await h.history({ action: "exact", generation })).status, "exact");
+  await h.post(sourceId, undefined, { method: "DELETE" });
+  await h.upload();
+  assert.notEqual((await mine(h)).historyGeneration, generation);
+  for (const action of ["start", "exact"])
+    assert.equal((await h.history({ action, generation }, { code: 409 })).reason, "source-changed");
+  h.state.status = "withheld";
+  assert.equal((await mine(h)).historyGeneration, undefined);
+  h.state.status = "active";
+  delete h.env.PRIVATE_HISTORY;
+  assert.equal((await mine(h)).historyGeneration, undefined);
+});
+
+if (process.env.ID_HISTORY_BROWSER === "1") {
+  for (const classic of [false, true]) test("mobile owner history through the player and private run store · " +
+    (classic ? "archived Bricks" : "missing graph answer"), async t => {
+    const { chromium } = await import("playwright-core");
+    const h = await harness(t, { classic, missing: !classic });
+    const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN });
+    t.after(() => browser.close());
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true });
+    page.setDefaultTimeout(6500);
+    const [name, value] = h.user.cookie.split("=");
+    await page.context().addCookies([{ name, value, url: issuer + "/", secure: true, httpOnly: true }]);
+    const sent = [], errors = [];
+    page.on("pageerror", e => errors.push(e.message));
+    const files = new Map(["replay-viewer.mjs", "replay-overlay.mjs", "private-history.mjs", "replay.css"]
+      .map(path => ["/try/player/" + path, new URL("../player/" + path, import.meta.url)]));
+    for (const path of ["renderer.mjs", "runtime.mjs", "live-session.mjs", "run-replay.mjs"])
+      files.set("/try/player/" + path, new URL("../../id/examples/roc-web-wasm/web/" + path, import.meta.url));
+    await page.route("**/*", async route => {
+      const req = route.request(), url = new URL(req.url());
+      if (url.origin !== issuer) { errors.push("unexpected origin"); return route.abort(); }
+      if (url.pathname === "/") return route.fulfill({ contentType: "text/html",
+        body: '<meta name="viewport" content="width=device-width,initial-scale=1">' +
+          '<link rel="stylesheet" href="/try/player/replay.css"><main></main>' });
+      if (files.has(url.pathname)) return route.fulfill({ body: readFileSync(files.get(url.pathname)),
+        contentType: url.pathname.endsWith(".css") ? "text/css" : "text/javascript" });
+      if (!url.pathname.startsWith("/try/runs")) { errors.push(url.pathname); return route.abort(); }
+      const request = new Request(req.url(), { headers: await req.allHeaders(), method: req.method(),
+        ...(req.postDataBuffer() ? { body: req.postDataBuffer() } : {}) });
+      if (request.method === "POST") {
+        assert.equal(url.pathname, "/try/runs/" + sourceId + "/history");
+        assert.equal(request.headers.get("x-id-viewer"), h.user.owner);
+        sent.push(req.postDataJSON().action);
+      }
+      const response = await routeRuns(request, h.env, await h.accounts.actor(request), () => true);
+      return route.fulfill({ status: response.status, body: await response.text(),
+        headers: Object.fromEntries(response.headers) });
+    });
+    await page.goto(issuer);
+    await page.evaluate(async ({ owner, appId }) => {
+      const { createRunSyncClient, mountReplayPanel } = await import("/try/player/replay-viewer.mjs");
+      window.viewer = owner;
+      const historyOwner = () => window.viewer;
+      window.panel = mountReplayPanel({ standaloneRoot: document.querySelector("main"),
+        appId, hosted: true, historyOwner, canSync: () => Boolean(window.viewer),
+        syncClient: createRunSyncClient({ ownerId: historyOwner, requireOwner: true, canUpload: () => false }) });
+    }, { owner: h.user.owner, appId: h.entry.evidence.appId });
+    const panel = page.locator(".replay-history");
+    const tap = name => panel.getByRole("button", { name, exact: true }).tap();
+    await tap("Verify archived run");
+    await panel.getByText(/Exact replay verified/).waitFor();
+    assert.deepEqual(h.state.attempts, []);
+    await tap("Play this version");
+    await panel.getByText(/New private run/).waitFor();
+    if (classic) {
+      await tap("Step 100 ms");
+    } else {
+      await panel.getByText(/Current answer.*now\/v1.*original unavailable/).waitFor();
+      await panel.getByLabel("Private run input").fill("new");
+      await tap("Send input");
+      await tap("Step 50 ms");
+    }
+    await tap("Finish private run");
+    await panel.getByText(/Private run finished/).waitFor();
+    const [file] = await Promise.all([page.waitForEvent("download"), tap("Save private replay")]);
+    const text = readFileSync(await file.path(), "utf8");
+    const { bundle } = reimportRunBundle(text);
+    assert.notEqual(bundle.header.runId, sourceId);
+    assert.equal(bundle.header.modeRoot, "historical");
+    assert.equal(bundle.header.consent.publicGraph, false);
+    assert.equal(bundle.header.consent.privateArchive, false);
+    assert.ok(bundle.frames.some(f => f.kind === "tick"));
+    if (!classic) assert.equal(bundle.frames[2].payload.provenance.source, "current");
+    assert.deepEqual(sent, ["exact", "start", ...(classic ? [] : ["input"]), "tick", "end"]);
+    h.state.status = "retracted";
+    await tap("Play this version");
+    await panel.getByText("Retracted · inspection only").waitFor();
+    assert.equal(await panel.getByRole("button", { name: "Save private replay" }).count(), 0);
+    h.state.status = "quarantined";
+    await tap("Verify archived run");
+    await panel.getByText("Quarantined · inspection only").waitFor();
+    assert.equal(await panel.locator(".history-surface").textContent(), "");
+    await page.evaluate(() => { window.viewer = null; window.panel.clearHistory(); });
+    assert.equal(await panel.count(), 0);
+    assert.deepEqual(errors, []);
+  });
+}

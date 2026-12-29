@@ -29,7 +29,20 @@ by a run, a replay or an uploaded preference.
 - `trust.eligible` checks the binding, name, namespace, visibility and
   dependency closure for fresh play. `trust.historical` and `trust.local`
   use the offline issuer pin and the owner's authorized local inventory.
-  The takedown projection can restrict both paths.
+  The takedown projection checks object, binding, name and namespace
+  resolution. In this host the name ID is the graph digest of the exact
+  UTF-8 path from `splitName`, scoped by the stable namespace ID. No
+  guest field supplies a binding ID, name ID or classification.
+  An annotation records only its scope, state, fixed label and rationale
+  class in the signed trace. It never changes the chosen target.
+  A suspended binding can be skipped for a ranked fallback. An explicit
+  unavailable pin cannot silently move to another binding.
+- Every live control checks the signed selection again. Replay and private
+  scoring use only the original signed namespace, path, binding and target
+  to check the current local policy. They perform no new name lookup.
+  A suspended selection remains marked on held replay and cannot earn
+  rank while the suspension stands. Looking up the same bytes by hash or
+  an independently eligible binding retains its original permissions.
 - `held(target, binding)` returns the already verified local bytes and
   binding version. Missing, unsafe or mismatched data cannot run.
 - The competition uses the host's synchronous `current` and optional
@@ -79,7 +92,17 @@ Run `node --test test/namespace-play.test.mjs test/namespace-play-browser.mjs`
 with Chromium available. The isolated browser drives an ABI fixture and the
 private run and league handlers. On a combined checkout with the #32530
 account modules installed, run `node --test test/namespace-play-intake.mjs`
-to exercise a device-authenticated report, signed local suspension and lift.
+to exercise a device-authenticated report, signed local suspension,
+operator send, owner counter and restoration after the evidence window.
+
+The host's synchronous `reconsider(target, decision, outcome)` hook sees
+the restored projection inside the catalog transaction. It can consult
+the existing local policy and return a graph proof ID or null. An invalid
+result aborts the outcome, including the projection and notification.
+An independent suspension still applies. Keep this hook local and free
+of external effects. The private score host independently checks each
+stored receipt on the next standings read. It can admit a restored result
+without issuing another receipt or accepting a replacement recording.
 
 ## Compiled Trio Drop verification
 

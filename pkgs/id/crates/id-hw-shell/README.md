@@ -58,12 +58,24 @@ its own iroh (or paired-node) transport.
 - `tests/hw_shell_contract.rs`: contract check on `CONTRACT_NAME`,
   `CONTRACT_VERSION`, `capability_statement()`, initial `HwShell`
   state, and `join_frame()` / `resume_frame()` behavior;
+- `tests/capability_error_0329z.rs`: capability statement frame and
+  named-exclusion pins plus `HwError` classification/formatting
+  invariants;
 - `tests/hw_shell_contract_1142z.rs`: capability-statement frame and
   exclusion pins (`join`/`form_result`, empty `providers_declared`,
   the four named exclusions) and `HwError::is_exclusion()` checks;
+- `tests/hw_shell_parity_0243z.rs` (#10929, #27689, #28004):
+  `WireProfile::Thin` single-room occupancy, atomic presence-delta
+  rollback, and display-strip budget parity checks;
+- `tests/hw_shell_parity_1245z.rs` (#10929): wake/join/fold
+  lifecycle, confirm-without-choice refusal, and free-text exclusion
+  parity checks;
 - `tests/hw_shell_parity_1530z.rs`: capability-statement exclusion
   parity, `HwError` classification, and `ThinClient` initial-state
   parity checks;
+- `tests/hw_thin_profile_1105z.rs` (`S3.16`): `ThinClient` initial
+  state, single-room subscribe/unsubscribe frame round-trips, and
+  guard errors (`AlreadySubscribed`, `WrongRoom`, invalid room IDs);
 - `tests/live_wake.rs`: the behavioral check against a
   self-hosted world (in-process host): wake → presence + journal
   head → presented choice → confirm → the program records the
@@ -71,7 +83,10 @@ its own iroh (or paired-node) transport.
 - `tests/suite_session.rs` (#10931): pins the crate's
   `capability_statement()` and `HwShell` frames to
   `contract/shell-suite.v1.json` and the committed
-  `contract/sessions/hardware.jsonl` conformance session.
+  `contract/sessions/hardware.jsonl` conformance session;
+- `tests/thin_profile_1622z.rs` (`S3.16`, #27689): `ThinClient`
+  single-room occupancy, clean unsubscribe, and canonical
+  postcard-v1 thin wire bounds.
 
 Run inside the pkgs/id dev shell:
 

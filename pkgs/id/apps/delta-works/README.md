@@ -52,13 +52,13 @@ A `D1` snapshot stores the valley, current cursor and each paid order with its c
 
 ## Host ABI & Platform Contracts
 
-Declared in [`app.toml`](app.toml) and verified against [`game/Game.roc`](game/Game.roc) and the living host specifications:
+Declared in [`app.toml`](app.toml) and audited against [`game/Game.roc`](game/Game.roc) and the living host specifications:
 
 - **Identity & genres:** `id = "delta-works"`, `name = "Delta Works"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "strategy"]`
 - **Program & web adapter:** `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/delta-works"`)
-- **Host ABI bindings:** [`program/main.roc`](program/main.roc) ([`roc-world`](../../examples/roc-world/ABI.md)) and [`web/main.roc`](web/main.roc) ([`roc-web-wasm`](../../examples/roc-web-wasm/ABI.md), bundle `web/delta-works-web.wasm`) export the 8-field `Game.program` record (`game/Game.roc:27-37`); [`stdio/main.roc`](stdio/main.roc) ([`roc-stdio`](../../examples/roc-stdio/README.md)) exports `Inspect.stdio(Game.program)` via `id-midway-kit`.
+- **Host ABI bindings:** [`program/main.roc`](program/main.roc) ([`roc-world/platform.roc`](../../examples/roc-world/platform.roc), [`roc-world/ABI.md`](../../examples/roc-world/ABI.md)) and [`web/main.roc`](web/main.roc) ([`roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc), [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md), bundle `web/delta-works-web.wasm`) export the 8-field `Game.program` record (`game/Game.roc:27-37`); [`stdio/main.roc`](stdio/main.roc) ([`roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc), [`roc-stdio/README.md`](../../examples/roc-stdio/README.md), driven by [`stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)) exports `Inspect.stdio(Game.program)` via [`id-midway-kit/package.roc`](../../packages/id-midway-kit/package.roc).
 - **Supported platforms & surface:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`; `default_surface = "text"`, `line_mode = true`.
-- **Wants, purity & tests:** [`game/Game.roc`](game/Game.roc) line 422 implements `wants = |_m| "{}"` per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), matching `purity = "pure"` and `permissions = []` in [`app.toml`](app.toml) (35 inline `expect` checks).
+- **Wants, purity & tests:** [`game/Game.roc`](game/Game.roc) lines 421-422 implement `wants = |_m| "{}"` per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), [`roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol), and [`roc-web-wasm/ABI.md#capability-protocol`](../../examples/roc-web-wasm/ABI.md#capability-protocol), matching `purity = "pure"` and `permissions = []` in [`app.toml`](app.toml) (`app.toml:22-23`; 37 inline `expect` checks).
 
 ## Checks
 

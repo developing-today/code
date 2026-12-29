@@ -33,6 +33,7 @@ if ! command -v roc >/dev/null 2>&1; then
   exit 1
 fi
 echo "roc-test: $(roc version)"
+python3 scripts/check_roc_zero_dependencies.py
 ROC_BIN="$(command -v roc)"
 roc_test_jobs="${ROC_TEST_JOBS:-}"
 if [[ -z $roc_test_jobs ]]; then

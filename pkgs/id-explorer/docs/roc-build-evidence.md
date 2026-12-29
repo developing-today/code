@@ -416,6 +416,34 @@ to exercise the owned Checklist entry from signed-in upload through cold
 compilation, warm reuse, SQL publication, connected replay and withdrawal.
 This integration adds no public endpoint or automatic release.
 
+### Replay a superseded private build
+
+The publisher host can call
+[`replaySubmittedRoc(request, host, { id, demo })`](../scripts/roc-submission.mjs)
+with an empty same-origin POST from the original personal publisher,
+the superseded review ID and one of its authored demo IDs. This path
+covers ordinary local service builds. It requires a visible current
+package and cannot serve, promote or rebind the superseded package.
+
+Retain the publication's server-side `reference`, demo objects and
+original service profile independently of the current listing. Use
+that profile with fresh policy callbacks, the private archives, trusted
+runtime and authenticated review host. Supply `host.history` with the
+retained `reference`, local signing `home`, `namespace`, explicit
+`version`, signed `binding`, current `ceiling()`, synchronous
+`authorize(pin)` and private `readDemo(id)`. The host must check the
+exact actor, app, review, binding, manifest and demo on every access.
+The reviewed path is `apps/<listing name>`. Never take archive locators,
+signing keys, permission callbacks or Wasm from the request.
+
+The [history guard](../scripts/roc-history.mjs) checks the signed name
+receipt, current namespace and package policy, object withdrawals and
+session. The service walks the authorized inputs again, verifies the
+retained build and issues a fresh short-lived admission. Three isolated
+passes check execution, restoration and replay. Only the binding, manifest
+and demo summary return to the host. Missing retention or denied access
+ends the attempt without fetching another version or compiling a substitute.
+
 ### First private listing
 
 To compile before the first package exists, the trusted host can call
@@ -490,3 +518,170 @@ The `--first` and `--submit` Fleet proofs close and reopen the disposable
 file-backed database before warm reuse and again before connected
 replay. Both check the catalog, exact pack charge, namespace and
 account totals, one upload and zero internal network egress.
+
+### Author-only browser drafts
+
+Use `previewRocEntry(request, host, runner)` in the private builder with
+the personal draft above. It takes the same authenticated, bounded Roc
+entry upload, charges the attempt and uses the isolated compiler or the
+verified cache. It requires the author's own account. Existing listings
+and group publishers are ineligible for this personal flow.
+
+Keep the returned adapter on the trusted host. Bind its `read` and
+`current` methods to fresh, same-origin, empty POSTs authenticated by
+the original device session. Route them to that session's adapter only.
+The server rechecks the draft, dependency permissions, archived build
+and live status before responding. Only `read` returns bytes, together
+with the admission record and its signature. Use private no-store
+transport. Never send the session cookie, keys, uploader or archive to
+the player. Discard the adapter at its signed expiry or on disconnect.
+
+In the author's trusted page, load the private `store/author-preview.mjs`
+entry and the usual isolated `worker.mjs` beside its browser bundle.
+Call `mountAuthorPreview(parent, options)` with the signed-in `reader`,
+pinned `authority` verification key, library `pins`, host `budget` and
+a `signal` aborted at logout or account change. Pass `preview` containing
+the service's exact `author`, `app`, `build` and `expires` plus the two
+authenticated callbacks. Browser callbacks take the session abort
+signal. Decode the signed bytes and signature as Uint8Array values.
+The optional `observe` callback receives local worker counters.
+
+Each opening lasts at most the remaining minute of the signed admission.
+It shows the build and Wasm digest. A fresh status check guards each run
+and delivery of its result. A worker has no granted effects, graph
+connection, score issuer or server budget. A local snapshot lasts only
+for the preview. No namespace, release, listing or history row is written.
+Publication requires a separate submission through the applicable release
+checks. This private integration adds no public route or group trust grant.
+
+With the same disposable Fleet prerequisites, Node 24 and Playwright
+Chromium installed, run the private browser oracle from `pkgs/id-explorer`.
+
+```sh
+node --experimental-transform-types test/roc-supervisor-smoke.mjs "$ROC" --preview
+```
+
+### Private group drafts and promotion
+
+A group draft uses the same personal device session and metered private
+archive. The host connects `host.group` to `NamespaceDelegates` on the
+same account authority. Supply the delegates object, stable namespace
+and signed grant ID as `{ delegates, namespace, grant }`. Both catalog
+membership and a current group mandate for the actor are required. The
+delegation chain must permit publishing to `apps/<listing name>`. The
+group account, namespace and ownership era must match the storage
+authority. Replacing the grant requires a new submission.
+
+For a separate share request call
+`shareRocEntry(request, host, runner, viewer)`. The viewer is one exact
+account selected by the publisher. Keep this adapter on the private host.
+Its authenticated operations use the same empty POST convention as the
+personal preview. Bind the viewer's session to `describe`, `trust`,
+`read`, `current` and `revoke`. Only the original publisher session can
+`withdraw` the invitation. Trust, revocation and withdrawal take the exact
+invitation ID after the request. No operation on this adapter publishes
+a package, binds a name or grants a server capability.
+
+On the viewer's private page call `mountGroupPreview(parent, options)`
+from the author preview entry. Supply the viewer's `reader`, pinned
+`authority`, `pins`, `budget`, abort `signal` and an `invitation` adapter.
+The adapter exposes the five viewer operations. Pass the invitation ID
+first for trust or revocation and the abort signal last for all calls.
+Show the group principal, name, exact build and expiry before consent.
+The viewer needs no membership. The Meadowcap preview area is limited to
+that viewer, path and time. It cannot be delegated or used for namespace
+actions. The host also pins the device session and signed build. Revoking
+trust closes the player. The invitation expires with its signed admission
+or when its private host is discarded.
+
+For the first group package, call `submitRocEntry` separately and use the
+normal `publishFirst` path. Both inline and large-object promotions recheck
+the signed lineage, membership and exact package at commit. The private
+`roc_group_promotions` row records the app, validated listing, artifact,
+build, publisher, actor, membership proof, grant, lineage and ownership
+era in the same transaction. Package admission does not create a signed
+namespace binding. Existing listings and general release review have
+their own gates.
+
+On a fresh disposable Fleet worker with the compiler and browser
+prerequisites above, run the group oracle from `pkgs/id-explorer`.
+
+```sh
+node --experimental-transform-types test/roc-supervisor-smoke.mjs "$ROC" --group-preview
+```
+
+### Private review and package updates
+
+Keep the review adapter, signing authority and reviewer controls on
+the private host. The public Store has no route to them. Review never
+signs a name, grants an effect or starts a hosted service.
+
+1. Use the publisher upload profile and private allowances above. Set
+   `host.review` to an object with lists of immutable `demos` and
+   `services` graph IDs, with an optional `boot` ID. Use an empty service
+   list for client-only code. For updates supply the complete app
+   `listing` in that object. First releases use the existing catalog
+   draft. Group publishers also need the current scoped grant above.
+2. Supply the admission authority, pins, status and isolated workers in
+   `host.runtime`. Provide `host.readDemo(id)` for each retained demo.
+   The host can capture demos of a signed build before submission.
+   The service and declaration pins belong to the trusted host.
+3. Call `reviewRocEntry(request, host, runner)` for a signed-in Roc
+   upload. For a prebuilt package use `reviewPrebuiltRoc(request, host)`
+   with a bodyless same-origin POST. Only the host's
+   `readPrebuilt(app, publisher)` can supply the record, signature, bytes
+   and artifact ID. The reviewed or first-party admission must preexist.
+   Both paths return a private handle with the review and manifest IDs.
+4. Call `handle.submit(request, id)` with a fresh bodyless same-origin
+   POST from that session. The service checks signed provenance and
+   replays every pinned demo in isolation. A local source-only build
+   without declared effects, additional permissions or services passes
+   automatically. Prebuilts, additional effects, hosted topology and
+   services require independent review. The previous package stays live.
+5. Use `readRocReviews(request, host, before)` for up to 16 recent entries,
+   passing the last row's sequence for the next page.
+   `decideRocReview(request, host, id, state, reason)` records an independent
+   approval, rejection or revocation. Use synchronous
+   `reviewer(person, app, role)` checks for read, decide and revoke.
+   A published withdrawal also requires `administrator(person)`.
+   Services require `servicesAdmitted(id, manifest, services)` at approval
+   and publication. These hooks must return true explicitly. The
+   [private review view](../store/release-review.mjs) renders an authorized
+   row and relays explicit actions through host callbacks. Always
+   authorize the caller independently at the host.
+6. Use a separate publisher action `handle.publish(request, id)` only
+   after approval. It reopens the build, rechecks grants, demo availability
+   and predecessor, and writes the package and review history in one
+   transaction. For large packages verification repeats after transfer.
+   The signed namespace and execution checks above still apply separately.
+
+Each entry includes the exact release manifest ID and a distinct review
+ID covering listing metadata, service and effect pins, actor, grant
+lineage and predecessor. The private queue retains up to 256 proposals
+per app. At that bound it refuses new rows. Reopening an unchanged
+proposal returns the durable decision. A lost first-listing draft still
+requires a fresh catalog draft.
+
+On a dedicated disposable Fleet worker with the prerequisites above
+and Chromium, run
+`node --experimental-transform-types test/roc-supervisor-smoke.mjs "$ROC" --review`.
+The owned Checklist integration rejects a proposed service from a
+second signed-in browser context, publishes a separately checked
+client update on a real tap, and verifies the same manifest against
+the signed namespace, connected replay and withdrawal.
+
+### Recorded elapsed time for a first-party demo
+
+A private host can set `recordedDemoClock` to true for an approved build.
+Its signed launch must request `time.tick` and the host must independently
+grant it. Pass `clock: "recorded"` with the seed and actions. A tick
+contains exactly `op: "tick"`, a positive integer `interval` and the
+cumulative elapsed milliseconds in `now`. Start at zero and add one interval
+per tick. The guest must be subscribed to each interval. Keep the ordinary
+launch, usage, expiry and effect limits.
+
+There is no wall clock input. The worker receives only recorded ticks and
+participant commands. The clock profile cannot authorize graph reads,
+other host events, a network request or a permission prompt. A demo without
+the marker retains its original bytes and receives no grants. The generic
+service build and reviewed artifact paths still use that original profile.

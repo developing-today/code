@@ -111,7 +111,7 @@ export async function checklistPublication(sourceBytes, submission = false, firs
     });
   }
 
-  async function verify({ hit, proof, source, archive, authority, openArchive, publishFirst }) {
+  async function verify({ hit, proof, source, archive, authority, openArchive, publishFirst, publishUpdate }) {
     const { objects, blobs } = unpack(archive);
     function archived(id) {
       const file = objects.get(id);
@@ -143,7 +143,8 @@ export async function checklistPublication(sourceBytes, submission = false, firs
       assert.equal(catalog.one("SELECT count(*) AS n FROM release_history").n, 0);
       assert.equal((await publishFirst()).id, app);
       console.log("First Checklist release without placeholder", app);
-    } else assert.equal((await publish(hit.bytes)).id, app);
+    } else if (publishUpdate) assert.equal((await publishUpdate(hit)).id, app);
+    else assert.equal((await publish(hit.bytes)).id, app);
     assert.equal(catalog.published(app, publisher, buildSha256), true);
 
     const registry = new NamespaceAuthority(db);
@@ -193,6 +194,10 @@ export async function checklistPublication(sourceBytes, submission = false, firs
       const capture = await captureDemo(hit, host, { seed: "13", actions });
       const demo = capture.object;
       const manifest = releaseManifest({ record: hit.record, artifact: hit.artifact, source, demos: [demo.id] });
+      if (publishUpdate) {
+        const row = catalog.one("SELECT record FROM roc_reviews WHERE app=? AND state='published'", app);
+        assert.equal(JSON.parse(row.record).manifest, manifest.id);
+      }
       for (const object of [demo, manifest]) files.set(object.id, object);
       async function bind(version, target) {
         const signed = await signNamespaceAction(actor.privateKey, {

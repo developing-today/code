@@ -1,4 +1,6 @@
 // Run a prepared Launchpad on loopback, using only local storage.
+import { replicaPackPath } from "../src/replica-sender.mjs";
+import { receiptPath } from "../src/replica-receipts.mjs";
 import { createRequire } from "node:module";
 import { mkdir, readFile, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -7,7 +9,9 @@ import { pathToFileURL } from "node:url";
 import { releaseModules, root } from "./launchpad-release-bundle.mjs";
 
 const require = createRequire(import.meta.url);
-const { Miniflare, convertV4MiniflareOptions } = createRequire(require.resolve("wrangler"))("miniflare");
+// Miniflare comes from the standalone miniflare package, not the
+// wrangler-bundled copy (wrangler ban, #35124).
+const { Miniflare, convertV4MiniflareOptions } = require("miniflare");
 const types = { ".html": "text/html", ".mjs": "text/javascript", ".js": "text/javascript",
   ".css": "text/css", ".wasm": "application/wasm", ".json": "application/json", ".svg": "image/svg+xml",
   ".webmanifest": "application/manifest+json", ".png": "image/png", ".webp": "image/webp",
@@ -35,7 +39,7 @@ function files(directory) {
   };
 }
 
-export async function launchLocal({ port = 8787, state = join(homedir(), ".local/share/id-launchpad") } = {}) {
+export async function launchLocal({ port = 8787, receipts, servePack, state = join(homedir(), ".local/share/id-launchpad") } = {}) {
   if (!Number.isSafeInteger(port) || port < 1024 || port > 65535)
     throw Error("Choose a port from 1024 to 65535");
   const directory = await realpath(join(root, "built/try")).catch(() => {
@@ -53,6 +57,14 @@ export async function launchLocal({ port = 8787, state = join(homedir(), ".local
       if (new URL(request.url).origin !== origin ||
           (request.headers.has("Origin") && request.headers.get("Origin") !== origin))
         return new Response(null, { status: 403 });
+      if (new URL(request.url).pathname === ${JSON.stringify(replicaPackPath)}) {
+        if (!env.PRIVATE_PACK) return new Response(null, { status: 404 });
+        return env.PRIVATE_PACK.fetch(request);
+      }
+      if (new URL(request.url).pathname === ${JSON.stringify(receiptPath)}) {
+        if (!env.PRIVATE_RECEIPTS) return new Response(null, { status: 404 });
+        return env.PRIVATE_RECEIPTS.fetch(request);
+      }
       return app.fetch(request, env, ctx);
     } };
   `;
@@ -65,7 +77,9 @@ export async function launchLocal({ port = 8787, state = join(homedir(), ".local
       modules: [{ type: "ESModule", path: "loopback.mjs", contents: entry }, ...await releaseModules()],
       bindings: { VERSION: "local", RUN_ISSUER_ORIGIN: origin, SUPER_MOD_ACTORS: "" },
       outboundService: () => new Response("Unavailable offline", { status: 503 }),
-      serviceBindings: { STARTER: files(directory) },
+      serviceBindings: { STARTER: files(directory),
+        ...(servePack && { PRIVATE_PACK: servePack }),
+        ...(receipts && { PRIVATE_RECEIPTS: receipts }) },
       durableObjects: {
         STORE: { className: "PublicLaunchpad", useSQLite: true },
         SUPER_WORLD: { className: "SuperWorld", useSQLite: true },

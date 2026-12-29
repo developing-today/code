@@ -5,7 +5,7 @@ import { takeBloomObservation } from "./cache-summary.mjs";
 import { descriptor, digest } from "./pack.mjs";
 import { CDC, storeChunkedObject } from "./chunks.mjs";
 import { graphId, natural, requireRead as check } from "./read-pull.mjs";
-import { createGraphReader, MAX_ANSWER, validGraphRequest } from "../player/graph-read.mjs";
+import { createGraphReader, graphBinding, MAX_ANSWER, validGraphRequest } from "../player/graph-read.mjs";
 import { createGraphStreamHost } from "../player/graph-stream.mjs";
 
 const priorities = ["boot", "soon", "prefetch"];
@@ -72,20 +72,9 @@ function resolved(item, result, budget) {
   if (item.args.ref) {
     check(item.args.ref === object || item.args.ref === file.hash, "bad_content");
   } else {
-    check(binding && (binding.target === object || binding.target === file.hash) &&
-      ["newest", "version", "kept"].includes(binding.via), "binding");
-    const { target, version = null, via, seq, created, namespaceId, claimId } = binding;
-    check((version === null || typeof version === "string" && /^\d{1,9}(\.\d{1,9}){0,2}$/.test(version)) &&
-      [seq, created].every(n => n === undefined || natural(n)) &&
-      [namespaceId, claimId].every(id => id === undefined || graphId(id)), "binding");
-    if (item.args.version !== undefined) {
-      const rank = s => (s + ".0.0").split(".").slice(0, 3).map(Number).join(".");
-      check(via !== "newest" && version !== null && rank(version) === rank(item.args.version), "binding");
-    } else check(via !== "version", "binding");
-    evidence = { target, version, via };
-    for (const [k, v] of Object.entries({ seq, created, namespaceId, claimId })) {
-      if (v !== undefined) evidence[k] = v;
-    }
+    check(binding && (binding.target === object || binding.target === file.hash), "binding");
+    evidence = graphBinding(binding, item.args.version);
+    check(evidence, "binding");
   }
   const determinism = result.determinism ?? (evidence ? "live" : "deterministic");
   check(["deterministic", "snapshot-bounded", "live"].includes(determinism), "binding");
@@ -223,7 +212,37 @@ export async function serveBatch(body, options) {
   } });
 }
 
-function binary(response, budget, metering, signal) {
+// Time only the outbound request and the awaited body reads. Pauses
+// for verification, installs, callbacks and a concurrent exact repair
+// are not transport wait. Never turn a zero duration into a rate.
+function networkTrial(writer) {
+  if (!writer) return;
+  function now() {
+    try { return performance.now(); } catch { return NaN; }
+  }
+  const start = now();
+  let latencyMs, bytes = 0, waiting = 0, before;
+  return {
+    headers() { latencyMs = now() - start; },
+    begin() { before = now(); },
+    received(length) {
+      const elapsed = now() - before;
+      waiting += elapsed < 0 ? NaN : elapsed;
+      bytes += length;
+    },
+    async report() {
+      try {
+        if (!(latencyMs >= 0 && latencyMs <= Number.MAX_SAFE_INTEGER) || !bytes) return;
+        const row = { latencyMs };
+        const rate = bytes / waiting;
+        if (rate > 0 && rate <= Number.MAX_SAFE_INTEGER) row.bandwidth = rate;
+        await writer.observe(row);
+      } catch { /* Keep observation independent of delivery. */ }
+    },
+  };
+}
+
+function binary(response, budget, metering, signal, trial) {
   check(response?.status === 200 && response.body && !response.redirected &&
     !response.headers.has("content-encoding"), "unavailable");
   const reader = response.body.getReader();
@@ -235,9 +254,11 @@ function binary(response, budget, metering, signal) {
     for (let at = 0; at < size;) {
       if (!pending.length) {
         signal?.throwIfAborted();
+        trial?.begin();
         const { value, done } = await reader.read();
         signal?.throwIfAborted();
         check(!done && value instanceof Uint8Array && value.length > 0, "incomplete");
+        trial?.received(value.length);
         metering.bandwidthBytes += value.length;
         check(metering.bandwidthBytes <= budget.bandwidthBytes, "bandwidthBytes");
         pending = value;
@@ -386,7 +407,10 @@ export async function loadBatch(options) {
   const { summary, policy, signal, replay } = options;
   check(summary === undefined || summary instanceof Uint8Array && summary.length <= MAX_HEADER, "summary");
   const measure = replay === undefined && takeBloomObservation(summary);
-  let transferMeter;
+  let networkMeter, transferMeter;
+  if (replay === undefined) {
+    try { networkMeter = options.networkMeter; } catch { /* no observation */ }
+  }
   if (measure) {
     try { transferMeter = options.transferMeter; } catch { /* no observation */ }
   }
@@ -394,6 +418,7 @@ export async function loadBatch(options) {
     cacheHits: 0, cacheBytes: 0, deltaItems: 0 };
   const readers = [], payloads = new Map(), missing = new Map(), results = new Map();
   const verifiedObjects = new Map(), installed = new Set();
+  const networkTrials = [];
   async function start(items, delta) {
     signal?.throwIfAborted();
     metering.requests++;
@@ -402,7 +427,11 @@ export async function loadBatch(options) {
       body.summary = new Uint8Array(summary);
       metering.summaryBytes = summary.length;
     }
-    const stream = binary(await options.send(body, signal), budget, metering, signal);
+    const trial = networkTrial(networkMeter);
+    const response = await options.send(body, signal);
+    trial?.headers();
+    if (trial) networkTrials.push(trial);
+    const stream = binary(response, budget, metering, signal, trial);
     readers.push(stream);
     const rows = inspect(await stream.header(), options, items, budget, body.summary !== undefined);
     return { stream, rows };
@@ -498,6 +527,8 @@ export async function loadBatch(options) {
     }
     for (const reader of readers) await reader.finish();
     const items = requests.map(request => results.get(request.id));
+    if (networkTrials.length && items.every(row => row.status === "ok"))
+      for (const trial of networkTrials) if (!signal?.aborted) await trial.report();
     if (measure && transferMeter) {
       try {
         const trials = new Map();

@@ -86,13 +86,17 @@ browser controller), `web/live-controls.mjs` (5-bit input mask sampler),
 See [ABI.md](ABI.md) for the `web_*` v1 host/guest contract exported by
 `host/src/host.zig`.
 
-## Rebuild Checklist or Core Graph for comparison
+## Compare independent browser builds
 
-Run either command from `pkgs/id` in a Linux Fleet checkout.
+Run the selected command from `pkgs/id` in a Linux Fleet checkout.
 
 ```sh
 bash examples/roc-web-wasm/rebuild-owned.sh core-graph
 bash examples/roc-web-wasm/rebuild-owned.sh checklist
+bash examples/roc-web-wasm/rebuild-owned.sh connect-four
+bash examples/roc-web-wasm/rebuild-owned.sh notes-wall
+bash examples/roc-web-wasm/rebuild-owned.sh asteroids
+bash examples/roc-web-wasm/rebuild-owned.sh space-invaders
 ```
 
 The original `rebuild-checklist.sh` calls the same Checklist recipe.
@@ -104,8 +108,9 @@ source revision and printed SHA-256 values with the result.
 The command uses separate source roots and Zig caches. It compiles the
 host with `zig build --release=small` so an absolute checkout path does
 not enter the input object. It warms the second Roc cache deliberately.
-Both apps use `--no-cache` for the final compiler invocation. Both builds
-run the normal optimizer, validation and strict app size budget. The command
+Each app uses `--no-cache` for the final compiler invocation. Connect Four
+uses `-Oz` to stay within its existing size limit. Both builds run the
+app's optimizer, validation and any declared size checks. The command
 compares the full host objects and final modules before copying either file.
 
 This comparison is specific to the release host and toolchain above. The
@@ -122,9 +127,17 @@ expected digest from an independent build. Run
 a late read, withdrawal and replay under that identity. A mismatch with
 the catalog still prevents promotion of that module as the catalog entry.
 
+When checking the two score validators, stage the retained modules and
+their own SHA-256 values in a private copy of the player catalog. Run
+`test/score-release-matrix.mjs` and `test/score-release-browser.mjs` in
+`pkgs/id-explorer` with the remaining validator modules, release assets
+and Chromium present. Keep those results separate from previously issued
+receipts. Even identical terminal scores cannot make a different binary
+eligible to verify an old release.
+
 ## Scheduled CI & Fleet Registry
 
 Recurring CI checks for `pkgs/id` examples are cataloged in the [fleet schedule registry](../../../../doc/fleet-schedule-registry.md):
 
 - [`id roc game`](../../../../.github/workflows/id-roc-game.yml) — daily at `07:17 UTC` (`17 7 * * *`) plus `workflow_dispatch` (per-job timeouts `5`–`180` min).
-- [`id`](../../../../.github/workflows/id-check.yml) — daily at `08:41 UTC` (`41 8 * * *`) plus `workflow_dispatch` (per-job timeouts `10`–`360` min).
+- [`id`](../../../../.github/workflows/id-check.yml) — daily at `08:41 UTC` (`41 8 * * *`) plus `workflow_dispatch` (per-job timeouts `5`–`60` min).

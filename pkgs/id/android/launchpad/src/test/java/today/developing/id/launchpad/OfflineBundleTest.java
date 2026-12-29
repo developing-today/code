@@ -44,7 +44,14 @@ public final class OfflineBundleTest {
             assertNull(OfflineAssets.resolve(url + "?extra", false, Set.of()));
             visit(assets, name, new HashSet<>());
         }
-        if (!Files.isDirectory(assets.resolve("try/player"))) return; // Directory-only APK.
+        // The input determines whether we expect a shell. A missing output
+        // must not let a broken full handoff skip the dependency walk.
+        Path source = Path.of(System.getProperty("launchpad.playerSource"));
+        if (!Files.isRegularFile(source.resolve("index.html"))) {
+            assertFalse("Catalog-only builds must not install a partial player",
+                    Files.exists(assets.resolve("try/player")));
+            return;
+        }
         Set<String> visited = new HashSet<>();
         visit(assets, "try/player/index.html", visited);
         // The graph host and replay stylesheet are loaded on demand.
@@ -54,6 +61,8 @@ public final class OfflineBundleTest {
             visit(assets, path, visited);
         }
         assertTrue(visited.contains("try/graph/ordered-reads.mjs"));
+        assertTrue(visited.contains("try/graph/ordered-cache.mjs"));
+        assertTrue(visited.contains("try/graph/cache-summary.mjs"));
         assertTrue(visited.contains("try/graph/blake3.mjs"));
         assertTrue(visited.contains("try/player/graph-stream.mjs"));
         assertTrue(visited.contains("try/player/player.mjs"));
@@ -66,8 +75,8 @@ public final class OfflineBundleTest {
     @Test public void graphModulesAreOnlyExactLocalSubresources() {
         // Oracle: only packaged dependencies, never a graph API or a navigation.
         String origin = "https://appassets.androidplatform.net/";
-        for (String file : new String[]{"android-ordered", "ordered-reads", "batch", "bundle-manifest",
-                "read-pull", "chunks", "pack", "blake3"}) {
+        for (String file : new String[]{"android-ordered", "ordered-reads", "ordered-cache", "batch", "bundle-manifest",
+                "cache-summary", "read-pull", "chunks", "pack", "blake3"}) {
             String path = "try/graph/" + file + ".mjs";
             String url = origin + path;
             assertEquals(path, OfflineAssets.resolve(url, false, Set.of()));
@@ -78,6 +87,7 @@ public final class OfflineBundleTest {
         }
         for (String path : new String[]{"try/graph/api", "try/graph/api?blob=id", "try/graph/app.mjs",
                 "try/graph/%70ack.mjs", "try/graph/../graph/pack.mjs", "try/store/store.mjs",
+                "try/graph/cache-summary.mjs#fragment", "try/graph/cache-policy.mjs",
                 "try/community/people.mjs", "try/platforms/private.mjs"}) {
             assertNull(OfflineAssets.resolve(origin + path, false, Set.of()));
         }

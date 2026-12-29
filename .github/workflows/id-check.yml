@@ -289,7 +289,9 @@ jobs:
     name: "basic: source snapshot, bun2nix & cargo manifest"
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    # 20m was cancelled in run 52402217540 after real steps finished in 2m53s
+    # because Post Run magic-nix-cache-action spent 17m05s uploading Nix paths.
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Source-snapshot integrity guard (#1569): manifest the pkgs/id tree at
@@ -515,8 +517,8 @@ jobs:
           "$RUNNER_TEMP/collab-graph/bin/python3" -m pip install 'jsonschema==4.25.1'
           "$RUNNER_TEMP/collab-graph/bin/python3" -I pkgs/id/web/src/test-fixtures/test_collab_graph_schema.py -v
 
-  # Dispatch-only coverage for suites outside the default Cargo members
-  # and the sandboxed Playwright config. Keep nightly costs unchanged.
+  # Dispatch-only coverage outside the regular Cargo and Playwright checks.
+  # Keep nightly costs unchanged.
   native-formats:
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
@@ -530,6 +532,9 @@ jobs:
       - name: Run ID wire and capture contract tests
         working-directory: pkgs/id
         run: cargo test --locked -p id-wire -p id-pcap --tests
+      - name: Run local intake manifest tests
+        working-directory: pkgs/id
+        run: cargo test --locked -p id-import-local --test manifest_intake_0009z
 
   firmware-host:
     if: github.event_name == 'workflow_dispatch'

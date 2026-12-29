@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { WebWasmApp } from "../../examples/roc-web-wasm/web/runtime.mjs";
 const file = new URL("./web/dice-notation-lab-web.wasm", import.meta.url);
-const app = await WebWasmApp.instantiate(await readFile(file));
+const wasm = await readFile(file);
+const app = await WebWasmApp.instantiate(wasm);
 
 function kept(rolled, keep, low) {
   const sorted = [...rolled].sort((a, b) => (low ? a - b : b - a));
@@ -109,4 +110,24 @@ for (const [seed, count, sides, keep] of [[0, 4, 6, 3], [42, 2, 20, 2], [7, 5, 1
 app.update(1, "dice 4d6kh3");
 app.update(1, "dice 4x6");
 assert.equal(app.records().lines[0], "Dice: 4d6kh3");
+// A fresh guest must reproduce the entire checkpoint, including a refused
+// command's status and the next run's RNG after returning from the lab.
+for (const prior of [[], ["challenge", "lab"], ["play", "hint", "4d6", "roll", "lab", "seed 7"]]) {
+  app.reset(1766560015838);
+  for (const command of [...prior, "play", "end", "r", "document", "records", "attrs"]) app.update(1, command);
+  const save = app.snapshot();
+  assert.ok(save.endsWith("\n#status 0 ERROR: Unknown command 'attrs'. Enter help for the commands. Nothing changed."));
+  if (prior.length) assert.match(save, /; lab; .*challenge; check \d+\n#status /);
+  const loaded = await WebWasmApp.instantiate(wasm);
+  loaded.restore(save);
+  assert.equal(loaded.snapshot(), save);
+  assert.deepEqual(loaded.records(), app.records());
+  assert.equal(loaded.view(), app.view());
+  for (const command of ["4d6", "roll"]) {
+    app.update(1, command);
+    loaded.update(1, command);
+    assert.deepEqual(loaded.records(), app.records());
+    assert.equal(loaded.snapshot(), app.snapshot());
+  }
+}
 console.log("Verified", checked, "distributions against brute force, seeded rolls and restores");

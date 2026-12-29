@@ -1,21 +1,24 @@
-// Standalone Chromium test. Both pages are served from memory and only
+// Standalone Chromium test. All pages are served from memory and only
 // the test process can call the real, private admission and Wasm services.
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFile } from "node:fs/promises";
 import { chromium } from "playwright-core";
 import { publisher } from "./backend/publisher-fixture.mjs";
+import { player } from "./backend/world-fixture.mjs";
 
 const moduleSource = `
-  import { mountBackendSubmission, mountBackendDecision } from "./ui.mjs";
+  import { mountBackendSubmission, mountBackendDecision, mountBackendJoin } from "./ui.mjs";
   const config = await window.config();
   const lifetime = new AbortController();
+  window.addEventListener("pagehide", () => lifetime.abort());
+  window.addEventListener("switch-account", () => { config.actor = null; });
   const host = {
     account: () => config.actor,
     approvedLicense: name => name === "MIT",
     call: (op, args) => window.invoke(op, op === "upload" ? [Array.from(args[0])] : args),
   };
-  const mount = config.version ? mountBackendDecision : mountBackendSubmission;
+  const mount = config.player ? mountBackendJoin : config.version ? mountBackendDecision : mountBackendSubmission;
   await mount(document.querySelector("main"), { ...config, host, signal: lifetime.signal });
 `;
 const read = file => readFile(new URL("../src/backend/" + file, import.meta.url), "utf8");
@@ -26,23 +29,35 @@ const fits = async page => assert.ok(await page.evaluate(() =>
   document.documentElement.scrollWidth <= innerWidth &&
   [...document.querySelectorAll("button")].every(row => row.offsetHeight >= 44)));
 
-test("Chromium: mobile publisher submits evidence and a separate reviewer accepts one exact server version", async t => {
-  const { identity, form, server, operator, world } = await publisher(t, { clock: true });
+test("Chromium: separate publisher, reviewer and player decisions bind to the reviewed server version", async t => {
+  const { identity, form, server, operator, world, pool } = await publisher(t, { clock: true });
   const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN || undefined,
     args: ["--disable-dev-shm-usage", "--no-proxy-server", "--host-resolver-rules=MAP * ~NOTFOUND"] });
   t.after(() => browser.close());
   const ui = await read("publisher-form.mjs"), css = await read("publisher-form.css");
-  const errors = [], opened = [];
+  const errors = [], opened = [], joins = [];
   let version;
   const open = async (mobile, review = false, context = { identity, form, server }) => {
     const { identity, form, server } = context;
     const page = await browser.newPage({ hasTouch: mobile, serviceWorkers: "block",
       viewport: mobile ? { width: 390, height: 844 } : { width: 1280, height: 900 } });
     page.setDefaultTimeout(6000);
-    const actor = identity.actor;
+    const actor = context.player ? player(17).id : identity.actor;
     page.on("pageerror", error => errors.push(error.message));
-    await page.exposeFunction("config", () => ({ actor, project: form, version: review ? version : null }));
+    await page.exposeFunction("config", () => context.player ? { actor, player: true } :
+      { actor, project: form, version: review ? version : null });
     await page.exposeFunction("invoke", async (op, args) => {
+      if (context.player) {
+        if (op === "reviewJoin") {
+          assert.deepEqual(args, []);
+          return world.reviewJoin();
+        }
+        assert.equal(op, "join");
+        assert.equal(args.length, 1);
+        joins.push(args[0]);
+        const { status } = await world.turn("join", { ack: args[0] });
+        return { status };
+      }
       assert.equal(identity.actor, actor);
       if (review) {
         if (op === "inspect") {
@@ -83,6 +98,10 @@ test("Chromium: mobile publisher submits evidence and a separate reviewer accept
   };
   const mobile = await open(true);
   const submit = button(mobile, "Submit for admission");
+  await submit.waitFor();
+  const disclosed = await mobile.locator("main").textContent();
+  assert.ok(disclosed.includes("Maximum steps " + form.maxSteps));
+  assert.ok(disclosed.includes("Step duration " + form.stepMs + " ms"));
   await submit.tap();
   await status(mobile, "Complete the required");
   assert.equal(identity.started, 0);
@@ -110,6 +129,9 @@ test("Chromium: mobile publisher submits evidence and a separate reviewer accept
   assert.equal(identity.started, 0);
   await mobile.close();
 
+  const scheduled = { ...form, intervalMs: 5000, justification: "Scheduled clock updates" };
+  const next = await server.submit({ ...scheduled, acknowledged: (await server.describe(scheduled)).id });
+  assert.notEqual(next.version, version);
   operator();
   const desktop = await open(false, true);
   await desktop.getByText("The author approved <img src=x>", { exact: true }).waitFor();
@@ -134,9 +156,84 @@ test("Chromium: mobile publisher submits evidence and a separate reviewer accept
   assert.deepEqual(errors, []);
   await server.prepare(version, "a1");
   world.install(version, null);
-  assert.equal((await world.turn("join")).status, "disclose");
-  assert.equal((await world.turn("join", { ack: version })).status, "join");
+  // Oracle: the installed version and actual roster in the custody store.
+  // Viewing or declining a disclosure cannot run the guest or join a player.
+  const play = () => open(true, false, { player: true });
+  const confirm = page => field(page, "I reviewed this version’s server access");
+  const join = page => button(page, "Join this version");
+  const decline = await play();
+  await decline.getByText(version, { exact: true }).waitFor();
+  await decline.getByText("The server uses simulated time supplied by the host.").waitFor();
+  await fits(decline);
+  await join(decline).tap();
+  await status(decline, "Confirm you reviewed");
+  await confirm(decline).check();
+  await join(decline).evaluate(control => control.click());
+  await button(decline, "Decline").tap();
+  await status(decline, "did not join");
+  assert.equal(await join(decline).count(), 0);
+  await decline.close();
+
+  const switched = await play();
+  await confirm(switched).check();
+  await switched.evaluate(() => window.dispatchEvent(new Event("switch-account")));
+  await join(switched).tap();
+  await switched.locator("main section").waitFor({ state: "detached" });
+  await switched.close();
+  const cancelled = await play();
+  await join(cancelled).waitFor();
+  await cancelled.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+  assert.equal(await cancelled.locator("main section").count(), 0);
+  await cancelled.close();
+  assert.deepEqual(joins, []);
   assert.equal(identity.started, 2);
+  assert.equal(world.inspect().online, 0);
+
+  const playing = await play();
+  await confirm(playing).check();
+  server.review(next.version, "accepted", "Scheduled world reviewed");
+  await server.prepare(next.version, "a1", world.inspect().checkpoint);
+  world.install(next.version, 1);
+  await join(playing).tap();
+  await status(playing, "version changed");
+  await playing.getByText(next.version, { exact: true }).waitFor();
+  await playing.getByText("5000 ms", { exact: true }).waitFor();
+  assert.equal(await confirm(playing).isChecked(), false);
+  assert.deepEqual(joins, [version]);
+  assert.equal(world.inspect().online, 0);
+  assert.equal(identity.started, 4);
+  await fits(playing);
+  await confirm(playing).check();
+  // Four steps, with a three-step chunk limit. Each batch needs a real tap.
+  identity.at = 400;
+  const pending = pool.reservation("a1").sequence + 1;
+  assert.ok(pool.reserve("a1", pending, server.admitted(form.backend, next.version).budget).ok);
+  await join(playing).tap();
+  await status(playing, "server is busy");
+  assert.equal(world.inspect().through, 0);
+  assert.equal(world.inspect().online, 0);
+  pool.settle("a1", pending);
+  await button(playing, "Retry joining").tap();
+  await status(playing, "catching up");
+  assert.equal(world.inspect().through, 300);
+  assert.equal(world.inspect().online, 0);
+  await button(playing, "Continue joining").tap();
+  await status(playing, "You joined this world.");
+  assert.deepEqual(joins, [version, next.version, next.version, next.version]);
+  assert.equal(world.inspect().through, 400);
+  assert.equal(world.inspect().online, 1);
+  await playing.close();
+  await world.turn("leave");
+
+  const withdrawn = await play();
+  await confirm(withdrawn).check();
+  world.control("revoke", 2);
+  await join(withdrawn).tap();
+  await status(withdrawn, "Unable to confirm");
+  assert.equal(await join(withdrawn).count(), 0);
+  assert.equal(world.inspect().online, 0);
+  assert.throws(() => world.reviewJoin());
+  await withdrawn.close();
 
   const roc = await publisher(t, { roc: true });
   roc.form.idle = "freeze";

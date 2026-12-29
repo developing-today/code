@@ -1,4 +1,4 @@
-// Validates config.json and uploads a Cloudflare Workers Version for the
+// Validates worker-config.json and uploads a Cloudflare Workers Version for the
 // mcpx Worker. Uploading does not promote it, change the
 // custom domain, or retire another Worker; promotion is a separate,
 // verified action (promote.mjs). Modeled on the id-mail publisher
@@ -34,10 +34,10 @@ if (args.length > 1 || unknownArgs.length > 0) {
 }
 const dryRun = args.includes("--dry-run");
 
-const config = JSON.parse(readFileSync(join(here, "config.json"), "utf8"));
+const config = JSON.parse(readFileSync(join(here, "worker-config.json"), "utf8"));
 const problems = validate(config);
 if (problems.length > 0) {
-  throw new Error(`config.json is invalid:\n  ${problems.join("\n  ")}`);
+  throw new Error(`worker-config.json is invalid:\n  ${problems.join("\n  ")}`);
 }
 
 requireEnv("CLOUDFLARE_ACCOUNT_ID");

@@ -39,11 +39,11 @@ const dependencies = process.env.ID_ESCALATION_LAUNCH === "1" ?
     verifyDecision: (key, proof) => verify(key, domain + proof.record, proof.signature),
   };
 
-async function fixture({ answer = () => [once], policy = {}, priv = zones, build = "e" } = {}) {
+async function fixture({ answer = () => [once], policy = {}, priv = zones, build = "e", libraries = [] } = {}) {
   const trace = { now: start, status: "active", sequence: [], prompts: [], retained: [] };
   const record = JSON.stringify({
     schema: "id.roc.admission/v1", app: "counter", publisher: "example", buildSha256: build.repeat(64),
-    expires, abi: "id.roc-web-wasm/v1", route: "first-party", approval: "1".repeat(64), libraries: [], priv,
+    expires, abi: "id.roc-web-wasm/v1", route: "first-party", approval: "1".repeat(64), libraries, priv,
   });
   const input = { record, signature: await sign(authority, record) };
   const host = {
@@ -178,6 +178,25 @@ test("no default ride-along, positive user rule batches with separate choices, b
   assert.equal(trace.retained.length, 2);
 });
 
+test("a delayed timer cannot let a stale shared sheet grant access or record a permanent denial", async () => {
+  for (const [timeoutMs, lifetime] of [[60_000, 1000], [1000, 60_000]]) {
+    const { request, trace } = await fixture({
+      policy: { timeoutMs, classify: () => "share" },
+      answer(model, signal, trace) {
+        if (model.requests.length === 1) return [once];
+        trace.now += Math.min(timeoutMs, lifetime);
+        return [once, { action: "never" }];
+      },
+    });
+    const replies = await Promise.all([request(effect()), request(effect(tick, { expires: start + lifetime }))]);
+    assert.deepEqual(replies, [deny, deny]);
+    assert.deepEqual(trace.sequence, ["pause", "prompt", "retain", "retain", "resume"]);
+    for (const item of trace.retained) assert.equal((await evidence(item)).decision, "deny");
+    trace.now += 300_000;
+    assert.equal((await request(effect(tick))).status, "grant");
+  }
+});
+
 test("invalid scopes, app styling, text controls and malformed effects never reach the host dialog", async () => {
   const { request, trace } = await fixture();
   for (const invalid of [null, {}, { ...effect(), cap: "graph.get" }, { ...effect(), style: {} },
@@ -281,7 +300,7 @@ test("the native prompt receives the signed identity and the host journals only 
 });
 
 test("Android dismissal, denial, never and excess authority all withhold the capability", async t => {
-  for (const choices of [null, [{ action: "deny" }], [{ action: "never" }], [{ action: "session", maxUses: 6 }]]) {
+  for (const choices of [null, [{ action: "deny" }], [{ action: "never" }], [{ action: "session", maxUses: 6, expires }]]) {
     const a = androidFixture(t);
     const { request } = await fixture({ answer: a.prompt });
     const before = a.receive(), result = request(effect());
@@ -291,6 +310,32 @@ test("Android dismissal, denial, never and excess authority all withhold the cap
     assert.equal(a.surface.inert, false);
   }
 });
+
+test("an expired native sheet denies only its request and a late reply cannot close the next sheet",
+  { timeout: 5000 }, async t => {
+    const a = androidFixture(t);
+    const { request, trace } = await fixture({ answer: a.prompt });
+    const first = a.receive(), waiting = request(effect(read("a"), { expires: start + 25 }));
+    const stale = await first;
+    // Even with no native reply, the host must dismiss the sheet at request expiry.
+    trace.now += 25;
+    assert.deepEqual(await a.receive(), { id: stale.id, cancel: true });
+    assert.deepEqual(await waiting, deny);
+    assert.equal(a.surface.inert, false);
+
+    const second = a.receive(), next = request(effect(read("b")));
+    const fresh = await second;
+    assert.notEqual(fresh.id, stale.id);
+    a.send({ id: stale.id, choices: null });
+    a.send({ id: fresh.id, choices: [{ action: "session", maxUses: 2, expires: start + 5000 }] });
+    const answer = await next;
+    assert.equal(answer.status, "grant");
+    assert.equal(answer.capability.maxUses, 2);
+    assert.equal(a.surface.inert, false);
+    assert.equal(trace.retained.length, 2);
+    assert.equal((await evidence(trace.retained[0])).decision, "deny");
+    assert.equal((await evidence(trace.retained[1])).decision, "grant");
+  });
 
 test("native cancellation dismisses the matching prompt and restores the player", async t => {
   const a = androidFixture(t);
@@ -314,4 +359,142 @@ test("the native host ending a lease cancels the ask and denies later prompts", 
   assert.deepEqual(await result, deny);
   assert.equal(a.surface.inert, false);
   assert.equal(await a.prompt(trace.prompts[0], new AbortController().signal), null);
+});
+
+const binding = { currency: "platform", app: read("a").ref, world: read("b").ref, path: ["shop"], expires };
+const charge = { ...binding, op: "currency.charge", per_tx: "9", total: "50", approval: "always" };
+const balance = { ...binding, op: "currency.balance.read" };
+const paymentAsk = (scope, extras) => effect({ op: scope.op, currency: scope.currency }, extras);
+
+function nativeWallet(a, state = escalationState(), noAdditional = false) {
+  const pin = "6".repeat(64);
+  return fixture({ answer: a.prompt, libraries: [{ id: "id.currency", sha256: pin }],
+    priv: { askedFor: [balance], canAskFor: [charge, read("a")], noAdditional },
+    policy: { state, pins: new Map([["id.currency", pin]]), currency: assert.fail,
+      grants: new Set(["currency.charge/platform", "currency.balance.read/platform", read("a").ref]) } });
+}
+
+test("oracle: Android receives signed currency terms and returns exact narrowed limits without guest labels", async t => {
+  const a = androidFixture(t);
+  const { request, trace } = await nativeWallet(a);
+  const before = a.receive();
+  const result = request(paymentAsk(charge, { reason: "approve 100", context: "guest text" }));
+  const packet = await before;
+  assert.deepEqual(packet.launch, [{ key: "currency.balance.read/platform", payment: balance }]);
+  assert.deepEqual(packet.later[0], { key: "currency.charge/platform", payment: charge });
+  assert.deepEqual(packet.later[1], { key: read("a").ref, limit: "" });
+  assert.deepEqual(packet.requests[0], { key: "currency.charge/platform", maxUses: 5, expires,
+    reason: "approve 100", context: "guest text", warning: false });
+  const caps = { per_tx: "3", total: "4" };
+  a.send({ id: packet.id, choices: [{ action: "once", maxUses: 1, caps, expires: expires - 5000 }] });
+  const answer = await result;
+  assert.equal(answer.status, "grant");
+  assert.deepEqual(answer.capability.caps, caps);
+  assert.deepEqual(answer.capability.scope, charge);
+  assert.equal(answer.capability.maxUses, 1);
+  const record = await evidence(trace.retained[0]);
+  assert.deepEqual(record.grant.caps, caps);
+  assert.equal(record.outOfCeiling, false);
+  assert.doesNotMatch(JSON.stringify(record), /approve 100|guest text/);
+  assert.deepEqual(trace.sequence, ["pause", "prompt", "retain", "resume"]);
+});
+
+test("oracle: Android charge asks honor zones, duplicates and cooldown without suppressing a balance ask", async t => {
+  const a = androidFixture(t);
+  const state = escalationState();
+  const blocked = await nativeWallet(a, state, true);
+  assert.deepEqual(await blocked.request(paymentAsk(charge)), deny);
+  assert.deepEqual(blocked.trace.prompts, []);
+  const gate = await nativeWallet(a, state);
+  const before = a.receive(), first = gate.request(paymentAsk(charge));
+  assert.deepEqual(await gate.request(paymentAsk(charge)), { status: "pending" });
+  const { id } = await before;
+  a.send({ id, choices: [{ action: "deny" }] });
+  assert.deepEqual(await first, deny);
+  const reopen = await nativeWallet(a, state);
+  assert.deepEqual(await reopen.request(paymentAsk(charge, { maxUses: 1, reason: "different" })), deny);
+  assert.deepEqual(reopen.trace.prompts, []);
+  const receive = a.receive(), current = reopen.request(paymentAsk(balance));
+  const next = await receive;
+  assert.equal(next.requests[0].key, "currency.balance.read/platform");
+  a.send({ id: next.id, choices: [{ action: "once", maxUses: 1, expires }] });
+  const result = await current;
+  assert.equal(result.status, "grant");
+  assert.equal(result.capability.caps, undefined);
+});
+
+test("oracle: dropped, oversized or malformed charge caps cannot acquire the original ceiling", async t => {
+  for (const caps of [undefined, { per_tx: "10", total: "49" }, { per_tx: "3", total: "2" },
+    { per_tx: "2", total: "51" }, { per_tx: 1, total: "2" }]) {
+    const a = androidFixture(t);
+    const gate = await nativeWallet(a);
+    const before = a.receive(), result = gate.request(paymentAsk(charge));
+    const { id } = await before;
+    a.send({ id, choices: [{ action: "session", maxUses: 2, expires, caps }] });
+    assert.deepEqual(await result, deny);
+    assert.equal((await evidence(gate.trace.retained[0])).decision, "deny");
+  }
+});
+
+test("Android approvals cannot inherit a missing limit or silently keep a malformed denial",
+  { timeout: 10000 }, async t => {
+    const a = androidFixture(t);
+    for (const choice of [
+      { action: "session", maxUses: 1 },
+      { action: "session", expires },
+      { action: "standing" },
+      { action: "once", maxUses: 2, expires },
+      { action: "once", maxUses: 1, expires: expires + 1 },
+      { action: "session", maxUses: "2", expires },
+      { action: "never", maxUses: 1 },
+    ]) {
+      const { request, trace } = await fixture({ answer: a.prompt });
+      const packet = a.receive(), result = request(effect());
+      a.send({ id: (await packet).id, choices: [choice] });
+      assert.deepEqual(await result, deny);
+      assert.deepEqual(trace.sequence, ["pause", "prompt", "retain", "resume"]);
+      const record = await evidence(trace.retained[0]);
+      assert.equal(record.decision, "deny");
+      assert.equal(record.grant, null);
+      assert.equal(a.surface.inert, false);
+    }
+  });
+
+test("Android checks each shared decision against its own request and preserves explicit standing consent",
+  { timeout: 5000 }, async t => {
+    const a = androidFixture(t);
+    const { request, trace } = await fixture({
+      answer: a.prompt, policy: { classify: () => "share", allowStanding: true },
+    });
+    const packet = a.receive();
+    const requests = Promise.all([request(effect(read("a"), { maxUses: 1 })), request(effect(read("b")))]);
+    const sheet = await packet;
+    assert.equal(sheet.allowStanding, true);
+    assert.deepEqual(sheet.requests.map(row => row.maxUses), [1, 5]);
+    a.send({ id: sheet.id, choices: [
+      { action: "session", expires },
+      { action: "standing", maxUses: 2, expires: expires - 5000 },
+    ] });
+    const [first, second] = await requests;
+    assert.deepEqual(first, deny);
+    assert.equal(second.status, "grant");
+    assert.equal(second.capability.lifetime, "standing");
+    assert.equal(second.capability.maxUses, 2);
+    assert.equal(second.capability.expires, expires - 5000);
+    assert.equal((await evidence(trace.retained[0])).decision, "deny");
+    const allowed = await evidence(trace.retained[1]);
+    assert.equal(allowed.decision, "grant");
+    assert.equal(allowed.outOfCeiling, true);
+    assert.equal(allowed.grant.scope.ref, read("b").ref);
+    assert.equal(allowed.grant.session, null);
+  });
+
+test("Android charge caps alone cannot approve the rest of a request", { timeout: 5000 }, async t => {
+  const a = androidFixture(t);
+  const { request, trace } = await nativeWallet(a);
+  const packet = a.receive(), result = request(paymentAsk(charge));
+  a.send({ id: (await packet).id,
+    choices: [{ action: "session", maxUses: 1, caps: { per_tx: "2", total: "3" } }] });
+  assert.deepEqual(await result, deny);
+  assert.equal((await evidence(trace.retained[0])).decision, "deny");
 });

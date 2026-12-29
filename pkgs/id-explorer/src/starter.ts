@@ -49,6 +49,7 @@ export async function starterResponse(request: Request, assets: Fetcher): Promis
       "/try/realms",
       "/try/platforms",
       "/try/system",
+      "/try/warehouse-sim",
     ].includes(url.pathname) ||
     /^\/try\/system\/[a-z0-9-]+(?:\/cart\/[a-z0-9-]+)?$/.test(url.pathname)
   ) {
@@ -81,6 +82,7 @@ export async function starterResponse(request: Request, assets: Fetcher): Promis
       "/try/player/replays/",
       "/try/tables/",
       "/try/realms/",
+      "/try/warehouse-sim/",
     ].includes(url.pathname) ||
     [
       "/try/flight/recordings/",

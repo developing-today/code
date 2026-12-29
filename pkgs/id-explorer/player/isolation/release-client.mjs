@@ -83,6 +83,14 @@ function connect(port, input, runtime) {
     return {
       ...runtime, releaseSignal: signal, ceiling: () => snapshot.ceiling,
       resolve: () => binding, current: bound,
+      // The trusted host rechecks the admission ledger on every refresh.
+      // Match its pins against the separately verified signed manifest.
+      servicesCurrent(target, identity, pins) {
+        const expected = snapshot.services ?? [];
+        return live() && target === binding.signed.event.target && Array.isArray(expected) &&
+          expected.length === pins.length && pins.every((pin, i) => pin === expected[i]) &&
+          (runtime.servicesCurrent === undefined || runtime.servicesCurrent(target, identity, pins) === true);
+      },
       catalog: {
         publicationRevision: () => revision,
         published: (app, publisher, hash, rev) => live() && app === claim.app &&

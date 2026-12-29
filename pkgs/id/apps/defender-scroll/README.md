@@ -32,27 +32,30 @@ Source layout: `game/` (`Game.roc`, `main.roc`), `program/` (`main.roc`, `build.
 
 ## Build & Test
 
-`game/Game.roc` defines 32 inline `expect` tests. From `pkgs/id`, inside `nix develop`:
+`game/Game.roc` defines 32 inline `expect` tests. From the repository root (remote CI is the supported verification path):
 
 ```sh
-roc test apps/defender-scroll/game/main.roc
-bash apps/defender-scroll/program/build.sh
-bash apps/defender-scroll/web/build.sh
-node apps/defender-scroll/test-web.mjs
-bash apps/defender-scroll/stdio/build.sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/defender-scroll/game/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/defender-scroll/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/defender-scroll/web/build.sh
+nix develop ./pkgs/id --command node pkgs/id/apps/defender-scroll/test-web.mjs
+nix develop ./pkgs/id --command bash pkgs/id/apps/defender-scroll/stdio/build.sh
 ```
+
+All three `build.sh` wrappers reject unexpected arguments (`exit 2`) and
+delegate to [`../../scripts/build-midway.sh`](../../scripts/build-midway.sh).
 
 ## Host ABI & Platform Contracts
 
 This app targets the `id` host ABI contracts and exposes three thin platform wrappers over `game/Game.roc`:
 
 - **Platform ABI Specs**:
-  - [`roc-world` ABI](../../examples/roc-world/ABI.md) — native host entry point in `program/main.roc` exporting `Game.program` (`[program] kind = "roc-world"`, `source = "program/"`).
-  - [`roc-web-wasm` ABI](../../examples/roc-web-wasm/ABI.md) — browser WebAssembly entry point in `web/main.roc` exporting `Game.program`, built to `web/defender-scroll-web.wasm` and served via web adapter route `/defender-scroll`.
+  - [`roc-world` ABI](../../examples/roc-world/ABI.md) — Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1) guest entry point in `program/main.roc` binding [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc) (`Game.program` at `game/Game.roc:89`; `[program] kind = "roc-world"`, `source = "program/"`).
+  - [`roc-web-wasm` ABI](../../examples/roc-web-wasm/ABI.md) — browser WebAssembly ABI v1 (`web_*`, v1) entry point in `web/main.roc` binding [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) (`Game.program`), built to `web/defender-scroll-web.wasm` and served via web adapter route `/defender-scroll`.
   - [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) — host capability subscription envelope protocol governing `wants`.
-  - **`roc-stdio`** — CLI inspection/REPL entry point in `stdio/main.roc` exporting `Inspect.stdio_full(Game.program, "defender-scroll")`.
+  - **`roc-stdio`** — native `x64musl` 3-callback stdio platform (`roc_init`, `roc_update`, `roc_view`) entry point in `stdio/main.roc` binding [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) (`Inspect.stdio_full(Game.program, "defender-scroll")`), driven by [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig) (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
 - **Manifest & Surface Contract (`app.toml`)**:
   - `supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`
   - `default_surface = "text"`, `line_mode = false`
   - `purity = "impure"`, `permissions = ["time.tick"]`
-- **Host Effect Subscriptions (`wants`)**: `game/Game.roc:864-870` returns `{"v":1,"subscribe":["time.tick:80"],"requests":[]}` while `m.phase == "in_progress"` and not paused, and `"{}"` when paused or finished, matching `purity = "impure"` / `permissions = ["time.tick"]` with zero runtime ABI drift.
+- **Host Effect Subscriptions (`wants`)**: `game/Game.roc:864-870` returns `{"v":1,"subscribe":["time.tick:80"],"requests":[]}` while `m.phase == "in_progress"` and not paused, and `"{}"` when paused or finished (checked at `game/Game.roc:1572`), matching `purity = "impure"` / `permissions = ["time.tick"]` with zero runtime ABI drift.

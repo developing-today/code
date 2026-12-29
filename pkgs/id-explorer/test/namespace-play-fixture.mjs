@@ -23,16 +23,16 @@ const key = generateKeyPairSync("ed25519");
 const message = body => bytes("id.run.receipt/v1\n" + body);
 const protection = { designated: false, featured: false, publisherRequested: false, approved: false };
 
-export async function playerFixture(t, projected) {
+export async function playerFixture(t, projected, shared) {
   const path = process.env.ID_PRIVATE_TRIO_WASM;
   return resolutionFixture(t, projected, path ? {
     wasm: await readFile(path), revision: process.env.ID_PRIVATE_TRIO_REVISION,
-  } : null);
+  } : null, shared);
 }
 
-export async function resolutionFixture(t, projected, built) {
-  const db = catalogDb();
-  t.after(db.close);
+export async function resolutionFixture(t, projected, built, shared) {
+  const db = shared ?? catalogDb();
+  if (!shared) t.after(db.close);
   const authority = new NamespaceAuthority(db), { sql } = authority;
   const keys = {}, pins = {};
   for (const role of ["app", "user", "server", "admin"]) {
@@ -45,7 +45,7 @@ export async function resolutionFixture(t, projected, built) {
     reason: "Play policy", settings: { pre1: "newest-within-branch", nonSemVer: "float-to-newest", tie: "ranked" },
     previous: null }));
   const policy = await policies.prepare("play");
-  const primary = built && await authority.primary(owner);
+  const primary = (built || shared) && await authority.primary(owner);
   const namespace = primary?.genesis.id ?? proof("namespace");
   const args = { name: (built ? owner : namespace) + "/" + name };
   const wasm = built?.wasm ?? buildSyntheticRocWasmBytes({

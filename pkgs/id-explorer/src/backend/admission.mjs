@@ -17,9 +17,10 @@ function check(ok) {
   if (!ok) throw Error("backend-admission-refused");
 }
 function identifiers(values, validate = key, limit = 64) {
-  check(Array.isArray(values) && values.length <= limit && new Set(values).size === values.length &&
-    values.every(validate));
-  return [...values].sort();
+  check(Array.isArray(values) && values.length <= limit);
+  const ids = [...values];
+  check(new Set(ids).size === ids.length && ids.every(validate));
+  return ids.sort();
 }
 function range(n, low, high) {
   check(Number.isSafeInteger(n) && n >= low && n <= high);
@@ -39,6 +40,9 @@ export function backendAdmissions({ storage, pool, host }) {
     submission TEXT, status TEXT, reviewer TEXT, reason TEXT, initial TEXT)`);
   sql(`CREATE TABLE IF NOT EXISTS backend_restore_trials(version TEXT, checkpoint TEXT,
     PRIMARY KEY(version,checkpoint))`);
+  // The world host and admission host share this private revocation fence.
+  sql(`CREATE TABLE IF NOT EXISTS backend_revoked(
+    backend TEXT, version TEXT, PRIMARY KEY(backend,version))`);
   const principal = (action, backend) => {
     const actor = host.principal();
     check(key(actor) && host.allowed(actor, action, backend) === true);
@@ -48,7 +52,9 @@ export function backendAdmissions({ storage, pool, host }) {
     check(key(version));
     const row = sql("SELECT * FROM backend_candidates WHERE version=?", version)[0];
     check(row);
-    return { ...row, manifest: JSON.parse(row.manifest), submission: JSON.parse(row.submission) };
+    const manifest = JSON.parse(row.manifest);
+    check(manifest.version === version && manifest.publisher === row.publisher);
+    return { ...row, manifest, submission: JSON.parse(row.submission) };
   };
   function upload(input) {
     const actor = principal("upload", null);
@@ -87,24 +93,33 @@ export function backendAdmissions({ storage, pool, host }) {
     return { origin, envelope, sandbox };
   }
 
-  function disclosure(publisher, backend, artifact, route, origin, callers, interval) {
+  function accessScope(form) {
+    const { backend, artifact, route, abi, idle } = form;
+    check(token(backend) && key(artifact) && ["roc", "wasm"].includes(route) &&
+      abi === "id.backend/v1" && ["freeze", "pure"].includes(idle));
+    const clients = identifiers(form.clients), callers = identifiers(form.callers);
+    check(clients.length > 0);
+    return { backend, artifact, route, abi, clients, callers, idle, stepMs: range(form.stepMs, 1, 86400000),
+      maxSteps: range(form.maxSteps, 1, 128),
+      interval: form.intervalMs === null ? null : range(form.intervalMs, 1000, 86400000) };
+  }
+  function disclosure(publisher, origin, scope, protocol) {
+    const { callers, interval, route, idle } = scope;
     const effects = [...origin.effects];
     if (origin.libraries.length) effects.push("dependency");
     if (callers.length) effects.push("backend-call");
     if (interval !== null) effects.push("interval");
-    const id = code({ publisher, backend, artifact, route, origin, callers, interval });
-    return { id, effects, pins: origin.libraries, callers, interval };
+    const profile = commandProfile(protocol, { route, effects, idle });
+    const id = code({ schema: "id.backend.disclosure/v1", publisher, origin, scope, protocol: profile });
+    return { id, effects, pins: origin.libraries, callers, interval, ...(profile && { protocol: profile }) };
   }
   async function describe(input) {
-    const { backend, artifact, route, callers, intervalMs, protocol, idle } = structuredClone(input);
-    check(token(backend) && key(artifact) && ["roc", "wasm"].includes(route));
+    const form = structuredClone(input), scope = accessScope(form);
+    const { backend, artifact, route } = scope;
     const publisher = principal("publish", backend);
     const { origin } = await signed(backend, publisher, artifact);
     check((route === "roc") === (origin.route === "service-roc") && publisher === principal("publish", backend));
-    const info = disclosure(publisher, backend, artifact, route, origin, identifiers(callers),
-      intervalMs === null ? null : range(intervalMs, 1000, 86400000));
-    const profile = commandProfile(protocol, { route, effects: info.effects, idle });
-    return profile ? { ...info, protocol: profile } : info;
+    return disclosure(publisher, origin, scope, form.protocol);
   }
 
   // The client signature cannot authorize a raw command or reading a view.
@@ -115,32 +130,28 @@ export function backendAdmissions({ storage, pool, host }) {
   }
 
   async function submit(input) {
-    const form = structuredClone(input);
-    const { backend, route, abi, artifact, source, sourceLicense, license, ownership,
-      whyWasm, whyLicense, whySafe, affirmation, justification, idle } = form;
-    check(token(backend) && ["roc", "wasm"].includes(route) && abi === "id.backend/v1" &&
-      key(artifact) && ref(source) && text(sourceLicense) && text(license) &&
-      ["owned", "licensed", "doubtful"].includes(ownership) && ["freeze", "pure"].includes(idle));
+    const form = structuredClone(input), scope = accessScope(form);
+    const { backend, route, abi, artifact, clients, callers, idle, stepMs, maxSteps, interval } = scope;
+    const { source, sourceLicense, license, ownership, whyWasm, whyLicense, whySafe, affirmation, justification } = form;
+    check(ref(source) && text(sourceLicense) && text(license) &&
+      ["owned", "licensed", "doubtful"].includes(ownership) && (route !== "wasm" || text(whyWasm)));
     const publisher = principal("publish", backend);
-    const clients = identifiers(form.clients), callers = identifiers(form.callers), proof = identifiers(form.proof, ref, 16);
-    check(clients.length > 0 && (route !== "wasm" || text(whyWasm)));
+    const proof = identifiers(form.proof, ref, 16);
     const additional = () => ownership === "doubtful" || host.license(sourceLicense) !== true || host.license(license) !== true;
     const { origin } = await signed(backend, publisher, artifact);
     check((route === "roc") === (origin.route === "service-roc"));
     const extra = additional();
     if (extra) check(text(whyLicense) && text(whySafe) && affirmation === true);
-    const interval = form.intervalMs === null ? null : range(form.intervalMs, 1000, 86400000);
-    const { effects, id: acknowledged } = disclosure(publisher, backend, artifact, route, origin, callers, interval);
+    const { effects, id: acknowledged, protocol } = disclosure(publisher, origin, scope, form.protocol);
     const privileged = effects.length > 0;
     check(!privileged || (text(justification) && form.acknowledged === acknowledged));
     const submission = { source, sourceLicense, license, ownership, proof,
       ...(route === "wasm" ? { whyWasm } : {}), ...(extra ? { whyLicense, whySafe, affirmation } : {}),
       ...(privileged ? { justification, acknowledged } : {}) };
-    const protocol = commandProfile(form.protocol, { route, effects, idle });
     const plan = { backend, publisher, artifact, abi,
       ...(protocol ? { protocol, codec: "roc_command_snapshot" } : { codec: "roc_snapshot" }),
-      service: "isolated", origin, effects, clients, callers, idle, stepMs: range(form.stepMs, 1, 86400000),
-      maxSteps: range(form.maxSteps, 1, 128), maxStateBytes: 32768, budget: limits(host.budget(backend)) };
+      service: "isolated", origin, effects, clients, callers, idle, stepMs, maxSteps,
+      maxStateBytes: 32768, budget: limits(host.budget(backend)) };
     const version = code({ schema: "id.server.request/v1", plan, interval, submission });
     const manifest = { ...plan, version, schedule: interval === null ? null : { intervalMs: interval, review: version } };
     const status = route === "wasm" || privileged || extra ? "pending" : "accepted";
@@ -152,7 +163,8 @@ export function backendAdmissions({ storage, pool, host }) {
         check(sql("SELECT 1 FROM backend_evidence WHERE publisher=? AND id=?", publisher, id).length);
       sql(`INSERT OR IGNORE INTO backend_candidates(version,publisher,manifest,submission,status)
         VALUES(?,?,?,?,?)`, version, publisher, JSON.stringify(manifest), JSON.stringify(submission), status);
-      return { version, status: candidate(version).status, effects: manifest.effects };
+      return { version, reference: "content/raw-blake3-256." + version,
+        status: candidate(version).status, effects: manifest.effects };
     });
   }
 
@@ -178,20 +190,40 @@ export function backendAdmissions({ storage, pool, host }) {
     return bytes;
   }
 
-  function active(m) {
-    const row = candidate(m.version);
+  // The historical reviewer decision is not a current grant. Revalidate
+  // the same immutable request for release, preparation and every execution,
+  // including a returned worker result or a retained operator manifest.
+  function active(m, row = candidate(m.version)) {
+    const { version, schedule, ...plan } = m;
+    const { backend, artifact, publisher, origin } = plan;
+    const { submission } = row, interval = schedule?.intervalMs ?? null;
     check(row.status === "accepted" && JSON.stringify(row.manifest) === JSON.stringify(m) &&
-      host.current(m.publisher, m.backend, m.version) === true);
-    if (m.protocol) {
-      check(host.source(m.publisher, row.submission.source, m.artifact, m.origin) === true);
-      commands(m, row.submission.source);
+      (schedule === null || schedule.review === version) &&
+      code({ schema: "id.server.request/v1", plan, interval, submission }) === version &&
+      host.current(publisher, backend, version) === true &&
+      host.owns(publisher, backend, origin.publisher, origin.app) === true &&
+      host.source(publisher, submission.source, artifact, origin) === true);
+    if (origin.libraries.length) {
+      const { pins } = host.sandbox(backend);
+      check(origin.libraries.every(pin => pins?.get(pin.id) === pin.sha256));
     }
+    commands(m, submission.source);
+    check(!sql("SELECT 1 FROM backend_revoked WHERE backend=? AND version=?", backend, version).length);
     return row;
   }
   function admitted(backend, version) {
-    const { manifest } = candidate(version);
-    check(manifest.backend === backend && active(manifest).initial !== null);
-    return manifest;
+    const row = candidate(version);
+    check(row.manifest.backend === backend && active(row.manifest, row).initial !== null);
+    return row.manifest;
+  }
+
+  // Private publisher-side lookup. This never prepares or installs a world.
+  function permitsRelease(reference, publisher, client) {
+    check(ref(reference) && key(publisher) && key(client));
+    const row = candidate(reference.slice(-64));
+    check(row.manifest.publisher === publisher && row.manifest.clients.includes(client) &&
+      active(row.manifest, row).initial !== null);
+    return true;
   }
 
   // id.backend/v1 is a narrow server protocol over the isolated Wasm ABI.
@@ -283,5 +315,5 @@ export function backendAdmissions({ storage, pool, host }) {
       return execute(m, checkpoint, events);
     },
   });
-  return Object.freeze({ upload, describe, submit, review, evidence, admitted, prepare, executor });
+  return Object.freeze({ upload, describe, submit, review, evidence, admitted, permitsRelease, prepare, executor });
 }
