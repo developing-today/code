@@ -29,8 +29,8 @@ fn conjunctive_doc(caps: &[&str]) -> CapRequirementsDoc {
 }
 
 #[test]
-fn pure_empty_surface_omits_modules_while_impure_empty_fails_closed(
-) -> Result<(), Box<dyn std::error::Error>> {
+fn pure_empty_surface_omits_modules_while_impure_empty_fails_closed()
+-> Result<(), Box<dyn std::error::Error>> {
     let empty = conjunctive_doc(&[]);
 
     assert_eq!(generate_cap_req(&empty, PurityLevel::L1Pure)?, "");
@@ -57,8 +57,8 @@ fn pure_empty_surface_omits_modules_while_impure_empty_fails_closed(
 }
 
 #[test]
-fn request_and_result_tag_encoding_matches_composed_pair(
-) -> Result<(), Box<dyn std::error::Error>> {
+fn request_and_result_tag_encoding_matches_composed_pair() -> Result<(), Box<dyn std::error::Error>>
+{
     let time_now = CapName::parse("time.now")?;
     let random_u64 = CapName::parse("random.u64")?;
     let http_fetch = CapName::parse("http.fetch")?;
@@ -82,14 +82,18 @@ fn request_and_result_tag_encoding_matches_composed_pair(
     assert!(decls.has_result_tag(random_u64));
     assert!(!decls.has_result_tag(http_fetch));
     assert!(decls.cap_result.contains("Refused({ code : Str })"));
-    assert!(decls.cap_req.starts_with("# Generated from PROVIDER_REGISTRY;"));
+    assert!(
+        decls
+            .cap_req
+            .starts_with("# Generated from PROVIDER_REGISTRY;")
+    );
     assert!(decls.cap_result.starts_with("# Typed result declaration;"));
     Ok(())
 }
 
 #[test]
-fn optional_clauses_merge_deterministically_into_closed_surfaces(
-) -> Result<(), Box<dyn std::error::Error>> {
+fn optional_clauses_merge_deterministically_into_closed_surfaces()
+-> Result<(), Box<dyn std::error::Error>> {
     let required_both = conjunctive_doc(&["random.u64", "time.now"]);
     let split_optional = make_doc(
         CapExpr::AllOf(vec![CapExpr::atom("time.now")]),
@@ -102,8 +106,7 @@ fn optional_clauses_merge_deterministically_into_closed_surfaces(
 
     let from_required =
         compose_capability_declarations(&required_both, PurityLevel::UnscopedImpure)?;
-    let from_split =
-        compose_capability_declarations(&split_optional, PurityLevel::UnscopedImpure)?;
+    let from_split = compose_capability_declarations(&split_optional, PurityLevel::UnscopedImpure)?;
     assert_eq!(from_required, from_split);
     Ok(())
 }

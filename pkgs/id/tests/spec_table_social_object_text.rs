@@ -184,12 +184,19 @@ fn bounded_traversal_depth_budget_authorization_and_cycle_table() {
     };
     let objects = vec![root.clone(), topic.clone(), comment.clone(), secret];
 
-    let full = traverse(&objects, &root.object_id, &TraversalProfile::default(), |o| {
-        o.author != "did:example:secret"
-    });
+    let full = traverse(
+        &objects,
+        &root.object_id,
+        &TraversalProfile::default(),
+        |o| o.author != "did:example:secret",
+    );
     assert!(full.complete);
     assert_eq!(full.entries.len(), 3);
-    assert!(full.entries.iter().all(|e| e.mark == TraversalMark::Expanded));
+    assert!(
+        full.entries
+            .iter()
+            .all(|e| e.mark == TraversalMark::Expanded)
+    );
 
     let shallow_profile = TraversalProfile {
         max_depth: 1,
@@ -198,10 +205,12 @@ fn bounded_traversal_depth_budget_authorization_and_cycle_table() {
     };
     let shallow = traverse(&objects, &root.object_id, &shallow_profile, |_| true);
     assert!(!shallow.complete);
-    assert!(shallow
-        .entries
-        .iter()
-        .any(|e| e.mark == TraversalMark::TruncatedDepth));
+    assert!(
+        shallow
+            .entries
+            .iter()
+            .any(|e| e.mark == TraversalMark::TruncatedDepth)
+    );
 
     let tight_budget = TraversalProfile {
         max_depth: 10,
@@ -210,19 +219,28 @@ fn bounded_traversal_depth_budget_authorization_and_cycle_table() {
     };
     let budgeted = traverse(&objects, &root.object_id, &tight_budget, |_| true);
     assert!(!budgeted.complete);
-    assert!(budgeted
-        .entries
-        .iter()
-        .any(|e| e.mark == TraversalMark::TruncatedBudget));
+    assert!(
+        budgeted
+            .entries
+            .iter()
+            .any(|e| e.mark == TraversalMark::TruncatedBudget)
+    );
 
     let cyc_a = make_object(20, SocialObjectKind::Topic, Some(obj_ref(21)), None);
     let cyc_b = make_object(21, SocialObjectKind::Topic, Some(obj_ref(20)), None);
-    let cyclic = traverse(&[cyc_a.clone(), cyc_b], &cyc_a.object_id, &TraversalProfile::default(), |_| true);
+    let cyclic = traverse(
+        &[cyc_a.clone(), cyc_b],
+        &cyc_a.object_id,
+        &TraversalProfile::default(),
+        |_| true,
+    );
     assert!(cyclic.complete);
-    assert!(cyclic
-        .entries
-        .iter()
-        .any(|e| e.mark == TraversalMark::BackReference));
+    assert!(
+        cyclic
+            .entries
+            .iter()
+            .any(|e| e.mark == TraversalMark::BackReference)
+    );
 }
 
 #[test]
@@ -233,8 +251,14 @@ fn paged_traversal_cursor_resumption_and_errors() {
     let objects = vec![root.clone(), c1.clone(), c2.clone()];
 
     assert_eq!(
-        traverse_page(&objects, &obj_ref(99), &TraversalProfile::default(), |_| true, None)
-            .unwrap_err(),
+        traverse_page(
+            &objects,
+            &obj_ref(99),
+            &TraversalProfile::default(),
+            |_| true,
+            None
+        )
+        .unwrap_err(),
         PagingError::MissingRoot
     );
 
@@ -266,8 +290,14 @@ fn paged_traversal_cursor_resumption_and_errors() {
         PagingError::CursorMismatch
     );
 
-    let page2 = traverse_page(&objects, &root.object_id, &page_profile, |_| true, Some(cursor))
-        .unwrap();
+    let page2 = traverse_page(
+        &objects,
+        &root.object_id,
+        &page_profile,
+        |_| true,
+        Some(cursor),
+    )
+    .unwrap();
     assert_eq!(page2.entries.len(), 1);
     assert!(page2.missing.is_empty());
     assert!(page2.cursor.is_none());
@@ -277,7 +307,10 @@ fn paged_traversal_cursor_resumption_and_errors() {
 fn text_sanitize_chat_and_truncate_on_char_boundary_table() {
     let sanitize_cases = [
         ("  hello world  ", "hello world"),
-        ("\u{0007}hello\n\t\u{200d}world\u{202e} ", "hello\n\t\u{200d}world"),
+        (
+            "\u{0007}hello\n\t\u{200d}world\u{202e} ",
+            "hello\n\t\u{200d}world",
+        ),
         ("\u{0000}\u{001b}a\u{200c}b\u{feff}", "a\u{200c}b"),
         ("   \n\t  ", ""),
         ("", ""),

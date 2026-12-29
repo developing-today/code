@@ -10,9 +10,7 @@
 use std::collections::BTreeSet;
 
 use id_core::holders::HeldRanges;
-use id_core::swarm::{
-    ByteRange, CHUNK_GROUP_BYTES, MAX_SOURCES, SchedEvent, Scheduler,
-};
+use id_core::swarm::{ByteRange, CHUNK_GROUP_BYTES, MAX_SOURCES, SchedEvent, Scheduler};
 
 #[test]
 fn table_swarm_constants_and_empty_blob_completion() {

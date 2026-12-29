@@ -13,7 +13,10 @@ use id_sync::serving_limits::{
 #[test]
 fn defaults_clamping_and_zero_validation() {
     let defaults = ShareServingLimits::v1_defaults();
-    assert_eq!(defaults.max_objects_per_fetch, DEFAULT_MAX_OBJECTS_PER_FETCH);
+    assert_eq!(
+        defaults.max_objects_per_fetch,
+        DEFAULT_MAX_OBJECTS_PER_FETCH
+    );
     assert_eq!(defaults.max_bytes_per_fetch, DEFAULT_MAX_BYTES_PER_FETCH);
     assert_eq!(
         defaults.max_requests_per_minute,
@@ -28,7 +31,10 @@ fn defaults_clamping_and_zero_validation() {
         max_requests_per_minute: DEFAULT_MAX_REQUESTS_PER_MINUTE + 10,
     };
     let effective = ShareServingLimits::effective(Some(&tuned), &defaults);
-    assert_eq!(effective.max_objects_per_fetch, DEFAULT_MAX_OBJECTS_PER_FETCH);
+    assert_eq!(
+        effective.max_objects_per_fetch,
+        DEFAULT_MAX_OBJECTS_PER_FETCH
+    );
     assert_eq!(effective.max_bytes_per_fetch, 1024);
     assert_eq!(
         effective.max_requests_per_minute,
@@ -157,21 +163,43 @@ fn serving_gate_aggregate_refusal_preserves_reader_rate_quota_and_tracks_concurr
     let mut gate = ServingGate::new(owner_limits);
 
     // First fetch consumes 60 bytes of the owner's 100-byte window budget and 1 rate slot.
-    let first = gate.serve_fetch("owner-1", "share-a", "reader-1", &[30, 30], 0, &share_limits, 5_000);
+    let first = gate.serve_fetch(
+        "owner-1",
+        "share-a",
+        "reader-1",
+        &[30, 30],
+        0,
+        &share_limits,
+        5_000,
+    );
     assert!(first.is_ok());
     assert_eq!(gate.owner_remaining_budget("owner-1", 5_000), (8, 40));
-    assert_eq!(gate.remaining_requests("share-a", "reader-1", &share_limits, 5_000), 1);
+    assert_eq!(
+        gate.remaining_requests("share-a", "reader-1", &share_limits, 5_000),
+        1
+    );
 
     // Second fetch needs 50 bytes (> 40 remaining) -> OwnerAggregateExceeded,
     // and reader-1's remaining rate slot must remain untouched at 1.
-    let refused = gate.serve_fetch("owner-1", "share-a", "reader-1", &[50], 0, &share_limits, 5_100);
+    let refused = gate.serve_fetch(
+        "owner-1",
+        "share-a",
+        "reader-1",
+        &[50],
+        0,
+        &share_limits,
+        5_100,
+    );
     assert_eq!(refused, Err(ServingRefusal::OwnerAggregateExceeded));
     if let Err(r) = refused {
         assert_eq!(r.name(), "owner_aggregate_exceeded");
         assert_eq!(r.retry_after_ms(), None);
         assert!(!r.is_rate_limited());
     }
-    assert_eq!(gate.remaining_requests("share-a", "reader-1", &share_limits, 5_100), 1);
+    assert_eq!(
+        gate.remaining_requests("share-a", "reader-1", &share_limits, 5_100),
+        1
+    );
 
     // Concurrency ceiling allows 1 in-flight fetch and rejects a 2nd until end_owner_fetch.
     assert_eq!(gate.begin_owner_fetch("owner-1"), Ok(()));

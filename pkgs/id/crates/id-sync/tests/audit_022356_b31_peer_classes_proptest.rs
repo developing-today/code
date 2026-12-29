@@ -196,14 +196,20 @@ fn peer_class_operation_and_deny_reason_labels() {
     assert_eq!(Operation::AcceptData.as_str(), "accept_data");
     assert_eq!(Operation::SendData.as_str(), "send_data");
     assert_eq!(Operation::QueryRelay.as_str(), "query_relay");
-    assert_eq!(Operation::CompletenessAuthority.as_str(), "completeness_authority");
+    assert_eq!(
+        Operation::CompletenessAuthority.as_str(),
+        "completeness_authority"
+    );
     assert_eq!(Operation::CrossTenantAccess.as_str(), "cross_tenant_access");
 
     assert_eq!(DenyReason::UnknownPeer.as_str(), "unknown_peer");
     assert_eq!(DenyReason::NotConfigured.as_str(), "not_configured");
     assert_eq!(DenyReason::ClassForbids.as_str(), "class_forbids");
     assert_eq!(DenyReason::GateNotPassed.as_str(), "gate_not_passed");
-    assert_eq!(DenyReason::NotGrantedByClass.as_str(), "not_granted_by_class");
+    assert_eq!(
+        DenyReason::NotGrantedByClass.as_str(),
+        "not_granted_by_class"
+    );
     assert_eq!(DenyReason::WrongDirection.as_str(), "wrong_direction");
 
     assert!(GateEvidence::all_pass().passed());
