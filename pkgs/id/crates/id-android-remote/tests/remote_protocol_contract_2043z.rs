@@ -51,7 +51,7 @@ fn is_session_drop_distinguishes_typed_drops_from_plain_errors() {
         SessionDropped::Send,
         SessionDropped::Patch,
     ] {
-        let direct = anyhow::Error::new(variant);
+        let direct = anyhow::Error::msg(variant);
         assert!(is_session_drop(&direct));
         let wrapped = anyhow!("underlying transport reset").context(variant);
         assert!(is_session_drop(&wrapped));
