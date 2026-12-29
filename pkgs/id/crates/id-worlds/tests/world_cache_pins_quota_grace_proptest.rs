@@ -114,7 +114,8 @@ proptest! {
 
         // Demoted keys must be a prefix of k0, k1, ... because last_hit increases with idx.
         for (i, dkey) in demoted.iter().enumerate() {
-            prop_assert_eq!(dkey.as_str(), format!("k{i}").as_str());
+            let expected_key = format!("k{i}");
+            prop_assert_eq!(dkey.as_str(), expected_key.as_str());
             prop_assert!(ledger.pin_of(dkey).is_none());
         }
     }

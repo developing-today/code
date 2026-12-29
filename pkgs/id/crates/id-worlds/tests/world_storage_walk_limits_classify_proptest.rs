@@ -267,7 +267,7 @@ proptest! {
         prop_assert!(matches!(
             inventory_with(&err_fs, &root, WalkLimits::default()),
             Err(StorageError::Io { .. })
-        ));
+        ), "expected Io for permission-denied root");
     }
 
     #[test]

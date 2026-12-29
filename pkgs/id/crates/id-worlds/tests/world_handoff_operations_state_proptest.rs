@@ -91,7 +91,7 @@ proptest! {
         );
         prop_assert_eq!(err, Err(OpsError::HandoffsDisabled));
         prop_assert_eq!(ops.coordinator(), &before_coord);
-        prop_assert_eq!(ops.ops_snapshot(now_ms), before_snap);
+        prop_assert_eq!(&ops.ops_snapshot(now_ms), &before_snap);
         prop_assert!(!before_snap.handoffs_enabled);
         prop_assert_eq!(before_snap.region_map_epoch, region_map_epoch);
         prop_assert_eq!(before_snap.in_transit_count, 0);
@@ -150,7 +150,7 @@ proptest! {
         };
         match ops.route_operation(&entity_ref, Some(&stale_epoch_route), kind, now_ms) {
             Ok(RouteDecision::StaleRoute(stale)) => {
-                prop_assert_eq!(stale.entity_ref, entity_ref);
+                prop_assert_eq!(&stale.entity_ref, &entity_ref);
                 prop_assert_eq!(stale.presented_region, "region-a");
                 prop_assert_eq!(stale.presented_owner_epoch, stale_epoch_route.owner_epoch);
                 prop_assert_eq!(stale.current_region, "region-a");

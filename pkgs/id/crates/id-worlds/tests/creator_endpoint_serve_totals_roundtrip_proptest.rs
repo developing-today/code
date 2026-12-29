@@ -225,7 +225,7 @@ proptest! {
             prop_assert!(matches!(
                 serve(&dashboard, Some(&role_caller), &opt_out),
                 Err(EndpointError::WrongRole { role: r }) if r == role
-            ));
+            ), "expected WrongRole for non-author caller");
         }
 
         // Different authenticated author refused

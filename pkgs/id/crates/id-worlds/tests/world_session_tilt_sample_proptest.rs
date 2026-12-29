@@ -58,7 +58,8 @@ proptest! {
             prop_assert_eq!(a, b);
             let copied = a;
             prop_assert_eq!(copied, b);
-            prop_assert!(!format!("{a:?}").is_empty());
+            let debug_a = format!("{a:?}");
+            prop_assert!(!debug_a.is_empty());
         }
     }
 

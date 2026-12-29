@@ -97,7 +97,7 @@ proptest! {
                 None,
             ),
             Err(AnnouncementError::Malformed(_))
-        ));
+        ), "expected Malformed for oversized message");
 
         // Oversized world_id rejected.
         let big_world = "w".repeat(MAX_WORLD_ID_BYTES + 1);
@@ -113,7 +113,7 @@ proptest! {
                 None,
             ),
             Err(AnnouncementError::Malformed(_))
-        ));
+        ), "expected Malformed for oversized world_id");
 
         // Unheld world rejected with NotPublished.
         if other_world != world_id {
@@ -129,7 +129,7 @@ proptest! {
                     None,
                 ),
                 Err(AnnouncementError::NotPublished(_))
-            ));
+            ), "expected NotPublished for unheld world");
         }
 
         // Valid schedule is idempotent.
@@ -176,7 +176,7 @@ proptest! {
         prop_assert!(matches!(
             log.cancel(&id1, eval_ms + 1, None),
             Err(AnnouncementError::NotScheduled { .. })
-        ));
+        ), "expected NotScheduled cancelling a fired announcement");
 
         // Fresh schedule -> cancel succeeds once, second cancel fails.
         let mut cancel_log = AnnouncementLog::new();
@@ -191,6 +191,6 @@ proptest! {
         prop_assert!(matches!(
             cancel_log.cancel(&cid, now_ms + 2, None),
             Err(AnnouncementError::NotScheduled { .. })
-        ));
+        ), "expected NotScheduled on second cancel");
     }
 }

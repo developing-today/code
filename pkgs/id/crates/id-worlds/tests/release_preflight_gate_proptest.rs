@@ -15,7 +15,7 @@ use proptest::prelude::*;
 fn test_spec(version: u32) -> ProgramSpec<'static> {
     ProgramSpec {
         name: "preflight-proptest",
-        version,
+        version: u64::from(version),
         licence: None,
         description: None,
         categories: &[],

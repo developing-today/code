@@ -108,7 +108,7 @@ proptest! {
         let serialized = serde_json::to_string(&level);
         prop_assert!(serialized.is_ok());
         if let Ok(json) = serialized {
-            prop_assert_eq!(json, format!("\"{}\"", level.as_str()));
+            prop_assert_eq!(&json, &format!("\"{}\"", level.as_str()));
             let decoded: Result<OverloadLevel, _> = serde_json::from_str(&json);
             prop_assert_eq!(decoded.ok(), Some(level));
         }
@@ -188,7 +188,7 @@ proptest! {
         let clear_host = HostCapacitySnapshot::default();
         let held_short = ctrl.observe(&partial_healthy, &clear_host);
         prop_assert_eq!(held_short.level, entered.level);
-        prop_assert_eq!(held_short.signals, entered.signals);
+        prop_assert_eq!(&held_short.signals, &entered.signals);
         prop_assert_eq!(held_short.hotness_samples, short_samples);
 
         // Full healthy window WITH live outbound backlog must NOT step down.
@@ -201,7 +201,7 @@ proptest! {
         busy_host.outbound.queued_frames = 1;
         let held_busy = ctrl.observe(&full_healthy, &busy_host);
         prop_assert_eq!(held_busy.level, entered.level);
-        prop_assert_eq!(held_busy.signals, entered.signals);
+        prop_assert_eq!(&held_busy.signals, &entered.signals);
         prop_assert_eq!(held_busy.hotness_samples, full_samples);
 
         // Full healthy window AND no backlog steps down cleanly to Healthy.

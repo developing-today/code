@@ -32,8 +32,7 @@ fn encode_journal(entries: &[JournalEntry]) -> Result<Vec<u8>, serde_json::Error
     for entry in entries {
         let bytes = serde_json::to_vec(entry)?;
         out.extend_from_slice(&bytes);
-        out.push(b'
-');
+        out.push(b'\n');
     }
     Ok(out)
 }
@@ -132,7 +131,7 @@ proptest! {
         }];
         if let Ok(bytes) = encode_journal(&wrong_world_entries) {
             let res = replay(Cursor::new(bytes), &closures, &req, &auth);
-            prop_assert!(matches!(res, Err(TransparencyError::WrongWorld { found }) if found == world_b));
+            prop_assert!(matches!(res, Err(TransparencyError::WrongWorld { found }) if found == world_b), "expected WrongWorld for mismatched journal header");
         }
 
         let future_ver = MAX_JOURNAL_VERSION.saturating_add(extra_ver);
@@ -145,7 +144,7 @@ proptest! {
             prop_assert!(matches!(
                 res,
                 Err(TransparencyError::UnsupportedJournalVersion { version }) if version == future_ver
-            ));
+            ), "expected UnsupportedJournalVersion for future journal version");
         }
     }
 

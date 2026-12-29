@@ -155,7 +155,7 @@ proptest! {
             now_ms,
             &verifier,
         );
-        prop_assert_eq!(ok_decision, SpillDecision::Allow);
+        prop_assert_eq!(&ok_decision, &SpillDecision::Allow);
 
         let mut sent_payload: Option<Vec<u8>> = None;
         let dispatch_ok = dispatch_spill(&ok_decision, &payload, |bytes| {

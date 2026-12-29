@@ -19,7 +19,9 @@ fn make_identity(name: String, version: u64) -> ProgramIdentity {
 }
 
 fn arb_tricky_name() -> impl Strategy<Value = String> {
-    prop::string::string_regex("[ab%/25F]{1,16}").unwrap_or_else(|_| Just("a".to_string()).boxed())
+    prop::string::string_regex("[ab%/25F]{1,16}")
+        .map(|s| s.boxed())
+        .unwrap_or_else(|_| Just("a".to_string()).boxed())
 }
 
 proptest! {

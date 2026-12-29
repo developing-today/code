@@ -45,7 +45,8 @@ proptest! {
             prop_assert!(transfer.sequence.starts_with("\x1b_Ga=t,"));
             prop_assert!(transfer.sequence.ends_with("\x1b\\"));
             prop_assert!(transfer.sequence.contains("t=s"));
-            prop_assert!(transfer.sequence.contains(&format!("i={image_id}")));
+            let expected_id = format!("i={image_id}");
+            prop_assert!(transfer.sequence.contains(&expected_id));
         }
 
         // Reject empty, bare slash, interior slash, control char, and >255 bytes.
@@ -102,7 +103,8 @@ proptest! {
             if let Ok(seq) = res {
                 prop_assert!(seq.starts_with("\x1b_Ga=f,"));
                 prop_assert!(seq.ends_with(";AAAA\x1b\\"));
-                prop_assert!(seq.contains(&format!("i={image_id}")));
+                let expected_id = format!("i={image_id}");
+                prop_assert!(seq.contains(&expected_id));
             }
         } else {
             prop_assert!(matches!(res, Err(FastpathError::InvalidRect(_))));

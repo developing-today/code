@@ -34,7 +34,8 @@ proptest! {
 
         match serde_json::to_string(&reason) {
             Ok(json) => {
-                prop_assert_eq!(json.as_str(), format!("\"{wire}\"").as_str());
+                let expected_json = format!("\"{wire}\"");
+                prop_assert_eq!(json.as_str(), expected_json.as_str());
                 match serde_json::from_str::<ReportReason>(&json) {
                     Ok(parsed) => prop_assert_eq!(parsed, reason),
                     Err(err) => prop_assert!(false, "ReportReason JSON round-trip failed: {err}"),
@@ -101,7 +102,7 @@ proptest! {
                 &key
             ),
             Err(ReportError::Malformed(_))
-        ));
+        ), "expected Malformed for oversized detail");
 
         // Empty or oversized world_id is rejected before signing.
         let oversized_world = "w".repeat(MAX_WORLD_ID_BYTES + 1);
@@ -117,7 +118,7 @@ proptest! {
                     &key
                 ),
                 Err(ReportError::Malformed(_))
-            ));
+            ), "expected Malformed for invalid world_id");
         }
     }
 

@@ -82,7 +82,7 @@ proptest! {
                     res,
                     Err(DashboardError::WrongWorld { world_id, found })
                         if world_id == world_a && found == world_b
-                ));
+                ), "expected WrongWorld for mismatched journal header");
             }
 
             // Unsupported future version refused.
@@ -97,7 +97,7 @@ proptest! {
                     res,
                     Err(DashboardError::UnsupportedJournalVersion { version, .. })
                         if version == future_ver
-                ));
+                ), "expected UnsupportedJournalVersion for future journal version");
             }
 
             // Valid add succeeds, then duplicate add is refused.

@@ -269,8 +269,8 @@ proptest! {
             &thresholds,
         );
         prop_assert_eq!(
-            no_cap.status,
-            ForecastStatus::Unavailable {
+            &no_cap.status,
+            &ForecastStatus::Unavailable {
                 reason: UnavailableReason::NoCap,
                 measured_at_unix: None,
             }

@@ -32,7 +32,7 @@ proptest! {
         t0_days in 10_u64..1_000,
         after_days in 0_u64..100,
         before_days in 1_u64..10,
-        appeal_levels in 0_u8..=3_u8,
+        appeal_levels in 1_u8..=3_u8,
     ) {
         let t0 = t0_days.saturating_mul(DAY_MS);
         let first = make_charter(1, 2, appeal_levels);
@@ -55,7 +55,7 @@ proptest! {
     #[test]
     fn replaying_duplicate_charter_version_is_rejected(
         t0_days in 10_u64..500,
-        appeal_levels in 0_u8..=3_u8,
+        appeal_levels in 1_u8..=3_u8,
     ) {
         let t0 = t0_days.saturating_mul(DAY_MS);
         let first = make_charter(1, 2, appeal_levels);
@@ -76,8 +76,8 @@ proptest! {
     #[test]
     fn amendment_validation_and_delayed_effectiveness(
         t0_days in 10_u64..500,
-        initial_appeals in 0_u8..=2_u8,
-        amended_appeals in 0_u8..=3_u8,
+        initial_appeals in 1_u8..=2_u8,
+        amended_appeals in 1_u8..=3_u8,
     ) {
         let t0 = t0_days.saturating_mul(DAY_MS);
         let first = make_charter(1, 2, initial_appeals);

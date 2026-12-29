@@ -76,6 +76,8 @@ proptest! {
         let rebuilt = IndexSource::Rebuilt {
             reason: "stale",
             changed: changed.clone(),
+            added: Vec::new(),
+            removed: Vec::new(),
         };
         match serde_json::to_value(&rebuilt) {
             Ok(val) => {
