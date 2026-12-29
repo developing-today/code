@@ -70,7 +70,7 @@ Type `play` (or `challenge`) to start six deterministic rounds. Each round asks 
 
 This app implements the canonical host ABI and capability contracts documented in
 [`roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol),
-[`roc-web-wasm/ABI.md#capability-protocol`](../../examples/roc-web-wasm/ABI.md#capability-protocol),
+[`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md),
 [`roc-stdio/README.md`](../../examples/roc-stdio/README.md), and
 [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md):
 
