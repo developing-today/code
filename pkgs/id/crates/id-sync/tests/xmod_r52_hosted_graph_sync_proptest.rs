@@ -2,6 +2,8 @@
 //! C/WASM FFI exports or Roc platform shims. Guest-to-host ABI contracts live
 //! in `pkgs/id/examples/roc-world/ABI.md`, `pkgs/id/examples/roc-web-wasm/ABI.md`,
 //! and `pkgs/id/examples/roc-stdio/platform.roc`.
+//! Companion Roc platform bindings live in `pkgs/id/examples/roc-world/platform.roc`
+//! and `pkgs/id/examples/roc-web-wasm/platform.roc` (Refs #20792, #20785).
 //!
 //! Run 52 property tests for `hosted_graph_sync` custody & outbox state machine (Refs #4406).
 
