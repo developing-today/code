@@ -10,7 +10,7 @@ Every doc follows the same cycle: **Download → Install → Gather secrets → 
 | [nix.md](nix.md)                                 | Nix 2.35.2 (single-user, symlinked store)           | `nix (Nix) 2.35.2`                                            |
 | [git.md](git.md)                                 | Git + GitHub CLI (`gh`)                             | git 2.43.0; gh 2.101.0, logged in as `dezren39`               |
 | [bitwarden-bws.md](bitwarden-bws.md)             | Bitwarden Secrets Manager CLI (`bws`)               | bws 2.1.0                                                     |
-| [cloudflare-wrangler.md](cloudflare-wrangler.md) | Cloudflare API / `cf` first, Wrangler fallback      | cf 1.0.0-beta.20; wrangler 4.147.0                            |
+| [cloudflare-wrangler.md](cloudflare-wrangler.md) | Cloudflare `cf` only (wrangler banned, #35124)      | cf 1.0.0-beta.20 (seat); 1.0.0-rc.6 (laptop profile)          |
 | [onepassword-op.md](onepassword-op.md)           | 1Password CLI (`op`)                                | op 2.41.0                                                     |
 | [bun.md](bun.md)                                 | Bun                                                 | bun 1.4.2                                                     |
 | [uv.md](uv.md)                                   | uv (Python tooling)                                 | uv 0.12.16                                                    |
