@@ -51,6 +51,28 @@ export interface MeterDriverEnv {
   TENANT_WORKERS?: TenantWorkerNamespaceLike;
 }
 
+/** Read-only operator view of today's metering rollup driver progress. */
+export interface MeterDriverStatus extends DriverState {
+  processed: number;
+  failureRate: number;
+}
+
+/** Fleet-wide content-free aggregate across a collection of daily rollups. */
+export interface MeterRollupFleetSummary {
+  bindingCount: number;
+  totalRequests: number;
+  totalStorageBytes: number;
+  totalKvCount: number;
+  totalKvBytes: number;
+  totalBlobCount: number;
+  totalBlobBytes: number;
+  totalBridgeBytes: number;
+  maxStorageBytes: number;
+  maxRequests: number;
+  budgetStepCounts: Record<string, number>;
+  days: string[];
+}
+
 export interface DriverState {
   v: 1;
   day: string;
@@ -278,8 +300,10 @@ export async function readBindingRollup(
  * at a time, up to `maxBindings` (each costs one registry read, one
  * object call and one row write). Never throws for one binding;
  * returns the saved state, or null when no tenancy registry is bound.
- * At the default, one hourly tick covers 200 bindings, so a pass
- * covers 4,800 a day; more needs a faster cron or a queue fan-out. */
+ * At the default, each tick covers 200 bindings and the worker's two
+ * crons give 28 ticks a day, so a pass covers about 5,600 bindings a
+ * day. Past that, a pass carries into the next day (#31790), so each
+ * binding is still rolled up in turn, less often than daily. */
 export async function meterTick(
   env: MeterDriverEnv,
   userStubFor: UserStubFor,
@@ -293,18 +317,24 @@ export async function meterTick(
   const concurrency = requirePositiveInt("concurrency", opts.concurrency ?? DEFAULT_METER_CONCURRENCY);
   const registry = new TenancyRegistry(db);
   const state = await readState(db, day);
-  if (state.done) return state;
+  const wasDone = state.done;
   while (!state.done && budget > 0) {
     const limit = Math.min(page, budget);
     const rows =
       (
         await (
           db.prepare(
-            "SELECT binding_id, account_id FROM binding WHERE binding_id > ? AND status = 'active' ORDER BY binding_id LIMIT ?",
+            // The account's last rollup comes with the page, so the
+            // readiness tally compares without a read per binding.
+            `SELECT b.binding_id AS binding_id, b.account_id AS account_id, a.meter_rollup AS previous
+               FROM binding b LEFT JOIN account a ON a.account_id = b.account_id
+              WHERE b.binding_id > ? AND (? = '' OR b.binding_id <= ?)
+                AND b.status = 'active' ORDER BY b.binding_id LIMIT ?`,
           ) as unknown as ListStatement
         )
-          .bind(state.after, limit)
-          .all<{ binding_id: string; account_id: string }>()
+          // After wrapping, the pass stops at the binding it began after.
+          .bind(state.after, state.wrapped ? state.start : "", state.wrapped ? state.start : "", limit)
+          .all<{ binding_id: string; account_id?: string | null; previous?: string | null }>()
       ).results ?? [];
     const outcomes = new Array<{ bindingId: string; ok: boolean; daily?: number | null }>(rows.length);
     let cursor = 0;
@@ -316,12 +346,19 @@ export async function meterTick(
           if (index >= rows.length) break;
           const row = rows[index];
           const bindingId = String(row.binding_id);
-          const accountId = String(row.account_id);
+          const accountId = row.account_id !== undefined && row.account_id !== null ? String(row.account_id) : null;
           try {
             const rollup = await readBindingRollup(env, userStubFor, bindingId, day, registry);
-            const stmt = (
-              db.prepare("UPDATE account SET meter_rollup = ? WHERE account_id = ?") as unknown as ListStatement
-            ).bind(JSON.stringify(rollup), accountId);
+            const stmt =
+              accountId !== null
+                ? (
+                    db.prepare("UPDATE account SET meter_rollup = ? WHERE account_id = ?") as unknown as ListStatement
+                  ).bind(JSON.stringify(rollup), accountId)
+                : (
+                    db.prepare(
+                      "UPDATE account SET meter_rollup = ? WHERE account_id = (SELECT account_id FROM binding WHERE binding_id = ?)",
+                    ) as unknown as ListStatement
+                  ).bind(JSON.stringify(rollup), bindingId);
             if (typeof stmt.run !== "function") throw new Error("tenancy registry cannot write");
             await stmt.run();
             const daily = dailyRequestDelta(parsePreviousRollup(row.previous), day, rollup.requests);
@@ -380,91 +417,65 @@ export async function meterTick(
   return state;
 }
 
-const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
-
-function isNonNegativeFinite(value: unknown): value is number {
-  return typeof value === "number" && Number.isFinite(value) && value >= 0;
-}
-
-/** Parse and validate a serialized `account.meter_rollup` JSON value.
- * Returns null for empty, malformed, or schema-mismatched values instead of throwing. */
-export function parseMeterRollup(raw: string | null | undefined): MeterRollup | null {
-  if (raw === null || raw === undefined || raw.trim() === "") return null;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return null;
-  }
-  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return null;
-  const r = parsed as Record<string, unknown>;
-  if (
-    r.v !== 1 ||
-    typeof r.day !== "string" ||
-    !ISO_DAY.test(r.day) ||
-    typeof r.binding_id !== "string" ||
-    r.binding_id.length === 0 ||
-    typeof r.budget_step !== "string" ||
-    r.budget_step.length === 0 ||
-    !isNonNegativeFinite(r.requests) ||
-    !isNonNegativeFinite(r.storage_bytes) ||
-    !isNonNegativeFinite(r.kv_count) ||
-    !isNonNegativeFinite(r.kv_bytes) ||
-    !isNonNegativeFinite(r.blob_count) ||
-    !isNonNegativeFinite(r.blob_bytes) ||
-    !isNonNegativeFinite(r.bridge_bytes) ||
-    !isNonNegativeFinite(r.log_head)
-  ) {
-    return null;
-  }
+/** Read-only operator view of today's metering rollup driver progress without
+ * mutating state. Returns null when no tenancy registry is bound. */
+export async function readMeterDriverState(
+  env: MeterDriverEnv,
+  now: Date = new Date(),
+): Promise<MeterDriverStatus | null> {
+  const db = env.TENANCY_DB;
+  if (db === undefined) return null;
+  const day = now.toISOString().slice(0, 10);
+  const state = await readState(db, day);
+  const processed = state.written + state.failures;
   return {
-    v: 1,
-    day: r.day,
-    binding_id: r.binding_id,
-    requests: r.requests,
-    storage_bytes: r.storage_bytes,
-    kv_count: r.kv_count,
-    kv_bytes: r.kv_bytes,
-    blob_count: r.blob_count,
-    blob_bytes: r.blob_bytes,
-    bridge_bytes: r.bridge_bytes,
-    log_head: r.log_head,
-    budget_step: r.budget_step,
+    ...state,
+    processed,
+    failureRate: processed === 0 ? 0 : state.failures / processed,
   };
 }
 
-/** Aggregate content-free metering totals across a list of binding rollups. */
-export function summarizeMeterRollups(rollups: readonly MeterRollup[]): MeterRollupSummary {
-  const budget_steps: Record<string, number> = {};
-  let requests = 0;
-  let storage_bytes = 0;
-  let kv_count = 0;
-  let kv_bytes = 0;
-  let blob_count = 0;
-  let blob_bytes = 0;
-  let bridge_bytes = 0;
-  let max_log_head = 0;
+/** Pure, zero-I/O fleet rollup aggregator over content-free MeterRollup records. */
+export function summarizeMeterRollups(rollups: readonly MeterRollup[]): MeterRollupFleetSummary {
+  let totalRequests = 0;
+  let totalStorageBytes = 0;
+  let totalKvCount = 0;
+  let totalKvBytes = 0;
+  let totalBlobCount = 0;
+  let totalBlobBytes = 0;
+  let totalBridgeBytes = 0;
+  let maxStorageBytes = 0;
+  let maxRequests = 0;
+  const budgetStepCounts: Record<string, number> = {};
+  const daySet = new Set<string>();
+
   for (const r of rollups) {
-    requests += r.requests;
-    storage_bytes += r.storage_bytes;
-    kv_count += r.kv_count;
-    kv_bytes += r.kv_bytes;
-    blob_count += r.blob_count;
-    blob_bytes += r.blob_bytes;
-    bridge_bytes += r.bridge_bytes;
-    if (r.log_head > max_log_head) max_log_head = r.log_head;
-    budget_steps[r.budget_step] = (budget_steps[r.budget_step] ?? 0) + 1;
+    totalRequests += r.requests;
+    totalStorageBytes += r.storage_bytes;
+    totalKvCount += r.kv_count;
+    totalKvBytes += r.kv_bytes;
+    totalBlobCount += r.blob_count;
+    totalBlobBytes += r.blob_bytes;
+    totalBridgeBytes += r.bridge_bytes;
+    if (r.storage_bytes > maxStorageBytes) maxStorageBytes = r.storage_bytes;
+    if (r.requests > maxRequests) maxRequests = r.requests;
+    const step = r.budget_step || "normal";
+    budgetStepCounts[step] = (budgetStepCounts[step] ?? 0) + 1;
+    if (r.day) daySet.add(r.day);
   }
+
   return {
-    bindings: rollups.length,
-    requests,
-    storage_bytes,
-    kv_count,
-    kv_bytes,
-    blob_count,
-    blob_bytes,
-    bridge_bytes,
-    max_log_head,
-    budget_steps,
+    bindingCount: rollups.length,
+    totalRequests,
+    totalStorageBytes,
+    totalKvCount,
+    totalKvBytes,
+    totalBlobCount,
+    totalBlobBytes,
+    totalBridgeBytes,
+    maxStorageBytes,
+    maxRequests,
+    budgetStepCounts,
+    days: Array.from(daySet).sort(),
   };
 }

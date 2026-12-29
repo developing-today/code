@@ -87,32 +87,24 @@ export async function exportAttachmentPageWithMetrics(
     try {
       const authStart = clock();
       const grant = await authorize(contentId);
-      if (
-        !grant ||
-        grant.operation !== "read" ||
-        grant.contentId !== contentId ||
-        grant.jurisdiction !== plane.partition.jurisdiction ||
-        grant.sensitivityTier !== plane.partition.tier ||
-        grant.rangeStart !== undefined ||
-        grant.rangeEnd !== undefined
-      ) {
+      authorizeMs += Math.max(0, clock() - authStart);
+      if (!grantMatchesTarget(grant, contentId, plane.partition)) {
         return { ok: false, refusal: { kind: "attachment", reason: "denied" } };
       }
-      const remaining = maxBytes - sizeBytes;
-      const readResult = await plane.readBounded(contentId, grant, remaining);
-      if (!readResult || !readResult.head || typeof readResult.head !== "object") {
-        return { ok: false, refusal: { kind: "attachment", reason: "no_verified_copy" } };
-      }
-      const { bytes, head } = readResult;
-      if (
-        !(bytes instanceof Uint8Array) ||
-        bytes.length > remaining ||
-        head.contentId !== contentId ||
-        head.sizeBytes !== bytes.length ||
-        !Number.isSafeInteger(head.servedFromReplica) ||
-        head.servedFromReplica < 0 ||
-        (await sha256Hex(bytes)) !== contentId
-      ) {
+      const readStart = clock();
+      const { bytes, head } = await plane.readBounded(contentId, grant, remaining);
+      readMs += Math.max(0, clock() - readStart);
+      const verifyStart = clock();
+      const valid =
+        bytes instanceof Uint8Array &&
+        bytes.length <= remaining &&
+        head.contentId === contentId &&
+        head.sizeBytes === bytes.length &&
+        Number.isSafeInteger(head.servedFromReplica) &&
+        head.servedFromReplica >= 0 &&
+        (await sha256Hex(bytes)) === contentId;
+      verifyMs += Math.max(0, clock() - verifyStart);
+      if (!valid) {
         return { ok: false, refusal: { kind: "attachment", reason: "no_verified_copy" } };
       }
       if (head.servedFromReplica > 0) replicaReads++;
