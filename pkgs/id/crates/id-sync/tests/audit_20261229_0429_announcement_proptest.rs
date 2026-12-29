@@ -270,12 +270,18 @@ fn field_caps_and_lifetime_exact_boundaries() {
     let mut ann = base_announcement(&key);
     ann.subject = Subject::Endpoint {
         node_id: [3_u8; 32],
-        relay: Some(format!("{prefix}{}", "r".repeat(MAX_RELAY_CHARS - prefix.len()))),
+        relay: Some(format!(
+            "{prefix}{}",
+            "r".repeat(MAX_RELAY_CHARS - prefix.len())
+        )),
     };
     assert!(ann.validate().is_ok());
     ann.subject = Subject::Endpoint {
         node_id: [3_u8; 32],
-        relay: Some(format!("{prefix}{}", "r".repeat(MAX_RELAY_CHARS - prefix.len() + 1))),
+        relay: Some(format!(
+            "{prefix}{}",
+            "r".repeat(MAX_RELAY_CHARS - prefix.len() + 1)
+        )),
     };
     assert!(ann.validate().is_err());
 

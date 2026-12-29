@@ -234,12 +234,12 @@ jobs:
               dir="pkgs/github-ci/worker"; build=""
               health_url="https://github-ci.developing-today.workers.dev/"
               health_marker="github-ci worker ok"
-              version_url="https://github-ci.developing-today.workers.dev/version" ;;
+              version_url="https://github-ci.developing-today.workers.dev/version"; driver="cf" ;;
             fleet-hosted)
               dir="pkgs/fleet/hosted-worker"; build="npm run typecheck && npm test"
               health_url="https://fleet-hosted.developing-today.workers.dev/health"
               health_marker='"ok"'
-              version_url="https://fleet-hosted.developing-today.workers.dev/version" ;;
+              version_url="https://fleet-hosted.developing-today.workers.dev/version"; driver="cf" ;;
             cold-store-rehydrator)
               dir="pkgs/cold-store-reaper/worker"; build="npm test && npm run build"
               health_url="https://cold-store-rehydrator.developing-today.workers.dev/health"

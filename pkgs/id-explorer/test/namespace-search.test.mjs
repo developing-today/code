@@ -16,7 +16,10 @@ import { GlobalRegistry, approveHome, registerLocal } from "../src/namespace-glo
 import { MirrorSignals } from "../src/namespace-mirror-signals.mjs";
 import { RANK_SIGNALS } from "../src/namespace-ranking.mjs";
 import { atlasRanking } from "../src/namespace-atlas.mjs";
-import { NamespaceSearch } from "../src/namespace-search.mjs";
+import { NamespaceSearch, localNameIndex } from "../src/namespace-search.mjs";
+import { NamespaceWeights, signWeights, readPublishedWeights, weightsPath } from "../src/namespace-weights.mjs";
+import { verifyRanking } from "../src/namespace-ranking-reader.mjs";
+import { privateGraphBrowser } from "../src/private-graph-browser.mjs";
 import { signNamespaceAction } from "../src/namespace-signatures.mjs";
 import { NamespaceSignals } from "../src/namespace-signals.mjs";
 import { catalogDb } from "./catalog-db.mjs";
@@ -329,6 +332,111 @@ async function directory(t) {
   }
   return { ...f, lookup, act, request };
 }
+
+async function rankedBrowser(t) {
+  const f = await directory(t);
+  const { accounts, authority, pins, trust, request, put, publish } = f;
+  const origin = trust.socialOrigin;
+  const registry = new GlobalRegistry(catalog(t), { registry: id(52), normalize,
+    operators: [pins.get(alice), pins.get(bob)] });
+  const a = await publish(alice, put("first")), b = await publish(bob, put("second"));
+  const roots = [a.entry.namespace, b.entry.namespace];
+  const access = { allowed: true };
+  const ranking = { operator: pins.get(operator), userKey: trust.key,
+    allow: (reader, q) => access.allowed && [alice, bob].includes(reader) && q.name === query.name };
+  const policies = new NamespaceWeights(authority, ranking);
+  const index = localNameIndex(authority, () => roots);
+  const browser = privateGraphBrowser({ accounts, origin, ranking, trust: {
+    ...trust, index, federation: new NamespaceFederation(authority, { registry, normalize, pin: () => false }),
+    weights: () => assert.fail("browser cannot use an unverified policy"),
+    object: () => null, canRead: () => false, bindings: () => [],
+    evidence(scope, reader) {
+      access.during?.();
+      return trust.evidence(scope, reader);
+    },
+  } });
+  const search = (actor, input = query) => browser.fetch(new Request(origin + "/private/graph-browser", {
+    method: "POST", headers: { origin, "content-type": "application/json",
+      cookie: request(actor).headers.get("cookie") }, body: JSON.stringify({ method: "search", query: input }),
+  }));
+  return { ...f, a, b, access, index, ranking, search, catalog: policies };
+}
+
+test("two authenticated typed searches bind independent signed overlays to anonymous immutable vectors", async t => {
+  const { keys, ranking, authority, search, a, b, catalog, pins } = await rankedBrowser(t);
+  const update = (actor, values, previous = null) => signWeights(keys.get(actor), {
+    actor: actor === operator ? "operator" : actor, operator: ranking.operator, kind: "text", previous, values,
+  }).then(signed => catalog.commit(signed));
+  await update(operator, { comments: 37 });
+  const receipt = await update(alice, { own: 23 });
+  const [left, right] = await Promise.all([search(alice), search(bob)]);
+  for (const r of [left, right]) {
+    assert.equal(r.status, 200);
+    assert.equal(r.headers.get("cache-control"), "private, no-store");
+  }
+  const mine = await left.json(), theirs = await right.json();
+  assert.equal(mine.winner.binding, a.entry.binding);
+  assert.equal(theirs.winner.binding, b.entry.binding);
+  assert.equal(mine.ranked.length, 2);
+  assert.notEqual(mine.trace.weights, theirs.trace.weights);
+  assert.equal(mine.trace.via, "ranked");
+  for (const privateValue of [alice, bob, receipt, ...pins.values()])
+    assert.ok(!JSON.stringify(mine).includes(privateValue));
+
+  // Independent oracle: after an update, the earlier private decision
+  // must still reconcile with its own historic public vector.
+  await update(alice, { own: -1000 }, receipt);
+  const changed = await (await search(alice)).json();
+  assert.equal(changed.winner.binding, b.entry.binding);
+  const origin = "https://weights.test";
+  const read = (result, version = result.trace.weights) => verifyRanking(origin, query, result, {
+    fetcher(request) {
+      assert.equal(request.url, origin + weightsPath + version);
+      assert.equal(request.credentials, "omit");
+      assert.equal(request.redirect, "error");
+      assert.equal(request.referrerPolicy, "no-referrer");
+      assert.deepEqual([...request.headers], []);
+      return readPublishedWeights(request, authority);
+    },
+  });
+  const replay = await read(mine);
+  assert.equal(replay.document.values.own, 23);
+  assert.equal(replay.document.values.comments, 37);
+  assert.equal((await read(changed)).document.values.own, -1000);
+  await read(theirs);
+  for (const mutate of [
+    d => d.trace.weights = changed.trace.weights,
+    d => d.trace.target = b.result.id,
+    d => d.ranked[1].score++,
+    d => d.ranked[1].contributions.pop(),
+    d => d.ranked[1].contributions[0].weight++,
+    d => d.ranked[1].contributions[1].points++,
+    d => d.ranked[1].binding = d.ranked[0].binding,
+  ]) {
+    const tampered = structuredClone(mine);
+    mutate(tampered);
+    await assert.rejects(read(tampered));
+  }
+  const missing = await (await search(alice, { ...query, signature: "(int,int)" })).json();
+  assert.equal((await read(missing)).winner, null);
+});
+
+test("scoped discovery preserves exact pins, denies selectors and stops on loss of permission", async t => {
+  const { index, a, publish, put, search, access, authority } = await rankedBrowser(t);
+  const fresh = await publish(alice, put("updated"));
+  const explicit = { ...query, namespace: a.entry.namespace };
+  assert.deepEqual(index(explicit, alice, null), [fresh.entry]);
+  assert.deepEqual(index(explicit, alice, { binding: a.entry.binding }), [a.entry]);
+  for (const input of [explicit, { ...query, pin: a.entry }, { ...query, reader: bob },
+    { ...query, weights: {} }, { name: "elsewhere" }]) assert.equal((await search(alice, input)).status, 403);
+  assert.equal((await search(null)).status, 403);
+  assert.equal((await search(operator)).status, 403);
+  assert.deepEqual(authority.sql("SELECT * FROM ranking_public_weights"), []);
+  access.during = () => { access.allowed = false; };
+  const denied = await search(alice);
+  assert.equal(denied.status, 403);
+  assert.deepEqual(await denied.json(), { error: "revision-unavailable" });
+});
 
 test("session ranking explains a revert from signed local history without releasing the old target", async t => {
   const { lookup, publish, put, weights, objects } = await directory(t);

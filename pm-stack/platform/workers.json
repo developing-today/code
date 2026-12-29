@@ -40,7 +40,7 @@
       "workflow": "pm-search-door-deploy.yml",
       "address": "https://pm-search-door.developing-today.workers.dev",
       "next": "The PM Console Android app calls this door. Worker source changes use pm-search-door-deploy.yml and the shared staged versions gate; the Android APK release is handled separately by pm-search-release.yml.",
-      "lastDeployedCommit": "11c5c622f4cb4742411ae43dd35df7d13ee0340d"
+      "lastDeployedCommit": "af78af53d5fcce0334b496806768a689a818e67a"
     },
     {
       "name": "pm-dispatch-hosted",
@@ -105,7 +105,7 @@
       "workflow": "mcpx-auto-release.yml",
       "address": "https://mcpx.security.cab",
       "next": "Main pushes under pkgs/mcpx/worker/ run typecheck/tests, upload the merge SHA with the existing per-version secrets, verify candidate bindings and OAUTH_KV at 0%, promote only after /version matches, and record the deployed commit. Manual deploy/rollback is through mcpx-auto-release.yml with explicit confirmation.",
-      "lastDeployedCommit": "74d129f3cb40b9e88318c679773331e59c33cfa0"
+      "lastDeployedCommit": "154e889ea0a59406a14d7eda18608e57565d9bb6"
     },
     {
       "name": "github-ci",
@@ -115,10 +115,10 @@
       "does": "Receives GitHub's webhooks for every fleet repository and writes them to the store; nothing else receives them.",
       "state": "in service",
       "deploy": "actions",
-      "workflow": "github-ci-worker-deploy.yml",
+      "workflow": "cf-worker-versions-release.yml",
       "address": "https://github-ci.developing-today.workers.dev",
       "next": "Deployed from Actions, stood up, checked and rolled back the way the PM console is; listed here with its last deploy.",
-      "lastDeployedCommit": "5da4482983f8f3881f3cf412af84a256004a9af1"
+      "lastDeployedCommit": "6eed68f94c716d49c940b83bba06836de1d6d307"
     },
     {
       "name": "voice-line",
@@ -170,7 +170,7 @@
       "workflow": "fleet-hosted-deploy.yml",
       "address": "https://fleet-hosted.developing-today.workers.dev",
       "next": "Main pushes under pkgs/fleet/hosted-worker/ run typecheck/tests and the shared 0%-candidate exact-/version-SHA gate; successful releases record the deployed commit. Manual version-id rollback remains available. The queue door uses fleet-queue D1; other doors' production wiring (RP issuer, tenancy DB, GitHub App material) remains owned elsewhere and those doors fail closed until it lands.",
-      "lastDeployedCommit": "08a3ba15e8475297b17b99158f9c370711438c7d"
+      "lastDeployedCommit": "1d1d2d0e53db7c0f2059944eb83658c6f5e38611"
     },
     {
       "name": "fleet-conductor-hosted",
@@ -261,7 +261,7 @@
       "workflow": "atlas-search-worker-deploy.yml",
       "address": "https://atlas-search.developing-today.workers.dev",
       "next": "Atlas programme-owned automatic releases use an Atlas-specific 0% version stage, exact /version commit gate, and promotion; the shared generic Worker workflow is not used.",
-      "lastDeployedCommit": "74d129f3cb40b9e88318c679773331e59c33cfa0"
+      "lastDeployedCommit": "4dde9dd217795018e2ce8992e50f605fb32d89ef"
     },
     {
       "name": "d1-gateway",
@@ -300,7 +300,7 @@
       "workflow": "developing-today-backup-deploy.yml",
       "address": "https://developing-today-backup.developing-today.workers.dev",
       "next": "Main pushes under infra/github-backup/worker/ run Worker tests, upload the exact merge SHA with the required runtime secrets, verify the candidate at 0% traffic, promote only after /version matches, and record the deployed commit. Roll back a full Worker version id through cf-worker-versions-release.yml.",
-      "lastDeployedCommit": "40a7b686b50d7a57a7167c4649083bc604fdc2a3"
+      "lastDeployedCommit": "6eed68f94c716d49c940b83bba06836de1d6d307"
     },
     {
       "name": "fleet-git-rehost",
@@ -313,7 +313,7 @@
       "workflow": "fleet-git-rehost-deploy.yml",
       "address": "https://git.security.cab",
       "next": "Main pushes under infra/github-backup/rehost/worker/ use the shared 0%-candidate exact-/version-SHA gate; successful releases record the deployed commit. The separate backup publisher continues to refresh R2 packs. Roll back via the shared workflow_dispatch.",
-      "lastDeployedCommit": "4b9f144841d4e146fe8cb73d2b07e1d2977c5af6"
+      "lastDeployedCommit": "759dd2a2c2c0ed0314a0ea724f578f28899455fa"
     },
     {
       "name": "pkarr",
@@ -326,7 +326,7 @@
       "workflow": "pkarr-worker-auto-release.yml",
       "address": "https://pkarr.developing-today.workers.dev",
       "next": "Main merges use the pkarr-worker-auto-release.yml 0% stage and exact /version gate. The manual receipt-based workflow remains for operator recovery.",
-      "lastDeployedCommit": "3a80bea89b6df9f8eb2934f84ac0c3af81ca8780"
+      "lastDeployedCommit": "4a7c7f7128eab04eeadf4303c5726bca4cf57625"
     },
     {
       "name": "id-hosted-worker",
@@ -352,7 +352,7 @@
       "workflow": "id-nav-auto-release.yml",
       "address": "https://id-nav.developing-today.workers.dev",
       "next": "Main pushes under pkgs/id/nav-worker/ run typecheck/tests, upload the merge SHA with the ID_NAV_SERVICE_TOKEN fetched from the Fleet Secrets Door, verify the secret and SNAPSHOTS bindings at 0%, promote only after /version matches, and record the deployed commit. The first deploy is the workflow's confirmed bootstrap operation; manual deploy/rollback is through id-nav-auto-release.yml with explicit confirmation.",
-      "lastDeployedCommit": "74d129f3cb40b9e88318c679773331e59c33cfa0"
+      "lastDeployedCommit": "4beb6bf25558cbd381bccd24d8ba29cc78823089"
     },
     {
       "name": "id-mail",
@@ -428,7 +428,7 @@
       "workflow": "lab-ops-hub-deploy.yml",
       "address": "https://lab-ops-hub.developing-today.workers.dev",
       "next": "Worker source changes deploy through the U6 staged version gate. Container image inputs stay on the separate image publication and rollout path until that gate is verified for the image change.",
-      "lastDeployedCommit": "7188b4b11aa32b248dc554cd523805728e1dcb03"
+      "lastDeployedCommit": "f3d132d0964c78c0973153014121885808cfd109"
     },
     {
       "name": "cf-container-hello",
@@ -441,7 +441,7 @@
       "workflow": "cf-container-hello-deploy.yml",
       "address": "https://cf-container-hello.developing-today.workers.dev",
       "next": "A debugging aid: taken down once the lab hub's containers start reliably, or listed with the rest.",
-      "lastDeployedCommit": "3aa6dce73f9ed00dbf4da9003f1a37725460999d"
+      "lastDeployedCommit": "af78af53d5fcce0334b496806768a689a818e67a"
     },
     {
       "name": "bedside-and-away-backend",

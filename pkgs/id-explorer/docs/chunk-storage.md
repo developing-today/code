@@ -105,3 +105,27 @@ descriptor for storage. It checks permission, closure validity and the
 current promotion during transfer. Prepare a fresh resolver on promotion.
 Retained historical releases keep their existing replay path. The host
 still owns the release connection and disconnects it on retirement.
+
+### Metering release dependencies
+
+The private release host may opt exact retained files into the same
+allowance as the executable. Supply a separately reviewed list of graph
+IDs and check the specific object and action in the host policy.
+
+```js
+const resolveFile = await index.storageResolver(release, publicationHost, allow, {
+  dependencies: [approvedArtId, approvedDemoId],
+});
+```
+
+The host reopens each descriptor from this promotion's verified closure.
+For a dependency send its exact ID in `x-id-dependency` alongside the
+binding in `x-id-publication`. Omit the dependency header to address
+the executable. The default list is empty. A shared file's presence in
+a different release grants no access. A new promotion retires the whole
+resolver, including any in-progress dependency grants.
+
+Storing the same file twice in one namespace consumes two upload starts
+and one file's worth of storage. Pin, replica and delivery operations use
+the same account limits across the build and all approved dependencies.
+A storage operation never promotes a release or replaces its archive.
