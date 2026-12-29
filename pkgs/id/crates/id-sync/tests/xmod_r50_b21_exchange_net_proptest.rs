@@ -1,5 +1,15 @@
 //! Run 50 cross-module property-based tests for `federation::slices::b21_result_dedup`
 //! and `federation::exchange_net` (`Refs #4406`).
+//!
+//! ABI drift audit note (`Refs #20792`, `Refs #20785`): this property suite
+//! exercises host-side federation deduplication and wire conversion in
+//! `pkgs/id/crates/id-sync/src/federation/slices/b21_result_dedup.rs` and
+//! `pkgs/id/crates/id-sync/src/federation/exchange_net.rs`. It runs strictly
+//! on the Rust host layer above the Wasm32 guest ABI defined in
+//! `pkgs/id/examples/roc-world/ABI.md`,
+//! `pkgs/id/examples/roc-world/platform.roc`, and
+//! `pkgs/id/crates/id-worlds/src/sandbox.rs`, with no guest FFI or Roc
+//! platform binding drift.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 

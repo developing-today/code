@@ -3,7 +3,7 @@
 // per row. The seventh piece fills the spawn column, ending the run.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { WebWasmApp } from "../../examples/roc-web-wasm/web/runtime.mjs";
+import { WebWasmApp, parseTickIntervals } from "../../examples/roc-web-wasm/web/runtime.mjs";
 
 if (process.argv.length !== 2) throw new Error("Unexpected argument");
 const bytes = await readFile(new URL("./web/trio-drop-web.wasm", import.meta.url));
@@ -22,6 +22,7 @@ for (let rows = 12; rows >= 0; rows -= 2) {
 }
 
 const completed = game.records();
+assert.deepEqual(parseTickIntervals(game.wants()), []);
 assert.deepEqual(completed, {
   app_id: "trio-drop",
   score: 84,
@@ -69,6 +70,12 @@ assert.equal(redealt.phase, "play");
 assert.equal(redealt.score, 0);
 assert.equal(redealt.lines, 0);
 assert.equal(redealt.seed, 1);
+// Gravity uses one simulation tick per 100 ms and stops while paused.
+assert.deepEqual(parseTickIntervals(game.wants()), [100]);
+game.update(0, JSON.stringify({ cap: "time.tick", interval: 100, now: 100 }));
+assert.equal(game.records().ticks, 1);
+game.update(1, "pause");
+assert.deepEqual(parseTickIntervals(game.wants()), []);
 game.restore(snapshot);
 assert.deepEqual(game.records(), completed);
 console.log("Trio Drop live score, reset and restore passed");

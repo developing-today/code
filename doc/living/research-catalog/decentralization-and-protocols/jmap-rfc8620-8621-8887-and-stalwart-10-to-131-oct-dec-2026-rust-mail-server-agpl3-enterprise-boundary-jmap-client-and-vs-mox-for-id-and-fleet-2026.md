@@ -23,12 +23,13 @@ For `developing-today/code` (`id` mail/directory integration and `Fleet` self-ho
 ### Unified Rust Server & Pluggable Storage
 
 The standalone `stalwartlabs/jmap-server` repo was archived in October 2024 and consolidated into `stalwartlabs/stalwart`, a single Rust binary covering:
+
 - **Protocols:** JMAP, IMAP4rev2, POP3, SMTP (with DKIM automatic key rotation, SPF, DMARC, MTA-STS, DANE, TLS-RPT, REQUIRETLS), CalDAV, CardDAV, and WebDAV.
 - **Storage Backends:** Pluggable data/blob stores supporting **RocksDB, SQLite, PostgreSQL, MySQL, FoundationDB, and S3-compatible object storage** (directly compatible with Cloudflare R2, Garage, or SeaweedFS for blob offload).
 - **Resource Footprint & Security:** Runs small deployments (5–10 users) from ~1 GB RAM and 1 CPU core with built-in statistical/rule-based spam/phishing filtering, encryption at rest (S/MIME or OpenPGP), and built-in ACME TLS.
 - **2026 Release Cadence:**
   - `0.16.0` (Apr 20, 2026): Rewritten WebUI, JMAP management, DNS automation (breaking changes).
-  - `1.0.0` (Oct 26, 2026): First stable release with revised storage layout; **existing `0.16.x` deployments cannot upgrade in place** (requires migration). Published vendor benchmarks against Postfix 3.11 + Dovecot 2.4 on Azure hardware (*vendor-run benchmark; not independently replicated*).
+  - `1.0.0` (Oct 26, 2026): First stable release with revised storage layout; **existing `0.16.x` deployments cannot upgrade in place** (requires migration). Published vendor benchmarks against Postfix 3.11 + Dovecot 2.4 on Azure hardware (_vendor-run benchmark; not independently replicated_).
   - `1.1.1` (Nov 16, 2026) → `1.2.2` → `1.3.0` (Dec 14, 2026, open-source booking pages & meeting polls) → `1.3.1` (Dec 17, 2026).
 
 ### Open-Core Licensing Boundary & Audit Posture
@@ -44,14 +45,14 @@ The standalone `stalwartlabs/jmap-server` repo was archived in October 2024 and 
 
 ## Comparison: Stalwart `1.3.1` vs. `mox` (`0.0.17`) vs. `mailcow`
 
-| Dimension | Stalwart `1.3.1` (Dec 2026) | `mox` `0.0.17` (Aug 2026) | `mailcow` (`2026-09a`) |
-| --- | --- | --- | --- |
-| Language & Footprint | Single Rust binary (~1 GB RAM for 5–10 users) | Single Go binary (~512 MB RAM, 2 config files) | Docker Compose bundle (Postfix/Dovecot/Rspamd/SOGo/MariaDB/Redis; ~6 GiB RAM + swap) |
-| License | **AGPL-3.0** (~85% OSS) + **SELv2** Enterprise (~15%) + FCLA | **MIT** (100% permissive, NLnet-funded) | GPL-3.0 (paid support/hosting) |
-| Protocols | JMAP, IMAP4rev2, POP3, SMTP, CalDAV, CardDAV, WebDAV | IMAP4rev2, SMTP, early webmail, webhooks (no JMAP/POP3/CalDAV yet) | IMAP, POP3, SMTP, ManageSieve, CalDAV, CardDAV, ActiveSync, SOGo webmail |
-| Storage & Scale | RocksDB, SQLite, Postgres, MySQL, FoundationDB, S3 | Local filesystem / SQLite-style single host | MariaDB + local maildir |
-| Clustering / Multi-Tenant | Clustering OSS; multi-tenancy, sharding & read replicas Enterprise | Single-node only | Single-node only |
-| Best Fit for `developing-today/code` | `Fleet`/homelab JMAP+S3/Postgres mail server & `id` JMAP protocol target | Ultra-lean permissive MIT self-hosted SMTP/IMAP relay | Traditional Docker groupware appliance (heavy for Talos) |
+| Dimension                            | Stalwart `1.3.1` (Dec 2026)                                              | `mox` `0.0.17` (Aug 2026)                                          | `mailcow` (`2026-09a`)                                                               |
+| ------------------------------------ | ------------------------------------------------------------------------ | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------ |
+| Language & Footprint                 | Single Rust binary (~1 GB RAM for 5–10 users)                            | Single Go binary (~512 MB RAM, 2 config files)                     | Docker Compose bundle (Postfix/Dovecot/Rspamd/SOGo/MariaDB/Redis; ~6 GiB RAM + swap) |
+| License                              | **AGPL-3.0** (~85% OSS) + **SELv2** Enterprise (~15%) + FCLA             | **MIT** (100% permissive, NLnet-funded)                            | GPL-3.0 (paid support/hosting)                                                       |
+| Protocols                            | JMAP, IMAP4rev2, POP3, SMTP, CalDAV, CardDAV, WebDAV                     | IMAP4rev2, SMTP, early webmail, webhooks (no JMAP/POP3/CalDAV yet) | IMAP, POP3, SMTP, ManageSieve, CalDAV, CardDAV, ActiveSync, SOGo webmail             |
+| Storage & Scale                      | RocksDB, SQLite, Postgres, MySQL, FoundationDB, S3                       | Local filesystem / SQLite-style single host                        | MariaDB + local maildir                                                              |
+| Clustering / Multi-Tenant            | Clustering OSS; multi-tenancy, sharding & read replicas Enterprise       | Single-node only                                                   | Single-node only                                                                     |
+| Best Fit for `developing-today/code` | `Fleet`/homelab JMAP+S3/Postgres mail server & `id` JMAP protocol target | Ultra-lean permissive MIT self-hosted SMTP/IMAP relay              | Traditional Docker groupware appliance (heavy for Talos)                             |
 
 ## Concrete Relevance to `developing-today/code` (`id` & `Fleet`)
 

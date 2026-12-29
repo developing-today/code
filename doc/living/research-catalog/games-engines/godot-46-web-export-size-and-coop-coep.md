@@ -29,12 +29,12 @@ For `developing-today/code`, this analysis resolves the starter draft's cold-loa
 
 Following the Spectre/Meltdown side-channel mitigations, modern browsers (Chromium 92+ on desktop, Android Chrome 88+, Firefox, WebKit/Safari) gate `SharedArrayBuffer` (required by Emscripten pthreads / Godot threaded Web exports), `performance.measureUserAgentSpecificMemory()`, and high-resolution timers behind `self.crossOriginIsolated === true` ([web.dev — COOP/COEP](https://web.dev/articles/coop-coep)). Achieving cross-origin isolation requires two response headers on the **top-level HTML document** (not merely on `.wasm` or CDN assets):
 
-| Header | Recommended Value | Operational Effect & Subresource Constraint |
-| --- | --- | --- |
-| `Cross-Origin-Opener-Policy` (`COOP`) | `same-origin` | Isolates the browsing context group from cross-origin popups/windows (`window.opener` severed) |
-| `Cross-Origin-Embedder-Policy` (`COEP`) | `require-corp` | Every cross-origin subresource (`<script>`, `<img>`, `<audio>`, `<iframe>`, `importScripts`) must opt in via `Cross-Origin-Resource-Policy: cross-origin` or CORS; otherwise blocked with `blocked:NotSameOriginAfterDefaultedToSameOriginByCoep` |
-| `Cross-Origin-Embedder-Policy` (`COEP`, alternative) | `credentialless` | Loads cross-origin no-CORS resources without credentials (cookies/client certs stripped) so third-party media does not require `CORP`, with browser-compatibility caveats (validate in Chromium, Firefox, and Safari separately) |
-| `Content-Type` (`.wasm`) | `application/wasm` | Required by browsers for streaming WebAssembly compilation (`WebAssembly.compileStreaming`) |
+| Header                                               | Recommended Value  | Operational Effect & Subresource Constraint                                                                                                                                                                                                       |
+| ---------------------------------------------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Cross-Origin-Opener-Policy` (`COOP`)                | `same-origin`      | Isolates the browsing context group from cross-origin popups/windows (`window.opener` severed)                                                                                                                                                    |
+| `Cross-Origin-Embedder-Policy` (`COEP`)              | `require-corp`     | Every cross-origin subresource (`<script>`, `<img>`, `<audio>`, `<iframe>`, `importScripts`) must opt in via `Cross-Origin-Resource-Policy: cross-origin` or CORS; otherwise blocked with `blocked:NotSameOriginAfterDefaultedToSameOriginByCoep` |
+| `Cross-Origin-Embedder-Policy` (`COEP`, alternative) | `credentialless`   | Loads cross-origin no-CORS resources without credentials (cookies/client certs stripped) so third-party media does not require `CORP`, with browser-compatibility caveats (validate in Chromium, Firefox, and Safari separately)                  |
+| `Content-Type` (`.wasm`)                             | `application/wasm` | Required by browsers for streaming WebAssembly compilation (`WebAssembly.compileStreaming`)                                                                                                                                                       |
 
 ### 2.2 Cloudflare Pages & Workers Deployment Mechanics
 
@@ -75,13 +75,13 @@ Embedding a Wasm game inside a third-party iframe (such as **Discord Activities*
 
 ### 4.1 Single-Threaded vs. Threaded (`SharedArrayBuffer`) Matrix
 
-| Dimension | Single-Threaded + Wasm SIMD128 | Multi-Threaded (`SharedArrayBuffer`) | Minimalist Rust / Roc Wasm (`id-web`) |
-| --- | --- | --- | --- |
-| **COOP / COEP Headers Required?** | No | Yes (entire ancestor chain) | No (unless using Wasm atomics/workers) |
-| **Iframe / Discord Activity Safety** | High (works inside any iframe) | Fragile (fails if parent is not isolated) | High |
-| **Safari / iOS Compatibility** | Significantly more reliable | Requires separate mobile Safari QA | High (minimal runtime surface) |
-| **Audio Glitch Risk** | Higher if main thread stalls >16 ms | Lower (audio/physics offloaded to worker) | Low when paired with AudioWorklet |
-| **Cold-Load Payload Footprint** | Multi-MB Godot `.wasm` + `.pck` (even after size optimization) | Multi-MB Godot `.wasm` + `.pck` + worker spawn overhead | Tens to low hundreds of KB Brotli-compressed |
+| Dimension                            | Single-Threaded + Wasm SIMD128                                 | Multi-Threaded (`SharedArrayBuffer`)                    | Minimalist Rust / Roc Wasm (`id-web`)        |
+| ------------------------------------ | -------------------------------------------------------------- | ------------------------------------------------------- | -------------------------------------------- |
+| **COOP / COEP Headers Required?**    | No                                                             | Yes (entire ancestor chain)                             | No (unless using Wasm atomics/workers)       |
+| **Iframe / Discord Activity Safety** | High (works inside any iframe)                                 | Fragile (fails if parent is not isolated)               | High                                         |
+| **Safari / iOS Compatibility**       | Significantly more reliable                                    | Requires separate mobile Safari QA                      | High (minimal runtime surface)               |
+| **Audio Glitch Risk**                | Higher if main thread stalls >16 ms                            | Lower (audio/physics offloaded to worker)               | Low when paired with AudioWorklet            |
+| **Cold-Load Payload Footprint**      | Multi-MB Godot `.wasm` + `.pck` (even after size optimization) | Multi-MB Godot `.wasm` + `.pck` + worker spawn overhead | Tens to low hundreds of KB Brotli-compressed |
 
 ### 4.2 Common Failure Modes
 
@@ -109,11 +109,11 @@ Embedding a Wasm game inside a third-party iframe (such as **Discord Activities*
 
 ## 7. Concrete Relevance to `developing-today/code`
 
-| Surface | Concrete Engineering Action |
-| --- | --- |
-| **`id`** | Keep `id-web` arcade shells **single-threaded + Wasm SIMD128** by default so games boot cleanly inside Discord Activities, portals, and mobile Safari without fragile parent-frame COOP/COEP dependencies; scope `COOP`/`COEP` headers strictly to dedicated standalone threaded routes in Cloudflare Pages `_headers`. |
-| **`Roc`** | Lean into Roc + slim Rust Wasm builds for the ROC Arcade Catalog: avoiding a multi-megabyte general-purpose engine `.wasm`/`.pck` payload keeps cold-load budgets an order of magnitude smaller than Godot Web exports while preserving deterministic simulation. |
-| **`Launchpad`** | Add a Cloudflare Pages/Workers header & payload CI check that verifies `Content-Type: application/wasm`, Brotli-compressed byte budgets, and `window.crossOriginIsolated` expectations (asserting `false`-safe boot for iframe builds and `true` only on explicitly tagged threaded routes). |
+| Surface               | Concrete Engineering Action                                                                                                                                                                                                                                                                                                                    |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`id`**              | Keep `id-web` arcade shells **single-threaded + Wasm SIMD128** by default so games boot cleanly inside Discord Activities, portals, and mobile Safari without fragile parent-frame COOP/COEP dependencies; scope `COOP`/`COEP` headers strictly to dedicated standalone threaded routes in Cloudflare Pages `_headers`.                        |
+| **`Roc`**             | Lean into Roc + slim Rust Wasm builds for the ROC Arcade Catalog: avoiding a multi-megabyte general-purpose engine `.wasm`/`.pck` payload keeps cold-load budgets an order of magnitude smaller than Godot Web exports while preserving deterministic simulation.                                                                              |
+| **`Launchpad`**       | Add a Cloudflare Pages/Workers header & payload CI check that verifies `Content-Type: application/wasm`, Brotli-compressed byte budgets, and `window.crossOriginIsolated` expectations (asserting `false`-safe boot for iframe builds and `true` only on explicitly tagged threaded routes).                                                   |
 | **`Super` & `Fleet`** | Isolate any `COOP: same-origin` / `COEP: require-corp` game subpaths away from `Super` OAuth/login routes so `window.opener` popup flows and third-party telemetry/media assets are never broken by global isolation headers; validate Discord Activity proxy Ed25519 headers on `Fleet` edge workers when hosting embedded multiplayer rooms. |
 
 ## 8. Primary Citations

@@ -3,6 +3,8 @@
 //! Covers `LeasePolicy`, `LeaseTable` grant/renew/cancel/reap/check_fence,
 //! `WireLease::anchor` / `HeldLease` liveness math, and `LeaseError` variants.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use id_core::lease::{CancelOutcome, LeaseDomain, LeaseError, LeaseId, LeasePolicy, LeaseTable};
 
 const SCOPE_A: [u8; 32] = [7u8; 32];
@@ -94,7 +96,11 @@ fn renew_cancel_reap_and_fencing_epoch_lifecycle() {
         .expect("grant l1");
     assert!(table.is_live(l1.id, 4_999));
     assert!(!table.is_live(l1.id, 5_000));
-    assert!(table.check_fence(LeaseDomain::WriteEpoch, &SCOPE_A, l1.epoch, 2_000).is_ok());
+    assert!(
+        table
+            .check_fence(LeaseDomain::WriteEpoch, &SCOPE_A, l1.epoch, 2_000)
+            .is_ok()
+    );
 
     // Wrong holder cannot renew or cancel.
     assert_eq!(

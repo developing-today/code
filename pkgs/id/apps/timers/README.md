@@ -15,7 +15,7 @@ moment it ends, so the host wakes the app to ring it.
 | `pomodoro [work short long every]` | Work and break phases in minutes, 25, 5 and 15 with a long break after every 4th work phase by default. |
 | `skip`                             | End the current Pomodoro phase now without ringing.                                                     |
 | `manual <unix ms>`                 | Start an offline clock while idle. No host alarms will be sent.                                         |
-| `now <unix ms>`                    | Advance the manual clock or supply a time on a host without `time.now`.                                   |
+| `now <unix ms>`                    | Advance the manual clock or supply a time on a host without `time.now`.                                 |
 | `host`                             | Return to the host clock while idle.                                                                    |
 | `help` / `quit`                    | Show the command summary, or end the session (`BYE timers`).                                            |
 

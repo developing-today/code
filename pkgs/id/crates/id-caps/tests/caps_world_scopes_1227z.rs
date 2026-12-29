@@ -59,5 +59,8 @@ fn world_scopes_set_algebra_chat_implication_and_attenuation() {
     assert_eq!(delegator.attenuate(observer), Some(observer));
     assert_eq!(delegator.attenuate(WorldScopes::CHAT), None);
     assert_eq!(WorldScopes::GUEST.attenuate(WorldScopes::JOIN), None);
-    assert_eq!(delegator.attenuate(WorldScopes::JOIN.union(WorldScopes::BUILDER)), None);
+    assert_eq!(
+        delegator.attenuate(WorldScopes::JOIN.union(WorldScopes::BUILDER)),
+        None
+    );
 }

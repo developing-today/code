@@ -44,9 +44,11 @@ fn unicode_control_chars_rejected_only_in_request_id_and_utf8_byte_bounds_apply(
     let parsed = parse_wants(&ctrl_doc);
     assert!(parsed.is_ok());
     if let Ok(wants) = parsed {
-        assert!(wants
-            .subscribe
-            .contains(&Subscription::Unknown("sub\twith\u{0085}ctrl".to_owned())));
+        assert!(
+            wants
+                .subscribe
+                .contains(&Subscription::Unknown("sub\twith\u{0085}ctrl".to_owned()))
+        );
         assert_eq!(wants.requests.len(), 1);
         assert_eq!(wants.requests[0].cap, "cap\nwith\u{007f}ctrl");
         assert!(wants.caps().contains("sub\twith\u{0085}ctrl"));
@@ -140,9 +142,8 @@ fn non_object_args_diagnostics_and_compact_args_budget_vs_raw_whitespace() {
     // only compact re-serialized `args` bytes do (while raw bytes still count
     // against `MAX_WANTS_BYTES`).
     let pad = " ".repeat(MAX_ARGS_BYTES + 128);
-    let spaced_doc = format!(
-        r#"{{"v":1,"requests":[{{"id":"r0","cap":"chat.say","args":{{{pad}"k":"v"}}}}]}}"#
-    );
+    let spaced_doc =
+        format!(r#"{{"v":1,"requests":[{{"id":"r0","cap":"chat.say","args":{{{pad}"k":"v"}}}}]}}"#);
     assert!(spaced_doc.len() <= MAX_WANTS_BYTES);
     assert!(parse_wants(&spaced_doc).is_ok());
 
@@ -206,25 +207,33 @@ fn tick_and_loc_watch_canonicalization_overflow_and_unknown_fallback_slots() {
             .count();
         assert_eq!(tick_count, MAX_TICK_INTERVALS);
         assert_eq!(loc_count, MAX_LOC_WATCHES);
-        assert!(wants
-            .subscribe
-            .contains(&Subscription::LocWatch(MIN_LOC_WATCH_INTERVAL_MS)));
+        assert!(
+            wants
+                .subscribe
+                .contains(&Subscription::LocWatch(MIN_LOC_WATCH_INTERVAL_MS))
+        );
         assert_eq!(
             Subscription::LocWatch(MIN_LOC_WATCH_INTERVAL_MS).spec(),
             "loc.watch:5000"
         );
-        assert!(wants
-            .subscribe
-            .contains(&Subscription::Unknown("time.tick:0".to_owned())));
+        assert!(
+            wants
+                .subscribe
+                .contains(&Subscription::Unknown("time.tick:0".to_owned()))
+        );
         assert!(wants.subscribe.contains(&Subscription::Unknown(
             "time.tick:18446744073709551616".to_owned()
         )));
-        assert!(wants
-            .subscribe
-            .contains(&Subscription::Unknown("loc.watch:4999".to_owned())));
-        assert!(wants
-            .subscribe
-            .contains(&Subscription::Unknown("loc.watch.extra".to_owned())));
+        assert!(
+            wants
+                .subscribe
+                .contains(&Subscription::Unknown("loc.watch:4999".to_owned()))
+        );
+        assert!(
+            wants
+                .subscribe
+                .contains(&Subscription::Unknown("loc.watch.extra".to_owned()))
+        );
     }
 }
 

@@ -1638,6 +1638,10 @@ test("graph capabilities agree with both upgrade gates without disclosing settin
     [{ GRAPH_SESSION_SERVICE: service }, "available", "unconfigured"],
     [{ ...configured, GRAPH_SESSION_SERVICE: { fetch: 42 } }, "misconfigured", "available"],
     [{ ...configured, GRAPH_CALLER_CONTEXT_SECRET: undefined }, "available", "misconfigured"],
+    [{ ...configured, GRAPH_CALLER_CONTEXT_SECRET: " ".repeat(32) }, "available", "misconfigured"],
+    [{ ...configured, GRAPH_CALLER_CONTEXT_SECRET: WORLD_CALLER_CONTEXT_SECRET }, "available", "misconfigured"],
+    [{ ...configured, GRAPH_CALLER_CONTEXT_AUDIENCE: WORLD_CALLER_CONTEXT_AUDIENCE }, "available", "misconfigured"],
+    [{ ...configured, GRAPH_CALLER_CONTEXT_ISSUER: WORLD_CALLER_CONTEXT_ISSUER }, "available", "available"],
     [{ ...configured, GRAPH_CALLER_CONTEXT_SECRET: "é".repeat(15) + "a" }, "available", "misconfigured"],
     [{ ...configured, GRAPH_CALLER_CONTEXT_ISSUER: 42 }, "available", "misconfigured"],
     [{ ...configured, GRAPH_CALLER_CONTEXT_AUDIENCE: "   " }, "available", "misconfigured"],
@@ -1672,6 +1676,41 @@ test("graph capabilities agree with both upgrade gates without disclosing settin
     assert.equal(forwarded, before + (ready ? 2 : 0));
   }
   assert.equal(calls.stub, 0);
+});
+
+test("graph audience and key remain dedicated during partial world provisioning", async () => {
+  // Oracle: both upgrades and the redacted report make the same decision
+  // before forwarding, regardless of the other service's readiness.
+  const { env } = graphEnv();
+  let forwarded = 0;
+  const service = {
+    async fetch() {
+      forwarded++;
+      return new Response(null, { status: 409 });
+    },
+  };
+  const partial = [
+    { WORLD_CALLER_CONTEXT_SECRET: graphContext.GRAPH_CALLER_CONTEXT_SECRET },
+    { WORLD_CALLER_CONTEXT_AUDIENCE: " " + graphContext.GRAPH_CALLER_CONTEXT_AUDIENCE + " " },
+    // Different JS strings with the same UTF-8 encoding.
+    { WORLD_CALLER_CONTEXT_SECRET: "a".repeat(32) + "\ud800", GRAPH_CALLER_CONTEXT_SECRET: "a".repeat(32) + "\ufffd" },
+  ];
+  for (const settings of partial) {
+    const target = { ...env, ...graphContext, GRAPH_SESSION_SERVICE: service, ...settings };
+    const report = await worker.fetch(new Request("https://hosted.example/v1/capabilities"), target);
+    const raw = await report.text();
+    const entry = JSON.parse(raw).auth.graph_caller_context;
+    assert.equal(entry.status, "misconfigured");
+    assert.equal(entry.reason, "graph_caller_context_misconfigured");
+    assert.equal(entry.fail_closed, true);
+    assert.ok(!raw.includes("a".repeat(32)));
+    for (const channel of ["data", "control"]) {
+      const result = await worker.fetch(front("/ws/graph/" + channel, { headers: graphHeaders }), target);
+      assert.equal(result.status, 503);
+      assert.equal((await result.json()).error, "graph_session_unavailable");
+    }
+    assert.equal(forwarded, 0);
+  }
 });
 
 test("both graph upgrades carry a fresh scoped principal and only the admitted headers", async () => {

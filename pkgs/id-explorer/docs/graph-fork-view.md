@@ -25,6 +25,21 @@ diff labels insertions and removals with revision-specific line numbers
 and distinguishes line endings from end of file. Unknown, binary,
 incompatible and oversized inputs report unavailable comparisons.
 
+For later edits, open the common ancestor and choose two different
+children. **Advance left** and **Advance right** replace that side's choices
+with the visible children of its selected revision. Select the desired
+child at each step. **Undo left** or **Undo right** returns one level
+without moving the other side. The original base stays fixed. Each side
+can follow eight signed edges, with up to 32 children per advance.
+A wider or deeper branch requires a narrower starting point. Related
+posts and similar matches never enter these lists.
+
+Changing either side clears the review. A review or publication reopens
+both paths under the current reader's permissions. If a path has changed
+or access is withdrawn, the panel clears the old content. **Reload
+branches** checks access again. Pin and follow still apply only to the
+base's direct children.
+
 Each conflict displays its immutable ID, zero-based half-open base range
 and all three source regions. Select a side, restore the base or enter
 custom text. **Preview resolved merge** remains disabled until every
@@ -69,6 +84,16 @@ more intervening choices, refresh restores the current pin and ranked
 winner independently. A withdrawn choice stays hidden until access
 returns. Explorer never promotes an earlier choice to replace it.
 
+Use **Review decisions** to inspect an earlier outcome for this parent.
+Choose a recent receipt or paste the full **Decision ledger ID** from
+a saved choice, including one older than the last 32 entries. **Replay
+decision** verifies the signed receipt and shows the original selection
+rule, exact revision and child proof. Ranked decisions also show their
+policy, weight version, winning binding and determinism mode. **Open
+recorded child** checks access and the recorded edge again. Use **Back**
+to return to the parent. Reviewing history leaves the current pin and
+ranked choice unchanged and makes no new ranking request.
+
 For an owner-authored private document merge, a host can offer
 **Prepare signed decision** on the catalog result. The host implements
 `prepareDocument(target, expected)` by calling
@@ -96,7 +121,11 @@ against the session and retains the catalog and journal on its side of
 the boundary. To replay a decision, call `replay(ledger)` on the journal.
 It verifies the private receipt and exact child revision, rechecks read
 access and returns the original trace without consulting live rankings.
-The journal's `choices(parent)` history still returns accessible decisions
+An owner host can optionally supply `replayChoice(parent, ledger)` from
+the same session's journal to the panel. This also restricts the lookup
+to the selected parent and returns the verified child proof. Keep the
+unscoped `replay(ledger)` on the trusted side of the bridge.
+The journal's `choices(parent)` history returns accessible decisions
 from the last 32 entries in chronological order. Hosts should pass
 `currentChoices(parent)` to restore the panel. It checks at most three
 receipts and refuses a snapshot superseded during verification.
@@ -111,6 +140,8 @@ receipts and refuses a snapshot superseded during verification.
 | `resolve(parent, options)`        | Offer an exact child pin or the result of the session's typed query through the journal.                                                                                                        |
 | `remember(record)`                | Revalidate and retain the latest offered decision with fields in order `{parent,target,rule,trace}`. Return the immutable ledger graph ID. An invalid response never marks the selection saved. |
 | `currentChoices(parent)`          | Return `{pin, ranked, previous}` with the latest pin, latest ranked choice and immediately preceding ranked choice. Missing or inaccessible entries are null.                                   |
+| `choices(parent)`                 | Optional. Return visible decisions from the most recent 32 entries for this parent, oldest first.                                                                                               |
+| `replayChoice(parent, ledger)`    | Optional. Verify the exact receipt under this session and parent, including the signed child revision.                                                                                          |
 | `signal`                          | Optional session AbortSignal.                                                                                                                                                                   |
 
 ## Browser evidence

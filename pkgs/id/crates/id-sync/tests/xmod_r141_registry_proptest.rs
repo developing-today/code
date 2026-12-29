@@ -4,9 +4,7 @@ use std::collections::BTreeSet;
 
 use ed25519_dalek::SigningKey;
 use id_sync::announcement::{Announcement, Occupancy, SignedAnnouncement, Subject, Visibility};
-use id_sync::registry::{
-    MAX_POLICY_CHARS, MAX_REASON_CHARS, Registry, SignedRegistryList,
-};
+use id_sync::registry::{MAX_POLICY_CHARS, MAX_REASON_CHARS, Registry, SignedRegistryList};
 use proptest::prelude::*;
 
 const BASE_NOW: u64 = 1_763_500_000;

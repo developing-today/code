@@ -26,7 +26,10 @@ fn history_mode_parses_formats_and_maps_policy_variants() -> Result<(), String> 
     assert_eq!(large.recent_epochs(), Some(128));
     assert_eq!(large.to_string(), "recent:128");
 
-    assert_eq!(HistoryMode::from_policy(History::Full), Some(HistoryMode::Full));
+    assert_eq!(
+        HistoryMode::from_policy(History::Full),
+        Some(HistoryMode::Full)
+    );
     assert_eq!(
         HistoryMode::from_policy(History::Recent(16)),
         Some(HistoryMode::Recent(16))
@@ -46,7 +49,15 @@ fn history_mode_rejects_zero_window_and_malformed_strings() {
         Err(HistoryModeError::EmptyWindow)
     );
 
-    for bad in ["", "FULL", "recent:", "recent:-1", "recent:abc", "causal", "from_join"] {
+    for bad in [
+        "",
+        "FULL",
+        "recent:",
+        "recent:-1",
+        "recent:abc",
+        "causal",
+        "from_join",
+    ] {
         let err = HistoryMode::from_str(bad).err();
         assert_eq!(
             err.as_ref().map(HistoryModeError::code),
@@ -74,7 +85,10 @@ fn notice_reports_none_by_default_and_formats_named_scheme_without_gating() {
     let default_policy = Policy::default();
     assert!(default_policy.is_valid());
     assert_eq!(scheme_value(&default_policy), NO_SCHEME);
-    assert_eq!(metadata(&default_policy), vec![(SCHEME_KEY, "none".to_owned())]);
+    assert_eq!(
+        metadata(&default_policy),
+        vec![(SCHEME_KEY, "none".to_owned())]
+    );
     assert_eq!(status(&default_policy), "scheme: none");
 
     let encrypted_policy = Policy {

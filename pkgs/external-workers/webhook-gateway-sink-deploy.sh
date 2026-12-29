@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
 # Deploys the webhook-gateway-sink Worker whose source lives in
 # dezren39/hatch-personal (issue #5767, external-Worker registration
-# slice). The worker is dependency-free (no package.json — wrangler
-# uploads src/ + wrangler.toml directly), so the deploy needs no build
-# and no deploy-time npm install: it stages the pinned source tree and
-# runs `wrangler deploy`.
+# slice). The worker is dependency-free (no package.json — the source is
+# src/ + wrangler.toml only), so the deploy stages the pinned source tree and
+# runs `cf deploy`.
 #
 # Ordering note: this sink is the stand-in target the webhook-gateway
 # reaches through its SINK service binding — deploy the sink before the
@@ -13,11 +12,12 @@
 # Usage:
 #   webhook-gateway-sink-deploy.sh [--dry-run] [--rev <sha>]
 #
-# --dry-run stages the source and runs `wrangler deploy --dry-run`
-# (validates wrangler.toml, uploads nothing, needs no credentials).
+# --dry-run stages the source and runs `cf deploy --dry-run`
+# (validates the converted cf config, uploads nothing, needs no
+# credentials — but does need network for the staged npm install).
 # A full deploy needs CLOUDFLARE_ACCOUNT_ID (decrypted from sops here,
 # like the other cloudflare deploy apps) and a Cloudflare token
-# wrangler can use (CLOUDFLARE_API_TOKEN env or wrangler login).
+# cf can use (CLOUDFLARE_API_TOKEN env or cf auth login).
 # The sink's KV namespace (SINK_LOG) is provisioned out of band and
 # never carried here.
 #
@@ -76,12 +76,58 @@ WORKDIR="$STAGE/checkout/$SUBPATH"
   exit 1
 }
 
+
+# Converted from wrangler to cf under the wrangler ban (#35124). The
+# staged source carries only a wrangler.toml, and cf deploys from a
+# cf/config project, so the staged tree is turned into one in place:
+# `cf migrate` translates wrangler.toml to cloudflare.config.ts, a
+# minimal package.json (cf + @cloudflare/vite-plugin, the dev server
+# cf requires before it will build) and vite.config.ts are written,
+# and npm installs them. cf migrate leaves a fail-closed `throw` in
+# the generated config until its TODOs are resolved; the only TODO
+# this flow can resolve itself is the missing package.json (written
+# below) — any other TODO aborts the deploy with the TODO named.
+prepare_cf_project() {
+  # cf migrate exits non-zero when it records follow-up TODOs; the
+  # TODO gate below is the authority, so its exit code is not.
+  (cd "$WORKDIR" && cf migrate wrangler.toml >/dev/null) || true
+  local todos
+  todos="$(grep 'TODO(@cloudflare)' "$WORKDIR/cloudflare.config.ts" | grep -v 'package.json' || true)"
+  if [ -n "$todos" ]; then
+    echo "error: cf migrate left unresolved TODOs for $WORKER; refusing to deploy:" >&2
+    echo "$todos" >&2
+    exit 1
+  fi
+  sed -i '/^throw new Error("Migration incomplete\./d' "$WORKDIR/cloudflare.config.ts"
+  cat > "$WORKDIR/package.json" <<'EOF'
+{
+  "name": "external-worker-deploy-stage",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "@cloudflare/vite-plugin": "^2.2.3",
+    "cf": "1.3.0"
+  }
+}
+EOF
+  cat > "$WORKDIR/vite.config.ts" <<'EOF'
+import { cloudflare } from "@cloudflare/vite-plugin";
+
+export default {
+  plugins: [cloudflare()],
+};
+EOF
+  (cd "$WORKDIR" && npm install --ignore-scripts --no-audit --no-fund >/dev/null)
+}
+
 if [ "$DRY_RUN" = 1 ]; then
-  (cd "$WORKDIR" && wrangler deploy --dry-run)
+  prepare_cf_project
+  (cd "$WORKDIR" && cf deploy --dry-run)
   exit 0
 fi
 
 repo_root="$(git rev-parse --show-toplevel)"
 CLOUDFLARE_ACCOUNT_ID="$(sops decrypt --extract '["cloudflare_account_id"]' "${repo_root}/secrets/sops/common/cloudflare.yaml")"
 export CLOUDFLARE_ACCOUNT_ID
-(cd "$WORKDIR" && wrangler deploy)
+prepare_cf_project
+(cd "$WORKDIR" && cf deploy)

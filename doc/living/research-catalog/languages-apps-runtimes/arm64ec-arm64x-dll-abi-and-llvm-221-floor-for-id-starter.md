@@ -27,11 +27,11 @@ This deep dive resolves the starter draft's open toolchain questions and defines
 
 [Microsoft Learn — Arm64EC](https://learn.microsoft.com/en-us/windows/arm/arm64ec) and [Arm64X PE Files](https://learn.microsoft.com/en-us/windows/arm/arm64x-pe) define three distinct PE binary modes on Windows 11 ARM64:
 
-| Binary Type | Intermediate COFF Machine | Final PE Header (`link /dump /headers`) | Loadable by Classic ARM64 Host? | Loadable by x64 / ARM64EC Host? | Primary Use Case |
-| --- | --- | --- | --- | --- | --- |
-| **Classic ARM64** | `0xAA64` | `AA64 machine (ARM64)` | Yes | No | Pure native ARM64 apps and private DLLs |
-| **ARM64EC** | `0xA641` (`ARM64EC`, internal MSVC ID) | `8664 machine (x64) (ARM64X)` | No | Yes | Incremental x64-to-ARM64 migration with native speed |
-| **ARM64X** | Combined `0xAA64` + `0xA641` | Dual-view PE with dynamic relocations | Yes (default view) | Yes (transformed view) | Plugins, shell extensions, COM/ODBC servers, shared middleware |
+| Binary Type       | Intermediate COFF Machine              | Final PE Header (`link /dump /headers`) | Loadable by Classic ARM64 Host? | Loadable by x64 / ARM64EC Host? | Primary Use Case                                               |
+| ----------------- | -------------------------------------- | --------------------------------------- | ------------------------------- | ------------------------------- | -------------------------------------------------------------- |
+| **Classic ARM64** | `0xAA64`                               | `AA64 machine (ARM64)`                  | Yes                             | No                              | Pure native ARM64 apps and private DLLs                        |
+| **ARM64EC**       | `0xA641` (`ARM64EC`, internal MSVC ID) | `8664 machine (x64) (ARM64X)`           | No                              | Yes                             | Incremental x64-to-ARM64 migration with native speed           |
+| **ARM64X**        | Combined `0xAA64` + `0xA641`           | Dual-view PE with dynamic relocations   | Yes (default view)              | Yes (transformed view)          | Plugins, shell extensions, COM/ODBC servers, shared middleware |
 
 Key architectural properties of ARM64X and ARM64EC ([Microsoft Learn — Understanding Arm64EC ABI](https://learn.microsoft.com/en-us/windows/arm/arm64ec-abi)):
 
@@ -60,11 +60,11 @@ The failure mode tracked in [`rust-lang/rust#145154`](https://github.com/rust-la
 
 ### 4.1 Packaging Architecture Trade-Offs
 
-| Strategy | Binary Footprint | Toolchain Floor | Loader / Host Compatibility | Operational Risk |
-| --- | --- | --- | --- | --- |
-| **Fat ARM64X DLL** (`/machine:arm64x`) | ~1.8x–2.0x single-arch size (dual code sections) | `rustc 1.98.0+` (`#148799`) + `LLVM 22.1.0+` (`lld-link`) | Single file loads in both ARM64 and x64 hosts | Highest sensitivity to TLS/code-range ABI bugs; requires dual-host CI |
-| **ARM64X Pure Forwarder + Split DLLs** | Tiny forwarder + two normal DLLs | Standard Windows 11 SDK for forwarder; independent Rust builds | Single entry point; delegates to `*_arm64.dll` or `*_arm64ec.dll` | Avoids static-lib ARM64X linking; adds 2 extra files to installer manifest |
-| **Standalone ARM64EC DLL Only** | 1x single-arch size | `arm64ec-pc-windows-msvc` + `LLVM 22.1.0+` | x64 and ARM64EC hosts only (cannot load in Classic ARM64 host) | Breaks pure Classic ARM64 host processes |
+| Strategy                               | Binary Footprint                                 | Toolchain Floor                                                | Loader / Host Compatibility                                       | Operational Risk                                                           |
+| -------------------------------------- | ------------------------------------------------ | -------------------------------------------------------------- | ----------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| **Fat ARM64X DLL** (`/machine:arm64x`) | ~1.8x–2.0x single-arch size (dual code sections) | `rustc 1.98.0+` (`#148799`) + `LLVM 22.1.0+` (`lld-link`)      | Single file loads in both ARM64 and x64 hosts                     | Highest sensitivity to TLS/code-range ABI bugs; requires dual-host CI      |
+| **ARM64X Pure Forwarder + Split DLLs** | Tiny forwarder + two normal DLLs                 | Standard Windows 11 SDK for forwarder; independent Rust builds | Single entry point; delegates to `*_arm64.dll` or `*_arm64ec.dll` | Avoids static-lib ARM64X linking; adds 2 extra files to installer manifest |
+| **Standalone ARM64EC DLL Only**        | 1x single-arch size                              | `arm64ec-pc-windows-msvc` + `LLVM 22.1.0+`                     | x64 and ARM64EC hosts only (cannot load in Classic ARM64 host)    | Breaks pure Classic ARM64 host processes                                   |
 
 ### 4.2 Failure Modes & Diagnostic Checks
 
@@ -93,12 +93,12 @@ The failure mode tracked in [`rust-lang/rust#145154`](https://github.com/rust-la
 
 ## 7. Concrete Relevance to `developing-today/code`
 
-| Surface | Concrete Engineering Action |
-| --- | --- |
-| **`id`** | Pin minimum Windows-on-ARM toolchain floor to **`rustc >= 1.98.0`** and **`LLVM >= 22.1.0`** (`lld-link.exe`) in Nix/CI manifests before shipping any ARM64X native host or plugin DLLs; prefer the **ARM64X pure forwarder** pattern if plugin binary size or split-arch CI caching is cleaner than fat `/machine:arm64x` linking. |
-| **`Roc`** | When Roc compiles native extensions or platform host libraries targeting Windows on Arm, ensure the platform C/Rust glue targets either Classic ARM64 (`aarch64-pc-windows-msvc`) or an LLVM `22.1.0+` ARM64EC toolchain without assuming x64-style TLS callbacks. |
-| **`Launchpad`** | Add a mandatory **dual-host Windows 11 ARM64 smoke-test lane** in Launchpad release pipelines: build two minimal harnesses (`harness_arm64.exe` and `harness_x64.exe`), invoke `LoadLibraryW` + an exported FFI entry point + `thread_local!` drop + `FreeLibrary` on every produced ARM64X DLL, and gate release promotion on exit code `0` in both hosts. |
-| **`Super` & `Fleet`** | Keep `Super` and `Fleet` server-side Linux/container workloads decoupled from Windows PE ABI constraints, while ensuring any Windows desktop `Fleet` CLI/agent or `Super` local bridge DLLs distributed to Windows 11 ARM64 workstations declare explicit `aarch64` vs. `arm64x` artifact metadata in release manifests. |
+| Surface               | Concrete Engineering Action                                                                                                                                                                                                                                                                                                                                 |
+| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`id`**              | Pin minimum Windows-on-ARM toolchain floor to **`rustc >= 1.98.0`** and **`LLVM >= 22.1.0`** (`lld-link.exe`) in Nix/CI manifests before shipping any ARM64X native host or plugin DLLs; prefer the **ARM64X pure forwarder** pattern if plugin binary size or split-arch CI caching is cleaner than fat `/machine:arm64x` linking.                         |
+| **`Roc`**             | When Roc compiles native extensions or platform host libraries targeting Windows on Arm, ensure the platform C/Rust glue targets either Classic ARM64 (`aarch64-pc-windows-msvc`) or an LLVM `22.1.0+` ARM64EC toolchain without assuming x64-style TLS callbacks.                                                                                          |
+| **`Launchpad`**       | Add a mandatory **dual-host Windows 11 ARM64 smoke-test lane** in Launchpad release pipelines: build two minimal harnesses (`harness_arm64.exe` and `harness_x64.exe`), invoke `LoadLibraryW` + an exported FFI entry point + `thread_local!` drop + `FreeLibrary` on every produced ARM64X DLL, and gate release promotion on exit code `0` in both hosts. |
+| **`Super` & `Fleet`** | Keep `Super` and `Fleet` server-side Linux/container workloads decoupled from Windows PE ABI constraints, while ensuring any Windows desktop `Fleet` CLI/agent or `Super` local bridge DLLs distributed to Windows 11 ARM64 workstations declare explicit `aarch64` vs. `arm64x` artifact metadata in release manifests.                                    |
 
 ## 8. Primary Citations
 

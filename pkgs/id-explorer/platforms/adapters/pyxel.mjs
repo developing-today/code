@@ -1878,7 +1878,240 @@ function validateAstSecurity(node) {
   }
 }
 
-// ---------- Host VM State & Helpers ----------
+// ---------- Clean-Room Zig WASM Core Validation & ABI v1 Wrapper ----------
+
+const MAX_CORE_WASM_PAGES = 256; // 16 MiB (matches PYXEL_SYSTEM_DESCRIPTOR.limits.maxMemoryBytes)
+const TEXT_ENCODER = new TextEncoder();
+const TEXT_DECODER = new TextDecoder("utf-8");
+
+const CORE_ERROR_CODES = Object.freeze([
+  null,                   // 0 ERR_OK
+  "empty_rom",            // 1
+  "oversized_cartridge",  // 2
+  "invalid_zip",          // 3
+  "unsupported_zip",      // 4
+  "empty_zip",            // 5
+  "too_many_entries",     // 6
+  "encrypted_zip",        // 7
+  "unsupported_compression", // 8
+  "symlink_forbidden",    // 9
+  "invalid_utf8",         // 10
+  "path_traversal",       // 11
+  "duplicate_entry",      // 12
+  "zip_bomb",             // 13
+  "header_mismatch",      // 14
+  "overlapping_entries",  // 15
+  "corrupt_zip",          // 16
+  "crc_mismatch",         // 17
+  "missing_startup_script", // 18
+  "binary_or_null",       // 19
+  "invalid_entry_script", // 20
+  "missing_entry_script", // 21
+  "syntax_error",         // 22
+  "token_limit",          // 23
+  "ast_depth",            // 24
+  "forbidden_import",     // 25
+  "forbidden_builtin",    // 26
+  "forbidden_attribute",  // 27
+  "fuel_exhausted",       // 28
+  "alloc_limit",          // 29
+  "memory_limit",         // 30
+  "stack_overflow",       // 31
+  "type_error",           // 32
+  "value_error",          // 33
+  "name_error",           // 34
+  "attribute_error",      // 35
+  "index_error",          // 36
+  "key_error",            // 37
+  "division_by_zero",     // 38
+  "overflow",             // 39
+  "import_error",         // 40
+  "invalid_screen_size",  // 41
+  "runtime_error",        // 42
+  "halted",               // 43
+]);
+
+const REQUIRED_CORE_EXPORTS = Object.freeze([
+  "plaza_abi_version",
+  "pyxel_reset",
+  "pyxel_load_rom",
+  "pyxel_run_frame",
+  "pyxel_step",
+  "pyxel_clear_keys",
+  "pyxel_set_key",
+  "pyxel_set_input",
+  "pyxel_render_rgba",
+  "pyxel_get_fb_ptr",
+  "pyxel_get_fb_len",
+  "pyxel_get_fb_idx_ptr",
+  "pyxel_get_width",
+  "pyxel_get_height",
+  "pyxel_get_rom_ptr",
+  "pyxel_get_rom_cap",
+  "pyxel_get_storage_ptr",
+  "pyxel_get_storage_len",
+  "pyxel_get_audio_ptr",
+  "pyxel_get_audio_count",
+  "pyxel_get_state_ptr",
+  "pyxel_get_state_cap",
+  "pyxel_get_state_len",
+  "pyxel_save_state",
+  "pyxel_load_state",
+  "pyxel_export_registry",
+  "pyxel_get_pc",
+  "pyxel_get_frame_count",
+  "pyxel_get_fuel_used",
+  "pyxel_get_rng_state",
+  "pyxel_get_global_count",
+  "pyxel_get_halted",
+  "pyxel_get_frame_dirty",
+  "pyxel_clear_frame_dirty",
+  "pyxel_get_last_error",
+  "pyxel_read_byte",
+]);
+
+function toBytes(input) {
+  if (input instanceof Uint8Array) return input;
+  if (input instanceof ArrayBuffer) return new Uint8Array(input);
+  if (ArrayBuffer.isView(input)) return new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
+  return null;
+}
+
+function readLebU32(bytes, st, limit) {
+  let result = 0;
+  let shift = 0;
+  for (let i = 0; i < 5; i++) {
+    if (st.pos >= limit) {
+      return { ok: false, code: "truncated_section", reason: "unexpected EOF while decoding LEB128 u32" };
+    }
+    const b = bytes[st.pos++];
+    if (i === 4 && (b & 0xf0) !== 0) {
+      return { ok: false, code: "invalid_leb128", reason: "LEB128 u32 overflow" };
+    }
+    result |= (b & 0x7f) << shift;
+    if ((b & 0x80) === 0) return { ok: true, value: result >>> 0 };
+    shift += 7;
+  }
+  return { ok: false, code: "invalid_leb128", reason: "LEB128 u32 exceeded 5 bytes" };
+}
+
+export function validatePyxelCoreWasm(rawBytes, { maxPages = MAX_CORE_WASM_PAGES } = {}) {
+  const bytes = toBytes(rawBytes);
+  if (!bytes || bytes.length < 8) {
+    return { ok: false, code: "invalid_wasm", reason: "Pyxel core WASM missing or truncated header" };
+  }
+  if (
+    bytes[0] !== 0x00 || bytes[1] !== 0x61 || bytes[2] !== 0x73 || bytes[3] !== 0x6d ||
+    bytes[4] !== 0x01 || bytes[5] !== 0x00 || bytes[6] !== 0x00 || bytes[7] !== 0x00
+  ) {
+    return { ok: false, code: "invalid_wasm_magic", reason: "Pyxel core WASM magic/version mismatch" };
+  }
+
+  const st = { pos: 8 };
+  let definedMemory = false;
+  let declaredPages = 0;
+
+  while (st.pos < bytes.length) {
+    const secId = bytes[st.pos++];
+    const sizeRes = readLebU32(bytes, st, bytes.length);
+    if (!sizeRes.ok) return sizeRes;
+    const secEnd = st.pos + sizeRes.value;
+    if (secEnd > bytes.length) {
+      return { ok: false, code: "truncated_section", reason: `WASM section ${secId} truncated` };
+    }
+    if (secId === 2) {
+      return { ok: false, code: "imports_forbidden", reason: "Pyxel core WASM must have zero imports (section 2 forbidden)" };
+    }
+    if (secId === 8) {
+      return { ok: false, code: "start_section_forbidden", reason: "Pyxel core WASM must not contain a start section (section 8)" };
+    }
+    if (secId === 5) {
+      if (definedMemory) {
+        return { ok: false, code: "duplicate_memory_section", reason: "duplicate WASM memory section" };
+      }
+      const countRes = readLebU32(bytes, st, secEnd);
+      if (!countRes.ok) return countRes;
+      if (countRes.value !== 1) {
+        return { ok: false, code: "invalid_memory_count", reason: `WASM memory section must declare exactly 1 memory, found ${countRes.value}` };
+      }
+      if (st.pos >= secEnd) {
+        return { ok: false, code: "truncated_section", reason: "truncated memory limits" };
+      }
+      const flags = bytes[st.pos++];
+      if (flags !== 0x01) {
+        return { ok: false, code: "unbounded_memory", reason: `WASM memory must declare explicit maximum (flags=0x01), got 0x${flags.toString(16)}` };
+      }
+      const minRes = readLebU32(bytes, st, secEnd);
+      if (!minRes.ok) return minRes;
+      const maxRes = readLebU32(bytes, st, secEnd);
+      if (!maxRes.ok) return maxRes;
+      if (minRes.value > maxRes.value) {
+        return { ok: false, code: "invalid_memory_limits", reason: "WASM memory min > max" };
+      }
+      if (maxRes.value > maxPages) {
+        return { ok: false, code: "memory_too_large", reason: `WASM memory max ${maxRes.value} pages exceeds limit ${maxPages} pages` };
+      }
+      if (st.pos !== secEnd) {
+        return { ok: false, code: "trailing_section_bytes", reason: "trailing bytes in WASM memory section" };
+      }
+      definedMemory = true;
+      declaredPages = maxRes.value;
+    }
+    st.pos = secEnd;
+  }
+
+  if (!definedMemory) {
+    return { ok: false, code: "missing_memory", reason: "WASM binary missing memory section (section 5)" };
+  }
+
+  return {
+    ok: true,
+    digest: sha256Hex(bytes),
+    sizeBytes: bytes.length,
+    declaredPages,
+  };
+}
+
+function compileCoreModule(rawCoreBytes) {
+  const valid = validatePyxelCoreWasm(rawCoreBytes);
+  if (!valid.ok) return valid;
+  const bytes = toBytes(rawCoreBytes);
+  let mod;
+  try {
+    mod = new WebAssembly.Module(bytes);
+  } catch (err) {
+    return { ok: false, code: "wasm_compile_error", reason: err && err.message ? err.message : "failed to compile WASM module" };
+  }
+  if (WebAssembly.Module.imports(mod).length !== 0) {
+    return { ok: false, code: "imports_forbidden", reason: "Pyxel core WASM must have zero imports" };
+  }
+  return { ok: true, mod, digest: valid.digest };
+}
+
+function instantiateCore(mod) {
+  let inst;
+  try {
+    inst = new WebAssembly.Instance(mod, {});
+  } catch (err) {
+    return { ok: false, code: "wasm_instantiate_error", reason: err && err.message ? err.message : "failed to instantiate WASM core" };
+  }
+  const ex = inst.exports;
+  if (!(ex.memory instanceof WebAssembly.Memory)) {
+    return { ok: false, code: "missing_memory", reason: "Pyxel core WASM does not export memory" };
+  }
+  for (const name of REQUIRED_CORE_EXPORTS) {
+    if (typeof ex[name] !== "function") {
+      return { ok: false, code: "missing_export", reason: `Pyxel core WASM missing required export '${name}'` };
+    }
+  }
+  const abi = ex.plaza_abi_version();
+  if (abi !== 1) {
+    return { ok: false, code: "unsupported_abi_version", reason: `Pyxel core ABI version ${abi} !== 1` };
+  }
+  return { ok: true, exports: ex, memory: ex.memory };
+}
+
+// ---------- Snapshot Base64, Registry Decoder & PYX1 Binary State Codec ----------
 
 function base64FromBytes(bytes) {
   let bin = "";
@@ -1897,1961 +2130,613 @@ function bytesFromBase64(b64) {
   return out;
 }
 
-const BREAK_SIG = { sig: "break" };
-const CONTINUE_SIG = { sig: "continue" };
+function readU16Str(dv, state) {
+  const len = dv.getUint16(state.pos, true);
+  state.pos += 2;
+  const chars = new Array(len);
+  for (let i = 0; i < len; i++) {
+    chars[i] = dv.getUint16(state.pos, true);
+    state.pos += 2;
+  }
+  let out = "";
+  const chunk = 0x4000;
+  for (let i = 0; i < len; i += chunk) {
+    out += String.fromCharCode(...chars.slice(i, i + chunk));
+  }
+  return out;
+}
 
-function pyTruthy(v) {
-  if (v === null || v === undefined || v === false || v === 0 || v === "") return false;
-  if (typeof v === "object") {
-    if (v.kind === "list" || v.kind === "tuple") return v.items.length > 0;
-    if (v.kind === "dict") return v.map.size > 0;
+function writeU16Str(buf, dv, state, str) {
+  if (state.pos + 2 + str.length * 2 > buf.byteLength) return false;
+  dv.setUint16(state.pos, str.length, true);
+  state.pos += 2;
+  for (let i = 0; i < str.length; i++) {
+    dv.setUint16(state.pos, str.charCodeAt(i), true);
+    state.pos += 2;
   }
   return true;
 }
 
-function pyEqual(a, b, onStep = null, state = null, depth = 0) {
-  if (state !== null && onStep) onStep();
-  if (typeof a === "number" && typeof b === "number") return a === b;
-  if (typeof a === "string" && typeof b === "string") {
-    const minLen = Math.min(a.length, b.length);
-    if (onStep && minLen > 32) onStep(Math.ceil(minLen / 64));
-    return a === b;
-  }
-  if (a === b) return true;
-  if (typeof a === "boolean" && typeof b === "number") return (a ? 1 : 0) === b;
-  if (typeof a === "number" && typeof b === "boolean") return a === (b ? 1 : 0);
-  if (a && b && typeof a === "object" && typeof b === "object") {
-    if (a.kind === b.kind && (a.kind === "list" || a.kind === "tuple")) {
-      if (a.items.length !== b.items.length) return false;
-      if (depth > MAX_CALL_DEPTH) return false;
-      const st = state || { active: new Map(), memo: new Map(), usedCycle: false };
-      let memoA = st.memo.get(a);
-      if (memoA && memoA.has(b)) return true;
-      let activeA = st.active.get(a);
-      if (activeA && activeA.has(b)) {
-        st.usedCycle = true;
-        return true;
-      }
-      if (!activeA) {
-        activeA = new Set();
-        st.active.set(a, activeA);
-      }
-      activeA.add(b);
-      const prevCycle = st.usedCycle;
-      st.usedCycle = false;
-      try {
-        for (let i = 0; i < a.items.length; i++) {
-          if (!pyEqual(a.items[i], b.items[i], onStep, st, depth + 1)) {
-            st.usedCycle = prevCycle || st.usedCycle;
-            return false;
-          }
-        }
-        if (!st.usedCycle) {
-          memoA = st.memo.get(a);
-          if (!memoA) {
-            memoA = new Set();
-            st.memo.set(a, memoA);
-          }
-          memoA.add(b);
-        }
-        st.usedCycle = prevCycle || st.usedCycle;
-        return true;
-      } finally {
-        activeA.delete(b);
-        if (activeA.size === 0) st.active.delete(a);
-      }
-    }
-  }
-  return false;
-}
-
-function pyStr(v, seen = null, depth = 0, onStep = null) {
-  if (v === null || v === undefined) return "None";
-  if (v === true) return "True";
-  if (v === false) return "False";
-  if (typeof v === "number") return String(v);
-  if (typeof v === "string") return v;
-  if (depth > MAX_CALL_DEPTH) return "...";
-  if (v.kind === "list") {
-    const active = seen || new Set();
-    if (active.has(v)) return "[...]";
-    active.add(v);
-    try {
-      let out = "[";
-      for (let i = 0; i < v.items.length; i++) {
-        if (onStep) onStep(1);
-        if (i > 0) out += ", ";
-        const part = pyStr(v.items[i], active, depth + 1, onStep);
-        if (onStep && part.length > 16) onStep(Math.ceil(part.length / 16));
-        out += part;
-        if (out.length > MAX_STRING_LEN) return out.slice(0, MAX_STRING_LEN - 4) + "...]";
-      }
-      return out + "]";
-    } finally {
-      active.delete(v);
-    }
-  }
-  if (v.kind === "tuple") {
-    const active = seen || new Set();
-    if (active.has(v)) return "(...)";
-    active.add(v);
-    try {
-      let out = "(";
-      for (let i = 0; i < v.items.length; i++) {
-        if (onStep) onStep(1);
-        if (i > 0) out += ", ";
-        const part = pyStr(v.items[i], active, depth + 1, onStep);
-        if (onStep && part.length > 16) onStep(Math.ceil(part.length / 16));
-        out += part;
-        if (out.length > MAX_STRING_LEN) return out.slice(0, MAX_STRING_LEN - 4) + "...)";
-      }
-      return out + ")";
-    } finally {
-      active.delete(v);
-    }
-  }
-  if (v.kind === "dict") {
-    const active = seen || new Set();
-    if (active.has(v)) return "{...}";
-    active.add(v);
-    try {
-      let out = "{";
-      let first = true;
-      for (const [k, val] of v.map.entries()) {
-        if (onStep) onStep(1);
-        if (!first) out += ", ";
-        first = false;
-        const ks = pyStr(k, active, depth + 1, onStep);
-        const vs = pyStr(val, active, depth + 1, onStep);
-        if (onStep && ks.length + vs.length > 16) onStep(Math.ceil((ks.length + vs.length) / 16));
-        out += `${ks}: ${vs}`;
-        if (out.length > MAX_STRING_LEN) return out.slice(0, MAX_STRING_LEN - 4) + "...}";
-      }
-      return out + "}";
-    } finally {
-      active.delete(v);
-    }
-  }
-  return `<${v.kind || "obj"}>`;
-}
-
-function createPyxelVm(parsed, maxFuel) {
-  let screenW = DEFAULT_WIDTH;
-  let screenH = DEFAULT_HEIGHT;
-  let fb = new Uint8Array(screenW * screenH);
-  const storage = new Uint8Array(STORAGE_BYTES);
-  const keysDown = new Set();
-  const prevKeysDown = new Set();
-  const audioEvents = [];
-  let frameCount = 0;
-  let fuelUsed = 0;
-  let fuelBudget = maxFuel;
-  let callDepth = 0;
-  let totalAlloc = 0;
-  let halted = false;
-  let dirty = true;
-  let updateFn = null;
-  let drawFn = null;
-  let lastError = null;
-  let rngState = 0x9e3779b9;
-
-  const globals = new Map();
-  const funcsByName = new Map();
+function decodeRegistryFromCore(bytes) {
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const st = { pos: 0 };
+  const funcsByName = new Set();
   const classesByName = new Map();
-  const astDefMap = new Map();
-  const astClassMap = new Map();
-
-  function spendFuel(n = 1) {
-    if (!Number.isFinite(n) || n < 0 || fuelUsed + n > fuelBudget) {
-      throw makeError("fuel_exhausted", `exceeded fuel budget (${fuelBudget})`);
-    }
-    fuelUsed += n;
+  const fnCount = dv.getUint32(st.pos, true);
+  st.pos += 4;
+  for (let i = 0; i < fnCount; i++) {
+    funcsByName.add(readU16Str(dv, st));
   }
-
-  function chargeAlloc(n = 1) {
-    totalAlloc += n;
-    if (totalAlloc > MAX_TOTAL_ALLOC) {
-      throw makeError("alloc_limit", `exceeded allocation cap (${MAX_TOTAL_ALLOC})`);
-    }
-  }
-
-  function countLiveAlloc(rootMap = globals, extraRoots = [updateFn, drawFn]) {
-    const seen = new Set();
-    const stack = [];
-    for (const v of rootMap.values()) {
-      if (v && typeof v === "object") stack.push(v);
-    }
-    if (extraRoots) {
-      for (const v of extraRoots) {
-        if (v && typeof v === "object") stack.push(v);
-      }
-    }
-    let total = 0;
-    while (stack.length > 0) {
-      const obj = stack.pop();
-      if (seen.has(obj)) continue;
-      seen.add(obj);
-      if (obj.kind === "list" || obj.kind === "tuple") {
-        total += obj.items.length;
-        for (const it of obj.items) if (it && typeof it === "object") stack.push(it);
-      } else if (obj.kind === "dict") {
-        total += obj.map.size;
-        for (const [k, v] of obj.map.entries()) {
-          if (k && typeof k === "object") stack.push(k);
-          if (v && typeof v === "object") stack.push(v);
-        }
-      } else if (obj.kind === "instance") {
-        total += 1 + obj.fields.size;
-        for (const v of obj.fields.values()) if (v && typeof v === "object") stack.push(v);
-      } else if (obj.kind === "bound") {
-        if (obj.self && typeof obj.self === "object") stack.push(obj.self);
-      }
-    }
-    return total;
-  }
-
-  function toNum(v) {
-    if (typeof v === "number") return v;
-    if (typeof v === "string") {
-      spendFuel(Math.max(1, Math.ceil(v.length / 4)));
-      return Number(v);
-    }
-    if (typeof v === "boolean") return v ? 1 : 0;
-    if (v === null || v === undefined) return Number(v);
-    return Number.NaN;
-  }
-
-  function toCoord(v) {
-    if (v === null || v === undefined) return Number.NaN;
-    return toNum(v);
-  }
-
-  function meterStrCmp(l, r) {
-    const minLen = Math.min(l.length, r.length);
-    if (minLen > 32) spendFuel(Math.ceil(minLen / 64));
-  }
-
-  function meterKey(k) {
-    if (typeof k === "string" && k.length > 32) {
-      spendFuel(Math.ceil(k.length / 64));
-    }
-  }
-
-  function clampCol(col) {
-    const n = toNum(col);
-    return Number.isFinite(n) ? (((Math.trunc(n) % 16) + 16) % 16) : 0;
-  }
-
-  function setPixelIndex(x, y, c) {
-    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
-    const ix = Math.trunc(x);
-    const iy = Math.trunc(y);
-    if (ix < 0 || ix >= screenW || iy < 0 || iy >= screenH) return;
-    fb[iy * screenW + ix] = c;
-    dirty = true;
-  }
-
-  function setPixel(x, y, col) {
-    const nx = toNum(x);
-    const ny = toNum(y);
-    const c = clampCol(col);
-    setPixelIndex(nx, ny, c);
-  }
-
-  function getPixel(x, y) {
-    const nx = toNum(x);
-    const ny = toNum(y);
-    if (!Number.isFinite(nx) || !Number.isFinite(ny)) return 0;
-    const ix = Math.trunc(nx);
-    const iy = Math.trunc(ny);
-    if (ix < 0 || ix >= screenW || iy < 0 || iy >= screenH) return 0;
-    return fb[iy * screenW + ix];
-  }
-
-  function drawLineColor(x1, y1, x2, y2, c) {
-    if (!Number.isFinite(x1) || !Number.isFinite(y1) || !Number.isFinite(x2) || !Number.isFinite(y2)) return;
-    let ax = Math.trunc(x1);
-    let ay = Math.trunc(y1);
-    const bx = Math.trunc(x2);
-    const by = Math.trunc(y2);
-    spendFuel(Math.max(1, Math.ceil(Math.min(4096, Math.max(Math.abs(bx - ax), Math.abs(by - ay)) + 1) / 4)));
-    const dx = Math.abs(bx - ax);
-    const dy = -Math.abs(by - ay);
-    if (!Number.isFinite(dx + dy)) return;
-    const sx = ax < bx ? 1 : -1;
-    const sy = ay < by ? 1 : -1;
-    let err = dx + dy;
-    let guard = 0;
-    while (guard++ < 4096) {
-      setPixelIndex(ax, ay, c);
-      if (ax === bx && ay === by) break;
-      const e2 = 2 * err;
-      if (e2 >= dy) { err += dy; ax += sx; }
-      if (e2 <= dx) { err += dx; ay += sy; }
-    }
-  }
-
-  function drawLine(x1, y1, x2, y2, col) {
-    const nx1 = toCoord(x1);
-    const ny1 = toCoord(y1);
-    const nx2 = toCoord(x2);
-    const ny2 = toCoord(y2);
-    const c = clampCol(col);
-    if (!Number.isFinite(nx1) || !Number.isFinite(ny1) || !Number.isFinite(nx2) || !Number.isFinite(ny2)) return;
-    drawLineColor(nx1, ny1, nx2, ny2, c);
-  }
-
-  function drawRect(x, y, w, h, col) {
-    const nx = toCoord(x);
-    const ny = toCoord(y);
-    const nw = toCoord(w);
-    const nh = toCoord(h);
-    const c = clampCol(col);
-    if (!Number.isFinite(nx) || !Number.isFinite(ny) || !Number.isFinite(nw) || !Number.isFinite(nh)) return;
-    const ix = Math.trunc(nx);
-    const iy = Math.trunc(ny);
-    const iw = Math.trunc(nw);
-    const ih = Math.trunc(nh);
-    if (iw <= 0 || ih <= 0) return;
-    const x0 = Math.max(0, ix);
-    const y0 = Math.max(0, iy);
-    const x1 = Math.min(screenW, ix + iw);
-    const y1 = Math.min(screenH, iy + ih);
-    const cw = x1 - x0;
-    const ch = y1 - y0;
-    if (!(cw > 0 && ch > 0)) return;
-    spendFuel(Math.max(1, Math.ceil((cw * ch) / 8)));
-    for (let py = y0; py < y1; py++) {
-      const row = py * screenW;
-      for (let px = x0; px < x1; px++) fb[row + px] = c;
-    }
-    dirty = true;
-  }
-
-  function drawRectB(x, y, w, h, col) {
-    const nx = toCoord(x);
-    const ny = toCoord(y);
-    const nw = toCoord(w);
-    const nh = toCoord(h);
-    const c = clampCol(col);
-    if (!Number.isFinite(nx) || !Number.isFinite(ny) || !Number.isFinite(nw) || !Number.isFinite(nh)) return;
-    const ix = Math.trunc(nx);
-    const iy = Math.trunc(ny);
-    const iw = Math.trunc(nw);
-    const ih = Math.trunc(nh);
-    if (iw <= 0 || ih <= 0) return;
-    drawLineColor(ix, iy, ix + iw - 1, iy, c);
-    drawLineColor(ix, iy + ih - 1, ix + iw - 1, iy + ih - 1, c);
-    drawLineColor(ix, iy, ix, iy + ih - 1, c);
-    drawLineColor(ix + iw - 1, iy, ix + iw - 1, iy + ih - 1, c);
-  }
-
-  function drawCirc(cx, cy, r, col) {
-    const ncx = toCoord(cx);
-    const ncy = toCoord(cy);
-    const nr = toCoord(r);
-    const c = clampCol(col);
-    if (!Number.isFinite(ncx) || !Number.isFinite(ncy) || !Number.isFinite(nr)) return;
-    const ix = Math.trunc(ncx);
-    const iy = Math.trunc(ncy);
-    const ir = Math.trunc(nr);
-    if (ir < 0) return;
-    if (ix + ir < 0 || ix - ir >= screenW || iy + ir < 0 || iy - ir >= screenH) return;
-    const rr = Math.min(ir, MAX_DIM * 2);
-    const r2 = rr * rr;
-    const y0 = Math.max(0, iy - rr);
-    const y1 = Math.min(screenH - 1, iy + rr);
-    const x0 = Math.max(0, ix - rr);
-    const x1 = Math.min(screenW - 1, ix + rr);
-    if (x0 > x1 || y0 > y1) return;
-    const rowFuel = Math.max(1, Math.ceil((x1 - x0 + 1) / 8));
-    let wrote = false;
-    for (let py = y0; py <= y1; py++) {
-      spendFuel(rowFuel);
-      const dy = py - iy;
-      const dy2 = dy * dy;
-      const row = py * screenW;
-      for (let px = x0; px <= x1; px++) {
-        const dx = px - ix;
-        if (dx * dx + dy2 <= r2) {
-          fb[row + px] = c;
-          wrote = true;
-        }
-      }
-    }
-    if (wrote) dirty = true;
-  }
-
-  function drawCircB(cx, cy, r, col) {
-    const ncx = toCoord(cx);
-    const ncy = toCoord(cy);
-    const nr = toCoord(r);
-    const c = clampCol(col);
-    if (!Number.isFinite(ncx) || !Number.isFinite(ncy) || !Number.isFinite(nr)) return;
-    const ix = Math.trunc(ncx);
-    const iy = Math.trunc(ncy);
-    const ir = Math.trunc(nr);
-    if (ir < 0) return;
-    if (ix + ir < 0 || ix - ir >= screenW || iy + ir < 0 || iy - ir >= screenH) return;
-    if (ir > MAX_DIM * 2) {
-      spendFuel(1);
-      return;
-    }
-    let x = ir;
-    let y = 0;
-    let err = 1 - x;
-    let iter = 0;
-    const maxIter = ir + 2;
-    while (x >= y && iter++ < maxIter) {
-      spendFuel(1);
-      setPixelIndex(ix + x, iy + y, c);
-      setPixelIndex(ix + y, iy + x, c);
-      setPixelIndex(ix - y, iy + x, c);
-      setPixelIndex(ix - x, iy + y, c);
-      setPixelIndex(ix - x, iy - y, c);
-      setPixelIndex(ix - y, iy - x, c);
-      setPixelIndex(ix + y, iy - x, c);
-      setPixelIndex(ix + x, iy - y, c);
-      y++;
-      if (err < 0) err += 2 * y + 1;
-      else {
-        x--;
-        err += 2 * (y - x + 1);
-      }
-    }
-  }
-
-  function drawText(x, y, s, col) {
-    const nx = toCoord(x);
-    const ny = toCoord(y);
-    const c = clampCol(col);
-    if (!Number.isFinite(nx) || !Number.isFinite(ny)) return;
-    const str = pyStr(s, null, 0, spendFuel);
-    spendFuel(Math.max(1, Math.ceil(str.length * 2)));
-    let cx = Math.trunc(nx);
-    let cy = Math.trunc(ny);
-    const startX = cx;
-    for (let k = 0; k < str.length; k++) {
-      const ch = str[k];
-      if (ch === "\n") {
-        cx = startX;
-        cy += 6;
-        continue;
-      }
-      let code = ch.charCodeAt(0);
-      if (code >= 0x61 && code <= 0x7a) code -= 0x20;
-      const glyph = FONT_4X6[code] || FONT_4X6[0x20];
-      for (let ry = 0; ry < 6; ry++) {
-        const row = glyph[ry];
-        for (let rx = 0; rx < 3; rx++) {
-          if (row & (4 >> rx)) setPixelIndex(cx + rx, cy + ry, c);
-        }
-      }
-      cx += 4;
-    }
-  }
-
-  function nextRng() {
-    let x = rngState | 0;
-    x ^= x << 13;
-    x ^= x >>> 17;
-    x ^= x << 5;
-    rngState = x >>> 0;
-    return rngState;
-  }
-
-  // Build sandboxed pyxel module (Map-backed).
-  const pyxelMethods = new Map([
-    ["init", (args) => {
-      const w = Math.trunc(toNum(args[0]));
-      const h = Math.trunc(toNum(args[1]));
-      if (!Number.isFinite(w) || !Number.isFinite(h) || w < 1 || w > MAX_DIM || h < 1 || h > MAX_DIM) {
-        throw makeError("invalid_screen_size", `pyxel.init(${w}, ${h}) outside 1..${MAX_DIM}`);
-      }
-      spendFuel(Math.max(1, Math.ceil((w * h) / 64)));
-      screenW = w;
-      screenH = h;
-      fb = new Uint8Array(screenW * screenH);
-      dirty = true;
-      return null;
-    }],
-    ["cls", (args) => {
-      spendFuel(Math.max(1, Math.ceil(fb.length / 128)));
-      const col = args.length > 0 ? clampCol(args[0]) : 0;
-      fb.fill(col);
-      dirty = true;
-      return null;
-    }],
-    ["pset", (args) => { setPixel(args[0], args[1], args[2]); return null; }],
-    ["pget", (args) => getPixel(args[0], args[1])],
-    ["line", (args) => { drawLine(args[0], args[1], args[2], args[3], args[4]); return null; }],
-    ["rect", (args) => { drawRect(args[0], args[1], args[2], args[3], args[4]); return null; }],
-    ["rectb", (args) => { drawRectB(args[0], args[1], args[2], args[3], args[4]); return null; }],
-    ["circ", (args) => { drawCirc(args[0], args[1], args[2], args[3]); return null; }],
-    ["circb", (args) => { drawCircB(args[0], args[1], args[2], args[3]); return null; }],
-    ["text", (args) => { drawText(args[0], args[1], args[2], args[3]); return null; }],
-    ["btn", (args) => keysDown.has(Math.trunc(toNum(args[0])))],
-    ["btnp", (args) => {
-      const k = Math.trunc(toNum(args[0]));
-      return keysDown.has(k) && !prevKeysDown.has(k);
-    }],
-    ["btnr", (args) => {
-      const k = Math.trunc(toNum(args[0]));
-      return !keysDown.has(k) && prevKeysDown.has(k);
-    }],
-    ["run", (args) => {
-      updateFn = args[0] || null;
-      drawFn = args[1] || null;
-      return null;
-    }],
-    ["flip", () => null],
-    ["show", () => { halted = true; return null; }],
-    ["quit", () => { halted = true; return null; }],
-    ["play", (args) => {
-      if (audioEvents.length < MAX_AUDIO_EVENTS) {
-        const ch = toNum(args[0] ?? 0);
-        const snd = toNum(args[1] ?? 0);
-        audioEvents.push({
-          kind: "play",
-          channel: Number.isFinite(ch) ? Math.trunc(ch) : 0,
-          sound: Number.isFinite(snd) ? Math.trunc(snd) : 0,
-          frame: frameCount,
-          muted: true,
-        });
-      }
-      return null;
-    }],
-    ["rndi", (args) => {
-      const a = Math.trunc(toNum(args[0]));
-      const b = Math.trunc(toNum(args[1]));
-      if (!Number.isFinite(a) || !Number.isFinite(b)) throw makeError("value_error", "rndi() non-finite bound");
-      if (b < a) return a;
-      return a + (nextRng() % (b - a + 1));
-    }],
-    ["save_data", (args) => {
-      const idx = Math.trunc(toNum(args[0]));
-      if (Number.isInteger(idx) && idx >= 0 && idx < STORAGE_BYTES) {
-        storage[idx] = Math.trunc(toNum(args[1])) & 0xff;
-      }
-      return null;
-    }],
-    ["load_data", (args) => {
-      const idx = Math.trunc(toNum(args[0]));
-      return Number.isInteger(idx) && idx >= 0 && idx < STORAGE_BYTES ? storage[idx] : 0;
-    }],
-  ]);
-
-  function requireFinite(v, code = "overflow", msg = "non-finite numeric result") {
-    if (!Number.isFinite(v)) throw makeError(code, msg);
-    return v;
-  }
-
-  const mathMembers = new Map([
-    ["pi", Math.PI],
-    ["e", Math.E],
-    ["sin", { kind: "native", fn: (a) => requireFinite(Math.sin(toNum(a[0])), "value_error") }],
-    ["cos", { kind: "native", fn: (a) => requireFinite(Math.cos(toNum(a[0])), "value_error") }],
-    ["tan", { kind: "native", fn: (a) => requireFinite(Math.tan(toNum(a[0])), "value_error") }],
-    ["sqrt", { kind: "native", fn: (a) => {
-      const v = toNum(a[0]);
-      if (!Number.isFinite(v) || v < 0) throw makeError("value_error", "math domain error");
-      return Math.sqrt(v);
-    } }],
-    ["floor", { kind: "native", fn: (a) => requireFinite(Math.floor(toNum(a[0])), "value_error") }],
-    ["ceil", { kind: "native", fn: (a) => requireFinite(Math.ceil(toNum(a[0])), "value_error") }],
-    ["fabs", { kind: "native", fn: (a) => requireFinite(Math.abs(toNum(a[0])), "value_error") }],
-    ["atan2", { kind: "native", fn: (a) => requireFinite(Math.atan2(toNum(a[0]), toNum(a[1])), "value_error") }],
-    ["hypot", { kind: "native", fn: (a) => requireFinite(Math.hypot(toNum(a[0]), toNum(a[1])), "value_error") }],
-  ]);
-
-  const pyxelModule = { kind: "module", name: "pyxel" };
-  const mathModule = { kind: "module", name: "math" };
-
-  const builtins = new Map([
-    ["abs", (a) => requireFinite(Math.abs(toNum(a[0])), "value_error")],
-    ["min", (a) => {
-      const vals = a.length === 1 && a[0] && (a[0].kind === "list" || a[0].kind === "tuple") ? a[0].items : a;
-      if (vals.length === 0) throw makeError("value_error", "min() empty");
-      spendFuel(Math.max(1, Math.ceil(vals.length / 8)));
-      let best = requireFinite(toNum(vals[0]), "value_error");
-      for (let i = 1; i < vals.length; i++) {
-        const v = requireFinite(toNum(vals[i]), "value_error");
-        if (v < best) best = v;
-      }
-      return best;
-    }],
-    ["max", (a) => {
-      const vals = a.length === 1 && a[0] && (a[0].kind === "list" || a[0].kind === "tuple") ? a[0].items : a;
-      if (vals.length === 0) throw makeError("value_error", "max() empty");
-      spendFuel(Math.max(1, Math.ceil(vals.length / 8)));
-      let best = requireFinite(toNum(vals[0]), "value_error");
-      for (let i = 1; i < vals.length; i++) {
-        const v = requireFinite(toNum(vals[i]), "value_error");
-        if (v > best) best = v;
-      }
-      return best;
-    }],
-    ["int", (a) => {
-      if (a.length === 0) return 0;
-      let v;
-      if (a.length >= 2 && a[1] !== undefined) {
-        if (typeof a[0] !== "string") {
-          throw makeError("type_error", "int() can't convert non-string with explicit base");
-        }
-        if (typeof a[1] !== "number" && typeof a[1] !== "boolean") {
-          throw makeError("type_error", "int() base must be an integer");
-        }
-        spendFuel(Math.max(1, Math.ceil(a[0].length / 4)));
-        const rawRadix = toNum(a[1]);
-        if (!Number.isInteger(rawRadix) || (rawRadix !== 0 && (rawRadix < 2 || rawRadix > 36))) {
-          throw makeError("value_error", "int() base must be >= 2 and <= 36, or 0");
-        }
-        let s = a[0].trim();
-        let sign = 1;
-        if (s.startsWith("+")) s = s.slice(1);
-        else if (s.startsWith("-")) { sign = -1; s = s.slice(1); }
-        let radix = rawRadix;
-        if (radix === 0) {
-          if (s.startsWith("0x") || s.startsWith("0X")) { radix = 16; s = s.slice(2); }
-          else if (s.startsWith("0b") || s.startsWith("0B")) { radix = 2; s = s.slice(2); }
-          else if (s.startsWith("0o") || s.startsWith("0O")) { radix = 8; s = s.slice(2); }
-          else {
-            radix = 10;
-            if (s.length > 1 && s[0] === "0" && !/^0+$/.test(s)) {
-              throw makeError("value_error", "invalid int conversion");
-            }
-          }
-        } else if (radix === 16 && (s.startsWith("0x") || s.startsWith("0X"))) {
-          s = s.slice(2);
-        } else if (radix === 2 && (s.startsWith("0b") || s.startsWith("0B"))) {
-          s = s.slice(2);
-        } else if (radix === 8 && (s.startsWith("0o") || s.startsWith("0O"))) {
-          s = s.slice(2);
-        }
-        if (!s.length) throw makeError("value_error", "invalid int conversion");
-        for (let i = 0; i < s.length; i++) {
-          const ch = s.charCodeAt(i);
-          let digit = -1;
-          if (ch >= 48 && ch <= 57) digit = ch - 48;
-          else if (ch >= 65 && ch <= 90) digit = ch - 55;
-          else if (ch >= 97 && ch <= 122) digit = ch - 87;
-          if (digit < 0 || digit >= radix) {
-            throw makeError("value_error", "invalid int conversion");
-          }
-        }
-        v = parseInt(s, radix) * sign;
-      } else if (typeof a[0] === "string") {
-        spendFuel(Math.max(1, Math.ceil(a[0].length / 4)));
-        v = parseInt(a[0], 10);
-      } else {
-        v = Math.trunc(toNum(a[0]));
-      }
-      if (!Number.isFinite(v)) throw makeError("value_error", "invalid int conversion");
-      return v === 0 ? 0 : v;
-    }],
-    ["float", (a) => {
-      if (a.length === 0) return 0;
-      const v = toNum(a[0]);
-      if (!Number.isFinite(v)) throw makeError("value_error", "invalid float conversion");
-      return v;
-    }],
-    ["str", (a) => (a.length === 0 ? "" : pyStr(a[0], null, 0, spendFuel))],
-    ["bool", (a) => (a.length === 0 ? false : pyTruthy(a[0]))],
-    ["len", (a) => {
-      const v = a[0];
-      if (typeof v === "string") return v.length;
-      if (v && (v.kind === "list" || v.kind === "tuple")) return v.items.length;
-      if (v && v.kind === "dict") return v.map.size;
-      throw makeError("type_error", "object has no len()");
-    }],
-    ["range", (a) => {
-      let start = 0;
-      let stop = 0;
-      let step = 1;
-      if (a.length === 1) stop = Math.trunc(requireFinite(toNum(a[0]), "value_error"));
-      else if (a.length === 2) {
-        start = Math.trunc(requireFinite(toNum(a[0]), "value_error"));
-        stop = Math.trunc(requireFinite(toNum(a[1]), "value_error"));
-      } else if (a.length >= 3) {
-        start = Math.trunc(requireFinite(toNum(a[0]), "value_error"));
-        stop = Math.trunc(requireFinite(toNum(a[1]), "value_error"));
-        step = Math.trunc(requireFinite(toNum(a[2]), "value_error"));
-      }
-      if (!Number.isSafeInteger(start) || !Number.isSafeInteger(stop) || !Number.isSafeInteger(step)) {
-        throw makeError("value_error", "range() bounds exceed safe integer precision");
-      }
-      if (step === 0) throw makeError("value_error", "range() step cannot be zero");
-      const bStart = BigInt(start);
-      const bStop = BigInt(stop);
-      const bStep = BigInt(step);
-      let bCount = 0n;
-      if (bStep > 0n) {
-        if (bStop > bStart) bCount = (bStop - bStart + bStep - 1n) / bStep;
-      } else if (bStart > bStop) {
-        bCount = (bStart - bStop + (-bStep) - 1n) / (-bStep);
-      }
-      if (bCount > BigInt(MAX_CONTAINER_LEN)) {
-        throw makeError("memory_limit", "range() exceeds container cap");
-      }
-      const count = Number(bCount);
-      spendFuel(Math.max(1, Math.ceil(count / 8)));
-      chargeAlloc(count);
-      const items = new Array(count);
-      for (let idx = 0; idx < count; idx++) {
-        const v = Number(bStart + BigInt(idx) * bStep);
-        if (!Number.isSafeInteger(v)) {
-          throw makeError("value_error", "range() value exceeds safe integer precision");
-        }
-        items[idx] = v;
-      }
-      return { kind: "list", items };
-    }],
-    ["round", (a) => requireFinite(Math.round(toNum(a[0])), "value_error")],
-    ["chr", (a) => String.fromCodePoint(Math.trunc(requireFinite(toNum(a[0]), "value_error")) & 0x7f)],
-    ["ord", (a) => {
-      if (typeof a[0] !== "string" || a[0].length !== 1) throw makeError("type_error", "ord() expects 1-char string");
-      return a[0].charCodeAt(0);
-    }],
-    ["print", () => null],
-  ]);
-
-  function getPyxelMember(attr) {
-    if (attr === "width") return screenW;
-    if (attr === "height") return screenH;
-    if (attr === "frame_count") return frameCount;
-    if (Object.prototype.hasOwnProperty.call(PYXEL_KEYS, attr)) return PYXEL_KEYS[attr];
-    if (pyxelMethods.has(attr)) return { kind: "native", fn: pyxelMethods.get(attr) };
-    throw makeError("attribute_error", `pyxel has no attribute '${attr}'`);
-  }
-
-  function makeEnv(parent) {
-    return { vars: new Map(), globals: new Set(), parent };
-  }
-
-  function envGet(env, name) {
-    meterKey(name);
-    if (env.globals.has(name)) {
-      const gv = globals.get(name);
-      if (gv !== undefined) return gv;
-      throw makeError("name_error", `name '${name}' is not defined`);
-    }
-    let cur = env;
-    while (cur) {
-      const lv = cur.vars.get(name);
-      if (lv !== undefined) return lv;
-      cur = cur.parent;
-    }
-    const gv = globals.get(name);
-    if (gv !== undefined) return gv;
-    const bv = builtins.get(name);
-    if (bv !== undefined) return { kind: "native", fn: bv };
-    throw makeError("name_error", `name '${name}' is not defined`);
-  }
-
-  function envSet(env, name, val) {
-    meterKey(name);
-    if (env.parent === null || env.globals.has(name)) {
-      globals.set(name, val);
-    } else {
-      env.vars.set(name, val);
-    }
-  }
-
-  function resolveSeqIndex(idx, len) {
-    if (typeof idx !== "number" && typeof idx !== "boolean") {
-      throw makeError("type_error", "sequence index must be a number");
-    }
-    const n = toNum(idx);
-    if (!Number.isFinite(n)) {
-      throw makeError("index_error", "sequence index is not finite");
-    }
-    let i = Math.trunc(n);
-    if (i < 0) i += len;
-    if (!Number.isInteger(i) || i < 0 || i >= len) {
-      throw makeError("index_error", "sequence index out of range");
-    }
-    return i;
-  }
-
-  function assignTarget(env, target, val) {
-    spendFuel(1);
-    if (target.type === "Ident") {
-      envSet(env, target.name, val);
-    } else if (target.type === "Tuple") {
-      if (!val || (val.kind !== "tuple" && val.kind !== "list") || val.items.length !== target.items.length) {
-        throw makeError("value_error", "unpack length mismatch");
-      }
-      for (let i = 0; i < target.items.length; i++) {
-        assignTarget(env, target.items[i], val.items[i]);
-      }
-    } else if (target.type === "Member") {
-      const obj = evalExpr(env, target.object);
-      if (obj && obj.kind === "instance") {
-        meterKey(target.attr);
-        if (!obj.fields.has(target.attr)) {
-          if (obj.fields.size >= MAX_CONTAINER_LEN) throw makeError("alloc_limit", "instance fields exceed cap");
-          chargeAlloc(1);
-        }
-        obj.fields.set(target.attr, val);
-      } else {
-        throw makeError("attribute_error", "cannot set attribute on value");
-      }
-    } else if (target.type === "Index") {
-      const obj = evalExpr(env, target.object);
-      const idx = evalExpr(env, target.index);
-      if (obj && obj.kind === "list") {
-        const i = resolveSeqIndex(idx, obj.items.length);
-        obj.items[i] = val;
-      } else if (obj && obj.kind === "dict") {
-        meterKey(idx);
-        if (!obj.map.has(idx)) {
-          if (obj.map.size >= MAX_CONTAINER_LEN) {
-            throw makeError("memory_limit", "dict exceeds container cap");
-          }
-          chargeAlloc(1);
-        }
-        obj.map.set(idx, val);
-      } else {
-        throw makeError("type_error", "object does not support item assignment");
-      }
-    } else {
-      throw makeError("syntax_error", "invalid assignment target");
-    }
-  }
-
-  function applyBinOp(op, l, r) {
-    if (op === "+") {
-      if (typeof l === "string" && typeof r === "string") {
-        if (l.length + r.length > MAX_STRING_LEN) throw makeError("memory_limit", "string too long");
-        spendFuel(Math.max(1, Math.ceil((l.length + r.length) / 32)));
-        return l + r;
-      }
-      if (l && r && l.kind === "list" && r.kind === "list") {
-        const totalLen = l.items.length + r.items.length;
-        if (totalLen > MAX_CONTAINER_LEN) throw makeError("memory_limit", "list too long");
-        spendFuel(Math.max(1, Math.ceil(totalLen / 32)));
-        chargeAlloc(totalLen);
-        return { kind: "list", items: [...l.items, ...r.items] };
-      }
-      return requireFinite(toNum(l) + toNum(r));
-    }
-    if (op === "-") return requireFinite(toNum(l) - toNum(r));
-    if (op === "*") {
-      if (typeof l === "string" && typeof r === "number") {
-        if (!Number.isFinite(r)) throw makeError("runtime_error", "string repeat count not finite");
-        const rep = Math.max(0, Math.trunc(r));
-        if (l.length * rep > MAX_STRING_LEN) throw makeError("memory_limit", "string repeat too long");
-        spendFuel(Math.max(1, Math.ceil((l.length * rep) / 32)));
-        return l.repeat(rep);
-      }
-      return requireFinite(toNum(l) * toNum(r));
-    }
-    if (op === "/") {
-      const denom = toNum(r);
-      if (denom === 0) throw makeError("division_by_zero", "division by zero");
-      return requireFinite(toNum(l) / denom);
-    }
-    if (op === "//") {
-      const denom = toNum(r);
-      if (denom === 0) throw makeError("division_by_zero", "integer division by zero");
-      return requireFinite(Math.floor(toNum(l) / denom));
-    }
-    if (op === "%") {
-      const denom = toNum(r);
-      if (denom === 0) throw makeError("division_by_zero", "modulo by zero");
-      return requireFinite(((toNum(l) % denom) + denom) % denom);
-    }
-    if (op === "**") {
-      const res = Math.pow(toNum(l), toNum(r));
-      if (!Number.isFinite(res)) throw makeError("overflow", "exponent overflow");
-      return res;
-    }
-    if (op === "&") return (Math.trunc(requireFinite(toNum(l))) & Math.trunc(requireFinite(toNum(r)))) | 0;
-    if (op === "|") return (Math.trunc(requireFinite(toNum(l))) | Math.trunc(requireFinite(toNum(r)))) | 0;
-    if (op === "^") return (Math.trunc(requireFinite(toNum(l))) ^ Math.trunc(requireFinite(toNum(r)))) | 0;
-    if (op === "<<") return (Math.trunc(requireFinite(toNum(l))) << (Math.trunc(requireFinite(toNum(r))) & 31)) | 0;
-    if (op === ">>") return (Math.trunc(requireFinite(toNum(l))) >> (Math.trunc(requireFinite(toNum(r))) & 31)) | 0;
-    throw makeError("runtime_error", `unknown operator '${op}'`);
-  }
-
-  function evalMember(obj, attr) {
-    if (obj && obj.kind === "module") {
-      if (obj.name === "pyxel") return getPyxelMember(attr);
-      if (obj.name === "math") {
-        if (mathMembers.has(attr)) return mathMembers.get(attr);
-        throw makeError("attribute_error", `math has no attribute '${attr}'`);
-      }
-    }
-    if (obj && obj.kind === "instance") {
-      meterKey(attr);
-      const fVal = obj.fields.get(attr);
-      if (fVal !== undefined) return fVal;
-      const cls = classesByName.get(obj.clsName);
-      if (cls) {
-        const mFn = cls.methods.get(attr);
-        if (mFn !== undefined) return { kind: "bound", fn: mFn, self: obj };
-      }
-      throw makeError("attribute_error", `instance '${obj.clsName}' has no attribute '${attr}'`);
-    }
-    if (obj && obj.kind === "list") {
-      if (attr === "append") return { kind: "native", fn: (a) => {
-        if (a.length !== 1) throw makeError("type_error", "list.append() takes exactly one argument");
-        if (obj.items.length >= MAX_CONTAINER_LEN) throw makeError("memory_limit", "list exceeds cap");
-        chargeAlloc(1);
-        obj.items.push(a[0]);
-        return null;
-      } };
-      if (attr === "pop") return { kind: "native", fn: (a) => {
-        if (obj.items.length === 0) throw makeError("index_error", "pop from empty list");
-        if (a.length === 0) return obj.items.pop();
-        const i = resolveSeqIndex(a[0], obj.items.length);
-        spendFuel(Math.max(1, Math.ceil((obj.items.length - i) / 8)));
-        return obj.items.splice(i, 1)[0];
-      } };
-      if (attr === "clear") return { kind: "native", fn: () => { obj.items.length = 0; return null; } };
-    }
-    if (obj && obj.kind === "dict") {
-      if (attr === "get") return { kind: "native", fn: (a) => {
-        if (a.length < 1 || a.length > 2) throw makeError("type_error", "dict.get() takes 1 or 2 arguments");
-        const k = a[0];
-        meterKey(k);
-        const v = obj.map.get(k);
-        return v !== undefined ? v : (a.length >= 2 && a[1] !== undefined ? a[1] : null);
-      } };
-      if (attr === "keys") return { kind: "native", fn: () => {
-        const n = obj.map.size;
-        spendFuel(Math.max(1, Math.ceil(n / 8)));
-        chargeAlloc(n);
-        return { kind: "list", items: [...obj.map.keys()] };
-      } };
-      if (attr === "values") return { kind: "native", fn: () => {
-        const n = obj.map.size;
-        spendFuel(Math.max(1, Math.ceil(n / 8)));
-        chargeAlloc(n);
-        return { kind: "list", items: [...obj.map.values()] };
-      } };
-      if (attr === "items") return { kind: "native", fn: () => {
-        const n = obj.map.size;
-        spendFuel(Math.max(1, Math.ceil(n / 8)));
-        chargeAlloc(n * 3);
-        const out = [];
-        for (const [k, v] of obj.map.entries()) out.push({ kind: "tuple", items: [k, v] });
-        return { kind: "list", items: out };
-      } };
-    }
-    if (typeof obj === "string") {
-      if (attr === "upper") return { kind: "native", fn: () => {
-        spendFuel(Math.max(1, Math.ceil(obj.length / 4)));
-        const out = obj.toUpperCase();
-        if (out.length > MAX_STRING_LEN) throw makeError("memory_limit", "string too long");
-        return out;
-      } };
-      if (attr === "lower") return { kind: "native", fn: () => {
-        spendFuel(Math.max(1, Math.ceil(obj.length / 4)));
-        const out = obj.toLowerCase();
-        if (out.length > MAX_STRING_LEN) throw makeError("memory_limit", "string too long");
-        return out;
-      } };
-      if (attr === "strip") return { kind: "native", fn: () => {
-        spendFuel(Math.max(1, Math.ceil(obj.length / 8)));
-        return obj.trim();
-      } };
-    }
-    throw makeError("attribute_error", `object has no attribute '${attr}'`);
-  }
-
-  function invokeCallable(callee, args, kwargs = []) {
-    if (!callee || typeof callee !== "object") {
-      throw makeError("type_error", "object is not callable");
-    }
-    if (callee.kind === "native") {
-      return callee.fn(args, kwargs);
-    }
-    if (callee.kind === "bound") {
-      return invokeCallable(callee.fn, [callee.self, ...args], kwargs);
-    }
-    if (callee.kind === "class") {
-      chargeAlloc(1);
-      const inst = { kind: "instance", clsName: callee.name, fields: new Map() };
-      const initFn = callee.methods.get("__init__");
-      if (initFn) invokeCallable(initFn, [inst, ...args], kwargs);
-      return inst;
-    }
-    if (callee.kind === "func") {
-      if (++callDepth > MAX_CALL_DEPTH) {
-        throw makeError("stack_overflow", `call depth exceeded (${MAX_CALL_DEPTH})`);
-      }
-      try {
-        if (kwargs.length > 0) spendFuel(kwargs.length);
-        if (callee.params.length > 0) spendFuel(callee.params.length);
-        const fnEnv = makeEnv(null);
-        const kwMap = new Map();
-        for (const kw of kwargs) {
-          meterKey(kw.name);
-          kwMap.set(kw.name, kw.value);
-        }
-        for (let i = 0; i < callee.params.length; i++) {
-          const p = callee.params[i];
-          meterKey(p.name);
-          if (i < args.length) fnEnv.vars.set(p.name, args[i]);
-          else {
-            const kv = kwMap.get(p.name);
-            if (kv !== undefined) fnEnv.vars.set(p.name, kv);
-            else if (p.default) fnEnv.vars.set(p.name, evalExpr(makeEnv(null), p.default));
-            else throw makeError("type_error", `missing argument '${p.name}' for '${callee.name}'`);
-          }
-        }
-        const res = execBlock(fnEnv, callee.body);
-        if (res && res.sig === "return") return res.value;
-        return null;
-      } finally {
-        callDepth--;
-      }
-    }
-    throw makeError("type_error", "object is not callable");
-  }
-
-  function evalExpr(env, node) {
-    spendFuel(1);
-    switch (node.type) {
-      case "Literal": return node.value;
-      case "Ident": return envGet(env, node.name);
-      case "FString": {
-        let out = "";
-        for (const part of node.parts) {
-          const piece = pyStr(evalExpr(env, part), null, 0, spendFuel);
-          if (piece.length > 32) spendFuel(Math.ceil(piece.length / 32));
-          out += piece;
-          if (out.length > MAX_STRING_LEN) throw makeError("memory_limit", "f-string too long");
-        }
-        return out;
-      }
-      case "List": {
-        if (node.items.length > MAX_CONTAINER_LEN) throw makeError("memory_limit", "list too long");
-        chargeAlloc(node.items.length);
-        return { kind: "list", items: node.items.map((x) => evalExpr(env, x)) };
-      }
-      case "Tuple": {
-        if (node.items.length > MAX_CONTAINER_LEN) throw makeError("memory_limit", "tuple too long");
-        chargeAlloc(node.items.length);
-        return { kind: "tuple", items: node.items.map((x) => evalExpr(env, x)) };
-      }
-      case "Dict": {
-        if (node.entries.length > MAX_CONTAINER_LEN) throw makeError("memory_limit", "dict too large");
-        chargeAlloc(node.entries.length);
-        const map = new Map();
-        for (const e of node.entries) {
-          const k = evalExpr(env, e.key);
-          meterKey(k);
-          map.set(k, evalExpr(env, e.value));
-        }
-        return { kind: "dict", map };
-      }
-      case "Unary": {
-        const v = evalExpr(env, node.arg);
-        if (node.op === "not") return !pyTruthy(v);
-        if (node.op === "-") return requireFinite(-toNum(v), "type_error");
-        if (node.op === "+") return requireFinite(+toNum(v), "type_error");
-        if (node.op === "~") return ~Math.trunc(requireFinite(toNum(v), "type_error"));
-        throw makeError("runtime_error", `unknown unary op '${node.op}'`);
-      }
-      case "BinOp":
-        return applyBinOp(node.op, evalExpr(env, node.left), evalExpr(env, node.right));
-      case "BoolOp": {
-        const l = evalExpr(env, node.left);
-        if (node.op === "and") return pyTruthy(l) ? evalExpr(env, node.right) : l;
-        return pyTruthy(l) ? l : evalExpr(env, node.right);
-      }
-      case "Compare": {
-        let cur = evalExpr(env, node.left);
-        for (let i = 0; i < node.ops.length; i++) {
-          const op = node.ops[i];
-          const nxt = evalExpr(env, node.comps[i]);
-          let ok = false;
-          if (op === "==") ok = pyEqual(cur, nxt, spendFuel);
-          else if (op === "!=") ok = !pyEqual(cur, nxt, spendFuel);
-          else if (op === "<" || op === "<=" || op === ">" || op === ">=") {
-            const curNum = typeof cur === "number" || typeof cur === "boolean";
-            const nxtNum = typeof nxt === "number" || typeof nxt === "boolean";
-            if (curNum && nxtNum) {
-              const a = toNum(cur);
-              const b = toNum(nxt);
-              if (op === "<") ok = a < b;
-              else if (op === "<=") ok = a <= b;
-              else if (op === ">") ok = a > b;
-              else ok = a >= b;
-            } else if (typeof cur === "string" && typeof nxt === "string") {
-              meterStrCmp(cur, nxt);
-              if (op === "<") ok = cur < nxt;
-              else if (op === "<=") ok = cur <= nxt;
-              else if (op === ">") ok = cur > nxt;
-              else ok = cur >= nxt;
-            } else {
-              throw makeError("type_error", `'${op}' not supported between instances of '${typeof cur}' and '${typeof nxt}'`);
-            }
-          } else if (op === "in" || op === "not in") {
-            let found = false;
-            if (typeof nxt === "string") {
-              const needle = pyStr(cur, null, 0, spendFuel);
-              spendFuel(Math.max(1, Math.ceil((nxt.length + needle.length) / 16)));
-              found = nxt.includes(needle);
-            } else if (nxt && (nxt.kind === "list" || nxt.kind === "tuple")) {
-              for (let j = 0; j < nxt.items.length; j++) {
-                if ((j & 3) === 0) spendFuel(1);
-                if (pyEqual(nxt.items[j], cur, spendFuel)) {
-                  found = true;
-                  break;
-                }
-              }
-            } else if (nxt && nxt.kind === "dict") {
-              meterKey(cur);
-              found = nxt.map.has(cur);
-            }
-            ok = op === "in" ? found : !found;
-          }
-          if (!ok) return false;
-          cur = nxt;
-        }
-        return true;
-      }
-      case "Ternary":
-        return pyTruthy(evalExpr(env, node.test)) ? evalExpr(env, node.body) : evalExpr(env, node.orelse);
-      case "Member":
-        return evalMember(evalExpr(env, node.object), node.attr);
-      case "Index": {
-        const obj = evalExpr(env, node.object);
-        const idx = evalExpr(env, node.index);
-        if (typeof obj === "string") {
-          const i = resolveSeqIndex(idx, obj.length);
-          return obj[i];
-        }
-        if (obj && (obj.kind === "list" || obj.kind === "tuple")) {
-          const i = resolveSeqIndex(idx, obj.items.length);
-          return obj.items[i];
-        }
-        if (obj && obj.kind === "dict") {
-          meterKey(idx);
-          const v = obj.map.get(idx);
-          if (v === undefined) throw makeError("key_error", `key '${pyStr(idx, null, 0, spendFuel)}' not found`);
-          return v;
-        }
-        throw makeError("type_error", "object is not subscriptable");
-      }
-      case "Slice": {
-        const obj = evalExpr(env, node.object);
-        const seq = typeof obj === "string" ? obj : (obj && (obj.kind === "list" || obj.kind === "tuple") ? obj.items : null);
-        if (seq === null) throw makeError("type_error", "object is not sliceable");
-        const len = seq.length;
-        const stepVal = node.step ? evalExpr(env, node.step) : null;
-        let step = 1;
-        if (stepVal !== null) {
-          const rawStep = toNum(stepVal);
-          if (!Number.isFinite(rawStep)) throw makeError("value_error", "slice step must be finite");
-          step = Math.trunc(rawStep);
-        }
-        if (step === 0) throw makeError("value_error", "slice step cannot be zero");
-        const startVal = node.start ? evalExpr(env, node.start) : null;
-        let start;
-        if (startVal !== null) {
-          const rawStart = toNum(startVal);
-          if (!Number.isFinite(rawStart)) throw makeError("value_error", "slice start must be finite");
-          start = Math.trunc(rawStart);
-        } else {
-          start = step > 0 ? 0 : len - 1;
-        }
-        const stopVal = node.stop ? evalExpr(env, node.stop) : null;
-        let stop;
-        if (stopVal !== null) {
-          const rawStop = toNum(stopVal);
-          if (!Number.isFinite(rawStop)) throw makeError("value_error", "slice stop must be finite");
-          stop = Math.trunc(rawStop);
-        } else {
-          stop = step > 0 ? len : -len - 1;
-        }
-        if (start < 0) start += len;
-        if (stop < 0) stop += len;
-        let sliceLen = 0;
-        if (step > 0) {
-          start = Math.max(0, Math.min(len, start));
-          stop = Math.max(0, Math.min(len, stop));
-          sliceLen = stop > start ? Math.ceil((stop - start) / step) : 0;
-        } else {
-          start = Math.max(-1, Math.min(len - 1, start));
-          stop = Math.max(-1, Math.min(len - 1, stop));
-          sliceLen = start > stop ? Math.ceil((start - stop) / (-step)) : 0;
-        }
-        if (typeof obj === "string") {
-          if (sliceLen > MAX_STRING_LEN) throw makeError("memory_limit", "string slice too long");
-          spendFuel(Math.max(1, Math.ceil(sliceLen / 8)));
-          if (step === 1) return obj.slice(start, stop);
-          const out = [];
-          if (step > 0) {
-            for (let i = start; i < stop; i += step) out.push(seq[i]);
-          } else {
-            for (let i = start; i > stop; i += step) out.push(seq[i]);
-          }
-          return out.join("");
-        }
-        if (sliceLen > MAX_CONTAINER_LEN) throw makeError("memory_limit", "slice exceeds container cap");
-        spendFuel(Math.max(1, Math.ceil(sliceLen / 8)));
-        chargeAlloc(sliceLen);
-        const out = [];
-        if (step > 0) {
-          for (let i = start; i < stop; i += step) out.push(seq[i]);
-        } else {
-          for (let i = start; i > stop; i += step) out.push(seq[i]);
-        }
-        return { kind: obj.kind, items: out };
-      }
-      case "Call": {
-        const callee = evalExpr(env, node.callee);
-        const args = node.args.map((a) => evalExpr(env, a));
-        const kwargs = node.kwargs.map((kw) => ({ name: kw.name, value: evalExpr(env, kw.value) }));
-        return invokeCallable(callee, args, kwargs);
-      }
-      default:
-        throw makeError("runtime_error", `unsupported expression '${node.type}'`);
-    }
-  }
-
-  function execBlock(env, stmts) {
-    for (const stmt of stmts) {
-      spendFuel(1);
-      switch (stmt.type) {
-        case "Pass": break;
-        case "Break": return BREAK_SIG;
-        case "Continue": return CONTINUE_SIG;
-        case "Return": return { sig: "return", value: stmt.value ? evalExpr(env, stmt.value) : null };
-        case "Global":
-          if (stmt.names.length > 0) spendFuel(stmt.names.length);
-          for (const g of stmt.names) {
-            meterKey(g);
-            env.globals.add(g);
-          }
-          break;
-        case "Import":
-          if (stmt.entries.length > 0) spendFuel(stmt.entries.length);
-          for (const e of stmt.entries) {
-            const mod = e.mod === "pyxel" ? pyxelModule : mathModule;
-            envSet(env, e.alias || e.mod, mod);
-          }
-          break;
-        case "ImportFrom":
-          if (stmt.names.length > 0) spendFuel(stmt.names.length * 2);
-          for (const n of stmt.names) {
-            if (n.name === "*") continue;
-            const val = stmt.mod === "pyxel" ? getPyxelMember(n.name) : mathMembers.get(n.name);
-            if (val === undefined) throw makeError("import_error", `cannot import '${n.name}' from '${stmt.mod}'`);
-            envSet(env, n.alias || n.name, val);
-          }
-          break;
-        case "Def": {
-          const fn = astDefMap.get(stmt);
-          if (!fn) throw makeError("runtime_error", `unregistered function '${stmt.name}'`);
-          envSet(env, stmt.name, fn);
-          break;
-        }
-        case "Class": {
-          if (stmt.body.length > 0) spendFuel(stmt.body.length);
-          const cls = astClassMap.get(stmt);
-          if (!cls) throw makeError("runtime_error", `unregistered class '${stmt.name}'`);
-          envSet(env, stmt.name, cls);
-          break;
-        }
-        case "Assign":
-          assignTarget(env, stmt.target, evalExpr(env, stmt.value));
-          break;
-        case "AugAssign": {
-          const cur = evalExpr(env, stmt.target);
-          const rhs = evalExpr(env, stmt.value);
-          const op = stmt.op.slice(0, -1);
-          assignTarget(env, stmt.target, applyBinOp(op, cur, rhs));
-          break;
-        }
-        case "ExprStmt":
-          evalExpr(env, stmt.expr);
-          break;
-        case "If": {
-          let ran = false;
-          for (const br of stmt.branches) {
-            if (pyTruthy(evalExpr(env, br.test))) {
-              const res = execBlock(env, br.body);
-              if (res) return res;
-              ran = true;
-              break;
-            }
-          }
-          if (!ran && stmt.orelse.length > 0) {
-            const res = execBlock(env, stmt.orelse);
-            if (res) return res;
-          }
-          break;
-        }
-        case "While": {
-          while (pyTruthy(evalExpr(env, stmt.test))) {
-            spendFuel(1);
-            const res = execBlock(env, stmt.body);
-            if (res === BREAK_SIG) break;
-            if (res && res.sig === "return") return res;
-          }
-          break;
-        }
-        case "For": {
-          const iter = evalExpr(env, stmt.iter);
-          let iterable = null;
-          if (typeof iter === "string") iterable = iter;
-          else if (iter && (iter.kind === "list" || iter.kind === "tuple")) iterable = iter.items;
-          else if (iter && iter.kind === "dict") iterable = iter.map.keys();
-          else throw makeError("type_error", "object is not iterable");
-          for (const item of iterable) {
-            spendFuel(1);
-            if (stmt.targets.length === 1) {
-              envSet(env, stmt.targets[0], item);
-            } else {
-              if (!item || (item.kind !== "tuple" && item.kind !== "list") || item.items.length !== stmt.targets.length) {
-                throw makeError("value_error", "for unpack mismatch");
-              }
-              spendFuel(stmt.targets.length);
-              for (let k = 0; k < stmt.targets.length; k++) envSet(env, stmt.targets[k], item.items[k]);
-            }
-            const res = execBlock(env, stmt.body);
-            if (res === BREAK_SIG) break;
-            if (res && res.sig === "return") return res;
-          }
-          break;
-        }
-        default:
-          throw makeError("runtime_error", `unsupported statement '${stmt.type}'`);
-      }
-    }
-    return null;
-  }
-
-  // Parse, statically security-check, and pre-register all Def/Class AST nodes deterministically.
-  const ast = parsePython(parsed.source);
-  validateAstSecurity(ast);
-
-  const funcNameCounters = new Map();
-  const classNameCounters = new Map();
-
-  function allocUniqueKey(map, counters, baseName) {
-    let n = counters.get(baseName);
-    if (n === undefined) {
-      if (!map.has(baseName)) {
-        counters.set(baseName, 2);
-        return baseName;
-      }
-      n = 2;
-    }
-    while (map.has(`${baseName}#${n}`)) n++;
-    counters.set(baseName, n + 1);
-    return `${baseName}#${n}`;
-  }
-
-  function registerClassNode(node) {
-    if (astClassMap.has(node)) return;
-    const clsKey = allocUniqueKey(classesByName, classNameCounters, node.name);
+  const clsCount = dv.getUint32(st.pos, true);
+  st.pos += 4;
+  for (let i = 0; i < clsCount; i++) {
+    const clsName = readU16Str(dv, st);
+    const mCount = dv.getUint16(st.pos, true);
+    st.pos += 2;
     const methods = new Map();
-    for (const s of node.body) {
-      if (s.type === "Def") {
-        const fnName = `${clsKey}.${s.name}`;
-        const fn = Object.freeze({ kind: "func", name: fnName, params: s.params, body: s.body });
-        methods.set(s.name, fn);
-        funcsByName.set(fnName, fn);
-        astDefMap.set(s, fn);
-      }
+    for (let m = 0; m < mCount; m++) {
+      const shortName = readU16Str(dv, st);
+      const fullName = readU16Str(dv, st);
+      methods.set(shortName, fullName);
     }
-    const cls = Object.freeze({ kind: "class", name: clsKey, methods });
-    classesByName.set(clsKey, cls);
-    astClassMap.set(node, cls);
+    classesByName.set(clsName, methods);
+  }
+  return { funcsByName, classesByName };
+}
+
+function decodePyx1Val(dv, st) {
+  const tag = dv.getUint8(st.pos++);
+  switch (tag) {
+    case 0: return { t: "none" };
+    case 1: return { t: "bool", v: dv.getUint8(st.pos++) !== 0 };
+    case 2: {
+      const v = dv.getFloat64(st.pos, true);
+      st.pos += 8;
+      return { t: "num", v };
+    }
+    case 3: return { t: "str", v: readU16Str(dv, st) };
+    case 4: {
+      const mid = dv.getUint8(st.pos++);
+      return { t: "mod", name: mid === 0 ? "pyxel" : "math" };
+    }
+    case 5: return { t: "fn", name: readU16Str(dv, st) };
+    case 6: return { t: "cls", name: readU16Str(dv, st) };
+    case 7: {
+      const fn = readU16Str(dv, st);
+      const id = dv.getUint32(st.pos, true);
+      st.pos += 4;
+      return { t: "bound", fn, self: { t: "ref", id } };
+    }
+    case 8: {
+      const id = dv.getUint32(st.pos, true);
+      st.pos += 4;
+      return { t: "ref", id };
+    }
+    default:
+      throw new Error(`unknown PYX1 value tag ${tag}`);
+  }
+}
+
+function decodePyx1StateToJson(bytes) {
+  if (bytes.length < 44) throw new Error("truncated PYX1 state");
+  if (bytes[0] !== 0x50 || bytes[1] !== 0x59 || bytes[2] !== 0x58 || bytes[3] !== 0x31) {
+    throw new Error("bad PYX1 magic");
+  }
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const screenW = dv.getUint16(4, true);
+  const screenH = dv.getUint16(6, true);
+  const frameCount = dv.getUint32(8, true);
+  const rngState = dv.getUint32(12, true);
+  const halted = bytes[16] !== 0;
+  const hasU = bytes[17] !== 0;
+  const hasD = bytes[18] !== 0;
+  const kdLen = dv.getUint16(20, true);
+  const pkdLen = dv.getUint16(22, true);
+  const audLen = dv.getUint16(24, true);
+  const heapCount = dv.getUint32(28, true);
+  const globalsCount = dv.getUint32(32, true);
+
+  const st = { pos: 44 };
+  const fbLen = screenW * screenH;
+  const fbBytes = bytes.subarray(st.pos, st.pos + fbLen);
+  st.pos += fbLen;
+  const stoBytes = bytes.subarray(st.pos, st.pos + STORAGE_BYTES);
+  st.pos += STORAGE_BYTES;
+
+  const keysDown = new Array(kdLen);
+  for (let i = 0; i < kdLen; i++) {
+    keysDown[i] = dv.getInt32(st.pos, true);
+    st.pos += 4;
+  }
+  const prevKeysDown = new Array(pkdLen);
+  for (let i = 0; i < pkdLen; i++) {
+    prevKeysDown[i] = dv.getInt32(st.pos, true);
+    st.pos += 4;
+  }
+  const audioEvents = new Array(audLen);
+  for (let i = 0; i < audLen; i++) {
+    const channel = dv.getInt32(st.pos, true);
+    const sound = dv.getInt32(st.pos + 4, true);
+    const frame = dv.getUint32(st.pos + 8, true);
+    st.pos += 12;
+    audioEvents[i] = { kind: "play", channel, sound, frame, muted: true };
   }
 
-  function registerDefNode(node) {
-    if (astDefMap.has(node)) return;
-    const fnKey = allocUniqueKey(funcsByName, funcNameCounters, node.name);
-    const fn = Object.freeze({ kind: "func", name: fnKey, params: node.params, body: node.body });
-    funcsByName.set(fnKey, fn);
-    astDefMap.set(node, fn);
+  const globals = new Array(globalsCount);
+  for (let i = 0; i < globalsCount; i++) {
+    const k = readU16Str(dv, st);
+    const v = decodePyx1Val(dv, st);
+    globals[i] = [k, v];
+  }
+  const updateFn = hasU ? decodePyx1Val(dv, st) : null;
+  const drawFn = hasD ? decodePyx1Val(dv, st) : null;
+
+  const heap = new Array(heapCount);
+  for (let id = 0; id < heapCount; id++) {
+    const htag = dv.getUint8(st.pos++);
+    if (htag === 0 || htag === 1) {
+      const cnt = dv.getUint32(st.pos, true);
+      st.pos += 4;
+      const items = new Array(cnt);
+      for (let k = 0; k < cnt; k++) items[k] = decodePyx1Val(dv, st);
+      heap[id] = { t: htag === 0 ? "list" : "tuple", items };
+    } else if (htag === 2) {
+      const cnt = dv.getUint32(st.pos, true);
+      st.pos += 4;
+      const entries = new Array(cnt);
+      for (let k = 0; k < cnt; k++) {
+        entries[k] = [decodePyx1Val(dv, st), decodePyx1Val(dv, st)];
+      }
+      heap[id] = { t: "dict", entries };
+    } else if (htag === 3) {
+      const clsName = readU16Str(dv, st);
+      const cnt = dv.getUint32(st.pos, true);
+      st.pos += 4;
+      const fields = new Array(cnt);
+      for (let k = 0; k < cnt; k++) {
+        const fk = readU16Str(dv, st);
+        const fv = decodePyx1Val(dv, st);
+        fields[k] = [fk, fv];
+      }
+      heap[id] = { t: "inst", clsName, fields };
+    } else {
+      throw new Error(`unknown PYX1 heap tag ${htag}`);
+    }
   }
 
-  // Pass 1: register top-level Def/Class nodes first so canonical bare names remain stable.
-  for (const stmt of ast.body) {
-    if (stmt.type === "Def") registerDefNode(stmt);
-    else if (stmt.type === "Class") registerClassNode(stmt);
+  return {
+    screenW,
+    screenH,
+    fbBase64: base64FromBytes(fbBytes),
+    storageBase64: base64FromBytes(stoBytes),
+    keysDown,
+    prevKeysDown,
+    frameCount,
+    halted,
+    rngState,
+    audioEvents,
+    updateFn,
+    drawFn,
+    heap,
+    globals,
+  };
+}
+
+function validateAndEncodeJsonToPyx1(s, funcsByName, classesByName, targetBuf) {
+  if (!s || typeof s !== "object") return { ok: false, code: "invalid_payload", reason: "missing vm state" };
+  if (!Number.isInteger(s.screenW) || s.screenW < 1 || s.screenW > MAX_DIM ||
+      !Number.isInteger(s.screenH) || s.screenH < 1 || s.screenH > MAX_DIM) {
+    return { ok: false, code: "invalid_payload", reason: "invalid screen dimensions in save" };
   }
-  // Pass 2: walk entire AST deterministically so runtime-created nested Def/Class restore cleanly.
-  function registerNestedDefs(node) {
-    if (!node || typeof node !== "object") return;
-    if (Array.isArray(node)) {
-      for (const item of node) registerNestedDefs(item);
-      return;
+  if (!Number.isInteger(s.frameCount) || s.frameCount < 0) {
+    return { ok: false, code: "invalid_payload", reason: "invalid frameCount in save" };
+  }
+  if (!Array.isArray(s.heap) || s.heap.length > MAX_TOTAL_ALLOC ||
+      !Array.isArray(s.globals) || s.globals.length > MAX_CONTAINER_LEN) {
+    return { ok: false, code: "invalid_payload", reason: "invalid heap/globals in save" };
+  }
+  const nextKeysDown = [];
+  if (s.keysDown !== undefined) {
+    if (!Array.isArray(s.keysDown) || s.keysDown.length > 256) {
+      return { ok: false, code: "invalid_payload", reason: "invalid keysDown in save" };
     }
-    if (node.type === "Class") {
-      registerClassNode(node);
-      for (const s of node.body) {
-        if (s.type === "Def") registerNestedDefs(s.body);
-        else registerNestedDefs(s);
-      }
-      return;
-    }
-    if (node.type === "Def") {
-      registerDefNode(node);
-    }
-    for (const key of Object.keys(node)) {
-      if (key === "type" || key === "line" || key === "params") continue;
-      const val = node[key];
-      if (val && typeof val === "object") registerNestedDefs(val);
+    for (const k of s.keysDown) {
+      if (!Number.isInteger(k)) return { ok: false, code: "invalid_payload", reason: "invalid key code in save" };
+      nextKeysDown.push(k);
     }
   }
-  registerNestedDefs(ast);
-
-  // Run module top-level once.
-  const topEnv = makeEnv(null);
-  fuelUsed = 0;
-  totalAlloc = 0;
-  execBlock(topEnv, ast.body);
-
-  // Serialize VM heap iteratively using explicit worklist queue (Map-backed, cycle-safe, O(1) call stack).
-  function serializeState() {
-    const heap = [];
-    const objToId = new WeakMap();
-    const queue = [];
-
-    function encRef(val) {
-      if (val === null) return { t: "none" };
-      if (typeof val === "boolean") return { t: "bool", v: val };
-      if (typeof val === "number") return { t: "num", v: val };
-      if (typeof val === "string") return { t: "str", v: val };
-      if (typeof val === "object") {
-        if (val.kind === "module") return { t: "mod", name: val.name };
-        if (val.kind === "func") return { t: "fn", name: val.name };
-        if (val.kind === "class") return { t: "cls", name: val.name };
-        if (val.kind === "bound" && val.fn && val.fn.kind === "func" && val.self && val.self.kind === "instance") {
-          return { t: "bound", fn: val.fn.name, self: encRef(val.self) };
+  const nextPrevKeysDown = [];
+  if (s.prevKeysDown !== undefined) {
+    if (!Array.isArray(s.prevKeysDown) || s.prevKeysDown.length > 256) {
+      return { ok: false, code: "invalid_payload", reason: "invalid prevKeysDown in save" };
+    }
+    for (const k of s.prevKeysDown) {
+      if (!Number.isInteger(k)) return { ok: false, code: "invalid_payload", reason: "invalid prev key code in save" };
+      nextPrevKeysDown.push(k);
+    }
+  }
+  if (s.halted !== undefined && typeof s.halted !== "boolean") {
+    return { ok: false, code: "invalid_payload", reason: "invalid halted flag in save" };
+  }
+  if (s.rngState !== undefined && (!Number.isInteger(s.rngState) || s.rngState < 0 || s.rngState > 0xffffffff)) {
+    return { ok: false, code: "invalid_payload", reason: "invalid rngState in save" };
+  }
+  const nextAudioEvents = [];
+  if (s.audioEvents !== undefined) {
+    if (!Array.isArray(s.audioEvents) || s.audioEvents.length > MAX_AUDIO_EVENTS) {
+      return { ok: false, code: "invalid_payload", reason: "invalid audioEvents in save" };
+    }
+    for (const ev of s.audioEvents) {
+      if (!ev || typeof ev !== "object" || Array.isArray(ev)) {
+        return { ok: false, code: "invalid_payload", reason: "invalid audioEvent entry in save" };
+      }
+      for (const k of Object.keys(ev)) {
+        if (k !== "kind" && k !== "channel" && k !== "sound" && k !== "frame" && k !== "muted") {
+          return { ok: false, code: "invalid_payload", reason: `unexpected audioEvent field '${k}' in save` };
         }
-        if (val.kind !== "list" && val.kind !== "tuple" && val.kind !== "dict" && val.kind !== "instance") {
-          return { t: "none" };
-        }
-        if (objToId.has(val)) return { t: "ref", id: objToId.get(val) };
-        const id = heap.length;
-        objToId.set(val, id);
-        heap.push(null);
-        queue.push({ id, val });
-        return { t: "ref", id };
       }
-      return { t: "none" };
-    }
-
-    function encCallback(cb) {
-      if (!cb || typeof cb !== "object") return null;
-      if (cb.kind === "func") return { t: "fn", name: cb.name };
-      if (cb.kind === "bound" && cb.fn && cb.fn.kind === "func" && cb.self && cb.self.kind === "instance") {
-        return { t: "bound", fn: cb.fn.name, self: encRef(cb.self) };
+      if (
+        ev.kind !== "play" ||
+        !Number.isInteger(ev.channel) ||
+        !Number.isInteger(ev.sound) ||
+        !Number.isInteger(ev.frame) || ev.frame < 0 ||
+        (ev.muted !== undefined && typeof ev.muted !== "boolean")
+      ) {
+        return { ok: false, code: "invalid_payload", reason: "malformed audioEvent entry in save" };
       }
-      return null;
+      nextAudioEvents.push({ channel: ev.channel, sound: ev.sound, frame: ev.frame });
     }
-
-    const globalEntries = [];
-    for (const [k, v] of globals.entries()) {
-      globalEntries.push([k, encRef(v)]);
-    }
-    const encodedUpdateFn = encCallback(updateFn);
-    const encodedDrawFn = encCallback(drawFn);
-
-    for (let qHead = 0; qHead < queue.length; qHead++) {
-      const { id, val } = queue[qHead];
-      if (val.kind === "list" || val.kind === "tuple") {
-        const items = new Array(val.items.length);
-        for (let i = 0; i < val.items.length; i++) items[i] = encRef(val.items[i]);
-        heap[id] = { t: val.kind, items };
-      } else if (val.kind === "dict") {
-        const entries = [];
-        for (const [k, v] of val.map.entries()) entries.push([encRef(k), encRef(v)]);
-        heap[id] = { t: "dict", entries };
-      } else if (val.kind === "instance") {
-        const fields = [];
-        for (const [k, v] of val.fields.entries()) fields.push([k, encRef(v)]);
-        heap[id] = { t: "inst", clsName: val.clsName, fields };
-      }
-    }
-
-    return {
-      screenW,
-      screenH,
-      fbBase64: base64FromBytes(fb),
-      storageBase64: base64FromBytes(storage),
-      keysDown: [...keysDown],
-      prevKeysDown: [...prevKeysDown],
-      frameCount,
-      halted,
-      rngState,
-      audioEvents: audioEvents.map((e) => ({ ...e })),
-      updateFn: encodedUpdateFn,
-      drawFn: encodedDrawFn,
-      heap,
-      globals: globalEntries,
-    };
   }
 
-  // Validate & deserialize VM state iteratively with O(N) 3-color DFS cycle check and full heap validation.
-  function restoreState(s) {
-    if (!s || typeof s !== "object") return { ok: false, code: "invalid_payload", reason: "missing vm state" };
-    if (!Number.isInteger(s.screenW) || s.screenW < 1 || s.screenW > MAX_DIM ||
-        !Number.isInteger(s.screenH) || s.screenH < 1 || s.screenH > MAX_DIM) {
-      return { ok: false, code: "invalid_payload", reason: "invalid screen dimensions in save" };
+  // Count total element slots across ALL heap entries (including unreferenced) before DFS.
+  let totalHeapSlots = 0;
+  for (let id = 0; id < s.heap.length; id++) {
+    const node = s.heap[id];
+    if (!node || typeof node !== "object") {
+      return { ok: false, code: "invalid_payload", reason: "invalid heap node in save" };
     }
-    if (!Number.isInteger(s.frameCount) || s.frameCount < 0) {
-      return { ok: false, code: "invalid_payload", reason: "invalid frameCount in save" };
-    }
-    if (!Array.isArray(s.heap) || s.heap.length > MAX_TOTAL_ALLOC ||
-        !Array.isArray(s.globals) || s.globals.length > MAX_CONTAINER_LEN) {
-      return { ok: false, code: "invalid_payload", reason: "invalid heap/globals in save" };
-    }
-    const nextKeysDown = [];
-    if (s.keysDown !== undefined) {
-      if (!Array.isArray(s.keysDown) || s.keysDown.length > 256) {
-        return { ok: false, code: "invalid_payload", reason: "invalid keysDown in save" };
+    if (node.t === "list" || node.t === "tuple") {
+      if (!Array.isArray(node.items) || node.items.length > MAX_CONTAINER_LEN) {
+        return { ok: false, code: "corrupt_heap_ref", reason: "invalid heap list/tuple in save" };
       }
-      for (const k of s.keysDown) {
-        if (!Number.isInteger(k)) {
-          return { ok: false, code: "invalid_payload", reason: "invalid key code in save" };
-        }
-        nextKeysDown.push(k);
+      totalHeapSlots += node.items.length;
+    } else if (node.t === "dict") {
+      if (!Array.isArray(node.entries) || node.entries.length > MAX_CONTAINER_LEN) {
+        return { ok: false, code: "corrupt_heap_ref", reason: "invalid heap dict in save" };
       }
-    }
-    const nextPrevKeysDown = [];
-    if (s.prevKeysDown !== undefined) {
-      if (!Array.isArray(s.prevKeysDown) || s.prevKeysDown.length > 256) {
-        return { ok: false, code: "invalid_payload", reason: "invalid prevKeysDown in save" };
+      totalHeapSlots += node.entries.length;
+    } else if (node.t === "inst") {
+      if (typeof node.clsName !== "string" || !classesByName.has(node.clsName) ||
+          !Array.isArray(node.fields) || node.fields.length > MAX_CONTAINER_LEN) {
+        return { ok: false, code: "corrupt_heap_ref", reason: "invalid heap instance in save" };
       }
-      for (const k of s.prevKeysDown) {
-        if (!Number.isInteger(k)) {
-          return { ok: false, code: "invalid_payload", reason: "invalid prev key code in save" };
-        }
-        nextPrevKeysDown.push(k);
-      }
+      totalHeapSlots += 1 + node.fields.length;
+    } else {
+      return { ok: false, code: "invalid_payload", reason: `unknown heap node tag '${String(node.t)}' in save` };
     }
-    if (s.halted !== undefined && typeof s.halted !== "boolean") {
-      return { ok: false, code: "invalid_payload", reason: "invalid halted flag in save" };
+    if (totalHeapSlots > MAX_TOTAL_ALLOC) {
+      return { ok: false, code: "alloc_limit", reason: `restored heap exceeds allocation cap (${MAX_TOTAL_ALLOC})` };
     }
-    if (s.rngState !== undefined && (!Number.isInteger(s.rngState) || s.rngState < 0 || s.rngState > 0xffffffff)) {
-      return { ok: false, code: "invalid_payload", reason: "invalid rngState in save" };
-    }
-    const nextAudioEvents = [];
-    if (s.audioEvents !== undefined) {
-      if (!Array.isArray(s.audioEvents) || s.audioEvents.length > MAX_AUDIO_EVENTS) {
-        return { ok: false, code: "invalid_payload", reason: "invalid audioEvents in save" };
-      }
-      for (const ev of s.audioEvents) {
-        if (!ev || typeof ev !== "object" || Array.isArray(ev)) {
-          return { ok: false, code: "invalid_payload", reason: "invalid audioEvent entry in save" };
-        }
-        for (const k of Object.keys(ev)) {
-          if (k !== "kind" && k !== "channel" && k !== "sound" && k !== "frame" && k !== "muted") {
-            return { ok: false, code: "invalid_payload", reason: `unexpected audioEvent field '${k}' in save` };
-          }
-        }
-        if (
-          ev.kind !== "play" ||
-          !Number.isInteger(ev.channel) ||
-          !Number.isInteger(ev.sound) ||
-          !Number.isInteger(ev.frame) || ev.frame < 0 ||
-          (ev.muted !== undefined && typeof ev.muted !== "boolean")
-        ) {
-          return { ok: false, code: "invalid_payload", reason: "malformed audioEvent entry in save" };
-        }
-        nextAudioEvents.push({
-          kind: "play",
-          channel: ev.channel,
-          sound: ev.sound,
-          frame: ev.frame,
-          muted: true,
-        });
-      }
-    }
+  }
 
-    // Count total element slots across ALL heap entries (including unreferenced) before DFS.
-    let totalHeapSlots = 0;
-    for (let id = 0; id < s.heap.length; id++) {
-      const node = s.heap[id];
-      if (!node || typeof node !== "object") {
-        return { ok: false, code: "invalid_payload", reason: "invalid heap node in save" };
-      }
-      if (node.t === "list" || node.t === "tuple") {
-        if (!Array.isArray(node.items) || node.items.length > MAX_CONTAINER_LEN) {
-          return { ok: false, code: "corrupt_heap_ref", reason: "invalid heap list/tuple in save" };
-        }
-        totalHeapSlots += node.items.length;
-      } else if (node.t === "dict") {
-        if (!Array.isArray(node.entries) || node.entries.length > MAX_CONTAINER_LEN) {
-          return { ok: false, code: "corrupt_heap_ref", reason: "invalid heap dict in save" };
-        }
-        totalHeapSlots += node.entries.length;
-      } else if (node.t === "inst") {
-        if (typeof node.clsName !== "string" || !classesByName.has(node.clsName) ||
-            !Array.isArray(node.fields) || node.fields.length > MAX_CONTAINER_LEN) {
-          return { ok: false, code: "corrupt_heap_ref", reason: "invalid heap instance in save" };
-        }
-        totalHeapSlots += 1 + node.fields.length;
-      } else {
-        return { ok: false, code: "invalid_payload", reason: `unknown heap node tag '${String(node.t)}' in save` };
-      }
-      if (totalHeapSlots > MAX_TOTAL_ALLOC) {
-        return { ok: false, code: "alloc_limit", reason: `restored heap exceeds allocation cap (${MAX_TOTAL_ALLOC})` };
-      }
-    }
-
-    // Iterative O(N) 3-color cycle check (0=unvisited, 1=visiting, 2=done) across heap graph.
-    const color = new Uint8Array(s.heap.length);
-    function extractChildRef(val, out) {
-      if (!val || typeof val !== "object") return true;
-      if (val.t === "ref") {
-        if (!Number.isInteger(val.id) || val.id < 0 || val.id >= s.heap.length) return false;
-        out.push(val.id);
-        return true;
-      }
-      if (val.t === "bound") {
-        if (typeof val.fn !== "string" || !funcsByName.has(val.fn)) return false;
-        if (!val.self || typeof val.self !== "object" || val.self.t !== "ref") return false;
-        if (!Number.isInteger(val.self.id) || val.self.id < 0 || val.self.id >= s.heap.length) return false;
-        const targetNode = s.heap[val.self.id];
-        if (!targetNode || targetNode.t !== "inst") return false;
-        out.push(val.self.id);
-        return true;
-      }
+  // Iterative O(N) 3-color cycle check (0=unvisited, 1=visiting, 2=done) across heap graph.
+  const color = new Uint8Array(s.heap.length);
+  function extractChildRef(val, out) {
+    if (!val || typeof val !== "object") return true;
+    if (val.t === "ref") {
+      if (!Number.isInteger(val.id) || val.id < 0 || val.id >= s.heap.length) return false;
+      out.push(val.id);
       return true;
     }
+    if (val.t === "bound") {
+      if (typeof val.fn !== "string" || !funcsByName.has(val.fn)) return false;
+      if (!val.self || typeof val.self !== "object" || val.self.t !== "ref") return false;
+      if (!Number.isInteger(val.self.id) || val.self.id < 0 || val.self.id >= s.heap.length) return false;
+      const targetNode = s.heap[val.self.id];
+      if (!targetNode || targetNode.t !== "inst") return false;
+      out.push(val.self.id);
+      return true;
+    }
+    return true;
+  }
 
-    for (let id = 0; id < s.heap.length; id++) {
-      if (color[id] !== 0) continue;
-      const stack = [{ id, idx: 0, edges: null }];
-      color[id] = 1;
-      while (stack.length > 0) {
-        const top = stack[stack.length - 1];
-        if (top.edges === null) {
-          const node = s.heap[top.id];
-          const edges = [];
-          if (node.t === "list" || node.t === "tuple") {
-            for (const it of node.items) {
-              if (!extractChildRef(it, edges)) {
-                return { ok: false, code: "corrupt_heap_ref", reason: "invalid heap reference in save" };
-              }
-            }
-          } else if (node.t === "dict") {
-            for (const pair of node.entries) {
-              if (!Array.isArray(pair) || pair.length !== 2) {
-                return { ok: false, code: "invalid_payload", reason: "bad dict entry in save" };
-              }
-              if (!extractChildRef(pair[0], edges) || !extractChildRef(pair[1], edges)) {
-                return { ok: false, code: "corrupt_heap_ref", reason: "invalid heap reference in save" };
-              }
-            }
-          } else if (node.t === "inst") {
-            for (const pair of node.fields) {
-              if (!Array.isArray(pair) || pair.length !== 2 || typeof pair[0] !== "string" || pair[0].length === 0 || pair[0].length > MAX_STRING_LEN) {
-                return { ok: false, code: "invalid_payload", reason: "bad instance field in save" };
-              }
-              if (!extractChildRef(pair[1], edges)) {
-                return { ok: false, code: "corrupt_heap_ref", reason: "invalid heap reference in save" };
-              }
-            }
-          }
-          top.edges = edges;
-        }
-        if (top.idx < top.edges.length) {
-          const nxt = top.edges[top.idx++];
-          if (color[nxt] === 1) {
-            return { ok: false, code: "cyclic_heap", reason: "cycle detected in save heap graph" };
-          }
-          if (color[nxt] === 0) {
-            color[nxt] = 1;
-            stack.push({ id: nxt, idx: 0, edges: null });
-          }
-        } else {
-          color[top.id] = 2;
-          stack.pop();
-        }
-      }
-    }
-
-    let nextFb;
-    let nextStorage;
-    try {
-      nextFb = bytesFromBase64(s.fbBase64);
-      nextStorage = bytesFromBase64(s.storageBase64);
-    } catch {
-      return { ok: false, code: "invalid_payload", reason: "corrupt base64 in save" };
-    }
-    if (nextFb.length !== s.screenW * s.screenH || nextStorage.length !== STORAGE_BYTES) {
-      return { ok: false, code: "invalid_payload_size", reason: "save buffer size mismatch" };
-    }
-    for (let i = 0; i < nextFb.length; i++) {
-      if (nextFb[i] >= 16) {
-        return { ok: false, code: "invalid_payload", reason: "framebuffer pixel index out of 0..15 range in save" };
-      }
-    }
-
-    // Two-pass iterative heap decoding: Pass 1 creates shells for ALL 0..s.heap.length - 1 nodes.
-    const decodedHeap = new Map();
-    for (let id = 0; id < s.heap.length; id++) {
-      const node = s.heap[id];
-      if (node.t === "list") decodedHeap.set(id, { kind: "list", items: [] });
-      else if (node.t === "tuple") decodedHeap.set(id, { kind: "tuple", items: [] });
-      else if (node.t === "dict") decodedHeap.set(id, { kind: "dict", map: new Map() });
-      else if (node.t === "inst") decodedHeap.set(id, { kind: "instance", clsName: node.clsName, fields: new Map() });
-      else return { ok: false, code: "invalid_payload", reason: `unknown heap node tag '${String(node && node.t)}' in save` };
-    }
-
-    function decLeafOrRef(val) {
-      if (!val || typeof val !== "object") throw makeError("invalid_payload", "bad encoded value");
-      switch (val.t) {
-        case "none": return null;
-        case "bool":
-          if (typeof val.v !== "boolean") throw makeError("invalid_payload", "bad boolean");
-          return val.v;
-        case "num":
-          if (typeof val.v !== "number" || !Number.isFinite(val.v)) throw makeError("invalid_payload", "bad number");
-          return val.v;
-        case "str":
-          if (typeof val.v !== "string" || val.v.length > MAX_STRING_LEN) throw makeError("invalid_payload", "bad string");
-          return val.v;
-        case "mod":
-          if (val.name === "pyxel") return pyxelModule;
-          if (val.name === "math") return mathModule;
-          throw makeError("invalid_payload", `unknown module '${String(val.name)}'`);
-        case "fn": {
-          if (typeof val.name !== "string") throw makeError("invalid_payload", "bad function name");
-          const fn = funcsByName.get(val.name);
-          if (!fn) throw makeError("invalid_payload", `missing function ${val.name}`);
-          return fn;
-        }
-        case "cls": {
-          if (typeof val.name !== "string") throw makeError("invalid_payload", "bad class name");
-          const cls = classesByName.get(val.name);
-          if (!cls) throw makeError("invalid_payload", `missing class ${val.name}`);
-          return cls;
-        }
-        case "bound": {
-          if (typeof val.fn !== "string") throw makeError("invalid_payload", "bad bound method name");
-          const fn = funcsByName.get(val.fn);
-          if (!fn) throw makeError("invalid_payload", `missing bound function ${val.fn}`);
-          if (!val.self || typeof val.self !== "object" || val.self.t !== "ref") {
-            throw makeError("corrupt_heap_ref", "bound method self must be a heap ref");
-          }
-          if (!Number.isInteger(val.self.id) || val.self.id < 0 || val.self.id >= s.heap.length) {
-            throw makeError("corrupt_heap_ref", "invalid bound self heap ref");
-          }
-          const selfNode = s.heap[val.self.id];
-          if (!selfNode || selfNode.t !== "inst") {
-            throw makeError("invalid_payload", "bound method self must reference an instance");
-          }
-          const cls = classesByName.get(selfNode.clsName);
-          const prefix = `${selfNode.clsName}.`;
-          if (!cls || !val.fn.startsWith(prefix) || cls.methods.get(val.fn.slice(prefix.length)) !== fn) {
-            throw makeError("invalid_payload", `bound method '${val.fn}' does not belong to class '${selfNode.clsName}'`);
-          }
-          return { kind: "bound", fn, self: decodedHeap.get(val.self.id) };
-        }
-        case "ref": {
-          if (!Number.isInteger(val.id) || val.id < 0 || val.id >= s.heap.length) {
-            throw makeError("corrupt_heap_ref", "invalid heap ref");
-          }
-          return decodedHeap.get(val.id);
-        }
-        default:
-          throw makeError("invalid_payload", `unknown tag ${val.t}`);
-      }
-    }
-
-    function decodeCallback(raw, label) {
-      if (raw === null) return null;
-      if (typeof raw === "string") {
-        const fn = funcsByName.get(raw);
-        if (!fn) throw makeError("invalid_payload", `unknown ${label}`);
-        return fn;
-      }
-      if (raw && typeof raw === "object" && (raw.t === "fn" || raw.t === "bound")) {
-        return decLeafOrRef(raw);
-      }
-      throw makeError("invalid_payload", `invalid ${label}`);
-    }
-
-    // Pass 2: iteratively populate and validate ALL 0..s.heap.length - 1 heap nodes (including unreferenced) and roots.
-    const nextGlobals = new Map();
-    let nextUpdate = null;
-    let nextDraw = null;
-    try {
-      for (let id = 0; id < s.heap.length; id++) {
-        const node = s.heap[id];
-        const shell = decodedHeap.get(id);
+  for (let id = 0; id < s.heap.length; id++) {
+    if (color[id] !== 0) continue;
+    const stack = [{ id, idx: 0, edges: null }];
+    color[id] = 1;
+    while (stack.length > 0) {
+      const top = stack[stack.length - 1];
+      if (top.edges === null) {
+        const node = s.heap[top.id];
+        const edges = [];
         if (node.t === "list" || node.t === "tuple") {
-          for (let i = 0; i < node.items.length; i++) {
-            shell.items.push(decLeafOrRef(node.items[i]));
+          for (const it of node.items) {
+            if (!extractChildRef(it, edges)) return { ok: false, code: "corrupt_heap_ref", reason: "invalid heap reference in save" };
           }
         } else if (node.t === "dict") {
           for (const pair of node.entries) {
-            if (!Array.isArray(pair) || pair.length !== 2) {
-              throw makeError("invalid_payload", "bad dict entry in save");
-            }
-            shell.map.set(decLeafOrRef(pair[0]), decLeafOrRef(pair[1]));
+            if (!Array.isArray(pair) || pair.length !== 2) return { ok: false, code: "invalid_payload", reason: "bad dict entry in save" };
+            if (!extractChildRef(pair[0], edges) || !extractChildRef(pair[1], edges)) return { ok: false, code: "corrupt_heap_ref", reason: "invalid heap reference in save" };
           }
         } else if (node.t === "inst") {
           for (const pair of node.fields) {
             if (!Array.isArray(pair) || pair.length !== 2 || typeof pair[0] !== "string" || pair[0].length === 0 || pair[0].length > MAX_STRING_LEN) {
-              throw makeError("invalid_payload", "bad instance field in save");
+              return { ok: false, code: "invalid_payload", reason: "bad instance field in save" };
             }
-            shell.fields.set(pair[0], decLeafOrRef(pair[1]));
+            if (!extractChildRef(pair[1], edges)) return { ok: false, code: "corrupt_heap_ref", reason: "invalid heap reference in save" };
           }
         }
+        top.edges = edges;
       }
-      for (const pair of s.globals) {
-        if (!Array.isArray(pair) || pair.length !== 2 || typeof pair[0] !== "string" || pair[0].length === 0 || pair[0].length > MAX_STRING_LEN) {
-          throw makeError("invalid_payload", "bad global entry");
+      if (top.idx < top.edges.length) {
+        const nxt = top.edges[top.idx++];
+        if (color[nxt] === 1) return { ok: false, code: "cyclic_heap", reason: "cycle detected in save heap graph" };
+        if (color[nxt] === 0) {
+          color[nxt] = 1;
+          stack.push({ id: nxt, idx: 0, edges: null });
         }
-        nextGlobals.set(pair[0], decLeafOrRef(pair[1]));
+      } else {
+        color[top.id] = 2;
+        stack.pop();
       }
-      nextUpdate = decodeCallback(s.updateFn, "updateFn");
-      nextDraw = decodeCallback(s.drawFn, "drawFn");
-    } catch (err) {
-      return { ok: false, code: err.code || "invalid_payload", reason: err.message };
     }
-
-    const nextLiveAlloc = countLiveAlloc(nextGlobals, [nextUpdate, nextDraw]);
-    if (nextLiveAlloc > MAX_TOTAL_ALLOC) {
-      return { ok: false, code: "alloc_limit", reason: `restored heap exceeds allocation cap (${MAX_TOTAL_ALLOC})` };
-    }
-
-    // Atomic commit.
-    screenW = s.screenW;
-    screenH = s.screenH;
-    fb = nextFb;
-    storage.set(nextStorage);
-    globals.clear();
-    for (const [k, v] of nextGlobals.entries()) globals.set(k, v);
-    keysDown.clear();
-    for (const k of nextKeysDown) keysDown.add(k);
-    prevKeysDown.clear();
-    for (const k of nextPrevKeysDown) prevKeysDown.add(k);
-    frameCount = s.frameCount;
-    halted = s.halted ?? false;
-    rngState = s.rngState !== undefined ? (s.rngState >>> 0) : 0x9e3779b9;
-    audioEvents.length = 0;
-    for (const ev of nextAudioEvents) audioEvents.push(ev);
-    updateFn = nextUpdate;
-    drawFn = nextDraw;
-    totalAlloc = nextLiveAlloc;
-    dirty = true;
-    lastError = null;
-    return { ok: true };
   }
 
-  return {
-    getDims: () => ({ width: screenW, height: screenH }),
-    getRgba() {
-      const rgba = new Uint8Array(screenW * screenH * 4);
-      for (let i = 0; i < fb.length; i++) {
-        const p = fb[i] * 3;
-        const o = i * 4;
-        rgba[o] = PYXEL_PALETTE[p];
-        rgba[o + 1] = PYXEL_PALETTE[p + 1];
-        rgba[o + 2] = PYXEL_PALETTE[p + 2];
-        rgba[o + 3] = 255;
-      }
-      return rgba;
-    },
-    isDirty: () => dirty,
-    clearDirty: () => { dirty = false; },
-    isHalted: () => halted,
-    getFrameCount: () => frameCount,
-    getFuelUsed: () => fuelUsed,
-    getLastError: () => lastError,
-    getStorage: () => new Uint8Array(storage),
-    getAudioEvents: () => Object.freeze(audioEvents.map((e) => Object.freeze({ ...e }))),
-    clearKeys() {
-      keysDown.clear();
-    },
-    setKey(code, pressed) {
-      if (pressed) keysDown.add(code);
-      else keysDown.delete(code);
-    },
-    stepFrame() {
-      if (halted) return { ok: false, ran: false, code: lastError || "halted" };
-      fuelUsed = 0;
-      totalAlloc = countLiveAlloc();
-      try {
-        if (totalAlloc > MAX_TOTAL_ALLOC) {
-          throw makeError("alloc_limit", `exceeded allocation cap (${MAX_TOTAL_ALLOC})`);
+  let nextFb;
+  let nextStorage;
+  try {
+    nextFb = bytesFromBase64(s.fbBase64);
+    nextStorage = bytesFromBase64(s.storageBase64);
+  } catch {
+    return { ok: false, code: "invalid_payload", reason: "corrupt base64 in save" };
+  }
+  if (nextFb.length !== s.screenW * s.screenH || nextStorage.length !== STORAGE_BYTES) {
+    return { ok: false, code: "invalid_payload_size", reason: "save buffer size mismatch" };
+  }
+  for (let i = 0; i < nextFb.length; i++) {
+    if (nextFb[i] >= 16) {
+      return { ok: false, code: "invalid_payload", reason: "framebuffer pixel index out of 0..15 range in save" };
+    }
+  }
+
+  function validateVal(val) {
+    if (!val || typeof val !== "object") return { ok: false, code: "invalid_payload", reason: "bad encoded value" };
+    switch (val.t) {
+      case "none": return { ok: true };
+      case "bool":
+        if (typeof val.v !== "boolean") return { ok: false, code: "invalid_payload", reason: "bad boolean" };
+        return { ok: true };
+      case "num":
+        if (typeof val.v !== "number" || !Number.isFinite(val.v)) return { ok: false, code: "invalid_payload", reason: "bad number" };
+        return { ok: true };
+      case "str":
+        if (typeof val.v !== "string" || val.v.length > MAX_STRING_LEN) return { ok: false, code: "invalid_payload", reason: "bad string" };
+        return { ok: true };
+      case "mod":
+        if (val.name !== "pyxel" && val.name !== "math") return { ok: false, code: "invalid_payload", reason: `unknown module '${String(val.name)}'` };
+        return { ok: true };
+      case "fn":
+        if (typeof val.name !== "string" || !funcsByName.has(val.name)) return { ok: false, code: "invalid_payload", reason: `missing function ${String(val.name)}` };
+        return { ok: true };
+      case "cls":
+        if (typeof val.name !== "string" || !classesByName.has(val.name)) return { ok: false, code: "invalid_payload", reason: `missing class ${String(val.name)}` };
+        return { ok: true };
+      case "bound": {
+        if (typeof val.fn !== "string" || !funcsByName.has(val.fn)) return { ok: false, code: "invalid_payload", reason: `missing bound function ${String(val.fn)}` };
+        if (!val.self || typeof val.self !== "object" || val.self.t !== "ref") return { ok: false, code: "corrupt_heap_ref", reason: "bound self must be heap ref" };
+        if (!Number.isInteger(val.self.id) || val.self.id < 0 || val.self.id >= s.heap.length) return { ok: false, code: "corrupt_heap_ref", reason: "invalid bound self heap ref" };
+        const selfNode = s.heap[val.self.id];
+        if (!selfNode || selfNode.t !== "inst") return { ok: false, code: "invalid_payload", reason: "bound method self must reference an instance" };
+        const methods = classesByName.get(selfNode.clsName);
+        const prefix = `${selfNode.clsName}.`;
+        if (!methods || !val.fn.startsWith(prefix) || methods.get(val.fn.slice(prefix.length)) !== val.fn) {
+          return { ok: false, code: "invalid_payload", reason: `bound method '${val.fn}' does not belong to class '${selfNode.clsName}'` };
         }
-        if (updateFn) invokeCallable(updateFn, []);
-        if (drawFn) invokeCallable(drawFn, []);
-        frameCount += 1;
-        prevKeysDown.clear();
-        for (const k of keysDown) prevKeysDown.add(k);
-        return { ok: true, ran: true, frameCount, frameDirty: dirty };
-      } catch (err) {
-        halted = true;
-        lastError = err.code || "runtime_error";
-        return { ok: false, ran: false, code: lastError, reason: err.message };
+        return { ok: true };
       }
-    },
-    serializeState,
-    restoreState,
-    getDebugInfo: () => ({
-      width: screenW,
-      height: screenH,
-      frameCount,
-      fuelUsed,
-      halted,
-      rngState,
-      globalCount: globals.size,
-      fbLength: fb.length,
-      storageLength: storage.length,
-    }),
-    readMemory(offset, length) {
-      const fbLen = fb.length;
-      const totalSize = fbLen + storage.length;
-      if (!Number.isFinite(offset) || !Number.isFinite(length) || totalSize <= 0) {
-        return new Uint8Array(0);
+      case "ref":
+        if (!Number.isInteger(val.id) || val.id < 0 || val.id >= s.heap.length) return { ok: false, code: "corrupt_heap_ref", reason: "invalid heap ref" };
+        return { ok: true };
+      default:
+        return { ok: false, code: "invalid_payload", reason: `unknown tag ${String(val.t)}` };
+    }
+  }
+
+  function normalizeCallback(raw, label) {
+    if (raw === null) return { ok: true, val: null };
+    if (typeof raw === "string") {
+      if (!funcsByName.has(raw)) return { ok: false, code: "invalid_payload", reason: `unknown ${label}` };
+      return { ok: true, val: { t: "fn", name: raw } };
+    }
+    if (raw && typeof raw === "object" && (raw.t === "fn" || raw.t === "bound")) {
+      const vr = validateVal(raw);
+      if (!vr.ok) return vr;
+      return { ok: true, val: raw };
+    }
+    return { ok: false, code: "invalid_payload", reason: `invalid ${label}` };
+  }
+
+  // Validate all heap nodes (including unreferenced), globals, and callbacks.
+  for (let id = 0; id < s.heap.length; id++) {
+    const node = s.heap[id];
+    if (node.t === "list" || node.t === "tuple") {
+      for (const it of node.items) {
+        const r = validateVal(it);
+        if (!r.ok) return r;
       }
-      const start = Math.trunc(offset);
-      const len = Math.trunc(length);
-      if (start < 0 || len <= 0 || start >= totalSize) {
-        return new Uint8Array(0);
+    } else if (node.t === "dict") {
+      for (const pair of node.entries) {
+        const rk = validateVal(pair[0]);
+        if (!rk.ok) return rk;
+        const rv = validateVal(pair[1]);
+        if (!rv.ok) return rv;
       }
-      const end = Math.min(totalSize, start + len);
-      const out = new Uint8Array(end - start);
-      let pos = start;
-      let outPos = 0;
-      if (pos < fbLen) {
-        const take = Math.min(end - pos, fbLen - pos);
-        out.set(fb.subarray(pos, pos + take), outPos);
-        pos += take;
-        outPos += take;
+    } else if (node.t === "inst") {
+      for (const pair of node.fields) {
+        if (!Array.isArray(pair) || pair.length !== 2 || typeof pair[0] !== "string" || pair[0].length === 0 || pair[0].length > MAX_STRING_LEN) {
+          return { ok: false, code: "invalid_payload", reason: "bad instance field in save" };
+        }
+        const rv = validateVal(pair[1]);
+        if (!rv.ok) return rv;
       }
-      if (pos < end) {
-        const storageOff = pos - fbLen;
-        const take = end - pos;
-        out.set(storage.subarray(storageOff, storageOff + take), outPos);
+    }
+  }
+  for (const pair of s.globals) {
+    if (!Array.isArray(pair) || pair.length !== 2 || typeof pair[0] !== "string" || pair[0].length === 0 || pair[0].length > MAX_STRING_LEN) {
+      return { ok: false, code: "invalid_payload", reason: "bad global entry" };
+    }
+    const rv = validateVal(pair[1]);
+    if (!rv.ok) return rv;
+  }
+  const uRes = normalizeCallback(s.updateFn, "updateFn");
+  if (!uRes.ok) return uRes;
+  const dRes = normalizeCallback(s.drawFn, "drawFn");
+  if (!dRes.ok) return dRes;
+
+  // Encode validated state into PYX1 binary in targetBuf
+  const dv = new DataView(targetBuf.buffer, targetBuf.byteOffset, targetBuf.byteLength);
+  const fixedSize = 44 + nextFb.length + STORAGE_BYTES + nextKeysDown.length * 4 + nextPrevKeysDown.length * 4 + nextAudioEvents.length * 12;
+  if (fixedSize > targetBuf.byteLength) return { ok: false, code: "memory_limit", reason: "state buffer capacity exceeded" };
+
+  targetBuf[0] = 0x50; // 'P'
+  targetBuf[1] = 0x59; // 'Y'
+  targetBuf[2] = 0x58; // 'X'
+  targetBuf[3] = 0x31; // '1'
+  dv.setUint16(4, s.screenW, true);
+  dv.setUint16(6, s.screenH, true);
+  dv.setUint32(8, s.frameCount, true);
+  dv.setUint32(12, s.rngState !== undefined ? (s.rngState >>> 0) : 0x9e3779b9, true);
+  targetBuf[16] = s.halted ? 1 : 0;
+  targetBuf[17] = uRes.val ? 1 : 0;
+  targetBuf[18] = dRes.val ? 1 : 0;
+  targetBuf[19] = 0;
+  dv.setUint16(20, nextKeysDown.length, true);
+  dv.setUint16(22, nextPrevKeysDown.length, true);
+  dv.setUint16(24, nextAudioEvents.length, true);
+  dv.setUint16(26, 0, true);
+  dv.setUint32(28, s.heap.length, true);
+  dv.setUint32(32, s.globals.length, true);
+  dv.setUint32(36, 0, true);
+  dv.setUint32(40, 0, true);
+
+  const st = { pos: 44 };
+  targetBuf.set(nextFb, st.pos); st.pos += nextFb.length;
+  targetBuf.set(nextStorage, st.pos); st.pos += STORAGE_BYTES;
+  for (const k of nextKeysDown) { dv.setInt32(st.pos, k, true); st.pos += 4; }
+  for (const k of nextPrevKeysDown) { dv.setInt32(st.pos, k, true); st.pos += 4; }
+  for (const ev of nextAudioEvents) {
+    dv.setInt32(st.pos, ev.channel, true);
+    dv.setInt32(st.pos + 4, ev.sound, true);
+    dv.setUint32(st.pos + 8, ev.frame, true);
+    st.pos += 12;
+  }
+
+  function encVal(val) {
+    if (st.pos + 1 > targetBuf.byteLength) return false;
+    switch (val.t) {
+      case "none": targetBuf[st.pos++] = 0; return true;
+      case "bool":
+        if (st.pos + 2 > targetBuf.byteLength) return false;
+        targetBuf[st.pos++] = 1;
+        targetBuf[st.pos++] = val.v ? 1 : 0;
+        return true;
+      case "num":
+        if (st.pos + 9 > targetBuf.byteLength) return false;
+        targetBuf[st.pos++] = 2;
+        dv.setFloat64(st.pos, val.v, true);
+        st.pos += 8;
+        return true;
+      case "str":
+        targetBuf[st.pos++] = 3;
+        return writeU16Str(targetBuf, dv, st, val.v);
+      case "mod":
+        if (st.pos + 2 > targetBuf.byteLength) return false;
+        targetBuf[st.pos++] = 4;
+        targetBuf[st.pos++] = val.name === "pyxel" ? 0 : 1;
+        return true;
+      case "fn":
+        targetBuf[st.pos++] = 5;
+        return writeU16Str(targetBuf, dv, st, val.name);
+      case "cls":
+        targetBuf[st.pos++] = 6;
+        return writeU16Str(targetBuf, dv, st, val.name);
+      case "bound":
+        targetBuf[st.pos++] = 7;
+        if (!writeU16Str(targetBuf, dv, st, val.fn)) return false;
+        if (st.pos + 4 > targetBuf.byteLength) return false;
+        dv.setUint32(st.pos, val.self.id, true);
+        st.pos += 4;
+        return true;
+      case "ref":
+        if (st.pos + 5 > targetBuf.byteLength) return false;
+        targetBuf[st.pos++] = 8;
+        dv.setUint32(st.pos, val.id, true);
+        st.pos += 4;
+        return true;
+      default:
+        return false;
+    }
+  }
+
+  for (const [k, v] of s.globals) {
+    if (!writeU16Str(targetBuf, dv, st, k) || !encVal(v)) {
+      return { ok: false, code: "memory_limit", reason: "state buffer capacity exceeded" };
+    }
+  }
+  if (uRes.val && !encVal(uRes.val)) return { ok: false, code: "memory_limit", reason: "state buffer capacity exceeded" };
+  if (dRes.val && !encVal(dRes.val)) return { ok: false, code: "memory_limit", reason: "state buffer capacity exceeded" };
+
+  for (const node of s.heap) {
+    if (node.t === "list" || node.t === "tuple") {
+      if (st.pos + 5 > targetBuf.byteLength) return { ok: false, code: "memory_limit", reason: "state buffer capacity exceeded" };
+      targetBuf[st.pos++] = node.t === "list" ? 0 : 1;
+      dv.setUint32(st.pos, node.items.length, true); st.pos += 4;
+      for (const it of node.items) {
+        if (!encVal(it)) return { ok: false, code: "memory_limit", reason: "state buffer capacity exceeded" };
       }
-      return out;
-    },
-  };
+    } else if (node.t === "dict") {
+      if (st.pos + 5 > targetBuf.byteLength) return { ok: false, code: "memory_limit", reason: "state buffer capacity exceeded" };
+      targetBuf[st.pos++] = 2;
+      dv.setUint32(st.pos, node.entries.length, true); st.pos += 4;
+      for (const [k, v] of node.entries) {
+        if (!encVal(k) || !encVal(v)) return { ok: false, code: "memory_limit", reason: "state buffer capacity exceeded" };
+      }
+    } else if (node.t === "inst") {
+      if (st.pos + 1 > targetBuf.byteLength) return { ok: false, code: "memory_limit", reason: "state buffer capacity exceeded" };
+      targetBuf[st.pos++] = 3;
+      if (!writeU16Str(targetBuf, dv, st, node.clsName)) return { ok: false, code: "memory_limit", reason: "state buffer capacity exceeded" };
+      if (st.pos + 4 > targetBuf.byteLength) return { ok: false, code: "memory_limit", reason: "state buffer capacity exceeded" };
+      dv.setUint32(st.pos, node.fields.length, true); st.pos += 4;
+      for (const [fk, fv] of node.fields) {
+        if (!writeU16Str(targetBuf, dv, st, fk) || !encVal(fv)) {
+          return { ok: false, code: "memory_limit", reason: "state buffer capacity exceeded" };
+        }
+      }
+    }
+  }
+
+  return { ok: true, byteLength: st.pos };
 }
 
 /**
- * Create a Contract #3 compliant clean-room Pyxel adapter.
+ * Create a Contract #3 & #4 compliant clean-room Pyxel WASM-backed adapter.
  */
-export function createPyxelAdapter(options = {}) {
-  const { descriptor: validatedDesc, isDirectDescriptor } = resolveSingleSystemAdapterDescriptor(
+export function createPyxelAdapter(options = {}, extraOpts = undefined) {
+  const { descriptor: validatedDesc } = resolveSingleSystemAdapterDescriptor(
     options,
     "pyxel",
     "Pyxel",
     PYXEL_SYSTEM_DESCRIPTOR,
   );
-  const rawMaxFuel =
-    !isDirectDescriptor && options !== null && typeof options === "object" && !Array.isArray(options)
-      ? options.maxFuelPerFrame
-      : undefined;
+  const primaryOpts =
+    options !== null && options !== undefined && typeof options === "object" && !Array.isArray(options)
+      ? options
+      : {};
+  const secondaryOpts =
+    extraOpts !== null && extraOpts !== undefined && typeof extraOpts === "object" && !Array.isArray(extraOpts)
+      ? extraOpts
+      : {};
+  const rawMaxFuel = secondaryOpts.maxFuelPerFrame ?? primaryOpts.maxFuelPerFrame;
   const maxFuelPerFrame =
     Number.isInteger(rawMaxFuel) && rawMaxFuel > 0
       ? rawMaxFuel
@@ -3860,18 +2745,48 @@ export function createPyxelAdapter(options = {}) {
   if (!descRes.ok) throw new Error(`invalid Pyxel descriptor: ${descRes.errors.join("; ")}`);
   const descriptor = descRes.value;
 
+  let defaultCoreBytes =
+    secondaryOpts.coreWasmBytes !== undefined
+      ? secondaryOpts.coreWasmBytes
+      : primaryOpts.coreWasmBytes !== undefined
+        ? primaryOpts.coreWasmBytes
+        : null;
+  let cachedMod = null;
+  let cachedModDigest = null;
+
+  let core = null;
+  let registry = null;
   let loaded = false;
   let paused = false;
   let pinnedBytes = null;
   let loadedSha256 = null;
   let loadedCartId = null;
-  let vm = null;
   let loadMs = 0;
   let frameMs = 0;
   let guestMs = 0;
   let abiMs = 0;
   let budgetMisses = 0;
   let lastErrorCode = null;
+
+  function ensureCompiledModule(overrideBytes) {
+    const raw = overrideBytes !== undefined && overrideBytes !== null ? overrideBytes : defaultCoreBytes;
+    if (!raw) {
+      return { ok: false, code: "missing_core_wasm", reason: "coreWasmBytes is required to run pyxel WASM core" };
+    }
+    const bytes = toBytes(raw);
+    if (!bytes) {
+      return { ok: false, code: "invalid_input", reason: "coreWasmBytes must be Uint8Array or ArrayBuffer" };
+    }
+    const digest = sha256Hex(bytes);
+    if (cachedMod && cachedModDigest === digest) {
+      return { ok: true, mod: cachedMod };
+    }
+    const comp = compileCoreModule(bytes);
+    if (!comp.ok) return comp;
+    cachedMod = comp.mod;
+    cachedModDigest = comp.digest;
+    return { ok: true, mod: cachedMod };
+  }
 
   function validate(bytes) {
     const parsed = parsePyxapp(bytes);
@@ -3894,34 +2809,67 @@ export function createPyxelAdapter(options = {}) {
     };
   }
 
-  function compileAndInit(bytesCopy) {
-    const parsed = parsePyxapp(bytesCopy);
-    if (!parsed.ok) return parsed;
-    try {
-      const nextVm = createPyxelVm(parsed, maxFuelPerFrame);
-      return { ok: true, vm: nextVm };
-    } catch (err) {
-      return { ok: false, code: err.code || "runtime_error", reason: err.message };
+  function readAudioEventsFromCore() {
+    if (!core) return Object.freeze([]);
+    const ex = core.exports;
+    const count = ex.pyxel_get_audio_count() >>> 0;
+    if (count === 0) return Object.freeze([]);
+    const ptr = ex.pyxel_get_audio_ptr() >>> 0;
+    const dv = new DataView(core.memory.buffer, ptr, count * 16);
+    const out = new Array(count);
+    for (let i = 0; i < count; i++) {
+      const off = i * 16;
+      out[i] = Object.freeze({
+        kind: "play",
+        channel: dv.getInt32(off, true),
+        sound: dv.getInt32(off + 4, true),
+        frame: dv.getUint32(off + 8, true),
+        muted: true,
+      });
     }
+    return Object.freeze(out);
+  }
+
+  function readRgbaFromCore() {
+    if (!core) return new Uint8Array(DEFAULT_WIDTH * DEFAULT_HEIGHT * 4);
+    const ex = core.exports;
+    ex.pyxel_render_rgba();
+    const ptr = ex.pyxel_get_fb_ptr() >>> 0;
+    const len = ex.pyxel_get_fb_len() >>> 0;
+    return new Uint8Array(core.memory.buffer.slice(ptr, ptr + len));
   }
 
   function runOneFrame() {
-    if (!loaded || !vm) {
+    if (!loaded || !core) {
       return { ok: false, ran: false, code: "not_loaded", frameCount: 0, frameDirty: false };
     }
+    const ex = core.exports;
     const t0 = nowMs();
-    const res = vm.stepFrame();
+    let errCode;
+    try {
+      errCode = ex.pyxel_run_frame(maxFuelPerFrame) >>> 0;
+    } catch (err) {
+      const elapsed = nowMs() - t0;
+      guestMs = elapsed;
+      frameMs = elapsed;
+      abiMs = 0;
+      lastErrorCode = "runtime_error";
+      return { ok: false, ran: false, code: "runtime_error", reason: `pyxel core trap: ${err?.message || err}`, frameCount: ex.pyxel_get_frame_count() >>> 0, frameDirty: false };
+    }
     const elapsed = nowMs() - t0;
     guestMs = elapsed;
     frameMs = elapsed;
     abiMs = 0;
     if (elapsed > BUDGET_MS) budgetMisses += 1;
-    if (!res.ok) {
-      lastErrorCode = res.code;
-      return { ...res, frameCount: vm.getFrameCount(), frameDirty: vm.isDirty() };
+    const fc = ex.pyxel_get_frame_count() >>> 0;
+    const dirty = ex.pyxel_get_frame_dirty() !== 0;
+    if (errCode !== 0) {
+      const code = CORE_ERROR_CODES[errCode] || "runtime_error";
+      lastErrorCode = code;
+      return { ok: false, ran: false, code, reason: `pyxel core error: ${code}`, frameCount: fc, frameDirty: dirty };
     }
     lastErrorCode = null;
-    return res;
+    return { ok: true, ran: true, frameCount: fc, frameDirty: dirty };
   }
 
   return Object.freeze({
@@ -3935,18 +2883,62 @@ export function createPyxelAdapter(options = {}) {
         return { ok: false, code: "invalid_input", reason: "expected Uint8Array or ArrayBuffer" };
       }
       const copy = bytes instanceof Uint8Array ? new Uint8Array(bytes) : new Uint8Array(bytes.slice(0));
-      const res = compileAndInit(copy);
-      loadMs = nowMs() - t0;
-      if (!res.ok) {
-        lastErrorCode = res.code;
-        return res;
+
+      const modRes = ensureCompiledModule(meta.coreWasmBytes);
+      if (!modRes.ok) {
+        loadMs = nowMs() - t0;
+        lastErrorCode = modRes.code;
+        return modRes;
       }
-      // Atomic swap after full validation, static security check, and init.
+
+      const instRes = instantiateCore(modRes.mod);
+      if (!instRes.ok) {
+        loadMs = nowMs() - t0;
+        lastErrorCode = instRes.code;
+        return instRes;
+      }
+
+      const ex = instRes.exports;
+      const romPtr = ex.pyxel_get_rom_ptr() >>> 0;
+      const romCap = ex.pyxel_get_rom_cap() >>> 0;
+      if (copy.length > romCap) {
+        loadMs = nowMs() - t0;
+        lastErrorCode = "oversized_cartridge";
+        return { ok: false, code: "oversized_cartridge", reason: `ROM exceeds core capacity (${romCap})` };
+      }
+      new Uint8Array(instRes.memory.buffer, romPtr, copy.length).set(copy);
+      let rc;
+      try {
+        rc = ex.pyxel_load_rom(copy.length, maxFuelPerFrame) >>> 0;
+      } catch (err) {
+        loadMs = nowMs() - t0;
+        lastErrorCode = "runtime_error";
+        return { ok: false, code: "runtime_error", reason: `pyxel core trap during load: ${err?.message || err}` };
+      }
+      loadMs = nowMs() - t0;
+      if (rc !== 0) {
+        const code = CORE_ERROR_CODES[rc] || "runtime_error";
+        lastErrorCode = code;
+        return { ok: false, code, reason: `pyxel core rejected archive (${code})` };
+      }
+
+      // Export static def/class registry once for restore() validation
+      const regLen = ex.pyxel_export_registry() >>> 0;
+      const regPtr = ex.pyxel_get_state_ptr() >>> 0;
+      const nextReg = regLen > 0
+        ? decodeRegistryFromCore(new Uint8Array(instRes.memory.buffer, regPtr, regLen))
+        : { funcsByName: new Set(), classesByName: new Map() };
+
+      if (meta.coreWasmBytes !== undefined && meta.coreWasmBytes !== null) {
+        defaultCoreBytes = meta.coreWasmBytes;
+      }
+      core = instRes;
+      registry = nextReg;
       pinnedBytes = copy;
       loadedSha256 = sha256Hex(copy);
-      const safeMeta = meta && typeof meta === "object" ? meta : {};
-      loadedCartId = typeof safeMeta.cartId === "string" && safeMeta.cartId.trim() ? safeMeta.cartId.trim() : `pyxel/${loadedSha256.slice(0, 12)}`;
-      vm = res.vm;
+      loadedCartId = typeof meta.cartId === "string" && meta.cartId.trim()
+        ? meta.cartId.trim()
+        : `pyxel/${loadedSha256.slice(0, 12)}`;
       loaded = true;
       paused = false;
       frameMs = 0;
@@ -3957,47 +2949,55 @@ export function createPyxelAdapter(options = {}) {
       return { ok: true, sha256: loadedSha256, cartId: loadedCartId };
     },
     runFrame() {
-      if (!loaded || !vm) return { ok: false, ran: false, code: "not_loaded", frameCount: 0, frameDirty: false };
-      if (paused) return { ok: true, ran: false, paused: true, frameCount: vm.getFrameCount(), frameDirty: vm.isDirty() };
+      if (!loaded || !core) return { ok: false, ran: false, code: "not_loaded", frameCount: 0, frameDirty: false };
+      if (paused) {
+        const ex = core.exports;
+        return {
+          ok: true,
+          ran: false,
+          paused: true,
+          frameCount: ex.pyxel_get_frame_count() >>> 0,
+          frameDirty: ex.pyxel_get_frame_dirty() !== 0,
+        };
+      }
       return runOneFrame();
     },
-    step() {
-      return runOneFrame();
-    },
+    step: runOneFrame,
     tickTimer() {
-      if (!loaded || !vm) return { ok: false, frameCount: 0 };
-      return { ok: true, paused, frameCount: vm.getFrameCount() };
+      if (!loaded || !core) return { ok: false, frameCount: 0 };
+      return { ok: true, paused, frameCount: core.exports.pyxel_get_frame_count() >>> 0 };
     },
     setInput(state) {
-      if (!loaded || !vm || !state || typeof state !== "object") return false;
+      if (!loaded || !core || !state || typeof state !== "object") return false;
       if (Array.isArray(state.keysDown)) {
-        vm.clearKeys();
+        const ex = core.exports;
+        ex.pyxel_clear_keys();
         for (const k of state.keysDown) {
           const code = mapDomKey(k);
-          if (code !== null) vm.setKey(code, true);
+          if (code !== null) ex.pyxel_set_key(code, 1);
         }
       }
       return true;
     },
     keyDown(key) {
-      if (!loaded || !vm) return false;
+      if (!loaded || !core) return false;
       const code = mapDomKey(key);
       if (code === null) return false;
-      vm.setKey(code, true);
+      core.exports.pyxel_set_key(code, 1);
       return true;
     },
     keyUp(key) {
-      if (!loaded || !vm) return false;
+      if (!loaded || !core) return false;
       const code = mapDomKey(key);
       if (code === null) return false;
-      vm.setKey(code, false);
+      core.exports.pyxel_set_key(code, 0);
       return true;
     },
     sendText() {
       return { ok: false, reason: "pyxel does not accept text stream input" };
     },
     getFrame() {
-      if (!loaded || !vm) {
+      if (!loaded || !core) {
         return {
           width: DEFAULT_WIDTH,
           height: DEFAULT_HEIGHT,
@@ -4005,28 +3005,26 @@ export function createPyxelAdapter(options = {}) {
           dirty: false,
         };
       }
-      const dims = vm.getDims();
-      const dirty = vm.isDirty();
-      const rgba = vm.getRgba();
-      vm.clearDirty();
-      return { width: dims.width, height: dims.height, rgba, dirty };
+      const ex = core.exports;
+      const width = ex.pyxel_get_width() >>> 0;
+      const height = ex.pyxel_get_height() >>> 0;
+      const dirty = ex.pyxel_get_frame_dirty() !== 0;
+      const rgba = readRgbaFromCore();
+      ex.pyxel_clear_frame_dirty();
+      return { width, height, rgba, dirty };
     },
-    pause() {
-      paused = true;
-    },
-    resume() {
-      paused = false;
-    },
+    pause() { paused = true; },
+    resume() { paused = false; },
     resetSameRom() {
-      if (!pinnedBytes) {
+      if (!pinnedBytes || !core) {
         return { ok: false, code: "not_loaded", reason: "no cartridge pinned to reset" };
       }
-      const res = compileAndInit(new Uint8Array(pinnedBytes));
-      if (!res.ok) {
-        lastErrorCode = res.code;
-        return res;
+      const rc = core.exports.pyxel_reset() >>> 0;
+      if (rc !== 0) {
+        const code = CORE_ERROR_CODES[rc] || "runtime_error";
+        lastErrorCode = code;
+        return { ok: false, code, reason: `pyxel core reset failed (${code})` };
       }
-      vm = res.vm;
       paused = false;
       lastErrorCode = null;
       return { ok: true, sha256: loadedSha256 };
@@ -4037,7 +3035,8 @@ export function createPyxelAdapter(options = {}) {
       pinnedBytes = null;
       loadedSha256 = null;
       loadedCartId = null;
-      vm = null;
+      core = null;
+      registry = null;
       loadMs = 0;
       frameMs = 0;
       guestMs = 0;
@@ -4046,17 +3045,23 @@ export function createPyxelAdapter(options = {}) {
       lastErrorCode = null;
     },
     snapshot() {
-      if (!loaded || !vm) {
+      if (!loaded || !core) {
         return { ok: false, code: "not_loaded", reason: "no active cartridge to snapshot" };
       }
       try {
+        const ex = core.exports;
+        const n = ex.pyxel_save_state() >>> 0;
+        if (n === 0) return { ok: false, code: "snapshot_failed", reason: "WASM core failed to serialize state" };
+        const ptr = ex.pyxel_get_state_ptr() >>> 0;
+        const raw = new Uint8Array(core.memory.buffer, ptr, n);
+        const vmState = decodePyx1StateToJson(raw);
         const envelope = createSaveEnvelope({
           systemId: descriptor.systemId,
           profileId: descriptor.profileId,
           cartId: loadedCartId,
           sha256: loadedSha256,
           stateVersion: 1,
-          payload: { paused, vmState: vm.serializeState() },
+          payload: { paused, vmState },
         });
         return { ok: true, envelope };
       } catch (err) {
@@ -4067,7 +3072,7 @@ export function createPyxelAdapter(options = {}) {
       }
     },
     restore(blob) {
-      if (!loaded || !vm) {
+      if (!loaded || !core) {
         return { ok: false, code: "not_loaded", reason: "load cartridge before restoring snapshot" };
       }
       let valid;
@@ -4085,10 +3090,7 @@ export function createPyxelAdapter(options = {}) {
           reason: (err && err.message) || "save envelope validation failed",
         };
       }
-      if (!valid.ok) {
-        lastErrorCode = valid.code;
-        return valid;
-      }
+      if (!valid.ok) { lastErrorCode = valid.code; return valid; }
       if (valid.value.stateVersion > 1) {
         lastErrorCode = "future_state_version";
         return {
@@ -4110,23 +3112,31 @@ export function createPyxelAdapter(options = {}) {
         lastErrorCode = "invalid_payload";
         return { ok: false, code: "invalid_payload", reason: "invalid pyxel save payload" };
       }
-      const res = vm.restoreState(p.vmState);
-      if (!res.ok) {
-        lastErrorCode = res.code;
-        return res;
+      const ex = core.exports;
+      const ptr = ex.pyxel_get_state_ptr() >>> 0;
+      const cap = ex.pyxel_get_state_cap() >>> 0;
+      const stateView = new Uint8Array(core.memory.buffer, ptr, cap);
+      const encRes = validateAndEncodeJsonToPyx1(p.vmState, registry.funcsByName, registry.classesByName, stateView);
+      if (!encRes.ok) { lastErrorCode = encRes.code; return encRes; }
+      const ok = ex.pyxel_load_state(encRes.byteLength) !== 0;
+      if (!ok) {
+        lastErrorCode = "invalid_payload";
+        return { ok: false, code: "invalid_payload", reason: "WASM core rejected restored state" };
       }
       paused = p.paused;
       lastErrorCode = null;
       return { ok: true };
     },
     getDiagnostics() {
+      const ex = core ? core.exports : null;
+      const fbBytes = ex ? (ex.pyxel_get_width() >>> 0) * (ex.pyxel_get_height() >>> 0) : 0;
       return Object.freeze({
         runtimeId: descriptor.runtimeId,
         systemId: descriptor.systemId,
         profileId: descriptor.profileId,
         guestHash: loaded ? loadedSha256 : null,
-        executionTier: "js-interpreter-bounded",
-        frameCount: vm ? vm.getFrameCount() : 0,
+        executionTier: "browser-wasm-sync",
+        frameCount: ex ? (ex.pyxel_get_frame_count() >>> 0) : 0,
         loadMs,
         frameMs,
         guestMs,
@@ -4134,14 +3144,14 @@ export function createPyxelAdapter(options = {}) {
         renderMs: 0,
         budgetMs: BUDGET_MS,
         budgetMisses,
-        fuelUsed: vm ? vm.getFuelUsed() : 0,
-        memBytes: vm ? vm.getDims().width * vm.getDims().height + STORAGE_BYTES : 0,
+        fuelUsed: ex ? (ex.pyxel_get_fuel_used() >>> 0) : 0,
+        memBytes: loaded && ex ? fbBytes + STORAGE_BYTES : 0,
         cycles: 0,
         timers: 0,
         audioUnderruns: 0,
-        halted: !loaded || paused || (vm ? vm.isHalted() : true),
-        frameDirty: vm ? vm.isDirty() : false,
-        audioEvents: vm ? vm.getAudioEvents().length : 0,
+        halted: !loaded || paused || (ex ? ex.pyxel_get_halted() !== 0 : true),
+        frameDirty: ex ? ex.pyxel_get_frame_dirty() !== 0 : false,
+        audioEvents: ex ? (ex.pyxel_get_audio_count() >>> 0) : 0,
         paused,
         loaded,
         stepMode: "frame",
@@ -4149,10 +3159,15 @@ export function createPyxelAdapter(options = {}) {
         lastErrorCode,
       });
     },
-    getStorage: () => (vm ? vm.getStorage() : new Uint8Array(STORAGE_BYTES)),
-    getAudioEvents: () => (vm ? vm.getAudioEvents() : Object.freeze([])),
+    getStorage() {
+      if (!loaded || !core) return new Uint8Array(STORAGE_BYTES);
+      const ptr = core.exports.pyxel_get_storage_ptr() >>> 0;
+      const len = core.exports.pyxel_get_storage_len() >>> 0;
+      return new Uint8Array(core.memory.buffer.slice(ptr, ptr + len));
+    },
+    getAudioEvents: readAudioEventsFromCore,
     getDebugState() {
-      if (!loaded || !vm) {
+      if (!loaded || !core) {
         return {
           pc: 0,
           registers: {},
@@ -4164,48 +3179,68 @@ export function createPyxelAdapter(options = {}) {
           regions: [],
         };
       }
-      const info = vm.getDebugInfo();
+      const ex = core.exports;
+      const width = ex.pyxel_get_width() >>> 0;
+      const height = ex.pyxel_get_height() >>> 0;
+      const fbLen = width * height;
       return {
         pc: 0,
         registers: {
-          width: info.width,
-          height: info.height,
-          rngState: info.rngState,
-          globalCount: info.globalCount,
-          fuelUsed: info.fuelUsed,
+          width,
+          height,
+          rngState: ex.pyxel_get_rng_state() >>> 0,
+          globalCount: ex.pyxel_get_global_count() >>> 0,
+          fuelUsed: ex.pyxel_get_fuel_used() >>> 0,
         },
         flags: {
-          halted: info.halted,
+          halted: ex.pyxel_get_halted() !== 0,
           paused,
         },
         cycleCount: 0,
-        frameCount: info.frameCount,
-        memorySize: info.fbLength + info.storageLength,
-        vramSize: info.fbLength,
+        frameCount: ex.pyxel_get_frame_count() >>> 0,
+        memorySize: fbLen + STORAGE_BYTES,
+        vramSize: fbLen,
         regions: [
-          { name: "framebuffer", offset: 0, size: info.fbLength },
-          { name: "storage", offset: info.fbLength, size: info.storageLength },
+          { name: "framebuffer", offset: 0, size: fbLen },
+          { name: "storage", offset: fbLen, size: STORAGE_BYTES },
         ],
       };
     },
     readMemory(offset, length) {
-      if (!loaded || !vm) return new Uint8Array(0);
-      return vm.readMemory(offset, length);
+      if (!loaded || !core) return new Uint8Array(0);
+      const ex = core.exports;
+      const fbLen = (ex.pyxel_get_width() >>> 0) * (ex.pyxel_get_height() >>> 0);
+      const totalSize = fbLen + STORAGE_BYTES;
+      if (!Number.isFinite(offset) || !Number.isFinite(length) || totalSize <= 0) {
+        return new Uint8Array(0);
+      }
+      const start = Math.trunc(offset);
+      const len = Math.trunc(length);
+      if (start < 0 || len <= 0 || start >= totalSize) {
+        return new Uint8Array(0);
+      }
+      const end = Math.min(totalSize, start + len);
+      const out = new Uint8Array(end - start);
+      for (let i = 0; i < out.length; i++) {
+        out[i] = ex.pyxel_read_byte(start + i) & 0xff;
+      }
+      return out;
     },
     getVramSnapshot() {
-      if (!loaded || !vm) {
+      if (!loaded || !core) {
         return { width: 0, height: 0, pixels: new Uint8Array(0) };
       }
-      const dims = vm.getDims();
+      const ex = core.exports;
       return {
-        width: dims.width,
-        height: dims.height,
-        pixels: vm.getRgba(),
+        width: ex.pyxel_get_width() >>> 0,
+        height: ex.pyxel_get_height() >>> 0,
+        pixels: readRgbaFromCore(),
       };
     },
   });
 }
 
-export function createAdapter(options) {
-  return createPyxelAdapter(options);
+export function createAdapter(options, extraOpts) {
+  return createPyxelAdapter(options, extraOpts);
 }
+

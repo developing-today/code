@@ -20,7 +20,7 @@ From `app.toml`:
 - **Supported hosts (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Default surface / Line mode:** `default_surface = "text"`, `line_mode = true`
 - **WASM bundle:** `wasm_bundle = "web/hitori-web.wasm"`
-- **Purity / Permissions:** `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` at `game/Game.roc:663`)
+- **Purity / Permissions:** `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` at `game/Game.roc:662-663`)
 
 ## Deals
 
@@ -83,10 +83,14 @@ From the repository root (remote CI is the supported verification path):
 
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/hitori/game/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/hitori/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/hitori/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/hitori/stdio/main.roc
 nix develop ./pkgs/id --command bash pkgs/id/apps/hitori/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/hitori/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/hitori/stdio/build.sh
 node pkgs/id/apps/hitori/test-web.mjs
+python3 -I pkgs/id/scripts/roc_app_census.py --check --app hitori
 ```
 
 All game rules and 33 inline `expect` tests live in `game/Game.roc`; `program/main.roc` and `web/main.roc` expose `Game.program`, while `stdio/main.roc` exposes `Game.stdio_program`.
@@ -116,7 +120,7 @@ Declared in `app.toml`:
 - **Identity:** `id = "hitori"`, `name = "Hitori"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`
 - **Program & web adapter:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/hitori"`
 - **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (`default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/hitori-web.wasm"`)
-- **Purity & wants:** `purity = "pure"`, `permissions = []` (`game/Game.roc:663` declares `wants = |_model| "{}"`; 33 inline `expect` checks in `game/Game.roc`)
+- **Purity & wants:** `purity = "pure"`, `permissions = []` (`game/Game.roc:662-663` declares `wants = |_model| "{}"`; 33 inline `expect` checks in `game/Game.roc`)
 
 ## Host ABI & Platform Contracts
 
@@ -136,7 +140,8 @@ Declared in `app.toml`:
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
 - **Wants & capability parity**: `game/Game.roc:662-663` returns `wants = |_model| "{}"`
   (zero runtime host subscriptions or capability requests per
-  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)),
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and
+  [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)),
   matching `app.toml` (`purity = "pure"`, `permissions = []`; `Game.program` at
-  `game/Game.roc:47`, `Game.stdio_program` at `game/Game.roc:58`, 33 inline
+  `game/Game.roc:47-57`, `Game.stdio_program` at `game/Game.roc:58-63`, 33 inline
   `expect` checks).

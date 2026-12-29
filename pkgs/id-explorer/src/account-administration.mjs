@@ -3,6 +3,7 @@
 import { identifier, publicKey } from "./payments/stage.mjs";
 import { initializeResponseAccess, responseAccess } from "./account-response-access.mjs";
 import { adminStages } from "./run-admin-stages.mjs";
+import { loginDecision } from "./account-login-policy.mjs";
 import { AccountRunControls } from "./account-run-controls.mjs";
 import { OverridePolicies } from "./namespace-override-policy.mjs";
 import { snapshotControl, verifyControl } from "./namespace-control-signatures.mjs";
@@ -14,6 +15,10 @@ import { validPersonID } from "./linked-ids.mjs";
 function check(ok) {
   if (!ok) throw Error("administration-refused");
 }
+
+// A linked action adds exactly one field inside the signed payload.
+// Its case, target and referral are verified by the private intake.
+const accessFields = data => Object.keys(data).filter(key => key !== "disposition").join();
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const key = pin => {
@@ -36,6 +41,12 @@ export class AccountAdministration {
   #trust;
   #policies = new Map();
   #runs;
+
+  // The private review host must use this exact account service, including
+  // its linked identities, namespace authority and session revocations.
+  static serves(service, accounts) {
+    return service instanceof AccountAdministration && service.#accounts === accounts;
+  }
 
   // Only expose the binding to a connected release, never the admin writer.
   get executionPolicy() {
@@ -143,10 +154,7 @@ export class AccountAdministration {
   }
 
   #current(kind, id) {
-    const last = this.#authority.sql(`SELECT id,blocked,expires FROM account_login_decisions
-      WHERE kind=? AND subject=? ORDER BY seq DESC LIMIT 1`, kind, id)[0];
-    const blocked = !!last?.blocked && (last.expires === null || last.expires > Date.now());
-    return { prior: last?.id ?? null, blocked, until: blocked ? last.expires : null };
+    return loginDecision(this.#authority.sql, kind, id);
   }
 
   // The host maps the verified connection to an opaque, stable identifier.
@@ -170,7 +178,7 @@ export class AccountAdministration {
   #applyResponseAccess(session, signed, receipt) {
     const { actor, nonce, data } = signed.event;
     const { id, kind, prior, blocked } = data;
-    check(Object.keys(data).join() === "blocked,id,kind,prior,reason" && kind === "user" && typeof blocked === "boolean");
+    check(accessFields(data) === "blocked,id,kind,prior,reason" && kind === "user" && typeof blocked === "boolean");
     const row = this.#subjects(session).find(item => item.kind === kind && item.id === id);
     check(row && row.responses.prior === prior && blocked !== row.responses.blocked);
     this.#authority.sql(`INSERT INTO account_response_access
@@ -181,7 +189,7 @@ export class AccountAdministration {
   #applyProfile(session, signed, receipt) {
     const { actor, nonce, data } = signed.event;
     const { id, kind, prior, hidden } = data;
-    check(Object.keys(data).join() === "hidden,id,kind,prior,reason" && kind === "user" && typeof hidden === "boolean");
+    check(accessFields(data) === "hidden,id,kind,prior,reason" && kind === "user" && typeof hidden === "boolean");
     const row = this.#subjects(session).find(item => item.kind === kind && item.id === id);
     check(row && row.profile.prior === prior && hidden !== row.profile.hidden);
     this.#authority.sql(`INSERT INTO account_profile_visibility
@@ -210,7 +218,7 @@ export class AccountAdministration {
   #applyAccess(session, signed, receipt) {
     const { actor, nonce, data } = signed.event;
     const { id, kind, prior, blocked, until } = data;
-    check(Object.keys(data).join() === "blocked,id,kind,prior,reason,until");
+    check(accessFields(data) === "blocked,id,kind,prior,reason,until");
     const current = this.#subjects(session).find(row => row.id === id && row.kind === kind);
     check(current && current.prior === prior && typeof blocked === "boolean" &&
       blocked !== current.blocked && (until === null ||
@@ -368,6 +376,13 @@ export class AccountAdministration {
     check(this.#access(session, area));
     const pin = this.#trust.key(actor);
     check(await verifyControl(await key(pin), signed));
+    let log;
+    if (Object.hasOwn(data, "disposition")) {
+      check(admission || profile || op === "responses");
+      try { log = await this.#trust.prepareAccountDisposition?.(this.#authority, session, signed); }
+      catch { check(false); }
+      check(typeof log === "function");
+    }
     const { sql, atomic } = this.#authority;
     return atomic(() => {
       check(this.#access(session, area) && pin === this.#trust.key(actor) && event.at <= Date.now());
@@ -375,14 +390,20 @@ export class AccountAdministration {
       check(primary?.id === event.namespace && catalogRoot(sql, primary.id).era === event.era);
       const receipt = graphRecord({ schema, signed }).id;
       if (op === "recording") return this.#applyRecording(session, signed, receipt);
-      if (op === "responses") return this.#applyResponseAccess(session, signed, receipt);
-      if (profile) return this.#applyProfile(session, signed, receipt);
+      if (admission || profile || op === "responses") {
+        const result = admission ? this.#applyAccess(session, signed, receipt) :
+          profile ? this.#applyProfile(session, signed, receipt) : this.#applyResponseAccess(session, signed, receipt);
+        if (log) {
+          try { check(log(receipt) === true); }
+          catch { check(false); }
+        }
+        return result;
+      }
       if (runtime) {
         const [row] = this.#releases(session, id, area);
         check(row && this.#runs);
         return this.#runs.apply(row, signed, receipt);
       }
-      if (admission) return this.#applyAccess(session, signed, receipt);
       check(Object.keys(data).join() === "expected,field,id,kind,reason,value" &&
         ["featured", "hidden"].includes(field) && typeof value === "boolean");
       const [row] = this.#releases(session, id);
