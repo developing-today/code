@@ -160,8 +160,8 @@ proptest! {
         match log.get(&id1) {
             Some(entry) => {
                 prop_assert_eq!(
-                    entry.state,
-                    AnnouncementState::Fired {
+                    &entry.state,
+                    &AnnouncementState::Fired {
                         fired_at_ms: eval_ms,
                         late_by_ms: extra_delay_ms,
                         delivered_at_ms: None,
